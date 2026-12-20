@@ -608,12 +608,13 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     directory.mkdir()
     target_dir = directory / "target"
     env = {**os.environ, "CARGO_TARGET_DIR": str(target_dir)}
-    base = ["cargo", "+stable", *(patch_flags(replacement["root"]) if replacement else [])]
+    base = ["cargo", "+stable"]
+    patch = patch_flags(replacement["root"]) if replacement else []
     locked = ["--locked", *(["--offline"] if offline else [])]
-    metadata = json.loads(command([*base, "metadata", *locked, "--format-version", "1",
+    metadata = json.loads(command([*base, *patch, "metadata", *locked, "--format-version", "1",
                                    "--filter-platform", target], cwd=root, env=env).stdout)
     packages = {p["id"]: p for p in metadata["packages"]}
-    tree = command([*base, "tree", *locked, "--target", target, "-p", program, "--edges", "normal,build",
+    tree = command([*base, *patch, "tree", *locked, "--target", target, "-p", program, "--edges", "normal,build",
                     "--prefix", "none", "--no-dedupe", "--format", "{p}"], cwd=root, env=env).stdout.decode()
     keys = {tuple(line.split()[:2]) for line in tree.splitlines()}
     inputs = [p for p in packages.values() if (p["name"], "v" + p["version"]) in keys]
@@ -631,7 +632,7 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
             require(package["version"] == VERSION and Path(package["manifest_path"]).is_relative_to(root),
                     "wrong project package identity")
     options = release_options(program, target)
-    args = [*base, "build", *options, *locked, "--release", "--target", target, "-p", program,
+    args = [*base, "build", *patch, *options, *locked, "--release", "--target", target, "-p", program,
             "--bin", binary, "--message-format=json"]
     result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=BUILD_TIMEOUT_SECONDS)
     (directory / "cargo.jsonl").write_bytes(result.stdout)
@@ -822,7 +823,7 @@ Only the source and checksum lines of wayland-protocols-plasma should leave the
 lock file. Names, versions, features and all other packages must stay the same.
 Use a fresh output folder to compile and relink the changed source:
 
-CARGO_TARGET_DIR=relink-target cargo +{release} --config 'patch.crates-io.wayland-protocols-plasma.path="local-deps/wayland-protocols-plasma"' build {options} --locked --offline --release --target {target} -p rtklib2-gui --bin rtklib2-gui --message-format=json
+CARGO_TARGET_DIR=relink-target cargo +{release} build --config 'patch.crates-io.wayland-protocols-plasma.path="local-deps/wayland-protocols-plasma"' {options} --locked --offline --release --target {target} -p rtklib2-gui --bin rtklib2-gui --message-format=json
 ./relink-target/{target}/release/rtklib2-gui --version
 
 Run without --version on a Linux desktop to open the GUI. No receiver needed.

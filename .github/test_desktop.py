@@ -353,11 +353,18 @@ class LinuxPackagingTests(unittest.TestCase):
                                        dict(packages={"wayland-protocols-plasma@0.3.12": {}}), {},
                                        offline=replace, root=root, replacement=replacement)
                         locked = ["--locked", *(["--offline"] if replace else [])]
-                        expected = ["cargo", "+stable", *patch, "build", *options, *locked, "--release", "--target", target,
+                        expected = ["cargo", "+stable", "build", *patch, *options, *locked, "--release", "--target", target,
                                     "-p", program, "--bin", binary, "--message-format=json"]
                         self.assertEqual(run.call_args.args[0], expected)
+                        config_positions = [index for index, value in enumerate(run.call_args.args[0]) if value == "--config"]
+                        self.assertEqual(config_positions, list(range(3, 3 + len(patch) + len(options), 2)))
                         self.assertEqual(result["report"]["build_options"], options)
                         self.assertEqual(commands.call_count, 2)
+                        self.assertEqual(commands.call_args_list[0].args[0], ["cargo", "+stable", *patch, "metadata",
+                                         *locked, "--format-version", "1", "--filter-platform", target])
+                        self.assertEqual(commands.call_args_list[1].args[0], ["cargo", "+stable", *patch, "tree",
+                                         *locked, "--target", target, "-p", program, "--edges", "normal,build",
+                                         "--prefix", "none", "--no-dedupe", "--format", "{p}"])
                         if replace:
                             self.assertEqual(material.call_args.kwargs["source_root"], dependency)
 
@@ -369,9 +376,9 @@ class LinuxPackagingTests(unittest.TestCase):
             base = ["cargo", "+1.100.1"]
             tail = ["--release", "--target", target, "-p", "rtklib2-gui", "--bin", "rtklib2-gui", "--message-format=json"]
             self.assertEqual(commands, [[*base, "build", "--config", "profile.release.lto=true", "--locked", *tail],
-                ["CARGO_TARGET_DIR=relink-target", *base, "--config",
+                ["CARGO_TARGET_DIR=relink-target", *base, "build", "--config",
                  'patch.crates-io.wayland-protocols-plasma.path="local-deps/wayland-protocols-plasma"',
-                 "build", "--config", "profile.release.lto=true", "--locked", "--offline", *tail]])
+                 "--config", "profile.release.lto=true", "--locked", "--offline", *tail]])
 
     def test_release_environment_overrides_still_fail(self):
         for key in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO"]:
