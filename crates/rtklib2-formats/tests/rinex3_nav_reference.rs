@@ -9,6 +9,7 @@
 //!   tests as text, not by the reader;
 //! - `testdata/reference/commands.txt`, sections 8 and 9;
 //! - the C source of the reference commit (`src/rinex.c`, `src/rtkcmn.c`), for the rules.
+//! - RINEX 3.05 Table A10, pp. 73-74, footnote 3, and section 6.8, p. 43.
 
 mod common;
 

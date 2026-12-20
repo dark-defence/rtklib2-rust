@@ -12,6 +12,7 @@
 //! - C format strings of `src/rinex.c` at reference commit 62d4677, worked out by hand:
 //!   each such value says "By hand from <C lines>". These tests check branches that the
 //!   stored files do not reach; they are no check against C output.
+//! - RINEX 3.05 Table A10, pp. 73-74, footnote 3, and section 6.8, p. 43.
 //!
 //! Header values of round trip are written here from the C header text. Records are
 //! paired by key (satellite and time of clock, first 23 chars of line 1 for version 3, 22
