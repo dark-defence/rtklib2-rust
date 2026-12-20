@@ -1,7 +1,7 @@
 use super::*;
 use crate::atmos::ionospheric_mapping;
 use crate::consts::{FREQL1, FREQL2, FREQL5, RE_WGS84};
-use crate::coord::{enu_rotation, geodetic_to_ecef};
+use crate::coord::{EcefPosition, Geodetic, enu_rotation, geodetic_to_ecef};
 use crate::ephemeris::GroupDelay;
 use crate::rtk::atmosphere::tests::c_prectrop;
 use crate::rtk::slip::tests::{c_cycle_length, c_iono_free};
@@ -36,8 +36,8 @@ fn record(satellite: Satellite) -> ObsRecord {
 
 // ---- zero_difference ----
 
-fn geodetic() -> [f64; 3] {
-    [35.0 * D2R, 135.0 * D2R, 50.0]
+fn geodetic() -> Geodetic {
+    Geodetic::from_raw([35.0 * D2R, 135.0 * D2R, 50.0])
 }
 
 /// A point at 2e7 m from the receiver in the direction `east*E + up*U` (ECEF, m).
@@ -76,8 +76,12 @@ fn nav() -> Navigation {
 
 /// The range of C `zdres` for a record, with the owners of the single steps.
 fn expected_range(rr: &[f64; 3], state: &SatState) -> f64 {
-    let (distance, unit) = geometric_distance(&state.position, rr).unwrap();
-    let geodetic = ecef_to_geodetic(rr);
+    let (distance, unit) = geometric_distance(
+        &EcefPosition::from_raw(state.position),
+        &EcefPosition::from_raw(*rr),
+    )
+    .unwrap();
+    let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(*rr));
     let (_, elevation) = azimuth_elevation(&geodetic, &unit);
     let zhd = saastamoinen_delay(&geodetic, 90.0 * D2R, 0.0);
     let (mapfh, _) = niell_mapping(epoch(), &geodetic, elevation);
@@ -125,7 +129,7 @@ fn a_record_without_state_or_distance_has_nothing() {
 /// C 1054: below the mask the look angles are set and nothing else.
 #[test]
 fn a_record_below_the_mask_has_look_angles_only() {
-    let rr = geodetic_to_ecef(&geodetic());
+    let rr = geodetic_to_ecef(&geodetic()).into_array();
     let low = state(point(&rr, 0.95, 0.05), 0.0, 0);
     let out = zero_difference(
         Receiver::Rover,
@@ -146,7 +150,7 @@ fn a_record_below_the_mask_has_look_angles_only() {
 /// C 1057: an unhealthy satellite has the look angles and nothing else.
 #[test]
 fn an_unhealthy_record_has_look_angles_only() {
-    let rr = geodetic_to_ecef(&geodetic());
+    let rr = geodetic_to_ecef(&geodetic()).into_array();
     let high = point(&rr, 0.0, 1.0);
     let states = [Some(state(high, 0.0, 1)), Some(state(high, 0.0, 0))];
     let records = [record(g(1)), record(g(2))];
@@ -161,7 +165,7 @@ fn an_unhealthy_record_has_look_angles_only() {
 /// channel has no frequency (`code2freq_GLO`, `src/rtkcmn.c:629`).
 #[test]
 fn a_slot_without_a_carrier_frequency_has_no_residual() {
-    let rr = geodetic_to_ecef(&geodetic());
+    let rr = geodetic_to_ecef(&geodetic()).into_array();
     let high = Some(state(point(&rr, 0.0, 1.0), 0.0, 0));
     let mut no_code = record(g(1));
     no_code.code[1] = None;
@@ -188,7 +192,7 @@ fn a_slot_without_a_carrier_frequency_has_no_residual() {
 /// operations in the C order with the owners of the single steps.
 #[test]
 fn residuals_follow_the_c_formula() {
-    let rr = geodetic_to_ecef(&geodetic());
+    let rr = geodetic_to_ecef(&geodetic()).into_array();
     let high = state(point(&rr, 0.2, 0.8), 1.0e-4, 0);
     let r = expected_range(&rr, &high);
     let record = record(g(1));
@@ -209,7 +213,11 @@ fn residuals_follow_the_c_formula() {
     assert_eq!(out[0].phase[1], Some(l2 * CLIGHT / FREQL2 - r - dant));
     assert_eq!(out[0].code[1], Some(p2 - r - dant));
     // the clock term and the troposphere term are in r: the range is not the distance
-    let (distance, _) = geometric_distance(&high.position, &rr).unwrap();
+    let (distance, _) = geometric_distance(
+        &EcefPosition::from_raw(high.position),
+        &EcefPosition::from_raw(rr),
+    )
+    .unwrap();
     assert!((r - distance - (-CLIGHT * 1.0e-4)).abs() > 1.0);
 }
 
@@ -233,7 +241,7 @@ fn three_slot_record() -> ObsRecord {
 /// Runs `zero_difference` for one record of a high satellite and gives the result with
 /// the range `r` of C.
 fn iono_free_run(record: &ObsRecord, options: &RtkOptions) -> (ZeroDifference, f64) {
-    let rr = geodetic_to_ecef(&geodetic());
+    let rr = geodetic_to_ecef(&geodetic()).into_array();
     let high = state(point(&rr, 0.2, 0.8), 1.0e-4, 0);
     let r = expected_range(&rr, &high);
     let records = core::slice::from_ref(record);
@@ -328,7 +336,7 @@ fn the_ionosphere_free_residual_takes_the_slot_of_seliflc() {
 /// residual that is exactly 0.0 counts as missing.
 #[test]
 fn a_zero_value_or_a_zero_residual_is_missing() {
-    let rr = geodetic_to_ecef(&geodetic());
+    let rr = geodetic_to_ecef(&geodetic()).into_array();
     let high = state(point(&rr, 0.2, 0.8), 0.0, 0);
     let r = expected_range(&rr, &high);
     let mut zero_phase = record(g(1));
@@ -1332,7 +1340,7 @@ fn an_outlier_in_slot_1_writes_slot_1_only() {
 #[test]
 fn a_glonass_channel_from_the_navigation_data_gives_the_fdma_frequency() {
     use crate::ephemeris::GlonassEphemeris;
-    let rr = geodetic_to_ecef(&geodetic());
+    let rr = geodetic_to_ecef(&geodetic()).into_array();
     let high = state(point(&rr, 0.2, 0.8), 0.0, 0);
     let satellite = sat(System::Glonass, 5);
     let mut navigation = nav();
@@ -1379,11 +1387,12 @@ fn a_glonass_channel_from_the_navigation_data_gives_the_fdma_frequency() {
 /// on the earth and other look angles for each receiver, no phase bias state with a value.
 fn two_receiver_case() -> Case {
     let mut case = Case::new(&[(g(1), 60.0), (g(2), 30.0)]);
-    let rover_position = geodetic_to_ecef(&geodetic());
+    let rover_position = geodetic_to_ecef(&geodetic()).into_array();
     for (k, value) in rover_position.into_iter().enumerate() {
         case.states.init(StateKey::Position(k), value, 1.0);
     }
-    case.base_position = geodetic_to_ecef(&[35.001 * D2R, 135.0 * D2R, 60.0]);
+    case.base_position =
+        geodetic_to_ecef(&Geodetic::from_raw([35.001 * D2R, 135.0 * D2R, 60.0])).into_array();
     for (zero_difference, azimuth) in case.rover.iter_mut().zip([1.25, 2.5]) {
         if let Some(look) = zero_difference.look.as_mut() {
             look.azimuth = azimuth;
@@ -1434,7 +1443,7 @@ const BASE_TROPOSPHERE: [f64; 3] = [0.25, 0.03125, -0.0625];
 /// expected delays only from here; it does not call the code under test.
 fn c_troposphere_delays(base_position: &[f64; 3], gradients: bool) -> [(f64, [f64; 3]); 4] {
     let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
-    let base = ecef_to_geodetic(base_position);
+    let base = ecef_to_geodetic(&EcefPosition::from_raw(*base_position));
     let delay = |geodetic, look, x| c_prectrop(epoch(), geodetic, look, x, gradients);
     [
         delay(&rover, (1.25, 60.0 * D2R), ROVER_TROPOSPHERE),
@@ -1580,7 +1589,7 @@ fn add_ionosphere(case: &mut Case, ionosphere: RtkIonosphere) {
 /// `(ionmapf(posu,azel+iu*2)+ionmapf(posr,azel+ir*2))/2.0`.
 fn c_ionosphere_factors(base_position: &[f64; 3], base_elevation: [f64; 2]) -> [f64; 2] {
     let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
-    let base = ecef_to_geodetic(base_position);
+    let base = ecef_to_geodetic(&EcefPosition::from_raw(*base_position));
     let rover_elevation = [60.0 * D2R, 30.0 * D2R];
     [0, 1].map(|k| {
         (ionospheric_mapping(&rover, rover_elevation[k])

@@ -24,7 +24,7 @@ mod convbin;
 
 use common::{POSITION_BOUND, spp_gps_0759_epochs, spp_gps_0759_nav, testdata, written_solutions};
 use rtklib2_core::consts::RE_WGS84;
-use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::spp::{Solution, SppOptions};
 use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
 
@@ -94,12 +94,12 @@ fn c_gga_lines() -> Vec<String> {
 /// is set by assignment.
 fn fix_of(solution: &Solution) -> GgaFix {
     let utc = solution.time.gps_to_utc().to_calendar();
-    let geodetic = ecef_to_geodetic(&solution.position);
+    let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
     let mut fix = GgaFix::new(
         utc,
-        geodetic[0].to_degrees(),
-        geodetic[1].to_degrees(),
-        geodetic[2],
+        geodetic.latitude_rad().to_degrees(),
+        geodetic.longitude_rad().to_degrees(),
+        geodetic.height_m(),
         gga_quality(solution.status),
         solution.satellites,
     );

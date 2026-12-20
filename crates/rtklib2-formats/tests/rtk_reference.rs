@@ -28,6 +28,7 @@ mod common;
 
 mod rtk_harness;
 
+use rtklib2_core::coord::EcefPosition;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -1687,7 +1688,7 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
             .expect("first");
         let views = helper.satellites();
         let p = first.position;
-        let east_north_up = enu_rotation(&ecef_to_geodetic(&p));
+        let east_north_up = enu_rotation(&ecef_to_geodetic(&EcefPosition::from_raw(p)));
         let mut moved = base.clone();
         for record in &mut moved.satellites {
             let Some(view) = views.iter().find(|view| view.satellite == record.satellite) else {

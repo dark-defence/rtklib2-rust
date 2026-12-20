@@ -6,7 +6,7 @@ use super::velocity::DOPPLER_ERROR_HZ;
 use super::*;
 use crate::atmos::{klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQL1, OMGE};
-use crate::coord::geodetic_to_ecef;
+use crate::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use crate::coord::{ecef_to_geodetic, norm};
 use crate::ephemeris::Ephemeris;
 use crate::ephemeris::GroupDelay;
@@ -55,20 +55,31 @@ fn sat_data(prn: u8, state: Option<SatState>, pr: Option<f64>) -> SatData {
 /// The receiver of the tests (geodetic 35 N, 139 E, 70 m) and a satellite that is
 /// 20200 km above the point `(lat, lon)`.
 fn receiver() -> [f64; 3] {
-    geodetic_to_ecef(&[35f64.to_radians(), 139f64.to_radians(), 70.0])
+    geodetic_to_ecef(&Geodetic::from_raw([
+        35f64.to_radians(),
+        139f64.to_radians(),
+        70.0,
+    ]))
+    .into_array()
 }
 
 fn satellite_above(lat_deg: f64, lon_deg: f64) -> [f64; 3] {
-    geodetic_to_ecef(&[lat_deg.to_radians(), lon_deg.to_radians(), 20_200_000.0])
+    geodetic_to_ecef(&Geodetic::from_raw([
+        lat_deg.to_radians(),
+        lon_deg.to_radians(),
+        20_200_000.0,
+    ]))
+    .into_array()
 }
 
 /// The residual and the look angles of the satellite as C computes them in one
 /// `rescode` pass; `pos` is the geodetic position of the receiver.
 fn look(rr: &[f64; 3], rs: &[f64; 3]) -> (f64, f64, f64, f64) {
-    let (r, e) = geometric_distance(rs, rr).unwrap();
-    let pos = ecef_to_geodetic(rr);
+    let (r, e) =
+        geometric_distance(&EcefPosition::from_raw(*rs), &EcefPosition::from_raw(*rr)).unwrap();
+    let pos = ecef_to_geodetic(&EcefPosition::from_raw(*rr));
     let (az, el) = azimuth_elevation(&pos, &e);
-    (r, az, el, e[0])
+    (r, az, el, e.x())
 }
 
 const MASK: f64 = 15.0 * (PI / 180.0);
@@ -131,10 +142,11 @@ fn iteration_zero_has_no_atmosphere() {
     let expected_var = 5.76 + 0.09 + pseudorange_variance(el, System::Gps);
     assert_eq!(rows[0].var, expected_var);
     // the design row is [-e, 1] and 0 in the columns of the other groups
-    let (_, e) = geometric_distance(&rs, &rr).unwrap();
+    let (_, e) =
+        geometric_distance(&EcefPosition::from_raw(rs), &EcefPosition::from_raw(rr)).unwrap();
     assert_eq!(
         rows[0].h,
-        [-e[0], -e[1], -e[2], 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        [-e.x(), -e.y(), -e.z(), 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     );
 }
 
@@ -149,7 +161,7 @@ fn later_iterations_add_the_atmosphere_and_its_variances() {
     let rs = satellite_above(70.0, 139.0);
     let (r, az, el, _) = look(&rr, &rs);
     assert!(el > 30f64.to_radians() && el < 60f64.to_radians());
-    let pos = ecef_to_geodetic(&rr);
+    let pos = ecef_to_geodetic(&EcefPosition::from_raw(rr));
     let dion = klobuchar_delay(epoch_time(), None, &pos, az, el);
     let dtrp = saastamoinen_delay(&pos, el, 0.7);
     assert!(dion > 1.0 && dtrp > 1.0);
@@ -184,7 +196,7 @@ fn ionosphere_uses_the_given_time() {
     let rr = receiver();
     let rs = satellite_above(70.0, 139.0);
     let (_, az, el, _) = look(&rr, &rs);
-    let pos = ecef_to_geodetic(&rr);
+    let pos = ecef_to_geodetic(&EcefPosition::from_raw(rr));
     let t1 = epoch_time();
     let t2 = t1 + 21600.0;
     let d1 = klobuchar_delay(t1, None, &pos, az, el);
@@ -685,8 +697,9 @@ fn a_row_takes_the_clock_value_of_its_group() {
         let group_value = if group == 0 { 0.0 } else { x[3 + group] };
         assert_eq!(row.v, pr - (r + 100.0) - group_value, "{system:?}");
         let mut expected = [0.0; NX];
-        let (_, e) = geometric_distance(&rs, &rr).unwrap();
-        expected[..3].copy_from_slice(&[-e[0], -e[1], -e[2]]);
+        let (_, e) =
+            geometric_distance(&EcefPosition::from_raw(rs), &EcefPosition::from_raw(rr)).unwrap();
+        expected[..3].copy_from_slice(&[-e.x(), -e.y(), -e.z()]);
         expected[3] = 1.0;
         if group > 0 {
             expected[3 + group] = 1.0;
@@ -776,7 +789,7 @@ fn glonass_ionosphere_uses_the_channel() {
     let rr = receiver();
     let rs = satellite_above(70.0, 139.0);
     let (_, az, el, _) = look(&rr, &rs);
-    let pos = ecef_to_geodetic(&rr);
+    let pos = ecef_to_geodetic(&EcefPosition::from_raw(rr));
     let dion = klobuchar_delay(epoch_time(), None, &pos, az, el);
     let mut x = [0.0; NX];
     x[..3].copy_from_slice(&rr);
@@ -1127,7 +1140,11 @@ fn with_model_atmosphere(sats: &mut [SatData]) {
         let (Some(state), Some((code, pr))) = (&sat.state, sat.observation) else {
             continue;
         };
-        let (r, _) = geometric_distance(&state.position, &rr).unwrap();
+        let (r, _) = geometric_distance(
+            &EcefPosition::from_raw(state.position),
+            &EcefPosition::from_raw(rr),
+        )
+        .unwrap();
         let rows = rescode(1, core::slice::from_ref(sat), &x, epoch_time(), None, MASK).0;
         assert_eq!(rows.len(), 1);
         // v = pr - r - term (the clock group value is not in `x`)
@@ -1487,8 +1504,11 @@ fn raim_counts_only_the_rows_of_a_trial_with_a_pair() {
 fn low_blunder() -> SatData {
     let rr = receiver();
     // The point opposite to the receiver: latitude negated, longitude minus 180 degrees.
-    let pos = ecef_to_geodetic(&rr);
-    let rs = satellite_above(-pos[0].to_degrees(), pos[1].to_degrees() - 180.0);
+    let pos = ecef_to_geodetic(&EcefPosition::from_raw(rr));
+    let rs = satellite_above(
+        -pos.latitude_rad().to_degrees(),
+        pos.longitude_rad().to_degrees() - 180.0,
+    );
     let (r, _, _, _) = look(&rr, &rs);
     sat_in(System::Gps, 7, Some(healthy_state(rs)), Some(r + 1.0e8))
 }
@@ -2315,9 +2335,9 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
         })
         .collect();
     let visible = |rr: &[f64; 3]| {
-        let pos = ecef_to_geodetic(rr);
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw(*rr));
         let above = |rs: &&[f64; 3]| {
-            geometric_distance(rs, rr)
+            geometric_distance(&EcefPosition::from_raw(**rs), &EcefPosition::from_raw(*rr))
                 .is_some_and(|(_, e)| azimuth_elevation(&pos, &e).1 > 20f64.to_radians())
         };
         positions.iter().filter(above).count()
@@ -2325,16 +2345,24 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
     let grid = (-8..=8).flat_map(|i| (-17..=17).map(move |j| (f64::from(i), f64::from(j))));
     let rr = grid
         .map(|(i, j)| {
-            geodetic_to_ecef(&[(i * 10.0f64).to_radians(), (j * 10.0f64).to_radians(), 50.0])
+            geodetic_to_ecef(&Geodetic::from_raw([
+                (i * 10.0f64).to_radians(),
+                (j * 10.0f64).to_radians(),
+                50.0,
+            ]))
+            .into_array()
         })
         .max_by_key(visible)
         .unwrap();
     assert!(visible(&rr) >= 6, "{}", visible(&rr));
     let satellites = (0..24u8)
         .map(|k| {
-            let pr = geometric_distance(&positions[usize::from(k)], &rr)
-                .unwrap()
-                .0;
+            let pr = geometric_distance(
+                &EcefPosition::from_raw(positions[usize::from(k)]),
+                &EcefPosition::from_raw(rr),
+            )
+            .unwrap()
+            .0;
             SatObs {
                 satellite: gps(k + 1),
                 signals: vec![SignalObs {

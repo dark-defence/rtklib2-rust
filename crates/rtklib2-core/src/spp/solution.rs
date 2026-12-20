@@ -1,6 +1,6 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-use crate::coord::{covariance_to_enu, ecef_to_enu, ecef_to_geodetic};
+use crate::coord::{EcefPosition, EcefVector, covariance_to_enu, ecef_to_enu, ecef_to_geodetic};
 use crate::geometry::sqrt_or_zero;
 use crate::math;
 use crate::sat::{Satellite, System};
@@ -219,8 +219,8 @@ impl Solution {
     /// `ecef2enu(pos,sol->rr+3,vel)` (`src/solution.c:1267`).
     pub fn velocity_enu(&self) -> Option<[f64; 3]> {
         let velocity = self.velocity?;
-        let pos = ecef_to_geodetic(&self.position);
-        Some(ecef_to_enu(&pos, &velocity.ecef))
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw(self.position));
+        Some(ecef_to_enu(&pos, &EcefVector::from_raw(velocity.ecef)).into_array())
     }
 
     /// The six standard deviations of the velocity in the local frame of the solution
@@ -239,7 +239,7 @@ impl Solution {
 /// and [`Solution::velocity_enu_deviations`] (one owner). C: `covenu` and the columns of
 /// `outpos`, `src/solution.c:1245`, `1259-1263`, `1268`, `1271-1273`.
 fn enu_deviations_of(position: &[f64; 3], covariance: &[[f64; 3]; 3]) -> EnuDeviations {
-    let pos = ecef_to_geodetic(position);
+    let pos = ecef_to_geodetic(&EcefPosition::from_raw(*position));
     let q = covariance_to_enu(&pos, covariance);
     EnuDeviations {
         north: sqrt_or_zero(q[1][1]),

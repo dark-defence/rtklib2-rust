@@ -7,7 +7,7 @@
 //! each function says what such input gives.
 
 use crate::consts::{CLIGHT, HION, RE_WGS84};
-use crate::coord::norm;
+use crate::coord::{Geodetic, norm};
 use crate::math;
 use crate::time::{SECS_PER_DAY, Time};
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -188,10 +188,11 @@ impl Klobuchar {
 pub fn klobuchar_delay(
     time: Time,
     params: Option<&Klobuchar>,
-    pos: &[f64; 3],
+    pos: &Geodetic,
     azimuth: f64,
     elevation: f64,
 ) -> f64 {
+    let pos = pos.as_array();
     if pos[2] < KLOB_MIN_HEIGHT || elevation <= 0.0 {
         return 0.0;
     }
@@ -369,7 +370,8 @@ const NMF_COEF: [[f64; 5]; 9] = [
 /// elevation of `-inf` gives 0. A height of NaN, an elevation of NaN or `+inf`, a
 /// latitude that is not finite and a humidity of NaN give NaN (the comparisons with
 /// NaN are false as in C). The function does not panic.
-pub fn saastamoinen_delay(pos: &[f64; 3], elevation: f64, humidity: f64) -> f64 {
+pub fn saastamoinen_delay(pos: &Geodetic, elevation: f64, humidity: f64) -> f64 {
+    let pos = pos.as_array();
     if pos[2] < TROP_MIN_HEIGHT || TROP_MAX_HEIGHT < pos[2] || elevation <= 0.0 {
         return 0.0;
     }
@@ -433,7 +435,8 @@ fn mapf(el: f64, a: f64, b: f64, c: f64) -> f64 {
 /// NaN height gives a NaN dry value (the height correction) and a finite wet value
 /// (`src/rtkcmn.c:3853`); an elevation of NaN or `+inf` gives NaN for both values. The
 /// function does not panic.
-pub fn niell_mapping(time: Time, pos: &[f64; 3], elevation: f64) -> (f64, f64) {
+pub fn niell_mapping(time: Time, pos: &Geodetic, elevation: f64) -> (f64, f64) {
+    let pos = pos.as_array();
     if pos[2] < NMF_MIN_HEIGHT || NMF_MAX_HEIGHT < pos[2] {
         return (0.0, 0.0);
     }
@@ -478,7 +481,8 @@ pub fn niell_mapping(time: Time, pos: &[f64; 3], elevation: f64) -> (f64, f64) {
 /// elevation (guard, 3724). A height of NaN (the comparison with NaN is false, as in C) or
 /// `-inf`, or, below `HION`, an elevation of NaN, `+inf` or `-inf`, gives NaN. The function
 /// does not panic.
-pub fn ionospheric_mapping(pos: &[f64; 3], elevation: f64) -> f64 {
+pub fn ionospheric_mapping(pos: &Geodetic, elevation: f64) -> f64 {
+    let pos = pos.as_array();
     if pos[2] >= HION {
         return 1.0; // 3724
     }
@@ -516,9 +520,9 @@ mod tests {
             alpha: [0.2E-7, -0.8e-8, -0.5e-7, 0.1e-6],
             beta: [0.2E+6, 0.2e+6, -0.1e+6, -0.1e+7],
         };
-        let pos1 = [35.0 * D2R, 140.0 * D2R, 100.0]; // line 20
-        let pos2 = [-80.0 * D2R, -170.0 * D2R, 1000.0]; // line 21
-        let pos3 = [10.0 * D2R, 30.0 * D2R, 0.0]; // line 22
+        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]); // line 20
+        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]); // line 21
+        let pos3 = Geodetic::from_raw([10.0 * D2R, 30.0 * D2R, 0.0]); // line 22
         let azel1 = (60.0 * D2R, 75.0 * D2R); // line 23
         let azel2 = (190.0 * D2R, 3.0 * D2R); // line 24
         let azel3 = (350.0 * D2R, 60.0 * D2R); // line 25
@@ -543,10 +547,10 @@ mod tests {
     /// t_atmos.c:65-96 utest3, `tropmodel`: 6 values, tolerance 1e-8.
     #[test]
     fn utest3_saastamoinen_delay() {
-        let pos1 = [35.0 * D2R, 140.0 * D2R, 100.0]; // line 68
-        let pos2 = [-80.0 * D2R, -170.0 * D2R, 1000.0]; // line 69
-        let pos3 = [-80.0 * D2R, -170.0 * D2R, 100000.0]; // line 70
-        let pos4 = [-80.0 * D2R, -170.0 * D2R, -200.0]; // line 71
+        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]); // line 68
+        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]); // line 69
+        let pos3 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 100000.0]); // line 70
+        let pos4 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, -200.0]); // line 71
         let el1 = 75.0 * D2R; // line 72
         let el2 = 3.0 * D2R; // line 73
         let el3 = -10.0 * D2R; // line 74
@@ -577,16 +581,30 @@ mod tests {
     fn klobuchar_guards() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
         let ion = sample_ion();
-        let pos = [35.0 * D2R, 140.0 * D2R, 100.0];
+        let pos = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]);
         assert!(klobuchar_delay(t, Some(&ion), &pos, 1.0, 75.0 * D2R) > 1.0);
         assert_eq!(klobuchar_delay(t, Some(&ion), &pos, 1.0, 0.0), 0.0);
         assert_eq!(klobuchar_delay(t, Some(&ion), &pos, 1.0, -0.1), 0.0);
         assert_eq!(
-            klobuchar_delay(t, Some(&ion), &[pos[0], pos[1], -2000.0], 1.0, 1.0),
+            klobuchar_delay(
+                t,
+                Some(&ion),
+                &Geodetic::from_raw([pos.latitude_rad(), pos.longitude_rad(), -2000.0]),
+                1.0,
+                1.0
+            ),
             0.0
         );
         // -1000 m is still valid (the C test is `< -1E3`)
-        assert!(klobuchar_delay(t, Some(&ion), &[pos[0], pos[1], -1000.0], 1.0, 1.0) > 1.0);
+        assert!(
+            klobuchar_delay(
+                t,
+                Some(&ion),
+                &Geodetic::from_raw([pos.latitude_rad(), pos.longitude_rad(), -1000.0]),
+                1.0,
+                1.0
+            ) > 1.0
+        );
         assert!(klobuchar_delay(t, Some(&ion), &pos, 1.0, 1e-9) > 1.0);
     }
 
@@ -595,7 +613,7 @@ mod tests {
     #[test]
     fn klobuchar_default_parameters() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
-        let pos = [35.0 * D2R, 140.0 * D2R, 100.0];
+        let pos = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]);
         let zero = Klobuchar {
             alpha: [0.0; 4],
             beta: [0.0; 4],
@@ -631,7 +649,7 @@ mod tests {
             alpha: [-1.0e-6; 4],
             beta: [0.2E+6; 4],
         };
-        let pos = [35.0 * D2R, 140.0 * D2R, 100.0];
+        let pos = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]);
         let d = klobuchar_delay(t, Some(&ion), &pos, 0.0, 90.0 * D2R);
         let want = CLIGHT * 5e-9 * (1.0 + 16.0 * 0.03_f64.powi(3));
         assert!((d - want).abs() < 1e-12, "{d} vs {want}");
@@ -643,24 +661,24 @@ mod tests {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
         let ion = sample_ion();
         for a in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let _ = klobuchar_delay(t, Some(&ion), &[a, a, a], a, a);
-            let _ = klobuchar_delay(t, None, &[0.5, 0.5, 0.0], a, 1.0);
+            let _ = klobuchar_delay(t, Some(&ion), &Geodetic::from_raw([a, a, a]), a, a);
+            let _ = klobuchar_delay(t, None, &Geodetic::from_raw([0.5, 0.5, 0.0]), a, 1.0);
             let _ = klobuchar_delay(
                 t,
                 Some(&Klobuchar {
                     alpha: [a; 4],
                     beta: [a; 4],
                 }),
-                &[0.5, 0.5, 0.0],
+                &Geodetic::from_raw([0.5, 0.5, 0.0]),
                 1.0,
                 1.0,
             );
-            let _ = saastamoinen_delay(&[a, a, a], a, a);
-            let _ = saastamoinen_delay(&[0.5, 0.5, 0.0], 1.0, a);
+            let _ = saastamoinen_delay(&Geodetic::from_raw([a, a, a]), a, a);
+            let _ = saastamoinen_delay(&Geodetic::from_raw([0.5, 0.5, 0.0]), 1.0, a);
         }
         let (nan, inf) = (f64::NAN, f64::INFINITY);
-        let pos = [0.5, 0.5, 0.0];
-        let k = |p: Option<&Klobuchar>, pos: &[f64; 3], az: f64, el: f64| {
+        let pos = Geodetic::from_raw([0.5, 0.5, 0.0]);
+        let k = |p: Option<&Klobuchar>, pos: &Geodetic, az: f64, el: f64| {
             klobuchar_delay(t, p, pos, az, el)
         };
         // night value `CLIGHT * f * 5E-9` for el = 1 rad (C: `src/rtkcmn.c:3705`, `3714`)
@@ -670,8 +688,12 @@ mod tests {
         for az in [nan, inf, f64::NEG_INFINITY] {
             assert!((k(Some(&ion), &pos, az, 1.0) - night).abs() < 1e-12);
         }
-        assert!((k(Some(&ion), &[nan, 0.5, 0.0], 1.0, 1.0) - night).abs() < 1e-12);
-        assert!((k(Some(&ion), &[0.5, nan, 0.0], 1.0, 1.0) - night).abs() < 1e-12);
+        assert!(
+            (k(Some(&ion), &Geodetic::from_raw([nan, 0.5, 0.0]), 1.0, 1.0) - night).abs() < 1e-12
+        );
+        assert!(
+            (k(Some(&ion), &Geodetic::from_raw([0.5, nan, 0.0]), 1.0, 1.0) - night).abs() < 1e-12
+        );
         let nan_alpha = Klobuchar {
             alpha: [nan; 4],
             beta: ion.beta,
@@ -684,22 +706,39 @@ mod tests {
         assert!(k(Some(&nan_alpha), &pos, 1.0, 1.0).is_nan());
         assert!((k(Some(&nan_beta), &pos, 1.0, 1.0) - night).abs() < 1e-12);
         // height: only the guard uses it
-        assert_eq!(k(Some(&ion), &[0.5, 0.5, f64::NEG_INFINITY], 1.0, 1.0), 0.0);
-        assert_eq!(k(Some(&ion), &[0.5, 0.5, nan], 1.0, 1.0), normal);
-        assert_eq!(k(Some(&ion), &[0.5, 0.5, inf], 1.0, 1.0), normal);
+        assert_eq!(
+            k(
+                Some(&ion),
+                &Geodetic::from_raw([0.5, 0.5, f64::NEG_INFINITY]),
+                1.0,
+                1.0
+            ),
+            0.0
+        );
+        assert_eq!(
+            k(Some(&ion), &Geodetic::from_raw([0.5, 0.5, nan]), 1.0, 1.0),
+            normal
+        );
+        assert_eq!(
+            k(Some(&ion), &Geodetic::from_raw([0.5, 0.5, inf]), 1.0, 1.0),
+            normal
+        );
         // elevation
         assert_eq!(k(Some(&ion), &pos, 1.0, f64::NEG_INFINITY), 0.0);
         assert!(!k(Some(&ion), &pos, 1.0, nan).is_finite());
         assert!(!k(Some(&ion), &pos, 1.0, inf).is_finite());
         // Saastamoinen
-        let s = |pos: &[f64; 3], el: f64, h: f64| saastamoinen_delay(pos, el, h);
-        assert_eq!(s(&[0.5, 0.5, inf], 1.0, 0.7), 0.0);
-        assert_eq!(s(&[0.5, 0.5, f64::NEG_INFINITY], 1.0, 0.7), 0.0);
+        let s = |pos: &Geodetic, el: f64, h: f64| saastamoinen_delay(pos, el, h);
+        assert_eq!(s(&Geodetic::from_raw([0.5, 0.5, inf]), 1.0, 0.7), 0.0);
+        assert_eq!(
+            s(&Geodetic::from_raw([0.5, 0.5, f64::NEG_INFINITY]), 1.0, 0.7),
+            0.0
+        );
         assert_eq!(s(&pos, f64::NEG_INFINITY, 0.7), 0.0);
-        assert!(s(&[0.5, 0.5, nan], 1.0, 0.7).is_nan());
+        assert!(s(&Geodetic::from_raw([0.5, 0.5, nan]), 1.0, 0.7).is_nan());
         assert!(s(&pos, nan, 0.7).is_nan());
         assert!(s(&pos, inf, 0.7).is_nan());
-        assert!(s(&[inf, 0.5, 0.0], 1.0, 0.7).is_nan());
+        assert!(s(&Geodetic::from_raw([inf, 0.5, 0.0]), 1.0, 0.7).is_nan());
         assert!(s(&pos, 1.0, nan).is_nan());
     }
 
@@ -709,7 +748,7 @@ mod tests {
     #[test]
     fn klobuchar_period_floor() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
-        let pos = [35.0 * D2R, 140.0 * D2R, 100.0];
+        let pos = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]);
         let alpha = sample_ion().alpha;
         let delay = |beta: [f64; 4]| {
             klobuchar_delay(
@@ -737,7 +776,9 @@ mod tests {
     #[test]
     fn saastamoinen_guards() {
         let lat_lon = [35.0 * D2R, 140.0 * D2R];
-        let at = |h: f64, el: f64| saastamoinen_delay(&[lat_lon[0], lat_lon[1], h], el, 0.7);
+        let at = |h: f64, el: f64| {
+            saastamoinen_delay(&Geodetic::from_raw([lat_lon[0], lat_lon[1], h]), el, 0.7)
+        };
         let el = 45.0 * D2R;
         assert_eq!(at(-101.0, el), 0.0);
         assert_eq!(at(10001.0, el), 0.0);
@@ -752,7 +793,7 @@ mod tests {
     #[test]
     fn saastamoinen_negative_height_uses_sea_level() {
         let el = 30.0 * D2R;
-        let at = |h: f64| saastamoinen_delay(&[0.5, 1.0, h], el, 0.7);
+        let at = |h: f64| saastamoinen_delay(&Geodetic::from_raw([0.5, 1.0, h]), el, 0.7);
         assert_eq!(at(-50.0), at(0.0));
         assert_ne!(at(50.0), at(0.0));
     }
@@ -763,9 +804,9 @@ mod tests {
     fn utest4_niell_mapping() {
         let t1 = cal([2007.0, 1.0, 16.0, 6.0, 0.0, 0.0]); // lines 100, 108
         let t2 = cal([2030.0, 12.0, 31.0, 23.0, 59.0, 59.0]); // lines 100, 108
-        let pos1 = [35.0 * D2R, 140.0 * D2R, 100.0]; // line 101
-        let pos2 = [-80.0 * D2R, -170.0 * D2R, 1000.0]; // line 102
-        let pos3 = [10.0 * D2R, 30.0 * D2R, 0.0]; // line 103
+        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]); // line 101
+        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]); // line 102
+        let pos3 = Geodetic::from_raw([10.0 * D2R, 30.0 * D2R, 0.0]); // line 103
         let el1 = 75.0 * D2R; // line 104
         let el2 = 3.0 * D2R; // line 105
         let el3 = 60.0 * D2R; // line 106
@@ -792,24 +833,24 @@ mod tests {
     #[test]
     fn niell_mapping_zero_cases() {
         let t = cal([2007.0, 1.0, 16.0, 6.0, 0.0, 0.0]);
-        let high = [35.0 * D2R, 140.0 * D2R, 20001.0];
+        let high = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 20001.0]);
         assert_eq!(niell_mapping(t, &high, 75.0 * D2R), (0.0, 0.0));
-        let low = [35.0 * D2R, 140.0 * D2R, -1000.5];
+        let low = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, -1000.5]);
         assert_eq!(niell_mapping(t, &low, 75.0 * D2R), (0.0, 0.0));
-        let pos = [35.0 * D2R, 140.0 * D2R, 100.0];
+        let pos = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]);
         assert_eq!(niell_mapping(t, &pos, 0.0), (0.0, 0.0));
         assert_eq!(niell_mapping(t, &pos, -0.1), (0.0, 0.0));
-        let edge = [35.0 * D2R, 140.0 * D2R, 20000.0];
+        let edge = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 20000.0]);
         let (dry, wet) = niell_mapping(t, &edge, 75.0 * D2R);
         assert!(dry > 1.0 && wet > 1.0);
         // NaN input, as the rustdoc says
-        let nan_height = [35.0 * D2R, 140.0 * D2R, f64::NAN];
+        let nan_height = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, f64::NAN]);
         let (dry, wet) = niell_mapping(t, &nan_height, 75.0 * D2R);
         assert!(dry.is_nan() && wet.is_finite());
         let (dry, wet) = niell_mapping(t, &pos, f64::NAN);
         assert!(dry.is_nan() && wet.is_nan());
         assert_eq!(
-            niell_mapping(t, &[0.0, 0.0, f64::INFINITY], 1.0),
+            niell_mapping(t, &Geodetic::from_raw([0.0, 0.0, f64::INFINITY]), 1.0),
             (0.0, 0.0)
         );
     }
@@ -820,7 +861,7 @@ mod tests {
     fn ionospheric_mapping_is_one_at_and_above_the_ionosphere_height() {
         for height in [HION, HION + 1000.0] {
             for elevation in [0.0, 0.5] {
-                let pos = [35.0 * D2R, 135.0 * D2R, height];
+                let pos = Geodetic::from_raw([35.0 * D2R, 135.0 * D2R, height]);
                 assert_eq!(ionospheric_mapping(&pos, elevation), 1.0);
             }
         }
@@ -831,7 +872,7 @@ mod tests {
     #[test]
     fn ionospheric_mapping_is_one_at_the_zenith() {
         for height in [0.0, 100.0] {
-            let pos = [35.0 * D2R, 135.0 * D2R, height];
+            let pos = Geodetic::from_raw([35.0 * D2R, 135.0 * D2R, height]);
             assert_eq!(ionospheric_mapping(&pos, FRAC_PI_2), 1.0);
         }
     }
@@ -847,7 +888,7 @@ mod tests {
             (-50.0, 0.25),
             (1000.0, 1.2),
         ] {
-            let pos = [35.0 * D2R, 135.0 * D2R, height];
+            let pos = Geodetic::from_raw([35.0 * D2R, 135.0 * D2R, height]);
             let r = (RE_WGS84 + height) / (RE_WGS84 + HION);
             let s = r * math::cos(elevation);
             let want = 1.0 / math::sqrt(1.0 - s * s);
@@ -864,7 +905,7 @@ mod tests {
     /// `-inf` height, and below `HION` an elevation that is NaN or infinite, give NaN.
     #[test]
     fn ionospheric_mapping_with_input_that_is_not_finite() {
-        let pos = |height: f64| [35.0 * D2R, 135.0 * D2R, height];
+        let pos = |height: f64| Geodetic::from_raw([35.0 * D2R, 135.0 * D2R, height]);
         for elevation in [0.0, 0.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(ionospheric_mapping(&pos(f64::INFINITY), elevation), 1.0);
         }
