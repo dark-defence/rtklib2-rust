@@ -2291,12 +2291,13 @@ fn panic_in_state_after_the_stop_gives_the_panic_status() {
 
 #[test]
 fn blocks_read_at_the_stop_are_counted() {
-    // The input and the read back of output 1 wait in `read` on one gate, each with
-    // two blocks to give. The stop flag is set, then the gate opens: each read gives
-    // a block after the stop, and no thread reads again. A block that a thread reads
-    // after the stop is not written (KD-SV4), and it is in the counts of every
-    // stream that it goes to. C does not write an input block that it reads after
-    // the stop either (`src/streamsvr.c` line 507).
+    // The input and the read back of output 1 wait in `read` on one gate, each
+    // with two blocks to give. The stop flag is set, then the gate opens: each
+    // read gives a block after the stop, and no thread reads again. A block that a
+    // thread reads after the stop is not written (KD-SV4 of `crate::server`), and
+    // it is in the counts of every stream that it goes to. C does not write an
+    // input block that it reads after the stop either (`src/streamsvr.c` line
+    // 507).
     let gate = Gate::closed();
     let (mut input, input_probe) = test_stream();
     input.read_gate = Some(Arc::clone(&gate));
@@ -2515,8 +2516,9 @@ fn replay_run_relays_the_log() {
     assert_eq!(std::fs::read(dir.0.join("out.ubx")).expect("output"), log);
 }
 
-// A replay with a short or a bad header opens no output (KD-S11): the open of the
-// input fails first, with the name of the time tag file.
+// A replay with a short or a bad header opens no output (KD-S11 of
+// `crate::stream`): the open of the input fails first, with the name of the time
+// tag file.
 #[test]
 fn bad_replay_header_opens_no_output() {
     let dir = fresh("replay-bad");
