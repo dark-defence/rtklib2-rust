@@ -8,8 +8,9 @@
 //! document and of the C reader.
 
 use super::{
-    FIRST_VERSION_3, LAST_VERSION, Line, Lines, field, file_type_letter, header_label, is_blank,
-    label_has, parse_number, parse_satellite, parse_time, parse_version_line_up_to, system_letter,
+    FIRST_VERSION_3, GLONASS_UNKNOWN_DELAY, LAST_VERSION, Line, Lines, field, file_type_letter,
+    header_label, is_blank, label_has, parse_number, parse_satellite, parse_time,
+    parse_version_line_up_to, system_letter,
 };
 use crate::Error;
 use rtklib2_core::atmos::Klobuchar;
@@ -379,7 +380,8 @@ enum Decoded {
 /// is used; `iode` is the number of the 15 minute interval in Moscow time; `taun` is minus
 /// value 0; position, velocity and acceleration are in m; `svh` is value 6, and for
 /// RINEX 3.05 `svh` also holds value 18 shifted by 1 bit, `flags`, `dtaun` and `sva`
-/// are values 15, 16 and 17 (they are `None` for an older file). A channel above 128 is
+/// are values 15, 16 and 17 (they are `None` for an older file). Unknown `dtaun` is also
+/// `None` (KD-GL1 below). Known zero stays `Some(0.0)`. A channel above 128 is
 /// reduced by 256 (some receivers write a negative channel as 256 more); a channel
 /// outside -7 to 13 stays in the record, as in C, which only writes a trace line
 /// (`MINFREQ_GLO` and `MAXFREQ_GLO`, `src/rinex.c:129-130` and `:1361-1363`).
@@ -394,6 +396,11 @@ enum Decoded {
 ///
 /// # Known differences from C
 ///
+/// - KD-GL1: RINEX 3.05 unknown GLONASS L1/L2 delay marker `.999999999999E+09` becomes
+///   `None` (Table A10, pp. 73-74, footnote 3). RTKLIB-EX 2.5.1 at commit 62d4677 reads
+///   it as seconds (`src/rinex.c:1352-1357`). Those readers can spoil single-frequency
+///   positioning. First-record delay enters `gettgd` and `prange`
+///   (`src/pntpos.c:82-86`, `:168-171`). No known delay means no delay correction here.
 /// - D9: a RINEX 4 file and a version in the gap between 2.99 and 3.00 give an error (see
 ///   "Header").
 /// - D11: see [`Navigation::new`]. On the mixed RINEX 3.04 file of one day in `testdata/rinex` of
@@ -973,7 +980,8 @@ fn decode_geph(
     let (mut sva, mut flags, mut dtaun) = (None, None, None);
     if version >= GLONASS_LONG_VERSION {
         flags = Some(values.int(STATUS_FLAGS)?);
-        dtaun = Some(value(DTAUN));
+        let delay = value(DTAUN);
+        dtaun = (delay != GLONASS_UNKNOWN_DELAY).then_some(delay);
         sva = Some(values.int(ACCURACY)?);
         // C: `svh |= ((int)data[18]) << 1`; a negative value is an error here.
         svh |= u32::try_from(values.int(EXTENDED_HEALTH)?)

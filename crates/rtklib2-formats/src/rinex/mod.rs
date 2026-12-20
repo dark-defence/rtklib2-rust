@@ -53,6 +53,10 @@ const VERSION_WIDTH: usize = 9;
 /// [`Error::UnsupportedVersion`] for it (known difference D9).
 pub(crate) const FIRST_VERSION_3: f64 = 3.0;
 
+/// Marker `.999999999999E+09` for unknown GLONASS L1/L2 delay (s), RINEX 3.05 Table A10,
+/// pp. 73-74, footnote 3. Shared by navigation reader and writer.
+const GLONASS_UNKNOWN_DELAY: f64 = 999_999_999.999;
+
 /// Column of the file type letter. C: `*type=buff[20]`, `src/rinex.c:693`.
 const FILE_TYPE_COLUMN: usize = 20;
 
