@@ -571,6 +571,12 @@ def build_messages(data, packages, program, target, target_dir):
     return executable, compiled, generated, links
 
 
+def release_options(program, target):
+    if program == "rtklib2-gui" and target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+        return ["--config", "profile.release.lto=true"]
+    return []
+
+
 def build_program(program, binary, target, scratch, catalog, checksums, offline=False, root=ROOT, replacement=None):
     directory = (scratch / program).resolve()
     require(not directory.exists(), "build folder already exists")
@@ -599,7 +605,8 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
         else:
             require(package["version"] == VERSION and Path(package["manifest_path"]).is_relative_to(root),
                     "wrong project package identity")
-    args = [*base, "build", *locked, "--release", "--target", target, "-p", program,
+    options = release_options(program, target)
+    args = [*base, "build", *options, *locked, "--release", "--target", target, "-p", program,
             "--bin", binary, "--message-format=json"]
     result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=BUILD_TIMEOUT_SECONDS)
     (directory / "cargo.jsonl").write_bytes(result.stdout)
@@ -612,7 +619,7 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     return dict(data=data, compiled=compiled, generated=generated, links=links, material=material,
                 packages={f"{p['name']}@{p['version']}": p for p in inputs}, executable=executable,
                 report=dict(package=program, binary=executable.name, bytes=len(data), sha256=sha256(data),
-                            header=header, native_libraries=native_libraries(data, target)))
+                            header=header, native_libraries=native_libraries(data, target), build_options=options))
 
 
 def patch_flags(directory):
@@ -672,6 +679,8 @@ def checked_linux_protocols(build, catalog, observation):
 
 
 def clean_relink(scratch, head, target, first, catalog, checksums):
+    options = release_options("rtklib2-gui", target)
+    require(first["report"]["build_options"] == options, "original Linux GUI build options differ")
     source = scratch / "relink-source"
     command(["git", "clone", "--quiet", "--shared", "--no-checkout", str(ROOT), str(source)])
     command(["git", "checkout", "--quiet", "--detach", head], cwd=source)
@@ -686,6 +695,7 @@ def clean_relink(scratch, head, target, first, catalog, checksums):
     build.mkdir()
     second = build_program("rtklib2-gui", "rtklib2-gui", target, build, catalog, checksums, offline=True,
                            root=source, replacement=dict(root=dependency, package=package))
+    require(second["report"]["build_options"] == options, "relink Linux GUI build options differ")
     observation = emit_protocol_diagnostics(second, catalog, target, "relinked-before-acceptance")
     second["report"]["linux_protocols"] = checked_linux_protocols(second, catalog, observation)
     require(second["compiled"] == first["compiled"], "relink build inputs or features differ")
@@ -699,6 +709,7 @@ def clean_relink(scratch, head, target, first, catalog, checksums):
                 dependency="wayland-protocols-plasma@0.3.12", replacement="same verified source bytes",
                 original_lock_sha256=sha256(original), replacement_lock_sha256=sha256(changed),
                 original_program_sha256=first["report"]["sha256"], rebuilt_program_sha256=second["report"]["sha256"],
+                original_build_options=first["report"]["build_options"], rebuilt_build_options=second["report"]["build_options"],
                 interfaces=interfaces, protocols=second["report"]["linux_protocols"],
                 startup="rtklib2-gui --version", result="PASS")
 
@@ -739,6 +750,7 @@ def distribute(output, target, report, notices, programs):
 
 
 def rebuild_text(head, release, target):
+    options = " ".join(release_options("rtklib2-gui", target))
     return f"""Linux GUI source and relink
 
 Project source: https://github.com/dark-defence/rtklib2-rust/tree/{head}
@@ -758,7 +770,7 @@ cd rtklib2-rust
 git checkout --detach {head}
 rustup toolchain install {release} --profile minimal
 cargo +{release} fetch --locked --target {target}
-cargo +{release} build --locked --release --target {target} -p rtklib2-gui
+cargo +{release} build {options} --locked --release --target {target} -p rtklib2-gui --bin rtklib2-gui --message-format=json
 cargo +{release} metadata --locked --offline --format-version 1 --filter-platform {target} > metadata.json
 python3 - <<'PY'
 import json, pathlib, shutil
@@ -785,7 +797,7 @@ Only the source and checksum lines of wayland-protocols-plasma should leave the
 lock file. Names, versions, features and all other packages must stay the same.
 Use a fresh output folder to compile and relink the changed source:
 
-CARGO_TARGET_DIR=relink-target cargo +{release} --config 'patch.crates-io.wayland-protocols-plasma.path="local-deps/wayland-protocols-plasma"' build --locked --offline --release --target {target} -p rtklib2-gui
+CARGO_TARGET_DIR=relink-target cargo +{release} --config 'patch.crates-io.wayland-protocols-plasma.path="local-deps/wayland-protocols-plasma"' build {options} --locked --offline --release --target {target} -p rtklib2-gui --bin rtklib2-gui --message-format=json
 ./relink-target/{target}/release/rtklib2-gui --version
 
 Run without --version on a Linux desktop to open the GUI. No receiver needed.

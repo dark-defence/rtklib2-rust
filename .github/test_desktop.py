@@ -4,6 +4,7 @@ import io
 import copy
 from contextlib import redirect_stdout
 import hashlib
+import shlex
 import struct
 from pathlib import Path
 import tempfile
@@ -315,6 +316,111 @@ class LinuxPackagingTests(unittest.TestCase):
                                                     path="extra.xml", interfaces=[dict(name=extra, nul_count=1)]))
                 with self.assertRaisesRegex(ValueError, "unexpected Plasma"):
                     desktop.checked_linux_protocols(build, catalog, observation)
+
+    def test_fixed_build_options_for_all_programs_and_targets(self):
+        for target in desktop.TARGETS:
+            for program, binary in [("rtklib2-cli", "rtklib2"), ("rtklib2-gui", "rtklib2-gui")]:
+                linux_gui = "linux" in target and program == "rtklib2-gui"
+                for replace in ([False, True] if linux_gui else [False]):
+                    with self.subTest(target=target, program=program, replacement=replace), tempfile.TemporaryDirectory() as folder:
+                        root = Path(folder)
+                        scratch = root / "scratch"
+                        scratch.mkdir()
+                        dependency = root / "local-deps/wayland-protocols-plasma"
+                        packages = [dict(id="program", name=program, version="0.1.0", source=None,
+                                         manifest_path=str(root / "Cargo.toml"))]
+                        replacement, patch = None, []
+                        tree = f"{program} v0.1.0\n"
+                        if replace:
+                            packages.append(dict(id="plasma", name="wayland-protocols-plasma", version="0.3.12",
+                                                 source=None, manifest_path=str(dependency / "Cargo.toml")))
+                            replacement = dict(root=dependency, package=dict(source=desktop.REGISTRY))
+                            patch = ["--config", "patch.crates-io.wayland-protocols-plasma.path=" + desktop.json.dumps(dependency.as_posix())]
+                            tree += "wayland-protocols-plasma v0.3.12\n"
+                        compiled = {f"{p['name']}@{p['version']}": [] for p in packages}
+                        options = ["--config", "profile.release.lto=true"] if linux_gui else []
+                        responses = [desktop.subprocess.CompletedProcess([], 0, stdout=desktop.json_bytes(dict(packages=packages))),
+                                     desktop.subprocess.CompletedProcess([], 0, stdout=tree.encode())]
+                        executable = scratch / program / "target" / target / "release" / binary
+                        with mock.patch("desktop.command", side_effect=responses) as commands, \
+                             mock.patch("desktop.package_material", return_value={}) as material, \
+                             mock.patch("desktop.subprocess.run", return_value=desktop.subprocess.CompletedProcess([], 0, b"messages", b"")) as run, \
+                             mock.patch("desktop.build_messages", return_value=(executable, compiled, [], [])), \
+                             mock.patch("desktop.regular_bytes", return_value=b"program"), \
+                             mock.patch("desktop.executable_header", return_value="fixture"), \
+                             mock.patch("desktop.native_libraries", return_value=[]):
+                            result = desktop.build_program(program, binary, target, scratch,
+                                       dict(packages={"wayland-protocols-plasma@0.3.12": {}}), {},
+                                       offline=replace, root=root, replacement=replacement)
+                        locked = ["--locked", *(["--offline"] if replace else [])]
+                        expected = ["cargo", "+stable", *patch, "build", *options, *locked, "--release", "--target", target,
+                                    "-p", program, "--bin", binary, "--message-format=json"]
+                        self.assertEqual(run.call_args.args[0], expected)
+                        self.assertEqual(result["report"]["build_options"], options)
+                        self.assertEqual(commands.call_count, 2)
+                        if replace:
+                            self.assertEqual(material.call_args.kwargs["source_root"], dependency)
+
+    def test_rebuild_commands_keep_the_fixed_linux_options(self):
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]:
+            text = desktop.rebuild_text("a" * 40, "1.100.1", target).decode()
+            commands = [shlex.split(line) for line in text.splitlines()
+                        if line.startswith(("cargo ", "CARGO_TARGET_DIR=")) and " build " in line]
+            base = ["cargo", "+1.100.1"]
+            tail = ["--release", "--target", target, "-p", "rtklib2-gui", "--bin", "rtklib2-gui", "--message-format=json"]
+            self.assertEqual(commands, [[*base, "build", "--config", "profile.release.lto=true", "--locked", *tail],
+                ["CARGO_TARGET_DIR=relink-target", *base, "--config",
+                 'patch.crates-io.wayland-protocols-plasma.path="local-deps/wayland-protocols-plasma"',
+                 "build", "--config", "profile.release.lto=true", "--locked", "--offline", *tail]])
+
+    def test_release_environment_overrides_still_fail(self):
+        for key in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO"]:
+            with mock.patch.dict(desktop.os.environ, {key: "false"}, clear=True), \
+                 mock.patch("desktop.source_head"), mock.patch("desktop.build_program") as build:
+                with self.assertRaisesRegex(ValueError, "unexpected release overrides"):
+                    desktop.run_build(desktop.argparse.Namespace(ci=False, head="a" * 40))
+                build.assert_not_called()
+
+    def test_relink_rejects_differing_build_options(self):
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]:
+            for wrong in [None, "original", "relink"]:
+                with self.subTest(target=target, wrong=wrong), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    scratch, dependency = root / "scratch", root / "registry"
+                    scratch.mkdir()
+                    dependency.mkdir()
+                    (dependency / "Cargo.toml").write_text("fixture")
+                    lock = ('version = 4\n[[package]]\nname = "wayland-protocols-plasma"\nversion = "0.3.12"\n'
+                            f'source = "{desktop.REGISTRY}"\nchecksum = "hash"\n').encode()
+                    (root / "Cargo.lock").write_bytes(lock)
+                    source = scratch / "relink-source"
+
+                    def command(args, **kwargs):
+                        if args[:2] == ["git", "clone"]:
+                            source.mkdir()
+                            (source / "Cargo.lock").write_bytes(lock)
+                        output = b"Cargo.lock" if args[:2] == ["git", "diff"] else b"rtklib2-gui 0.1.0\n"
+                        return desktop.subprocess.CompletedProcess(args, 0, stdout=output)
+
+                    options = ["--config", "profile.release.lto=true"]
+                    protocols = dict(interfaces=self.interfaces)
+                    first = dict(packages={"wayland-protocols-plasma@0.3.12": dict(manifest_path=str(dependency / "Cargo.toml"))},
+                                 compiled={}, report=dict(build_options=[] if wrong == "original" else options,
+                                 sha256="original", linux_protocols=protocols))
+                    second = dict(compiled={}, data=b"", executable=root / "program",
+                                  report=dict(build_options=[] if wrong == "relink" else options, sha256="relinked"))
+                    with mock.patch("desktop.ROOT", root), mock.patch("desktop.command", side_effect=command), \
+                         mock.patch("desktop.build_program", return_value=second) as build, \
+                         mock.patch("desktop.emit_protocol_diagnostics", return_value={}), \
+                         mock.patch("desktop.checked_linux_protocols", return_value=protocols):
+                        if wrong:
+                            with self.assertRaisesRegex(ValueError, "build options differ"):
+                                desktop.clean_relink(scratch, "a" * 40, target, first, {}, {})
+                            self.assertEqual(build.call_count, 0 if wrong == "original" else 1)
+                        else:
+                            report = desktop.clean_relink(scratch, "a" * 40, target, first, {}, {})
+                            self.assertEqual(report["original_build_options"], options)
+                            self.assertEqual(report["rebuilt_build_options"], options)
 
 
 class SourceTests(unittest.TestCase):
