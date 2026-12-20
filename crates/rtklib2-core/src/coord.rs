@@ -9,6 +9,52 @@
 //! Checked constructors reject non-finite components and invalid finite angles. Raw
 //! construction keeps exact values. Transforms do no validation: non-finite input
 //! can give non-finite or meaningless results. No function panics.
+//!
+//! Checked input and typed results pass directly between functions. At latitude and
+//! longitude zero, east is ECEF y, north is ECEF z and up is ECEF x:
+//!
+//! ```
+//! use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, geodetic_to_ecef};
+//! let pos = Geodetic::try_new(0.0, 0.0, -12.75)?;
+//! let ecef = geodetic_to_ecef(&pos);
+//! assert!(ecef.x_m().is_finite());
+//! let direction = EcefVector::try_new(0.3, 0.4, 0.5)?;
+//! let local = ecef_to_enu(&pos, &direction);
+//! assert_eq!(local.into_array(), [0.4, 0.5, 0.3]);
+//! # Ok::<(), rtklib2_core::Error>(())
+//! ```
+//!
+//! Geodetic positions cannot stand in for Cartesian positions:
+//!
+//! ```compile_fail,E0308
+//! use rtklib2_core::coord::{Geodetic, ecef_to_geodetic};
+//! let pos = Geodetic::from_raw([0.0; 3]);
+//! ecef_to_geodetic(&pos);
+//! ```
+//!
+//! A vector cannot stand in for a position, even in the same frame:
+//!
+//! ```compile_fail,E0308
+//! use rtklib2_core::coord::{EcefVector, ecef_to_geodetic};
+//! let vector = EcefVector::from_raw([1.0; 3]);
+//! ecef_to_geodetic(&vector);
+//! ```
+//!
+//! Local and Earth-fixed vector frames cannot mix:
+//!
+//! ```compile_fail,E0308
+//! use rtklib2_core::coord::{EnuVector, Geodetic, ecef_to_enu};
+//! let pos = Geodetic::from_raw([0.0; 3]);
+//! let local = EnuVector::from_raw([1.0; 3]);
+//! ecef_to_enu(&pos, &local);
+//! ```
+//!
+//! Array transfer is explicit, through checked construction or `from_raw`:
+//!
+//! ```compile_fail,E0308
+//! use rtklib2_core::coord::geodetic_to_ecef;
+//! geodetic_to_ecef(&[0.0; 3]);
+//! ```
 
 use crate::Error;
 use crate::consts::{FE_WGS84, RE_WGS84};
@@ -205,8 +251,8 @@ impl EnuVector {
         Self::try_from([east, north, up])
     }
 
-    /// Marks raw east, north, up components without checks. Invalid values can stay invalid.
-    /// Use checked construction when finite components are required.
+    /// Marks raw east, north, up components without checks. Invalid values can stay
+    /// invalid. Use checked construction when finite components are required.
     pub const fn from_raw(components: [f64; 3]) -> Self {
         Self(components)
     }
