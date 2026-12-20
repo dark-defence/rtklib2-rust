@@ -33,6 +33,9 @@ mod position;
 #[path = "properties/rinex_obs.rs"]
 mod rinex_obs;
 
+#[path = "properties/rinex_nav.rs"]
+mod rinex_nav;
+
 use rtklib2_formats::rtcm3::Rtcm3Frame;
 
 fn field_units(value: f64, step: f64) -> i64 {
