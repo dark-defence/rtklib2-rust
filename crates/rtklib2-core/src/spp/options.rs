@@ -31,18 +31,23 @@ pub struct SppOptions {
     /// `pntpos` (`src/postpos.c:457-461`); the default of `rnx2rtkp` is
     /// `SYS_GPS|SYS_GLO|SYS_GAL|SYS_CMP` (`app/consapp/rnx2rtkp/rnx2rtkp.c:195-197`). The
     /// order and repeated entries have no meaning. With `System::Sbas` an SBAS satellite is used
-    /// when the store holds an SBAS record for its time (see [`Navigation::select_sbas`](crate::ephemeris::Navigation::select_sbas)): its
+    /// when the store holds an SBAS record for its time (see [`Navigation::select_sbas`]): its
     /// pseudorange has no group delay (C `prange`, `src/pntpos.c:190`) and it uses the receiver
     /// clock of GPS (C `rescode`, `src/pntpos.c:351`). Without GPS in the list the clock of GPS
-    /// is not estimated: see [`Solution::time_offsets`](crate::spp::Solution::time_offsets).
+    /// is not estimated: see [`Solution::time_offsets`].
+    ///
+    /// [`Navigation::select_sbas`]: crate::ephemeris::Navigation::select_sbas
+    /// [`Solution::time_offsets`]: crate::spp::Solution::time_offsets
     pub systems: Vec<System>,
     /// Receiver autonomous integrity monitoring, fault detection and exclusion (the C option
     /// `pos1-posopt5`, `posopt[4]`). Default: `false`, as in C.
     ///
     /// It runs only when the first solve of an epoch fails and the epoch has 6 or more
     /// records of [`SppOptions::systems`] (records without a satellite state count): see
-    /// [`Spp::solve`](crate::spp::Spp::solve). A large chi-square value does not start it (C: the fork only writes
+    /// [`Spp::solve`]. A large chi-square value does not start it (C: the fork only writes
     /// a warning, `src/pntpos.c:382-385`).
+    ///
+    /// [`Spp::solve`]: crate::spp::Spp::solve
     pub raim: bool,
 }
 
