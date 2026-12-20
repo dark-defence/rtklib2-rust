@@ -367,6 +367,7 @@ mod tests {
     use rtklib2_core::signal::Code;
     use rtklib2_formats::raw::RawDecoder;
     use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
+    use rtklib2_formats::ubx::nav_time::{NavSol, NavTimeGps};
     use rtklib2_formats::ubx::rawx::Rawx;
     use rtklib2_formats::ubx::rxm_raw::RxmRaw;
     use rtklib2_formats::ubx::rxm_sfrb::RxmSfrb;
@@ -874,6 +875,112 @@ mod tests {
                 satellite: record.satellite,
             },
         );
+    }
+
+    #[test]
+    fn nav_time_without_observations_keeps_uploads_until_capacity() {
+        // Full payload lengths of the `rtklib2_formats::ubx::nav_time` protocol tests.
+        const NAV_SOL_LEN: usize = 52;
+        const NAV_TIMEGPS_LEN: usize = 16;
+        // Time masks and milliseconds per second: src/rcv/ublox.c:562-563,581-582.
+        const NAV_SOL_TIME: u8 = 0x0C;
+        const NAV_TIMEGPS_TIME: u8 = 0x03;
+        const MS_PER_SECOND: f64 = 1e3;
+        let (mut prefix, record) = capacity_prefix();
+        prefix.retain(|frame| {
+            frame.decode::<RxmSfrb>().is_some_and(|message| {
+                message.is_ok_and(|message| message.satellite() == Some(record.satellite))
+            })
+        });
+        assert!(prefix.len() > 2 && prefix.len() < EARLY_SUBFRAME_LIMIT);
+        let (week, tow) = record.toe.to_gps_week();
+        // Made-up time two weeks later: even all prefilled records are old by then.
+        // No observation is supplied, so none may expire from this time alone.
+        let time = Time::from_gps_week(week + 2, tow).unwrap();
+        let retained = full_session(&record).navigation().ephemerides().to_vec();
+        assert_eq!(retained.len(), HISTORY_LIMIT);
+        assert!(retained.iter().all(|held| time - held.toe > GPS_WINDOW));
+        for (class, id, len, flags) in [
+            (NavSol::CLASS, NavSol::ID, NAV_SOL_LEN, NAV_SOL_TIME),
+            (
+                NavTimeGps::CLASS,
+                NavTimeGps::ID,
+                NAV_TIMEGPS_LEN,
+                NAV_TIMEGPS_TIME,
+            ),
+        ] {
+            // C offsets: iTOW U4, fTOW I4, week U2, unused byte, flags at 11
+            // (src/rcv/ublox.c:559-564,578-583). Only time fields are set.
+            let mut payload = Vec::from(((tow * MS_PER_SECOND) as u32).to_le_bytes());
+            payload.extend(0_i32.to_le_bytes());
+            payload.extend(u16::try_from(week + 2).unwrap().to_le_bytes());
+            payload.extend([0, flags]);
+            payload.resize(len, 0);
+            let seed = Frame::new(class, id, payload).unwrap();
+            for at in [1, prefix.len() - 1] {
+                let mut frames = prefix.clone();
+                frames.insert(at, seed.clone());
+                let bytes: Vec<_> = frames.iter().flat_map(Frame::to_bytes).collect();
+                let pieces = PIECE_SIZES.into_iter().chain([bytes.len()]).map(Some);
+                for piece in core::iter::once(None).chain(pieces) {
+                    let mut session = UbxSppSession::new(SppOptions::default());
+                    let mut events = Vec::new();
+                    if let Some(piece) = piece {
+                        for bytes in bytes.chunks(piece) {
+                            session.push_bytes(bytes, &mut events);
+                        }
+                    } else {
+                        for frame in &frames {
+                            session.push_frame(frame, &mut events);
+                        }
+                    }
+                    assert_eq!(session.stopped(), None);
+                    assert_eq!(
+                        session.navigation().ephemerides(),
+                        std::slice::from_ref(&record)
+                    );
+                    assert!(epoch_results(&events).is_empty());
+                    assert_eq!(
+                        events
+                            .iter()
+                            .filter(|event| matches!(
+                                event, SessionEvent::Ephemeris { satellite }
+                                    if *satellite == record.satellite
+                            ))
+                            .count(),
+                        1
+                    );
+                    let mut stats = SessionStats::default();
+                    if piece.is_some() {
+                        stats.reader.frames = frames.len() as u64;
+                    }
+                    assert_eq!(session.stats(), stats);
+                }
+                let before_stop = frames.len();
+                frames.push(rawx_frame_bad_length());
+                let events = terminal_paths(
+                    || full_session(&record),
+                    &frames,
+                    before_stop,
+                    LiveNavigationError::HistoryFull {
+                        satellite: record.satellite,
+                    },
+                );
+                assert!(epoch_results(&events).is_empty());
+                assert!(
+                    !events
+                        .iter()
+                        .any(|event| matches!(event, SessionEvent::Ephemeris { .. }))
+                );
+                let mut session = full_session(&record);
+                for frame in &frames {
+                    session.push_frame(frame, &mut Vec::new());
+                }
+                assert_eq!(session.navigation().ephemerides(), retained);
+                assert!(session.navigation().glonass_ephemerides().is_empty());
+                assert!(session.navigation().sbas_ephemerides().is_empty());
+            }
+        }
     }
 
     #[test]
