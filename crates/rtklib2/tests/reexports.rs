@@ -4,6 +4,46 @@
 use rtklib2::stream::stream::ByteStream;
 
 #[test]
+fn coordinate_types_and_functions() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::atmos::{
+        Klobuchar, ionospheric_mapping, klobuchar_delay, niell_mapping, saastamoinen_delay,
+    };
+    use rtklib2::coord::{
+        EcefPosition, EcefVector, EnuVector, Geodetic, covariance_to_ecef, covariance_to_enu,
+        ecef_to_enu, ecef_to_geodetic, enu_rotation, geodetic_to_ecef,
+    };
+    use rtklib2::geometry::{azimuth_elevation, geometric_distance};
+    use rtklib2::time::Time;
+
+    let _: fn(&EcefPosition) -> Geodetic = ecef_to_geodetic;
+    let _: fn(&Geodetic) -> EcefPosition = geodetic_to_ecef;
+    let _: fn(&Geodetic) -> [[f64; 3]; 3] = enu_rotation;
+    type Covariance = [[f64; 3]; 3];
+    let _: fn(&Geodetic, &Covariance) -> Covariance = covariance_to_enu;
+    let _: fn(&Geodetic, &Covariance) -> Covariance = covariance_to_ecef;
+    let _: fn(&Geodetic, &EcefVector) -> EnuVector = ecef_to_enu;
+    let _: fn(&EcefPosition, &EcefPosition) -> Option<(f64, EcefVector)> = geometric_distance;
+    let _: fn(&Geodetic, &EcefVector) -> (f64, f64) = azimuth_elevation;
+    let _: fn(Time, Option<&Klobuchar>, &Geodetic, f64, f64) -> f64 = klobuchar_delay;
+    let _: fn(&Geodetic, f64, f64) -> f64 = saastamoinen_delay;
+    let _: fn(Time, &Geodetic, f64) -> (f64, f64) = niell_mapping;
+    let _: fn(&Geodetic, f64) -> f64 = ionospheric_mapping;
+
+    // Exact local axes at zero latitude and longitude.
+    let pos = Geodetic::try_new(0.0, 0.0, -5.0)?;
+    let receiver = geodetic_to_ecef(&pos);
+    let converted = ecef_to_geodetic(&receiver);
+    let vector = EcefVector::try_from([1.0, 2.0, 3.0])?;
+    let local: EnuVector = ecef_to_enu(&converted, &vector);
+    assert_eq!(local.into_array(), [2.0, 3.0, 1.0]);
+    assert_eq!(
+        Geodetic::try_new(core::f64::consts::PI, 0.0, 0.0),
+        Err(rtklib2::CoreError::InvalidCoordinate)
+    );
+    Ok(())
+}
+
+#[test]
 fn format_modules() -> Result<(), Box<dyn std::error::Error>> {
     rtklib2::convert::options::InputFormat::Ubx.check_receiver_options("-MULTICODE")?;
     let mut values = rtklib2::keywords::KeywordValues::default();

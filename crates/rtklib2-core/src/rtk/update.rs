@@ -48,7 +48,7 @@ use super::slip::{
 use super::state::{ObsRecord, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
 use crate::consts::{CLIGHT, RE_WGS84};
-use crate::coord::{covariance_to_ecef, ecef_to_geodetic, norm, sum_products};
+use crate::coord::{EcefPosition, covariance_to_ecef, ecef_to_geodetic, norm, sum_products};
 use crate::ephemeris::Navigation;
 use crate::sat::Satellite;
 use alloc::vec::Vec;
@@ -289,7 +289,7 @@ pub(super) fn update_position(
         [0.0, q_horizontal, 0.0],
         [0.0, 0.0, q_vertical],
     ];
-    let pos = ecef_to_geodetic(&position(states));
+    let pos = ecef_to_geodetic(&EcefPosition::from_raw(position(states)));
     let qv = covariance_to_ecef(&pos, &q);
     for (i, row) in qv.iter().enumerate() {
         for (j, noise) in row.iter().enumerate() {

@@ -28,7 +28,7 @@
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
-use rtklib2_core::coord::{ecef_to_enu, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, geodetic_to_ecef};
 
 /// The key of the latitude line of the site file.
 pub const LATITUDE_KEY: &str = "latitude_deg";
@@ -136,18 +136,18 @@ pub struct PositionError {
 /// `crates/rtklib2-gui/src/history.rs`: that item is `pub(crate)` in a program crate and a
 /// test of this crate cannot call it.
 pub fn position_error(point: &SitePoint, position: &[f64; 3]) -> PositionError {
-    let geodetic = [
+    let geodetic = Geodetic::from_raw([
         point.latitude_deg.to_radians(),
         point.longitude_deg.to_radians(),
         point.height_m,
-    ];
-    let truth = geodetic_to_ecef(&geodetic);
+    ]);
+    let truth = geodetic_to_ecef(&geodetic).into_array();
     let difference = [
         position[0] - truth[0],
         position[1] - truth[1],
         position[2] - truth[2],
     ];
-    let [east, north, up] = ecef_to_enu(&geodetic, &difference);
+    let [east, north, up] = ecef_to_enu(&geodetic, &EcefVector::from_raw(difference)).into_array();
     PositionError {
         horizontal_m: east.hypot(north),
         vertical_m: up.abs(),

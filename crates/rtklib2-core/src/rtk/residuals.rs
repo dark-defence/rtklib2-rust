@@ -46,7 +46,7 @@ use super::{
 };
 use crate::atmos::{niell_mapping, saastamoinen_delay};
 use crate::consts::CLIGHT;
-use crate::coord::{ecef_to_geodetic, norm};
+use crate::coord::{EcefPosition, Geodetic, ecef_to_geodetic, norm};
 use crate::ephemeris::{Navigation, SatState};
 use crate::error::Error;
 use crate::geometry::{azimuth_elevation, geometric_distance};
@@ -183,7 +183,8 @@ pub(crate) fn zero_difference(
             Receiver::Base => Error::BasePositionUnknown,
         });
     }
-    let geodetic = ecef_to_geodetic(position);
+    let position = EcefPosition::from_raw(*position);
+    let geodetic = ecef_to_geodetic(&position);
     // C computes it for each satellite; the value does not change
     let zhd = saastamoinen_delay(&geodetic, ZENITH_ELEVATION, DRY_HUMIDITY);
     let states = states.iter().copied().chain(core::iter::repeat(None));
@@ -192,7 +193,7 @@ pub(crate) fn zero_difference(
         .zip(states)
         .map(|(record, state)| {
             let site = Site {
-                position,
+                position: &position,
                 geodetic: &geodetic,
                 zhd,
             };
@@ -203,8 +204,8 @@ pub(crate) fn zero_difference(
 
 /// What `zdres` knows about the receiver.
 struct Site<'a> {
-    position: &'a [f64; 3],
-    geodetic: &'a [f64; 3],
+    position: &'a EcefPosition,
+    geodetic: &'a Geodetic,
     zhd: f64,
 }
 
@@ -218,7 +219,9 @@ fn record_difference(
 ) -> ZeroDifference {
     let mut out = ZeroDifference::default();
     let Some(state) = state else { return out };
-    let Some((distance, unit)) = geometric_distance(&state.position, site.position) else {
+    let Some((distance, unit)) =
+        geometric_distance(&EcefPosition::from_raw(state.position), site.position)
+    else {
         return out;
     };
     if distance <= 0.0 {
@@ -226,7 +229,7 @@ fn record_difference(
     }
     let (azimuth, elevation) = azimuth_elevation(site.geodetic, &unit);
     out.look = Some(Look {
-        unit,
+        unit: unit.into_array(),
         azimuth,
         elevation,
     });
@@ -592,8 +595,10 @@ pub(crate) fn double_differences(
     // The geodetic positions of the rover (the states of the pass) and of the base (1229). C
     // converts them in every call, with or without an estimated atmosphere.
     let geodetic = (
-        ecef_to_geodetic(&super::update::position(input.states)),
-        ecef_to_geodetic(input.base_position),
+        ecef_to_geodetic(&EcefPosition::from_raw(super::update::position(
+            input.states,
+        ))),
+        ecef_to_geodetic(&EcefPosition::from_raw(*input.base_position)),
     );
     for (_, track) in tracks.iter_mut() {
         track.code_residual = [None; MAX_FREQUENCIES]; // 1235-1237

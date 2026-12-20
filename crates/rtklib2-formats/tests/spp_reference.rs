@@ -17,7 +17,7 @@ use common::{
     read_pos_lines, read_trace_extract, spp_gps_0759_epochs, spp_gps_0759_nav, trace_seconds,
 };
 use rtklib2_core::Error;
-use rtklib2_core::coord::{ecef_to_geodetic, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::{GroupDelay, Navigation};
 use rtklib2_core::geometry::{azimuth_elevation, geometric_distance};
 use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
@@ -507,17 +507,18 @@ fn the_position_of_a_bad_geometry_epoch_is_the_next_start() {
 #[test]
 fn g03_is_below_the_mask_in_the_c_data() {
     let line = &read_pos_lines()[0];
-    let rr = geodetic_to_ecef(&[
+    let rr = geodetic_to_ecef(&Geodetic::from_raw([
         line.latitude.to_radians(),
         line.longitude.to_radians(),
         line.height,
-    ]);
+    ]));
     let pos = ecef_to_geodetic(&rr);
     let trace = read_trace_extract();
     let mask = SppOptions::default().elevation_mask;
     let mut below = Vec::new();
     for sat in &trace.epochs[0].satellites {
-        let (_, e) = geometric_distance(&sat.rs, &rr).expect("a satellite position");
+        let (_, e) =
+            geometric_distance(&EcefPosition::from_raw(sat.rs), &rr).expect("a satellite position");
         let (_, el) = azimuth_elevation(&pos, &e);
         println!("G{:02} elevation {:.1} deg", sat.sat, el.to_degrees());
         if el < mask {

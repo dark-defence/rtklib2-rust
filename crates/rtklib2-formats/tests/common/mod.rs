@@ -10,7 +10,7 @@
 
 use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
-use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
@@ -447,7 +447,7 @@ pub struct PosDifference {
 /// `dU = dh`, at the latitude of the line.
 pub fn compare_pos_line(solution: &Solution, line: &PosLine) -> PosDifference {
     let (week, tow) = solution.time.to_gps_week();
-    let pos = ecef_to_geodetic(&solution.position);
+    let pos = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
     let lat = line.latitude.to_radians();
     let d = solution.enu_deviations();
     let wanted = [
@@ -462,9 +462,9 @@ pub fn compare_pos_line(solution: &Solution, line: &PosLine) -> PosDifference {
         same_week: week == line.week,
         time: (tow - line.tow).abs(),
         position: [
-            ((pos[0] - lat) * RE_WGS84).abs(),
-            ((pos[1] - line.longitude.to_radians()) * RE_WGS84 * lat.cos()).abs(),
-            (pos[2] - line.height).abs(),
+            ((pos.latitude_rad() - lat) * RE_WGS84).abs(),
+            ((pos.longitude_rad() - line.longitude.to_radians()) * RE_WGS84 * lat.cos()).abs(),
+            (pos.height_m() - line.height).abs(),
         ],
         same_q: solution.status.q() == line.q,
         same_satellites: solution.satellites == line.ns,

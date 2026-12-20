@@ -24,6 +24,7 @@ use super::state::{StateKey, States, Tracks};
 use super::{Receiver, RtkIonosphere, RtkOptions, RtkTroposphere};
 use crate::atmos::{ionospheric_mapping, niell_mapping};
 use crate::consts::FREQL1;
+use crate::coord::Geodetic;
 use crate::math;
 use crate::sat::Satellite;
 use crate::time::Time;
@@ -184,7 +185,7 @@ pub(super) fn update_troposphere(states: &mut States, tt: f64, options: &RtkOpti
 /// east]` (1175-1179). A state that is not held has the value 0.0.
 pub(super) fn troposphere_delay(
     time: Time,
-    geodetic: &[f64; 3],
+    geodetic: &Geodetic,
     receiver: Receiver,
     azel: [f64; 2],
     options: &RtkOptions,
@@ -225,7 +226,7 @@ pub(super) struct TroposphereFactors {
 /// estimated troposphere (1245).
 pub(super) fn troposphere_factors(
     input: &DoubleDifferenceInput,
-    (rover_geodetic, base_geodetic): (&[f64; 3], &[f64; 3]),
+    (rover_geodetic, base_geodetic): (&Geodetic, &Geodetic),
 ) -> Vec<TroposphereFactors> {
     if input.options.troposphere == RtkTroposphere::Model {
         return Vec::new();
@@ -270,7 +271,7 @@ pub(super) fn troposphere_factors(
 /// (1242).
 pub(super) fn ionosphere_factors(
     input: &DoubleDifferenceInput,
-    (rover_geodetic, base_geodetic): (&[f64; 3], &[f64; 3]),
+    (rover_geodetic, base_geodetic): (&Geodetic, &Geodetic),
 ) -> Vec<f64> {
     if input.options.ionosphere != RtkIonosphere::Estimate {
         return Vec::new();
@@ -364,8 +365,8 @@ pub(super) mod tests {
         Time::from_gps_week(2000, 0.0).unwrap()
     }
 
-    fn geodetic(height: f64) -> [f64; 3] {
-        [35.0 * PI / 180.0, 135.0 * PI / 180.0, height]
+    fn geodetic(height: f64) -> Geodetic {
+        Geodetic::from_raw([35.0 * PI / 180.0, 135.0 * PI / 180.0, height])
     }
 
     fn key(receiver: Receiver, k: usize) -> StateKey {
@@ -501,7 +502,7 @@ pub(super) mod tests {
     /// owner of this rule in the test code and does not call `troposphere_delay`.
     pub(crate) fn c_prectrop(
         time: Time,
-        geodetic: &[f64; 3],
+        geodetic: &Geodetic,
         (az, el): (f64, f64),
         x: [f64; 3],
         gradients: bool,
