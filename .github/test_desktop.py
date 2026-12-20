@@ -188,13 +188,14 @@ class ProgramTests(unittest.TestCase):
                  ("x86_64-pc-windows-msvc", "PE32+", b"\x64\x86"),
                  ("aarch64-pc-windows-msvc", "PE32+", b"\x64\xaa")]
         for target, kind, machine in cases:
-            data = bytearray(128)
+            data = bytearray(512)
             if kind == "ELF64":
                 data[:7], data[16:18], data[18:20] = b"\x7fELF\x02\x01\x01", b"\x03\0", machine
             elif kind == "Mach-O64":
                 data[:4], data[4:8], data[12:16] = b"\xcf\xfa\xed\xfe", machine, b"\x02\0\0\0"
             else:
                 data[:2], data[60:64], data[64:68] = b"MZ", b"\x40\0\0\0", b"PE\0\0"
+                data[84:86] = b"\xf0\0"
                 data[68:70], data[86:90] = machine, b"\x02\0\x0b\x02"
             self.assertEqual(desktop.executable_header(data, target), kind)
             for other in desktop.TARGETS.keys() - {target}:

@@ -32,6 +32,23 @@ TARGETS = {
     "aarch64-pc-windows-msvc": "zip",
 }
 ROOT = Path(__file__).resolve().parent.parent
+# File layouts: ELF(5), XNU mach-o/loader.h and Microsoft's PE format.
+ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
+ELF_PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
+ELF_DYNAMIC_ENTRY = struct.Struct("<QQ")
+MACH_HEADER = struct.Struct("<IIIIIIII")
+MACH_LOAD_COMMAND = struct.Struct("<II")
+PE_HEADER_OFFSET = 0x3C
+PE_SIGNATURE_SIZE = 4
+COFF_HEADER = struct.Struct("<HHIIIHH")
+PE_IMPORT_RVA_OFFSET = 120
+PE_DATA_DIRECTORY_SIZE = 8
+PE_SECTION_SIZE = 40
+PE_SECTION_DATA_OFFSET = 8
+PE_IMPORT_DESCRIPTOR = struct.Struct("<IIIII")
+MAX_NATIVE_NAME_BYTES = 1024
+BUILD_TIMEOUT_SECONDS = 3600
+STARTUP_TIMEOUT_SECONDS = 30
 
 
 def require(condition, message):
@@ -98,13 +115,18 @@ def read_archive(source, payload, modes):
 
     if source.suffix == ".zip":
         with zipfile.ZipFile(source) as archive:
+            require(not archive.comment, "unexpected ZIP comment")
             for member in archive.infolist():
+                require(member.create_system == 3 and not member.extra and not member.comment
+                        and member.date_time == (1980, 1, 1, 0, 0, 0), "unexpected ZIP metadata")
                 bits = member.external_attr >> 16
                 accept(member.filename, member.file_size, stat.S_IMODE(bits), stat.S_ISREG(bits),
                        lambda: archive.read(member))
     else:
         with tarfile.open(source, "r:gz") as archive:
             for member in archive:
+                require(not member.pax_headers and not member.uid and not member.gid and not member.mtime
+                        and not member.uname and not member.gname, "unexpected tar metadata")
                 accept(member.name, member.size, member.mode, member.isreg(),
                        lambda: archive.extractfile(member).read())
     require(set(seen) == set(payload), "missing archive member")
@@ -118,26 +140,29 @@ def allowed(event, repository, enabled, fuzz_seconds, toolchain):
 
 def executable_header(data, target):
     """ELF64 header, Mach-O mach_header_64, or Microsoft PE32+ image header."""
-    require(target in TARGETS and len(data) >= 64, "short executable or wrong target")
+    require(target in TARGETS and len(data) >= ELF_HEADER.size, "short executable or wrong target")
     arm = target.startswith("aarch64-")
     if "linux" in target:
         # ELF(5): EI_CLASS=2, EI_DATA=1, e_type at 16, e_machine at 18.
         require(data[:7] == b"\x7fELF\x02\x01\x01", "not little-endian ELF64")
-        kind, machine = struct.unpack_from("<HH", data, 16)
+        _, kind, machine, *_ = ELF_HEADER.unpack_from(data)
         require(kind in (2, 3) and machine == (183 if arm else 62), "wrong ELF machine")
         return "ELF64"
     if "apple" in target:
         # XNU mach-o/loader.h and mach/machine.h: MH_MAGIC_64 and MH_EXECUTE.
-        magic, machine, _, kind = struct.unpack_from("<IIII", data)
+        magic, machine, _, kind, *_ = MACH_HEADER.unpack_from(data)
         require(magic == 0xFEEDFACF and kind == 2, "not Mach-O executable")
         require(machine == (0x0100000C if arm else 0x01000007), "wrong Mach-O machine")
         return "Mach-O64"
     # Microsoft PE format: DOS e_lfanew at 0x3c, then PE signature and COFF header.
-    offset = struct.unpack_from("<I", data, 0x3C)[0]
-    require(data[:2] == b"MZ" and 64 <= offset <= len(data) - 26, "bad PE offset")
-    require(data[offset:offset + 4] == b"PE\0\0", "bad PE signature")
-    machine = struct.unpack_from("<H", data, offset + 4)[0]
-    flags, magic = struct.unpack_from("<HH", data, offset + 22)
+    offset = struct.unpack_from("<I", data, PE_HEADER_OFFSET)[0]
+    require(data[:2] == b"MZ" and ELF_HEADER.size <= offset <= len(data) - PE_SIGNATURE_SIZE - COFF_HEADER.size - 2,
+            "bad PE offset")
+    require(data[offset:offset + PE_SIGNATURE_SIZE] == b"PE\0\0", "bad PE signature")
+    machine, _, _, _, _, optional_size, flags = COFF_HEADER.unpack_from(data, offset + PE_SIGNATURE_SIZE)
+    require(optional_size >= PE_IMPORT_RVA_OFFSET + PE_DATA_DIRECTORY_SIZE
+            and offset + PE_SIGNATURE_SIZE + COFF_HEADER.size + optional_size <= len(data), "short PE optional header")
+    magic = struct.unpack_from("<H", data, offset + PE_SIGNATURE_SIZE + COFF_HEADER.size)[0]
     require(machine == (0xAA64 if arm else 0x8664), "wrong PE machine")
     require(flags & 2 and not flags & 0x2000 and magic == 0x20B, "not PE32+ executable")
     return "PE32+"
@@ -149,32 +174,31 @@ def native_libraries(data, target):
 
     def cstring(offset):
         require(0 <= offset < len(data), "native import offset outside program")
-        end = data.find(b"\0", offset, offset + 1024)
+        end = data.find(b"\0", offset, offset + MAX_NATIVE_NAME_BYTES)
         require(end >= offset, "native import name is not terminated")
         name = data[offset:end].decode("ascii")
         require(name and "\\" not in name, "invalid native import name")
         return PurePosixPath(name).name
 
     if "apple" in target:
-        count = struct.unpack_from("<I", data, 16)[0]
-        offset = 32
+        _, _, _, _, count, *_ = MACH_HEADER.unpack_from(data)
+        offset = MACH_HEADER.size
         for _ in range(count):
-            kind, size = struct.unpack_from("<II", data, offset)
-            require(size >= 8 and offset + size <= len(data), "bad Mach-O load command")
+            kind, size = MACH_LOAD_COMMAND.unpack_from(data, offset)
+            require(size >= MACH_LOAD_COMMAND.size and offset + size <= len(data), "bad Mach-O load command")
             if kind in (0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023):
-                names.append(cstring(offset + struct.unpack_from("<I", data, offset + 8)[0]))
+                names.append(cstring(offset + struct.unpack_from("<I", data, offset + MACH_LOAD_COMMAND.size)[0]))
             offset += size
     elif "linux" in target:
-        offset = struct.unpack_from("<Q", data, 32)[0]
-        size, count = struct.unpack_from("<HH", data, 54)
-        require(size >= 56 and offset + size * count <= len(data), "bad ELF program headers")
-        headers = [struct.unpack_from("<IIQQQQQQ", data, offset + size * i) for i in range(count)]
+        _, _, _, _, _, offset, _, _, _, size, count, *_ = ELF_HEADER.unpack_from(data)
+        require(size >= ELF_PROGRAM_HEADER.size and offset + size * count <= len(data), "bad ELF program headers")
+        headers = [ELF_PROGRAM_HEADER.unpack_from(data, offset + size * i) for i in range(count)]
         dynamic = [header for header in headers if header[0] == 2]
         require(len(dynamic) == 1, "missing ELF dynamic table")
         header = dynamic[0]
         tags = []
-        for offset in range(header[2], header[2] + header[5], 16):
-            tag = struct.unpack_from("<QQ", data, offset)
+        for offset in range(header[2], header[2] + header[5], ELF_DYNAMIC_ENTRY.size):
+            tag = ELF_DYNAMIC_ENTRY.unpack_from(data, offset)
             if tag[0] == 0:
                 break
             tags.append(tag)
@@ -185,11 +209,10 @@ def native_libraries(data, target):
         base = loads[0][2] + strings[0] - loads[0][3]
         names = [cstring(base + value) for kind, value in tags if kind == 1]
     else:
-        pe = struct.unpack_from("<I", data, 0x3C)[0]
-        count = struct.unpack_from("<H", data, pe + 6)[0]
-        optional_size = struct.unpack_from("<H", data, pe + 20)[0]
-        optional = pe + 24
-        sections = [struct.unpack_from("<IIII", data, optional + optional_size + 40 * i + 8)
+        pe = struct.unpack_from("<I", data, PE_HEADER_OFFSET)[0]
+        _, count, _, _, _, optional_size, _ = COFF_HEADER.unpack_from(data, pe + PE_SIGNATURE_SIZE)
+        optional = pe + PE_SIGNATURE_SIZE + COFF_HEADER.size
+        sections = [struct.unpack_from("<IIII", data, optional + optional_size + PE_SECTION_SIZE * i + PE_SECTION_DATA_OFFSET)
                     for i in range(count)]
 
         def file_offset(rva):
@@ -197,20 +220,20 @@ def native_libraries(data, target):
             require(len(candidates) == 1, "bad PE import address")
             return candidates[0][3] + rva - candidates[0][1]
 
-        rva = struct.unpack_from("<I", data, optional + 120)[0]
+        rva = struct.unpack_from("<I", data, optional + PE_IMPORT_RVA_OFFSET)[0]
         if rva:
             offset = file_offset(rva)
             while True:
-                item = struct.unpack_from("<IIIII", data, offset)
+                item = PE_IMPORT_DESCRIPTOR.unpack_from(data, offset)
                 if not any(item):
                     break
                 names.append(cstring(file_offset(item[3])))
-                offset += 20
+                offset += PE_IMPORT_DESCRIPTOR.size
     require(names and len(names) == len(set(names)), "missing or duplicate native imports")
     return sorted(names)
 
 
-def command(args, cwd=ROOT, timeout=3600, env=None):
+def command(args, cwd=ROOT, timeout=BUILD_TIMEOUT_SECONDS, env=None):
     result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, timeout=timeout)
     require(result.returncode == 0, f"command failed: {Path(args[0]).name}")
     return result
@@ -225,7 +248,7 @@ def check_startup(folder, target):
               (cli, ["convbin", "-h"], "usage:", False),
               (cli, ["str2str", "-h"], "usage:", False)]
     for program, args, expected, exact in checks:
-        result = command([str(program), *args], cwd=folder, timeout=30)
+        result = command([str(program), *args], cwd=folder, timeout=STARTUP_TIMEOUT_SECONDS)
         text = (result.stdout + result.stderr).decode("utf-8").strip()
         require(text == expected if exact else expected in text, "wrong program entry output")
     return [f"{program.name} {' '.join(args)}" for program, args, _, _ in checks]
@@ -358,6 +381,8 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache, ta
     blur = False
     for record in pin["files"]:
         if record.get("feature") and record["feature"] not in features:
+            if record["kind"] == "font":
+                require(material[record["path"]] not in gui, "unexpected optional font bytes")
             continue
         name, kind = record["path"], record["kind"]
         data = material[name]
@@ -369,7 +394,10 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache, ta
             add(b"".join(lines[n - 1] for n in record["lines"]), origin)
         elif kind in ("asset", "font", "native-import"):
             assets.append(dict(path=name, kind=kind, bytes=len(data), sha256=sha256(data)))
+            if kind in ("asset", "font"):
+                assets[-1]["present_verbatim"] = data in gui
             if kind == "font":
+                require(data in gui, "missing embedded default font")
                 notice = font_notices(data)
                 require(sha256(notice) == record["notice_sha256"], "font notice differs")
                 if notice:
@@ -491,7 +519,7 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
                     "wrong project package identity")
     args = [*base, "build", *locked, "--release", "--target", target, "-p", program,
             "--bin", binary, "--message-format=json"]
-    result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=3600)
+    result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=BUILD_TIMEOUT_SECONDS)
     (directory / "cargo.jsonl").write_bytes(result.stdout)
     (directory / "cargo.stderr").write_bytes(result.stderr)
     require(result.returncode == 0, "release program build failed")
@@ -557,7 +585,7 @@ def clean_relink(scratch, head, target, first, catalog, checksums):
     second = build_program("rtklib2-gui", "rtklib2-gui", target, build, catalog, checksums, offline=True,
                            root=source, replacement=dict(root=dependency, package=package))
     require(second["compiled"] == first["compiled"], "relink build inputs or features differ")
-    require(command([str(second["executable"]), "--version"], cwd=source, timeout=30).stdout.strip()
+    require(command([str(second["executable"]), "--version"], cwd=source, timeout=STARTUP_TIMEOUT_SECONDS).stdout.strip()
             == f"rtklib2-gui {VERSION}".encode(), "relinked program version differs")
     require(command(["git", "diff", "--name-only", head], cwd=source).stdout.strip() == b"Cargo.lock",
             "relink changed project source")
