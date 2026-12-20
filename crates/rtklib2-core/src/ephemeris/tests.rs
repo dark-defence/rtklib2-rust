@@ -4,6 +4,8 @@ use super::str1_data::{
 };
 use super::*;
 
+mod live;
+
 fn gps(prn: u8) -> Satellite {
     Satellite::new(System::Gps, prn).unwrap()
 }

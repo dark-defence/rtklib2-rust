@@ -43,6 +43,9 @@
 //!   ([`stream::server::StreamServer`]). Send receiver commands with
 //!   [`stream::command`] and share stream time with [`stream::clock::Clock`].
 //! - Feed u-blox bytes into a live SPP session ([`stream::session::UbxSppSession`]).
+//!   It uses bounded [`ephemeris::LiveNavigation`] and stops with a typed
+//!   [`ephemeris::LiveNavigationError`] when the full answer cannot be kept. Read
+//!   [`stream::session::UbxSppSession::stopped`] and start a fresh session to resume.
 //!
 //! The tests compare solutions epoch by epoch with the stored output of the C program
 //! RTKLIB-EX. The single point tests use GPS data and one hour of station STR1 with

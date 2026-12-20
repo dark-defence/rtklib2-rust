@@ -119,6 +119,11 @@ fn stream_setup_and_session() -> Result<(), rtklib2::StreamError> {
     let mut events = Vec::new();
     session.push_bytes(&[], &mut events);
     assert!(events.is_empty());
+    let stopped: Option<rtklib2::ephemeris::LiveNavigationError> = session.stopped();
+    let same_type: Option<rtklib2::stream::session::LiveNavigationError> = stopped;
+    assert_eq!(same_type, None);
+    let live = rtklib2::ephemeris::LiveNavigation::new();
+    assert!(live.navigation().ephemerides().is_empty());
     Ok(())
 }
 
@@ -142,4 +147,67 @@ fn stream_error_identity() {
     let error: rtklib2::stream::Error = rtklib2::StreamError::OutputCount(0);
     let error: rtklib2::StreamError = error;
     assert!(matches!(error, rtklib2::stream::Error::OutputCount(0)));
+}
+
+#[test]
+fn live_state_requests_follow_enabled_selected_ranges() {
+    use rtklib2::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
+    use rtklib2::sat::{Satellite, System};
+    use rtklib2::signal::Code;
+    use rtklib2::spp::{Spp, SppOptions};
+    let satellite = |id: &str| id.parse::<Satellite>().unwrap();
+    let observation = |id: &str, code, slot, range| SatObs {
+        satellite: satellite(id),
+        signals: vec![SignalObs {
+            code,
+            source_slot: Some(slot),
+            pseudorange: range,
+            phase: None,
+            doppler: None,
+            snr: None,
+            lli: 0,
+        }],
+    };
+    let mut epoch = ObsEpoch {
+        time: rtklib2::time::Time::from_parts(0, 0.0).unwrap(),
+        satellites: vec![
+            observation("E01", Code::L1C, 0, Some(2.0e7)),
+            observation("G03", Code::L2W, 1, Some(2.0e7)),
+            observation("G02", Code::L1C, 0, None),
+            observation("G01", Code::L1C, 0, Some(2.0e7)),
+            observation(
+                "G04",
+                Code::L1C,
+                CodeSelection::FREQUENCY_INDEXES,
+                Some(2.0e7),
+            ),
+        ],
+        code_selection: Some(CodeSelection::decoder_slots()),
+    };
+    let mut options = SppOptions::default();
+    options.systems = vec![System::Gps];
+    let mut spp = Spp::new(options);
+    assert_eq!(
+        spp.state_satellites(&epoch).collect::<Vec<_>>(),
+        [satellite("G03"), satellite("G01")]
+    );
+    let mut selection = CodeSelection::default();
+    selection.select(System::Gps, &[Code::L2W]);
+    epoch.code_selection = Some(selection);
+    assert_eq!(
+        spp.state_satellites(&epoch).collect::<Vec<_>>(),
+        [satellite("G03")]
+    );
+    epoch.code_selection = Some(CodeSelection::default());
+    assert_eq!(spp.state_satellites(&epoch).count(), 0);
+    let nav = rtklib2::ephemeris::Navigation::new(Vec::new(), None);
+    assert_eq!(
+        spp.solve(&epoch, &nav),
+        Err(rtklib2::CoreError::TooFewSatellites { used: 0 })
+    );
+    epoch.satellites.truncate(1);
+    assert_eq!(
+        spp.solve(&epoch, &nav),
+        Err(rtklib2::CoreError::NoObservations)
+    );
 }
