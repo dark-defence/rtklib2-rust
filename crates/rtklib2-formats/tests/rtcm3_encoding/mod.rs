@@ -247,6 +247,105 @@ pub fn seed_str1_channels(encoder: &mut Rtcm3Encoder) {
     }
 }
 
+/// Original STR1 fields and raw source blanks define exact replacements. C signal
+/// IDs from `src/rtcm3.c:83-119`; stored values from "MSM encoder reference runs".
+/// Epoch ranges are inclusive, zero based, 30 s apart. No output selects this set.
+pub fn check_str1_frame(
+    actual: &Rtcm3Frame,
+    original: &Rtcm3Frame,
+    index: usize,
+    epoch: &ObsEpoch,
+    message: &str,
+) -> usize {
+    let kind = original.number() % 10;
+    let cases = [
+        (2..=3, "R02", "2C", 8, -277011, -1108045),
+        (6..=6, "R02", "2C", 8, -44874, -179496),
+        (8..=23, "R02", "2C", 8, -44874, -179496),
+        (18..=18, "G31", "1C", 2, 154032, 616129),
+        (18..=18, "G31", "2W", 10, -27989, -111957),
+        (20..=37, "G31", "1C", 2, -194585, -778340),
+        (21..=21, "R02", "1C", 2, -245657, -982627),
+        (21..=21, "R02", "1P", 3, -249684, -998736),
+        (23..=23, "R02", "1C", 2, -43292, -173168),
+        (23..=23, "R02", "1P", 3, -47319, -189277),
+        (63..=70, "C02", "6I", 8, -210767, -843067),
+        (72..=81, "C02", "6I", 8, 224733, 898932),
+        (95..=119, "C02", "6I", 8, -423, -1693),
+        (100..=119, "C12", "2I", 2, 3783, 15132),
+        (116..=116, "C02", "2I", 2, 213910, 855638),
+    ];
+    let system = match original.number() / 10 {
+        107 => System::Gps,
+        108 => System::Glonass,
+        109 => System::Galileo,
+        111 => System::Qzss,
+        112 => System::BeiDou,
+        _ => panic!("MR supported STR1 system"),
+    };
+    let mut expected = fields(original);
+    let mut changed = Vec::new();
+    for (range, name, code, id, compact, extended) in cases {
+        if kind == 1 || !range.contains(&index) {
+            continue;
+        }
+        let satellite: rtklib2_core::sat::Satellite = name.parse().unwrap();
+        let key = (satellite.prn(), id);
+        if satellite.system() != system || !expected.cells.contains_key(&key) {
+            continue;
+        }
+        let record = epoch
+            .satellites
+            .iter()
+            .find(|record| record.satellite == satellite)
+            .unwrap();
+        let signal = record
+            .signals
+            .iter()
+            .find(|signal| signal.code == Code::from_rinex(code).unwrap())
+            .unwrap();
+        assert_eq!(
+            record.source_signal(signal.source_slot.unwrap()),
+            Some(signal),
+            "MR final eligible source slot {index} {name} {code}"
+        );
+        assert!(
+            signal.phase.is_none(),
+            "MR original source L blank {index} {name} {code}"
+        );
+        assert_eq!(
+            expected.cells[&key][1],
+            Some(if kind <= 5 { compact } else { extended }),
+            "MR exact stored C field {index} {name} {code}"
+        );
+        expected.cells.get_mut(&key).unwrap()[1] =
+            Some(if kind <= 5 { -(1 << 21) } else { -(1 << 23) });
+        changed.push(key);
+    }
+    if changed.is_empty() {
+        assert_eq!(actual.to_bytes(), original.to_bytes(), "{message}");
+    } else {
+        assert_eq!(
+            field_bytes(&fields(original)),
+            original.to_bytes(),
+            "MR original field serialization lossless"
+        );
+        let actual_fields = fields(actual);
+        for key in &changed {
+            assert_eq!(
+                actual_fields.cells[key][1], expected.cells[key][1],
+                "{message}; missing source phase {key:?}"
+            );
+        }
+        assert_eq!(
+            actual.to_bytes(),
+            field_bytes(&expected),
+            "{message}; only named phase fields and CRC change"
+        );
+    }
+    changed.len()
+}
+
 /// Independent wire fields, C array order (`src/rtcm3e.c:2189-2617`). Values stay raw
 /// integers; no encoder conversion, decoder selection or phase tolerance enters checks.
 #[derive(Debug, Clone)]

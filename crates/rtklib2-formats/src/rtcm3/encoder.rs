@@ -170,6 +170,13 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   In MSM, a phase-offset reset with zero wavelength keeps offset zero, resets lock and
 ///   writes invalid fine phase; C divides zero by zero there (`2092,2099-2100`). GLONASS channel
 ///   addition uses wide integers for defined low field bits, as KD-RW7 does.
+/// - KD-RW11: an MSM source slot with no usable carrier phase or wavelength contributes
+///   no fine phase. C subtracts retained offset from a zero residual even for missing
+///   phase (`src/rtcm3e.c:2094,2099-2108`, commit `62d4677`), which can write a phase
+///   without a source measurement. Other slots mapped to the same cell keep their valid
+///   contributions. Offset, slip, lock and half-cycle rules stay unchanged, including
+///   updates on missing input and MSM1. A measured zero residual still subtracts offset;
+///   a zero final value still writes invalid phase.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
