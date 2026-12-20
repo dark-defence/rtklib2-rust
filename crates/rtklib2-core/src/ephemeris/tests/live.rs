@@ -12,6 +12,9 @@ const WINDOWS: [(&str, f64); 6] = [
     ("I01", 7201.0),
     ("R01", 1800.0),
 ];
+// Fixed engineering limit stated by LiveNavigation.
+const LIMIT: usize = 64;
+
 fn kepler(satellite: Satellite, id: i32, toe: Time, ttr: Time) -> Ephemeris {
     let mut record = plain(1, id, toe, ttr);
     record.satellite = satellite;
@@ -143,6 +146,137 @@ fn ordered_and_shuffled_uploads_keep_ties_and_sorted_first() {
             assert_eq!(live.navigation(), &full);
             assert!(full.index.is_none());
         }
+    }
+}
+
+#[test]
+fn long_upload_run_matches_full_store_after_expiry() {
+    let base = week_time(0.0);
+    let satellites = WINDOWS.map(|(name, _)| sat_of(name));
+    let mut live = LiveNavigation::new();
+    let mut full = Navigation::new(Vec::new(), None);
+    // Controlled uploads, 10 minutes apart; many distinct selection windows.
+    const STEP: f64 = 10.0 * 60.0;
+    const UPLOADS: i32 = 1 << 8;
+    for id in 0..UPLOADS {
+        let toe = base + f64::from(id) * STEP;
+        for &satellite in satellites.iter().rev() {
+            upload(&mut live, &mut full, satellite, id, toe, toe);
+        }
+        let time = toe + 0.5;
+        live.set_epoch(time, satellites).unwrap();
+        for &satellite in &satellites {
+            same_choices(&live, &full, satellite, time);
+            let count = if satellite.system() == System::Glonass {
+                live.navigation().glonass_records(satellite).count()
+            } else {
+                live.navigation().kepler_records(satellite).count()
+            };
+            assert!(count <= LIMIT + 1);
+        }
+    }
+    assert!(full.ephemerides().len() > live.navigation().ephemerides().len() * 2);
+    assert!(full.glonass_ephemerides().len() > live.navigation().glonass_ephemerides().len() * 2);
+    #[cfg(feature = "std")]
+    {
+        use core::hint::black_box;
+        use std::time::Instant;
+        let time = base + f64::from(UPLOADS - 1) * STEP + 0.5;
+        let measure = |nav: &Navigation| {
+            let start = Instant::now();
+            for _ in 0..(1 << 10) {
+                for &satellite in &satellites {
+                    black_box(nav.select(black_box(satellite), black_box(time)));
+                    black_box(nav.select_glonass(black_box(satellite), black_box(time)));
+                }
+            }
+            start.elapsed()
+        };
+        println!(
+            "live selection: full_records={} retained_records={} full_time={:?} live_time={:?}",
+            full.ephemerides().len() + full.glonass_ephemerides().len(),
+            live.navigation().ephemerides().len() + live.navigation().glonass_ephemerides().len(),
+            measure(&full),
+            measure(live.navigation())
+        );
+    }
+}
+
+fn after_loss(satellite: Satellite, limit: f64) -> (LiveNavigation, Navigation, Time) {
+    let base = week_time(0.0);
+    let mut live = LiveNavigation::new();
+    let mut full = Navigation::new(Vec::new(), None);
+    upload(&mut live, &mut full, satellite, 1, base - 1.0, base - 1.0);
+    upload(&mut live, &mut full, satellite, 2, base, base);
+    live.set_epoch(base + limit + 1.0, [satellite]).unwrap();
+    assert_eq!(
+        live.navigation().ephemerides().len() + live.navigation().glonass_ephemerides().len(),
+        1
+    );
+    (live, full, base)
+}
+
+#[test]
+fn rollback_guard_respects_each_window_and_galileo_strict_time() {
+    for (name, limit) in WINDOWS {
+        let satellite = sat_of(name);
+        let (live, full, lost) = after_loss(satellite, limit);
+        let unsafe_times = if satellite.system() == System::Galileo {
+            vec![lost + 0.5, lost + limit]
+        } else {
+            vec![lost - limit, lost, lost + limit]
+        };
+        for time in unsafe_times {
+            let mut copy = live.clone();
+            assert_eq!(
+                copy.set_epoch(time, [satellite]),
+                Err(LiveNavigationError::MissingHistory { satellite })
+            );
+            assert_eq!(
+                copy.stopped(),
+                Some(LiveNavigationError::MissingHistory { satellite })
+            );
+        }
+        let mut safe_times = vec![lost - limit - 1.0, lost + limit + 0.5];
+        if satellite.system() == System::Galileo {
+            safe_times.push(lost);
+        }
+        for time in safe_times {
+            let mut copy = live.clone();
+            copy.set_epoch(time, [satellite]).unwrap();
+            same_choices(&copy, &full, satellite, time);
+        }
+        let mut unrelated = live.clone();
+        unrelated.set_epoch(lost, [gps(2)]).unwrap();
+        unrelated.set_epoch(lost, []).unwrap();
+    }
+}
+
+#[test]
+fn expiry_uses_selector_subtraction_at_fraction_rounding_edge() {
+    for (name, limit) in WINDOWS {
+        let satellite = sat_of(name);
+        let base = week_time(0.0);
+        let half_ulp = (f64::from_bits(limit.to_bits() + 1) - limit) / 2.0;
+        let beyond = f64::from_bits(half_ulp.to_bits() + 1);
+        let mut live = LiveNavigation::new();
+        let mut full = Navigation::new(Vec::new(), None);
+        upload(&mut live, &mut full, satellite, 1, base - 1.0, base - 1.0);
+        upload(&mut live, &mut full, satellite, 2, base, base);
+        let edge = Time::from_parts(base.secs() + limit as i64, half_ulp).unwrap();
+        assert_eq!(base - edge, -limit);
+        live.set_epoch(edge, [satellite]).unwrap();
+        same_choices(&live, &full, satellite, edge);
+        let outside = Time::from_parts(edge.secs(), beyond).unwrap();
+        assert!(base - outside < -limit);
+        live.set_epoch(outside, [satellite]).unwrap();
+        let mut copy = live.clone();
+        assert!(matches!(
+            copy.set_epoch(edge, [satellite]),
+            Err(LiveNavigationError::MissingHistory { .. })
+        ));
+        live.set_epoch(outside, [satellite]).unwrap();
+        same_choices(&live, &full, satellite, outside);
     }
 }
 
