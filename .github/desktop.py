@@ -658,3 +658,102 @@ CARGO_TARGET_DIR=relink-target cargo +{release} --config 'patch.crates-io.waylan
 Run without --version on a Linux desktop to open the GUI. No receiver needed.
 No additional restriction on inspection, change, debugging or relinking applies.
 """.encode()
+
+
+def source_head(head):
+    require(re.fullmatch(r"[a-f0-9]{40}", head), "invalid source head")
+    require(command(["git", "rev-parse", "HEAD"]).stdout.strip().decode() == head, "source head differs")
+    require(not command(["git", "status", "--porcelain"]).stdout, "source checkout is not clean")
+
+
+def run_build(args):
+    source_head(args.head)
+    if args.ci:
+        require(allowed(os.getenv("GITHUB_EVENT_NAME"), os.getenv("GITHUB_REPOSITORY"),
+                        os.getenv("DESKTOP_010") == "true", os.getenv("FUZZ_SECONDS"),
+                        os.getenv("DESKTOP_TOOLCHAIN")), "desktop CI gate is closed")
+        require(os.getenv("GITHUB_SHA") == args.head, "CI head differs")
+        event = json.loads(regular_bytes(Path(os.environ["GITHUB_EVENT_PATH"])))
+        require(event["inputs"]["desktop_010"] in (True, "true") and event["inputs"]["fuzz_seconds"] == "0",
+                "manual desktop inputs differ")
+    require(not any(value for key, value in os.environ.items() if key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
+                "CARGO_BUILD_RUSTFLAGS") or key.startswith("CARGO_PROFILE_RELEASE_")), "unexpected release overrides")
+    require(tomllib.loads(regular_bytes(ROOT / "Cargo.toml").decode())["workspace"]["package"]["version"] == VERSION,
+            "workspace version differs")
+    compiler = command(["rustc", "+stable", "-vV"]).stdout.decode().strip()
+    fields = dict(line.split(": ", 1) for line in compiler.splitlines() if ": " in line)
+    require(fields["host"] == args.target and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", fields["release"]),
+            "stable host or compiler version differs")
+    scratch, output = args.scratch.resolve(), args.output.resolve()
+    require(not scratch.is_relative_to(ROOT) and not ROOT.is_relative_to(scratch)
+            and not output.is_relative_to(ROOT) and not scratch.is_relative_to(output)
+            and not output.is_relative_to(scratch), "build folders must be separate scratch paths")
+    require(not output.exists(), "desktop output folder already exists")
+    scratch.mkdir()
+    cache = scratch / "notice-cache"
+    if args.notice_cache:
+        shutil.copytree(args.notice_cache, cache)
+    else:
+        cache.mkdir()
+    catalog = json.loads(regular_bytes(ROOT / ".github/notices.json"))
+    require(catalog["schema"] == 1, "unsupported notice catalog")
+    lock = tomllib.loads(regular_bytes(ROOT / "Cargo.lock").decode())
+    checksums = {(p["name"], p["version"], p.get("source")): p.get("checksum") for p in lock["package"]}
+    builds = [build_program(package, binary, args.target, scratch, catalog, checksums, args.offline)
+              for package, binary in [("rtklib2-cli", "rtklib2"), ("rtklib2-gui", "rtklib2-gui")]]
+    report = dict(version=VERSION, target=args.target, head=args.head, compiler=compiler,
+                  cargo=command(["cargo", "+stable", "--version"]).stdout.decode().strip(), programs=[], notices=[],
+                  settings=dict(profile="release", locked=True, default_features=True, toolchain="stable"),
+                  dependency_scope="Compiler inputs, including host helpers. This list does not prove final linked bytes.",
+                  notice_catalog_sha256=sha256(regular_bytes(ROOT / ".github/notices.json")))
+    notices, programs = {}, {}
+    for build in builds:
+        program = build["report"]["package"]
+        programs[build["report"]["binary"]] = build["data"]
+        for key, material in sorted(build["material"].items()):
+            features = {feature for unit in build["compiled"][key] for feature in unit["features"]}
+            data, entry = dependency_notices(build["packages"][key], catalog["packages"][key], material,
+                                             features, builds[1]["data"], catalog, cache, args.target, program, args.offline)
+            require(all(name not in notices or notices[name] == value for name, value in data.items()),
+                    "notice destination collision")
+            notices.update(data)
+            report["notices"].append(dict(program=program, **entry))
+        report["programs"].append({**build["report"], "dependencies": build["compiled"],
+                                    "native_build_links": build["links"], "generated": build["generated"]})
+    sysroot = Path(command(["rustc", "+stable", "--print", "sysroot"]).stdout.decode().strip())
+    rust_notice = regular_bytes(sysroot / "share/doc/rust/COPYRIGHT-library.html")
+    require(b"The Rust Standard Library" in rust_notice and b"Permission is hereby granted" in rust_notice,
+            "incomplete Rust library notices")
+    notices["notices/rust-COPYRIGHT-library.html"] = rust_notice
+    rust_supplements = []
+    for key in ["AccessKit/accesskit/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-MIT",
+                "rust-windowing/gl-rs/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE"]:
+        pin = catalog["upstream"][key]
+        notices[f"notices/{pin['sha256']}.txt"] = upstream_notice(pin, cache, args.offline)
+        rust_supplements.append(dict(file=f"notices/{pin['sha256']}.txt", bytes=pin["bytes"], sha256=pin["sha256"],
+                                     origin=pin["url"], purpose="full license terms referenced by Rust notices"))
+    report["rust_library_notice"] = dict(file="notices/rust-COPYRIGHT-library.html", bytes=len(rust_notice),
+                                           sha256=sha256(rust_notice), source="installed rustc " + fields["release"],
+                                           supplementary=rust_supplements)
+    if "linux" in args.target:
+        report["relink"] = clean_relink(scratch, args.head, args.target, builds[1], catalog, checksums)
+        notices["notices/rebuild.txt"] = rebuild_text(args.head, fields["release"], args.target)
+    notices["notices.json"] = json_bytes(report["notices"])
+    source_head(args.head)
+    verified = distribute(output, args.target, report, notices, programs)
+    verified["cleanup_before_utc"] = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    (output / "verification.json").write_bytes(json_bytes(verified))
+    source_head(args.head)
+    print(json.dumps(dict(result="PASS", target=args.target, head=args.head, archive=verified["archive"])))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", required=True, choices=TARGETS)
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--scratch", type=Path, required=True)
+    parser.add_argument("--ci", action="store_true")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--notice-cache", type=Path, help="Use these pinned notice texts; required for a fully offline build.")
+    run_build(parser.parse_args())
