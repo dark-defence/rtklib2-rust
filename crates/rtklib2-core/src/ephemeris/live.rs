@@ -22,7 +22,8 @@ pub enum LiveNavigationError {
     },
     /// Epoch time has a fraction outside `0..=1`, or a fraction that is not finite.
     InvalidTime,
-    /// Wrong system, fractional Kepler or GLONASS `toe`, or nonfinite record field.
+    /// Wrong system, fractional Kepler or GLONASS `toe`, invalid other time fraction,
+    /// nonfinite record field, or [`GroupDelay::Glonass`] in a Kepler record.
     InvalidRecord {
         /// Satellite of the rejected record.
         satellite: Satellite,
@@ -228,7 +229,8 @@ impl LiveNavigation {
     /// # Errors
     ///
     /// [`LiveNavigationError::InvalidRecord`] for a wrong system, fractional `toe`,
-    /// invalid other time fraction or nonfinite orbit, clock or group delay.
+    /// invalid other time fraction, nonfinite orbit, clock or group delay, or a
+    /// [`GroupDelay::Glonass`] value. Other finite delay kinds pass this check.
     /// [`LiveNavigationError::HistoryFull`] when another candidate exceeds the limit.
     /// Every error stops the store. A stopped store returns its original error.
     pub fn insert(&mut self, record: Ephemeris) -> Result<(), LiveNavigationError> {

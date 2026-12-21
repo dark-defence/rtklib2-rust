@@ -446,9 +446,9 @@ impl Rtk {
     /// systems that are not in [`RtkOptions::systems`] are dropped first, as C `rnx2rtkp`
     /// does (`src/postpos.c:457-461`).
     ///
-    /// The call gives `Ok` exactly when C writes a solution line: the status is not "none"
-    /// (except for D20). The status is [`SolutionStatus::Float`], or [`SolutionStatus::Dgps`]
-    /// when fewer than 4 satellites have a valid phase. With [`RtkOptions::output_single`] it
+    /// Returns `Ok` with [`SolutionStatus::Float`], or [`SolutionStatus::Dgps`]
+    /// when fewer than 4 satellites have a valid phase. The [always-on differences] can
+    /// change success or failure relative to C. With [`RtkOptions::output_single`] it
     /// can also be [`SolutionStatus::Single`]: C then keeps the status of the single point
     /// position when the relative step ends early or its iteration fails
     /// (`src/rtkpos.c:2096-2099`, 2231, 2402-2404); on these paths, when the single point
@@ -518,6 +518,7 @@ impl Rtk {
     /// }
     /// ```
     ///
+    /// [always-on differences]: crate::rtk#known-differences-from-c
     /// [`SolutionStatus::Float`]: crate::spp::SolutionStatus::Float
     /// [`SolutionStatus::Dgps`]: crate::spp::SolutionStatus::Dgps
     /// [`SolutionStatus::Single`]: crate::spp::SolutionStatus::Single

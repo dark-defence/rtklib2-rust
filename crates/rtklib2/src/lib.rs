@@ -18,6 +18,39 @@
 //! All Items link inside [`stream`] may lack a nested page. Use the root list.
 //! For complete local links, build core, formats, stream, then facade documentation.
 //!
+//! Inlined examples use their defining crate's imports. With only `rtklib2` as a
+//! dependency, replace `rtklib2_core::` and `rtklib2_formats::` module prefixes with
+//! `rtklib2::`. Replace `rtklib2_stream::` with `rtklib2::stream::`. Use [`CoreError`]
+//! for `rtklib2_core::Error`, [`FormatsError`] for `rtklib2_formats::Error`, and
+//! [`StreamError`] or [`stream::Error`] for `rtklib2_stream::Error`. Other names and
+//! calls stay the same.
+//!
+//! ```
+//! use rtklib2::rinex::read_obs;
+//! use rtklib2::sat::{Satellite, System};
+//! use rtklib2::signal::Code;
+//! use rtklib2::time::Time;
+//!
+//! let header = |text: &str, label: &str| format!("{text:<60}{label}\n");
+//! let text = [
+//!     header("     2.10           OBSERVATION DATA    G (GPS)", "RINEX VERSION / TYPE"),
+//!     header("     1    C1", "# / TYPES OF OBSERV"),
+//!     header("", "END OF HEADER"),
+//!     " 05  4  2  0  0  0.0000000  0  1G 3\n".to_owned(),
+//!     "  24767686.375  \n".to_owned(),
+//! ].concat();
+//! let observations = read_obs(text.as_bytes())?;
+//! assert_eq!(observations.epochs.len(), 1);
+//! let epoch = &observations.epochs[0];
+//! assert_eq!(epoch.time, Time::from_gps_week(1316, 518_400.0)?);
+//! assert_eq!(epoch.satellites.len(), 1);
+//! let satellite = &epoch.satellites[0];
+//! assert_eq!(satellite.satellite, Satellite::new(System::Gps, 3)?);
+//! assert_eq!(satellite.signals[0].code, Code::L1C);
+//! assert_eq!(satellite.signals[0].pseudorange, Some(24_767_686.375));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
 //! # What it can do now
 //!
 //! - Read RINEX 2 and RINEX 3 observation and navigation files
