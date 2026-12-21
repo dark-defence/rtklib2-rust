@@ -168,8 +168,8 @@ fn station_option_groups_equal_c() {
 /// Rule of the comparison helper `public_rtcm_obs_file_difference`, no result of
 /// RTKLIB-EX: a position that comes straight from a 1005 message is compared exactly, so
 /// a change of one printed step (4 decimals) or of the field layout in any of the 3
-/// values is found. Source: the stored files of "Converter RTCM input, time reference
-/// and station events" in `commands.txt`, changed by the test.
+/// values is found. Source: the stored C files `testglo_304.obs` and `testglo_211.obs`
+/// (sections 20 and 30 of `commands.txt`), changed by the test.
 #[test]
 fn direct_station_comparison_rejects_printed_steps() {
     let mut differences = Vec::new();
@@ -544,6 +544,11 @@ fn slot_provenance_reaches_rinex_and_slips() {
     }
 }
 
+/// Check against RTKLIB-EX: each row of kind `rule` of `rtcm3_input_call_cases.tsv`
+/// (section 30 of `commands.txt`): first stream time, observation body and the inputs
+/// opened in pass 2. The row `cross_file_bad_crc` (kind `information`) is skipped: its CRC
+/// recovery spans two files, where known difference KD-RC1 of
+/// `rtklib2_formats::rtcm3::Rtcm3Reader` makes no claim to equal RTKLIB-EX.
 #[test]
 fn input_call_boundaries_equal_c() {
     for row in convbin::rtcm_case_rows("rtcm3_input_call_cases.tsv") {
@@ -602,8 +607,8 @@ fn input_call_boundaries_equal_c() {
 }
 
 /// Known difference KD-CS1 of `rtklib2_formats::convert::scan`: RTKLIB-EX skips an input
-/// that it cannot open; the library gives `Error::Io`. The error with no reference,
-/// start or end time is the documented rule of `ConvertOptions::rtcm_time`: the library
+/// that it cannot open; the library gives `Error::Io`. The error with no reference, start
+/// or end time follows the documented rule of `ConvertOptions::rtcm_time`: the library
 /// reads no file time, so the scan stops before it opens an input. Expected values follow
 /// the rule of rtklib2; they have no result of RTKLIB-EX.
 #[test]

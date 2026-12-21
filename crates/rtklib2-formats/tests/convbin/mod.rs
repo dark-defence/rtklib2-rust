@@ -2776,9 +2776,9 @@ const GLONASS_SVH_EXTENSION_SHIFT: u32 = 1;
 /// The GLONASS health that a navigation file of version `rnxver` keeps and that the C
 /// reader gives back. Below 3.05 (2.11, 3.04) only `svh & 1`. From 3.05 also bits 1 to 3
 /// (`(svh >> 1) & 7`, put back with a shift left by one), so `svh & 15`. The receiver
-/// decoder sets the health as the flag ln of the GLONASS message (bit 3) and the 3 bits
-/// of Bn (bits 0 to 2), so bit 3 is lost only in a file below 3.05. This is the one owner
-/// of the rule for the tests of every file version.
+/// decoder sets the health from the flag ln of the GLONASS message (bit 3) and the first
+/// bit of Bn (bit 0; bits 1 and 2 stay 0), so bit 3 is lost only in a file below 3.05.
+/// This is the one owner of the rule for the tests of every file version.
 pub fn glonass_file_svh(svh: u32, rnxver: u32) -> u32 {
     let line_2 = svh & GLONASS_SVH_LINE_2_MASK;
     if rnxver < RINEX_VERSION_305 {
@@ -2796,7 +2796,7 @@ fn c_glonass_out(svh: u32) -> bool {
 
 /// Premise: for each record, the health test gives the same answer for the `svh` of the
 /// decoder and for the part that a file below version 3.05 keeps (`glonass_file_svh`;
-/// runs 4 and 5 use 3.04 files). So a record with the flag ln set and the 3 bits of Bn
+/// runs 4 and 5 use 3.04 files). So a record with the flag ln set and the first bit of Bn
 /// clear (`svh` 8) makes it false: the live path leaves the satellite out and the file
 /// does not.
 pub fn glonass_health_kept(records: &[&GlonassEphemeris]) -> bool {
