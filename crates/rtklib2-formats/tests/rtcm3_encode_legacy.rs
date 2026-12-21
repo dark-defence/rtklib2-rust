@@ -82,9 +82,9 @@ fn rule_epoch(seconds: f64) -> ObsEpoch {
     }
 }
 
-/// Errors and sync of the legacy encoder interface. RTKLIB-EX reports a failed encoding by
-/// its return value, with no error kind; the typed errors are the rule of rtklib2. Source:
-/// the documented behaviour of `Rtcm3Encoder::encode`.
+/// Errors and sync of the legacy encoder interface. RTKLIB-EX reports a failed
+/// encoding by its return value, with no error kind; the typed errors are the rule
+/// of rtklib2. Source: the documented behaviour of `Rtcm3Encoder::encode`.
 #[test]
 fn public_encoder_builds_legacy_messages() {
     let mut encoder = Rtcm3Encoder::default();

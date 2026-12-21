@@ -1,5 +1,6 @@
 //! Public API of `rtklib2_formats::timetag` as another crate uses it. Expected bytes come
-//! from the layout of the header of a time tag file in the RTKLIB-EX stream source (read).
+// ! from the layout of the header of a time tag file in the RTKLIB-EX stream source
+// (read).
 
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::timetag::{
