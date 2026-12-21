@@ -17,9 +17,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// The iteration has converged when the norm of the update is below this value (m).
+/// RTKLIB-EX value.
 const CONVERGENCE_LIMIT: f64 = 1e-4;
 
-/// Largest GDOP of a valid solution.
+/// Largest GDOP of a valid solution. RTKLIB-EX value.
 pub(super) const MAX_GDOP: f64 = 30.0;
 
 impl Spp {

@@ -8,13 +8,13 @@ use crate::math;
 use crate::time::Time;
 use alloc::vec::Vec;
 
-/// RAIM runs only for an epoch with at least this number of records.
+/// RAIM runs only for an epoch with at least this number of records. RTKLIB-EX value.
 const RAIM_MIN_RECORDS: usize = 6;
 
-/// A RAIM trial needs at least this number of used satellites.
+/// A RAIM trial needs at least this number of used satellites. RTKLIB-EX value.
 pub(super) const RAIM_MIN_SATELLITES: usize = 5;
 
-/// The rms (m) that a RAIM trial must not exceed at the start.
+/// The rms (m) that a RAIM trial must not exceed at the start. RTKLIB-EX value.
 pub(super) const RAIM_START_RMS: f64 = 100.0;
 
 /// Tests if the rms of a RAIM trial is accepted: it is not above the best rms so far, so an

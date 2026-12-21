@@ -7,12 +7,12 @@ use crate::coord::{EcefPosition, ecef_to_geodetic, enu_rotation, norm, sum_produ
 use crate::math;
 use alloc::vec::Vec;
 
-/// Standard deviation of the Doppler measurement (Hz). The option `stats-errdoppler` is not
-/// supported, so this value is fixed.
+/// Standard deviation of the Doppler measurement (Hz). Default of RTKLIB-EX. The option
+/// `stats-errdoppler` is not supported, so this value is fixed.
 pub(super) const DOPPLER_ERROR_HZ: f64 = 1.0;
 
 /// The velocity iteration has converged when the norm of the update is below this value
-/// (m/s).
+/// (m/s). RTKLIB-EX value.
 const VELOCITY_CONVERGENCE_LIMIT: f64 = 1e-6;
 
 /// Number of states of the velocity estimate: the velocity and the clock drift. Fewer rows

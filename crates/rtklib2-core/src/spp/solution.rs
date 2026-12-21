@@ -72,7 +72,7 @@ pub struct Velocity {
     /// Receiver velocity in ECEF (m/s).
     pub ecef: [f64; 3],
     /// Covariance of the velocity in ECEF (m2/s2). Row and column order: x, y, z. For the
-    /// velocity of the RTK filter these are the same elements of the filter covariance.
+    /// velocity of the RTK filter these are the velocity elements of the filter covariance.
     pub covariance: [[f64; 3]; 3],
     /// Receiver clock drift (s/s): the fourth state of the velocity estimate (in m/s)
     /// divided by the speed of light. RTKLIB-EX does not output it. `None` for a velocity of

@@ -16,10 +16,10 @@ use crate::obs::{SatObs, SignalObs};
 use alloc::vec;
 use core::f64::consts::PI;
 
-// Source of the rules: the single point solution of RTKLIB-EX, read; each test names its
-// rule. The end-to-end values are in `crates/rtklib2-formats/tests/spp_reference.rs`.
-// The inputs of the tests are made-up numbers; each expected value is worked out
-// from the formula in the comment.
+// Source of the rules: the single point solution of RTKLIB-EX, its default options and
+// its solution output, read; each test names its rule. The end-to-end values are in
+// `crates/rtklib2-formats/tests/spp_reference.rs`. The inputs of the tests are made-up
+// numbers; each expected value is worked out from the formula in the comment.
 
 fn epoch_time() -> Time {
     Time::from_gps_week(1316, 518400.0).unwrap()
@@ -113,9 +113,11 @@ fn variance_uses_at_least_five_degrees() {
     assert!(pseudorange_variance(f64::NAN, System::Gps).is_nan());
 }
 
-/// Iteration 0: no atmosphere. The residual is `P - (r + dtr - CLIGHT*dts)` and the
-/// variance is `vare + 0.3^2 + varerr`. The clock bias and the receiver clock are
-/// set so that a mistake in a sign or in `CLIGHT` shows.
+/// Iteration 0: no atmosphere. The residual is `p - (r + dtr - CLIGHT * clock_bias)` with
+/// the pseudorange `p`, the distance `r`, the receiver clock `dtr` and the satellite
+/// clock bias `clock_bias`; the variance is the variance of the satellite state plus
+/// 0.3^2 (`ERR_CBIAS`) plus `pseudorange_variance`. The clock bias and the receiver clock
+/// are set so that a mistake in a sign or in `CLIGHT` shows.
 #[test]
 fn iteration_zero_has_no_atmosphere() {
     let rr = receiver();
@@ -540,9 +542,9 @@ const SUM_BOUND: f64 = 1e-12;
 
 /// Source: RTKLIB-EX source, read: the factor is GPS 1.0, GLONASS 1.5, SBAS 3.0, BeiDou
 /// 1.0, QZSS 1.0, NavIC 1.5; Galileo has no case and takes the default, the factor of GPS
-/// (1.0). the square of the factor times the variance 2.43 at 30 degrees (see
-/// `variance_divides_by_the_sine_not_its_square`): 2.43 for the factor 1.0, 2.25 * 2.43 =
-/// 5.4675 for 1.5 and 9 * 2.43 = 21.87 for 3.0.
+/// (1.0). The variance is the square of the factor times 2.43, the variance at 30 degrees
+/// (see `variance_divides_by_the_sine_not_its_square`): 2.43 for the factor 1.0, 2.25 *
+/// 2.43 = 5.4675 for 1.5 and 9 * 2.43 = 21.87 for 3.0.
 #[test]
 fn error_factor_depends_on_the_system() {
     let el = 30f64.to_radians();
@@ -558,8 +560,9 @@ fn error_factor_depends_on_the_system() {
         let v = pseudorange_variance(el, system);
         assert!((v - expected).abs() < 1e-9, "{system:?}: {v}");
     }
-    // The row of a GLONASS satellite has the variance `vare + 0.3^2 + varerr` with the
-    // factor 1.5, the row of a GPS satellite at the same place with the factor 1.0.
+    // The row of a GLONASS satellite has the variance of the satellite state plus 0.3^2
+    // plus `pseudorange_variance` with the factor 1.5, the row of a GPS satellite at the
+    // same place with the factor 1.0.
     let rr = receiver();
     let rs = satellite_above(37.0, 140.0);
     let (_, _, el, _) = look(&rr, &rs);
@@ -894,11 +897,11 @@ fn time_offsets_are_listed_in_the_c_order() {
     assert_eq!(solution.time, epoch_time() + (-solution.clock_bias));
 }
 
-/// Only the groups with a used satellite are listed, and a group without a satellite
-/// does not change the other values. Without a GPS or SBAS satellite `clock_bias` is
-/// 0.0 and the time of the solution is the observation time; the offsets are then the
-/// full clock values. RTKLIB-EX ties that state by a constraint row, so its update is 0 up
-/// to rounding and nothing of it is printed; the engine does not estimate it.
+/// Only the groups with a used satellite are listed, and a group without a satellite does
+/// not change the other values. Without a GPS or SBAS satellite `clock_bias` is 0.0 and
+/// the time of the solution is the observation time; the offsets are then the full clock
+/// values. RTKLIB-EX ties the clock state of GPS by a constraint row, so its update is 0
+/// up to rounding and nothing of it is printed; the engine does not estimate it.
 #[test]
 fn without_gps_the_clock_bias_stays_zero() {
     use System::{Galileo, Glonass, Qzss};
@@ -1574,10 +1577,10 @@ use crate::consts::RE_WGS84;
 // RTKLIB-EX source: `e` is the unit vector from the receiver to the satellite, `vs` the
 // satellite velocity minus the receiver velocity, `rate` the sum of the dot product of
 // `vs` and `e` and the Earth rotation term, and the residual is zero when
-// `-D*CLIGHT/freq = rate + clock drift term - CLIGHT*satellite clock drift`. The receiver
-// velocity, its clock drift, the satellite velocities and the satellite clock drifts are
-// inputs; the Doppler of each record is made from them. The engine must give the receiver
-// values back.
+// `-D * CLIGHT / freq = rate + receiver clock drift - CLIGHT * satellite clock drift`,
+// with `D` the Doppler and `freq` the carrier frequency. The receiver velocity, its clock
+// drift, the satellite velocities and the satellite clock drifts are inputs; the Doppler
+// of each record is made from them. The engine must give the receiver values back.
 
 use crate::consts::DFRQ1_GLO;
 

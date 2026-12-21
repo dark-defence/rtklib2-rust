@@ -4,7 +4,7 @@ use crate::sat::System;
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// Default elevation mask: 15 degrees.
+/// Default elevation mask of RTKLIB-EX: 15 degrees.
 const DEFAULT_ELEVATION_MASK_DEG: f64 = 15.0;
 
 /// Options of the single point positioning.

@@ -105,7 +105,7 @@ const OFFSET_SYSTEMS: [System; CLOCK_GROUPS - 1] = [
     System::Qzss,
 ];
 
-/// Maximum number of iterations.
+/// Maximum number of iterations. RTKLIB-EX value.
 const MAX_ITERATIONS: usize = 10;
 
 /// A single point positioning engine. It keeps the position of the last converged

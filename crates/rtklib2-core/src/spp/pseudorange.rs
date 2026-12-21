@@ -29,10 +29,11 @@ const REL_HUMI: f64 = 0.7;
 /// Offset in the denominator of the troposphere variance. RTKLIB-EX value.
 const TROP_VAR_SIN_OFFSET: f64 = 0.1;
 
-/// Smallest elevation for the measurement error: 5 degrees.
+/// Smallest elevation for the measurement error: 5 degrees. RTKLIB-EX value.
 const MIN_ELEVATION_DEG: f64 = 5.0;
 
 /// Largest variance of a broadcast ephemeris that is used (m2): 300 m squared.
+/// RTKLIB-EX value.
 const MAX_VAR_EPH: f64 = 300.0 * 300.0;
 
 /// Constant term of the pseudorange error (m). Default of RTKLIB-EX.
@@ -44,26 +45,26 @@ const ERR_ELEVATION: f64 = 0.003;
 /// Code error ratio. Default of RTKLIB-EX.
 const CODE_ERROR_RATIO: f64 = 300.0;
 
-/// Error factor of GPS.
+/// Error factor of GPS. RTKLIB-EX value.
 const ERROR_FACTOR_GPS: f64 = 1.0;
 
 /// Error factor of Galileo. The single point variance of RTKLIB-EX has no Galileo case and
-/// takes the factor of GPS; the two values are equal (1.0).
+/// takes the factor of GPS; the two values are equal (1.0). RTKLIB-EX value.
 const ERROR_FACTOR_GALILEO: f64 = 1.0;
 
-/// Error factor of GLONASS.
+/// Error factor of GLONASS. RTKLIB-EX value.
 const ERROR_FACTOR_GLONASS: f64 = 1.5;
 
-/// Error factor of SBAS.
+/// Error factor of SBAS. RTKLIB-EX value.
 const ERROR_FACTOR_SBAS: f64 = 3.0;
 
-/// Error factor of BeiDou.
+/// Error factor of BeiDou. RTKLIB-EX value.
 const ERROR_FACTOR_BEIDOU: f64 = 1.0;
 
-/// Error factor of QZSS.
+/// Error factor of QZSS. RTKLIB-EX value.
 const ERROR_FACTOR_QZSS: f64 = 1.0;
 
-/// Error factor of NavIC.
+/// Error factor of NavIC. RTKLIB-EX value.
 const ERROR_FACTOR_NAVIC: f64 = 1.5;
 
 /// The error factor of a system, the one table of the SPP and the RTK variance. The single
@@ -82,15 +83,17 @@ pub(crate) fn error_factor(system: System) -> f64 {
 }
 
 /// The health bits of QZSS that are kept: the mask drops bit 0 (the LEX health).
+/// RTKLIB-EX value.
 const QZSS_HEALTH_MASK: u32 = 0xFE;
 
-/// Health bits of GLONASS that make a satellite unhealthy at once.
+/// Health bits of GLONASS that make a satellite unhealthy at once. RTKLIB-EX value.
 const GLONASS_UNHEALTHY_BITS: u32 = 9;
 
-/// Health bits of GLONASS that are compared with [`GLONASS_BAD_VALUE`].
+/// Health bits of GLONASS that are compared with [`GLONASS_BAD_VALUE`]. RTKLIB-EX value.
 const GLONASS_VALUE_BITS: u32 = 6;
 
 /// The value of [`GLONASS_VALUE_BITS`] that makes a GLONASS satellite unhealthy.
+/// RTKLIB-EX value.
 const GLONASS_BAD_VALUE: u32 = 4;
 
 /// The clock group of a system: 0 for GPS and SBAS, 1 GLONASS, 2 Galileo, 3 BeiDou, 4 NavIC,
@@ -104,8 +107,8 @@ fn clock_group(system: System) -> usize {
 
 /// Variance of the pseudorange error from the elevation (m2).
 ///
-/// With the default options. An elevation below 5 degrees counts as 5 degrees. The elevation
-/// term is divided by the sine, not by the square of the sine, as RTKLIB-EX does. The error
+/// With the default options. An elevation below 5 degrees counts as 5 degrees. As in RTKLIB-EX,
+/// the elevation term is divided by the sine, not by the square of the sine. The error
 /// factor depends on the system, see [`error_factor`].
 pub(super) fn pseudorange_variance(elevation: f64, system: System) -> f64 {
     let fact = error_factor(system);
