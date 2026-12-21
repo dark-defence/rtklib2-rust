@@ -6,8 +6,7 @@
 //! - the lines of the stored input file
 //!   `testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx`, counted by the tests as
 //!   text, not by the reader;
-//! - the C source of the reference commit (`src/rinex.c`, `src/rtkcmn.c`) and the
-//!   RINEX 3.04 document, for the rules.
+//! - the RTKLIB-EX source (read) and the RINEX 3.04 document, for the rules.
 
 mod common;
 
@@ -68,9 +67,9 @@ fn system_count(obs: &RinexObs, system: System) -> usize {
 }
 
 // Source of the counts: the lines of the stored file (counted here as text) and
-// `testdata/reference/commands.txt` section 8 and 9: the file has 6398 records; C56 (120)
-// is rejected by C `decode_obsdata` (`src/rinex.c:809-812`, BeiDou numbers are 1 to 50:
-// `MAXPRNCMP`, `src/rtklib.h:211`); so `nobs=6278` in the stored trace.
+// `testdata/reference/commands.txt` section 8 and 9: the file has 6398 records; C56
+// (120) is rejected by RTKLIB-EX (BeiDou numbers are 1 to 50); so the stored trace has
+// `nobs=6278`.
 #[test]
 fn str1_counts_match_the_file_and_the_trace() {
     let obs = stored_obs();
@@ -127,9 +126,9 @@ fn str1_counts_match_the_file_and_the_trace() {
 }
 
 // Source: the lines `3 satposs : teph=... n=...` of the stored trace. `teph` is the time
-// of the first observation of the epoch; `n` is the number of records of the systems
-// G, R, E, J, C of the epoch (the `-sys` filter leaves out NavIC, `src/postpos.c:457`).
-// The sum of `n` is 6158 = 6278 - 120 (`testdata/reference/commands.txt`, section 9).
+// of the first observation of the epoch; `n` is the number of records of the systems G,
+// R, E, J, C of the epoch (the `-sys` filter leaves out NavIC). The sum of `n` is 6158 =
+// 6278 - 120 (`testdata/reference/commands.txt`, section 9).
 #[test]
 fn str1_epochs_match_the_satposs_lines() {
     let obs = stored_obs();
@@ -168,10 +167,10 @@ fn parse_teph(text: &str) -> Time {
 }
 
 // Source: the lines `4 satposs:` of the stored trace. `pr=` is the first non-zero
-// pseudorange over the slots 0 to 3 (`src/ephemeris.c:797`); the trace prints 3
-// decimals. The satellite of a line comes from its C number (`satellite_of_c_number`).
-// The value is `transmission_pseudorange` with the code selection of the epoch, which is
-// the first non-zero slot value of C `satposs`.
+// pseudorange over the slots 0 to 3; the trace prints 3 decimals. The satellite of a
+// line comes from its C number (`satellite_of_c_number`). The value is
+// `transmission_pseudorange` with the code selection of the epoch, which is the first
+// non-zero slot value of RTKLIB-EX.
 #[test]
 fn str1_transmission_pseudorange_matches_the_satposs_lines() {
     let obs = stored_obs();
@@ -209,9 +208,9 @@ fn selection_of(epoch: &ObsEpoch) -> &CodeSelection {
     epoch.code_selection.as_ref().expect("a code selection")
 }
 
-/// The selected codes of the stored file for the indexes 0 to 3 (hand check of the header
-/// lines 12 to 22 of the file with the rule of `set_index`, `src/rinex.c:1026-1032` and
-/// the strings of `src/rtkcmn.c:271-277`; `testdata/reference/commands.txt`).
+/// The selected codes of the stored file for the indexes 0 to 3 (hand check of the
+/// header lines 12 to 22 of the file with the code selection rule of RTKLIB-EX and its
+/// priority strings; `testdata/reference/commands.txt`).
 const STR1_SELECTION: [(System, [Option<Code>; 4]); 6] = [
     (
         System::Gps,
@@ -286,10 +285,10 @@ fn str1_every_epoch_has_the_selection_of_the_c_rule() {
 // 360 (J04, J08, J09: 120 each; no C1C in the file) and GLONASS 1 (R02 at 00:03:30, only
 // C1P): `testdata/reference/commands.txt` and a count by hand. The selection gives no
 // value for them, the per-satellite rule gives one. The stored trace has no `4 satposs`
-// line for R02 (C number 34) at 00:03:30: C has no slot value there. The counts of the
-// indexes 1 to 3 are printed, with the counts of the records where `best_pseudorange`
-// gives a code without a priority (0 at index 0: C gives no slot to a code without a
-// priority, `src/rinex.c:1028`).
+// line for R02 (C number 34) at 00:03:30: RTKLIB-EX has no slot value there. The counts
+// of the indexes 1 to 3 are printed, with the counts of the records where
+// `best_pseudorange` gives a code without a priority (0 at index 0: RTKLIB-EX gives no
+// slot to a code without a priority).
 #[test]
 fn str1_slot_value_counts_per_frequency_index() {
     let obs = stored_obs();
@@ -398,7 +397,7 @@ fn version_line(version: &str, system: char) -> String {
 }
 
 /// The lines `SYS / # / OBS TYPES` of one system: 13 names on a line, then continuation
-/// lines (RINEX 3.04 document; C `decode_obsh`, `src/rinex.c:409-424`).
+/// lines (RINEX 3.04 document).
 fn system_types(letter: char, names: &[&str]) -> String {
     if names.is_empty() {
         return header(&format!("{letter}  {:>3}", 0), "SYS / # / OBS TYPES");
@@ -504,11 +503,11 @@ fn expect_record_error(text: &str, expected_line: usize) {
     }
 }
 
-// Rule source: `readrnxobs`, `src/rinex.c:1170`: for the time system UTC (GLONASS time)
-// the time of each record becomes `utc2gpst(time)`. The expected leap seconds are the
+// Rule source: the RTKLIB-EX source (read): for the time system UTC (GLONASS time) the
+// time of each record is converted from UTC to GPST. The expected leap seconds are the
 // values of the leap second table of IERS: GPST minus UTC is 13 s from 1999-01-01, 17 s
 // from 2015-07-01 and 18 s from 2017-01-01 (the UTC second 2016-12-31 23:59:60 is the
-// leap second). GPS, Galileo and QZSS times are not changed by C.
+// leap second). GPS, Galileo and QZSS times are not changed by RTKLIB-EX.
 #[test]
 fn glonass_time_is_converted_with_the_leap_seconds() {
     for (time, expected) in [
@@ -526,8 +525,8 @@ fn glonass_time_is_converted_with_the_leap_seconds() {
         let obs = parse(&gps_c1c_file("3.04", 'M', time_system, T0)).unwrap();
         assert_eq!(obs.epochs[0].time.format(3), "2026/10/27 00:00:00.000");
     }
-    // The system letter of the version line gives the default time system: R is UTC
-    // (`src/rinex.c:701`), E and J are kept as they are, S and M are GPS time.
+    // The system letter of the version line gives the default time system: R is UTC, E
+    // and J are kept as they are, S and M are GPS time.
     for (letter, expected) in [
         ('R', "2026/10/27 00:00:18.000"),
         ('E', "2026/10/27 00:00:00.000"),
@@ -538,13 +537,13 @@ fn glonass_time_is_converted_with_the_leap_seconds() {
         let obs = parse(&gps_c1c_file("3.04", letter, "", T0)).unwrap();
         assert_eq!(obs.epochs[0].time.format(3), expected, "{letter}");
     }
-    // `TIME OF FIRST OBS` replaces the default of the version line (`src/rinex.c:477`).
+    // `TIME OF FIRST OBS` replaces the default of the version line.
     let obs = parse(&gps_c1c_file("3.04", 'R', "GPS", T0)).unwrap();
     assert_eq!(obs.epochs[0].time.format(3), "2026/10/27 00:00:00.000");
 }
 
-// The same rule for RINEX 2: a GLONASS file (letter R) has UTC (`src/rinex.c:701`); in
-// 2005 GPST minus UTC is 13 s.
+// The same rule for RINEX 2: a GLONASS file (letter R) has UTC; in 2005 GPST minus UTC
+// is 13 s.
 #[test]
 fn glonass_time_is_converted_in_a_rinex_2_file_too() {
     let text = |letter: &str| {
@@ -566,9 +565,9 @@ fn glonass_time_is_converted_in_a_rinex_2_file_too() {
     assert_eq!(obs.epochs[0].time.format(3), "2005/04/02 00:00:00.000");
 }
 
-// Known difference D4: BeiDou time and NavIC time give a header error (C keeps them
-// without a conversion, `src/rinex.c:1170`). Lines of the text: version 1, one type
-// line 2, `TIME OF FIRST OBS` 3, `END OF HEADER` 4.
+// Known difference D4 of `rtklib2_formats::rinex::read_obs`: BeiDou time and NavIC time
+// give a header error (RTKLIB-EX keeps them without a conversion). Lines of the text:
+// version 1, one type line 2, `TIME OF FIRST OBS` 3, `END OF HEADER` 4.
 #[test]
 fn beidou_and_navic_time_give_a_header_error() {
     for (system, time_system, reason) in [
@@ -584,8 +583,8 @@ fn beidou_and_navic_time_give_a_header_error() {
     assert!(parse(&gps_c1c_file("3.04", 'C', "GPS", T0)).is_ok());
 }
 
-// Source: `decode_obsh`, `src/rinex.c:426-429`: for BeiDou and the version 3.02 (within
-// 1e-3) a band `1` becomes `2`; the version 3.03 and 3.04 are not changed.
+// Source: the RTKLIB-EX source (read): for BeiDou and the version 3.02 (within 1e-3) a
+// band `1` becomes `2`; the version 3.03 and 3.04 are not changed.
 #[test]
 fn beidou_band_1_is_band_2_only_in_version_3_02() {
     let types = [('C', &["C1I", "L1I", "C7I"][..]), ('G', &["C1C"][..])];
@@ -623,17 +622,16 @@ fn beidou_band_1_is_band_2_only_in_version_3_02() {
         assert_eq!(beidou.signals[0].phase, Some(110000000.500));
         assert_eq!(beidou.signals[1].code, Code::L7I);
         assert_eq!(beidou.signals[1].pseudorange, Some(22000000.750));
-        // The band decides the frequency index (src/rtkcmn.c:681): 2 is index 0 and 1
-        // is index 4 for BeiDou.
+        // The band decides the frequency index: 2 is index 0 and 1 is index 4 for
+        // BeiDou.
         let index = first_code.frequency_index(System::BeiDou);
         assert_eq!(index, Some(if version == "3.02" { 0 } else { 4 }));
     }
 }
 
-// Source: `decode_obsdata`, `src/rinex.c:805-812`: an id without a satellite number is
-// rejected and the next record is read. BeiDou has the numbers 1 to 50 (`MAXPRNCMP`,
-// `src/rtklib.h:211`), GLONASS 1 to 27 (`MAXPRNGLO`): C50 and R27 are read, C51, C56,
-// C57 and R28 are not.
+// Source: the RTKLIB-EX source (read): an id without a satellite number is rejected and
+// the next record is read. BeiDou has the numbers 1 to 50 (the BeiDou limit of
+// RTKLIB-EX), GLONASS 1 to 27: C50 and R27 are read, C51, C56, C57 and R28 are not.
 #[test]
 fn unknown_satellites_are_skipped_counted_and_the_next_record_is_read() {
     let types = [
@@ -647,7 +645,7 @@ fn unknown_satellites_are_skipped_counted_and_the_next_record_is_read() {
         ("G02", "21000002.000"),
         ("C57", "22000001.000"),
         ("R28", "22000002.000"),
-        // An unknown system letter: C `satid2no` gives 0 (`src/rtkcmn.c:498`).
+        // An unknown system letter: RTKLIB-EX gives the satellite number 0.
         ("X05", "22000004.000"),
         ("C50", "21000050.000"),
         ("C51", "22000003.000"),
@@ -681,8 +679,8 @@ fn unknown_satellites_are_skipped_counted_and_the_next_record_is_read() {
     assert_eq!(obs.skipped_records, 0);
 }
 
-// The same rule for a RINEX 2 epoch line (C: `satid2no` gives 0 for the id, so
-// `decode_obsdata` rejects the record, `src/rinex.c:809-812`).
+// The same rule for a RINEX 2 epoch line (RTKLIB-EX gives the number 0 for the id, so
+// the record is rejected).
 #[test]
 fn unknown_satellites_are_counted_in_a_rinex_2_file_too() {
     let data = field16("20000000.000", ' ', ' ');
@@ -702,10 +700,10 @@ fn unknown_satellites_are_counted_in_a_rinex_2_file_too() {
     assert_eq!(obs.epochs[0].satellites.len(), 2);
 }
 
-// Source: `decode_obsh`, `src/rinex.c:417-423`: 13 names on a line (the column of the
-// 14th name is 59, above 58), then the next line from column 7. Here 15 names for GPS:
-// the last two are on a continuation line. The Galileo line after it must be read as a
-// line of its own.
+// Source: the RTKLIB-EX source (read): 13 names on a line (the column of the 14th name
+// is 59, above 58), then the next line from column 7. Here 15 names for GPS: the last
+// two are on a continuation line. The Galileo line after it must be read as a line of
+// its own.
 #[test]
 fn a_system_types_line_with_a_continuation_line() {
     let gps = [
@@ -749,12 +747,11 @@ fn a_system_types_line_with_a_continuation_line() {
     assert_eq!(e07.signals[0].phase, Some(31000000.5));
 }
 
-// Source: `str2num`, `src/rtkcmn.c:1576-1592` and `decode_obsdata`, `src/rinex.c:826-837`.
-// C reads the fields from the buffer of one line: `str2num` returns 0.0 when the start
-// is behind the end of the string (`strlen(s)<i`, `:1583`) and stops a field at the
-// end of the string (`if (!c) break`, `:1587`). `fgets` ends the line with a NUL, so C
-// reads no old bytes of the buffer. So a missing field is blank, and a field cut in the
-// middle gives the digits that are there. This is the same as the reader; no difference.
+// Source: the RTKLIB-EX source (read). RTKLIB-EX reads the fields from the buffer of one
+// line: a field that starts behind the end of the line gives 0.0 and a field stops at
+// the end of the line; the line ends with a NUL, so it reads no old bytes of the buffer.
+// So a missing field is blank, and a field cut in the middle gives the digits that are
+// there. This is the same as the reader; no difference.
 #[test]
 fn a_field_after_the_end_of_a_short_line_is_blank() {
     let types = [('G', &["C1C", "L1C", "D1C"][..])];
@@ -787,11 +784,11 @@ fn a_field_after_the_end_of_a_short_line_is_blank() {
     assert_eq!(values(3), (0, None, None, None));
 }
 
-// Source: `decode_obsdata`, `src/rinex.c:834` (`lli=str2num(buff,j+14,1)&3`) and `:914`
-// (`val[i]==0.0&&lli[i]==0` is skipped). A field with a blank value and an LLI digit
-// whose low two bits are 0 (4) is empty; digits 1, 3 and 5 are not. The reader stores
-// the whole digit (the rule of `SignalObs::lli`: a file reader gives the digit of the
-// file; C keeps only the low two bits).
+// Source: the RTKLIB-EX source (read): the LLI of a field is its digit with only the low
+// two bits kept, and a field with the value 0.0 and that LLI 0 is skipped. A field with
+// a blank value and an LLI digit whose low two bits are 0 (4) is empty; digits 1, 3 and
+// 5 are not. The reader stores the whole digit (the rule of `SignalObs::lli`: a file
+// reader gives the digit of the file; RTKLIB-EX keeps only the low two bits).
 #[test]
 fn lli_low_two_bits_decide_whether_a_field_is_empty() {
     let types = [('G', &["L1C", "L2W"][..])];
@@ -833,8 +830,8 @@ fn lli_low_two_bits_decide_whether_a_field_is_empty() {
     assert_eq!(find(6), [(Code::L1C, None, 1)]);
 }
 
-// Source: `sortobs`, `src/rtkcmn.c:3118-3128`: a record with the same satellite and time
-// as the last kept one is dropped. Which one C keeps is not defined (`qsort` is not
+// Source: the RTKLIB-EX source (read): a record with the same satellite and time as the
+// last kept one is dropped. Which one RTKLIB-EX keeps is not defined (its sort is not
 // stable); the reader keeps the first of the file. The two G05 records differ in the
 // value, and a record of another satellite stands between them.
 #[test]
@@ -858,10 +855,11 @@ fn two_records_of_one_satellite_in_an_epoch_keep_the_first() {
     assert_eq!(obs.skipped_records, 0);
 }
 
-// Rule of K8 for RINEX 3: the count of an epoch line with flag 4 is the number of header
-// lines that follow (RINEX 3.04 document); a `SYS / # / OBS TYPES` line changes the
-// types of its system only. Here G changes from C1C L1C to C2W, E keeps C1X L1X. The
-// epoch line of the special record has a blank time.
+// Rule of K8 of `rtklib2_formats::rinex::read_obs` for RINEX 3: the count of an epoch
+// line with flag 4 is the number of header lines that follow (RINEX 3.04 document); a
+// `SYS / # / OBS TYPES` line changes the types of its system only. Here G changes from
+// C1C L1C to C2W, E keeps C1X L1X. The epoch line of the special record has a blank
+// time.
 #[test]
 fn a_flag_4_record_changes_the_types_of_one_system() {
     let types = [('G', &["C1C", "L1C"][..]), ('E', &["C1X", "L1X"][..])];
@@ -905,8 +903,8 @@ fn a_flag_4_record_changes_the_types_of_one_system() {
 
 // Known difference K8 (point 5), for RINEX 3: the continuation lines of a special record
 // are lines of its count. The flag 4 record below has count 2: the line of G and its
-// continuation line (14 names). C would read one more line (`src/rinex.c:1120-1125`
-// counts the outer lines only). Flag 5 skips its lines (K8, point 3).
+// continuation line (14 names). RTKLIB-EX would read one more line (it counts the outer
+// lines only). Flag 5 skips its lines (K8, point 3).
 #[test]
 fn flags_4_and_5_count_all_their_lines_in_a_rinex_3_file() {
     let names: Vec<String> = ["C1C", "L1C", "D1C", "S1C", "C2W", "L2W", "D2W", "S2W"]
@@ -939,9 +937,9 @@ fn flags_4_and_5_count_all_their_lines_in_a_rinex_3_file() {
     assert_eq!(l5q.phase, Some(14.0));
 }
 
-// Source: `sortobs`, `src/rtkcmn.c:3097-3104` (time, receiver, satellite number) and the
-// order of the C satellite numbers (GPS, GLONASS, Galileo, QZSS, BeiDou, NavIC). The
-// epochs and the records stand in the reverse order in the file.
+// Source: the RTKLIB-EX source (read): the sort is by time, receiver and satellite
+// number, and the order of the C satellite numbers is GPS, GLONASS, Galileo, QZSS,
+// BeiDou, NavIC. The epochs and the records stand in the reverse order in the file.
 #[test]
 fn epochs_and_records_come_out_in_time_and_satellite_order() {
     let types = [
@@ -989,8 +987,8 @@ fn epochs_and_records_come_out_in_time_and_satellite_order() {
 }
 
 // The stored STR1 header has no INTERVAL and no TIME OF LAST OBS line (commands.txt
-// section 8). Both are optional (`src/rinex.c:475`, `:484`); lines that the reader does
-// not use must not change the result.
+// section 8). Both are optional; lines that the reader does not use must not change the
+// result.
 #[test]
 fn a_header_without_interval_and_last_obs_reads() {
     let types = [('G', &["C1C"][..])];
@@ -1022,10 +1020,9 @@ fn a_header_without_interval_and_last_obs_reads() {
     assert_eq!(parse(&plain_text).unwrap().epochs.len(), 1);
 }
 
-// Known difference D9 of `rtklib2_formats::rinex::read_obs`, the version range: 3.00
-// to 3.05 are read; RINEX 4 and the numbers between 2.99 and 3.00 give
-// `UnsupportedVersion` (C reads any version above 2.99 with the version 3 rules,
-// `src/rinex.c:771`).
+// Known difference D9 of `rtklib2_formats::rinex::read_obs`, the version range: 3.00 to
+// 3.05 are read; RINEX 4 and the numbers between 2.99 and 3.00 give `UnsupportedVersion`
+// (C reads any version above 2.99 with the version 3 rules).
 #[test]
 fn versions_3_00_to_3_05_are_read_and_others_are_not() {
     for version in ["3.00", "3.01", "3.02", "3.03", "3.04", "3.05", "2.99"] {
@@ -1058,10 +1055,10 @@ fn versions_3_00_to_3_05_are_read_and_others_are_not() {
     }
 }
 
-// Known difference D7: a flag 4 record with `# / TYPES OF OBSERV` in a mixed RINEX 2
-// file. C ends the new list only for GPS (`*tobs[0][nt]='\0'`, `src/rinex.c:472`), so the
-// GLONASS list keeps the tail of the old list (for the old list C1 L1 P2 L2 and the new
-// list C1 L1, GLONASS would still have P2 and L2 and read two more fields). The port
+// Known difference D7 of `rtklib2_formats::rinex::read_obs`: a flag 4 record with
+// `# / TYPES OF OBSERV` in a mixed RINEX 2 file. C ends the new list only for GPS, so
+// the GLONASS list keeps the tail of the old list (for the old list C1 L1 P2 L2 and the
+// new list C1 L1, GLONASS would still have P2 and L2 and read two more fields). The port
 // gives both systems the new list: the GLONASS record has the signal of C1 and L1 only.
 #[test]
 fn d7_a_rinex_2_types_record_changes_every_system() {
@@ -1137,10 +1134,10 @@ fn rinex_2_file(version: &str, first_type: &str) -> String {
     .concat()
 }
 
-// Source: `convcode`, `src/rinex.c:278-281` (C1 is 1C up to 2.11), `:270-273` (P1 is 1W
-// for GPS) and `:295-297` (CA is 1C from 2.12); C 850 and 858-910: up to 2.11 the slot is
-// the frequency index and the better of two codes of one index fills it, which is
-// `best_pseudorange` (no selection); from 2.12 the slot of `set_index`.
+// Source: the RTKLIB-EX source (read): C1 is 1C up to 2.11, P1 is 1W for GPS and CA is
+// 1C from 2.12; up to 2.11 the slot is the frequency index and the better of two codes
+// of one index fills it, which is `best_pseudorange` (no selection); from 2.12 the slot
+// comes from the code selection of the header.
 #[test]
 fn the_selection_of_a_rinex_2_file_depends_on_the_version() {
     // 2.11: no selection; G02 has only P1 and gets a pseudorange by the per-satellite rule.
@@ -1171,8 +1168,8 @@ fn the_selection_of_a_rinex_2_file_depends_on_the_version() {
     // The other systems have the list of `convcode` too: P1 is 1P for GLONASS (270-273).
     assert_eq!(selection.code(System::Glonass, 0), Some(Code::L1C));
     assert_eq!(selection.code(System::Navic, 0), None);
-    // 2.11 and 2.12 are on two sides of the C test `ver<=2.11` (`src/rinex.c:850`, `:858`);
-    // 2.115 is later than 2.11, so it has the selection.
+    // 2.11 and 2.12 are on two sides of the version test of RTKLIB-EX (2.11 or lower, or
+    // later); 2.115 is later than 2.11, so it has the selection.
     for (version, has) in [
         ("2.10", false),
         ("2.115", true),
@@ -1205,9 +1202,10 @@ fn a_rinex_3_file_has_a_selection_in_every_epoch() {
     }
 }
 
-// Source: `readrnxobsb`, `src/rinex.c:1077-1098` (`set_index` at each call) and
-// `:1120-1124` (a flag 3 or 4 record is decoded in that call, so it counts from the
-// next call). The flag 4 record changes the GPS list from C1C to C2W; Galileo stays.
+// Source: the RTKLIB-EX source (read): the code selection is made again at each call
+// that reads an epoch, and a flag 3 or 4 record is decoded in that call, so it counts
+// from the next call. The flag 4 record changes the GPS list from C1C to C2W; Galileo
+// stays.
 #[test]
 fn a_flag_4_record_changes_the_selection_of_the_later_epochs_for_one_system() {
     let types = [('G', &["C1C", "L1C"][..]), ('E', &["C1X", "L1X"][..])];
@@ -1239,9 +1237,9 @@ fn a_flag_4_record_changes_the_selection_of_the_later_epochs_for_one_system() {
 
 // The reader keeps every code of a record; the selection of the epoch decides which one
 // positioning uses. The header lists C1C and C1W; the selection takes 1C (priority 14 of
-// "CPYWMNSLX" against 11), so for G02 (blank C1C, a value in C1W) C has no value in the
-// slot 0 (`src/rinex.c:1025-1037`), `pseudorange` with the selection gives none, and
-// the per-satellite rule gives the 1W value.
+// "CPYWMNSLX" against 11), so for G02 (blank C1C, a value in C1W) RTKLIB-EX has no value
+// in the slot 0, `pseudorange` with the selection gives none, and the per-satellite rule
+// gives the 1W value.
 #[test]
 fn the_reader_keeps_all_codes_and_the_selection_decides() {
     let types = [('G', &["C1C", "C1W"][..])];
@@ -1262,9 +1260,9 @@ fn the_reader_keeps_all_codes_and_the_selection_decides() {
     assert_eq!(g02.pseudorange(0, None), Some((Code::L1W, 2002.0)));
 }
 
-// Source: `decode_obsdata`, `src/rinex.c:833-837` and `:918-925`: value, LLI and the
-// strength digit of every field; the Doppler is a `float` in C (K8 point 7: `f64` here).
-// The value of S1C is the signal strength.
+// Source: the RTKLIB-EX source (read): value, LLI and the strength digit of every field;
+// the Doppler is a single-precision number in RTKLIB-EX (K8 point 7: `f64` here). The
+// value of S1C is the signal strength.
 #[test]
 fn value_lli_doppler_and_strength_of_a_field() {
     let types = [('G', &["C1C", "L1C", "D1C", "S1C"][..])];
@@ -1288,7 +1286,7 @@ fn value_lli_doppler_and_strength_of_a_field() {
 }
 
 // An unknown code (here `0Z`) gives no data, and the later fields are read at their own
-// columns (`src/rinex.c:1000`, `:914`: C drops a type without a slot).
+// columns (RTKLIB-EX drops a type without a slot).
 #[test]
 fn a_type_with_an_unknown_code_keeps_the_columns_of_the_later_types() {
     let types = [('G', &["C0Z", "C1C", "X1C", "C2W"][..])];
@@ -1307,13 +1305,12 @@ fn a_type_with_an_unknown_code_keeps_the_columns_of_the_later_types() {
     assert_eq!(selection.code(System::Gps, 1), Some(Code::L2W));
 }
 
-// Sources: `decode_obsdata`, `src/rinex.c:912-926`, and `set_index`, `src/rinex.c:1000`.
-// X1C: the letter `X` is not in `obscodes`, C reads the type as a pseudorange of 1C
-// (`src/rinex.c:1001`, known difference K8, point 1) and its save loop keeps 7.0. C5Y has
-// no code, C skips it (`src/rinex.c:914`). The value 0.000 is no value (`src/rinex.c:914`).
+// Source: the RTKLIB-EX source (read). X1C: the letter `X` is not in its table of type
+// letters, RTKLIB-EX reads the type as a pseudorange of 1C (known difference K8, point
+// 1) and keeps 7.0. C5Y has no code, RTKLIB-EX skips it. The value 0.000 is no value.
 // This reader keeps the columns at their place and counts the two values of G01. The
-// field `x` of X1C in G03 is no number: it gives no error and no count (`str2num` gives
-// 0 for such text, which `src/rinex.c:914` skips).
+// field `x` of X1C in G03 is no number: it gives no error and no count (RTKLIB-EX reads
+// such text as 0, which is skipped).
 #[test]
 fn unknown_types_keep_their_columns_and_are_counted() {
     let types = [('G', &["C1C", "X1C", "C5Y", "L1C", "S1C"][..])];
@@ -1351,9 +1348,9 @@ fn unknown_types_keep_their_columns_and_are_counted() {
     assert_eq!(obs.unread_values, 2);
 }
 
-// Source: `readrnxh`, `src/rinex.c:462-468`: C converts no RINEX 2 name of NavIC (comment
-// "IRN missing"), so its columns have no type. The record of I05 stays with no signal and
-// its one value counts as unread. G03 reads both values.
+// Source: the RTKLIB-EX source (read): RTKLIB-EX converts no RINEX 2 name of NavIC (its
+// own comment says "IRN missing"), so its columns have no type. The record of I05 stays
+// with no signal and its one value counts as unread. G03 reads both values.
 #[test]
 fn navic_values_of_a_rinex_2_file_are_counted() {
     let text = [
@@ -1381,9 +1378,10 @@ fn navic_values_of_a_rinex_2_file_are_counted() {
     assert_eq!(obs.unread_values, 1);
 }
 
-// Known difference K7 for RINEX 3: an epoch line that does not parse gives a record
-// error with the line number (C skips the line, `src/rinex.c:779-786`). The file has the
-// header on the lines 1 to 4 (version, one type line, time of first obs, end).
+// Known difference K7 of `rtklib2_formats::rinex::read_obs` for RINEX 3: an epoch line
+// that does not parse gives a record error with the line number (RTKLIB-EX skips the
+// line). The file has the header on the lines 1 to 4 (version, one type line, time of
+// first obs, end).
 #[test]
 fn epoch_lines_that_do_not_parse_give_record_errors() {
     let types = [('G', &["C1C"][..])];
@@ -1399,7 +1397,7 @@ fn epoch_lines_that_do_not_parse_give_record_errors() {
     expect_record_error(&build("> 2026 10 27 00 00  0.0000000  0 x1\n"), 5);
     // The time does not parse.
     expect_record_error(&build("> 2026 10 27 00 00  x.0000000  0  1\n"), 5);
-    // A blank or zero count skips the line, as in C (`src/rinex.c:779`).
+    // A blank or zero count skips the line.
     for line in [
         "> 2026 10 27 00 00  0.0000000  0\n",
         "> 2026 10 27 00 00  0.0000000  0  0\n",
@@ -1413,9 +1411,8 @@ fn epoch_lines_that_do_not_parse_give_record_errors() {
 }
 
 // The count of the type line: a text that is not a number gives a header error with the
-// line number (K7); a blank or zero count gives an empty list, as in C
-// (`src/rinex.c:416-424`: the loop does not run). A system letter that is not in
-// `GREJSCI` ignores the line (`src/rinex.c:410-414`).
+// line number (K7); a blank or zero count gives an empty list (RTKLIB-EX reads no name
+// then). A system letter that is not one of G, R, E, J, S, C and I ignores the line.
 #[test]
 fn system_types_lines_that_are_not_usual() {
     let version = version_line("3.04", 'M');
@@ -1554,8 +1551,8 @@ fn the_stored_file_is_read_by_a_reader_and_a_path_alike() {
     assert_eq!(&read_obs(crlf.as_bytes()).unwrap(), stored_obs());
 }
 
-// GAL and QZS times are not changed in a RINEX 2 file either (C converts only UTC,
-// `src/rinex.c:1170`); GLO is.
+// GAL and QZS times are not changed in a RINEX 2 file either (RTKLIB-EX converts only
+// UTC); GLO is.
 #[test]
 fn galileo_and_qzss_time_are_not_changed_in_a_rinex_2_file() {
     let text = |time_system: &str| {
@@ -1586,11 +1583,10 @@ fn galileo_and_qzss_time_are_not_changed_in_a_rinex_2_file() {
     }
 }
 
-// LLI. A pseudorange field has no LLI in C results (`decode_obsdata`,
-// `src/rinex.c:916-917`: C stores 0.0 for a blank pseudorange with LLI bits, and every C
-// user reads 0.0 as no value, `src/ephemeris.c:797`, `src/pntpos.c:123`). So a blank
-// pseudorange with the digit 1 gives no pseudorange and no signal; a blank phase with the
-// digit 1 gives a signal with the LLI (see `lli_low_two_bits_decide_...`).
+// LLI. A pseudorange field has no LLI in the results of RTKLIB-EX: it stores 0.0 for a
+// blank pseudorange with LLI bits, and it reads 0.0 as no value everywhere. So a blank
+// pseudorange with the digit 1 gives no pseudorange and no signal; a blank phase with
+// the digit 1 gives a signal with the LLI (see `lli_low_two_bits_decide_...`).
 #[test]
 fn a_blank_pseudorange_with_lli_1_gives_no_pseudorange() {
     let types = [('G', &["C1C", "C2W", "L2W"][..])];
@@ -1653,10 +1649,10 @@ fn k8_a_type_list_label_of_the_other_version_is_read_over() {
     assert_eq!(obs.epochs[0].satellites[0].signals[0].code, Code::L1C);
 }
 
-// Source: `src/rinex.c:850` (`p[i]=(ver<=2.11)?ind->idx[i]:ind->pos[i];`) and `:858`
-// (`if (ver<=2.11) {`): a version later than 2.11, such as 2.115, uses `pos` of
-// `set_index`. G02 has only the 1W type value, the selected code of index 0 is 1C, so it
-// has no pseudorange at index 0.
+// Source: the RTKLIB-EX source (read): the version test is "2.11 or lower"; a version
+// later than 2.11, such as 2.115, uses the slot of the code selection. G02 has only the
+// 1W type value, the selected code of index 0 is 1C, so it has no pseudorange at index
+// 0.
 #[test]
 fn a_version_between_2_11_and_2_12_has_the_selection() {
     let obs = parse(&rinex_2_file("2.115", "C1")).unwrap();
@@ -1675,8 +1671,8 @@ fn a_version_between_2_11_and_2_12_has_the_selection() {
     assert_eq!(old.epochs[0].code_selection, None);
 }
 
-// Source: `set_index` reads the code of every type of the list, whatever its kind
-// (`src/rinex.c:999-1003`), and the priority test at `:1028` has no kind test. A list
+// Source: the RTKLIB-EX source (read): the code selection reads the code of every type
+// of the list, whatever its kind, and its priority test has no kind test. A list
 // `C1W L1C` has the codes 1W and 1C; 1C has the higher priority, so it is selected
 // although only a phase type lists it. The pseudorange of 1W is then no slot value.
 #[test]
@@ -1695,8 +1691,8 @@ fn the_selection_counts_the_codes_of_phase_types_rinex_3() {
     assert_eq!(g01.pseudorange(0, None), Some((Code::L1W, 20000000.5)));
 }
 
-// RINEX 2.12. Source: `convcode` gives 1W for `P1` of GPS (`src/rinex.c:270-271`) and 1C
-// for `LA` (`:295-296`); the rule is the one of the test above.
+// RINEX 2.12. Source: the RTKLIB-EX source (read): `P1` of GPS gives 1W and `LA` gives
+// 1C; the rule is the one of the test above.
 #[test]
 fn the_selection_counts_the_codes_of_phase_types_rinex_2() {
     let text = [
@@ -1719,8 +1715,8 @@ fn the_selection_counts_the_codes_of_phase_types_rinex_2() {
 }
 
 // Point 12 of K8. Port result: a blank type name does not end the list, the later type
-// `L1C` is read. C result: `setstr` trims the name to "" (`src/rtkcmn.c:1568`) and
-// `set_index` stops at the first empty name (`src/rinex.c:999`), so C has only `C1C`.
+// `L1C` is read. RTKLIB-EX result: it trims the name to "" and its code selection stops
+// at the first empty name, so it has only `C1C`.
 #[test]
 fn k8_a_blank_type_name_does_not_end_the_list() {
     let types = [('G', &["C1C", "   ", "L1C"][..])];
@@ -1738,8 +1734,8 @@ fn k8_a_blank_type_name_does_not_end_the_list() {
 }
 
 // Point 13 of K8. Port result: the blank pseudorange field with an LLI digit of `P2`
-// does not erase the value of `C2` (both are 2W in a 2.12 file). C result: the field
-// passes `src/rinex.c:914` (the LLI is not 0) and `:916` writes 0.0.
+// does not erase the value of `C2` (both are 2W in a 2.12 file). RTKLIB-EX result: the
+// field passes the zero test (the LLI is not 0) and writes 0.0.
 #[test]
 fn k8_a_blank_second_type_of_one_code_keeps_the_first_value() {
     let text = [
