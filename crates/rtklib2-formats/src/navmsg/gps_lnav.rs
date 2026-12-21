@@ -5,60 +5,48 @@
 //! [`GpsLnav`] keeps the last five subframes of every satellite. [`GpsLnav::push`]
 //! takes the ten data words of one subframe as a receiver delivers them and gives a
 //! [`NavEvent`] when a new ephemeris or the ionosphere parameters are complete. The
-//! message of a QZSS satellite has the layout of GPS and goes through the same decoder, as in
-//! C (`decode_nav` serves both, `src/rcv/ublox.c:1217-1218`, `decode_frame_eph` has the `sys`
-//! argument, `src/rcvraw.c:1015`); the QZSS differences are in the list below.
+//! message of a QZSS satellite has the layout of GPS and goes through the same decoder; the
+//! QZSS differences are in the list below.
 //!
-//! It ports these functions of the reference commit (RTKLIB-EX `62d4677`):
+//! The decoder works in these steps:
 //!
-//! - `decode_nav` (`src/rcv/ublox.c:892-924`, GPS and QZSS): the CNAV preamble is skipped, the ten
-//!   words lose their six parity bits, the subframe id (bits 43 to 45) selects the
-//!   slot of the subframe buffer, subframe 3 starts the ephemeris decoder and
-//!   subframes 4 and 5 start the ionosphere decoder;
-//! - `decode_eph` (`src/rcv/ublox.c:855-872`): a new record is made only when the
-//!   IODE, the IODC, `toe` or `toc` differ from the last record of the satellite
-//!   (C without the receiver option `-EPHALL`);
-//! - `decode_ionutc` (`src/rcv/ublox.c:874-890`): the slot of the subframe 4 or 5
-//!   is cleared after each try, as in `src/rcv/ublox.c:920`;
-//! - `decode_frame_eph` (`src/rcvraw.c:1015-1093`) and `decode_frame_ion`
-//!   (`src/rcvraw.c:1215-1237`); both are called by `decode_frame`
-//!   (`src/rcvraw.c:1282`).
+//! - the CNAV preamble is skipped, the ten words lose their six parity bits, the subframe
+//!   id (bits 43 to 45) selects the slot of the subframe buffer, subframe 3 starts the
+//!   ephemeris decoder and subframes 4 and 5 start the ionosphere decoder;
+//! - a new record is made only when the IODE, the IODC, `toe` or `toc` differ from the
+//!   last record of the satellite (RTKLIB-EX without the receiver option `-EPHALL`);
+//! - the slot of the subframe 4 or 5 is cleared after each try.
 //!
 //! Public [`GpsLnav::push`] suppresses unchanged records. UBX callers can emit every
 //! completed record with [all ephemerides][all].
 //!
 //! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
-//! The checked source of every bit position and scale factor is the C code at the
-//! reference commit: `decode_frame_eph` (`src/rcvraw.c:1015-1093`), `decode_frame_ion`
-//! (`src/rcvraw.c:1215-1237`) and the scale literals of `src/rtklib.h:534-557`. The
-//! interface document IS-GPS-200 (section 20.3.3, tables 20-I to 20-III, table 20-X
-//! for the ionosphere page) was not available: these section numbers are `unknown`,
-//! they are only pointers.
+//! The interface document IS-GPS-200 (section 20.3.3, tables 20-I to 20-III, table 20-X
+//! for the ionosphere page) describes the fields. It was not available when the code was
+//! written: these section numbers are only pointers.
 //!
 //! # Differences from C
 //!
 //! - The 10-bit week number is made a full week with the `time` argument of
-//!   [`GpsLnav::push`], not with the computer clock as C `adjgpsweek`
-//!   (`src/rtkcmn.c:2029`) does: a result of the library must not depend on the day
-//!   of the run. The formula of `adjgpsweek` is the same, with `time` in the place
-//!   of the clock.
-//! - A subframe id outside 1 to 5 gives `None` here. C returns -1, an error
-//!   (`src/rcv/ublox.c:909-912`). The same holds for a word count below 10, which
-//!   is an error in both (see `SfrbxDecoder`).
+//!   [`GpsLnav::push`], not with the computer clock as RTKLIB-EX does: a result of the
+//!   library must not depend on the day of the run. The formula is the same, with `time`
+//!   in the place of the clock.
+//! - A subframe id outside 1 to 5 gives `None` here. RTKLIB-EX returns an error. The same
+//!   holds for a word count below 10, which is an error in both (see `SfrbxDecoder`).
 //! - The UTC parameters of the ionosphere page are not read: no type of the library
 //!   holds them.
-//! - KQ1: UTC values of QZSS satellite not given, as for GPS (item above; C `utc_qzs`,
+//! - KQ1: UTC values of QZSS satellite not given, as for GPS (item above;
 //!   `src/rcv/ublox.c:883`). Ionosphere values given as for GPS: subframe 4 or 5 of QZSS
 //!   satellite gives [`NavEvent::QzssKlobuchar`] when a slot holds the page with SV id 56
-//!   (C `ion_qzs`, `src/rcv/ublox.c:881-882`); slot of the subframe that came in is cleared
-//!   after the try, as C (`src/rcv/ublox.c:918-921`). C SPP reads `ion_qzs` only with
-//!   option `IONOOPT_QZS` (`src/pntpos.c:225-229`); library has no such option.
-//! - KQ3: the week of a QZSS record is made with the `time` argument, as for GPS; C uses the
-//!   computer clock (`src/rcvraw.c:1084`).
+//!   (`src/rcv/ublox.c:881-882`); slot of the subframe that came in is cleared
+//!   after the try (`src/rcv/ublox.c:918-921`). RTKLIB-EX single point positioning reads
+//!   these values only with an option (`src/pntpos.c:225-229`); library has no such option.
+//! - KQ3: the week of a QZSS record is made with the `time` argument, as for GPS;
+//!   RTKLIB-EX uses the computer clock (`src/rcvraw.c:1084`).
 //!
-//! A QZSS record has the `fit` of C `src/rcvraw.c:1053-1054`: 4 h with the fit flag 1 and 2 h
-//! with the flag 0 (GPS: 6 h and 4 h, `src/rcvraw.c:1051-1052`). The state is keyed by the PRN;
+//! A QZSS record has `fit` of 4 h with the fit flag 1 and 2 h with the flag 0 (GPS: 6 h
+//! and 4 h). The state is keyed by the PRN;
 //! the GPS PRNs 1 to 32 and the QZSS PRNs 193 to 202 do not overlap
 //! (`crates/rtklib2-core/src/sat.rs`).
 //!
@@ -90,143 +78,126 @@ use super::bits::{
     P2P16, SC2RAD, get_bitu, set_bitu, week_of_toe,
 };
 
-/// Number of words of a subframe (C: the loop `i<10`, `src/rcv/ublox.c:905`).
+/// Number of words of a subframe.
 pub const WORDS_PER_SUBFRAME: usize = 10;
 
-/// Number of data bits of a word without the parity bits (C: `24*i`,
-/// `src/rcv/ublox.c:906`).
+/// Number of data bits of a word without the parity bits.
 const WORD_DATA_BITS: usize = 24;
 
-/// Number of parity bits at the end of a word (C: `U4(p)>>6`, `src/rcv/ublox.c:906`).
+/// Number of parity bits at the end of a word.
 const WORD_PARITY_BITS: u32 = 6;
 
 /// Number of bits of a subframe without parity.
 const SUBFRAME_BITS: usize = WORDS_PER_SUBFRAME * WORD_DATA_BITS;
 
-/// Subframe id that starts the ephemeris decoder (C: `id==3`, `src/rcv/ublox.c:915`).
+/// Subframe id that starts the ephemeris decoder.
 const SUBFRAME_ID_EPH_TRIGGER: u32 = 3;
 
-/// Subframe id of the first page with ionosphere data (C: `id==4`,
-/// `src/rcv/ublox.c:918`; `decode_frame_ion` loop `frm=4`, `src/rcvraw.c:1221`).
+/// Subframe id of the first page with ionosphere data.
 const SUBFRAME_ID_ION_A: u32 = 4;
 
-/// Subframe id of the second page with ionosphere data (C: `id==5`,
-/// `src/rcv/ublox.c:918`; `src/rcvraw.c:1221`).
+/// Subframe id of the second page with ionosphere data.
 const SUBFRAME_ID_ION_B: u32 = 5;
 
-/// Number of bytes of a subframe without parity (30, C: `buff[30]`,
-/// `src/rcv/ublox.c:894`).
+/// Number of bytes of a subframe without parity (30).
 const SUBFRAME_BYTES: usize = SUBFRAME_BITS / 8;
 
-/// Number of subframes that are kept (C: `raw->subfrm[sat-1]` of 150 bytes, ids 1 to
-/// 5, `src/rcv/ublox.c:909-913`).
+/// Number of subframes that are kept (ids 1 to 5).
 const SUBFRAME_COUNT: usize = 5;
 
 /// Size of the buffer of the five subframes in bytes.
 const BUFFER_BYTES: usize = SUBFRAME_COUNT * SUBFRAME_BYTES;
 
-/// A CNAV message starts with this byte in the first data word (C: `PREAMB_CNAV`,
-/// `src/rcv/ublox.c:86`). The test is on the top 8 bits of the 32-bit word
-/// (`src/rcv/ublox.c:901`). Such a message is skipped.
+/// A CNAV message starts with this byte in the first data word. The test is on the top 8
+/// bits of the 32-bit word. Such a message is skipped.
 const PREAMBLE_CNAV: u32 = 0x8B;
 
-/// Shift of the 32-bit word that leaves its top byte (C: `U4(p)>>24`,
-/// `src/rcv/ublox.c:901`).
+/// Shift of the 32-bit word that leaves its top byte.
 const PREAMBLE_SHIFT: u32 = 24;
 
 /// Bit position of the subframe id in a subframe (the three bits after the 17 bits of
-/// the time of week and two flags of the handover word; C: `getbitu(buff,43,3)`,
-/// `src/rcv/ublox.c:908`).
+/// the time of week and two flags of the handover word).
 const SUBFRAME_ID_AT: usize = 43;
 
 /// Width of the subframe id.
 const SUBFRAME_ID_BITS: usize = 3;
 
 /// Bit position of the handover word in a subframe (after the 24 bits of the
-/// telemetry word; C: `i=240*0+24`, `src/rcvraw.c:1023`).
+/// telemetry word).
 const HOW_AT: usize = WORD_DATA_BITS;
 
 /// Bits between the time of week and the subframe id: the alert flag and the
-/// anti-spoof flag (C: `i+=17+2`, `src/rcvraw.c:1024`).
+/// anti-spoof flag.
 const HOW_FLAG_BITS: usize = 2;
 
 /// Bits after the subframe id: the two parity bits that make the word end at a
-/// multiple of 24 (C: `i+=3+2`, `src/rcvraw.c:1025`).
+/// multiple of 24.
 const HOW_TAIL_BITS: usize = 2;
 
-/// Width of the time of week of the handover word (truncated, in units of 6 s; C:
-/// `getbitu(buff,i,17)*6.0`, `src/rcvraw.c:1024`).
+/// Width of the time of week of the handover word (truncated, in units of 6 s).
 const TOW_BITS: usize = 17;
 
-/// Unit of the truncated time of week (s). C: `*6.0`, `src/rcvraw.c:1024`.
+/// Unit of the truncated time of week (s).
 const TOW_UNIT: f64 = 6.0;
 
-/// Unit of `toc` and `toe` (s). C: `*16.0`, `src/rcvraw.c:1034` and `1050`.
+/// Unit of `toc` and `toe` (s).
 const TOC_TOE_UNIT: f64 = 16.0;
 
 /// Reserved bits of subframe 1 between the L2 P data flag and `TGD`: 23 + 24 + 24 +
-/// 16 bits (C: `i+= 1+87`, `src/rcvraw.c:1031`).
+/// 16 bits.
 const SUBFRAME1_RESERVED_BITS: usize = 87;
 
-/// The raw `TGD` value that means "not available" (C: `tgd==-128`,
-/// `src/rcvraw.c:1071`).
+/// The raw `TGD` value that means "not available".
 const TGD_UNAVAILABLE: i32 = -128;
 
-/// Mask of the eight low bits of the IODC that must equal the IODE (C: `0xFF`,
-/// `src/rcvraw.c:1079`).
+/// Mask of the eight low bits of the IODC that must equal the IODE.
 const IODE_MASK: u32 = 0xFF;
 
-/// Number of values of the 10-bit week number (C: `1024`, `src/rtkcmn.c:2034`; the
-/// encoders of 1019 and 1044 write `eph->week%1024`, `src/rtcm3e.c:829`, `1099`).
+/// Number of values of the 10-bit week number (the encoders of the RTCM 3 messages 1019
+/// and 1044 write the week modulo this value).
 pub(crate) const WEEK_MODULO: i64 = 1024;
 
-/// Earliest week that is used to resolve the week number: 2009/12/1 (C: `1560`,
-/// `src/rtkcmn.c:2033`).
+/// Earliest week that is used to resolve the week number: 2009/12/1.
 const MIN_REFERENCE_WEEK: i64 = 1560;
 
-/// Fit interval (h) of GPS when the fit flag is 0 (C: `getbitu(buff,i,1)?6:4`,
-/// `src/rcvraw.c:1052`).
+/// Fit interval (h) of GPS when the fit flag is 0.
 const FIT_SHORT_H: f64 = 4.0;
 
-/// Fit interval (h) of GPS when the fit flag is 1 (`src/rcvraw.c:1052`).
+/// Fit interval (h) of GPS when the fit flag is 1.
 const FIT_LONG_H: f64 = 6.0;
 
-/// Fit interval (h) of QZSS when the fit flag is 0 (C: `getbitu(buff,i,1)?4:2`,
-/// `src/rcvraw.c:1054`).
+/// Fit interval (h) of QZSS when the fit flag is 0.
 const QZSS_FIT_SHORT_H: f64 = 2.0;
 
-/// Fit interval (h) of QZSS when the fit flag is 1 (`src/rcvraw.c:1054`).
+/// Fit interval (h) of QZSS when the fit flag is 1.
 const QZSS_FIT_LONG_H: f64 = 4.0;
 
-/// The page of subframe 4 or 5 with the ionosphere parameters: SV id 56 (C:
-/// `getbitu(buff,50,6)!=56`, `src/rcvraw.c:1223`).
+/// The page of subframe 4 or 5 with the ionosphere parameters: SV id 56.
 const ION_PAGE_SV_ID: u32 = 56;
 
-/// Bit position of the SV id of a page (C: `getbitu(buff,50,6)`, `src/rcvraw.c:1223`).
+/// Bit position of the SV id of a page.
 const PAGE_SV_ID_AT: usize = 50;
 
 /// Width of the SV id of a page.
 const PAGE_SV_ID_BITS: usize = 6;
 
-/// Bit position of the data id of a page (C: `getbitu(buff,48,2)`,
-/// `src/rcvraw.c:1222`).
+/// Bit position of the data id of a page.
 const PAGE_DATA_ID_AT: usize = 48;
 
 /// Width of the data id of a page.
 const PAGE_DATA_ID_BITS: usize = 2;
 
-/// Data id value for which C skips subframe 5 (`src/rcvraw.c:1222`).
+/// Data id value for which subframe 5 is skipped.
 const PAGE_DATA_ID_SKIPPED: u32 = 1;
 
-/// Bit position of the first ionosphere value (C: `int i=56`, `src/rcvraw.c:1224`).
+/// Bit position of the first ionosphere value.
 const ION_VALUES_AT: usize = 56;
 
-/// Width of each of the eight ionosphere values (C: `getbits(buff,i,8)`,
-/// `src/rcvraw.c:1225-1232`).
+/// Width of each of the eight ionosphere values.
 const ION_VALUE_BITS: usize = 8;
 
 /// The group delay `TGD` (s) from the raw 8-bit value. `-128` means "not
-/// available" and gives 0. C: `src/rcvraw.c:1071`.
+/// available" and gives 0.
 ///
 /// This is the only place that makes the group delay of the record.
 fn group_delay(raw: i32) -> f64 {
@@ -240,9 +211,9 @@ fn group_delay(raw: i32) -> f64 {
 /// Makes a full GPS week from the 10-bit week number and a time near the receiver
 /// time.
 ///
-/// C: `adjgpsweek`, `src/rtkcmn.c:2029-2035`. With `w` the week of `time` (at
-/// least 1560) the result is `week + (w - week + 1) / 1024 * 1024`, with the integer
-/// division of C (truncation toward zero).
+/// With `w` the week of `time` (at least 1560) the result is
+/// `week + (w - week + 1) / 1024 * 1024`, with integer division that truncates toward
+/// zero.
 pub(crate) fn full_week(week: u32, time: Time) -> i64 {
     let w = i64::from(time.to_gps_week().0).max(MIN_REFERENCE_WEEK);
     let week = i64::from(week);
@@ -253,7 +224,7 @@ pub(crate) fn full_week(week: u32, time: Time) -> i64 {
 type Subframes = [u8; BUFFER_BYTES];
 
 /// Reads the handover word at the cursor: the truncated time of week (s) and the
-/// subframe id. C: `src/rcvraw.c:1024-1025`.
+/// subframe id.
 fn read_how(cursor: &mut Cursor<'_>) -> Option<(f64, u32)> {
     let tow = f64::from(cursor.unsigned(TOW_BITS)?) * TOW_UNIT;
     cursor.skip(HOW_FLAG_BITS);
@@ -264,14 +235,12 @@ fn read_how(cursor: &mut Cursor<'_>) -> Option<(f64, u32)> {
 
 /// Decodes the ephemeris of `satellite` from the subframes 1 to 3.
 ///
-/// C: `decode_frame_eph`, `src/rcvraw.c:1015-1093`, for GPS and QZSS. Gives `None` when the
-/// subframe ids of the slots are not 1, 2 and 3, or when the IODE of subframe 2, the
-/// IODE of subframe 3 and the low eight bits of the IODC are not equal (C: `return
-/// 0`, `src/rcvraw.c:1074-1083`). `time` resolves the 10-bit week number, see the
-/// module documentation.
+/// For GPS and QZSS. Gives `None` when the subframe ids of the slots are not 1, 2 and 3,
+/// or when the IODE of subframe 2, the IODE of subframe 3 and the low eight bits of the
+/// IODC are not equal. `time` resolves the 10-bit week number, see the module
+/// documentation.
 fn decode_ephemeris(subframes: &Subframes, satellite: Satellite, time: Time) -> Option<Ephemeris> {
-    // Subframe 1. Widths and scale factors: C code as cited above, C lines
-    // `src/rcvraw.c:1023-1037`.
+    // Subframe 1.
     let mut c = Cursor::at(subframes, HOW_AT);
     let (tow1, id1) = read_how(&mut c)?;
     let week = c.unsigned(10)?;
@@ -288,7 +257,7 @@ fn decode_ephemeris(subframes: &Subframes, satellite: Satellite, time: Time) -> 
     let f1 = f64::from(c.signed(16)?) * P2_43;
     let f0 = f64::from(c.signed(22)?) * P2_31;
 
-    // Subframe 2 (`src/rcvraw.c:1039-1054`).
+    // Subframe 2.
     let mut c = Cursor::at(subframes, SUBFRAME_BITS + HOW_AT);
     let (_, id2) = read_how(&mut c)?;
     let iode = c.unsigned(8)?;
@@ -308,7 +277,7 @@ fn decode_ephemeris(subframes: &Subframes, satellite: Satellite, time: Time) -> 
         (_, false) => FIT_SHORT_H,
     };
 
-    // Subframe 3 (`src/rcvraw.c:1056-1067`).
+    // Subframe 3.
     let mut c = Cursor::at(subframes, 2 * SUBFRAME_BITS + HOW_AT);
     let (_, id3) = read_how(&mut c)?;
     let cic = f64::from(c.signed(16)?) * P2_29;
@@ -376,11 +345,10 @@ fn decode_ephemeris(subframes: &Subframes, satellite: Satellite, time: Time) -> 
 
 /// Decodes the ionosphere parameters from the subframes 4 and 5.
 ///
-/// C: `decode_frame_ion`, `src/rcvraw.c:1215-1237`. The function looks at the slot
-/// of subframe 4 and then at the slot of subframe 5 and uses the first one that
-/// holds the page with SV id 56. C skips the slot of subframe 5 when its data id is
-/// 1 (`src/rcvraw.c:1222`). The values are `alpha` (`ion[0..4]`) and `beta`
-/// (`ion[4..8]`). Gives `None` when no slot holds such a page.
+/// The function looks at the slot of subframe 4 and then at the slot of subframe 5 and
+/// uses the first one that holds the page with SV id 56. The slot of subframe 5 is
+/// skipped when its data id is 1. The values are `alpha` (the first four) and `beta` (the
+/// last four). Gives `None` when no slot holds such a page.
 fn decode_klobuchar(subframes: &Subframes) -> Option<Klobuchar> {
     for frame in [SUBFRAME_ID_ION_A, SUBFRAME_ID_ION_B] {
         let start = (usize::try_from(frame).ok()? - 1) * SUBFRAME_BYTES;
@@ -410,9 +378,9 @@ fn decode_klobuchar(subframes: &Subframes) -> Option<Klobuchar> {
 /// not overlap, so one decoder serves both.
 #[derive(Clone, Debug, Default)]
 pub struct GpsLnav {
-    /// C: `raw->subfrm`, indexed here by the PRN.
+    /// The subframe buffer of each satellite, keyed by the PRN.
     subframes: BTreeMap<u8, Subframes>,
-    /// C: `raw->nav.eph`, indexed here by the PRN.
+    /// The last ephemeris of each satellite, keyed by the PRN.
     last: BTreeMap<u8, Ephemeris>,
 }
 
@@ -426,22 +394,21 @@ impl GpsLnav {
     /// system gives `None`).
     ///
     /// Each word is a 32-bit value that holds the 24 data bits and the six parity bits
-    /// of the message word in its low 30 bits, as UBX-RXM-SFRBX delivers it. C:
-    /// `decode_nav`, `src/rcv/ublox.c:892-924`. The parity bits are not checked (C
-    /// does not check them).
+    /// of the message word in its low 30 bits, as UBX-RXM-SFRBX delivers it. The parity
+    /// bits are not checked.
     ///
     /// - A first word whose top byte is `0x8B` is the preamble of a CNAV message:
-    ///   nothing is made (`src/rcv/ublox.c:901-904`).
-    /// - A subframe id outside 1 to 5 gives `None` and the buffer stays as it is. C
-    ///   returns -1, an error, there (`src/rcv/ublox.c:909-912`).
+    ///   nothing is made.
+    /// - A subframe id outside 1 to 5 gives `None` and the buffer stays as it is.
+    ///   RTKLIB-EX returns an error there.
     /// - Subframe 3 starts the ephemeris decoder: the result is a
     ///   [`NavEvent::Ephemeris`] when subframes 1, 2 and 3 are consistent and the
     ///   record differs from the last one of the satellite in the IODE, the IODC,
-    ///   `toe` or `toc` (`src/rcv/ublox.c:861-866`).
+    ///   `toe` or `toc`.
     /// - Subframe 4 or 5 starts the ionosphere decoder: the result is a
     ///   [`NavEvent::Klobuchar`] (GPS) or a [`NavEvent::QzssKlobuchar`] (QZSS) when a slot
     ///   holds the page with SV id 56. The slot of the subframe that came in is cleared
-    ///   after the try, with or without a result (`src/rcv/ublox.c:918-921`).
+    ///   after the try, with or without a result.
     ///
     /// `time` resolves the 10-bit week number, see the module documentation.
     pub fn push(
@@ -501,7 +468,7 @@ impl GpsLnav {
             return Some(NavEvent::Ephemeris(eph));
         }
         if id == SUBFRAME_ID_ION_A || id == SUBFRAME_ID_ION_B {
-            // The slot is cleared after the try as C does.
+            // The slot is cleared after the try.
             let klobuchar = decode_klobuchar(buffer);
             buffer[slot..slot + SUBFRAME_BYTES].fill(0);
             return klobuchar.map(|k| {
@@ -522,14 +489,12 @@ pub(crate) mod tests {
     use crate::navmsg::bits::test_support::{c_scale, ephemeris, scaled, semicircles};
     use rtklib2_core::time::CalendarFields;
 
-    // The test vectors are made by an encoder that is written here from the bit
-    // positions of C `decode_frame_eph` and `decode_frame_ion` (`src/rcvraw.c:1015-1093`,
-    // `1215-1237`), as word number and bit number inside the word, both counted from 1
+    // The test vectors are made by an encoder that is written here, with the bit
+    // positions given as word number and bit number inside the word, both counted from 1
     // (the six parity bits of each word are not part of the 24 bits). It does not use
     // the constants of the decoder. The expected values are the chosen integers times
-    // the C literal of the scale 2^-n (`src/rtklib.h:534-557`, from the C text);
-    // semi-circle fields are also times pi = 3.1415926535898 (`SC2RAD`,
-    // `src/rtklib.h:90`).
+    // the scale literal 2^-n of RTKLIB-EX (from its decimal text); semi-circle fields are
+    // also times pi = 3.1415926535898.
 
     /// Junk that is put in the six parity bits of every word. The decoder must drop it.
     const PARITY_JUNK: u32 = 0b10_1101;
@@ -750,9 +715,9 @@ pub(crate) mod tests {
     }
 
     /// Checks every field of `eph` against the integers of `p` with `assert_eq!`: the
-    /// expected values are written here from the C lines `src/rcvraw.c:1023-1071`
-    /// (bit widths, `2^-n` scales, `*6.0`, `*16.0`, `fit`, `TGD`). `week` is the week
-    /// of `ttr`, `toe` and `toc` (the cases of this module do not move it).
+    /// expected values are written here (bit widths, `2^-n` scales, units 6 s and 16 s,
+    /// `fit`, `TGD`). `week` is the week of `ttr`, `toe` and `toc` (the cases of this
+    /// module do not move it).
     fn assert_fields(eph: &Ephemeris, p: &Params, week: i32) {
         assert_eq!(eph.iode, p.iode2 as i32);
         assert_eq!(eph.iodc, p.iodc as i32);
@@ -802,12 +767,11 @@ pub(crate) mod tests {
         decoder.push(gps(prn), &p.sf3(), now())
     }
 
-    /// Every field equals the chosen integer times the C literal of its scale
-    /// (`src/rcvraw.c:1023-1067`, `src/rtklib.h:534-557`), compared with `assert_eq!`.
-    /// Exact equality holds: both sides multiply the integer by the same C value and
-    /// then by pi, in the order of C. Week: the week bits 399 at the time of week 2447 give
-    /// 2447 (see `week_number_is_resolved_with_the_given_time`); `toes` 480000 s is within
-    /// half a week of `tow1` 600000 s, so the week stays.
+    /// Every field equals the chosen integer times the literal of its scale, compared with
+    /// `assert_eq!`. Exact equality holds: both sides multiply the integer by the same
+    /// value and then by pi, in the same order. Week: the week bits 399 at the time of
+    /// week 2447 give 2447 (see `week_number_is_resolved_with_the_given_time`); `toes`
+    /// 480000 s is within half a week of `tow1` 600000 s, so the week stays.
     #[test]
     fn ephemeris_fields_are_integers_times_scale() {
         let p = params();
@@ -868,8 +832,7 @@ pub(crate) mod tests {
         assert_eq!((eph.sva, eph.svh, eph.code, eph.fit), (15, 33, 3, 4.0));
     }
 
-    /// Source: `src/rcvraw.c:1071`: `TGD` -128 is "not available" and gives 0. The
-    /// fit flag 0 gives 4 hours (`src/rcvraw.c:1052`).
+    /// `TGD` -128 is "not available" and gives 0. The fit flag 0 gives 4 hours.
     #[test]
     fn unavailable_tgd_and_short_fit() {
         let p = Params {
@@ -890,8 +853,7 @@ pub(crate) mod tests {
     }
 
     /// The ionosphere page gives the eight Klobuchar values. Scales: alpha 2^-30,
-    /// 2^-27, 2^-24, 2^-24 and beta 2^11, 2^14, 2^16, 2^16 (C:
-    /// `src/rcvraw.c:1225-1232`).
+    /// 2^-27, 2^-24, 2^-24 and beta 2^11, 2^14, 2^16, 2^16.
     #[test]
     fn ion_page_gives_klobuchar() {
         let mut decoder = GpsLnav::new();
@@ -907,9 +869,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Source: `decode_nav`, `src/rcv/ublox.c:901-904`: a first word with the top byte
-    /// 0x8B is a CNAV message and is skipped. The same words without the preamble give
-    /// the ephemeris.
+    /// A first word with the top byte 0x8B is a CNAV message and is skipped. The same
+    /// words without the preamble give the ephemeris.
     #[test]
     fn cnav_preamble_is_skipped() {
         let p = params();
@@ -934,8 +895,8 @@ pub(crate) mod tests {
         assert!(decoder.push(gps(5), &other, now()).is_some());
     }
 
-    /// Source: `decode_nav`, `src/rcv/ublox.c:909-912`: the id must be 1 to 5. Ids 0
-    /// and 6 give nothing and change no slot (the page below would give an ephemeris).
+    /// The id must be 1 to 5. Ids 0 and 6 give nothing and change no slot (the page below
+    /// would give an ephemeris).
     #[test]
     fn subframe_id_zero_and_six_are_rejected() {
         let p = params();
@@ -959,9 +920,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Source: `decode_eph`, `src/rcv/ublox.c:861-868`: no second record for the same
-    /// IODE, IODC, `toe` and `toc` (line 861 is the test of the receiver option
-    /// `-EPHALL`, 862-865 the four comparisons, 868 the store); a change in any one of
+    /// No second record for the same IODE, IODC, `toe` and `toc`; a change in any one of
     /// them gives a record.
     #[test]
     fn same_data_gives_no_second_event() {
@@ -975,8 +934,8 @@ pub(crate) mod tests {
         assert!(push_all(&mut decoder, 6, &p).is_some());
     }
 
-    /// Source-rule check, C `decode_eph` (`src/rcv/ublox.c:859-871`): flag bypasses
-    /// four-field equality only. Builders above supply LNAV data, not RF evidence.
+    /// The flag for all ephemerides bypasses the four-field equality only. Builders above
+    /// supply LNAV data, not RF evidence.
     #[test]
     fn all_ephemerides_gps_qzss() {
         use crate::raw::RawEvent;
@@ -1060,8 +1019,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Source: `decode_eph`, `src/rcv/ublox.c:861-868`: the IODE differs, so the record
-    /// is stored and returned (the comparison at 862 is false).
+    /// The IODE differs, so the record is stored and returned.
     #[test]
     fn a_new_iode_gives_one_event() {
         let p = params();
@@ -1111,9 +1069,9 @@ pub(crate) mod tests {
         assert!(d.push(gps(5), &q.sf3(), now()).is_some());
     }
 
-    /// Source: `decode_frame_eph`, `src/rcvraw.c:1074-1083`: the three slots must hold
-    /// the ids 1, 2 and 3, and IODE (subframe 2), IODE (subframe 3) and the low byte of
-    /// the IODC must be equal. Otherwise there is no record.
+    /// The three slots must hold the ids 1, 2 and 3, and IODE (subframe 2), IODE
+    /// (subframe 3) and the low byte of the IODC must be equal. Otherwise there is no
+    /// record.
     #[test]
     fn inconsistent_subframes_give_nothing() {
         let p = params();
@@ -1143,10 +1101,9 @@ pub(crate) mod tests {
         assert!(push_all(&mut GpsLnav::new(), 5, &q).is_none());
     }
 
-    /// Source: `decode_frame_ion`, `src/rcvraw.c:1221-1223`: a page of subframe 4 or 5
-    /// that is not SV id 56 gives nothing; for subframe 5 the data id 1 is skipped
-    /// (`src/rcvraw.c:1222`) and every other data id is used. The slot of the subframe
-    /// is cleared after the try (`src/rcv/ublox.c:920`).
+    /// A page of subframe 4 or 5 that is not SV id 56 gives nothing; for subframe 5 the
+    /// data id 1 is skipped and every other data id is used. The slot of the subframe is
+    /// cleared after the try.
     #[test]
     fn other_pages_give_nothing() {
         let mut d = GpsLnav::new();
@@ -1182,8 +1139,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Source: `src/rcv/ublox.c:918-921`: after the ionosphere decoder, the slot of the
-    /// subframe that came in is cleared. A page with the id 4 that is stored in slot 4
+    /// After the ionosphere decoder, the slot of the subframe that came in is cleared. A
+    /// page with the id 4 that is stored in slot 4
     /// does not give a second result when a page of subframe 5 arrives.
     #[test]
     fn the_slot_is_cleared_after_the_try() {
@@ -1197,7 +1154,7 @@ pub(crate) mod tests {
             d.push(gps(5), &ion_page(5, 2, 25, ALPHA, BETA), now())
                 .is_none()
         );
-        // an ION page 4 followed by the same page gives a second result: C has no
+        // an ION page 4 followed by the same page gives a second result: there is no
         // duplicate test for the ionosphere
         assert!(
             d.push(gps(5), &ion_page(4, 2, 56, ALPHA, BETA), now())
@@ -1205,8 +1162,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Source: `adjgpsweek`, `src/rtkcmn.c:2029-2035`, with `time` for the clock. The
-    /// week of the time is w; the result is `week + (w - week + 1) / 1024 * 1024`.
+    /// The week number is resolved with `time` for the clock. The week of the time is w;
+    /// the result is `week + (w - week + 1) / 1024 * 1024`.
     ///
     /// Hand calculation for 2026/12/05: GPS week 2447 (17135 days after 1980/01/06,
     /// 17135 = 2447 * 7 + 6). 2447 = 2 * 1024 + 399, so the 10-bit week of the time is
@@ -1238,8 +1195,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Source: `adjgpsweek`, `src/rtkcmn.c:2033`: a time before week 1560 (2009/12/1)
-    /// is replaced by that week. The time 2005/04/02 is in week 1316, so w = 1560:
+    /// A time before week 1560 (2009/12/1) is replaced by that week. The time 2005/04/02
+    /// is in week 1316, so w = 1560:
     ///
     /// - bits 536: 536 + (1560 - 536 + 1) / 1024 * 1024 = 536 + 1 * 1024 = 1560;
     /// - bits 537: 537 + (1560 - 537 + 1) / 1024 * 1024 = 537 + 1 * 1024 = 1561;
@@ -1264,9 +1221,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Source: `decode_frame_eph`, `src/rcvraw.c:1084-1089`: `ttr` uses the week of the
-    /// week number; then the week of `toe` and `toc` moves by one when `toes` is more
-    /// than half a week from `tow1`.
+    /// `ttr` uses the week of the week number; then the week of `toe` and `toc` moves by
+    /// one when `toes` is more than half a week from `tow1`.
     ///
     /// tow count 100000 is 600000 s. `toes` 1600 s is below 600000 - 302400 = 297600,
     /// so the week goes up by one (2448). With tow count 1000 (6000 s) and `toes`
@@ -1296,8 +1252,8 @@ pub(crate) mod tests {
         assert_eq!(eph.toe, Time::from_gps_week(2446, 500_000.0).unwrap());
     }
 
-    /// Source: `src/rcvraw.c:1086-1087`: the tests are strict, `toes<tow1-302400.0`
-    /// and `toes>tow1+302400.0`. By hand:
+    /// The tests are strict: `toes < tow1 - 302400.0` and `toes > tow1 + 302400.0`. By
+    /// hand:
     ///
     /// - `tow1` count 100000 is 600000 s; the lower limit is 600000 - 302400 = 297600.
     ///   `toe` raw 18600 is 18600 * 16 = 297600 s: not below, the week stays 2447.
@@ -1355,10 +1311,9 @@ pub(crate) mod tests {
     }
 
     /// The subframes of the GPS tests, pushed for the QZSS satellite 193, give every field
-    /// as for GPS (the same layout, `src/rcvraw.c:1015-1093` for both) except `fit`: 4 h
-    /// with the fit flag 1 and 2 h with the flag 0 (C `getbitu(buff,i,1)?4:2`,
-    /// `src/rcvraw.c:1053-1054`; GPS 6 h and 4 h). `assert_fields` checks all other values
-    /// against the integers.
+    /// as for GPS (the same layout) except `fit`: 4 h with the fit flag 1 and 2 h with the
+    /// flag 0 (GPS 6 h and 4 h). `assert_fields` checks all other values against the
+    /// integers.
     #[test]
     fn qzss_gives_the_fields_of_gps_and_its_own_fit() {
         for (fit_flag, fit) in [(1, 4.0), (0, 2.0)] {
@@ -1384,8 +1339,8 @@ pub(crate) mod tests {
     }
 
     /// A QZSS ionosphere page gives `QzssKlobuchar` with the values and its slot is
-    /// cleared (C `src/rcv/ublox.c:881-883`, `918-921`, as
-    /// `the_slot_is_cleared_after_the_try`). The page of GPS gives `Klobuchar`.
+    /// cleared (as in `the_slot_is_cleared_after_the_try`). The page of GPS gives
+    /// `Klobuchar`.
     #[test]
     fn a_qzss_ionosphere_page_gives_its_values_and_clears_its_slot() {
         let mut d = GpsLnav::new();
