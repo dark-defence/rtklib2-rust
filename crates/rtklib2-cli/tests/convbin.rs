@@ -839,6 +839,7 @@ fn filesystem_output_aliases_are_refused() {
 }
 
 /// A later alias preserves existing bytes and removes earlier reservations.
+/// Known difference KD-CB5 of `../src/convbin/mod.rs`: rule of rtklib2.
 #[test]
 fn late_output_alias_preserves_existing_bytes() {
     for (name, first, second) in [
@@ -945,6 +946,7 @@ fn distinct_output_controls_equal_c() {
     }
 }
 
+// Known difference KD-CB5 of `../src/convbin/mod.rs`: rule of rtklib2.
 #[test]
 fn preparation_open_failure_preserves_existing_output() {
     let dir = TempDir::new("convbin_prepare_open_error");
@@ -985,6 +987,7 @@ fn preparation_open_failure_preserves_existing_output() {
     assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
 }
 
+// Known difference KD-CB5 of `../src/convbin/mod.rs`: rule of rtklib2.
 #[test]
 fn final_open_failure_removes_later_reservations() {
     for existing in [false, true] {
@@ -1088,6 +1091,7 @@ fn linked_output_paths_follow_the_same_identity_rules() {
     }
 }
 
+// Known difference KD-CB5 of `../src/convbin/mod.rs`: rule of rtklib2.
 #[cfg(unix)]
 #[test]
 fn dangling_link_target_parents_are_not_created() {
@@ -1136,6 +1140,7 @@ fn dangling_link_target_parents_are_not_created() {
     }
 }
 
+// Known difference KD-CB5 of `../src/convbin/mod.rs`: rule of rtklib2.
 #[cfg(unix)]
 #[test]
 fn link_loop_identity_failure_preserves_existing_bytes() {
@@ -1161,6 +1166,7 @@ fn link_loop_identity_failure_preserves_existing_bytes() {
     assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
 }
 
+// Known difference KD-CB5 of `../src/convbin/mod.rs`: rule of rtklib2.
 #[test]
 fn existing_input_aliases_preserve_bytes() {
     for name in ["absolute", "link", "hard_link"] {
@@ -1813,6 +1819,8 @@ fn public_runs_equal_c() {
 }
 
 /// Help exits 0 as C; version text and option errors follow the command rules.
+/// The version text is known difference KD-CB2 and the option errors are KD-CB1 of
+/// `../src/convbin/mod.rs`: rule of rtklib2.
 #[test]
 fn help_and_version() {
     let dir = TempDir::new("convbin_help");
@@ -1898,6 +1906,8 @@ fn help_and_version() {
 }
 
 /// Option errors name the bad option or value and write no output file.
+/// Exit code 2 for an option error is known difference KD-CB1 of
+/// `../src/convbin/mod.rs`: rule of rtklib2.
 #[test]
 fn option_errors_exit_2() {
     let cases: &[(&[&str], &str)] = &[
