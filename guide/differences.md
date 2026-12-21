@@ -39,6 +39,9 @@ version agrees on those targets.
   ionosphere and ephemeris, Saastamoinen troposphere). It has no SNR mask and no code
   bias files, and its Doppler error option is fixed at its default value.
 - The position writer has no velocity columns.
+- No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
+  rover epoch with a base epoch and calls the engines (see the
+  [library guide](library.md)).
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
@@ -57,6 +60,7 @@ version agrees on those targets.
   The observation writer has no phase-shift input and leaves the signal strength digits
   blank. The navigation writer omits the time-system correction and the leap-second
   header lines.
+- A serial stream has no TCP server output: a serial path with `#<port>` is refused.
 - GUI: see [the GUI guide](gui.md) and the README for the hardware that was tried.
 
 ## Defects of C that rtklib2 fixes
