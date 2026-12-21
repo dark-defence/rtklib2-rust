@@ -4,9 +4,9 @@
 //! `misc-timeinterp` is on.
 //!
 //! The caller pairs the epochs: the base epoch is the first one with a time after the rover
-//! time minus 0.025 s, so it is less than 0.025 s
-//! before the rover epoch, or after it. [`interpolate_base`] keeps the base epochs of earlier
-//! calls and mixes the residuals of the two base epochs linearly to the rover time.
+//! time minus 0.025 s, so it is less than 0.025 s before the rover epoch, or after it.
+//! [`interpolate_base`] keeps the base epochs of earlier calls and mixes the residuals of the
+//! two base epochs linearly to the rover time.
 //!
 //! Kept from C:
 //!
@@ -113,9 +113,9 @@ pub(super) struct BaseInterpolation<'a> {
 ///    a slip flag is set in either record (see [`combine`]).
 /// 7. The result is `ttb` when `|ttb| < |tt|`, else `tt`.
 ///
-/// The result is the time difference that the caller uses as the age of the solution and in the
-/// clock term of the variance. A NaN residual is not "no value" (see the
-/// module doc); the other arguments cannot make the function panic.
+/// The result is the time difference that the caller uses as the age of the solution and in
+/// the clock term of the variance. A NaN residual is not "no value" (see the module doc); the
+/// other arguments cannot make the function panic.
 pub(super) fn interpolate_base(
     bases: &mut BaseEpochs,
     input: &BaseInterpolation,
@@ -235,10 +235,10 @@ fn merge(current: Option<f64>, saved: Option<f64>, slip: bool, times: (f64, f64)
     }
 }
 
-/// The interpolated residual: `(ttb*p - tt*q) / (ttb - tt)`, with
-/// `p` the current and `q` the saved residual, `times` = `(tt, ttb)`. The operations are in
-/// the order of RTKLIB-EX. NaN in any argument gives NaN; `ttb == tt` gives NaN or an infinity
-/// (the caller does not get here with equal values).
+/// The interpolated residual: `(ttb*p - tt*q) / (ttb - tt)`, with `p` the current and `q` the
+/// saved residual, `times` = `(tt, ttb)`. The operations are in the order of RTKLIB-EX. NaN
+/// in any argument gives NaN; `ttb == tt` gives NaN or an infinity (the caller does not get
+/// here with equal values).
 fn interpolate(current: f64, saved: f64, (tt, ttb): (f64, f64)) -> f64 {
     (ttb * current - tt * saved) / (ttb - tt)
 }
@@ -395,9 +395,9 @@ mod tests {
         assert_eq!(out.residuals, unchanged());
     }
 
-    /// `|tt| < 0.025` stops with `tt`: 0.02 stops, 0.025 goes
-    /// on, so the residuals become missing (the saved residuals are). The current epoch is
-    /// the latest one in both cases, the epoch before it is the previous one.
+    /// `|tt| < 0.025` stops with `tt`: 0.02 stops, 0.025 goes on, so the residuals become
+    /// missing (the saved residuals are). The current epoch is the latest one in both cases,
+    /// the epoch before it is the previous one.
     #[test]
     fn a_base_within_the_tolerance_is_used_as_it_is() {
         let near = Call::new(0.02, Some(-20.0)).run();
@@ -518,10 +518,10 @@ mod tests {
         assert_eq!(tie.bases.previous.expect("previous").epoch.time, at(-30.0));
     }
 
-    /// The number of slots is `NF(opt)`, so with 3
-    /// frequencies the slots 0 to 2 of the phase and of the code become missing (the saved
-    /// residuals are missing), and slot 3 stays. The result is `ttb` (20 against 30). With the
-    /// ionosphere-free combination `NF` is 1: only slot 0 changes, slot 1 keeps its value.
+    /// The number of slots is `NF(opt)`, so with 3 frequencies the slots 0 to 2 of the phase
+    /// and of the code become missing (the saved residuals are missing), and slot 3 stays.
+    /// The result is `ttb` (20 against 30). With the ionosphere-free combination `NF` is 1:
+    /// only slot 0 changes, slot 1 keeps its value.
     #[test]
     fn the_number_of_slots_comes_from_the_options() {
         let three = Call {
@@ -655,10 +655,10 @@ mod tests {
         assert_eq!(out.code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// With the ionosphere-free combination (one slot, GPS, 2
-    /// frequencies, so the second slot is 1): a slip bit in slot 1 of the saved record clears
-    /// the phase of slot 0 (KD-RK2); the code of slot 0 is interpolated; a flag in slot 2 is
-    /// not read; with no flag both are interpolated.
+    /// With the ionosphere-free combination (one slot, GPS, 2 frequencies, so the second slot
+    /// is 1): a slip bit in slot 1 of the saved record clears the phase of slot 0 (KD-RK2);
+    /// the code of slot 0 is interpolated; a flag in slot 2 is not read; with no flag both
+    /// are interpolated.
     #[test]
     fn with_the_combination_the_flags_of_both_slots_count() {
         let options = RtkOptions {
@@ -680,10 +680,10 @@ mod tests {
         assert_eq!(no_flag.code, [Some(3.0), Some(20.0), None, None]);
     }
 
-    /// The second slot of the combination comes from the system of the record.
-    /// With 3 frequencies it is slot 2 for GPS and slot 1 for GLONASS.
-    /// A slip bit in `lli[1]` of the saved record: GPS keeps the phase of slot 0, which is
-    /// (30*1 + 30*3)/60 = 2; GLONASS has no phase.
+    /// The second slot of the combination comes from the system of the record. With 3
+    /// frequencies it is slot 2 for GPS and slot 1 for GLONASS. A slip bit in `lli[1]` of the
+    /// saved record: GPS keeps the phase of slot 0, which is (30*1 + 30*3)/60 = 2; GLONASS
+    /// has no phase.
     #[test]
     fn the_second_slot_of_the_combination_comes_from_the_system() {
         let options = RtkOptions {
@@ -745,9 +745,9 @@ mod tests {
     }
 
     /// A current record without a saved record of its satellite has no residual in the slots
-    /// below the slot count (KD-RK4); the slots from the
-    /// count on keep their values. The saved record is found by its satellite, not by its
-    /// place. The current records are G01 and G02, the saved ones G02 and G03.
+    /// below the slot count (KD-RK4); the slots from the count on keep their values. The
+    /// saved record is found by its satellite, not by its place. The current records are G01
+    /// and G02, the saved ones G02 and G03.
     #[test]
     fn a_satellite_without_a_saved_record_has_no_residual() {
         let records = records_of(&[1, 2], [0; 4]);

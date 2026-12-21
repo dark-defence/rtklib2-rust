@@ -147,10 +147,10 @@ fn set_motion(states: &mut States, solution: &[f64; 6]) {
 
 /// The columns of the row `key` of the transition matrix `F`, in the order of the columns:
 /// `F[i,i]=1`, `F[i,i+3]=tt` for `i<6`, `F[i,i+6]=a` for `i<3` with the acceleration term.
-/// Only these entries
-/// are listed. The other entries of `F` are exactly 0.0, and the port skips their terms
-/// in the sums: for a finite `P` and `x` such a term is `0.0*p`, which is +0.0 or -0.0 and
-/// does not change a sum that starts at +0.0, so the bits of the result are equal to C.
+/// Only these entries are listed. The other entries of `F` are exactly 0.0, and the port
+/// skips their terms in the sums: for a finite `P` and `x` such a term is `0.0*p`, which is
+/// +0.0 or -0.0 and does not change a sum that starts at +0.0, so the bits of the result
+/// are equal to C.
 fn transition_row(key: StateKey, tt: f64, acceleration_term: Option<f64>) -> Vec<(StateKey, f64)> {
     let mut row = alloc::vec![(key, 1.0)];
     if let StateKey::Position(i) = key {
@@ -293,16 +293,16 @@ pub(super) fn update_position(
 /// of used frequencies. The half-cycle flags and the frequency loop use
 /// [`state_frequencies`], which is 1 with [`RtkIonosphere::IonoFree`].
 ///
-/// For every common satellite the slip bits 0-1 are cleared and the detectors run.
-/// Then, for each frequency: the outage counter of every satellite grows and a
-/// held bias is removed above `max_outage` (event `OutageReset`); the process noise
-/// is added to the bias of every common satellite and the bias is reset after a slip or two
-/// rejected double differences; with the ionosphere-free combination a slip of the
-/// second slot resets it too; an approximate bias from phase minus code is
-/// estimated for each common satellite, in cycles, or in m with the
-/// ionosphere-free combination from both slots, with the frequencies of the rover record;
-/// the held biases are moved by the mean offset; a new bias is started
-/// where there is none. At its end the call counter of the tracks grows by 1.
+/// For every common satellite the slip bits 0-1 are cleared and the detectors run. Then,
+/// for each frequency: the outage counter of every satellite grows and a held bias is
+/// removed above `max_outage` (event `OutageReset`); the process noise is added to the bias
+/// of every common satellite and the bias is reset after a slip or two rejected double
+/// differences; with the ionosphere-free combination a slip of the second slot resets it
+/// too; an approximate bias from phase minus code is estimated for each common satellite,
+/// in cycles, or in m with the ionosphere-free combination from both slots, with the
+/// frequencies of the rover record; the held biases are moved by the mean offset; a new
+/// bias is started where there is none. At its end the call counter of the tracks grows by
+/// 1.
 ///
 /// The noise and the start variance of a bias use the options `bias_noise` and
 /// `bias_std` in cycles; with the ionosphere-free combination they are multiplied by the
@@ -378,9 +378,9 @@ pub(super) fn update_biases(
         for (satellite, (rover, _)) in satellites.iter().zip(&pairs) {
             let key = bias_key(k, *satellite);
             let track = track_for(tracks, *satellite, options);
-            // the option is in cycles, times the length
-            // of one cycle with the combination, kept by the track for a record without one
-            // (KD-RK16 of the module documentation of `rtklib2_core::rtk`)
+            // the option is in cycles, times the length of one cycle with the combination,
+            // kept by the track for a record without one (KD-RK16 of the module
+            // documentation of `rtklib2_core::rtk`)
             let noise = options.bias_noise * bias_noise_scale(track, rover, options, input.nav);
             states.add_variance(key, noise * noise * tt.abs());
             // a slip of the second slot of the combination counts too
@@ -464,10 +464,9 @@ pub(super) fn update_biases(
     tracks.add_call();
 }
 
-/// Time update of the states: the position, then,
-/// with an estimated ionosphere, the ionosphere, then, with an estimated
-/// troposphere, the troposphere, then the phase biases (the mode is always above DGPS in the
-/// RTK engine).
+/// Time update of the states: the position, then, with an estimated ionosphere, the
+/// ionosphere, then, with an estimated troposphere, the troposphere, then the phase biases
+/// (the mode is always above DGPS in the RTK engine).
 pub(super) fn update_states(
     states: &mut States,
     tracks: &mut Tracks,

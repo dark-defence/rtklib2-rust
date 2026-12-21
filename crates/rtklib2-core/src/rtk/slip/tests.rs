@@ -96,9 +96,9 @@ fn a_slot_without_a_code_is_skipped() {
     );
 }
 
-/// Forward (`tt>=0`) the LLI 1 of the observation gives an event and
-/// `slip=LLI`; the rover LLI is saved in the bits 7-6, the base
-/// LLI in the bits 5-4; `half` is valid without `LLI_HALFC`.
+/// Forward (`tt>=0`) the LLI 1 of the observation gives an event and `slip=LLI`; the
+/// rover LLI is saved in the bits 7-6, the base LLI in the bits 5-4; `half` is valid
+/// without `LLI_HALFC`.
 #[test]
 fn a_forward_lli_slip_is_saved_in_the_high_bits() {
     let options = RtkOptions::default();
@@ -186,8 +186,8 @@ fn a_backward_run_uses_the_saved_lli() {
     assert_eq!((track.slip[0], events.len()), (0x00, 0));
 }
 
-/// A change of bit 1 between the saved and the observed LLI gives
-/// `SlipHalfCycle` and `LLI_SLIP`, in both directions; `half` follows the new LLI.
+/// A change of bit 1 between the saved and the observed LLI gives `SlipHalfCycle` and
+/// `LLI_SLIP`, in both directions; `half` follows the new LLI.
 #[test]
 fn a_change_of_the_half_cycle_bit_gives_a_slip() {
     let options = RtkOptions::default();
@@ -361,9 +361,9 @@ fn a_geometry_free_jump_above_the_threshold_sets_both_slots() {
     );
 }
 
-/// The test is off without a threshold and with 0; it
-/// returns when a slip is set on any slot, without storing; a part that is missing gives
-/// no value and keeps the stored one.
+/// The test is off without a threshold and with 0; it returns when a slip is set on any
+/// slot, without storing; a part that is missing gives no value and keeps the stored
+/// one.
 #[test]
 fn the_geometry_free_test_has_its_off_cases() {
     let nav = Navigation::new(Vec::new(), None);
@@ -478,9 +478,9 @@ fn the_doppler_test_flags_one_of_three() {
     assert_eq!(events.len(), 1);
 }
 
-/// The Doppler `D` is an `f32` and enters as `-D`:
-/// the values 0.1 and 0.5 of `f32` give the differences 0.1f32, 0.1f32 and 0.5, and the
-/// mean is not the mean of the `f64` 0.1.
+/// The Doppler `D` is an `f32` and enters as `-D`: the values 0.1 and 0.5 of `f32` give
+/// the differences 0.1f32, 0.1f32 and 0.5, and the mean is not the mean of the `f64`
+/// 0.1.
 #[test]
 fn the_doppler_enters_as_a_float() {
     let options = RtkOptions {
@@ -590,11 +590,10 @@ fn a_rover_time_within_the_tolerance_does_not_skip_a_base_record() {
     assert_eq!((track.slip[0], events.len()), (0x11, 1));
 }
 
-/// The test is off without a threshold and with 0 or less; a record
-/// without phase or Doppler, with a saved phase of 0, or within `DTTOL` gives no value
-/// and no slip. The satellite 5 agrees with its own mean (dopdif 0.5), so a mean
-/// exists; if a skip were missing, its record would be flagged (an outlier is flagged
-/// too).
+/// The test is off without a threshold and with 0 or less; a record without phase or
+/// Doppler, with a saved phase of 0, or within `DTTOL` gives no value and no slip. The
+/// satellite 5 agrees with its own mean (dopdif 0.5), so a mean exists; if a skip were
+/// missing, its record would be flagged (an outlier is flagged too).
 #[test]
 fn the_doppler_test_has_its_off_and_skip_cases() {
     for threshold in [None, Some(0.0)] {
@@ -804,10 +803,10 @@ fn slip_slots_follow_the_frequencies_and_seliflc() {
     }
 }
 
-/// On the slot of the combination: with one frequency and the
-/// ionosphere-free combination the second slot of GPS is slot 2. The
-/// LLI 1 of slot 2 gives the slip bit and the saved LLI 1 at bit 6 (0x41), and one event
-/// with the frequency 2; slot 0 stays.
+/// On the slot of the combination: with one frequency and the ionosphere-free
+/// combination the second slot of GPS is slot 2. The LLI 1 of slot 2 gives the slip bit
+/// and the saved LLI 1 at bit 6 (0x41), and one event with the frequency 2; slot 0
+/// stays.
 #[test]
 fn with_one_frequency_and_the_combination_a_lost_lock_on_slot_2_is_found() {
     let options = with_ionosphere(RtkIonosphere::IonoFree, 1);
@@ -832,14 +831,13 @@ fn with_one_frequency_and_the_combination_a_lost_lock_on_slot_2_is_found() {
     );
 }
 
-/// The geometry-free test on the slot of the combination, GPS L1 and L5 with one frequency.
-/// The single
-/// differences are 100.0 and 100.0 cycles at the first epoch and 100.0 and 100.5 at the
-/// second: the geometry-free value `L1*CLIGHT/f1 - L5*CLIGHT/f5` moves by
-/// `0.5*CLIGHT/f5`, which is 0.12741 m, above the threshold 0.05 m. The first call stores
-/// the value (no slip); the second sets the slip on the slots 0 and 2 with one event of
-/// the frequency 2 and the jump `gf0-gf1`. A slip already set on slot 2 stops a third
-/// call.
+/// The geometry-free test on the slot of the combination, GPS L1 and L5 with one
+/// frequency. The single differences are 100.0 and 100.0 cycles at the first epoch and
+/// 100.0 and 100.5 at the second: the geometry-free value `L1*CLIGHT/f1 - L5*CLIGHT/f5`
+/// moves by `0.5*CLIGHT/f5`, which is 0.12741 m, above the threshold 0.05 m. The first
+/// call stores the value (no slip); the second sets the slip on the slots 0 and 2 with
+/// one event of the frequency 2 and the jump `gf0-gf1`. A slip already set on slot 2
+/// stops a third call.
 #[test]
 fn with_one_frequency_and_the_combination_a_geometry_free_jump_on_slot_2_is_found() {
     let nav = Navigation::new(Vec::new(), None);

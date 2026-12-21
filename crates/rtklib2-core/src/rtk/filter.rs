@@ -8,11 +8,11 @@
 //!
 //! Every sum has the loop order of RTKLIB-EX: the sum starts at 0.0, the inner index runs
 //! up, and the result is then stored, added to or subtracted from the target
-//! (`coord::sum_products`).
-//! A term whose factor is exactly 0.0 is skipped: for a finite other factor it is 0.0 and
-//! does not change a sum that starts at 0.0. Difference from C: when the other factor is
-//! infinite or NaN, C gets NaN (`0*inf`, `0*NaN`) and the port does not; this needs a `P`,
-//! `H` or `v` that is not finite, or a product that overflows to infinity.
+//! (`coord::sum_products`). A term whose factor is exactly 0.0 is skipped: for a finite
+//! other factor it is 0.0 and does not change a sum that starts at 0.0. Difference from C:
+//! when the other factor is infinite or NaN, C gets NaN (`0*inf`, `0*NaN`) and the port
+//! does not; this needs a `P`, `H` or `v` that is not finite, or a product that overflows
+//! to infinity.
 //!
 //! Known difference K11: the inverse of `H' P H + R` is the matrix inverse of the single
 //! point position (`geometry::invert_finite`); it gives `None` for an inverse with a value
@@ -79,8 +79,8 @@ fn dot(len: usize, a: impl Fn(usize) -> f64, b: impl Fn(usize) -> f64) -> f64 {
 /// inverted, or when its inverse has a value that is not finite (known difference K11, as
 /// the single point position words it: C does not test the values, see
 /// `geometry::invert_finite`). The RTK engine takes the same way: it keeps neither `x` nor
-/// `P` of a failed update. Gives [`Error::SingularMatrix`] also when
-/// `r` does not have `m * m` values. With no measurement it does nothing.
+/// `P` of a failed update. Gives [`Error::SingularMatrix`] also when `r` does not have
+/// `m * m` values. With no measurement it does nothing.
 ///
 /// Memory: the matrices that are alive at the same time are counted in the module doc of
 /// `rtk`; a buffer is dropped when its last reader is done, which changes no float

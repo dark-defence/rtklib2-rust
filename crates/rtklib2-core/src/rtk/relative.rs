@@ -48,8 +48,7 @@ const POST_FIT_THRESHOLD: f64 = 4.0;
 /// value).
 const STD_PREC_VAR_THRESH: f64 = 0.0;
 /// The least number of double differences of an iteration, where the count also includes the
-/// baseline length row (KD-RK12 of the module documentation of
-/// `rtklib2_core::rtk`).
+/// baseline length row (KD-RK12 of the module documentation of `rtklib2_core::rtk`).
 const MIN_DOUBLE_DIFFERENCES: usize = 4;
 /// The least number of satellites with a valid phase for a `Float` solution; below it the
 /// status is `Dgps`.
@@ -188,9 +187,9 @@ fn prepare(epoch: &ObsEpoch, systems: &[System]) -> ObsEpoch {
     }
 }
 
-/// The records of an epoch in the slot layout of RTKLIB-EX. The
-/// decoder code comes from its source record, independently of pseudorange presence.
-/// RINEX/header and explicit best mode keep code-from-pseudorange semantics.
+/// The records of an epoch in the slot layout of RTKLIB-EX. The decoder code comes from its
+/// source record, independently of pseudorange presence. RINEX/header and explicit best mode
+/// keep code-from-pseudorange semantics.
 fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
     let selection = epoch.code_selection.as_ref();
     epoch
@@ -339,9 +338,9 @@ fn solve_epoch(
         }),
         "a held bias state has no track"
     );
-    // A line is printed exactly when there is a status.
-    // The status is `None` only after a failed step: `relpos` sets it when it ends well, and
-    // the other paths that end without the call of `relpos` have an error.
+    // A line is printed exactly when there is a status. The status is `None` only after a
+    // failed step: `relpos` sets it when it ends well, and the other paths that end without
+    // the call of `relpos` have an error.
     match (rtk.solution.to_solution(), failure) {
         (Some(solution), _) => Ok(solution),
         (None, Some(error)) => Err(error),
@@ -352,9 +351,8 @@ fn solve_epoch(
     }
 }
 
-/// The single point position of the rover, and the writes into the solution and the
-/// satellite tracks.
-/// Gives the error of the position, `None` when it is valid.
+/// The single point position of the rover, and the writes into the solution and the satellite
+/// tracks. Gives the error of the position, `None` when it is valid.
 fn single_point(
     rtk: &mut Rtk,
     rover: &ObsEpoch,
@@ -431,11 +429,11 @@ fn single_point(
 }
 
 /// The 3 by 3 block of the covariance of the states `first` to `first + 2`: the three
-/// variances, then the elements `xy`, `yz` and `zx`. `P(i, j)` is
-/// row `i`, column `j` and the matrix is not bit-symmetric, so each block
-/// names its elements. Position: `xy` is `(1,0)`, `yz` is `(1,2)`, `zx` is `(2,0)`.
-/// Velocity: `xy` is `(4,3)`, `yz` is `(5,4)`, `zx` is `(5,3)`. `yz` is the pair
-/// `(row, column)` in the block, `(1, 2)` for the position and `(2, 1)` for the velocity.
+/// variances, then the elements `xy`, `yz` and `zx`. `P(i, j)` is row `i`, column `j` and the
+/// matrix is not bit-symmetric, so each block names its elements. Position: `xy` is `(1,0)`,
+/// `yz` is `(1,2)`, `zx` is `(2,0)`. Velocity: `xy` is `(4,3)`, `yz` is `(5,4)`, `zx` is
+/// `(5,3)`. `yz` is the pair `(row, column)` in the block, `(1, 2)` for the position and
+/// `(2, 1)` for the velocity.
 fn covariance_block(states: &States, first: usize, yz: (usize, usize)) -> [[f64; 3]; 3] {
     let p = |a: usize, b: usize| {
         states.covariance(StateKey::Position(first + a), StateKey::Position(first + b))
@@ -445,15 +443,15 @@ fn covariance_block(states: &States, first: usize, yz: (usize, usize)) -> [[f64;
 }
 
 /// The relative positioning of one epoch, float branch. Gives the error of the step that
-/// ended the epoch; the status of the solution is
-/// then not changed by the step (it stays as the single point position left it), except
-/// where the float solution is written after a failed iteration.
+/// ended the epoch; the status of the solution is then not changed by the step (it stays as
+/// the single point position left it), except where the float solution is written after a
+/// failed iteration.
 ///
-/// With [`RtkOptions::interpolate_base`] the residuals of the base change after their
-/// zero differences and before the age test: see [`interpolate_base`]. The
-/// time difference `dt` is the value that the interpolation returns, else the plain difference
-/// of the two times. It is the age of the solution, and it is
-/// the time difference of the clock term of the variance of the double differences.
+/// With [`RtkOptions::interpolate_base`] the residuals of the base change after their zero
+/// differences and before the age test: see [`interpolate_base`]. The time difference `dt` is
+/// the value that the interpolation returns, else the plain difference of the two times. It
+/// is the age of the solution, and it is the time difference of the clock term of the
+/// variance of the double differences.
 fn relative_position(
     rtk: &mut Rtk,
     (rover, base): (&ObsEpoch, &ObsEpoch),
@@ -711,15 +709,14 @@ fn relative_position(
     failure.map_or(Ok(()), Err)
 }
 
-/// The post-fit residual test: for each row with
-/// `v*v > thres*thres * R[i+i*nv]`, the message "large residual". `R` on the diagonal is the
-/// variance of the first satellite plus the one of the second. It always
-/// gives 1.
+/// The post-fit residual test: for each row with `v*v > thres*thres * R[i+i*nv]`, the message
+/// "large residual". `R` on the diagonal is the variance of the first satellite plus the one
+/// of the second. It always gives 1.
 ///
 /// The rows are the double differences of `trace` in order, then the baseline length row of
-/// `baseline` when there is one: it is the last row. Its diagonal element
-/// is the variance of the reference (0.0) plus the variance of the row, and its event has no
-/// satellites, the kind [`ResidualKind::BaselineLength`] and the frequency 0.
+/// `baseline` when there is one: it is the last row. Its diagonal element is the variance of
+/// the reference (0.0) plus the variance of the row, and its event has no satellites, the
+/// kind [`ResidualKind::BaselineLength`] and the frequency 0.
 fn post_fit_test(
     trace: &[DoubleDifference],
     baseline: Option<&BaselineResidual>,
@@ -814,8 +811,8 @@ mod tests {
     }
 
     /// The engine drops the records of other systems and sorts by satellite and drops the
-    /// second of two records of a satellite.
-    /// The records of the epoch: G07, E05, G03 (twice, with different pseudoranges).
+    /// second of two records of a satellite. The records of the epoch: G07, E05, G03 (twice,
+    /// with different pseudoranges).
     #[test]
     fn prepare_drops_other_systems_sorts_and_keeps_the_first_of_a_pair() {
         let epoch = epoch(
@@ -882,10 +879,10 @@ mod tests {
         assert!(rtk.events().is_empty());
     }
 
-    /// With dynamics a failed single point position does not end the
-    /// call; a base epoch with no record of the systems gives the event and the error of
-    /// `nr==0`. The events are in the order of RTKLIB-EX: "point pos error", then "no base
-    /// station observation data for rtk".
+    /// With dynamics a failed single point position does not end the call; a base epoch with
+    /// no record of the systems gives the event and the error of `nr==0`. The events are in
+    /// the order of RTKLIB-EX: "point pos error", then "no base station observation data for
+    /// rtk".
     #[test]
     fn an_empty_base_epoch_gives_no_base_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -899,11 +896,11 @@ mod tests {
         assert_eq!(events[1], RtkEvent::NoBaseObservations);
     }
 
-    /// Each off-diagonal element of the position and velocity blocks
-    /// is read from the row and column (`P[i+j*nx]` is row i, column j). The matrix has
-    /// `P(i, j) = 100 + 10 * i + j`, so `P(i, j) != P(j, i)`. Expected values from the index
-    /// rule, written by hand: position `xy` = P(1,0) = 110, `yz` = P(1,2) = 112, `zx` = P(2,0)
-    /// = 120; velocity `xy` = P(4,3) = 143, `yz` = P(5,4) = 154, `zx` = P(5,3) = 153.
+    /// Each off-diagonal element of the position and velocity blocks is read from the row and
+    /// column (`P[i+j*nx]` is row i, column j). The matrix has `P(i, j) = 100 + 10 * i + j`,
+    /// so `P(i, j) != P(j, i)`. Expected values from the index rule, written by hand:
+    /// position `xy` = P(1,0) = 110, `yz` = P(1,2) = 112, `zx` = P(2,0) = 120; velocity `xy`
+    /// = P(4,3) = 143, `yz` = P(5,4) = 154, `zx` = P(5,3) = 153.
     #[test]
     fn the_covariance_blocks_read_the_elements_of_c() {
         let mut states = States::new();
@@ -949,11 +946,11 @@ mod tests {
         assert_eq!(rtk.solution.raim_excluded, None);
     }
 
-    /// The single point position is skipped when the variance of position
-    /// state 0 is negative; then there is no `PointPositionFailed` event and the solution
-    /// time is the rover time. The input is that of the test of the empty base epoch (with
-    /// "always" the event would be there). The NaN case of this test cannot be held after a
-    /// call (known difference D20): see the test of the end check.
+    /// The single point position is skipped when the variance of position state 0 is
+    /// negative; then there is no `PointPositionFailed` event and the solution time is the
+    /// rover time. The input is that of the test of the empty base epoch (with "always" the
+    /// event would be there). The NaN case of this test cannot be held after a call (known
+    /// difference D20): see the test of the end check.
     #[test]
     fn a_negative_position_variance_skips_the_single_point_position() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1048,9 +1045,8 @@ mod tests {
         assert!(rtk.base_epochs.previous.is_none());
     }
 
-    /// A call that ends before the interpolation (an empty base
-    /// epoch; a base position that gives no zero differences) keeps the base epochs as they
-    /// were: none, here.
+    /// A call that ends before the interpolation (an empty base epoch; a base position that
+    /// gives no zero differences) keeps the base epochs as they were: none, here.
     #[test]
     fn a_call_that_ends_before_the_interpolation_does_not_move_the_base_epochs() {
         let options = RtkOptions {

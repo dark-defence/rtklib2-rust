@@ -51,7 +51,7 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 ///
 /// First, a held state whose satellite has the outage counter above 120 on slot 0 and, with 2
 /// or more state frequencies, on slot 1 too gets the value 0.0 and keeps its variance.
-/// Known difference KD-RK14 of the module documentation of `rtklib2_core::rtk`: C
+/// This is known difference KD-RK14 of the module documentation of `rtklib2_core::rtk`: C
 /// reads both counters also with 1 frequency, where the second stays 0, so it never resets.
 /// Then for each common satellite: a state with the value 0.0 is started with 1E-6 and the
 /// variance `(std*bl/1E4)^2`, else the process noise `(prn*bl/1E4*cos(el))^2*|tt|`
@@ -62,14 +62,14 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// baseline length over the satellite range, 6.9e-4 rad at 3.3 km, which changes the factor
 /// by less than 2e-4 of its value at 15 degrees), 0.0 when it has none.
 ///
-/// A state value of exactly 0.0 is the mark of a state that is not held (the filter
-/// leaves out such a state); a filter result of exactly 0.0 does not
-/// occur on real data, and the state then starts again, a defined result. The loop is over the
-/// held states, not over all satellites as in RTKLIB-EX, with the same result: a satellite
-/// without a state is skipped there too, as its value is 0.0; and each held state has a
-/// track, as a state starts only for a common satellite, whose track exists from that call on
-/// (`single_point` makes it before the time update when it is missing, or `update_biases`
-/// after it when the single point step is skipped) and is never removed.
+/// A state value of exactly 0.0 is the mark of a state that is not held (the filter leaves
+/// out such a state); a filter result of exactly 0.0 does not occur on real data, and the
+/// state then starts again, a defined result. The loop is over the held states, not over all
+/// satellites as in RTKLIB-EX, with the same result: a satellite without a state is skipped
+/// there too, as its value is 0.0; and each held state has a track, as a state starts only
+/// for a common satellite, whose track exists from that call on (`single_point` makes it
+/// before the time update when it is missing, or `update_biases` after it when the single
+/// point step is skipped) and is never removed.
 pub(super) fn update_ionosphere(
     states: &mut States,
     tracks: &Tracks,
@@ -201,10 +201,9 @@ pub(super) struct TroposphereFactors {
 }
 
 /// The factors of every common satellite (pair) of a call of `double_differences`.
-/// `(rover_geodetic, base_geodetic)` are the two positions
-/// that `double_differences` makes once per call: the rover position is the one of the
-/// states of the pass. The time is the solution time. A record without look
-/// angles has the azimuth and elevation 0.0.
+/// `(rover_geodetic, base_geodetic)` are the two positions that `double_differences` makes
+/// once per call: the rover position is the one of the states of the pass. The time is the
+/// solution time. A record without look angles has the azimuth and elevation 0.0.
 ///
 /// The list is empty with [`RtkTroposphere::Model`]: the factors are made only with an
 /// estimated troposphere.
@@ -275,10 +274,9 @@ pub(super) fn ionosphere_factors(
 }
 
 /// The ionosphere terms of one double difference of the satellites `i` and `j`. `im` are the
-/// mapping factors and `freq` the frequencies of the
-/// rover slot of the row. The sign is -1.0 for a code row and 1.0 for a phase row.
-/// The residual `v` is reduced by the double difference of the delays; the row
-/// `h` gets the coefficients of the two ionosphere states.
+/// mapping factors and `freq` the frequencies of the rover slot of the row. The sign is -1.0
+/// for a code row and 1.0 for a phase row. The residual `v` is reduced by the double
+/// difference of the delays; the row `h` gets the coefficients of the two ionosphere states.
 pub(super) fn add_ionosphere_terms(
     (v, h): (&mut f64, &mut Vec<(StateKey, f64)>),
     states: &States,
@@ -297,9 +295,9 @@ pub(super) fn add_ionosphere_terms(
 }
 
 /// The troposphere terms of one double difference of the satellites `i` and `j`. The
-/// residual `v` is reduced by the double difference of the
-/// delays; the row `h` gets the coefficients of the zenith wet delay and, with
-/// gradients, of the two gradients, rover then base.
+/// residual `v` is reduced by the double difference of the delays; the row `h` gets the
+/// coefficients of the zenith wet delay and, with gradients, of the two gradients, rover
+/// then base.
 pub(super) fn add_troposphere_terms(
     (v, h): (&mut f64, &mut Vec<(StateKey, f64)>),
     options: &RtkOptions,
@@ -614,9 +612,9 @@ pub(super) mod tests {
         StateKey::Ionosphere(satellite)
     }
 
-    /// Two common satellites without a state start with 1E-6 and
-    /// the square of `std*bl/1E4` (`std` is 0.03 by default); a held satellite that is not
-    /// in the list keeps its value and variance (no noise).
+    /// Two common satellites without a state start with 1E-6 and the square of `std*bl/1E4`
+    /// (`std` is 0.03 by default); a held satellite that is not in the list keeps its value
+    /// and variance (no noise).
     #[test]
     fn udion_starts_the_state_of_each_common_satellite() {
         let mut states = States::new();
@@ -668,9 +666,9 @@ pub(super) mod tests {
         assert_eq!(states.variance(ion(g(2))), 0.25 + (n2 * n2) * 30.0);
     }
 
-    /// With 2 frequencies (the default) a held state is set to 0.0 (the
-    /// variance stays) only when both outage counters are above 120; with the satellite
-    /// common it starts again in the same call.
+    /// With 2 frequencies (the default) a held state is set to 0.0 (the variance stays) only
+    /// when both outage counters are above 120; with the satellite common it starts again in
+    /// the same call.
     #[test]
     fn udion_resets_a_state_only_after_both_outages() {
         let reset = |outage: [u32; 4], common: &[Satellite]| {

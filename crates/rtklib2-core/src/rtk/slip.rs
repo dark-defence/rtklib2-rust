@@ -86,8 +86,8 @@ pub(super) fn state_frequencies(options: &RtkOptions) -> usize {
 }
 
 /// The second slot of the ionosphere-free combination (`frequencies` is the number of used
-/// frequencies): slot 1 with 2 frequencies and for GLONASS, else slot 2,
-/// also with 1 frequency.
+/// frequencies): slot 1 with 2 frequencies and for GLONASS, else slot 2, also with 1
+/// frequency.
 pub(super) fn iono_free_slot(frequencies: usize, system: System) -> usize {
     if frequencies == DUAL_FREQUENCIES || system == System::Glonass {
         SECOND_SLOT
@@ -118,9 +118,9 @@ pub(super) fn slot_flag(
 
 /// The slots that the slip tests read for a satellite of `system`, in ascending order: the
 /// used frequencies, and with the ionosphere-free combination also its second slot
-/// ([`iono_free_slot`]). With
-/// one frequency that slot is not below the used ones, and C never tests it. Known difference
-/// KD-RK5 of the module documentation of `rtklib2_core::rtk`.
+/// ([`iono_free_slot`]). With one frequency that slot is not below the used ones, and C
+/// never tests it. Known difference KD-RK5 of the module documentation of
+/// `rtklib2_core::rtk`.
 pub(super) fn slip_slots(
     options: &RtkOptions,
     system: System,
@@ -274,10 +274,10 @@ fn combination_cycle_length(
         .map(|combination| combination.cycle_length())
 }
 
-/// The start variance of the bias of the satellite of `record`: the square of `bias_std` times
-/// [`bias_scale`]. The new bias test of the double differences compares a variance with this
-/// value, so both places call
-/// this function. Without the combination it is `bias_std * bias_std`.
+/// The start variance of the bias of the satellite of `record`: the square of `bias_std`
+/// times [`bias_scale`]. The new bias test of the double differences compares a variance
+/// with this value, so both places call this function. Without the combination it is
+/// `bias_std * bias_std`.
 pub(super) fn bias_start_variance(
     record: &ObsRecord,
     options: &RtkOptions,
@@ -347,9 +347,9 @@ pub(super) fn slot_frequency(record: &ObsRecord, slot: usize, nav: &Navigation) 
 }
 
 /// Detects a slip by a change of the code of a signal. The first code of a slot is stored
-/// and gives no slip. It tests the
-/// slots of [`slip_slots`]: with the ionosphere-free combination also its second slot (KD-RK5
-/// of the module documentation of `rtklib2_core::rtk`).
+/// and gives no slip. It tests the slots of [`slip_slots`]: with the ionosphere-free
+/// combination also its second slot (KD-RK5 of the module documentation of
+/// `rtklib2_core::rtk`).
 pub(super) fn detect_code_change(
     track: &mut SatTrack,
     record: &ObsRecord,
@@ -377,10 +377,9 @@ pub(super) fn detect_code_change(
     }
 }
 
-/// Detects a slip by the loss of lock indicator.
-/// `tt` is the time step of the epoch: forward with `tt>=0`. It reads the
-/// slots of [`slip_slots`]: with the ionosphere-free combination also its second slot (KD-RK5
-/// of the module documentation of `rtklib2_core::rtk`).
+/// Detects a slip by the loss of lock indicator. `tt` is the time step of the epoch: forward
+/// with `tt>=0`. It reads the slots of [`slip_slots`]: with the ionosphere-free combination
+/// also its second slot (KD-RK5 of the module documentation of `rtklib2_core::rtk`).
 pub(super) fn detect_loss_of_lock(
     track: &mut SatTrack,
     record: &ObsRecord,
@@ -457,10 +456,10 @@ fn geometry_free(rover: &ObsRecord, base: &ObsRecord, k: usize, nav: &Navigation
     }
 }
 
-/// Detects a slip by a jump of the geometry-free phase.
-/// The test is off without `slip_threshold_gf` or with 0. It pairs
-/// the slot 0 with each other slot of [`slip_slots`]: with the ionosphere-free combination
-/// also its second slot (KD-RK5 of the module documentation of `rtklib2_core::rtk`).
+/// Detects a slip by a jump of the geometry-free phase. The test is off without
+/// `slip_threshold_gf` or with 0. It pairs the slot 0 with each other slot of
+/// [`slip_slots`]: with the ionosphere-free combination also its second slot (KD-RK5 of the
+/// module documentation of `rtklib2_core::rtk`).
 pub(super) fn detect_geometry_free(
     track: &mut SatTrack,
     rover: &ObsRecord,
@@ -498,10 +497,10 @@ pub(super) fn detect_geometry_free(
 }
 
 /// Detects a slip by the difference of the Doppler and the phase rate, for the records
-/// `obs[index[i]]` of one receiver. The test is off
-/// without `slip_threshold_doppler` or with a value of 0 or less. It tests the slots of
-/// [`slip_slots`]: with the ionosphere-free combination also its second slot (KD-RK5 of the
-/// module documentation of `rtklib2_core::rtk`).
+/// `obs[index[i]]` of one receiver. The test is off without `slip_threshold_doppler` or with
+/// a value of 0 or less. It tests the slots of [`slip_slots`]: with the ionosphere-free
+/// combination also its second slot (KD-RK5 of the module documentation of
+/// `rtklib2_core::rtk`).
 pub(super) fn detect_doppler(
     tracks: &mut Tracks,
     obs: &[ObsRecord],

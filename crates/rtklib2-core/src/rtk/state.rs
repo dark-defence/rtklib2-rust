@@ -18,7 +18,7 @@ use crate::time::Time;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-/// Number of frequency slots of the reference build (`commands.txt`, section 2).
+/// Number of frequency slots of the reference build (commands.txt section 2).
 pub(crate) const MAX_FREQUENCIES: usize = 4;
 
 /// The key of a state. The derived order is the index order of RTKLIB-EX:
@@ -36,9 +36,9 @@ pub(crate) enum StateKey {
     Bias(usize, Satellite),
 }
 
-/// The states in use with their values and covariance. A key is held
-/// from [`States::init`] until a restart with the value 0.0 and the variance 0.0 removes it;
-/// a key that is not held has the value 0.0 and may have a kept variance.
+/// The states in use with their values and covariance. A key is held from [`States::init`]
+/// until a restart with the value 0.0 and the variance 0.0 removes it; a key that is not
+/// held has the value 0.0 and may have a kept variance.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct States {
     keys: Vec<StateKey>,           // the held keys in key order
@@ -98,9 +98,8 @@ impl States {
         }
     }
 
-    /// Sets a state and clears its row and column.
-    /// `init(key, 0.0, 0.0)` removes the key and its kept variance: it is the same as a
-    /// state that is not held.
+    /// Sets a state and clears its row and column. `init(key, 0.0, 0.0)` removes the key and
+    /// its kept variance: it is the same as a state that is not held.
     pub(crate) fn init(&mut self, key: StateKey, value: f64, variance: f64) {
         self.kept.remove(&key);
         if value == 0.0 && variance == 0.0 {
@@ -124,9 +123,9 @@ impl States {
         self.values[i] = value;
     }
 
-    /// Sets the value to 0.0 without a restart: the value is 0.0 and
-    /// only the variance stays (the key is no more held, so not in [`States::filter_keys`]).
-    /// Does nothing for a key that is not held.
+    /// Sets the value to 0.0 without a restart: the value is 0.0 and only the variance stays
+    /// (the key is no more held, so not in [`States::filter_keys`]). Does nothing for a key
+    /// that is not held.
     pub(crate) fn set_zero(&mut self, key: StateKey) {
         if let Ok(i) = self.keys.binary_search(&key) {
             let variance = self.variance(key);
@@ -455,9 +454,9 @@ mod tests {
         (s, keys)
     }
 
-    /// The order of the keys is the index order: position 0 to 8,
-    /// ionosphere G01 < R01 < E01 < J01 < C01, troposphere rover 0 to 2 then base 0 to 2,
-    /// bias by frequency first then satellite, and the blocks in this order.
+    /// The order of the keys is the index order: position 0 to 8, ionosphere G01 < R01 < E01
+    /// < J01 < C01, troposphere rover 0 to 2 then base 0 to 2, bias by frequency first then
+    /// satellite, and the blocks in this order.
     #[test]
     fn the_order_of_the_keys_is_the_c_index_order() {
         let ascending = |keys: Vec<StateKey>| assert!(keys.windows(2).all(|w| w[0] < w[1]));
@@ -589,9 +588,9 @@ mod tests {
         assert_eq!(s.value(other), 0.0);
     }
 
-    /// A held key with the value 0.0 or the variance 0.0 is not in
-    /// `filter_keys`, a position key below `position_states` stays in `transition_keys`,
-    /// and the keys come in key order, not in the order of `init`.
+    /// A held key with the value 0.0 or the variance 0.0 is not in `filter_keys`, a position
+    /// key below `position_states` stays in `transition_keys`, and the keys come in key
+    /// order, not in the order of `init`.
     #[test]
     fn a_held_zero_value_is_not_filtered_but_a_position_key_is_transitioned() {
         let mut s = States::new();
@@ -612,8 +611,8 @@ mod tests {
     }
 
     /// A track first needed after 3 calls, with `max_outage` 2 and `min_lock` 5, has the
-    /// outage 3 below `frequencies` and 0 above, and the lock -5; a
-    /// track that exists is not made again; with 2 calls there is no reset (strict `>`).
+    /// outage 3 below `frequencies` and 0 above, and the lock -5; a track that exists is not
+    /// made again; with 2 calls there is no reset (strict `>`).
     #[test]
     fn a_new_track_has_the_counters_of_a_satellite_without_a_bias_state() {
         let mut tracks = Tracks::new();

@@ -37,7 +37,8 @@ fn initial_state(solution: &[f64; 6], i: usize) -> (f64, f64) {
     }
 }
 
-/// Sets the 9 states as the position update does at its first call, with the given position.
+/// Sets the 9 states as the position update does at its first call, with the given
+/// position.
 fn nine_states(position: [f64; 3]) -> States {
     let mut states = States::new();
     let solution = [position[0], position[1], position[2], 1.0, 2.0, 3.0];
@@ -394,14 +395,13 @@ fn the_acceleration_noise_is_added_in_ecef() {
     assert!(events.is_empty());
 }
 
-/// A first call with dynamics and `tt=30` sets the 9 states
-/// and goes on into the transition (the first-call block does not return). Position
-/// variance 900, velocity variance 100: `var=900` is not above `VAR_POS` and not below
-/// 0.25, so there is no acceleration term. By hand: `x'=x+30*v` (4000030, 3000060,
-/// 2000090), `v'=v+30*acc` (row 3 of `F` has `tt` in the column 6),
-/// `P[0,0]=900+30*(30*100)=90900`, `P[0,3]=30*100=3000`,
-/// `P[3,3]=100+30*(30*100)=90100`; the acceleration states keep 1E-6 and 100 (the noise
-/// is 0 here).
+/// A first call with dynamics and `tt=30` sets the 9 states and goes on into the
+/// transition (the first-call block does not return). Position variance 900, velocity
+/// variance 100: `var=900` is not above `VAR_POS` and not below 0.25, so there is no
+/// acceleration term. By hand: `x'=x+30*v` (4000030, 3000060, 2000090), `v'=v+30*acc`
+/// (row 3 of `F` has `tt` in the column 6), `P[0,0]=900+30*(30*100)=90900`,
+/// `P[0,3]=30*100=3000`, `P[3,3]=100+30*(30*100)=90100`; the acceleration states keep
+/// 1E-6 and 100 (the noise is 0 here).
 #[test]
 fn a_first_call_with_dynamics_goes_on_into_the_transition() {
     let mut states = States::new();
@@ -859,7 +859,8 @@ fn update_states_starts_the_ionosphere_only_with_an_estimate() {
         StateKey::Bias(1, r1.satellite),
     ]);
     assert_eq!(states.keys(), expected);
-    // the baseline of the position after the position update (the single point solution) and the base position
+    // the baseline of the position after the position update (the single point solution)
+    // and the base position
     let diff: [f64; 3] = core::array::from_fn(|k| START[k] - BASE[k]);
     let bl = norm(&diff);
     assert_eq!(states.value(ionosphere), 1e-6);
@@ -918,10 +919,9 @@ fn close_to_start_variance(got: f64, freq2: f64) -> bool {
     (got - std * std).abs() <= 1e-12 * got
 }
 
-/// With the ionosphere-free combination one call starts one bias
-/// per satellite, in slot 0, with the bias in m of both slots and the variance
-/// `SQR(std[0])` with `std[0]` in m (30 cycles times the length of one cycle); only the
-/// outage counter of slot 0 grows.
+/// With the ionosphere-free combination one call starts one bias per satellite, in slot
+/// 0, with the bias in m of both slots and the variance `SQR(std[0])` with `std[0]` in m
+/// (30 cycles times the length of one cycle); only the outage counter of slot 0 grows.
 #[test]
 fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
     let mut s = iono_free_setup(2);
@@ -965,14 +965,13 @@ fn update_biases_without_the_combination_keeps_the_option_values() {
     assert_eq!(s.states.variance(key), 900.0 + (1e-4 * 1e-4) * 30.0);
 }
 
-/// Known difference KD-RK16 of the module documentation of
-/// `rtklib2_core::rtk`: in a call where the rover record of a satellite has no combination
-/// (slot 1 without a code and a pseudorange, as the RINEX reader gives a slot without a
-/// pseudorange), the noise of its held bias uses the length of the
-/// combination of its last record with one: `(1e-4 * length)^2 * 30` on the variance 4.0,
-/// with the closed form of the length for GPS L1/L2. A satellite that has had no
-/// combination holds no bias, and its variance gets the noise `1e-4 * 1e-4 * 30` of
-/// RTKLIB-EX.
+/// This is known difference KD-RK16 of the module documentation of `rtklib2_core::rtk`:
+/// in a call where the rover record of a satellite has no combination (slot 1 without a
+/// code and a pseudorange, as the RINEX reader gives a slot without a pseudorange), the
+/// noise of its held bias uses the length of the combination of its last record with one:
+/// `(1e-4 * length)^2 * 30` on the variance 4.0, with the closed form of the length for
+/// GPS L1/L2. A satellite that has had no combination holds no bias, and its variance
+/// gets the noise `1e-4 * 1e-4 * 30` of RTKLIB-EX.
 #[test]
 fn update_biases_keeps_the_cycle_length_for_a_record_without_the_combination() {
     let mut s = iono_free_setup(2);
@@ -994,14 +993,14 @@ fn update_biases_keeps_the_cycle_length_for_a_record_without_the_combination() {
     assert_eq!(s.states.variance(s.key(0, 2)), (1e-4 * 1e-4) * 30.0);
 }
 
-/// A slip of the second slot resets the bias with 2 frequencies (slot
-/// 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset and a
-/// slip in slot 2 does. A reset bias starts again with the start variance (30 cycles times
-/// the length of one cycle, squared); a bias that is not reset keeps its variance plus the
-/// noise. Call 3, without a slip after the variance is set to 4.0 again, never resets: the
-/// clear of the slip bits (the used slots, also with the combination, where the number of
-/// state frequencies is 1) removed the bit of the slot of call 2, so that bit does not stay
-/// for call 3.
+/// A slip of the second slot resets the bias with 2 frequencies (slot 1); with 3
+/// frequencies the second slot is 2, so a slip in slot 1 does not reset and a slip in
+/// slot 2 does. A reset bias starts again with the start variance (30 cycles times the
+/// length of one cycle, squared); a bias that is not reset keeps its variance plus the
+/// noise. Call 3, without a slip after the variance is set to 4.0 again, never resets:
+/// the clear of the slip bits (the used slots, also with the combination, where the
+/// number of state frequencies is 1) removed the bit of the slot of call 2, so that bit
+/// does not stay for call 3.
 #[test]
 fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot() {
     // the bias noise of one call in m2: (1e-4 cycles * length)^2 * 30 s
@@ -1044,11 +1043,11 @@ fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot
     assert!(close(s.states.variance(key), 4.0 + noise(GPS_L2)));
 }
 
-/// With one frequency and the combination: the second slot of GPS is
-/// slot 2. An LLI flag on it resets the bias (the start variance: the square of 30 cycles
-/// times the length of one cycle of the combination). The slip of call 2 is cleared before
-/// call 3, which has no flag: the bias keeps its variance 4.0 plus the noise. RTKLIB-EX reads
-/// no flag on slot 2 with one frequency.
+/// With one frequency and the combination: the second slot of GPS is slot 2. An LLI flag
+/// on it resets the bias (the start variance: the square of 30 cycles times the length of
+/// one cycle of the combination). The slip of call 2 is cleared before call 3, which has
+/// no flag: the bias keeps its variance 4.0 plus the noise. RTKLIB-EX reads no flag on
+/// slot 2 with one frequency.
 #[test]
 fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
     let std = 1e-4 * c_cycle_length(GPS_L1, GPS_L5);
