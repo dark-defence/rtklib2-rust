@@ -1,7 +1,7 @@
 use super::*;
 use core::f64::consts::PI;
 
-/// Every default is the RTKLIB-EX default.
+/// Every default is the RTKLIB-EX default. Source: RTKLIB-EX source, read.
 #[test]
 fn default_options_equal_the_c_defaults() {
     let o = RtkOptions::default();
@@ -302,7 +302,7 @@ fn new_accepts_the_baseline_constraint_and_the_base_interpolation() {
 }
 
 /// `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3 frequencies
-/// (RTKLIB-EX takes every ionosphere option).
+/// (RTKLIB-EX takes every ionosphere option). Source: RTKLIB-EX source, read.
 #[test]
 fn new_accepts_the_ionosphere_free_combination() {
     for frequencies in 1..=3 {
@@ -316,7 +316,7 @@ fn new_accepts_the_ionosphere_free_combination() {
 }
 
 /// `Rtk::new` takes both estimated troposphere options, as RTKLIB-EX takes every
-/// troposphere option.
+/// troposphere option. Source: RTKLIB-EX source, read.
 #[test]
 fn new_accepts_the_estimated_troposphere() {
     for troposphere in [RtkTroposphere::Estimate, RtkTroposphere::EstimateGradient] {
@@ -329,7 +329,7 @@ fn new_accepts_the_estimated_troposphere() {
 }
 
 /// `Rtk::new` takes the estimated ionosphere, as RTKLIB-EX takes every ionosphere
-/// option.
+/// option. Source: RTKLIB-EX source, read.
 #[test]
 fn new_accepts_the_estimated_ionosphere() {
     let options = RtkOptions {

@@ -894,7 +894,8 @@ fn pair_row(
     if !code {
         // Each receiver with the flag adds the half-cycle variance, also for the second slot
         // of the combination (KD-RK9; see the module documentation of `rtklib2_core::rtk`).
-        // KD-RK10: the flag of the base record counts too.
+        // KD-RK10 of the module documentation of `rtklib2_core::rtk`: the flag of the base
+        // record counts too.
         let flagged = |satellite: Satellite, record: Option<&ObsRecord>| {
             record.is_some_and(|record| {
                 slot_flag(options, satellite.system(), frq, LLI_HALFC, |slot| {
