@@ -296,11 +296,12 @@ fn is_c_space(byte: u8) -> bool {
 /// Answer to a client request.
 ///
 /// `received` is every byte since the request. `has_mountpoint` is true when the
-/// request named a mountpoint. Checks run in the order of C: `ICY 200 OK` anywhere
-/// gives [`Answer::Stream`]; `SOURCETABLE 200 OK` gives [`Answer::SourceTable`] or
-/// [`Refusal::NoMountpoint`]; `HTTP/` gives [`Refusal::Http`] (KD-N3); 32767 bytes
-/// give [`Refusal::TooLong`] (KD-N1). C has no `ERROR` branch here, so a text with only
-/// `ERROR` gives [`Answer::NeedMore`]. A 0 byte ends the text (module doc).
+/// request named a mountpoint. Checks run in the order of C: the text `ICY 200 OK`
+/// anywhere gives [`Answer::Stream`]; `SOURCETABLE 200 OK` gives
+/// [`Answer::SourceTable`] or [`Refusal::NoMountpoint`]; `HTTP/` gives
+/// [`Refusal::Http`] (KD-N3); 32767 bytes give [`Refusal::TooLong`] (KD-N1). C has no
+/// `ERROR` branch here, so a text with only `ERROR` gives [`Answer::NeedMore`]. A 0
+/// byte ends the text (module doc).
 pub fn client_answer(received: &[u8], has_mountpoint: bool) -> Answer {
     let text = c_text(received);
     if let Some(pos) = find(text, RSP_OK_CLIENT) {
@@ -410,8 +411,8 @@ pub struct SourceTableEntry {
     pub generator: String,
     /// Compression or encryption text.
     pub compression: String,
-    /// Authentication text, raw. Windows GUI of RTKLIB-EX: `N`, `B`, `D`; Qt GUI: the
-    /// index 0, 1, 2 for none, basic, digest.
+    /// Authentication text, raw. Windows GUI of RTKLIB-EX writes `N`, `B`, `D`; Qt
+    /// GUI writes the index 0, 1, 2 for none, basic, digest.
     pub authentication: String,
     /// True when the stream costs a fee: `Y` or `1` true, `N` or `0` false. Windows
     /// GUI of RTKLIB-EX writes `N`, `Y`; Qt GUI writes the index 0 "No user fee", 1
@@ -651,7 +652,8 @@ pub fn caster_decision(
 /// Status line, `Server: <server>`, `Date: <date_utc> UTC`, `Connection: close`,
 /// `Content-Type: text/plain`, `Content-Length`, an empty line, then the body
 /// `STR;<mountpoint>;<table_text>` CR LF `ENDSOURCETABLE` CR LF. `server` and
-/// `date_utc` are caller texts (C: `RTKLIB EX 2.5.1` and the time as text).
+/// `date_utc` are caller texts (C uses the text `RTKLIB EX 2.5.1` and the time as
+/// text).
 pub fn source_table_answer(
     mountpoint: &str,
     table_text: &str,
