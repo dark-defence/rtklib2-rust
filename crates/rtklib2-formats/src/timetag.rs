@@ -7,13 +7,13 @@
 //!
 //! File layout (all numbers little endian):
 //!
-//! | bytes | content |
-//! | --- | --- |
-//! | 0..60 | text `TIMETAG RTKLIB <program>`, zero filled |
-//! | 60..64 | start tick (`u32`) |
-//! | 64..68 | start time, whole seconds since 1970 (`u32`) |
-//! | 68..76 | start time, fraction of a second (`f64`) |
-//! | 76.. | records: tick (`u32`), file position (`u32` or `u64`) |
+//! | bytes  | content                                               |
+//! | ------ | ----------------------------------------------------- |
+//! | 0..60  | text `TIMETAG RTKLIB <program>`, zero filled          |
+//! | 60..64 | start tick (`u32`)                                    |
+//! | 64..68 | start time, whole seconds since 1970 (`u32`)          |
+//! | 68..76 | start time, fraction of a second (`f64`)              |
+//! | 76..   | records: tick (`u32`), file position (`u32` or `u64`) |
 //!
 //! Takes and gives byte slices. Only `core` and `alloc`; no clock, no file.
 //!
