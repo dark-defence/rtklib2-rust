@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const STR1: &str = "rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx";
 pub const STR1_NAV: &str = "rinex/STR100AUS_R_20263000000_01D_MN.rnx";
-/// Reference build: four primary plus three extra slots (`src/rtklib.h:158-164`).
+/// Reference build: four primary plus three extra slots.
 const EXTRA: usize = 3;
 const LABEL_COLUMN: usize = 60;
 const VALUE_WIDTH: usize = 16;
@@ -59,8 +59,8 @@ fn header_types(text: &str) -> BTreeMap<System, Vec<String>> {
     types
 }
 
-/// C `set_index` (`src/rinex.c:990-1048`): priority first, first tie, then extra codes
-/// in header order. Uses core code tables, not encoder tables or expected MSM bytes.
+/// C code selection: priority first, first tie, then extra codes in header order.
+/// Uses core code tables, not encoder tables or expected MSM bytes.
 fn source_slots(system: System, types: &[String], options: &CodeOptions) -> BTreeMap<Code, usize> {
     let codes: Vec<_> = types
         .iter()
@@ -100,8 +100,8 @@ struct SourceFlags {
     phase: BTreeSet<Code>,
 }
 
-/// Blank pseudorange with field LLI still sets C code (`src/rinex.c:914-921`).
-/// Reads C/L flag bytes only; existing RINEX reader owns every numeric value.
+/// Blank pseudorange with field LLI still sets C code. Reads C/L flag bytes only;
+/// existing RINEX reader owns every numeric value.
 fn source_flags(
     text: &str,
     types: &BTreeMap<System, Vec<String>>,
@@ -152,8 +152,8 @@ fn source_flags(
     epochs
 }
 
-/// C `readrnxobs`/`decode_obsdata`, then `sortobs` and epoch grouping in `rnx2rtcm`.
-/// Keeps raw records. Only final C-coded source slots get provenance.
+/// The observation reading, sort and epoch grouping of C `rnx2rtcm`. Keeps raw
+/// records. Only final C-coded source slots get provenance.
 pub fn rinex_epochs(relative: &str) -> Vec<ObsEpoch> {
     rinex_epochs_with_options(relative, &CodeOptions::default())
 }
@@ -216,8 +216,8 @@ pub fn rinex_epochs_with_options(relative: &str, options: &CodeOptions) -> Vec<O
                     }),
                     "MS override empty C slots lose no eligible LLI"
                 );
-                // C keeps satellite after rejecting all slot positions. Derived option
-                // input omits rejected raw signals (`src/rinex.c:842-850,914-931`).
+                // C keeps satellite after rejecting all slot positions. Derived
+                // option input omits rejected raw signals.
                 record.signals.clear();
             }
         }
@@ -225,8 +225,7 @@ pub fn rinex_epochs_with_options(relative: &str, options: &CodeOptions) -> Vec<O
     source.epochs
 }
 
-/// Last retained GLONASS ephemeris in C tof/toe/satellite order wins
-/// (`src/rtkcmn.c:3008-3033`, `util/rnx2rtcm/rnx2rtcm.c:219-227`).
+/// Last retained GLONASS ephemeris in the C order of tof, toe and satellite wins.
 pub fn str1_glonass_ephemerides() -> Vec<rtklib2_core::ephemeris::GlonassEphemeris> {
     let nav = read_nav_file(common::testdata(STR1_NAV)).expect("MS source navigation");
     let mut glonass = nav.glonass_ephemerides().to_vec();
@@ -247,9 +246,10 @@ pub fn seed_str1_channels(encoder: &mut Rtcm3Encoder) {
     }
 }
 
-/// Original STR1 fields and raw source blanks define exact replacements. C signal
-/// IDs from `src/rtcm3.c:83-119`; stored values from "MSM encoder reference runs".
-/// Epoch ranges are inclusive, zero based, 30 s apart. No output selects this set.
+/// Original STR1 fields and raw source blanks define exact replacements. C signal IDs
+/// from the signal table of the C decoder; stored values from "MSM encoder reference
+/// runs". Epoch ranges are inclusive, zero based, 30 s apart. No output selects this
+/// set.
 pub fn check_str1_frame(
     actual: &Rtcm3Frame,
     original: &Rtcm3Frame,
@@ -346,8 +346,8 @@ pub fn check_str1_frame(
     changed.len()
 }
 
-/// Independent wire fields, C array order (`src/rtcm3e.c:2189-2617`). Values stay raw
-/// integers; no encoder conversion, decoder selection or phase tolerance enters checks.
+/// Independent wire fields, C array order. Values stay raw integers; no encoder
+/// conversion, decoder selection or phase tolerance enters checks.
 #[derive(Debug, Clone)]
 pub struct MsmFields {
     pub number: u16,
@@ -361,7 +361,7 @@ pub struct MsmFields {
     pub cells: BTreeMap<(u8, u8), Vec<Option<i32>>>,
 }
 
-/// C MSM layouts: P, phase, lock, half, CNR, fine rate (`src/rtcm3e.c:2435-2617`).
+/// C MSM layouts: P, phase, lock, half, CNR, fine rate.
 const CELL_WIDTHS: [[usize; 6]; 7] = [
     [15, 0, 0, 0, 0, 0],
     [0, 22, 4, 1, 0, 0],
@@ -397,7 +397,7 @@ pub fn unsigned(bytes: &[u8], at: usize, width: usize) -> u32 {
     })
 }
 
-/// Independent bitwise CRC-24Q, polynomial from RTCM framing (`src/rtkcmn.c:162`).
+/// Independent bitwise CRC-24Q, polynomial from RTCM framing.
 pub fn update_crc(bytes: &mut [u8]) {
     let end = bytes.len() - 3;
     let mut crc = 0_u32;
@@ -517,8 +517,8 @@ impl Fields<'_> {
     }
 }
 
-/// Independent legacy wire fields (`src/rtcm3e.c:339-525,629-790`). Stored integers
-/// distinguish absent layout fields from invalid encoded values. Record order stays.
+/// Independent legacy wire fields. Stored integers distinguish absent layout fields
+/// from invalid encoded values. Record order stays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyFields {
     pub number: u16,

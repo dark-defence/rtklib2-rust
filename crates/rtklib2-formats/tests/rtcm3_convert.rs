@@ -240,8 +240,8 @@ fn conversion_active_id_is_not_name() {
     assert_eq!(output.len(), 3);
     assert!(output.iter().all(|f| unsigned(&f.to_bytes(), 36, 12) == 0));
 
-    // Distinguish metadata transfer from active-ID reset: rejected B has zero XYZ.
-    // C test_staid precedes station writes (`src/rtcm3.c:524-542`).
+    // Distinguish metadata transfer from active-ID reset: rejected B has zero XYZ. C
+    // checks the station id before station writes.
     let mut changed = input;
     for offset in [BLOCK, 2 * BLOCK] {
         let frame = &mut changed[offset..offset + 27];
@@ -596,7 +596,7 @@ fn payload(number: u16, length: usize) -> Rtcm3Frame {
     Rtcm3Frame::from_payload(&payload).unwrap()
 }
 
-/// Header-only 1001, source field layout `src/rtcm3.c:309-329`, no satellites.
+/// Header-only 1001, source field layout, no satellites.
 fn empty_epoch(tow_ms: u32) -> Vec<u8> {
     let mut frame = payload(1001, 8).to_bytes();
     put_bits(&mut frame, 36, 12, 611);
@@ -709,8 +709,8 @@ fn conversion_message_schedule_matches_c_rules() {
     invalid_station.position = EcefPosition::from_raw([f64::NAN, 0.0, 0.0]);
     assert!(Rtcm3ConvertConfig::new(InputFormat::Ubx, "1005", None, "", invalid_station).is_err());
 
-    // C is_tint, DTTOL=0.025; input time changes, injected tick stays fixed.
-    // Week extension rounds 99975 ms below lower boundary (`src/rtcm3.c:206-208`).
+    // C time-interval test, tolerance 0.025 s; input time changes, injected tick
+    // stays fixed. Week extension rounds 99975 ms below lower boundary.
     for (tow, due) in [
         (99_974, false),
         (99_975, false),
@@ -760,7 +760,7 @@ fn conversion_message_schedule_matches_c_rules() {
 
 #[test]
 fn conversion_tick_cycles_use_initial_tick_and_signed_wrapping_difference() {
-    // C tick rules, `src/streamsvr.c:365-422`; literal inputs, no wall-clock bound.
+    // C tick rules; literal inputs, no wall-clock bound.
     for (initial, tick, count) in [
         (100, 30_099, 0),
         (100, 30_100, 1),
@@ -1087,11 +1087,10 @@ fn conversion_damage_counts_and_safe_debug() {
     assert!(!debug.contains("hidden") && !debug.contains("12345.25"));
 }
 
-/// Source-only time rules: C headers read current time (`src/rtcm3e.c:349-357,
-/// 2141-2158`), locks read record time (`279-280,328-329,2105`). No new C capture.
+/// Source-only time rules: C headers read current time, locks read record time. No
+/// new C capture.
 fn header_time(number: u16, gpst_ms: u32) -> u32 {
     // Pinned leap table has GPST-UTC=18 s; GLONASS is UTC+3 h. BDT=GPST-14 s.
-    // `src/rtkcmn.c:172`, `src/rtcm3e.c:2143-2153`, `src/rtcm3.c:2300`.
     const WEEK_MS: u32 = 604_800_000;
     const DAY_MS: u32 = 86_400_000;
     let glonass = (gpst_ms + 10_800_000 - 18_000) % WEEK_MS;
@@ -1138,8 +1137,8 @@ fn legacy_completion(number: u16, gpst_ms: u32, count: u32) -> Rtcm3Frame {
 }
 
 fn msm_completion(number: u16, gpst_ms: u32, short_body: bool) -> Rtcm3Frame {
-    // Number/ID/time/sync/IODS/flags plus 64/32 masks: 169 payload bits.
-    // `decode_msm_head`, `src/rtcm3.c:2290-2344`. Short body has one declared cell.
+    // Number/ID/time/sync/IODS/flags plus 64/32 masks: 169 payload bits. Short body
+    // has one declared cell.
     let mut value = payload(number, 22).to_bytes();
     put_bits(&mut value, 48, 30, header_time(number, gpst_ms));
     if short_body {
@@ -1248,8 +1247,8 @@ fn conversion_current_header_time_keeps_record_history() {
     let last = legacy_fields(&output[3]);
     let first_g03 = first.records.iter().find(|r| r.prn == 3).unwrap();
     let last_g03 = last.records.iter().find(|r| r.prn == 3).unwrap();
-    // C to_lock(35)=(35+24)/2=29, to_msm_lock(35)=11,
-    // to_msm_lock_ex(35)=(35000+327680)/1024=354 (`src/rtcm3e.c:132-185`).
+    // Legacy lock code of 35: (35+24)/2=29; MSM lock code of 35: 11; extended MSM
+    // lock code of 35: (35000+327680)/1024=354 (the lock tables of C).
     assert_eq!(
         last_g03.lock, 29,
         "record-time legacy lock; header-time substitution gives 18"
