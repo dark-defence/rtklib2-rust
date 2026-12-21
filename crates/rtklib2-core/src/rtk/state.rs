@@ -432,7 +432,9 @@ mod tests {
     use super::*;
 
     // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
-    // exact binary numbers; a test of a known difference takes the rule of its label, and a test of a rule that only this crate has (memory, keys, input length) takes the rule of its documentation.
+    // exact binary numbers; a test of a known difference takes the rule of its label, and a
+    // test of a rule that only this crate has (memory, keys, input length) takes the rule of
+    // its documentation.
 
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()

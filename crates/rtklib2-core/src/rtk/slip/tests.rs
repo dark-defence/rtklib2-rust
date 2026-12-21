@@ -425,12 +425,12 @@ fn set_doppler(record: &mut ObsRecord, rate: f64, doppler: f32) {
     record.doppler[0] = Some(doppler);
 }
 
-/// The Doppler difference is `(phase-saved phase)/tt-(-doppler)`; a value of at least 3 times
-/// the threshold does not enter the mean (strict `<`); only a satellite with a
-/// difference from the mean above the threshold gets a slip. With threshold 1 and the Doppler -3,
-/// the phase rates 3.5, 3.5, 5.5, 103 and 6 cycles/s give 0.5, 0.5, 2.5, 100 and 3.0;
-/// the last two are not below 3 and stay out of the mean (0.5+0.5+2.5)/3. The satellites
-/// 3, 4 and 5 are more than 1 away from the mean.
+/// The Doppler difference is `(phase-saved phase)/tt-(-doppler)`; a value of at least 3
+/// times the threshold does not enter the mean (strict `<`); only a satellite with a
+/// difference from the mean above the threshold gets a slip. With threshold 1 and the
+/// Doppler -3, the phase rates 3.5, 3.5, 5.5, 103 and 6 cycles/s give 0.5, 0.5, 2.5, 100
+/// and 3.0; the last two are not below 3 and stay out of the mean (0.5+0.5+2.5)/3. The
+/// satellites 3, 4 and 5 are more than 1 away from the mean.
 #[test]
 fn the_doppler_test_sets_only_the_satellite_with_a_jump() {
     let options = RtkOptions {
@@ -502,8 +502,8 @@ fn the_doppler_enters_as_a_float() {
     assert_ne!(mean, (0.1 + 0.1 + 0.5) / 3.0);
     let mut events = Vec::new();
     detect_doppler(&mut tracks, &obs, &[0, 1, 2], &options, &mut events);
-    // the Doppler difference is (phase-saved phase)/tt - (-doppler) = doppler; the satellite 3 is
-    // 0.2667 from the mean
+    // the Doppler difference is (phase-saved phase)/tt - (-doppler) = doppler; the
+    // satellite 3 is 0.2667 from the mean
     assert_eq!(
         events,
         [RtkEvent::SlipDoppler {

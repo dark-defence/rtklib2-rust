@@ -11,8 +11,8 @@ use crate::time::Time;
 // Expected values are worked out from the formulas of RTKLIB-EX (source read) with exact
 // binary numbers, or with a dense matrix product that has the loops of its matrix product.
 
-const GPS_L1: f64 = 1.57542E9; // `Code::L1C` of GPS
-const GPS_L2: f64 = 1.2276E9; // `Code::L2W` of GPS
+const GPS_L1: f64 = 1.57542E9; // `Code::L1C` of GPS (IS-GPS-200)
+const GPS_L2: f64 = 1.2276E9; // `Code::L2W` of GPS (IS-GPS-200)
 
 fn gps(prn: u8) -> Satellite {
     Satellite::new(System::Gps, prn).unwrap()
@@ -244,8 +244,8 @@ fn matmul_nt(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// The dense matrix `F` of 10 states: the identity matrix, `F[i,i+3]=tt` for `i<6`, `F[i,i+6]=a` for
-/// `i<3` when `a` is given.
+/// The dense matrix `F` of 10 states: the identity matrix, `F[i,i+3]=tt` for `i<6`,
+/// `F[i,i+6]=a` for `i<3` when `a` is given.
 fn dense_f(tt: f64, a: Option<f64>) -> Vec<Vec<f64>> {
     let mut f: Vec<Vec<f64>> = (0..10)
         .map(|i| (0..10).map(|j| f64::from(u8::from(i == j))).collect())
@@ -263,8 +263,8 @@ fn dense_f(tt: f64, a: Option<f64>) -> Vec<Vec<f64>> {
 
 /// `x=F*x`, `P=F*P*F'` with the order of the terms of RTKLIB-EX, for 9 states and a held
 /// bias (value 7.0, which is not changed but has covariance with the position). The
-/// reference is the dense product (`matmul_nn`, then `matmul_nt`) of the whole `F`; the result
-/// must be equal bit by bit, with and without the acceleration term.
+/// reference is the dense product (`matmul_nn`, then `matmul_nt`) of the whole `F`; the
+/// result must be equal bit by bit, with and without the acceleration term.
 #[test]
 fn the_transition_equals_f_p_f_transposed_in_the_c_order() {
     for (limit, tt, a) in [
@@ -878,7 +878,7 @@ fn update_states_starts_the_ionosphere_only_with_an_estimate() {
 
 // ---- the ionosphere-free combination ----
 
-const GPS_L5: f64 = 1.17645E9; // `Code::L5Q` of GPS
+const GPS_L5: f64 = 1.17645E9; // `Code::L5Q` of GPS (IS-GPS-705)
 
 fn iono_free_setup(frequencies: usize) -> Setup {
     let mut s = Setup::new();
@@ -1060,10 +1060,10 @@ fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot
 }
 
 /// With one frequency and the combination: the second slot of GPS is slot 2. An LLI flag
-/// on it resets the bias (the start variance: `(30 * length)^2` with `bias_std` 30 cycles and the length of one
-/// cycle of the combination). The slip of call 2 is cleared before call 3, which has
-/// no flag: the bias keeps its variance 4.0 plus the noise. RTKLIB-EX reads no flag on
-/// slot 2 with one frequency.
+/// on it resets the bias (the start variance: `(30 * length)^2` with `bias_std` 30 cycles
+/// and the length of one cycle of the combination). The slip of call 2 is cleared before
+/// call 3, which has no flag: the bias keeps its variance 4.0 plus the noise. RTKLIB-EX
+/// reads no flag on slot 2 with one frequency.
 ///
 /// Source: known differences KD-RK5 and KD-RK16 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
