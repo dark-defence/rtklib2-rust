@@ -29,7 +29,7 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (14);
 Solution and text formats (5); RINEX (5); RTCM 3 (14); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (6).
 
@@ -285,6 +285,31 @@ and stream server (9); NTRIP (5); Programs (6).
   the data do not hold. The same holds for a caller of the C library that runs the
   filter backward over decoder records. rtklib2 does not. The case was not measured on
   real data.
+
+### K15
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `rtkinit`, lines 2241-2273; macros `NF` to `NX`,
+  lines 79-86; function `detslp_ll`, lines 682-720; function `ddres`, lines 1263 and
+  1361-1362.
+- C place: `src/rtklib.h`: field `slip` of type `ssat_t`, line 1203.
+- C place: `src/options.c`: function `buff2sysopts`, lines 455-458.
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 140.
+- C does: `rtkinit` copies the options and sizes the filter from them. It does not check
+  any value. `rtkpos` uses the options as they are. The option `-f` of `rnx2rtkp` is read
+  with `atoi` into the number of frequencies and no later code cuts it. With more
+  frequencies than C is built for (`NFREQ`, 4 in the build of the stored C output), C
+  reads and writes past the end of the arrays of each frequency in the satellite state
+  (`detslp_ll` loops to the number of frequencies and writes `slip[f]` and `half[f]`;
+  `ddres` reads and writes `icbias[frq]`, `resp[frq]`, `resc[frq]`): C has no defined
+  result there. The options file reader of C cuts the number to `NFREQ` with a message;
+  the option `-f` of `rnx2rtkp` does not. This was read in the C source, not run.
+- rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies
+  is not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
+  deviation, noise, ratio, limit or threshold is below 0.
+- Effect: Options that pass the checks give the same engine. This page does not claim
+  that real use gives options that fail them.
 
 ## Solution and text formats
 
