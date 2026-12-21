@@ -339,8 +339,9 @@ fn a_bias_with_the_value_zero_is_not_transformed() {
     assert_eq!(states.value(pos(0)), 4.0e6 + 30.0);
 }
 
-/// The noise `Q=diag(prn3^2*|tt|, prn3^2*|tt|, prn4^2*|tt|)` (east, north, up)
-/// is transformed by `covecef` at the position after the transition (read after
+/// The noise `Q=diag(h^2*|tt|, h^2*|tt|, v^2*|tt|)` (east, north, up), with `h` and `v`
+/// the options `acceleration_noise_horizontal` and `acceleration_noise_vertical`, is
+/// transformed by `covariance_to_ecef` at the position after the transition (read after
 /// the write-back of the transition) and added to the acceleration block. The rover moves
 /// along the y axis with 1000 m/s and `tt=-30`: the position after the transition is
 /// (RE+1000, 0+(-30)*1000, 0) = (RE+1000, -30000, 0), by hand. All 9 entries of the block
@@ -518,8 +519,9 @@ impl Setup {
     }
 }
 
-/// The first call starts a bias per satellite and frequency with
-/// `phase - pseudorange*freq/CLIGHT` (cycles) and the variance `bias_std` squared; `lock`
+/// The first call starts a bias per satellite and frequency with `cp - pr*freqi/CLIGHT`
+/// (cycles; `cp` and `pr` are the single differences of phase and pseudorange) and the
+/// variance `bias_std` squared; `lock`
 /// becomes `-min_lock`. A missing phase or pseudorange on either side, or a slot without
 /// a code, gives no bias.
 #[test]
@@ -558,7 +560,7 @@ fn a_new_bias_has_the_estimate_and_the_start_variance() {
     assert_eq!(s.tracks.calls(), 1);
 }
 
-/// Only the bits 0-1 of `slip` are cleared for the slots below the state frequencies and
+/// Only the bits 0-1 of `slip` are cleared, in the slots of the used frequencies and for
 /// the satellites of the epoch; the noise `bias_noise^2*|tt|` is added also to a key
 /// without a value (here no bias can be estimated); a slot above them and a satellite
 /// that is not common stay.
@@ -827,7 +829,7 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
 
 /// With `Estimate` the first call of `update_states` runs the position update, then the
 /// ionosphere update: the common satellite gets the value 1E-6 and the variance is the
-/// square of `std*bl/1E4`, `bl` being the norm of the position after the position update
+/// square of `ionosphere_std*bl/1E4`, `bl` being the norm of the position after the position update
 /// minus the base position; then the bias update. The keys are in the index order. With
 /// `Off` no ionosphere key is held.
 #[test]
@@ -921,9 +923,8 @@ fn close_to_start_variance(got: f64, freq2: f64) -> bool {
 }
 
 /// With the ionosphere-free combination one call starts one bias per satellite, in slot
-/// 0, with the bias in m of both slots and the variance `bias_std` squared with
-/// `bias_std` in m (30 cycles times the length of one cycle); only the outage counter of
-/// slot 0 grows.
+/// 0, with the bias in m of both slots and the variance the square of `bias_std` (30
+/// cycles) times the length of one cycle; only the outage counter of slot 0 grows.
 #[test]
 fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
     let mut s = iono_free_setup(2);
@@ -969,7 +970,7 @@ fn update_biases_without_the_combination_keeps_the_option_values() {
 
 /// This is known difference KD-RK16 of the module documentation of `rtklib2_core::rtk`:
 /// in a call where the rover record of a satellite has no combination (slot 1 without a
-/// code and a pseudorange, as the RINEX reader gives a slot without a pseudorange), the
+/// code and a pseudorange, as the RINEX reader of RTKLIB-EX gives a slot without a pseudorange), the
 /// noise of its held bias uses the length of the combination of its last record with one:
 /// `(1e-4 * length)^2 * 30` on the variance 4.0, with the closed form of the length for
 /// GPS L1/L2. A satellite that has had no combination holds no bias, and its variance

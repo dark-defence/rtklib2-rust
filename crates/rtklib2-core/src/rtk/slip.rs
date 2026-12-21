@@ -5,9 +5,7 @@
 //!
 //! A detector sets the bit `LLI_SLIP` in `SatTrack::slip` and pushes an [`RtkEvent`]. The
 //! saved loss of lock indicator (LLI) of the last epoch is kept in the high bits of
-//! `slip`: the rover in the bits 7-6, the base in the bits 5-4. The bit positions count
-//! from the most significant bit, so the position 0 of length 2 is the bits 7-6 and the
-//! position 2 of length 2 is the bits 5-4. The two low bits are `LLI_SLIP` and `LLI_HALFC`;
+//! `slip`: the rover in the bits 7-6, the base in the bits 5-4. The two low bits are `LLI_SLIP` and `LLI_HALFC`;
 //! the bias update clears them with the mask 0xFC and leaves the saved bits.
 //!
 //! # Known differences from C
@@ -115,8 +113,8 @@ pub(super) fn slot_flag(
 
 /// The slots that the slip tests read for a satellite of `system`, in ascending order: the
 /// used frequencies, and with the ionosphere-free combination also its second slot
-/// ([`iono_free_slot`]). With one frequency that slot is not below the used ones, and C
-/// never tests it, so no flag of that slot is read there. Known difference
+/// ([`iono_free_slot`]). With one frequency that slot is not below the used ones, and
+/// RTKLIB-EX never tests it. Known difference
 /// KD-RK5 of the module documentation of `rtklib2_core::rtk`.
 pub(super) fn slip_slots(
     options: &RtkOptions,
@@ -177,7 +175,7 @@ impl IonoFreeCombination {
         }
     }
 
-    /// The combination of a record: the slots 0 and the second slot with the frequencies of
+    /// The combination of a record: slot 0 and the second slot with the frequencies of
     /// their codes. `None` when a slot has no frequency.
     pub(super) fn for_record(
         record: &ObsRecord,

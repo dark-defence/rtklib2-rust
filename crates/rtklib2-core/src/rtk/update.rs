@@ -423,7 +423,7 @@ pub(super) fn update_biases(
                 // pseudorange difference between rover and base in m
                 let pr = single_difference(rover.pseudorange[k], base.pseudorange[k]);
                 let Some(freqi) = slot_frequency(rover, k, input.nav) else {
-                    continue; // the frequency is 0.0
+                    continue; // no frequency
                 };
                 if cp == 0.0 || pr == 0.0 {
                     continue;

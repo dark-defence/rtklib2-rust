@@ -54,7 +54,8 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// This is known difference KD-RK14 of the module documentation of `rtklib2_core::rtk`: C
 /// reads both counters also with 1 frequency, where the second stays 0, so it never resets.
 /// Then for each common satellite: a state with the value 0.0 is started with 1E-6 and the
-/// variance `(std*bl/1E4)^2`, else the process noise `(prn*bl/1E4*cos(el))^2*|tt|`
+/// variance `(ionosphere_std*baseline/1E4)^2`, else the process noise
+/// `(ionosphere_noise*baseline/1E4*cos(el))^2*|tt|`
 /// is added to its variance. Known difference KD-RK15 of the module documentation
 /// of `rtklib2_core::rtk`: with a baseline length of 0.0 no state is started. `el` is the
 /// elevation of the single point position of the satellite (the rover one: the base
@@ -510,7 +511,7 @@ pub(super) mod tests {
         states
     }
 
-    /// Without gradients the delay is `m_w*x[i]`, the coefficients are
+    /// Without gradients the delay is `m_w` times the zenith wet delay, the coefficients are
     /// `m_w, 0, 0`. A gradient state in the store is not read.
     #[test]
     fn prectrop_without_gradients_has_no_gradient_coefficients() {
@@ -597,8 +598,8 @@ pub(super) mod tests {
     /// The baseline of the tests (m): 0.03 * 2.5e4 / 1E4 is the start standard deviation.
     const BASELINE: f64 = 2.5e4;
 
-    /// The start variance of an ionosphere state: the start value 1E-6 with the square of
-    /// `std*bl/1E4`. It is the one owner of this rule in the test code. It does not call
+    /// The start variance of an ionosphere state, the square of `std*bl/1E4` (the state starts
+    /// with the value 1E-6). It is the one owner of this rule in the test code. It does not call
     /// `update_ionosphere`.
     pub(crate) fn c_start_variance(std: f64, bl: f64) -> f64 {
         (std * bl / 1E4) * (std * bl / 1E4)
@@ -612,8 +613,8 @@ pub(super) mod tests {
         StateKey::Ionosphere(satellite)
     }
 
-    /// Two common satellites without a state start with 1E-6 and the square of `std*bl/1E4`
-    /// (`std` is 0.03 by default); a held satellite that is not in the list keeps its value
+    /// Two common satellites without a state start with 1E-6 and the square of
+    /// `ionosphere_std*baseline/1E4` (`ionosphere_std` is 0.03 by default); a held satellite that is not in the list keeps its value
     /// and variance (no noise).
     #[test]
     fn udion_starts_the_state_of_each_common_satellite() {
@@ -638,8 +639,8 @@ pub(super) mod tests {
         assert_eq!(states.variance(ion(g(9))), 0.25);
     }
 
-    /// A held state gets the square of `prn*bl/1E4*cos(el)` times `|tt|` (`prn` is 1e-3
-    /// by default) with `el` of the single point position of the satellite, 0.0 without one;
+    /// A held state gets the square of `ionosphere_noise*baseline/1E4*cos(el)` times `|tt|`
+    /// (`ionosphere_noise` is 1e-3 by default) with `el` of the single point position of the satellite, 0.0 without one;
     /// the values stay.
     #[test]
     fn udion_adds_the_noise_with_the_elevation_factor() {
@@ -731,7 +732,8 @@ pub(super) mod tests {
     }
 
     /// With a baseline length of 0.0 no state starts (KD-RK15); the next call with a length
-    /// above 0 starts it with 1E-6 and the square of `std*bl/1E4`: here 0.03 with 1e4 m.
+    /// above 0 starts it with 1E-6 and the square of `ionosphere_std*baseline/1E4`: here 0.03 with
+    /// 1e4 m.
     #[test]
     fn udion_with_a_baseline_of_length_zero_starts_no_state() {
         let mut states = States::new();

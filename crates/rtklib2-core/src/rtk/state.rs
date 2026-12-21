@@ -7,9 +7,9 @@
 //! treats a state with the value 0.0 as not in use. This store keeps only the states in
 //! use, in the index order of RTKLIB-EX: a sum over them has the same term order.
 //!
-//! A state that is set to 0.0 without a restart keeps only its variance: every reader of
-//! such a state in the float engine reads the diagonal only, the filter and the position
-//! time update skip it, and the restart clears its row and column before it is used again.
+//! A state that is set to 0.0 without [`States::init`] keeps only its variance: every reader
+//! of such a state in the float engine reads the diagonal only, the filter and the position
+//! time update skip it, and `init` clears its row and column before it is used again.
 
 use super::Receiver;
 use crate::sat::{Satellite, System};
@@ -37,7 +37,7 @@ pub(crate) enum StateKey {
 }
 
 /// The states in use with their values and covariance. A key is held from [`States::init`]
-/// until a restart with the value 0.0 and the variance 0.0 removes it; a key that is not
+/// until a call of `init` with the value 0.0 and the variance 0.0 removes it; a key that is not
 /// held has the value 0.0 and may have a kept variance.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct States {
@@ -123,7 +123,7 @@ impl States {
         self.values[i] = value;
     }
 
-    /// Sets the value to 0.0 without a restart: the value is 0.0 and only the variance stays
+    /// Sets the value to 0.0 without [`States::init`]: the value is 0.0 and only the variance stays
     /// (the key is no more held, so not in [`States::filter_keys`]). Does nothing for a key
     /// that is not held.
     pub(crate) fn set_zero(&mut self, key: StateKey) {
@@ -241,7 +241,7 @@ impl States {
 /// The status of a satellite, without the ambiguity resolution, the MW combination and the
 /// phase windup of PPP; one array entry for each frequency slot. The saved loss of lock
 /// indicator of the rover is in the bits 7-6 of `slip` and the one of the base in the bits
-/// 5-4; bit positions count from the most significant bit.
+/// 5-4.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SatTrack {
     pub(crate) system: System,
@@ -249,12 +249,12 @@ pub(crate) struct SatTrack {
     /// Azimuth and elevation (rad). `None` where the single point position did not compute
     /// the angles (RTKLIB-EX holds 0, 0).
     pub(crate) azel: Option<[f64; 2]>,
-    pub(crate) code_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None` is 0.0
-    pub(crate) phase_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None` is 0.0
-    pub(crate) valid: [bool; MAX_FREQUENCIES],                // used in the last update
-    pub(crate) snr_rover: [f32; MAX_FREQUENCIES],             // (dB-Hz)
-    pub(crate) snr_base: [f32; MAX_FREQUENCIES],              // (dB-Hz)
-    pub(crate) fix: [u8; MAX_FREQUENCIES],                    // 0 in the float engine
+    pub(crate) code_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None` where RTKLIB-EX holds 0.0
+    pub(crate) phase_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None` where RTKLIB-EX holds 0.0
+    pub(crate) valid: [bool; MAX_FREQUENCIES],                 // used in the last update
+    pub(crate) snr_rover: [f32; MAX_FREQUENCIES],              // (dB-Hz)
+    pub(crate) snr_base: [f32; MAX_FREQUENCIES],               // (dB-Hz)
+    pub(crate) fix: [u8; MAX_FREQUENCIES],                     // 0 in the float engine
     pub(crate) slip: [u8; MAX_FREQUENCIES], // with the saved LLI in bits 7-6 and 5-4
     pub(crate) half: [bool; MAX_FREQUENCIES], // the half-cycle flag is valid
     pub(crate) lock: [i32; MAX_FREQUENCIES], // lock count of the phase
@@ -322,8 +322,8 @@ impl SatTrack {
     }
 }
 
-/// The tracks of the satellites, made on first use. The bias update adds 1 to the outage
-/// counter of every satellite in each call and sets the lock count to minus the minimum lock
+/// The tracks of the satellites, made on first use. The bias update of RTKLIB-EX adds 1 to
+/// the outage counter of every satellite in each call and sets the lock count to minus the minimum lock
 /// count once the counter is above the maximum outage, so the counters of a satellite that
 /// never had a bias state follow from the number of calls; [`Tracks::track_mut`] makes a
 /// missing track so.
@@ -394,7 +394,7 @@ impl Tracks {
 }
 
 /// One observation record in the slot layout of RTKLIB-EX. A value
-/// that is stored as 0.0 when missing is `None`.
+/// that RTKLIB-EX stores as 0.0 when missing is `None`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ObsRecord {
     pub(crate) satellite: Satellite,
@@ -430,6 +430,9 @@ impl ObsRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
+    // exact binary numbers; a test of a known difference takes the rule of its label.
 
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()

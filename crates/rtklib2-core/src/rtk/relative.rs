@@ -13,8 +13,8 @@
 //! engine. The baseline length constraint is a row of each pass of the double
 //! differences, and its post-fit test is in [`post_fit_test`].
 //!
-//! Not part of this engine: the static start and the ambiguity resolution (the fields
-//! `nfix` and `fix` stay 0), the status output, the moving base and the single and PPP
+//! Not part of this engine: the static start and the ambiguity resolution (the field
+//! `fix` of the tracks stays 0), the status output, the moving base and the single and PPP
 //! modes.
 
 use super::filter;
@@ -47,8 +47,8 @@ const POST_FIT_THRESHOLD: f64 = 4.0;
 /// not 0.0 and not above this value (a negative variance, or NaN, or between 0.0 and the
 /// value).
 const STD_PREC_VAR_THRESH: f64 = 0.0;
-/// The least number of double differences of an iteration, where the count also includes the
-/// baseline length row (KD-RK12 of the module documentation of `rtklib2_core::rtk`).
+/// The least number of double differences of an iteration. The baseline length row does not
+/// count (KD-RK12 of the module documentation of `rtklib2_core::rtk`; RTKLIB-EX counts it).
 const MIN_DOUBLE_DIFFERENCES: usize = 4;
 /// The least number of satellites with a valid phase for a `Float` solution; below it the
 /// status is `Dgps`.
@@ -78,7 +78,7 @@ pub(super) enum VelocityWriter {
 
 /// The fields of the solution of the engine that the float engine writes or reads.
 /// `None` for `time` is the time 0 of the start, and `None` for `status` is no solution. The
-/// covariances are `f64` (known difference K10 of `rtklib2_core::spp`); C stores `float`.
+/// covariances are `f64` (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single precision.
 /// The age is `f32`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SolutionCopy {
@@ -136,8 +136,8 @@ impl SolutionCopy {
             && self.age.is_finite()
     }
 
-    /// The solution that is printed: `Some` exactly when there is a status. The status is
-    /// `None` only after a failed step.
+    /// The solution of the epoch: `Some` exactly when there is a status (RTKLIB-EX prints a
+    /// line exactly then). The status is `None` only after a failed step.
     fn to_solution(&self) -> Option<Solution> {
         let status = self.status?;
         let time = self.time?;
@@ -338,9 +338,9 @@ fn solve_epoch(
         }),
         "a held bias state has no track"
     );
-    // A line is printed exactly when there is a status. The status is `None` only after a
-    // failed step: `relpos` sets it when it ends well, and the other paths that end without
-    // the call of `relpos` have an error.
+    // A solution is given exactly when there is a status; RTKLIB-EX prints a line exactly
+    // then. The status is `None` only after a failed step: `relative_position` sets it when
+    // it ends well, and the other paths that end without its call have an error.
     match (rtk.solution.to_solution(), failure) {
         (Some(solution), _) => Ok(solution),
         (None, Some(error)) => Err(error),
@@ -662,7 +662,7 @@ fn relative_position(
         post_fit_test(&dd.trace, dd.baseline.as_ref(), events);
         trace.extend(dd.trace);
         baseline_residuals.extend(dd.baseline);
-        // the post-fit test always gives 1, so a failed status can not be reached here
+        // the post-fit test only adds events, so the status cannot become a failure here
         *states = xp;
         solution.ns = 0;
         for &(u, _) in &pairs {
@@ -699,7 +699,7 @@ fn relative_position(
                 track.slip_count[f] = track.slip_count[f].wrapping_add(1);
             }
             if track.valid[f] && track.lock[f] < 0 {
-                track.lock[f] += 1; // `nfix` is 0
+                track.lock[f] += 1; // with no fixed solution only a negative count grows
             }
         }
     }
@@ -711,7 +711,7 @@ fn relative_position(
 
 /// The post-fit residual test: for each row with `v*v > threshold*threshold * variance`, the
 /// message "large residual". The variance is the variance of the first satellite plus the one
-/// of the second. It always gives 1.
+/// of the second. It never fails the epoch.
 ///
 /// The rows are the double differences of `trace` in order, then the baseline length row of
 /// `baseline` when there is one: it is the last row. Its diagonal element is the variance of
@@ -742,7 +742,8 @@ fn post_fit_test(
         });
     }
     if let Some(row) = baseline {
-        // `Ri` is 0.0 and `Rj` the square of the sigma: never -0.0, as above
+        // the reference variance is 0.0 and the row variance the square of the sigma: never
+        // -0.0, as above
         let variance = BASELINE_REFERENCE_VARIANCE + row.variance;
         if row.residual * row.residual <= fact * variance {
             return; // false for NaN
@@ -763,6 +764,9 @@ mod tests {
     use super::*;
     use crate::obs::SignalObs;
     use crate::signal::Code;
+
+    // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
+    // exact binary numbers; a test of a known difference takes the rule of its label.
 
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()
@@ -898,7 +902,7 @@ mod tests {
 
     /// Each off-diagonal element of the position and velocity blocks is read from the row and
     /// column (`P[i+j*nx]` is row i, column j). The matrix has `P(i, j) = 100 + 10 * i + j`,
-    /// so `P(i, j) != P(j, i)`. Expected values from the index rule, written by hand:
+    /// so `P(i, j) != P(j, i)`. Expected values from the index rule of RTKLIB-EX (source read), written by hand:
     /// position `xy` = P(1,0) = 110, `yz` = P(1,2) = 112, `zx` = P(2,0) = 120; velocity `xy`
     /// = P(4,3) = 143, `yz` = P(5,4) = 154, `zx` = P(5,3) = 153.
     #[test]
@@ -949,7 +953,7 @@ mod tests {
     /// The single point position is skipped when the variance of position state 0 is
     /// negative; then there is no `PointPositionFailed` event and the solution time is the
     /// rover time. The input is that of the test of the empty base epoch (with "always" the
-    /// event would be there). The NaN case of this test cannot be held after a call (known
+    /// event would be there). The NaN case of the skip test cannot be held after a call (known
     /// difference D20): see the test of the end check.
     #[test]
     fn a_negative_position_variance_skips_the_single_point_position() {
@@ -983,7 +987,7 @@ mod tests {
         ));
     }
 
-    /// The age is stored in a `float` and the stored value is tested. The base epoch is
+    /// The age is stored as an `f32` and the stored value is tested. The base epoch is
     /// 0.005 s before the rover epoch; `max_age` is the `f64` value of the `f32` 0.005. The
     /// `f32` age equals it, so there is no age event (the call goes on and ends with "no
     /// common satellite"); the `f64` time difference is above it (the test asserts that, so
@@ -1071,7 +1075,7 @@ mod tests {
         assert!(rtk.base_epochs.previous.is_none());
     }
 
-    /// The base interpolation with `misc-timeinterp` off and on. One satellite, an empty
+    /// The base interpolation with `interpolate_base` off and on. One satellite, an empty
     /// navigation, a valid base position, `max_age` 15. Call 1: rover at 0 s, base at +20 s,
     /// so `tt` is -20 and the age test fails in both modes. With the option the
     /// first call saves the base epoch; without it nothing is saved. Call 2: rover

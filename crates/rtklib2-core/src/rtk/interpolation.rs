@@ -1,7 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The time interpolation of the base residuals, used by the RTK engine when the option
-//! `misc-timeinterp` is on.
+//! The time interpolation of the base residuals, used by the RTK engine when
+//! [`RtkOptions::interpolate_base`] is `true`.
 //!
 //! The caller pairs the epochs: the base epoch is the first one with a time after the rover
 //! time minus 0.025 s, so it is less than 0.025 s before the rover epoch, or after it.
@@ -249,6 +249,9 @@ mod tests {
     use super::*;
     use crate::sat::{Satellite, System};
     use crate::signal::Code;
+
+    // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
+    // exact binary numbers; a test of a known difference takes the rule of its label.
 
     fn g(prn: u8) -> Satellite {
         Satellite::new(System::Gps, prn).unwrap()
