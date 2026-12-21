@@ -12,7 +12,7 @@ use super::args::OUTPUT_COUNT;
 #[cfg(test)]
 use super::temp_dir;
 
-/// Default extensions and station suffixes, C `convbin` lines 211-293.
+/// Default extensions and station suffixes (RTKLIB-EX values).
 const EXTENSIONS: [(&str, &str); OUTPUT_COUNT] = [
     ("obs", "O"),
     ("nav", "N"),
@@ -25,10 +25,10 @@ const EXTENSIONS: [(&str, &str); OUTPUT_COUNT] = [
     ("sbs", "sbs"),
 ];
 
-/// Last version with separate default navigation names, C `convbin` line 199.
+/// Last version with separate default navigation names (RTKLIB-EX value).
 const SEPARATE_NAV_VERSION: u16 = 299;
 
-/// C output names before keywords, including `-d` (`convbin` lines 199-300).
+/// Output names before keywords, including `-d`, as RTKLIB-EX makes them.
 /// Explicit empty names suppress their file and also disable the input defaults.
 pub(super) fn output_names(
     input: &str,
@@ -74,8 +74,8 @@ pub(super) fn output_names(
     })
 }
 
-/// Adds `_` only when output and input texts are equal (C `openfile`,
-/// `src/convrnx.c` line 901). File identity is checked by the caller afterward.
+/// Adds `_` only when output and input texts are equal. File identity is checked by the
+/// caller afterward.
 pub(super) fn with_suffix(name: &str, input_path: &str) -> String {
     if name == input_path {
         format!("{name}_")
@@ -88,7 +88,7 @@ pub(super) fn with_suffix(name: &str, input_path: &str) -> String {
 #[derive(Debug)]
 pub(super) struct ExpandError(pub(super) String);
 
-/// File list of C `expath` (`src/rtkcmn.c` lines 3374-3401), on every system.
+/// File list as RTKLIB-EX makes it on Linux and macOS, on every system.
 /// ASCII case is folded for matching; names with a leading dot and entries that are
 /// not regular files are skipped. Results keep their path text, sorted by bytes,
 /// with no count limit (KD-CB4 of `super`).
@@ -98,8 +98,8 @@ pub(super) fn expand(path: &str) -> Result<Vec<String>, ExpandError> {
     let Ok(entries) = std::fs::read_dir(if folder.is_empty() { "." } else { folder }) else {
         return Ok(Vec::new());
     };
-    // C adds anchors before splitting at `*`, so the first and last tokens also
-    // match the start and end of the name (lines 3380-3388).
+    // RTKLIB-EX adds anchors before splitting at `*`, so the first and last tokens also
+    // match the start and end of the name.
     let pattern = format!("^{}$", pattern.to_ascii_lowercase());
     let tokens: Vec<_> = pattern
         .split('*')
@@ -142,7 +142,7 @@ fn path_text(folder: &str, name: &std::ffi::OsStr) -> Result<String, ExpandError
 mod tests {
     use super::*;
 
-    /// C `openfile`, line 901: the comparison is by text, before file identity.
+    /// The comparison is by text, before file identity. Source: RTKLIB-EX source, read.
     #[test]
     fn suffix_when_texts_are_equal() {
         assert_eq!(with_suffix("log.ubx", "log.ubx"), "log.ubx_");
@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(with_suffix("x.obs", "*.ubx"), "x.obs");
     }
 
-    /// Expected names by hand from C `convbin`, lines 199-294.
+    /// Expected names by hand from the output rules of RTKLIB-EX (source, read).
     #[test]
     fn default_names_as_c() {
         let absent = Default::default();
@@ -236,7 +236,8 @@ mod tests {
         );
     }
 
-    /// C lines 295-300: folder text replaces the folder of every non-empty name.
+    /// Folder text replaces the folder of every non-empty name. Source: RTKLIB-EX
+    /// source, read.
     #[test]
     fn folder_replaces_the_folder_part() {
         let mark = MAIN_SEPARATOR;
@@ -261,7 +262,10 @@ mod tests {
         assert!(names[3..].iter().all(String::is_empty));
     }
 
-    /// Expected names by hand from C `expath`, lines 3374-3401; regular files only.
+    /// Expected names by hand from the file list rule of RTKLIB-EX (source, read); regular
+    /// files only. Known difference KD-CB4 of the module documentation of
+    /// `convbin/mod.rs`: the directory `e.ubx` is left out and the 1025 files at the end
+    /// are all listed; RTKLIB-EX keeps directory entries and drops matches above 1024.
     #[test]
     fn expand_matches_as_c() {
         let dir = temp_dir::TempDir::new("expand");
@@ -290,7 +294,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        // One above C `MAXEXFILE` (1024, `src/rtklib.h` line 275): no cap here.
+        // One above the 1024 matches that RTKLIB-EX keeps: no cap here.
         const FILE_COUNT: usize = 1025;
         for index in 0..FILE_COUNT {
             std::fs::write(folder.join(format!("{index:04}.part")), []).unwrap();

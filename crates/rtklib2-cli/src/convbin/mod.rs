@@ -2,84 +2,83 @@
 // 2-Clause license, see LICENSE.
 
 //! The command `convbin`: converts a receiver raw data log to RINEX files and an SBAS
-//! message log, as the C program `convbin` (`app/consapp/convbin/convbin.c`).
+//! message log, as the program `convbin` of RTKLIB-EX does.
 //!
 //! # Known differences from C
 //!
 //! - KD-CB1: an option error stops the program with exit code 2 and a message before
 //!   any file is read or written: an unknown option (also `-` alone), an option with
-//!   no value, a value that is not a number (C reads with `atof`, `atoi` or `sscanf`
+//!   no value, a value that is not a number (RTKLIB-EX reads numbers with no check
 //!   and takes the leading part or 0), `-f 0`, a version other than 2.10 to 2.12 and
-//!   3.00 to 3.05 (C writes any number), a satellite of `-x` or a system of `-y` that
-//!   C does not know (C ignores it, lines 562 and 565-572), a token of `-mask` or
-//!   `-nomask` that C skips (KD-OT1 of `rtklib2_formats::convert::obstypes`), more
-//!   comments than a header holds (C drops the rest), a second input file (C takes
-//!   the last, line 601), a receiver option word that the decoder does not have
-//!   (KD-CS4 of `rtklib2_formats::convert::options`), the C options that this program
-//!   does not have (`-ot`, `-ol`, `-trace`) and a C format other than `ubx` or
-//!   `rtcm3`, by `-r` or by the file extension. C prints the help and exits 0 for an
-//!   unknown option and an option with no value (lines 599, 178-183). Texts have no
-//!   length limit; C copies `-ro`, `-hm`, `-hn`, `-ht`, `-c` and the pieces of `-ho`
-//!   to `-hd` into fixed buffers with no length check (lines 472-523, 581), and cuts
-//!   `--glofcn` at 1023 bytes (lines 347-348). A `--glofcn` number that does not fit
-//!   a C `int` is invalid here; C has no defined result.
-//! - KD-CB2: `--version` prints `rtklib2 <version>`; C prints
-//!   `convbin RTKLIB EX 2.5.1` (line 596). Help names only options and format of
+//!   3.00 to 3.05 (RTKLIB-EX writes any number), a satellite of `-x` or a system of
+//!   `-y` that RTKLIB-EX does not know (it ignores it), a token of `-mask` or
+//!   `-nomask` that RTKLIB-EX skips (KD-OT1 of `rtklib2_formats::convert::obstypes`),
+//!   more comments than a header holds (RTKLIB-EX drops the rest), a second input file
+//!   (RTKLIB-EX takes the last), a receiver option word that the decoder does not have
+//!   (KD-CS4 of `rtklib2_formats::convert::options`), the options of RTKLIB-EX that
+//!   this program does not have (`-ot`, `-ol`, `-trace`) and a format of RTKLIB-EX
+//!   other than `ubx` or `rtcm3`, by `-r` or by the file extension. RTKLIB-EX prints
+//!   the help and exits 0 for an unknown option and an option with no value. Texts
+//!   have no length limit: RTKLIB-EX copies the texts of `-ro`, `-hm`, `-hn`, `-ht`,
+//!   `-c` and the pieces of `-ho` to `-hd` into fixed buffers with no length check
+//!   (rtklib2 reads every option text whole), and cuts `--glofcn` at 1023 bytes.
+//!   RTKLIB-EX uses the text of the comment option `-hc` as a format text, so a `%`
+//!   other than `%%` has no defined result there and `%%` writes one `%`; rtklib2
+//!   writes the text as typed. A `--glofcn` number that does not fit a 32-bit integer
+//!   is invalid here; RTKLIB-EX has no defined result.
+//! - KD-CB2: `--version` prints `rtklib2 <version>`; RTKLIB-EX prints
+//!   `convbin RTKLIB EX 2.5.1`. Help names only options and format of
 //!   this program. Program text of header line `PGM / RUN BY / DATE` is
-//!   `rtklib2 <version>`; C writes `CONVBIN EX 2.5.1` (line 692).
-//! - KD-CB3: no `scanning:` lines and no status lines while inputs are read
-//!   (`src/convrnx.c` lines 817-824, 1407). Last status line has no `E=` count:
-//!   converter returns no decoder error count (C `n[NOUTFILE]`, line 1415). Messages
-//!   C does not have: `input format not supported: <name>`,
+//!   `rtklib2 <version>`; RTKLIB-EX writes `CONVBIN EX 2.5.1`.
+//! - KD-CB3: no `scanning:` lines and no status lines while inputs are read. Last
+//!   status line has no `E=` count: converter returns no decoder error count.
+//!   Messages RTKLIB-EX does not have: `input format not supported: <name>`,
 //!   `input file name is not UTF-8 text: <path>`,
 //!   `output names an input file: <path>`,
 //!   `two outputs name one file: <path> <path>`,
 //!   `file identity error: <path>: <error>`, `file cleanup error: <path>`,
 //!   `file write error: <path>: <error>`, `file remove error: <path>`, library
 //!   errors, and option errors of KD-CB1.
-//! - KD-CB4: input files follow C on Linux and macOS (`expath`, `src/rtkcmn.c`
-//!   lines 3366-3401) on every system: ASCII case folded, leading dots skipped,
-//!   sorted by bytes. C on Windows (lines 3346-3365, read, not run; Win32
-//!   `FindFirstFile`) keeps leading dots, takes the folder only up to a backslash,
+//! - KD-CB4: input files follow RTKLIB-EX on Linux and macOS on every system: ASCII
+//!   case folded, leading dots skipped, sorted by bytes. RTKLIB-EX on Windows (read,
+//!   not run) keeps leading dots, takes the folder only up to a backslash,
 //!   and gives the pattern itself when nothing matches. Entries that are not
-//!   regular files are skipped here; C keeps them and reads no data from them.
-//!   A matched file name that is not UTF-8 is an error. All matches are kept; C
-//!   drops matches above 1024 without a message (`MAXEXFILE`, `src/rtklib.h` line
-//!   275). Without `-r`, first file in byte order gives format; C takes first file
-//!   in system order (`app/consapp/convbin/convbin.c` line 644, `expath` with `nmax`
-//!   1).
+//!   regular files are skipped here; RTKLIB-EX keeps them and reads no data from them.
+//!   A matched file name that is not UTF-8 is an error. All matches are kept;
+//!   RTKLIB-EX drops matches above 1024 without a message. Without `-r`, first file in
+//!   byte order gives format; RTKLIB-EX takes the first file in system order.
 //! - KD-CB5: absent outputs and missing original-path parents are reserved before
 //!   writes by `rtklib2_stream::file::create_distinct_outputs`. Inputs are scanned
 //!   first. No data is written and no existing output is truncated until identities
 //!   pass. An output naming an input or another output, including filesystem case
-//!   and Unicode aliases, is refused with exit 1. C compares output/input text only
-//!   (`src/convrnx.c` line 901), so empties aliased inputs or shares output files.
+//!   and Unicode aliases, is refused with exit 1. RTKLIB-EX compares output and input
+//!   text only, so it empties aliased inputs or shares output files.
 //!   Conflicts remove only this run's reservations and new empty parents. Cleanup
 //!   failure reports each remaining path; crash can leave these visible objects.
 //!   Ordinary open failure keeps earlier new outputs empty and removes later
 //!   reservations. Existing outputs stay unchanged while identity is unproved; after
 //!   it passes, an ordinary open failure can leave earlier existing outputs empty.
-//!   C wrote headers before an open failure (lines 906-912). Existing Windows hard
+//!   RTKLIB-EX wrote headers before an open failure. Existing Windows hard
 //!   links, cross-filesystem views and external namespace races remain limits of the
 //!   shared identity owner. Stream server behavior stays unchanged.
 //!   A write error stops the run with exit code 1 (KD-CW2 of
-//!   `rtklib2_formats::convert::write`); C ends with exit code 0. A failed removal of
-//!   an empty output prints a line and the run goes on; C ignores it (line 1430).
+//!   `rtklib2_formats::convert::write`); RTKLIB-EX ends with exit code 0. A failed
+//!   removal of an empty output prints a line and the run goes on; RTKLIB-EX ignores
+//!   it.
 //! - KD-CB6: an output with no record is removed by the name of the file that was
-//!   written, after keywords and the `_`; input is never removed. C removes the
-//!   name text before keywords (`src/convrnx.c` lines 1429-1431): it leaves empty
+//!   written, after keywords and the `_`; input is never removed. RTKLIB-EX removes
+//!   the name text before keywords: it leaves empty
 //!   files whose names have keywords (with `-c` and version 2: GLONASS, QZSS,
 //!   Galileo, BeiDou and NavIC files), and removes input when an empty output took
 //!   input name with `_`.
 //! - KD-CB7: RTCM reference time uses `-tr`, `-ts`, `-te`, usable tag, then UTC
 //!   modification time of first byte-sorted expanded input, on every platform.
-//!   Zero tag time falls through; C accepts it and may use CPU time. C file-time
-//!   expansion keeps one directory match before sorting, which can differ even
-//!   on POSIX (`app/consapp/convbin/convbin.c:388`, `614-618`). The MSVC condition
-//!   `gmtime_s != 0` skips successful mtime conversion (same file, 407-418;
-//!   source read only). Unusable sources give an error requesting `-tr` before
-//!   output preparation; no current-week fallback. Copied archives with changed
-//!   mtime can need explicit `-tr`.
+//!   Zero tag time falls through; RTKLIB-EX accepts it and may use CPU time.
+//!   RTKLIB-EX file-time expansion keeps one directory match before sorting, which
+//!   can differ even on POSIX. Under the MSVC compiler a condition of RTKLIB-EX skips
+//!   a successful mtime conversion (source read only). Unusable sources give an error
+//!   requesting `-tr` before output preparation; no current-week fallback. Copied
+//!   archives with changed mtime can need explicit `-tr`.
 
 mod args;
 mod paths;
@@ -106,8 +105,7 @@ use rtklib2_stream::file::{OutputError, OutputFailure, create_distinct_outputs};
 
 use args::{Command, Format, FormatError, OUTPUT_COUNT};
 
-/// The label of each output in the lines of the output names (C `convbin`, lines
-/// 303-311).
+/// The label of each output in the lines of the output names.
 const LABELS: [&str; OUTPUT_COUNT] = [
     "->rinex obs : ",
     "->rinex nav : ",
@@ -120,8 +118,7 @@ const LABELS: [&str; OUTPUT_COUNT] = [
     "->sbas log  : ",
 ];
 
-/// The kind of the navigation file at the outputs 1 to 7 (C `ofile[1]` to `ofile[7]`,
-/// `app/consapp/convbin/convbin.c` lines 220-283).
+/// The kind of the navigation file at the outputs 1 to 7.
 const NAVIGATION_KINDS: [NavFileKind; 7] = [
     NavFileKind::Mixed,
     NavFileKind::Glonass,
@@ -132,34 +129,31 @@ const NAVIGATION_KINDS: [NavFileKind; 7] = [
     NavFileKind::NavIc,
 ];
 
-/// The letter of each output in the status line (C `type`, `src/convrnx.c` line 1262:
-/// `ONGHQLCISET`, without the letters `E` and `T`).
+/// The letter of each output in the status line: `ONGHQLCISET` of RTKLIB-EX, without
+/// the letters `E` and `T`.
 const STATUS_LETTERS: [char; OUTPUT_COUNT] = ['O', 'N', 'G', 'H', 'Q', 'L', 'C', 'I', 'S'];
 
-/// The letter of the time marks in the status line (C `type`, `T`).
+/// The letter of the time marks in the status line.
 const TIME_MARK_LETTER: char = 'T';
 
-/// Exit code of an input that cannot be read or written (C `EXIT_FAILURE`).
+/// Exit code of an input that cannot be read or written.
 const EXIT_FAILURE: u8 = 1;
 
 /// The status line shows the end time when it is more than this many seconds after the
-/// start time (C `showstat`, `src/convrnx.c` line 1273).
+/// start time (RTKLIB-EX value).
 const MIN_SPAN_S: f64 = 0.9;
 
-/// Characters of the start time that the end time leaves out: `yyyy/` (C `s+5`, line
-/// 1275).
+/// Characters of the start time that the end time leaves out: `yyyy/`.
 const YEAR_TEXT_LEN: usize = 5;
 
-/// Writes a message as C `showmsg` does (`app/consapp/convbin/convbin.c` lines
-/// 185-191): the text, then a CR, or a LF when the text is empty. A failed write is no
-/// error of the program.
+/// Writes a message: the text, then a CR, or a LF when the text is empty. A failed write
+/// is no error of the program.
 fn show(text: &str) {
     let end = if text.is_empty() { "\n" } else { "\r" };
     let _ = write!(std::io::stderr(), "{text}{end}");
 }
 
-/// Shows a message, ends the line and gives the exit code of a failed run (C
-/// `convbin` lines 313-315).
+/// Shows a message, ends the line and gives the exit code of a failed run.
 fn fail(text: &str) -> ExitCode {
     show(text);
     crate::say("");
@@ -188,7 +182,7 @@ impl ConvertInput for FileInput {
     }
 }
 
-/// C tag prefix first, then whole-second UTC mtime converted to GPST. Optional
+/// Tag prefix first, then whole-second UTC mtime converted to GPST. Optional
 /// tag I/O failure falls through. No clock and no output access.
 fn file_reference_time(path: &Path) -> Option<Time> {
     let mut tag = path.as_os_str().to_os_string();
@@ -210,14 +204,14 @@ fn file_reference_time(path: &Path) -> Option<Time> {
     )
     .ok()?;
     let utc = Time::from_parts(seconds, 0.0).ok()?;
-    // Validate calendar range too: C epoch2time accepts 1970..2099.
+    // Validate the calendar range too: RTKLIB-EX accepts the years 1970 to 2099.
     let utc = Time::from_calendar(utc.to_calendar()).ok()?;
     let time = utc.utc_to_gps();
     (time.secs() != 0).then_some(time)
 }
 
-/// Keeps C output slot order and buffered writers (`openfile`, `src/convrnx.c`
-/// lines 886-915), with identity preparation of KD-CB5 before writing.
+/// Keeps the output slot order and buffered writers, with identity preparation of
+/// KD-CB5 before writing.
 fn open_outputs(
     names: &[String],
     inputs: &[&dyn ConvertInput],
@@ -274,9 +268,9 @@ fn counts_by_output(counts: &WriteCounts, open: &[bool]) -> [usize; OUTPUT_COUNT
     result
 }
 
-/// The status line (C `showstat`, `src/convrnx.c` lines 1260-1285): the first and the
+/// The status line: the first and the
 /// last time of the observations when there are some, `: `, then each count above 0
-/// with its letter. C writes a blank after each count except the last letter, `T`.
+/// with its letter. RTKLIB-EX writes a blank after each count except the last letter, `T`.
 fn status_line(
     span: Option<(Time, Time)>,
     counts: &[usize; OUTPUT_COUNT],
@@ -378,7 +372,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     } else {
         config.station.clone()
     };
-    // C `convrnx_s` replaces input keywords before expansion (lines 1302-1314).
+    // Input keywords are replaced before expansion.
     let input_path = match replace_keywords(&config.input, &keywords) {
         Ok(path) => path,
         Err(_) => return fail(&format!("no time for input file: {}", config.input)),
@@ -549,8 +543,7 @@ mod tests {
     }
 
     /// Status lines of the public runs of C (section 19 of
-    /// `testdata/reference/commands.txt` without the last blank, which C prints:
-    /// `src/convrnx.c` line 1282).
+    /// `testdata/reference/commands.txt` without the last blank, which RTKLIB-EX prints).
     #[test]
     fn status_line_is_that_of_c() {
         let first = time([2008.0, 5.0, 26.0, 5.0, 59.0, 25.0]);
