@@ -921,8 +921,8 @@ fn select_picks_a_later_record_of_the_file() {
 /// difference is 4000 * 604800 = 2_419_200_000 s. C casts it to `int` and gets
 /// 2_419_200_000 - 2^32 = -1_875_767_296, so C sorts B before A. This code compares exactly
 /// and sorts A before B. Records C and D have the same `ttr`, `toe` and satellite and
-/// another `iode`; C `qsort` may swap them (not stable), this code keeps the input order
-/// (D, then C).
+/// another `iode`; C may swap them in its `qsort` (not stable), this code keeps the input
+/// order (D, then C).
 #[test]
 fn k9_sort_is_stable_and_exact() {
     let toe = week_time(100.0);
