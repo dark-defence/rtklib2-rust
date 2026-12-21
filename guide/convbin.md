@@ -41,8 +41,13 @@ navigation records of all systems go to the `-n` file. The files `-g`, `-h`, `-q
 `-b` and `-i` are RINEX 2 files. If you name no output file and give no `-c`, the
 program uses the input name with the endings `.obs`, `.nav` and `.sbs`, and for a RINEX
 2 version also `.gnav`, `.hnav`, `.qnav`, `.lnav`, `.cnav` and `.inav`. If you name an
-output file and give no `-c`, only the named files are written. A file with no record is
-removed at the end.
+output file and give no `-c`, only the named files are written.
+
+The program replaces existing output files without a question, also under the default
+and `-c` names. At the end of a successful run it removes each output with no record, so
+an existing file that gets no record is deleted. With a RINEX 2 version, the default and
+`-c` names cover all nine files. To keep old files, give new names, or use `-d` with an
+empty folder.
 
 | Option | Output |
 | --- | --- |
@@ -139,6 +144,8 @@ the MSM7 rate. `-RT_INP` is refused.
 - An output that holds no record is removed by the name of the file that was written.
   The input is never removed.
 - A write error stops the run with exit code 1.
+- An existing output loses its old content when the program opens it. A run that fails
+  after that can leave outputs empty or partly written.
 - An option error stops the run with exit code 2, before any file is read or written.
 
 ## Examples

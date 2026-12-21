@@ -124,9 +124,9 @@ changed branch has a stored comparison on real data.
   outputs that it affects. A raw relay has no conversion suffix.
 - Outputs and logs use bounded queues, and the stop writes them out for a limited time.
   See [str2str](str2str.md).
-- Time tag files: the stream writer keeps only the low 32 bits of a position
-  above 4 GiB, as in C. The tick source and the timing of threaded replay and swap can
-  differ from C.
+- Time tag files: a four-byte record (the default) keeps only the low 32 bits of a
+  position above 4 GiB, as in C. With `::P=8` the record keeps the whole position. The
+  tick source and the timing of threaded replay and swap can differ from C.
 - Live single point positioning uses navigation data from frames before each epoch. The
   C real-time server can also use navigation data that arrives afterwards in the same
   read. The bounded history can keep older records than the current and previous pair of
