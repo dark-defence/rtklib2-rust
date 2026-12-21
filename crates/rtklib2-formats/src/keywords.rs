@@ -36,23 +36,23 @@
 //! The port returns the text, and the error [`Error::PathKeyword`] for -1. No ported
 //! caller reads the status 0 or 1.
 //!
-//! Known difference KD-KW3: C prints the whole part of the calendar second for `%S`, so a
-//! time whose calendar second is 60.0 (a fraction of 1.0 at second 59, or one so near 1.0
-//! that the sum rounds to 60.0) gives `%S` 60. The port takes the next whole second for
-//! all keywords of such a time: `%S` is 00 of the next minute, and the other keywords are
-//! those of that second.
+//! Known difference KD-KW3: C prints the whole part of the calendar second for `%S`, so
+//! a time whose calendar second is 60.0 (a fraction of 1.0 at second 59, or one so near
+//! 1.0 that the sum rounds to 60.0) gives `%S` 60. The port takes the next whole second
+//! for all keywords of such a time: `%S` is 00 of the next minute, and the other
+//! keywords are those of that second.
 //!
 //! Known difference KD-KW4: `%D` and `%n` are the day of the whole second of the time
-//! (after the carry of KD-KW3), the day that `%Y`, `%m`, `%d` and `%h` also show. C takes
-//! them from floating point sums: the time of week and the seconds since January 1. A
-//! fraction so near 1 that such a sum rounds up to the next
-//! whole second (at most about 6e-11 s for the time of week and about 2e-9 s for the
-//! seconds of the year; the band can be smaller at an earlier day end) gives the next day
-//! in C at the end of a day: `%D` 7 at the end of a GPS week, `%n` 366 at the end of a
-//! year that is not a leap year, 367 at the end of a leap year. The first step of
-//! [`replace_keywords_span`] comes from the whole seconds of the start in the same way.
-//! C rounds the time of week of the start, so a start in that band begins at the next
-//! step, and a span inside the step gives no path.
+//! (after the carry of KD-KW3), the day that `%Y`, `%m`, `%d` and `%h` also show. C
+//! takes them from floating point sums: the time of week and the seconds since January
+//! 1. A fraction so near 1 that such a sum rounds up to the next whole second (at most
+//! about 6e-11 s for the time of week and about 2e-9 s for the seconds of the year; the
+//! band can be smaller at an earlier day end) gives the next day in C at the end of a
+//! day: `%D` 7 at the end of a GPS week, `%n` 366 at the end of a year that is not a
+//! leap year, 367 at the end of a leap year. The first step of [`replace_keywords_span`]
+//! comes from the whole seconds of the start in the same way. C rounds the time of week
+//! of the start, so a start in that band begins at the next step, and a span inside the
+//! step gives no path.
 //!
 //! ```
 //! use rtklib2_core::time::{CalendarFields, Time};
@@ -76,9 +76,9 @@ use crate::Error;
 
 /// Values for the keywords of a path.
 ///
-/// `Default`: no time, rover and base empty. C reads these as "not replaced": a rover
-/// or a base name that is empty keeps `%r` or `%b`.
-/// Build it with `default()` and set the fields.
+/// `Default`: no time, rover and base empty. C reads these as "not replaced": a rover or
+/// a base name that is empty keeps `%r` or `%b`. Build it with `default()` and set the
+/// fields.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeywordValues {
@@ -194,11 +194,11 @@ fn time_replacements(time: Time) -> [(&'static str, String); 15] {
     // `%D` and `%n` come from the whole second (KD-KW4, module doc). `from_parts` fails
     // only for a fraction outside 0 to 1.
     let whole = Time::from_parts(time.secs(), 0.0).unwrap_or(time);
-    // Day of the week: the time of week of a whole second is a whole number >= 0, so
-    // the integer division is the floor.
+    // Day of the week: the time of week of a whole second is a whole number >= 0, so the
+    // integer division is the floor.
     let dow = whole.to_gps_week().1 as i64 / SECS_PER_DAY;
-    // Day of the year: the whole days since January 1, plus 1, from whole seconds.
-    // For a year outside 1970 to 2099 C takes time 0 as the start of the year.
+    // Day of the year: the whole days since January 1, plus 1, from whole seconds. For a
+    // year outside 1970 to 2099 C takes time 0 as the start of the year.
     let year_start = Time::from_calendar(CalendarFields::from_raw([
         ep.year(),
         1.0,
@@ -293,9 +293,9 @@ pub fn replace_keywords_span(
 mod tests {
     use super::*;
 
-    // Expected strings come from the upstream test `t_misc.c` (`utest2`, `utest3`) or are
-    // worked out by hand from the RTKLIB-EX source (read). None comes from this code. A
-    // test of a known difference says so and follows the rule of this crate.
+    // Expected strings come from the upstream test `t_misc.c` (`utest2`, `utest3`) or
+    // are worked out by hand from the RTKLIB-EX source (read). None comes from this
+    // code. A test of a known difference says so and follows the rule of this crate.
 
     fn time(ep: [f64; 6]) -> Time {
         Time::from_calendar(CalendarFields::from_raw(ep)).expect("valid calendar time")
@@ -396,9 +396,10 @@ mod tests {
         assert_eq!(paths[80], "YEAR=2012 GPSWEEK=1673");
     }
 
-    // One test per keyword. Time A is 2004-03-05 07:48:37.5, hand worked from the RTKLIB-EX source.
-    // Day of year: 31 + 29 (2004 is a leap year) + 5 = 65. GPS week: days from the GPS
-    // origin 1980-01-06 to 2004-03-05 are 24*365 + 6 leap days + 59 = 8825; 8825 = 1260*7 + 5.
+    // One test per keyword. Time A is 2004-03-05 07:48:37.5, hand worked from the
+    // RTKLIB-EX source. Day of year: 31 + 29 (2004 is a leap year) + 5 = 65. GPS week:
+    // days from the GPS origin 1980-01-06 to 2004-03-05 are 24*365 + 6 leap days + 59 =
+    // 8825; 8825 = 1260*7 + 5.
     const TIME_A: [f64; 6] = [2004.0, 3.0, 5.0, 7.0, 48.0, 37.5];
     // Time B is 2004-03-05 11:15:00: it tells the step keywords from the plain ones.
     const TIME_B: [f64; 6] = [2004.0, 3.0, 5.0, 11.0, 15.0, 0.0];
@@ -445,15 +446,15 @@ mod tests {
         assert_eq!(one("%S", TIME_A), "37");
     }
 
-    /// Known difference KD-KW4 (module doc): the end of a day with a fraction of 1 - 2^-40
-    /// s (exact in binary), where C rounds the sums of `%D` and `%n` up to the next day;
-    /// each case differs from C, and the expected values follow the rule of this crate.
-    /// Values by hand: the day of
-    /// week is whole seconds since the Sunday 00:00:00 div 86400; the day of year is
-    /// whole seconds since January 1 div 86400, plus 1. 2010-12-25 is a Saturday (day 6,
-    /// day of year 359), 2010-12-31 a Friday (5, 365), 2012-12-31 a Monday of a leap year
-    /// (1, 366), 2010-12-22 a Wednesday (3, 356). C gives `%D` and `%n` 7 and 360, 6 and
-    /// 366, 2 and 367, 4 and 357 for the same times.
+    /// Known difference KD-KW4 (module doc): the end of a day with a fraction of 1 -
+    /// 2^-40 s (exact in binary), where C rounds the sums of `%D` and `%n` up to the
+    /// next day; each case differs from C, and the expected values follow the rule of
+    /// this crate. Values by hand: the day of week is whole seconds since the Sunday
+    /// 00:00:00 div 86400; the day of year is whole seconds since January 1 div 86400,
+    /// plus 1. 2010-12-25 is a Saturday (day 6, day of year 359), 2010-12-31 a Friday
+    /// (5, 365), 2012-12-31 a Monday of a leap year (1, 366), 2010-12-22 a Wednesday (3,
+    /// 356). C gives `%D` and `%n` 7 and 360, 6 and 366, 2 and 367, 4 and 357 for the
+    /// same times.
     #[test]
     fn day_keywords_come_from_the_whole_second() {
         let fraction = 1.0 - 2.0_f64.powi(-40);
@@ -472,12 +473,12 @@ mod tests {
         }
     }
 
-    /// Known difference KD-KW4 (module doc): a span that starts and ends in the last 2^-40
-    /// s before the end of a day; the expected value follows the rule of this crate.
-    /// By hand:
-    /// the time is in the day 2010-12-22, step one day, so the first time is 2010-12-22
-    /// 00:00:00 and the list is that day. C rounds the time of week of the start up to
-    /// the next day, so its first time is after the end and its list is empty (KD-KW4).
+    /// Known difference KD-KW4 (module doc): a span that starts and ends in the last
+    /// 2^-40 s before the end of a day; the expected value follows the rule of this
+    /// crate. By hand: the time is in the day 2010-12-22, step one day, so the first
+    /// time is 2010-12-22 00:00:00 and the list is that day. C rounds the time of week
+    /// of the start up to the next day, so its first time is after the end and its list
+    /// is empty (KD-KW4).
     #[test]
     fn a_span_inside_the_band_keeps_the_step_of_its_start() {
         let fraction = 1.0 - 2.0_f64.powi(-40);
@@ -507,10 +508,10 @@ mod tests {
     }
 
     /// A span whose start has the fraction 1.0 at 2010-12-22 23:59:59, the whole second
-    /// 2010-12-23 00:00:00 (KD-KW3). By hand: the first time is 2010-12-23 00:00:00, equal
-    /// to the end, so the list is that day only. C gives the same: the time of week of the
-    /// start is 345599 + 1.0, exactly 345600. This is a case of KD-KW3 where the result
-    /// is that of C.
+    /// 2010-12-23 00:00:00 (KD-KW3). By hand: the first time is 2010-12-23 00:00:00,
+    /// equal to the end, so the list is that day only. C gives the same: the time of
+    /// week of the start is 345599 + 1.0, exactly 345600. This is a case of KD-KW3 where
+    /// the result is that of C.
     #[test]
     fn a_span_start_with_the_fraction_1_begins_at_the_next_second() {
         let whole = time([2010.0, 12.0, 22.0, 23.0, 59.0, 59.0]);
@@ -521,10 +522,10 @@ mod tests {
 
     #[test]
     fn keyword_second_60_takes_the_next_second() {
-        // Known difference KD-KW3 (module doc): fraction 1.0 at 23:59:59 is calendar second
-        // 60.0; C prints "60" for `%S`, so the first assert differs from C. Expected: by
-        // hand, by the rule of this crate. Fraction 0.5 keeps 59, as C (second assert).
-        // The third assert differs from C too (see the week end below).
+        // Known difference KD-KW3 (module doc): fraction 1.0 at 23:59:59 is calendar
+        // second 60.0; C prints "60" for `%S`, so the first assert differs from C.
+        // Expected: by hand, by the rule of this crate. Fraction 0.5 keeps 59, as C
+        // (second assert). The third assert differs from C too (see the week end below).
         // Week end: 2010-12-25 23:59:59 plus 1.0 is 2010-12-26, day 0 of GPS week 1616.
         // Without the carry the text would be `16157` (time of week 604800.0).
         let base = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
@@ -582,7 +583,8 @@ mod tests {
 
     #[test]
     fn keyword_hour_12_steps() {
-        // the hour rounded down to a multiple of 12: 7 gives 00, 11 gives 00, 13 gives 12
+        // the hour rounded down to a multiple of 12: 7 gives 00, 11 gives 00, 13 gives
+        // 12
         assert_eq!(one("%hc", TIME_A), "00");
         assert_eq!(one("%hc", TIME_B), "00");
         let late = [2004.0, 3.0, 5.0, 13.0, 0.0, 0.0];
@@ -648,7 +650,8 @@ mod tests {
             );
             assert!(has_time_keyword(keyword), "{keyword}");
         }
-        // a rover text with a time keyword also counts: the test runs after the rover step
+        // a rover text with a time keyword also counts: the test runs after the rover
+        // step
         let values = KeywordValues {
             rover: "%Y".to_string(),
             ..KeywordValues::default()
@@ -669,9 +672,9 @@ mod tests {
 
     #[test]
     fn span_step_by_keyword() {
-        // By hand from the RTKLIB-EX source (read): `%M` or `%t` gives step 900 s, `%h` or
-        // `%H` gives 3600 s. The text of `%H` is the letter `a` plus the hour (10 is `k`).
-        // A step of one day would give one path in each case.
+        // By hand from the RTKLIB-EX source (read): `%M` or `%t` gives step 900 s, `%h`
+        // or `%H` gives 3600 s. The text of `%H` is the letter `a` plus the hour (10 is
+        // `k`). A step of one day would give one path in each case.
         let span = |path, from: [f64; 6], to: [f64; 6]| {
             replace_keywords_span(path, time(from), time(to), "", "", 100).unwrap()
         };

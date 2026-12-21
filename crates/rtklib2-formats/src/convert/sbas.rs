@@ -1,7 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! SBAS messages in pass 2 of the converter: the line of the SBAS message log and the SBAS
-//! record of the navigation file. The replay of the approximate position in pass 1
+//! SBAS messages in pass 2 of the converter: the line of the SBAS message log and the
+//! SBAS record of the navigation file. The replay of the approximate position in pass 1
 //! (`convert::scan`) runs the same function with no output and no log, so its store
 //! takes the SBAS records as the decoder store of C does.
 
@@ -40,11 +40,11 @@ impl SbasState {
 /// and end, tolerance 0.025 s and no interval; hand-over guard with the option
 /// tolerance, set only by a message that passed the screen; satellite: PRN 120 to 158
 /// SBAS, 183 to 191 the QZSS satellite of the PRN plus 10, else nothing; excluded
-/// satellite; log line and its count when the log is open, also for a system that is
-/// not in the options; with SBAS in the options, a new record of type 9
-/// ([`SbasNav::push`]) to the file of the version: version 3 the mixed file, version 2
-/// the SBAS file. An output of the kind that is not open writes and counts nothing.
-/// Gives `true` when a new record entered the store, also when no output takes it.
+/// satellite; log line and its count when the log is open, also for a system that is not
+/// in the options; with SBAS in the options, a new record of type 9 ([`SbasNav::push`])
+/// to the file of the version: version 3 the mixed file, version 2 the SBAS file. An
+/// output of the kind that is not open writes and counts nothing. Gives `true` when a
+/// new record entered the store, also when no output takes it.
 pub(crate) fn convert_sbas(
     options: &ConvertOptions,
     targets: &mut [NavTarget<'_>],
@@ -156,8 +156,8 @@ mod tests {
             .collect()
     }
 
-    // Expected values below are worked by hand from the RTKLIB-EX source (read), unless a
-    // test names a known difference; there is no C check of these single rules.
+    // Expected values below are worked by hand from the RTKLIB-EX source (read), unless
+    // a test names a known difference; there is no C check of these single rules.
 
     #[test]
     fn the_screen_has_dttol_and_no_interval() {
@@ -210,7 +210,8 @@ mod tests {
     #[test]
     fn the_guard_uses_the_option_tolerance() {
         // A message earlier than the last one by more than the option tolerance is a
-        // duplicate: with a tolerance of 1.5 s a message 1 s before the last one is none.
+        // duplicate: with a tolerance of 1.5 s a message 1 s before the last one is
+        // none.
         let mut options = options(304);
         options.tolerance = 1.5;
         let found = run(
@@ -243,8 +244,8 @@ mod tests {
 
     #[test]
     fn a_qzss_l1s_message_has_a_log_line_and_no_record() {
-        // The log keeps the PRN of the message; the satellite is QZSS, so the store gives
-        // no record.
+        // The log keeps the PRN of the message; the satellite is QZSS, so the store
+        // gives no record.
         let options = options(304);
         let found = run(&options, &[NavFileKind::Mixed], true, &[sent(108_024, 183)]);
         assert!(found.log.starts_with("1481 108024 183  9 : "));
@@ -276,8 +277,8 @@ mod tests {
 
     #[test]
     fn records_go_to_the_file_of_the_version() {
-        // Up to version 2.99 the record goes to the SBAS file; version 3 takes it into the
-        // mixed file.
+        // Up to version 2.99 the record goes to the SBAS file; version 3 takes it into
+        // the mixed file.
         let message = sent(108_024, 137);
         let both = [NavFileKind::Mixed, NavFileKind::Sbas];
         let found = run(&options(211), &both, false, &[message]);

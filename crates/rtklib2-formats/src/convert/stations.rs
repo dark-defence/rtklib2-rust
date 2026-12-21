@@ -117,7 +117,8 @@ impl StationList {
     }
 }
 
-/// A position or a delta counts when its norm is positive, as in C; NaN does not count.
+/// A position or a delta counts when its norm is positive, as in C; NaN does not
+/// count.
 fn nonzero(values: &[f64; 3]) -> bool {
     values.iter().map(|value| value * value).sum::<f64>() > 0.0
 }
@@ -178,8 +179,8 @@ mod tests {
 
     #[test]
     fn third_antenna_piece_and_coordinate_delta_follow_c_mapping() {
-        // Source: RTKLIB-EX source, read; rules only. RTCM station messages give zero
-        // delta, so this direct mapping check claims no recorded delta case.
+        // Source: RTKLIB-EX source, read; rules only. RTCM station messages give
+        // zero delta, so this direct mapping check claims no recorded delta case.
         let station = StationInfo {
             antenna_descriptor: "TYPE".into(),
             position: EcefPosition::from_raw([rtklib2_core::consts::RE_WGS84, 0.0, 0.0]),

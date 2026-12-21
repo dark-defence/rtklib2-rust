@@ -5,11 +5,11 @@
 //! Parts, one module each:
 //!
 //! * [`obstypes`]: the observation types of the RINEX header (options of `convbin`).
-//! * [`options`]: the options of the converter, the input trait and the comment list of
-//!   the header.
+//! * [`options`]: the options of the converter, the input trait and the comment list
+//!   of the header.
 //! * [`scan`]: pass 1, which scans the inputs and gives the values of the headers.
-//! * [`mod@write`]: pass 2, which writes the observation and navigation records and the
-//!   SBAS message log.
+//! * [`mod@write`]: pass 2, which writes the observation and navigation records and
+//!   the SBAS message log.
 //!
 //! The time rules of the passes, the decoder of the input and the half-cycle correction
 //! are private modules of this one.
@@ -17,10 +17,10 @@
 //! # Convert and read back
 //!
 //! A made-up RTCM 1002 packet holds GPS G03 at time of week 0. Its L1 C/A range is
-//! 19986302.228 m, phase-minus-range is 1 m and CNR is 45 dB-Hz. Fields follow
-//! the RTCM 3 message type 1002. Range is `(10000000 * 20 + 66 * 299792458)`
-//! mm. Bytes include CRC-24Q. The week comes from explicit GPST. Both passes reopen the
-//! same byte slice.
+//! 19986302.228 m, phase-minus-range is 1 m and CNR is 45 dB-Hz. Fields follow the
+//! RTCM 3 message type 1002. Range is `(10000000 * 20 + 66 * 299792458)` mm. Bytes
+//! include CRC-24Q. The week comes from explicit GPST. Both passes reopen the same
+//! byte slice.
 //!
 //! ```
 //! use std::io::{self, Cursor, Read};
@@ -72,13 +72,13 @@
 //! - KD-CI2: UBX inputs are read in given order. Natural EOF retains incomplete
 //!   framing; both replays include required fragment bytes, also from inputs with no
 //!   complete frame. Exact contiguous pieces retain original stream frames, subject
-//!   to converter screens, per-file time seeding and other named differences.
-//!   C does not resume a short header/body read at old offset; it can lose cut frame
-//!   and later data. Explicit end-time stop drops unread bytes. Source comments keep
+//!   to converter screens, per-file time seeding and other named differences. C does
+//!   not resume a short header/body read at old offset; it can lose cut frame and
+//!   later data. Explicit end-time stop drops unread bytes. Source comments keep
 //!   scan's complete-frame file selection; fragment dependency alone adds no COMMENT
-//!   line.
-//!   Time-screened replay state, approximate position and navigation follow selected
-//!   input history; they can differ from one whole-file run, as in aligned C inputs.
+//!   line. Time-screened replay state, approximate position and navigation follow
+//!   selected input history; they can differ from one whole-file run, as in aligned
+//!   C inputs.
 
 mod halfc;
 mod input;

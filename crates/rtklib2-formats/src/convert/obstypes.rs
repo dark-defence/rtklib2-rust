@@ -15,11 +15,11 @@
 //!
 //! * KD-OT1: a token of `-mask` or `-nomask` that C skips gives [`Error::SignalMask`].
 //!   An empty piece between commas is skipped, as C does.
-//! * KD-OT2: `-f` outside 1 to 7 gives [`Error::ObsTypes`]. C takes 0 as no frequency and
-//!   a value above 7 as 7.
-//! * KD-OT3: version 400 or above (RINEX 4) gives [`Error::UnsupportedVersion`]. C checks
-//!   the codes against its table of RINEX 4 codes; the RINEX writers of this crate take
-//!   only versions 2.10 to 2.12 and 3.00 to 3.05.
+//! * KD-OT2: `-f` outside 1 to 7 gives [`Error::ObsTypes`]. C takes 0 as no frequency
+//!   and a value above 7 as 7.
+//! * KD-OT3: version 400 or above (RINEX 4) gives [`Error::UnsupportedVersion`]. C
+//!   checks the codes against its table of RINEX 4 codes; the RINEX writers of this
+//!   crate take only versions 2.10 to 2.12 and 3.00 to 3.05.
 
 use alloc::collections::BTreeSet;
 
@@ -49,8 +49,8 @@ const MASK_TOKEN_MIN_LEN: usize = 4;
 const MASK_TOKEN_L_INDEX: usize = 1;
 
 /// Version 3 table of the codes that each version has, one row per system in the order
-/// of `RNX_SYSTEMS` (RTKLIB-EX value). A column holds the digit of the minor version that first has
-/// the code, `.` when version 3 never has it.
+/// of `RNX_SYSTEMS` (RTKLIB-EX value). A column holds the digit of the minor version
+/// that first has the code, `.` when version 3 never has it.
 const VER3_ROWS: [&str; RNX_NUMSYS] = [
     "00000000...0.0000000000000............................................",
     "00...........0....0..........44.4..........222...................444..",
@@ -64,7 +64,8 @@ const VER3_ROWS: [&str; RNX_NUMSYS] = [
 /// Band digit of each column of `VER3_ROWS` (RTKLIB-EX value).
 const VER3_BANDS: &str = "1111111111111222222222255577766666668882266333115559999155567778844466";
 
-/// Attribute letter of each column of `VER3_ROWS` (RTKLIB-EX value). Band and attribute give the RINEX code of the column (`Code::rinex`).
+/// Attribute letter of each column of `VER3_ROWS` (RTKLIB-EX value). Band and attribute
+/// give the RINEX code of the column (`Code::rinex`).
 const VER3_ATTRIBUTES: &str =
     "CPWYMNSLEABXZCDSLXPWYMNIQXIQXABCXZSLIQXIQIQIQXIQABCABCXDDPZEDPZDPABXDP";
 
@@ -110,8 +111,8 @@ impl ObsKinds {
 /// Mask of signals: which code of which system the header may have. It is set by `-mask`
 /// and `-nomask`.
 ///
-/// A new mask allows every signal, as in C. [`SignalMask::only`] allows
-/// only the listed signals; [`SignalMask::remove`] switches the listed signals off.
+/// A new mask allows every signal, as in C. [`SignalMask::only`] allows only the listed
+/// signals; [`SignalMask::remove`] switches the listed signals off.
 ///
 /// A token is `<system letter>L<code>`, for example `GL1C` (GPS, `1C`). System letters:
 /// `G R E J S C I`. Tokens are separated by commas.
@@ -152,8 +153,7 @@ impl SignalMask {
     }
 
     /// Mask that allows only the listed signals (`-mask`: all off, then the listed ones
-    /// on). A token that C skips gives [`Error::SignalMask`]
-    /// (KD-OT1).
+    /// on). A token that C skips gives [`Error::SignalMask`] (KD-OT1).
     pub fn only(text: &str) -> Result<SignalMask, Error> {
         Ok(SignalMask {
             default_on: false,
@@ -161,8 +161,9 @@ impl SignalMask {
         })
     }
 
-    /// Switches the listed signals off (`-nomask`); other signals keep their state. A token that C skips gives [`Error::SignalMask`] (KD-OT1) and
-    /// the mask stays as it was.
+    /// Switches the listed signals off (`-nomask`); other signals keep their state. A
+    /// token that C skips gives [`Error::SignalMask`] (KD-OT1) and the mask stays as it
+    /// was.
     pub fn remove(&mut self, text: &str) -> Result<(), Error> {
         let signals = parse_mask_tokens(text)?;
         for signal in signals {
@@ -286,7 +287,8 @@ pub fn version2_type(version: u16, system: System, type3: ObservationType) -> Ob
 }
 
 /// Orders the codes of one system. The loop is the exchange loop of C as it is, not a
-/// stable sort: for equal keys the result is the one of C. Key: frequency index (no index is -1), then priority (none is 0).
+/// stable sort: for equal keys the result is the one of C. Key: frequency index (no
+/// index is -1), then priority (none is 0).
 fn sort_obstype(system: System, entries: &mut [(Code, ObsKinds)]) {
     let key = |code: Code| {
         (
@@ -317,10 +319,9 @@ fn sort_obstype(system: System, entries: &mut [(Code, ObsKinds)]) {
 /// * `frequencies`: value of `-f`, 1 to 7 (KD-OT2).
 /// * `mask`: signal mask; `kinds`: kinds asked for (`-od`, `-os`).
 ///
-/// Version 3 gives one list for each system ([`ObsTypes::set`]). Version 2 gives one list
-/// for all systems, in the order G R E J S C I, with
-/// the names of [`version2_type`] and no duplicate ([`ObsTypes::set_version2`]). A list
-/// has at most 64 types.
+/// Version 3 gives one list for each system ([`ObsTypes::set`]). Version 2 gives one
+/// list for all systems, in the order G R E J S C I, with the names of [`version2_type`]
+/// and no duplicate ([`ObsTypes::set_version2`]). A list has at most 64 types.
 ///
 /// # Errors
 ///
@@ -432,7 +433,8 @@ mod tests {
 
     /// Property: for every version, system, kind and code of the table, the name of
     /// `version2_type` parses back to itself and has the kind of the input. The codes
-    /// are the 70 of `VER3_BANDS` and `VER3_ATTRIBUTES` (the order of the code table of RTKLIB-EX).
+    /// are the 70 of `VER3_BANDS` and `VER3_ATTRIBUTES` (the order of the code table of
+    /// RTKLIB-EX).
     #[test]
     fn version2_type_gives_a_valid_name_for_every_type() {
         let codes: Vec<Code> = VER3_BANDS
@@ -459,8 +461,9 @@ mod tests {
         }
     }
 
-    /// One row for each branch of the version 2 name rule, versions 2.11 and 2.12. By hand
-    /// from the RTKLIB-EX source (read): rows are (version, system, type 3, type 2).
+    /// One row for each branch of the version 2 name rule, versions 2.11 and 2.12. By
+    /// hand from the RTKLIB-EX source (read): rows are (version, system, type 3, type
+    /// 2).
     #[test]
     fn convcode_branches() {
         use System::{BeiDou as Bds, Galileo as Gal, Glonass as Glo, Gps, Qzss, Sbas};
@@ -570,9 +573,9 @@ mod tests {
         }
     }
 
-    /// Some digits of the C table, by hand from the RTKLIB-EX source (read): QZSS `1C` is `2`
-    /// (3.02), BeiDou `2I` is `1` (3.01), BeiDou `1P` is `4` (3.04), GPS `1Z` is `.`
-    /// (never).
+    /// Some digits of the C table, by hand from the RTKLIB-EX source (read): QZSS `1C`
+    /// is `2` (3.02), BeiDou `2I` is `1` (3.01), BeiDou `1P` is `4` (3.04), GPS `1Z` is
+    /// `.` (never).
     #[test]
     fn ver3code_known_digits() {
         let qzss = 3;
@@ -604,8 +607,8 @@ mod tests {
         );
     }
 
-    /// `-nomask GL2X`: only the listed signals go; a second
-    /// `-nomask` and a `-nomask` after `-mask` work on the state that is there.
+    /// `-nomask GL2X`: only the listed signals go; a second `-nomask` and a `-nomask`
+    /// after `-mask` work on the state that is there.
     #[test]
     fn mask_remove_listed() {
         let mut mask = SignalMask::new();
@@ -737,8 +740,8 @@ mod tests {
     }
 
     /// The sort of the codes of one system, by hand from the RTKLIB-EX source (read).
-    /// Priorities of GPS in RTKLIB-EX: L1 `CPYWMNSLX` gives C 14 and W 11; L2 `CPYWMNDLSX`
-    /// gives W 11 and L 7; L5 `IQX`.
+    /// Priorities of GPS in RTKLIB-EX: L1 `CPYWMNSLX` gives C 14 and W 11; L2
+    /// `CPYWMNDLSX` gives W 11 and L 7; L5 `IQX`.
     #[test]
     fn sort_by_frequency_then_priority() {
         let gps = System::Gps;
@@ -755,8 +758,8 @@ mod tests {
         );
     }
 
-    /// A code with no frequency index has index -1 and goes first (the pair
-    /// `(L1C, L7Q)` does not stay, and the codes swap). Kinds travel with the code.
+    /// A code with no frequency index has index -1 and goes first (the pair `(L1C, L7Q)`
+    /// does not stay, and the codes swap). Kinds travel with the code.
     #[test]
     fn sort_no_index_first_and_kinds_follow() {
         let mut entries = vec![(Code::L1C, kinds("L")), (Code::L7Q, kinds("D"))];
@@ -815,8 +818,8 @@ mod tests {
         assert_eq!(types, ObsTypes::new());
     }
 
-    /// Version rule on BeiDou: `2I` and `7I` are `1` (3.01), `1P` is `4` (3.04), as in the
-    /// BeiDou row of the C table. Sort: B1I 0, B2b 1, B1C 4.
+    /// Version rule on BeiDou: `2I` and `7I` are `1` (3.01), `1P` is `4` (3.04), as in
+    /// the BeiDou row of the C table. Sort: B1I 0, B2b 1, B1C 4.
     #[test]
     fn select_version_3_by_minor_version() {
         let seen = [
@@ -882,8 +885,8 @@ mod tests {
         );
     }
 
-    /// `systems` gates the lists of version 3, and the mask and `-f` filter the codes. By
-    /// hand from the RTKLIB-EX source (read).
+    /// `systems` gates the lists of version 3, and the mask and `-f` filter the codes.
+    /// By hand from the RTKLIB-EX source (read).
     #[test]
     fn select_systems_mask_and_frequencies() {
         let seen = [
@@ -933,9 +936,9 @@ mod tests {
         assert_eq!(removed, expected);
     }
 
-    /// Known differences KD-OT2 and KD-OT3 (module doc): the errors for `-f` 0, 8 and 255
-    /// (KD-OT2) and for version 400 (KD-OT3) differ from C; the asserts for `-f` 1 to 7
-    /// give the result of C. Expected values follow the rule of this crate.
+    /// Known differences KD-OT2 and KD-OT3 (module doc): the errors for `-f` 0, 8 and
+    /// 255 (KD-OT2) and for version 400 (KD-OT3) differ from C; the asserts for `-f` 1
+    /// to 7 give the result of C. Expected values follow the rule of this crate.
     #[test]
     fn select_input_errors() {
         let mask = SignalMask::new();
@@ -956,11 +959,12 @@ mod tests {
         assert!(matches!(result, Err(Error::UnsupportedVersion { version }) if version == 4.0));
     }
 
-    /// At most 64 types in a list. GPS 3.05 has 22 codes in the version 3 table: 88 types
-    /// with 4 kinds, 86 when the codeless `C1N` and `C2N` are left out. The sort order is
-    /// by frequency and by priority (GPS L1 `CPYWMNSLX`, L2 `CPYWMNDLSX`); the types of
-    /// the first codes in that order: 1C 1P 1Y 1W 1M (4 each), 1N (3), 1S 1L 1X (4 each)
-    /// = 35; 2C 2P 2Y 2W 2M (4 each) = 55; 2N (3) = 58; 2D (4) = 62; 2L gives 2 of 4, to
+    /// At most 64 types in a list. GPS 3.05 has 22 codes in the version 3 table: 88
+    /// types with 4 kinds, 86 when the codeless `C1N` and `C2N` are left out. The sort
+    /// order is by frequency and by priority (GPS L1 `CPYWMNSLX`, L2 `CPYWMNDLSX`); the
+    /// types of the first codes in that order: 1C 1P 1Y 1W 1M (4 each), 1N (3), 1S 1L 1X
+    /// (4 each) = 35; 2C 2P 2Y 2W 2M (4 each) = 55; 2N (3) = 58; 2D (4) = 62; 2L gives 2
+    /// of 4, to
     /// 64. By hand from the RTKLIB-EX source (read).
     #[test]
     fn select_cap_of_64() {

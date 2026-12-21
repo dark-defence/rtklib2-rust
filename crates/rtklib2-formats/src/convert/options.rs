@@ -3,8 +3,8 @@
 //! Options of the converter and the input that it reads.
 //!
 //! These are the options that the program `convbin` of RTKLIB-EX gives to its converter.
-//! [`ConvertOptions`] holds the values that the scan of the input and the header need. The
-//! text parse of the command line (`-ts`, `-te`, `-span`, `-hc` and the other `-h`
+//! [`ConvertOptions`] holds the values that the scan of the input and the header need.
+//! The text parse of the command line (`-ts`, `-te`, `-span`, `-hc` and the other `-h`
 //! options) is the work of the program, not of this module.
 //!
 //! Options of RTKLIB-EX that are not here: `-ot` and `-ol` (the navigation header writer
@@ -52,12 +52,12 @@ impl InputFormat {
     /// `-EPHALL` here. Other words of C UBX decoder (`-TADJ=`, `-INVCP`, `-MAX_STD_CP=`,
     /// `-STD_SLIP=`, `-RCVSTDS`, `-TRKM_ADJ=` as prefixes or words, `-EPHALL`,
     /// `-GALFNAV`, `-GALINAV`) give [`Error::ReceiverOption`] with the reason
-    /// `not supported`. Any other word, also an option of another decoder and two
-    /// options with no blank between them, gives the reason `unknown option`. C finds each
-    /// option with a text search anywhere in the text and ignores the rest. C keeps the
-    /// text in a buffer of 256 bytes and copies it with no length check, so a text of 256
-    /// bytes or more has no defined result in C; this function reads a text of any
-    /// length. Every shorter text that it accepts gives the result of C.
+    /// `not supported`. Any other word, also an option of another decoder and two options
+    /// with no blank between them, gives the reason `unknown option`. C finds each option
+    /// with a text search anywhere in the text and ignores the rest. C keeps the text in
+    /// a buffer of 256 bytes and copies it with no length check, so a text of 256 bytes
+    /// or more has no defined result in C; this function reads a text of any length.
+    /// Every shorter text that it accepts gives the result of C.
     ///
     /// ```
     /// use rtklib2_formats::convert::options::InputFormat;
@@ -115,9 +115,9 @@ pub trait ConvertInput {
     fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>>;
 }
 
-/// The texts and numbers of the header that the options give, not the data. These are
-/// the fields that `convbin` sets with `-hc`, `-hm`, `-hn`, `-ht`, `-ho`, `-hr`, `-ha`,
-/// `-hp` and `-hd`.
+/// The texts and numbers of the header that the options give, not the data. These are the
+/// fields that `convbin` sets with `-hc`, `-hm`, `-hn`, `-ht`, `-ho`, `-hr`, `-ha`, `-hp`
+/// and `-hd`.
 ///
 /// The default has no text, no position and a zero antenna delta. The shapes follow
 /// [`ObsHeader`](crate::rinex::ObsHeader), which cuts each text to the width of its field.
@@ -148,11 +148,10 @@ pub struct HeaderFields {
     pub agency: String,
     /// Receiver number, type and version.
     pub receiver: [String; 3],
-    /// Antenna number, type and setup text. Only first two are printed;
-    /// any nonempty piece blocks the station antenna group.
+    /// Antenna number, type and setup text. Only first two are printed; any nonempty
+    /// piece blocks the station antenna group.
     pub antenna: [String; 3],
-    /// Approximate position, ECEF (m). `None` lets the converter find it from the
-    /// data.
+    /// Approximate position, ECEF (m). `None` lets the converter find it from the data.
     pub approx_position: Option<EcefPosition>,
     /// Antenna delta, height, east and north (m).
     pub antenna_delta: [f64; 3],
@@ -170,29 +169,29 @@ pub struct ConvertOptions {
     pub systems: Vec<System>,
     /// Satellites that are not written.
     pub excluded: Vec<Satellite>,
-    /// Whether pass 2 sorts the satellites of each epoch by satellite number
-    /// (option `-sortsats`); pass 1 sorts the same epochs before the approximate
-    /// position. The default is `false`: the order of the receiver.
+    /// Whether pass 2 sorts the satellites of each epoch by satellite number (option
+    /// `-sortsats`); pass 1 sorts the same epochs before the approximate position. The
+    /// default is `false`: the order of the receiver.
     pub sort_satellites: bool,
-    /// Whether the half-cycle correction is on (option `-halfc`). Pass 1 lists the
-    /// spans of the half-cycle bit and how the receiver resolved them and pass 2 corrects
-    /// the epochs of the resolved ones. A signal with no phase keeps no phase:
-    /// known difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
+    /// Whether the half-cycle correction is on (option `-halfc`). Pass 1 lists the spans
+    /// of the half-cycle bit and how the receiver resolved them and pass 2 corrects the
+    /// epochs of the resolved ones. A signal with no phase keeps no phase: known
+    /// difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
     pub half_cycle: bool,
     /// Start time in GPST. `None` keeps all from the start of the input.
     pub start: Option<Time>,
     /// End time in GPST. `None` keeps all up to the end of the input.
     pub end: Option<Time>,
-    /// RTCM 3 reference time in GPST (`-tr`). It does not screen epochs.
-    /// The library uses this, then `start`, then `end`; no file metadata or clock.
+    /// RTCM 3 reference time in GPST (`-tr`). It does not screen epochs. The library uses
+    /// this, then `start`, then `end`; no file metadata or clock.
     pub rtcm_time: Option<Time>,
     /// Interval of the epochs to write (s); `None` or 0 keeps all.
     pub interval: Option<f64>,
-    /// Tolerance of the time tests (s). 0 or less gives the default 0.025 s in the
-    /// epoch screen only.
+    /// Tolerance of the time tests (s). 0 or less gives the default 0.025 s in the epoch
+    /// screen only.
     pub tolerance: f64,
-    /// Number of the frequencies (`-f`), 1 to 7. The scan limits it to 2 for version
-    /// 2.10 and below.
+    /// Number of the frequencies (`-f`), 1 to 7. The scan limits it to 2 for version 2.10
+    /// and below.
     pub frequencies: u8,
     /// Signal mask.
     pub mask: SignalMask,
@@ -211,8 +210,8 @@ pub struct ConvertOptions {
     pub program: String,
     /// Run by of the header.
     pub run_by: String,
-    /// Date text of the header; [`run_date_text`](crate::rinex::run_date_text)
-    /// gives the C text.
+    /// Date text of the header; [`run_date_text`](crate::rinex::run_date_text) gives the
+    /// C text.
     pub date: String,
 }
 
@@ -279,8 +278,7 @@ const CONTINUATION_INDENT: usize = 2;
 /// * An empty text adds nothing.
 /// * The first line goes to the first empty comment, or to the end of the list. It holds
 ///   at most 60 bytes. The rest goes to the next comments, each with 2 blanks and at most
-///   58 bytes of text. As in C, a next comment is overwritten even when it is not
-///   empty.
+///   58 bytes of text. As in C, a next comment is overwritten even when it is not empty.
 /// * The list holds at most 100 comments. When the text needs a place beyond that, the
 ///   function returns `false` and the rest of the text is lost.
 ///
@@ -443,8 +441,8 @@ mod tests {
 
     #[test]
     fn no_place_beyond_100_comments() {
-        // 99 comments: the first line takes the last place (index 99), the second line has
-        // none.
+        // 99 comments: the first line takes the last place (index 99), the second line
+        // has none.
         let mut comments = vec!["x".to_string(); MAX_COMMENTS - 1];
         assert!(!add_comment(&mut comments, &digits(70)));
         assert_eq!(comments.len(), MAX_COMMENTS);
@@ -461,9 +459,9 @@ mod tests {
     #[test]
     fn a_cut_inside_a_character_moves_back() {
         // Known difference KD-CS3 (`add_comment`): C cuts the bytes, so the first assert
-        // differs from C. Expected values follow the rule of this crate.
-        // "a" and 30 two-byte characters are 61 bytes. The 30th character holds the bytes
-        // 59 and 60, so the cut at 60 bytes would split it: the first comment keeps 29.
+        // differs from C. Expected values follow the rule of this crate. "a" and 30
+        // two-byte characters are 61 bytes. The 30th character holds the bytes 59 and 60,
+        // so the cut at 60 bytes would split it: the first comment keeps 29.
         let text = format!("a{}", "\u{e9}".repeat(30));
         let mut comments = Vec::new();
         assert!(add_comment(&mut comments, &text));

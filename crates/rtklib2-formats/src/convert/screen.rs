@@ -4,30 +4,30 @@
 //! epochs and navigation records pass 2 writes and how a hand-over between two input files
 //! is guarded.
 //!
-//! Pass 1 and pass 2 use the same functions, so the first and the last time of the
-//! header are the times of the epochs that pass 2 writes.
+//! Pass 1 and pass 2 use the same functions, so the first and the last time of the header
+//! are the times of the epochs that pass 2 writes.
 
 use crate::DTTOL;
 use rtklib2_core::time::Time;
 
-/// Whether a message is skipped because the time of the input is before the start time
-/// by more than the tolerance. No start time skips nothing. A time that is not known yet (C: time 0) is before any
-/// start time.
+/// Whether a message is skipped because the time of the input is before the start time by
+/// more than the tolerance. No start time skips nothing. A time that is not known yet (C:
+/// time 0) is before any start time.
 pub(crate) fn before_start(time: Option<Time>, start: Option<Time>, tolerance: f64) -> bool {
     start.is_some_and(|start| time.is_none_or(|time| time - start < -tolerance))
 }
 
-/// Whether a pass stops because the time of the input reached the end time. The end
-/// time itself stops it, and so does a time less than the tolerance
-/// before it. No end time or no time of the input never stops.
+/// Whether a pass stops because the time of the input reached the end time. The end time
+/// itself stops it, and so does a time less than the tolerance before it. No end time or
+/// no time of the input never stops.
 pub(crate) fn reached_end(time: Option<Time>, end: Option<Time>, tolerance: f64) -> bool {
     end.is_some_and(|end| time.is_some_and(|time| time - end > -tolerance))
 }
 
 /// Whether an epoch is dropped as a duplicate of a hand-over between two input files: its
 /// time is earlier than the time of the last epoch by more than the tolerance. `last` is
-/// the time of the last epoch that was not dropped here, also one that the screen
-/// refused (C sets it before it screens).
+/// the time of the last epoch that was not dropped here, also one that the screen refused
+/// (C sets it before it screens).
 pub(crate) fn is_handover_duplicate(time: Time, last: Option<Time>, tolerance: f64) -> bool {
     last.is_some_and(|last| time - last < -tolerance)
 }
@@ -59,9 +59,9 @@ pub(crate) fn screen_time(
         && end.is_none_or(|end| time - end < tolerance)
 }
 
-/// Whether a time passes the screen of the library function of RTKLIB-EX: the same
-/// test as [`screen_time`] with the default tolerance of 0.025 s; no option tolerance
-/// applies. The converter uses it for navigation records.
+/// Whether a time passes the screen of the library function of RTKLIB-EX: the same test
+/// as [`screen_time`] with the default tolerance of 0.025 s; no option tolerance applies.
+/// The converter uses it for navigation records.
 pub(crate) fn screent(
     time: Time,
     start: Option<Time>,
@@ -141,9 +141,9 @@ pub(crate) mod tests {
 
     #[test]
     fn screen_keeps_the_epochs_on_the_interval() {
-        // The second of the week plus the tolerance, modulo the interval, is at most twice
-        // the tolerance: with interval 2 and tolerance 0.005, 100.005 gives 0.005, 99.999
-        // gives 100.004 - 100 = 0.004 and 101.0 gives 1.005.
+        // The second of the week plus the tolerance, modulo the interval, is at most
+        // twice the tolerance: with interval 2 and tolerance 0.005, 100.005 gives 0.005,
+        // 99.999 gives 100.004 - 100 = 0.004 and 101.0 gives 1.005.
         let kept = |seconds: f64, interval: Option<f64>, tolerance: f64| {
             screen_time(at(seconds), None, None, interval, tolerance)
         };

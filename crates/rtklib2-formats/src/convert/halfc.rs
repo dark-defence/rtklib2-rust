@@ -150,8 +150,8 @@ mod tests {
     use rtklib2_core::sat::System;
     use rtklib2_core::signal::Code;
 
-    // The expected values are worked out by hand from the RTKLIB-EX source (read), unless
-    // a test names a known difference. They are no check against a run of C.
+    // The expected values are worked out by hand from the RTKLIB-EX source (read),
+    // unless a test names a known difference. They are no check against a run of C.
 
     const FORMAT: InputFormat = InputFormat::Ubx;
 
@@ -394,16 +394,16 @@ mod tests {
     #[test]
     fn a_signal_without_phase_keeps_no_phase() {
         let added = resolved(5, LLI_HALFA);
-        // Known difference KD-CW4 (module doc of `crate::convert::write`): C adds 0.5 to a
-        // phase of 0.0 here, so the phase assert differs from C; the bit is cleared as in
-        // C. Expected values follow the rule of this crate.
+        // Known difference KD-CW4 (module doc of `crate::convert::write`): C adds 0.5 to
+        // a phase of 0.0 here, so the phase assert differs from C; the bit is cleared as
+        // in C. Expected values follow the rule of this crate.
         assert_eq!(corrected(&added, 102.0, None, LLI_HALFC), (None, 0));
     }
 
     #[test]
     fn two_codes_of_one_slot_share_one_list() {
-        // GPS L5 I and L5 Q share slot 2 (the index of L5), and C keeps one list for each
-        // satellite and slot
+        // GPS L5 I and L5 Q share slot 2 (the index of L5), and C keeps one list for
+        // each satellite and slot
         let mut lists = HalfCycles::default();
         let phase = Some(1000.0);
         for (seconds, code, lli) in [
