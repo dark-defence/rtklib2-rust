@@ -1,9 +1,9 @@
 use super::*;
 
-// Expected values of this module come from the C lines that each test names
-// (printed at the reference commit `62d4677`). These values are worked out by hand
-// from the C source, not from C output; the tests do not count for the port map
-// column `check`.
+// Expected values of this module are worked out by hand from the RTKLIB-EX source
+// and its help text (read), not from C output. A test of a known difference (KD-P1
+// to KD-P11 of `crate::path`) follows the rule of this parser. The tests do not
+// count for the port map column `check`.
 
 fn ok(text: &str, direction: Direction) -> (StreamPath, Option<StreamFormat>) {
     parse_stream(text, direction).unwrap_or_else(|error| panic!("{text}: {error}"))
@@ -64,7 +64,7 @@ fn file(path: &str) -> FilePath {
     }
 }
 
-// `str2str.c` 155-170: each name gives its format; no `#` gives none.
+// Each format name gives its format; no `#` gives none.
 #[test]
 fn format_names() {
     let names = [
@@ -95,11 +95,12 @@ fn format_names() {
         );
     }
     assert_eq!(ok("tcpcli://host:1", Direction::Input).1, None);
-    // The last `#` starts the name (`strrchr`, line 154).
+    // The last `#` starts the name.
     let (parsed, found) = ok("a#b.ubx#ubx", Direction::Input);
     assert_eq!(parsed, StreamPath::File(file("a#b.ubx")));
     assert_eq!(found, Some(StreamFormat::Ubx));
-    // `#cnav` is under RTK_DISABLED (line 158): unknown here.
+    // Known difference KD-P2 of `crate::path`: `#cnav` is disabled in RTKLIB-EX,
+    // which keeps the name in the path; here it is an unknown format.
     assert_eq!(
         parse_stream("x#cnav", Direction::Input)
             .unwrap_err()
@@ -108,8 +109,7 @@ fn format_names() {
     );
 }
 
-// `str2str.c` 62-64 and 186-190: empty text is standard input or output; no `://`
-// is a file.
+// Empty text is standard input or output; no `://` is a file.
 #[test]
 fn stdio_and_plain_file() {
     assert_eq!(ok("", Direction::Input), (StreamPath::Stdio, None));
@@ -128,7 +128,7 @@ fn stdio_and_plain_file() {
     );
 }
 
-// `stream.c` 705-713 (options), 696 and 698 (defaults).
+// The file options and their defaults.
 #[test]
 fn file_options() {
     let mut expected = file("a.ubx");
@@ -170,7 +170,7 @@ fn file_options() {
         path("a.ubx::P=8", Direction::Input),
         StreamPath::File(only_size)
     );
-    // Lines 712-713: a start or swap that is not positive becomes 0.
+    // A start or swap that is not positive becomes 0.
     assert_eq!(
         path("a.ubx::+-5::S=-1", Direction::Input),
         StreamPath::File(file("a.ubx"))
@@ -190,6 +190,9 @@ fn file_options() {
     );
 }
 
+// Known differences KD-P7 and KD-P10 of the module documentation of `crate::path`: an
+// unknown, bad or empty-path option is an error here; RTKLIB-EX ignores it or uses
+// standard input or output.
 #[test]
 fn file_option_errors() {
     for text in [
@@ -218,7 +221,7 @@ fn file_option_errors() {
     }
 }
 
-// Help `str2str.c` 70 and defaults `stream.c` 349-350.
+// The serial forms of the help of `str2str` and the defaults.
 #[test]
 fn serial_forms_and_defaults() {
     use FlowControl as F;
@@ -248,7 +251,7 @@ fn serial_forms_and_defaults() {
             "serial://ttyS1:230400:8:N:1:rts",
             serial("ttyS1", 230_400, 8, P::None, 1, F::RtsCts),
         ),
-        // Parity is made upper case (line 403).
+        // Parity is made upper case.
         (
             "serial://ttyS1:115200:8:n:2:rts",
             serial("ttyS1", 115_200, 8, P::None, 2, F::RtsCts),
@@ -262,7 +265,7 @@ fn serial_forms_and_defaults() {
     for (text, expected) in table {
         assert_eq!(path(text, Direction::Input), expected, "{text}");
     }
-    // The 13 values of `stream.c` lines 370-373, written out.
+    // The 13 values of the Linux list, written out.
     for rate in [
         300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600,
     ] {
@@ -284,6 +287,12 @@ fn serial_forms_and_defaults() {
     }
 }
 
+// Known differences KD-P5, KD-P9 and KD-P11 of the module documentation of
+// `crate::path`: data bits, parity and stop bits outside their lists, a text that is
+// not digits and a field after an empty one are errors here; RTKLIB-EX takes a
+// default or the digits before the first other byte. A flow control text other than
+// `rts` is an error here too; RTKLIB-EX turns flow control off for it. A baud rate
+// outside the list is an error in both.
 #[test]
 fn serial_errors() {
     let setting = |text: &str, name: &str, value: &str| match parse_stream(text, Direction::Input) {
@@ -295,7 +304,7 @@ fn serial_errors() {
         }
         other => panic!("{text}: {other:?}"),
     };
-    // Rates outside lines 370-373.
+    // Rates outside the list.
     setting("serial://p:115201", "baud rate", "115201");
     setting("serial://p:0", "baud rate", "0");
     setting("serial://p:fast", "baud rate", "fast");
@@ -323,9 +332,8 @@ fn serial_errors() {
             "{text}"
         );
     }
-    // Serial `#port` (lines 392-393 of stream.c; help lines 66 and 70 of str2str.c
-    // allow `#tcp_port` before the format) is not supported, with or without a
-    // format after it.
+    // Serial `#port` (the help of `str2str` allows `#tcp_port` before the format) is
+    // not supported, with or without a format after it.
     for text in [
         "serial://p:9600#4000",
         "serial://p#4000",
@@ -363,7 +371,7 @@ fn serial_errors() {
     );
 }
 
-// Help `str2str.c` 71-77 and `decodetcppath` lines 970-1006.
+// The TCP and UDP forms of the help of `str2str`.
 #[test]
 fn tcp_and_udp_forms() {
     assert_eq!(
@@ -428,6 +436,12 @@ fn udp_bind_host_forms() {
     }
 }
 
+// Known differences KD-P1, KD-P8 and KD-P11 of the module documentation of
+// `crate::path`: a host that is not a numeric IPv4 address, a user, a password and a
+// mountpoint are errors here, where RTKLIB-EX ignores them; a port of 0 or above
+// 65535 is an error here, where RTKLIB-EX gives it to the socket call; `udpsvr` as
+// output and `udpcli` as input are errors here, where RTKLIB-EX does not check the
+// direction. A missing port or a port that is not digits is an error in both.
 #[test]
 fn udp_bind_host_errors() {
     for text in [
@@ -565,6 +579,8 @@ fn ntrip_password_presence_and_public_values() {
     }
 }
 
+// Known difference KD-P8 of the module documentation of `crate::path`: user and
+// password fields of a plain socket text are errors here; RTKLIB-EX ignores them.
 #[test]
 fn tcp_and_proxy_empty_password_fields() {
     for text in ["host:2101", "@host:2101", ":@host:2101"] {
@@ -585,7 +601,7 @@ fn tcp_and_proxy_empty_password_fields() {
     }
 }
 
-// Help `str2str.c` 73-75 and `decodetcppath` lines 985-1005.
+// The NTRIP forms of the help of `str2str`.
 #[test]
 fn ntrip_forms() {
     let table = [
@@ -630,7 +646,7 @@ fn ntrip_forms() {
             Direction::Input,
             ntrip("", "p", "host", None, "MNT", ""),
         ),
-        // Password with `@` and `:` (last `@`, first `:`; lines 985, 993, 995).
+        // Password with `@` and `:` (last `@`, first `:`).
         (
             "ntrip://u:p@ss:w@rd@host:2101/MNT",
             Direction::Input,
@@ -641,13 +657,13 @@ fn ntrip_forms() {
             Direction::Input,
             ntrip("u", "p:q", "host", None, "MNT", ""),
         ),
-        // A `/` in the password stays before the last `@` (line 987).
+        // A `/` in the password stays before the last `@`.
         (
             "ntrip://u:p/q@host/MNT",
             Direction::Input,
             ntrip("u", "p/q", "host", None, "MNT", ""),
         ),
-        // String with `:` (first `:` after the `/`, line 988).
+        // String with `:` (first `:` after the `/`).
         (
             "ntrip://host/MNT:a:b",
             Direction::Input,
@@ -715,8 +731,7 @@ fn ntrip_forms() {
 
 #[test]
 fn ntrip_port_text_is_kept_as_typed() {
-    // C keeps the port text (`decodetcppath`, line 1003) and an empty one gives the
-    // default port (lines 1789-1791).
+    // RTKLIB-EX keeps the port text and an empty one gives the default port.
     let cases = [
         ("ntrip://host:02101/MNT", Some(2101), "02101"),
         ("ntrip://host:2101/MNT", Some(2101), "2101"),
@@ -734,6 +749,8 @@ fn ntrip_port_text_is_kept_as_typed() {
     }
 }
 
+// Known differences KD-P8 and KD-P11 of the module documentation of
+// `crate::path`: the port and part errors follow the rule of this parser.
 #[test]
 fn ntrip_errors() {
     for text in [
@@ -767,7 +784,7 @@ fn ntrip_errors() {
     }
 }
 
-// Lines 191-199 compare 4 to 6 characters; this parser compares the whole scheme
+// RTKLIB-EX compares 4 to 6 characters; this parser compares the whole scheme
 // (KD-P3 of `crate::path`).
 #[test]
 fn unknown_schemes() {
@@ -782,6 +799,8 @@ fn unknown_schemes() {
     }
 }
 
+// Known difference KD-P2 of the module documentation of `crate::path`: a name of
+// ASCII letters and digits that is no format name is an error here.
 #[test]
 fn unknown_formats() {
     for text in [
@@ -802,8 +821,7 @@ fn unknown_formats() {
 }
 
 // A name that is empty or has a byte that is not a letter or digit stays in the
-// path, as C keeps an unknown name (`str2str.c` line 171; KD-P2 of
-// `crate::path`).
+// path, as RTKLIB-EX keeps an unknown name (KD-P2 of `crate::path`).
 #[test]
 fn unknown_name_with_other_bytes_stays_in_the_path() {
     let (parsed, format) = ok("ntrip://user:pw#1@host:2101/M", Direction::Input);
@@ -826,8 +844,7 @@ fn unknown_name_with_other_bytes_stays_in_the_path() {
     ));
 }
 
-// `str2str.c` lines 197 and 204 and `src/stream.c` lines 607-611: `file://` with
-// nothing behind it is standard input or output, as the empty text.
+// `file://` with nothing behind it is standard input or output, as the empty text.
 #[test]
 fn file_scheme_with_empty_path_is_stdio() {
     assert_eq!(ok("file://", Direction::Input), (StreamPath::Stdio, None));
@@ -837,7 +854,9 @@ fn file_scheme_with_empty_path_is_stdio() {
     );
 }
 
-// `-log` text, `src/streamsvr.c` lines 699-700, and `src/stream.c` lines 705-711.
+// The `-log` text is a file path with the file options. An empty path and an
+// unknown option are errors: known differences KD-P10 and KD-P7 of the module
+// documentation of `crate::path`, the rule of rtklib2.
 #[test]
 fn log_text_is_a_file_path() {
     let mut tagged = file("a.log");
@@ -857,7 +876,8 @@ fn log_text_is_a_file_path() {
     }
 }
 
-// Help `str2str.c` 74-77: ntrips, ntripc and udpcli only out; udpsvr only in.
+// Help of `str2str`: ntrips, ntripc and udpcli only out; udpsvr only in. Known
+// difference KD-P1 of `crate::path`: the other direction is an error here.
 #[test]
 fn directions() {
     let output_only = [
@@ -935,12 +955,12 @@ fn debug_has_no_password() {
         let shown = format!("{error} {error:?}");
         assert!(!shown.contains(PASSWORD), "{shown}");
     }
-    // Best effort, no promise (module doc, Passwords): a secret typed where C reads
-    // no password. A port that is not digits, a scheme that is no name and a format
-    // text that is not letters and digits are not shown.
+    // Best effort, no promise (module doc, Passwords): a secret typed where
+    // RTKLIB-EX reads no password. A port that is not digits, a scheme that is no
+    // name and a format text that is not letters and digits are not shown.
     for text in [
-        // No `@`: C reads the secret as the port; it is not digits, so the error
-        // hides it.
+        // No `@`: RTKLIB-EX reads the secret as the port; it is not digits, so
+        // the error hides it.
         format!("ntrip://user:{PASSWORD}/MNT"),
         format!("ntrips://user:{PASSWORD}/MNT"),
         format!("ntripc://user:{PASSWORD}/MNT"),
@@ -961,7 +981,7 @@ fn debug_has_no_password() {
             }
         }
     }
-    // A `#` inside the password: C keeps the text (`str2str.c` line 171), so the
+    // A `#` inside the password: RTKLIB-EX keeps the text, so the
     // password reaches the parts whole and `Debug` still hides it.
     for (text, direction) in [
         ("ntrip://user:s3cr#3tPW@host:2101/MNT", Direction::Input),

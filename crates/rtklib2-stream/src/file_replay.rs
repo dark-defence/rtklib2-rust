@@ -1,12 +1,13 @@
-//! The replay of an input file by its time tag file (`::T`): the read side of C
-//! `openfile_` and `readfile` (`src/stream.c` lines 602-605, 628-654 and 841-883). A
-//! read gives the bytes of the data file up to the position of the first record whose
-//! tick is above the target tick, `(tick - tick of the open) * speed + start * 1000` in
-//! ms (compared as C does, with the wrap of 32 bits), and sets the clock to the time of
-//! that record. It sets no time at the end tick 4294967295: at the end of the time tag
-//! file and at a record with that tick (lines 866-872). Known differences from C:
-//! KD-S9, KD-S10, KD-S11, KD-S13 and KD-S14 in the [module documentation of
-//! `stream`](crate::stream).
+//! The replay of an input file by its time tag file (`::T`): the read side of the file
+//! stream of RTKLIB-EX. A read gives the bytes of the data file up to the position of
+//! the first record whose tick is above the target tick,
+//! `(tick - tick of the open) * speed + start * 1000` in ms (compared as RTKLIB-EX
+//! does, with the wrap of 32 bits), and sets the clock to the time of that record. It
+//! sets no time at the end tick 4294967295: at the end of the time tag file and at a
+//! record with that tick.
+//!
+//! Known differences: KD-S9, KD-S10, KD-S11, KD-S13 and KD-S14, and KD-S4 for the
+//! message at the end, in the [module documentation of `stream`](crate::stream).
 
 use std::fs::File;
 use std::io::{self, BufReader, ErrorKind, Read};
@@ -22,24 +23,22 @@ use crate::file::{END_TEXT, tag_name};
 use crate::file_write::position_size;
 use crate::path::FilePath;
 
-/// The tick of the end of the time tag file (C `(uint32_t)(-1)`, `src/stream.c` line
-/// 857).
+/// The tick of the end of the time tag file (the largest 32-bit value).
 const END_TICK: u32 = u32::MAX;
 
-/// Most bytes of a record: the tick of 4 bytes and a position of 8 bytes (C lines
-/// 854-856).
+/// Most bytes of a record: the tick of 4 bytes and a position of 8 bytes.
 const MAX_RECORD_LEN: usize = PositionSize::Eight.record_len();
 
 /// Milliseconds in a second: the tick of a record and the start offset `::+` are
-/// counted in ms (C lines 848 and 870-872).
+/// counted in ms.
 const MS_PER_SECOND: f64 = 1000.0;
 
-/// The ms of one tick unit in seconds (C `*0.001`, lines 870 and 872).
+/// The ms of one tick unit in seconds.
 const SECONDS_PER_MS: f64 = 0.001;
 
 /// Reads the header of a time tag file from `reader`: at most 76 bytes, then the decode
-/// (C `openfile_`, `src/stream.c` lines 641-651). A header that is short or bad gives
-/// an error of kind `InvalidData` (KD-S11).
+/// of the header. A header that is short or bad gives an error of kind `InvalidData`
+/// (KD-S11).
 fn read_header(reader: &mut impl Read) -> io::Result<TagHeader> {
     let mut bytes = Vec::with_capacity(ENCODED_HEADER_LEN);
     reader
@@ -56,48 +55,47 @@ pub(crate) fn read_tag_header(tag_name: &str) -> io::Result<TagHeader> {
 /// An input file that is replayed by its time tag file.
 #[derive(Debug)]
 pub(crate) struct Replay {
-    /// The data file (C `file->fp`).
+    /// The data file.
     data: File,
-    /// The time tag file after its header, one reader for the header and the records
-    /// (C `file->fp_tag`).
+    /// The time tag file after its header: one reader for the header and the records,
+    /// as in RTKLIB-EX.
     tag: BufReader<File>,
-    /// The size of a position in a record (C `size_fpos`).
+    /// The size of a position in a record.
     size: PositionSize,
-    /// The start offset in ms (C `file->start * 1000.0`, line 848).
+    /// The start offset in ms.
     start_ms: f64,
-    /// The replay speed (C `file->speed`).
+    /// The replay speed.
     speed: f64,
-    /// The tick at the open (C `file->tick`, line 603).
+    /// The tick at the open.
     open_tick: u32,
-    /// The tick of the next record (C `file->tick_n`); [`END_TICK`] after the end of the
+    /// The tick of the next record; [`END_TICK`] after the end of the
     /// time tag file.
     tick_n: u32,
-    /// The position of the next record: the limit of a read (C `file->fpos_n`, a
-    /// `long`). A position of 8 bytes is taken as a `long` of 64 bits, so 2^63 or more
-    /// is negative (line 864; KD-S13).
+    /// The position of the next record: the limit of a read. A position of 8 bytes is
+    /// taken as a signed 64-bit value, so 2^63 or more is negative (KD-S13).
     fpos_n: i64,
-    /// The bytes read from the data file (C `ftell(file->fp)`).
+    /// The bytes read from the data file.
     position: u64,
-    /// The end-of-file indicator of the data file (C `feof(file->fp)`).
+    /// The end-of-file indicator of the data file.
     data_end: bool,
     /// The time tag file has ended: no record is read any more (KD-S14).
     tag_end: bool,
-    /// The start time of the time tag file in UTC (C `gpst2utc(file->time)`, line 872).
+    /// The start time of the time tag file in UTC.
     start_utc: Time,
     clock: Clock,
-    /// The status text of the last read (C `msg`).
+    /// The status text of the last read.
     message: Option<String>,
 }
 
 impl Replay {
     /// Opens the data file `name` and its time tag file, reads the header and sets
-    /// `clock` to its start time (C `openfile_`, `src/stream.c` lines 602-605 and
-    /// 621-654). `file` gives the start offset, the speed and the size of a position.
+    /// `clock` to its start time. `file` gives the start offset, the speed and the size
+    /// of a position.
     ///
     /// # Errors
     ///
-    /// [`Error::Open`] with `name` when the data file cannot be opened (checked first,
-    /// line 621), and with the name of the time tag file when that cannot be opened or
+    /// [`Error::Open`] with `name` when the data file cannot be opened (checked first),
+    /// and with the name of the time tag file when that cannot be opened or
     /// read, or has a short or bad header (KD-S11).
     pub(crate) fn open(name: &str, file: &FilePath, clock: &Clock) -> Result<Replay, Error> {
         let open_tick = clock.tick();
@@ -134,24 +132,23 @@ impl Replay {
 
     /// The status text of the last read: `T<seconds>s` while records are due, `end of
     /// file` at the end of the time tag file or of the data file and at a record with
-    /// the end tick 4294967295 (C lines 866-867 and 881-882).
+    /// the end tick 4294967295.
     pub(crate) fn message(&self) -> Option<&str> {
         self.message.as_deref()
     }
 
     /// Reads the bytes of the data file up to the position of the next record whose
-    /// tick is above the target tick (C `readfile`, `src/stream.c` lines 841-883). It
-    /// gives 0 bytes while no record is due.
+    /// tick is above the target tick. It gives 0 bytes while no record is due.
     ///
     /// # Errors
     ///
     /// The error of a failed read of the time tag file or the data file, or of the size
     /// of the data file (KD-S9).
     pub(crate) fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        // Line 848: the cast cuts a value outside 0 to `u32::MAX` (KD-S10).
+        // The cast cuts a value outside 0 to `u32::MAX` (KD-S10).
         let elapsed = self.clock.tick().wrapping_sub(self.open_tick);
         let target = (f64::from(elapsed) * self.speed + self.start_ms) as u32;
-        // Lines 852-864: the compare of C, with the wrap of 32 bits. After the end of
+        // The compare of RTKLIB-EX, with the wrap of 32 bits. After the end of
         // the time tag file it holds for the end tick while the target tick is below
         // 2^31 or is `u32::MAX` (KD-S14).
         let mut ended = false;
@@ -165,7 +162,7 @@ impl Replay {
             match record {
                 Some(record) => {
                     self.tick_n = record.tick;
-                    // Line 864: C `(long)`, here of 64 bits (KD-S13).
+                    // RTKLIB-EX takes a `long`, here of 64 bits (KD-S13).
                     self.fpos_n = record.position.cast_signed();
                 }
                 None => {
@@ -175,24 +172,25 @@ impl Replay {
             }
         }
         if ended {
-            // Lines 857-861: the limit is the size of the data file now; the `fseek`
-            // clears the end-of-file indicator of the data file.
+            // The limit is the size of the data file now; as the seek of RTKLIB-EX,
+            // this clears the end-of-file indicator of the data file.
             self.tag_end = true;
             self.tick_n = END_TICK;
             self.fpos_n = i64::try_from(self.data.metadata()?.len()).unwrap_or(i64::MAX);
             self.data_end = false;
         }
         if self.tick_n == END_TICK {
-            // Lines 866-867: also for a record with the end tick.
+            // Also for a record with the end tick.
             self.message = Some(END_TEXT.to_owned());
         } else {
-            // Lines 870 and 872: `(int)t*0.001` and `(int)tick_n*0.001`.
+            // The target tick as a signed 32-bit value, in seconds, as RTKLIB-EX
+            // prints it.
             let seconds = f64::from(target as i32) * SECONDS_PER_MS;
             self.message = Some(format!("T{seconds:+.1}s"));
             let record_seconds = f64::from(self.tick_n as i32) * SECONDS_PER_MS;
             self.clock.set(self.start_utc + record_seconds);
         }
-        // Lines 874-879: a limit before the read position gives no byte (KD-S10).
+        // A limit before the read position gives no byte (KD-S10).
         let position = i64::try_from(self.position).unwrap_or(i64::MAX);
         let want = match u64::try_from(self.fpos_n.saturating_sub(position)) {
             Ok(want) => usize::try_from(want).map_or(buffer.len(), |want| want.min(buffer.len())),
@@ -209,8 +207,8 @@ impl Replay {
         Ok(count)
     }
 
-    /// Reads from the data file until `buffer` is full or the file ends, as `fread`
-    /// does (C line 879), and counts the bytes in `position`.
+    /// Reads from the data file until `buffer` is full or the file ends, as the
+    /// buffered read of the C library does, and counts the bytes in `position`.
     fn read_data(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let mut count = 0;
         while count < buffer.len() {
@@ -228,7 +226,7 @@ impl Replay {
         Ok(count)
     }
 
-    /// Reads the next record of the time tag file (C lines 854-856). A missing or short
+    /// Reads the next record of the time tag file. A missing or short
     /// record is the end of the time tag file: `None`.
     fn next_record(&mut self) -> io::Result<Option<TagRecord>> {
         let mut bytes = [0u8; MAX_RECORD_LEN];
@@ -258,11 +256,11 @@ mod tests {
 
     // The expected values are those of the made-up time tag file of the public log
     // `testdata/stream/ubx_20080526.ubx` (`testdata/reference/commands.txt`, section
-    // 21; runs f2 and f3 replay it) and the C rules of `readfile` (`src/stream.c` lines
-    // 841-883), worked by hand. The source is marked in each test: C stored run, hand
-    // value from the C lines.
+    // 21; runs f2 and f3 replay it) and the rules of the replay of RTKLIB-EX (source,
+    // read), worked by hand. The source is marked in each test: C stored run, hand
+    // value from the RTKLIB-EX source.
 
-    /// The buffer of `str2str` (C `opts[3]`, `app/consapp/str2str/str2str.c` line 295).
+    /// The buffer of `str2str` (RTKLIB-EX value).
     const BUFFER: usize = 32768;
 
     fn log() -> Vec<u8> {
@@ -317,7 +315,8 @@ mod tests {
     }
 
     // The first read at tick 0: the first record (tick 650, position 992) is above the
-    // target tick 0, so its position is the limit (C lines 852-865).
+    // target tick 0, so its position is the limit (hand value from the RTKLIB-EX
+    // source). Source: RTKLIB-EX source, read.
     #[test]
     fn first_read_gives_the_next_record() {
         let clock = manual_clock(0);
@@ -327,8 +326,8 @@ mod tests {
         assert_eq!(bytes, log()[..992]);
     }
 
-    // Lines 870 and 872: the message from the target tick, the clock from the tick of
-    // the record that limits the read.
+    // The message from the target tick, the clock from the tick of the record that
+    // limits the read. Source: RTKLIB-EX source, read.
     #[test]
     fn read_sets_the_clock_to_the_record_time() {
         let clock = manual_clock(0);
@@ -340,8 +339,9 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("T+0.0s"));
     }
 
-    // Line 852: a record whose tick equals the target is read (`<= 0`), so the limit is
+    // A record whose tick equals the target is read (`<= 0`), so the limit is
     // the next record. Speed 10: 65 ms are 650 ticks, the tick of the first record.
+    // Source: RTKLIB-EX source, read.
     #[test]
     fn read_at_a_record_tick_takes_the_next() {
         let clock = manual_clock(0);
@@ -354,7 +354,7 @@ mod tests {
         assert_clock(&clock, 1.650);
     }
 
-    // C run f3, file `tag_0109.ubx.tag` (line 848): the target tick is
+    // C run f3, file `tag_0109.ubx.tag`: the target tick is
     // `elapsed * speed + start * 1000`. At 400 ms with `::+100::x10` it is 104000, the
     // first record above it is (104650, 111995), and 70 ms later (105650, 113016).
     #[test]
@@ -373,10 +373,10 @@ mod tests {
         assert_eq!(bytes, log()[111_995..113_016]);
     }
 
-    // Line 848: the elapsed tick is 32 bits and wraps. The tick of the open is 300
-    // below the largest value, and 1000 ms later the elapsed time is 1000, as from tick
-    // 0. The wrap of the compare of line 852 is held by `message_follows_the_c_format`
-    // and by the tests at the target tick 2147483648.
+    // The elapsed tick is 32 bits and wraps. The tick of the open is 300 below the
+    // largest value, and 1000 ms later the elapsed time is 1000, as from tick 0. The
+    // wrap of the compare is held by `message_follows_the_c_format` and by the tests
+    // at the target tick 2147483648. Source: RTKLIB-EX source, read.
     #[test]
     fn elapsed_tick_wraps() {
         let clock = manual_clock(u32::MAX - 300);
@@ -391,7 +391,9 @@ mod tests {
     }
 
     // A negative speed gives a target below 0: the port cuts it to 0 (KD-S10), so the
-    // replay stays at the start.
+    // replay stays at the start. RTKLIB-EX has no defined result for such a target.
+    // Expected values follow the rule of rtklib2 (KD-S10 of the module documentation of
+    // `crate::stream`).
     #[test]
     fn negative_speed_stays_at_the_start() {
         let clock = manual_clock(0);
@@ -404,10 +406,11 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("T+0.0s"));
     }
 
-    // Line 870, `sprintf("T%+.1fs",(int)t*0.001)`: 250 ms is 0.25 s, which `printf` and
-    // Rust both round to even, `0.2`. The start offset 3000000 s gives the target tick
-    // 3000000000, which `(int)` makes -1294967296: the message is `T-1294967.3s`, no
-    // record is due (0 - target is positive as `int`) and the clock stays at the start.
+    // 250 ms is 0.25 s, which the C print routine and Rust both round to even, `0.2`.
+    // The start offset 3000000 s gives the target tick 3000000000, which a signed
+    // 32-bit cast makes -1294967296: the message is `T-1294967.3s`, no record is due
+    // (0 minus target is positive as a signed 32-bit value) and the clock stays at the
+    // start. Source: RTKLIB-EX source, read.
     #[test]
     fn message_follows_the_c_format() {
         let clock = manual_clock(0);
@@ -446,12 +449,13 @@ mod tests {
         file.write_all(bytes).expect("append");
     }
 
-    // C lines 857-868: at the end of the time tag file the limit is the size of the
-    // data file and the message is `end`. No record is read after the end, so a record
-    // that is added to the tag file is not used, and the bytes that are added to the
-    // data file are read (KD-S14). The target tick 242000 is past the last record
+    // At the end of the time tag file the limit is the size of the data file and the
+    // message is `end of file` (RTKLIB-EX sets `end`: known difference KD-S4 of the
+    // module documentation of `crate::stream`). No record is read after the end, so a
+    // record that is added to the tag file is not used, and the bytes that are added to
+    // the data file are read (KD-S14). The target tick 242000 is past the last record
     // (241650, 262144). At the end no time is set: the clock only moved with its
-    // advance of 242 s.
+    // advance of 242 s. Source: RTKLIB-EX source, read.
     #[test]
     fn end_reads_data_that_grows() {
         let dir = Temp::new("replay-grows");
@@ -479,8 +483,8 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("end of file"));
     }
 
-    // The record (100, 0) is the write of 0 bytes of the start (C run f1, line 864): its
-    // position is 0, so the read gives no byte (lines 874-878), but the clock takes its
+    // The record (100, 0) is the write of 0 bytes of the start (C run f1): its
+    // position is 0, so the read gives no byte, but the clock takes its
     // time. The next read takes the record (1100, 992).
     #[test]
     fn record_at_position_zero_gives_no_byte() {
@@ -505,11 +509,13 @@ mod tests {
         assert_eq!(bytes, log()[..992]);
     }
 
-    // Lines 857-861 and 879-883: the data file is shorter than the position of its
-    // record. The read gives what the file has and the message `end`; the indicator
-    // of the data file stays set, so no byte is read until the end of the time tag file
-    // clears it (`fseek`, line 861), when the bytes that were added are read. The first
-    // read has the limit 400 (record (8000, 400)), the file has 250 bytes.
+    // The data file is shorter than the position of its record. The read gives what the
+    // file has and the message `end of file` (RTKLIB-EX sets `end`: known difference
+    // KD-S4 of the module documentation of `crate::stream`); the indicator of the data
+    // file stays set, so no byte is read until the end of the time tag file clears it
+    // (a seek), when the bytes that were added are read. The first read has the limit
+    // 400 (record (8000, 400)), the file has 250 bytes. Source: RTKLIB-EX source,
+    // read.
     #[test]
     fn short_data_read_ends_until_the_tag_end() {
         let dir = Temp::new("replay-short");
@@ -535,7 +541,8 @@ mod tests {
         assert_eq!(bytes, head);
     }
 
-    // `::P=8` reads the records with positions of 8 bytes (lines 855 and 864).
+    // `::P=8` reads the records with positions of 8 bytes. Source: RTKLIB-EX source,
+    // read.
     #[test]
     fn eight_byte_positions_read_the_same() {
         let dir = Temp::new("replay-eight");
@@ -570,9 +577,11 @@ mod tests {
         }
     }
 
-    // Lines 621-636: a missing data file or time tag file is an open error with its own
-    // name; with both missing the data file is named, as C opens it first. A time tag
-    // file of 60 bytes, or with a changed first byte, is a bad header (KD-S11).
+    // A missing data file or time tag file is an open error with its own name; with
+    // both missing the data file is named, as RTKLIB-EX opens it first. A time tag file
+    // of 60 bytes, or with a changed first byte, is a bad header: known difference
+    // KD-S11 of the module documentation of `crate::stream`, expected values follow the
+    // rule of rtklib2 (RTKLIB-EX goes on). The missing-file cases equal RTKLIB-EX.
     #[test]
     fn bad_or_missing_tag_file_is_an_open_error() {
         let dir = Temp::new("replay-open");
@@ -612,10 +621,12 @@ mod tests {
         }
     }
 
-    // Lines 852 and 857-861: after the end of the time tag file the next tick is the
-    // end tick 4294967295. At the target tick 2147483648 the compare of line 852 does
-    // not hold, so the limit stays and bytes added to the data file are not read; at
-    // the target tick 4294967295 it holds, and the limit is the new size (KD-S14).
+    // After the end of the time tag file the next tick is the end tick 4294967295. At
+    // the target tick 2147483648 the compare does not hold, so the limit stays and
+    // bytes added to the data file are not read; at the target tick 4294967295 it
+    // holds, and the limit is the new size (KD-S14). The message `end of file` is known
+    // difference KD-S4 of the module documentation of `crate::stream`: RTKLIB-EX sets
+    // `end`. Source: RTKLIB-EX source, read.
     #[test]
     fn after_the_end_the_size_is_taken_only_when_the_compare_holds() {
         let dir = Temp::new("replay-compare");
@@ -640,10 +651,12 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("end of file"));
     }
 
-    // Lines 852 and 866-867: at the target tick 2147483648 the loop stops at a record
-    // with the tick 4294967295, the end tick, so the message is `end` and the clock is
-    // not set. The record is not the end of the time tag file: the limit is its
-    // position, not the size of the data file, which is longer (lines 864 and 874-875).
+    // At the target tick 2147483648 the loop stops at a record with the tick
+    // 4294967295, the end tick, so the message is `end of file` (RTKLIB-EX sets `end`:
+    // known difference KD-S4 of the module documentation of `crate::stream`) and the
+    // clock is not set. The record is not the end of the time tag file: the limit is
+    // its position, not the size of the data file, which is longer. Source: RTKLIB-EX
+    // source, read.
     #[test]
     fn record_with_the_end_tick_gives_end() {
         let dir = Temp::new("replay-end-tick");
@@ -665,10 +678,12 @@ mod tests {
         assert_clock(&clock, 2_147_483.648);
     }
 
-    // Lines 852-864: while the target tick is below 2^31, a record with the end tick
-    // 4294967295 does not stop the loop, because `(int)(4294967295 - t)` is negative.
-    // The read goes on to the next record, which limits the read and sets the clock.
-    // The next read meets the end of the time tag file.
+    // While the target tick is below 2^31, a record with the end tick 4294967295 does
+    // not stop the loop, because 4294967295 minus the target tick is negative as a
+    // signed 32-bit value. The read goes on to the next record, which limits the read
+    // and sets the clock. The next read meets the end of the time tag file; its message
+    // `end of file` is known difference KD-S4 of the module documentation of
+    // `crate::stream`: RTKLIB-EX sets `end`. Source: RTKLIB-EX source, read.
     #[test]
     fn end_tick_record_is_passed_while_the_compare_holds() {
         let dir = Temp::new("replay-pass-end-tick");
@@ -701,9 +716,10 @@ mod tests {
         assert_clock(&clock, 2.650);
     }
 
-    // Lines 870 and 872: at the target tick 2147483648 the loop stops at the record
-    // with the tick 3000000000. Both are 2^31 or more, so `(int)` makes them negative:
-    // the message is `T-2147483.6s` and the clock goes back by 1294967.296 s.
+    // At the target tick 2147483648 the loop stops at the record with the tick
+    // 3000000000. Both are 2^31 or more, so a signed 32-bit cast makes them negative:
+    // the message is `T-2147483.6s` and the clock goes back by 1294967.296 s. Source:
+    // RTKLIB-EX source, read.
     #[test]
     fn big_record_tick_moves_the_clock_back() {
         let dir = Temp::new("replay-big-tick");
@@ -724,10 +740,11 @@ mod tests {
         assert_clock(&clock, -1_294_967.296);
     }
 
-    // Line 864: C takes the position as a `long`; where it has 64 bits a position of 8
-    // bytes of 2^63 or more is negative, as the all-bits position -1 of a C writer
-    // where `long` has 32 bits (KD-S13), and lines 874-878 read no byte for it. The
+    // RTKLIB-EX takes the position as a `long`; where it has 64 bits a position of 8
+    // bytes of 2^63 or more is negative, as the all-bits position -1 of a writer
+    // where `long` has 32 bits (KD-S13), and the read gives no byte for it. The
     // next record gives its bytes.
+    // Source: RTKLIB-EX source, read.
     #[test]
     fn eight_byte_position_with_the_top_bit_gives_no_byte() {
         let dir = Temp::new("replay-top-bit");
@@ -752,9 +769,11 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("T+1.0s"));
     }
 
-    // Line 864: a position of 4 bytes is positive in a `long` of 64 bits, so the
-    // all-bits position -1 of 4 bytes is 4294967295 (KD-S13), and the read goes to the
-    // end of the data file (lines 874-883).
+    // A position of 4 bytes is positive in a `long` of 64 bits, so the all-bits
+    // position -1 of 4 bytes is 4294967295 (KD-S13), and the read goes to the end of
+    // the data file. The message `end of file` is known difference KD-S4 of the module
+    // documentation of `crate::stream`: RTKLIB-EX sets `end`. Source: RTKLIB-EX source,
+    // read.
     #[test]
     fn four_byte_position_of_all_bits_reads_to_the_data_end() {
         let dir = Temp::new("replay-all-bits");
@@ -777,8 +796,9 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("end of file"));
     }
 
-    // Lines 874-878: a record position below the read position gives no byte, and the
+    // A record position below the read position gives no byte, and the
     // next record above it gives the bytes from the read position.
+    // Source: RTKLIB-EX source, read.
     #[test]
     fn falling_position_gives_no_byte() {
         let dir = Temp::new("replay-falling");
@@ -806,8 +826,9 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("T+2.0s"));
     }
 
-    // Line 841: without `::T` a file has no time tag file, and `::x` and `::+` are not
+    // Without `::T` a file has no time tag file, and `::x` and `::+` are not
     // used: the reads give the whole file at once and do not move the clock.
+    // Source: RTKLIB-EX source, read.
     #[test]
     fn options_without_time_tag_read_a_plain_file() {
         for options in ["::x10", "::+5"] {

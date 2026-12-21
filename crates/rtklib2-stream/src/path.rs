@@ -1,89 +1,82 @@
 //! Parser of the stream texts of the C program `str2str` (`-in`, `-out`).
 //!
 //! [`parse_stream`] turns a text like `ntrip://user:pass@host:2101/MOUNT#rtcm3` into a
-//! [`StreamPath`] and an optional [`StreamFormat`]. It ports C `decodefmt` and
-//! `decodepath` (`app/consapp/str2str/str2str.c` lines 148-206), C `decodetcppath`
-//! (`src/stream.c` lines 970-1006), the path part of C `openserial` (`src/stream.c`
-//! lines 386-403) and the `::` options of C `openfile` (`src/stream.c` lines 705-713).
-//! It opens nothing.
+//! [`StreamPath`] and an optional [`StreamFormat`]. It reads the format name after `#`,
+//! the path, the path part of a TCP stream, the path part of a serial port and the `::`
+//! options of a file, as the `str2str` program of RTKLIB-EX does. It opens nothing.
 //!
-//! The text of `-log` is no stream text: C passes it as it is to `stropen(STR_FILE)`
-//! (`src/streamsvr.c` lines 699-700). [`parse_file_path`] reads it.
+//! The text of `-log` is no stream text: RTKLIB-EX passes it as it is to a file stream.
+//! [`parse_file_path`] reads it.
 //!
 //! # Passwords
 //!
 //! A password is the text between the first `:` and the last `@` of a TCP or NTRIP
-//! text, as C `decodetcppath` reads it (`src/stream.c` lines 985 and 993-998). No
-//! `Debug` text and no error holds it. A text with no `@` has no user and no password
-//! (C reads it as host, port and mountpoint), and a file or serial text has none. An
-//! error may show a part of such a text (a port, a mountpoint, a file option, a format
-//! name), also when the user meant that part as a password.
+//! text, as RTKLIB-EX reads it. No `Debug` text and no error holds it. A text with no
+//! `@` has no user and no password (RTKLIB-EX reads it as host, port and mountpoint),
+//! and a file or serial text has none. An error may show a part of such a text (a
+//! port, a mountpoint, a file option, a format name), also when the user meant that
+//! part as a password.
 //!
 //! # Known differences from C
 //!
-//! C parses with `sscanf` and `strncmp` and ignores what it does not know. This parser
-//! gives a typed [`Error`] instead, so a bad text never runs with a silent default.
-//! Each item below is a known difference, with its id.
+//! RTKLIB-EX reads these texts with number scans and prefix compares, and ignores what
+//! it does not know. This parser gives a typed [`Error`] instead, so a bad text never
+//! runs with a silent default. Each item below is a known difference, with its id.
 //!
-//! - KD-P1: C does not check the direction. This parser gives
+//! - KD-P1: RTKLIB-EX does not check the direction. This parser gives
 //!   [`Error::DirectionNotAllowed`] for `ntrips`, `ntripc` and `udpcli` as input and for
-//!   `udpsvr` as output (help of `str2str.c` lines 74-77).
-//! - KD-P2: C keeps an unknown `#name` in the path (`str2str.c` line 171). This parser
+//!   `udpsvr` as output (as the help of `str2str` says).
+//! - KD-P2: RTKLIB-EX keeps an unknown `#name` in the path. This parser
 //!   does the same when the name after the last `#` is empty or has a byte that is not
 //!   an ASCII letter or digit (for example a `#` in a password). A name of ASCII
 //!   letters and digits that is not a format name gives [`Error::UnknownFormat`] with
 //!   that name.
-//! - KD-P3: C compares only the first 4 to 6 characters of the text with a scheme
-//!   (`strncmp`, `str2str.c` lines 191-199), so `serialx://` is serial. This parser
-//!   compares the whole scheme before `://`.
-//! - KD-P4: C takes the baud rate from the list of its platform (`stream.c` lines
-//!   352-355 Windows, 363-365 macOS, 370-373 Linux). This parser takes the 13 values of
-//!   the Linux list (300 to 921600) on every platform; a rate that the system refuses
-//!   fails at open (C on macOS lists only up to 230400, `stream.c` lines 363-365).
-//! - KD-P5: C on Unix sets 7 data bits for 7 and 8 for every other value
-//!   (`stream.c` line 480). This parser takes 5 to 8 and sets that size (C on Windows
-//!   takes them from `BuildCommDCB`, lines 424-425). C on Unix reads parity `O` and
-//!   `E` and takes every other letter as none (line 481), and stop bits 2 or else 1
-//!   (line 482). This parser takes `N`, `O` and `E` (either case), and 1 or 2; other
-//!   values are errors.
-//! - KD-P6: C cuts the user, password and mountpoint to 255 bytes (`%.255s`,
-//!   `stream.c` lines 991, 996, 998), the string to 255 bytes (`NTRIP_MAXSTR-1`, line
-//!   989), and the port and the address to 255 bytes (lines 1003, 1005). This parser
+//! - KD-P3: RTKLIB-EX compares only the first 4 to 6 characters of the text with a
+//!   scheme, so `serialx://` is serial. This parser compares the whole scheme before
+//!   `://`.
+//! - KD-P4: RTKLIB-EX takes the baud rate from the list of its platform. This parser
+//!   takes the 13 values of the Linux list (300 to 921600) on every platform; a rate
+//!   that the system refuses fails at open (RTKLIB-EX on macOS lists only up to
+//!   230400).
+//! - KD-P5: RTKLIB-EX on Unix sets 7 data bits for 7 and 8 for every other value. This
+//!   parser takes 5 to 8 and sets that size (RTKLIB-EX on Windows takes them from
+//!   `BuildCommDCB`). RTKLIB-EX on Unix reads parity `O` and `E` and takes every other
+//!   letter as none, and stop bits 2 or else 1. This parser takes `N`, `O` and `E`
+//!   (either case), and 1 or 2; other values are errors.
+//! - KD-P6: RTKLIB-EX cuts the user, password and mountpoint to 255 bytes, the string
+//!   to 255 bytes, and the port and the address to 255 bytes. This parser
 //!   keeps the whole text.
-//! - KD-P7: C ignores a left-out or bad number of a `::` file option and an unknown
-//!   `::` option (`sscanf`, `stream.c` lines 705-711). This parser gives
-//!   [`Error::InvalidPathPart`]. `::P=` takes only 4 or 8.
-//! - KD-P8: C ignores a user, a password, a mountpoint and a string in `tcpsvr`,
-//!   `tcpcli`, `udpsvr` and `udpcli` (it passes NULL or does not read them), and a host
-//!   in `ntripc`. Plain socket fields give [`Error::InvalidPathPart`]. Rust caster
-//!   URLs accept optional numeric IPv4 bind host; omitted host means all IPv4
-//!   interfaces, `127.0.0.1` local only. C ignores it (`stream.c:1893`, 1905).
-//!   Hostname/IPv6 caster host gives `InvalidPathPart`. See [`crate::ntrip`].
-//!   C also ignores UDP input host (`stream.c` lines 2201 and 2208) and binds every
-//!   IPv4 interface (line 2164). Rust accepts numeric IPv4 input host; omitted host
-//!   means every IPv4 interface. A hostname or IPv6 there gives `InvalidPathPart`.
-//!   C `tcpsvr` binds to a host that the text gives (`stream.c` lines 1180-1190). A
-//!   host in a `tcpsvr` text gives [`Error::InvalidPathPart`]; [`StreamPath::TcpServer`]
-//!   has no host, so its server listens on every address. C needs a port for `tcpsvr`,
-//!   `tcpcli`, `udpsvr` and `udpcli` (lines 1239, 1472, 2203, 2263), and the help line
-//!   72 shows it as optional for `tcpcli`; this parser requires it and gives
-//!   [`Error::InvalidPort`] for an empty port. C needs a mountpoint for `ntripc` (line
-//!   1896); so does this parser.
-//! - KD-P9: a serial text has a field left out between two colons (`port::8`): C
-//!   stops reading at the empty field and keeps the defaults of the rest; this parser
-//!   takes the default for that field only and reads the next ones.
-//! - KD-P10: a file text with an empty path and options (`::T`, `file://::x2`): C uses
-//!   standard input or output (`stream.c` lines 607-611; the path is cut at the first
-//!   `::`, line 719) and opens no tag file. This parser gives
-//!   [`Error::InvalidPathPart`]. An empty file text with no option (`file://`) is
-//!   [`StreamPath::Stdio`], as in C.
-//! - KD-P11: C reads a number with `sscanf %d` (`stream.c` lines 388, 1239, 1472, 2203,
-//!   2263): it takes leading blanks and a sign, stops at the first byte that is not a
-//!   digit (`80x` is 80; a serial text then keeps the defaults of the next fields), and
-//!   gives a port of 0 or above 65535 to the socket call. This parser takes only ASCII
-//!   digits for a port, a baud rate, data bits and stop bits; a port is 1 to 65535
-//!   ([`Error::InvalidPort`]); a serial value outside its list gives
-//!   [`Error::InvalidSerialSetting`].
+//! - KD-P7: RTKLIB-EX ignores a left-out or bad number of a `::` file option and an
+//!   unknown `::` option. This parser gives [`Error::InvalidPathPart`]. `::P=` takes
+//!   only 4 or 8.
+//! - KD-P8: RTKLIB-EX ignores a user, a password, a mountpoint and a string in
+//!   `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli` (it passes NULL or does not read them),
+//!   and a host in `ntripc`. Plain socket fields give [`Error::InvalidPathPart`]. Rust
+//!   caster URLs accept optional numeric IPv4 bind host; omitted host means all IPv4
+//!   interfaces, `127.0.0.1` local only. RTKLIB-EX ignores it. Hostname/IPv6 caster
+//!   host gives `InvalidPathPart`. See [`crate::ntrip`]. RTKLIB-EX also ignores UDP
+//!   input host and binds every IPv4 interface. Rust accepts numeric IPv4 input host;
+//!   omitted host means every IPv4 interface. A hostname or IPv6 there gives
+//!   `InvalidPathPart`. RTKLIB-EX binds a TCP server to a host that the text gives. A
+//!   host in a `tcpsvr` text gives [`Error::InvalidPathPart`];
+//!   [`StreamPath::TcpServer`] has no host, so its server listens on every address.
+//!   RTKLIB-EX needs a port for `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli`, and its
+//!   help line of `tcpcli` shows it as optional; this parser requires it and gives
+//!   [`Error::InvalidPort`] for an empty port. RTKLIB-EX needs a mountpoint for
+//!   `ntripc`; so does this parser.
+//! - KD-P9: a serial text has a field left out between two colons (`port::8`):
+//!   RTKLIB-EX stops reading at the empty field and keeps the defaults of the rest;
+//!   this parser takes the default for that field only and reads the next ones.
+//! - KD-P10: a file text with an empty path and options (`::T`, `file://::x2`):
+//!   RTKLIB-EX uses standard input or output (the path is cut at the first `::`) and
+//!   opens no tag file. This parser gives [`Error::InvalidPathPart`]. An empty file
+//!   text with no option (`file://`) is [`StreamPath::Stdio`], as in RTKLIB-EX.
+//! - KD-P11: RTKLIB-EX reads a number as an integer scan: it takes leading blanks and
+//!   a sign, stops at the first byte that is not a digit (`80x` is 80; a serial text
+//!   then keeps the defaults of the next fields), and gives a port of 0 or above 65535
+//!   to the socket call. This parser takes only ASCII digits for a port, a baud rate,
+//!   data bits and stop bits; a port is 1 to 65535 ([`Error::InvalidPort`]); a serial
+//!   value outside its list gives [`Error::InvalidSerialSetting`].
 
 use std::fmt;
 use std::net::Ipv4Addr;
@@ -91,27 +84,25 @@ use std::net::Ipv4Addr;
 use crate::Error;
 use crate::serial::{FlowControl, Parity, SerialSettings, char_size, stop_bits};
 
-/// Default baud rate of a serial text (`src/stream.c` line 349, `brate=115200`).
+/// Default baud rate of a serial text (RTKLIB-EX value).
 const DEFAULT_SERIAL_BAUD_RATE: u32 = 115_200;
 
-/// Baud rates of a serial text: the list `br` of Linux and Windows (`src/stream.c`
-/// lines 370-373 and 352-355).
+/// Baud rates of a serial text: the list of Linux and Windows of RTKLIB-EX.
 pub(crate) const SERIAL_BAUD_RATES: [u32; 13] = [
     300, 600, 1200, 2400, 4800, 9600, 19_200, 38_400, 57_600, 115_200, 230_400, 460_800, 921_600,
 ];
 
-/// Text of the flow control field that switches RTS and CTS on (`src/stream.c` lines
-/// 432 and 483).
+/// Text of the flow control field that switches RTS and CTS on.
 const FLOW_CONTROL_RTS: &str = "rts";
 
-/// Default value of `::P=` of a file (`size_fpos=4`, `src/stream.c` line 698).
+/// Default value of `::P=` of a file (RTKLIB-EX value).
 const DEFAULT_TAG_POSITION_BYTES: u8 = 4;
 
-/// Default replay speed of a file (`speed=1.0`, `src/stream.c` line 696).
+/// Default replay speed of a file (RTKLIB-EX value).
 const DEFAULT_FILE_SPEED: f64 = 1.0;
 
-/// Format names after `#` (`app/consapp/str2str/str2str.c` lines 155-170; `#cnav` of
-/// line 159 is under `RTK_DISABLED`, so it is not here).
+/// Format names after `#` (the names of `str2str` of RTKLIB-EX; its name `#cnav` is
+/// disabled there, so it is not here).
 const FORMAT_NAMES: [(&str, StreamFormat); 13] = [
     ("rtcm2", StreamFormat::Rtcm2),
     ("rtcm3", StreamFormat::Rtcm3),
@@ -130,9 +121,8 @@ const FORMAT_NAMES: [(&str, StreamFormat); 13] = [
 
 /// A stream of a stream text, with the parts of its text.
 ///
-/// The default port of an NTRIP stream (C `NTRIP_CLI_PORT` 2101 and `NTRIP_SVR_PORT`
-/// 80, `src/stream.c` lines 109-110) is applied when the stream opens, so a left-out
-/// port is `None`.
+/// The default port of an NTRIP stream (2101 for a client, 80 for a source, RTKLIB-EX
+/// values) is applied when the stream opens, so a left-out port is `None`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum StreamPath {
@@ -182,7 +172,7 @@ pub enum StreamPath {
     Stdio,
 }
 
-/// Parts of an NTRIP stream text (`src/stream.c` lines 970-1006).
+/// Parts of an NTRIP stream text.
 ///
 /// Made by [`parse_stream`]. The `Debug` text has no password.
 #[non_exhaustive]
@@ -196,10 +186,10 @@ pub struct NtripPath {
     pub host: String,
     /// Port, `None` when left out.
     pub port: Option<u16>,
-    /// Port text as typed (for example `02101`), empty when left out. C writes this
-    /// text into the caster URL of a request through a proxy (`src/stream.c` lines 1792
-    /// and 1796), so a client request keeps it. It is not checked against `port`: a
-    /// caller that changes `port` changes this text too.
+    /// Port text as typed (for example `02101`), empty when left out. RTKLIB-EX writes
+    /// this text into the caster URL of a request through a proxy, so a client request
+    /// keeps it. It is not checked against `port`: a caller that changes `port`
+    /// changes this text too.
     pub port_text: String,
     /// Mountpoint, empty when left out.
     pub mountpoint: String,
@@ -222,7 +212,7 @@ impl fmt::Debug for NtripPath {
     }
 }
 
-/// Parts of a file stream text (`openfile`, `src/stream.c` lines 705-713).
+/// Parts of a file stream text.
 ///
 /// Made by [`parse_stream`] and [`parse_file_path`].
 #[non_exhaustive]
@@ -243,7 +233,7 @@ pub struct FilePath {
     pub tag_position_bytes: u8,
 }
 
-/// Format of a stream (the name after `#`, `str2str.c` lines 155-170).
+/// Format of a stream (the name after `#`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamFormat {
@@ -311,7 +301,7 @@ impl fmt::Display for Direction {
 /// - [`Error::InvalidPort`]: a port is not a number from 1 to 65535, or is left out
 ///   where it is needed.
 /// - [`Error::InvalidSerialSetting`]: a serial rate, size, parity, stop bits or flow
-///   control value is outside the C values.
+///   control value is outside the values of RTKLIB-EX.
 /// - [`Error::UnknownFormat`]: the text after the last `#` is ASCII letters and digits
 ///   and not a format name (KD-P2).
 /// - [`Error::SerialTcpPort`]: a serial text has `#port`.
@@ -344,9 +334,9 @@ pub fn parse_stream(
     Ok((path, format))
 }
 
-/// Splits the format name after the last `#` (C `decodefmt`, `str2str.c` lines
-/// 148-174). A name that is empty or has a byte that is not an ASCII letter or digit
-/// stays in the path, as C keeps an unknown name (line 171; known difference KD-P2).
+/// Splits the format name after the last `#`. A name that is empty or has a byte that is
+/// not an ASCII letter or digit stays in the path, as RTKLIB-EX keeps an unknown name
+/// (known difference KD-P2).
 fn split_format(text: &str) -> Result<(&str, Option<StreamFormat>), Error> {
     let Some(index) = text.rfind('#') else {
         return Ok((text, None));
@@ -366,7 +356,7 @@ fn split_format(text: &str) -> Result<(&str, Option<StreamFormat>), Error> {
     Err(Error::UnknownFormat(name.to_owned()))
 }
 
-/// Parses the text without the format (C `decodepath`, `str2str.c` lines 176-206).
+/// Parses the text without the format.
 fn parse_body(body: &str) -> Result<StreamPath, Error> {
     if body.is_empty() {
         return Ok(StreamPath::Stdio);
@@ -401,15 +391,14 @@ fn parse_body(body: &str) -> Result<StreamPath, Error> {
         "ntrip" => Ok(StreamPath::NtripClient(ntrip_path(rest, true, false)?)),
         "ntrips" => Ok(StreamPath::NtripServer(ntrip_path(rest, true, false)?)),
         "ntripc" => Ok(StreamPath::NtripCaster(ntrip_path(rest, false, true)?)),
-        // `file://` with nothing behind it: standard input or output (`str2str.c` lines
-        // 197 and 204; `src/stream.c` lines 607-611).
+        // `file://` with nothing behind it: standard input or output.
         "file" if rest.is_empty() => Ok(StreamPath::Stdio),
         "file" => Ok(StreamPath::File(parse_file(rest)?)),
         other => Err(Error::UnknownScheme(alphanumeric_or_empty(other))),
     }
 }
 
-/// Checks the direction (help of `str2str.c` lines 74-77).
+/// Checks the direction (as the help of `str2str` says).
 fn check_direction(path: &StreamPath, direction: Direction) -> Result<(), Error> {
     let (scheme, allowed) = match path {
         StreamPath::NtripServer(_) => ("ntrips", Direction::Output),
@@ -473,11 +462,10 @@ struct TcpParts<'a> {
     extra: &'a str,
 }
 
-/// Splits `[user[:passwd]@]addr[:port][/mntpnt[:str]]` as C `decodetcppath`
-/// (`src/stream.c` lines 970-1006): the last `@` ends the user part (and its first `:`
-/// splits the user and the password), the first `/` behind it starts the mountpoint,
-/// the first `:` behind that `/` starts the string, the first `:` of the rest splits
-/// the host and the port.
+/// Splits `[user[:passwd]@]addr[:port][/mntpnt[:str]]` as RTKLIB-EX does: the last `@`
+/// ends the user part (and its first `:` splits the user and the password), the first
+/// `/` behind it starts the mountpoint, the first `:` behind that `/` starts the
+/// string, the first `:` of the rest splits the host and the port.
 fn split_tcp_path(path: &str) -> TcpParts<'_> {
     let at_start = path.rfind('@').unwrap_or(0);
     let mut head = path;
@@ -519,8 +507,7 @@ fn split_tcp_path(path: &str) -> TcpParts<'_> {
 /// Path of `tcpsvr`, `tcpcli` and `udpcli`: `[addr]:port`. A TCP server has no
 /// host; a client needs one. Gives the host and the port.
 ///
-/// Also reads the NTRIP proxy text, as C `opentcpcli` does (`src/stream.c` lines 1471,
-/// 1797-1800; KD-NC4 of [`crate::ntrip`]).
+/// Also reads the NTRIP proxy text, as RTKLIB-EX does (KD-NC4 of [`crate::ntrip`]).
 pub(crate) fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Error> {
     let parts = plain_parts(text)?;
     // The part name is enough: the host is empty, or a host where none is allowed;
@@ -548,8 +535,7 @@ fn plain_parts(text: &str) -> Result<TcpParts<'_>, Error> {
 }
 
 /// The part of a TCP or NTRIP text after its last `@`, the whole text when it has none:
-/// the user and the password stand before that `@` (C `decodetcppath`, `src/stream.c`
-/// lines 985 and 993-1000). For `Debug` texts of a proxy.
+/// the user and the password stand before that `@`. For `Debug` texts of a proxy.
 pub(crate) fn without_user_part(text: &str) -> &str {
     text.rfind('@').map_or(text, |at| &text[at + 1..])
 }
@@ -608,11 +594,10 @@ fn setting_error(setting: &'static str, value: &str) -> Error {
     }
 }
 
-/// Parses `port[:brate[:bsize[:parity[:stopb[:fctr]]]]]` (`src/stream.c` lines
-/// 386-403). An empty field takes the default value (known difference KD-P9).
+/// Parses `port[:brate[:bsize[:parity[:stopb[:fctr]]]]]`. An empty field takes the
+/// default value (known difference KD-P9).
 fn parse_serial(text: &str) -> Result<StreamPath, Error> {
-    // C reads the TCP port at the first `#` (`src/stream.c` lines 392-393); not
-    // supported.
+    // RTKLIB-EX reads the TCP port at the first `#`; not supported.
     if let Some((_, tcp_port)) = text.split_once('#') {
         return Err(Error::SerialTcpPort(digits_or_empty(tcp_port)));
     }
@@ -664,8 +649,8 @@ fn parse_serial(text: &str) -> Result<StreamPath, Error> {
     })
 }
 
-/// Parses the text of a file stream that has no scheme and no format, as C passes a
-/// `-log` text to `stropen(STR_FILE)` (`src/streamsvr.c` lines 699-700):
+/// Parses the text of a file stream that has no scheme and no format, as RTKLIB-EX
+/// passes a `-log` text to a file stream:
 /// `path[::T][::+start][::xspeed][::S=swap][::P={4|8}]`. A `#` and `file://` stay part
 /// of the file name. The caller treats an empty `-log` text as no log.
 ///
@@ -690,8 +675,8 @@ pub fn parse_file_path(text: &str) -> Result<FilePath, Error> {
     parse_file(text)
 }
 
-/// Parses `path[::T][::+start][::xspeed][::S=swap][::P={4|8}]` (`src/stream.c` lines
-/// 705-713). A later option of the same kind wins, as in C.
+/// Parses `path[::T][::+start][::xspeed][::S=swap][::P={4|8}]`. A later option of the
+/// same kind wins, as in RTKLIB-EX.
 fn parse_file(text: &str) -> Result<FilePath, Error> {
     let (path, options) = match text.split_once("::") {
         Some((path, options)) => (path, Some(options)),

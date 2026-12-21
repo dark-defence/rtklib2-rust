@@ -19,11 +19,11 @@
 //!
 //! - KD-UDP1: on Apple targets, output raises its system send buffer to the stream
 //!   buffer size when the current value is smaller; it never lowers it. Other
-//!   system buffer sizes keep their defaults. C requests both sizes from its
-//!   stream buffer (`genudp`, `src/stream.c` lines 2154-2157).
-//! - KD-UDP2: no `SO_REUSEADDR`. The recorded C build enables it (`src/stream.c`
-//!   lines 2165-2167); std UDP bind has no portable setter. One listener owns its
-//!   address; another program's socket options are outside this rule.
+//!   system buffer sizes keep their defaults. RTKLIB-EX requests both sizes from its
+//!   stream buffer.
+//! - KD-UDP2: no `SO_REUSEADDR`. The recorded C build enables it; std UDP bind
+//!   has no portable setter. One listener owns its address; another program's
+//!   socket options are outside this rule.
 //! - KD-UDP3: output waits at most one stream-timeout budget per whole packet, 10 s
 //!   for `None` or 0. Unsent packets may retry before that deadline; accepted
 //!   packets never retry. Apple send `ENOBUFS` also retries within that budget
@@ -32,15 +32,14 @@
 //!   Stream server counts the whole packet once in `dropped` and continues, also
 //!   for file input. Startup empty packet expiry loses zero payload bytes. Stop
 //!   keeps the in-flight packet's original deadline, separate from queue write-out
-//!   time. C `sendto` can wait without limit (`src/stream.c` lines 2149-2189 and
-//!   2279-2285). No measured kernel-pressure timing bound is claimed.
-//! - KD-UDP4: empty packet read gives 0, and an empty read buffer consumes nothing.
-//!   C maps zero receive to -1 (`src/stream.c` lines 2231-2232). Nontransient I/O
-//!   errors and oversized writes are typed and sticky with Error state; C returns
-//!   native failure and keeps state 2 (lines 2144, 2235-2237 and 2279-2290).
-//!   Buffer read/setup or broadcast setup failure stops open; C continues after
-//!   failed buffer or broadcast options (lines 2154-2157 and 2177-2182).
-//!   Error text comes from std.
+//!   time. RTKLIB-EX can wait without limit in its send call. No measured
+//!   kernel-pressure timing bound is claimed.
+//! - KD-UDP4: empty packet read gives 0, and an empty read buffer consumes
+//!   nothing. RTKLIB-EX maps zero receive to -1. Nontransient I/O errors and
+//!   oversized writes are typed and sticky with Error state; RTKLIB-EX returns
+//!   native failure and keeps state 2. Buffer read/setup or broadcast setup
+//!   failure stops open; RTKLIB-EX continues after failed buffer or broadcast
+//!   options. Error text comes from std.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
@@ -156,7 +155,6 @@ impl Status {
 /// A nonblocking IPv4 datagram input. `write` always gives `Ok(0)`.
 /// Parsed paths use their bind address (KD-P8 of [`crate::path`]).
 ///
-/// Port of `openudpsvr` and `readudpsvr` (`src/stream.c` lines 2194 and 2219).
 /// Drop closes the socket. Known differences: KD-UDP1, KD-UDP2 and KD-UDP4 in
 /// [module documentation](self).
 #[derive(Debug)]
@@ -229,7 +227,6 @@ impl ByteStream for UdpServerStream {
 
 /// A nonblocking IPv4 datagram output. `read` always gives `Ok(0)`.
 ///
-/// Port of `openudpcli` and `writeudpcli` (`src/stream.c` lines 2254 and 2279).
 /// Name lookup happens once at open, with no time limit, choosing first IPv4.
 /// Each write sends one complete packet within `options.timeout`; `None` or 0
 /// gives 10 s. No split, resend after acceptance, reconnect or inactivity close.
@@ -247,7 +244,7 @@ pub struct UdpClientStream {
     status: Status,
 }
 
-/// First IPv4 address, as C `gethostbyname` (`src/stream.c` lines 2183-2189).
+/// First IPv4 address, as RTKLIB-EX takes it.
 fn first_ipv4(addresses: &[SocketAddr]) -> io::Result<SocketAddrV4> {
     addresses
         .iter()
@@ -273,12 +270,12 @@ fn client_bind_address(destination: SocketAddrV4) -> SocketAddrV4 {
     SocketAddrV4::new(address, 0)
 }
 
-/// Broadcast follows original host text exactly (C `src/stream.c` lines 2177-2182).
+/// Broadcast follows original host text exactly, as in RTKLIB-EX.
 fn set_broadcast(socket: &UdpSocket, host: &str) -> io::Result<()> {
     socket.set_broadcast(host == "255.255.255.255")
 }
 
-/// Apple output needs room for a complete block (C `src/stream.c` lines 2154-2157).
+/// Apple output needs room for a complete block (as in RTKLIB-EX).
 /// Keep an existing larger buffer; rustix checks requests that exceed native int.
 #[cfg(target_vendor = "apple")]
 fn raise_send_buffer(socket: &UdpSocket, requested: usize) -> io::Result<()> {
@@ -290,13 +287,13 @@ fn raise_send_buffer(socket: &UdpSocket, requested: usize) -> io::Result<()> {
 }
 
 impl UdpClientStream {
-    /// Resolves `host` now, binds an ephemeral port and enables broadcast only for
-    /// exact text `255.255.255.255` (C `src/stream.c` lines 2177-2189).
-    /// Resolved loopback IPv4 binds `127.0.0.1:0`; other destinations bind
-    /// `0.0.0.0:0`. Direct construction uses timeout as supplied; call
-    /// [`StreamOptions::checked`] explicitly to apply its minimums.
-    /// Apple send buffer is raised to `options.buffer_size` only when smaller;
-    /// direct 0 leaves it alone. Required buffer getter/setter errors abort open.
+    /// Resolves `host` now, binds an ephemeral port and enables broadcast only
+    /// for exact text `255.255.255.255` (as in RTKLIB-EX). Resolved loopback IPv4
+    /// binds `127.0.0.1:0`; other destinations bind `0.0.0.0:0`. Direct
+    /// construction uses timeout as supplied; call [`StreamOptions::checked`]
+    /// explicitly to apply its minimums. Apple send buffer is raised to
+    /// `options.buffer_size` only when smaller; direct 0 leaves it alone.
+    /// Required buffer getter/setter errors abort open.
     ///
     /// # Errors
     ///
@@ -408,10 +405,13 @@ mod tests {
         errors
     }
 
-    // C str2str opts[3] (`app/consapp/str2str/str2str.c` line 295).
+    // The block size of `str2str` of RTKLIB-EX.
     #[cfg(target_vendor = "apple")]
     const DEFAULT_BLOCK_SIZE: usize = 32_768;
 
+    // Checks known difference KD-UDP1 of `rtklib2_stream::udp`: the send buffer
+    // is raised when it is smaller than needed and never lowered. This is the
+    // rule of rtklib2.
     #[cfg(target_vendor = "apple")]
     #[test]
     fn udp_apple_send_buffer_raises_only_when_needed() {
@@ -429,6 +429,8 @@ mod tests {
         }
     }
 
+    // A failed buffer setup stops the open: known difference KD-UDP4 of the module
+    // documentation of `crate::udp`, the rule of rtklib2.
     #[cfg(target_vendor = "apple")]
     #[test]
     fn udp_apple_buffer_size_overflow_is_open_error() {
@@ -531,6 +533,8 @@ mod tests {
     }
 
     // Expected rule: one complete packet may recover within one fixed budget.
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: the
+    // wait of one budget per packet is the rule of rtklib2.
     #[test]
     fn udp_output_recovers_before_deadline() {
         for payload in [b"whole packet".as_slice(), b""] {
@@ -550,6 +554,9 @@ mod tests {
         }
     }
 
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`:
+    // expiry gives 0, the message `write timeout` and no `Error` state. This is
+    // the rule of rtklib2.
     #[test]
     fn udp_output_deadline_boundary() {
         for offset in [Duration::ZERO, Duration::from_nanos(1)] {
@@ -596,6 +603,9 @@ mod tests {
         assert_eq!(script.attempts.borrow().len(), 1);
     }
 
+    // A packet that the socket accepts is sent once, as in RTKLIB-EX. A short send is
+    // a typed error with the state `Error`: known difference KD-UDP4 of the module
+    // documentation of `crate::udp`; RTKLIB-EX gives the count and keeps the state.
     #[test]
     fn udp_output_success_is_final() {
         for payload in [b"one packet".as_slice(), b""] {
@@ -619,6 +629,8 @@ mod tests {
         assert_eq!(status.state(), StreamState::Error);
     }
 
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: the
+    // rule of rtklib2.
     #[test]
     fn udp_output_expiry_keeps_next_packet_usable() {
         for first in [b"lost packet".as_slice(), b""] {
@@ -641,6 +653,8 @@ mod tests {
         }
     }
 
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: the
+    // retry on Apple `ENOBUFS` is the rule of rtklib2.
     #[cfg(target_vendor = "apple")]
     #[test]
     fn udp_apple_enobufs_is_only_output_transient() {
@@ -653,6 +667,8 @@ mod tests {
         assert!(!output_can_retry(&io::Error::other("fatal UDP send")));
     }
 
+    // Known difference KD-UDP4 of the module documentation of `crate::udp`: a
+    // nontransient error is typed and sticky. This is the rule of rtklib2.
     #[test]
     fn udp_fatal_errors_keep_first_failure_without_more_io() {
         for kind in [io::ErrorKind::BrokenPipe, io::ErrorKind::PermissionDenied] {
@@ -736,6 +752,8 @@ mod tests {
         ));
     }
 
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: the
+    // wait limit is the rule of rtklib2.
     #[test]
     fn udp_output_wait_limit_uses_stream_options() {
         let mut options = StreamOptions::default();

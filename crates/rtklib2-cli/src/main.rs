@@ -43,8 +43,8 @@ fn main() -> ExitCode {
         match arg.into_string() {
             Ok(text) => args.push(text),
             Err(arg) => {
-                // C takes the bytes as they are; a lossy text would name another file
-                // (KD-CL1 of `str2str.rs`).
+                // RTKLIB-EX takes the bytes as they are; a lossy text would name
+                // another file (KD-CL1 of `str2str.rs`).
                 say(&format!(
                     "argument is not UTF-8 text: {}",
                     arg.to_string_lossy()

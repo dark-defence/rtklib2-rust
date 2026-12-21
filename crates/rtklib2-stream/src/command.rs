@@ -1,30 +1,28 @@
 //! Receiver command files: start, stop and periodic sections.
 //!
-//! C source: `readcmd` in `app/consapp/str2str/str2str.c` lines 208-247,
-//! `strsendcmd` in `src/stream.c` lines 3245-3292, and `periodic_cmd` in
-//! `src/streamsvr.c` lines 457-484. Text writes append CR LF. HEX writes raw bytes.
-//! WAIT caps at 3000 ms. BRATE changes the host port, then waits 500 ms, also on
-//! nonserial streams. No receiver reply is decoded or awaited.
+//! The command file and its sections are those of `str2str` of RTKLIB-EX (its
+//! command reader, its command sender and its periodic command). Text writes
+//! append CR LF. HEX writes raw bytes. WAIT caps at 3000 ms. BRATE changes the
+//! host port, then waits 500 ms, also on nonserial streams. No receiver reply is
+//! decoded or awaited.
 //!
 //! # Known differences from C
 //!
 //! - KD-CM1: unsupported escapes, malformed numbers and incomplete hex words fail
-//!   before sending a selected section. C ignores unknown escapes, generates UBX,
-//!   STQ and NVS commands, and accepts numeric prefixes (`src/stream.c` lines
-//!   3215 and 3263-3283). WAIT 0 takes no time; C on Windows sleeps 1 ms
-//!   (`src/rtkcmn.c` lines 2072-2075).
+//!   before sending a selected section. RTKLIB-EX ignores unknown escapes, generates
+//!   UBX, STQ and NVS commands, and accepts numeric prefixes. WAIT 0 takes no time;
+//!   RTKLIB-EX on Windows sleeps 1 ms.
 //! - KD-CM2: a column-zero `@` separates sections even on the first line. CR-only
-//!   lines also separate sections. C starts `line_start` at zero and uses `fgets`
-//!   before sender splitting (`str2str.c` lines 216-230); a short CR-only file on
-//!   POSIX can therefore send an inner `@` as text. LF, CRLF and CR CR LF work here.
+//!   lines also separate sections. RTKLIB-EX starts its line start flag at zero
+//!   and reads lines with a line reader before sender splitting; a short CR-only
+//!   file on POSIX can therefore send an inner `@` as text. LF, CRLF and CR CR LF
+//!   work here.
 //! - KD-CM3: serial baud changes apply in place, keeping frame, flow and timeouts,
-//!   with no buffer discard. C closes and opens the port (`src/stream.c` lines
-//!   3220-3237).
+//!   with no buffer discard. RTKLIB-EX closes and opens the port.
 //! - KD-CM4: oversized sections, lines and HEX lists fail instead of sending a
-//!   truncated prefix or overflowing C buffers: 4095 bytes per section, 1021 bytes
-//!   per text payload, 1023 bytes per escape or periodic line, 256 HEX bytes
-//!   (`str2str.c` lines 234-244; `src/rtklib.h` line 297; `src/stream.c` lines
-//!   3203-3215, 3247-3256 and 3287; `src/streamsvr.c` lines 460-465).
+//!   truncated prefix or overflowing the buffers of RTKLIB-EX: 4095 bytes per
+//!   section, 1021 bytes per text payload, 1023 bytes per escape or periodic
+//!   line, 256 HEX bytes.
 
 use std::time::Duration;
 
@@ -83,7 +81,7 @@ pub struct CommandReport {
     pub error: Option<Error>,
 }
 
-// C buffer sizes, defaults and pauses: source cites in module doc.
+// Buffer sizes, defaults and pauses of RTKLIB-EX (see the module doc).
 pub(crate) const MAX_TEXT: usize = 1021;
 const MAX_LINE: usize = 1023;
 const MAX_SECTION: usize = 4095;
@@ -443,7 +441,7 @@ mod tests {
 
     #[test]
     fn command_sections_newlines_comments_and_physical_lines() {
-        // Portable grammar, including KD-CM2; CR-only is no C file oracle.
+        // Portable grammar, including KD-CM2; CR-only has no RTKLIB-EX file oracle.
         for newline in ["\n", "\r", "\r\n", "\r\r\n"] {
             let text = [
                 "# comment",
@@ -483,9 +481,12 @@ mod tests {
         );
     }
 
+    // A malformed or too large number is an error: known difference KD-CM1 of the
+    // module documentation of `crate::command`, the rule of rtklib2.
     #[test]
     fn command_wait_baud_hex_and_period_source_values() {
-        // C defaults/caps: stream.c 3263-3271; HEX low-byte cast: 3215.
+        // Defaults and caps of RTKLIB-EX (source, read); HEX takes the low byte of a
+        // larger value.
         let parsed = parse_command_file("!WAIT\n!WAIT200\n!WAIT 3001\n!BRATE\n!BRATE9600\n!HEX 00 01 7f 80 ff 0x100 0X1ff 0100 000000ff").unwrap();
         assert_eq!(
             parsed.start,
@@ -517,6 +518,9 @@ mod tests {
         assert!(parse_command_file("@\n@\nP# 2147483648").is_err());
     }
 
+    // Checks known difference KD-CM1 of `rtklib2_stream::command`: an unsupported
+    // escape or a malformed number is an error before any send. RTKLIB-EX ignores
+    // unknown escapes and accepts numeric prefixes. This is the rule of rtklib2.
     #[test]
     fn command_invalid_escapes_tokens_and_numbers_hide_payload() {
         for text in [
@@ -550,6 +554,9 @@ mod tests {
         );
     }
 
+    // Known difference KD-CM4 of the module documentation of `crate::command`: a
+    // section, a line or a HEX list over its limit is an error. This is the rule
+    // of rtklib2.
     #[test]
     fn command_safe_limits_before_any_action() {
         assert!(parse_command_file(&"x".repeat(MAX_TEXT)).is_ok());
@@ -574,6 +581,8 @@ mod tests {
         }
     }
 
+    // The baud change in place is known difference KD-CM3 of the module
+    // documentation of `crate::command`: rule of rtklib2.
     #[test]
     fn command_sender_exact_writes_waits_baud_and_literal_text() {
         let mut writer = Writer::default();
@@ -607,6 +616,8 @@ mod tests {
         assert!(report.error.is_none());
     }
 
+    // The counts of written and dropped bytes of a report are the rule of this
+    // crate.
     #[test]
     fn command_short_native_error_and_cancel_end_batch_once() {
         let commands = [Command::Text("A".into()), Command::Hex(vec![2, 3])];
@@ -632,7 +643,7 @@ mod tests {
 
     #[test]
     fn command_periodic_c_phase_rule_and_overflow() {
-        // Source arithmetic, streamsvr.c 479 and 542, not stored C timing output.
+        // Arithmetic of the RTKLIB-EX source (read), not stored C timing output.
         let phases: Vec<_> = (0..=200)
             .filter(|phase| due(*phase, 10, DEFAULT_PERIOD))
             .collect();

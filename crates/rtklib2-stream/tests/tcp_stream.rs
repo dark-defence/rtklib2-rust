@@ -1,12 +1,14 @@
 //! Loopback tests of the TCP server and client streams. The test peers are sockets
 //! of the test on `127.0.0.1` port 0. No test talks to another host.
 //!
-//! Expected values come from the C behaviours in `src/stream.c` lines 1289-1390 for the
-//! server and 1431-1560 for the client and, where the port differs from C, from the
-//! known differences of `rtklib2_stream::tcp` (for example KD-TC4, a stuck client, and
-//! KD-TC8, the state `Waiting`). Timing: every lower bound is measured from an instant
-//! taken before the call that starts the wait, so a slow runner cannot break it. Waits
-//! end at the first moment that the thing happens and fail only after `TIMEOUT`.
+//! Expected values come from the TCP server and client behaviours of RTKLIB-EX
+//! (source, read) and, where the port differs from it, from the known differences of
+//! `rtklib2_stream::tcp`.
+//!
+//! Known differences: KD-TC8 (the state `Waiting`) and KD-TC4 (a stuck client), for
+//! example. Timing: every lower bound is measured from an instant taken before the
+//! call that starts the wait, so a slow runner cannot break it. Waits end at the
+//! first moment that the thing happens and fail only after `TIMEOUT`.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -60,6 +62,10 @@ fn read_while(
 }
 
 /// Connect, bytes in order both ways, the end of the peer, a new connection.
+/// The state `Waiting` at the call that sees the end is known difference KD-TC8 of
+/// `rtklib2_stream::tcp`: rule of rtklib2. The state `Waiting` right after the open
+/// differs too: RTKLIB-EX has 0 until the first read or write makes a socket. The
+/// other values are those of RTKLIB-EX.
 #[test]
 fn client_reads_writes_and_connects_again_after_the_peer_closed() {
     let (listener, address) = listener();
@@ -103,7 +109,9 @@ fn client_reads_writes_and_connects_again_after_the_peer_closed() {
 }
 
 /// A connection with no data for the timeout is closed (message `timeout`) and made
-/// again after the reconnect interval (C `waittcpcli` lines 1505-1510).
+/// again after the reconnect interval (RTKLIB-EX source, read). The state `Waiting`
+/// after the close is known difference KD-TC8 of `rtklib2_stream::tcp`: RTKLIB-EX has
+/// the state 0 until a later call makes a socket. Rule of rtklib2.
 #[test]
 fn client_connects_again_after_inactivity() {
     const INACTIVE: Duration = Duration::from_millis(300);
@@ -166,7 +174,7 @@ fn stays_on_one_connection(mut step: impl FnMut(&mut TcpClientStream, &mut TcpSt
     panic!("every run had a gap of half the timeout or more: {stalls:?}");
 }
 
-/// A write counts as activity (C `writetcpcli` line 1556). The client writes and
+/// A write counts as activity (RTKLIB-EX source, read). The client writes and
 /// gets nothing.
 #[test]
 fn client_writes_count_as_activity() {
@@ -175,7 +183,7 @@ fn client_writes_count_as_activity() {
     });
 }
 
-/// A read of data counts as activity (C `readtcpcli` line 1535). The peer sends one
+/// A read of data counts as activity (RTKLIB-EX source, read). The peer sends one
 /// byte each step and the client reads it; the client writes nothing.
 #[test]
 fn client_reads_count_as_activity() {
@@ -188,9 +196,8 @@ fn client_reads_count_as_activity() {
 
 /// One case of the `Active` state. `setup` gives a stream that is connected and has
 /// moved no data, and its test peer. `act` moves data with one call. `state()` right
-/// after it is `Active`; after more than 200 ms with no data it is `Connected` (C
-/// `strstat` line 3035, `TINTACT` line 101; the time is noted at `strread` lines
-/// 2934-2936 and `strwrite` lines 2984-2986). The elapsed time is measured from before
+/// after it is `Active`; after more than 200 ms with no data it is `Connected` (rule
+/// of RTKLIB-EX, source read). The elapsed time is measured from before
 /// `act`, so when it is under 200 ms `Active` is sure and is asserted; else the run
 /// proves nothing and is made again (3 runs at most, then the panic text lists the
 /// times). The sleep of 250 ms is never shorter, so `Connected` is sure.
@@ -274,7 +281,8 @@ fn client_write_makes_the_state_active() {
 /// No listener gives `Ok(0)`, state `Waiting` and a message that starts with
 /// `connect error (`. A call takes at least the poll time (a sleep is never shorter;
 /// the measure starts before the call). No time of the connect is asserted (on
-/// Windows a refused connect may take long).
+/// Windows a refused connect may take long). The state `Waiting` after the failed
+/// connect differs: RTKLIB-EX has the state 0.
 #[test]
 fn client_without_listener_waits_and_says_why() {
     const POLL: Duration = Duration::from_millis(10);
@@ -310,7 +318,8 @@ fn client_with_no_timeout_stays_connected_without_data() {
 }
 
 /// `open_stream` makes a `tcpcli` stream that reads the bytes of the test listener
-/// in order.
+/// in order. The state `Waiting` right after the open differs from RTKLIB-EX, which has
+/// 0 until the first read or write makes a socket.
 #[test]
 fn open_stream_tcpcli_reads_the_bytes_of_the_peer() {
     let (listener, address) = listener();
@@ -350,7 +359,7 @@ fn receive(client: &mut TcpStream, count: usize) -> Vec<u8> {
 }
 
 /// Bytes of client A are read; written bytes reach A and B in order; after B closed,
-/// A still gets the bytes and no `Err` comes back (C `writetcpsvr` lines 1373-1389).
+/// A still gets the bytes and no `Err` comes back (RTKLIB-EX source, read).
 #[test]
 fn server_reads_one_client_and_writes_to_all() {
     let (mut server, address) = server(None);
@@ -384,8 +393,7 @@ fn server_reads_one_client_and_writes_to_all() {
 
 /// With 32 clients a 33rd connects and gets no byte of the next write; the 32 get it.
 /// After one of the 32 closed and the server saw it, the next write accepts the 33rd,
-/// which gets the bytes of that write and no `Err` came back (C `accsock` lines
-/// 1298-1304, `waittcpsvr` line 1332).
+/// which gets the bytes of that write and no `Err` came back (RTKLIB-EX source, read).
 #[test]
 fn server_keeps_32_clients_and_accepts_the_33rd_when_a_slot_is_free() {
     const CLIENTS: usize = 32;
@@ -434,7 +442,7 @@ impl Drop for StopOnDrop {
 /// timeout plus 2 s; the stuck client has a prefix of the pattern, whole blocks when
 /// it was not closed (KD-TC4). No assert says that the stuck client is closed: the
 /// system may take all bytes (read for Windows, not checked by a run), or the buffers
-/// may fill at a block end so that each later write skips it (as C `send_nb`). The
+/// may fill at a block end so that each later write skips it (as RTKLIB-EX sends). The
 /// upper bound of a call is the only wall-clock assert; it holds unless a runner
 /// stalls for 2 s.
 #[test]

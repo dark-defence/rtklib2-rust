@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use rtklib2_stream::path::{Direction, parse_stream};
 use rtklib2_stream::stream::{StreamOptions, StreamState, open_stream};
 
-/// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
+/// A stream is active this long after data moved (RTKLIB-EX value).
 const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
 
 /// Removes the file on drop, also when the test fails.
@@ -38,8 +38,8 @@ fn options_are_built_with_default_and_a_file_is_read() {
     let before = Instant::now();
     let count = stream.read(&mut buffer).expect("read");
     assert_eq!(&buffer[..count], &data[..]);
-    // Active up to 200 ms after the data (C `strstat`, `src/stream.c` line 3035); a
-    // runner that stalled longer may see `Connected`.
+    // Active up to 200 ms after the data (RTKLIB-EX rule); a runner that stalled
+    // longer may see `Connected`.
     let state = stream.state();
     let took = before.elapsed();
     if took <= ACTIVE_WINDOW {

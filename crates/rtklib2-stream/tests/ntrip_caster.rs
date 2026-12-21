@@ -1,7 +1,8 @@
 //! Public GET caster checks. Stored pinned-C requests are inputs, not response
 //! oracles. Opaque payload: public upstream UBX fixture. Literal response values
-//! follow C stream.c:113,119,1938-1946; failure/slot cases use synthetic peer events.
-//! Exact deadlines and native backpressure rules have deterministic unit checks.
+//! follow the caster answers of RTKLIB-EX (source, read); failure/slot cases use
+//! synthetic peer events. Exact deadlines and native backpressure rules have
+//! deterministic unit checks.
 
 use rtklib2_stream::Error;
 use rtklib2_stream::ntrip::{NtripCasterStream, NtripClient, NtripSettings};
@@ -80,6 +81,10 @@ fn body(peer: &mut TcpStream, expected: &[u8]) {
     assert_eq!(actual, expected);
 }
 
+// Checks the public construction and the factory of this crate: expected values
+// follow the documentation of the items, not RTKLIB-EX. The state `Waiting` right
+// after the open or the factory call differs: RTKLIB-EX has the state 0 until its
+// first call.
 #[test]
 fn ntripc_public_construction_and_factory() {
     fn send<T: Send>(_: &T) {}
@@ -119,6 +124,11 @@ fn ntripc_public_construction_and_factory() {
     panic!("factory bind collisions");
 }
 
+// Cases with CR, LF or NUL in the mountpoint or source table text are known
+// difference KD-CAS5 of the module documentation of `rtklib2_stream::ntrip`; the host
+// name case is KD-P8 of `rtklib2_stream::path`. Both are the rule of rtklib2. The
+// other cases (an empty mountpoint, the largest timeout) follow the rule of this
+// crate.
 #[test]
 fn ntripc_config_validation_precedes_socket_work() {
     let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -242,6 +252,8 @@ fn ntripc_refusal_and_source_table() {
     }
 }
 
+// The 33rd client waits outside the 32 slots; in a freed slot its request with no end
+// gets no answer and is closed. No assert here times the wait before that close.
 #[test]
 fn ntripc_request_timeout_and_full_slots() {
     let mut caster = caster();

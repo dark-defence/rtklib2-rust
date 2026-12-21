@@ -726,7 +726,7 @@ mod tests {
 
     // The row "other systems" names the systems of `time_offsets` in the order of
     // `System`, not in the order of the solution (GLONASS, Galileo, BeiDou, QZSS is the
-    // order of C); an empty list gives "none".
+    // order of RTKLIB-EX); an empty list gives "none".
     #[test]
     fn the_other_systems_row_names_the_used_systems_in_the_order_of_the_list() {
         let now = Instant::now();
