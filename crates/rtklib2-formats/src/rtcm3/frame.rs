@@ -1,50 +1,51 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! The RTCM 3 frame: split a byte stream into frames and check the CRC-24Q, or give the
-//! bytes of a frame with its CRC-24Q (`gen_rtcm3`, `src/rtcm.c:383-421`).
+//! bytes of a frame with its CRC-24Q.
 //!
-//! The frame layout is the one of C `input_rtcm3` (`src/rtcm.c:278-307`): the byte 0xD3, 6
-//! reserved bits, a 10-bit payload length, the payload and 3 bytes of CRC-24Q over all
-//! bytes before it. The message number is the first 12 bits of the payload.
+//! The frame layout is the one of RTCM 3: the byte 0xD3, 6 reserved bits, a 10-bit
+//! payload length, the payload and 3 bytes of CRC-24Q over all bytes before it. The
+//! message number is the first 12 bits of the payload.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use crate::Error;
 use crate::navmsg::bits::{crc24q, get_bitu, set_bitu};
 
-/// First byte of a frame (`RTCM3PREAMB`, `src/rtcm.c:58`).
+/// First byte of a frame.
 pub(crate) const PREAMBLE: u8 = 0xD3;
 
 /// Bytes before the payload: the preamble and the 2 bytes of the reserved bits and the
-/// length (C reads the length when `nbyte==3`, `src/rtcm.c:290-291`).
+/// length.
 pub(crate) const HEADER_LEN: usize = 3;
 
-/// Bytes of the CRC-24Q after the payload (`getbitu(buff,len*8,24)`, `src/rtcm.c:300`).
+/// Bytes of the CRC-24Q after the payload.
 pub(crate) const CRC_LEN: usize = 3;
 
-/// Bits in a byte (`len*8`, `src/rtcm.c:300`).
+/// Bits in a byte.
 const BYTE_BITS: usize = 8;
 
-/// Width of the CRC-24Q in bits (`src/rtcm.c:300`).
+/// Width of the CRC-24Q in bits.
 const CRC_BITS: usize = 24;
 
-/// Bit position of the payload length in the frame (`getbitu(buff,14,10)`,
-/// `src/rtcm.c:291`).
+/// Bit position of the payload length in the frame.
 pub(crate) const LENGTH_POS: usize = 14;
 
-/// Width of the payload length in bits (`src/rtcm.c:291`).
+/// Width of the payload length in bits.
 pub(crate) const LENGTH_BITS: usize = 10;
 
-/// Bit position of the message number in the frame (`getbitu(buff,24,12)`,
-/// `src/rtcm3.c:2729`).
+/// Bit position of the message number in the frame.
 pub(crate) const NUMBER_POS: usize = 24;
 
-/// Width of the message number in bits (`src/rtcm3.c:2729`).
+/// Width of the message number in bits.
 pub(crate) const NUMBER_BITS: usize = 12;
 
-/// Bit position of the first field after the message number (`i=24+12`, for example
-/// `src/rtcm3.c:464`, `813`).
+/// Bit position of the first field after the message number.
 pub(crate) const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
 
-/// The reason of an error for a message that is too short or has a wrong size.
+/// The reason of an error for a message that is too short or has a wrong size. The words
+/// of the RTKLIB-EX trace message.
 pub(super) const REASON_LENGTH: &str = "length error";
 
 /// The length error of message `number`.
@@ -55,7 +56,7 @@ pub(super) fn length_error(number: u16) -> Error {
     }
 }
 
-/// Longest payload: the largest value of the 10-bit length (`src/rtcm.c:291`).
+/// Longest payload: the largest value of the 10-bit length.
 pub(crate) const MAX_PAYLOAD: usize = 1023;
 
 /// Shortest payload that holds a message number: 12 bits need 2 bytes.
@@ -63,9 +64,8 @@ const MIN_PAYLOAD: usize = 2;
 
 /// One RTCM 3 message: the 3 header bytes and the payload, without the CRC.
 ///
-/// This is the content of the C buffer `rtcm->buff[0..len]` (`len` of `src/rtcm.c:291`), so
-/// a decoder reads fields at the C bit positions (a payload field at `24 + n`) and checks
-/// the C length `len*8`.
+/// A decoder reads fields at the bit positions of the whole frame (a payload field at
+/// `24 + n`) and checks the length of the frame in bits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rtcm3Frame {
     number: u16,
@@ -119,7 +119,7 @@ impl Rtcm3Frame {
         }
     }
 
-    /// The message number: the first 12 bits of the payload (`src/rtcm3.c:2729`).
+    /// The message number: the first 12 bits of the payload.
     pub fn number(&self) -> u16 {
         self.number
     }
@@ -131,8 +131,6 @@ impl Rtcm3Frame {
 
     /// The bytes of the frame as sent: the 3 header bytes, the payload and the 3 bytes of
     /// CRC-24Q over all bytes before it.
-    ///
-    /// C: `gen_rtcm3`, `src/rtcm.c:414-415`.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(self.buff.len() + CRC_LEN);
         bytes.extend_from_slice(&self.buff);
@@ -142,12 +140,12 @@ impl Rtcm3Frame {
         bytes
     }
 
-    /// The size of C `rtcm->len*8`: the bits of the header and the payload.
+    /// The size in bits of the header and the payload.
     pub(crate) fn bit_len(&self) -> usize {
         self.buff.len() * BYTE_BITS
     }
 
-    /// The bytes of C `rtcm->buff[0..len]`: 3 header bytes and the payload.
+    /// The 3 header bytes and the payload.
     pub(crate) fn buff(&self) -> &[u8] {
         &self.buff
     }
@@ -179,26 +177,25 @@ pub struct ReaderStats {
 /// depend on how the stream is split into pieces. The stream can hold other data: the
 /// reader skips it and counts the bytes. No input is an error and no input makes a panic.
 ///
-/// A frame starts at 0xD3. The length is the 10 bits at bit 14 (`src/rtcm.c:291`). The 6
-/// reserved bits are not read: C does not read them either. A false start with a length
-/// holds the reader until that many bytes have come, as in C.
+/// A frame starts at 0xD3. The length is the 10 bits at bit 14. The 6 reserved bits are
+/// not read. A false start with a length holds the reader until that many bytes have
+/// come, as in RTKLIB-EX.
 ///
-/// Known differences from C:
+/// Known differences from RTKLIB-EX:
 ///
 /// - KD-RC1: after a wrong CRC the reader searches again from the byte after the 0xD3, as
-///   the C file reader does when its rewind succeeds within the current input
-///   (`input_rtcm3f`, `src/rtcm.c:343-347`). A candidate spanning files can request a
-///   seek before the current file; C does not check that seek's return. Buffered
-///   recovery here makes no C parity claim for that case. The C stream reader
-///   drops the whole frame (`src/rtcm.c:296-302`). A good frame inside the bytes of a false
-///   start is not lost.
+///   the RTKLIB-EX file reader does when its rewind succeeds within the current input. A
+///   candidate spanning files can request a seek before the current file; RTKLIB-EX does
+///   not check that seek's return. Buffered recovery here makes no parity claim for that
+///   case. The RTKLIB-EX stream reader drops the whole frame. A good frame inside the
+///   bytes of a false start is not lost.
 /// - KD-RC2: a frame with a good CRC and a payload under 2 bytes (for example the
 ///   keep-alive `D3 00 00 47 EA 4B`) is dropped, counted in `short_frames`, and its bytes
-///   are counted in `skipped_bytes`. C takes the message number from bits that run into
-///   the CRC (`src/rtcm3.c:2729`) and decodes no data. When those bits are the number of an
-///   observation message 1001 to 1004 or 1009 to 1012, or an MSM number (1071 to 1137), C
-///   also clears a finished epoch (`src/rtcm3.c:307`, `613`, `2285`); the decoder keeps it
-///   until the next observation message, whose header clears it the same way.
+///   are counted in `skipped_bytes`. RTKLIB-EX takes the message number from bits that
+///   run into the CRC and decodes no data. When those bits are the number of an
+///   observation message 1001 to 1004 or 1009 to 1012, or an MSM number (1071 to 1137),
+///   RTKLIB-EX also clears a finished epoch; the decoder keeps it until the next
+///   observation message, whose header clears it the same way.
 ///
 /// The reader drops the bytes that it has used.
 #[derive(Clone, Debug, Default)]
@@ -299,8 +296,16 @@ impl Rtcm3Reader {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
 
+    /// Bounded visibility keeps the CRC rewind and the unread tail separate. The frame
+    /// that is found inside the frame with the bad CRC is the recovery of the known
+    /// difference KD-RC1 of the documentation of `Rtcm3Reader`. Source of the expected
+    /// values: the comment of `Rtcm3Reader::next_frame_through` (a function of the
+    /// crate, not of the public API).
     #[test]
     fn bounded_visibility_keeps_crc_rewind_and_unread_tail_separate() {
         let first = Rtcm3Frame::from_payload(&[0x3f, 0x50]).unwrap().to_bytes();
@@ -346,8 +351,9 @@ mod tests {
         payload
     }
 
-    /// `from_payload` writes the length at bits 14 to 23 (`src/rtcm.c:291`): the second
-    /// byte keeps the 6 reserved bits 0 and the 2 high bits of the length.
+    /// `from_payload` writes the length at bits 14 to 23: the second byte keeps the 6
+    /// reserved bits 0 and the 2 high bits of the length. Source of the expected values:
+    /// the frame layout of RTCM 3, worked out by hand.
     #[test]
     fn from_payload_writes_header_and_number() {
         // 19 bytes: 0000 0000 | 0001 0011 in the 10 bits after the 6 reserved bits.
@@ -364,7 +370,9 @@ mod tests {
         assert_eq!(frame.buff()[..HEADER_LEN], [0xD3, 0x01, 0x02]);
     }
 
-    /// 0, 1 and 1024 bytes give an error with number 0; 2 bytes are the shortest payload.
+    /// 0, 1 and 1024 bytes give an error with number 0; 2 bytes are the shortest
+    /// payload. Source of the expected values: the documentation of
+    /// `Rtcm3Frame::from_payload`.
     #[test]
     fn from_payload_rejects_a_payload_of_wrong_size() {
         for payload in [vec![], vec![0x3E], payload_of(1024)] {
@@ -387,9 +395,8 @@ mod tests {
         0x2B, 0xC1, 0x08, 0xA7, 0xB9, 0x8D, 0x3D, 0x78, 0xA8, 0x9E,
     ];
 
-    /// The same frame with the 6 reserved bits set to 1 (byte 1 = 0xFC). C does not read
-    /// them (`src/rtcm.c:291`). CRC 0xFA9BF4 (literal made with a separate bit
-    /// writer).
+    /// The same frame with the 6 reserved bits set to 1 (byte 1 = 0xFC). The reader does
+    /// not read them. CRC 0xFA9BF4 (literal made with a separate bit writer).
     const FRAME_1005_RESERVED: [u8; 25] = [
         0xD3, 0xFC, 0x13, 0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B,
         0x2B, 0xC1, 0x08, 0xA7, 0xB9, 0x8D, 0x3D, 0xFA, 0x9B, 0xF4,
@@ -408,7 +415,10 @@ mod tests {
         (frames, reader)
     }
 
-    /// KD-RC2: the keep-alive frame is dropped and counted.
+    /// Known difference KD-RC2 of the documentation of `Rtcm3Reader`: RTKLIB-EX decodes
+    /// no data from the keep-alive frame `D3 00 00 47 EA 4B`; here it is dropped and
+    /// counted. Expected values follow rtklib2's rule: 1 short frame, 6 skipped bytes,
+    /// no frame.
     #[test]
     fn short_frame_is_dropped_and_counted() {
         let (frames, _) = read_all(&KEEP_ALIVE, 6);
@@ -441,7 +451,9 @@ mod tests {
         );
     }
 
-    /// KD-RC1: a false start `D3 00 05` fails the CRC and the good frame after it is found.
+    /// Known difference KD-RC1 of the documentation of `Rtcm3Reader`: a false start
+    /// `D3 00 05` fails the CRC and the good frame after it is found (the RTKLIB-EX
+    /// stream reader drops the whole frame). Expected values follow rtklib2's rule.
     #[test]
     fn bad_crc_keeps_the_good_frame_inside() {
         let mut bytes = vec![0x00, 0xD3, 0x00, 0x05];
@@ -466,7 +478,7 @@ mod tests {
         assert!(reader.next_frame().is_none());
     }
 
-    /// The reserved bits are not checked (`src/rtcm.c:291` reads bits 14 to 23 only).
+    /// The reserved bits are not checked: the reader reads bits 14 to 23 only.
     #[test]
     fn reserved_bits_are_not_checked() {
         let (frames, _) = read_all(&FRAME_1005_RESERVED, 25);
@@ -487,7 +499,11 @@ mod tests {
     }
 
     /// Skipped + returned + held bytes are the pushed bytes, and the split of the stream
-    /// does not change the frames.
+    /// does not change the frames. The keep-alive frame gives 1 short frame (known
+    /// difference KD-RC2 of the documentation of `Rtcm3Reader`), and the false start
+    /// `D3 00 13 01` gives 1 bad CRC while the good frame inside it is found (known
+    /// difference KD-RC1 of the same documentation); expected values follow rtklib2's
+    /// rule for those two cases. The sum rule is the documentation of `ReaderStats`.
     #[test]
     fn stats_add_up_and_split_does_not_matter() {
         let mut bytes = b"junk".to_vec();

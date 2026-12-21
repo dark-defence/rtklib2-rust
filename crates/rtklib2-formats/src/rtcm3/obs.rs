@@ -2,11 +2,13 @@
 
 //! Shared RTCM 3 observation constants, decoder state and its helpers.
 //!
-//! The decoders of the observation messages share the state that C keeps in `rtcm_t`: the
-//! epoch under construction (`rtcm->obs`), the carrier-phase rollover state (`rtcm->cp`),
-//! the lock time state (`rtcm->lock`) and the GLONASS channel table (`rtcm->nav.glo_fcn`).
-//! The helpers port `adjweek`, `adjday_glot`, `adjcp`, `lossoflock`, `snratio` and
-//! `obsindex` (`src/rtcm3.c:198-275`).
+//! The decoders of the observation messages share one state: the epoch under construction,
+//! the carrier-phase rollover state, the lock time state and the GLONASS channel table. The
+//! helpers complete the week and the day of a time, move a phase over a rollover, find a
+//! loss of lock, scale the signal to noise ratio and find the record of a satellite.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::decoder::{Rtcm3Decoder, time_error};
 use crate::Error;
@@ -17,60 +19,59 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
-/// Slots of a satellite: `NFREQ+NEXOBS` of the reference build, 4 + 3
-/// (`testdata/reference/commands.txt`, build command of `convbin`; `src/rtklib.h:159-164`).
+/// Slots of a satellite: 4 + 3 in the reference build (`testdata/reference/commands.txt`,
+/// build command of `convbin`).
 pub(super) const SLOTS: usize = 7;
 
-/// Most records in an epoch (`MAXOBS`, `src/rtklib.h:253`).
+/// Most records in an epoch.
 const MAX_OBS: usize = 96;
 
-/// Size of the table of GLONASS channels (`glo_fcn[32]`, `src/rtklib.h:890`).
+/// Size of the table of GLONASS channels.
 const GLO_FCN_SIZE: usize = 32;
 
-/// Offset of a stored GLONASS channel: the table holds `fcn+8`, 0 = not known
-/// (`src/rtcm3.c:670-672`, `src/rtklib.h:890`).
+/// Offset of a stored GLONASS channel: the table holds `fcn+8`, 0 = not known.
 const GLO_FCN_OFFSET: i32 = 8;
 
-/// A phase rollover step in cycles (`src/rtcm3.c:238-239`; `src/rtcm3e.c:241`).
+/// A phase rollover step in cycles.
 pub(super) const PHASE_ROLLOVER: f64 = 1500.0;
 
-/// Half a phase rollover in cycles (`src/rtcm3.c:238-239`; `src/rtcm3e.c:241`).
+/// Half a phase rollover in cycles.
 pub(super) const HALF_PHASE_ROLLOVER: f64 = 750.0;
 
-/// Smallest signal to noise ratio that is dropped, in dB-Hz (`100.0`, `src/rtcm3.c:253`).
+/// Smallest signal to noise ratio that is dropped, in dB-Hz.
 const SNR_LIMIT: f64 = 100.0;
 
-/// A day in s (`86400.0`, `src/rtcm3.c:228`; `src/rtcm3e.c:351,2145`).
+/// A day in s.
 pub(super) const DAY: f64 = 86_400.0;
 
-/// Half a day in s (`43200.0`, `src/rtcm3.c:229-230`).
+/// Half a day in s.
 const HALF_DAY: f64 = 43_200.0;
 
-/// GLONASS time is UTC plus 3 hours, in s (`src/rtcm3.c:226,232`; `src/rtcm3e.c:350`).
+/// GLONASS time is UTC plus 3 hours, in s.
 pub(super) const GLONASS_TIME_OFFSET: f64 = 10_800.0;
 
-/// One record of the epoch under construction: C `obsd_t` (`src/rtklib.h:588-603`), with
-/// the slots as arrays. A value of 0 means "no value".
+/// One record of the epoch under construction, with the slots as arrays. A value of 0 means
+/// "no value".
 #[derive(Clone, Debug)]
 pub(super) struct ObsRecord {
     pub(super) time: Time,
     pub(super) satellite: Satellite,
-    /// C `P`.
+    /// Pseudorange in m.
     pub(super) pseudorange: [f64; SLOTS],
-    /// C `L`.
+    /// Carrier phase in cycles.
     pub(super) phase: [f64; SLOTS],
-    /// C `D`: the Doppler in Hz, a `float` in C (`src/rtklib.h:596`). Only the MSM
-    /// messages write it (`src/rtcm3.c:2263-2266`).
+    /// The Doppler in Hz, a single precision value in RTKLIB-EX. Only the MSM messages
+    /// write it.
     pub(super) doppler: [f64; SLOTS],
-    /// C `SNR`.
+    /// Signal to noise ratio in dB-Hz.
     pub(super) snr: [f64; SLOTS],
-    /// C `LLI`.
+    /// Loss of lock indicator.
     pub(super) lli: [u8; SLOTS],
-    /// C `code`; `None` = `CODE_NONE`.
+    /// The signal code; `None` = no code.
     pub(super) code: [Option<Code>; SLOTS],
 }
 
-/// The state of one satellite: C `rtcm->lock` and `rtcm->cp`.
+/// The lock time and phase state of one satellite.
 #[derive(Clone, Copy, Debug, Default)]
 struct SatState {
     lock: [u16; SLOTS],
@@ -80,20 +81,19 @@ struct SatState {
 /// The observation state of the decoder.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ObsState {
-    /// C `rtcm->obs`: the records in order of arrival.
+    /// The records in order of arrival.
     records: Vec<ObsRecord>,
-    /// C `rtcm->lock` and `rtcm->cp`, per satellite.
+    /// The lock time and phase state, per satellite.
     states: BTreeMap<Satellite, SatState>,
-    /// C `rtcm->nav.glo_fcn`: channel + 8 per slot number - 1, 0 = not known.
+    /// The GLONASS channels: channel + 8 per slot number - 1, 0 = not known.
     glo_fcn: [u8; GLO_FCN_SIZE],
 }
 
 impl Rtcm3Decoder {
-    /// C `adjweek` (`src/rtcm3.c:198-209`): completes the time of week `tow` with the week of
-    /// the time of the decoder, moves it by one week when it is more than half a week away,
-    /// and sets the time of the decoder. The rule of `Time::adjust_week` is the same
-    /// (`src/rinex.c:161-167`: a time difference, strict, 302400 s). Without a time C takes
-    /// the clock of the computer (`src/rtcm3.c:204`); here it is an error.
+    /// Completes the time of week `tow` with the week of the time of the decoder, moves it
+    /// by one week when it is more than half a week away, and sets the time of the decoder.
+    /// The rule of `Time::adjust_week` is the same (a time difference, strict, 302400 s).
+    /// Without a time RTKLIB-EX takes the clock of the computer; here it is an error.
     pub(super) fn adjweek(&mut self, tow: f64, number: u16) -> Result<Time, Error> {
         let reference = self.time_for(number)?;
         let (week, _) = reference.to_gps_week();
@@ -103,10 +103,10 @@ impl Rtcm3Decoder {
         Ok(time)
     }
 
-    /// C `adjday_glot` (`src/rtcm3.c:219-233`): completes the GLONASS time of day `tod` (s,
-    /// Moscow time) with the day of the time of the decoder, sets the time of the decoder
-    /// and returns it. It works in GLONASS time, UTC + 3 h, so the day changes at 21:00
-    /// UTC. A time of day more than half a day away moves by one day (`229-230`).
+    /// Completes the GLONASS time of day `tod` (s, Moscow time) with the day of the time of
+    /// the decoder, sets the time of the decoder and returns it. It works in GLONASS time,
+    /// UTC + 3 h, so the day changes at 21:00 UTC. A time of day more than half a day away
+    /// moves by one day.
     pub(super) fn adjday_glot(&mut self, tod: f64, number: u16) -> Result<Time, Error> {
         let reference = self.time_for(number)?;
         let glonass_time = reference.gps_to_utc() + GLONASS_TIME_OFFSET;
@@ -126,9 +126,9 @@ impl Rtcm3Decoder {
         Ok(time)
     }
 
-    /// C `adjcp` (`src/rtcm3.c:235-242`): moves the phase `cp` (cycles) by 1500 cycles when
-    /// it is more than 750 cycles from the last phase of the satellite and slot, and stores
-    /// it. A stored 0 means no earlier phase.
+    /// Moves the phase `cp` (cycles) by 1500 cycles when it is more than 750 cycles from
+    /// the last phase of the satellite and slot, and stores it. A stored 0 means no earlier
+    /// phase.
     pub(super) fn adjcp(&mut self, satellite: Satellite, slot: usize, cp: f64) -> f64 {
         let state = self.obs.states.entry(satellite).or_default();
         let last = &mut state.cp[slot];
@@ -145,8 +145,8 @@ impl Rtcm3Decoder {
         cp
     }
 
-    /// C `lossoflock` (`src/rtcm3.c:244-249`): the loss of lock indicator, 1 when the lock
-    /// time is 0 twice in a row or smaller than the last one; stores the lock time.
+    /// The loss of lock indicator, 1 when the lock time is 0 twice in a row or smaller than
+    /// the last one; stores the lock time.
     pub(super) fn lossoflock(&mut self, satellite: Satellite, slot: usize, lock: u16) -> u8 {
         let state = self.obs.states.entry(satellite).or_default();
         let last = &mut state.lock[slot];
@@ -155,7 +155,7 @@ impl Rtcm3Decoder {
         u8::from(lli)
     }
 
-    /// C `snratio` (`src/rtcm3.c:251-254`): 0 for a value of 0 or less and of 100 or more.
+    /// The signal to noise ratio: 0 for a value of 0 or less and of 100 or more.
     pub(super) fn snratio(snr: f64) -> f64 {
         if snr <= 0.0 || SNR_LIMIT <= snr {
             0.0
@@ -164,9 +164,8 @@ impl Rtcm3Decoder {
         }
     }
 
-    /// C `obsindex` (`src/rtcm3.c:256-275`): the index of the record of `satellite` in the
-    /// epoch under construction. A new record is added with all values 0; `None` when the
-    /// epoch holds `MAXOBS` records already.
+    /// The index of the record of `satellite` in the epoch under construction. A new record
+    /// is added with all values 0; `None` when the epoch holds 96 records already.
     pub(super) fn obsindex(&mut self, time: Time, satellite: Satellite) -> Option<usize> {
         let records = &mut self.obs.records;
         if let Some(index) = records.iter().position(|r| r.satellite == satellite) {
@@ -193,22 +192,20 @@ impl Rtcm3Decoder {
         &mut self.obs.records[index]
     }
 
-    /// Time of the first record of the epoch under construction, `None` when it is empty
-    /// (C `rtcm->obs.data[0].time`, `src/rtcm3.c:369`).
+    /// Time of the first record of the epoch under construction, `None` when it is empty.
     pub(super) fn first_obs_time(&self) -> Option<Time> {
         self.obs.records.first().map(|record| record.time)
     }
 
-    /// Empties the epoch under construction and clears the flag of a complete epoch: C
-    /// `rtcm->obs.n=rtcm->obsflag=0` (`src/rtcm3.c:307`, `370`).
+    /// Empties the epoch under construction and clears the flag of a complete epoch.
     pub(super) fn clear_obs(&mut self) {
         self.obs.records.clear();
         self.obs_complete = false;
     }
 
-    /// Stores the channel of a GLONASS satellite when none is stored: C
-    /// `nav.glo_fcn[prn-1]=fcn-7+8` (`src/rtcm3.c:670-672`, `725-727`). `channel` is the
-    /// channel number (`fcn-7`).
+    /// Stores the channel of a GLONASS satellite when none is stored. `channel` is the
+    /// channel number (the field minus 7). A `prn` outside 1 to 32 or a channel below -7
+    /// is ignored.
     pub(super) fn store_glonass_channel(&mut self, prn: u8, channel: i32) {
         let Some(entry) = usize::from(prn)
             .checked_sub(1)
@@ -225,7 +222,7 @@ impl Rtcm3Decoder {
         }
     }
 
-    /// Scan-only user table, before observations (`src/convrnx.c:1327-1330`).
+    /// Scan-only user table, before observations.
     pub(crate) fn set_glonass_channels(&mut self, entries: &[(u8, i32)]) {
         for &(prn, channel) in entries {
             let Some(place) = usize::from(prn)
@@ -245,8 +242,7 @@ impl Rtcm3Decoder {
 
     /// The channel number of a GLONASS satellite that an observation message gave, or
     /// `None` when none gave it and for a satellite that is not GLONASS. The first value
-    /// stays: C keeps it in `nav.glo_fcn` (`src/rtklib.h:890`; `src/rtcm3.c:670-672`,
-    /// `725-727`). A 1010 or 1012 message gives -7 to 24 (its 5-bit field less 7).
+    /// stays. A 1010 or 1012 message gives -7 to 24 (its 5-bit field less 7).
     pub fn glonass_channel(&self, satellite: Satellite) -> Option<i32> {
         if satellite.system() != System::Glonass {
             return None;
@@ -258,11 +254,11 @@ impl Rtcm3Decoder {
         }
     }
 
-    /// The epoch under construction as an [`ObsEpoch`]: C `rtcm->obs`. A value of 0 is
-    /// `None`; a slot with no code is left out. Actual slot indexes stay on emitted signals,
-    /// including holes and equal codes in different slots. Selection uses decoder slots.
-    /// Time comes from the first record, or decoder time for an empty epoch (C can hold
-    /// an earlier epoch time).
+    /// The epoch under construction as an [`ObsEpoch`]. A value of 0 is `None`; a slot with
+    /// no code is left out. Actual slot indexes stay on emitted signals, including holes
+    /// and equal codes in different slots. Selection uses decoder slots. Time comes from
+    /// the first record, or decoder time for an empty epoch (RTKLIB-EX can hold an earlier
+    /// epoch time).
     pub(super) fn obs_epoch(&mut self, number: u16) -> Result<ObsEpoch, Error> {
         let time = match self.obs.records.first() {
             Some(record) => record.time,
@@ -300,12 +296,18 @@ impl Rtcm3Decoder {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
     use rtklib2_core::time::CalendarFields;
 
+    /// The channel getter of the byte decoder gives -7 to 24 (the 5-bit field less 7).
+    /// Source of the expected values: the documentation of
+    /// `Rtcm3Decoder::glonass_channel`.
     #[test]
     fn raw_channel_getter_keeps_the_legacy_field_range() {
-        // Five bits less 7: -7 through 24 (src/rtcm3.c:670-672).
+        // Five bits less 7: -7 through 24.
         let mut decoder = Rtcm3Decoder::new();
         for (prn, channel) in [(1, -7), (2, 6), (3, 24)] {
             decoder.store_glonass_channel(prn, channel);
@@ -328,8 +330,8 @@ mod tests {
         Time::from_gps_week(1562, 515_220.0).unwrap()
     }
 
-    /// `obsindex` (`src/rtcm3.c:256-275`): a known satellite gives its index, a new one
-    /// is added with zeros, and the 97th record is refused (`MAXOBS` 96, `:263`).
+    /// A known satellite gives its index, a new one is added with zeros, and the 97th
+    /// record is refused (the limit is 96).
     #[test]
     fn obsindex_finds_adds_and_limits() {
         let mut decoder = Rtcm3Decoder::new();
@@ -351,7 +353,10 @@ mod tests {
         assert_eq!(decoder.obsindex(time(), all[0]), Some(0));
     }
 
-    /// A value of 0 is `None`, and a slot with no code is left out.
+    /// A value of 0 is `None`, and a slot with no code is left out. Source of the expected
+    /// values: the comment of `Rtcm3Decoder::obs_epoch` (a function of the crate, not of
+    /// the public API) for the zero values, the empty slot and the time; the other values
+    /// are those of the stored record, by hand.
     #[test]
     fn epoch_leaves_out_zero_values_and_empty_slots() {
         let mut decoder = Rtcm3Decoder::new();
@@ -373,9 +378,16 @@ mod tests {
         assert_eq!(signals[0].doppler, Some(-1.5));
     }
 
-    /// The channel table keeps the first channel (`src/rtcm3.c:670-672`); it holds the
-    /// channel + 8, so channel -7 is 1 and 0 is "none". Slots 0 and 33 (outside the table),
-    /// a channel below -7 and a satellite that is not GLONASS give no value.
+    /// The channel table keeps the first channel; it holds the channel + 8, so channel -7
+    /// is 1 and 0 is "none". A store for slot 0 or 33 (outside the table of 32 slots) or
+    /// for a channel below -7 is ignored, and a satellite that is not GLONASS gives no
+    /// value. Source of the expected values: the RTKLIB-EX source (read) for the first
+    /// value and the table (channel + 8); the documentation of
+    /// `Rtcm3Decoder::glonass_channel` for the range of -7 to 24 and for a satellite that
+    /// is not GLONASS; the ignored stores are the documentation of
+    /// `Rtcm3Decoder::store_glonass_channel` (for an id above 32 the known difference
+    /// KD-RM1 of the module doc of the source file `rtcm3/msm.rs`, where RTKLIB-EX reads
+    /// or writes outside its table).
     #[test]
     fn glonass_channel_keeps_the_first_value() {
         let mut decoder = Rtcm3Decoder::new();
@@ -400,12 +412,11 @@ mod tests {
         decoder
     }
 
-    /// `adjweek` (`src/rtcm3.c:206-207`): the time of week moves by a week when it is more
-    /// than 302400 s from the time of the decoder (strict). Values by hand: the time of
-    /// week 515220 of week 1562 with 1000 s is 514220 s away, so it is next week
-    /// (1563, 1000); 200000 s is 315220 s away, so (1563, 200000); 212820 s is exactly
-    /// 302400 s away and stays. From (1563, 10000) the value 600000 is 590000 s away, so
-    /// it is the week before.
+    /// The week completion: the time of week moves by a week when it is more than 302400 s
+    /// from the time of the decoder (strict). Values by hand: the time of week 515220 of
+    /// week 1562 with 1000 s is 514220 s away, so it is next week (1563, 1000); 200000 s is
+    /// 315220 s away, so (1563, 200000); 212820 s is exactly 302400 s away and stays. From
+    /// (1563, 10000) the value 600000 is 590000 s away, so it is the week before.
     #[test]
     fn adjweek_moves_by_one_week_when_far() {
         let cases = [
@@ -422,7 +433,9 @@ mod tests {
         }
     }
 
-    /// Without a time the message is an error (C takes the clock, `src/rtcm3.c:204`).
+    /// Known difference KD-RC5 of the documentation of `Rtcm3Decoder`: without a time the
+    /// message is an error, where RTKLIB-EX takes the clock of the computer. Expected
+    /// values follow rtklib2's rule.
     #[test]
     fn time_helpers_need_the_time_of_the_decoder() {
         let mut decoder = Rtcm3Decoder::new();
@@ -437,12 +450,12 @@ mod tests {
         assert!(decoder.time().is_none());
     }
 
-    /// `adjday_glot` (`src/rtcm3.c:219-233`). In 2009 GPS time is UTC + 15 s, and GLONASS
-    /// time is UTC + 3 h. Values by hand: GPS 2009-12-18 23:07:00 is GLONASS 2009-12-19
-    /// 02:06:45, the time of day 7605 s, so 7600 s gives GLONASS 02:06:40 and GPS 23:06:55.
-    /// GPS 20:59:55 is GLONASS 23:59:40 (86380 s), so 10 s is on the next day: GLONASS
-    /// 00:00:10 on 12-19, UTC 21:00:10 and GPS 21:00:25 on 12-18. GPS 23:07:00 with 86390 s
-    /// is on the day before: GLONASS 23:59:50 on 12-18, UTC 20:59:50 and GPS 21:00:05.
+    /// The day completion. In 2009 GPS time is UTC + 15 s, and GLONASS time is UTC + 3 h.
+    /// Values by hand: GPS 2009-12-18 23:07:00 is GLONASS 2009-12-19 02:06:45, the time of
+    /// day 7605 s, so 7600 s gives GLONASS 02:06:40 and GPS 23:06:55. GPS 20:59:55 is
+    /// GLONASS 23:59:40 (86380 s), so 10 s is on the next day: GLONASS 00:00:10 on 12-19,
+    /// UTC 21:00:10 and GPS 21:00:25 on 12-18. GPS 23:07:00 with 86390 s is on the day
+    /// before: GLONASS 23:59:50 on 12-18, UTC 20:59:50 and GPS 21:00:05.
     #[test]
     fn adjday_glot_completes_the_glonass_day() {
         let cases = [
@@ -463,8 +476,8 @@ mod tests {
         }
     }
 
-    /// `adjcp` (`src/rtcm3.c:235-242`): a stored 0 means no earlier phase; a step of more
-    /// than 750 cycles moves by 1500 (strict); the phase is stored per satellite and slot.
+    /// The phase rollover: a stored 0 means no earlier phase; a step of more than 750
+    /// cycles moves by 1500 (strict); the phase is stored per satellite and slot.
     #[test]
     fn adjcp_moves_by_the_rollover_and_stores() {
         let mut decoder = Rtcm3Decoder::new();
@@ -480,8 +493,8 @@ mod tests {
         assert_eq!(decoder.adjcp(gps(5), 0, 690.5), 690.5);
     }
 
-    /// `lossoflock` (`src/rtcm3.c:244-249`): 1 for lock 0 after 0 and for a lock time that
-    /// fell (also to 0); 0 for a rise and for an equal time.
+    /// The loss of lock: 1 for lock 0 after 0 and for a lock time that fell (also to 0); 0
+    /// for a rise and for an equal time.
     #[test]
     fn lossoflock_flags_zero_pairs_and_falls() {
         let mut decoder = Rtcm3Decoder::new();
@@ -494,7 +507,7 @@ mod tests {
         assert_eq!(decoder.lossoflock(gps(5), 1, 4), 0);
     }
 
-    /// `snratio` (`src/rtcm3.c:251-254`): 0 for 0 or less and for 100 or more.
+    /// The signal to noise ratio: 0 for 0 or less and for 100 or more.
     #[test]
     fn snratio_drops_values_outside_the_range() {
         assert_eq!(Rtcm3Decoder::snratio(0.0), 0.0);
@@ -505,8 +518,8 @@ mod tests {
         assert_eq!(Rtcm3Decoder::snratio(255.0 * 0.25), 63.75);
     }
 
-    // Source-derived final store: rtcm3.c:256-275,2248-2270. Equal codes in different
-    // slots stay separate; flattening must retain actual indexes and holes.
+    // Source-derived final store (RTKLIB-EX source, read). Equal codes in different slots
+    // stay separate; flattening must retain actual indexes and holes.
     #[test]
     fn source_slots_keep_all_indexes_and_holes() {
         let mut decoder = Rtcm3Decoder::new();

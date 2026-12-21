@@ -2,10 +2,10 @@
 
 //! The encoders of the station messages 1005, 1006, 1007, 1008, 1033 and 1230.
 //!
-//! The encoders port `encode_type1005` (`src/rtcm3e.c:527-549`), `encode_type1006`
-//! (551-580), `encode_type1007` (582-600), `encode_type1008` (602-627), `encode_type1033`
-//! (981-1019) and `encode_type1230` (2619-2644). They write the station of the encoder as
-//! C writes `rtcm->sta`.
+//! The encoders write the station of the encoder.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::encoder::{Rtcm3Encoder, floor_i64, round_i64};
 use super::frame::NUMBER_BITS;
@@ -17,66 +17,66 @@ use super::station::{
 use crate::Error;
 use crate::navmsg::bits::{BITS_38_HIGH, BITS_38_LOW, BITS_38_SCALE, BitWriter};
 
-/// Largest antenna height in m that is written (`rtcm->sta.hgt<=6.5535`,
-/// `src/rtcm3e.c:558`).
+/// Largest antenna height in m that is written.
 const HEIGHT_MAX: f64 = 6.5535;
 
-/// The ITRF realization year: always 0 (`src/rtcm3e.c:536`).
+/// The ITRF realization year: always 0.
 const ITRF_YEAR: u32 = 0;
 
-/// Width of an indicator bit (`src/rtcm3e.c:537-540`, `542-543`).
+/// Width of an indicator bit.
 const INDICATOR_BITS: usize = 1;
 
-/// GPS indicator: always 1 (`src/rtcm3e.c:537`).
+/// GPS indicator: always 1.
 const GPS_INDICATOR: u32 = 1;
 
-/// GLONASS indicator: always 1 (`src/rtcm3e.c:538`).
+/// GLONASS indicator: always 1.
 const GLONASS_INDICATOR: u32 = 1;
 
-/// Galileo indicator: always 0 (`src/rtcm3e.c:539`).
+/// Galileo indicator: always 0.
 const GALILEO_INDICATOR: u32 = 0;
 
-/// Reference station indicator: always 0 (`src/rtcm3e.c:540`).
+/// Reference station indicator: always 0.
 const REFERENCE_STATION_INDICATOR: u32 = 0;
 
-/// Oscillator indicator: always 1 (`src/rtcm3e.c:542`).
+/// Oscillator indicator: always 1.
 const OSCILLATOR_INDICATOR: u32 = 1;
 
-/// Reserved bit: always 0 (`src/rtcm3e.c:543`).
+/// Reserved bit: always 0.
 const RESERVED_BIT: u32 = 0;
 
-/// Width of the quarter cycle indicator (`src/rtcm3e.c:545`).
+/// Width of the quarter cycle indicator.
 const QUARTER_CYCLE_BITS: usize = 2;
 
-/// Quarter cycle indicator: always 0 (`src/rtcm3e.c:545`).
+/// Quarter cycle indicator: always 0.
 const QUARTER_CYCLE: u32 = 0;
 
-/// Reserved bits of message 1230: always 0 (`src/rtcm3e.c:2636`).
+/// Reserved bits of message 1230: always 0.
 const RESERVED_1230: u32 = 0;
 
-/// Mask of the GLONASS signals of message 1230: always 15 (`src/rtcm3e.c:2621`, `2637`).
+/// Mask of the GLONASS signals of message 1230: always 15.
 const SIGNAL_MASK: u32 = 15;
 
-/// Largest bias in units that a 16-bit signed field holds (`bias[j]>32767`,
-/// `src/rtcm3e.c:2629`).
+/// Largest bias in units that a 16-bit signed field holds.
 const BIAS_MAX: i64 = 32767;
 
 /// The reason of the error for a position that the 38-bit field cannot hold (KD-RW2 of
-/// `rtklib2_formats::rtcm3::Rtcm3Encoder`).
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder`). This text is of this crate.
 const REASON_POSITION: &str = "station position is not finite or is outside the 38-bit field";
 
-/// Writes the 38-bit field of C `set38bits` (`src/rtcm3e.c:96-102`): the value divided by
-/// 64 and floored as a 32-bit signed number, then the rest in 6 bits. The caller gives
-/// `p/0.0001` and no rounding, as C does.
+/// Writes a 38-bit field: the value divided by 64 and floored as a 32-bit signed number,
+/// then the rest in 6 bits. The caller gives `p/0.0001` and no rounding, as RTKLIB-EX
+/// does.
 ///
 /// For a small negative value the rest is 64, which the 6 bits write as 0, so the field
-/// holds -64 units: the C result, kept.
+/// holds -64 units: the result of RTKLIB-EX, kept.
 ///
 /// Gives `None` and writes nothing when the value is NaN or the high part does not fit 32
-/// bits (the value is below -2^37 or 2^37 and above), where the C cast is undefined.
+/// bits (the value is below -2^37 or 2^37 and above), where the cast of RTKLIB-EX is
+/// undefined.
 fn set_bits_38(writer: &mut BitWriter, value: f64) -> Option<()> {
     let high = i32::try_from(floor_i64(value / BITS_38_SCALE)?).ok()?;
-    // C casts the rest, a value in 0 to 64, to `uint32_t`: the cast cuts toward 0.
+    // The rest, a value in 0 to 64, is cast to an unsigned 32-bit integer: the cast cuts
+    // toward 0.
     let low = (value - f64::from(high) * BITS_38_SCALE) as u32;
     writer.signed(BITS_38_HIGH, high);
     writer.unsigned(BITS_38_LOW, low);
@@ -84,21 +84,19 @@ fn set_bits_38(writer: &mut BitWriter, value: f64) -> Option<()> {
 }
 
 impl Rtcm3Encoder {
-    /// Message 1005 (C `encode_type1005`, `src/rtcm3e.c:527-549`).
+    /// Message 1005.
     pub(super) fn encode_1005(&self, writer: &mut BitWriter) -> Result<(), Error> {
         self.write_reference_station(writer, TYPE_1005)
     }
 
-    /// Message 1006: message 1005 and the antenna height (C `encode_type1006`,
-    /// `src/rtcm3e.c:551-580`).
+    /// Message 1006: message 1005 and the antenna height.
     pub(super) fn encode_1006(&self, writer: &mut BitWriter) -> Result<(), Error> {
         self.write_reference_station(writer, TYPE_1006)?;
         writer.unsigned(ANT_HEIGHT_BITS, height_units(self.station.antenna_height));
         Ok(())
     }
 
-    /// Message 1230: the GLONASS code-phase alignment flag and four biases (C
-    /// `encode_type1230`, `src/rtcm3e.c:2619-2644`).
+    /// Message 1230: the GLONASS code-phase alignment flag and four biases.
     pub(super) fn encode_1230(&self, writer: &mut BitWriter) {
         self.write_header(writer, TYPE_1230);
         writer.unsigned(ALIGN_BITS, u32::from(self.station.glonass_code_phase_align));
@@ -109,36 +107,32 @@ impl Rtcm3Encoder {
         }
     }
 
-    /// The message number and the station id, the start of every station message
-    /// (`src/rtcm3e.c:534-535`).
+    /// The message number and the station id, the start of every station message.
     fn write_header(&self, writer: &mut BitWriter, number: u16) {
         writer.unsigned(NUMBER_BITS, u32::from(number));
         writer.unsigned(STATION_ID_BITS, u32::from(self.station_id));
     }
 
-    /// Message 1007: the antenna descriptor and the setup id (C `encode_type1007`,
-    /// `src/rtcm3e.c:582-600`).
+    /// Message 1007: the antenna descriptor and the setup id.
     pub(super) fn encode_1007(&self, writer: &mut BitWriter) {
         self.write_descriptor(writer, TYPE_1007);
     }
 
-    /// The start of 1007, 1008 and 1033: number, station id, antenna descriptor and setup id
-    /// (`src/rtcm3e.c:589-597`, `610-618`, `992-999`).
+    /// The start of 1007, 1008 and 1033: number, station id, antenna descriptor and setup
+    /// id.
     fn write_descriptor(&self, writer: &mut BitWriter, number: u16) {
         self.write_header(writer, number);
         write_text(writer, &self.station.antenna_descriptor);
         writer.unsigned(SETUP_BITS, u32::from(self.station.antenna_setup));
     }
 
-    /// Message 1008: message 1007 and the antenna serial number (C `encode_type1008`,
-    /// `src/rtcm3e.c:602-627`).
+    /// Message 1008: message 1007 and the antenna serial number.
     pub(super) fn encode_1008(&self, writer: &mut BitWriter) {
         self.write_descriptor(writer, TYPE_1008);
         write_text(writer, &self.station.antenna_serial);
     }
 
-    /// Message 1033: the antenna and receiver texts (C `encode_type1033`,
-    /// `src/rtcm3e.c:981-1019`).
+    /// Message 1033: the antenna and receiver texts.
     pub(super) fn encode_1033(&self, writer: &mut BitWriter) {
         self.write_descriptor(writer, TYPE_1033);
         write_text(writer, &self.station.antenna_serial);
@@ -174,9 +168,9 @@ impl Rtcm3Encoder {
     }
 }
 
-/// Writes a text as C does (`src/rtcm3e.c:585`, `593-596`): the count, then the bytes of the
-/// text up to the first 0 byte, at most 31. A longer text is cut, in the middle of a
-/// multi-byte character too.
+/// Writes a text as RTKLIB-EX does: the count, then the bytes of the text up to the
+/// first 0 byte, at most 31. A longer text is cut, in the middle of a multi-byte
+/// character too.
 fn write_text(writer: &mut BitWriter, text: &str) {
     let bytes = text.as_bytes();
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
@@ -188,8 +182,8 @@ fn write_text(writer: &mut BitWriter, text: &str) {
     }
 }
 
-/// A GLONASS code-phase bias of message 1230 in units of 0.02 m (`src/rtcm3e.c:2628-2631`): the
-/// rounded bias, or -32768 (invalid) when it is outside the 16-bit field or NaN (KD-RW3 of
+/// A GLONASS code-phase bias of message 1230 in units of 0.02 m: the rounded bias, or
+/// -32768 (invalid) when it is outside the 16-bit field or NaN (KD-RW3 of
 /// `rtklib2_formats::rtcm3::Rtcm3Encoder`).
 fn bias_units(bias: f64) -> i32 {
     match round_i64(bias / BIAS_STEP) {
@@ -198,8 +192,8 @@ fn bias_units(bias: f64) -> i32 {
     }
 }
 
-/// The antenna height of message 1006 in units of 0.0001 m (`src/rtcm3e.c:558-563`): the
-/// rounded height when it is in 0 to 6.5535 m, else 0 (also for NaN).
+/// The antenna height of message 1006 in units of 0.0001 m: the rounded height when it is
+/// in 0 to 6.5535 m, else 0 (also for NaN).
 fn height_units(height: f64) -> u32 {
     if (0.0..=HEIGHT_MAX).contains(&height) {
         round_i64(height / POSITION_STEP).map_or(0, |units| units as u32)
@@ -210,11 +204,14 @@ fn height_units(height: f64) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
     use crate::navmsg::bits::{get_bits_38, get_bitu};
     use crate::rtcm3::StationInfo;
 
-    /// The 38-bit field of the coordinate `p` (m), read back as C `getbits_38` reads it.
+    /// The 38-bit field of the coordinate `p` (m), read back from the bits.
     fn field_of(p: f64) -> Option<f64> {
         let mut writer = BitWriter::new();
         set_bits_38(&mut writer, p / POSITION_STEP)?;
@@ -222,7 +219,10 @@ mod tests {
         get_bits_38(&writer.into_bytes(), 0)
     }
 
-    /// The limits of the field are +-2^37 = 137438953472 units, worked out by hand.
+    /// The limits of the field are +-2^37 = 137438953472 units, worked out by hand. A
+    /// value outside them, and NaN or infinity, give `None`: known difference KD-RW2 of
+    /// the documentation of `Rtcm3Encoder`, where RTKLIB-EX converts with an undefined
+    /// cast. Expected values follow the rule of rtklib2 for those cases.
     #[test]
     fn coordinate_field_has_38_bits() {
         assert_eq!(field_of(13743895.3471), Some(137_438_953_471.0));
@@ -234,8 +234,8 @@ mod tests {
         }
     }
 
-    /// C floors `p/0.0001`: 3404918.7259 gives a value just below 34049187259, so 34049187258;
-    /// -3869297.51385 is -38692975138.5, so -38692975139.
+    /// The value `p/0.0001` is floored: 3404918.7259 gives a value just below
+    /// 34049187259, so 34049187258; -3869297.51385 is -38692975138.5, so -38692975139.
     #[test]
     fn coordinate_is_divided_and_floored_as_in_c() {
         assert_eq!(field_of(3404918.7259), Some(34_049_187_258.0));
@@ -258,7 +258,8 @@ mod tests {
             (-1e-9, 0),
             (f64::NAN, 0),
             (f64::INFINITY, 0),
-            // C tests `0.0<=hgt` first, so a negative height is 0 whatever its rounding
+            // `0.0 <= height` is tested first, so a negative height is 0 whatever its
+            // rounding
             (-0.5, 0),
             (-0.0001, 0),
             (-0.00004, 0),
@@ -284,9 +285,8 @@ mod tests {
         encoder
     }
 
-    /// The bit layout of 1005 and 1006 (`src/rtcm3e.c:534-546`, `564-577`): 12 + 12 + 6 + 4
-    /// bits, x at bit 34, the oscillator bit at 72, y at 74, the quarter cycle at 112, z at
-    /// 114, the height at 152.
+    /// The bit layout of 1005 and 1006: 12 + 12 + 6 + 4 bits, x at bit 34, the oscillator
+    /// bit at 72, y at 74, the quarter cycle at 112, z at 114, the height at 152.
     #[test]
     fn messages_1005_and_1006_have_the_c_layout() {
         let position = [3404918.7259, -3869297.51385, 0.5];
@@ -315,7 +315,10 @@ mod tests {
         assert_eq!(get_bitu(frame.payload(), 152, 16), Some(65535));
     }
 
-    /// A coordinate that does not fit gives an error with the message number (KD-RW2).
+    /// Known difference KD-RW2 of the documentation of `Rtcm3Encoder`: a coordinate that
+    /// is not finite or does not fit the 38-bit field gives an error with the message
+    /// number, where RTKLIB-EX converts with an undefined cast. Expected values follow
+    /// rtklib2's rule.
     #[test]
     fn position_outside_the_field_is_an_error() {
         for position in [
@@ -349,7 +352,7 @@ mod tests {
         writer.into_bytes()
     }
 
-    /// Count, then the bytes up to the first 0 byte, at most 31 (`src/rtcm3e.c:585`).
+    /// Count, then the bytes up to the first 0 byte, at most 31.
     #[test]
     fn text_is_a_count_and_at_most_31_bytes() {
         assert_eq!(text_bytes(""), [0]);
@@ -363,8 +366,8 @@ mod tests {
         assert_eq!(cut[1..], long.as_bytes()[..31]);
     }
 
-    /// The order of the fields of 1007, 1008 and 1033 (`src/rtcm3e.c:589-597`,
-    /// `610-623`, `992-1016`), worked out by hand: number and id take 3 bytes.
+    /// The order of the fields of 1007, 1008 and 1033, worked out by hand: number and id
+    /// take 3 bytes.
     #[test]
     fn messages_1007_1008_and_1033_have_the_c_order() {
         let station = StationInfo {
@@ -400,8 +403,11 @@ mod tests {
         );
     }
 
-    /// The bias rule of `src/rtcm3e.c:2628-2631` with values worked out by hand: the unit is
-    /// 0.02 m, so 655.34 m is 32767 units and 655.35 m is 32767.5, which rounds to 32768.
+    /// The bias rule with values worked out by hand: the unit is 0.02 m, so 655.34 m is
+    /// 32767 units and 655.35 m is 32767.5, which rounds to 32768. The NaN, infinite and
+    /// huge cases are the known difference KD-RW3 of the documentation of
+    /// `Rtcm3Encoder`: -32768 (invalid), where RTKLIB-EX has an undefined cast. Expected
+    /// values follow rtklib2's rule.
     #[test]
     fn bias_is_rounded_and_invalid_outside_the_field() {
         for (bias, units) in [
@@ -427,8 +433,13 @@ mod tests {
         }
     }
 
-    /// Message 1230 = 0x4CE, id 0: 4C E0 00, then the flag, 3 zero bits and the mask 1111
-    /// in byte 3, then 4 times 16 bits.
+    /// Message 1230 = 0x4CE, id 0: 4C E0 00, then the flag, 3 zero bits and the mask
+    /// 1111 in byte 3, then 4 times 16 bits. The new encoder writes the flag 0 and the 4
+    /// biases 0: known difference KD-RW4 of the documentation of `Rtcm3Encoder`, where
+    /// RTKLIB-EX writes what the memory holds. The bias 1e300 is written as -32768
+    /// (bytes 0x80 0x00): known difference KD-RW3 of the same documentation, where the
+    /// cast of RTKLIB-EX is undefined. Expected values follow the rule of rtklib2 for
+    /// those two cases.
     #[test]
     fn message_1230_has_the_c_layout() {
         let mut encoder = Rtcm3Encoder::new();

@@ -2,32 +2,30 @@
 
 //! The encoders of the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046.
 //!
-//! The encoders port `encode_type1019` (`src/rtcm3e.c:817-885`), `encode_type1020`
-//! (887-979), `encode_type1044` (1087-1154), `encode_type1045` (1156-1224),
-//! `encode_type1046` (1226-1298) and `encode_type1042` (1300-1367). They write the record
-//! that the encoder holds for its last satellite, as C writes `rtcm->nav.eph[ephsat-1]`
-//! and `rtcm->nav.geph[prn-1]`. Each field is the record value divided by the scale of
-//! the message and rounded with C `ROUND` (`floor(x+0.5)`, `src/rtcm3e.c:62`).
+//! The encoders write the record that the encoder holds for its last satellite. Each field
+//! is the record value divided by the scale of the message and rounded half up.
 //!
-//! A scale is the value of its C literal (the scale constants of `navmsg::bits`, each with
-//! its C line); the encoders divide by them as C does, so a field is the one of C for every
-//! value. The decoders multiply by the same constants.
+//! A scale is the value of its constant in `navmsg::bits`, which is the value of the
+//! RTKLIB-EX literal; the encoders divide by them as RTKLIB-EX does, so a field is the one
+//! of RTKLIB-EX for every value. The decoders multiply by the same constants.
 //!
 //! A record that is not there, one of another satellite system and a table slot of another
-//! satellite give an error, where C gives no frame (`src/rtcm3e.c:826-828`, `897-899`,
-//! `1096-1098`, `1165-1167`, `1235-1237`, `1309-1311`).
+//! satellite give an error, where RTKLIB-EX gives no frame.
 //!
 //! A field value that is NaN or infinite, or whose rounded value does not fit the 32-bit
-//! integer of C, gives an error (KD-RW7 of [`Rtcm3Encoder`]).
+//! integer of RTKLIB-EX, gives an error (KD-RW7 of [`Rtcm3Encoder`]).
 //!
 //! A time of clock before the origin of its week count (1980-01-06 for GPS, QZSS and
 //! Galileo, 2006-01-01 for BeiDou) and a GLONASS time before 1970 give other fields than
-//! C: known difference K4 of `rtklib2_core::time::Time` (`to_gps_week`, `to_bdt_week`,
-//! `to_calendar`).
+//! RTKLIB-EX: known difference K4 of `rtklib2_core::time::Time` (`to_gps_week`,
+//! `to_bdt_week`, `to_calendar`).
 //!
-//! The 1020 encoder writes the leap-year day number `NT` (11 bits) before the 2 bits `M`
-//! (`src/rtcm3e.c:968-969`) and the bit `ln` from the bit 3 of the health, where the
-//! decoder puts it (KD-RW8 of [`Rtcm3Encoder`]).
+//! The 1020 encoder writes the leap-year day number `NT` (11 bits) before the 2 bits `M` and
+//! the bit `ln` from the bit 3 of the health, where the decoder puts it (KD-RW8 of
+//! [`Rtcm3Encoder`]).
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, floor_i64, round_i64};
 use super::eph::{
@@ -48,36 +46,34 @@ use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::sat::System;
 use rtklib2_core::time::{CalendarFields, Time};
 
-/// The Galileo week field has 12 bits (`(eph->week-1024)%4096`, `src/rtcm3e.c:1168`, `1238`).
+/// The Galileo week field has 12 bits: the week minus 1024, modulo 4096.
 const GALILEO_WEEK_MODULO: i32 = 4096;
 
-/// Years of the leap cycle: the day number `NT` counts from January 1 of the last leap year
-/// (`floor(ep[0]/4.0)*4.0`, `src/rtcm3e.c:910`).
+/// Years of the leap cycle: the day number `NT` counts from January 1 of the last leap year.
 const LEAP_CYCLE_YEARS: f64 = 4.0;
 
-/// The bit of the health `svh` that holds `ln` of 1020: the bit where the decoder puts it
-/// (`ln << 3`, `src/rtcm3.c:938`).
+/// The bit of the health `svh` that holds `ln` of 1020: the bit where the decoder puts it.
 const LN_BIT: u32 = 3;
 
-/// The reason of the error for a value that is not finite or whose rounded value does not fit
-/// a 32-bit integer (KD-RW7).
+/// The reason of the error for a value that is not finite or whose rounded value does not
+/// fit a 32-bit integer (KD-RW7). This text is of this crate.
 const REASON_FIELD: &str = "ephemeris value is not finite or does not fit a 32-bit integer";
 
-/// C `setbitg` (`src/rtcm3e.c:90-94`): a sign bit, 1 for a negative value, then the
+/// Writes a value in sign and magnitude form: a sign bit, 1 for a negative value, then the
 /// magnitude in `len - 1` bits.
 pub(super) fn set_bitg(writer: &mut BitWriter, len: usize, value: i32) {
     writer.unsigned(1, u32::from(value < 0));
     writer.unsigned(len - 1, value.unsigned_abs());
 }
 
-/// C `sqrt` of the semi-major axis (`src/rtcm3e.c:832`). IEEE 754 rounds a square root
-/// exactly, so the result is the same on every platform. This is the one place that needs
-/// `std`; a build without it changes only this function.
+/// The square root of the semi-major axis. IEEE 754 rounds a square root exactly, so the
+/// result is the same on every platform. This is the one place that needs `std`; a build
+/// without it changes only this function.
 fn sqrt(x: f64) -> f64 {
     x.sqrt()
 }
 
-/// C `ROUND` and `ROUND_U` (`src/rtcm3e.c:62-63`) of the fields of one message.
+/// The rounding of the signed and unsigned fields of one message.
 struct Rounder {
     number: u16,
 }
@@ -90,14 +86,14 @@ impl Rounder {
         }
     }
 
-    /// `(int)floor(x+0.5)`.
+    /// `floor(x + 0.5)` as a signed 32-bit integer.
     fn round(&self, x: f64) -> Result<i32, Error> {
         round_i64(x)
             .and_then(|value| i32::try_from(value).ok())
             .ok_or_else(|| self.error())
     }
 
-    /// `(uint32_t)floor(x+0.5)`.
+    /// `floor(x + 0.5)` as an unsigned 32-bit integer.
     fn round_u(&self, x: f64) -> Result<u32, Error> {
         round_i64(x)
             .and_then(|value| u32::try_from(value).ok())
@@ -115,28 +111,28 @@ struct Scales {
     clock: [f64; 3],
 }
 
-/// GPS and QZSS (`src/rtcm3e.c:841-849`).
+/// GPS and QZSS.
 const GPS_SCALES: Scales = Scales {
     radius: P2_5,
     harmonic: P2_29,
     clock: [P2_31, P2_43, P2_55],
 };
 
-/// Galileo (`src/rtcm3e.c:1180-1188`).
+/// Galileo.
 const GALILEO_SCALES: Scales = Scales {
     radius: P2_5,
     harmonic: P2_29,
     clock: [P2_34, P2_46, P2_59],
 };
 
-/// BeiDou (`src/rtcm3e.c:1324-1332`).
+/// BeiDou.
 const BEIDOU_SCALES: Scales = Scales {
     radius: P2_6,
     harmonic: P2_31,
     clock: [P2_33, P2_50, P2_66_RTCM3],
 };
 
-/// The rounded fields that every Kepler message holds (`src/rtcm3e.c:832-849`).
+/// The rounded fields that every Kepler message holds.
 struct Kepler {
     sqrt_a: u32,
     e: u32,
@@ -186,8 +182,8 @@ impl Kepler {
 }
 
 impl Rtcm3Encoder {
-    /// The record of the last satellite, which must be of `system`: C `satsys(ephsat)`, the
-    /// table slot and the check `eph->sat!=rtcm->ephsat` (`src/rtcm3e.c:826-828`).
+    /// The record of the last satellite, which must be of `system`, and in its own table
+    /// slot.
     fn stored_kepler(&self, number: u16, system: System, fnav: bool) -> Result<&Ephemeris, Error> {
         self.ephemeris_satellite
             .filter(|satellite| satellite.system() == system)
@@ -199,13 +195,13 @@ impl Rtcm3Encoder {
     }
 }
 
-/// The time of week of a GPS time `time` in s (C `time2gpst`, `src/rtkcmn.c:1687`).
+/// The time of week of a GPS time `time` in s.
 fn gps_tow(time: Time) -> f64 {
     time.to_gps_week().1
 }
 
 impl Rtcm3Encoder {
-    /// Message 1019: the GPS ephemeris (C `encode_type1019`, `src/rtcm3e.c:817-885`).
+    /// Message 1019: the GPS ephemeris.
     pub(super) fn encode_1019(&self, writer: &mut BitWriter) -> Result<(), Error> {
         let eph = self.stored_kepler(TYPE_1019, System::Gps, false)?;
         let r = Rounder { number: TYPE_1019 };
@@ -236,7 +232,7 @@ impl Rtcm3Encoder {
 }
 
 impl Rtcm3Encoder {
-    /// Message 1044: the QZSS ephemeris (C `encode_type1044`, `src/rtcm3e.c:1087-1154`).
+    /// Message 1044: the QZSS ephemeris.
     pub(super) fn encode_1044(&self, writer: &mut BitWriter) -> Result<(), Error> {
         let eph = self.stored_kepler(TYPE_1044, System::Qzss, false)?;
         let r = Rounder { number: TYPE_1044 };
@@ -266,26 +262,24 @@ impl Rtcm3Encoder {
 }
 
 impl Rtcm3Encoder {
-    /// Message 1045: the Galileo F/NAV ephemeris (C `encode_type1045`,
-    /// `src/rtcm3e.c:1156-1224`).
+    /// Message 1045: the Galileo F/NAV ephemeris.
     pub(super) fn encode_1045(&self, writer: &mut BitWriter) -> Result<(), Error> {
         let (eph, bgd) = self.write_galileo(writer, TYPE_1045, true)?;
         writer.signed(10, bgd[0]);
-        // E5a health and data validity (`src/rtcm3e.c:1191-1192`).
+        // E5a health and data validity.
         writer.unsigned(2, (eph.svh >> 4) & 3);
         writer.unsigned(1, (eph.svh >> 3) & 1);
-        // Reserved (`src/rtcm3e.c:1221`).
+        // Reserved.
         writer.unsigned(7, 0);
         Ok(())
     }
 
-    /// Message 1046: the Galileo I/NAV ephemeris (C `encode_type1046`,
-    /// `src/rtcm3e.c:1226-1298`).
+    /// Message 1046: the Galileo I/NAV ephemeris.
     pub(super) fn encode_1046(&self, writer: &mut BitWriter) -> Result<(), Error> {
         let (eph, bgd) = self.write_galileo(writer, TYPE_1046, false)?;
         writer.signed(10, bgd[0]);
         writer.signed(10, bgd[1]);
-        // E5b and E1 health and data validity (`src/rtcm3e.c:1261-1264`).
+        // E5b and E1 health and data validity.
         writer.unsigned(2, (eph.svh >> 7) & 3);
         writer.unsigned(1, (eph.svh >> 6) & 1);
         writer.unsigned(2, (eph.svh >> 1) & 3);
@@ -294,8 +288,7 @@ impl Rtcm3Encoder {
     }
 
     /// Writes the fields of 1045 and 1046 up to the rate of the ascending node, which are
-    /// the same (`src/rtcm3e.c:1193-1217`, `1265-1289`). Gives the record and the rounded
-    /// group delays `bgd1` and `bgd2` (`1189-1190`, `1259-1260`).
+    /// the same. Gives the record and the rounded group delays `bgd1` and `bgd2`.
     fn write_galileo(
         &self,
         writer: &mut BitWriter,
@@ -311,7 +304,7 @@ impl Rtcm3Encoder {
         let bgd = [r.round(bgd1 / P2_32)?, r.round(bgd2 / P2_32)?];
         writer.unsigned(NUMBER_BITS, u32::from(number));
         writer.unsigned(6, u32::from(eph.satellite.prn()));
-        // "gst-week = gal-week - 1024" (`src/rtcm3e.c:1168`).
+        // "gst-week = gal-week - 1024".
         writer.unsigned(
             12,
             (eph.week.wrapping_sub(GST_WEEK_OFFSET) % GALILEO_WEEK_MODULO) as u32,
@@ -330,14 +323,14 @@ impl Rtcm3Encoder {
 }
 
 impl Rtcm3Encoder {
-    /// Message 1042: the BeiDou ephemeris (C `encode_type1042`, `src/rtcm3e.c:1300-1367`).
+    /// Message 1042: the BeiDou ephemeris.
     pub(super) fn encode_1042(&self, writer: &mut BitWriter) -> Result<(), Error> {
         let eph = self.stored_kepler(TYPE_1042, System::BeiDou, false)?;
         let r = Rounder { number: TYPE_1042 };
         let k = Kepler::new(&r, eph, &BEIDOU_SCALES)?;
         let week = (i64::from(eph.week) % BDT_WEEK_MODULO) as u32;
         let toe = r.round(eph.toes / TIME_UNIT_8)?;
-        // C `time2bdt(gpst2bdt(eph->toc),NULL)` (`src/rtcm3e.c:1314`).
+        // The BeiDou time of week of `toc`.
         let toc = r.round(eph.toc.gps_to_bdt().to_bdt_week().1 / TIME_UNIT_8)?;
         let [tgd1, tgd2] = eph.group_delay.to_tgd();
         writer.unsigned(NUMBER_BITS, u32::from(TYPE_1042));
@@ -374,7 +367,7 @@ impl Rtcm3Encoder {
 }
 
 impl Rtcm3Encoder {
-    /// Message 1020: the GLONASS ephemeris (C `encode_type1020`, `src/rtcm3e.c:887-979`).
+    /// Message 1020: the GLONASS ephemeris.
     pub(super) fn encode_1020(&self, writer: &mut BitWriter) -> Result<(), Error> {
         let eph = self
             .ephemeris_satellite
@@ -390,12 +383,12 @@ impl Rtcm3Encoder {
         let frame_time = eph.tof.gps_to_utc() + GLONASS_AHEAD_UTC_S;
         let ep = frame_time.to_calendar();
         let tk_s = r.round(ep.second() / TK_SECONDS_UNIT)?;
-        // Day number since January 1 of the leap year (`src/rtcm3e.c:909-912`).
+        // Day number since January 1 of the leap year.
         let leap_year = floor_i64(ep.year() / LEAP_CYCLE_YEARS).ok_or_else(|| r.error())? as f64
             * LEAP_CYCLE_YEARS;
-        // C `epoch2time` gives the time 0 (1970-01-01 00:00:00) for a year outside 1970 to
-        // 2099 (`src/rtkcmn.c:1626`): `NT` of a frame time in 1970, 1971 or from 2100 on
-        // counts from 1970. `Time::from_parts(0, 0.0)` is `Ok`.
+        // RTKLIB-EX gives the time 0 (1970-01-01 00:00:00) for a year outside 1970 to 2099:
+        // `NT` of a frame time in 1970, 1971 or from 2100 on counts from 1970.
+        // `Time::from_parts(0, 0.0)` is `Ok`.
         let leap_start = Time::from_calendar(CalendarFields::from_raw([
             leap_year, 1.0, 1.0, 0.0, 0.0, 0.0,
         ]))
@@ -404,7 +397,7 @@ impl Rtcm3Encoder {
         let nt = floor_i64((frame_time - leap_start) / DAY_S + 1.0)
             .and_then(|days| i32::try_from(days).ok())
             .ok_or_else(|| r.error())?;
-        // Index of the time interval within the day (`src/rtcm3e.c:915-917`).
+        // Index of the time interval within the day.
         let ep_toe = (eph.toe.gps_to_utc() + GLONASS_AHEAD_UTC_S).to_calendar();
         let tb = r.round(
             (ep_toe.hour() * HOUR_S + ep_toe.minute() * MINUTE_S + ep_toe.second()) / TB_UNIT_S,
@@ -441,7 +434,7 @@ impl Rtcm3Encoder {
         writer.unsigned(1, (flags >> 5) & 1);
         set_bitg(writer, 11, gamn);
         writer.unsigned(2, flags & 3);
-        // KD-RW8: `ln` is the bit 3 of the health; C takes the bit 2, as `Cn_a`.
+        // KD-RW8: `ln` is the bit 3 of the health; RTKLIB-EX takes the bit 2, as `Cn_a`.
         writer.unsigned(1, (eph.svh >> LN_BIT) & 1);
         set_bitg(writer, 22, taun);
         set_bitg(writer, 5, dtaun);
@@ -451,7 +444,7 @@ impl Rtcm3Encoder {
         writer.unsigned(11, nt as u32);
         writer.unsigned(2, (flags >> 7) & 3);
         // The additional data flag, `NA`, `tauc`, `N4`, `taugps`, `ln` and 7 reserved bits
-        // are 0 (`src/rtcm3e.c:970-976`).
+        // are 0.
         writer.unsigned(1, 0);
         writer.unsigned(11, 0);
         writer.unsigned(32, 0);
@@ -463,9 +456,8 @@ impl Rtcm3Encoder {
     }
 }
 
-/// Writes the fields that follow `crs` in 1019, 1044, 1045 and 1046, from `deln` to the
-/// rate of the ascending node `omgd` (`src/rtcm3e.c:865-878`, `1130-1143`, `1204-1217`,
-/// `1275-1288`). The time of ephemeris `toe` has `toe_bits` bits.
+/// Writes the fields that follow `crs` in 1019, 1044, 1045 and 1046, from `deln` to the rate
+/// of the ascending node `omgd`. The time of ephemeris `toe` has `toe_bits` bits.
 fn write_orbit(writer: &mut BitWriter, k: &Kepler, toe: i32, toe_bits: usize) {
     writer.signed(16, k.deln);
     writer.signed(32, k.m0);
@@ -485,6 +477,9 @@ fn write_orbit(writer: &mut BitWriter, k: &Kepler, toe: i32, toe_bits: usize) {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::super::decoder::{Rtcm3Decoder, Rtcm3Output};
     use super::super::eph::{
         BODY_1019_BITS, BODY_1020_BITS, BODY_1042_BITS, BODY_1044_BITS, BODY_1045_BITS,
@@ -497,9 +492,8 @@ mod tests {
     use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay};
     use rtklib2_core::sat::Satellite;
 
-    /// C `setbitg` (`src/rtcm3e.c:92-93`): the sign bit, then the magnitude. Worked out by
-    /// hand: -5 in 8 bits is 1 then 0000101 (0x85); 5 is 0x05; 100 in 11 bits is 0 then
-    /// 0001100100, padded to 0x0C 0x80.
+    /// The sign bit, then the magnitude. Worked out by hand: -5 in 8 bits is 1 then 0000101
+    /// (0x85); 5 is 0x05; 100 in 11 bits is 0 then 0001100100, padded to 0x0C 0x80.
     #[test]
     fn set_bitg_writes_sign_and_magnitude() {
         for (len, value, bytes) in [
@@ -516,7 +510,8 @@ mod tests {
         }
     }
 
-    /// The magnitude is cut to its width, as `setbitu` does: 129 in 8 bits keeps 7 bits.
+    /// The magnitude is cut to its width, as for an unsigned field: 129 in 8 bits keeps 7
+    /// bits.
     #[test]
     fn set_bitg_cuts_the_magnitude() {
         let mut writer = BitWriter::new();
@@ -585,8 +580,8 @@ mod tests {
         }
     }
 
-    /// The unsigned field of `len` bits at the C index `pos` of a frame: the frame bytes
-    /// hold the 24 header bits first, as the C buffer `rtcm->buff`.
+    /// The unsigned field of `len` bits at the bit index `pos` of a frame: the frame bytes
+    /// hold the 24 header bits first.
     fn field(bytes: &[u8], pos: usize, len: usize) -> u32 {
         get_bitu(bytes, pos, len).unwrap()
     }
@@ -603,9 +598,9 @@ mod tests {
         encoder_with(eph).encode(number, false).unwrap().to_bytes()
     }
 
-    /// Values off the grid of the field: C `(int)floor(x/literal+0.5)` gives the asserted
-    /// field, and the exact power gives the number in brackets. The fields are worked out by
-    /// hand from the cited C lines, outside this code. `pos/len` is the C index and width.
+    /// Values off the grid of the field: `floor(x / scale + 0.5)` gives the asserted field,
+    /// and the exact power gives the number in brackets. The fields are worked out by hand,
+    /// outside this code. `pos/len` is the bit index and width.
     #[test]
     fn off_grid_values_round_as_c() {
         let mut gps = record(System::Gps, 5);
@@ -613,11 +608,11 @@ mod tests {
         gps.f1 = 2.8182398637E-9;
         gps.f2 = 4.1633363423443364E-17;
         let bytes = bytes_of(gps, TYPE_1019);
-        // `src/rtcm3e.c:868`: e 232/32 = 1112454 (exact power 1112453).
+        // e 232/32 = 1112454 (exact power 1112453).
         assert_eq!(field(&bytes, 232, 32), 1_112_454);
-        // 861: f1 104/16 = 24790 (24789).
+        // f1 104/16 = 24790 (24789).
         assert_eq!(field(&bytes, 104, 16), 24_790);
-        // 860: f2 96/8 = 2 (1).
+        // f2 96/8 = 2 (1).
         assert_eq!(field(&bytes, 96, 8), 2);
         let mut galileo = record(System::Galileo, 7);
         galileo.code = FNAV_CODE;
@@ -629,31 +624,32 @@ mod tests {
             e1_e5b: 0.0,
         };
         let bytes = bytes_of(galileo, TYPE_1045);
-        // 1202: af0 127/31 = 168359 (168358). 1201: af1 106/21 = 666745 (666744).
+        // af0 127/31 = 168359 (168358). af1 106/21 = 666745 (666744).
         assert_eq!(field(&bytes, 127, 31), 168_359);
         assert_eq!(field(&bytes, 106, 21), 666_745);
-        // 1200: af2 100/6 = 1 (2). 1218: bgd1 500/10 = 2 (1).
+        // af2 100/6 = 1 (2). bgd1 500/10 = 2 (1).
         assert_eq!(field(&bytes, 100, 6), 1);
         assert_eq!(field(&bytes, 500, 10), 2);
         let mut beidou = record(System::BeiDou, 5);
         beidou.f2 = 8.666841116306E-18;
         let bytes = bytes_of(beidou, TYPE_1042);
-        // 1343: af2 95/11 = 640 (639).
+        // af2 95/11 = 640 (639).
         assert_eq!(field(&bytes, 95, 11), 640);
         let mut glonass = glonass_record();
         glonass.gamn = 1.3642420526593922E-12;
         let mut encoder = Rtcm3Encoder::new();
         encoder.set_glonass_ephemeris(glonass);
         let bytes = encoder.encode(TYPE_1020, false).unwrap().to_bytes();
-        // 960: gamn 241/11, sign then magnitude: 2 (1).
+        // gamn 241/11, sign then magnitude: 2 (1).
         assert_eq!(field(&bytes, 241, 11), 2);
     }
 
-    /// A week or a channel so near the `i32` limits that the `int` arithmetic of C overflows
-    /// (undefined in C) keeps the low bits of the exact result, and does not panic in debug.
-    /// By hand: `i32::MIN - 1024` is 2^31 - 1024 modulo 2^32, and that modulo 4096 is 3072;
-    /// `i32::MAX + 7` is `i32::MIN + 6`, whose low 5 bits are 6. The field positions are
-    /// the C indices of `src/rtcm3e.c:1193-1195` and `938-940`.
+    /// Known difference KD-RW7 of the documentation of `Rtcm3Encoder`: a week or a channel
+    /// so near the `i32` limits that the integer arithmetic of RTKLIB-EX overflows
+    /// (undefined there) keeps the low bits of the exact result, and does not panic in
+    /// debug. Expected values follow rtklib2's rule. By hand: `i32::MIN - 1024` is 2^31 -
+    /// 1024 modulo 2^32, and that modulo 4096 is 3072; `i32::MAX + 7` is `i32::MIN + 6`,
+    /// whose low 5 bits are 6. The field positions are bit indices of the frame.
     #[test]
     fn int_overflow_keeps_the_low_bits() {
         let mut galileo = record(System::Galileo, 7);
@@ -672,10 +668,10 @@ mod tests {
         assert!(encoder_with(beidou).encode(TYPE_1042, false).is_ok());
     }
 
-    /// A GLONASS frame time in 2100 gives the day number of C: `epoch2time` gives the time 0
-    /// for the year 2100 (`src/rtkcmn.c:1626`), so `NT` counts from 1970-01-01. By hand: the
-    /// GPS time 4102434018 s minus 18 s leap seconds plus 10800 s is 2100-01-01 00:00:00,
-    /// 4102444800 s after 1970; 4102444800 / 86400 + 1 = 47483, whose low 11 bits are 379.
+    /// A GLONASS frame time in 2100 gives the day number of RTKLIB-EX, which has the time 0
+    /// for the year 2100, so `NT` counts from 1970-01-01. By hand: the GPS time 4102434018 s
+    /// minus 18 s leap seconds plus 10800 s is 2100-01-01 00:00:00, 4102444800 s after 1970;
+    /// 4102444800 / 86400 + 1 = 47483, whose low 11 bits are 379.
     #[test]
     fn glonass_frame_time_after_2099_counts_from_1970() {
         let mut glonass = glonass_record();
@@ -692,9 +688,9 @@ mod tests {
 
     /// A Kepler record with values that the RINEX file of the C run never varies: the `week`
     /// of the argument, `toes` 590400 s, `e` 0.3, `deln` -4.0e-9 and `toc` at `toc_tow` of
-    /// GPS week 2100. The expected fields of the tests are worked out by hand from the cited
-    /// C lines, outside this code: `e` = 0.3 / `P2_33` = 2576980378, `deln` = -4.0e-9 /
-    /// `P2_43` / `SC2RAD` = -11200, which a 16-bit field holds as 65536 - 11200 = 54336.
+    /// GPS week 2100. The expected fields of the tests are worked out by hand, outside this
+    /// code: `e` = 0.3 / `P2_33` = 2576980378, `deln` = -4.0e-9 / `P2_43` / `SC2RAD` =
+    /// -11200, which a 16-bit field holds as 65536 - 11200 = 54336.
     fn varied_record(system: System, prn: u8, week: i32, toc_tow: f64) -> Ephemeris {
         let mut eph = record(system, prn);
         eph.week = week;
@@ -712,10 +708,9 @@ mod tests {
         }
     }
 
-    /// Values that the C run never varies, for the GPS and QZSS messages. The positions are
-    /// the C indices of `src/rtcm3e.c:852-882` (1019) and `1122-1151` (1044). `fit` 6 is
-    /// above 4 and 4 is above 2, so the fit flags are 1; `f2` = 2^-49 / `P2_55` = 64; week
-    /// 2100 modulo 1024 is 52; `toc` 532800 / 16 = 33300 and `toes` 590400 / 16 = 36900.
+    /// Values that the C run never varies, for the GPS and QZSS messages. `fit` 6 is above 4
+    /// and 4 is above 2, so the fit flags are 1; `f2` = 2^-49 / `P2_55` = 64; week 2100
+    /// modulo 1024 is 52; `toc` 532800 / 16 = 33300 and `toes` 590400 / 16 = 36900.
     #[test]
     fn fields_that_the_c_run_never_varies_gps_and_qzss() {
         let mut gps = varied_record(System::Gps, 5, 2100, 532_800.0);
@@ -757,14 +752,12 @@ mod tests {
         );
     }
 
-    /// Values that the C run never varies, for the Galileo and BeiDou messages. The
-    /// positions are the C indices of `src/rtcm3e.c:1193-1221` (1045), `1265-1295` (1046)
-    /// and `1336-1364` (1042). Galileo week 2100 - 1024 = 1076; `toc` 532800 / 60 = 8880
-    /// and `toes` 590400 / 60 = 9840. The `svh` 40 has E5a health (40 >> 4) & 3 = 2 and
-    /// validity (40 >> 3) & 1 = 1. The `svh` 322 has E5b health (322 >> 7) & 3 = 2,
-    /// validity (322 >> 6) & 1 = 1, E1 health (322 >> 1) & 3 = 1 and validity 322 & 1 = 0.
-    /// BeiDou: the `toc` 532814 GPS is 532800 BDT, / 8 = 66600; `toes` / 8 = 73800; `f2` =
-    /// 2^-60 / `P2_66` = 64.
+    /// Values that the C run never varies, for the Galileo and BeiDou messages. Galileo week
+    /// 2100 - 1024 = 1076; `toc` 532800 / 60 = 8880 and `toes` 590400 / 60 = 9840. The `svh`
+    /// 40 has E5a health (40 >> 4) & 3 = 2 and validity (40 >> 3) & 1 = 1. The `svh` 322 has
+    /// E5b health (322 >> 7) & 3 = 2, validity (322 >> 6) & 1 = 1, E1 health (322 >> 1) & 3
+    /// = 1 and validity 322 & 1 = 0. BeiDou: the `toc` 532814 GPS is 532800 BDT, / 8 =
+    /// 66600; `toes` / 8 = 73800; `f2` = 2^-60 / 2^-66 = 64.
     #[test]
     fn fields_that_the_c_run_never_varies_galileo_and_beidou() {
         let mut fnav = varied_record(System::Galileo, 7, 2100, 532_800.0);
@@ -824,10 +817,10 @@ mod tests {
         );
     }
 
-    /// Values that the C run never varies, for message 1020. The positions are the C
-    /// indices of `src/rtcm3e.c:938-976`. The `flags` 505 are 0b111111001: `M` (505 >> 7) &
-    /// 3 = 3, `P4` 1, `P3` 1, `P2` 1, `P1` (505 >> 2) & 3 = 2, `P` 505 & 3 = 1. The `svh` 1
-    /// has `Bn` 1. The `dtaun` -3 * 2^-30 is sign 1 and magnitude 3: 10011 = 19 in 5 bits.
+    /// Values that the C run never varies, for message 1020. The `flags` 505 are
+    /// 0b111111001: `M` (505 >> 7) & 3 = 3, `P4` 1, `P3` 1, `P2` 1, `P1` (505 >> 2) & 3 = 2,
+    /// `P` 505 & 3 = 1. The `svh` 1 has `Bn` 1. The `dtaun` -3 * 2^-30 is sign 1 and
+    /// magnitude 3: 10011 = 19 in 5 bits.
     #[test]
     fn fields_that_the_c_run_never_varies_glonass() {
         let mut glonass = glonass_record();
@@ -856,13 +849,15 @@ mod tests {
         );
     }
 
-    /// `ln` of 1020 is the bit 3 of the health (KD-RW8). The frame bytes start with 24 bits
-    /// of header, and the message bits count from its number: `Cn_a` is the message bit 24
-    /// and `ln` the message bit 230 (RTCM 10403 field order; `src/rtcm3e.c:938-962`), so the
-    /// bits 48 and 254 of the frame. The `svh` 8 has `ln` 1 and `Cn_a` 0; C writes 0 and 0.
-    /// The `svh` 4 has `ln` 0 and `Cn_a` 1; C writes 1 and 1. A decoded frame has the same
-    /// bits 0 to 3 of `svh` and the same `M` 0 (bits 7 and 8 of `flags`); its `NT` 857 has
-    /// the top 2 bits 1, which C reads as `M`.
+    /// Known difference KD-RW8 of the documentation of `Rtcm3Encoder`: `ln` of 1020 is the
+    /// bit 3 of the health. The frame bytes start with 24 bits of header, and the message
+    /// bits count from its number: `Cn_a` is the message bit 24 and `ln` the message bit 230
+    /// (field order of RTCM 10403), so the bits 48 and 254 of the frame. The `svh` 8 has
+    /// `ln` 1 and `Cn_a` 0; RTKLIB-EX writes 0 and 0. The `svh` 4 has `ln` 0 and `Cn_a` 1;
+    /// RTKLIB-EX writes 1 and 1. The bits come from the bytes of the frame by hand. The
+    /// decode of the same frame is a round trip through the decoder of this crate: it proves
+    /// only that encoder and decoder agree (bits 0 to 3 of `svh` and `M` 0 are kept; the
+    /// `NT` 857 has the top 2 bits 1, which RTKLIB-EX reads as `M`).
     #[test]
     fn ln_of_1020_is_bit_3_of_the_health() {
         const CN_A_BIT: usize = 48;
@@ -901,7 +896,10 @@ mod tests {
         .collect()
     }
 
-    /// An encoder with no record gives no frame, as C with no satellite (`src/rtcm3e.c:826`).
+    /// An encoder with no record gives an error and no frame. Difference from RTKLIB-EX, see
+    /// the documentation of `Rtcm3Encoder` (the ephemeris messages: "They give
+    /// `Error::Rtcm3` where RTKLIB-EX writes no frame"). Expected values follow rtklib2's
+    /// rule.
     #[test]
     fn no_record_gives_an_error() {
         let mut encoder = Rtcm3Encoder::new();
@@ -915,9 +913,11 @@ mod tests {
         }
     }
 
-    /// Each record gives the one message of its system and no other (`src/rtcm3e.c:826`,
-    /// `897`, `1096`, `1165`, `1235`, `1309`). The last stored satellite decides: after a
-    /// QZSS record the GPS record that was stored before gives no 1019.
+    /// Each record gives the one message of its system and no other. The last stored
+    /// satellite decides: after a QZSS record the GPS record that was stored before gives no
+    /// message 1019. The test asserts that a satellite of another system gives no message.
+    /// An error counts as no message here; RTKLIB-EX writes no frame for these messages
+    /// either.
     #[test]
     fn a_record_gives_only_the_message_of_its_system() {
         let mut encoder = Rtcm3Encoder::new();
@@ -931,8 +931,8 @@ mod tests {
         assert!(written(&mut encoder).is_empty());
     }
 
-    /// A Galileo record goes to the table of 1045 when its `code` has the F/NAV bit 1 or
-    /// bit 8, else to the table of 1046 (`util/rnx2rtcm/rnx2rtcm.c:136`).
+    /// A Galileo record goes to the table of 1045 when its `code` has the F/NAV bit 1 or bit
+    /// 8, else to the table of 1046.
     #[test]
     fn galileo_code_selects_the_message() {
         for (code, expected) in [
@@ -952,10 +952,9 @@ mod tests {
     }
 
     /// The payload of each message has the number and the bits of its body, then zero bits
-    /// up to a whole byte. Its byte count is the one of the size that the decoders check
-    /// (`src/rtcm3.c:815`, `1234`, `1310`, `1389`, `1468`): 1042 has 12 + 499 = 511 bits (1
-    /// bit of padding), 1044 has 12 + 473 = 485 bits (3 bits), and 1046 writes 12 + 490 bits
-    /// (`src/rtcm3e.c:1265-1295`) where the decoder checks 492, both 63 bytes.
+    /// up to a whole byte. Its byte count is the one of the size that the decoders check:
+    /// 1042 has 12 + 499 = 511 bits (1 bit of padding), 1044 has 12 + 473 = 485 bits (3
+    /// bits), and 1046 writes 12 + 490 bits where the decoder checks 492, both 63 bytes.
     #[test]
     fn payload_has_the_bits_of_the_body() {
         for (number, system, prn, body, code) in [
@@ -975,7 +974,9 @@ mod tests {
         }
     }
 
-    /// A GLONASS record gives 1020 only, and a record of a GPS satellite is not stored there.
+    /// A GLONASS record gives 1020 only, and a record of a GPS satellite is not stored
+    /// there. An error counts as no message here; RTKLIB-EX writes no frame for these
+    /// messages either.
     #[test]
     fn glonass_record_gives_1020() {
         let mut encoder = Rtcm3Encoder::new();
@@ -992,9 +993,10 @@ mod tests {
         assert_eq!(written(&mut encoder), vec![TYPE_1019]);
     }
 
-    /// A value that is NaN or does not fit the 32-bit integer is an error with the reason of
-    /// the value, and no frame (KD-RW7 of `Rtcm3Encoder`). C has no value there (the cast is
-    /// undefined). With `e = 1.0` the field is 1.0 / `P2_33`, about 2^33, above `u32::MAX`.
+    /// Known difference KD-RW7 of the documentation of `Rtcm3Encoder`: a value that is NaN
+    /// or does not fit the 32-bit integer is an error with the reason of the value, and no
+    /// frame, where RTKLIB-EX casts with an undefined result. With `e = 1.0` the field is
+    /// 1.0 / `P2_33`, about 2^33, above `u32::MAX`. Expected values follow rtklib2's rule.
     #[test]
     fn value_not_finite_or_above_32_bits_is_an_error() {
         for e in [f64::NAN, 1.0] {
