@@ -934,15 +934,15 @@ impl Navigation {
     /// [`Navigation::insert_sbas`].
     ///
     /// Known difference D11 from C. C sorts all records of all satellites in one list and
-    /// compares each record only with the last record that it kept. Two duplicates with any record between them in the
-    /// sorted list that C kept (a record of another satellite, or of the same satellite
-    /// with another `toe`, `iode` or set) both stay in C. This code removes the later
-    /// one. So the list does not depend on the order in which records are added with
-    /// [`Navigation::insert`] and [`Navigation::merge`], with the exception named
-    /// below. On the STR1 navigation file
-    /// C keeps 3010 records and this code keeps 3002; the 8 more removed records are
-    /// the later twins of Galileo I/NAV pairs, they have the same clock, orbit, SISA and
-    /// health as the record that stays, and they do not change the satellite state.
+    /// compares each record only with the last record that it kept. Two duplicates with
+    /// any record between them in the sorted list that C kept (a record of another
+    /// satellite, or of the same satellite with another `toe`, `iode` or set) both stay in
+    /// C. This code removes the later one. So the list does not depend on the order in
+    /// which records are added with [`Navigation::insert`] and [`Navigation::merge`], with
+    /// the exception named below. On the STR1 navigation file C keeps 3010 records and
+    /// this code keeps 3002; the 8 more removed records are the later twins of Galileo
+    /// I/NAV pairs, they have the same clock, orbit, SISA and health as the record that
+    /// stays, and they do not change the satellite state.
     ///
     /// Known difference K9 from C. C casts the difference of the seconds to `int`, which
     /// wraps for a difference of 2^31 s or more (about 68 years); this code compares the
@@ -1006,10 +1006,10 @@ impl Navigation {
     /// first stays (the one with the earlier `tof`), and for equal sort keys the one that
     /// was added first. This is known difference D11 of [`Navigation::new`] with the key
     /// of GLONASS records. C compares each record only with the last record that it kept;
-    /// two duplicates with any record between them
-    /// that C kept both stay in C, and only the earlier one stays here. So the list does
-    /// not depend on the order in which the records are added, with the exception of
-    /// records that have equal sort keys: see [`Navigation::new`].
+    /// two duplicates with any record between them that C kept both stay in C, and only
+    /// the earlier one stays here. So the list does not depend on the order in which the
+    /// records are added, with the exception of records that have equal sort keys: see
+    /// [`Navigation::new`].
     ///
     /// [`Navigation::new`] takes no GLONASS records; a decoder adds them with this
     /// function, and [`Navigation::merge`] joins two containers with the same rule.
@@ -1033,11 +1033,12 @@ impl Navigation {
     /// order of the input for equal sort keys.
     ///
     /// A record is a duplicate of a held record when both have the same satellite and the
-    /// same whole seconds of `t0`; of the two, the one that sorts first stays (the one with
-    /// the earlier `tof`), and for equal sort keys the one that was added first. This is
-    /// known difference D11 of [`Navigation::new`] with the key of SBAS records. C compares
-    /// each record only with the last record that it kept; two duplicates with any record between them that C kept
-    /// both stay in C, and only the earlier one stays here.
+    /// same whole seconds of `t0`; of the two, the one that sorts first stays (the one
+    /// with the earlier `tof`), and for equal sort keys the one that was added first. This
+    /// is known difference D11 of [`Navigation::new`] with the key of SBAS records. C
+    /// compares each record only with the last record that it kept; two duplicates with
+    /// any record between them that C kept both stay in C, and only the earlier one stays
+    /// here.
     ///
     /// [`Navigation::select_sbas`] reads the list in this order: of two records at the same
     /// distance from the time, the later one wins. So D11 can change the record of a time:
