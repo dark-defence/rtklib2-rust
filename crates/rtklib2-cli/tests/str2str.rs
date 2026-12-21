@@ -595,8 +595,8 @@ fn missing_input_file_is_a_start_error() {
 }
 
 /// An output that names the input file by another text is a start error before any
-/// open, so the input keeps its bytes (C empties it). The first two lines and the
-/// exit code are those of C (`str2str.c` lines 422 and 434-435).
+/// open, so the input keeps its bytes (RTKLIB-EX empties it). The first two lines and
+/// the exit code are those of RTKLIB-EX.
 #[test]
 fn output_naming_the_input_file_is_a_start_error() {
     let dir = TempDir::new("output_is_input");
@@ -622,8 +622,8 @@ fn output_naming_the_input_file_is_a_start_error() {
     assert_eq!(std::fs::read(dir.file("in.bin")).unwrap(), data);
 }
 
-/// GPS time minus UTC in seconds since 2017-01-01: the last entry of the C table
-/// `leaps` (`src/rtkcmn.c`, -18 for UTC minus GPS time).
+/// GPS time minus UTC in seconds since 2017-01-01: the last entry of the leap second
+/// table of RTKLIB-EX (-18 for UTC minus GPS time).
 const GPS_MINUS_UTC: i64 = 18;
 
 /// Whole seconds of the system clock since 1970-01-01 00:00:00 UTC.
@@ -705,11 +705,10 @@ fn replay_log() -> PathBuf {
 }
 
 // A replay sets the clock to the start time of the header of its time tag file,
-// 2008/05/26 05:59:24.599 GPST, and C names an output file by that clock at its open
-// (`src/stream.c` lines 653 and 733; run f2 of section 21 opens `swap_055924.ubx`).
-// The status line shows the same clock (`app/consapp/str2str/str2str.c` line 446; run
-// f2 shows "2008/05/26 05:59:25" at the start). Its time of day depends on whether
-// the first read came before it, so only the date is checked.
+// 2008/05/26 05:59:24.599 GPST, and RTKLIB-EX names an output file by that clock at its
+// open (run f2 of section 21 opens `swap_055924.ubx`). The status line shows the same
+// clock (run f2 shows "2008/05/26 05:59:25" at the start). Its time of day depends on
+// whether the first read came before it, so only the date is checked.
 #[test]
 fn replay_with_time_tag_to_keyword_file() {
     let dir = TempDir::new("replay");
@@ -739,7 +738,7 @@ fn udp_peer() -> std::net::UdpSocket {
 
 /// IPv4 UDP payload ceiling, RFC 8085 section 1.
 const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
-/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+/// Default stream block of RTKLIB-EX and of this program.
 const DEFAULT_UDP_BLOCK_SIZE: usize = 32_768;
 
 fn udp_payload(length: usize) -> Vec<u8> {

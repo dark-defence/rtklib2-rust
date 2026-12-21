@@ -1,23 +1,21 @@
 //! The command `str2str`: relays one input to up to four outputs, with per-output
-//! UBX/RTCM 3 conversion to RTCM 3, as C (`app/consapp/str2str/str2str.c`).
+//! UBX/RTCM 3 conversion to RTCM 3, as the program `str2str` of RTKLIB-EX does.
 //!
 //! # Known differences from C
 //!
 //! - KD-CL1: an option error stops with exit code 2 and a message: arguments that
 //!   are not UTF-8 text, unknown options (including arguments without initial `-`),
-//!   missing values, invalid scalar numbers, bad stream paths, unsupported C
-//!   options or output formats, invalid conversion settings, or configuration
+//!   missing values, invalid scalar numbers, bad stream paths, unsupported options of
+//!   RTKLIB-EX or output formats, invalid conversion settings, or configuration
 //!   errors: fifth `-out`, `-b` naming no output, invalid `-log`, or a command file
-//!   naming an absent output. C takes argument bytes as given, prints help and
-//!   exits 0 on an unknown option, an option with no value and a fifth `-out`
-//!   (`app/consapp/str2str/str2str.c` lines 140, 319 and 373), ignores an argument
-//!   that does not start with `-` (line 373), exits 1 on a stream path with an
-//!   unknown scheme (lines 200-202, 313 and 320) and leaves the other parts of a
-//!   path to the open of the stream, converts to RTCM 3 or exits 1 on an
-//!   unsupported output format (lines 382-395), but relays `#rtcm2` without
-//!   conversion (its format number is 0, `src/rtklib.h` line 485, so line 383 skips
-//!   it), reads a number with `atoi`, and ignores a bad `-b` and log for a file
-//!   stream (`src/streamsvr.c` lines 533 and 699).
+//!   naming an absent output. RTKLIB-EX takes argument bytes as given, prints help and
+//!   exits 0 on an unknown option, an option with no value and a fifth `-out`,
+//!   ignores an argument that does not start with `-`, exits 1 on a stream path with an
+//!   unknown scheme and leaves the other parts of a path to the open of the stream,
+//!   converts to RTCM 3 or exits 1 on an unsupported output format, but relays
+//!   `#rtcm2` without conversion (its format number is 0, so the conversion check
+//!   skips it), reads a whole number as its leading digits (0 when there are none),
+//!   and ignores a bad `-b` and log for a file stream.
 //!
 //!   Active GGA configuration checks have KD-NR1 of `rtklib2_stream::server`.
 //!   Conversion validates UBX/RTCM 3 input, RTCM 3 output and settings before opens
@@ -25,33 +23,30 @@
 //!   exits 1 after stop (KD-CV2 of `rtklib2_formats::rtcm3`). Received damage stays
 //!   counted and nonfatal. File identity and open failures keep startup exit 1;
 //!   identity rejection happens before any stream opens or file truncation.
-//! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
-//!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
-//!   text names only the options of this program, also `-d`, which the C help does
-//!   not name (lines 48-133). Its line of the file path says `::xspeed` where C
-//!   says `::xseppd` (line 78).
-//! - KD-CL3: the program stops on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C
-//!   (`app/consapp/str2str/str2str.c` lines 411-413). It looks for the stop every
-//!   100 ms while it waits between two status lines. C looks for it once per status
-//!   line, after a sleep of `-d` ms (lines 437 and 450): on Linux and macOS a signal
-//!   can end that sleep (`nanosleep`, `src/rtkcmn.c` line 2078), so C can stop at
-//!   once; on Windows the sleep goes on (line 2072), so C can stop up to `-d` ms
+//! - KD-CL2: `--version` prints `rtklib2 <version>`. RTKLIB-EX prints
+//!   `str2str RTKLIB EX 2.5.1`. The help text names only the options of this program,
+//!   also `-d`, which the help of RTKLIB-EX does not name. Its line of the file path
+//!   says `::xspeed` where RTKLIB-EX says `::xseppd`.
+//! - KD-CL3: the program stops on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as
+//!   RTKLIB-EX does. It looks for the stop every 100 ms while it waits between two
+//!   status lines. RTKLIB-EX looks for it once per status line, after a sleep of `-d`
+//!   ms: on Linux and macOS a signal can end that sleep, so RTKLIB-EX can stop at
+//!   once; on Windows the sleep goes on, so RTKLIB-EX can stop up to `-d` ms
 //!   later. On Windows the C library sets `SIGINT` back to its default action when
-//!   it calls the handler, so a second Ctrl-C can end C at once; here each Ctrl-C
-//!   asks for the stop. At the stop the server writes the blocks that wait in its
-//!   queues for at most the `-s` time (10 s when it is 0, 1 s when it is under 1000),
-//!   so with an output that takes no data the stop can take that long and more;
+//!   it calls the handler, so a second Ctrl-C can end RTKLIB-EX at once; here each
+//!   Ctrl-C asks for the stop. At the stop the server writes the blocks that wait in
+//!   its queues for at most the `-s` time (10 s when it is 0, 1 s when it is under
+//!   1000), so with an output that takes no data the stop can take that long and more;
 //!   blocks left after that time are not written (KD-SV4 of `rtklib2_stream::server`).
 //!   A failure to set the signal handlers stops the program with exit code 1 before
-//!   the line `stream server start`; C does not check `signal`. Command-file errors
-//!   at startup stop before stream opens. Stop sections reload from disk; failed
-//!   reloads supply no stop actions for that stream, still close every worker, and
-//!   exit 1. Runtime command errors also exit 1 after clean shutdown; C silently
-//!   ignores missing command files (`str2str.c` lines 208-213 and 452-456).
+//!   the line `stream server start`; RTKLIB-EX does not check that the handlers are
+//!   set. Command-file errors at startup stop before stream opens. Stop sections
+//!   reload from disk; failed reloads supply no stop actions for that stream, still
+//!   close every worker, and exit 1. Runtime command errors also exit 1 after clean
+//!   shutdown; RTKLIB-EX silently ignores missing command files.
 //! - KD-CL4: with `-d` under 5 ms the program waits `-d` ms between two status lines;
-//!   C on Windows waits 1 ms (`src/rtkcmn.c` line 2072). The message of a status
-//!   line has no length limit; C writes it into a buffer of 1024 bytes with no bound
-//!   check (`app/consapp/str2str/str2str.c` line 293, `src/streamsvr.c` line 780).
+//!   RTKLIB-EX on Windows waits 1 ms. The message of a status line has no length
+//!   limit; RTKLIB-EX writes it into a buffer of 1024 bytes with no bound check.
 //!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`; a second that
 //!   prints as 60 goes to the next minute (KD-TX1 of `rtklib2_core::time`).
 
@@ -74,8 +69,7 @@ use rtklib2_stream::stream::StreamState;
 
 use crate::options::{OptionError, number, value};
 
-/// Help text of the command (C `help`, `app/consapp/str2str/str2str.c` lines 48-121,
-/// for the options of this program).
+/// Help text of the command, for the options of this program.
 pub(crate) const HELP_TEXT: &str = "
  usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]
 
@@ -159,8 +153,7 @@ pub(crate) const HELP_TEXT: &str = "
    stop section reread on SIGINT or SIGTERM; file errors still close streams
 ";
 
-/// Default status interval in ms (`dispint`, `app/consapp/str2str/str2str.c` line
-/// 295).
+/// Default status interval in ms (RTKLIB-EX value).
 const DEFAULT_INTERVAL_MS: u64 = 5000;
 
 /// What the arguments ask for.
@@ -190,8 +183,8 @@ fn path_error(name: &str, error: Error) -> OptionError {
 }
 
 /// The log of the next stream from the pending log text: none for an empty text,
-/// else a file path (C passes the text to a file stream, `src/streamsvr.c` lines
-/// 699-700). The `#` and `file://` of a text stay in the file name.
+/// else a file path (RTKLIB-EX passes the text to a file stream). The `#` and `file://`
+/// of a text stay in the file name.
 fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
     let text = std::mem::take(pending);
     if text.is_empty() {
@@ -201,7 +194,7 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
     Ok(Some(StreamPath::File(file)))
 }
 
-/// The C options that this program does not have (`str2str.c` lines 311-368).
+/// The options of RTKLIB-EX that this program does not have.
 const UNSUPPORTED: [&str; 5] = ["-l", "-t", "-fl", "--daemon", "--deamon"];
 
 /// Three finite components. Errors name option, never component values.
@@ -221,13 +214,12 @@ fn position(args: &[String], index: &mut usize, name: &str) -> Result<[f64; 3], 
     Ok(position)
 }
 
-/// A warning text for a log that no stream takes (C, `str2str.c` lines 329 and 380).
+/// A warning text for a log that no stream takes (the text of RTKLIB-EX).
 fn ignored_log(text: &str) -> String {
     format!("Warning log '{text}' ignored.")
 }
 
-/// Reads the arguments after the command name, in order, as C `main` does
-/// (`app/consapp/str2str/str2str.c` lines 311-380). Warnings go to `warnings`.
+/// Reads the arguments after the command name, in order. Warnings go to `warnings`.
 pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Command, OptionError> {
     let mut input = StreamSpec::new(StreamPath::Stdio);
     let mut input_format = None;
@@ -415,7 +407,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     if let Some(seconds) = swap_margin {
         config.options.swap_margin = Duration::from_secs(seconds);
     }
-    // An empty text is no proxy, as C `*proxyaddr` (`src/stream.c` line 1795).
+    // An empty text is no proxy.
     config.options.proxy = Some(proxy).filter(|text| !text.is_empty());
     config.relay_back = relay_back;
     if nmea_cycle > 0 {
@@ -432,12 +424,10 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     })))
 }
 
-/// Slots of the status line: the input and four outputs (C `MAXSTR`,
-/// `app/consapp/str2str/str2str.c` line 39 and the loop of line 443).
+/// Slots of the status line: the input and four outputs.
 const STATUS_SLOTS: usize = 5;
 
-/// The letter of a stream state in the status line (C `ss[stat+1]` with
-/// `ss={'E','-','W','C','C'}`, line 286).
+/// The letter of a stream state in the status line.
 fn state_letter(state: StreamState) -> char {
     match state {
         StreamState::Error => 'E',
@@ -449,16 +439,17 @@ fn state_letter(state: StreamState) -> char {
     }
 }
 
-/// A byte count or a rate as C prints it: a `uint32_t` count given as `int`
-/// (`src/rtklib.h` line 1283, `str2str.c` lines 297 and 447-448).
+/// A byte count or a rate as RTKLIB-EX prints it: a 32-bit unsigned count shown as a
+/// signed 32-bit number.
 fn as_c_int(count: u64) -> i32 {
     count as u32 as i32
 }
 
-/// One status line as C prints it (`str2str.c` lines 447-448):
-/// `"%s [%s] %10d B %7d bps %s"`. `time` is in GPS time. `states` are the states of
-/// the input and the outputs; a slot with no stream shows `-`. `bytes` and `rate_bps`
-/// are those of the input.
+/// One status line as RTKLIB-EX prints it: the time, the states in square brackets, the
+/// byte count right-aligned in 10 characters and `B`, the rate right-aligned in 7
+/// characters and `bps`, then the message. `time` is in GPS time. `states` are the
+/// states of the input and the outputs; a slot with no stream shows `-`. `bytes` and
+/// `rate_bps` are those of the input.
 pub(crate) fn status_line(
     time: Time,
     states: &[StreamState],
@@ -478,8 +469,7 @@ pub(crate) fn status_line(
 }
 
 /// The message of the next status line: the new text, or the last text when the new
-/// one is empty (C writes nothing into its buffer then, `str2str.c` lines 293 and
-/// 440, `src/streamsvr.c` line 780).
+/// one is empty.
 pub(crate) fn next_message(last: &str, new: &str) -> String {
     if new.is_empty() { last } else { new }.to_owned()
 }
@@ -503,10 +493,9 @@ fn wait_for_stop(stop: &AtomicBool, interval: Duration) -> bool {
     }
 }
 
-/// Sets `stop` on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C
-/// (`app/consapp/str2str/str2str.c` lines 411-413). The Rust runtime ignores `SIGPIPE`
-/// already (line 414). On Windows, Ctrl-C gives `SIGINT`; `SIGHUP` does not exist
-/// there.
+/// Sets `stop` on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as RTKLIB-EX does. The
+/// Rust runtime ignores `SIGPIPE` already. On Windows, Ctrl-C gives `SIGINT`; `SIGHUP`
+/// does not exist there.
 fn handle_signals(stop: &Arc<AtomicBool>) -> std::io::Result<()> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     use signal_hook::flag::register;
@@ -522,10 +511,8 @@ fn handle_signals(stop: &Arc<AtomicBool>) -> std::io::Result<()> {
 }
 
 /// The time of a status line: the UTC time `now` of the clock of the streams, in GPS
-/// time (C `time2str(utc2gpst(timeget()),tstr,0)`, `app/consapp/str2str/str2str.c`
-/// line 446). A replay sets that clock to the start time of its time tag file at the
-/// open and to the time of the record that limits each read (C `timeset`,
-/// `src/stream.c` lines 653 and 872).
+/// time. A replay sets that clock to the start time of its time tag file at the
+/// open and to the time of the record that limits each read.
 fn status_time(now: Time) -> Time {
     now.utc_to_gps()
 }
@@ -576,7 +563,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // C clears its flag when the loop starts (line 437), so a signal during the start
+    // RTKLIB-EX clears its flag when the loop starts, so a signal during the start
     // stops nothing.
     stop.store(false, Ordering::SeqCst);
     let mut message = String::new();
@@ -646,7 +633,7 @@ fn final_control_status(status: &ServerStatus) -> (String, bool) {
 }
 
 /// Read once, selecting sections before command parsing. Stop reload never uses a
-/// saved startup copy (C `str2str.c` lines 427-429 and 452-456).
+/// saved startup copy.
 fn read_commands(path: &str, sections: &[CommandSection]) -> Result<CommandFile, String> {
     let text =
         std::fs::read_to_string(path).map_err(|error| format!("command file {path}: {error}"))?;
@@ -886,8 +873,8 @@ mod tests {
 
     #[test]
     fn options_not_supported_yet() {
-        // C options of `main` that this program does not have
-        // (`app/consapp/str2str/str2str.c` lines 318-368).
+        // Options of `str2str` of RTKLIB-EX that this program does not have: known
+        // difference KD-CL1 of the module documentation of `str2str.rs`, an error here.
         let names = ["-l", "-t", "-fl", "--daemon", "--deamon"];
         for name in names {
             assert_eq!(
@@ -1038,7 +1025,7 @@ mod tests {
 
     #[test]
     fn proxy_option_sets_the_proxy_of_the_stream_options() {
-        // C `main` reads `-x` into `proxy` (`app/consapp/str2str/str2str.c` line 363).
+        // RTKLIB-EX reads `-x` into the proxy.
         let (options, _) = run_options(&["-x", "127.0.0.1:2101"]);
         assert_eq!(
             options.config.options.proxy.as_deref(),
@@ -1062,8 +1049,8 @@ mod tests {
 
     #[test]
     fn in_and_out_check_their_direction() {
-        // `udpcli` is output only and `udpsvr` input only (help of
-        // `app/consapp/str2str/str2str.c` lines 76-77).
+        // `udpcli` is output only and `udpsvr` input only (from the help text of
+        // RTKLIB-EX).
         assert_eq!(
             error_of(&["-in", "udpcli://192.0.2.7:1"]),
             "-in: stream udpcli cannot be used as input"
@@ -1308,9 +1295,7 @@ mod tests {
 
     #[test]
     fn swap_margin_option() {
-        // C reads `-f` into `opts[6]`, 30 s by default
-        // (`app/consapp/str2str/str2str.c` lines 295 and 354), and gives it to the
-        // swap margin (`src/streamsvr.c` line 656, `src/stream.c` line 3121).
+        // RTKLIB-EX reads `-f` into the swap margin, 30 s by default.
         let (options, _) = run_options(&["-f", "5"]);
         assert_eq!(options.config.options.swap_margin, Duration::from_secs(5));
         let (options, _) = run_options(&["-f", "0"]);
@@ -1326,8 +1311,9 @@ mod tests {
 
     #[test]
     fn help_names_the_file_options() {
-        // C `help` (`app/consapp/str2str/str2str.c` lines 78 and 103), with `::xspeed`
-        // for `::xseppd`.
+        // Known difference KD-CL2 of the module documentation of `str2str.rs`: the line
+        // of the file path says `::xspeed` where RTKLIB-EX says `::xseppd`; the other
+        // lines are the help text of RTKLIB-EX.
         let file = "\n    file         : [file://]path[::T][::+start][::xspeed][::S=swap]\n";
         assert!(HELP_TEXT.contains(file));
         assert!(HELP_TEXT.contains("\n -f  sec           file swap margin (s) [30]\n"));
