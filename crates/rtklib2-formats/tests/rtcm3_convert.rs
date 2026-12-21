@@ -377,10 +377,11 @@ fn conversion_navigation_keeps_c_selection() {
     );
 }
 
-/// Known difference KD-RW11 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: a source slot with
-/// no phase gives the invalid fine phase (-8388608), where RTKLIB-EX writes a phase from
-/// the retained offset, and the later phases (315, -1585460) follow the history. Expected
-/// values follow the rule of rtklib2; the epochs with all phases equal the stored C bytes.
+/// Known difference KD-RW11 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: a source slot
+/// with no phase gives the invalid fine phase (-8388608), where RTKLIB-EX writes a
+/// phase from the retained offset, and the later phases (315, -1585460) follow the
+/// history. Expected values follow the rule of rtklib2; the epochs with all phases
+/// equal the stored C bytes.
 #[test]
 fn conversion_missing_phase_preserves_next_measurement() {
     // Controlled STR1 derivative from "MSM encoder reference runs". Only middle
@@ -547,10 +548,10 @@ fn conversion_missing_phase_preserves_next_measurement() {
 }
 
 /// The 63-cell input equals the stored C bytes. Known difference KD-RW9 of
-/// `rtklib2_formats::rtcm3::Rtcm3Encoder` for the 64-cell input: RTKLIB-EX skips cell 64
-/// and this encoder keeps it, so the expected bytes are the C bytes with the cell (1,2)
-/// inserted as a copy of the cell (2,2). Expected values follow the rule of rtklib2 for
-/// that cell.
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder` for the 64-cell input: RTKLIB-EX skips cell
+/// 64 and this encoder keeps it, so the expected bytes are the C bytes with the cell
+/// (1,2) inserted as a copy of the cell (2,2). Expected values follow the rule of
+/// rtklib2 for that cell.
 #[test]
 fn conversion_preserves_encoder_state() {
     for (list, oracle, second) in [
