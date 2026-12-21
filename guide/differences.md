@@ -6,6 +6,12 @@ This guide is for version 0.1.0. The guide of each release stays on the branch
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
+<!-- areas -->
+Rows by label are listed after the sections below, in these areas: Time and coordinates
+(2); Navigation data (5); Positioning (1); RTK (2). The group "Kept as in C" follows
+them.
+<!-- /areas -->
+
 ## Reference and what "match" means
 
 The reference is RTKLIB-EX 2.5.1 at commit `62d4677ed8425a4e2748c6d390b500d1afb493fc`.
@@ -111,3 +117,144 @@ changed branch has a stored comparison on real data.
   C. The group delay comes from the first record in stable sorted order, which a late
   earlier record can replace. C uses the current record of the server. These choices can
   change live results.
+
+<!-- rows:begin -->
+## Differences by label
+
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2).
+
+### Time and coordinates
+
+#### K5
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::sat` (file `crates/rtklib2-core/src/sat.rs`).
+- C place: `src/rtkcmn.c`: function `satid2no`, lines 475, 487.
+- C does: C `satid2no` reads a satellite id with `sscanf`: a sign or text after the
+  number is accepted, and blanks before the system letter give 0.
+- rtklib2 does: The id is read with `FromStr` of `Satellite`: a sign or text after the
+  number is not a satellite, and blanks before the system letter are skipped.
+- Effect: A valid id gives the same satellite. Only a malformed id differs. Chosen on
+  purpose.
+
+#### K6
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::coord` (file `crates/rtklib2-core/src/coord.rs`).
+- C place: `src/rtkcmn.c`: function `ecef2pos`, lines 2126-2131.
+- C does: The loop of the geodetic conversion has no limit on the number of rounds.
+- rtklib2 does: Stops after 100 rounds.
+- Effect: The result can differ only for points nearer than about 52 km to the centre of
+  the Earth, where no receiver is.
+
+### Navigation data
+
+#### K10
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::spp::solution` (file
+  `crates/rtklib2-core/src/spp/solution.rs`).
+- C place: `src/pntpos.c`: function `estvel`, lines 622-627.
+- C does: C stores the covariance of the single point solution as `float`.
+- rtklib2 does: Stores it as `f64`.
+- Effect: More digits. Printed values can differ in the last digit.
+
+#### KB4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::navmsg::beidou` (file
+  `crates/rtklib2-formats/src/navmsg/beidou.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_cnav`, lines 1062-1065.
+- C does: A BeiDou subframe id outside 1 to 5 returns -1, an error.
+- rtklib2 does: Gives `None` (`Ok(None)` in `SfrbxDecoder`).
+- Effect: `convbin` skips both, so its output is equal.
+
+#### KG2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::navmsg::glonass` (file
+  `crates/rtklib2-formats/src/navmsg/glonass.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_gnav`, lines 1127-1135, 1147-1154.
+- C does: A GLONASS string with a wrong Hamming code or a string number outside 1 to 15
+  returns -1, an error. The other reasons for no record return 0.
+- rtklib2 does: Gives `None` for a wrong Hamming code or a bad string number. The other
+  reasons give `None` too, as C gives no record.
+- Effect: No record in both cases. Only the error value differs.
+
+#### KG3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::navmsg::glonass` (file
+  `crates/rtklib2-formats/src/navmsg/glonass.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_gnav`, lines 1160-1164.
+- C does: C reads the UTC parameters of GLONASS string 5.
+- rtklib2 does: Does not read them: no type of the library holds them.
+- Effect: No GLONASS UTC parameters from UBX.
+
+#### KG4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::navmsg::glonass` (file
+  `crates/rtklib2-formats/src/navmsg/glonass.rs`).
+- C place: `src/rcvraw.c`: function `decode_glostr_eph`, lines 961-970.
+- C does: A time before 1980 is cut toward zero in the week computation.
+- rtklib2 does: Follows the floor division of `Time::to_gps_week`.
+- Effect: Only a time before 1980 differs.
+
+### Positioning
+
+#### K11
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkcmn.c`: function `filter_`, lines 1459-1478.
+- C place: `src/rtklib.h`: constant `MAXERRMSG`, line 290.
+- C does: The inverse of the measurement update (`matinv`) goes on when a value is not
+  finite. Error texts are cut at `MAXERRMSG`.
+- rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse.
+  Events have no length limit.
+- Effect: The epoch gives an error and the state stays.
+
+### RTK
+
+#### KD-RK3
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `intpres`, lines 1494-1496.
+- C place: `src/rinex.c`: function `decode_obsdata`, lines 920-921.
+- C does: With the time interpolation of the base, a slip flag clears the phase and the
+  code.
+- rtklib2 does: A slip flag clears only the phase. The code stays interpolated, because
+  the flag belongs to the phase: the C RINEX reader takes it only from a phase field.
+- Effect: The interpolated base code is kept when the phase is cleared.
+
+#### KD-RK12
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `ddres`, lines 1431-1432; function `relpos`, line
+  2096.
+- C does: The test "fewer than 4 rows" also counts the row of the baseline length
+  constraint. With the constraint and 3 double differences C gives a solution.
+- rtklib2 does: The test counts only the double-difference rows.
+- Effect: With fewer than four double differences no solution is given, even with the
+  constraint.
+
+## Kept as in C
+
+These behaviors of the C code are kept on purpose.
+
+### Navigation data
+
+#### K14
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::spp` (file `crates/rtklib2-core/src/spp.rs`).
+- C place: `src/ephemeris.c`: function `ephpos`, lines 554, 588, 589.
+- C does: The satellite velocity and the clock drift are the difference of two states 1
+  ms apart. A difference in the last bits of a position is divided by 1 ms.
+- rtklib2 does: Does the same.
+- Effect: The receiver velocity can differ from C by more than the last bits. The
+  reference test compares it within one print step of the `.pos` file.
+<!-- rows:end -->
