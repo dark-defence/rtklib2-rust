@@ -380,8 +380,7 @@ mod tests {
     }
 
     /// A height of exactly `-RE_WGS84` gives azimuth 0 and elevation PI/2 for any
-    /// vector.
-    /// Source: RTKLIB-EX source, read.
+    /// vector. Source: RTKLIB-EX source, read.
     #[test]
     fn height_minus_earth_radius_gives_zenith() {
         assert_eq!(
@@ -429,8 +428,7 @@ mod tests {
     }
 
     /// Bad input must not panic. A NaN or `-inf` height gives `(0.0, PI/2)`, the height
-    /// `+inf` is not used further.
-    /// Source: RTKLIB-EX source, read.
+    /// `+inf` is not used further. Source: RTKLIB-EX source, read.
     #[test]
     fn not_finite_input_does_not_panic() {
         let e = EcefVector::from_raw([0.0, 1.0, 0.0]);
@@ -554,8 +552,7 @@ mod tests {
     }
 
     /// A satellite at exactly the mask is used; a satellite with an elevation of 0 or
-    /// below is not used, also with a negative mask.
-    /// Source: RTKLIB-EX source, read.
+    /// below is not used, also with a negative mask. Source: RTKLIB-EX source, read.
     #[test]
     fn dops_mask_boundaries() {
         let azel = five_satellites();

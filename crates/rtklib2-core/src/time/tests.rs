@@ -662,8 +662,7 @@ fn compare_laws_on_made_up_times() {
     }
 }
 
-/// The week adjustment.
-/// Source: RTKLIB-EX source, read.
+/// The week adjustment. Source: RTKLIB-EX source, read.
 #[test]
 fn adjust_week_moves_by_one_week() {
     let r = cal([2020.0, 6.0, 15.0, 12.0, 0.0, 0.0]);
@@ -786,9 +785,8 @@ fn k4_times_before_1970_and_before_gps_origin() {
     assert_eq!(t.to_gps_week(), (-2, 604_799.5));
 }
 
-/// A fraction of exactly 1.0 rolls the second in `format` (`1.0 - frac` is 0, below half
-/// a unit of the last decimal).
-/// Source: RTKLIB-EX source, read.
+/// A fraction of exactly 1.0 rolls the second in `format` (`1.0 - frac` is 0, below
+/// half a unit of the last decimal). Source: RTKLIB-EX source, read.
 #[test]
 fn format_fraction_one_rolls_over() {
     let t = cal([2000.0, 1.0, 1.0, 0.0, 0.0, -1e-20]);

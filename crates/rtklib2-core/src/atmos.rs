@@ -560,8 +560,7 @@ mod tests {
     }
 
     /// Elevation 0 or height -2000 m gives 0; the limits are `height < -1000` and
-    /// `elevation <= 0`.
-    /// Source: RTKLIB-EX source, read.
+    /// `elevation <= 0`. Source: RTKLIB-EX source, read.
     #[test]
     fn klobuchar_guards() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -727,8 +726,7 @@ mod tests {
 
     /// The period floor: a period below 72000 s is raised to 72000 s. The alpha values
     /// are not zero, so the default set is not used (the default is chosen only when
-    /// all eight values are 0).
-    /// Source: RTKLIB-EX source, read.
+    /// all eight values are 0). Source: RTKLIB-EX source, read.
     #[test]
     fn klobuchar_period_floor() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -756,8 +754,7 @@ mod tests {
     }
 
     /// 0 for height -101 m, 10001 m and elevation 0. The limits are `height < -100`,
-    /// `height > 1E4`, `elevation <= 0`.
-    /// Source: RTKLIB-EX source, read.
+    /// `height > 1E4`, `elevation <= 0`. Source: RTKLIB-EX source, read.
     #[test]
     fn saastamoinen_guards() {
         let lat_lon = [35.0 * D2R, 140.0 * D2R];
@@ -774,8 +771,7 @@ mod tests {
     }
 
     /// Derived selection rule: a height between -100 and 0 m is treated as 0 m in the
-    /// atmosphere, so the delay equals the one at 0 m.
-    /// Source: RTKLIB-EX source, read.
+    /// atmosphere, so the delay equals the one at 0 m. Source: RTKLIB-EX source, read.
     #[test]
     fn saastamoinen_negative_height_uses_sea_level() {
         let el = 30.0 * D2R;
