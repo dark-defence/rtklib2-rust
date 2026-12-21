@@ -3,42 +3,34 @@
 //! Relative positioning (RTK) with a rover and a base station: the options, the public
 //! types, and the building blocks of the float engine.
 //!
-//! This module ports the float path of the C functions `rtkpos` and `relpos`
-//! (`src/rtkpos.c:2346` and `1977`), without ambiguity resolution: the rover and base
-//! observations give zero-difference residuals (`zdres`), double differences (`ddres`), a time
-//! update of the states (`udstate`, with the cycle slip detection `detslp_*`) and a Kalman
-//! filter measurement update (`filter`, `src/rtkcmn.c:1479`). The C chain of one epoch is
-//! `rtkpos`, then `pntpos` for the rover (not when the variance of the first position state is
-//! negative or NaN, `src/rtkpos.c:2373`), then `relpos` with `udstate`, the iterations of
-//! `zdres`, `ddres` and `filter`, the post-fit `ddres` and `valpos`. A solution is a float
-//! solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
-//! [`RtkOptions::output_single`] it can be a single point solution when `relpos` ends early or
-//! its iteration fails (`src/rtkpos.c:2096-2099`, `2231`).
+//! This module is the float path of RTK, without ambiguity resolution: the rover and base
+//! observations give zero-difference residuals, double differences, a time update of the
+//! states (with the cycle slip detection) and a Kalman filter measurement update. One epoch
+//! is: the single point position of the rover (not when the variance of the first position
+//! state is negative or NaN), the time update, the iterations of residuals, double
+//! differences and filter, then the post-fit double differences and the position validation.
+//! A solution is a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
+//! [`RtkOptions::output_single`] it can be a single point solution when the relative step
+//! ends early or its iteration fails.
 //!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
-//! share: [`RtkOptions`], [`RtkEvent`] (the C messages `errmsg` of `src/rtkpos.c:366`), the
-//! status views [`SatelliteStatus`], [`FrequencyStatus`] and [`RtkStates`] (the C status
-//! lines of `rtkoutstat`, `src/rtkpos.c:217-323`) and the rows [`DoubleDifference`] with
-//! their pass [`DoubleDifferencePass`] (the C trace lines of `ddres`,
-//! `src/rtkpos.c:1418-1420`) and the baseline length rows [`BaselineResidual`] (the C trace
-//! line of `constbl`, 1153). The engine is built from crate-private modules, one for each
-//! part of the C code:
+//! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
+//! [`SatelliteStatus`], [`FrequencyStatus`] and [`RtkStates`] and the rows
+//! [`DoubleDifference`] with their pass [`DoubleDifferencePass`] and the baseline length
+//! rows [`BaselineResidual`]. The engine is built from crate-private modules, one for each
+//! part:
 //!
-//! * `state`: the store of the states (C `rtk->x`, `rtk->P`), the satellite tracks (C
-//!   `rtk->ssat`) and the observation records;
+//! * `state`: the store of the states, the satellite tracks and the observation records;
 //! * `atmosphere`: the estimated troposphere and ionosphere: the time update of their
-//!   states, the delay of a satellite and the terms of the double differences (C `udtrop`,
-//!   `prectrop`, `udion`, `ionmapf`, `ddres`);
-//! * `filter`: the measurement update of the states (C `filter`);
+//!   states, the delay of a satellite and the terms of the double differences;
+//! * `filter`: the measurement update of the states;
 //! * `residuals`: the zero-difference residuals, the common satellites, the double
-//!   differences and the baseline length row (C `zdres`, `selsat`, `ddres`, `constbl`);
-//! * `interpolation`: the time interpolation of the base residuals (C `intpres`);
-//! * `slip`: the cycle slip detectors (C `detslp_*`), the save of the phases (C `relpos`,
-//!   `src/rtkpos.c:2214-2218`) and the slot helpers that the residuals and the bias update
-//!   share (C `NF`, `seliflc`, `sdobs`, `sat2freq`, the ionosphere-free coefficients);
-//! * `update`: the time update of the states (C `udstate`);
-//! * `relative`: one epoch (C `rtkpos` and `relpos`) with the solution that C keeps between
-//!   the epochs.
+//!   differences and the baseline length row;
+//! * `interpolation`: the time interpolation of the base residuals;
+//! * `slip`: the cycle slip detectors, the save of the phases and the slot helpers that the
+//!   residuals and the bias update share;
+//! * `update`: the time update of the states;
+//! * `relative`: one epoch with the solution that is kept between the epochs.
 //!
 //! # Single and Float from measurements
 //!
@@ -119,14 +111,14 @@
 //!
 //! # Memory
 //!
-//! The store keeps only the states in use, with a dense covariance of these states; C keeps
-//! a dense matrix of all possible states (425 x 425 values, 1.44 MB, for two frequencies with
-//! dynamics). With `n` states in use and `m` double differences, the measurement update
-//! (`filter::update`) makes each of its buffers with the capacity of its length and frees
-//! each buffer when its last reader is done. The count below is from the code, not a
-//! measured value; the unit test `rtk::filter::tests::the_buffers_have_the_exact_capacity`
-//! checks that a buffer has the capacity of its length. The buffers alive at the same time
-//! are, in `f64` values:
+//! The store keeps only the states in use, with a dense covariance of these states; RTKLIB-EX
+//! keeps a dense matrix of all possible states (425 x 425 values, 1.44 MB, for two
+//! frequencies with dynamics). With `n` states in use and `m` double differences, the
+//! measurement update (`filter::update`) makes each of its buffers with the capacity of its
+//! length and frees each buffer when its last reader is done. The count below is from the
+//! code, not a measured value; the unit test
+//! `rtk::filter::tests::the_buffers_have_the_exact_capacity` checks that a buffer has the
+//! capacity of its length. The buffers alive at the same time are, in `f64` values:
 //!
 //! * `P`, `H`, `F`, `x`, `Q` and its inverse (at the inversion): `n^2 + 2nm + 2m^2 + n`;
 //! * `P`, `H`, `F`, the inverse, `K` and `x` (after `K`): `n^2 + 3nm + m^2 + n`;
@@ -148,8 +140,9 @@
 //!
 //! # Known differences from C
 //!
-//! K11: the inverse of the measurement update is C `matinv`; `geometry::invert_finite` gives
-//! `None` (an error) for an inverse with a value that is not finite, where C goes on.
+//! K11: the inverse of the measurement update gives `None` (an error) for an inverse with a
+//! value that is not finite, where RTKLIB-EX goes on.
+//!
 //! D12: events have no length limit (C `MAXERRMSG`, `src/rtklib.h:290`).
 //!
 //! D14: only the bits 0 and 1 of the LLI are read. C puts the bits 0x40 and 0x80 of a decoder
@@ -187,97 +180,92 @@
 //!
 //! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
 //! keeps the last two base epochs that it got and interpolates between the current one and the
-//! one before it. C replaces its saved base epoch only when a base epoch is less than 0.025 s
-//! from a rover epoch (`src/rtkpos.c:1457-1461`), so with base epochs off the rover time grid
-//! it interpolates against an ever older epoch. The results are those of C when the
+//! one before it. RTKLIB-EX replaces its saved base epoch only when a base epoch is less than
+//! 0.025 s from a rover epoch, so with base epochs off the rover time grid
+//! it interpolates against an ever older epoch. The results are those of RTKLIB-EX when the
 //! interpolation gets each base epoch at least once with a rover epoch less than 0.025 s from
 //! it (base epochs on the rover grid); a rover epoch at the time of a base epoch that is
 //! missing, or that ends before the relative step, can give other results.
 //!
 //! KD-RK2: with the time interpolation and the ionosphere-free combination, a slip flag on slot
 //! 0 or on the second slot of the combination, in the current or the saved base record, clears
-//! the interpolated phase. C reads only the flag of slot 0 (`LLI[k%nf]` with `nf` 1,
-//! `src/rtkpos.c:1494-1495`).
+//! the interpolated phase. RTKLIB-EX reads only the flag of slot 0.
 //!
 //! KD-RK3: with the time interpolation, a slip flag clears only the phase; the code is still
-//! interpolated. C clears both (`src/rtkpos.c:1494-1496`). The flag belongs to the phase: the C
-//! RINEX reader takes it only from a phase field (`src/rinex.c:920-921`).
+//! interpolated. RTKLIB-EX clears both. The flag belongs to the phase: the RINEX reader takes it
+//! only from a phase field.
 //!
 //! KD-RK4: with the time interpolation, when the base residuals are interpolated, a base
-//! satellite with no record in the epoch before has no residual in the current epoch. C keeps
-//! its residual at the base time (`src/rtkpos.c:1486-1488`) while the other residuals move to
-//! the rover time and the age is that of the interpolation; for a value missing on one side C
-//! gives no value (1494).
+//! satellite with no record in the epoch before has no residual in the current epoch.
+//! RTKLIB-EX keeps its residual at the base time while the other residuals move to
+//! the rover time and the age is that of the interpolation; for a value missing on one side
+//! it gives no value.
 //!
 //! KD-RK5: with the ionosphere-free combination, the slip tests (code change, loss of lock,
 //! geometry-free, Doppler) and the clear of the slip flags also cover the second slot of the
-//! combination. C covers only the used frequencies (`src/rtkpos.c:815`, 659, 682, 734-737,
-//! 769); with one frequency the second slot is slot 2, or slot 1 for GLONASS
-//! (`src/rtkcmn.c:3768`), so C never finds a slip on it.
+//! combination. RTKLIB-EX covers only the used frequencies; with one frequency the second slot
+//! is slot 2, or slot 1 for GLONASS, so RTKLIB-EX never finds a slip on it.
 //!
 //! KD-RK6: with the ionosphere-free combination, the phase and its time are saved for every
-//! slot that the slip tests read. C saves only slot 0 (`src/rtkpos.c:1986`, 2214-2218): its
-//! Doppler test never runs on the second slot (771), and a loss-of-lock flag of the second
-//! slot of a base epoch that pairs with several rover epochs is read again at each of them
-//! (685).
+//! slot that the slip tests read. RTKLIB-EX saves only slot 0: its Doppler test never runs on
+//! the second slot, and a loss-of-lock flag of the second slot of a base epoch that pairs
+//! with several rover epochs is read again at each of them.
 //!
 //! KD-RK7: with the ionosphere-free combination, a satellite counts as slipped for the choice
 //! of the reference satellite when a slip flag is set on slot 0 or on the second slot of the
-//! combination. C reads only slot 0 (`src/rtkpos.c:1263`), but resets the bias on a slip of
-//! either slot (865-868).
+//! combination. RTKLIB-EX reads only slot 0, but resets the bias on a slip of either slot.
 //!
 //! KD-RK8: the reference satellite of a group is the highest valid satellite without a slip;
-//! only when every valid satellite has a slip is it the highest valid one. In C a satellite
-//! with a slip stays the reference when it is the first valid one and no later satellite
-//! without a slip is as high (`src/rtkpos.c:1262-1264`), against its own comment "skip sat
-//! with slip unless no other valid sat". While the outlier test keeps the same rows, the float
+//! only when every valid satellite has a slip is it the highest valid one. In RTKLIB-EX a
+//! satellite with a slip stays the reference when it is the first valid one and no later
+//! satellite without a slip is as high, against its own comment "skip sat with slip unless
+//! no other valid sat". While the outlier test keeps the same rows, the float
 //! solution does not depend on the reference; the residuals, the outlier test and the
 //! post-fit test of each row, and the last digits of a deviation can.
 //!
 //! KD-RK9: with the ionosphere-free combination, the half-cycle variance (0.01 m2) is added
-//! when the half-cycle flag is set on slot 0 or on the second slot of the combination. C
-//! reads only slot 0 (`src/rtkpos.c:1393-1394`).
+//! when the half-cycle flag is set on slot 0 or on the second slot of the combination.
+//! RTKLIB-EX reads only slot 0.
 //!
 //! KD-RK10: the half-cycle variance is also added for a flag of the base record, once for
-//! each receiver with the flag. C reads only the rover record (`src/rtkpos.c:1393-1394`).
+//! each receiver with the flag. RTKLIB-EX reads only the rover record.
 //!
-//! KD-RK11: with the ionosphere-free combination, the variance of each satellite of a row (C
-//! `Ri`, `Rj`) is multiplied by C1^2+C2^2 of the two frequencies of that satellite, the
-//! variance factor of a combination of two measurements with equal independent variance:
-//! 8.870 for GPS L1/L2, 6.699 for L1/L5 and E1/E5a, 8.752 for GLONASS G1/G2 (every channel:
-//! G1/G2 is 9/7). C multiplies by 9 for every pair (`src/rtkpos.c:445`). For the stored run
-//! with the combination see KD-RK16.
+//! KD-RK11: with the ionosphere-free combination, the variance of each satellite of a row is
+//! multiplied by C1^2+C2^2 of the two frequencies of that satellite, the variance factor of a
+//! combination of two measurements with equal independent variance: 8.870 for GPS L1/L2,
+//! 6.699 for L1/L5 and E1/E5a, 8.752 for GLONASS G1/G2 (every channel: G1/G2 is 9/7).
+//! RTKLIB-EX multiplies by 9 for every pair. For the stored run with the combination see
+//! KD-RK16.
 //!
-//! KD-RK12: the test "fewer than 4 rows" counts only the double-difference rows, not the row of
-//! the baseline length constraint. C counts that row (`src/rtkpos.c:1431-1432`, 2096), so with
-//! the constraint and 3 double differences it gives a solution.
+//! KD-RK12: the test "fewer than 4 rows" counts only the double-difference rows, not the row
+//! of the baseline length constraint. RTKLIB-EX counts that row, so with the constraint and 3
+//! double differences it gives a solution.
 //!
 //! KD-RK13: with the baseline length constraint, a rover position state equal to the base
-//! position gives no constraint row. C divides by the length 0 (`src/rtkpos.c:1132`,
-//! 1146-1148) and makes coefficients that are NaN; the engine would then refuse the epoch
-//! (D20).
+//! position gives no constraint row. RTKLIB-EX divides by the length 0 and makes coefficients
+//! that are NaN; the engine would then refuse the epoch (D20).
 //!
 //! KD-RK14: with one frequency and the estimated ionosphere, the ionosphere state of a
-//! satellite starts again after an outage of more than 120 epochs on slot 0. C needs the outage
-//! counters of slots 0 and 1 above 120 (`src/rtkpos.c:581-583`); with one frequency the counter
-//! of slot 1 does not grow (840-844), so C never starts the state again.
+//! satellite starts again after an outage of more than 120 epochs on slot 0. RTKLIB-EX needs the
+//! outage counters of slots 0 and 1 above 120; with one frequency the counter
+//! of slot 1 does not grow, so RTKLIB-EX never starts the state again.
 //!
 //! KD-RK15: with the position states at the base position (a baseline length of 0) no
-//! ionosphere state starts; it starts with the start variance once the length is above 0. C
-//! starts it with variance 0 and no noise (`src/rtkpos.c:590`, 596); the filter leaves out a
-//! state with variance 0 (`src/rtkcmn.c:1486`), and when the length grows the state gets only
-//! the noise of each epoch, never the start variance (588).
+//! ionosphere state starts; it starts with the start variance once the length is above 0.
+//! RTKLIB-EX starts it with variance 0 and no noise; the filter leaves out a state with
+//! variance 0, and when the length grows the state gets only the noise of each epoch, never
+//! the start variance.
 //!
 //! KD-RK16: the options `bias_std` and `bias_noise` are in cycles in every mode. With the
 //! ionosphere-free combination the bias state is in m, and the engine multiplies the options
-//! by the length of one cycle of the combination of the satellite, sqrt((C1 lambda1)^2 +
-//! (C2 lambda2)^2) (0.614 m for GPS L1/L2); the test for a new bias uses the same start
-//! variance. In a call where the rover record of a satellite has no combination (a slot of the
-//! combination without a code or a frequency), the noise uses the length of the last record of
-//! that satellite that had one; a satellite that has had none yet holds no bias, and its noise
-//! is the C number. C uses the numbers as m with the combination (`src/rtkpos.c:862`, 920,
-//! 1370-1371). In the stored run with the combination (GPS L1/L2), with KD-RK11 and this
-//! difference together, each position axis differs from C by at most 0.094 m (north, first
+//! by the length of one cycle of the combination of the satellite, sqrt((C1 lambda1)^2 + (C2
+//! lambda2)^2) (0.614 m for GPS L1/L2); the test for a new bias uses the same start variance.
+//! In a call where the rover record of a satellite has no combination (a slot of the
+//! combination without a code or a frequency), the noise uses the length of the last record
+//! of that satellite that had one; a satellite that has had none yet holds no bias, and its
+//! noise is the RTKLIB-EX number. RTKLIB-EX uses the numbers as m with the combination. In
+//! the stored run with the combination (GPS L1/L2), with KD-RK11 and this difference
+//! together, each position axis differs from RTKLIB-EX by at most 0.094 m (north, first
 //! epoch; 0.032 m east, 0.037 m up) and by at most 0.4 mm at the last epoch, and the
 //! deviations differ by at most 0.74 m. The numbers are the same in a debug and a release
 //! build.
@@ -310,39 +298,40 @@ mod residuals;
 mod slip;
 mod update;
 
-const DEFAULT_FREQUENCIES: usize = 2; // C: `nf`, `src/rtkcmn.c:206`
-const DEFAULT_MAX_OUTAGE: u32 = 20; // C: `maxout`, `src/rtkcmn.c:209`
-const DEFAULT_MIN_LOCK: i32 = 0; // C: `minlock`, `src/rtkcmn.c:209`
-const DEFAULT_MAX_AGE: f64 = 30.0; // C: `maxtdif`, `src/rtkcmn.c:220`
-const DEFAULT_SLIP_THRESHOLD_GF: f64 = 0.05; // C: `thresslip`, `src/rtkcmn.c:219`
-const DEFAULT_MAX_INNOVATION_PHASE: f64 = 5.0; // C: `maxinno[0]`, `src/rtkcmn.c:221`
-const DEFAULT_MAX_INNOVATION_CODE: f64 = 30.0; // C: `maxinno[1]`, `src/rtkcmn.c:221`
-const DEFAULT_ITERATIONS: u32 = 1; // C: `niter`, `src/rtkcmn.c:211`
-const DEFAULT_ERROR_RATIO: f64 = 300.0; // C: `eratio[]`, `src/rtkcmn.c:213`
-const DEFAULT_PHASE_ERROR: f64 = 0.003; // C: `err[1]`, `src/rtkcmn.c:214`
-const DEFAULT_PHASE_ERROR_ELEVATION: f64 = 0.003; // C: `err[2]`, `src/rtkcmn.c:214`
-const DEFAULT_PHASE_ERROR_BASELINE: f64 = 0.0; // C: `err[3]`, `src/rtkcmn.c:214`
-const DEFAULT_SNR_MAX: f64 = 52.0; // C: `err[5]`, `src/rtkcmn.c:214`
-const DEFAULT_SNR_ERROR: f64 = 0.0; // C: `err[6]`, `src/rtkcmn.c:214`
-const DEFAULT_CLOCK_STABILITY: f64 = 5e-12; // C: `sclkstab`, `src/rtkcmn.c:217`
-const DEFAULT_BIAS_STD: f64 = 30.0; // C: `std[0]`, `src/rtkcmn.c:215`
-const DEFAULT_IONOSPHERE_STD: f64 = 0.03; // C: `std[1]`, `src/rtkcmn.c:215`
-const DEFAULT_TROPOSPHERE_STD: f64 = 0.3; // C: `std[2]`, `src/rtkcmn.c:215`
-const DEFAULT_BIAS_NOISE: f64 = 1e-4; // C: `prn[0]`, `src/rtkcmn.c:216`
-const DEFAULT_IONOSPHERE_NOISE: f64 = 1e-3; // C: `prn[1]`, `src/rtkcmn.c:216`
-const DEFAULT_TROPOSPHERE_NOISE: f64 = 1e-4; // C: `prn[2]`, `src/rtkcmn.c:216`
-const DEFAULT_ACCELERATION_NOISE_HORIZONTAL: f64 = 1e-1; // C: `prn[3]`, `src/rtkcmn.c:216`
-const DEFAULT_ACCELERATION_NOISE_VERTICAL: f64 = 1e-2; // C: `prn[4]`, `src/rtkcmn.c:216`
-const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/rtkcmn.c:218`
+// RTKLIB-EX defaults of the options.
+const DEFAULT_FREQUENCIES: usize = 2;
+const DEFAULT_MAX_OUTAGE: u32 = 20;
+const DEFAULT_MIN_LOCK: i32 = 0;
+const DEFAULT_MAX_AGE: f64 = 30.0;
+const DEFAULT_SLIP_THRESHOLD_GF: f64 = 0.05;
+const DEFAULT_MAX_INNOVATION_PHASE: f64 = 5.0;
+const DEFAULT_MAX_INNOVATION_CODE: f64 = 30.0;
+const DEFAULT_ITERATIONS: u32 = 1;
+const DEFAULT_ERROR_RATIO: f64 = 300.0;
+const DEFAULT_PHASE_ERROR: f64 = 0.003;
+const DEFAULT_PHASE_ERROR_ELEVATION: f64 = 0.003;
+const DEFAULT_PHASE_ERROR_BASELINE: f64 = 0.0;
+const DEFAULT_SNR_MAX: f64 = 52.0;
+const DEFAULT_SNR_ERROR: f64 = 0.0;
+const DEFAULT_CLOCK_STABILITY: f64 = 5e-12;
+const DEFAULT_BIAS_STD: f64 = 30.0;
+const DEFAULT_IONOSPHERE_STD: f64 = 0.03;
+const DEFAULT_TROPOSPHERE_STD: f64 = 0.3;
+const DEFAULT_BIAS_NOISE: f64 = 1e-4;
+const DEFAULT_IONOSPHERE_NOISE: f64 = 1e-3;
+const DEFAULT_TROPOSPHERE_NOISE: f64 = 1e-4;
+const DEFAULT_ACCELERATION_NOISE_HORIZONTAL: f64 = 1e-1;
+const DEFAULT_ACCELERATION_NOISE_VERTICAL: f64 = 1e-2;
+const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
 
-/// The RTK engine: one rover and one base station, float solution (C `rtkpos` and `relpos`,
-/// `src/rtkpos.c:2346` and `1977`, without ambiguity resolution), forward in time.
+/// The RTK engine: one rover and one base station, float solution (without ambiguity
+/// resolution), forward in time.
 ///
-/// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time order. The
-/// engine keeps the filter states, the satellite tracks, the last solution and, with
-/// [`RtkOptions::interpolate_base`], the two latest base epochs (C `intpres_nb` and
-/// `intpres_obsb`, which keep one epoch) between the calls. The crate `rtklib2-formats` reads
-/// the observation and navigation files; this crate does no input or output.
+/// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time
+/// order. The engine keeps the filter states, the satellite tracks, the last solution and,
+/// with [`RtkOptions::interpolate_base`], the two latest base epochs (RTKLIB-EX keeps one
+/// epoch) between the calls. The crate `rtklib2-formats` reads the observation and navigation
+/// files; this crate does no input or output.
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
@@ -376,20 +365,20 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 /// no state of the engine (known difference D15): the satellites and the states stay; the
 /// events, the double differences and the baseline rows of the call are empty. C `procpos`
 /// skips such an epoch (`src/postpos.c:461`).
-/// C `qsort` is not stable, so of two records of one satellite in an epoch C keeps one without
-/// a fixed rule (`sortobs`, `src/rtkcmn.c:3110-3136`); the engine keeps the first.
+/// The sort of RTKLIB-EX is not stable, so of two records of one satellite in an epoch it
+/// keeps one without a fixed rule; the engine keeps the first.
 #[derive(Clone, Debug)]
 pub struct Rtk {
     options: RtkOptions,
-    /// The single point position of the rover (C `pntpos`, called by `rtkpos`).
+    /// The single point position of the rover.
     spp: Spp,
-    /// The states (C `rtk->x`, `rtk->P`).
+    /// The states.
     states: state::States,
-    /// The satellite tracks (C `rtk->ssat`).
+    /// The satellite tracks.
     tracks: state::Tracks,
-    /// The fields of C `rtk->sol` that the float engine writes.
+    /// The fields of the solution that the float engine writes.
     solution: relative::SolutionCopy,
-    /// The time since the last epoch (s) (C `rtk->tt`, 0 at the start).
+    /// The time since the last epoch (s), 0 at the start.
     tt: f64,
     /// The events of the last call.
     events: Vec<RtkEvent>,
@@ -397,14 +386,13 @@ pub struct Rtk {
     double_differences: Vec<DoubleDifference>,
     /// The baseline length rows of every pass of the last call.
     baseline_residuals: Vec<BaselineResidual>,
-    /// The base epochs that the interpolation keeps: the latest and the one before it (C
-    /// `rtk->intpres_obsb` and `intpres_nb`, `src/rtklib.h:1243-1245`, keeps one epoch; the
-    /// second one is KD-RK1 of the module documentation).
+    /// The base epochs that the interpolation keeps: the latest and the one before it
+    /// (RTKLIB-EX keeps one epoch; the second one is KD-RK1 of the module documentation).
     base_epochs: interpolation::BaseEpochs,
 }
 
 impl Rtk {
-    /// Makes an engine. C: `rtkinit`, `src/rtkpos.c:2241-2273`.
+    /// Makes an engine.
     ///
     /// Gives [`Error::InvalidOptions`] when an option is not valid (the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, a number is not finite or is negative where
@@ -434,59 +422,54 @@ impl Rtk {
         })
     }
 
-    /// Solves one epoch. C: `rtkpos` with `relpos`, `src/rtkpos.c:2346` and `1977`.
+    /// Solves one epoch.
     ///
     /// `rover` and `base` are the observations of the two receivers, `base_position` is the
-    /// ECEF position of the base station (m, C `rtk->rb`, `src/rtkpos.c:2360-2363`). The base
-    /// epoch is the one that the caller paired with the rover epoch (the closest base epoch
-    /// in time: C `inputobs`, `src/postpos.c:285-296`); the engine does not pair. With
-    /// [`RtkOptions::interpolate_base`] C pairs the rover epoch with the first base epoch
-    /// whose time is later than the rover time minus 0.025 s (`src/postpos.c:276-283`); the age
-    /// of the solution is then the value of the interpolation (see there). Records of
-    /// systems that are not in [`RtkOptions::systems`] are dropped first, as C `rnx2rtkp`
-    /// does (`src/postpos.c:457-461`).
+    /// ECEF position of the base station (m). The base epoch is the one that the caller
+    /// paired with the rover epoch (the closest base epoch in time, as `rnx2rtkp` pairs
+    /// them); the engine does not pair. With [`RtkOptions::interpolate_base`] `rnx2rtkp`
+    /// pairs the rover epoch with the first base epoch whose time is later than the rover
+    /// time minus 0.025 s; the age of the solution is then the value of the interpolation
+    /// (see there). Records of systems that are not in [`RtkOptions::systems`] are dropped
+    /// first, as `rnx2rtkp` does.
     ///
-    /// Returns `Ok` with [`SolutionStatus::Float`], or [`SolutionStatus::Dgps`]
-    /// when fewer than 4 satellites have a valid phase. The [always-on differences] can
-    /// change success or failure relative to C. With [`RtkOptions::output_single`] it
-    /// can also be [`SolutionStatus::Single`]: C then keeps the status of the single point
-    /// position when the relative step ends early or its iteration fails
-    /// (`src/rtkpos.c:2096-2099`, 2231, 2402-2404); on these paths, when the single point
-    /// position was skipped, the status is the one that an earlier call left. The values of
-    /// the solution depend on how far the call came:
+    /// Returns `Ok` with [`SolutionStatus::Float`], or [`SolutionStatus::Dgps`] when fewer
+    /// than 4 satellites have a valid phase. The [always-on differences] can change success
+    /// or failure relative to RTKLIB-EX. With [`RtkOptions::output_single`] it can also be
+    /// [`SolutionStatus::Single`]: RTKLIB-EX then keeps the status of the single point
+    /// position when the relative step ends early or its iteration fails; on these paths,
+    /// when the single point position was skipped, the status is the one that an earlier call
+    /// left. The values of the solution depend on how far the call came:
     ///
-    /// * The relative step reached the float solution (`src/rtkpos.c:2192-2209`, also after
-    ///   a failed iteration, 2079-2109): `position` and `covariance` are those of the states
+    /// * The relative step reached the float solution (also after
+    ///   a failed iteration): `position` and `covariance` are those of the states
     ///   of the filter (after the time update, and after the measurement update only when
-    ///   every iteration and the post-fit residuals of the rover succeeded, 2115 and
-    ///   2124-2125); with dynamics `velocity` is the filter velocity (without a clock
-    ///   drift).
-    /// * The relative step ended before it (no base record, 2413; base position error, 2016;
-    ///   age error, 2032; no common satellite, 2039): they are the values of the single point
-    ///   position of this call, or the values that an earlier call left (which can be the
-    ///   filter's) when the single point position failed or was skipped. There is no `Ok`
-    ///   without `output_single` on these paths and after a failed iteration.
+    ///   every iteration and the post-fit residuals of the rover succeeded); with dynamics
+    ///   `velocity` is the filter velocity (without a clock drift).
+    /// * The relative step ended before it (no base record, base position error, age error,
+    ///   no common satellite): they are the values of the single point position of this call,
+    ///   or the values that an earlier call left (which can be the filter's) when the single
+    ///   point position failed or was skipped. There is no `Ok` without `output_single` on
+    ///   these paths and after a failed iteration.
     ///
-    /// `age` is the time difference of rover and base in s (with [`RtkOptions::interpolate_base`]
-    /// the value that the interpolation gives) as a 32-bit value (the C `float`) from the age
-    /// test on (2030, also after an age error); before it, it is 0.0 after a
-    /// converged single point position (`src/pntpos.c:456`), else the value of an earlier
-    /// call. `satellites` is the C `ns`: the count of the post-fit step (2128-2133); when
-    /// there was no post-fit step (an early end, a failed iteration, or post-fit residuals
-    /// of the rover that failed, 2115) the count that the single point position of this
-    /// call left, or that of an earlier call when that step failed or was skipped. `ratio`
-    /// is `None` (there is no ambiguity resolution). `velocity` is the last one written: by
-    /// the filter (2203), by the single point position (`src/pntpos.c:693-695`), or `None`
-    /// after the zero velocity of a position without a velocity. `time` is the C `sol.time`:
-    /// the observation time minus the clock bias when the single point position of this call
-    /// converged, the observation time when it did not (`src/pntpos.c:441` and `663`) or was
-    /// skipped (`src/rtkpos.c:2382`). `clock_bias` and `time_offsets` are those of the last single
-    /// point position that converged, in this call or an earlier one (C `dtr`,
-    /// `src/pntpos.c:442-448`). `raim_excluded` is `None` when the single point position of
+    /// `age` is the time difference of rover and base in s (with
+    /// [`RtkOptions::interpolate_base`] the value that the interpolation gives) as a 32-bit
+    /// value from the age test on (also after an age error); before it, it is 0.0 after a
+    /// converged single point position, else the value of an earlier call. `satellites` is
+    /// the count of the post-fit step; when there was no post-fit step (an early end, a
+    /// failed iteration, or post-fit residuals of the rover that failed) the count that the
+    /// single point position of this call left, or that of an earlier call when that step
+    /// failed or was skipped. `ratio` is `None` (there is no ambiguity resolution).
+    /// `velocity` is the last one written: by the filter, by the single point position, or
+    /// `None` after the zero velocity of a position without a velocity. `time` is the
+    /// observation time minus the clock bias when the single point position of this call
+    /// converged, the observation time when it did not or was skipped. `clock_bias` and
+    /// `time_offsets` are those of the last single point position that converged, in this
+    /// call or an earlier one. `raim_excluded` is `None` when the single point position of
     /// this call did not run RAIM, failed, or was skipped.
     ///
-    /// Else the call gives `Err` with the error of the step that ended the epoch, in this
-    /// order of the C code: the error of the single point position (without dynamics, C
+    /// Else the call gives `Err` with the error of the step that ended the epoch, in the
+    /// order of the steps: the error of the single point position (without dynamics, the call
     /// returns at once), [`Error::NoBaseObservations`] (the base epoch has no record),
     /// [`Error::BasePositionUnknown`], [`Error::AgeOfDifferential`] (the magnitude of the
     /// signed age, after storage as `f32`, is strictly above [`RtkOptions::max_age`], so a
@@ -505,7 +488,7 @@ impl Rtk {
     /// baseline row (known difference D20). [`Rtk::events`] lists what happened in the call,
     /// also after an `Err`.
     ///
-    /// The static start of C (`src/rtkpos.c:2386-2394`) is not ported.
+    /// The static start of RTKLIB-EX is not implemented.
     ///
     /// The views [`Rtk::satellites`], [`Rtk::states`], [`Rtk::double_differences`] and
     /// [`Rtk::baseline_residuals`] show the state after the call.
@@ -534,7 +517,7 @@ impl Rtk {
         relative::solve(self, rover, base, base_position, nav)
     }
 
-    /// The events of the last call of [`Rtk::solve`], in the order of the C code. The list is
+    /// The events of the last call of [`Rtk::solve`], in the order of the processing. The list is
     /// cleared at the start of each call.
     pub fn events(&self) -> &[RtkEvent] {
         &self.events
@@ -545,16 +528,14 @@ impl Rtk {
         &self.options
     }
 
-    /// The satellites that the engine has seen, after the last call of [`Rtk::solve`]. C:
-    /// `rtk->ssat`, the `$SAT` lines of `rtkoutstat` (`src/rtkpos.c:306-317`).
+    /// The satellites that the engine has seen, after the last call of [`Rtk::solve`].
     ///
     /// There is one entry for each satellite that a call wrote a value of, in the order of
-    /// [`Satellite`] (the order of the C satellite numbers). C prints only the entries with
-    /// [`SatelliteStatus::spp_valid`] (`src/rtkpos.c:308`); this list has all of them. Each
-    /// entry has one status for each frequency in use: [`RtkOptions::frequencies`], or 1 with
-    /// the ionosphere-free combination (C `NF`, `src/rtkpos.c:79`, used at 225 and 229).
-    /// The ionosphere is the value of the state of the satellite, `None` when it is 0.0 or the
-    /// state is not held (C prints `x[II]`, `$ION`, `src/rtkpos.c:282`).
+    /// [`Satellite`]. RTKLIB-EX prints only the entries with [`SatelliteStatus::spp_valid`];
+    /// this list has all of them. Each entry has one status for each frequency in use:
+    /// [`RtkOptions::frequencies`], or 1 with the ionosphere-free combination. The ionosphere
+    /// is the value of the state of the satellite, `None` when it is 0.0 or the state is not
+    /// held.
     pub fn satellites(&self) -> Vec<SatelliteStatus> {
         let count = state_frequencies(&self.options);
         self.tracks
@@ -568,13 +549,13 @@ impl Rtk {
                             phase_residual: track.phase_residual[f],
                             valid: track.valid[f],
                             snr_rover: nonzero(f64::from(track.snr_rover[f])),
-                            slip: track.slip[f] & (LLI_SLIP | LLI_HALFC), // 315
+                            slip: track.slip[f] & (LLI_SLIP | LLI_HALFC),
                             lock: track.lock[f],
                             outage: track.outage[f],
                             slip_count: track.slip_count[f],
                             reject_count: track.reject_count[f],
-                            bias: nonzero(self.states.value(bias)), // 316
-                            bias_variance: nonzero(self.states.variance(bias)), // 317
+                            bias: nonzero(self.states.value(bias)),
+                            bias_variance: nonzero(self.states.variance(bias)),
                         }
                     })
                     .collect();
@@ -584,7 +565,6 @@ impl Rtk {
                     azimuth: track.azel.map(|azel| azel[0]),
                     elevation: track.azel.map(|azel| azel[1]),
                     frequencies,
-                    // $ION 282: `x[II]`
                     ionosphere: nonzero(self.states.value(StateKey::Ionosphere(satellite))),
                 }
             })
@@ -592,14 +572,12 @@ impl Rtk {
     }
 
     /// The position, velocity, acceleration and troposphere states after the last call of
-    /// [`Rtk::solve`]. C: `rtk->x`, the `$POS` and `$VELACC` lines of `rtkoutstat`
-    /// (`src/rtkpos.c:239`, `249-265`).
+    /// [`Rtk::solve`].
     ///
     /// Each block is `Some` when its first state is held: the position after the first time
-    /// update (C 498), the velocity and the acceleration with dynamics (C 500-501). The
-    /// troposphere of a receiver is `Some` when its zenith wet delay state is held (C `udtrop`
-    /// starts it at 611-612, `$TROP` of `rtkoutstat` prints it at 286-293): the zenith wet
-    /// delay and the two gradients (0.0 for a gradient that is not held).
+    /// update, the velocity and the acceleration with dynamics. The troposphere of a receiver
+    /// is `Some` when its zenith wet delay state is held: the zenith wet delay and the two
+    /// gradients (0.0 for a gradient that is not held).
     pub fn states(&self) -> RtkStates {
         let block = |first: usize| {
             self.states
@@ -620,141 +598,130 @@ impl Rtk {
     }
 
     /// The double differences of every pass of the last call of [`Rtk::solve`]: the passes
-    /// of the iteration loop, then the pass after the update (C `ddres`, `src/rtkpos.c:2096`
-    /// and `2118`). The rows of a pass that ended the call are kept. The list is cleared at
-    /// the start of each call.
+    /// of the iteration loop, then the pass after the update. The rows of a pass that ended
+    /// the call are kept. The list is cleared at the start of each call.
     pub fn double_differences(&self) -> &[DoubleDifference] {
         &self.double_differences
     }
 
     /// The baseline length rows of every pass of the last call of [`Rtk::solve`], in the order
-    /// of the passes (C `constbl`, `src/rtkpos.c:1118-1156`, and its trace line 1153). Empty
-    /// without [`RtkOptions::baseline`], with a length of 0, and after a call that did not
-    /// reach the double differences. A pass whose position states equal the base position has
-    /// no row (KD-RK13).
+    /// of the passes. Empty without [`RtkOptions::baseline`], with a length of 0, and after a
+    /// call that did not reach the double differences. A pass whose position states equal the
+    /// base position has no row (KD-RK13).
     pub fn baseline_residuals(&self) -> &[BaselineResidual] {
         &self.baseline_residuals
     }
 }
 
-/// The pass of `ddres` that made a double difference.
+/// The pass of the double difference computation that made a double difference.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DoubleDifferencePass {
-    /// A pass of the iteration loop, the index from 0 (C `i`, `src/rtkpos.c:2065`, the call at
-    /// 2096).
+    /// A pass of the iteration loop, the index from 0.
     Iteration(u32),
-    /// The pass after the measurement update (C 2118).
+    /// The pass after the measurement update.
     PostFit,
 }
 
-/// One double difference as C prints it in the trace (`src/rtkpos.c:1418-1420`).
+/// One double difference, as the engine writes it to its trace.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DoubleDifference {
-    /// The pass of `ddres` that made it.
+    /// The pass that made it.
     pub pass: DoubleDifferencePass,
-    /// The reference satellite. C: `sat[i]`.
+    /// The reference satellite.
     pub reference: Satellite,
-    /// The other satellite. C: `sat[j]`.
+    /// The other satellite.
     pub satellite: Satellite,
-    /// Phase (C `L`) or code (C `P`); never [`ResidualKind::BaselineLength`].
+    /// Phase or code; never [`ResidualKind::BaselineLength`].
     pub kind: ResidualKind,
-    /// The frequency index from 0. C: `frq` (printed from 1). It is always 0 with
-    /// [`RtkIonosphere::IonoFree`].
+    /// The frequency index from 0. It is always 0 with [`RtkIonosphere::IonoFree`].
     pub frequency: usize,
-    /// The double difference residual (m). C: `v[nv]`.
+    /// The double difference residual (m).
     pub residual: f64,
-    /// The variance of the reference satellite (m^2). C: `Ri[nv]`.
+    /// The variance of the reference satellite (m^2).
     pub reference_variance: f64,
-    /// The variance of the other satellite (m^2). C: `Rj[nv]`.
+    /// The variance of the other satellite (m^2).
     pub satellite_variance: f64,
-    /// The lock count of the other satellite. C: `ssat[sat[j]-1].lock[frq]`.
+    /// The lock count of the other satellite.
     pub lock: i32,
-    /// The phase bias state of the other satellite, in cycles (m with `IonoFree`). C: `xjj`;
-    /// `None` where C has 0.
+    /// The phase bias state of the other satellite, in cycles (m with `IonoFree`); `None` when
+    /// it is 0.
     pub bias: Option<f64>,
-    /// The variance of that state, in cycles^2 (m^2 with `IonoFree`). C: `Pjj`; `None` where C
-    /// has 0.
+    /// The variance of that state, in cycles^2 (m^2 with `IonoFree`); `None` when it is 0.
     pub bias_variance: Option<f64>,
 }
 
-/// The baseline length row of one pass of `ddres`, as C `constbl` makes it
-/// (`src/rtkpos.c:1118-1156`).
+/// The baseline length row of one pass of the double differences.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BaselineResidual {
-    /// The pass of `ddres` that made it.
+    /// The pass that made it.
     pub pass: DoubleDifferencePass,
     /// The length of the options minus the length of the baseline from the position states
-    /// of the pass (m). C: `v[index]`, line 1146.
+    /// of the pass (m).
     pub residual: f64,
-    /// The square of the sigma of the options (m^2). C: `Rj[index]`, line 1151. The part of
-    /// the reference is 0 (C `Ri`, 1150), so this is also the diagonal element of `R`
-    /// (`ddcov`, 1112).
+    /// The square of the sigma of the options (m^2). The part of the reference is 0, so this
+    /// is also the diagonal element of the covariance of the rows.
     pub variance: f64,
 }
 
-/// The kind of the solution. C: `pos1-posmode`, `PMODE_KINEMA` and `PMODE_STATIC`
-/// (`src/rtklib.h`).
+/// The kind of the solution (RTKLIB-EX option `pos1-posmode`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RtkMode {
-    /// The rover moves. C: `PMODE_KINEMA`, the default (`src/rtkcmn.c:205`).
+    /// The rover moves. This is the default.
     Kinematic,
     /// The rover stands still: the position state is set once and is not changed by the
-    /// time update (C `udpos`, `src/rtkpos.c:505`). C: `PMODE_STATIC`.
+    /// time update.
     Static,
 }
 
-/// How the ionosphere is treated. C: `pos1-ionoopt`.
+/// How the ionosphere is treated (RTKLIB-EX option `pos1-ionoopt`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RtkIonosphere {
-    /// No ionosphere state. C: `IONOOPT_OFF` and `IONOOPT_BRDC` give the same RTK result;
-    /// `IONOOPT_BRDC` is the default (`src/rtkcmn.c:210`).
+    /// No ionosphere state. RTKLIB-EX gives the same RTK result for "off" and for the
+    /// broadcast model, which is its default.
     Off,
-    /// The ionosphere-free linear combination. C: `IONOOPT_IFLC` (option text `dual-freq`).
+    /// The ionosphere-free linear combination (RTKLIB-EX option text `dual-freq`).
     ///
     /// The combination uses slot 0 and a second slot: slot 1 with 2 frequencies and for
-    /// GLONASS, else slot 2 (C `seliflc`). The states and the residuals have one frequency
-    /// (C `NF`) and the phase biases are in m. [`Rtk::satellites`] gives one
-    /// [`FrequencyStatus`] for each satellite and every [`DoubleDifference`] has the
-    /// frequency 0. The measurement variance is C1^2+C2^2 times that of slot 0, for the two
-    /// frequencies of the satellite (KD-RK11; C multiplies by 9, 445). The cycle
-    /// slip detectors look at every used slot and at the second slot of the combination
-    /// (KD-RK5), and a slip of the second slot resets the bias (C 865-868). A slip flag of
+    /// GLONASS, else slot 2. The states and the residuals have one frequency and the phase
+    /// biases are in m. [`Rtk::satellites`] gives one [`FrequencyStatus`] for each satellite
+    /// and every [`DoubleDifference`] has the frequency 0. The measurement variance is
+    /// C1^2+C2^2 times that of slot 0, for the two frequencies of the satellite (KD-RK11).
+    /// The cycle slip detectors look at every used slot and at the second slot of the
+    /// combination (KD-RK5), and a slip of the second slot resets the bias. A slip flag of
     /// the second slot also counts for the choice of the reference satellite (KD-RK7), and a
     /// half-cycle flag of it for the phase variance (KD-RK9). The bias options `bias_std` and
     /// `bias_noise` stay in cycles; the engine multiplies them by the length of one cycle of
     /// the combination of the satellite (KD-RK16).
     IonoFree,
-    /// One ionosphere delay state for each satellite. C: `IONOOPT_EST`.
+    /// One ionosphere delay state for each satellite.
     Estimate,
 }
 
-/// How the troposphere is treated. C: `pos1-tropopt`.
+/// How the troposphere is treated (RTKLIB-EX option `pos1-tropopt`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RtkTroposphere {
-    /// The Saastamoinen model only. C: `TROPOPT_OFF` and `TROPOPT_SAAS` give the same RTK
-    /// result (`src/rtkpos.c:1063-1065`); `TROPOPT_SAAS` is the default (`src/rtkcmn.c:210`).
+    /// The Saastamoinen model only. RTKLIB-EX gives the same RTK result for "off" and for
+    /// this model, which is its default.
     Model,
-    /// A zenith wet delay state for the rover and one for the base. C: `TROPOPT_EST`.
+    /// A zenith wet delay state for the rover and one for the base.
     Estimate,
-    /// A zenith wet delay and two gradient states for the rover and for the base. C:
-    /// `TROPOPT_ESTG`.
+    /// A zenith wet delay and two gradient states for the rover and for the base.
     EstimateGradient,
 }
 
-/// The baseline length constraint. C: `pos2-baselen` and `pos2-basesig`, `baseline[0..1]`
-/// (`src/options.c:122-123`, `src/rtkpos.c:1118-1156`).
+/// The baseline length constraint (RTKLIB-EX options `pos2-baselen` and `pos2-basesig`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BaselineConstraint {
-    /// Known length of the baseline (m). C: `baseline[0]`.
+    /// Known length of the baseline (m).
     pub length: f64,
-    /// Standard deviation of the length (m). C: `baseline[1]`.
+    /// Standard deviation of the length (m).
     pub sigma: f64,
 }
 
@@ -766,7 +733,6 @@ impl BaselineConstraint {
 }
 
 /// The receiver of an observation: the rover (the moving receiver) or the base station.
-/// C: the receiver number `rcv` of `obsd_t` (1 rover, 2 base, `src/rtklib.h:588-603`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Receiver {
     /// The rover.
@@ -775,186 +741,166 @@ pub enum Receiver {
     Base,
 }
 
-/// The kind of a residual. C: the type bits of `vflg` (`src/rtkpos.c:1962-1964`).
+/// The kind of a residual.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResidualKind {
-    /// A carrier phase double difference (C type 0, text "L").
+    /// A carrier phase double difference.
     Phase,
-    /// A pseudorange double difference (C type 1, text "P").
+    /// A pseudorange double difference.
     Code,
-    /// The baseline length constraint (C type 3, text "C"). It is the kind of the row of
+    /// The baseline length constraint. It is the kind of the row of
     /// [`Rtk::baseline_residuals`] in a [`RtkEvent::LargeResidual`].
     BaselineLength,
 }
 
-/// The options of the RTK engine. The defaults are the C defaults of `rnx2rtkp`
-/// (`prcopt_default`, `src/rtkcmn.c:204-226`).
+/// The options of the RTK engine. The defaults are the RTKLIB-EX defaults of `rnx2rtkp`.
 ///
-/// Each field names its C option key (`src/options.c`) and the line of its default in
-/// `src/rtkcmn.c` (`prcopt_default`).
+/// Each field names its RTKLIB-EX option key and its default.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtkOptions {
     /// Kinematic or static.
-    /// C: option `pos1-posmode` (`src/options.c:68`), default kinematic (`src/rtkcmn.c:205`).
+    /// RTKLIB-EX option `pos1-posmode`, default kinematic.
     pub mode: RtkMode,
     /// Number of frequencies, 1 to 4.
-    /// C: option `pos1-frequency` (`src/options.c:69`), default 2 (`src/rtkcmn.c:206`).
+    /// RTKLIB-EX option `pos1-frequency`, default 2.
     pub frequencies: usize,
     /// The systems used. The default is the one of [`SppOptions::systems`].
-    /// C: option `pos1-navsys` (`src/options.c:90`), default GPS, GLONASS, Galileo, BeiDou
-    /// (`src/rtkcmn.c:206`).
+    /// RTKLIB-EX option `pos1-navsys`, default GPS, GLONASS, Galileo, BeiDou.
     pub systems: Vec<System>,
-    /// Elevation mask (rad; the C option is in degrees). The default is the one of
+    /// Elevation mask (rad; the RTKLIB-EX option is in degrees). The default is the one of
     /// [`SppOptions::elevation_mask`].
-    /// C: option `pos1-elmask` (`src/options.c:71`), default 15 degrees (`src/rtkcmn.c:207`).
+    /// RTKLIB-EX option `pos1-elmask`, default 15 degrees.
     pub elevation_mask: f64,
     /// Estimate velocity and acceleration of the rover.
-    /// C: option `pos1-dynamics` (`src/options.c:78`), default on (`src/rtkcmn.c:210`).
+    /// RTKLIB-EX option `pos1-dynamics`, default on.
     pub dynamics: bool,
-    /// The ionosphere. C off and broadcast model (the default) are both `Off`.
-    /// C: option `pos1-ionoopt` (`src/options.c:80`), default broadcast model (`src/rtkcmn.c:210`).
+    /// The ionosphere. RTKLIB-EX "off" and the broadcast model (the default) are both `Off`.
+    /// RTKLIB-EX option `pos1-ionoopt`.
     pub ionosphere: RtkIonosphere,
-    /// The troposphere. C off and Saastamoinen (the default) are both `Model`.
-    /// C: option `pos1-tropopt` (`src/options.c:81`), default Saastamoinen (`src/rtkcmn.c:210`).
+    /// The troposphere. RTKLIB-EX "off" and Saastamoinen (the default) are both `Model`.
+    /// RTKLIB-EX option `pos1-tropopt`.
     pub troposphere: RtkTroposphere,
     /// RAIM of the single point position of the rover.
-    /// C: option `pos1-posopt5` (`posopt[4]`, `src/options.c:87`), default off (not set in
-    /// `prcopt_default`, `src/rtkcmn.c:204-226`).
+    /// RTKLIB-EX option `pos1-posopt5`, default off.
     pub raim: bool,
-    /// Epochs without a satellite before its phase bias is reset (C `maxout`).
-    /// C: option `pos2-aroutcnt` (`src/options.c:113`), default 20 (`src/rtkcmn.c:209`).
+    /// Epochs without a satellite before its phase bias is reset.
+    /// RTKLIB-EX option `pos2-aroutcnt`, default 20.
     pub max_outage: u32,
-    /// Lock count of a new or reset phase bias is the negative of this (C `minlock`).
-    /// C: option `pos2-arlockcnt` (`src/options.c:105`), default 0 (`src/rtkcmn.c:209`).
+    /// Lock count of a new or reset phase bias is the negative of this.
+    /// RTKLIB-EX option `pos2-arlockcnt`, default 0.
     pub min_lock: i32,
-    /// Largest allowed magnitude of the signed age of differential (s) (C `maxtdiff`). The
+    /// Largest allowed magnitude of the signed age of differential (s). The
     /// rover time minus the base time, or the value from [`RtkOptions::interpolate_base`], is
     /// stored as `f32` before its magnitude is compared with this limit. Only a value strictly
-    /// above the limit fails, so equality passes and either sign can fail (C
-    /// `src/rtkpos.c:2030-2031`). C: option `pos2-maxage` (`src/options.c:114`), default 30
-    /// (`src/rtkcmn.c:220`).
+    /// above the limit fails, so equality passes and either sign can fail.
+    /// RTKLIB-EX option `pos2-maxage`, default 30.
     pub max_age: f64,
-    /// Threshold of the geometry-free phase jump (m). `None` turns the test off (the C value
-    /// 0). `Some(0.0)` turns it off too (C `if (rtk->opt.thresslip==0) return;`,
-    /// `src/rtkpos.c:733`), and `validate` accepts it.
-    /// C: option `pos2-slipthres` (`src/options.c:116`), default 0.05 (`src/rtkcmn.c:219`).
+    /// Threshold of the geometry-free phase jump (m). `None` turns the test off (the
+    /// RTKLIB-EX value 0). `Some(0.0)` turns it off too, and `validate` accepts it.
+    /// RTKLIB-EX option `pos2-slipthres`, default 0.05.
     pub slip_threshold_gf: Option<f64>,
-    /// Threshold of the Doppler slip test (cycles/s, Hz: C `detslp_dop` compares a phase
-    /// rate with a Doppler, `src/rtkpos.c:775-796`; the "m" of `src/options.c:117` is a label).
-    /// `None` turns the test off (the C value 0). `Some(0.0)` turns it off too (C
-    /// `if (rtk->opt.thresdop<=0) return;`, `src/rtkpos.c:762`), and `validate` accepts it.
-    /// C: option `pos2-dopthres` (`src/options.c:117`), default off (0) (`src/rtkcmn.c:219`).
+    /// Threshold of the Doppler slip test (cycles/s, Hz: the test compares a phase rate with
+    /// a Doppler; the "m" in the RTKLIB-EX option text is a label). `None` turns the test off
+    /// (the RTKLIB-EX value 0). `Some(0.0)` turns it off too, and `validate` accepts it.
+    /// RTKLIB-EX option `pos2-dopthres`, default off (0).
     pub slip_threshold_doppler: Option<f64>,
-    /// Innovation limit of a phase double difference (m) (C `maxinno[0]`).
-    /// C: option `pos2-rejphase` (`src/options.c:119`), default 5 (`src/rtkcmn.c:221`).
+    /// Innovation limit of a phase double difference (m).
+    /// RTKLIB-EX option `pos2-rejphase`, default 5.
     pub max_innovation_phase: f64,
-    /// Innovation limit of a code double difference (m) (C `maxinno[1]`).
-    /// C: option `pos2-rejcode` (`src/options.c:120`), default 30 (`src/rtkcmn.c:221`).
+    /// Innovation limit of a code double difference (m).
+    /// RTKLIB-EX option `pos2-rejcode`, default 30.
     pub max_innovation_code: f64,
     /// Number of filter iterations, at least 1.
-    /// C: option `pos2-niter` (`src/options.c:121`), default 1 (`src/rtkcmn.c:211`).
+    /// RTKLIB-EX option `pos2-niter`, default 1.
     pub iterations: u32,
     /// Give the single point solution when the relative solution fails.
-    /// C: option `out-outsingle` (`src/options.c:134`), default off (not set in `prcopt_default`,
-    /// `src/rtkcmn.c:204-226`).
+    /// RTKLIB-EX option `out-outsingle`, default off.
     pub output_single: bool,
-    /// Interpolate the base residuals to the rover time (C `intpref`): the engine keeps the
-    /// last two base epochs that it got and mixes the residuals of the current one and the one
-    /// before it linearly (C `intpres`, `src/rtkpos.c:1450-1503`, called at 2022-2024; C keeps
-    /// one epoch, KD-RK1 of the module documentation). The caller pairs the epochs as C does
-    /// with this option (see [`Rtk::solve`]). The first base epoch, or a base epoch less than
-    /// 0.025 s from the rover time, is used as it is (1457-1461). Else the epoch before it is
-    /// used while the magnitude of its time difference is not above twice
-    /// [`RtkOptions::max_age`] and its time difference is not equal to that of the current
-    /// epoch (1468). A missing value on either side gives no value for the slot (1494), a slip
+    /// Interpolate the base residuals to the rover time. The engine keeps the last two base
+    /// epochs that it got and mixes the residuals of the current one and the one before it
+    /// linearly (RTKLIB-EX keeps one epoch, KD-RK1 of the module documentation). The caller
+    /// pairs the epochs as RTKLIB-EX does with this option (see [`Rtk::solve`]). The first
+    /// base epoch, or a base epoch less than 0.025 s from the rover time, is used as it is.
+    /// Else the epoch before it is used while the magnitude of its time difference is not
+    /// above twice [`RtkOptions::max_age`] and its time difference is not equal to that of
+    /// the current epoch. A missing value on either side gives no value for the slot, a slip
     /// flag clears only the phase (KD-RK2, KD-RK3), and a satellite with no record in the
-    /// epoch before has no residual (KD-RK4). When that epoch is used, the solution age is its
-    /// signed time difference if its magnitude is smaller. Otherwise the current epoch's
-    /// time difference is used, including equal magnitudes (1502). If interpolation returns
-    /// earlier, it also uses the current epoch's time difference. C: option `misc-timeinterp`
-    /// (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
+    /// epoch before has no residual (KD-RK4). When that epoch is used, the solution age is
+    /// its signed time difference if its magnitude is smaller. Otherwise the current epoch's
+    /// time difference is used, including equal magnitudes. If interpolation returns earlier,
+    /// it also uses the current epoch's time difference. RTKLIB-EX option `misc-timeinterp`,
+    /// default off.
     pub interpolate_base: bool,
-    /// The baseline length constraint, length (m) and standard deviation (m). `None` is C 0.
-    /// A length of 0 makes no constraint (`baseline[0]>0.0`, `src/rtkpos.c:1431`); a longer
-    /// one adds a row to each pass of the double differences (see [`Rtk::baseline_residuals`]),
-    /// except a pass whose position states equal the base position (KD-RK13). The row does not
-    /// count for the least number of double differences (KD-RK12). C: options `pos2-baselen`
-    /// and `pos2-basesig` (`src/options.c:122-123`), default none (0) (`src/rtkcmn.c:222`).
+    /// The baseline length constraint, length (m) and standard deviation (m). `None` is the
+    /// RTKLIB-EX value 0. A length of 0 makes no constraint; a longer one adds a row to each
+    /// pass of the double differences (see [`Rtk::baseline_residuals`]), except a pass whose
+    /// position states equal the base position (KD-RK13). The row does not count for the
+    /// least number of double differences (KD-RK12). RTKLIB-EX options `pos2-baselen` and
+    /// `pos2-basesig`, default none (0).
     pub baseline: Option<BaselineConstraint>,
-    /// Code to phase error ratio of each frequency (C `eratio`); the keys are `stats-eratio1`,
-    /// `-eratio2`, `-eratio5`, `-eratio6` (lines 142 to 145).
-    /// C: option `stats-eratio1` (`src/options.c:142`), default 300 each (`src/rtkcmn.c:213`).
+    /// Code to phase error ratio of each frequency; the keys are `stats-eratio1`, `-eratio2`,
+    /// `-eratio5`, `-eratio6`. RTKLIB-EX option `stats-eratio1`, default 300 each.
     pub error_ratio: [f64; 4],
-    /// Phase error, constant part (m) (C `err[1]`).
-    /// C: option `stats-errphase` (`src/options.c:146`), default 0.003 (`src/rtkcmn.c:214`).
+    /// Phase error, constant part (m). RTKLIB-EX option `stats-errphase`, default 0.003.
     pub phase_error: f64,
-    /// Phase error, elevation part (m) (C `err[2]`).
-    /// C: option `stats-errphaseel` (`src/options.c:147`), default 0.003 (`src/rtkcmn.c:214`).
+    /// Phase error, elevation part (m). RTKLIB-EX option `stats-errphaseel`, default 0.003.
     pub phase_error_elevation: f64,
-    /// Phase error, baseline part (m per 10 km) (C `err[3]`).
-    /// C: option `stats-errphasebl` (`src/options.c:148`), default 0 (`src/rtkcmn.c:214`).
+    /// Phase error, baseline part (m per 10 km).
+    /// RTKLIB-EX option `stats-errphasebl`, default 0.
     pub phase_error_baseline: f64,
-    /// SNR (dB-Hz) at and above which the SNR term of the variance has its smallest value, the
-    /// factor 1 for each receiver (C `err[5]`, `varerr`, `src/rtkpos.c:437-438`).
-    /// C: option `stats-snrmax` (`src/options.c:150`), default 52 (`src/rtkcmn.c:214`).
+    /// SNR (dB-Hz) at and above which the SNR term of the variance has its smallest value,
+    /// the factor 1 for each receiver. RTKLIB-EX option `stats-snrmax`, default 52.
     pub snr_max: f64,
-    /// Factor of the SNR error term (m) (C `err[6]`).
-    /// C: option `stats-errsnr` (`src/options.c:151`), default 0 (`src/rtkcmn.c:214`).
+    /// Factor of the SNR error term (m). RTKLIB-EX option `stats-errsnr`, default 0.
     pub snr_error: f64,
-    /// Stability of the satellite clock (s/s) (C `sclkstab`).
-    /// C: option `stats-clkstab` (`src/options.c:162`), default 5e-12 (`src/rtkcmn.c:217`).
+    /// Stability of the satellite clock (s/s).
+    /// RTKLIB-EX option `stats-clkstab`, default 5e-12.
     pub clock_stability: f64,
-    /// Initial standard deviation of a phase bias, in cycles in every mode. With `IonoFree` the
-    /// bias state is in m, and the engine multiplies this value by the length of one cycle of
-    /// the combination of the satellite (KD-RK16). C uses the number as m with `IonoFree`
-    /// (`std[0]`, `src/rtkpos.c:920`; the bias unit is in `889` and `904`).
-    /// C: option `stats-stdbias` (`src/options.c:153`), default 30 (`src/rtkcmn.c:215`).
+    /// Initial standard deviation of a phase bias, in cycles in every mode. With `IonoFree`
+    /// the bias state is in m, and the engine multiplies this value by the length of one
+    /// cycle of the combination of the satellite (KD-RK16). RTKLIB-EX option `stats-stdbias`,
+    /// default 30.
     pub bias_std: f64,
-    /// Initial standard deviation of an ionosphere delay per 10 km of baseline length (m) (C
-    /// `std[1]*bl/1E4`, `src/rtkpos.c:590`).
-    /// C: option `stats-stdiono` (`src/options.c:154`), default 0.03 (`src/rtkcmn.c:215`).
+    /// Initial standard deviation of an ionosphere delay per 10 km of baseline length (m).
+    /// RTKLIB-EX option `stats-stdiono`, default 0.03.
     pub ionosphere_std: f64,
-    /// Initial standard deviation of a troposphere delay (m) (C `std[2]`).
-    /// C: option `stats-stdtrop` (`src/options.c:155`), default 0.3 (`src/rtkcmn.c:215`).
+    /// Initial standard deviation of a troposphere delay (m).
+    /// RTKLIB-EX option `stats-stdtrop`, default 0.3.
     pub troposphere_std: f64,
-    /// Process noise of a phase bias (cycles per square root of s in every mode): the variance
-    /// grows by its square times the time step. With `IonoFree` the bias state is in m, and the
-    /// engine multiplies this value by the length of one cycle of the combination of the
-    /// satellite (KD-RK16); in a call where the record of the satellite has no combination, by
-    /// the length of its last record that had one. C uses the same number in every mode, as m
-    /// with `IonoFree` (`prn[0]`, `src/rtkpos.c:862`; the bias unit is in `889` and `904`).
-    /// C: option `stats-prnbias` (`src/options.c:158`), default 1e-4 (`src/rtkcmn.c:216`).
+    /// Process noise of a phase bias (cycles per square root of s in every mode): the
+    /// variance grows by its square times the time step. With `IonoFree` the bias state is in
+    /// m, and the engine multiplies this value by the length of one cycle of the combination
+    /// of the satellite (KD-RK16); in a call where the record of the satellite has no
+    /// combination, by the length of its last record that had one. RTKLIB-EX option
+    /// `stats-prnbias`, default 1e-4.
     pub bias_noise: f64,
     /// Process noise of an ionosphere delay (m per square root of s per 10 km of baseline
     /// length): the variance grows by `(noise * bl/1E4 * cos(elevation))^2` times the time
-    /// step (C `prn[1]`, `src/rtkpos.c:596`). The elevation is the one of the rover, as in C;
-    /// the one of the base differs from it by at most about the baseline length over the earth
-    /// radius plus the baseline length over the satellite range (6.9e-4 rad at 3.3 km).
-    /// C: option `stats-prniono` (`src/options.c:159`), default 1e-3 (`src/rtkcmn.c:216`).
+    /// step. The elevation is the one of the rover; the one of the base differs from it by at
+    /// most about the baseline length over the earth radius plus the baseline length over the
+    /// satellite range (6.9e-4 rad at 3.3 km). RTKLIB-EX option `stats-prniono`, default
+    /// 1e-3.
     pub ionosphere_noise: f64,
-    /// Process noise of a troposphere delay (m per square root of s): the variance grows by its
-    /// square times the time step (C `prn[2]`, `src/rtkpos.c:619`). C also uses it for the two
-    /// gradients, as `(0.3 * noise)^2` times the time step (`src/rtkpos.c:623`).
-    /// C: option `stats-prntrop` (`src/options.c:160`), default 1e-4 (`src/rtkcmn.c:216`).
+    /// Process noise of a troposphere delay (m per square root of s): the variance grows by
+    /// its square times the time step. It is also used for the two gradients, as
+    /// `(0.3 * noise)^2` times the time step. RTKLIB-EX option `stats-prntrop`, default 1e-4.
     pub troposphere_noise: f64,
     /// Horizontal acceleration noise ((m/s^2) per square root of s): the variance of the
-    /// acceleration grows by its square times the time step (C `prn[3]`, `src/rtkpos.c:561`).
-    /// C: option `stats-prnaccelh` (`src/options.c:156`), default 0.1 (`src/rtkcmn.c:216`).
+    /// acceleration grows by its square times the time step. RTKLIB-EX option
+    /// `stats-prnaccelh`, default 0.1.
     pub acceleration_noise_horizontal: f64,
-    /// Vertical acceleration noise ((m/s^2) per square root of s), as above (C `prn[4]`,
-    /// `src/rtkpos.c:562`).
-    /// C: option `stats-prnaccelv` (`src/options.c:157`), default 0.01 (`src/rtkcmn.c:216`).
+    /// Vertical acceleration noise ((m/s^2) per square root of s), as above.
+    /// RTKLIB-EX option `stats-prnaccelv`, default 0.01.
     pub acceleration_noise_vertical: f64,
-    /// Position variance below which the time update has the acceleration term (m^2) (C
-    /// `thresar[1]`; the test is `src/rtkpos.c:537`).
-    /// C: option `pos2-arthres1` (`src/options.c:99`), default 0.25 (`src/rtkcmn.c:218`).
+    /// Position variance below which the time update has the acceleration term (m^2).
+    /// RTKLIB-EX option `pos2-arthres1`, default 0.25.
     pub acceleration_variance_limit: f64,
 }
 
 impl Default for RtkOptions {
-    /// The C defaults (`prcopt_default`, `src/rtkcmn.c:204-226`). The systems, the
-    /// elevation mask and `raim` come from [`SppOptions::default`].
+    /// The RTKLIB-EX defaults. The systems, the elevation mask and `raim` come from
+    /// [`SppOptions::default`].
     fn default() -> RtkOptions {
         let spp = SppOptions::default();
         RtkOptions {
@@ -998,17 +944,16 @@ impl Default for RtkOptions {
 }
 
 impl RtkOptions {
-    /// Checks the options. C does not check them.
+    /// Checks the options. RTKLIB-EX does not check them.
     ///
     /// Gives [`Error::InvalidOptions`] when `frequencies` is not 1 to 4, `iterations` is 0,
     /// a number is not finite, or a standard deviation, noise, ratio, limit or threshold is
     /// below 0.
     ///
     /// Three fields may be negative: `elevation_mask` (rad, a mask below the horizon is
-    /// valid), `snr_max` (dB-Hz, only its difference to the SNR is used, `src/rtkpos.c:437`)
-    /// and `min_lock` (the lock count of a new bias is `-min_lock`, `src/rtkpos.c:856`).
-    /// A value of 0 passes for the ratios and standard deviations; what a ratio of 0 does
-    /// is the rule of C `varerr` (`src/rtkpos.c:401-447`).
+    /// valid), `snr_max` (dB-Hz, only its difference to the SNR is used) and `min_lock` (the
+    /// lock count of a new bias is `-min_lock`). A value of 0 passes for the ratios and
+    /// standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1036,218 +981,207 @@ impl RtkOptions {
     }
 }
 
-/// A message of the RTK engine: one variant for each C message of `errmsg` (and the two
-/// `trace` lines that the status comparison needs, and [`RtkEvent::NotFinite`], which C does
-/// not have). Frequency indexes start at 0, C prints them from 1 in most messages. The events
-/// of a call are in the order of the C code.
+/// A message of the RTK engine: one variant for each message of RTKLIB-EX (and two of its
+/// trace lines), and [`RtkEvent::NotFinite`], which RTKLIB-EX does not have. Frequency
+/// indexes start at 0; RTKLIB-EX prints them from 1 in most messages. The events of a call
+/// are in the order of the processing.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RtkEvent {
-    /// The single point position of the rover failed. C: "point pos error", `src/rtkpos.c:2375`.
+    /// The single point position of the rover failed (message "point pos error").
     PointPositionFailed {
         /// The error of the single point position.
         error: Error,
     },
-    /// The code of a signal changed (a slip). C: "slip detected, code change", `src/rtkpos.c:668`.
+    /// The code of a signal changed (a slip; message "slip detected, code change").
     SlipCodeChange {
-        /// The satellite (C `sat`).
+        /// The satellite.
         satellite: Satellite,
-        /// The receiver (C `rcv`).
+        /// The receiver.
         receiver: Receiver,
-        /// Frequency index from 0 (C `F=%d` prints `f`, also from 0, line 668-669).
+        /// Frequency index from 0.
         frequency: usize,
-        /// The code before (C `ccode`).
+        /// The code before.
         from: Code,
-        /// The code now (C `code`).
+        /// The code now.
         to: Code,
     },
-    /// The loss of lock indicator reports a slip. C: "slip detected forward" and "backward",
-    /// `src/rtkpos.c:695` and `702`.
+    /// The loss of lock indicator reports a slip (messages "slip detected forward" and
+    /// "backward").
     SlipLossOfLock {
-        /// The satellite (C `sat`).
+        /// The satellite.
         satellite: Satellite,
-        /// The receiver (C `rcv`).
+        /// The receiver.
         receiver: Receiver,
-        /// Frequency index from 0 (C prints `f+1`, lines 695-696 and 702-703).
+        /// Frequency index from 0.
         frequency: usize,
-        /// The indicator bits (C `LLI`): of the observation going forward (`obs[i].LLI[f]`,
-        /// 696), the saved ones backward (`LLI`, 703).
+        /// The indicator bits: of the observation going forward, the saved ones backward.
         lli: u8,
         /// The time step was negative (backward run).
         backward: bool,
     },
-    /// The half-cycle flag changed. C: "slip detected half-cyc", `src/rtkpos.c:710`.
+    /// The half-cycle flag changed (message "slip detected half-cyc").
     SlipHalfCycle {
-        /// The satellite (C `sat`).
+        /// The satellite.
         satellite: Satellite,
-        /// The receiver (C `rcv`).
+        /// The receiver.
         receiver: Receiver,
-        /// Frequency index from 0 (C prints `f+1`, line 711).
+        /// Frequency index from 0.
         frequency: usize,
-        /// The saved indicator bits of the epoch before (C `LLI`, first `%x`, line 711).
+        /// The saved indicator bits of the epoch before.
         previous: u8,
-        /// The indicator bits now (C `obs[i].LLI[f]`, second `%x`, line 711).
+        /// The indicator bits now.
         current: u8,
     },
-    /// The geometry-free phase jumped. C: "slip detected GF jump", `src/rtkpos.c:747`.
+    /// The geometry-free phase jumped (message "slip detected GF jump").
     SlipGeometryFree {
-        /// The satellite (C `sat`).
+        /// The satellite.
         satellite: Satellite,
-        /// Index `k` of the second frequency, from 0 (C prints `L%d` with `k+1`, line 748).
+        /// Index of the second frequency, from 0.
         frequency: usize,
-        /// Previous minus current geometry-free phase (m) (C `dGF=gf0-gf1`, line 748).
+        /// Previous minus current geometry-free phase (m).
         jump: f64,
     },
-    /// The Doppler test found a slip. C: "slip detected doppler", `src/rtkpos.c:798`.
+    /// The Doppler test found a slip (message "slip detected doppler").
     SlipDoppler {
-        /// The satellite (C `sat`).
+        /// The satellite.
         satellite: Satellite,
-        /// The receiver (C `rcv`).
+        /// The receiver.
         receiver: Receiver,
-        /// Frequency index from 0 (C prints `dL%d` with `f+1`, line 799).
+        /// Frequency index from 0.
         frequency: usize,
-        /// Doppler difference minus the mean (cycles/s) (C `dL`, `dopdif-mean_dop`, 799).
+        /// Doppler difference minus the mean (cycles/s).
         difference: f64,
-        /// The mean Doppler difference (cycles/s) (C `off`, `mean_dop`, 799).
+        /// The mean Doppler difference (cycles/s).
         offset: f64,
-        /// Time since the saved phase (s) (C `tt`, 799).
+        /// Time since the saved phase (s).
         interval: f64,
     },
-    /// A double difference was rejected. C: "outlier rejected", `src/rtkpos.c:1378`.
+    /// A double difference was rejected (message "outlier rejected").
     OutlierRejected {
-        /// The reference satellite (C `sat[i]`, line 1379).
+        /// The reference satellite.
         reference: Satellite,
-        /// The other satellite (C `sat[j]`, line 1379).
+        /// The other satellite.
         satellite: Satellite,
-        /// Phase (C `L`) or code (C `P`), line 1379.
+        /// Phase or code.
         kind: ResidualKind,
-        /// Frequency index from 0 (C prints `frq+1`, line 1379).
+        /// Frequency index from 0.
         frequency: usize,
-        /// The double difference residual (m) (C `v[nv]`, line 1379).
+        /// The double difference residual (m).
         residual: f64,
     },
-    /// A residual after the update is large. C: "large residual", `src/rtkpos.c:1965`.
+    /// A residual after the update is large (message "large residual").
     LargeResidual {
-        /// The reference satellite (C `sat1`); `None` for the baseline constraint.
+        /// The reference satellite; `None` for the baseline constraint.
         reference: Option<Satellite>,
-        /// The other satellite (C `sat2`); `None` for the baseline constraint.
+        /// The other satellite; `None` for the baseline constraint.
         satellite: Option<Satellite>,
-        /// Phase (C `L`), code (C `P`) or the baseline constraint (C `C`), line 1964.
+        /// Phase, code or the baseline constraint.
         kind: ResidualKind,
-        /// Frequency index from 0 (C prints `freq+1`, line 1966).
+        /// Frequency index from 0.
         frequency: usize,
-        /// The residual (m) (C `v[i]`, line 1966).
+        /// The residual (m).
         residual: f64,
-        /// The standard deviation of the residual (m) (C `sig`, `SQRT(R[i+i*nv])`, 1966).
+        /// The standard deviation of the residual (m).
         sigma: f64,
     },
-    /// The base position is not known. C: "initial base station position error",
-    /// `src/rtkpos.c:2016`.
+    /// The base position is not known (message "initial base station position error").
     BasePositionError,
     /// The magnitude of the signed age is strictly above [`RtkOptions::max_age`]. A base
-    /// epoch before or after the rover can cause this event. C: "age of differential error",
-    /// `src/rtkpos.c:2032`.
+    /// epoch before or after the rover can cause this event (message "age of differential
+    /// error").
     AgeOfDifferential {
         /// Signed rover time minus base time (s), or the value from
         /// [`RtkOptions::interpolate_base`], stored as `f32` then widened to `f64`.
         age: f64,
     },
-    /// No satellite is in common. C: "no common satellite", `src/rtkpos.c:2039`.
+    /// No satellite is in common (message "no common satellite").
     NoCommonSatellite,
-    /// The rover position is not known. C: "rover initial position error", `src/rtkpos.c:2080`.
+    /// The rover position is not known (message "rover initial position error").
     RoverPositionError,
     /// Fewer than 4 double differences, without the row of the baseline length constraint
-    /// (KD-RK12). C: "not enough double-differenced residual", `src/rtkpos.c:2097`.
+    /// (KD-RK12; message "not enough double-differenced residual").
     TooFewDoubleDifferences {
-        /// Number of double differences (C `nv` also counts the baseline length row).
+        /// Number of double differences, without the baseline length row.
         count: usize,
     },
-    /// The filter update failed. C: "filter error", `src/rtkpos.c:2107`.
+    /// The filter update failed (message "filter error").
     FilterError,
-    /// The base has no observations. C: "no base station observation data for rtk",
-    /// `src/rtkpos.c:2413`.
+    /// The base has no observations (message "no base station observation data for rtk").
     NoBaseObservations,
-    /// The position states were set again because their variance is too large. C: "reset rtk
-    /// position due to large variance", `src/rtkpos.c:521`.
+    /// The position states were set again because their variance is too large (message "reset
+    /// rtk position due to large variance").
     PositionReset {
-        /// Mean variance of the three position states (m^2) (C `var`).
+        /// Mean variance of the three position states (m^2).
         variance: f64,
     },
-    /// A phase bias was reset after an outage. C: "udbias : obs outage counter overflow",
-    /// `src/rtkpos.c:851`.
+    /// A phase bias was reset after an outage (message "udbias : obs outage counter
+    /// overflow").
     OutageReset {
-        /// The satellite (C `i`, the satellite number).
+        /// The satellite.
         satellite: Satellite,
-        /// Frequency index from 0 (C prints `k+1`, line 852).
+        /// Frequency index from 0.
         frequency: usize,
-        /// The outage counter (C `outc[k]`, 852), which C sets to 0 afterwards.
+        /// The outage counter, which is set to 0 afterwards.
         count: u32,
     },
     /// A value of the input or of the result of the call is not finite (NaN or infinity): the
     /// call gives [`Error::NotFinite`] and the engine keeps the state of before the call (D20).
-    /// C has no such message.
+    /// RTKLIB-EX has no such message.
     NotFinite,
 }
 
-/// The state of one frequency of a satellite. C: the fields of `ssat_t`
-/// (`src/rtklib.h:1191-1214`) and the `$SAT` line of `rtkoutstat` (`src/rtkpos.c:312`).
+/// The state of one frequency of a satellite.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrequencyStatus {
-    /// Code residual (m), C `resp` (`$SAT`, `src/rtkpos.c:314`); `None` where C has 0.
+    /// Code residual (m); `None` when it is 0.
     pub code_residual: Option<f64>,
-    /// Phase residual (m), C `resc` (`$SAT`, `src/rtkpos.c:314`); `None` where C has 0.
+    /// Phase residual (m); `None` when it is 0.
     pub phase_residual: Option<f64>,
-    /// The satellite was used in the last update. C: `vsat` (`$SAT`, `src/rtkpos.c:314`).
+    /// The satellite was used in the last update.
     pub valid: bool,
-    /// SNR of the rover (dB-Hz). C: `snr_rover` (`$SAT`, `src/rtkpos.c:314`, printed with `%.0f`);
-    /// `None` where C has 0.
+    /// SNR of the rover (dB-Hz); `None` when it is 0.
     pub snr_rover: Option<f64>,
-    /// The slip flags of the epoch, C `slip & (LLI_SLIP|LLI_HALFC)` (`$SAT`,
-    /// `src/rtkpos.c:315`): bit 0 a cycle slip, bit 1 a half cycle that is not resolved.
+    /// The slip flags of the epoch: bit 0 a cycle slip, bit 1 a half cycle that is not
+    /// resolved.
     pub slip: u8,
-    /// Lock count of the phase. C: `lock` (`$SAT`, `src/rtkpos.c:315`).
+    /// Lock count of the phase.
     pub lock: i32,
-    /// Epochs without observation. C: `outc` (`$SAT`, `src/rtkpos.c:315`).
+    /// Epochs without observation.
     pub outage: u32,
-    /// Number of cycle slips. C: `slipc` (`$SAT`, `src/rtkpos.c:316`).
+    /// Number of cycle slips.
     pub slip_count: u32,
-    /// Number of rejected double differences. C: `rejc` (`$SAT`, `src/rtkpos.c:316`).
+    /// Number of rejected double differences.
     pub reject_count: u32,
-    /// Phase bias state. C: `x[IB]` (`$SAT`, `src/rtkpos.c:316`); `None` where C prints 0.
-    /// In cycles; in m with `IonoFree` (`src/rtkpos.c:889` and `904`).
+    /// Phase bias state; `None` when it is 0. In cycles; in m with `IonoFree`.
     pub bias: Option<f64>,
-    /// Variance of the phase bias, in cycles^2 (m^2 with `IonoFree`). C: `P[IB,IB]` (`$SAT`,
-    /// `src/rtkpos.c:317`); `None` where C prints 0.
+    /// Variance of the phase bias, in cycles^2 (m^2 with `IonoFree`); `None` when it is 0.
     pub bias_variance: Option<f64>,
 }
 
-/// The state of a satellite. C: the fields of `ssat_t` (`src/rtklib.h:1191-1214`) and the
-/// `$SAT` and `$ION` lines of `rtkoutstat` (`src/rtkpos.c:273-284` and `306-319`).
+/// The state of a satellite.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SatelliteStatus {
     /// The satellite.
     pub satellite: Satellite,
-    /// The satellite was used by the single point position. C: `vs`.
+    /// The satellite was used by the single point position.
     pub spp_valid: bool,
-    /// Azimuth (rad). C: `azel[0]` (`$SAT` `src/rtkpos.c:313`, `$ION` `src/rtkpos.c:281`); `None`
-    /// when unknown.
+    /// Azimuth (rad); `None` when unknown.
     pub azimuth: Option<f64>,
-    /// Elevation (rad). C: `azel[1]` (`$SAT` `src/rtkpos.c:313`, `$ION` `src/rtkpos.c:281`); `None`
-    /// when unknown.
+    /// Elevation (rad); `None` when unknown.
     pub elevation: Option<f64>,
     /// One entry for each frequency of the states: [`RtkOptions::frequencies`], or 1 with
-    /// [`RtkIonosphere::IonoFree`] (C `NF`, see [`Rtk::satellites`]).
+    /// [`RtkIonosphere::IonoFree`] (see [`Rtk::satellites`]).
     pub frequencies: Vec<FrequencyStatus>,
-    /// Vertical ionosphere delay state (m, at the frequency L1). C maps it to each satellite
-    /// with `ionmapf` (`src/rtkpos.c:1243`) and scales it by `(FREQL1/freq)^2`
-    /// (`src/rtkpos.c:1296`). C: `x[II]` (`$ION`, `src/rtkpos.c:282`); `None` without the state.
+    /// Vertical ionosphere delay state (m, at the frequency L1); `None` without the state.
+    /// The engine maps it to each satellite with the ionosphere mapping function and scales
+    /// it by `(FREQL1/freq)^2`.
     pub ionosphere: Option<f64>,
 }
 
-/// The position, velocity, acceleration and troposphere states. C: the `$POS`, `$VELACC`
-/// and `$TROP` lines of `rtkoutstat` (`src/rtkpos.c:239`, `249-265` and `286-293`).
+/// The position, velocity, acceleration and troposphere states.
 ///
 /// An ECEF vector cannot replace the optional position.
 ///
@@ -1260,22 +1194,15 @@ pub struct SatelliteStatus {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtkStates {
-    /// Position (ECEF, m). C: `x[0..2]` (`$POS`, `src/rtkpos.c:240`); `None` before the first
-    /// update.
+    /// Position (ECEF, m); `None` before the first update.
     pub position: Option<EcefPosition>,
-    /// Velocity (ECEF, m/s). C: `x[3..5]` (`$VELACC`, `src/rtkpos.c:251`); `None` without dynamics.
+    /// Velocity (ECEF, m/s); `None` without dynamics.
     pub velocity: Option<[f64; 3]>,
-    /// Acceleration (ECEF, m/s^2). C: `x[6..8]` (`$VELACC`, `src/rtkpos.c:252`); `None` without
-    /// dynamics.
+    /// Acceleration (ECEF, m/s^2); `None` without dynamics.
     pub acceleration: Option<[f64; 3]>,
     /// Troposphere states of the rover and of the base, in this order: the zenith wet delay
-    /// (m), then the two gradients (north, east; C states `Gn` and `Ge`, the comment of
-    /// `src/rtkpos.c:1170`, stored in `x[i+1]` and `x[i+2]`, line 1174; they have no unit, and
-    /// `grad_n` and `grad_e` of lines 1172-1173 are their coefficients). C: `x[IT]` to `x[IT+2]`;
-    /// `$TROP` prints only the zenith wet delay (`src/rtkpos.c:291`), so the gradients have no
-    /// `rtkoutstat` source. With `Estimate` the gradients are not states and the view gives 0.0
-    /// for them, as C has `NT` 2 then (`src/rtkpos.c:82`) and `prectrop` takes no gradient term
-    /// (`src/rtkpos.c:1178`). `None` without the state.
+    /// (m), then the two gradients (north, east; they have no unit). With `Estimate` the
+    /// gradients are not states and the view gives 0.0 for them. `None` without the state.
     pub troposphere: [Option<[f64; 3]>; 2],
 }
 
