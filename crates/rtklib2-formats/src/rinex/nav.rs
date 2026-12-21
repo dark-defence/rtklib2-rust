@@ -458,8 +458,9 @@ enum Decoded {
 ///   - A file with no record is an empty [`Navigation`]. C `readrnxnav` returns 0 for it
 ///     (`src/rinex.c:1556`) and the caller reports that there is no data.
 ///
-/// A valid file gives the same data as in C, except for D9 (a valid RINEX 4 file is an error
-/// here, while C reads it with the RINEX 3 layout, `ver>=3.0`, `src/rinex.c:1421`) and D11.
+/// A valid file gives the same data as in C, except for KD-GL1, D9 (a valid RINEX 4 file
+/// is an error here, while C reads it with the RINEX 3 layout, `ver>=3.0`,
+/// `src/rinex.c:1421`) and D11.
 ///
 /// A blank line between records is skipped, as in C: C reads the line with `fgets` into
 /// `buff` (the line end and then a NUL follow the blanks) and decodes the time of clock
