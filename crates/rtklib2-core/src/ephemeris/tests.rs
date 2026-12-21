@@ -946,8 +946,8 @@ fn k9_sort_is_stable_and_exact() {
     assert_eq!(ids(&nav), vec![4, 3]);
 }
 
-/// Source: RTKLIB-EX source, read, worked out by hand. The record has toc = T, toe = T + 100 s, e = 0, f0 = 0, f1 = 0.5,
-/// f2 = 0.
+/// Source: RTKLIB-EX source, read, worked out by hand. The record
+/// has toc = T, toe = T + 100 s, e = 0, f0 = 0, f1 = 0.5, f2 = 0.
 ///
 /// `clock_bias(T + 10)`: ts = 10 (from `toc`). Round 1: t = 10 - 0.5 * 10 = 5.
 /// Round 2: t = 10 - 0.5 * 5 = 7.5. Result 0.5 * 7.5 = 3.75. One round would give
