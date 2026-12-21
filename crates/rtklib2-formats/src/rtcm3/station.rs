@@ -324,9 +324,9 @@ pub enum DeltaType {
 /// [`StationInfo::default`] and set the fields (empty texts, position and delta 0, setup id
 /// 0).
 ///
-/// Exception to the rule "no value means `None`": `position` 0 means that the station has
-/// no position, as the readers of RTKLIB-EX take it, and a GLONASS code-phase bias is 0
-/// when the message says "invalid" (-32768), as in RTKLIB-EX.
+/// Exception to the rule "no value means `None`": `position` 0 means that the station
+/// has no position, and a GLONASS code-phase bias is 0 when the message says "invalid"
+/// (-32768).
 ///
 /// An ECEF vector cannot replace the station position.
 ///
@@ -401,6 +401,9 @@ impl Default for StationInfo {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
     use crate::navmsg::bits::set_bitu;
     use crate::rtcm3::Rtcm3Output;

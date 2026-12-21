@@ -83,7 +83,7 @@ pub enum Rtcm3Output {
 /// Decodes RTCM 3 frames. It has one state for all message families, so a message that
 /// needs the state of an earlier one finds it.
 ///
-/// Known differences from C:
+/// Known differences from RTKLIB-EX:
 ///
 /// - KD-RC5: a message that needs the time (observation, ephemeris) gives [`Error::Rtcm3`]
 ///   when [`time`](Rtcm3Decoder::time) is `None`. RTKLIB-EX takes the clock of the
@@ -280,6 +280,9 @@ impl RawDecoder for Rtcm3Decoder {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
     use crate::navmsg::bits::set_bitu;
 

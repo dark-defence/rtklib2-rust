@@ -292,6 +292,9 @@ impl Rtcm3Reader {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
 
     #[test]

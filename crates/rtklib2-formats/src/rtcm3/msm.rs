@@ -502,7 +502,7 @@ impl Rtcm3Decoder {
         if let Some(rates) = &values.rates
             && let Some(fine) = rates.cell[j]
         {
-            // a single precision value, as in RTKLIB-EX
+            // a single precision value
             record.doppler[slot] =
                 f64::from((-(rates.satellite[i] + fine) * frequency / CLIGHT) as f32);
         }

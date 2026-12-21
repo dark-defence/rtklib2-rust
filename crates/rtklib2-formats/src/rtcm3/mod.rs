@@ -48,7 +48,7 @@
 //!   unavailable navigation records produce no frame. RTKLIB-EX silently skips failed
 //!   writes.
 //!
-//! Known differences from C (each has its text in the rustdoc of the item):
+//! Known differences from RTKLIB-EX (each has its text in the rustdoc of the item):
 //!
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
 //! - KD-RC3, KD-RC4: [`StationInfo`].

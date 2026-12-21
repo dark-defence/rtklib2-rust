@@ -43,11 +43,11 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// 1008: descriptor, setup id, serial number. Order in 1033: descriptor, setup id, antenna
 /// serial number, receiver type, version, serial number.
 ///
-/// Messages 1005 and 1006 write each coordinate as RTKLIB-EX does: `p / 0.0001` is floored
-/// in 64-unit words, with no rounding, so a coordinate can come out one unit (0.0001 m)
-/// below the decimal value. The ITRF year is 0 and the indicators are GPS 1, GLONASS 1,
-/// Galileo 0, reference station 0. Message 1006 adds the antenna height in units of 0.0001
-/// m, rounded, when it is 0 to 6.5535 m, else 0.
+/// Messages 1005 and 1006 write each coordinate with `p / 0.0001` floored in 64-unit
+/// words, with no rounding, so a coordinate can come out one unit (0.0001 m) below the
+/// decimal value. The ITRF year is 0 and the indicators are GPS 1, GLONASS 1, Galileo 0,
+/// reference station 0. Message 1006 adds the antenna height in units of 0.0001 m,
+/// rounded, when it is 0 to 6.5535 m, else 0.
 ///
 /// Messages 1019 (GPS), 1020 (GLONASS), 1042 (BeiDou), 1044 (QZSS), 1045 (Galileo F/NAV)
 /// and 1046 (Galileo I/NAV) write the last record that
@@ -138,10 +138,10 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   and 1033 alike).
 /// - KD-RW7: an ephemeris value that is NaN or infinite, or whose rounded value does not
 ///   fit the 32-bit integer of RTKLIB-EX (signed, and unsigned for `e` and the square root
-///   of `a`), gives [`Error::Rtcm3`] and no frame. RTKLIB-EX casts such a value; the result
-///   of that cast is undefined. A value that fits the integer but not its field is written
-///   as RTKLIB-EX writes it: the low bits of the field, and in a signed field the sign bit
-///   of the value. A week or a GLONASS channel so near the `i32` limits that the integer
+///   of `a`), gives [`Error::Rtcm3`] and no frame. RTKLIB-EX casts such a value; the
+///   result of that cast is undefined. A value that fits the integer but not its field is
+///   written with the low bits of the field, and in a signed field the sign bit of the
+///   value. A week or a GLONASS channel so near the `i32` limits that the integer
 ///   arithmetic of RTKLIB-EX overflows (undefined there) keeps the low bits of the exact
 ///   result.
 /// - KD-RW8: message 1020 writes the bit `ln` (third string) from the bit 3 of the health
@@ -221,8 +221,8 @@ impl Rtcm3Encoder {
     /// A Galileo record whose `code` has the F/NAV bit (bit 1 or bit 8) goes to the table
     /// of message 1045, any other to the table of message 1046.
     ///
-    /// The record of the other Galileo message of that satellite stays, as the stream
-    /// server of RTKLIB-EX keeps it; the program `rnx2rtcm` clears it.
+    /// The record of the other Galileo message of that satellite stays. The stream server
+    /// of RTKLIB-EX keeps it too; the program `rnx2rtcm` clears it.
     pub fn set_ephemeris(&mut self, ephemeris: Ephemeris) {
         let satellite = ephemeris.satellite;
         let fnav = satellite.system() == System::Galileo && ephemeris.code & FNAV_CODE != 0;
@@ -234,7 +234,7 @@ impl Rtcm3Encoder {
     /// messages write.
     ///
     /// A record of a satellite of another system is ignored and the encoder does not
-    /// change, as RTKLIB-EX skips it.
+    /// change.
     pub fn set_glonass_ephemeris(&mut self, ephemeris: GlonassEphemeris) {
         if ephemeris.satellite.system() != System::Glonass {
             return;
@@ -311,6 +311,9 @@ pub(super) fn round_i64(x: f64) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
 
     /// A new encoder has id 0 and the default station

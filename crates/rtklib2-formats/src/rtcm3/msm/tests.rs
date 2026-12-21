@@ -1036,10 +1036,10 @@ fn a_new_record_after_a_legacy_clear_has_no_old_doppler() {
 }
 
 /// A frame with a good CRC and a payload of 1 byte whose number, read from the bits that
-/// run into the CRC as RTKLIB-EX does, is 1077: the payload byte is 0x43 and the CRC
-/// starts with the nibble 0x5, so the 12 bits are 0x435. The 6 reserved bits are 010001,
-/// which the reader does not read; with them the CRC is 0x5774D1 (CRC-24Q of
-/// `D3 44 01 43`, computed outside this code).
+/// run into the CRC, is 1077: the payload byte is 0x43 and the CRC starts with the
+/// nibble 0x5, so the 12 bits are 0x435. The 6 reserved bits are 010001, which the
+/// reader does not read; with them the CRC is 0x5774D1 (CRC-24Q of `D3 44 01 43`,
+/// computed outside this code).
 const SHORT_1077: [u8; 7] = [0xD3, 0x44, 0x01, 0x43, 0x57, 0x74, 0xD1];
 
 /// The decoder output of a byte stream.
