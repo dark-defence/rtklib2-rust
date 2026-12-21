@@ -46,8 +46,8 @@ fn encoder_after_decoding(relative: &str) -> Rtcm3Encoder {
 }
 
 /// Run a: the station comes from the options `-sta 1234`, `-px`, `-a` and `-i`. The
-/// position literals are the text of `-px`: C `atof` and a Rust literal both round to the
-/// nearest `f64`. The descriptor has 40 bytes, so C writes 31.
+/// position literals are the text of `-px`: the text-to-number function of C and a Rust
+/// literal both round to the nearest `f64`. The descriptor has 40 bytes, so C writes 31.
 #[test]
 fn options_station_equals_c_str2str() {
     let mut station = StationInfo::default();

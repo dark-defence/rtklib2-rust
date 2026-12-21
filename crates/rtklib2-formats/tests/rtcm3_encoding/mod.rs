@@ -152,7 +152,7 @@ fn source_flags(
     epochs
 }
 
-/// The observation reading, sort and epoch grouping of C `rnx2rtcm`. Keeps raw
+/// The observation reading, sort and epoch grouping of the C program `rnx2rtcm`. Keeps raw
 /// records. Only final C-coded source slots get provenance.
 pub fn rinex_epochs(relative: &str) -> Vec<ObsEpoch> {
     rinex_epochs_with_options(relative, &CodeOptions::default())

@@ -1,4 +1,4 @@
-//! Public UBX navigation events against complete C `str2str -msg 1019` output.
+//! Public UBX navigation events against complete output of the C program `str2str -msg 1019`.
 //! Source, build, commands and ordered repeat census: "UBX all ephemerides" in
 //! `testdata/reference/commands.txt`. C `str2str` forces the option `-EPHALL`.
 //! Compare every complete frame in event order, including unchanged records.

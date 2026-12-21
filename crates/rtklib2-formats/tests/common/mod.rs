@@ -1282,15 +1282,15 @@ pub struct StatSatellite {
     pub azimuth: f64,
     /// Elevation (deg).
     pub elevation: f64,
-    /// Double-difference residual of the pseudorange (m); C `resp`. In an epoch that stops
-    /// before the double difference step (run `gps_age`, epochs of Q5) the value of the
-    /// first frequency is the single point pseudorange residual and the value of the second
-    /// frequency is the one that the last double difference step of an earlier epoch left (C
-    /// does not clear it). See section 15, line kind `$SAT`.
+    /// Double-difference residual of the pseudorange (m); the field `resp` of C. In an
+    /// epoch that stops before the double difference step (run `gps_age`, epochs of Q5) the
+    /// value of the first frequency is the single point pseudorange residual and the value
+    /// of the second frequency is the one that the last double difference step of an
+    /// earlier epoch left (C does not clear it). See section 15, line kind `$SAT`.
     pub code_residual: f64,
-    /// Double-difference residual of the carrier phase (m); C `resc`. In an epoch that stops
-    /// before the double difference step: 0 for the first frequency, the value of an earlier
-    /// epoch for the second.
+    /// Double-difference residual of the carrier phase (m); the field `resc` of C. In an
+    /// epoch that stops before the double difference step: 0 for the first frequency, the
+    /// value of an earlier epoch for the second.
     pub phase_residual: f64,
     /// The satellite and frequency was used.
     pub valid: bool,

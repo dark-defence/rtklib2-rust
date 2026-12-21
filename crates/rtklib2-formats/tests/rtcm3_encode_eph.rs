@@ -147,10 +147,10 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
 }
 
 /// The bytes that the compare uses. For 1020 they leave out the CRC (the CRC of the port
-/// frames is checked apart in `eph_frames_equal_c_rnx2rtcm`; the C CRC covers the C `ln`).
-/// For a C frame `ln` is set to the bit 3 of the health of the record that made it, which
-/// is 0 for every record of the file (KD-RW8 of `Rtcm3Encoder`); the port frame keeps the
-/// `ln` that the port wrote. Another frame is as it is.
+/// frames is checked apart in `eph_frames_equal_c_rnx2rtcm`; the C CRC covers the C field
+/// `ln`). For a C frame `ln` is set to the bit 3 of the health of the record that made it,
+/// which is 0 for every record of the file (KD-RW8 of `Rtcm3Encoder`); the port frame keeps
+/// the `ln` that the port wrote. Another frame is as it is.
 fn compared_bytes(number: u16, bytes: &[u8], from_c: bool) -> Vec<u8> {
     let mut bytes = bytes.to_vec();
     if number == GLONASS_NUMBER {
