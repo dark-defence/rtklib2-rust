@@ -18,6 +18,7 @@ use core::fmt;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// The most entries of a message list.
 const MAX_MESSAGES: usize = 32;
 /// Milliseconds per second.

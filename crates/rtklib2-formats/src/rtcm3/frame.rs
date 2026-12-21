@@ -13,6 +13,7 @@ use crate::navmsg::bits::{crc24q, get_bitu, set_bitu};
 /// First byte of a frame.
 pub(crate) const PREAMBLE: u8 = 0xD3;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Bytes before the payload: the preamble and the 2 bytes of the reserved bits and the
 /// length.
 pub(crate) const HEADER_LEN: usize = 3;

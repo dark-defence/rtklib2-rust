@@ -76,12 +76,14 @@ pub(super) const TYPE_1042_DRAFT: u16 = 63;
 /// Half a week (s).
 const HALF_WEEK: f64 = 302_400.0;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Two records have the same `toe` when they differ by less than this (s).
 const SAME_TOE_S: f64 = 1.0;
 
 /// The reason of an error for a satellite number that does not exist.
 const REASON_SATELLITE: &str = "satellite number error";
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// The IODE and IODC of a slot that holds no record yet. No message has the IODE or IODC
 /// -1, so a first record is new.
 const NO_IOD: i32 = -1;
@@ -89,10 +91,12 @@ const NO_IOD: i32 = -1;
 /// Bits of a 1019 body after the number: the smallest size.
 pub(super) const BODY_1019_BITS: usize = 476;
 
-/// First PRN of 1019 that is an SBAS satellite, and the number that is added to it.
+/// First PRN of 1019 that is an SBAS satellite (40), and the number that is added to it
+/// (80).
 const SBAS_FIRST_PRN_1019: u32 = 40;
 const SBAS_PRN_OFFSET_1019: u32 = 80;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Bits of a 1044 body after the number.
 pub(super) const BODY_1044_BITS: usize = 473;
 
@@ -131,12 +135,14 @@ const AODE_BITS: usize = 5;
 const IODE_UNIT_S: f64 = 720.0;
 const IODE_MODULO: i32 = 240;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// The BeiDou week number field has 13 bits: it is completed in steps of 8192 weeks, and
 /// 4095 is added first to round; the week 1 is taken for a time before 2006-01-01.
 pub(super) const BDT_WEEK_MODULO: i64 = 8192;
 const BDT_WEEK_ROUND: i64 = 4095;
 const BDT_WEEK_MIN: i64 = 1;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Bits of a 1020 body after the number: a shorter message is an error.
 pub(super) const BODY_1020_BITS: usize = 348;
 
@@ -154,6 +160,7 @@ pub(super) const TK_SECONDS_UNIT: f64 = 30.0;
 pub(super) const HOUR_S: f64 = 3600.0;
 pub(super) const MINUTE_S: f64 = 60.0;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Unit of the time of ephemeris `tb` in s: 15 minutes.
 pub(super) const TB_UNIT_S: f64 = 900.0;
 
@@ -164,6 +171,7 @@ pub(super) const GLONASS_AHEAD_UTC_S: f64 = 10_800.0;
 pub(super) const DAY_S: f64 = 86_400.0;
 const HALF_DAY_S: f64 = 43_200.0;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// The IODE of a GLONASS record is the 7 low bits of `tb`.
 const TB_MASK: u32 = 0x7F;
 

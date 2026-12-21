@@ -19,6 +19,7 @@ use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Most source records of one caller call.
 const MAX_OBSERVATIONS: usize = 96;
 /// Guards of fine pseudorange, phase and rate.

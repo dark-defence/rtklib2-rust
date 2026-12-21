@@ -20,6 +20,7 @@ use rtklib2_core::time::Time;
 /// build command of `convbin`).
 pub(super) const SLOTS: usize = 7;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Most records in an epoch.
 const MAX_OBS: usize = 96;
 
@@ -29,6 +30,7 @@ const GLO_FCN_SIZE: usize = 32;
 /// Offset of a stored GLONASS channel: the table holds `fcn+8`, 0 = not known.
 const GLO_FCN_OFFSET: i32 = 8;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// A phase rollover step in cycles.
 pub(super) const PHASE_ROLLOVER: f64 = 1500.0;
 

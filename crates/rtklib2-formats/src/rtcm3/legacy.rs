@@ -33,6 +33,7 @@ pub(super) const TYPE_1010: u16 = 1010;
 pub(super) const TYPE_1011: u16 = 1011;
 pub(super) const TYPE_1012: u16 = 1012;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Width of the station id.
 pub(super) const STATION_ID_BITS: usize = 12;
 

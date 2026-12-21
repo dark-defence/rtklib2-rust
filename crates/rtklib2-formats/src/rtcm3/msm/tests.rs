@@ -888,10 +888,10 @@ fn msm1_to_msm3_end_the_epoch_without_records() {
 }
 
 /// A message that holds the header but not the data of its cells is no error: it adds no
-/// record and returns the flag. The payload of the MSM7 message of one cell has 12 + 157
-/// + 1 = 170 bits up to the data and 36 + 80 = 116 bits of data (8 + 4 + 10 + 14 for the
-/// satellite, 20 + 24 + 10 + 1 + 10 + 15 for the cell): 286 bits. 35 bytes hold 280 bits
-/// and 36 bytes hold 288 bits.
+/// record and returns the flag. The payload of the MSM7 message of one cell has
+/// 12 + 157 + 1 = 170 bits up to the data and 36 + 80 = 116 bits of data (8 + 4 + 10 + 14
+/// for the satellite, 20 + 24 + 10 + 1 + 10 + 15 for the cell): 286 bits. 35 bytes hold 280
+/// bits and 36 bytes hold 288 bits.
 #[test]
 fn a_message_with_missing_data_adds_nothing() {
     let full = gps_msm7(5, 515_221_000, 0);

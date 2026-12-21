@@ -17,6 +17,7 @@ use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Most satellites of a message, matching the header count.
 const MAX_SATELLITES: usize = (1 << legacy::COUNT_BITS) - 1;
 /// Inclusive valid L2 difference in metres.

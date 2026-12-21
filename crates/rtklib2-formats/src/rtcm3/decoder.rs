@@ -264,8 +264,8 @@ impl Rtcm3Decoder {
 
 impl RawDecoder for Rtcm3Decoder {
     /// Append events in frame order. Set reference time first; missing-time and malformed
-    /// message errors count in [`Rtcm3Stats::bad_messages`]. CRC recovery follows KD-RC1 of
-    /// [`Rtcm3Reader`], including its within-input rewind limit.
+    /// message errors count in [`Rtcm3Stats::bad_messages`]. CRC recovery follows
+    /// KD-RC1 of [`Rtcm3Reader`], including its within-input rewind limit.
     fn push_bytes(&mut self, bytes: &[u8], out: &mut Vec<RawEvent>) {
         self.reader.push(bytes);
         while let Some(frame) = self.reader.next_frame() {

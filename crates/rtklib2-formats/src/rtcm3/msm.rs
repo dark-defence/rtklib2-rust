@@ -53,6 +53,7 @@ const NFREQ: usize = CodeSelection::FREQUENCY_INDEXES;
 /// `NFREQ + NEXOBS` is `SLOTS` of `obs.rs`).
 const NEXOBS: usize = SLOTS - NFREQ;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Signal ids of a message: the width of the signal mask.
 pub(super) const SIGNAL_IDS: usize = 32;
 
@@ -187,6 +188,7 @@ pub(crate) fn signal_index(
     slots
 }
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Width of the GLONASS day of the week, which the decoder does not use.
 const DAY_OF_WEEK_BITS: usize = 3;
 
@@ -213,7 +215,7 @@ pub(super) const SKIPPED_FIELD_BITS: usize = 3 + 7 + 2 + 2 + 1 + 3;
 /// Number of satellite ids and of signal ids of the masks.
 pub(super) const SATELLITE_IDS: usize = 64;
 
-/// The most cells (satellite and signal pairs) of a message.
+/// The most cells (satellite and signal pairs) of a message: 64.
 pub(super) const MAX_CELLS: usize = 64;
 
 /// Size of the header in bits from the start of the station id, 157.
@@ -313,6 +315,7 @@ impl Rtcm3Decoder {
     }
 }
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// The number added to the satellite id of QZSS to get the PRN.
 pub(super) const QZSS_PRN_OFFSET: u16 = 192;
 
@@ -513,6 +516,7 @@ impl Rtcm3Decoder {
 pub(super) const TYPE_MSM_FIRST: u16 = 1071;
 pub(super) const TYPE_MSM_LAST: u16 = 1137;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// The first number of the messages of each system, in steps of 10: 1071 GPS, 1081 GLONASS,
 /// 1091 Galileo, 1101 SBAS, 1111 QZSS, 1121 BeiDou, 1131 NavIC.
 pub(super) const SYSTEM_STEP: u16 = 10;
@@ -528,6 +532,7 @@ pub(super) const MSM_SYSTEMS: [System; 7] = [
     System::Navic,
 ];
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Range of a satellite in 1 ms of light.
 pub(super) const RANGE_MS: f64 = CLIGHT * 0.001;
 
@@ -543,6 +548,7 @@ pub(super) const RATE_BITS: usize = 14;
 pub(super) const FINE_RATE_BITS: usize = 15;
 pub(super) const HALF_BITS: usize = 1;
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Unit of the fine range: 2^-10 of `RANGE_MS`.
 const RANGE_FINE_STEP: f64 = P2_10;
 
@@ -603,6 +609,7 @@ pub(super) const MSM3: Layout = Layout {
     ..MSM4
 };
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// MSM5.
 pub(super) const MSM5: Layout = Layout {
     rates: true,

@@ -707,9 +707,9 @@ fn beidou_week_of_the_time_uses_beidou_time() {
     );
 }
 
-/// `w` is at least 1: a time 3000 GPS weeks before the GPS origin has BeiDou week about
-/// -4356; the week 8191 would give (-4356 - 8191 + 4095) / 8192 = -1, so -1; with `w` 1
-/// it is (1 - 8191 + 4095) / 8192 = 0, so 8191.
+/// The BeiDou week is at least 1: a time 3000 GPS weeks before the GPS origin has BeiDou
+/// week about -4356; the week 8191 would give (-4356 - 8191 + 4095) / 8192 = -1, so -1;
+/// with the week 1 it is (1 - 8191 + 4095) / 8192 = 0, so 8191.
 #[test]
 fn beidou_week_of_a_very_early_time_counts_as_week_1() {
     let time = Time::from_gps_week(-3000, 0.0).unwrap();

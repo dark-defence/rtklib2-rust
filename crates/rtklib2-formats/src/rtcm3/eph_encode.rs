@@ -43,6 +43,7 @@ use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::sat::System;
 use rtklib2_core::time::{CalendarFields, Time};
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// The Galileo week field has 12 bits: the week minus 1024, modulo 4096.
 const GALILEO_WEEK_MODULO: i32 = 4096;
 
@@ -108,6 +109,7 @@ struct Scales {
     clock: [f64; 3],
 }
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// GPS and QZSS.
 const GPS_SCALES: Scales = Scales {
     radius: P2_5,

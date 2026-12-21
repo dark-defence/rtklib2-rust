@@ -14,6 +14,7 @@ use super::station::{
 use crate::Error;
 use crate::navmsg::bits::{BITS_38_HIGH, BITS_38_LOW, BITS_38_SCALE, BitWriter};
 
+// Values of RTKLIB-EX, unless a doc names a standard.
 /// Largest antenna height in m that is written.
 const HEIGHT_MAX: f64 = 6.5535;
 
@@ -164,8 +165,8 @@ impl Rtcm3Encoder {
     }
 }
 
-/// Writes a text: the count, then the bytes of the text up to the first 0 byte, at most
-/// 31. A longer text is cut, in the middle of a multi-byte character too.
+/// Writes a text: the count, then the bytes of the text up to the first 0 byte, at most 31.
+/// A longer text is cut, in the middle of a multi-byte character too.
 fn write_text(writer: &mut BitWriter, text: &str) {
     let bytes = text.as_bytes();
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
