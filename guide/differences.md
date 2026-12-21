@@ -190,8 +190,10 @@ Each row below is complete on its own, with the C place at the reference commit.
   products of the hour by 3600 and of the minute by 60 in `epoch2time` are `int`
   products and can overflow for a large hour or minute that still fits `int`.
 - rtklib2 does: `Time::from_calendar`, `Time::from_gps_week` and `Time::from_bdt_week`
-  return `Error::InvalidTime` for these inputs and never clamp. For a negative time of
-  week with a fraction they round the whole seconds down.
+  return `Error::InvalidTime` for these inputs and never clamp, except a large hour or
+  minute that fits `int`: `Time::from_calendar` computes its product in 64 bits and
+  gives the time. For a negative time of week with a fraction they round the whole
+  seconds down.
 - Effect: A valid input gives the same time. For a negative time of week with a fraction
   the time is the same up to the rounding of the fraction. The case of an input outside
   the ranges is not measured on real data.
