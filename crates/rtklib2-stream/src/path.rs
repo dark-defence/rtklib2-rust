@@ -57,12 +57,13 @@
 //!   host gives `InvalidPathPart`. See [`crate::ntrip`]. RTKLIB-EX also ignores UDP
 //!   input host and binds every IPv4 interface. Rust accepts numeric IPv4 input host;
 //!   omitted host means every IPv4 interface. A hostname or IPv6 there gives
-//!   `InvalidPathPart`. RTKLIB-EX `tcpsvr` binds to a host that the text gives. A host
-//!   in a `tcpsvr` text gives [`Error::InvalidPathPart`]; [`StreamPath::TcpServer`]
-//!   has no host, so its server listens on every address. RTKLIB-EX needs a port for
-//!   `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli`, and its help line of `tcpcli` shows it
-//!   as optional; this parser requires it and gives [`Error::InvalidPort`] for an
-//!   empty port. RTKLIB-EX needs a mountpoint for `ntripc`; so does this parser.
+//!   `InvalidPathPart`. RTKLIB-EX binds a TCP server to a host that the text gives. A
+//!   host in a `tcpsvr` text gives [`Error::InvalidPathPart`];
+//!   [`StreamPath::TcpServer`] has no host, so its server listens on every address.
+//!   RTKLIB-EX needs a port for `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli`, and its
+//!   help line of `tcpcli` shows it as optional; this parser requires it and gives
+//!   [`Error::InvalidPort`] for an empty port. RTKLIB-EX needs a mountpoint for
+//!   `ntripc`; so does this parser.
 //! - KD-P9: a serial text has a field left out between two colons (`port::8`):
 //!   RTKLIB-EX stops reading at the empty field and keeps the defaults of the rest;
 //!   this parser takes the default for that field only and reads the next ones.
