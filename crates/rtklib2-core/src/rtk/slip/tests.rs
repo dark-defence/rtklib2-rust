@@ -555,7 +555,7 @@ fn the_doppler_test_of_the_base_reads_the_saved_phase_of_the_base() {
     assert_eq!(slips, [0, 0, 1]);
 }
 
-/// The skip for the base reads `pt[1]`. The base time of the saved phase is 0.01 s
+/// The skip for the base reads the base entry of `phase_time`. The base time of the saved phase is 0.01 s
 /// before the record, the rover time is 100.01 s before: the base record is skipped. A rover
 /// field in the code would not skip it and give a slip.
 #[test]
@@ -621,7 +621,7 @@ fn the_doppler_test_has_its_off_and_skip_cases() {
     track_of(&mut tracks, 3).phase[0][0] = 0.0; // saved phase 0
     set_doppler(&mut obs[3], 50.0, -3.0);
     obs[3].time = at(100.01); // within DTTOL
-    set_doppler(&mut obs[4], 3.5, -3.0); // dopdif 0.5: the only value, the mean is 0.5
+    set_doppler(&mut obs[4], 3.5, -3.0); // Doppler difference 0.5: the only value, the mean is 0.5
     let mut events = Vec::new();
     detect_doppler(&mut tracks, &obs, &[0, 1, 2, 3, 4], &options, &mut events);
     assert_eq!(events.len(), 0);
