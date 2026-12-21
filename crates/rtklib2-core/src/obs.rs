@@ -388,10 +388,9 @@ impl SatObs {
     ///
     /// Decoder mode reads the exact source record directly, also with blank phase.
     ///
-    /// Known difference D14: only the bits 0 and 1 are read. C keeps more bits of a decoder
-    /// in the slip flags of the RTK engine (`slip=obs[i].LLI[f]`, `src/rtkpos.c:698`;
-    /// `slip[f]|=(uint8_t)slip`, `src/rtkpos.c:719`). RINEX input is equal because the C
-    /// reader masks with 3 (`src/rinex.c:834`).
+    /// Known difference D14: only the bits 0 and 1 are read. RTKLIB-EX keeps more bits of a
+    /// decoder in the slip flags of the RTK engine. RINEX input is equal because its
+    /// reader masks with 3.
     pub fn lli(&self, frequency_index: usize, selection: Option<&CodeSelection>) -> u8 {
         if selection.is_some_and(|s| s.uses_source_slots(self.satellite.system())) {
             return self

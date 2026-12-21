@@ -339,7 +339,7 @@ const NMF_COEF: [[f64; 5]; 9] = [
 ];
 
 /// Returns the total troposphere delay (m) by the Saastamoinen model with a standard
-/// atmosphere (temperature 15 C and pressure 1013.25 hPa at sea level).
+/// atmosphere (temperature 15 degrees Celsius and pressure 1013.25 hPa at sea level).
 ///
 /// `pos` is the receiver position `[lat (rad), lon (rad), h (m)]`, `elevation` the
 /// elevation (rad) and `humidity` the relative humidity (0 to 1; the SPP uses 0.7).
