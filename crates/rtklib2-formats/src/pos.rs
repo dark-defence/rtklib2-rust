@@ -33,8 +33,8 @@
 //!   NaN: it is 0.0 for a NaN. The three signed roots and the other values can be NaN.
 //! - A value that is infinite: both print `inf` or `-inf`.
 //! - A value that is wider than its column: both print all digits and the line gets
-//!   longer; nothing is cut and no value is clamped. C writes into a buffer of fixed
-//!   size and the writer builds a `String`, so the writer has no limit of the line
+//!   longer; nothing is cut and no value is clamped. C writes into a buffer of 32768
+//!   bytes and the writer builds a `String`, so the writer has no limit of the line
 //!   length.
 //! - A time before the GPS start: the writer prints the week of [`Time::to_gps_week`],
 //!   which uses floor division (a negative week and a time of week in `0..604800`,
@@ -104,27 +104,35 @@ use rtklib2_core::time::Time;
 use std::io::Write;
 
 /// Comment mark of a header line.
+/// RTKLIB-EX value.
 const COMMENT: &str = "%";
 
 /// Line end of the header lines.
+/// RTKLIB-EX value.
 const HEADER_LINE_END: &str = "\n";
 
 /// Line end of the legend lines and of the solution lines.
+/// RTKLIB-EX value.
 const SOLUTION_LINE_END: &str = "\r\n";
 
 /// The field separator: a single space.
+/// RTKLIB-EX value.
 const SEPARATOR: &str = " ";
 
 /// Number of decimals of the times of the lines `obs start` and `obs end`.
+/// RTKLIB-EX value.
 const HEADER_TIME_DECIMALS: usize = 1;
 
 /// Name of the time system in the lines `obs start` and `obs end`.
+/// RTKLIB-EX value.
 const HEADER_TIME_SYSTEM: &str = "GPST";
 
 /// Width of the week in the header (zero filled).
+/// RTKLIB-EX value.
 const HEADER_WEEK_WIDTH: usize = 4;
 
 /// Width and decimals of the time of week in the header.
+/// RTKLIB-EX value.
 const HEADER_TOW_WIDTH: usize = 8;
 const HEADER_TOW_DECIMALS: usize = 1;
 /// Half of the unit of the last decimal of the time of week in the header: the limit of
@@ -132,36 +140,46 @@ const HEADER_TOW_DECIMALS: usize = 1;
 const HEADER_TOW_HALF_UNIT: f64 = 0.5 / 10.0;
 
 /// The label of the program line.
+/// RTKLIB-EX value.
 const PROGRAM_LABEL: &str = "program   :";
 
 /// The label of an input file line.
+/// RTKLIB-EX value.
 const INPUT_LABEL: &str = "inp file  :";
 
 /// The label of the line of the first observation.
+/// RTKLIB-EX value.
 const OBS_START_LABEL: &str = "obs start :";
 
 /// The label of the line of the last observation.
+/// RTKLIB-EX value.
 const OBS_END_LABEL: &str = "obs end   :";
 
 /// The first legend line: the text `% (`, then `lat/lon/height=WGS84/ellipsoidal` (the
 /// datum and the height), then the legends of the quality flag and of the number of
 /// satellites.
+/// RTKLIB-EX value.
 const LEGEND_FIRST: &str = "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)";
 
 /// Number of decimals of the time of week of a solution line.
+/// RTKLIB-EX value.
 const TOW_DECIMALS: usize = 3;
 
 /// Width of the time of week of a solution line: 6 digits, the point and the decimals.
+/// RTKLIB-EX value.
 const TOW_WIDTH: usize = 6 + TOW_DECIMALS + 1;
 
 /// Width of the week of a solution line.
+/// RTKLIB-EX value.
 const WEEK_WIDTH: usize = 4;
 
 /// Width of the first column of the legend, the time label: 8 characters, the point and
 /// the decimals of the time of week.
+/// RTKLIB-EX value.
 const TIME_COLUMN_WIDTH: usize = 8 + TOW_DECIMALS + 1;
 
 /// The label of the time column of the legend.
+/// RTKLIB-EX value.
 const TIME_LABEL: &str = "GPST";
 
 /// Seconds of a week.
@@ -169,17 +187,21 @@ const SECS_PER_WEEK: f64 = 86400.0 * 7.0;
 
 /// Half of the unit of the last printed decimal of the time of week is the limit of the
 /// rollover.
+/// RTKLIB-EX value.
 const TOW_HALF_UNIT: f64 = 0.5 / 1000.0;
 
 /// Width and decimals of latitude and longitude.
+/// RTKLIB-EX value.
 const ANGLE_WIDTH: usize = 14;
 const ANGLE_DECIMALS: usize = 9;
 
 /// Width and decimals of the height.
+/// RTKLIB-EX value.
 const HEIGHT_WIDTH: usize = 10;
 const HEIGHT_DECIMALS: usize = 4;
 
 /// Width of Q and of the number of satellites.
+/// RTKLIB-EX value.
 const COUNT_WIDTH: usize = 3;
 
 /// Width and decimals of a standard deviation.
@@ -187,14 +209,17 @@ const DEVIATION_WIDTH: usize = 8;
 const DEVIATION_DECIMALS: usize = 4;
 
 /// Width and decimals of the age.
+/// RTKLIB-EX value.
 const AGE_WIDTH: usize = 6;
 const AGE_DECIMALS: usize = 2;
 
 /// Width and decimals of the ratio.
+/// RTKLIB-EX value.
 const RATIO_WIDTH: usize = 6;
 const RATIO_DECIMALS: usize = 1;
 
 /// The names of the columns after the time, with the width of each column.
+/// RTKLIB-EX value.
 const LEGEND_COLUMNS: [(&str, usize); 13] = [
     ("latitude(deg)", ANGLE_WIDTH),
     ("longitude(deg)", ANGLE_WIDTH),

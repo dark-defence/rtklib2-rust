@@ -38,6 +38,7 @@ use rtklib2_core::time::Time;
 use crate::Error;
 
 /// Header length in bytes.
+/// RTKLIB-EX value.
 pub const HEADER_LEN: usize = 64;
 
 /// Bytes of the start time after the header block: `time.time` (4) and `time.sec` (8).
@@ -50,24 +51,31 @@ pub const ENCODED_HEADER_LEN: usize = HEADER_LEN + START_TIME_LEN;
 pub const FILE_TIME_HEADER_LEN: usize = HEADER_LEN + TIME_TIME_LEN;
 
 /// Bytes of the start tick at the end of the header block.
+/// RTKLIB-EX value.
 const TICK_LEN: usize = 4;
 
 /// Bytes of `time.time` in the start time.
+/// RTKLIB-EX value.
 const TIME_TIME_LEN: usize = 4;
 
 /// Text bytes of the header: the bytes before the start tick.
+/// RTKLIB-EX value.
 const TEXT_LEN: usize = HEADER_LEN - TICK_LEN;
 
 /// Start of the text of every tag file.
+/// RTKLIB-EX value.
 const TEXT_PREFIX: &str = "TIMETAG RTKLIB";
 
 /// Bytes of a record position with [`PositionSize::Four`].
+/// RTKLIB-EX value.
 const POSITION_LEN_FOUR: usize = 4;
 
 /// Bytes of a record position with [`PositionSize::Eight`].
+/// RTKLIB-EX value.
 const POSITION_LEN_EIGHT: usize = 8;
 
 /// Bytes of the tick of a record.
+/// RTKLIB-EX value.
 const RECORD_TICK_LEN: usize = 4;
 
 /// Header of a tag file.

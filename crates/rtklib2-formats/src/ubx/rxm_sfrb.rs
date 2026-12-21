@@ -57,28 +57,34 @@ use rtklib2_core::time::Time;
 const CLASS_RXM: u8 = 0x02;
 
 /// Id of UBX-RXM-SFRB.
+/// RTKLIB-EX value.
 const ID_RXM_SFRB: u8 = 0x11;
 
 /// Byte offset of `svid`.
+/// RTKLIB-EX value.
 const SVID_AT: usize = 1;
 
 /// Byte offset of the first word.
+/// RTKLIB-EX value.
 const WORDS_AT: usize = 2;
 
 /// Size of one word (U4).
 const WORD_LEN: usize = 4;
 
 /// Number of words of a subframe.
+/// RTKLIB-EX value.
 const WORD_COUNT: usize = 10;
 
 /// Size of the payload: `chn`, `svid` and 10 words.
 const PAYLOAD_LEN: usize = WORDS_AT + WORD_COUNT * WORD_LEN;
 
 /// Bits of a word that are kept.
+/// RTKLIB-EX value.
 const WORD_DATA_BITS: u32 = 24;
 
 /// Parity bits at the low end of a word of RXM-SFRBX, which `GpsLnav::push` drops
 /// (the words of an RXM-SFRB message have none).
+/// RTKLIB-EX value.
 const WORD_PARITY_BITS: u32 = 6;
 
 /// UBX-RXM-SFRB: the PRN and the ten words of one subframe buffer.

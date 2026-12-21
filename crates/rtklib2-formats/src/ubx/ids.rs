@@ -18,6 +18,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 
 /// Number that is added to the `svId` of a QZSS satellite to get the PRN.
+/// RTKLIB-EX value.
 const QZSS_PRN_OFFSET: u8 = 192;
 
 /// The system of a `gnssId` (1.5.2, table 1).

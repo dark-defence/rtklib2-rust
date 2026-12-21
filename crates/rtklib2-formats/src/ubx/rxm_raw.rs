@@ -87,21 +87,24 @@ use crate::Error;
 const CLASS_RXM: u8 = 0x02;
 
 /// Id of UBX-RXM-RAW.
+/// RTKLIB-EX value.
 const ID_RXM_RAW: u8 = 0x10;
 
 /// Size of the part before the records: 8 bytes. The
 /// length test of C counts only 4 of them (KD-U6-1).
+/// RTKLIB-EX value.
 const HEADER_LEN: usize = 8;
 
 /// Size of one record: 24 bytes.
+/// RTKLIB-EX value.
 const RECORD_LEN: usize = 24;
 
-// Offsets inside the header.
+// Offsets inside the header. RTKLIB-EX values.
 const ITOW_AT: usize = 0;
 const WEEK_AT: usize = 4;
 const NUM_SV_AT: usize = 6;
 
-// Offsets inside a record, relative to the record.
+// Offsets inside a record, relative to the record. RTKLIB-EX values.
 const CP_MES_AT: usize = 0;
 const PR_MES_AT: usize = 8;
 const DO_MES_AT: usize = 16;
@@ -110,9 +113,11 @@ const CNO_AT: usize = 22;
 const LLI_AT: usize = 23;
 
 /// Seconds in one millisecond.
+/// RTKLIB-EX value.
 const SECONDS_PER_MS: f64 = 0.001;
 
 /// The smallest PRN of an SBAS satellite.
+/// RTKLIB-EX value.
 const MIN_PRN_SBAS: u8 = 120;
 
 /// The satellite of a PRN of RXM-RAW or RXM-SFRB: SBAS from PRN 120, else GPS. `None` for

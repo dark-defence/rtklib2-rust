@@ -52,36 +52,43 @@ use crate::raw::TimeMark;
 const CLASS_TIM: u8 = 0x0d;
 
 /// Id of UBX-TIM-TM2.
+/// RTKLIB-EX value.
 const ID_TIM_TM2: u8 = 0x03;
 
 /// Length of the payload: UBX-22008968 R01, 3.19.1.1.
 const PAYLOAD_LEN: usize = 28;
 
 /// Byte offset of `flags`.
+/// RTKLIB-EX value.
 const FLAGS_AT: usize = 1;
 
 /// Byte offset of `wnF`, the week of the falling edge.
 const WEEK_FALLING_AT: usize = 6;
 
 /// Byte offset of `towMsF`, the time of week of the falling edge (ms).
+/// RTKLIB-EX value.
 const TOW_MS_FALLING_AT: usize = 16;
 
 /// Byte offset of `towSubMsF`, the sub-millisecond part (ns).
 const TOW_SUB_MS_FALLING_AT: usize = 20;
 
 /// Bit of `flags`: a new falling edge.
+/// RTKLIB-EX value.
 const FLAG_NEW_FALLING_EDGE: u8 = 0x04;
 
 /// Shift of the time base in `flags` (bits 3 and 4).
 const TIME_BASE_SHIFT: u32 = 3;
 
 /// Mask of the time base after the shift.
+/// RTKLIB-EX value.
 const TIME_BASE_MASK: u8 = 0x03;
 
 /// Time base 2, UTC: it is converted to GPS time.
+/// RTKLIB-EX value.
 const TIME_BASE_UTC: u8 = 2;
 
 /// Bit of `flags`: the time is valid.
+/// RTKLIB-EX value.
 const FLAG_TIME_VALID: u8 = 0x40;
 
 /// UBX-TIM-TM2: the fields that are read.

@@ -107,23 +107,29 @@ const WORD_LEN: usize = 4;
 const GLONASS_FREQ_ID_OFFSET: i32 = 7;
 
 /// The `sigId` of Galileo E5a (F/NAV).
+/// RTKLIB-EX value.
 const GALILEO_SIG_ID_E5A: u8 = 3;
 
 /// The `sigId` of Galileo E6-B (E6 CNAV).
+/// RTKLIB-EX value.
 const GALILEO_SIG_ID_E6B: u8 = 8;
 
 /// The `sigId` of BeiDou B1C (B-CNAV1).
+/// RTKLIB-EX value.
 const BEIDOU_SIG_ID_B1C: u8 = 6;
 
 /// The `sigId` of BeiDou B2a (B-CNAV2).
+/// RTKLIB-EX value.
 const BEIDOU_SIG_ID_B2A: u8 = 8;
 
 /// The number of words of a QZSS message that goes to the SBAS decoder: the frame length 52
 /// is 16 bytes plus 9 words (the frame has 8 bytes besides the payload; the payload is 8
 /// bytes plus the words).
+/// RTKLIB-EX value.
 const QZSS_L1S_WORDS: usize = 9;
 
 /// Seconds that are taken from the receiver time for the time of an SBAS message.
+/// RTKLIB-EX value.
 const SNAV_TIME_OFFSET_S: f64 = 1.0;
 
 /// UBX-RXM-SFRBX (0x02 0x13, 3.17.9): one subframe of broadcast navigation data.

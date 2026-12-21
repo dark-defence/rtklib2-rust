@@ -40,9 +40,11 @@ use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::CalendarFields;
 
 /// Talker id of the sentence.
+/// RTKLIB-EX value.
 const TALKER: &str = "GP";
 
 /// HDOP that is printed when the fix has none.
+/// RTKLIB-EX value.
 const DEFAULT_HDOP: f64 = 1.0;
 
 /// Seconds of a minute. Where the code counts minutes of an hour it is the same number.
@@ -65,12 +67,14 @@ const SECOND_CARRY_MARGIN: f64 = 1.0 / 140_737_488_355_328.0;
 
 /// Unit of the last digit of the arc seconds: the 7 decimals of the minutes. Known
 /// difference KD-R37-3.
+/// RTKLIB-EX value.
 const ARC_SECOND_UNIT: f64 = 1e-7;
 
 /// Arc minutes of one degree. Also arc seconds of one arc minute.
 const ARC_STEP: f64 = 60.0;
 
 /// Decimals of the arc minutes in the sentence.
+/// RTKLIB-EX value.
 const MINUTE_DECIMALS: usize = 7;
 
 /// The fix that [`gga`] writes.

@@ -51,36 +51,47 @@ use rtklib2_core::time::Time;
 const CLASS_NAV: u8 = 0x01;
 
 /// Id of UBX-NAV-SOL.
+/// RTKLIB-EX value.
 const ID_NAV_SOL: u8 = 0x06;
 
 /// Id of UBX-NAV-TIMEGPS.
+/// RTKLIB-EX value.
 const ID_NAV_TIMEGPS: u8 = 0x20;
 
 /// Bytes that are read: `itow`, `ftow`, `week`, `flags`.
+/// RTKLIB-EX value.
 const PAYLOAD_LEN: usize = 12;
 
 /// Byte offset of `iTOW` (ms).
+/// RTKLIB-EX value.
 const ITOW_AT: usize = 0;
 
 /// Byte offset of `fTOW` (ns).
+/// RTKLIB-EX value.
 const FTOW_AT: usize = 4;
 
 /// Byte offset of `week`.
+/// RTKLIB-EX value.
 const WEEK_AT: usize = 8;
 
 /// Byte offset of `flags` or `valid`.
+/// RTKLIB-EX value.
 const FLAGS_AT: usize = 11;
 
 /// Bits of `flags` of NAV-SOL that must both be set for a valid time.
+/// RTKLIB-EX value.
 const SOL_TIME_MASK: u8 = 0x0C;
 
 /// Bits of `valid` of NAV-TIMEGPS that must both be set for a valid time.
+/// RTKLIB-EX value.
 const TIMEGPS_TIME_MASK: u8 = 0x03;
 
 /// Scale of `iTOW`: ms to s.
+/// RTKLIB-EX value.
 const MS_TO_S: f64 = 1e-3;
 
 /// Scale of `fTOW`: ns to s.
+/// RTKLIB-EX value.
 const NS_TO_S: f64 = 1e-9;
 
 /// The time of the fields: week and `ms` * 1e-3 + `ns` * 1e-9 s; `ns` is the signed

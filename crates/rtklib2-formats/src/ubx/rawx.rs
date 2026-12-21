@@ -194,25 +194,32 @@ const STDEV_MASK: u8 = 0x0f;
 
 /// Largest `cpStdev` index for which the carrier phase is valid, before the decoder has
 /// seen a signal of a generation 9 receiver.
+/// RTKLIB-EX value.
 const MAX_CP_STD_VALID_GEN8: u8 = 5;
 
 /// Largest `cpStdev` index for which the carrier phase is valid, after the decoder has
 /// seen a signal of a generation 9 receiver.
+/// RTKLIB-EX value.
 const MAX_CP_STD_VALID_GEN9: u8 = 14;
 
 /// A `cpStdev` index from this value on is a cycle slip.
+/// RTKLIB-EX value.
 const CP_STD_SLIP: u8 = 15;
 
 /// A `sigId` above this value marks a generation 9 receiver.
+/// RTKLIB-EX value.
 const GEN9_SIG_ID_ABOVE: u8 = 1;
 
 /// A carrier phase of exactly this value (cycles) is invalid.
+/// RTKLIB-EX value.
 const INVALID_PHASE_CYCLES: f64 = -0.5;
 
 /// Shift of the phase of a BeiDou GEO satellite (cycles).
+/// RTKLIB-EX value.
 const BEIDOU_GEO_PHASE_SHIFT_CYCLES: f64 = 0.5;
 
 /// For SBAS the half cycle is valid when the lock time is above this value (ms).
+/// RTKLIB-EX value.
 const SBAS_HALF_CYCLE_LOCKTIME_ABOVE_MS: u16 = 8000;
 
 /// Number that is added to `freqId` to get the GLONASS frequency channel number
@@ -221,12 +228,16 @@ const GLONASS_FREQ_ID_OFFSET: i16 = 7;
 
 // Bits of the loss of lock indicator.
 /// Cycle slip.
+/// RTKLIB-EX value.
 pub(crate) const LLI_SLIP: u8 = 0x01;
 /// Half cycle not resolved.
+/// RTKLIB-EX value.
 pub(crate) const LLI_HALFC: u8 = 0x02;
 /// Half cycle added.
+/// RTKLIB-EX value.
 pub(crate) const LLI_HALFA: u8 = 0x40;
 /// Half cycle subtracted.
+/// RTKLIB-EX value.
 pub(crate) const LLI_HALFS: u8 = 0x80;
 
 /// One measurement of UBX-RXM-RAWX: one signal of one satellite (3.17.6).
@@ -393,6 +404,7 @@ impl CodeChoice {
 }
 
 /// The receiver option that selects [`CodeChoice::Multicode`].
+/// RTKLIB-EX value.
 pub(crate) const MULTICODE_OPTION: &str = "-MULTICODE";
 
 /// The decoder of UBX-RXM-RAWX with its state. See the module documentation for the
