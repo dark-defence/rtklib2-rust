@@ -4,7 +4,7 @@ This guide is for version 0.1.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
-[limits and differences from RTKLIB-EX](differences.md).
+[limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 ## Packages
 
@@ -33,8 +33,8 @@ cargo add rtklib2@0.1.0
 Always give the version in the command. If the version is not listed, the command fails
 with an error and changes nothing. The same rule holds for the four other packages.
 
-Without the registry, use a path dependency to a source checkout, or a git dependency
-on the repository. A git dependency in `Cargo.toml` looks like this.
+Without the registry, use a path dependency to a source checkout, or a git dependency on
+the repository. A git dependency in `Cargo.toml` looks like this.
 
 ```toml
 rtklib2 = { git = "https://github.com/dark-defence/rtklib2-rust" }
@@ -44,9 +44,9 @@ Building the libraries and the program `rtklib2` needs Rust 1.89 or newer.
 
 ## Use without the standard library
 
-The full library uses `std`. For `no_std` with `alloc`, use `rtklib2-core` directly. Turn
-off its default features and turn on the feature `libm`. The core does no file or network
-input or output. The other libraries need `std`.
+The full library uses `std`. For `no_std` with `alloc`, use `rtklib2-core` directly.
+Turn off its default features and turn on the feature `libm`. The core does no file or
+network input or output. The other libraries need `std`.
 
 ## First steps
 
@@ -55,19 +55,22 @@ examples that need your own input files. Open it with these commands.
 
 ```sh
 cargo doc --locked --no-deps -p rtklib2 --open
-cargo doc --locked --no-deps -p rtklib2-core -p rtklib2-formats -p rtklib2-stream -p rtklib2
+cargo doc --locked --no-deps -p rtklib2-core -p rtklib2-formats \
+  -p rtklib2-stream -p rtklib2
 ```
 
 The second command builds all four documentation sets, so the links between them work.
-The source of the examples is in the module documentation of
-[the facade crate](../crates/rtklib2/src/lib.rs): see the sections "Start here",
-"Example" and "RTK example".
+The source of the examples is in the module documentation of [the facade
+crate](../crates/rtklib2/src/lib.rs): see the sections "Start here", "Example" and "RTK
+example".
 
 A usual file run has these steps.
 
-1. Read the files with `rtklib2::rinex::read_obs_file` and `rtklib2::rinex::read_nav_file`.
+1. Read the files with `rtklib2::rinex::read_obs_file` and
+   `rtklib2::rinex::read_nav_file`.
 2. For single point positioning, make one `rtklib2::spp::Spp` for the whole run and call
-   `Spp::solve` for each epoch. It keeps the last position as the start of the next epoch.
+   `Spp::solve` for each epoch. It keeps the last position as the start of the next
+   epoch.
 3. For relative positioning, make one `rtklib2::rtk::Rtk` for the whole run and call
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
@@ -90,10 +93,10 @@ Check both the result and the status that the solution returns.
 RINEX files:
 
 - Read RINEX 2.00 to 2.99 and 3.00 to 3.05 observation and navigation files.
-- Write observation and navigation files for versions 2.10 to 2.12 and 3.00 to 3.05. This
-  depends on the constellation and the file kind. A RINEX 2 navigation file holds GPS,
-  GLONASS and SBAS records, and Galileo records from version 2.12. Its QZSS, BeiDou and
-  NavIC navigation files stay empty.
+- Write observation and navigation files for versions 2.10 to 2.12 and 3.00 to 3.05.
+  This depends on the constellation and the file kind. A RINEX 2 navigation file holds
+  GPS, GLONASS and SBAS records, and Galileo records from version 2.12. Its QZSS, BeiDou
+  and NavIC navigation files stay empty.
 
 Positioning:
 
@@ -138,11 +141,11 @@ library opens no receiver. See [convbin](convbin.md) for the program.
 ## Streams and the stream server
 
 `rtklib2::stream` reads and writes byte streams: serial ports, files, standard input and
-output, TCP, UDP and NTRIP. Parse a stream path with `rtklib2::stream::path::parse_stream`.
-`rtklib2::stream::server::StreamServer` relays one input to up to four outputs. Each
-output can convert UBX or RTCM 3 to RTCM 3 with its own message list and station data.
-See [str2str](str2str.md) for the program and for the rules about queues, stop and file
-names, which hold for the library server too.
+output, TCP, UDP and NTRIP. Parse a stream path with
+`rtklib2::stream::path::parse_stream`. `rtklib2::stream::server::StreamServer` relays
+one input to up to four outputs. Each output can convert UBX or RTCM 3 to RTCM 3 with
+its own message list and station data. See [str2str](str2str.md) for the program and for
+the rules about queues, stop and file names, which hold for the library server too.
 
 ## Live single point positioning
 
@@ -157,10 +160,10 @@ positioning errors are separate from this stop.
 
 These changes break code that used the old names. There are no compatibility aliases.
 
-- The method `first_pseudorange` of `SatObs` is removed. Use `SatObs::transmission_pseudorange`. It
-  chooses the first available pseudorange in slots 0 to 3, with the code selection that
-  you give. Extra source slots do not fill a missing primary positioning slot, unless
-  you ask for the raw best code explicitly.
+- The method `first_pseudorange` of `SatObs` is removed. Use
+  `SatObs::transmission_pseudorange`. It chooses the first available pseudorange in
+  slots 0 to 3, with the code selection that you give. Extra source slots do not fill a
+  missing primary positioning slot, unless you ask for the raw best code explicitly.
 - Selected public coordinate fields use the types `Geodetic`, `EcefPosition`,
   `EcefVector` and `EnuVector` of `rtklib2::coord`. Use the checked constructors or
   `from_raw`, and use explicit array access when you need it. Geodetic angles are
@@ -168,9 +171,10 @@ These changes break code that used the old names. There are no compatibility ali
   gave the vector. The types carry no datum and no reference epoch. Transform functions
   do not check raw inputs.
 - `rtklib2::time::CalendarFields` separates raw transfer from checked dates and clock
-  fields. The checked constructor accepts real dates from 1970 to 2099 and a finite second
-  with `0 <= second < 60`. Raw algorithms and display functions can give values outside
-  these ranges. The type carries no time scale, so conversions stay explicit.
+  fields. The checked constructor accepts real dates from 1970 to 2099 and a finite
+  second with `0 <= second < 60`. Raw algorithms and display functions can give values
+  outside these ranges. The type carries no time scale, so conversions stay explicit.
 
 See [limits and differences](differences.md) for what the library does not do and for
-every deliberate difference from RTKLIB-EX.
+the deliberate differences from RTKLIB-EX. See [fixed defects of C](fixed-c-defects.md)
+for the defects of the C code that are fixed.
