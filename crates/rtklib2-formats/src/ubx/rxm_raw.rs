@@ -2,11 +2,10 @@
 
 //! UBX-RXM-RAW of u-blox 6 receivers: the raw measurements of one epoch.
 //!
-//! The message is not in UBX-22008968 R01. The layout is the one that RTKLIB-EX
-//! reads. The id and the name are those of RTKLIB-EX.
-//! [`RxmRaw`] holds the fields that RTKLIB-EX reads. [`RxmRaw::epoch`] makes an
-//! [`ObsEpoch`] from them. The state of RTKLIB-EX (its decoder time and lock times) is
-//! not kept here, see KD-U6-3.
+//! The message is not in UBX-22008968 R01. The layout is the one that RTKLIB-EX reads.
+//! The id and the name are those of RTKLIB-EX. [`RxmRaw`] holds the fields that RTKLIB-EX
+//! reads. [`RxmRaw::epoch`] makes an [`ObsEpoch`] from them. The state of RTKLIB-EX (its
+//! decoder time and lock times) is not kept here, see KD-U6-3.
 //!
 //! The options `-TADJ` and `-INVCP` of RTKLIB-EX are not ported.
 //!
@@ -35,31 +34,30 @@
 //!
 //! - KD-U6-1. A payload below `8 + 24 * numSV` bytes is an error ([`Error::Ubx`]; the
 //!   decoder counts it in `bad_messages`). C tests the length against 12 + 24 * numSV
-//!   bytes, where its length is the payload plus 8, so it accepts a
-//!   payload 4 bytes short and reads past it.
-//! - KD-U6-3. The lock time of RXM-RAW is not kept. C writes a lock time here
-//!   and passes it to a later RXM-RAWX message of the same
-//!   satellite. The results are the same for a log with
-//!   only one of the two messages.
-//! - KD-U6-4. Every record of a message is read. C reads at most 96 records. Same as K2 of
-//!   [`rawx`](super::rawx). It differs for a message with more than 96 records and,
+//!   bytes, where its length is the payload plus 8, so it accepts a payload 4 bytes short
+//!   and reads past it.
+//! - KD-U6-3. The lock time of RXM-RAW is not kept. C writes a lock time here and passes
+//!   it to a later RXM-RAWX message of the same satellite. The results are the same for a
+//!   log with only one of the two messages.
+//! - KD-U6-4. Every record of a message is read. C reads at most 96 records. Same as K2
+//!   of [`rawx`](super::rawx). It differs for a message with more than 96 records and,
 //!   with the half-cycle correction of the converter, at the other epochs of a span that
-//!   a record after the 96th changes here.
-//!   Stream conversion can carry changed records into later encoder phase/lock history.
-//! - KD-U6-5. Two records of one PRN in one message give one satellite, with the values of
-//!   the later record. C keeps both records: `convbin` writes
-//!   the satellite twice in the epoch; `rtksvr` keeps one after sorting the satellites,
-//!   and the sort decides which one. It differs for a
-//!   message that repeats a PRN and, with the half-cycle correction of the converter, at
-//!   the other epochs of a span that the earlier record changes in C.
-//!   Stream conversion can also carry changed slots into later encoder phase/lock history.
-//! - KD-U6-6. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is `None`.
-//!   C keeps the value, and `convbin` writes `nan` in the RINEX
-//!   field. It differs for a message with such a
-//!   value and, with the half-cycle correction of the converter, at the other epochs of a
-//!   span that such a phase changes in C (the half-cycle correction takes it as a phase).
-//!   Stream conversion can carry changed phase/LLI into later encoder phase/lock history.
-//!   These later frames are also within the three scopes above.
+//!   a record after the 96th changes here. Stream conversion can carry changed records
+//!   into later encoder phase/lock history.
+//! - KD-U6-5. Two records of one PRN in one message give one satellite, with the values
+//!   of the later record. C keeps both records: `convbin` writes the satellite twice in
+//!   the epoch; `rtksvr` keeps one after sorting the satellites, and the sort decides
+//!   which one. It differs for a message that repeats a PRN and, with the half-cycle
+//!   correction of the converter, at the other epochs of a span that the earlier record
+//!   changes in C. Stream conversion can also carry changed slots into later encoder
+//!   phase/lock history.
+//! - KD-U6-6. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is
+//!   `None`. C keeps the value, and `convbin` writes `nan` in the RINEX field. It differs
+//!   for a message with such a value and, with the half-cycle correction of the
+//!   converter, at the other epochs of a span that such a phase changes in C (the
+//!   half-cycle correction takes it as a phase). Stream conversion can carry changed
+//!   phase/LLI into later encoder phase/lock history. These later frames are also within
+//!   the three scopes above.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -195,9 +193,9 @@ impl Message for RxmRaw {
 impl RxmRaw {
     /// The epoch of the message.
     ///
-    /// Returns `None` when the message gives no epoch: week 0
-    /// or a time that [`Time::from_gps_week`] rejects. A message with no usable record
-    /// gives an epoch with no satellite.
+    /// Returns `None` when the message gives no epoch: week 0 or a time that
+    /// [`Time::from_gps_week`] rejects. A message with no usable record gives an epoch
+    /// with no satellite.
     pub fn epoch(&self) -> Option<ObsEpoch> {
         if self.week == 0 {
             return None;
@@ -241,10 +239,10 @@ pub(crate) mod tests {
     use super::super::frame::PayloadWriter;
     use super::*;
 
-    // Sources of the expected values: the rules of the module documentation, read from the
-    // RTKLIB-EX source, worked by hand. Every payload
-    // is written byte by byte by `PayloadWriter` from the offsets of the module
-    // documentation. No expected value comes from the decoder.
+    // Sources of the expected values: the rules of the module documentation, read from
+    // the RTKLIB-EX source, worked by hand. Every payload is written byte by byte by
+    // `PayloadWriter` from the offsets of the module documentation. No expected value
+    // comes from the decoder.
 
     /// iTOW 345600500 ms (96 h 0 min 0.5 s of the week), week 1481.
     const ITOW_MS: u32 = 345_600_500;
@@ -491,8 +489,8 @@ pub(crate) mod tests {
     }
 
     /// The length rule: payload below `8 + 24 * numSV` is an error (KD-U6-1); a longer
-    /// payload is accepted. By hand: C accepts a payload that
-    /// is 4 bytes short (its length test counts the payload plus 8).
+    /// payload is accepted. By hand: C accepts a payload that is 4 bytes short (its
+    /// length test counts the payload plus 8).
     #[test]
     fn short_payload_is_an_error() {
         assert!(RxmRaw::from_payload(&[]).is_err());

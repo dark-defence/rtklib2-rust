@@ -39,12 +39,11 @@ pub fn system(gnss_id: u8) -> Option<System> {
 
 /// The satellite of a `gnssId` and an `svId` (1.5.3, table 2).
 ///
-/// QZSS `svId` 1 to 10 is PRN 193 to 202 (`svId` + 192). The
-/// PRN of every other system is the `svId`. Returns `None` for an unknown system, for
-/// the unknown GLONASS satellite `svId` 255 and for an `svId`
-/// outside the PRN range of the system in this library, which is the range of
-/// RTKLIB-EX: GLONASS 28 to 32 and BeiDou 51 to 63 are in table 2 but
-/// not in that range.
+/// QZSS `svId` 1 to 10 is PRN 193 to 202 (`svId` + 192). The PRN of every other system
+/// is the `svId`. Returns `None` for an unknown system, for the unknown GLONASS
+/// satellite `svId` 255 and for an `svId` outside the PRN range of the system in this
+/// library, which is the range of RTKLIB-EX: GLONASS 28 to 32 and BeiDou 51 to 63 are
+/// in table 2 but not in that range.
 ///
 /// ```
 /// use rtklib2_formats::ubx::ids::satellite;
@@ -107,8 +106,8 @@ pub fn signal(gnss_id: u8, sig_id: u8) -> Option<Code> {
 /// when `-ro -MULTICODE` is not given.
 ///
 /// `code` is the result of [`signal`] for the system. For every `sigId`, the combined
-/// code is a function of the system and the code of [`signal`], so no `sigId` is needed. For
-/// example the GPS codes `L2L` and `L2S` both give `L2X`.
+/// code is a function of the system and the code of [`signal`], so no `sigId` is
+/// needed. For example the GPS codes `L2L` and `L2S` both give `L2X`.
 ///
 /// Returns `None` for a pair that [`signal`] never gives.
 ///
@@ -222,8 +221,8 @@ mod tests {
         assert_eq!(sat(5, 255), None);
     }
 
-    /// Table 2 has rows that the PRN ranges of the library do not have: R28-R32 and B51-B63.
-    /// The satellite numbering rejects them, so this function does too.
+    /// Table 2 has rows that the PRN ranges of the library do not have: R28-R32 and
+    /// B51-B63. The satellite numbering rejects them, so this function does too.
     #[test]
     fn table_2_rows_outside_the_c_ranges() {
         for sv_id in 28..=32 {

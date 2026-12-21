@@ -17,9 +17,8 @@
 //!
 //! - Bit 2 of `flags`, a new falling edge: the mark time is the GPS week `wnF` and
 //!   `towMsF` * 1e-3 + `towSubMsF` * 1e-9 s; with the time base (bits 3 and 4) 2, UTC,
-//!   it goes to GPS time
-//!   ([`Time::utc_to_gps`](rtklib2_core::time::Time::utc_to_gps)). Bit 6 says that the
-//!   time is valid.
+//!   it goes to GPS time ([`Time::utc_to_gps`](rtklib2_core::time::Time::utc_to_gps)).
+//!   Bit 6 says that the time is valid.
 //! - Without bit 2 the message has no mark.
 //!
 //! # Known differences from C

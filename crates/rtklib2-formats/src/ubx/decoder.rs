@@ -34,8 +34,8 @@
 //!   no message).
 //! * NAV-SOL and NAV-TIMEGPS: a payload that does not decode counts in `bad_messages`
 //!   (KD-NT1 of [`super::nav_time`]). A message with a valid time (both validity bits of
-//!   the flags set) makes it the last time; at the
-//!   first time the waiting messages are decoded with it. The message gives no event.
+//!   the flags set) makes it the last time; at the first time the waiting messages are
+//!   decoded with it. The message gives no event.
 //! * TIM-TM2: a payload that does not decode counts in `bad_messages` (KD-TM1 of
 //!   [`super::tim`]). Else [`RawEvent::TimeMark`] at once, also before the first time:
 //!   it needs no time.
@@ -44,42 +44,37 @@
 //! # Known differences from RTKLIB-EX
 //!
 //! RTKLIB-EX syncs on the frame start, reads the frame and decodes it; [`FrameReader`]
-//! does this work on bytes, with rejected-frame
-//! search difference KD-UF1 of [`crate::ubx`]. The GLONASS channel comes from RAWX
-//! messages, see [`RawxDecoder::glonass_channel`].
+//! does this work on bytes, with rejected-frame search difference KD-UF1 of
+//! [`crate::ubx`]. The GLONASS channel comes from RAWX messages, see
+//! [`RawxDecoder::glonass_channel`].
 //!
 //! * KD-UD1 SFRBX or RXM-SFRB (GPS or SBAS) before the first time (an epoch of RAWX or
-//!   RXM-RAW, or a NAV-SOL or NAV-TIMEGPS message with a valid time) waits (KD-UD2),
-//!   then is decoded in order with that time; its events come out with the frame that
-//!   gives it. RTKLIB-EX decodes at once with the time of its decoder. The converter
-//!   gives the decoder the time of its stream at each file open when the stream has one,
-//!   as RTKLIB-EX does; in the conversion pass that
-//!   is the time of the stream after the first message of the
-//!   scan pass that has a time; with `-ts` the stream starts at `ts` - 1 s,
-//!   so the stream time is `ts` - 1 s unless that first message is an epoch. So
+//!   RXM-RAW, or a NAV-SOL or NAV-TIMEGPS message with a valid time) waits (KD-UD2), then
+//!   is decoded in order with that time; its events come out with the frame that gives
+//!   it. RTKLIB-EX decodes at once with the time of its decoder. The converter gives the
+//!   decoder the time of its stream at each file open when the stream has one, as
+//!   RTKLIB-EX does; in the conversion pass that is the time of the stream after the
+//!   first message of the scan pass that has a time; with `-ts` the stream starts at `ts`
+//!   - 1 s, so the stream time is `ts` - 1 s unless that first message is an epoch. So
 //!   there no message waits and the time is the one of RTKLIB-EX, when the scan pass
-//!   gives the
-//!   stream a time. When it gives none (no `-ts`, no epoch, and no navigation data after
-//!   the first NAV-SOL or NAV-TIMEGPS message with a valid time), the messages wait in
-//!   the conversion pass too and come out only at such a NAV message, with its time;
-//!   with none they never come out. RTKLIB-EX decodes them at once with its stream time
-//!   (0 here,
-//!   or the NAV time after a frame of KD-CI1 of `convert/input.rs`): it writes their
-//!   records, with other GLONASS `tof` and SFRBX SBAS times, and at the time 0 gives no
-//!   SBAS message of RXM-SFRB. In a live session the time of RTKLIB-EX is 0 until the
-//!   first message with a time (a RAWX or RXM-RAW epoch, or a NAV-SOL or NAV-TIMEGPS
-//!   message with a valid time); while it is
-//!   0, RTKLIB-EX gives no SBAS message of RXM-SFRB. It also moves the time
-//!   in the TRK frames; this decoder reads none of them, so a later message keeps the
-//!   last time. The GPS LNAV week of RTKLIB-EX is read with the computer clock, not with
-//!   that time.
-//!   Values that RTKLIB-EX takes from its decoder time can differ in a live session and
-//!   after such a TRK frame, also between two epochs: GLONASS `tof`, the UTC week, and
-//!   the SBAS week and time of week. RTKLIB-EX cuts the SBAS time to
-//!   whole seconds, so a TRK time that cuts to another second than the last
-//!   time moves the time of week by 1 s; in the converter that is the time of week of
-//!   the SBAS log line and the `tof` of the SBAS record.
-//!   `str2str` starts with no UBX time too. Early subframes use this queue rule.
+//!   gives the stream a time. When it gives none (no `-ts`, no epoch, and no navigation
+//!   data after the first NAV-SOL or NAV-TIMEGPS message with a valid time), the messages
+//!   wait in the conversion pass too and come out only at such a NAV message, with its
+//!   time; with none they never come out. RTKLIB-EX decodes them at once with its stream
+//!   time (0 here, or the NAV time after a frame of KD-CI1 of `convert/input.rs`): it
+//!   writes their records, with other GLONASS `tof` and SFRBX SBAS times, and at the time
+//!   0 gives no SBAS message of RXM-SFRB. In a live session the time of RTKLIB-EX is 0
+//!   until the first message with a time (a RAWX or RXM-RAW epoch, or a NAV-SOL or
+//!   NAV-TIMEGPS message with a valid time); while it is 0, RTKLIB-EX gives no SBAS
+//!   message of RXM-SFRB. It also moves the time in the TRK frames; this decoder reads
+//!   none of them, so a later message keeps the last time. The GPS LNAV week of RTKLIB-EX
+//!   is read with the computer clock, not with that time. Values that RTKLIB-EX takes
+//!   from its decoder time can differ in a live session and after such a TRK frame, also
+//!   between two epochs: GLONASS `tof`, the UTC week, and the SBAS week and time of week.
+//!   RTKLIB-EX cuts the SBAS time to whole seconds, so a TRK time that cuts to another
+//!   second than the last time moves the time of week by 1 s; in the converter that is
+//!   the time of week of the SBAS log line and the `tof` of the SBAS record. `str2str`
+//!   starts with no UBX time too. Early subframes use this queue rule.
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.
@@ -187,10 +182,10 @@ impl UbxDecoder {
         }
     }
 
-    /// Emits every valid completed supported ephemeris when `enabled` is true, as RTKLIB-EX
-    /// with `-EPHALL`. Default: false,
-    /// suppress records whose comparison fields equal last record of that satellite.
-    /// Supports GPS/QZSS LNAV, Galileo I/NAV, BeiDou D1/D2 and GLONASS.
+    /// Emits every valid completed supported ephemeris when `enabled` is true, as
+    /// RTKLIB-EX with `-EPHALL`. Default: false, suppress records whose comparison fields
+    /// equal last record of that satellite. Supports GPS/QZSS LNAV, Galileo I/NAV, BeiDou
+    /// D1/D2 and GLONASS.
     ///
     /// Changes only suppression flag. Keeps buffers, stored records, time, counters
     /// and waiting messages. Waiting messages use flag when decoded. Turning false
@@ -260,16 +255,17 @@ impl UbxDecoder {
         }
     }
 
-    /// The last Galileo ionosphere values, see [`SfrbxDecoder::galileo_ionosphere`]. Pages that wait for the first time count only after it
-    /// (KD-UD1). I/NAV only (KE2 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)).
+    /// The last Galileo ionosphere values, see [`SfrbxDecoder::galileo_ionosphere`].
+    /// Pages that wait for the first time count only after it (KD-UD1). I/NAV only (KE2
+    /// of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)).
     pub fn galileo_ionosphere(&self) -> Option<GalileoIonosphere> {
         self.sfrbx.galileo_ionosphere()
     }
 
     /// Sets the time that the next SFRBX and RXM-SFRB messages take until the next epoch
-    /// or NAV-SOL or NAV-TIMEGPS message with a valid time, as RTKLIB-EX does for
-    /// the converter at each file open. With messages in
-    /// the waiting queue it does nothing: they keep the first time (KD-UD1).
+    /// or NAV-SOL or NAV-TIMEGPS message with a valid time, as RTKLIB-EX does for the
+    /// converter at each file open. With messages in the waiting queue it does nothing:
+    /// they keep the first time (KD-UD1).
     pub(crate) fn set_time(&mut self, time: Time) {
         if self.waiting.is_empty() {
             self.last_time = Some(time);
@@ -321,9 +317,9 @@ impl UbxDecoder {
         }
     }
 
-    /// The last time: of the last epoch, of the last NAV-SOL or NAV-TIMEGPS message with a
-    /// valid time, or of `set_time`; `None` while no time is set. The converter reads it after
-    /// a message.
+    /// The last time: of the last epoch, of the last NAV-SOL or NAV-TIMEGPS message with
+    /// a valid time, or of `set_time`; `None` while no time is set. The converter reads
+    /// it after a message.
     pub(crate) fn time(&self) -> Option<Time> {
         self.last_time
     }
@@ -533,11 +529,10 @@ mod tests {
         );
     }
 
-    /// RXM-RAW gives an epoch event. Week 0 gives
-    /// none and counts in `rxm_raw_without_epoch`; a payload
-    /// that is too short counts in `bad_messages` (KD-U6-1 of
-    /// `rtklib2_formats::ubx::rxm_raw`). Two frames of week 0 and one short frame: counts
-    /// (2, 1) differ, so a swap of the two counters fails.
+    /// RXM-RAW gives an epoch event. Week 0 gives none and counts in
+    /// `rxm_raw_without_epoch`; a payload that is too short counts in `bad_messages`
+    /// (KD-U6-1 of `rtklib2_formats::ubx::rxm_raw`). Two frames of week 0 and one short
+    /// frame: counts (2, 1) differ, so a swap of the two counters fails.
     #[test]
     fn rxm_raw_gives_epochs_and_counts() {
         let mut decoder = UbxDecoder::new();
@@ -620,9 +615,8 @@ mod tests {
         );
     }
 
-    /// A PRN with no satellite (PRN 0, 33, 119, 159) and a payload below 42 bytes count in
-    /// `bad_messages` (KD-U6-2 of
-    /// `rtklib2_formats::ubx::rxm_sfrb`).
+    /// A PRN with no satellite (PRN 0, 33, 119, 159) and a payload below 42 bytes count
+    /// in `bad_messages` (KD-U6-2 of `rtklib2_formats::ubx::rxm_sfrb`).
     #[test]
     fn rxm_sfrb_bad_messages_are_counted() {
         let (sf1, ..) = sample_words();
@@ -641,11 +635,12 @@ mod tests {
     }
 
     /// An SBAS RXM-SFRB frame before the first epoch waits (KD-UD1). The epoch frame then
-    /// gives two events: the SBAS message, then the epoch. A frame whose CRC does not match
-    /// gives no event and counts in `bad_messages`. Source of the words: the first SBAS
-    /// frame of the public log `testdata/raw/ubx_20080526.ubx` (week 1481, iTOW 107964999
-    /// ms) and line 1 of the stored RTKLIB-EX log `testdata/reference/ubx_20080526.sbs`; the bad frame has
-    /// word 7 with the CRC bit 0 flipped.
+    /// gives two events: the SBAS message, then the epoch. A frame whose CRC does not
+    /// match gives no event and counts in `bad_messages`. Source of the words: the first
+    /// SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` (week 1481, iTOW
+    /// 107964999 ms) and line 1 of the stored RTKLIB-EX log
+    /// `testdata/reference/ubx_20080526.sbs`; the bad frame has word 7 with the CRC bit 0
+    /// flipped.
     #[test]
     fn sbas_rxm_sfrb_waits_and_gives_the_message() {
         let words = SBAS_FRAME_WORDS;
@@ -755,9 +750,9 @@ mod tests {
 
     /// The forwarder gives the value of the SFRBX decoder, after the first epoch only
     /// (KD-UD1). Pages: Galileo satellite 5, six pages of the test encoder, `sigId` 0
-    /// (every `sigId` other than 3 and 8 is decoded as I/NAV). The test proves the forwarding
-    /// and the moment, not the values: `SfrbxDecoder` tests (`ubx/sfrbx.rs`) and the local
-    /// test `local_nav_ionosphere_304` own the values.
+    /// (every `sigId` other than 3 and 8 is decoded as I/NAV). The test proves the
+    /// forwarding and the moment, not the values: `SfrbxDecoder` tests (`ubx/sfrbx.rs`)
+    /// and the local test `local_nav_ionosphere_304` own the values.
     #[test]
     fn galileo_ionosphere_comes_from_the_sfrbx_decoder() {
         let frames: Vec<Frame> = pages_in_order('b', 5)

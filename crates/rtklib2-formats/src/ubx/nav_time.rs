@@ -20,13 +20,12 @@
 //!
 //! # Known differences from C
 //!
-//! - KD-NT1. A payload below 12 bytes is an error ([`Error::Ubx`]; the decoder counts it
-//!   in `bad_messages`). C has no length test and reads the bytes of its buffer after
-//!   the payload. A longer payload is accepted;
-//!   the bytes after byte 11 are ignored.
-//! - KD-NT2. `iTOW` stays an unsigned value. C keeps it in an `int`,
-//!   so a value of 2^31 ms or more, far above one week,
-//!   gives a negative time in C.
+//! - KD-NT1. A payload below 12 bytes is an error ([`Error::Ubx`]; the decoder counts
+//!   it in `bad_messages`). C has no length test and reads the bytes of its buffer
+//!   after the payload. A longer payload is accepted; the bytes after byte 11 are
+//!   ignored.
+//! - KD-NT2. `iTOW` stays an unsigned value. C keeps it in an `int`, so a value of
+//!   2^31 ms or more, far above one week, gives a negative time in C.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -84,9 +83,10 @@ const MS_TO_S: f64 = 1e-3;
 /// Scale of `fTOW`: ns to s.
 const NS_TO_S: f64 = 1e-9;
 
-/// The time of the fields: week and `ms` * 1e-3 + `ns` * 1e-9 s; `ns` is the signed `fTOW` or the unsigned `towSubMsF`. It cannot fail for
-/// these fields: the time of week is at most 4294967.295 + 4.295 s, and
-/// `Time::from_gps_week` fails only above 1e9 s or for a value that is not finite.
+/// The time of the fields: week and `ms` * 1e-3 + `ns` * 1e-9 s; `ns` is the signed
+/// `fTOW` or the unsigned `towSubMsF`. It cannot fail for these fields: the time of
+/// week is at most 4294967.295 + 4.295 s, and `Time::from_gps_week` fails only above
+/// 1e9 s or for a value that is not finite.
 pub(super) fn gps_time(week: u16, ms: u32, ns: f64) -> Option<Time> {
     let tow = f64::from(ms) * MS_TO_S + ns * NS_TO_S;
     Time::from_gps_week(i32::from(week), tow).ok()
@@ -225,8 +225,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// 107966000 ms
-    /// less 400000 ns is 107965.9996 s.
+    /// 107966000 ms less 400000 ns is 107965.9996 s.
     #[test]
     fn time_of_the_fields() {
         let bytes = payload(107_966_000, -400_000, 1481, 0x0C, 52);

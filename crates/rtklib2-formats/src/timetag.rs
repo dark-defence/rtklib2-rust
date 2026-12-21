@@ -72,8 +72,9 @@ const RECORD_TICK_LEN: usize = 4;
 
 /// Header of a tag file.
 ///
-/// Text is `TIMETAG RTKLIB <program>`. RTKLIB-EX writes `EX` as program. Text is at most 59 bytes: longer program is cut at a character
-/// boundary. Zero byte in program ends the text. Build with [`TagHeader::new`].
+/// Text is `TIMETAG RTKLIB <program>`. RTKLIB-EX writes `EX` as program. Text is at
+/// most 59 bytes: longer program is cut at a character boundary. Zero byte in program
+/// ends the text. Build with [`TagHeader::new`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TagHeader {
@@ -182,8 +183,8 @@ fn decode_start_time(bytes: &[u8], fraction: f64) -> Result<Time, Error> {
 ///
 /// Errors (KD-T3): fewer than 76 bytes; text not starting with `TIMETAG RTKLIB`;
 /// `time.sec` not finite or not in `0.0..=1.0`. C goes on after a failed read of the
-/// header. Bytes after the first zero byte of the text and
-/// bytes after byte 76 are ignored. Invalid UTF-8 in the program text is replaced.
+/// header. Bytes after the first zero byte of the text and bytes after byte 76 are
+/// ignored. Invalid UTF-8 in the program text is replaced.
 pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
     if bytes.len() < ENCODED_HEADER_LEN {
         return Err(Error::TimeTag {
@@ -212,11 +213,10 @@ pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
 
 /// Converter file reference time from first 68 bytes of a tag file.
 ///
-/// Checks only seven bytes `TIMETAG`, then reads little-endian
-/// `u32` at 64..68 as GPST whole seconds.
-/// Bytes after 68, including fraction, are ignored. Zero is structurally valid;
-/// caller decides whether it supplies a usable seed. Strict replay uses
-/// [`decode_header`] instead.
+/// Checks only seven bytes `TIMETAG`, then reads little-endian `u32` at 64..68 as GPST
+/// whole seconds. Bytes after 68, including fraction, are ignored. Zero is
+/// structurally valid; caller decides whether it supplies a usable seed. Strict replay
+/// uses [`decode_header`] instead.
 ///
 /// # Errors
 ///
@@ -295,10 +295,10 @@ mod tests {
         .unwrap()
     }
 
-    /// Bytes that RTKLIB-EX writes for program `EX`, tick 0x01020304, time
-    /// 1700000000 and sec 0.5. Layout: text, zero fill to byte 59,
-    /// start tick at 60..64, `u32` time at 64..68, `f64` sec at 68..76, little
-    /// endian. The values were written by hand, not by the code under test.
+    /// Bytes that RTKLIB-EX writes for program `EX`, tick 0x01020304, time 1700000000
+    /// and sec 0.5. Layout: text, zero fill to byte 59, start tick at 60..64, `u32`
+    /// time at 64..68, `f64` sec at 68..76, little endian. The values were written by
+    /// hand, not by the code under test.
     fn c_header_bytes() -> Vec<u8> {
         let mut v = Vec::new();
         v.extend_from_slice(b"TIMETAG RTKLIB EX"); // 0..17

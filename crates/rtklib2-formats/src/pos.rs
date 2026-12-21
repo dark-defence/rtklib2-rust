@@ -10,41 +10,39 @@
 //! written.
 //!
 //! The header comes first, then the legend of two lines, then one line for each
-//! solution. The number formats follow the `printf` rule of C11 (7.21.6.1): the value is
-//! rounded to the printed decimals from its exact
-//! value, half to even; Rust float formatting does the same. A negative value that
-//! rounds to zero keeps its sign in both (`-0.0000`).
+//! solution. The number formats follow the `printf` rule of C11 (7.21.6.1): the value
+//! is rounded to the printed decimals from its exact value, half to even; Rust float
+//! formatting does the same. A negative value that rounds to zero keeps its sign in
+//! both (`-0.0000`).
 //!
 //! # Line ends
 //!
-//! The header lines end with LF (`\n`). The two legend lines and every
-//! solution line end with CR LF (`\r\n`). The
-//! writer writes exactly these bytes on every host.
+//! The header lines end with LF (`\n`). The two legend lines and every solution line
+//! end with CR LF (`\r\n`). The writer writes exactly these bytes on every host.
 //!
 //! # Known difference K10
 //!
-//! C stores the covariance of a solution as `float`. The
-//! writer prints [`Solution::enu_deviations`], which is `f64`, so a standard deviation
-//! can differ from the C file in its last digit (one print step, 0.0001 m).
+//! C stores the covariance of a solution as `float`. The writer prints
+//! [`Solution::enu_deviations`], which is `f64`, so a standard deviation can differ
+//! from the C file in its last digit (one print step, 0.0001 m).
 //!
 //! # Values that C prints differently
 //!
 //! - A value that is NaN: the writer prints `NaN`; C `printf` prints `nan` (or `-nan`
 //!   on some systems). A standard deviation on the diagonal is never NaN: it is 0.0
-//!   for a NaN. The three
-//!   signed roots and the other values can be NaN.
+//!   for a NaN. The three signed roots and the other values can be NaN.
 //! - A value that is infinite: both print `inf` or `-inf`.
 //! - A value that is wider than its column: both print all digits and the line gets
-//!   longer; nothing is cut and no value is clamped. C writes into a buffer of
-//!   fixed size and the writer builds a `String`, so the
-//!   writer has no limit of the line length.
+//!   longer; nothing is cut and no value is clamped. C writes into a buffer of fixed
+//!   size and the writer builds a `String`, so the writer has no limit of the line
+//!   length.
 //! - A time before the GPS start: the writer prints the week of [`Time::to_gps_week`],
 //!   which uses floor division (a negative week and a time of week in `0..604800`,
-//!   known difference K4). C divides toward zero:
-//!   for a time less than one week before the GPS start it prints week 0 with a
-//!   negative time of week (the whole seconds are negative and the fraction `t.sec`,
-//!   below 1, is added after them, so the sum stays below 0), for an earlier time a
-//!   negative week with a time of week from -604800 (not included) to below 1.
+//!   known difference K4). C divides toward zero: for a time less than one week before
+//!   the GPS start it prints week 0 with a negative time of week (the whole seconds
+//!   are negative and the fraction `t.sec`, below 1, is added after them, so the sum
+//!   stays below 0), for an earlier time a negative week with a time of week from
+//!   -604800 (not included) to below 1.
 //! - A time whose week does not fit `i32` (known difference K12): [`Time::to_gps_week`]
 //!   stops the week at `i32::MIN` or `i32::MAX`, and the time of week still comes from
 //!   the whole number of seconds, so the pair is not a valid week and time of week.
@@ -55,16 +53,15 @@
 //!   `rnx2rtkp` always sets the text, so this case does not occur in C runs.
 //! - The week rollover (see below) at the largest `i32` week prints the week as a
 //!   number one above it; C overflows an `int` there, which is undefined.
-//! - The date and time text of the lines `obs start` and `obs end`: where C prints second
-//!   `60.0`, the writer prints second `00.0` of the
-//!   next minute. Known difference KD-TX1 of [`Time::to_calendar_for_text`].
+//! - The date and time text of the lines `obs start` and `obs end`: where C prints
+//!   second `60.0`, the writer prints second `00.0` of the next minute. Known
+//!   difference KD-TX1 of [`Time::to_calendar_for_text`].
 //! - Known difference KD-PS1: the time of week of the lines `obs start` and `obs end`
 //!   never prints as `604800.0`. A time of week that would print so prints as `0.0` of
-//!   the next week, the rule of the solution lines (here with 1 decimal). C prints these
-//!   two values with no
-//!   such rule: a time in the last 0.05 s of a GPS week prints
-//!   `604800.0` with the old week, while the date text of the same line already shows
-//!   the next day.
+//!   the next week, the rule of the solution lines (here with 1 decimal). C prints
+//!   these two values with no such rule: a time in the last 0.05 s of a GPS week
+//!   prints `604800.0` with the old week, while the date text of the same line already
+//!   shows the next day.
 //!
 //! ```
 //! use rtklib2_core::coord::EcefPosition;
@@ -216,14 +213,13 @@ const LEGEND_COLUMNS: [(&str, usize); 13] = [
 
 /// The values of the header of a `.pos` file.
 ///
-/// The texts are written as given. The first and
-/// the last epoch are the times of the first and the last observation epoch of the
-/// rover, also epochs without a solution.
+/// The texts are written as given. The first and the last epoch are the times of the
+/// first and the last observation epoch of the rover, also epochs without a solution.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PosHeader {
-    /// The program name of the line `% program   :`. An empty text is printed as it is;
-    /// C prints `RTKLIB ver.<version> <patch level>` then, and
-    /// `rnx2rtkp` always sets the text. Known difference K12.
+    /// The program name of the line `% program   :`. An empty text is printed as it
+    /// is; C prints `RTKLIB ver.<version> <patch level>` then, and `rnx2rtkp` always
+    /// sets the text. Known difference K12.
     pub program: String,
     /// The input files, one line `% inp file  :` each, in this order and as given.
     pub inputs: Vec<String>,
@@ -245,9 +241,8 @@ pub struct PosWriter<W: Write> {
 impl<W: Write> PosWriter<W> {
     /// Writes the header and the legend of the file to `out` and returns the writer.
     ///
-    /// The header lines end with LF, the two
-    /// legend lines with CR LF. The lines `obs start` and `obs end`: known difference
-    /// KD-PS1, module doc.
+    /// The header lines end with LF, the two legend lines with CR LF. The lines
+    /// `obs start` and `obs end`: known difference KD-PS1, module doc.
     ///
     /// # Errors
     ///
@@ -261,9 +256,9 @@ impl<W: Write> PosWriter<W> {
 
     /// Writes one solution line.
     ///
-    /// The time is the GPS week and the time of week; when the time of week rounds to 604800
-    /// at 3 decimals (`604800 - tow < 0.0005`) the week goes up by one and the time of
-    /// week is 0. The position is
+    /// The time is the GPS week and the time of week; when the time of week rounds to
+    /// 604800 at 3 decimals (`604800 - tow < 0.0005`) the week goes up by one and the
+    /// time of week is 0. The position is
     /// [`ecef_to_geodetic`](rtklib2_core::coord::ecef_to_geodetic), the six standard
     /// deviations are [`Solution::enu_deviations`] in the order `sdn`, `sde`, `sdu`,
     /// `sdne`, `sdeu`, `sdun`. A missing age or ratio is printed as 0 (the value of a
@@ -302,8 +297,7 @@ fn header_text(header: &PosHeader) -> String {
 
 /// GPS week and time of week of a time as text. A time of week that would print as the
 /// week length (its half unit of the last printed decimal reaches it) becomes week + 1
-/// and 0.0. The week is `i64` so that the rollover cannot
-/// overflow.
+/// and 0.0. The week is `i64` so that the rollover cannot overflow.
 fn week_for_text(time: Time, half_unit: f64) -> (i64, f64) {
     let (week, tow) = time.to_gps_week();
     if SECS_PER_WEEK - tow < half_unit {
@@ -432,10 +426,10 @@ mod tests {
         text.split_inclusive('\n').next_back().unwrap()
     }
 
-    /// Source: the printf rule (C11 7.21.6.1) and the RTKLIB-EX source, read. The first and the
-    /// last epoch differ, so a swap shows. The date of week 1317 second 3600.5 is
-    /// 2005/04/03 01:00:00.5 (week 1316 starts 2005/03/27, the stored file has week
-    /// 1316 second 518400 at 2005/04/02).
+    /// Source: the printf rule (C11 7.21.6.1) and the RTKLIB-EX source, read. The
+    /// first and the last epoch differ, so a swap shows. The date of week 1317 second
+    /// 3600.5 is 2005/04/03 01:00:00.5 (week 1316 starts 2005/03/27, the stored file
+    /// has week 1316 second 518400 at 2005/04/02).
     #[test]
     fn header_and_legend_bytes() {
         let writer = PosWriter::new(Vec::new(), &header()).unwrap();
@@ -512,10 +506,10 @@ mod tests {
         assert!(last_line(&text).ends_with("   2.5000   0.00    0.0\r\n"));
     }
 
-    /// Source: RTKLIB-EX source, read: a time of week less than 0.0005 s below
-    /// the week end gives week + 1 and time of week 0. The
-    /// time of week 604799.9996 is 0.0004 s below the end of the week (below 0.0005); the
-    /// time of week 604799.9994 is 0.0006 s below, so it stays: `%10.3f` gives 604799.999.
+    /// Source: RTKLIB-EX source, read: a time of week less than 0.0005 s below the
+    /// week end gives week + 1 and time of week 0. The time of week 604799.9996 is
+    /// 0.0004 s below the end of the week (below 0.0005); the time of week 604799.9994
+    /// is 0.0006 s below, so it stays: `%10.3f` gives 604799.999.
     #[test]
     fn the_week_rolls_over_when_the_time_rounds_to_the_next_week() {
         let mut solution = equator_solution(DISTINCT);
@@ -539,8 +533,8 @@ mod tests {
     }
 
     /// Source: C11 7.21.6.1 (the value -0.00001 is rounded to 4 decimals and keeps its
-    /// sign, `-0.0000`, in a field of width 8): the
-    /// east-north covariance -1e-10 gives -1e-5.
+    /// sign, `-0.0000`, in a field of width 8): the east-north covariance -1e-10 gives
+    /// -1e-5.
     #[test]
     fn a_small_negative_deviation_keeps_its_sign() {
         let mut covariance = DISTINCT;

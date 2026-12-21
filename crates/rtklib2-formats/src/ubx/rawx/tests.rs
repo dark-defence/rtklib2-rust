@@ -361,10 +361,10 @@ fn bad_time_of_week_gives_no_epoch() {
 
 #[test]
 fn bad_time_of_week_changes_no_state() {
-    // K3. C uses tow 0 for a value outside +-1E9 and runs the
-    // loop; for NaN the test is false and the `(int)` conversion is undefined. This
-    // decoder returns before the loop, and the test proves that no state changes.
-    // First a good epoch: GPS 1 L1 C/A with lock time 5000 ms.
+    // K3. C uses tow 0 for a value outside +-1E9 and runs the loop; for NaN the
+    // test is false and the `(int)` conversion is undefined. This decoder returns
+    // before the loop, and the test proves that no state changes. First a good
+    // epoch: GPS 1 L1 C/A with lock time 5000 ms.
     let mut d = RawxDecoder::new();
     let mut good = meas(GPS, 1);
     good.locktime_ms = 5000;
@@ -401,8 +401,9 @@ fn bad_time_of_week_changes_no_state() {
 
 #[test]
 fn glonass_channel_is_set_for_a_signal_that_is_dropped() {
-    // The channel is set before `sig_idx` drops the signal. The signal table has GLONASS
-    // sigId 0 and 2 only, so sigId 1 gives no code, which has no frequency index.
+    // The channel is set before `sig_idx` drops the signal. The signal table has
+    // GLONASS sigId 0 and 2 only, so sigId 1 gives no code, which has no frequency
+    // index.
     let mut d = RawxDecoder::new();
     let mut m = meas(GLONASS, 8);
     m.sig_id = 1;
@@ -657,9 +658,9 @@ fn slip_on_half_cycle_subtracted_change() {
 
 #[test]
 fn slip_on_cp_std_of_15_and_carry_to_the_next_valid_phase() {
-    // A cpStdev index of 15 or more is a slip. The phase of this epoch is invalid (15 is
-    // above both limits), so the slip is not reported; the flag is stored and
-    // cleared only after a valid phase.
+    // A cpStdev index of 15 or more is a slip. The phase of this epoch is invalid
+    // (15 is above both limits), so the slip is not reported; the flag is stored
+    // and cleared only after a valid phase.
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     assert_eq!(next(&mut d, m.clone()).lli, 0);
@@ -711,7 +712,8 @@ fn lli_halfc_when_the_half_cycle_is_not_valid() {
 
 #[test]
 fn lli_halfa_when_the_half_cycle_is_subtracted() {
-    // The half-cycle subtracted flag comes with a slip (first epoch: change from 0 to 1).
+    // The half-cycle subtracted flag comes with a slip (first epoch: change from 0
+    // to 1).
     let mut m = meas(GPS, 1);
     m.half_cycle_subtracted = true;
     m.half_cycle_valid = false;
@@ -773,9 +775,9 @@ fn version_0_codes_ignore_the_sig_id() {
 
 #[test]
 fn version_1_codes_follow_the_c_table_row_by_row() {
-    // Every row of the signal table of RTKLIB-EX as (gnssId, sigId, RINEX code).
-    // A code that RTKLIB-EX drops with 4 ordinary and 3 extra frequency slots has None.
-    // Written from the RTKLIB-EX source (read), not from `ids::signal`.
+    // Every row of the signal table of RTKLIB-EX as (gnssId, sigId, RINEX code). A
+    // code that RTKLIB-EX drops with 4 ordinary and 3 extra frequency slots has
+    // None. Written from the RTKLIB-EX source (read), not from `ids::signal`.
     let rows: [(u8, u8, &str); 36] = [
         (GPS, 0, "1C"),
         (GPS, 3, "2L"),
@@ -832,8 +834,8 @@ fn version_1_codes_follow_the_c_table_row_by_row() {
 fn sig_idx_keeps_what_c_keeps_for_every_pair() {
     // Independent oracle for 4 ordinary and 3 extra frequency slots: the slot of a
     // code is the frequency index of the first character of its RINEX code, and the
-    // special cases keep their codes. A pair is
-    // kept when the signal table has a code for it and the slot is below 4 or special.
+    // special cases keep their codes. A pair is kept when the signal table has a
+    // code for it and the slot is below 4 or special.
     fn index(gnss: u8, first: char) -> Option<usize> {
         match (gnss, first) {
             (GPS | QZSS, '1') | (GLONASS | SBAS, '1') | (GALILEO, '1') => Some(0),
@@ -941,10 +943,10 @@ fn message_has_its_class_and_id() {
 
 #[test]
 fn sig_idx_gives_the_slot_of_c_for_each_listed_case() {
-    // `sig_idx` with 4 ordinary and 3 extra frequency slots: the extra slots are 4 and 5;
-    // every other code has its frequency index when it is below 4. The expected
-    // slot is written as a literal from the RTKLIB-EX source (read), not from
-    // `frequency_index`.
+    // `sig_idx` with 4 ordinary and 3 extra frequency slots: the extra slots are 4
+    // and 5; every other code has its frequency index when it is below 4. The
+    // expected slot is written as a literal from the RTKLIB-EX source (read), not
+    // from `frequency_index`.
     let cases: [(System, Code, Option<usize>); 24] = [
         (System::Gps, Code::L1C, Some(0)),
         (System::Gps, Code::L2L, Some(1)),
@@ -1056,8 +1058,9 @@ fn combined_choice_gives_the_combined_code_of_a_version_1_signal() {
 
 #[test]
 fn combined_choice_runs_sig_idx_on_the_combined_code() {
-    // `sig_idx` gets the chosen code; state uses satellite and actual slot. GPS 2L and 2S have one combined code and slot, so their
-    // later measurement replaces the earlier one.
+    // `sig_idx` gets the chosen code; state uses satellite and actual slot. GPS 2L
+    // and 2S have one combined code and slot, so their later measurement replaces
+    // the earlier one.
     let mut l2l = meas(GPS, 1);
     l2l.sig_id = 3;
     let mut l2s = meas(GPS, 1);
@@ -1099,8 +1102,8 @@ fn version_0_has_one_fixed_code_with_both_choices() {
 
 #[test]
 fn the_slot_rule_keeps_the_last_signal_of_each_slot_in_slot_order() {
-    // Expected values by hand from the slot rule of RTKLIB-EX, the phase rule and the one
-    // record of each satellite; the slots are read in order.
+    // Expected values by hand from the slot rule of RTKLIB-EX, the phase rule and
+    // the one record of each satellite; the slots are read in order.
     let with = |gnss, sv, sig_id| RawxMeasurement {
         sig_id,
         ..meas(gnss, sv)
@@ -1148,10 +1151,10 @@ fn the_slot_rule_keeps_the_last_signal_of_each_slot_in_slot_order() {
 
 #[test]
 fn the_slot_rule_keeps_one_lock_state_for_each_slot() {
-    // GPS L5 I (sigId 6) and L5 Q (sigId 7) share slot 2. C
-    // reads and writes one lock time for the slot; the kept signal is the
-    // later one. Epoch 1: 1000 ms, then 500 ms: 500 < 1000 is a slip.
-    // Epoch 2: 2000 ms, then 1500 ms: 1500 < 2000 is a slip again.
+    // GPS L5 I (sigId 6) and L5 Q (sigId 7) share slot 2. C reads and writes one
+    // lock time for the slot; the kept signal is the later one. Epoch 1: 1000 ms,
+    // then 500 ms: 500 < 1000 is a slip. Epoch 2: 2000 ms, then 1500 ms: 1500 <
+    // 2000 is a slip again.
     let at = |sig_id, locktime_ms| RawxMeasurement {
         sig_id,
         locktime_ms,

@@ -13,8 +13,7 @@
 //! # Rules
 //!
 //! - A GPS satellite (PRN 1 to 32): each word holds 24 data bits in its low 24 bits, and
-//!   only these are kept.
-//!   [`RxmSfrb::sfrbx`] gives the message as an [`Sfrbx`] with
+//!   only these are kept. [`RxmSfrb::sfrbx`] gives the message as an [`Sfrbx`] with
 //!   `(word & 0x00FF_FFFF) << 6`: the layout of an RXM-SFRBX word without its 6 parity
 //!   bits. The one owner of the subframe rules is
 //!   [`SfrbxDecoder`](super::sfrbx::SfrbxDecoder); this module has none.
@@ -119,16 +118,16 @@ impl RxmSfrb {
     }
 
     /// The SBAS message of an SBAS PRN with the time of reception `time`. The payload has
-    /// 10 words; the message uses the first 8. `None` when
-    /// the CRC does not match. The caller checks [`RxmSfrb::satellite`].
+    /// 10 words; the message uses the first 8. `None` when the CRC does not match. The
+    /// caller checks [`RxmSfrb::satellite`].
     pub fn sbas_message(&self, time: Time) -> Option<SbasMessage> {
         let words: &[u32; MESSAGE_WORDS] = self.words.first_chunk()?;
         SbasMessage::from_words(time, self.prn, words)
     }
 
-    /// The message as an RXM-SFRBX message of a GPS satellite (`gnssId` 0, `sigId` 0): the
-    /// words keep their low 24 bits, moved above 6 zero parity bits. The result is meant for a GPS PRN; the
-    /// caller checks [`RxmSfrb::satellite`].
+    /// The message as an RXM-SFRBX message of a GPS satellite (`gnssId` 0, `sigId` 0):
+    /// the words keep their low 24 bits, moved above 6 zero parity bits. The result is
+    /// meant for a GPS PRN; the caller checks [`RxmSfrb::satellite`].
     pub fn sfrbx(&self) -> Sfrbx {
         let data_mask = (1_u32 << WORD_DATA_BITS) - 1;
         Sfrbx {
@@ -177,8 +176,8 @@ pub(crate) mod tests {
         0xabcd_ef01,
     ];
 
-    /// Every field is read at its offset: `chn` at 0 is not
-    /// read, `svid` at 1, the words from 2. Bytes written one by one here.
+    /// Every field is read at its offset: `chn` at 0 is not read, `svid` at 1, the words
+    /// from 2. Bytes written one by one here.
     #[test]
     fn fields_are_read_at_the_c_offsets() {
         let mut bytes = vec![0x07, 0x1d]; // chn 7, svid 29
@@ -196,12 +195,12 @@ pub(crate) mod tests {
         assert!(Frame::poll(0x02, 0x10).decode::<RxmSfrb>().is_none());
     }
 
-    /// The words of the `Sfrbx` are `(w & 0x00FFFFFF) << 6` (the low 24 bits). By hand, per word:
-    ///   0x00000001 gives 0x00000040; 0x00000100 gives 0x00004000;
-    ///   0x00010000 gives 0x00400000; 0x01000000 has no low bits, 0;
-    ///   0xFFFFFFFF gives 0x00FFFFFF << 6 = 0x3FFFFFC0; 0xFF000000 gives 0;
-    ///   0x00FFFFFF gives 0x3FFFFFC0; 0x12345678 gives 0x345678 << 6 = 0x0D159E00;
-    ///   0 gives 0; 0xABCDEF01 gives 0xCDEF01 << 6 = 0x337BC040.
+    /// The words of the `Sfrbx` are `(w & 0x00FFFFFF) << 6` (the low 24 bits). By hand,
+    /// per word: 0x00000001 gives 0x00000040; 0x00000100 gives 0x00004000; 0x00010000
+    /// gives 0x00400000; 0x01000000 has no low bits, 0; 0xFFFFFFFF gives 0x00FFFFFF << 6
+    /// = 0x3FFFFFC0; 0xFF000000 gives 0; 0x00FFFFFF gives 0x3FFFFFC0; 0x12345678 gives
+    /// 0x345678 << 6 = 0x0D159E00; 0 gives 0; 0xABCDEF01 gives 0xCDEF01 << 6 =
+    /// 0x337BC040.
     #[test]
     fn sfrbx_words_keep_the_low_24_bits() {
         let message = RxmSfrb::from_payload(&payload(1, 7, WORDS)).unwrap();
@@ -231,8 +230,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// The 10 words of the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx`
-    /// (PRN 129); line 1 of the stored RTKLIB-EX log `testdata/reference/ubx_20080526.sbs` is its message.
+    /// The 10 words of the first SBAS frame of the public log
+    /// `testdata/raw/ubx_20080526.ubx` (PRN 129); line 1 of the stored RTKLIB-EX log
+    /// `testdata/reference/ubx_20080526.sbs` is its message.
     pub(crate) const SBAS_FRAME_WORDS: [u32; WORD_COUNT] = [
         0x5309_9FFD,
         0xFFDF_FDFF,
@@ -246,10 +246,10 @@ pub(crate) mod tests {
         0x0010_1177,
     ];
 
-    /// An SBAS frame gives the message. Source of the words:
-    /// the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` and line 1 of
-    /// the stored RTKLIB-EX log `testdata/reference/ubx_20080526.sbs`: week 1481, time of week 107965,
-    /// PRN 129, the bytes start with 0x53.
+    /// An SBAS frame gives the message. Source of the words: the first SBAS frame of the
+    /// public log `testdata/raw/ubx_20080526.ubx` and line 1 of the stored RTKLIB-EX log
+    /// `testdata/reference/ubx_20080526.sbs`: week 1481, time of week 107965, PRN 129,
+    /// the bytes start with 0x53.
     #[test]
     fn sbas_words_give_the_message() {
         let words = SBAS_FRAME_WORDS;

@@ -10,13 +10,13 @@
 //! # Receiver options
 //!
 //! The decoder follows RTKLIB-EX with none of the options `-TADJ`, `-RCVSTDS`,
-//! `-MAX_STD_CP` and `-STD_SLIP`. The option `-MULTICODE` changes only the choice of the
-//! code, and [`CodeChoice`] holds both ways. For a message
-//! version of 1 or more, [`CodeChoice::Multicode`] gives [`ids::signal`] and
-//! [`CodeChoice::Combined`] gives the combined code of it ([`ids::combined_code`]). For
-//! version 0 both give one fixed code per system. [`RawxDecoder::new`]
-//! takes `Multicode`; [`CodeChoice::from_options`] reads the receiver options as
-//! RTKLIB-EX does, so a decoder made with it follows RTKLIB-EX without `-MULTICODE` too.
+//! `-MAX_STD_CP` and `-STD_SLIP`. The option `-MULTICODE` changes only the choice of
+//! the code, and [`CodeChoice`] holds both ways. For a message version of 1 or more,
+//! [`CodeChoice::Multicode`] gives [`ids::signal`] and [`CodeChoice::Combined`] gives
+//! the combined code of it ([`ids::combined_code`]). For version 0 both give one fixed
+//! code per system. [`RawxDecoder::new`] takes `Multicode`;
+//! [`CodeChoice::from_options`] reads the receiver options as RTKLIB-EX does, so a
+//! decoder made with it follows RTKLIB-EX without `-MULTICODE` too.
 //!
 //! The limits of the `cpStdev` index are 5 for a generation 8 receiver and 14 for a
 //! generation 9 receiver, and the index 15 marks a cycle slip.
@@ -24,18 +24,17 @@
 //! # The signals that are dropped
 //!
 //! RTKLIB-EX drops a signal when its frequency slot has no place in the observation
-//! data. The decoder ports the rule as the private function
-//! `sig_idx`. The reference build of `rnx2rtkp` (`testdata/reference/commands.txt`,
-//! section 2, "Build command") and the one of `convbin` (section 10, "Build of convbin")
-//! have 4 ordinary frequency slots and 3 extra slots, not the defaults 3 and 0 of the
-//! RTKLIB-EX header.
-//! With these values `sig_idx` keeps every code that [`ids::signal`] gives for a signal of
-//! GPS, GLONASS, Galileo, QZSS, NavIC and SBAS, because the extra slots hold GPS and QZSS
-//! L2 CM, Galileo E1 B and E5b I and QZSS L1S and every other
-//! code has a frequency index below 4. It drops one
-//! case: BeiDou `1P` and `1D` (sigId 5 and 6), because the frequency index of BeiDou B1C
-//! is 4. The decoder drops them too. It also drops a signal that
-//! [`ids::signal`] does not list, as RTKLIB-EX does (such a code has no frequency index).
+//! data. The decoder ports the rule as the private function `sig_idx`. The reference
+//! build of `rnx2rtkp` (`testdata/reference/commands.txt`, section 2, "Build command")
+//! and the one of `convbin` (section 10, "Build of convbin") have 4 ordinary frequency
+//! slots and 3 extra slots, not the defaults 3 and 0 of the RTKLIB-EX header. With
+//! these values `sig_idx` keeps every code that [`ids::signal`] gives for a signal of
+//! GPS, GLONASS, Galileo, QZSS, NavIC and SBAS, because the extra slots hold GPS and
+//! QZSS L2 CM, Galileo E1 B and E5b I and QZSS L1S and every other code has a frequency
+//! index below 4. It drops one case: BeiDou `1P` and `1D` (sigId 5 and 6), because the
+//! frequency index of BeiDou B1C is 4. The decoder drops them too. It also drops a
+//! signal that [`ids::signal`] does not list, as RTKLIB-EX does (such a code has no
+//! frequency index).
 //!
 //! - KS1. The decoder has the slots of the reference build (`NFREQ` 4, `NEXOBS` 3). A C
 //!   program built with other values keeps other signals: with the header defaults
@@ -48,31 +47,29 @@
 //! # Known differences from C
 //!
 //! - K1. Default raw decoder keeps latest measurement of each distinct code. C keeps
-//!   only final write of each slot. Both decoder modes use
-//!   C state per satellite and actual slot. Overwritten raw
-//!   records keep their values with no source slot; positioning reads final slot owner.
-//!   Converter mode keeps only final records, in slot order. No source establishes
-//!   whether a receiver sends two codes of one satellite sharing one slot per epoch.
+//!   only final write of each slot. Both decoder modes use C state per satellite and
+//!   actual slot. Overwritten raw records keep their values with no source slot;
+//!   positioning reads final slot owner. Converter mode keeps only final records, in
+//!   slot order. No source establishes whether a receiver sends two codes of one
+//!   satellite sharing one slot per epoch.
 //! - K2. C stops when the observation data hold the maximum number of satellite records
-//!   (96). There
-//!   is no limit here (the same as known difference K8 of
+//!   (96). There is no limit here (the same as known difference K8 of
 //!   `rtklib2_formats::rinex::read_obs`).
 //! - K3. A time of week that is not finite or is outside +-1E9 s gives no epoch, and no
 //!   state is changed, because [`Time::from_gps_week`] rejects it. C uses tow 0 for a
-//!   value outside +-1E9, which covers +-infinity, still runs the
-//!   loop and updates its state. A NaN passes the C test, and its conversion to an
-//!   integer is undefined in C.
+//!   value outside +-1E9, which covers +-infinity, still runs the loop and updates its
+//!   state. A NaN passes the C test, and its conversion to an integer is undefined in
+//!   C.
 //! - K4. A GLONASS frequency channel that does not fit [`i8`] after `freqId - 7` is not
 //!   stored. The valid range of `freqId` is 0 to 13 (3.17.6).
-//! - K5. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is not there:
-//!   `None`, and the rules of the BeiDou GEO shift and of the LLI see such a phase as 0.0.
-//!   C keeps the value: a NaN phase
-//!   passes the validity tests, gets `LLI_HALFC` when the half cycle is not valid,
-//!   takes a waiting slip flag (so the next valid phase has none),
-//!   and `convbin` writes `nan` in the RINEX field.
-//!   It differs for a message with such a value, through the slip flag for the next valid
-//!   phase of that slot, and, with half-cycle correction of the converter, at the
-//!   other epochs of a span that such a phase or that slip flag changes.
+//! - K5. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is not
+//!   there: `None`, and the rules of the BeiDou GEO shift and of the LLI see such a
+//!   phase as 0.0. C keeps the value: a NaN phase passes the validity tests, gets
+//!   `LLI_HALFC` when the half cycle is not valid, takes a waiting slip flag (so the
+//!   next valid phase has none), and `convbin` writes `nan` in the RINEX field. It
+//!   differs for a message with such a value, through the slip flag for the next valid
+//!   phase of that slot, and, with half-cycle correction of the converter, at the other
+//!   epochs of a span that such a phase or that slip flag changes.
 //!
 //! In stream conversion, the source-slot, record-limit and finite-value differences
 //! above can also change phase/lock history and later encoded frames. C copies complete
@@ -82,26 +79,24 @@
 //!
 //! 3.17.6 gives the length 16 + numMeas * 32, and the other decoders of this crate
 //! require the exact length. [`Rawx::from_payload`] accepts a longer payload and
-//! ignores the bytes after the last measurement (RTKLIB-EX tests
-//! only for too few bytes). A shorter payload is an error.
+//! ignores the bytes after the last measurement (RTKLIB-EX tests only for too few
+//! bytes). A shorter payload is an error.
 //!
 //! # Values that are not there
 //!
 //! C writes 0.0 for a value that is not there. This decoder gives `None`: for the
-//! pseudorange, the phase, the Doppler and the C/N0, the
-//! same rule as the RINEX reader. A measurement whose C/N0 is 0 has
-//! no signal strength. A pseudorange, phase or Doppler that is not finite is `None` too
-//! (K5). The LLI is always set.
+//! pseudorange, the phase, the Doppler and the C/N0, the same rule as the RINEX reader.
+//! A measurement whose C/N0 is 0 has no signal strength. A pseudorange, phase or
+//! Doppler that is not finite is `None` too (K5). The LLI is always set.
 //!
 //! The satellites of the epoch are in the order of their first measurement in the
-//! message. C puts each signal into
-//! a slot of the satellite that `sig_idx` chooses: a
+//! message. C puts each signal into a slot of the satellite that `sig_idx` chooses: a
 //! later signal of a slot replaces the earlier one, code included. The default decoder
 //! keeps the signals of a satellite in the order of their first measurement, one for
-//! each code. The decoder of the converter keeps one signal for each slot, the
-//! last one, in the order of the slots.
-//! Both modes emit [`CodeSelection::decoder_slots`]. Positioning reads final primary
-//! slots only; extra and overwritten records remain raw values in default mode.
+//! each code. The decoder of the converter keeps one signal for each slot, the last
+//! one, in the order of the slots. Both modes emit [`CodeSelection::decoder_slots`].
+//! Positioning reads final primary slots only; extra and overwritten records remain raw
+//! values in default mode.
 
 //!
 //! ```
@@ -296,8 +291,8 @@ pub struct Rawx {
     pub measurements: Vec<RawxMeasurement>,
 }
 
-/// A measured value, or `None` when it is not there: 0.0 (RTKLIB-EX writes 0.0 for a value that is
-/// not there) or a value that is not finite (K5).
+/// A measured value, or `None` when it is not there: 0.0 (RTKLIB-EX writes 0.0 for a
+/// value that is not there) or a value that is not finite (K5).
 pub(super) fn measured(value: f64) -> Option<f64> {
     (value != 0.0 && value.is_finite()).then_some(value)
 }
@@ -331,9 +326,9 @@ impl Message for Rawx {
     const ID: u8 = ID_RAWX;
     const NAME: &'static str = "RXM-RAWX";
 
-    /// Reads the message. A payload shorter than 16 bytes, or shorter than 16 + 32 * numMeas,
-    /// gives [`Error::Ubx`]. A longer payload is accepted (see "Length of the payload"
-    /// in the module documentation).
+    /// Reads the message. A payload shorter than 16 bytes, or shorter than 16 + 32 *
+    /// numMeas, gives [`Error::Ubx`]. A longer payload is accepted (see "Length of the
+    /// payload" in the module documentation).
     fn from_payload(payload: &[u8]) -> Result<Rawx, Error> {
         let fields = Fields::new(CLASS_RXM, ID_RAWX, payload);
         fields.expect_min_len(HEADER_LEN)?;
@@ -359,8 +354,8 @@ impl Message for Rawx {
 /// slip flag of the last epoch.
 #[derive(Clone, Copy, Debug, Default)]
 struct SignalState {
-    /// The lock time of the last epoch (ms). C keeps seconds; the
-    /// comparison of two such values gives the same result as one of the integers.
+    /// The lock time of the last epoch (ms). C keeps seconds; the comparison of two
+    /// such values gives the same result as one of the integers.
     locktime_ms: u16,
     /// `subHalfCyc` of the last epoch.
     half_cycle_subtracted: bool,
@@ -429,7 +424,8 @@ fn version_0_code(system: System) -> Code {
 }
 
 /// The number of the ordinary frequency slots of the reference build (the build value 4
-/// is in `testdata/reference/commands.txt`, section "Build of convbin"). The one owner of the value is the core item.
+/// is in `testdata/reference/commands.txt`, section "Build of convbin"). The one owner
+/// of the value is the core item.
 const NFREQ: usize = CodeSelection::FREQUENCY_INDEXES;
 
 /// The number of the extra slots after the ordinary ones in the reference build (the
@@ -442,11 +438,10 @@ const _: () = assert!(EXTRA_SLOTS >= 2);
 
 /// The frequency slot of a signal, or `None` when the signal is dropped. The special
 /// codes have an extra slot after the `NFREQ` ordinary ones: GPS `2S`, QZSS `2S`,
-/// Galileo `1B`, Galileo `7I` and QZSS `1Z`.
-/// Every other code has its frequency index ([`Code::frequency_index`]) when that is
-/// below `NFREQ`. Both modes retain actual source slots and
-/// keep state per satellite and slot. Default mode also retains overwritten raw codes
-/// without a source slot (K1).
+/// Galileo `1B`, Galileo `7I` and QZSS `1Z`. Every other code has its frequency index
+/// ([`Code::frequency_index`]) when that is below `NFREQ`. Both modes retain actual
+/// source slots and keep state per satellite and slot. Default mode also retains
+/// overwritten raw codes without a source slot (K1).
 pub(crate) fn sig_idx(system: System, code: Code) -> Option<usize> {
     match (system, code) {
         (System::Gps, Code::L2S) => Some(NFREQ),
@@ -487,18 +482,19 @@ impl RawxDecoder {
     }
 
     /// The GLONASS frequency channel number (-7 to 6) of a satellite, as `freqId - 7`
-    /// of the first measurement of the satellite, set once. Returns `None` when no measurement of the satellite
-    /// has been decoded, and for a satellite that is not GLONASS.
+    /// of the first measurement of the satellite, set once. Returns `None` when no
+    /// measurement of the satellite has been decoded, and for a satellite that is not
+    /// GLONASS.
     pub fn glonass_channel(&self, satellite: Satellite) -> Option<i8> {
         self.glonass_channels.get(&satellite).copied()
     }
 
     /// Decodes one message into an epoch.
     ///
-    /// Returns `None` when the message gives no epoch: week 0 (the state is not changed) or a time of week that [`Time::from_gps_week`]
-    /// rejects (known difference K3; C changes its state in this case, this decoder
-    /// does not). A message with no usable measurement gives an
-    /// epoch with no satellite.
+    /// Returns `None` when the message gives no epoch: week 0 (the state is not
+    /// changed) or a time of week that [`Time::from_gps_week`] rejects (known
+    /// difference K3; C changes its state in this case, this decoder does not). A
+    /// message with no usable measurement gives an epoch with no satellite.
     pub fn decode(&mut self, rawx: &Rawx) -> Option<ObsEpoch> {
         if rawx.week == 0 {
             return None;
@@ -601,10 +597,9 @@ impl RawxDecoder {
                 snr: measured(f64::from(m.cno_dbhz)),
                 lli,
             };
-            // One record for each satellite. With the slot rule a
-            // later measurement of the same slot replaces every field and the code;
-            // without it, a later measurement of the same code
-            // replaces the earlier one.
+            // One record for each satellite. With the slot rule a later measurement of
+            // the same slot replaces every field and the code; without it, a later
+            // measurement of the same code replaces the earlier one.
             let index = match satellites.iter().position(|s| s.satellite == satellite) {
                 Some(index) => index,
                 None => {

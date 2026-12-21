@@ -43,8 +43,8 @@ pub const FRAME_OVERHEAD: usize = HEADER_LEN + CHECKSUM_LEN;
 const MAX_FRAME_LEN: usize = 16384;
 
 /// Largest payload of a frame that this module builds or reads: the frame limit of
-/// RTKLIB-EX (16384 bytes) minus the 8 bytes of the frame
-/// ([`FRAME_OVERHEAD`]). The value is not tested against a receiver.
+/// RTKLIB-EX (16384 bytes) minus the 8 bytes of the frame ([`FRAME_OVERHEAD`]). The
+/// value is not tested against a receiver.
 pub const MAX_PAYLOAD: usize = MAX_FRAME_LEN - FRAME_OVERHEAD;
 
 /// The 8-bit Fletcher checksum (3.4) of `data`.
@@ -542,7 +542,8 @@ mod tests {
         assert_eq!(long.len(), 0x0102 + FRAME_OVERHEAD);
     }
 
-    // Source: 3.2 frame layout and the limit `MAX_PAYLOAD` (the 16384 bytes of the frame limit minus 8).
+    // Source: 3.2 frame layout and the limit `MAX_PAYLOAD` (the 16384 bytes of the
+    // frame limit minus 8).
     #[test]
     fn new_checks_the_payload_size() {
         assert!(Frame::new(1, 2, vec![0; MAX_PAYLOAD]).is_ok());
