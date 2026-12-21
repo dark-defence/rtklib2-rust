@@ -4,8 +4,7 @@ use crate::sat::{Satellite, System};
 use crate::signal::Code;
 use crate::time::Time;
 
-// Expected values are worked out from the C formulas of `src/rtkpos.c` at the reference
-// commit; the lines are named at each test.
+// Expected values are worked out from the formulas of RTKLIB-EX (source read).
 
 fn gps(prn: u8) -> Satellite {
     Satellite::new(System::Gps, prn).unwrap()
@@ -37,9 +36,9 @@ fn track_of(tracks: &mut Tracks, prn: u8) -> &mut SatTrack {
     tracks.track_mut(gps(prn), 2, 20, 0)
 }
 
-/// 668-669: the first code of a slot is stored without a slip or a message; a code that
+/// The first code of a slot is stored without a slip or a message; a code that
 /// differs from the stored one gives a slip on that slot and one event; the rover and
-/// the base have their own stored codes (`code[f][rcv-1]`).
+/// the base have their own stored codes.
 #[test]
 fn a_code_change_gives_a_slip_and_the_first_code_gives_none() {
     let options = RtkOptions::default();
@@ -77,7 +76,7 @@ fn a_code_change_gives_a_slip_and_the_first_code_gives_none() {
     );
 }
 
-/// 660-661: a slot without a code is skipped, also when the stored code is set.
+/// A slot without a code is skipped, also when the stored code is set.
 #[test]
 fn a_slot_without_a_code_is_skipped() {
     let options = RtkOptions::default();
@@ -97,9 +96,9 @@ fn a_slot_without_a_code_is_skipped() {
     );
 }
 
-/// 693-699, 715-720: forward (`tt>=0`) the LLI 1 of the observation gives an event and
-/// `slip=LLI`; the rover LLI is saved in the bits 7-6 (`getbitu(...,0,2)`), the base
-/// LLI in the bits 5-4 (`getbitu(...,2,2)`); `half` is valid without `LLI_HALFC`.
+/// Forward (`tt>=0`) the LLI 1 of the observation gives an event and
+/// `slip=LLI`; the rover LLI is saved in the bits 7-6, the base
+/// LLI in the bits 5-4; `half` is valid without `LLI_HALFC`.
 #[test]
 fn a_forward_lli_slip_is_saved_in_the_high_bits() {
     let options = RtkOptions::default();
@@ -132,7 +131,7 @@ fn a_forward_lli_slip_is_saved_in_the_high_bits() {
     assert_eq!(events.len(), 2);
 }
 
-/// 813-816, 689-690: `&=0xFC` clears only the bits 0-1; the saved LLI of the rover (bits
+/// `&=0xFC` clears only the bits 0-1; the saved LLI of the rover (bits
 /// 7-6) and of the base (bits 5-4) stay and are read back as the previous LLI.
 #[test]
 fn the_saved_lli_survives_the_clearing_of_the_slip_bits() {
@@ -145,15 +144,15 @@ fn the_saved_lli_survives_the_clearing_of_the_slip_bits() {
     assert_eq!(slip, 0xE0);
     assert_eq!(saved_lli(slip, Receiver::Rover), 3);
     assert_eq!(saved_lli(slip, Receiver::Base), 2);
-    // `setbitu` writes only its own two bits and replaces the old ones
+    // the save writes only its own two bits and replaces the old ones
     save_lli(&mut slip, Receiver::Rover, 1);
     assert_eq!(slip, 0x40 | 0x20);
-    // only the low 2 bits of the data are written (`src/rtkcmn.c:869-876`)
+    // only the low 2 bits of the data are written
     save_lli(&mut slip, Receiver::Base, 0xFD);
     assert_eq!(slip, 0x40 | 0x10);
 }
 
-/// 700-706 and 719: backward (`tt<0`) the previous (saved) LLI decides: an event with
+/// Backward (`tt<0`) the previous (saved) LLI decides: an event with
 /// the saved LLI and `slip=LLI`; the observed LLI is saved instead.
 #[test]
 fn a_backward_run_uses_the_saved_lli() {
@@ -178,7 +177,7 @@ fn a_backward_run_uses_the_saved_lli() {
             backward: true,
         }]
     );
-    // `tt=0` is forward (693: `tt>=0.0`)
+    // `tt=0` is forward (`tt>=0.0`)
     let mut tracks = new_tracks();
     let track = track_of(&mut tracks, 7);
     track.slip[0] = 0x40;
@@ -187,8 +186,8 @@ fn a_backward_run_uses_the_saved_lli() {
     assert_eq!((track.slip[0], events.len()), (0x00, 0));
 }
 
-/// 707-713: a change of bit 1 between the saved and the observed LLI gives
-/// `SlipHalfCycle` and `LLI_SLIP`, in both directions; `half` follows 720.
+/// A change of bit 1 between the saved and the observed LLI gives
+/// `SlipHalfCycle` and `LLI_SLIP`, in both directions; `half` follows the new LLI.
 #[test]
 fn a_change_of_the_half_cycle_bit_gives_a_slip() {
     let options = RtkOptions::default();
@@ -239,7 +238,7 @@ fn a_change_of_the_half_cycle_bit_gives_a_slip() {
     assert_eq!((track.slip[0], events.len()), (0x80 | 0x02, 0));
 }
 
-/// 684-687: a record within `DTTOL` of the saved phase time, and a record without phase
+/// A record within `DTTOL` of the saved phase time, and a record without phase
 /// and LLI, change nothing; a record outside `DTTOL` is used.
 #[test]
 fn a_skipped_record_changes_nothing() {
@@ -278,18 +277,18 @@ fn a_skipped_record_changes_nothing() {
     assert_eq!((track.slip[0], events.len()), (0x41, 1));
 }
 
-/// An observation with an LLI but no phase is used (684: only `L==0 && LLI==0` skips).
-/// The bits above bit 1 are not read (known difference D14): with the LLI 0x81 (the
-/// slip bit and `LLI_HALFS`) C gives `slip=0x81` (698) and the message prints 81 (696),
-/// so the saved rover LLI is 2 bits at 7-6 (`setbitu` writes 01) and the OR of 719 puts
-/// 0x81 on top: 0xC1. The port reads `0x81&3=1`: the slip is 0x41 and the event has `lli` 1.
+/// An observation with an LLI but no phase is used (only a record with no phase and no LLI
+/// is skipped). The bits above bit 1 are not read (known difference D14): with the LLI 0x81
+/// (the slip bit and a half cycle bit) C gives `slip=0x81` and the message prints 81, so
+/// the saved rover LLI is 2 bits at 7-6 (01) and the OR puts 0x81 on top: 0xC1. The port
+/// reads `0x81&3=1`: the slip is 0x41 and the event has `lli` 1.
 #[test]
 fn an_lli_without_a_phase_is_used_and_only_two_bits_are_read() {
     let options = RtkOptions::default();
     let mut tracks = new_tracks();
     let track = track_of(&mut tracks, 7);
     let mut rover = record(7, Receiver::Rover, 100.0);
-    rover.lli[0] = 0x81; // LLI_HALFS (0x80) and LLI_SLIP: only bit 0 is read
+    rover.lli[0] = 0x81; // a half cycle bit (0x80) and LLI_SLIP: only bit 0 is read
     let mut events = Vec::new();
     detect_loss_of_lock(track, &rover, 30.0, &options, &mut events);
     assert_eq!(track.slip[0], 0x41); // C: 0xC1
@@ -315,16 +314,16 @@ fn gf_records(rover_l: [f64; 2], base_l: [f64; 2]) -> (ObsRecord, ObsRecord) {
     (rover, base)
 }
 
-/// The C value of `gfobs` (398) for the single differences `l1`, `l2` of GPS L1 and L2.
+/// The geometry-free value for the single differences `l1`, `l2` of GPS L1 and L2.
 fn gf_value(l1: f64, l2: f64) -> f64 {
     const FREQ1: f64 = 1.57542E9;
     const FREQ2: f64 = 1.2276E9;
     l1 * CLIGHT / FREQ1 - l2 * CLIGHT / FREQ2
 }
 
-/// 739-749: the first value is stored without a test; a jump above `thresslip` sets
+/// The first value is stored without a test; a jump above `thresslip` sets
 /// `LLI_SLIP` on the slot 0 and the slot k with one event (`dGF=gf0-gf1`); a jump equal
-/// to the threshold does not (`>`, 744); the stored value is replaced in both cases.
+/// to the threshold does not (`>`); the stored value is replaced in both cases.
 #[test]
 fn a_geometry_free_jump_above_the_threshold_sets_both_slots() {
     let nav = Navigation::new(Vec::new(), None);
@@ -362,7 +361,7 @@ fn a_geometry_free_jump_above_the_threshold_sets_both_slots() {
     );
 }
 
-/// 733-735, 739: the test is off without a threshold and with 0 (`thresslip==0`); it
+/// The test is off without a threshold and with 0; it
 /// returns when a slip is set on any slot, without storing; a part that is missing gives
 /// no value and keeps the stored one.
 #[test]
@@ -422,8 +421,8 @@ fn set_doppler(record: &mut ObsRecord, rate: f64, doppler: f32) {
     record.doppler[0] = Some(doppler);
 }
 
-/// 775-800: `dopdif=(L-ph)/tt-(-D)`; a value of at least `3*thresdop` does not enter
-/// the mean (780, `<`); only a satellite with `|dopdif-mean|>thresdop` gets a slip.
+/// `dopdif=(L-ph)/tt-(-D)`; a value of at least `3*thresdop` does not enter
+/// the mean (strict `<`); only a satellite with `|dopdif-mean|>thresdop` gets a slip.
 /// With `thresdop=1` and D=-3, the phase rates 3.5, 3.5, 5.5, 103 and 6 cycles/s give
 /// 0.5, 0.5, 2.5, 100 and 3.0; the last two are not below 3 and stay out of the mean
 /// (0.5+0.5+2.5)/3. The satellites 3, 4 and 5 are more than 1 away from the mean.
@@ -479,7 +478,7 @@ fn the_doppler_test_flags_one_of_three() {
     assert_eq!(events.len(), 1);
 }
 
-/// 776: the Doppler `D` is a C `float` (`src/rtklib.h:596`) and enters as `-D` in `dpt`:
+/// The Doppler `D` is an `f32` and enters as `-D`:
 /// the values 0.1 and 0.5 of `f32` give the differences 0.1f32, 0.1f32 and 0.5, and the
 /// mean is not the mean of the `f64` 0.1.
 #[test]
@@ -512,7 +511,7 @@ fn the_doppler_enters_as_a_float() {
     );
 }
 
-/// 771-772, 775-800 for the base (`rcv=2`): the base uses `ph[1]` and `pt[1]`. The saved
+/// The same for the base (`rcv=2`): the base uses `ph[1]` and `pt[1]`. The saved
 /// phase and time of the rover are made wrong on purpose (5000 cycles at 50 s): with
 /// them every base record would be a jump. The base records have the rates 3.5, 3.5,
 /// 5.5 and D=-3, so only the third is more than 1 from the mean; the event has the
@@ -554,7 +553,7 @@ fn the_doppler_test_of_the_base_reads_the_saved_phase_of_the_base() {
     assert_eq!(slips, [0, 0, 1]);
 }
 
-/// 684-687 for the base: the skip reads `pt[1]`. The base time of the saved phase is 0.01 s
+/// The skip for the base reads `pt[1]`. The base time of the saved phase is 0.01 s
 /// before the record, the rover time is 100.01 s before: the base record is skipped. A rover
 /// field in the code would not skip it and give a slip.
 #[test]
@@ -573,7 +572,7 @@ fn the_time_skip_of_the_loss_of_lock_test_reads_the_base_time() {
     assert_eq!((*track == before, events.len()), (true, 0));
 }
 
-/// 684-687 for the base, the other way: the rover time is 0.01 s before the record, the
+/// The skip for the base, the other way: the rover time is 0.01 s before the record, the
 /// base time is 100.01 s before: the base record is not skipped; its LLI is saved in the base
 /// field (bits 5-4).
 #[test]
@@ -591,11 +590,11 @@ fn a_rover_time_within_the_tolerance_does_not_skip_a_base_record() {
     assert_eq!((track.slip[0], events.len()), (0x11, 1));
 }
 
-/// 762, 771-772, 787: the test is off without a threshold and with 0 or less; a record
+/// The test is off without a threshold and with 0 or less; a record
 /// without phase or Doppler, with a saved phase of 0, or within `DTTOL` gives no value
 /// and no slip. The satellite 5 agrees with its own mean (dopdif 0.5), so a mean
 /// exists; if a skip were missing, its record would be flagged (an outlier is flagged
-/// too, 796).
+/// too).
 #[test]
 fn the_doppler_test_has_its_off_and_skip_cases() {
     for threshold in [None, Some(0.0)] {
@@ -630,16 +629,16 @@ fn the_doppler_test_has_its_off_and_skip_cases() {
     }
 }
 
-/// The C formulas of the ionosphere-free combination, written once for the tests of this
-/// module, of `residuals.rs` and of `update.rs`: `C1`, `C2` (`src/rtkpos.c:978-979`) and
-/// the sum of the phases in cycles (983) or of the values in m (986).
+/// The formulas of the ionosphere-free combination, written once for the tests of this
+/// module, of `residuals.rs` and of `update.rs`: the coefficients `C1`, `C2` and
+/// the sum of the phases in cycles or of the values in m.
 pub(crate) fn c_iono_free(freq1: f64, freq2: f64, (a, b): (f64, f64), cycles: bool) -> f64 {
-    let c1 = freq1 * freq1 / (freq1 * freq1 - freq2 * freq2); // 978
-    let c2 = -(freq2 * freq2) / (freq1 * freq1 - freq2 * freq2); // 979
+    let c1 = freq1 * freq1 / (freq1 * freq1 - freq2 * freq2);
+    let c2 = -(freq2 * freq2) / (freq1 * freq1 - freq2 * freq2);
     if cycles {
-        c1 * a * CLIGHT / freq1 + c2 * b * CLIGHT / freq2 // 983
+        c1 * a * CLIGHT / freq1 + c2 * b * CLIGHT / freq2
     } else {
-        c1 * a + c2 * b // 986
+        c1 * a + c2 * b
     }
 }
 
@@ -679,7 +678,7 @@ fn with_ionosphere(ionosphere: RtkIonosphere, frequencies: usize) -> RtkOptions 
     }
 }
 
-/// C 79: `NF` is 1 with the ionosphere-free combination and `opt.nf` else.
+/// `NF` is 1 with the ionosphere-free combination and the number of used frequencies else.
 #[test]
 fn state_frequencies_is_one_with_the_ionosphere_free_combination() {
     for frequencies in 1..=3 {
@@ -694,7 +693,7 @@ fn state_frequencies_is_one_with_the_ionosphere_free_combination() {
     assert_eq!(state_frequencies(&many), MAX_FREQUENCIES);
 }
 
-/// `seliflc` (`src/rtkcmn.c:3768`): slot 1 with 2 frequencies and for GLONASS, else
+/// The second slot of the combination: slot 1 with 2 frequencies and for GLONASS, else
 /// slot 2.
 #[test]
 fn iono_free_slot_follows_seliflc() {
@@ -715,7 +714,7 @@ fn iono_free_slot_follows_seliflc() {
     }
 }
 
-/// `combine` and `combine_cycles` equal the C formulas of `c_iono_free` for L1/L2 and
+/// `combine` and `combine_cycles` equal the formulas of `c_iono_free` for L1/L2 and
 /// L1/L5. Independent check, the first order ionosphere delay cancels: a delay of 5 m on
 /// L1 is `5*gamma` m on L2 with `gamma=(f1/f2)^2`, and the combination equals the
 /// geometric range, also in the form `(p2-gamma*p1)/(1-gamma)` of IS-GPS-200 (the section
@@ -766,7 +765,7 @@ fn the_variance_factor_is_the_sum_of_the_squared_coefficients() {
     }
 }
 
-/// C 840-844: a track made after 3 calls has the outage counter 3 over the `NF` slots
+/// A track made after 3 calls has the outage counter 3 over the `NF` slots
 /// only: slot 0 with the ionosphere-free combination, slots 0 and 1 without it.
 #[test]
 fn track_for_counts_the_outage_of_the_state_frequencies() {
@@ -783,10 +782,9 @@ fn track_for_counts_the_outage_of_the_state_frequencies() {
     }
 }
 
-/// The slots of the slip tests: the loops of C run over `opt.nf` (`src/rtkpos.c:659`, 682,
-/// 734-737, 769, 815), and `seliflc` (`src/rtkcmn.c:3768`) gives the second slot of the
-/// combination: slot 1 with 2 frequencies and for GLONASS, else slot 2. Only with the
-/// combination and a second slot above the used ones is there an extra slot.
+/// The slots of the slip tests: the loops run over the used frequencies, and the second
+/// slot of the combination is slot 1 with 2 frequencies and for GLONASS, else slot 2. Only
+/// with the combination and a second slot above the used ones is there an extra slot.
 #[test]
 fn slip_slots_follow_the_frequencies_and_seliflc() {
     let cases = [
@@ -806,8 +804,8 @@ fn slip_slots_follow_the_frequencies_and_seliflc() {
     }
 }
 
-/// 693-698, 715-720 on the slot of the combination: with one frequency and the
-/// ionosphere-free combination the second slot of GPS is slot 2 (`seliflc`, 3768). The
+/// On the slot of the combination: with one frequency and the
+/// ionosphere-free combination the second slot of GPS is slot 2. The
 /// LLI 1 of slot 2 gives the slip bit and the saved LLI 1 at bit 6 (0x41), and one event
 /// with the frequency 2; slot 0 stays.
 #[test]
@@ -834,13 +832,14 @@ fn with_one_frequency_and_the_combination_a_lost_lock_on_slot_2_is_found() {
     );
 }
 
-/// 739-749 on the slot of the combination, GPS L1 and L5 with one frequency. The single
+/// The geometry-free test on the slot of the combination, GPS L1 and L5 with one frequency.
+/// The single
 /// differences are 100.0 and 100.0 cycles at the first epoch and 100.0 and 100.5 at the
-/// second: the geometry-free value `L1*CLIGHT/f1 - L5*CLIGHT/f5` (398) moves by
+/// second: the geometry-free value `L1*CLIGHT/f1 - L5*CLIGHT/f5` moves by
 /// `0.5*CLIGHT/f5`, which is 0.12741 m, above the threshold 0.05 m. The first call stores
 /// the value (no slip); the second sets the slip on the slots 0 and 2 with one event of
 /// the frequency 2 and the jump `gf0-gf1`. A slip already set on slot 2 stops a third
-/// call (734-735).
+/// call.
 #[test]
 fn with_one_frequency_and_the_combination_a_geometry_free_jump_on_slot_2_is_found() {
     let nav = Navigation::new(Vec::new(), None);
@@ -876,17 +875,17 @@ fn with_one_frequency_and_the_combination_a_geometry_free_jump_on_slot_2_is_foun
             jump: gf0 - gf1
         }]
     );
-    // 734-735: a slip already set on slot 2 stops the test; the jump to 101.0 is not seen
+    // a slip already set on slot 2 stops the test; the jump to 101.0 is not seen
     track.slip = [0, 0, LLI_SLIP, 0];
     let (rover, base) = epoch(1.0);
     detect_geometry_free(track, &rover, &base, &nav, &options, &mut events);
     assert_eq!((track.gf[1], events.len()), (gf1, 1));
 }
 
-/// 2214-2218: the phase and its time of the record are saved in the slots that the slip
-/// tests read. With the combination and 2 frequencies, slots 0 and 1 (C saves slot 0
-/// only, `NF` is 1); with the combination and 1 frequency, slots 0 and 2; without it, the
-/// used slots, as C (1, 3 and 4 frequencies). A phase of 0.0 is not saved (2215).
+/// The phase and its time of the record are saved in the slots that the slip
+/// tests read. With the combination and 2 frequencies, slots 0 and 1 (RTKLIB-EX saves slot 0
+/// only); with the combination and 1 frequency, slots 0 and 2; without it, the
+/// used slots (1, 3 and 4 frequencies). A phase of 0.0 is not saved.
 #[test]
 fn with_the_combination_the_phase_of_slot_1_is_saved() {
     let mut rover = record(7, Receiver::Rover, 100.0);
@@ -914,7 +913,7 @@ fn with_the_combination_the_phase_of_slot_1_is_saved() {
     }
 }
 
-/// 684-685: a record at the saved time of its slot is skipped. With 2 frequencies and the
+/// A record at the saved time of its slot is skipped. With 2 frequencies and the
 /// combination, a base record with the LLI 1 on slot 1 gives the slip once: after
 /// `save_phases` the second read of the same record (a base epoch that pairs with another
 /// rover epoch) is skipped, and the slip bits of the first read stay as saved.
@@ -931,16 +930,16 @@ fn a_repeated_base_epoch_reads_its_lost_lock_once() {
     assert_eq!(track_of(&mut tracks, 7).slip, [0, 0x11, 0, 0]);
     assert_eq!(events.len(), 1);
     save_phases(&mut tracks, core::slice::from_ref(&base), &options);
-    // the clear of `udbias` (815) before the next rover epoch
+    // the clear of the bias update before the next rover epoch
     track_of(&mut tracks, 7).slip[1] &= 0xFC;
     detect_loss_of_lock(track_of(&mut tracks, 7), &base, 30.0, &options, &mut events);
     assert_eq!(track_of(&mut tracks, 7).slip, [0, 0x10, 0, 0]);
     assert_eq!(events.len(), 1);
 }
 
-/// 659-669 on the slot of the combination, one frequency: slot 2 of GPS stores its
+/// On the slot of the combination, one frequency: slot 2 of GPS stores its
 /// first code without a slip; a new code gives the slip on slot 2 and one event of the
-/// frequency 2. C reads slot 0 only.
+/// frequency 2. RTKLIB-EX reads slot 0 only.
 #[test]
 fn with_one_frequency_and_the_combination_a_code_change_on_slot_2_is_found() {
     let options = with_ionosphere(RtkIonosphere::IonoFree, 1);
@@ -969,11 +968,11 @@ fn with_one_frequency_and_the_combination_a_code_change_on_slot_2_is_found() {
     );
 }
 
-/// 769-799 on the slot of the combination, one frequency, `thresdop` 1. Saved phases
-/// 1000.0 (slot 0) and 800.0 (slot 2) at the tow 100.0; at 101.0 the phases 1010.5 and
-/// 809.0 with the Dopplers -10 and -4 give `dopdif` 0.5 and 5.0. 5.0 is not below 3, so
-/// the mean is 0.5 (780); slot 2 is 4.5 from it: one slip and one event of the
-/// frequency 2. C reads slot 0 only and finds no slip.
+/// The Doppler test on the slot of the combination, one frequency, `thresdop` 1. Saved
+/// phases 1000.0 (slot 0) and 800.0 (slot 2) at the tow 100.0; at 101.0 the phases 1010.5
+/// and 809.0 with the Dopplers -10 and -4 give `dopdif` 0.5 and 5.0. 5.0 is not below 3, so
+/// the mean is 0.5; slot 2 is 4.5 from it: one slip and one event of the
+/// frequency 2. RTKLIB-EX reads slot 0 only and finds no slip.
 #[test]
 fn with_one_frequency_and_the_combination_the_doppler_test_reads_slot_2() {
     let mut options = with_ionosphere(RtkIonosphere::IonoFree, 1);
