@@ -1,37 +1,37 @@
 //! NMEA 0183 text: the GGA sentence.
 //!
-//! Port of C `outnmea_gga` (`src/solution.c:1347`) and of the part of C `deg2dms`
-//! (`src/rtkcmn.c:2088`) that it uses. Many NTRIP casters need a GGA sentence of the
-//! rover position, for example for virtual reference stations.
+//! The writer of the GGA sentence of RTKLIB-EX, with the arc minutes of the angles. Many
+//! NTRIP casters need a GGA sentence of the rover position, for example for virtual
+//! reference stations.
 //!
 //! The module uses only `core` and `alloc` items and reads no clock.
 //!
 //! Known differences from C:
 //!
-//! - KD-R37-1, geoid. C gives the geoid separation from its geoid model (`geoidh`,
-//!   `src/geoid.c:240`). This module has no geoid model: the caller gives the separation in
+//! - KD-R37-1, geoid. C gives the geoid separation from its geoid model. This module has
+//!   no geoid model: the caller gives the separation in
 //!   [`GgaFix::geoid_separation`], and `None` means 0. The altitude of the sentence is
-//!   `height - separation`, as in C, so with `None` it is the ellipsoidal height and the
+//!   `height - separation`, so with `None` it is the ellipsoidal height and the
 //!   separation field is `0.000`.
-//! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer (`gpst2utc`). Here the
+//! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer. Here the
 //!   caller gives UTC as [`CalendarFields`] ([`GgaFix::utc`]). With `rtklib2-core` use
 //!   `Time::gps_to_utc` and `Time::to_calendar`.
-//! - KD-R37-3, unit of the arc seconds. C takes the unit `pow(0.1, 7)` of the last digit
-//!   (`src/rtkcmn.c:2091`); here it is the constant `1e-7`. The two values can differ in the
+//! - KD-R37-3, unit of the arc seconds. C computes the unit of the last digit as a power
+//!   of 0.1; here it is the constant `1e-7`. The two values can differ in the
 //!   last bits of the `f64`. This can change a printed digit only when a value lies on a
 //!   rounding edge of the 7th decimal.
-//! - KD-R37-4, `None` for hdop and age. C has a fixed HDOP of 1.0 (`dop=1.0`,
-//!   `src/solution.c:1350`) and prints 0 for the age of a single solution. Here `hdop: None`
+//! - KD-R37-4, `None` for hdop and age. C has a fixed HDOP of 1.0 and prints 0 for the
+//!   age of a single solution. Here `hdop: None`
 //!   prints 1.0 and `age: None` prints 0.0; a value in the field prints that value.
-//! - KD-R37-5, carry of the second. C tests the fraction of its time type against 0.995
-//!   (`time.sec>=0.995`, `src/solution.c:1365`). The calendar second of [`GgaFix::utc`] has
+//! - KD-R37-5, carry of the second. C tests the fraction of its time type against 0.995.
+//!   The calendar second of [`GgaFix::utc`] has
 //!   lost low bits of that fraction, so the port tests the fraction of the calendar second
 //!   against 0.995 minus 2^-47 s (about 7.1e-15 s). It carries a fraction in the 7.1e-15 s
 //!   below 0.995 that C does not. Every carry of C is also a carry here.
 //! - KD-R37-6, minute 60. C rounds the arc seconds to 7 decimals (1e-7 arc second) and
-//!   carries only arc seconds that round to 60 (`deg2dms`, `src/rtkcmn.c:2094-2102`). The
-//!   sum `dms[1]+dms[2]/60.0` can still print as `60.0000000` with `%010.7f`
-//!   (`src/solution.c:1371-1374`): latitude 48.9999999999 deg gives `4860.0000000`. The
+//!   carries only arc seconds that round to 60. The sum of the minutes and the arc
+//!   seconds divided by 60 can still print as `60.0000000` with 7 decimals: latitude
+//!   48.9999999999 deg gives `4860.0000000`. The
 //!   port carries minutes that print as 60 into the degree and gives `4900.0000000`. A
 //!   degree of 90 or 180 after the carry prints `9000.0000000` or `18000.0000000`.
 
@@ -40,10 +40,10 @@ use alloc::string::String;
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::CalendarFields;
 
-/// Talker id of the sentence. C: `NMEA_TID`, `src/solution.c:83`.
+/// Talker id of the sentence.
 const TALKER: &str = "GP";
 
-/// HDOP that C prints. C: `dop=1.0`, `src/solution.c:1350`.
+/// HDOP that is printed when the fix has none.
 const DEFAULT_HDOP: f64 = 1.0;
 
 /// Seconds of a minute. Where the code counts minutes of an hour it is the same number.
@@ -52,29 +52,27 @@ const SECONDS_PER_MINUTE: u64 = 60;
 /// Hours of a day.
 const HOURS_PER_DAY: u64 = 24;
 
-/// A second fraction of this size or more goes to the next whole second. C:
-/// `time.sec>=0.995`, `src/solution.c:1365`. The time prints with 2 decimals, so a fraction
+/// A second fraction of this size or more goes to the next whole second. The time prints with 2 decimals, so a fraction
 /// of 0.995 or more would print as 60.00 seconds.
 const SECOND_CARRY: f64 = 0.995;
 
-/// Margin of the carry test (s): 2^-47. C tests the fraction of `gtime_t`
-/// (`src/solution.c:1365`); the port gets a calendar second. `Time::to_calendar` adds the
-/// fraction to the whole seconds (C `time2epoch`, `src/rtkcmn.c:1657`), and that sum is
+/// Margin of the carry test (s): 2^-47. C tests the fraction of its time type; the port
+/// gets a calendar second. `Time::to_calendar` adds the
+/// fraction to the whole seconds, and that sum is
 /// rounded to the nearest `f64`: for a second below 64 the step of `f64` is at most 2^-47, so the
 /// fraction changes by at most 2^-48. A fraction of C that is 0.995 or more thus comes back as
 /// 0.995 minus 2^-48 or more, and the margin of 2^-47 holds twice that. Known difference
 /// KD-R37-5.
 const SECOND_CARRY_MARGIN: f64 = 1.0 / 140_737_488_355_328.0;
 
-/// Unit of the last digit of the arc seconds: the 7 decimals of the minutes. C:
-/// `pow(0.1,ndec)` with `ndec` 7, `src/rtkcmn.c:2091`; call with 7 at
-/// `src/solution.c:1369-1370`. Known difference KD-R37-3.
+/// Unit of the last digit of the arc seconds: the 7 decimals of the minutes. Known
+/// difference KD-R37-3.
 const ARC_SECOND_UNIT: f64 = 1e-7;
 
 /// Arc minutes of one degree. Also arc seconds of one arc minute.
 const ARC_STEP: f64 = 60.0;
 
-/// Decimals of the arc minutes in the sentence. C: `%010.7f`, `src/solution.c:1371`.
+/// Decimals of the arc minutes in the sentence.
 const MINUTE_DECIMALS: usize = 7;
 
 /// The fix that [`gga`] writes.
@@ -86,7 +84,7 @@ const MINUTE_DECIMALS: usize = 7;
 pub struct GgaFix {
     /// UTC calendar fields: year, month, day, hour, minute, second (the second with its
     /// fraction). The sentence prints hour, minute and second. A second of 59.995 or more
-    /// goes to the next minute, as in C (`src/solution.c:1365`).
+    /// goes to the next minute.
     pub utc: CalendarFields,
     /// Geodetic latitude (deg), positive north.
     pub latitude: f64,
@@ -101,7 +99,7 @@ pub struct GgaFix {
     pub quality: u8,
     /// Number of satellites used.
     pub satellites: usize,
-    /// HDOP. `None` prints 1.0, as C does (known difference KD-R37-4).
+    /// HDOP. `None` prints 1.0 (known difference KD-R37-4).
     pub hdop: Option<f64>,
     /// Age of the differential correction (s). `None` prints 0.0.
     pub age: Option<f64>,
@@ -152,9 +150,8 @@ impl GgaFix {
 
 /// The GPS quality indicator of the sentence for a solution status.
 ///
-/// C: table `nmea_solq`, `src/solution.c:98-110`, searched at `src/solution.c:1362-1363`:
-/// `Single` 1, `Dgps` 2, `Ppp` 3, `Fix` 4, `Float` 5. The table has no `SOLQ_SBAS`, so `Sbas`
-/// gives 0, and so does a status that this version does not know.
+/// `Single` 1, `Dgps` 2, `Ppp` 3, `Fix` 4, `Float` 5. `Sbas` gives 0, and so does a status
+/// that this version does not know.
 pub fn gga_quality(status: SolutionStatus) -> u8 {
     match status {
         SolutionStatus::Single => 1,
@@ -163,17 +160,16 @@ pub fn gga_quality(status: SolutionStatus) -> u8 {
         SolutionStatus::Fix => 4,
         SolutionStatus::Float => 5,
         SolutionStatus::Sbas => 0,
-        // The enum is `non_exhaustive`: C gives 0 for a status that is not in `nmea_solq`.
+        // The enum is `non_exhaustive`: a status that is not listed gives 0.
         _ => 0,
     }
 }
 
 /// Splits a non-negative angle (deg) into whole degrees and arc minutes with 7 decimals.
 ///
-/// C: `deg2dms`, `src/rtkcmn.c:2088-2102`, with `ndec` 7, and the sum `dms[1]+dms[2]/60.0`
-/// of `src/solution.c:1373`. A rounding of the arc seconds to 60 goes to the minutes, and 60
-/// minutes go to the degrees. The truncation to whole numbers is the C `floor` of a
-/// non-negative value. Minutes that print as 60 with 7 decimals go to the degree (known
+/// The arc seconds are rounded to 7 decimals of the arc minute. A rounding of the arc
+/// seconds to 60 goes to the minutes, and 60 minutes go to the degrees. The truncation to
+/// whole numbers is the floor of a non-negative value. Minutes that print as 60 with 7 decimals go to the degree (known
 /// difference KD-R37-6).
 fn degrees_minutes(angle: f64) -> (f64, f64) {
     let mut degrees = (angle as u64) as f64;
@@ -197,10 +193,9 @@ fn degrees_minutes(angle: f64) -> (f64, f64) {
     (degrees, minutes)
 }
 
-/// Hour, minute and second of the sentence, with the carry rule of C.
+/// Hour, minute and second of the sentence, with the carry rule of RTKLIB-EX.
 ///
-/// C: `src/solution.c:1365-1366`. C adds the second to the integer `time` before
-/// `time2epoch`, so a carry from 59 s goes through the minute and the hour. The day is not
+/// A carry from 59 s goes through the minute and the hour. The day is not
 /// printed, so a carry from 24 h gives hour 0. The carry test has a margin (known difference
 /// KD-R37-5).
 fn clock(utc: &CalendarFields) -> (u64, u64, f64) {
@@ -225,7 +220,7 @@ fn clock(utc: &CalendarFields) -> (u64, u64, f64) {
 
 /// Adds the check sum and the line end to the sentence body that starts after `$`.
 ///
-/// C: `src/solution.c:1376-1377`: XOR of the bytes between `$` and `*`, `%02X`, CR LF.
+/// The check sum is the XOR of the bytes between `$` and `*`, as 2 hex digits, then CR LF.
 fn finish(body: &str) -> String {
     let sum = body.bytes().fold(0u8, |sum, byte| sum ^ byte);
     format!("${body}*{sum:02X}\r\n")
@@ -233,7 +228,7 @@ fn finish(body: &str) -> String {
 
 /// Writes the GGA sentence of a fix, with check sum and CR LF.
 ///
-/// C: `outnmea_gga`, `src/solution.c:1371-1377`. Fields: time of day of UTC `hhmmss.ss`;
+/// Fields: time of day of UTC `hhmmss.ss`;
 /// latitude `ddmm.mmmmmmm` and its letter; longitude `dddmm.mmmmmmm` and its letter; quality;
 /// satellites with 2 digits; HDOP; altitude above the geoid (m) and `M`; geoid separation (m)
 /// and `M`; age (s); station id with 4 digits. The hemisphere letters come from the sign of
@@ -275,8 +270,6 @@ pub fn gga(fix: &GgaFix) -> String {
 }
 
 /// Writes the GGA sentence for an epoch without a solution: all 14 fields empty.
-///
-/// C: `outnmea_gga`, `src/solution.c:1356-1360`, for a solution status of none or below.
 pub fn gga_empty() -> String {
     finish(&format!("{TALKER}GGA,,,,,,,,,,,,,,"))
 }
@@ -301,17 +294,17 @@ mod tests {
         text.split(',').nth(1).expect("time field")
     }
 
-    /// By hand from `src/solution.c:1357-1359`. The text has the talker, 14 commas, and the check
+    /// Made by hand. The text has the talker, 14 commas, and the check
     /// sum of the bytes between `$` and `*`. By hand: the XOR of `GPGGA` is 0x56, and the 14
-    /// commas (0x2C) cancel each other. Information about the shape; the stored C run has no
-    /// epoch without a solution.
+    /// commas (0x2C) cancel each other. Information about the shape; the stored RTKLIB-EX run has
+    /// no epoch without a solution.
     #[test]
     fn empty_sentence_has_c_text() {
         assert_eq!(gga_empty(), "$GPGGA,,,,,,,,,,,,,,*56\r\n");
     }
 
-    /// By hand from `src/solution.c:1365` (carry before `time2epoch`) and `1371`
-    /// (`%02.0f%02.0f%05.2f`).
+    /// Made by hand: the second carries before the calendar time is made, and the time
+    /// prints as hour and minute with 2 digits and the second with 2 decimals.
     #[test]
     fn second_carry_rule() {
         let below = gga(&fix(59.994));
@@ -338,8 +331,7 @@ mod tests {
     }
 
     /// Southern and western angles print as absolute values with the letters `S` and `W`. By
-    /// hand from `src/solution.c:1373-1374`: 35.5 deg is 35 deg 30 min, 139.25 deg is 139 deg
-    /// 15 min. Check sum by the XOR rule, written out here with an independent fold.
+    /// hand: 35.5 deg is 35 deg 30 min, 139.25 deg is 139 deg 15 min. Check sum by the XOR rule, written out here with an independent fold.
     #[test]
     fn southern_and_western_values() {
         let mut south_west = fix(0.0);
@@ -356,16 +348,16 @@ mod tests {
         let star = text.find('*').expect("star");
         let sum = text[1..star].bytes().fold(0u8, |sum, byte| sum ^ byte);
         assert_eq!(&text[star + 1..], format!("{sum:02X}\r\n"));
-        // Zero is north and east, as `pos[0]>=0` in C.
+        // Zero is north and east.
         let mut zero = fix(0.0);
         zero.latitude = 0.0;
         zero.longitude = 0.0;
         assert!(gga(&zero).contains(",0000.0000000,N,00000.0000000,E,"));
     }
 
-    /// By hand from `src/rtkcmn.c:2092-2101`: arc seconds that round to 60 go to the minute,
-    /// and 60 minutes go to the degree. The case is 10 deg 59 min 59.99999996 s: C prints
-    /// `1100.0000000`. Without the carry block the minutes are 60.0, and the check of
+    /// By hand: arc seconds that round to 60 go to the minute,
+    /// and 60 minutes go to the degree. The case is 10 deg 59 min 59.99999996 s: RTKLIB-EX
+    /// prints `1100.0000000`. Without the carry block the minutes are 60.0, and the check of
     /// KD-R37-6 gives the same text, so no text of `gga` shows that block. A carry of the
     /// seconds into a minute below 59 prints the same text with and without the block.
     #[test]
@@ -382,9 +374,9 @@ mod tests {
         assert!(text.contains(",1100.0000000,N,"), "{text}");
     }
 
-    /// A minute that prints as 60 goes to the degree. By hand; no C result: C prints
-    /// `4860.0000000` for 48.9999999999 deg (`src/solution.c:1371-1374`). Below the edge
-    /// the text of C stays.
+    /// A minute that prints as 60 goes to the degree. By hand; no stored result: RTKLIB-EX
+    /// prints `4860.0000000` for 48.9999999999 deg. Below the edge
+    /// the text of RTKLIB-EX stays.
     #[test]
     fn minute_that_prints_as_60_goes_to_the_degree() {
         let text_of = |lat: f64, lon: f64| {
@@ -408,7 +400,7 @@ mod tests {
     }
 
     /// The minutes of `degrees_minutes` print below 60 and stay near the angle, for angles
-    /// just below a whole degree. By hand; no C result for the carried cases.
+    /// just below a whole degree. By hand; no stored result for the carried cases.
     #[test]
     fn degrees_minutes_keep_minutes_below_60() {
         let mut carries = 0;
@@ -432,8 +424,7 @@ mod tests {
     }
 
     /// Altitude is height minus separation; the separation field is the separation;
-    /// `hdop`, `age` and `station` print as set. By hand from the format of
-    /// `src/solution.c:1371-1375`.
+    /// `hdop`, `age` and `station` print as set. Made by hand.
     #[test]
     fn optional_fields_print() {
         let mut full = fix(0.0);
@@ -449,8 +440,7 @@ mod tests {
         );
     }
 
-    /// By hand from table `nmea_solq`, `src/solution.c:98-110`, and the search at lines
-    /// 1362-1363; the `SOLQ_` numbers are at `src/rtklib.h:408-415`.
+    /// The quality indicator for each solution status, made by hand.
     #[test]
     fn quality_rows_of_nmea_solq() {
         assert_eq!(gga_quality(SolutionStatus::Single), 1);
