@@ -63,6 +63,9 @@ use super::header_text::{
 use super::write_obs::rinex_satellite_id;
 use crate::Error;
 
+// Source of the constants down to `TYPE_GNSS`: the RINEX standard (the versions that add a
+// system or a line, the file type texts).
+
 /// Last version with ionosphere lines of GPS without system tag.
 const VERSION_2_11: u16 = 211;
 
@@ -87,7 +90,7 @@ const TYPE_SBAS_V2: &str = "H: GEO NAV MSG DATA";
 /// Text of file type of a file with a system text.
 const TYPE_GNSS: &str = "N: GNSS NAV DATA";
 
-/// Texts of system on the version line of version 3.
+/// Texts of system on the version line of version 3 (RTKLIB-EX values).
 const TEXT_GPS: &str = "G: GPS";
 const TEXT_GLONASS: &str = "R: GLONASS";
 const TEXT_GALILEO: &str = "E: Galileo";
@@ -96,6 +99,9 @@ const TEXT_BEIDOU: &str = "C: BeiDou";
 const TEXT_NAVIC: &str = "I: IRNSS";
 const TEXT_SBAS: &str = "S: SBAS Payload";
 const TEXT_MIXED: &str = "M: Mixed";
+
+// Source of the constants down to `NAV_EXPONENT_LETTER`: the RINEX standard (`D19.12` values,
+// `D12.4` ionosphere values, exponent letter `D`). The zero limit is an RTKLIB-EX value.
 
 /// Significant digits of a record value.
 const NAV_DIGITS: u8 = 12;
@@ -114,6 +120,8 @@ const WEEK_SECONDS: f64 = 604_800.0;
 
 /// Seconds of a day.
 const DAY_SECONDS: f64 = 86_400.0;
+
+// Source of the constants down to `QZSS_FIT_LIMIT`: RTKLIB-EX values, except `KILO` (km to m).
 
 /// URA nominal values (m).
 const URA_NOMINAL: [f64; 16] = [

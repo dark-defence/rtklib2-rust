@@ -22,6 +22,10 @@ use std::io::BufRead;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
+// Source of the constants down to `QZSS_EXTENSION_OFFSET`: the RINEX standard (file types,
+// header and record formats, record sizes, versions). RTKLIB-EX values: the extension file
+// types `J` and `L`, the SBAS PRN offset and the QZSS PRNs 93 to 97 with their offset.
+
 /// File type letters of the navigation files that the reader takes: `N` (RINEX 3, and GPS
 /// of RINEX 2), `G` (GLONASS of RINEX 2), `H` (SBAS of RINEX 2) and the extensions `J`
 /// (QZSS) and `L` (Galileo).
@@ -167,9 +171,10 @@ const DTAUN: usize = 16;
 const ACCURACY: usize = 17;
 const EXTENDED_HEALTH: usize = 18;
 
-// Indexes of the values of an SBAS record that differ from the GLONASS record. The time
-// of the frame, the position, the velocity and the acceleration have the places of the
-// GLONASS record.
+// Indexes of the values of an SBAS record that differ from the GLONASS record. The order is
+// the one of the broadcast orbit lines of an SBAS record of the RINEX standard. The time of
+// the frame, the position, the velocity and the acceleration have the places of the GLONASS
+// record.
 /// Clock offset `af0` (s).
 const SBAS_AF0: usize = 0;
 /// Clock drift `af1` (s/s).
@@ -178,6 +183,9 @@ const SBAS_AF1: usize = 1;
 const SBAS_HEALTH: usize = 6;
 /// URA (m), converted to the index `sva` by [`ura_index`].
 const SBAS_URA: usize = 10;
+
+// The constants down to `QZSS_FIT_LONG` are RTKLIB-EX values (channel wrap, the step of the
+// time of clock, Moscow time, rounding, QZSS fit interval) or unit conversions (km, day).
 
 /// A channel above this value is a negative channel with 256 added.
 const CHANNEL_WRAP_LIMIT: i32 = 128;

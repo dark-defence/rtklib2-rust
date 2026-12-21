@@ -15,6 +15,9 @@ use rtklib2_core::time::Time;
 
 use crate::Error;
 
+// Source of the constants down to `VERSION_3_FIRST`: the RINEX standard (header line
+// format, header labels, version history).
+
 /// Width of the text part of a header line.
 pub(crate) const CONTENT_WIDTH: usize = 60;
 
@@ -60,7 +63,7 @@ pub(crate) fn unsupported_version(version: u16) -> Error {
     }
 }
 
-/// Versions that the writers take: 2.10 to 2.12 and 3.00 to 3.05.
+/// Versions that the writers take: 2.10 to 2.12 and 3.00 to 3.05 (RTKLIB-EX values).
 const VERSIONS_2: core::ops::RangeInclusive<u16> = 210..=VERSION_2_12;
 
 /// See [`VERSIONS_2`].
@@ -77,7 +80,7 @@ pub(crate) fn check_version(version: u16) -> Result<(), Error> {
     }
 }
 
-/// Text after the date of line `PGM / RUN BY / DATE`.
+/// Text after the date of line `PGM / RUN BY / DATE` (RTKLIB-EX value).
 const RUN_DATE_ZONE: &str = "UTC";
 
 /// Writes `text` cut to `width` chars and padded with blanks to `width` chars (KD-O1).

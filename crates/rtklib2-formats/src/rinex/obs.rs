@@ -19,6 +19,10 @@ use std::cmp::Ordering;
 use std::io::BufRead;
 use std::path::Path;
 
+// Versions and file type letter down to `OBSERVATION_FILE_TYPE`: the RINEX standard (2.12 type
+// names, 3.02 BeiDou band names, file type `O`). The last version read and the tolerance are
+// RTKLIB-EX values.
+
 /// First version with the RINEX 2.12 type names.
 const VERSION_2_12: f64 = 2.12;
 
@@ -35,6 +39,9 @@ const BEIDOU_B1_TOLERANCE: f64 = 1e-3;
 
 /// File type letter of an observation file.
 const OBSERVATION_FILE_TYPE: u8 = b'O';
+
+// Columns and widths down to `RECORD_3_FIRST_FIELD_COLUMN`: header and epoch line formats of
+// the RINEX standard.
 
 /// Column and width of the time system of `TIME OF FIRST OBS`.
 const TIME_SYSTEM_COLUMN: usize = 48;
@@ -97,6 +104,9 @@ const RECORD_3_FIRST_FIELD_COLUMN: usize = 3;
 /// converter takes up to this many types.
 pub(crate) const MAX_OBS_TYPES: usize = 64;
 
+// Columns, widths and counts down to `FIELDS_PER_LINE`: epoch line and observation line
+// formats and epoch flags of the RINEX standard.
+
 /// Column of the epoch flag.
 const FLAG_COLUMN: usize = 28;
 
@@ -141,7 +151,7 @@ const FIELDS_PER_LINE: usize = 5;
 /// and 2.12, such as 2.115) uses the code selection and the last value wins.
 const OLD_RULE_UP_TO: f64 = 2.11;
 
-/// The smallest count of types or of satellites that is read.
+/// The smallest count of types or of satellites that RTKLIB-EX reads.
 const MIN_COUNT: f64 = 1.0;
 
 /// The largest value of a one-column digit field (LLI or flag).

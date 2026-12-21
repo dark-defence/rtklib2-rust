@@ -63,10 +63,12 @@ use crate::raw::TimeMark;
 // Module `obs` is private to `rinex`; the converter reads the cap through this path.
 pub(crate) use super::obs::MAX_OBS_TYPES;
 
+// The system order, the satellite limit and the antenna type split are RTKLIB-EX values.
+
 /// Number of systems of RINEX tables.
 pub(crate) const RNX_NUMSYS: usize = 7;
 
-/// Systems in the order of the RINEX tables: GPS, GLONASS, Galileo, QZSS, SBAS, BeiDou,
+/// Systems in the order of the RTKLIB-EX tables: GPS, GLONASS, Galileo, QZSS, SBAS, BeiDou,
 /// NavIC.
 pub(crate) const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
     System::Gps,
@@ -83,6 +85,9 @@ const RNX_SYS_GPS: usize = 0;
 
 /// Most satellites of epoch that writer takes.
 const MAXOBS: usize = 96;
+
+// Source of the constants down to `PHASE_SHIFT_VALUE_BLANK`: the RINEX standard (versions that
+// add a header line, formats of the type, slot, bias and phase shift lines).
 
 /// First version with `SYS / PHASE SHIFT`.
 const VERSION_PHASE_SHIFT: u16 = 301;
@@ -131,8 +136,12 @@ const PHASE_SHIFT_VALUE_BLANK: usize = 46;
 /// (KD-O4).
 const PHASE_SHIFT_NONE: f64 = 0.0;
 
-/// Position or delta of this size or more is written as 0.
+/// RTKLIB-EX value: a position or delta of this size or more is written as 0.
 const COORDINATE_LIMIT: f64 = 1e8;
+
+// Source of the constants down to `FIELD_WIDTH`: the RINEX standard (formats of the epoch line,
+// the time mark line and the observation field), except the time system text, the time mark
+// limit and the time mark text (RTKLIB-EX values).
 
 /// System text of time lines.
 const TIME_SYSTEM: &str = "GPS";
@@ -176,11 +185,11 @@ const SATELLITE_ID_WIDTH: usize = 3;
 /// Width of observation value.
 const FIELD_WIDTH: usize = 14;
 
-/// Value of this size or more is written modulo it.
+/// RTKLIB-EX value: a value of this size or more is written modulo it.
 const FIELD_MODULUS: f64 = 1e9;
 
 /// Bits of loss of lock indicator that writer prints: cycle slip (0x01), half cycle not
-/// resolved (0x02) and BOC tracking of an mBOC signal (0x04).
+/// resolved (0x02) and BOC tracking of an mBOC signal (0x04). RTKLIB-EX value.
 const LLI_PRINTED: u8 = 0x01 | 0x02 | 0x04;
 
 /// Longest antenna name in an IGS antenna type.
@@ -192,10 +201,10 @@ const RADOME_COLUMN: usize = 16;
 /// Width of an IGS antenna type.
 const ANTENNA_TYPE_WIDTH: usize = 20;
 
-/// Number taken from PRN of SBAS satellite.
+/// Number taken from PRN of SBAS satellite (RTKLIB-EX value).
 const SBAS_ID_OFFSET: u8 = 100;
 
-// Header labels.
+// Header labels of the RINEX standard.
 const LABEL_MARKER_NAME: &str = "MARKER NAME";
 const LABEL_MARKER_NUMBER: &str = "MARKER NUMBER";
 const LABEL_MARKER_TYPE: &str = "MARKER TYPE";

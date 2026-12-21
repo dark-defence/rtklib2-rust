@@ -32,6 +32,10 @@ use rtklib2_core::sat::Satellite;
 use rtklib2_core::time::{CalendarFields, Time};
 use std::io::BufRead;
 
+// Source of the constants down to `CENTURY_1900`: the RINEX standard (versions 2 and 3, the
+// column layout of header and epoch lines, the rule for a two-digit year of RINEX 2: 80 to
+// 99 is 19xx, 0 to 79 is 20xx).
+
 /// First RINEX version that the readers accept (RINEX 2).
 pub(crate) const FIRST_VERSION: f64 = 2.0;
 
