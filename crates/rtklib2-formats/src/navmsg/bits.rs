@@ -511,7 +511,9 @@ mod tests {
     use super::*;
 
     /// The buffer of all tests. Its bits are written out, so that the expected values
-    /// come from the patterns and not from the code under test:
+    /// come from the patterns and not from the code under test. The rules of the field
+    /// readers and writers come from the RTKLIB-EX source (read), unless a test names
+    /// another source:
     ///
     /// ```text
     /// byte 0: 1000 0001   byte 1: 0111 1110   byte 2: 1111 1111   byte 3: 0000 0000

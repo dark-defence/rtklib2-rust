@@ -494,7 +494,9 @@ pub(crate) mod tests {
     // (the six parity bits of each word are not part of the 24 bits). It does not use
     // the constants of the decoder. The expected values are the chosen integers times
     // the scale literal 2^-n of RTKLIB-EX (from its decimal text); semi-circle fields are
-    // also times pi = 3.1415926535898.
+    // also times pi = 3.1415926535898. Source of the expected rules (what a subframe must
+    // hold, when a record is new): the RTKLIB-EX source (read), unless a test names another
+    // source.
 
     /// Junk that is put in the six parity bits of every word. The decoder must drop it.
     const PARITY_JUNK: u32 = 0b10_1101;

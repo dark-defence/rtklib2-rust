@@ -294,7 +294,8 @@ pub(crate) mod tests {
     // Source: the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` and
     // line 1 of the stored log `testdata/reference/ubx_20080526.sbs` (made by `convbin -s`
     // of RTKLIB-EX): `1481 107965 129  2 : 53099FFD...BB9B80`. The values are worked by
-    // hand.
+    // hand. Source of the expected rules of the other tests: the RTKLIB-EX source (read),
+    // unless a test names another source.
     const WORDS: [u32; MESSAGE_WORDS] = [
         0x5309_9FFD,
         0xFFDF_FDFF,
