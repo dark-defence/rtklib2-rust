@@ -27,6 +27,8 @@ const MAX_OBSERVATIONS: usize = 96;
 /// Guards of fine pseudorange, phase and rate.
 const MAX_FINE_P: f64 = 292.7;
 const MAX_FINE_PHASE: f64 = 1171.0;
+/// Rate guard in m/s; a rate that rounds to the field edge is clamped (`KD-RW12` of
+/// `Rtcm3Encoder`).
 const MAX_FINE_RATE: f64 = 1.6384;
 /// Time field milliseconds.
 const MILLISECONDS_PER_SECOND: f64 = 1000.0;
@@ -429,24 +431,31 @@ fn write_cells(writer: &mut BitWriter, layout: &Layout, cells: &[CellValues]) {
         }
     }
     if layout.cnr_bits > 0 {
+        // A value above the field is written as its largest value, one below zero as 0
+        // (`KD-RW13` of `Rtcm3Encoder`); a rounding outside `i32` stays 0.
+        let largest = (1_i32 << layout.cnr_bits) - 1;
         for cell in cells {
             writer.unsigned(
                 layout.cnr_bits,
-                round_c(cell.cnr / layout.cnr_step).unwrap_or(0) as u32,
+                round_c(cell.cnr / layout.cnr_step).map_or(0, |units| units.clamp(0, largest))
+                    as u32,
             );
         }
     }
     if layout.rates {
         for cell in cells {
+            let invalid = msm::invalid_field(msm::FINE_RATE_BITS);
+            // Largest value of the field; the invalid mark takes the lowest.
+            let limit = -invalid - 1;
             let rate = if cell.rate == 0.0 || cell.rate.abs() > MAX_FINE_RATE {
-                msm::invalid_field(msm::FINE_RATE_BITS)
+                invalid
             } else {
+                // A rate that rounds to the invalid mark or past the top is clamped
+                // (`KD-RW12` of `Rtcm3Encoder`).
                 round_c(cell.rate / msm::FINE_RATE_STEP)
-                    .unwrap_or(msm::invalid_field(msm::FINE_RATE_BITS))
+                    .map_or(invalid, |units| units.clamp(-limit, limit))
             };
-            // Unsigned low bits here, as RTKLIB-EX writes them, including positive
-            // endpoint +16384.
-            writer.unsigned(msm::FINE_RATE_BITS, rate as u32);
+            writer.signed(msm::FINE_RATE_BITS, rate);
         }
     }
 }
@@ -667,16 +676,25 @@ mod tests {
         assert_eq!(round_c(f64::from(i32::MAX) + 1.0), None);
     }
 
-    /// The fine rate uses unsigned low bits, including +16384 at exact positive guard
-    /// endpoint. Signed writer would force its sign bit off.
+    /// Field is 15 bit two's complement, -16384 is the invalid mark, as the MSM decoder
+    /// of this crate and RTKLIB-EX read it. Expected low bits by hand: 16383 is 0x3FFF;
+    /// -16383 is 32768 - 16383 = 16385; -16384 is 0x4000 = 16384. Rate 1.6384 is 16384
+    /// units, 1.63838 rounds to 16384, 1.63834 rounds to 16383.
     #[test]
-    fn fine_rate_endpoint_keeps_unsigned_low_bits() {
+    fn fine_rate_edges_clamp_to_field_range() {
         use crate::navmsg::bits::get_bitu;
         const RATE_AT: usize = 15 + 22 + 4 + 1 + 6;
         for (rate, expected) in [
-            (1.6384, 16384),
+            (1.6384, 16383),
+            (1.63838, 16383),
+            (1.63834, 16383),
             (1.6383, 16383),
+            (1.63841, 16384),
+            (-1.6384, 16385),
+            (-1.63838, 16385),
+            (-1.63834, 16385),
             (-1.6383, 16385),
+            (-1.63841, 16384),
             (0.0, 16384),
         ] {
             let mut writer = BitWriter::new();
@@ -685,7 +703,11 @@ mod tests {
                 ..CellValues::default()
             };
             write_cells(&mut writer, &msm::MSM5, &[cell]);
-            assert_eq!(get_bitu(&writer.into_bytes(), RATE_AT, 15), Some(expected));
+            assert_eq!(
+                get_bitu(&writer.into_bytes(), RATE_AT, 15),
+                Some(expected),
+                "rate {rate}"
+            );
         }
     }
 }

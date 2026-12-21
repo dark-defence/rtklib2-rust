@@ -30,7 +30,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (14);
-Solution and text formats (5); RINEX (5); RTCM 3 (14); UBX (11); Converter (5); Streams
+Solution and text formats (5); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -498,6 +498,70 @@ and stream server (9); NTRIP (5); Programs (6).
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.
 
+### KD-NW4
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::rinex::write_nav` (file
+  `crates/rtklib2-formats/src/rinex/write_nav.rs`).
+- C place: `src/rinex.c`: function `outnavf_n`, lines 2596-2602; function `outnavf`,
+  lines 2603-2606; function `out_iono_sys`, line 2621.
+- C does: C prints a navigation value with 12 digits after the point (4 in the
+  ionosphere lines of the header). When these digits round up to the next power of
+  ten, C prints 13 digits (5) and keeps the old exponent. The field is one column too
+  wide: a reader of fixed fields gets a wrong value, and every later field of the line
+  starts one column late.
+- rtklib2 does: Prints such a value as `.100000000000` (`.1000`) with the next exponent.
+  The field keeps the D19.12 form of the RINEX 3.05 data records (for a rounded value
+  below 1E99; D12.4 in the ionosphere lines) and reads back as the rounded value.
+- Effect: Only values at most 5 parts in 10^13 (5 in 10^5 in the ionosphere lines)
+  below a power of ten change. Not measured on real data: no stored file of the tests
+  holds such a value.
+
+### KD-O9
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnxobsb`,
+  lines 2559, 2565, 2568, 2569.
+- C does: C prints each observation value as `%14.3f` of its remainder by 1e9. A
+  remainder above -1e9 and at most -999999999.9995 rounds to `-1000000000.000`, 15
+  columns. The flag digits and every later field of the line start one column late: a
+  reader of fixed columns takes the loss of lock flag from a digit of the value and
+  cuts one digit from each later value.
+- rtklib2 does: Prints a value from -1e9 to -999999999.9995 as `-999999999.999`, the
+  most negative value of the F14.3 field (RINEX 3.05 section 6.7 and Table A3; RINEX
+  2.11 Table A2). The field keeps 14 columns and reads back within 0.001 of the value.
+  The flags stay as given: both standards also ask to set the loss of lock flag (bit 0
+  in RINEX 3.05) for a clipped phase; rtklib2 does not, as the clip moves the value by
+  less than one cycle.
+- Effect: Only a value from -1e9 to -999999999.9995 changes here (values below -1e9:
+  row KD-O10); in practice a carrier phase in cycles. Not measured on real data: no
+  stored file of the tests holds such a value.
+
+### KD-O10
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsf`, lines 2359-2370; function
+  `outrnxobsb`, lines 2559, 2565, 2568, 2569.
+- C does: C writes each observation value as the remainder of the value by 1e9. A value
+  of 1e9 or more in size loses whole multiples of 1e9 with no loss of lock mark, also a
+  positive value up to 9999999999.999 that fits the F14.3 field. A reader sees a jump
+  of 1e9 cycles with no mark where the value crosses a multiple of 1e9, and a value at
+  a nonzero multiple of 1e9, or less than 0.0005 past it away from zero, prints `0.000`
+  or `-0.000` and reads back as missing.
+- rtklib2 does: A value that fits F14.3 (from -999999999.999 to 9999999999.999) is
+  written as it is; one unit past a bound is written as the bound. A carrier phase
+  below -1e9 or from 1e10 is written as its remainder by 1e9, from 0.001 to
+  1000000000.000, with bit 0 of the loss of lock indicator set in that epoch (RINEX
+  2.11 Table A2; RINEX 3.05 section 6.7). A pseudorange, Doppler or signal strength out
+  of that range is written as missing. NaN and infinity print `NaN` as before.
+- Effect: Only values of 1e9 or more in size change. A reader resets the ambiguity of a
+  phase in each marked epoch. Not measured on real data: no stored file of the tests
+  holds such a value.
+
 ## RTCM 3
 
 ### KD-RE6
@@ -523,15 +587,16 @@ and stream server (9); NTRIP (5); Programs (6).
 - C place: `src/rtkcmn.c`: function `setbits`, lines 878-882.
 - C place: `src/rtcm3e.c`: functions `encode_type1020`, `encode_type1045` and
   `encode_type1046`, lines 900, 1168 and 1238.
-- C does: C casts an ephemeris value that is NaN or infinite, or too large for the
-  32-bit integer, to an integer. The result of such a cast is undefined. A value that
-  fits the integer but not its field is written as its low bits, and in a signed field
-  the sign bit of the value (`setbits`). A week or a GLONASS channel so near the `int`
-  limits that the integer arithmetic overflows is undefined in C too.
-- rtklib2 does: A value that is NaN or infinite, or too large for the 32-bit integer,
-  gives an error and no frame. A value that fits the integer but not its field is
-  written as C writes it. A week or a GLONASS channel near the `int` limits keeps the
-  low bits of the exact result.
+- C does: C casts an ephemeris value that is NaN or infinite, or outside the range of
+  the 32-bit integer (unsigned for `e` and the square root of `a`), to an integer. The
+  result of such a cast is undefined. A value that fits the integer but not its field
+  is written as its low bits, and in a signed field the sign bit of the value
+  (`setbits`). A week or a GLONASS channel so near the `int` limits that the integer
+  arithmetic overflows is undefined in C too.
+- rtklib2 does: A value that is NaN or infinite, or outside the range of the 32-bit
+  integer (unsigned for `e` and the square root of `a`), gives an error and no frame. A
+  value that fits the integer but not its field is written as C writes it. A week or a
+  GLONASS channel near the `int` limits keeps the low bits of the exact result.
 - Effect: No frame with a made-up value is written.
 
 ### KD-RW8
@@ -589,6 +654,91 @@ and stream server (9); NTRIP (5); Programs (6).
   Another measured slot that maps to the same cell still supplies its phase.
 - Effect: No phase is encoded from a retained offset alone. A made-up test shows the
   case; no claim is made that real data holds it.
+
+### KD-RW12
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `encode_msm_rate`, lines
+  2406-2426.
+- C place: `src/rtcm3.c`: function `decode_msm5`, line 2480; function `decode_msm7`,
+  line 2605.
+- C does: C accepts a fine phase-range rate of MSM5 and MSM7 up to 1.6384 m/s in size
+  and rounds it to units of 0.0001 m/s. A rate that rounds to +16384 is written in the
+  15-bit field as bits 0x4000, and a rate that rounds to -16384 is written as -16384.
+  A decoder reads both as the invalid mark, so the Doppler of that signal is lost.
+- rtklib2 does: Writes such a rate as +16383 or -16383, the largest values of the field.
+  The error is at most 0.0001 m/s. A rate above 1.6384 m/s in size, or 0, is invalid
+  as in C.
+- Effect: Only a fine rate less than 0.00005 m/s inside +-1.6384 m/s changes. It needs
+  two signals of one satellite whose range rates differ by more than 1.1 m/s. Not
+  measured on real data: no stored frame of the tests holds such a value.
+
+### KD-RW13
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `gen_obs_gps`, lines
+  284-285; function `gen_obs_glo`, lines 333-334; functions `encode_type1002`, line 436,
+  `encode_type1004`, lines 516, 521, `encode_type1010`, line 699, `encode_type1012`,
+  lines 781, 786; function `encode_msm_cnr`, lines 2384-2393; function
+  `encode_msm_cnr_ex`, lines 2395-2404.
+- C place: `src/rtcm3.c`: functions `decode_type1002`, line 358, `decode_type1004`,
+  lines 410, 415, `decode_type1010`, line 665, `decode_type1012`, lines 715, 720,
+  `decode_msm4`, line 2412, `decode_msm5`, line 2476, `decode_msm6`, line 2534,
+  `decode_msm7`, line 2601.
+- C does: C rounds the signal strength to the step of its field (1 dB-Hz in MSM4 and
+  MSM5, 0.0625 dB-Hz in MSM6 and MSM7, 0.25 dB-Hz in 1002, 1004, 1010 and 1012) and
+  writes the low bits of the result. A value from 63.5 dB-Hz (MSM4, MSM5), 63.96875
+  dB-Hz (MSM6, MSM7) or 63.875 dB-Hz (1002, 1004, 1010, 1012) wraps: 64 dB-Hz is read
+  back as 0, which means not computed, and 65 dB-Hz as 1 dB-Hz (MSM4, MSM5). A value
+  that rounds to one step below zero is read back as the largest value (63, 63.9375 or
+  63.75 dB-Hz).
+- rtklib2 does: Writes a value above the field as its largest value (63, 63.9375 or
+  63.75 dB-Hz) and a value that rounds below zero as 0 (not computed). A value whose
+  rounding does not fit a 32-bit integer stays as in row KD-RW10.
+- Effect: Only a signal strength of 63.5 dB-Hz or more, or one that rounds below zero,
+  changes. Not measured on real data: no stored frame of the tests holds such a value.
+
+### KD-RW14
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `cp_pr`, lines 239-242;
+  function `gen_obs_gps`, lines 265-268, 275-278; function `gen_obs_glo`, lines
+  313-316, 323-327; functions `encode_type1001`, line 396, `encode_type1002`, line 433,
+  `encode_type1003`, lines 472, 476, `encode_type1004`, lines 513, 519,
+  `encode_type1009`, line 658, `encode_type1010`, line 696, `encode_type1011`, lines
+  736, 740, `encode_type1012`, lines 778, 784.
+- C place: `src/rtkcmn.c`: function `setbits`, lines 878-882.
+- C place: `src/rtcm3.c`: function `adjcp`, lines 235-242; functions
+  `decode_type1002`, lines 375-378, `decode_type1004`, lines 432-435, 443-446,
+  `decode_type1010`, lines 679-683, `decode_type1012`, lines 734-738, 746-750.
+- C does: In messages 1001 to 1004 and 1009 to 1012, C folds the phase minus the L1
+  pseudorange into 1500 cycles with a remainder that keeps the sign, so a difference
+  below -750 cycles gives a result from -2250 to -750 cycles. It rounds the result to
+  units of 0.0005 m and writes the low 20 bits with the sign bit set. A result below
+  the field (below -1377.57 cycles on GPS L1, -1073.43 on GPS L2, about -1401 on
+  GLONASS G1 and -1090 on G2) wraps: a decoder reads the phase 262.144 m too high, up
+  to whole steps of 1500 cycles (a step that is not a whole number of cycles), with no
+  invalid mark. Below about -2147 cycles on GPS L2 and -2179 on G2 the step is
+  524.288 m. A result that rounds to exactly -524288 or -1048576 units is the invalid
+  mark, and the phase is lost.
+- rtklib2 does: Writes the C result when it fits the field. A result that would be the
+  invalid mark or below the field gets 1500 cycles more before the rounding, so it
+  lies above -750 cycles and below +427 cycles (+123 on GPS L1), inside the field, and
+  decoders give the phase back up to whole steps of 1500 cycles, as for any rollover.
+- Effect: Only a phase whose fold result lies at or below the field edge changes.
+  Real data reach it: read from the C and Rust sources and a model of the C fold (the C
+  program was not run). The model counts the GPS L1 and L2 phase fields of records with
+  a C1 range (event records skipped) whose field by the C fold lies at or below the
+  edge of the field, the invalid mark included. The stored public RINEX files
+  `testdata/rinex/07590920.05o` and `30400920.05o` (GSI stations, 2005, from the RTKLIB
+  test data; phase not aligned to the range) give 1268 of 1868 and 1461 of 2075 such
+  fields. No stored frame of the tests holds such a value.
 
 ### KD-RC1
 

@@ -66,6 +66,9 @@ pub(super) const LOCK_BITS: usize = 7;
 /// Width of the carrier to noise ratio.
 pub(super) const CNR_BITS: usize = 8;
 
+/// Largest value of the carrier to noise ratio field, 63.75 dB-Hz; 0 means not computed.
+pub(super) const CNR_MAX: i32 = (1 << CNR_BITS) - 1;
+
 /// Width of the GLONASS channel field, channel + 7.
 const FCN_BITS: usize = 5;
 

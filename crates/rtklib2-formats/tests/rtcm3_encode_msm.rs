@@ -1244,8 +1244,8 @@ fn undefined_numeric_inputs_are_missing_without_history_or_output_leaks() {
     encoder.set_observations(valid.clone()).unwrap();
     assert_eq!(
         fields(&encoder.encode(1074, false).unwrap()).cells[&(1, 2)][4],
-        Some(0),
-        "MN CNR low bits after ROUND, no saturation"
+        Some(63),
+        "MN CNR above the field is the largest value (KD-RW13)"
     );
     valid.time = valid.time + f64::NAN;
     encoder.set_observations(valid).unwrap();
@@ -1534,4 +1534,114 @@ fn impossible_original_code_split_returns_no_partial_frames() {
         ),
         "MB impossible split is typed error"
     );
+}
+
+/// Fine rate field is 15 bit two's complement; -16384 is the invalid mark, as the MSM
+/// decoder of this crate and RTKLIB-EX read it, so the largest sizes are +-16383 units
+/// of 0.0001 m/s. Rough rate of the satellite is the whole m/s of the first signal, 100
+/// here. Second signal L2P has range rate r2, so its fine rate is r2 - 100 =
+/// +-1.63838 m/s, which is +-16384 units rounded: the field holds +-16383 and the
+/// decoded range rate is within 1 unit of r2.
+#[test]
+fn fine_rate_edges_write_field_limits() {
+    const LIGHT: f64 = 299_792_458.0;
+    const L1: f64 = 1_575_420_000.0;
+    const L2: f64 = 1_227_600_000.0;
+    for (second, expected) in [(101.63838, 16383), (98.36162, -16383)] {
+        for number in [1075, 1077] {
+            let mut epoch = rule_epoch();
+            epoch.satellites[0].signals[0].doppler = Some(-100.0 * L1 / LIGHT);
+            let mut extra = epoch.satellites[0].signals[0].clone();
+            extra.code = Code::L2P;
+            extra.source_slot = Some(6);
+            extra.phase = None;
+            extra.doppler = Some(-second * L2 / LIGHT);
+            epoch.satellites[0].signals.push(extra);
+            let mut encoder = Rtcm3Encoder::new();
+            encoder.set_observations(epoch).unwrap();
+            let actual = fields(&encoder.encode(number, false).unwrap());
+            assert_eq!(
+                actual.satellites[&1][3],
+                Some(100),
+                "MQ {number} rough rate {second}"
+            );
+            let fine = actual.cells[&(1, 9)][5];
+            assert_eq!(fine, Some(expected), "MQ {number} fine rate {second}");
+            let decoded = 100.0 + f64::from(fine.unwrap()) * 1.0e-4;
+            assert!(
+                (decoded - second).abs() <= 1.0e-4 + 1.0e-9,
+                "MQ {number} decoded rate {decoded} for {second}"
+            );
+        }
+    }
+}
+
+/// Signal strength field of MSM4 and MSM5 is 6 bit with a step of 1 dB-Hz, of MSM6 and
+/// MSM7 10 bit with a step of 0.0625 dB-Hz, as the decoders of this crate and RTKLIB-EX
+/// read them; 0 means not computed. The values are exact in `f32`; each expected field is
+/// worked out by hand from the width and the step: 63.5 / 1 rounds to 64 and 63.96875 /
+/// 0.0625 rounds to 1024, one above the largest field value.
+#[test]
+fn signal_strength_edges_write_field_limits() {
+    for (snr, compact, fine) in [
+        (63.0, 63, 1008),
+        (63.25, 63, 1012),
+        (63.5, 63, 1016),
+        (63.9375, 63, 1023),
+        (63.96875, 63, 1023),
+        (64.0, 63, 1023),
+        (65.0, 63, 1023),
+        (127.5, 63, 1023),
+        (0.25, 0, 4),
+        (-0.5, 0, 0),
+        (-0.75, 0, 0),
+        (-1.0, 0, 0),
+    ] {
+        let mut epoch = rule_epoch();
+        epoch.satellites[0].signals[0].snr = Some(snr);
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_observations(epoch).unwrap();
+        for (number, expected) in [(1074, compact), (1077, fine)] {
+            let actual = fields(&encoder.encode(number, false).unwrap());
+            assert_eq!(
+                actual.cells[&(1, 2)][4],
+                Some(expected),
+                "MN CNR field {number} for {snr} dB-Hz (KD-RW13)"
+            );
+        }
+    }
+}
+
+/// A strength of 64 dB-Hz is written as the largest value, so the decoder reads 63 dB-Hz
+/// (6 bit) or 63.9375 dB-Hz (10 bit), not 0 (not computed). A strength below zero reads
+/// back as the same frame with no strength.
+#[test]
+fn signal_strength_above_field_reads_back_as_largest_value() {
+    use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output};
+    fn decode(number: u16, snr: Option<f64>) -> Option<f64> {
+        let mut epoch = rule_epoch();
+        epoch.satellites[0].signals[0].snr = snr;
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_observations(epoch).unwrap();
+        let frame = encoder.encode(number, false).unwrap();
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(2400, 1000.0).unwrap());
+        match decoder.decode_frame(&frame).unwrap() {
+            Rtcm3Output::Epoch(epoch) => epoch.satellites[0].signals[0].snr,
+            _ => panic!("MN expected an epoch"),
+        }
+    }
+    assert_eq!(decode(1074, Some(64.0)), Some(63.0), "MN 6 bit readback");
+    assert_eq!(
+        decode(1077, Some(64.0)),
+        Some(63.9375),
+        "MN 10 bit readback"
+    );
+    for number in [1074, 1077] {
+        assert_eq!(
+            decode(number, Some(-1.0)),
+            decode(number, None),
+            "MN negative strength reads as absent in {number}"
+        );
+    }
 }

@@ -753,17 +753,18 @@ fn glonass_channel_lookup_filters_before_cap_and_history() {
             .all(|record| record.prn == 1 && record.fcn == Some(14) && record.phase != -524_288),
         "LG legacy affine wavelength accepts positive channel above 6"
     );
-    // C GLONASS observation generator at channel 7: frequencies
-    // 1605937500/1249062500 Hz. Rounded phase words -644105/-418661; C keeps the
-    // signed low 20 bits. C signed field: ((-644105 | 524288) & 1048575) - 1048576
-    // = -119817. Derived rule values.
+    // Channel 7: frequencies 1605937500/1249062500 Hz, about 373.35507515 units per
+    // cycle on the first band. The first fold is about -1725.1795 cycles, below the
+    // field, so it gets one rollover: floor((-1725.1795 + 1500) * 373.35507515 + 0.5)
+    // = -84072 (`KD-RW14` of `Rtcm3Encoder`). The second word -418661 fits and stays.
+    // Derived rule values.
     assert_eq!(
         (
             fields.records[0].phase,
             fields.records[0].l2.as_ref().unwrap().phase
         ),
-        (-119_817, -418_661),
-        "LG exact affine wavelengths and C signed bits above physical channel range"
+        (-84_072, -418_661),
+        "LG exact affine wavelengths and one rollover above physical channel range"
     );
     let mut epoch = rule_epoch(1010.0);
     epoch.satellites = vec![
@@ -855,12 +856,16 @@ fn exact_source_slots_ignore_selection_band_and_raw_fallback() {
     final_claim.satellites[0].signals[0].pseudorange = Some(0.001);
     control.set_observations(final_claim).unwrap();
     let fields = legacy_fields(&control.encode(1004, false).unwrap());
-    assert_eq!(fields.records[0].cnr, Some(0), "LS CNR low 8 bits wrap 256");
-    // C remainder gives -1700 cycles. Rounded raw phase=-646998; the sign bit is
-    // set: ((-646998 | 524288) & 1048575) - 1048576 = -122710.
     assert_eq!(
-        fields.records[0].phase, -122_710,
-        "LS C signed low bits preserve sign"
+        fields.records[0].cnr,
+        Some(255),
+        "LS CNR above the field is the largest value (KD-RW13)"
+    );
+    // The fold gives -1700 cycles, below the field. One rollover more gives -200 cycles:
+    // floor(-200 * 380.58734559673 + 0.5) = -76117 (`KD-RW14` of `Rtcm3Encoder`).
+    assert_eq!(
+        fields.records[0].phase, -76_117,
+        "LS phase below the field moves by 1500 cycles (KD-RW14)"
     );
 }
 
@@ -1316,4 +1321,124 @@ fn testglo_reencoding_has_only_explained_field_changes() {
     println!(
         "LT compared {compared} original satellite records; explained field changes {changes:?}"
     );
+}
+
+/// Signal strength field of 1002, 1004, 1010 and 1012 is 8 bit with a step of 0.25
+/// dB-Hz, as the decoders of this crate and RTKLIB-EX read it; 0 means not computed. The
+/// values are exact in `f32`; each expected field is worked out by hand: 63.875 / 0.25
+/// is 255.5 and rounds to 256, one above the largest field value.
+#[test]
+fn signal_strength_edges_write_field_limits() {
+    for (snr, expected) in [
+        (63.75, 255),
+        (63.875, 255),
+        (64.0, 255),
+        (64.25, 255),
+        (127.5, 255),
+        (-0.125, 0),
+        (-0.25, 0),
+        (42.125, 169),
+    ] {
+        for (system, number) in [(System::Gps, 1004), (System::Glonass, 1012)] {
+            let mut epoch = rule_epoch(1000.0);
+            let satellite = convbin::satellite(system, 1);
+            epoch.satellites[0].satellite = satellite;
+            for signal in &mut epoch.satellites[0].signals {
+                signal.snr = Some(snr);
+            }
+            let mut encoder = encoder(611);
+            if system == System::Glonass {
+                encoder.set_glonass_channel(satellite, 0).unwrap();
+            }
+            encoder.set_observations(epoch).unwrap();
+            let fields = legacy_fields(&encoder.encode(number, false).unwrap());
+            assert_eq!(
+                (
+                    fields.records[0].cnr,
+                    fields.records[0].l2.as_ref().unwrap().cnr
+                ),
+                (Some(expected), Some(expected)),
+                "LS CNR fields {number} for {snr} dB-Hz (KD-RW13)"
+            );
+        }
+    }
+}
+
+/// A strength of 64 dB-Hz is written as the largest value, so the decoder reads 63.75
+/// dB-Hz, not 0 (not computed).
+#[test]
+fn signal_strength_above_field_reads_back_as_largest_value() {
+    let mut epoch = rule_epoch(1000.0);
+    epoch.satellites[0].signals[0].snr = Some(64.0);
+    let mut encoder = encoder(611);
+    encoder.set_observations(epoch).unwrap();
+    let frame = encoder.encode(1004, false).unwrap();
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(Time::from_gps_week(2400, 1000.0).unwrap());
+    match decoder.decode_frame(&frame).unwrap() {
+        Rtcm3Output::Epoch(epoch) => assert_eq!(
+            epoch.satellites[0].signals[0].snr,
+            Some(63.75),
+            "LS readback of 64 dB-Hz"
+        ),
+        _ => panic!("LS expected an epoch"),
+    }
+}
+
+/// A made-up epoch with the values of satellite G03 in the public GSI station file
+/// `testdata/rinex/07590920.05o` (2005-04-02 00:00:00, phase not aligned to the range).
+/// The L2 phase minus the L1 range folds to -1147.1193 cycles, which is below the
+/// 20-bit field of the message (`KD-RW14` of `Rtcm3Encoder`). Hand values: P0
+/// ambiguity 82, L2 difference -78, L1 phase field -360881, L2 phase field
+/// floor(-1147.1193 * 488.42042684914 + 1500 * 488.42042684914 + 0.5) = 172354.
+#[test]
+fn phase_beyond_the_field_reads_back_in_whole_rollovers() {
+    let signal = |code, slot, pseudorange, phase| SignalObs {
+        code,
+        source_slot: Some(slot),
+        pseudorange: Some(pseudorange),
+        phase: Some(phase),
+        doppler: None,
+        snr: Some(40.0),
+        lli: 0,
+    };
+    let start =
+        Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0])).unwrap();
+    let epoch = ObsEpoch {
+        time: start,
+        satellites: vec![convbin::sat_obs(
+            System::Gps,
+            3,
+            vec![
+                signal(Code::L1C, 0, 24_767_686.375, 55_923_622.160),
+                signal(Code::L2P, 1, 24_767_684.822, 43_647_388.242),
+            ],
+        )],
+        code_selection: None,
+    };
+    let mut encoder = encoder(0);
+    encoder.set_observations(epoch).unwrap();
+    let frame = encoder.encode(1004, false).unwrap();
+    let fields = legacy_fields(&frame);
+    let record = &fields.records[0];
+    assert_eq!(record.ambiguity, Some(82), "LK P0 ambiguity");
+    assert_eq!(record.phase, -360_881, "LK L1 phase field");
+    let l2 = record.l2.as_ref().unwrap();
+    assert_eq!(l2.difference, -78, "LK L2 range difference");
+    assert_eq!(l2.phase, 172_354, "LK L2 phase field after one rollover");
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(start);
+    let Rtcm3Output::Epoch(decoded) = decoder.decode_frame(&frame).unwrap() else {
+        panic!("LK expected an epoch");
+    };
+    for (index, input, steps) in [(0, 55_923_622.160, 49_487.0), (1, 43_647_388.242, 38_515.0)] {
+        let difference = decoded.satellites[0].signals[index].phase.unwrap() - input;
+        let n = (difference / 1500.0).round();
+        assert_eq!(n, steps, "LK whole 1500-cycle steps of signal {index}");
+        assert!(
+            (difference - n * 1500.0).abs() <= 0.002,
+            "LK remainder of signal {index} is {}",
+            difference - n * 1500.0
+        );
+    }
 }

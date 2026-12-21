@@ -926,7 +926,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   and `outrnxobsb` writes them.
 - rtklib2 does: Prints `NaN`, as the writer of the `.pos` file does. A second that
   prints as 60 goes to the next minute (see the row KD-TX1 on the page of fixed
-  defects). An infinite observation value becomes NaN after the modulo, as in C.
+  defects). An infinite observation value prints as NaN, as C prints it.
 - Effect: The text of NaN is fixed on every system. A non-finite value reaches this
   writer only from a caller of the library: the decoders give none (rows K5 (UBX
   RXM-RAWX) and KD-U6-6 on the page of fixed defects). Both programs then print a text

@@ -172,6 +172,24 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   same cell keep their valid contributions. Offset, slip, lock and half-cycle rules stay
 ///   unchanged, including updates on missing input and MSM1. A measured zero residual still
 ///   subtracts offset; a zero final value still writes invalid phase.
+/// - KD-RW12: a fine phase-range rate of MSM5 and MSM7 that rounds to +-16384 units of
+///   0.0001 m/s is written as +-16383. RTKLIB-EX writes bits that read back as the invalid
+///   mark, and the Doppler is lost. Error at most 0.0001 m/s. A rate above 1.6384 m/s in
+///   size, or 0, stays invalid.
+/// - KD-RW13: a signal strength above the largest value of its field (63 dB-Hz in MSM4 and
+///   MSM5, 63.9375 dB-Hz in MSM6 and MSM7, 63.75 dB-Hz in 1002, 1004, 1010 and 1012) is
+///   written as that value, and one that rounds below zero as 0 (not computed). RTKLIB-EX
+///   writes the low bits of the rounded value, so 64 dB-Hz reads back as 0 (not computed)
+///   and 65 dB-Hz as 1 dB-Hz in MSM4, and a value that rounds to one step below zero
+///   reads back as the largest value. A value whose rounding does not fit `i32` keeps
+///   KD-RW10.
+/// - KD-RW14: in 1001 to 1004 and 1009 to 1012, the phase minus the L1 pseudorange is
+///   folded into 1500 cycles as in RTKLIB-EX. A result that would round to the invalid
+///   mark or below the 20-bit field gets 1500 cycles more. RTKLIB-EX writes the low bits
+///   of such a value, so a decoder reads the phase 262.144 m too high, or 524.288 m for a
+///   result below about -2147 cycles on GPS L2 or -2179 on GLONASS G2 (up to whole steps
+///   of 1500 cycles), which is not a whole number of cycles, or reads no phase where the
+///   written bits are the mark. A result that fits the field is written as in RTKLIB-EX.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// The station id: 0 to 4095.

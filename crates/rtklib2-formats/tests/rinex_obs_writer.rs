@@ -128,7 +128,7 @@ fn write_all(header: &ObsHeader, epochs: &[ObsEpoch]) -> String {
 /// (`-hc -hm -hn -ht -ho -hr -ha -hp -hd`, `-ti 2`, `-x G05`, `-sortsats`), u4 is 3.03
 /// without SBAS (`-y S`).
 ///
-/// No platform effect. Values: `%14.3f` of the value modulo 1e9, `%14.4f`, `%9.2f`,
+/// No platform effect. Values: `%14.3f` of the value (size below 1e9), `%14.4f`, `%9.2f`,
 /// calendar fields of the floor of the time. The rounding threshold of the epoch time is
 /// 0.5 / 10^7: RTKLIB-EX and the port (`powi`) give exact 1e7 for the power of 10, so
 /// threshold has same bits. No platform math function on path.
@@ -1012,10 +1012,11 @@ fn lli_digit_of_the_phase_field() {
     }
 }
 
-/// By hand from the RTKLIB-EX source (read): value of 0 is 14 blanks; value of 1e9 or
-/// more is the value modulo 1e9 (test for 0 comes first, so exactly 1e9 gives `0.000`);
-/// negative value keeps its sign. Blank phase keeps its LLI digit (RTKLIB-EX tests only
-/// the LLI there).
+/// Value of 0 is 14 blanks; a nonzero value that fits F14.3 is written as it is, also
+/// from 1e9 to 9999999999.999, and a negative one keeps its sign; a phase below -1e9 is
+/// written as its remainder by 1e9 with bit 0 of the LLI set. Blank phase keeps its LLI
+/// digit (RTKLIB-EX tests only the LLI there). Source: RINEX 2.11 Table A2, RINEX 3.05
+/// section 6.7 (F14.3, 14 columns; clip by 10**9, bit 0 of LLI); texts by hand.
 #[test]
 fn value_forms_of_a_field() {
     let types = ["L1C"];
@@ -1030,9 +1031,9 @@ fn value_forms_of_a_field() {
         lli,
     };
     let rows: [(Option<f64>, u8, String); 7] = [
-        (Some(1234567890.123), 0, field("234567890.123", "")),
-        (Some(1e9), 0, field("0.000", "")),
-        (Some(-1234567890.5), 0, field("-234567890.500", "")),
+        (Some(1234567890.123), 0, field("1234567890.123", "")),
+        (Some(1e9), 0, field("1000000000.000", "")),
+        (Some(-1234567890.5), 0, field("765432109.500", "1")),
         (Some(0.0), 0, blank_field()),
         (None, 0, blank_field()),
         (None, 1, format!("{}1 ", " ".repeat(14))),
@@ -1049,6 +1050,173 @@ fn value_forms_of_a_field() {
             [epoch_line_3(1), record].concat(),
             "{value:?}"
         );
+    }
+}
+
+/// Text of the record of one satellite that has the pseudorange or the phase `value`
+/// (the other kind is missing), written with types `C1C` and `L1C`.
+fn record_of_value(phase: bool, value: f64, lli: u8) -> String {
+    let h = header(304, types3(&[(System::Gps, &["C1C", "L1C"])]));
+    let signal = SignalObs {
+        source_slot: None,
+        code: Code::L1C,
+        pseudorange: (!phase).then_some(value),
+        phase: phase.then_some(value),
+        doppler: None,
+        snr: None,
+        lli,
+    };
+    let e = epoch(FIRST, vec![convbin::sat_obs(System::Gps, 1, vec![signal])]);
+    let text = epoch_text(&h, &e);
+    text.lines().nth(1).expect("record line").to_string()
+}
+
+/// Values that do not fit F14.3 (below -1e9 or from 1e10): a phase is written as its
+/// remainder by 1e9 from 0.001 to 1000000000.000 with bit 0 of the LLI digit set; a
+/// pseudorange is missing. A value that fits, or one unit past a bound, has no mark.
+/// Source: RINEX 2.11 Table A2, RINEX 3.04 Table A3, RINEX 3.05 section 6.7 and 6.7.1
+/// (F14.3; overflow clipped by 10**9, bit 0 of LLI, phase only); texts by hand.
+#[test]
+fn values_past_the_field_follow_the_standard() {
+    // (value, LLI given, text of the phase field, digit)
+    let phase_rows: [(f64, u8, &str, &str); 17] = [
+        (2000000000.0003, 0, "2000000000.000", ""),
+        (9999999999.999, 0, "9999999999.999", ""),
+        (9999999999.9996, 0, "9999999999.999", ""),
+        (1e10, 0, "1000000000.000", "1"),
+        (12345678901.25, 0, "345678901.250", "1"),
+        (30000000000.0002, 0, "1000000000.000", "1"),
+        (-1e9, 0, "-999999999.999", ""),
+        (-1000000000.0004, 0, "1000000000.000", "1"),
+        (-2e9, 0, "1000000000.000", "1"),
+        (12345678901.25, 2, "345678901.250", "3"),
+        (123456789.123, 0, "123456789.123", ""),
+        (-999999999.9994, 0, "-999999999.999", ""),
+        (999999999.9996, 0, "1000000000.000", ""),
+        (-0.0004, 0, "-0.000", ""),
+        (f64::NAN, 1, "NaN", "1"),
+        (f64::INFINITY, 0, "NaN", ""),
+        (f64::NEG_INFINITY, 4, "NaN", "4"),
+    ];
+    for (value, lli, text, digit) in phase_rows {
+        let expected = format!("G01{}{}", blank_field(), field(text, digit));
+        assert_eq!(
+            record_of_value(true, value, lli),
+            expected,
+            "phase {value:?} LLI {lli}"
+        );
+    }
+    let code_rows: [(f64, Option<&str>); 6] = [
+        (1234567890.123, Some("1234567890.123")),
+        (12345678901.25, None),
+        (-1234567890.5, None),
+        (1e10, None),
+        (-1e9, Some("-999999999.999")),
+        (f64::NEG_INFINITY, Some("NaN")),
+    ];
+    for (value, text) in code_rows {
+        let first = text.map_or_else(blank_field, |text| field(text, ""));
+        let expected = format!("G01{first}{}", blank_field());
+        assert_eq!(record_of_value(false, value, 0), expected, "code {value:?}");
+    }
+}
+
+/// For `s * 10^k * (1 + u)` with k from 8 to 11, a sign s and u from a small set: the
+/// phase text has 14 columns and is never `0.000` or `-0.000` from 1e9 in size; the
+/// read value equals the input minus a whole number of 1e9 within 0.0011 (no number
+/// when the value fits); bit 0 of the LLI is set exactly below -1e9 or from 1e10.
+/// Source: RINEX 2.11 Table A2, RINEX 3.05 section 6.7 (F14.3, clip by 10**9, bit 0 of
+/// LLI); the read-back is the property.
+#[test]
+fn values_past_the_field_keep_their_residue() {
+    let h = header(304, types3(&[(System::Gps, &["L1C"])]));
+    for k in 8..=11 {
+        let scale = 10f64.powi(k);
+        for sign in [-1.0, 1.0] {
+            for u in [-1e-12, 0.0, 1e-12, 3e-4 / scale] {
+                let value = sign * scale * (1.0 + u);
+                let signal = SignalObs {
+                    source_slot: None,
+                    code: Code::L1C,
+                    pseudorange: None,
+                    phase: Some(value),
+                    doppler: None,
+                    snr: None,
+                    lli: 0,
+                };
+                let e = epoch(FIRST, vec![convbin::sat_obs(System::Gps, 1, vec![signal])]);
+                let record = epoch_text(&h, &e).lines().nth(1).unwrap().to_string();
+                let text = &record[3..17];
+                assert_eq!(record.len(), 3 + FIELD_TEXT_WIDTH, "{value:?}");
+                if value.abs() >= 1e9 {
+                    assert!(
+                        text.trim() != "0.000" && text.trim() != "-0.000",
+                        "{value:?}: {text}"
+                    );
+                }
+                let read = write_then_read(&h, &e);
+                let read = &read.epochs[0].satellites[0].signals[0];
+                let phase = read.phase.expect("phase is not missing");
+                let whole = ((value - phase) / 1e9).round();
+                assert!(
+                    (value - whole * 1e9 - phase).abs() < 0.0011,
+                    "{value:?}: read {phase:?}"
+                );
+                let marked = !(-1e9..1e10).contains(&value);
+                assert_eq!(read.lli & 1 == 1, marked, "{value:?}");
+                if !marked {
+                    assert_eq!(whole, 0.0, "{value:?}");
+                }
+            }
+        }
+    }
+}
+
+/// A phase of 12345678901.25 with LLI 0 is read back as 345678901.25 with LLI 1, and
+/// one of 1234567890.123 whole with LLI 0; the other values are as written. Versions
+/// 3.04 and 2.11. Source: RINEX 2.11 Table A2, RINEX 3.05 section 6.7 (clip by 10**9,
+/// bit 0 of LLI); the read-back is the property. The values are made up.
+#[test]
+fn phase_past_the_field_is_read_back_with_the_mark() {
+    let cases: [(u16, [&str; 4]); 2] = [
+        (304, ["C1C", "L1C", "D1C", "S1C"]),
+        (211, ["C1", "L1", "D1", "S1"]),
+    ];
+    for (version, names) in cases {
+        let types = if version == 304 {
+            types3(&[(System::Gps, &names)])
+        } else {
+            types2(&names)
+        };
+        let h = header(version, types);
+        for (phase, expected, lli) in [
+            (12345678901.25, 345678901.25, 1),
+            (1234567890.123, 1234567890.123, 0),
+        ] {
+            let e = epoch(
+                FIRST,
+                vec![convbin::sat_obs(
+                    System::Gps,
+                    3,
+                    vec![signal(
+                        Code::L1C,
+                        [21000000.123, phase, -1234.567, 45.25],
+                        0,
+                    )],
+                )],
+            );
+            let read = write_then_read(&h, &e);
+            let signal = &read.epochs[0].satellites[0].signals[0];
+            assert!(
+                (signal.phase.unwrap() - expected).abs() < 1e-6,
+                "{version}: phase {:?}",
+                signal.phase
+            );
+            assert_eq!(signal.lli, lli, "{version} {phase}");
+            assert_eq!(signal.pseudorange, Some(21000000.123), "{version}");
+            assert_eq!(signal.doppler, Some(-1234.567), "{version}");
+            assert_eq!(signal.snr, Some(45.25), "{version}");
+        }
     }
 }
 
@@ -1690,4 +1858,58 @@ fn write_then_read_version_2_gives_every_kind() {
         ],
     );
     assert_read_equals_input(&write_then_read(&h, &e), &e);
+}
+
+/// A carrier phase that lies 0.0006 below the most negative F14.3 value is written as
+/// that value (14 columns), so the flag digit and every later field stay in place. The
+/// reader gives back the phase within 1e-6 of -999999999.999, the flag 1 and the other
+/// values as written. Source: RINEX 3.05 section 6.7 and Table A3, RINEX 2.11 Table A2
+/// (F14.3, 14 columns); the read-back is the property.
+#[test]
+fn phase_below_field_edge_is_clipped_and_later_fields_stay() {
+    let cases: [(u16, [&str; 4], usize); 2] = [
+        (304, ["C1C", "L1C", "D1C", "S1C"], 3 + FIELD_TEXT_WIDTH),
+        (211, ["C1", "L1", "D1", "S1"], FIELD_TEXT_WIDTH),
+    ];
+    for (version, names, phase_at) in cases {
+        let types = if version == 304 {
+            types3(&[(System::Gps, &names)])
+        } else {
+            types2(&names)
+        };
+        let h = header(version, types);
+        let e = epoch(
+            FIRST,
+            vec![convbin::sat_obs(
+                System::Gps,
+                3,
+                vec![signal(
+                    Code::L1C,
+                    [21000000.123, -999999999.9996, -1234.567, 45.25],
+                    1,
+                )],
+            )],
+        );
+        let text = epoch_text(&h, &e);
+        let line = text
+            .lines()
+            .find(|line| line.contains("-999999999.999"))
+            .expect("a line with the phase");
+        assert_eq!(
+            &line[phase_at..phase_at + 14],
+            "-999999999.999",
+            "{version}"
+        );
+        let read = write_then_read(&h, &e);
+        let signal = &read.epochs[0].satellites[0].signals[0];
+        assert!(
+            (signal.phase.unwrap() + 999_999_999.999).abs() < 1e-6,
+            "{version}: phase {:?}",
+            signal.phase
+        );
+        assert_eq!(signal.lli, 1, "{version}");
+        assert_eq!(signal.pseudorange, Some(21000000.123), "{version}");
+        assert_eq!(signal.doppler, Some(-1234.567), "{version}");
+        assert_eq!(signal.snr, Some(45.25), "{version}");
+    }
 }
