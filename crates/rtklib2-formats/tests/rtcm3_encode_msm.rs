@@ -157,6 +157,11 @@ fn history_encoder() -> Rtcm3Encoder {
     encoder
 }
 
+/// This is known difference KD-RW9 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: all 64 cells
+/// keep their measurements; RTKLIB-EX skips cell 64. Expected values: the 63-cell frames
+/// of the stored runs for every field they hold ("MSM encoder reference runs" in
+/// `testdata/reference/commands.txt`); no stored result has 64 active cells, so the
+/// values of cell 64 follow the rule of rtklib2.
 #[test]
 fn sixty_four_active_cells_keep_all_measurements() {
     let epochs = rinex_epochs("reference/msm_cells64_history.rnx");
@@ -180,6 +185,9 @@ fn sixty_four_active_cells_keep_all_measurements() {
     }
 }
 
+/// KD-RW9: cell 64 keeps its metadata and its phase and lock history in the next epoch.
+/// Expected values as in the test above: the 63-cell frames of the stored runs, and the
+/// rule of rtklib2 for cell 64.
 #[test]
 fn cell_sixty_four_keeps_metadata_and_next_epoch_history() {
     let epochs = rinex_epochs("reference/msm_cells64_history.rnx");
@@ -211,6 +219,8 @@ fn cell_sixty_four_keeps_metadata_and_next_epoch_history() {
     }
 }
 
+/// KD-RW9: an MSM1 frame with 64 active cells updates the history that a later MSM7 frame
+/// uses. Expected values as in the test above.
 #[test]
 fn msm_one_cell_sixty_four_updates_later_msm_seven() {
     let epochs = rinex_epochs("reference/msm_cells64_history.rnx");
@@ -280,6 +290,9 @@ fn rule_epoch() -> ObsEpoch {
     }
 }
 
+/// Errors of the encoder interface for an epoch with a missing or invalid source slot;
+/// RTKLIB-EX has no such interface. Source: the documented behaviour of
+/// `Rtcm3Encoder::set_observations`.
 #[test]
 fn nonempty_epoch_without_source_slots_is_an_error() {
     let mut epoch = rule_epoch();
@@ -312,6 +325,9 @@ fn nonempty_epoch_without_source_slots_is_an_error() {
     );
 }
 
+/// The encoder built outside the crate, the empty epoch and the typed errors of the
+/// encoder interface; RTKLIB-EX has no such interface. Source: the documented behaviour
+/// of `Rtcm3Encoder`.
 #[test]
 fn external_construction_empty_epoch_and_typed_errors() {
     let mut encoder = Rtcm3Encoder::new();
@@ -727,16 +743,22 @@ fn check_missing_phase_with_offset(kinds: &[u16]) {
     }
 }
 
+/// KD-RW11 of `rtklib2_formats::rtcm3::Rtcm3Encoder` for MSM2 to MSM5: a source slot with
+/// no usable carrier phase writes no fine phase. Expected values: by hand from the rule,
+/// made-up data; they follow the rule of rtklib2.
 #[test]
 fn missing_phase_with_offset_in_compact_msm() {
     check_missing_phase_with_offset(&[2, 3, 4, 5]);
 }
 
+/// KD-RW11 for MSM6 and MSM7. Expected values as in the test above.
 #[test]
 fn missing_phase_with_offset_in_extended_msm() {
     check_missing_phase_with_offset(&[6, 7]);
 }
 
+/// KD-RW11 for MSM1: the history still updates on a missing phase, so a later real phase
+/// resets the offset and the lock. Expected values follow the rule of rtklib2.
 #[test]
 fn missing_phase_in_msm_one_keeps_history_updates() {
     check_missing_phase_with_offset(&[1]);
@@ -761,6 +783,9 @@ fn missing_phase_in_msm_one_keeps_history_updates() {
     );
 }
 
+/// A measured carrier phase with a zero residual still subtracts the retained offset, and
+/// a zero final value still writes the invalid phase; both equal RTKLIB-EX. Only the
+/// missing-phase cases differ (KD-RW11).
 #[test]
 fn measured_zero_residual_keeps_retained_offset_and_final_zero_rule() {
     let mut epoch = phase_offset_epoch();
@@ -792,6 +817,9 @@ fn measured_zero_residual_keeps_retained_offset_and_final_zero_rule() {
     );
 }
 
+/// KD-RW11: a source slot with no phase, mapped to the same cell as a slot with a phase,
+/// does not replace the valid phase, in either source order. Expected values follow the
+/// rule of rtklib2.
 #[test]
 fn absent_alias_cannot_replace_valid_phase_contributor() {
     for missing_last in [true, false] {
@@ -830,6 +858,9 @@ fn absent_alias_cannot_replace_valid_phase_contributor() {
     }
 }
 
+/// KD-RW11: a source slot with no usable wavelength (GLONASS with no channel) contributes
+/// no fine phase, and the later real phase shows whether the offset was kept or reset.
+/// Expected values follow the rule of rtklib2.
 #[test]
 fn unavailable_carrier_keeps_missing_phase_and_reset_history() {
     for gap_slip in [false, true] {
@@ -931,6 +962,10 @@ fn c_float_boundaries_and_rough_zero_choose_later_slot() {
     );
 }
 
+/// GLONASS channel table and fixed-carrier cases; the values equal RTKLIB-EX except the
+/// channel that overflows the table addition, which gives an error (KD-RW10 of
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder`; RTKLIB-EX overflows with an undefined result).
+/// Expected values follow the rule of rtklib2 for that case only.
 #[test]
 fn glonass_ephemeris_table_unknown_and_fixed_carrier() {
     let mut epoch = rule_epoch();
@@ -1163,6 +1198,11 @@ fn ubx_msm_readback_matches_c_tokens_and_sourced_resolution() {
     }
 }
 
+/// This is known difference KD-RW10 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: nonfinite
+/// observation values are missing, and a nonfinite epoch time gives an error with no
+/// change of history. RTKLIB-EX casts such values with an undefined result, so no C value
+/// exists. Expected values: by hand from the field widths, made-up data; they follow the
+/// rule of rtklib2.
 #[test]
 fn undefined_numeric_inputs_are_missing_without_history_or_output_leaks() {
     let mut epoch = rule_epoch();
