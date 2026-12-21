@@ -569,8 +569,8 @@ fn doppler_strength_and_two_lines_of_types() {
     let obs = parse(&text).unwrap();
     assert_eq!(obs.version, 2.11);
     let sat = &obs.epochs[0].satellites[0];
-    // Version 2.11: L1, C1, D1 and S1 are 1C; L2, P2, D2 and S2 are 2W; C5 and L5 are
-    // 5X. The values are the fields of the data lines.
+    // Version 2.11: the names L1, C1, D1 and S1 give 1C; the names L2, P2,
+    // D2 and S2 give 2W; C5 and L5 give 5X. The values are the fields of the data lines.
     let l1c = SignalObs {
         source_slot: None,
         code: Code::L1C,
