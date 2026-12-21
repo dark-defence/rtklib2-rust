@@ -228,8 +228,7 @@ impl Rtcm3Encoder {
     /// of message 1045, any other to the table of message 1046.
     ///
     /// The record of the other Galileo message of that satellite stays, as the stream
-    /// server of RTKLIB-EX keeps it. The stream server of RTKLIB-EX keeps it too; the
-    /// program `rnx2rtcm` clears it.
+    /// server of RTKLIB-EX keeps it; the RTKLIB-EX program `rnx2rtcm` clears it.
     pub fn set_ephemeris(&mut self, ephemeris: Ephemeris) {
         let satellite = ephemeris.satellite;
         let fnav = satellite.system() == System::Galileo && ephemeris.code & FNAV_CODE != 0;
