@@ -175,14 +175,13 @@
 //! finite in the states, their covariance, the satellite tracks, the solution or the time
 //! since the last epoch gives [`Error::NotFinite`] in place of its result, and the engine
 //! goes back to the state of before the call. C tests no value: a NaN phase gives a NaN bias
-//! in the bias update, whose offset adds it to every phase bias of the
-//! frequency, the filter and the copy of the states store NaN states, C prints a solution
-//! line with NaN values, and the single point solution of the next epoch starts from that
-//! position and fails. On data where every value is finite this guard adds no difference. The
-//! other known differences below still apply. A refused value can also be one that C does
-//! not keep. For example, the velocity solution of C gives no velocity for a nonfinite
-//! Doppler, and the Doppler slip test skips a NaN Doppler. C can then write its usual
-//! solution line.
+//! in the bias update, whose offset adds it to every phase bias of the frequency, the
+//! filter and the copy of the states store NaN states, C prints a solution line with NaN
+//! values, and the single point solution of the next epoch starts from that position and
+//! fails. On data where every value is finite this guard adds no difference. The other known
+//! differences below still apply. A refused value can also be one that C does not keep. For
+//! example, the velocity solution of C gives no velocity for a nonfinite Doppler, and the
+//! Doppler slip test skips a NaN Doppler. C can then write its usual solution line.
 //!
 //! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
 //! keeps the last two base epochs that it got and interpolates between the current one and the
