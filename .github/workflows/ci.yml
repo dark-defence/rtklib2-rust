@@ -1,12 +1,14 @@
 name: CI
 
 # Why: push of a task branch starts no run. CI runs on a pull request to main
-# (it tests merge of branch and main, refs/pull/N/merge), on main and by hand.
+# or dev (it tests merge of branch and its base, refs/pull/N/merge), on a push
+# to main or dev, and by hand. main holds the latest release, dev holds the
+# work for the next one.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   # Why: run on a branch with no pull request: gh workflow run CI --ref <branch>
   # (for example code that only Linux or Windows compiles). With fuzz_seconds
   # above 0 only jobs "audit" and "fuzz" run.
@@ -22,7 +24,7 @@ on:
         default: false
 
 # Why: newer push to a pull request cancels its older run. Every other run
-# (push to main, by hand) gets its own group (run id): never waits,
+# (push to main or dev, by hand) gets its own group (run id): never waits,
 # never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}

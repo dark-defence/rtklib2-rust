@@ -1,24 +1,26 @@
 //! Guard: files in Git hold no internal project text.
 //!
-//! The test walks fixed places of the workspace, reads each file and looks for words and
-//! ids that a user of the library has no use for, such as task keys, plan ids, role words
-//! and names of local rule files. Each hit prints as `path:line: rule match`. The words
-//! that the test searches for are data of the test, so this test leaves this file out.
+//! The test walks fixed places of the workspace (fixed files of the root and of
+//! `testdata`, and the folders `.github`, `guide` and `crates`), reads each file and
+//! looks for words and ids that a user of the library has no use for, such as task keys,
+//! plan ids, role words and names of local rule files. Each hit prints as
+//! `path:line: rule match`. The words that the test searches for are data of the test,
+//! so this test leaves this file out.
 //!
 //! No `git` call and no child process: the walk reads folders by `std::fs`; the file
 //! list is sorted by path. A missing fixed file fails the test.
 //!
-//! A second test has its own, wider file set (the root files, `.github`, `crates` and
-//! `testdata`, this file too) and three more rules. G10: no Cyrillic letter (U+0400 to
-//! U+052F) in a path or in the text of a file; a file is text when it is valid UTF-8,
-//! so binary logs are not read for this rule. G11: the word `Basic`, one or more spaces
-//! or tabs, then a run of 4 or more characters of A to Z, a to z, 0 to 9, `+`, `/`, `=`,
-//! is a hit, unless the run is the made-up user and password of the tests. G12: a
-//! password in the user part of a URL (after `://`, before the last `@`) is a hit,
-//! unless it is one of the made-up passwords of the tests. G11 and G12 also read a file
-//! that is not valid UTF-8. A G11 or G12 hit prints the length of the value, never the
-//! value. No rule reads the text of the fuzzer inputs under `testdata/fuzz`. The folders
-//! where the fuzz tool writes its output are not in Git and are skipped.
+//! A second test has its own, wider file set (the root files, `.github`, `guide`,
+//! `crates` and `testdata`, this file too) and three more rules. G10: no Cyrillic letter
+//! (U+0400 to U+052F) in a path or in the text of a file; a file is text when it is
+//! valid UTF-8, so binary logs are not read for this rule. G11: the word `Basic`, one or
+//! more spaces or tabs, then a run of 4 or more characters of A to Z, a to z, 0 to 9,
+//! `+`, `/`, `=`, is a hit, unless the run is the made-up user and password of the
+//! tests. G12: a password in the user part of a URL (after `://`, before the last `@`)
+//! is a hit, unless it is one of the made-up passwords of the tests. G11 and G12 also
+//! read a file that is not valid UTF-8. A G11 or G12 hit prints the length of the value,
+//! never the value. No rule reads the text of the fuzzer inputs under `testdata/fuzz`.
+//! The folders where the fuzz tool writes its output are not in Git and are skipped.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,6 +46,9 @@ const FIXED_FILES: [&str; 6] = [
 /// Folder that is scanned whole (every file).
 const ALL_FILES_DIR: &str = ".github";
 
+/// Folder of the user guide: Markdown pages, scanned whole.
+const GUIDE_DIR: &str = "guide";
+
 /// Root files that the wide walk always reads. A missing one fails the test.
 const WIDE_FIXED_FILES: [&str; 6] = [
     "README.md",
@@ -55,7 +60,7 @@ const WIDE_FIXED_FILES: [&str; 6] = [
 ];
 
 /// Folders that the wide walk reads whole.
-const WIDE_DIRS: [&str; 3] = [ALL_FILES_DIR, CRATES_DIR, "testdata"];
+const WIDE_DIRS: [&str; 4] = [ALL_FILES_DIR, GUIDE_DIR, CRATES_DIR, "testdata"];
 
 /// Folder of fuzzer inputs: bytes made by a tool, never read for text.
 const FUZZ_INPUT_DIR: &str = "testdata/fuzz";
@@ -96,7 +101,11 @@ fn listed_files(root: &Path, fixed: &[&str], dirs: &[Place]) -> Vec<String> {
 
 /// The files of rules G1 to G9. This file is left out.
 fn file_set(root: &Path) -> Vec<String> {
-    let dirs: [Place; 2] = [(ALL_FILES_DIR, keep_all), (CRATES_DIR, keep_sources)];
+    let dirs: [Place; 3] = [
+        (ALL_FILES_DIR, keep_all),
+        (GUIDE_DIR, keep_all),
+        (CRATES_DIR, keep_sources),
+    ];
     let mut out = listed_files(root, &FIXED_FILES, &dirs);
     out.retain(|rel| rel != GUARD_FILE);
     out
@@ -690,6 +699,7 @@ fn file_set_is_sorted_and_leaves_out_this_file() {
         "testdata/port-map/port-map.tsv",
         "testdata/coverage/floors.tsv",
         ".github/workflows/ci.yml",
+        "guide/library.md",
         "crates/rtklib2/Cargo.toml",
         "crates/rtklib2/tests/pipeline.rs",
     ] {
@@ -880,6 +890,7 @@ fn wide_file_set_reads_each_source() {
         ".gitignore",
         ".gitattributes",
         ".github/workflows/ci.yml",
+        "guide/library.md",
         "crates/rtklib2/Cargo.toml",
         "crates/rtklib2/tests/pipeline.rs",
         "crates/rtklib2/tests/public_text.rs",

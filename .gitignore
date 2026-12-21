@@ -19,9 +19,10 @@
 /docs/superpowers/
 .mcp.json
 
-# No Markdown files in the repository, except the README.
+# No Markdown files in the repository, except the README and the user guide.
 *.md
 !/README.md
+!/guide/*.md
 
 # Clone of the C reference source and programs built from it.
 /reference/

@@ -1,0 +1,185 @@
+# Use the library
+
+This guide is for version 0.1.0. The guide of each release stays on the branch
+`release/<version>` of the repository.
+
+Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
+[limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
+
+## Packages
+
+The release has five packages: four library packages and the program package
+`rtklib2-cli`. They are listed in dependency order.
+
+1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
+   point positioning (SPP) and float RTK.
+2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
+3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
+4. `rtklib2`: one public entry to the three libraries above.
+5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin` and `str2str`.
+
+The desktop program `rtklib2-gui` is not part of these packages and is not on crates.io.
+Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
+`rtklib2-formats`, and the whole `rtklib2-stream` crate as `rtklib2::stream`.
+
+## Add the library to a project
+
+When crates.io lists version 0.1.0 of the package (check the list of versions at
+<https://crates.io/crates/rtklib2/versions>), add it with this command.
+
+```sh
+cargo add rtklib2@0.1.0
+```
+
+Always give the version in the command. If the version is not listed, the command fails
+with an error and changes nothing. The same rule holds for the three other library
+packages.
+
+Without the registry, use a path dependency to a source checkout, or a git dependency on
+the repository. A git dependency in `Cargo.toml` looks like this.
+
+```toml
+rtklib2 = { git = "https://github.com/dark-defence/rtklib2-rust" }
+```
+
+Building the libraries and the program `rtklib2` needs Rust 1.89 or newer.
+
+## Use without the standard library
+
+The full library uses `std`. For `no_std` with `alloc`, use `rtklib2-core` directly.
+Turn off its default features and turn on the feature `libm`. The core does no file or
+network input or output. The other libraries need `std`.
+
+## First steps
+
+The crate documentation of `rtklib2` has examples that the build checks, and file
+examples that need your own input files. Open it with these commands.
+
+```sh
+cargo doc --locked --no-deps -p rtklib2 --open
+cargo doc --locked --no-deps -p rtklib2-core -p rtklib2-formats \
+  -p rtklib2-stream -p rtklib2
+```
+
+The second command builds all four documentation sets, so the links between them work.
+The source of the examples is in the module documentation of [the facade
+crate](../crates/rtklib2/src/lib.rs): see the sections "Start here", "Example" and "RTK
+example".
+
+A usual file run has these steps.
+
+1. Read the files with `rtklib2::rinex::read_obs_file` and
+   `rtklib2::rinex::read_nav_file`.
+2. For single point positioning, make one `rtklib2::spp::Spp` for the whole run and call
+   `Spp::solve` for each epoch. It keeps the last position as the start of the next
+   epoch.
+3. For relative positioning, make one `rtklib2::rtk::Rtk` for the whole run and call
+   `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
+   each rover epoch, and you give the base position as an ECEF position in metres.
+4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
+   RTKLIB, without velocity columns.
+
+Check every solve result. `Rtk::solve` can give these outcomes.
+
+- `Float`: a float solution.
+- `Dgps`: used when fewer than four satellites have a valid phase.
+- `Single`: only when the option `output_single` is on, and the relative step ends early
+  or its iteration fails. If the single point step was skipped, an earlier status and
+  earlier values can remain.
+- `Err`: the epoch has no solution. Skip that epoch and go on with the next one.
+
+Check both the result and the status that the solution returns.
+
+## What the libraries read and write
+
+RINEX files:
+
+- Read RINEX 2.00 to 2.99 and 3.00 to 3.05 observation and navigation files.
+- Write observation and navigation files for versions 2.10 to 2.12 and 3.00 to 3.05.
+  This depends on the constellation and the file kind. RINEX 2 has one navigation file
+  for each system: GPS, GLONASS, SBAS, and Galileo from 2.12; its QZSS, BeiDou and NavIC
+  files stay empty. RINEX 3 has a mixed file and one file for each system.
+
+Positioning:
+
+- Single point position from code, with optional RAIM checks, and velocity from Doppler.
+  The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
+  broadcast records can supply the positions of SBAS satellites. SBAS corrections are
+  not applied.
+- Forward relative positioning with a fixed base, static or kinematic, on one to three
+  frequencies. Options include base interpolation, cycle slip checks, a baseline length
+  constraint, an estimated ionosphere or the ionosphere-free combination, and a
+  troposphere model or estimation with gradients.
+
+Receiver data:
+
+- Observation and navigation input from UBX covers RXM-RAWX, RXM-RAW, RXM-SFRBX,
+  RXM-SFRB, NAV-SOL, NAV-TIMEGPS and TIM-TM2. The module `rtklib2::ubx` also decodes
+  other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, MON-VER,
+  MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS LNAV,
+  GLONASS, Galileo I/NAV, BeiDou D1 and D2, and SBAS type 9. Galileo F/NAV comes through
+  RTCM 1045, not through UBX.
+- RTCM 3 decoding and encoding cover different message sets.
+
+| Data | Decode | Encode |
+| --- | --- | --- |
+| Station | 1005, 1006, 1007, 1008, 1033, 1230 | Same six messages |
+| Ephemeris | 1019, 1020, 1042, 1044, 1045, 1046 | Same six messages |
+| Legacy observations | Measurements from 1002, 1004, 1010, 1012 | 1001 to 1004 for GPS and SBAS, 1009 to 1012 for GLONASS |
+| MSM observations | MSM4 to MSM7 for GPS, GLONASS, Galileo, SBAS, QZSS, BeiDou, NavIC | MSM1 to MSM7 for GPS, GLONASS, Galileo, QZSS, BeiDou |
+
+Messages 1001, 1003, 1009, 1011 and MSM1 to MSM3 are read for their headers only. Such a
+message can finish an epoch without adding measurements. The encoder has 55 message
+numbers. That count does not mean that all these messages can be decoded.
+
+Other protocol parts: NMEA GGA output (`rtklib2::nmea::gga`), time tag files
+(`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and receiver
+command files (`rtklib2::stream::command`).
+
+## Convert receiver logs
+
+`rtklib2::convert::scan::scan` reads the inputs and collects the header values.
+`rtklib2::convert::write::write_rinex` then writes the records. This is the two pass
+method of the command `convbin`. The inputs are repeatable: both passes read them. The
+library opens no receiver. See [convbin](convbin.md) for the program.
+
+## Streams and the stream server
+
+`rtklib2::stream` reads and writes byte streams: serial ports, files, standard input and
+output, TCP, UDP and NTRIP. Parse a stream path with
+`rtklib2::stream::path::parse_stream`. `rtklib2::stream::server::StreamServer` relays
+one input to up to four outputs. Each output can convert UBX or RTCM 3 to RTCM 3 with
+its own message list and station data. See [str2str](str2str.md) for the program and for
+the rules about queues, stop and file names, which hold for the library server too.
+
+## Live single point positioning
+
+`rtklib2::stream::session::UbxSppSession` takes u-blox bytes and computes live single
+point positions. It keeps a bounded navigation history for each satellite. When required
+history is missing, when storage is full and nothing can be removed safely, or when the
+live input is invalid, the calculation stops with a visible reason. Read
+`UbxSppSession::stopped`, and start a fresh `UbxSppSession` to go on. Ordinary
+positioning errors are separate from this stop.
+
+## Changes for code written against earlier source
+
+These changes break code that used the old names. There are no compatibility aliases.
+
+- The method `first_pseudorange` of `SatObs` is removed. Use
+  `SatObs::transmission_pseudorange`. It chooses the first available pseudorange in
+  slots 0 to 3, with the code selection that you give. Extra source slots do not fill a
+  missing primary positioning slot, unless you ask for the raw best code explicitly.
+- Selected public coordinate fields use the types `Geodetic`, `EcefPosition`,
+  `EcefVector` and `EnuVector` of `rtklib2::coord`. Use the checked constructors or
+  `from_raw`, and use explicit array access when you need it. Geodetic angles are
+  radians. Height and ECEF positions are metres. Vector units follow the function that
+  gave the vector. The types carry no datum and no reference epoch. Transform functions
+  do not check raw inputs.
+- `rtklib2::time::CalendarFields` separates raw transfer from checked dates and clock
+  fields. The checked constructor accepts real dates from 1970 to 2099 and a finite
+  second with `0 <= second < 60`. Raw algorithms and display functions can give values
+  outside these ranges. The type carries no time scale, so conversions stay explicit.
+
+See [limits and differences](differences.md) for what the library does not do and for
+the deliberate differences from RTKLIB-EX. See [fixed defects of C](fixed-c-defects.md)
+for the defects of the C code that are fixed.
