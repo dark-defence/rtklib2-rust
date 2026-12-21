@@ -1422,10 +1422,11 @@ fn local_spp_304_all() {
 }
 
 /// The bridge premises B0 to B3: what the live path uses (the decoder data of the log) and
-/// what the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the live
-/// code choice equals the code selection of the 3.04 reader on every epoch (premise B1 of
-/// `tests/convbin/mod.rs`). B2: the GLONASS health of the log survives the file (premise B2
-/// of `tests/convbin/mod.rs`). B3: the log has records of GLONASS, Galileo and BeiDou.
+/// what the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the
+/// live code choice equals the code selection of the 3.04 reader on every epoch (helper
+/// `same_code_choice` of `tests/convbin/mod.rs`). B2: the GLONASS health of the log survives
+/// the file (helper `glonass_health_kept` of `tests/convbin/mod.rs`). B3: the log has
+/// records of GLONASS, Galileo and BeiDou.
 #[test]
 #[ignore = "local data"]
 fn local_live_inputs_304() {

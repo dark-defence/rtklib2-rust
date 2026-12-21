@@ -248,8 +248,8 @@ fn sbas_log_line(message: &SbasMessage) -> String {
     )
 }
 
-/// Rules XB1 to XB4: the SBAS messages of the decoder against the C log of run u5 and the
-/// type 9 records against the `S` records of the u1 navigation file.
+/// Rules XB1 to XB3 and XB5: the SBAS messages of the decoder against the C log of run
+/// u5 and the type 9 records against the `S` records of the u1 navigation file.
 ///
 /// - XB1: no message is bad (no CRC failure), the C log has 482 lines and the decoder
 ///   gives 482 SBAS messages.
@@ -258,8 +258,8 @@ fn sbas_log_line(message: &SbasMessage) -> String {
 /// - XB3: `SbasNav` over the messages in order gives 4 records and the file has 4 `S`
 ///   records; record k equals `S` record k (`convbin::assert_sbas_record`). C writes a
 ///   record for each new type 9 message, in order.
-/// - XB4: the public log has no SBAS message whose CRC fails (XB1) and only the PRN 129
-///   and 137, so the CRC branch and a PRN with no satellite have no check here.
+/// - Not checked: the public log has no SBAS message whose CRC fails (XB1) and only the
+///   PRN 129 and 137, so the CRC branch and a PRN with no satellite have no check here.
 /// - XB5: first type 9 (PRN 137, line 120 of `ubx_20080526.sbs`) keeps ECEF position
 ///   bits through `SbasNav` and propagation at `t0`. Signed counts at message bits 39,
 ///   69, 99 (widths 30, 30, 25): -431804239, 302042860, -2867. C scales them by 0.08,
