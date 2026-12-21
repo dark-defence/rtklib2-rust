@@ -263,14 +263,14 @@ fn nav_timegps_frame() -> Vec<u8> {
     Frame::new(0x01, 0x20, payload).unwrap().to_bytes()
 }
 
-/// Known difference KD-UD1 of `rtklib2_formats::ubx::decoder`: a NAV-TIMEGPS frame with a
-/// valid time ends the wait of the SFRBX frames before it. RTKLIB-EX decodes each SFRBX
-/// frame at once with the time of its receiver state; here the first event comes out with
-/// the NAV frame. Expected values follow the rule of rtklib2. The log is built by this test,
-/// not recorded: SFRBX, NAV-TIMEGPS, SFRBX, RAWX. Both SFRBX frames give an event and
-/// both come before the first epoch, so the oracle and the decoder count 2 events before
-/// the first epoch (an oracle that counts them at the first time would count 1). The
-/// time of the NAV frame is 100000 ms * 1e-3 = 100 s of week 2000.
+/// Known difference KD-UD1 of `rtklib2_formats::ubx::decoder`: a NAV-TIMEGPS frame with
+/// a valid time ends the wait of the SFRBX frames before it. RTKLIB-EX decodes each
+/// SFRBX frame at once with the time of its receiver state; here the first event comes
+/// out with the NAV frame. Expected values follow the rule of rtklib2. The log is built
+/// by this test, not recorded: SFRBX, NAV-TIMEGPS, SFRBX, RAWX. Both SFRBX frames give
+/// an event and both come before the first epoch, so the oracle and the decoder count 2
+/// events before the first epoch (an oracle that counts them at the first time would
+/// count 1). The time of the NAV frame is 100000 ms * 1e-3 = 100 s of week 2000.
 #[test]
 fn a_nav_time_frame_ends_the_wait_like_the_oracle() {
     let mut bytes = ion_frame(5, 11, 0);

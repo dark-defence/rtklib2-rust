@@ -841,10 +841,10 @@ fn conversion_tick_cycles_use_initial_tick_and_signed_wrapping_difference() {
     assert_eq!(output.len(), 1);
 }
 
-/// Known difference KD-RC5 of `rtklib2_formats::rtcm3::Rtcm3Decoder`: a message that needs
-/// the time gives an error while the decoder has no time, where RTKLIB-EX takes the clock
-/// of the computer; the converter supplies the time at its first actual use. Expected
-/// values for the decoder errors follow the rule of rtklib2.
+/// Known difference KD-RC5 of `rtklib2_formats::rtcm3::Rtcm3Decoder`: a message that
+/// needs the time gives an error while the decoder has no time, where RTKLIB-EX takes
+/// the clock of the computer; the converter supplies the time at its first actual
+/// use. Expected values for the decoder errors follow the rule of rtklib2.
 #[test]
 fn conversion_time_fallback_is_lazy() {
     let input = common::read_bytes("rtcm/convert_cycle_blocks.rtcm3");
@@ -903,10 +903,10 @@ fn conversion_time_fallback_is_lazy() {
 
 /// An encoding failure gives an error with the frames written before it: known
 /// difference KD-CV2 of `rtklib2_formats::rtcm3` (RTKLIB-EX skips a failed write with
-/// no message). The failure is a legacy ambiguity outside the 32-bit integer, which is
-/// KD-RW10 of `rtklib2_formats::rtcm3::Rtcm3Encoder` (RTKLIB-EX casts it with an
-/// undefined result). The frames before the failure equal the stored C bytes; the counters
-/// follow the rule of rtklib2.
+/// no message). The failure is a legacy ambiguity outside the 32-bit integer, which
+/// is KD-RW10 of `rtklib2_formats::rtcm3::Rtcm3Encoder` (RTKLIB-EX casts it with an
+/// undefined result). The frames before the failure equal the stored C bytes; the
+/// counters follow the rule of rtklib2.
 #[test]
 fn conversion_prefix_and_failure_accounting() {
     // RXM-RAW interface fields: one GPS record with ambiguity outside C legacy int.
@@ -1021,9 +1021,10 @@ fn conversion_cursor_edges_and_previous_cyclic_satellite() {
     );
 }
 
-/// Known difference KD-RW9 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: the expected frame is
-/// the stored C frame with cell 64 inserted (RTKLIB-EX skips it). Expected values follow
-/// the rule of rtklib2 for that cell; the split and the sync flags are made-up data.
+/// Known difference KD-RW9 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: the expected
+/// frame is the stored C frame with cell 64 inserted (RTKLIB-EX skips it). Expected
+/// values follow the rule of rtklib2 for that cell; the split and the sync flags are
+/// made-up data.
 #[test]
 fn conversion_complete_split_and_outer_sync() {
     let input = common::read_bytes("rtcm/convert_cells64_history.rtcm3");
@@ -1180,10 +1181,10 @@ fn msm_completion(number: u16, gpst_ms: u32, short_body: bool) -> Rtcm3Frame {
     frames(&value).remove(0)
 }
 
-/// Known difference KD-RW9 of `rtklib2_formats::rtcm3::Rtcm3Encoder` for the 64 cells in
-/// the dense frame and in both split pieces: RTKLIB-EX skips cell 64. The other asserts
-/// (times, lock codes, record history) are made-up data with no C value; their expected
-/// values follow the rule of rtklib2.
+/// Known difference KD-RW9 of `rtklib2_formats::rtcm3::Rtcm3Encoder` for the 64 cells
+/// in the dense frame and in both split pieces: RTKLIB-EX skips cell 64. The other
+/// asserts (times, lock codes, record history) are made-up data with no C value;
+/// their expected values follow the rule of rtklib2.
 #[test]
 fn conversion_current_header_time_keeps_record_history() {
     // Dynamic public source selection. No result or clock comes from expected output.
