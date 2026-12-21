@@ -2,17 +2,15 @@
 
 //! Observation types of a RINEX header, as values.
 //!
-//! A type is a kind (`C`, `L`, `D`, `S`) and a signal. C keeps the type as text in
-//! `tobs` and looks the kind letter up in `obscodes` (`CLDS`, `src/rinex.c:139`). Its
-//! writer has a `switch` on the first letter with the cases `C`, `P`, `L`, `D` and `S`
-//! and no default (`src/rinex.c:2553-2570`), so a text of another letter writes no
-//! field. Here a type that the writer cannot write cannot be built (known difference
-//! KD-O3 of [`write_obs`](super::write_obs)).
+//! A type is a kind (`C`, `L`, `D`, `S`) and a signal. RTKLIB-EX keeps the type as text,
+//! and its writer writes no field for a text with a first letter other than `C`, `P`,
+//! `L`, `D` and `S`. Here a type that the writer cannot write cannot be built (known
+//! difference KD-O3 of [`write_obs`](super::write_obs)).
 //!
 //! * [`ObservationType`]: RINEX 3 type, kind and RINEX 3.04 code (`C1C`).
 //! * [`ObservationTypeV2`]: RINEX 2 name (`C1`, `P2`, `LA`). A name is no pair of kind
 //!   and code: the one list of a RINEX 2 header serves every system (`P1` is `1W` of
-//!   GPS and `1P` of GLONASS, `src/rinex.c:270-273`).
+//!   GPS and `1P` of GLONASS).
 
 use alloc::format;
 use alloc::string::ToString;
@@ -23,7 +21,7 @@ use rtklib2_core::signal::Code;
 
 use crate::Error;
 
-/// What an observation type measures. C: letters of `obscodes`, `src/rinex.c:139`.
+/// What an observation type measures.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObservationKind {
@@ -38,7 +36,7 @@ pub enum ObservationKind {
 }
 
 impl ObservationKind {
-    /// The kinds in the C order of types and of bits (`type_str`, `src/convrnx.c:397`).
+    /// The kinds in the order of the types of a header: pseudorange, phase, Doppler, strength.
     pub(crate) const ALL: [ObservationKind; 4] = [
         ObservationKind::Pseudorange,
         ObservationKind::Phase,
@@ -56,9 +54,9 @@ impl ObservationKind {
         }
     }
 
-    /// The kind of a type letter. `C` and `P` are pseudoranges
-    /// (`src/rinex.c:2554-2555`). Any other letter gives `None` (the reader gives no
-    /// value for it, a difference from C, see [`read_obs`](super::read_obs)).
+    /// The kind of a type letter. `C` and `P` are pseudoranges. Any other letter gives
+    /// `None` (the reader gives no value for it, a difference from RTKLIB-EX, see
+    /// [`read_obs`](super::read_obs)).
     pub(crate) fn from_letter(letter: u8) -> Option<ObservationKind> {
         match letter {
             b'C' | b'P' => Some(ObservationKind::Pseudorange),
@@ -73,7 +71,7 @@ impl ObservationKind {
 /// A RINEX 3 observation type: a kind and a signal code, text `C1C` or `L2W`.
 ///
 /// Build it with [`ObservationType::new`] or parse its text. The text of a RINEX 3 type
-/// is the kind letter and a RINEX 3.04 code (C `obs2code`, `src/rtkcmn.c:589-598`).
+/// is the kind letter and a RINEX 3.04 code.
 ///
 /// ```
 /// use rtklib2_formats::rinex::{ObservationKind, ObservationType};
@@ -137,7 +135,7 @@ impl fmt::Display for ObservationType {
 /// A RINEX 2 observation name, text `C1`, `P2` or `LA`.
 ///
 /// The name is a kind letter (`C`, `P`, `L`, `D`, `S`) and a band digit `1` to `9` or a
-/// letter `A` to `D` (names of RINEX 2.12, `src/rinex.c:2407-2420`).
+/// letter `A` to `D` (names of RINEX 2.12).
 ///
 /// ```
 /// use rtklib2_formats::rinex::{ObservationKind, ObservationTypeV2};
@@ -213,11 +211,11 @@ impl fmt::Display for ObservationTypeV2 {
 mod tests {
     use super::*;
 
-    // Expected values come from the C source: `type_str` (`src/convrnx.c:397`),
-    // `obscodes` (`src/rinex.c:139`, `src/rtkcmn.c:259-268`) and the writer `switch`
-    // (`src/rinex.c:2553-2570`). C has no function that parses a type text.
+    // Expected values come from the RTKLIB-EX source (read): the order of the kinds, the
+    // table of signal codes and the letters that its writer writes. RTKLIB-EX has no
+    // function that parses a type text.
 
-    /// `src/rtkcmn.c:259-268`: the 70 codes, entries 1 to 70 of `obscodes`.
+    /// The 70 signal codes of the RTKLIB-EX code table.
     const OBSCODES: [&str; 70] = [
         "1C", "1P", "1W", "1Y", "1M", "1N", "1S", "1L", "1E", "1A", "1B", "1X", "1Z", "2C", "2D",
         "2S", "2L", "2X", "2P", "2W", "2Y", "2M", "2N", "5I", "5Q", "5X", "7I", "7Q", "7X", "6A",
@@ -322,7 +320,7 @@ mod tests {
         }
     }
 
-    /// C `%6s` right-aligns a name in 6 columns (`src/rinex.c:2104`).
+    /// A name is right-aligned in 6 columns when the width is 6.
     #[test]
     fn display_honours_width() {
         let name: ObservationTypeV2 = "C1".parse().unwrap();
