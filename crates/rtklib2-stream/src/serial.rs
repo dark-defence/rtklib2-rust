@@ -3,7 +3,7 @@
 //! Settings are the baud rate, the frame (data bits, parity, stop bits), the flow
 //! control and the read timeout. The default frame is the UART frame of u-blox
 //! receivers: 8 data bits, no parity, 1 stop bit, no flow control. The port text of
-//! C `openserial` (`port:brate:bsize:parity:stopb:fctr`) is parsed by
+//! RTKLIB-EX (`port:brate:bsize:parity:stopb:fctr`) is parsed by
 //! [`crate::path::parse_stream`].
 
 use std::path::PathBuf;
@@ -18,8 +18,8 @@ use crate::read_result::map_read_result;
 ///
 /// # Errors
 ///
-/// [`Error::InvalidSerialSetting`] for a value outside 5 to 8 (C on Windows takes them
-/// from `BuildCommDCB`, `src/stream.c` lines 424-425).
+/// [`Error::InvalidSerialSetting`] for a value outside 5 to 8 (RTKLIB-EX on Windows
+/// takes them from `BuildCommDCB`).
 pub(crate) fn char_size(data_bits: u8) -> Result<CharSize, Error> {
     match data_bits {
         5 => Ok(CharSize::Bits5),
@@ -37,8 +37,7 @@ pub(crate) fn char_size(data_bits: u8) -> Result<CharSize, Error> {
 ///
 /// # Errors
 ///
-/// [`Error::InvalidSerialSetting`] for a value other than 1 or 2 (`src/stream.c`
-/// line 482).
+/// [`Error::InvalidSerialSetting`] for a value other than 1 or 2.
 pub(crate) fn stop_bits(stop_bits: u8) -> Result<StopBits, Error> {
     match stop_bits {
         1 => Ok(StopBits::One),
@@ -57,10 +56,10 @@ const DEFAULT_BAUD_RATE: u32 = 38_400;
 /// Text of the end-of-file error of [`SerialPort::read`].
 const EOF_TEXT: &str = "end of file on the serial port";
 
-/// Default data bits per character (`bsize=8`, `src/stream.c` line 349).
+/// Default data bits per character (RTKLIB-EX value).
 const DEFAULT_DATA_BITS: u8 = 8;
 
-/// Default number of stop bits (`stopb=1`, `src/stream.c` line 349).
+/// Default number of stop bits (RTKLIB-EX value).
 const DEFAULT_STOP_BITS: u8 = 1;
 
 /// Default read timeout. This is a start value that is not tested on a receiver.
@@ -86,7 +85,7 @@ pub enum FlowControl {
     /// No flow control.
     #[default]
     None,
-    /// Hardware flow control with RTS and CTS (`rts` in the C port text).
+    /// Hardware flow control with RTS and CTS (`rts` in the port text).
     RtsCts,
 }
 
@@ -149,9 +148,8 @@ pub fn available_ports() -> Result<Vec<String>, Error> {
 }
 
 /// The texts of a `serial2` listing, sorted. Kind `NotFound` is a missing device
-/// folder (serial2 0.2.39 reads it with `read_dir`: `src/sys/unix/linux/mod.rs` line
-/// 47, `src/sys/unix/apple.rs` line 38; on Windows it gives an empty list itself,
-/// `src/sys/windows/mod.rs` lines 676-683): an empty list. Every other error stays.
+/// folder (serial2 0.2.39 reads it with `read_dir` on Linux and Apple systems; on
+/// Windows it gives an empty list itself): an empty list. Every other error stays.
 fn port_list(listing: std::io::Result<Vec<PathBuf>>) -> Result<Vec<String>, Error> {
     let paths = match listing {
         Ok(paths) => paths,
@@ -268,13 +266,13 @@ impl SerialPort {
 
     /// Writes all of `bytes`. Writing 0 bytes is `Ok`.
     ///
-    /// The write has a timeout of 3 s (serial2 0.2.39, `src/sys/mod.rs` line 13).
+    /// The write has a timeout of 3 s (serial2 0.2.39).
     ///
     /// # Errors
     ///
     /// Returns [`Error::Io`] when the write fails. A part of the bytes may have been
-    /// sent already (serial2 0.2.39, `src/serial_port.rs` line 225). After an error
-    /// the port is gone, as for [`SerialPort::read`].
+    /// sent already (serial2 0.2.39). After an error the port is gone, as for
+    /// [`SerialPort::read`].
     pub fn write_all(&self, bytes: &[u8]) -> Result<(), Error> {
         Ok(self.inner.write_all(bytes)?)
     }
@@ -324,8 +322,8 @@ mod tests {
     }
 
     // Own check of the guard in `open`: it runs before the port is opened, so the
-    // path does not matter. Values: 5 to 8 data bits (`src/stream.c` lines 424-425),
-    // 1 or 2 stop bits (line 482).
+    // path does not matter. Values: 5 to 8 data bits, 1 or 2 stop bits (RTKLIB-EX
+    // values, source read).
     #[test]
     fn open_rejects_bad_frame_values() {
         for (data_bits, stop_bits) in [(4, 1), (9, 1), (8, 0), (8, 3)] {
@@ -378,8 +376,8 @@ mod tests {
     }
 
     // No device folder means no ports, not an error. serial2 0.2.39 reads the folder
-    // with `read_dir` (`src/sys/unix/linux/mod.rs` line 47), and a missing folder is
-    // `ENOENT`, kind `NotFound` (Rust std). Other kinds stay errors.
+    // with `read_dir` on Linux, and a missing folder is `ENOENT`, kind `NotFound`
+    // (Rust std). Other kinds stay errors.
     #[test]
     fn missing_device_folder_is_an_empty_list() {
         let missing = Err(std::io::Error::from(std::io::ErrorKind::NotFound));
