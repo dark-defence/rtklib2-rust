@@ -114,7 +114,7 @@ pub(super) fn slot_flag(
 /// The slots that the slip tests read for a satellite of `system`, in ascending order: the
 /// used frequencies, and with the ionosphere-free combination also its second slot
 /// ([`iono_free_slot`]). With one frequency that slot is not below the used ones, and
-/// RTKLIB-EX never tests it. Known difference
+/// RTKLIB-EX never tests it, so the slot is not read in that case. Known difference
 /// KD-RK5 of the module documentation of `rtklib2_core::rtk`.
 pub(super) fn slip_slots(
     options: &RtkOptions,
