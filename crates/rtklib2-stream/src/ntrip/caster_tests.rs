@@ -385,8 +385,8 @@ fn ntripc_literal_table_date_and_authentication() {
 // where RTKLIB-EX keeps a client after a short reply. Rules of rtklib2. The state
 // `Waiting` right after a close is known difference KD-CAS4 of
 // `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the TCP server at the
-// start of each call, before it handles the clients, so after the close it still
-// shows the state 2 for at least one more call.
+// start of each call, before it handles the clients, so it shows the state 2 right
+// after the close and after its next call.
 #[test]
 fn ntripc_request_timeout_and_slots() {
     for reason in 0..5 {
@@ -541,8 +541,8 @@ fn ntripc_bounded_reply_and_data() {
 
 // The last assert, the state `Waiting` right after the last client failed, is known
 // difference KD-CAS4 of `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the
-// TCP server at the start of each call, before it handles the clients, so it still
-// shows the state 2 for at least one more call. Rule of rtklib2.
+// TCP server at the start of each call, before it handles the clients, so it shows
+// the state 2 right after the close and after its next call. Rule of rtklib2.
 #[test]
 fn ntripc_read_contract_and_return_tail() {
     let mut state = state();
@@ -703,7 +703,8 @@ fn ntripc_protocol_first_authorization_nul_and_absolute_url() {
 }
 
 // After a failed accept the state is `Error` and `read` and `write` give `Err`;
-// RTKLIB-EX gives the state 0 and reads and writes nothing more.
+// RTKLIB-EX shows the state 0 from its next call, with no client, and reads and
+// writes nothing more.
 #[test]
 fn ntripc_credentials_hidden_and_accept_failure_is_permanent() {
     let (mut path, options) = settings();

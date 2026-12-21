@@ -16,7 +16,7 @@
 //! - KD-S3: standard input. RTKLIB-EX on Windows reads nothing. The port reads it on
 //!   every platform. At the end of input the port state is `Closed` and `message()` is
 //!   `end of input`; RTKLIB-EX keeps the state 2 and reads 0 bytes.
-//! - KD-S4: the end of a file. RTKLIB-EX sets the message `end`; the port
+//! - KD-S4: the end of a plain file. RTKLIB-EX sets the message `end`; the port
 //!   message is `end of file`. RTKLIB-EX sets it in the read that gives the last bytes
 //!   when they are fewer than asked; the port sets it in the first read that gives 0
 //!   bytes. In both the message stays and no byte that is added to the file later is
@@ -24,7 +24,9 @@
 //!   end-of-file indicator: no clearing call, no new open; the seek that it makes runs
 //!   only with a time tag file. By the C standard (C11 7.21.7.1, 7.21.8.1) and the
 //!   macOS page `getc(3)` a read with the indicator set gives no byte. Not checked by a
-//!   run of C: a C library that does not keep the indicator reads the added bytes.
+//!   run of C: a C library that does not keep the indicator reads the added bytes. A
+//!   replay (`::T`) gives the same two messages at its end; the other rules of that
+//!   end are KD-S14.
 //! - KD-S5: the length of the message. RTKLIB-EX cuts it at 1023 bytes. The port keeps
 //!   the whole text.
 //! - KD-S6: a long serial port text. RTKLIB-EX copies the text before the first `:`
