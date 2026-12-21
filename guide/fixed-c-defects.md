@@ -30,7 +30,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
-Solution and text formats (5); RINEX (7); RTCM 3 (17); UBX (11); Converter (5); Streams
+Solution and text formats (5); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (5).
 
 ## Time and coordinates
@@ -454,14 +454,38 @@ and stream server (9); NTRIP (5); Programs (5).
   columns. The flag digits and every later field of the line start one column late: a
   reader of fixed columns takes the loss of lock flag from a digit of the value and
   cuts one digit from each later value.
-- rtklib2 does: Prints such a remainder as `-999999999.999`, the most negative value of
-  the F14.3 field (RINEX 3.05 section 6.7 and Table A3; RINEX 2.11 Table A2). The field
-  keeps 14 columns and reads back within 0.001 of the remainder. The flags stay as
-  given: both standards also ask to set the loss of lock flag (bit 0 in RINEX 3.05) for
-  a clipped phase; rtklib2 does not, as the clip moves the value by less than one cycle.
-- Effect: Only a remainder in a window 0.0005 wide above -1e9 changes; in practice a
-  carrier phase in cycles. Not measured on real data: no stored file of the tests holds
-  such a value.
+- rtklib2 does: Prints a value from -1e9 to -999999999.9995 as `-999999999.999`, the
+  most negative value of the F14.3 field (RINEX 3.05 section 6.7 and Table A3; RINEX
+  2.11 Table A2). The field keeps 14 columns and reads back within 0.001 of the value.
+  The flags stay as given: both standards also ask to set the loss of lock flag (bit 0
+  in RINEX 3.05) for a clipped phase; rtklib2 does not, as the clip moves the value by
+  less than one cycle.
+- Effect: Only a value from -1e9 to -999999999.9995 changes here (values below -1e9:
+  row KD-O10); in practice a carrier phase in cycles. Not measured on real data: no
+  stored file of the tests holds such a value.
+
+### KD-O10
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsf`, lines 2359-2370; function
+  `outrnxobsb`, lines 2559, 2565, 2568, 2569.
+- C does: C writes each observation value as the remainder of the value by 1e9. A value
+  of 1e9 or more in size loses whole multiples of 1e9 with no loss of lock mark, also a
+  positive value up to 9999999999.999 that fits the F14.3 field. A reader sees a jump
+  of 1e9 cycles with no mark where the value crosses a multiple of 1e9, and a value
+  within 0.0005 of a nonzero multiple of 1e9 prints `0.000` or `-0.000` and reads back
+  as missing.
+- rtklib2 does: A value that fits F14.3 (from -999999999.999 to 9999999999.999) is
+  written as it is; one unit past a bound is written as the bound. A carrier phase
+  below -1e9 or from 1e10 is written as its remainder by 1e9, from 0.001 to
+  1000000000.000, with bit 0 of the loss of lock indicator set in that epoch (RINEX
+  2.11 Table A2; RINEX 3.05 section 6.7). A pseudorange, Doppler or signal strength out
+  of that range is written as missing. NaN and infinity print `NaN` as before.
+- Effect: Only values of 1e9 or more in size change. A reader resets the ambiguity of a
+  phase in each marked epoch. Not measured on real data: no stored file of the tests
+  holds such a value.
 
 ## RTCM 3
 
