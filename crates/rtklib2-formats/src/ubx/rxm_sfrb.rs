@@ -2,33 +2,32 @@
 
 //! UBX-RXM-SFRB of u-blox 6 receivers: one subframe buffer of a GPS or SBAS satellite.
 //!
-//! The message is not in UBX-22008968 R01. The layout is the one that C reads
-//! (`decode_rxmsfrb`, `src/rcv/ublox.c:1277-1312` at the reference commit). The id and the
-//! name come from C (`ID_RXMSFRB`, `src/rcv/ublox.c:91`; comment `src/rcv/ublox.c:1276`).
+//! The message is not in UBX-22008968 R01. The layout is the one that RTKLIB-EX
+//! reads. The id and the name are those of RTKLIB-EX.
 //!
-//! # Layout (C offsets, little-endian)
+//! # Layout (little-endian)
 //!
-//! `chn` U1 at 0 (C does not read it), `svid` U1 at 1 (the PRN), then 10 words `dwrd` U4
+//! `chn` U1 at 0 (not read), `svid` U1 at 1 (the PRN), then 10 words `dwrd` U4
 //! at 2, 6, ..., 38. The payload has 42 bytes.
 //!
 //! # Rules
 //!
-//! - A GPS satellite (PRN 1 to 32): each word holds 24 data bits in its low 24 bits, C
-//!   keeps only these (`setbitu(buff,24*i,24,U4(p))`, `src/rcv/ublox.c:1298`).
+//! - A GPS satellite (PRN 1 to 32): each word holds 24 data bits in its low 24 bits, and
+//!   only these are kept.
 //!   [`RxmSfrb::sfrbx`] gives the message as an [`Sfrbx`] with
 //!   `(word & 0x00FF_FFFF) << 6`: the layout of an RXM-SFRBX word without its 6 parity
 //!   bits. The one owner of the subframe rules is
 //!   [`SfrbxDecoder`](super::sfrbx::SfrbxDecoder); this module has none.
-//! - An SBAS satellite (PRN 120 and above, `src/rcv/ublox.c:1291`): C decodes the message
-//!   (`sbsdecodemsg`, `src/rcv/ublox.c:1306-1309`); [`RxmSfrb::sbas_message`] gives it.
-//! - A PRN with no satellite is an error in C (`src/rcv/ublox.c:1293-1296`).
-//!   [`RxmSfrb::satellite`] gives `None`.
+//! - An SBAS satellite (PRN 120 and above): [`RxmSfrb::sbas_message`] gives the SBAS
+//!   message.
+//! - A PRN with no satellite is an error in RTKLIB-EX. [`RxmSfrb::satellite`] gives
+//!   `None`.
 //!
 //! # Known differences from C
 //!
 //! - KD-U6-2. A payload below 42 bytes is an error ([`Error::Ubx`]; the decoder counts it
-//!   in `bad_messages`). C tests `raw->len<42` (`src/rcv/ublox.c:1286`), where `raw->len`
-//!   is the payload plus 8, so it accepts a payload from 34 bytes and reads past it. A
+//!   in `bad_messages`). C tests a length of 42 against the payload plus 8 bytes of
+//!   the frame, so it accepts a payload from 34 bytes and reads past it. A
 //!   longer payload is accepted; the bytes after the words are ignored.
 //!
 //! ```
@@ -58,29 +57,29 @@ use rtklib2_core::time::Time;
 /// Class of UBX-RXM (3.17).
 const CLASS_RXM: u8 = 0x02;
 
-/// Id of UBX-RXM-SFRB. C: `ID_RXMSFRB 0x0211`, `src/rcv/ublox.c:91`.
+/// Id of UBX-RXM-SFRB.
 const ID_RXM_SFRB: u8 = 0x11;
 
-/// Byte offset of `svid`: C `U1(p+1)` (`src/rcv/ublox.c:1290`).
+/// Byte offset of `svid`.
 const SVID_AT: usize = 1;
 
-/// Byte offset of the first word: C `p+=2` (`src/rcv/ublox.c:1298`).
+/// Byte offset of the first word.
 const WORDS_AT: usize = 2;
 
 /// Size of one word (U4).
 const WORD_LEN: usize = 4;
 
-/// Number of words of a subframe: C `i<10` (`src/rcv/ublox.c:1298`).
+/// Number of words of a subframe.
 const WORD_COUNT: usize = 10;
 
 /// Size of the payload: `chn`, `svid` and 10 words.
 const PAYLOAD_LEN: usize = WORDS_AT + WORD_COUNT * WORD_LEN;
 
-/// Bits of a word that C keeps: `setbitu(buff,24*i,24,U4(p))`, `src/rcv/ublox.c:1298`.
+/// Bits of a word that are kept.
 const WORD_DATA_BITS: u32 = 24;
 
 /// Parity bits at the low end of a word of RXM-SFRBX, which `GpsLnav::push` drops
-/// (`src/rcv/ublox.c:892-924`; the words of an RXM-SFRB message have none).
+/// (the words of an RXM-SFRB message have none).
 const WORD_PARITY_BITS: u32 = 6;
 
 /// UBX-RXM-SFRB: the PRN and the ten words of one subframe buffer.
@@ -113,24 +112,22 @@ impl Message for RxmSfrb {
 }
 
 impl RxmSfrb {
-    /// The satellite of the PRN: SBAS from PRN 120, else GPS (`src/rcv/ublox.c:1291`).
-    /// `None` when C finds no satellite number (`src/rcv/ublox.c:1293-1296`).
+    /// The satellite of the PRN: SBAS from PRN 120, else GPS.
+    /// `None` when the PRN has no satellite number.
     pub fn satellite(&self) -> Option<Satellite> {
         rxm_satellite(self.prn)
     }
 
-    /// The SBAS message of an SBAS PRN with the time of reception `time` (C `raw->time`):
-    /// C `sbsdecodemsg(raw->time,prn,words,&raw->sbsmsg)` (`src/rcv/ublox.c:1307-1309`). C
-    /// reads 10 words; the message uses the first 8 (`src/sbas.c:916-923`). `None` when
-    /// the CRC does not match (C returns 0). The caller checks [`RxmSfrb::satellite`].
+    /// The SBAS message of an SBAS PRN with the time of reception `time`. The payload has
+    /// 10 words; the message uses the first 8. `None` when
+    /// the CRC does not match. The caller checks [`RxmSfrb::satellite`].
     pub fn sbas_message(&self, time: Time) -> Option<SbasMessage> {
         let words: &[u32; MESSAGE_WORDS] = self.words.first_chunk()?;
         SbasMessage::from_words(time, self.prn, words)
     }
 
     /// The message as an RXM-SFRBX message of a GPS satellite (`gnssId` 0, `sigId` 0): the
-    /// words keep their low 24 bits, moved above 6 zero parity bits. C keeps the low 24
-    /// bits of each word (`src/rcv/ublox.c:1298`). The result is meant for a GPS PRN; the
+    /// words keep their low 24 bits, moved above 6 zero parity bits. The result is meant for a GPS PRN; the
     /// caller checks [`RxmSfrb::satellite`].
     pub fn sfrbx(&self) -> Sfrbx {
         let data_mask = (1_u32 << WORD_DATA_BITS) - 1;
@@ -156,8 +153,8 @@ pub(crate) mod tests {
     use super::*;
     use rtklib2_core::sat::System;
 
-    // Sources of the expected values: the C lines of `decode_rxmsfrb` that each test names
-    // (`src/rcv/ublox.c:1277-1312` at the reference commit), worked by hand.
+    // Sources of the expected values: the layout of the module documentation, read from
+    // the RTKLIB-EX source, worked by hand.
 
     pub(crate) fn payload(chn: u8, prn: u8, words: [u32; WORD_COUNT]) -> Vec<u8> {
         let mut bytes = vec![chn, prn];
@@ -180,7 +177,7 @@ pub(crate) mod tests {
         0xabcd_ef01,
     ];
 
-    /// Every field has its C offset (`src/rcv/ublox.c:1290`, `1298`): `chn` at 0 is not
+    /// Every field is read at its offset: `chn` at 0 is not
     /// read, `svid` at 1, the words from 2. Bytes written one by one here.
     #[test]
     fn fields_are_read_at_the_c_offsets() {
@@ -199,8 +196,7 @@ pub(crate) mod tests {
         assert!(Frame::poll(0x02, 0x10).decode::<RxmSfrb>().is_none());
     }
 
-    /// The words of the `Sfrbx` are `(w & 0x00FFFFFF) << 6` (`src/rcv/ublox.c:1298`: the
-    /// low 24 bits). By hand, per word:
+    /// The words of the `Sfrbx` are `(w & 0x00FFFFFF) << 6` (the low 24 bits). By hand, per word:
     ///   0x00000001 gives 0x00000040; 0x00000100 gives 0x00004000;
     ///   0x00010000 gives 0x00400000; 0x01000000 has no low bits, 0;
     ///   0xFFFFFFFF gives 0x00FFFFFF << 6 = 0x3FFFFFC0; 0xFF000000 gives 0;
@@ -236,7 +232,7 @@ pub(crate) mod tests {
     }
 
     /// The 10 words of the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx`
-    /// (PRN 129); line 1 of the C log `testdata/reference/ubx_20080526.sbs` is its message.
+    /// (PRN 129); line 1 of the stored RTKLIB-EX log `testdata/reference/ubx_20080526.sbs` is its message.
     pub(crate) const SBAS_FRAME_WORDS: [u32; WORD_COUNT] = [
         0x5309_9FFD,
         0xFFDF_FDFF,
@@ -250,9 +246,9 @@ pub(crate) mod tests {
         0x0010_1177,
     ];
 
-    /// An SBAS frame gives the message (`src/rcv/ublox.c:1306-1309`). Source of the words:
+    /// An SBAS frame gives the message. Source of the words:
     /// the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` and line 1 of
-    /// the C log `testdata/reference/ubx_20080526.sbs`: week 1481, time of week 107965,
+    /// the stored RTKLIB-EX log `testdata/reference/ubx_20080526.sbs`: week 1481, time of week 107965,
     /// PRN 129, the bytes start with 0x53.
     #[test]
     fn sbas_words_give_the_message() {
@@ -267,7 +263,7 @@ pub(crate) mod tests {
         assert_eq!(message.sbas_message(time), None);
     }
 
-    /// PRN rule of `src/rcv/ublox.c:1291-1296`: SBAS from 120 (PRN 120 to 158), else GPS
+    /// PRN rule: SBAS from 120 (PRN 120 to 158), else GPS
     /// (PRN 1 to 32); other PRNs have no satellite.
     #[test]
     fn satellite_of_the_prn() {
@@ -287,9 +283,8 @@ pub(crate) mod tests {
         assert_eq!(found(159), None);
     }
 
-    /// KD-U6-2: below 42 bytes is an error; longer is accepted. By hand from
-    /// `src/rcv/ublox.c:1286`: C accepts a payload from 34 bytes (`raw->len` is the
-    /// payload plus 8).
+    /// KD-U6-2: below 42 bytes is an error; longer is accepted. By hand: C accepts
+    /// a payload from 34 bytes (its length test counts the payload plus 8).
     #[test]
     fn short_payload_is_an_error() {
         let full = payload(0, 5, WORDS);
