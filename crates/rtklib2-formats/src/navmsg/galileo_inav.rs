@@ -50,8 +50,8 @@
 //!
 //! - KE1: a page with wrong even/odd bits, a page with a wrong CRC and a record whose SVID is
 //!   not the satellite of the message give `None` here. C returns -1, an error. `convbin`
-//!   skips such a message too, so no record differs. (A word count below 8 is an error in both: see
-//!   [`SfrbxDecoder`](crate::ubx::sfrbx::SfrbxDecoder).)
+//!   skips such a message too, so no record differs. (A word count below 8 is an error in
+//!   both: see [`SfrbxDecoder`](crate::ubx::sfrbx::SfrbxDecoder).)
 //! - KE2: F/NAV (E5a, `sigId` 3) is not decoded: `SfrbxDecoder` gives `Ok(None)` for it (C
 //!   decodes F/NAV messages). Effect on ionosphere: C also stores ai0 to ai2 and flags of
 //!   F/NAV page type 1 in its Galileo ionosphere value, when page type 4 gives record of the

@@ -179,10 +179,9 @@
 //! frequency, the filter and the copy of the states store NaN states, C prints a solution
 //! line with NaN values, and the single point solution of the next epoch starts from that
 //! position and fails. On data where every value is finite this guard adds no difference. The
-//! other known differences below still apply.
-//! A refused value can also be one that C does not keep. For example, the velocity solution
-//! of C gives no velocity for a nonfinite Doppler, and the Doppler slip test skips it. C can
-//! then write its usual solution line.
+//! other known differences below still apply. A refused value can also be one that C does
+//! not keep. For example, the velocity solution of C gives no velocity for a nonfinite
+//! Doppler, and the Doppler slip test skips it. C can then write its usual solution line.
 //!
 //! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
 //! keeps the last two base epochs that it got and interpolates between the current one and the
@@ -370,8 +369,7 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
 /// A rover epoch without a record of the systems gives [`Error::NoObservations`] and changes
 /// no state of the engine (known difference D15): the satellites and the states stay; the
 /// events, the double differences and the baseline rows of the call are empty. C skips such an
-/// epoch.
-/// Of two records of one satellite in an epoch, RTKLIB-EX keeps one without a fixed rule;
+/// epoch. Of two records of one satellite in an epoch, RTKLIB-EX keeps one without a fixed rule;
 /// the engine keeps the first (known difference K19 of the module documentation of
 /// `rtklib2_formats::rinex::read_obs`).
 #[derive(Clone, Debug)]
