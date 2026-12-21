@@ -641,6 +641,7 @@ mod tests {
 
     /// Known difference D20: the store check reads the values, the covariance and the kept
     /// variances.
+    ///
     /// Source: known difference D20 of the module documentation of
     /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
@@ -659,6 +660,7 @@ mod tests {
     }
 
     /// Known difference D20: the track check reads every float of the track.
+    ///
     /// Source: known difference D20 of the module documentation of
     /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
@@ -688,6 +690,7 @@ mod tests {
     }
 
     /// Known difference D20: the record check reads the time and every measured value.
+    ///
     /// Source: known difference D20 of the module documentation of
     /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]

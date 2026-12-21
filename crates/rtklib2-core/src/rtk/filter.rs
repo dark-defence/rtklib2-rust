@@ -286,6 +286,7 @@ mod tests {
     /// K11: an inverse that is not finite is an error, and nothing changes. Two cases: no
     /// state is used and `R = 2.8e-309` (a subnormal), whose inverse overflows to infinity;
     /// and a used state with `Q = 1e-320` (a subnormal), whose inverse overflows too.
+    ///
     /// Source: known difference K11 of the module documentation of
     /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]

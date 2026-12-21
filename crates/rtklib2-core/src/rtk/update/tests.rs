@@ -957,6 +957,7 @@ fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
 /// Without the combination the options are used as they are, also for a record whose slots
 /// 0 and 1 would make one (2 frequencies): the start variance is 900 (30 squared) and the
 /// noise of a held bias is `1e-4 * 1e-4 * abs(tt)`, the numbers of RTKLIB-EX.
+///
 /// Source: known difference KD-RK16 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
@@ -977,6 +978,7 @@ fn update_biases_without_the_combination_keeps_the_option_values() {
 /// last record with one: `(1e-4 * length)^2 * 30` on the variance 4.0, with the closed
 /// form of the length for GPS L1/L2. A satellite that has had no combination holds no
 /// bias, and its variance gets the noise `1e-4 * 1e-4 * 30` of RTKLIB-EX.
+///
 /// Source: known difference KD-RK16 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
@@ -1055,6 +1057,7 @@ fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot
 /// one cycle of the combination). The slip of call 2 is cleared before call 3, which has
 /// no flag: the bias keeps its variance 4.0 plus the noise. RTKLIB-EX reads no flag on
 /// slot 2 with one frequency.
+///
 /// Source: known difference KD-RK5 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
