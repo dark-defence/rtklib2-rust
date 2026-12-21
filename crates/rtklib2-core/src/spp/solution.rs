@@ -7,7 +7,7 @@ use crate::sat::{Satellite, System};
 use crate::time::Time;
 use alloc::vec::Vec;
 
-/// The status of a solution. C: `SOLQ_FIX` and the next ones, `src/rtklib.h:408-414`.
+/// The status of a solution.
 /// [`Spp`](crate::spp::Spp) produces `Single`. [`Rtk`](crate::rtk::Rtk) produces
 /// `Float`, `Dgps` or, with its fallback option, `Single`. Other codes can be stored
 /// by callers. Engine support stays limited to the cases above.
@@ -29,8 +29,8 @@ pub enum SolutionStatus {
 }
 
 impl SolutionStatus {
-    /// The quality number Q of the C library and of the `.pos` file: 1 for `Fix` to 6
-    /// for `Ppp`. C: `SOLQ_FIX` to `SOLQ_PPP`, `src/rtklib.h:409-414`.
+    /// The quality number Q of RTKLIB-EX and of the `.pos` file: 1 for `Fix` to 6 for
+    /// `Ppp`.
     pub fn q(self) -> u8 {
         match self {
             SolutionStatus::Fix => 1,
@@ -50,9 +50,9 @@ impl SolutionStatus {
 pub struct TimeOffset {
     /// The system.
     pub system: System,
-    /// The value (s). C: `dtr[1]` to `dtr[5]`, `src/pntpos.c:443-448`. The residual of a
-    /// satellite of this system takes [`Solution::clock_bias`] plus this value, so the value
-    /// is the offset of the system from GPS. When no GPS or SBAS satellite is used in any
+    /// The value (s). The residual of a satellite of this system takes
+    /// [`Solution::clock_bias`] plus this value, so the value is the offset of the system
+    /// from GPS. When no GPS or SBAS satellite is used in any
     /// iteration, `clock_bias` is 0.0 and this value is the whole receiver clock bias of the
     /// system.
     pub offset: f64,
@@ -62,26 +62,23 @@ pub struct TimeOffset {
 /// measurements.
 ///
 /// Two writers make a velocity. The single point position gives it from the Doppler
-/// measurements, with a clock drift (C: `estvel`, `src/pntpos.c:598-630`; see
-/// [`Solution::velocity`] for when it exists). The RTK filter ([`Rtk`](crate::rtk::Rtk)) gives
-/// the velocity state of its filter, with no clock drift (C: `relpos`, `src/rtkpos.c:2201-2209`);
-/// the engine gives it with dynamics when its relative step reached the float solution.
+/// measurements, with a clock drift (see [`Solution::velocity`] for when it exists). The
+/// RTK filter ([`Rtk`](crate::rtk::Rtk)) gives the velocity state of its filter, with no
+/// clock drift; the engine gives it with dynamics when its relative step reached the float
+/// solution.
 ///
-/// Known difference K10 extended: C stores the covariance as `float` (`src/pntpos.c:622-627`);
-/// this value is `f64`.
+/// Known difference K10 extended: RTKLIB-EX stores the covariance as `float`; this value is
+/// `f64`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Velocity {
-    /// Receiver velocity in ECEF (m/s). C: `sol->rr[3]` to `sol->rr[5]`, `src/pntpos.c:621` for
-    /// the Doppler velocity and `src/rtkpos.c:2203` for the velocity of the RTK filter.
+    /// Receiver velocity in ECEF (m/s).
     pub ecef: [f64; 3],
-    /// Covariance of the velocity in ECEF (m2/s2). Row and column order: x, y, z. C: `qv`,
-    /// `src/pntpos.c:622-627` (xx, yy, zz, xy, yz, zx) for the Doppler velocity; for the velocity
-    /// of the RTK filter `src/rtkpos.c:2204-2208`, the same elements of the filter covariance.
+    /// Covariance of the velocity in ECEF (m2/s2). Row and column order: x, y, z. For the
+    /// velocity of the RTK filter these are the same elements of the filter covariance.
     pub covariance: [[f64; 3]; 3],
-    /// Receiver clock drift (s/s): the fourth state `x[3]` of C (`src/pntpos.c:602`, in m/s)
-    /// divided by the speed of light. C does not output it. `None` for a velocity of the RTK
-    /// filter, which has no clock drift state (C `relpos` writes only `rr[3..5]` and `qv`,
-    /// `src/rtkpos.c:2201-2209`).
+    /// Receiver clock drift (s/s): the fourth state of the velocity estimate (in m/s)
+    /// divided by the speed of light. RTKLIB-EX does not output it. `None` for a velocity of
+    /// the RTK filter, which has no clock drift state.
     pub clock_drift: Option<f64>,
 }
 
@@ -108,23 +105,21 @@ pub struct Solution {
     pub position: EcefPosition,
     /// Covariance of the position in ECEF (m2). Row and column order: x, y, z.
     ///
-    /// Known difference K10 from C: C stores the covariance as `float`
-    /// (`src/pntpos.c:451-454`); this field is `f64`.
+    /// Known difference K10 from C: C stores the covariance as `float`; this field is `f64`.
     ///
-    /// The RTK engine gives the covariance of its filter (`src/rtkpos.c:2195-2199`) when its
+    /// The RTK engine gives the covariance of its filter when its
     /// relative step reached the float solution. Else it is the covariance that the single
     /// point position of this call left, or, when that step failed or was skipped, the one
     /// that an earlier call left (which can be the filter's).
     pub covariance: [[f64; 3]; 3],
-    /// Receiver clock bias (s): the clock of GPS and SBAS. C: `dtr[0]`,
-    /// `src/pntpos.c:442`. It is 0.0 when no GPS or SBAS satellite was used in any
-    /// iteration: then the clock of GPS is not estimated and the whole receiver clock bias
+    /// Receiver clock bias (s): the clock of GPS and SBAS. It is 0.0 when no GPS or SBAS
+    /// satellite was used in any iteration: then the clock of GPS is not estimated and the whole receiver clock bias
     /// of each other system is in [`Solution::time_offsets`].
     pub clock_bias: f64,
     /// Clock values of the systems other than GPS and SBAS that have a used satellite at
-    /// convergence, in the order GLONASS, Galileo, BeiDou, NavIC, QZSS. C: `dtr[1]` to
-    /// `dtr[5]`, `src/pntpos.c:443-448`; C also gives the value of a system without a
-    /// satellite, which is not meaningful and is not listed here. With a used GPS or SBAS
+    /// convergence, in the order GLONASS, Galileo, BeiDou, NavIC, QZSS. RTKLIB-EX also gives
+    /// the value of a system without a satellite, which is not meaningful and is not listed
+    /// here. With a used GPS or SBAS
     /// satellite each value is the offset from `clock_bias`; without one in any iteration,
     /// `clock_bias` is 0.0 and each value is the whole receiver clock bias of its system (see
     /// [`TimeOffset`]).
@@ -136,8 +131,8 @@ pub struct Solution {
     /// Age of the differential correction (s); `None` for single point positioning
     /// (C prints 0). The RTK engine ([`Rtk`](crate::rtk::Rtk)) gives `Some`: the rover time
     /// minus the base time (with [`interpolate_base`](crate::rtk::RtkOptions::interpolate_base)
-    /// the value that the interpolation gives), stored as a 32-bit value as C does (`float age`,
-    /// `src/rtklib.h:934`) and widened to `f64`. It is also `Some` for a `Single` solution of
+    /// the value that the interpolation gives), stored as a 32-bit value as RTKLIB-EX does and
+    /// widened to `f64`. It is also `Some` for a `Single` solution of
     /// the RTK engine. After an end of the engine before its age test (no base record, base
     /// position error) it is 0.0 or the value of an earlier epoch.
     pub age: Option<f64>,
@@ -146,8 +141,7 @@ pub struct Solution {
     pub ratio: Option<f64>,
     /// The satellite of the record that RAIM left out, `None` when RAIM did not run.
     ///
-    /// C: `sat=obs[i].sat`, `src/pntpos.c:532`, the line "excluded by raim". The accepted
-    /// trial drops one record, not one satellite: the satellite can have another record in
+    /// The accepted trial drops one record, not one satellite: the satellite can have another record in
     /// the used list (a duplicated pair is dropped by `rescode` only when both stand side
     /// by side), and the dropped record can be one that the first solve did not use (no
     /// satellite state, below the elevation mask). The other values of the solution are
@@ -163,12 +157,11 @@ pub struct Solution {
     /// earlier end of the step it is the single point velocity or the last one written. The
     /// rest of this text is about the single point velocity.
     ///
-    /// C: `estvel`, `src/pntpos.c:693-695`, called after a valid position, also after a
-    /// kept RAIM trial. It uses the records that the position of this solution used (for a
+    /// The estimate runs after a valid position, also after a kept RAIM trial. It uses the records that the position of this solution used (for a
     /// kept RAIM trial the records of that trial) with their look angles of the last
     /// iteration. A record counts when it has a Doppler that is not 0.0 (see
     /// [`SatObs::doppler`](crate::obs::SatObs::doppler)), a carrier frequency for the code of
-    /// its pseudorange, and a satellite velocity that is not 0 (`src/pntpos.c:565-567`).
+    /// its pseudorange, and a satellite velocity that is not 0.
     /// The value is `None` when fewer than 4 records count, when the normal matrix cannot be
     /// inverted or its inverse is not finite, or when the iteration does not converge in 10
     /// iterations, which a Doppler that is not finite in a counted record causes. It is also
@@ -201,7 +194,6 @@ pub struct EnuDeviations {
 }
 
 /// Signed square root: the root of the absolute value with the sign of the number.
-/// C: `sqvar`, `src/solution.c:132`.
 pub(super) fn signed_sqrt(covar: f64) -> f64 {
     if covar < 0.0 {
         -math::sqrt(-covar)
@@ -214,22 +206,16 @@ impl Solution {
     /// The six values of the `.pos` file of RTKLIB (columns `sdn`, `sde`, `sdu`,
     /// `sdne`, `sdeu`, `sdun`) in the local frame of the solution position, in m.
     ///
-    /// C: `outpos`, `src/solution.c:1243` and `1259-1263`, called by `outsols`. The
-    /// covariance is turned to east, north, up at the geodetic position of the solution
-    /// ([`covariance_to_enu`]). The three standard deviations are the root of a
-    /// diagonal element, 0.0 for a negative number or NaN (macro `SQRT`,
-    /// `src/solution.c:63`). The other three are the signed roots (`sqvar`,
-    /// `src/solution.c:132`) of the elements `Q[1]`, `Q[2]` and `Q[5]` of the C matrix
-    /// `Q` (column by column), that is north-east, up-east and up-north.
+    /// The covariance is turned to east, north, up at the geodetic position of the solution
+    /// ([`covariance_to_enu`]). The three standard deviations are the root of a diagonal
+    /// element, 0.0 for a negative number or NaN. The other three are the signed roots of the
+    /// off-diagonal elements, that is north-east, up-east and up-north.
     pub fn enu_deviations(&self) -> EnuDeviations {
         enu_deviations_of(&self.position, &self.covariance)
     }
 
     /// The receiver velocity in the local frame of the solution position: east, north, up
     /// (m/s). `None` when [`Solution::velocity`] is `None`.
-    ///
-    /// C: `outpos`, `ecef2pos(sol->rr,pos)` (`src/solution.c:1243`) and
-    /// `ecef2enu(pos,sol->rr+3,vel)` (`src/solution.c:1267`).
     pub fn velocity_enu(&self) -> Option<[f64; 3]> {
         let velocity = self.velocity?;
         let pos = ecef_to_geodetic(&self.position);
@@ -240,8 +226,6 @@ impl Solution {
     /// position, as the velocity columns of the `.pos` file of RTKLIB, in m/s. `None` when
     /// [`Solution::velocity`] is `None`. The values are built as in
     /// [`Solution::enu_deviations`], from the velocity covariance.
-    ///
-    /// C: `outpos`, `src/solution.c:1243` and `1268-1273`.
     pub fn velocity_enu_deviations(&self) -> Option<EnuDeviations> {
         let velocity = self.velocity?;
         Some(enu_deviations_of(&self.position, &velocity.covariance))
@@ -249,8 +233,7 @@ impl Solution {
 }
 
 /// The ENU standard deviations of a covariance at a position, for [`Solution::enu_deviations`]
-/// and [`Solution::velocity_enu_deviations`] (one owner). C: `covenu` and the columns of
-/// `outpos`, `src/solution.c:1245`, `1259-1263`, `1268`, `1271-1273`.
+/// and [`Solution::velocity_enu_deviations`] (one owner).
 fn enu_deviations_of(position: &EcefPosition, covariance: &[[f64; 3]; 3]) -> EnuDeviations {
     let pos = ecef_to_geodetic(position);
     let q = covariance_to_enu(&pos, covariance);
