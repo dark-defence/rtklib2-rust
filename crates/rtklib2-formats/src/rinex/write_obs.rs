@@ -31,10 +31,11 @@
 //! * KD-O7: no limit of 100 comments, none of 64 chars per comment before cut to 60.
 //! * KD-O8: NaN value prints `NaN`; the C library prints `nan` (or `-nan` on some
 //!   systems). Same rule as `.pos` writer (`crate::pos`). An infinite observation value
-//!   prints `NaN` too. Infinite GLONASS bias: `inf` or `-inf` in both. RTKLIB-EX has no NaN test: its u-blox RXM-RAWX decoder takes the pseudorange,
-//!   carrier phase and Doppler as sent, sets the pseudorange to 0 only by the tracking
-//!   status, and the carrier phase only by the tracking status, a value of -0.5 and its
-//!   deviation; its converter passes them on and its writer writes them.
+//!   prints `NaN` too. Infinite GLONASS bias: `inf` or `-inf` in both. RTKLIB-EX has no
+//!   NaN test: its u-blox RXM-RAWX decoder takes the pseudorange, carrier phase and
+//!   Doppler as sent, sets the pseudorange to 0 only by the tracking status, and the
+//!   carrier phase only by the tracking status, a value of -0.5 and its deviation; its
+//!   converter passes them on and its writer writes them.
 //! * KD-O9: a value whose remainder by 1e9 lies above -1e9 and at most -999999999.9995
 //!   prints as `-1000000000.000` in RTKLIB-EX: 15 columns, so its flag digits and every
 //!   later field of the line start one column late. rtklib2 prints a value from -1e9 to

@@ -484,8 +484,8 @@ mod tests {
 
     /// Hand values: field = floor(c * units + 0.5), units per cycle 380.58734559673
     /// (GPS L1), 488.42042684914 (GPS L2), 374.27273158552 (GLONASS G1) and
-    /// 481.20779775281 (GLONASS G2, channel 0). Here c is the fold, plus 1500 when the
-    /// field would be at or below the invalid mark. `KD-RW14` of `Rtcm3Encoder`.
+    /// 481.20779775281 (GLONASS G2, channel 0). Here c is the fold, plus 1500 when
+    /// the field would be at or below the invalid mark. `KD-RW14` of `Rtcm3Encoder`.
     #[test]
     fn phase_below_the_field_gets_one_rollover() {
         for (number, band, x, expected) in [
