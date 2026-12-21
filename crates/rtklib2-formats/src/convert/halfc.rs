@@ -2,11 +2,10 @@
 
 //! The half-cycle correction of the converter (option `-halfc`).
 //!
-//! C: `add_halfc`, `update_halfc` and `resolve_halfc` (`src/convrnx.c:655-754`). Pass 1
-//! keeps for each satellite and slot a list of spans: the epochs with the half-cycle bit
-//! set, and how the receiver resolved them. Pass 2 clears the bit at the epochs of a
-//! resolved span, and adds or subtracts half a cycle there when the receiver resolved it
-//! with "added" or "subtracted".
+//! Pass 1 keeps for each satellite and slot a list of spans: the epochs with the
+//! half-cycle bit set, and how the receiver resolved them. Pass 2 clears the bit at the
+//! epochs of a resolved span, and adds or subtracts half a cycle there when the receiver
+//! resolved it with "added" or "subtracted".
 
 use std::collections::BTreeMap;
 
@@ -19,37 +18,36 @@ use super::options::InputFormat;
 use crate::DTTOL;
 use crate::ubx::rawx::{LLI_HALFA, LLI_HALFC, LLI_HALFS, LLI_SLIP};
 
-/// The half cycle that a resolved span adds or subtracts (cycles). C: `0.5`,
-/// `src/convrnx.c:744`, `747`.
+/// The half cycle that a resolved span adds or subtracts (cycles).
 const HALF_CYCLE: f64 = 0.5;
 
-/// The state of a span. C: `stat` of `halfc_t` (`src/convrnx.c:66-70`), 0 to 4.
+/// The state of a span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SpanState {
-    /// No half-cycle bit seen yet, or a true slip ended the span (0).
+    /// No half-cycle bit seen yet, or a true slip ended the span.
     New,
-    /// The half-cycle bit was set at the last epoch (1).
+    /// The half-cycle bit was set at the last epoch.
     Unresolved,
-    /// The receiver resolved the span with half a cycle added (2).
+    /// The receiver resolved the span with half a cycle added.
     Added,
-    /// The receiver resolved the span with half a cycle subtracted (3).
+    /// The receiver resolved the span with half a cycle subtracted.
     Subtracted,
-    /// The receiver resolved the span with no change (4).
+    /// The receiver resolved the span with no change.
     Kept,
 }
 
-/// One span of a satellite and slot. C: `halfc_t`, `ts`, `te` and `stat`.
+/// One span of a satellite and slot.
 #[derive(Clone, Debug, PartialEq)]
 struct Span {
-    /// First epoch of the unresolved bit (`ts`).
+    /// First epoch of the unresolved bit.
     start: Time,
-    /// Last epoch of the unresolved bit (`te`).
+    /// Last epoch of the unresolved bit.
     end: Time,
     state: SpanState,
 }
 
 impl Span {
-    /// A new span at a time. C: `add_halfc`, `src/convrnx.c:655-665`.
+    /// A new span at a time.
     fn new(time: Time) -> Span {
         Span {
             start: time,
@@ -59,16 +57,16 @@ impl Span {
     }
 }
 
-/// The spans of every satellite and slot, oldest first (C: newest first). The key is the
-/// satellite and the slot of the decoder, as C `halfc[sat-1][j]`.
+/// The spans of every satellite and slot, oldest first (C keeps the newest first). The
+/// key is the satellite and the slot of the decoder.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct HalfCycles {
     spans: BTreeMap<(Satellite, usize), Vec<Span>>,
 }
 
 impl HalfCycles {
-    /// Updates the lists with the signals of one satellite of an epoch. C: `update_halfc`,
-    /// `src/convrnx.c:667-705`. A signal with no phase is skipped (`L[i]==0.0`, line 672).
+    /// Updates the lists with the signals of one satellite of an epoch. A signal with no
+    /// phase is skipped.
     pub(super) fn update(&mut self, format: InputFormat, time: Time, satellite: &SatObs) {
         let system = satellite.satellite.system();
         for signal in &satellite.signals {
@@ -80,41 +78,40 @@ impl HalfCycles {
             };
             let spans = self.spans.entry((satellite.satellite, slot)).or_default();
             if spans.is_empty() {
-                spans.push(Span::new(time)); // lines 675-677
+                spans.push(Span::new(time));
             }
             let Some(open) = spans.last_mut() else {
                 continue;
             };
             let lli = signal.lli;
-            // A true slip: one with neither "added" nor "subtracted" (lines 679-681).
+            // A true slip: one with neither "added" nor "subtracted".
             if lli & LLI_SLIP != 0 && lli & (LLI_HALFA | LLI_HALFS) == 0 {
                 open.state = SpanState::New;
             }
             if lli & LLI_HALFC != 0 {
                 if open.state == SpanState::New {
-                    open.start = time; // lines 684-686
+                    open.start = time;
                 }
                 open.end = time;
-                open.state = SpanState::Unresolved; // lines 688-689
+                open.state = SpanState::Unresolved;
             } else if open.state == SpanState::Unresolved {
                 open.state = if lli & LLI_HALFA != 0 {
-                    SpanState::Added // lines 692-694
+                    SpanState::Added
                 } else if lli & LLI_HALFS != 0 {
-                    SpanState::Subtracted // lines 695-697
+                    SpanState::Subtracted
                 } else {
-                    SpanState::Kept // lines 698-700
+                    SpanState::Kept
                 };
-                spans.push(Span::new(time)); // line 702
+                spans.push(Span::new(time));
             }
         }
     }
 
-    /// Corrects the phases of an epoch and clears the bits. C: `resolve_halfc`,
-    /// `src/convrnx.c:730-754`. A resolved span (state 2, 3 or 4; line 739 skips the
-    /// others) acts on the signals of its slot from `start` to `end`, both with the
-    /// tolerance `DTTOL` (lines 740-741): "added" adds and "subtracted" subtracts half a
-    /// cycle (lines 743-748), and each of the three clears `LLI_HALFC` (line 749). Every
-    /// signal loses `LLI_HALFA` and `LLI_HALFS` (line 751).
+    /// Corrects the phases of an epoch and clears the bits. A resolved span (added,
+    /// subtracted or kept; the others are skipped) acts on the signals of its slot from
+    /// `start` to `end`, both with the tolerance `DTTOL`: "added" adds and "subtracted"
+    /// subtracts half a cycle, and each of the three clears `LLI_HALFC`. Every signal
+    /// loses `LLI_HALFA` and `LLI_HALFS`.
     ///
     /// A signal with no phase keeps no phase: known difference KD-CW4 of
     /// [`crate::convert::write`].
@@ -130,10 +127,10 @@ impl HalfCycles {
                         SpanState::Added => HALF_CYCLE,
                         SpanState::Subtracted => -HALF_CYCLE,
                         SpanState::Kept => 0.0,
-                        SpanState::New | SpanState::Unresolved => continue, // line 739
+                        SpanState::New | SpanState::Unresolved => continue,
                     };
                     if time - span.start < -DTTOL || time - span.end > DTTOL {
-                        continue; // lines 740-741
+                        continue;
                     }
                     if let Some(phase) = signal.phase.as_mut() {
                         *phase += correction;
@@ -153,8 +150,8 @@ mod tests {
     use rtklib2_core::sat::System;
     use rtklib2_core::signal::Code;
 
-    // The expected values are worked out from the C lines that the comments of the
-    // functions cite. They are no check against a run of C.
+    // The expected values are worked out by hand from the RTKLIB-EX source (read), unless
+    // a test names a known difference. They are no check against a run of C.
 
     const FORMAT: InputFormat = InputFormat::Ubx;
 
@@ -197,10 +194,10 @@ mod tests {
         let mut lists = HalfCycles::default();
         let g05 = 5;
         let phase = Some(1000.0);
-        feed(&mut lists, g05, 1.0, phase, 0); // no list: start one (line 675)
+        feed(&mut lists, g05, 1.0, phase, 0); // no list: start one
         assert_eq!(spans(&lists, g05).len(), 1);
         assert_eq!(spans(&lists, g05)[0].state, SpanState::New);
-        feed(&mut lists, g05, 2.0, None, LLI_HALFC); // no phase: skipped (line 672)
+        feed(&mut lists, g05, 2.0, None, LLI_HALFC); // no phase: skipped
         assert_eq!(spans(&lists, g05)[0].state, SpanState::New);
         feed(&mut lists, g05, 3.0, phase, LLI_HALFC); // start only from state New
         feed(&mut lists, g05, 4.0, phase, LLI_HALFC); // the end moves
@@ -222,7 +219,7 @@ mod tests {
         assert_eq!(states, want);
         let second = &spans(&lists, g05)[1];
         assert_eq!((second.start, second.end), (at(6.0), at(6.0)));
-        // "added" with no open span (state New) changes nothing (line 691)
+        // "added" with no open span (state New) changes nothing
         feed(&mut lists, g05, 10.0, phase, LLI_HALFA);
         assert_eq!(spans(&lists, g05).len(), 4);
         assert_eq!(spans(&lists, g05)[3].state, SpanState::New);
@@ -262,13 +259,13 @@ mod tests {
         let mut lists = HalfCycles::default();
         let phase = Some(1000.0);
         feed(&mut lists, 5, 1.0, phase, LLI_HALFC);
-        // a slip with "added" or "subtracted" is no true slip (line 679)
+        // a slip with "added" or "subtracted" is no true slip
         feed(&mut lists, 5, 2.0, phase, LLI_HALFC | LLI_SLIP | LLI_HALFA);
         feed(&mut lists, 5, 3.0, phase, LLI_HALFC | LLI_SLIP | LLI_HALFS);
         let open = &spans(&lists, 5)[0];
         assert_eq!((open.start, open.end), (at(1.0), at(3.0)));
         assert_eq!(open.state, SpanState::Unresolved);
-        feed(&mut lists, 5, 4.0, phase, LLI_SLIP); // true slip: state 0, entry kept
+        feed(&mut lists, 5, 4.0, phase, LLI_SLIP); // true slip: state New, entry kept
         let reset = &spans(&lists, 5)[0];
         assert_eq!(
             (reset.state, reset.start, reset.end),
@@ -318,7 +315,7 @@ mod tests {
     fn resolve_uses_the_window_with_dttol() {
         let phase = Some(1000.0);
         let added = resolved(5, LLI_HALFA);
-        // the window is inclusive with 0.025 s on both sides (lines 740-741)
+        // the window is inclusive with 0.025 s on both sides
         for (seconds, want) in [
             (99.97, 1000.0),
             (99.98, 1000.5),
@@ -336,7 +333,7 @@ mod tests {
             Some(999.5)
         );
         assert_eq!(corrected(&resolved(5, 0), 102.0, phase, 0).0, phase);
-        // a span that is not resolved corrects nothing (line 739)
+        // a span that is not resolved corrects nothing
         let open = resolved(5, LLI_HALFC);
         assert_eq!(corrected(&open, 102.0, phase, 0).0, phase);
     }
@@ -345,10 +342,10 @@ mod tests {
     fn resolve_clears_the_half_cycle_bits() {
         let phase = Some(1000.0);
         let all = LLI_SLIP | LLI_HALFC | LLI_HALFA | LLI_HALFS | 0x04;
-        // in the window of a resolved span: line 749 clears 0x02, line 751 clears 0x40, 0x80
+        // in the window of a resolved span: 0x02 is cleared, and 0x40 and 0x80 too
         let added = resolved(5, LLI_HALFA);
         assert_eq!(corrected(&added, 102.0, phase, all).1, LLI_SLIP | 0x04);
-        // a span with no change (state 4) clears the bit too, the phase stays
+        // a span with no change (kept) clears the bit too, the phase stays
         let kept = resolved(5, 0);
         assert_eq!(corrected(&kept, 102.0, phase, LLI_HALFC), (phase, 0));
         // outside the window and with an open span 0x02 stays; 0x40 and 0x80 go
@@ -397,15 +394,16 @@ mod tests {
     #[test]
     fn a_signal_without_phase_keeps_no_phase() {
         let added = resolved(5, LLI_HALFA);
-        // C adds 0.5 to a phase of 0.0 here (line 744); the bit is cleared as in C
+        // Known difference KD-CW4 (module doc of `crate::convert::write`): C adds 0.5 to a
+        // phase of 0.0 here, so the phase assert differs from C; the bit is cleared as in
+        // C. Expected values follow the rule of this crate.
         assert_eq!(corrected(&added, 102.0, None, LLI_HALFC), (None, 0));
     }
 
     #[test]
     fn two_codes_of_one_slot_share_one_list() {
-        // GPS L5 I and L5 Q share slot 2 of `sig_idx` (the index of L5,
-        // `src/rtkcmn.c:618`; `src/rcv/ublox.c:286`, `299`), and C keeps one list for
-        // each satellite and slot (`src/convrnx.c:86`, lines 675-702 and 738)
+        // GPS L5 I and L5 Q share slot 2 (the index of L5), and C keeps one list for each
+        // satellite and slot
         let mut lists = HalfCycles::default();
         let phase = Some(1000.0);
         for (seconds, code, lli) in [

@@ -28,7 +28,7 @@
 //! Known difference KD-KW1: C builds the result in a buffer of 1024 bytes and overflows
 //! it for a long path. The port has no such limit.
 //!
-//! Known difference K4 (of `rtklib2-core`, [`Time::to_gps_week`]): C `time2gpst` divides
+//! Known difference K4 (of `rtklib2-core`, [`Time::to_gps_week`]): C divides the week
 //! toward zero, the port floors. So `%W` and `%D` of a time before 1980-01-06 differ
 //! from C. C: week toward zero, negative day of week. Port: negative week, day 0 to 6.
 //!
