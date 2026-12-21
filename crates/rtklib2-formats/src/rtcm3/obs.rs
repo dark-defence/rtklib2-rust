@@ -354,7 +354,8 @@ mod tests {
 
     /// A value of 0 is `None`, and a slot with no code is left out. Source of the expected
     /// values: the comment of `Rtcm3Decoder::obs_epoch` (a function of the crate, not of
-    /// the public API).
+    /// the public API) for the zero values, the empty slot and the time; the other values
+    /// are those of the stored record, by hand.
     #[test]
     fn epoch_leaves_out_zero_values_and_empty_slots() {
         let mut decoder = Rtcm3Decoder::new();
@@ -379,7 +380,9 @@ mod tests {
     /// The channel table keeps the first channel; it holds the channel + 8, so channel -7
     /// is 1 and 0 is "none". Slots 0 and 33 (outside the table), a channel below -7 and a
     /// satellite that is not GLONASS give no value. Source of the expected values: the
-    /// documentation of `Rtcm3Decoder::glonass_channel`.
+    /// RTKLIB-EX source (read) for the first value, the table (channel + 8) and the places
+    /// outside it; the documentation of `Rtcm3Decoder::glonass_channel` for the range of
+    /// -7 to 24 and for a satellite that is not GLONASS.
     #[test]
     fn glonass_channel_keeps_the_first_value() {
         let mut decoder = Rtcm3Decoder::new();

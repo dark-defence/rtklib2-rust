@@ -379,11 +379,11 @@ mod tests {
         assert_eq!(code_flags([None; 2], false), [0, 0]);
     }
 
-    /// Strict bands and casts toward zero. An elapsed time above `i32::MAX` or below
-    /// `i32::MIN` gives `None` (a lock time that cannot be written, so the message is
-    /// an error): known difference KD-RW10 of the documentation of `Rtcm3Encoder`,
-    /// where the cast of RTKLIB-EX is undefined. Expected values follow the rule of
-    /// rtklib2 for those two cases only.
+    /// Strict bands and casts toward zero. An elapsed time of `i32::MAX + 1` or more,
+    /// or of `i32::MIN - 1` or less, gives `None` (a lock time that cannot be
+    /// written, so the message is an error): known difference KD-RW10 of the
+    /// documentation of `Rtcm3Encoder`, where the cast of RTKLIB-EX is undefined.
+    /// Expected values follow the rule of rtklib2 for those two cases only.
     #[test]
     fn lock_bands_fractional_truncation_and_cast_domain() {
         for (seconds, expected) in [
