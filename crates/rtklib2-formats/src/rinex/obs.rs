@@ -287,11 +287,14 @@ pub struct RinexObs {
 ///   RTKLIB-EX skips the line or reads the field as 0.0. A valid file gives the same
 ///   data. A blank count of satellites, or a count of 0 or less, skips the line.
 /// - K19: two records of one satellite in one epoch record: the first in the file stays,
-///   and the later one is dropped. RTKLIB-EX sorts all records by time, receiver and
-///   satellite and keeps one of each equal triple. Its sort does not keep the order of
-///   equal records, so which of the two stays is not defined. The records of two epoch
-///   records with the same time stay one in each epoch (K3). The solution of a file with
-///   such records can differ from RTKLIB-EX where the two records differ.
+///   and the later one is dropped. The RINEX reader of RTKLIB-EX keeps both; its
+///   programs sort all records by time, receiver and satellite after reading and keep one
+///   of each equal triple. Its sort does not keep the order of equal records, so which of
+///   the two stays is not defined. The RTK engine of `rtklib2-core`, given two such
+///   records, keeps the first. The single point engine drops both when they stand side by
+///   side, as RTKLIB-EX does. The records of two epoch records with the same time stay one
+///   in each epoch (K3). The solution of a file with such records can differ from
+///   RTKLIB-EX where the two records differ.
 /// - K20: the LLI of a phase value is the whole digit of the file (0 to 9). RTKLIB-EX
 ///   keeps only its low two bits. The engines of `rtklib2-core` read only the bits 0 and
 ///   1 (known difference D14 of the module documentation of `rtklib2_core::rtk`), so a

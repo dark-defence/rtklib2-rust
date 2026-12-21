@@ -14,13 +14,16 @@
 //!
 //! Known difference KD-BT1: the functions of RTKLIB-EX take 32-bit signed integer
 //! arguments, read and write outside the buffer when the position is too large (no
-//! defined result), give the low 32 bits of a field wider than 32 bits (a writer writes
-//! nothing there) and give 0 for a field of 0 bits at any position. These functions give
+//! defined result), give the low 32 bits of a field wider than 32 bits in a reader, shift
+//! by a count out of range in a writer for a field of 0 bits or wider than 32 bits (no
+//! defined result; in practice nothing is written) and give 0 for a field of 0 bits at
+//! any position in a reader. These functions give
 //! `None` when the field is not completely inside the buffer or is wider than 32 bits. A
 //! field of 0 bits gives 0 (or is written as nothing) when its position is inside the
 //! buffer or at its end, and `None` past the end. A sign-magnitude field of 0 bits gives
 //! a zero with the sign of the bit at its position in RTKLIB-EX; here it gives `None`
-//! at any position.
+//! at any position. A field of 1 to 32 bits inside the buffer gives the same value as in
+//! RTKLIB-EX, except a sign-magnitude field of 0 bits.
 
 /// Widest field in bits: 32, RTKLIB-EX value.
 pub(crate) const MAX_FIELD_BITS: usize = 32;
