@@ -1,0 +1,581 @@
+# Defects of the C code that rtklib2 fixes
+
+This guide is for version 0.1.0. The guide of each release stays on the branch
+`release/<version>` of the repository.
+
+Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
+[limits and differences from RTKLIB-EX](differences.md).
+
+This page lists the defects of the C reference that rtklib2 fixes. The reference is
+RTKLIB-EX 2.5.1 at commit `62d4677ed8425a4e2748c6d390b500d1afb493fc` of
+<https://github.com/rtklibexplorer/RTKLIB>. All C places below are files of that commit,
+given with the function and the lines. The fixes are always on. No option restores the
+behavior of C.
+
+A case is listed here when the C source shows one of these kinds of defect:
+
+- undefined behaviour, crash or hang;
+- data loss or damage of a file;
+- output that breaks the cited standard or the rule of the format;
+- a printed value that cannot exist (for example second 60 or minute 60);
+- a field read from or written to the wrong place;
+- a value computed from the wrong input.
+
+Every other difference, and every limit, is in [limits and differences](differences.md).
+That page also names the behaviors of C that rtklib2 keeps on purpose.
+
+How to read a row: "Defined in" is the place of the label in the Rust documentation. The
+text of the row is complete on its own. Unless a row says so, it makes no claim that the
+case happens in real data. A row says when a stored run of the tests reaches the case.
+
+## RTK engine
+
+### KD-RK1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `intpres`, lines 1457-1468.
+- C does: With the time interpolation of the base, C replaces its saved base epoch only
+  when a base epoch is less than 0.025 s from a rover epoch. With base epochs off the
+  rover time grid it interpolates against an ever older epoch.
+- rtklib2 does: Keeps the last two base epochs that it got and interpolates between the
+  current one and the one before it.
+- Effect: Results equal C when every base epoch is paired once with a rover epoch less
+  than 0.025 s away. A missing base epoch, or an early end before the relative step, can
+  give other results.
+
+### KD-RK2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `intpres`, lines 1494-1495.
+- C does: With base interpolation and the ionosphere-free combination, C reads the slip
+  flag of slot 0 only.
+- rtklib2 does: A slip flag on slot 0 or on the second slot of the combination, in the
+  current or the saved base record, clears the interpolated phase.
+- Effect: A slip on the second slot no longer passes into the interpolated phase.
+
+### KD-RK4
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `intpres`, lines 1484-1488; function `intpres`, line
+  1494.
+- C does: With interpolated base residuals, C keeps the residual of a base satellite
+  that has no record in the epoch before at the base time, while the other residuals
+  move to the rover time.
+- rtklib2 does: A base satellite with no record in the epoch before has no residual in
+  the current epoch.
+- Effect: No residual mixes two different times.
+
+### KD-RK5
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `detslp_code`, line 659; function `detslp_ll`, line
+  682; function `detslp_gf`, lines 734-737; function `detslp_dop`, line 769; function
+  `udbias`, line 815.
+- C does: The slip tests (code change, loss of lock, geometry-free, Doppler) and the
+  clearing of the slip flags cover only the used frequencies. With one frequency the
+  second slot of the combination is never tested.
+- rtklib2 does: With the ionosphere-free combination the tests and the clearing also
+  cover the second slot.
+- Effect: A slip on the second slot is found.
+
+### KD-RK6
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `detslp_ll`, line 685; function `detslp_dop`, line
+  771; function `relpos`, line 1986; function `relpos`, lines 2214-2218.
+- C does: C saves the phase and its time for slot 0 only. Its Doppler test never runs on
+  the second slot, and a loss-of-lock flag of the second slot of a base epoch that pairs
+  with several rover epochs is read again at each of them.
+- rtklib2 does: Saves phase and time for every slot that the slip tests read.
+- Effect: The Doppler test runs on the second slot, and a loss-of-lock flag counts once.
+
+### KD-RK7
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `ddres`, line 1263; function `udbias`, lines
+  865-868.
+- C does: For the choice of the reference satellite C reads the slip flag of slot 0
+  only, but it resets the bias on a slip of either slot.
+- rtklib2 does: With the ionosphere-free combination a satellite counts as slipped when
+  either slot has a slip flag.
+- Effect: The choice of the reference satellite and the reset of the bias use the same
+  rule.
+
+### KD-RK8
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `ddres`, lines 1258-1264.
+- C does: A satellite with a slip stays the reference when it is the first valid one and
+  no satellite after it without a slip is as high. The comment in the C code says the
+  opposite ("skip sat with slip unless no other valid sat").
+- rtklib2 does: The reference is the highest valid satellite without a slip. Only when
+  every valid satellite has a slip, it is the highest valid one.
+- Effect: Residuals, the outlier test and the last digits of a deviation can change. A
+  stored run (`multi_dop`) reaches this case.
+
+### KD-RK9
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `ddres`, lines 1393-1394.
+- C does: With the ionosphere-free combination C reads the half-cycle flag of slot 0 of
+  the rover record only.
+- rtklib2 does: Adds the half-cycle variance (0.01 m2) when the flag is set on slot 0 or
+  on the second slot.
+- Effect: A half-cycle flag on the second slot adds its variance.
+
+### KD-RK10
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `ddres`, lines 1393-1394.
+- C does: C reads the half-cycle flag of the rover record only.
+- rtklib2 does: Also adds the half-cycle variance for a flag of the base record, once
+  for each receiver with the flag.
+- Effect: A base half-cycle flag adds its variance.
+
+### KD-RK11
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `varerr`, line 445.
+- C does: With the ionosphere-free combination C multiplies the variance by the factor 9
+  for every frequency pair.
+- rtklib2 does: Multiplies by the sum of the squared coefficients of the two frequencies
+  of each satellite (8.870 for GPS L1/L2, 6.699 for L1/L5 and E1/E5a, 8.752 for GLONASS
+  G1/G2).
+- Effect: Positions and deviations of a run with the combination change. A stored run
+  (`gps_iflc`) reaches this case.
+
+### KD-RK13
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `constbl`, line 1132; function `constbl`, lines
+  1146-1148.
+- C does: With the baseline length constraint and a rover position equal to the base
+  position, C divides by the length 0 and makes NaN coefficients.
+- rtklib2 does: Gives no constraint row.
+- Effect: No NaN row enters the filter. The case is a zero baseline, and a unit test
+  with made-up input shows it.
+
+### KD-RK14
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `udion`, lines 581-583; function `udbias`, lines
+  840-844.
+- C does: With one frequency and the estimated ionosphere, C needs the outage counters
+  of slots 0 and 1 above 120. With one frequency the counter of slot 1 does not grow, so
+  the state never starts again.
+- rtklib2 does: The ionosphere state of a satellite starts again after an outage of more
+  than 120 epochs on slot 0.
+- Effect: A satellite that comes back after a long outage gets a new ionosphere state.
+
+### KD-RK15
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `udion`, lines 588-596.
+- C does: At a baseline length of 0, C starts the ionosphere state with variance 0 and
+  no noise. The filter leaves out a state with variance 0, and when the length grows the
+  state gets only the noise of each epoch, never the start variance.
+- rtklib2 does: Starts no state until the baseline length is above 0, then starts it
+  with the start variance.
+- Effect: The ionosphere state has its start variance after a zero baseline.
+
+### KD-RK16
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `udbias`, line 862; function `udbias`, line 920;
+  function `ddres`, lines 1370-1371.
+- C does: With the ionosphere-free combination the bias state is in metres, but C uses
+  the options `bias_std` and `bias_noise` as metres.
+- rtklib2 does: The two options are in cycles in every mode. With the combination they
+  are multiplied by the length of one cycle of the combination of the satellite (0.614 m
+  for GPS L1/L2).
+- Effect: Positions and deviations of a run with the combination change. A stored run
+  (`gps_iflc`) reaches this case.
+
+## Files, messages and text
+
+### KD-GL1
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2::rinex::read_nav` (file
+  `crates/rtklib2-formats/src/rinex/nav.rs`).
+- C place: `src/rinex.c`: function `decode_geph`, lines 1352-1357.
+- C place: `src/pntpos.c`: function `gettgd`, lines 82-86; function `prange`, lines
+  168-171.
+- C does: C reads the RINEX 3.05 marker `.999999999999E+09` for an unknown GLONASS L1/L2
+  delay as a real delay in seconds. RINEX 3.05 Table A10 defines this value as unknown.
+- rtklib2 does: Reads the marker as unknown and writes `.999999999999D+09` for an
+  unknown delay. The exponent letters `E`, `e`, `D` and `d` are accepted, and a known
+  zero stays different from unknown.
+- Effect: A reader that takes the marker as a real delay, including RTKLIB-EX 2.5.1, can
+  spoil single-frequency positioning. Check the reader before you process such files.
+
+### KD-RE6
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtcm3::eph` in `rtklib2::rtcm3` (file
+  `crates/rtklib2-formats/src/rtcm3/eph.rs`).
+- C place: `src/rtcm3.c`: function `decode_type1020`, lines 922-924.
+- C place: `src/rtcm3e.c`: function `encode_type1020`, lines 967-969.
+- C does: C reads the 2 bits `M` of message 1020 right after `FT`, which are the top
+  bits of the day number `NT`.
+- rtklib2 does: Reads `M` from its own field after the 11 bits of `NT`, in the field
+  order of RTCM 10403, the order that the C encoder also writes.
+- Effect: The status flags of a decoded record, the RINEX 3.05 navigation flags and
+  re-encoded messages can change.
+
+### KD-RW7
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macros `ROUND` and `ROUND_U`, lines 62-63; function
+  `encode_type1020`, line 912.
+- C does: C casts an ephemeris value that is NaN or infinite, or too large for the
+  32-bit integer, to an integer. The result of such a cast is undefined.
+- rtklib2 does: Returns an error and writes no frame.
+- Effect: No frame with a made-up value is written.
+
+### KD-RW8
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: function `encode_type1020`, lines 929-930.
+- C place: `src/rtcm3.c`: function `decode_type1020`, line 938.
+- C does: C writes the bit `ln` (third string) of message 1020 from bit 2 of the health,
+  the bit of `Cn_a`.
+- rtklib2 does: Writes `ln` from bit 3 of the health, the bit where the decoder puts it.
+- Effect: A decoded record is written back with its own `ln`. In C a record with `Cn_a`
+  1 gives `ln` 1 and the `ln` of the record is lost.
+
+### KD-RW9
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: function `gen_msm_index`, lines 2024-2025; function
+  `gen_msm_sig`, line 2089.
+- C does: C numbers the MSM cells from 1 and skips cell ID 64: its values become
+  invalid, its metadata can be uninitialized, and the epochs that follow miss its state
+  update.
+- rtklib2 does: Processes cell 64 with the same rules as the cells 1 to 63.
+- Effect: A valid active cell 64 keeps its measurements.
+
+### KD-RW10
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `gen_msm_sat`, lines
+  2052-2055; function `gen_msm_sig`, line 2092; function `gen_msm_sig`, lines 2099-2100;
+  function `encode_msm_cnr`, lines 2389-2400.
+- C does: C casts a non-finite or too large MSM or legacy observation value to an
+  integer (undefined). With a phase-offset reset and wavelength 0, C divides zero by
+  zero.
+- rtklib2 does: A non-finite MSM value is missing, a legacy value outside the integer
+  range gives an error and changes no frame or history, and a reset with wavelength 0
+  keeps the offset at zero and writes an invalid fine phase.
+- Effect: No undefined cast and no NaN reaches an encoded frame.
+
+### KD-RW11
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: function `gen_msm_sig`, line 2094; function `gen_msm_sig`,
+  lines 2099-2108.
+- C does: C subtracts a retained phase offset from a zero residual also for a source
+  with no carrier phase or no wavelength, and so can write a phase without a source
+  measurement.
+- rtklib2 does: A source slot with no usable phase or wavelength gives no fine phase.
+  Another measured slot that maps to the same cell still supplies its phase.
+- Effect: No phase is encoded from a retained offset alone. A made-up test shows the
+  case; no claim is made that real data holds it.
+
+### KD-TX1
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2::time::Time::to_calendar_for_text` (file
+  `crates/rtklib2-core/src/time.rs`).
+- C place: `src/rtkcmn.c`: function `time2epoch`, lines 1651-1657; function `time2str`,
+  line 2005; function `time2epoch_n`, line 1663.
+- C place: `src/rinex.c`: function `outrnxobsh`, lines 2339-2345; function `outrnxnavb`,
+  lines 2794-2810; function `outrnxgnavb`, lines 2954-2964; function `outrinexevent`,
+  line 2449.
+- C does: C prints the second of a time with `printf`, which rounds, so a second of 59.5
+  or more can print as `60`. The carry of `time2str` misses a fraction that `printf`
+  rounds up. The time lines of the RINEX files have no carry.
+- rtklib2 does: Rounds first and carries then, so a printed second is always below 60.
+- Effect: A printed time never has second 60.
+
+### KD-PS1
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/postpos.c`: function `outheader`, lines 174-177.
+- C place: `src/solution.c`: function `outsols`, lines 1757-1760.
+- C does: C prints the time of week of the lines `obs start` and `obs end` of the `.pos`
+  header with no carry. A time in the last 0.05 s of a GPS week prints `604800.0` with
+  the old week.
+- rtklib2 does: Prints `0.0` of the next week, the rule of the solution lines.
+- Effect: The header never prints a time of week `604800.0`.
+
+### KD-KW3
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2::keywords` (file `crates/rtklib2-formats/src/keywords.rs`).
+- C place: `src/rtkcmn.c`: function `reppath`, line 3536.
+- C does: C prints `floor(ep[5])` for `%S`, so a time whose calendar second is 60.0
+  gives `%S` 60.
+- rtklib2 does: Takes the next whole second for all keywords of such a time.
+- Effect: A file name never holds second 60.
+
+### KD-KW4
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2::keywords` (file `crates/rtklib2-formats/src/keywords.rs`).
+- C place: `src/rtkcmn.c`: function `reppath`, line 3525; function `reppath`, line 3526;
+  function `reppaths`, lines 3580-3581.
+- C does: C takes `%D` and `%n` from floating point sums. A fraction so near 1 that the
+  sum rounds up gives the next day at the end of a day: `%D` 7 at the end of a GPS week,
+  `%n` 366 at the end of a year that is not a leap year.
+- rtklib2 does: `%D` and `%n` are the day of the whole second of the time, the day that
+  `%Y`, `%m`, `%d` and `%h` show.
+- Effect: A path never holds day 7 of a GPS week or day 366 of a common year. Only a
+  fraction within about 6e-11 s (week) or 2e-9 s (year) of the end of the day shows the
+  case.
+
+### KD-R37-6
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- C place: `src/rtkcmn.c`: function `deg2dms`, lines 2094-2102.
+- C place: `src/solution.c`: function `outnmea_gga`, lines 1371-1374.
+- C does: C rounds the arc seconds and carries only arc seconds that round to 60. The
+  sum of minutes and arc seconds can still print as `60.0000000`: latitude 48.9999999999
+  deg gives `4860.0000000`.
+- rtklib2 does: Carries minutes that print as 60 into the degree and gives
+  `4900.0000000`.
+- Effect: A GGA sentence never has minute 60.
+
+### KB1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2::navmsg::beidou` (file
+  `crates/rtklib2-formats/src/navmsg/beidou.rs`).
+- C place: `src/rcvraw.c`: function `decode_bds_d1_eph`, lines 614-616; function
+  `decode_bds_d2_eph`, lines 802-806; function `decode_frame_eph`, lines 1086-1087.
+- C does: When `toes` and the time of week of the transmission are more than half a week
+  apart, C gives `week - 1` where the right answer is `week + 1` (and the other way).
+  This is the opposite of its own GPS rule.
+- rtklib2 does: Uses the one function `week_of_toe`, as GPS, QZSS and Galileo do.
+- Effect: `toe`, `toc` and the week differ by two weeks from C at a week rollover. The
+  transmission time is equal.
+
+### KB2
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2::navmsg::beidou` (file
+  `crates/rtklib2-formats/src/navmsg/beidou.rs`).
+- C place: `src/rcvraw.c`: function `decode_bds_d2_eph`, line 736; function
+  `decode_bds_d2_eph`, line 796; function `decode_bds_d1_eph`, line 578.
+- C does: C reads the high part of the BeiDou D2 eccentricity as a signed number, while
+  D1 reads it unsigned.
+- rtklib2 does: Reads the D2 eccentricity as an unsigned number.
+- Effect: The two differ only for an eccentricity of 0.25 or more, which no satellite
+  has. This case is not seen in real data.
+
+### KB3
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2::navmsg::beidou` (file
+  `crates/rtklib2-formats/src/navmsg/beidou.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_cnav`, line 1069; function `decode_cnav`,
+  line 1075; function `decode_cnav`, line 1093.
+- C place: `src/rcvraw.c`: function `decode_bds_d1_eph`, line 600; function
+  `decode_bds_d1_ion`, line 632.
+- C does: For BeiDou D2 page 102 C writes 38 bytes past the end of the row of the
+  satellite, into row 0 of the next satellite number.
+- rtklib2 does: Does not copy the page into another satellite row, and gives no BeiDou
+  UTC values.
+- Effect: The ephemeris and ionosphere events of the next satellite no longer depend on
+  a page of a GEO satellite.
+
+### KD-C1
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2::convert::write` (file
+  `crates/rtklib2-formats/src/convert/write.rs`).
+- C place: `src/convrnx.c`: function `closefile`, lines 917-933.
+- C place: `src/rinex.c`: function `outrnx_glo_fcn`, lines 2183-2206.
+- C does: C rewrites the headers when it closes a file. Fewer final GLONASS channels can
+  shorten the header and leave stale header bytes before the observations.
+- rtklib2 does: Writes each header once with its final values.
+- Effect: No stale header bytes stay in a RINEX file.
+
+### KD-CW2
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2::convert::write` (file
+  `crates/rtklib2-formats/src/convert/write.rs`).
+- C place: `src/convrnx.c`: function `convobs`, line 1087; function `convnav`, lines
+  1128-1168.
+- C place: `app/consapp/convbin/convbin.c`: function `main`, line 701.
+- C does: C ignores the result of the observation and navigation writers (`convobs` and
+  `convnav` call them and drop the result), so a failed write is not reported. The exit
+  code of the program does not depend on it.
+- rtklib2 does: A write error of an output stops the second pass with an error, and the
+  program ends with exit code 1.
+- Effect: A full disk or a failed write is no longer hidden.
+
+### KD-CW3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2::convert::write` (file
+  `crates/rtklib2-formats/src/convert/write.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_timtm2`, lines 1351-1355.
+- C place: `src/convrnx.c`: function `convobs`, lines 1083-1085.
+- C does: With `-sortsats` C keeps the time mark in the first slot of the observation
+  data and the sort moves it with its satellite, so C writes the mark of an older
+  message or none.
+- rtklib2 does: Writes the mark of the last TIM-TM2 message, as without the option.
+- Effect: The time mark record does not depend on `-sortsats`.
+
+### KD-CW4
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2::convert::write` (file
+  `crates/rtklib2-formats/src/convert/write.rs`).
+- C place: `src/convrnx.c`: function `resolve_halfc`, lines 743-748.
+- C does: With `-halfc` C adds or subtracts half a cycle also for a signal that the
+  receiver sent with no phase, and writes +0.500 or -0.500 cycles where the run without
+  the option has a blank.
+- rtklib2 does: Keeps the phase blank.
+- Effect: No phase is made for a signal that has none. This case is not seen in the real
+  data of the tests; a made-up copy of a log shows it.
+
+### KD-CW5
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2::convert::write` (file
+  `crates/rtklib2-formats/src/convert/write.rs`).
+- C place: `src/rtcm.c`: function `init_rtcm`, line 108; function `init_rtcm`, line 118.
+- C place: `src/convrnx.c`: function `convnav`, lines 1142-1148.
+- C does: C sets the SBAS list of the RTCM state to NULL with zero records and then
+  dereferences it when it writes navigation data from RTCM message 1019.
+- rtklib2 does: Skips generic SBAS records from RTCM 1019 in the navigation writer and
+  in the storage of the approximate position. The UBX type 9 route stays supported.
+- Effect: No undefined access. This path has no output of C to compare.
+
+## Files, streams and programs
+
+### KD-CB4
+
+- Kind: data loss or damage of a file.
+- Defined in: `convbin/mod.rs` of the crate `rtklib2-cli` (file
+  `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `src/rtklib.h`: constant `MAXEXFILE`, line 275.
+- C place: `src/rtkcmn.c`: function `expath`, lines 3366-3401.
+- C does: C keeps at most 1024 matches of a file pattern (`MAXEXFILE`) and drops the
+  rest with no message. The first file for the format is taken in system order.
+- rtklib2 does: Keeps every match, sorted by bytes, on every system.
+- Effect: No input file is dropped silently.
+
+### KD-CB5
+
+- Kind: data loss or damage of a file.
+- Defined in: `convbin/mod.rs` of the crate `rtklib2-cli` (file
+  `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `src/convrnx.c`: function `openfile`, line 901.
+- C does: C compares output and input names as text only, so an output that names an
+  input by another text empties the input, and two outputs can share one file.
+- rtklib2 does: Compares the files themselves before any data is written. A collision
+  ends the run with exit code 1 and no existing file is truncated.
+- Effect: An input log is not emptied. The check can create absent outputs and missing
+  parent folders in advance, and a crash can leave them.
+
+### KD-CB6
+
+- Kind: data loss or damage of a file.
+- Defined in: `convbin/mod.rs` of the crate `rtklib2-cli` (file
+  `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `src/convrnx.c`: function `convrnx_s`, lines 1429-1431.
+- C does: C removes an output with no record by the name before the keywords and before
+  the added `_`. It leaves empty files whose names have keywords, and removes the input
+  when an empty output took the input name plus `_`.
+- rtklib2 does: Removes an output with no record by the name of the file that was
+  written, and never removes the input.
+- Effect: No input log is deleted, and no empty file stays.
+
+### KD-TC4
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2::stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `setsock`, lines 1019-1026; function `send_nb`, line
+  1140.
+- C place: `src/streamsvr.c`: function `strsvrthread`, lines 503-554; function
+  `strsvrstop`, line 751.
+- C does: C writes to a TCP client socket with a blocking `send` and no timeout. A
+  client that stops reading makes the whole stream server wait, also at its stop.
+- rtklib2 does: Waits for such a client at most the timeout of the options (10 s by
+  default), then closes that client. Other clients and streams go on.
+- Effect: A stuck client no longer blocks the server.
+
+### KD-S13
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2::stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `writefile`, line 922; function `readfile`, line
+  864; function `readfile`, line 874; function `writefile`, lines 934-941.
+- C does: C keeps a file position in a `long`. Where `long` has 32 bits (Windows, 32-bit
+  Linux and Android) `ftell` fails past 2 GiB: each tag record after that gets the
+  position -1 and a replay reads no byte past 2 GiB.
+- rtklib2 does: Writes and reads true file positions on every system.
+- Effect: A time tag file past 2 GiB replays. A record of 4 bytes still holds only the
+  low 32 bits of a position above 4 GiB, as in C.
+
+### K2
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2::ephemeris::Navigation::satellite_state` (file
+  `crates/rtklib2-core/src/ephemeris.rs`).
+- C place: `src/ephemeris.c`: function `satposs`, lines 833-837.
+- C does: When the satellite clock bias from the position step is exactly 0.0, C
+  recomputes the clock and writes the variance `STD_BRDCCLK^2` to the first element
+  `var[0]` instead of the element of the satellite.
+- rtklib2 does: Has no such branch, for any system.
+- Effect: The variance of the first satellite of an epoch is not overwritten. The case
+  needs a clock bias of exactly 0.0, for example an SBAS record with `af0` and `af1`
+  both 0.
+
+### Non-finite measurements
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`, the section on
+  non-finite values).
+- C place: `src/rtkpos.c`: function `udbias`, lines 906-916; function `relpos`, lines
+  2124-2125.
+- C place: `src/rtkcmn.c`: function `filter`, lines 1479-1503.
+- C place: `src/pntpos.c`: function `estpos`, line 413.
+- C does: C tests no value for NaN. A NaN phase gives a NaN bias, the offset adds it to
+  every phase bias of the frequency, `filter` stores NaN states, C prints a solution
+  line with NaN, and the single point solution of the next epoch starts from that
+  position and fails.
+- rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
+  input or final state and restores the state from before the call.
+- Effect: A NaN does not spread into the filter state. On data where every value is
+  finite this adds no difference.
