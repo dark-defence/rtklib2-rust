@@ -413,8 +413,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         Err(error) => return fail(&error.to_string()),
     };
     show("");
-    // Output keywords use the start option or the first decoded time (lines
-    // 1341-1349).
+    // Output keywords use the start option or the first decoded time.
     keywords.time = config.options.start.or(scanned.first_time());
     for name in &mut names {
         match replace_keywords(name, &keywords) {
