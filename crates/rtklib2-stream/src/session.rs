@@ -620,6 +620,8 @@ mod tests {
     }
 
     /// C7: RAWX only. No SFRBX gives an empty store and an error for each epoch.
+    /// Checks known difference LD6 of `rtklib2_stream::session`: an event for every epoch,
+    /// also without a solution. This is the rule of rtklib2.
     #[test]
     fn c7_rawx_only() {
         let mut session = UbxSppSession::new(SppOptions::default());
@@ -978,6 +980,8 @@ mod tests {
         }
     }
 
+    // Checks known difference LD3 of `rtklib2_stream::session`: a full store stops this
+    // session. This is the rule of rtklib2.
     #[test]
     fn terminal_frame_finishes_decoder_counters_and_skips_later_events() {
         let (prefix, record) = capacity_prefix();

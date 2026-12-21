@@ -10,9 +10,7 @@ use super::*;
 // those of the stop with a write-out time and of the serial stop reads (KD-SV4)
 // and of the separate control counts of a command batch and of a GGA request
 // (KD-NR1). A test that cites RTKLIB-EX source (source, read) checks a rule that
-// the server keeps. Each other test checks an error value of the API, a thread
-// panic or a rule of this crate, and takes its expected values from the
-// documentation of that item.
+// the server keeps.
 
 fn status(message: Option<&str>) -> StreamStatus {
     StreamStatus {
@@ -633,8 +631,6 @@ fn check_gives_each_variant() {
     assert!(matches!(not_file.check(), Err(Error::LogPath(0))));
 }
 
-// Checks known difference KD-SV1 of `rtklib2_stream::server`: two file paths clash
-// when they name one file, whatever the `::` options. This is the rule of rtklib2.
 #[test]
 fn output_path_check_follows_the_input_kind() {
     // Two files clash on the path alone, whatever the `::` options.
@@ -677,8 +673,6 @@ fn check_makes_no_file() {
     assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
 }
 
-// Checks known difference KD-SV1 of `rtklib2_stream::server`: the clash is an error
-// before any open. This is the rule of rtklib2.
 #[test]
 fn output_that_is_the_input_is_an_error_before_its_open() {
     let dir = Temp::new("same");

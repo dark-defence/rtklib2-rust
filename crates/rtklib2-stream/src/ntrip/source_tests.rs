@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 // Expected values follow the rule of rtklib2 in the module documentation of
 // `crate::ntrip`: KD-NS1 (refusal and status text), KD-NS2 (answer cleared at a
 // disconnect), KD-NS3 (one write budget, no replay) and KD-NS4 (probe of a close).
-// A test of the answer size also uses KD-NC9. The constructor test checks fields
-// and error values of this crate, and takes its expected values from the
-// documentation of the item.
+// A test of the answer size also uses KD-NC9.
 
 /// Scripted native boundary; time and I/O results are explicit policy inputs.
 pub(crate) struct Script {
@@ -383,6 +381,9 @@ fn ntrips_partial_request_and_data_close_without_replay() {
     assert_eq!(s.writes[4], b"NEW");
 }
 
+// Checks known difference KD-NS2 of `rtklib2_stream::ntrip`: with a saved tail, a
+// new handshake consumes only through OK, so write-only reconnects do not grow the
+// tail. This is the rule of rtklib2.
 #[test]
 fn ntrips_saved_tail_bounded_through_write_only_reconnects() {
     let (mut source, script) = core();

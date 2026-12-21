@@ -673,8 +673,8 @@ fn send_nowait_maps_one_write() {
     assert_eq!(socket.modes, [true, false]);
 }
 
-// Known difference KD-TC4 of the module documentation of `crate::tcp` for the error
-// kinds of a block.
+// The error kinds of a block write. The case of an interrupted write below differs
+// from RTKLIB-EX; the other cases are those of RTKLIB-EX.
 #[test]
 fn send_block_errors() {
     // A reset is an error of that kind.

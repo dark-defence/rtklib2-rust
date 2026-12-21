@@ -1085,7 +1085,10 @@ mod tests {
     }
 
     /// File constructions and standard open/seek behavior supply these properties;
-    /// RTKLIB-EX has no reservation check.
+    /// RTKLIB-EX has no reservation check. Checks known difference KD-CB5 of the
+    /// module documentation of `convbin/mod.rs` of `rtklib2-cli`: a new output file is
+    /// made empty before any open and an existing one keeps its bytes. RTKLIB-EX has
+    /// no reservation. This is the rule of rtklib2.
     #[test]
     fn distinct_outputs_keep_slots_and_reserved_handles() {
         use std::io::{Seek, SeekFrom};
@@ -1125,6 +1128,9 @@ mod tests {
         assert_eq!(std::fs::read(&old).unwrap(), b"old");
     }
 
+    // Checks known difference KD-CB5 of the module documentation of `convbin/mod.rs`
+    // of `rtklib2-cli`: an output that names an input is refused and a new output is
+    // not made. RTKLIB-EX compares text only. This is the rule of rtklib2.
     #[test]
     fn distinct_outputs_report_slot_indexes_without_creation() {
         let dir = Temp::new("prepared-indexes");
@@ -1153,6 +1159,9 @@ mod tests {
         assert_eq!(std::fs::read(&input).unwrap(), b"input");
     }
 
+    // Checks known difference KD-CB5 of the module documentation of `convbin/mod.rs`
+    // of `rtklib2-cli`: after an open failure the earlier new outputs stay empty and
+    // the later reservations are removed. This is the rule of rtklib2.
     #[test]
     fn distinct_outputs_retain_earlier_new_files_on_open_error() {
         let dir = Temp::new("prepared-open-error");
