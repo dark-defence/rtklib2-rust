@@ -10,96 +10,84 @@
 //! (`is_geo`). The signals B1I and B2I carry the same data, and the decoder does not ask
 //! which signal a subframe came from.
 //!
-//! It ports these functions of the reference commit (RTKLIB-EX `62d4677`):
+//! The decoder works in these steps:
 //!
-//! - `decode_cnav` (`src/rcv/ublox.c:1047-1108`): the ten words go, 30 bits each, into a
-//!   buffer of 38 bytes (`src/rcv/ublox.c:1058-1060`); the subframe id (3 bits at bit 15)
-//!   must be 1 to 5 (`src/rcv/ublox.c:1061-1065`). A satellite with the PRN 6 to 58 sends D1
-//!   (`src/rcv/ublox.c:1068`): subframes 1 to 3 are stored in the row `id - 1` of the buffer
-//!   of the satellite and subframe 3 starts the decoder (`src/rcv/ublox.c:1069-1073`). Any
-//!   other satellite is a GEO and sends D2 (`src/rcv/ublox.c:1082-1099`): a subframe 1 holds
-//!   the page number (4 bits at bit 42); it must be 1 to 10, the subframe is stored in the
-//!   row `page - 1`, and only the page 10 starts the decoder. A new record is made only when
-//!   its `toe` differs from the `toe` of the last record of the satellite
-//!   (`src/rcv/ublox.c:1100-1107`, C without the receiver option `-EPHALL`);
-//! - `decode_bds_d1_ion` (`src/rcvraw.c:625-643`): the eight ionosphere values of the D1
-//!   subframe 1 row, see KB3 (`decode_d1_ionosphere`);
-//! - `decode_bds_d1_eph` (`src/rcvraw.c:551-623`) and `decode_bds_d2_eph`
-//!   (`src/rcvraw.c:694-811`): the fields, the checks and the times. The readers of split
-//!   fields are `get_bitu_parts` and `get_bits_parts` of the module `bits`, which port
-//!   `getbitu2`, `getbitu3`, `getbits2`, `getbits3`, `merge_two_u` and `merge_two_s`
-//!   (`src/rcvraw.c:73-108`).
+//! - the ten words go, 30 bits each, into a buffer of 38 bytes; the subframe id (3 bits at
+//!   bit 15) must be 1 to 5;
+//! - a satellite with the PRN 6 to 58 sends D1: subframes 1 to 3 are stored in the row
+//!   `id - 1` of the buffer of the satellite and subframe 3 starts the decoder;
+//! - any other satellite is a GEO and sends D2: a subframe 1 holds the page number (4 bits
+//!   at bit 42); it must be 1 to 10, the subframe is stored in the row `page - 1`, and only
+//!   the page 10 starts the decoder;
+//! - a new record is made only when its `toe` differs from the `toe` of the last record of
+//!   the satellite (RTKLIB-EX without the receiver option `-EPHALL`);
+//! - the eight ionosphere values come from the D1 subframe 1 row, see KB3
+//!   (`decode_d1_ionosphere`);
+//! - the fields, the checks and the times are read from the rows. The readers of split
+//!   fields are `get_bitu_parts` and `get_bits_parts` of the module `bits`.
 //!
-//! `SfrbxDecoder` also takes the signals of BeiDou in C order: `sigId` 6 (B-CNAV1) and 8
-//! (B-CNAV2) give nothing (`src/rcv/ublox.c:1231-1240`), every other `sigId` goes here
-//! (`src/rcv/ublox.c:1241`). The message UBX-TRK-SFRBX (`src/rcv/ublox.c:1270`) has no
-//! decoder in this library.
+//! `SfrbxDecoder` also takes the signals of BeiDou: `sigId` 6 (B-CNAV1) and 8 (B-CNAV2)
+//! give nothing, every other `sigId` goes here. The message UBX-TRK-SFRBX has no decoder
+//! in this library.
 //!
 //! # Sources of the layout
 //!
-//! The layout is the one of the C code (`src/rcvraw.c:551-623` and `694-811`, the table of
-//! the unit tests cites the line of each field). The BeiDou interface control document was
-//! not read for this decoder: a layout error that C and this port share is not found by a
-//! check, and the section and table numbers of the document are `unknown`.
+//! The layout is the one of the RTKLIB-EX source. The BeiDou interface control document
+//! was not read for this decoder: a layout error that RTKLIB-EX and this port share is not
+//! found by a check.
 //!
 //! # Differences from C
 //!
 //! - KB1: the week of `toe`. When `toes` and the time of week of the transmission `sow1`
-//!   are more than half a week apart, C gives `week - 1` where this port gives `week + 1`
-//!   (and the other way): C adds a week when `toes>sow1+302400.0` and subtracts one when
-//!   `toes<sow1-302400.0` (`src/rcvraw.c:615-616`, `803-804`), the opposite of its own GPS
-//!   rule (`src/rcvraw.c:1086-1087`). Example: `sow1` 604000 and `toes` 0: the toe is 800 s
-//!   after the transmission, in the next week; the GPS rule and this port give `week + 1`, C
-//!   gives `week - 1`. `toe`, `toc` and `week` then differ by two weeks, `ttr` is equal
-//!   (C makes `ttr` from the week of the message before the change, `src/rcvraw.c:614`,
-//!   `802`). The port follows the time: it uses the one function `week_of_toe` of the module
-//!   `bits`, as GPS, QZSS and Galileo do.
-//! - KB2: the eccentricity of D2 is read as an unsigned number. C reads its high part signed
-//!   (`src/rcvraw.c:736`) and joins it with `merge_two_s` (`src/rcvraw.c:796`), while D1 reads
-//!   it unsigned (`src/rcvraw.c:578`). The two differ only when the top bit of the 32 bits is
-//!   set, that is for an eccentricity of 0.25 or more (`2^31` times `2^-33`), which no
-//!   satellite has.
-//! - KB3: UTC parameters not given (`src/rcvraw.c:645-665`, `src/rcvraw.c:813-834`): no
-//!   [`NavEvent`] carries BeiDou UTC values. D1 ionosphere values are given (see
-//!   `decode_bds_d1_ion`, `src/rcvraw.c:625-643`) as [`NavEvent::BeiDouKlobuchar`], for D1
-//!   subframe 5 with page 10 when subframe 1 is stored (C `decode_bds_d1` with `ion` and
-//!   `utc` both asked, `src/rcv/ublox.c:1075`, so page test of `decode_bds_d1_utc` also
-//!   holds, `src/rcvraw.c:651-654`). D1 subframe 4 and every D2 subframe 5 give `None`; D1
-//!   subframes 4 and 5 are not stored. C stores them (`src/rcv/ublox.c:1069`), and for D2
-//!   page 102 writes 38 bytes past end of row of the satellite (`src/rcv/ublox.c:1093`; row
-//!   has 380 bytes, `src/rtklib.h:1259`), into row 0 of next satellite number. Not ported.
-//!   Effect: page 102 of GEO PRN 5 puts a subframe with id 5 into row 0 (subframe 1) of
-//!   PRN 6 (D1). Until PRN 6 sends next subframe 1, C gives no ephemeris of PRN 6
-//!   (`src/rcvraw.c:600`) and stores no ionosphere from its subframe 5 page 10 (guard
-//!   `src/rcvraw.c:632`, return 0 at `src/rcv/ublox.c:1075`; `ion_cmp` keeps older value);
-//!   this port gives both. Page 102 of GEO PRN 1 to 4 lands in row 0 (D2 page 1) of PRN 2
-//!   to 5.
-//! - KB4: a subframe id outside 1 to 5 gives `None` here (`Ok(None)` in `SfrbxDecoder`). C
-//!   returns -1, an error (`src/rcv/ublox.c:1062-1065`). `convbin` skips both.
+//!   are more than half a week apart, RTKLIB-EX gives `week - 1` where this port gives
+//!   `week + 1` (and the other way): RTKLIB-EX adds a week when `toes` is above
+//!   `sow1 + 302400` and subtracts one when it is below `sow1 - 302400`, the opposite of
+//!   its own GPS rule. Example: `sow1` 604000 and `toes` 0: the toe is 800 s after the
+//!   transmission, in the next week; the GPS rule and this port give `week + 1`,
+//!   RTKLIB-EX gives `week - 1`. `toe`, `toc` and `week` then differ by two weeks, `ttr`
+//!   is equal. The port follows the time: it uses the one function `week_of_toe` of the
+//!   module `bits`, as GPS, QZSS and Galileo do.
+//! - KB2: the eccentricity of D2 is read as an unsigned number. RTKLIB-EX reads its high
+//!   part signed and joins it with a signed join, while D1 reads it unsigned. The two
+//!   differ only when the top bit of the 32 bits is set, that is for an eccentricity of
+//!   0.25 or more (`2^31` times `2^-33`), which no satellite has.
+//! - KB3: UTC parameters not given: no [`NavEvent`] carries BeiDou UTC values. D1
+//!   ionosphere values are given as [`NavEvent::BeiDouKlobuchar`], for D1 subframe 5 with
+//!   page 10 when subframe 1 is stored (RTKLIB-EX asks for the ionosphere and the UTC
+//!   values together, so the page test of the UTC decoder also holds). D1 subframe 4 and
+//!   every D2 subframe 5 give `None`; D1 subframes 4 and 5 are not stored. RTKLIB-EX
+//!   stores them, and for D2 page 102 writes 38 bytes past end of row of the satellite,
+//!   into row 0 of next satellite number. Not ported. Effect: page 102 of GEO PRN 5 puts a
+//!   subframe with id 5 into row 0 (subframe 1) of PRN 6 (D1). Until PRN 6 sends next
+//!   subframe 1, RTKLIB-EX gives no ephemeris of PRN 6 and stores no ionosphere from its
+//!   subframe 5 page 10 (it keeps the older value); this port gives both. Page 102 of GEO
+//!   PRN 1 to 4 lands in row 0 (D2 page 1) of PRN 2 to 5.
+//! - KB4: a subframe id outside 1 to 5 gives `None` here (`Ok(None)` in `SfrbxDecoder`).
+//!   RTKLIB-EX returns an error. `convbin` skips both.
 //!
 //! Public [`BeidouNav::push`] suppresses records with unchanged `toe`, also when other
 //! fields changed. UBX callers can emit every completed record with [all ephemerides][all].
 //!
 //! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
-//! Not a difference: the subframes of B1I and B2I of one satellite share one buffer (C has one
-//! row set for each satellite); the new-record rule uses the `toe` only (the GPS rule uses more
-//! values); C never reads the row of the D1 subframe 4, and reads the row of the subframe 5
-//! only right after it stores it: the page test (`src/rcvraw.c:654`; the port reads the same
-//! bits from the words that came in) and the UTC values (`src/rcvraw.c:656-662`, KB3).
+//! Not a difference: the subframes of B1I and B2I of one satellite share one buffer
+//! (RTKLIB-EX has one row set for each satellite); the new-record rule uses the `toe` only
+//! (the GPS rule uses more values); RTKLIB-EX never reads the row of the D1 subframe 4, and
+//! reads the row of the subframe 5 only right after it stores it: the page test (the port
+//! reads the same bits from the words that came in) and the UTC values (KB3).
 //!
 //! # Time
 //!
 //! The decoder needs no receiver time: the BeiDou week of the message has 13 bits and needs no
 //! rollover. `week` of the record is the BeiDou week of `toe` (as the core type says) and
 //! `toes` is the time of week in BDT. `ttr`, `toe` and `toc` are GPS times: the BDT value plus
-//! 14 s (`bdt2gpst`, `src/rtkcmn.c:1958-1961`).
+//! 14 s.
 //!
 //! # Memory
 //!
 //! For each BeiDou satellite that sent a message the decoder keeps a buffer of 380 bytes (ten
-//! rows of 38 bytes, as the C row `src/rtklib.h:1259`), the last record, and one node of a
-//! `BTreeMap`. There are at most 50 BeiDou satellites.
+//! rows of 38 bytes), the last record, and one node of a `BTreeMap`. There are at most 50
+//! BeiDou satellites.
 //!
 //! # Example
 //!
@@ -127,25 +115,20 @@ use super::bits::{
     P2P16, SC2RAD, get_bits_parts, get_bitu, get_bitu_parts, set_bitu, week_of_toe,
 };
 
-/// Number of words of a subframe (C: the loop `i<10`, `src/rcv/ublox.c:1058`; the length test
-/// `raw->len<48+off`, `src/rcv/ublox.c:1054`).
+/// Number of words of a subframe.
 pub const WORDS_PER_SUBFRAME: usize = 10;
 
-/// Number of bits of a word of the subframe that the buffer keeps: 30 (C:
-/// `setbitu(buff,30*i,30,U4(p))`, `src/rcv/ublox.c:1059`). The two top bits of the 32-bit word
-/// of the message are not kept.
+/// Number of bits of a word of the subframe that the buffer keeps: 30. The two top bits of
+/// the 32-bit word of the message are not kept.
 const PACKED_WORD_BITS: usize = 30;
 
-/// Number of bytes of the subframe buffer and of a row of the satellite buffer (C: `buff[38]`,
-/// `src/rcv/ublox.c:1051`; `(id-1)*38`, `src/rcv/ublox.c:1069`).
+/// Number of bytes of the subframe buffer and of a row of the satellite buffer.
 const ROW_BYTES: usize = 38;
 
-/// Number of bits of a row (C: `i=8*38*k`, `src/rcvraw.c:558`).
+/// Number of bits of a row.
 const ROW_BITS: usize = 8 * ROW_BYTES;
 
-/// Number of rows of the buffer of a satellite: the D2 pages 1 to 10 (C: the page number is
-/// at most 10, `src/rcv/ublox.c:1085`; the row of the satellite has 380 bytes,
-/// `src/rtklib.h:1259`).
+/// Number of rows of the buffer of a satellite: the D2 pages 1 to 10.
 const ROW_COUNT: usize = 10;
 
 /// Size of the buffer of a satellite in bytes (380).
@@ -154,58 +137,51 @@ const BUFFER_BYTES: usize = ROW_COUNT * ROW_BYTES;
 /// The buffer of a satellite: the rows of the D1 subframes 1 to 3 or of the D2 pages 1 to 10.
 type Buffer = [u8; BUFFER_BYTES];
 
-/// Bit position and width of the subframe id (C: `getbitu(buff,15,3)`,
-/// `src/rcv/ublox.c:1061`).
+/// Bit position and width of the subframe id.
 const SUBFRAME_ID_AT: usize = 15;
 const SUBFRAME_ID_BITS: usize = 3;
 
-/// The subframe ids that C accepts (C: `id<1||5<id`, `src/rcv/ublox.c:1062`).
+/// The subframe ids that are accepted.
 const MIN_SUBFRAME_ID: u32 = 1;
 const MAX_SUBFRAME_ID: u32 = 5;
 
-/// The D1 subframe that starts the decoder (C: `id==3`, `src/rcv/ublox.c:1071`). The D1
-/// subframes 1 to 3 are stored; this one is also the last stored.
+/// The D1 subframe that starts the decoder. The D1 subframes 1 to 3 are stored; this one is
+/// also the last stored.
 const D1_LAST_ID: u32 = 3;
 
-/// The D1 subframe id that starts the ionosphere decoder (C: `id==5`,
-/// `src/rcv/ublox.c:1074`).
+/// The D1 subframe id that starts the ionosphere decoder.
 const D1_ION_ID: u32 = 5;
 
-/// The page of the D1 subframe 5 that the ionosphere decoder needs: 10 (C: the test of
-/// `decode_bds_d1_utc`, `getbitu(buff,i+43,7)!=10`, `src/rcvraw.c:654`).
+/// The page of the D1 subframe 5 that the ionosphere decoder needs: 10 (bit position 43,
+/// 7 bits).
 const D1_ION_PAGE_AT: usize = 43;
 const D1_ION_PAGE_BITS: usize = 7;
 const D1_ION_PAGE: u32 = 10;
 
-/// The D2 subframe id that holds the pages 1 to 10 (C: `id == 1`, `src/rcv/ublox.c:1083`).
+/// The D2 subframe id that holds the pages 1 to 10.
 const D2_EPHEMERIS_ID: u32 = 1;
 
-/// Bit position and width of the D2 page number (C: `getbitu(buff, 42, 4)`,
-/// `src/rcv/ublox.c:1084`).
+/// Bit position and width of the D2 page number.
 const D2_PAGE_AT: usize = 42;
 const D2_PAGE_BITS: usize = 4;
 
-/// The pages of D2 that are stored (C: `pgn < 1 || pgn > 10`, `src/rcv/ublox.c:1085`) and the
-/// page that starts the decoder (C: `pgn!=10`, `src/rcv/ublox.c:1087`).
+/// The pages of D2 that are stored: 1 to 10. The page 10 starts the decoder.
 const D2_FIRST_PAGE: u32 = 1;
 const D2_LAST_PAGE: u32 = 10;
 
-/// A BeiDou satellite with a PRN up to this value is a GEO. C: `prn<=5`,
-/// `src/rcv/ublox.c:495`, and `src/ephemeris.c:265`.
+/// A BeiDou satellite with a PRN up to this value is a GEO.
 const GEO_LAST_LOW_PRN: u8 = 5;
 
-/// A BeiDou satellite with a PRN from this value is a GEO. C: `prn>=59`,
-/// `src/rcv/ublox.c:495`, and `src/ephemeris.c:265`.
+/// A BeiDou satellite with a PRN from this value is a GEO.
 const GEO_FIRST_HIGH_PRN: u8 = 59;
 
-/// Whether a BeiDou satellite is a GEO (it sends D2) by its PRN. C: `prn<=5||prn>=59`,
-/// `src/rcv/ublox.c:495`; its complement, `prn>=6&&prn<=58`, is the test of D1 at
-/// `src/rcv/ublox.c:1068`.
+/// Whether a BeiDou satellite is a GEO (it sends D2) by its PRN: PRN 5 or below, or PRN 59
+/// or above. The PRN 6 to 58 send D1.
 ///
-/// The same rule is in `rtklib2_core::sat::Satellite::is_beidou_geo` (C `src/ephemeris.c:265`).
+/// The same rule is in `rtklib2_core::sat::Satellite::is_beidou_geo`.
 ///
-/// The decoder cannot see a PRN above 50, because the PRN range of BeiDou stops there
-/// (`src/rtklib.h:210-211`); the upper rule is here for the day that range changes.
+/// The decoder cannot see a PRN above 50, because the PRN range of BeiDou stops there; the
+/// upper rule is here for the day that range changes.
 pub(crate) fn is_geo(prn: u8) -> bool {
     prn <= GEO_LAST_LOW_PRN || prn >= GEO_FIRST_HIGH_PRN
 }
@@ -228,15 +204,14 @@ fn signed<const N: usize>(buff: &Buffer, parts: [Part; N]) -> Option<i32> {
     get_bits_parts(buff, &parts.map(absolute))
 }
 
-// ----- The rows (C: `i=8*38*k`) -----
+// ----- The rows -----
 
-/// The rows of the D1 subframes 1, 2 and 3 (`src/rcvraw.c:558`, `572`, `586`).
+/// The rows of the D1 subframes 1, 2 and 3.
 const D1_SF1: usize = 0;
 const D1_SF2: usize = 1;
 const D1_SF3: usize = 2;
 
-/// The rows of the D2 pages 1, 3, 4, 5, 6, 7, 8, 9 and 10 (`src/rcvraw.c:705`, `716`, `722`,
-/// `730`, `738`, `746`, `754`, `762`, `769`). The page 2 is not read.
+/// The rows of the D2 pages 1, 3, 4, 5, 6, 7, 8, 9 and 10. The page 2 is not read.
 const D2_P1: usize = 0;
 const D2_P3: usize = 2;
 const D2_P4: usize = 3;
@@ -249,141 +224,132 @@ const D2_P10: usize = 9;
 
 // ----- Fields that every D1 subframe and D2 page has -----
 
-/// The time of week of the transmission `sow` (8 and 12 bits) in the row `row`
-/// (`src/rcvraw.c:560`, `574`, `588`, `707`, `718`, `724`, `732`, `740`, `748`, `756`, `764`,
-/// `771`).
+/// The time of week of the transmission `sow` (8 and 12 bits) in the row `row`.
 const fn sow_parts(row: usize) -> [Part; 2] {
     [(row, 18, 8), (row, 30, 12)]
 }
 
-/// The numbers of the D1 subframes 1, 2 and 3 in the order of the rows (C: `frn1!=1||frn2!=2||
-/// frn3!=3`, `src/rcvraw.c:600`).
+/// The numbers of the D1 subframes 1, 2 and 3 in the order of the rows.
 const D1_FRN: (u32, u32, u32) = (1, 2, 3);
 
-/// The D1 subframe number `frn` (3 bits) in the row `row` (`src/rcvraw.c:559`, `573`, `587`).
+/// The D1 subframe number `frn` (3 bits) in the row `row`.
 const fn frn_part(row: usize) -> [Part; 1] {
     [(row, 15, 3)]
 }
 
-/// The D2 page number `pgn` (4 bits) in the row `row` (`src/rcvraw.c:706`, `717`, `723`, `731`,
-/// `739`, `747`, `755`, `763`, `770`).
+/// The D2 page number `pgn` (4 bits) in the row `row`.
 const fn pgn_part(row: usize) -> [Part; 1] {
     [(row, 42, 4)]
 }
 
-// ----- D1 fields (C `decode_bds_d1_eph`, `src/rcvraw.c:551-623`) -----
+// ----- D1 fields -----
 
 /// D1 subframe 1.
-const D1_SVH: [Part; 1] = [(D1_SF1, 42, 1)]; // src/rcvraw.c:561
-const D1_AODC: [Part; 1] = [(D1_SF1, 43, 5)]; // src/rcvraw.c:562
-const D1_URAI: [Part; 1] = [(D1_SF1, 48, 4)]; // src/rcvraw.c:563
-const D1_WEEK: [Part; 1] = [(D1_SF1, 60, 13)]; // src/rcvraw.c:564
-const D1_TOC: [Part; 2] = [(D1_SF1, 73, 9), (D1_SF1, 90, 8)]; // src/rcvraw.c:565
-const D1_TGD1: [Part; 1] = [(D1_SF1, 98, 10)]; // src/rcvraw.c:566
-const D1_TGD2: [Part; 2] = [(D1_SF1, 108, 4), (D1_SF1, 120, 6)]; // src/rcvraw.c:567
-const D1_F2: [Part; 1] = [(D1_SF1, 214, 11)]; // src/rcvraw.c:568
-const D1_F0: [Part; 2] = [(D1_SF1, 225, 7), (D1_SF1, 240, 17)]; // src/rcvraw.c:569
-const D1_F1: [Part; 2] = [(D1_SF1, 257, 5), (D1_SF1, 270, 17)]; // src/rcvraw.c:570
+const D1_SVH: [Part; 1] = [(D1_SF1, 42, 1)];
+const D1_AODC: [Part; 1] = [(D1_SF1, 43, 5)];
+const D1_URAI: [Part; 1] = [(D1_SF1, 48, 4)];
+const D1_WEEK: [Part; 1] = [(D1_SF1, 60, 13)];
+const D1_TOC: [Part; 2] = [(D1_SF1, 73, 9), (D1_SF1, 90, 8)];
+const D1_TGD1: [Part; 1] = [(D1_SF1, 98, 10)];
+const D1_TGD2: [Part; 2] = [(D1_SF1, 108, 4), (D1_SF1, 120, 6)];
+const D1_F2: [Part; 1] = [(D1_SF1, 214, 11)];
+const D1_F0: [Part; 2] = [(D1_SF1, 225, 7), (D1_SF1, 240, 17)];
+const D1_F1: [Part; 2] = [(D1_SF1, 257, 5), (D1_SF1, 270, 17)];
 
 /// D1 subframe 2.
-const D1_DELN: [Part; 2] = [(D1_SF2, 42, 10), (D1_SF2, 60, 6)]; // src/rcvraw.c:575
-const D1_CUC: [Part; 2] = [(D1_SF2, 66, 16), (D1_SF2, 90, 2)]; // src/rcvraw.c:576
-const D1_M0: [Part; 2] = [(D1_SF2, 92, 20), (D1_SF2, 120, 12)]; // src/rcvraw.c:577
-const D1_E: [Part; 2] = [(D1_SF2, 132, 10), (D1_SF2, 150, 22)]; // src/rcvraw.c:578
-const D1_CUS: [Part; 1] = [(D1_SF2, 180, 18)]; // src/rcvraw.c:579
-const D1_CRC: [Part; 2] = [(D1_SF2, 198, 4), (D1_SF2, 210, 14)]; // src/rcvraw.c:580
-const D1_CRS: [Part; 2] = [(D1_SF2, 224, 8), (D1_SF2, 240, 10)]; // src/rcvraw.c:581
-const D1_SQRT_A: [Part; 2] = [(D1_SF2, 250, 12), (D1_SF2, 270, 20)]; // src/rcvraw.c:582
+const D1_DELN: [Part; 2] = [(D1_SF2, 42, 10), (D1_SF2, 60, 6)];
+const D1_CUC: [Part; 2] = [(D1_SF2, 66, 16), (D1_SF2, 90, 2)];
+const D1_M0: [Part; 2] = [(D1_SF2, 92, 20), (D1_SF2, 120, 12)];
+const D1_E: [Part; 2] = [(D1_SF2, 132, 10), (D1_SF2, 150, 22)];
+const D1_CUS: [Part; 1] = [(D1_SF2, 180, 18)];
+const D1_CRC: [Part; 2] = [(D1_SF2, 198, 4), (D1_SF2, 210, 14)];
+const D1_CRS: [Part; 2] = [(D1_SF2, 224, 8), (D1_SF2, 240, 10)];
+const D1_SQRT_A: [Part; 2] = [(D1_SF2, 250, 12), (D1_SF2, 270, 20)];
 
-/// D1 subframe 2 and 3: `toe` is the 2 most significant bits of subframe 2 (`toe1`,
-/// `src/rcvraw.c:583`) joined with the 15 least significant bits of subframe 3 (`toe2`,
-/// `src/rcvraw.c:589`) by `merge_two_u(toe1,toe2,15)` (`src/rcvraw.c:597`).
+/// D1 subframe 2 and 3: `toe` is the 2 most significant bits of subframe 2 joined with the
+/// 15 least significant bits of subframe 3.
 const D1_TOE: [Part; 3] = [(D1_SF2, 290, 2), (D1_SF3, 42, 10), (D1_SF3, 60, 5)];
 
 /// D1 subframe 3.
-const D1_I0: [Part; 2] = [(D1_SF3, 65, 17), (D1_SF3, 90, 15)]; // src/rcvraw.c:590
-const D1_CIC: [Part; 2] = [(D1_SF3, 105, 7), (D1_SF3, 120, 11)]; // src/rcvraw.c:591
-const D1_OMGD: [Part; 2] = [(D1_SF3, 131, 11), (D1_SF3, 150, 13)]; // src/rcvraw.c:592
-const D1_CIS: [Part; 2] = [(D1_SF3, 163, 9), (D1_SF3, 180, 9)]; // src/rcvraw.c:593
-const D1_IDOT: [Part; 2] = [(D1_SF3, 189, 13), (D1_SF3, 210, 1)]; // src/rcvraw.c:594
-const D1_OMG0: [Part; 2] = [(D1_SF3, 211, 21), (D1_SF3, 240, 11)]; // src/rcvraw.c:595
-const D1_OMG: [Part; 2] = [(D1_SF3, 251, 11), (D1_SF3, 270, 21)]; // src/rcvraw.c:596
+const D1_I0: [Part; 2] = [(D1_SF3, 65, 17), (D1_SF3, 90, 15)];
+const D1_CIC: [Part; 2] = [(D1_SF3, 105, 7), (D1_SF3, 120, 11)];
+const D1_OMGD: [Part; 2] = [(D1_SF3, 131, 11), (D1_SF3, 150, 13)];
+const D1_CIS: [Part; 2] = [(D1_SF3, 163, 9), (D1_SF3, 180, 9)];
+const D1_IDOT: [Part; 2] = [(D1_SF3, 189, 13), (D1_SF3, 210, 1)];
+const D1_OMG0: [Part; 2] = [(D1_SF3, 211, 21), (D1_SF3, 240, 11)];
+const D1_OMG: [Part; 2] = [(D1_SF3, 251, 11), (D1_SF3, 270, 21)];
 
-/// The ionosphere values of the D1 subframe 1 (C `decode_bds_d1_ion`, `src/rcvraw.c:634-641`):
-/// alpha 0 to 3, beta 0 to 3 in the order of `ion[0-7]`.
+/// The ionosphere values of the D1 subframe 1: alpha 0 to 3, beta 0 to 3.
 const D1_ION_ALPHA: [[Part; 1]; 4] = [
     [(D1_SF1, 126, 8)],
     [(D1_SF1, 134, 8)],
     [(D1_SF1, 150, 8)],
     [(D1_SF1, 158, 8)],
 ];
-/// `ion[4]` (6 + 2 bits) and `ion[7]` (4 + 4 bits) are split (`getbits2`, `src/rcvraw.c:638`,
-/// `641`); `ion[5]` and `ion[6]` are one part (`src/rcvraw.c:639-640`).
+/// Beta 0 (6 + 2 bits) and beta 3 (4 + 4 bits) are split; beta 1 and beta 2 are one part.
 const D1_ION_BETA0: [Part; 2] = [(D1_SF1, 166, 6), (D1_SF1, 180, 2)];
 const D1_ION_BETA1: [Part; 1] = [(D1_SF1, 182, 8)];
 const D1_ION_BETA2: [Part; 1] = [(D1_SF1, 190, 8)];
 const D1_ION_BETA3: [Part; 2] = [(D1_SF1, 198, 4), (D1_SF1, 210, 4)];
 
-/// The step of the time of week from one D1 subframe to the next: 6 s (C: `sow1+6`,
-/// `sow2+6`, `src/rcvraw.c:604`).
+/// The step of the time of week from one D1 subframe to the next: 6 s.
 const D1_SOW_STEP: u32 = 6;
 
-// ----- D2 fields (C `decode_bds_d2_eph`, `src/rcvraw.c:694-811`) -----
+// ----- D2 fields -----
 
 /// D2 page 1.
-const D2_SVH: [Part; 1] = [(D2_P1, 46, 1)]; // src/rcvraw.c:708
-const D2_AODC: [Part; 1] = [(D2_P1, 47, 5)]; // src/rcvraw.c:709
-const D2_URAI: [Part; 1] = [(D2_P1, 60, 4)]; // src/rcvraw.c:710
-const D2_WEEK: [Part; 1] = [(D2_P1, 64, 13)]; // src/rcvraw.c:711
-const D2_TOC: [Part; 2] = [(D2_P1, 77, 5), (D2_P1, 90, 12)]; // src/rcvraw.c:712
-const D2_TGD1: [Part; 1] = [(D2_P1, 102, 10)]; // src/rcvraw.c:713
-const D2_TGD2: [Part; 1] = [(D2_P1, 120, 10)]; // src/rcvraw.c:714
+const D2_SVH: [Part; 1] = [(D2_P1, 46, 1)];
+const D2_AODC: [Part; 1] = [(D2_P1, 47, 5)];
+const D2_URAI: [Part; 1] = [(D2_P1, 60, 4)];
+const D2_WEEK: [Part; 1] = [(D2_P1, 64, 13)];
+const D2_TOC: [Part; 2] = [(D2_P1, 77, 5), (D2_P1, 90, 12)];
+const D2_TGD1: [Part; 1] = [(D2_P1, 102, 10)];
+const D2_TGD2: [Part; 1] = [(D2_P1, 120, 10)];
 
-/// D2 fields that are split over two pages: the first part is the most significant (the
-/// `merge_two_s` of `src/rcvraw.c:794-800`, which C joins as `(high<<n)+low`; `e` is read
-/// unsigned, KB2), with the C line of the high part and of the low part.
+/// D2 fields that are split over two pages: the first part is the most significant (`e` is
+/// read unsigned, KB2).
 ///
-/// `f1`: page 3 (`src/rcvraw.c:720`) and page 4 (`src/rcvraw.c:725`), `src/rcvraw.c:794`.
+/// `f1`: page 3 and page 4.
 const D2_F1: [Part; 3] = [(D2_P3, 132, 4), (D2_P4, 46, 6), (D2_P4, 60, 12)];
-/// `cuc`: page 4 (`src/rcvraw.c:728`) and page 5 (`src/rcvraw.c:733`), `src/rcvraw.c:795`.
+/// `cuc`: page 4 and page 5.
 const D2_CUC: [Part; 2] = [(D2_P4, 120, 14), (D2_P5, 46, 4)];
-/// `e`: page 5 (`src/rcvraw.c:736`) and page 6 (`src/rcvraw.c:741`), `src/rcvraw.c:796`.
+/// `e`: page 5 and page 6.
 const D2_E: [Part; 3] = [(D2_P5, 124, 10), (D2_P6, 46, 6), (D2_P6, 60, 16)];
-/// `cic`: page 6 (`src/rcvraw.c:743`) and page 7 (`src/rcvraw.c:749`), `src/rcvraw.c:797`.
+/// `cic`: page 6 and page 7.
 const D2_CIC: [Part; 3] = [(D2_P6, 124, 10), (D2_P7, 46, 6), (D2_P7, 60, 2)];
-/// `i0`: page 7 (`src/rcvraw.c:752`) and page 8 (`src/rcvraw.c:757`), `src/rcvraw.c:798`.
+/// `i0`: page 7 and page 8.
 const D2_I0: [Part; 4] = [
     (D2_P7, 105, 7),
     (D2_P7, 120, 14),
     (D2_P8, 46, 6),
     (D2_P8, 60, 5),
 ];
-/// `OMGd`: page 8 (`src/rcvraw.c:760`) and page 9 (`src/rcvraw.c:765`), `src/rcvraw.c:799`.
+/// `OMGd`: page 8 and page 9.
 const D2_OMGD: [Part; 3] = [(D2_P8, 109, 3), (D2_P8, 120, 16), (D2_P9, 46, 5)];
-/// `omg`: page 9 (`src/rcvraw.c:767`) and page 10 (`src/rcvraw.c:772`), `src/rcvraw.c:800`.
+/// `omg`: page 9 and page 10.
 const D2_OMG: [Part; 3] = [(D2_P9, 99, 13), (D2_P9, 120, 14), (D2_P10, 46, 5)];
 
 /// D2 fields of one page.
-const D2_F0: [Part; 2] = [(D2_P3, 100, 12), (D2_P3, 120, 12)]; // src/rcvraw.c:719
-const D2_F2: [Part; 2] = [(D2_P4, 72, 10), (D2_P4, 90, 1)]; // src/rcvraw.c:726
-const D2_DELN: [Part; 1] = [(D2_P4, 96, 16)]; // src/rcvraw.c:727
-const D2_M0: [Part; 3] = [(D2_P5, 50, 2), (D2_P5, 60, 22), (D2_P5, 90, 8)]; // src/rcvraw.c:734
-const D2_CUS: [Part; 2] = [(D2_P5, 98, 14), (D2_P5, 120, 4)]; // src/rcvraw.c:735
-const D2_SQRT_A: [Part; 3] = [(D2_P6, 76, 6), (D2_P6, 90, 22), (D2_P6, 120, 4)]; // src/rcvraw.c:742
-const D2_CIS: [Part; 1] = [(D2_P7, 62, 18)]; // src/rcvraw.c:750
-const D2_TOE: [Part; 2] = [(D2_P7, 80, 2), (D2_P7, 90, 15)]; // src/rcvraw.c:751
-const D2_CRC: [Part; 2] = [(D2_P8, 65, 17), (D2_P8, 90, 1)]; // src/rcvraw.c:758
-const D2_CRS: [Part; 1] = [(D2_P8, 91, 18)]; // src/rcvraw.c:759
-const D2_OMG0: [Part; 3] = [(D2_P9, 51, 1), (D2_P9, 60, 22), (D2_P9, 90, 9)]; // src/rcvraw.c:766
-const D2_IDOT: [Part; 2] = [(D2_P10, 51, 1), (D2_P10, 60, 13)]; // src/rcvraw.c:773
+const D2_F0: [Part; 2] = [(D2_P3, 100, 12), (D2_P3, 120, 12)];
+const D2_F2: [Part; 2] = [(D2_P4, 72, 10), (D2_P4, 90, 1)];
+const D2_DELN: [Part; 1] = [(D2_P4, 96, 16)];
+const D2_M0: [Part; 3] = [(D2_P5, 50, 2), (D2_P5, 60, 22), (D2_P5, 90, 8)];
+const D2_CUS: [Part; 2] = [(D2_P5, 98, 14), (D2_P5, 120, 4)];
+const D2_SQRT_A: [Part; 3] = [(D2_P6, 76, 6), (D2_P6, 90, 22), (D2_P6, 120, 4)];
+const D2_CIS: [Part; 1] = [(D2_P7, 62, 18)];
+const D2_TOE: [Part; 2] = [(D2_P7, 80, 2), (D2_P7, 90, 15)];
+const D2_CRC: [Part; 2] = [(D2_P8, 65, 17), (D2_P8, 90, 1)];
+const D2_CRS: [Part; 1] = [(D2_P8, 91, 18)];
+const D2_OMG0: [Part; 3] = [(D2_P9, 51, 1), (D2_P9, 60, 22), (D2_P9, 90, 9)];
+const D2_IDOT: [Part; 2] = [(D2_P10, 51, 1), (D2_P10, 60, 13)];
 
 /// The step of the time of week from the page 1 to the page 3: 6 s, and from each page to the
-/// next one after it: 3 s (C: `sow3!=sow1+6`, `sow4!=sow3+3` and so on, `src/rcvraw.c:782-783`).
+/// next one after it: 3 s.
 const D2_SOW_STEP_FIRST: u32 = 6;
 const D2_SOW_STEP: u32 = 3;
 
-/// The pages of D2 after the page 1, in the order of the checks (C: `src/rcvraw.c:776-783`):
-/// the row of the page and its number.
+/// The pages of D2 after the page 1, in the order of the checks: the row of the page and
+/// its number.
 const D2_LATER_PAGES: [(usize, u32); 8] = [
     (D2_P3, 3),
     (D2_P4, 4),
@@ -397,33 +363,32 @@ const D2_LATER_PAGES: [(usize, u32); 8] = [
 
 // ----- Units and scales -----
 
-/// Unit of `toc` and `toe` (s): `*8.0` (C: `src/rcvraw.c:565`, `597`, `712`, `751`).
+/// Unit of `toc` and `toe` (s): 8.
 const TOC_TOE_UNIT_S: u32 = 8;
 
-/// The unit of a raw group delay: 0.1 ns, in the C order `raw*0.1*1E-9` (C:
-/// `src/rcvraw.c:566-567`, `713-714`).
+/// The unit of a raw group delay: 0.1 ns. The product is the raw value times this unit,
+/// then times `NS_TO_S`.
 const TGD_UNIT_NS: f64 = 0.1;
 
-/// Seconds in a nanosecond (C: `1E-9`, `src/rcvraw.c:566-567`, `713-714`).
+/// Seconds in a nanosecond.
 const NS_TO_S: f64 = 1E-9;
 
-/// Seconds of `toc` for one step of the issue of data: `iode=((int)(toc_bds/720.0))%240`
-/// (C: `src/rcvraw.c:613`, `793`), the step and the modulus.
+/// Seconds of `toc` for one step of the issue of data, and the modulus: `iode` is `toc` in
+/// s divided by 720, as an integer, modulo 240.
 const IODE_STEP_S: u32 = 720;
 const IODE_MODULUS: u32 = 240;
 
-/// The `flag` of a record of D1 (IGSO and MEO: C `eph_bds.flag=1`, `src/rcvraw.c:620`) and of
-/// D2 (GEO: C `eph_bds.flag=2`, `src/rcvraw.c:808`).
+/// The `flag` of a record of D1 (IGSO and MEO) and of D2 (GEO).
 const FLAG_D1: i32 = 1;
 const FLAG_D2: i32 = 2;
 
-/// The `code` of a record: 0, the data source is unknown (C: `src/rcvraw.c:619`, `807`).
+/// The `code` of a record: 0, the data source is unknown.
 const CODE_UNKNOWN: i32 = 0;
 
-/// The `fit` of a record: 0 (C: `eph_bds={0}`, `src/rcvraw.c:553`, `696`).
+/// The `fit` of a record: 0.
 const FIT_NOT_USED: f64 = 0.0;
 
-/// The raw group delay (an integer of 0.1 ns) in s, in the C order `raw*0.1*1E-9`.
+/// The raw group delay (an integer of 0.1 ns) in s.
 fn group_delay_s(raw: i32) -> f64 {
     f64::from(raw) * TGD_UNIT_NS * NS_TO_S
 }
@@ -466,19 +431,17 @@ struct Fields {
 
 /// Makes the record from the fields: the check of `toc` against `toe`, `iode`, and the times.
 ///
-/// C: `src/rcvraw.c:608-621` (D1) and `788-809` (D2). Gives `None` where C returns 0 (`toc`
-/// is not `toe`).
+/// Gives `None` when `toc` is not `toe`.
 fn assemble(fields: &Fields, satellite: Satellite) -> Option<Ephemeris> {
-    // C: `toc_bds!=eph_bds.toes` (`src/rcvraw.c:608`, `788`); both are the raw number times 8.
+    // `toc` must equal `toe`; both are the raw number times 8.
     if fields.toc_raw != fields.toe_raw {
         return None;
     }
     let toc_s = fields.toc_raw * TOC_TOE_UNIT_S;
     let toes = f64::from(fields.toe_raw * TOC_TOE_UNIT_S);
-    // C: `((int)(toc_bds/720.0))%240` (`src/rcvraw.c:613`): `toc` is a whole number of
-    // seconds, so the integer division is the same.
+    // `toc` is a whole number of seconds, so the integer division is exact.
     let iode = i32::try_from(toc_s / IODE_STEP_S % IODE_MODULUS).ok()?;
-    // C: `ttr` from the week of the message, then the week of `toe` (`src/rcvraw.c:614-618`).
+    // `ttr` from the week of the message, then the week of `toe`.
     let week = i32::try_from(fields.week).ok()?;
     let sow1 = f64::from(fields.sow1);
     let ttr = Time::from_bdt_week(week, sow1).ok()?.bdt_to_gps();
@@ -528,11 +491,10 @@ fn assemble(fields: &Fields, satellite: Satellite) -> Option<Ephemeris> {
 
 /// Reads the D1 subframes 1 to 3 of the buffer and makes the record.
 ///
-/// C: `decode_bds_d1_eph`, `src/rcvraw.c:551-623`. Gives `None` where C returns 0: a
-/// subframe number that is not the number of its row (`src/rcvraw.c:600`), a time of week that
-/// is not 6 s after the one before (`src/rcvraw.c:604`), and `toc` that is not `toe`.
+/// Gives `None` for a subframe number that is not the number of its row, a time of week
+/// that is not 6 s after the one before, and `toc` that is not `toe`.
 fn decode_d1(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
-    // Subframe 1 (`src/rcvraw.c:558-570`).
+    // Subframe 1.
     let frn1 = unsigned(buff, frn_part(D1_SF1))?;
     let sow1 = unsigned(buff, sow_parts(D1_SF1))?;
     let svh = unsigned(buff, D1_SVH)?;
@@ -546,7 +508,7 @@ fn decode_d1(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
     let f0 = f64::from(signed(buff, D1_F0)?) * P2_33;
     let f1 = f64::from(signed(buff, D1_F1)?) * P2_50;
 
-    // Subframe 2 (`src/rcvraw.c:572-584`).
+    // Subframe 2.
     let frn2 = unsigned(buff, frn_part(D1_SF2))?;
     let sow2 = unsigned(buff, sow_parts(D1_SF2))?;
     let deln = f64::from(signed(buff, D1_DELN)?) * P2_43 * SC2RAD;
@@ -558,7 +520,7 @@ fn decode_d1(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
     let crs = f64::from(signed(buff, D1_CRS)?) * P2_6;
     let sqrt_a = f64::from(unsigned(buff, D1_SQRT_A)?) * P2_19;
 
-    // Subframe 3 (`src/rcvraw.c:586-597`).
+    // Subframe 3.
     let frn3 = unsigned(buff, frn_part(D1_SF3))?;
     let sow3 = unsigned(buff, sow_parts(D1_SF3))?;
     let toe_raw = unsigned(buff, D1_TOE)?;
@@ -570,7 +532,7 @@ fn decode_d1(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
     let omg0 = f64::from(signed(buff, D1_OMG0)?) * P2_31 * SC2RAD;
     let omg = f64::from(signed(buff, D1_OMG)?) * P2_31 * SC2RAD;
 
-    // The subframe numbers and the times of week (`src/rcvraw.c:600-607`).
+    // The subframe numbers and the times of week.
     if (frn1, frn2, frn3) != D1_FRN {
         return None;
     }
@@ -614,12 +576,11 @@ fn decode_d1(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
 
 /// Reads the D2 pages 1 and 3 to 10 of the buffer and makes the record.
 ///
-/// C: `decode_bds_d2_eph`, `src/rcvraw.c:694-811`. Gives `None` where C returns 0: a page
-/// number that is not the number of its row (`src/rcvraw.c:776-781`), a time of week that is
-/// not 6 s after the page 1 for the page 3 and 3 s after the page before for the others
-/// (`src/rcvraw.c:782-787`), and `toc` that is not `toe`. The page 2 is not read.
+/// Gives `None` for a page number that is not the number of its row, a time of week that
+/// is not 6 s after the page 1 for the page 3 and 3 s after the page before for the
+/// others, and `toc` that is not `toe`. The page 2 is not read.
 fn decode_d2(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
-    // The page numbers and the times of week (`src/rcvraw.c:776-787`), page 1 first.
+    // The page numbers and the times of week, page 1 first.
     if unsigned(buff, pgn_part(D2_P1))? != D2_FIRST_PAGE {
         return None;
     }
@@ -638,7 +599,7 @@ fn decode_d2(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
         step = D2_SOW_STEP;
     }
 
-    // Page 1 (`src/rcvraw.c:705-714`).
+    // Page 1.
     let svh = unsigned(buff, D2_SVH)?;
     let iodc = unsigned(buff, D2_AODC)?;
     let sva = unsigned(buff, D2_URAI)?;
@@ -647,7 +608,7 @@ fn decode_d2(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
     let tgd1 = group_delay_s(signed(buff, D2_TGD1)?);
     let tgd2 = group_delay_s(signed(buff, D2_TGD2)?);
 
-    // Pages 3 to 10 (`src/rcvraw.c:716-773`), with the joins of `src/rcvraw.c:794-800`.
+    // Pages 3 to 10, with the joins of the split fields.
     let f0 = f64::from(signed(buff, D2_F0)?) * P2_33;
     let f1 = f64::from(signed(buff, D2_F1)?) * P2_50;
     let f2 = f64::from(signed(buff, D2_F2)?) * P2_66_RCVRAW;
@@ -704,9 +665,8 @@ fn decode_d2(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
 
 /// Decodes the ionosphere values of the D1 subframe 1 row of the buffer.
 ///
-/// C: `decode_bds_d1_ion`, `src/rcvraw.c:625-643`. The stored subframe 1 must have the
-/// subframe id 1 (`src/rcvraw.c:632`), else `None`. The values are `alpha` (`ion[0..4]`) and
-/// `beta` (`ion[4..8]`).
+/// The stored subframe 1 must have the subframe id 1, else `None`. The values are `alpha`
+/// (the first four) and `beta` (the last four).
 fn decode_d1_ionosphere(buff: &Buffer) -> Option<Klobuchar> {
     if unsigned(buff, frn_part(D1_SF1))? != D1_FRN.0 {
         return None;
@@ -725,8 +685,8 @@ fn decode_d1_ionosphere(buff: &Buffer) -> Option<Klobuchar> {
     Some(Klobuchar { alpha, beta })
 }
 
-/// The state of one satellite: the rows and the last record (C: `raw->subfrm[sat-1]` and
-/// `raw->nav.eph[sat-1]`; `None` is the zero `toe` of C that no record has).
+/// The state of one satellite: the rows and the last record (`None` before the first
+/// record).
 #[derive(Clone, Debug)]
 struct SatelliteState {
     buffer: Buffer,
@@ -759,15 +719,14 @@ impl BeidouNav {
     /// Takes the ten words of one subframe of `satellite`.
     ///
     /// Each word is a 32-bit value as UBX-RXM-SFRBX delivers it: the low 30 bits are the bits
-    /// of the message word, the two top bits are not used. C: `decode_cnav`,
-    /// `src/rcv/ublox.c:1047-1108`, in this order:
+    /// of the message word, the two top bits are not used. The steps, in this order:
     ///
     /// - `None` for a satellite that is not a BeiDou satellite;
     /// - a subframe id (3 bits at bit 15) outside 1 to 5 gives `None` (KB4);
     /// - a satellite that is not a GEO (`is_geo`) sends D1: the subframes 1 to 3 are stored
     ///   in the row `id - 1`, the subframe 3 can give an ephemeris, the subframe 5 with the
     ///   page 10 (bit 43, 7 bits) gives a [`NavEvent::BeiDouKlobuchar`] when the stored
-    ///   subframe 1 has the id 1 (`src/rcv/ublox.c:1074-1078`, KB3), and the subframe 4 and
+    ///   subframe 1 has the id 1 (KB3), and the subframe 4 and
     ///   the other subframes 5 give `None`; the subframes 4 and 5 are not stored (KB3);
     /// - a GEO satellite sends D2: only the subframe 1 is used, its page number (4 bits at bit
     ///   42) must be 1 to 10 (else `None` and nothing is stored), the subframe is stored in
@@ -776,10 +735,10 @@ impl BeidouNav {
     /// - the result is a [`NavEvent::Ephemeris`] when the subframes or pages are consistent
     ///   (their numbers, their times of week and `toc` equal to `toe`, see the module
     ///   documentation) and the `toe` of the record differs from the `toe` of the last record
-    ///   of the satellite (`src/rcv/ublox.c:1100-1107`).
+    ///   of the satellite.
     ///
-    /// The rows that no subframe replaced stay in the buffer. This is the C memory of earlier
-    /// messages, and the decoder keeps it as C does.
+    /// The rows that no subframe replaced stay in the buffer. This is the memory of earlier
+    /// messages, and the decoder keeps it as RTKLIB-EX does.
     pub fn push(
         &mut self,
         satellite: Satellite,
@@ -797,7 +756,7 @@ impl BeidouNav {
         if satellite.system() != System::BeiDou {
             return None;
         }
-        // The ten words, 30 bits each (`src/rcv/ublox.c:1058-1060`).
+        // The ten words, 30 bits each.
         let mut subframe = [0_u8; ROW_BYTES];
         for (index, word) in words.iter().enumerate() {
             set_bitu(
@@ -813,8 +772,7 @@ impl BeidouNav {
         }
         let geo = is_geo(satellite.prn());
         if !geo && id == D1_ION_ID {
-            // C `decode_bds_d1` with `ion` and `utc`: the page 10 test of `decode_bds_d1_utc`
-            // (`src/rcvraw.c:654`) reads the subframe that came in.
+            // The page 10 test reads the subframe that came in (KB3).
             if get_bitu(&subframe, D1_ION_PAGE_AT, D1_ION_PAGE_BITS)? != D1_ION_PAGE {
                 return None;
             }
@@ -851,7 +809,7 @@ impl BeidouNav {
         } else {
             decode_d1(&state.buffer, satellite)?
         };
-        // C: `timediff(eph.toe,raw->nav.eph[sat-1].toe)==0.0` (`src/rcv/ublox.c:1101`).
+        // A record with the same `toe` as the last one is not new.
         if let Some(last) = &state.last
             && !all_ephemerides
             && eph.toe - last.toe == 0.0
