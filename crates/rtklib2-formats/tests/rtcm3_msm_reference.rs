@@ -18,10 +18,10 @@
 //! No C check for: Galileo, SBAS and NavIC signals, the messages MSM1 to MSM6, a change of
 //! the station id inside a file (the public data have one id), the error for more than 64
 //! cells, the choice of a slot by code priority (the C file finds each value by its code;
-//! `rtcm3_codes_reference.rs` checks it on the RINEX 2.11 file), the NEXOBS limit, the
-//! GLONASS channel from the ephemeris, invalid range, satellite rate, pseudorange and phase
-//! values and the half-cycle flag (the public data have none of them; they have invalid
-//! fine rates).
+//! `rtcm3_codes_reference.rs` checks it on the RINEX 2.11 file), the limit of the extended
+//! observation slots, the GLONASS channel from the ephemeris, invalid range, satellite
+//! rate, pseudorange and phase values and the half-cycle flag (the public data have none of
+//! them; they have invalid fine rates).
 
 mod common;
 mod convbin;
@@ -155,13 +155,13 @@ fn c_values(types: &[String], fields: &[FieldText]) -> TypeValues {
 }
 
 /// D2: the epochs of the decoder against the 3.04 file of C, by type, with no model of the
-/// writer of C. C finds the field of a header type by its code (`rinex3_slot`), so the
-/// slot of a signal does not matter. Each epoch has the time and the satellites (in order)
-/// of the C epoch; each satellite has the same types with a value or an LLI digit, each
-/// value within half a print step and the same LLI digit. A rule of the writer of C that
-/// drops an epoch, a satellite or a value would make this compare fail. D2G: the header
-/// types of each system are the types with a value in the decoder epochs (C lists a type
-/// when a value of it is not 0, `src/convrnx.c:798-803`).
+/// writer of C. C finds the field of a header type by its code, so the slot of a signal
+/// does not matter. Each epoch has the time and the satellites (in order) of the C epoch;
+/// each satellite has the same types with a value or an LLI digit, each value within half a
+/// print step and the same LLI digit. A rule of the writer of C that drops an epoch, a
+/// satellite or a value would make this compare fail. D2G: the header types of each system
+/// are the types with a value in the decoder epochs (C lists a type when a value of it is
+/// not 0).
 fn compare_by_type(epochs: &[ObsEpoch], obs: &Obs304Text) {
     let mut decoder_types: BTreeMap<System, BTreeSet<String>> = BTreeMap::new();
     for (epoch, text) in epochs.iter().zip(&obs.epochs) {
@@ -215,9 +215,8 @@ fn compare_by_type(epochs: &[ObsEpoch], obs: &Obs304Text) {
     );
 }
 
-/// G1: the original file. C adds 14 s to the BeiDou time (`src/rtcm3.c:2300`) and a satellite
-/// of another time starts a new epoch (`src/rtcm3.c:2223-2226`), so each epoch holds
-/// BeiDou satellites only, as the C file does.
+/// G1: the original file. C adds 14 s to the BeiDou time and a satellite of another time
+/// starts a new epoch, so each epoch holds BeiDou satellites only, as the C file does.
 #[test]
 fn original_file_equals_c_convbin() {
     let epochs = compare_with_c(
@@ -296,10 +295,10 @@ fn station_run(options: &str) -> (usize, usize, usize) {
     (frames, errors, epochs)
 }
 
-/// S1: option `-STA=612` (run s1 of section 23) makes every MSM7 frame an error (C
-/// `test_staid` returns 0, then -1, `src/rtcm3.c:283-285`, `2328`) and no epoch comes, as
-/// C writes no observation file. S2: option `-STA=611` (run s2) gives the epochs of run d1:
-/// the station id of the file is 611, so the option changes nothing.
+/// S1: option `-STA=612` (run s1 of section 23) makes every MSM7 frame an error (C rejects
+/// a frame whose station id differs from the option) and no epoch comes, as C writes no
+/// observation file. S2: option `-STA=611` (run s2) gives the epochs of run d1: the station
+/// id of the file is 611, so the option changes nothing.
 #[test]
 fn station_option_equals_c_convbin() {
     let (frames, errors, epochs) = station_run("-STA=612");

@@ -19,8 +19,7 @@ use local_record::{Checked, LocalSet, premise, rinex3_nav_relative, run_sets, ub
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_formats::navmsg::NavEvent;
 
-/// Whether the C writer prints the lines of a set: not when its norm is 0
-/// (`if (norm(ion,n)<=0.0) return;`, `src/rinex.c:2614`).
+/// Whether the C writer prints the lines of a set: not when its norm is 0.
 fn is_written(values: &[f64]) -> bool {
     values.iter().any(|value| *value != 0.0)
 }
@@ -58,7 +57,7 @@ fn compare_system(lines: &[IonLine], labels: &[&str], values: Option<&[f64]>) ->
     Some(found.len())
 }
 
-/// The eight values of a set in the order of C `ion[0-7]`: alpha, then beta.
+/// The eight values of a set in the order of C: alpha, then beta.
 fn klobuchar_values(set: &Klobuchar) -> Vec<f64> {
     set.alpha.iter().chain(&set.beta).copied().collect()
 }
@@ -131,10 +130,9 @@ GAL    .1500D+02  .2500D-01 -.1000D-02                  IONOSPHERIC CORR
 /// navigation file of run 2 of the local data set (`-v 3.04 -oi`). GPS is the last
 /// `Klobuchar` event, QZSS the last `QzssKlobuchar`, BeiDou the last `BeiDouKlobuchar`,
 /// Galileo the value of `SfrbxDecoder::galileo_ionosphere` at the end of the log (`ai`
-/// only). C writes the header at the end of the log from the last stored values
-/// (`src/convrnx.c:917-933`). The lines of a system exist if and only if the decoder gave
-/// values and one of the written values is not 0 (`src/rinex.c:2614`, three Galileo
-/// values: `src/rinex.c:2636`).
+/// only). C writes the header at the end of the log from the last stored values. The lines
+/// of a system exist if and only if the decoder gave values and one of the written values
+/// is not 0 (three values for Galileo).
 #[test]
 #[ignore = "local data"]
 fn local_nav_ionosphere_304() {

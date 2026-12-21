@@ -265,8 +265,7 @@ pub fn read_trace_extract() -> TraceExtract {
 }
 
 /// One solution line of a `.pos` file in the default format of `rnx2rtkp` (latitude,
-/// longitude, height): the 15 columns of `outsols` and `outpos`
-/// (`src/solution.c:1725` and `:1234`).
+/// longitude, height): the 15 columns of the C solution line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PosLine {
     /// GPS week.
@@ -416,9 +415,8 @@ pub fn spp_gps_0759_nav() -> Navigation {
     read_nav_file(testdata("rinex").join("07590920.05n")).expect("stored navigation file")
 }
 
-/// Solutions that C writes: an epoch without a solution gives no line, as in C
-/// (`src/postpos.c:467-476`: `rtkpos` fails and the loop continues before `outsol` at line
-/// 480, so `outsols` is not called).
+/// Solutions that C writes: an epoch without a solution gives no line, as in C (the RTK step
+/// fails and the loop continues before the solution is written).
 pub fn written_solutions(results: Vec<Result<Solution, Error>>) -> Vec<Solution> {
     results.into_iter().filter_map(Result::ok).collect()
 }
@@ -481,8 +479,8 @@ pub fn compare_pos_line(solution: &Solution, line: &PosLine) -> PosDifference {
 // `testdata/reference/spp_multi_str1_trace.txt` is the one of `parse_trace_extract` and
 // the extra line `4 uniqgeph: ng=`; see `testdata/reference/commands.txt`, section 9.
 
-/// First C satellite number of each system, minus one: the number of the satellite with
-/// the PRN `MINPRN` of the system is this value plus one (`satno`, `src/rtkcmn.c:398-430`).
+/// First C satellite number of each system, minus one: the number of the satellite with the
+/// first PRN of the system is this value plus one (the satellite number rule of RTKLIB-EX).
 const C_NUMBER_GLONASS_BASE: u8 = 32;
 const C_NUMBER_GALILEO_BASE: u8 = 59;
 const C_NUMBER_QZSS_BASE: u8 = 95;
@@ -490,15 +488,15 @@ const C_NUMBER_BEIDOU_BASE: u8 = 105;
 const C_NUMBER_NAVIC_BASE: u8 = 155;
 /// The number of an SBAS satellite is its PRN plus this value.
 const C_NUMBER_SBAS_OFFSET: u8 = 50;
-/// The C number of the last NavIC satellite (`NSATGPS` ... `NSATIRN` summed).
+/// The C number of the last NavIC satellite (the satellite counts of all systems summed).
 const C_NUMBER_LAST_NAVIC: u8 = 169;
-/// The PRN that the library gives to the first QZSS satellite (`MINPRNQZS`, 193).
+/// The PRN that the library gives to the first QZSS satellite (193).
 const QZSS_PRN_BASE: u8 = 192;
 
-/// The satellite of a C satellite number (the number in the lines `4 satposs`), or
-/// `None` for a number without a satellite. The numbers follow `satno`: GPS PRN; GLONASS
-/// 32 plus slot; Galileo 59 plus PRN; QZSS 95 plus the number of `Jnn` (J01 is 96);
-/// BeiDou 105 plus PRN; NavIC 155 plus PRN; SBAS 50 plus PRN.
+/// The satellite of a C satellite number (the number in the lines `4 satposs`), or `None`
+/// for a number without a satellite. The numbers follow the satellite number rule of C: GPS
+/// PRN; GLONASS 32 plus slot; Galileo 59 plus PRN; QZSS 95 plus the number of `Jnn` (J01 is
+/// 96); BeiDou 105 plus PRN; NavIC 155 plus PRN; SBAS 50 plus PRN.
 pub fn satellite_of_c_number(number: u8) -> Option<rtklib2_core::sat::Satellite> {
     use rtklib2_core::sat::{Satellite, System};
     let (system, prn) = match number {
@@ -813,17 +811,17 @@ pub fn print_largest(largest: &Largest) {
     );
 }
 
-/// The message of a line `2 <time>: point pos error (<message>)` of C `rtkpos`
-/// (`src/rtkpos.c:2375`) after a failed `pntpos`.
+/// The message of a line `2 <time>: point pos error (<message>)` of C after a failed single
+/// point position.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PointErrorMessage {
-    /// `lack of valid sats ns=<nv>` (`src/pntpos.c:422`).
+    /// `lack of valid sats ns=<nv>`.
     LackOfValidSats { nv: usize },
-    /// `iteration divergent i=<i>` (`src/pntpos.c:466`).
+    /// `iteration divergent i=<i>`.
     IterationDivergent { iterations: usize },
-    /// `lsq error info=<info>` (`src/pntpos.c:433`).
+    /// `lsq error info=<info>`.
     LsqError { info: i32 },
-    /// `gdop error nv=<nv> gdop=<gdop>` (`src/pntpos.c:395`).
+    /// `gdop error nv=<nv> gdop=<gdop>`.
     GdopError { nv: usize, gdop: f64 },
 }
 
@@ -855,7 +853,7 @@ pub fn parse_point_error_message(message: &str) -> PointErrorMessage {
 /// `testdata/reference/commands.txt`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RaimTrialOutcome {
-    /// (r2): the `estpos` of the trial failed.
+    /// (r2): the least squares position of the trial failed.
     Failed,
     /// (r3): fewer than 5 used satellites; the number that C printed.
     TooFewSatellites { nvsat: usize },
@@ -971,8 +969,8 @@ pub fn read_raim_trace_extract(name: &str) -> Vec<RaimEpochBlock> {
 // made with `out-outvel=on`. The columns are in `testdata/reference/commands.txt`, section 9,
 // run `spp_vel_str1`, and section 12.
 
-/// One print step of the velocity columns of the `.pos` file (m/s): 5 decimals. C: the format
-/// `%10.5f` of the three velocities in `outpos`, `src/solution.c:1269`.
+/// One print step of the velocity columns of the `.pos` file (m/s): 5 decimals. RTKLIB-EX
+/// prints the three velocities with the format `%10.5f`.
 pub const VELOCITY_PRINT_STEP: f64 = 1e-5;
 
 /// Float margin that is added to a bound of the velocity columns (m/s).
@@ -998,8 +996,7 @@ pub const VELOCITY_DEVIATION_BOUND: f64 = VELOCITY_PRINT_STEP + VELOCITY_FLOAT_M
 /// Number of velocity columns after the 15 fields of a solution line.
 const VELOCITY_COLUMNS: usize = 9;
 
-/// The 9 velocity columns of a solution line made with `out-outvel=on` (`outpos`,
-/// `src/solution.c:1269-1273`).
+/// The 9 velocity columns of a solution line made with `out-outvel=on`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VelocityLine {
     /// North velocity (m/s).
@@ -1243,14 +1240,14 @@ pub fn read_rtk_run_file(run: &str, suffix: &str) -> String {
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
 }
 
-/// Reads the satellite id of a line `$ION` or `$SAT`: the text of C `satno2id` (`Gnn`, `Rnn`,
-/// `Enn`, `Jnn`, `Cnn`, `Inn`).
+/// Reads the satellite id of a line `$ION` or `$SAT`: the text of the satellite id of C
+/// (`Gnn`, `Rnn`, `Enn`, `Jnn`, `Cnn`, `Inn`).
 fn parse_satellite_id(text: &str) -> rtklib2_core::sat::Satellite {
     text.parse()
         .unwrap_or_else(|_| panic!("not a satellite id: {text:?}"))
 }
 
-/// `$ION`: the ionosphere state of one satellite (`src/rtkpos.c:273-284`).
+/// `$ION`: the ionosphere state of one satellite.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatIonosphere {
     pub satellite: rtklib2_core::sat::Satellite,
@@ -1264,7 +1261,7 @@ pub struct StatIonosphere {
     pub fixed_delay: f64,
 }
 
-/// `$TROP`: the troposphere state of one receiver (`src/rtkpos.c:286-293`).
+/// `$TROP`: the troposphere state of one receiver.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatTroposphere {
     /// 1 for the rover, 2 for the base.
@@ -1275,7 +1272,7 @@ pub struct StatTroposphere {
     pub fixed_delay: f64,
 }
 
-/// `$SAT`: the status of one satellite and frequency (`src/rtkpos.c:306-319`).
+/// `$SAT`: the status of one satellite and frequency.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatSatellite {
     pub satellite: rtklib2_core::sat::Satellite,
@@ -1285,15 +1282,15 @@ pub struct StatSatellite {
     pub azimuth: f64,
     /// Elevation (deg).
     pub elevation: f64,
-    /// Double-difference residual of the pseudorange (m); C `resp`. In an epoch that stops
-    /// before `ddres` (run `gps_age`, epochs of Q5) the value of the first frequency is the
-    /// single point pseudorange residual (`src/pntpos.c:703,710`) and the value of the second
-    /// frequency is the one that the last `ddres` of an earlier epoch left (the clearing at
-    /// `src/rtkpos.c:1235-1237` does not run). See section 15, line kind `$SAT`.
+    /// Double-difference residual of the pseudorange (m); the field `resp` of C. In an
+    /// epoch that stops before the double difference step (run `gps_age`, epochs of Q5) the
+    /// value of the first frequency is the single point pseudorange residual and the value
+    /// of the second frequency is the one that the last double difference step of an
+    /// earlier epoch left (C does not clear it). See section 15, line kind `$SAT`.
     pub code_residual: f64,
-    /// Double-difference residual of the carrier phase (m); C `resc`. In an epoch that stops
-    /// before `ddres`: 0 for the first frequency (`src/pntpos.c:703`), the value of an earlier
-    /// epoch for the second.
+    /// Double-difference residual of the carrier phase (m); the field `resc` of C. In an
+    /// epoch that stops before the double difference step: 0 for the first frequency, the
+    /// value of an earlier epoch for the second.
     pub phase_residual: f64,
     /// The satellite and frequency was used.
     pub valid: bool,
@@ -1328,9 +1325,8 @@ pub struct StatEpoch {
     pub tow: f64,
     /// Solution status, the Q of the `.pos` file.
     pub stat: u8,
-    /// `$POS`: the position state (ECEF, m). In an epoch that stops before the state copy of
-    /// `src/rtkpos.c:2124` (run `gps_age`, epochs of Q5) it is the state that the last earlier
-    /// epoch left.
+    /// `$POS`: the position state (ECEF, m). In an epoch that stops before the state copy
+    /// (run `gps_age`, epochs of Q5) it is the state that the last earlier epoch left.
     pub position: [f64; 3],
     /// `$POS`: the position of the fixed solution.
     pub fixed_position: [f64; 3],
@@ -1378,13 +1374,13 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
     for line in text.lines() {
         let fields: Vec<&str> = line.split(',').collect();
         let tag = fields[0];
-        // The number of comma-separated fields of each record, from the C formats of
-        // `rtkoutstat` (`src/rtkpos.c`): `$POS` 239-241 (tag, week, tow, stat, 3 position
-        // values, 3 fixed position values), `$VELACC` 249-265 (tag, week, tow, stat, 12
-        // values), `$CLK` 267-270 (tag, week, tow, stat, the constant 1, 6 clock values), `$ION`
-        // 273-284 (tag, week, tow, stat, id, az, el, x, xa), `$TROP` 286-293 (tag, week, tow,
-        // stat, receiver, x, xa), `$SAT` 312 (tag, week, tow, id and 16 more fields: no stat).
-        // The offsets of `csv_numbers` below follow the same formats.
+        // The number of comma-separated fields of each record, from the C formats of the
+        // status output: `$POS` (tag, week, tow, stat, 3 position values, 3 fixed position
+        // values), `$VELACC` (tag, week, tow, stat, 12 values), `$CLK` (tag, week, tow,
+        // stat, the constant 1, 6 clock values), `$ION` (tag, week, tow, stat, id, az, el,
+        // x, xa), `$TROP` (tag, week, tow, stat, receiver, x, xa), `$SAT` (tag, week, tow,
+        // id and 16 more fields: no stat). The offsets of `csv_numbers` below follow the
+        // same formats.
         let expected = match tag {
             "$POS" => 10,
             "$VELACC" => 16,
@@ -1482,8 +1478,8 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
 }
 
 /// The kind of a message of a trace extract: one for each template of
-/// `testdata/reference/commands.txt`, section 15, line kind (b), in the order of the C lines
-/// 668 to 2413 of `src/rtkpos.c`.
+/// `testdata/reference/commands.txt`, section 15, line kind (b), in the order of the C
+/// message lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RtkMessageKind {
     CodeChange,
@@ -1507,9 +1503,8 @@ pub enum RtkMessageKind {
 /// The number of message kinds.
 pub const RTK_MESSAGE_KINDS: usize = 16;
 
-/// The length of the time text `hh:mm:ss.ss` of a line `2 <time>: <message>`: C `errmsg` prints
-/// `time2str(sol.time, ..., 2)` without its first 11 characters, the date (`tstr+11`,
-/// `src/rtkpos.c:366-380`).
+/// The length of the time text `hh:mm:ss.ss` of a line `2 <time>: <message>`: RTKLIB-EX
+/// prints the time of the solution without its first 11 characters, the date.
 pub const RTK_MESSAGE_TIME_LENGTH: usize = 11;
 
 /// A message of a trace extract (line kind (b)) with its numbers. Satellites are C satellite
@@ -1523,53 +1518,53 @@ pub const RTK_MESSAGE_TIME_LENGTH: usize = 11;
 /// the second frequency of the pair, counted from 1.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RtkMessage {
-    /// `slip detected, code change (sat=%3d rcv=%d F=%d code=%2d %2s to %2d %2s)`, line 668.
+    /// `slip detected, code change (sat=%3d rcv=%d F=%d code=%2d %2s to %2d %2s)`.
     CodeChange {
         satellite: u8,
         receiver: u8,
-        /// Frequency counted from 0 (C passes `f`).
+        /// Frequency counted from 0 (C passes it as is).
         frequency: u8,
-        /// The code number before the change, and its name (C `code2obs`, `%2s`).
+        /// The code number before the change, and its name (`%2s`).
         old_code: u8,
         old_code_name: String,
         /// The code number after the change, and its name.
         new_code: u8,
         new_code_name: String,
     },
-    /// `slip detected forward (sat=%2d rcv=%d F=%d LLI=%x)`, line 695.
+    /// `slip detected forward (sat=%2d rcv=%d F=%d LLI=%x)`.
     SlipForward {
         satellite: u8,
         receiver: u8,
-        /// Frequency counted from 1 (C prints `f+1`).
+        /// Frequency counted from 1 (C prints it plus 1).
         frequency: u8,
         /// The LLI byte of the observation (printed in hex).
         lli: u8,
     },
-    /// `slip detected backward (sat=%2d rcv=%d F=%d LLI=%x)`, line 702.
+    /// `slip detected backward (sat=%2d rcv=%d F=%d LLI=%x)`.
     SlipBackward {
         satellite: u8,
         receiver: u8,
-        /// Frequency counted from 1 (C prints `f+1`).
+        /// Frequency counted from 1 (C prints it plus 1).
         frequency: u8,
-        /// The 2 bits of LLI that C kept from the last epoch for this receiver (lines 689
-        /// and 690), printed in hex. They stand in `ssat.slip` in the bits 8 and 7 (rover) or
-        /// 6 and 5 (base), counted from 1 at the lowest bit: C `getbitu` counts from the high
-        /// bit (`src/rtkcmn.c:852`). The bits 2 and 1 are the slip flags of `$SAT`.
+        /// The 2 bits of LLI that C kept from the last epoch for this receiver, printed in
+        /// hex. They stand in the slip state in the bits 8 and 7 (rover) or 6 and 5 (base),
+        /// counted from 1 at the lowest bit: C counts bits from the high bit. The bits 2 and
+        /// 1 are the slip flags of `$SAT`.
         lli: u8,
     },
-    /// `slip detected half-cyc (sat=%2d rcv=%d F=%d LLI=%x->%x)`, line 710.
+    /// `slip detected half-cyc (sat=%2d rcv=%d F=%d LLI=%x->%x)`.
     SlipHalfCycle {
         satellite: u8,
         receiver: u8,
-        /// Frequency counted from 1 (C prints `f+1`).
+        /// Frequency counted from 1 (C prints it plus 1).
         frequency: u8,
         /// The 2 bits of LLI that C kept from the last epoch for this receiver (hex); see
-        /// `SlipBackward` for their place in `ssat.slip`.
+        /// `SlipBackward` for their place in the slip state.
         old_lli: u8,
         /// The LLI byte of the observation (hex).
         new_lli: u8,
     },
-    /// `slip detected GF jump (sat=%2d L1-L%d dGF=%.3f)`, line 747.
+    /// `slip detected GF jump (sat=%2d L1-L%d dGF=%.3f)`.
     SlipGeometryFree {
         satellite: u8,
         /// The second frequency of the pair, counted from 1 (the printed `k+1`; the first is
@@ -1578,11 +1573,11 @@ pub enum RtkMessage {
         /// The old geometry-free phase minus the new one, `gf0-gf1` (m).
         jump: f64,
     },
-    /// `slip detected doppler (sat=%2d rcv=%d dL%d=%.3f off=%.3f tt=%.2f)`, line 798.
+    /// `slip detected doppler (sat=%2d rcv=%d dL%d=%.3f off=%.3f tt=%.2f)`.
     SlipDoppler {
         satellite: u8,
         receiver: u8,
-        /// Frequency counted from 1 (C prints `f+1`).
+        /// Frequency counted from 1 (C prints it plus 1).
         frequency: u8,
         /// The Doppler-phase difference minus the mean of the epoch (cycles/s).
         difference: f64,
@@ -1591,47 +1586,47 @@ pub enum RtkMessage {
         /// The time since the last phase of this receiver, satellite and frequency (s).
         interval: f64,
     },
-    /// `outlier rejected (sat=%3d-%3d %s%d v=%.3f)`, line 1378.
+    /// `outlier rejected (sat=%3d-%3d %s%d v=%.3f)`.
     OutlierRejected {
         /// The reference satellite.
         reference: u8,
         satellite: u8,
         /// A pseudorange (`P`) and not a carrier phase (`L`).
         code: bool,
-        /// Frequency counted from 1 (C prints `frq+1`).
+        /// Frequency counted from 1 (C prints it plus 1).
         frequency: u8,
         /// The double-difference residual (m).
         residual: f64,
     },
-    /// `large residual (sat=%2d-%2d %s%d v=%6.3f sig=%.3f)`, line 1965.
+    /// `large residual (sat=%2d-%2d %s%d v=%6.3f sig=%.3f)`.
     LargeResidual {
         reference: u8,
         satellite: u8,
         /// `L` (phase), `P` (code) or `C` (the baseline constraint row, printed as
-        /// `sat= 0- 0 C1`; lines 1432 and 1960 to 1964).
+        /// `sat= 0- 0 C1`).
         kind: char,
-        /// Frequency counted from 1 (C prints `freq+1`).
+        /// Frequency counted from 1 (C prints it plus 1).
         frequency: u8,
         /// The residual (m).
         residual: f64,
         /// The square root of the variance of the residual (m).
         sigma: f64,
     },
-    /// `initial base station position error`, line 2016.
+    /// `initial base station position error`.
     BaseStationPositionError,
-    /// `age of differential error (age=%.1f)`, line 2032.
+    /// `age of differential error (age=%.1f)`.
     AgeOfDifferentialError { age: f64 },
-    /// `no common satellite`, line 2039.
+    /// `no common satellite`.
     NoCommonSatellite,
-    /// `rover initial position error`, line 2080.
+    /// `rover initial position error`.
     RoverPositionError,
-    /// `not enough double-differenced residual, n=%d`, line 2097.
+    /// `not enough double-differenced residual, n=%d`.
     NotEnoughDoubleDifferences { count: usize },
-    /// `filter error (info=%d)`, line 2107.
+    /// `filter error (info=%d)`.
     FilterError { info: i32 },
-    /// `point pos error (%s)`, line 2375.
+    /// `point pos error (%s)`.
     PointPositionError(PointErrorMessage),
-    /// `no base station observation data for rtk`, line 2413.
+    /// `no base station observation data for rtk`.
     NoBaseObservations,
 }
 
@@ -1822,8 +1817,8 @@ pub fn parse_rtk_message(text: &str) -> RtkMessage {
     }
 }
 
-/// One line `3 sat=...` of a trace extract (line kind (e), `src/rtkpos.c:1418-1420`): one
-/// double difference that passed the outlier test, in one pass of `ddres`.
+/// One line `3 sat=...` of a trace extract (line kind (e)): one double difference that
+/// passed the outlier test, in one pass of the double difference step.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtkDoubleDifference {
     /// The reference satellite (the C satellite number).
@@ -1956,7 +1951,7 @@ pub fn parse_rtk_trace_extract(text: &str) -> Vec<RtkTraceEpoch> {
     epochs
 }
 
-/// Width of the key column of an option file: `"%-18s =%s"` of `saveopts`.
+/// Width of the key column of an option file: `"%-18s =%s"` of the option writer of C.
 pub const CONF_KEY_WIDTH: usize = 18;
 
 /// Reads the text of an option file as `(key, value)` pairs, in the order of the file. It
@@ -1984,18 +1979,17 @@ pub fn conf_value<'a>(entries: &'a [(String, String)], key: &str) -> &'a str {
 /// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
 /// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last
 /// place 1.71e-4. With the exact C inverse, macOS ARM64, local stable: debug build 1.833e-4
-/// (sdn, epoch 97), release build 4.999e-5. The check passes inside 1e-3 on Linux, macOS
-/// and Windows in the CI of the head `2c7b9fb` (the values are not printed there). The
-/// filter of a kinematic run is ill-conditioned, so a last bit of the input moves the print
-/// by more than one print step.
+/// (sdn, epoch 97), release build 4.999e-5. The check passes inside 1e-3 on Linux, macOS and
+/// Windows in CI (the values are not printed there). The filter of a kinematic run is
+/// ill-conditioned, so a last bit of the input moves the print by more than one print step.
 pub const RTK_KINEMATIC_DEVIATION_BOUND: f64 = 1e-3;
 
-/// Bound of the Doppler difference and of its mean in the trace line "slip detected
-/// doppler" (cycles/s): one print step of `%.3f` (`src/rtkpos.c:798`) plus 1e-9.
+/// Bound of the Doppler difference and of its mean in the trace line "slip detected doppler"
+/// (cycles/s): one print step of the `%.3f` format of RTKLIB-EX plus 1e-9.
 pub const TRACE_DOPPLER_BOUND: f64 = 1e-3 + 1e-9;
 
-/// Bound of the time since the saved phase in that line (s): one print step of `%.2f`
-/// (`src/rtkpos.c:798`) plus 1e-9.
+/// Bound of the time since the saved phase in that line (s): one print step of the `%.2f`
+/// format of RTKLIB-EX plus 1e-9.
 pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;
 
 /// Whether the tests run on the host of the stored C output: macOS on ARM64
@@ -2007,12 +2001,11 @@ pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch =
 /// Bound of the variance of the phase bias of `$SAT` (m^2). On the host of the stored C
 /// output it is `STAT_VARIANCE_BOUND`, one print step of `%.6f`. On another target it is
 /// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
-/// the trace line "3 sat=" (`src/rtkpos.c:1418-1420`), and the test
-/// `rtk_double_differences_agree_with_the_c_trace` holds that print on every target. Reason,
-/// a reading: at the first epochs of a static run the value can move by more than one step
-/// of `%.6f` when the last bits of the math library change. Runs of the C program on other
-/// targets that check this reading are in `testdata/reference/commands.txt`, section 16 and
-/// later.
+/// the trace line "3 sat=", and the test `rtk_double_differences_agree_with_the_c_trace`
+/// holds that print on every target. Reason, a reading: at the first epochs of a static run
+/// the value can move by more than one step of `%.6f` when the last bits of the math library
+/// change. Runs of the C program on other targets that check this reading are in
+/// `testdata/reference/commands.txt`, section 16 and later.
 pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
     STAT_VARIANCE_BOUND
 } else {

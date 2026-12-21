@@ -127,10 +127,10 @@ pub struct PositionError {
     pub vertical_m: f64,
 }
 
-/// The measure: the ECEF position of the point (`geodetic_to_ecef`, C `pos2ecef`), the
-/// difference of the solution position and the point, the local frame (east, north, up)
-/// at the site point (`ecef_to_enu`, C `ecef2enu`), then the horizontal distance
-/// `e.hypot(n)` and the vertical distance `u.abs()`.
+/// The measure: the ECEF position of the point (`geodetic_to_ecef`), the difference of
+/// the solution position and the point, the local frame (east, north, up) at the site
+/// point (`ecef_to_enu`), then the horizontal distance `e.hypot(n)` and the vertical
+/// distance `u.abs()`.
 ///
 /// The three lines of the difference and the frame are a copy of `enu_offset` of
 /// `crates/rtklib2-gui/src/history.rs`: that item is `pub(crate)` in a program crate and a

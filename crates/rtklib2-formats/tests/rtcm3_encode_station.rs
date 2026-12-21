@@ -26,7 +26,7 @@ fn encode_joined(encoder: &mut Rtcm3Encoder, numbers: &[u16]) -> Vec<u8> {
 }
 
 /// The encoder that C `str2str` has after it decoded the stream file `relative`: the
-/// station of the decoder and its station id (C `out->sta` and `out->staid`).
+/// station of the decoder and its station id.
 fn encoder_after_decoding(relative: &str) -> Rtcm3Encoder {
     let mut decoder = Rtcm3Decoder::new();
     let bytes = common::read_bytes(relative);
@@ -37,9 +37,8 @@ fn encoder_after_decoding(relative: &str) -> Rtcm3Encoder {
     let id = station.station_id;
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_station(station);
-    // C `out->staid` is `rtcm->staid` (src/streamsvr.c:191): 0 (src/rtcm.c:76) until a
-    // message gives an id (src/rtcm3.c:287-288). In runs b and c message 1006 comes first,
-    // so `station_id` (C `sta.name`) holds the same id.
+    // C takes the station id of the output from the decoder: 0 until a message gives an
+    // id. In runs b and c message 1006 comes first, so `station_id` holds the same id.
     if let Some(id) = id {
         encoder.set_station_id(id).expect("station id");
     }
@@ -47,8 +46,8 @@ fn encoder_after_decoding(relative: &str) -> Rtcm3Encoder {
 }
 
 /// Run a: the station comes from the options `-sta 1234`, `-px`, `-a` and `-i`. The
-/// position literals are the text of `-px`: C `atof` and a Rust literal both round to the
-/// nearest `f64`. The descriptor has 40 bytes, so C writes 31.
+/// position literals are the text of `-px`: the text-to-number function of C and a Rust
+/// literal both round to the nearest `f64`. The descriptor has 40 bytes, so C writes 31.
 #[test]
 fn options_station_equals_c_str2str() {
     let mut station = StationInfo::default();
@@ -104,7 +103,7 @@ fn public_frames_are_written_again() {
 /// Agreement only, no C result: the station messages of two public files go through the
 /// decoder of this crate and the encoder, and come out as they went in. Message 1005 of
 /// `testglo.rtcm3` has the GLONASS indicator and the oscillator indicator 0; C writes both
-/// as 1 (`src/rtcm3e.c:538`, `542`), so these 2 bits differ.
+/// as 1, so these 2 bits differ.
 #[test]
 fn public_station_frames_encode_again() {
     let bytes = common::read_bytes("rtcm/GMSD7_20121014.rtcm3");
@@ -152,7 +151,10 @@ fn public_station_frames_encode_again() {
     assert_eq!(checked, 19);
 }
 
-/// The encoder and the station can be made and read outside the crate.
+/// The encoder and the station can be made and read outside the crate. A new encoder has
+/// the default station and the id 0. Known difference KD-RW4 of
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder` for the GLONASS alignment flag (off) and the four
+/// biases (0): RTKLIB-EX sets none of them. Expected values follow the rule of rtklib2.
 #[test]
 fn encoder_builds_outside_the_crate() {
     for encoder in [Rtcm3Encoder::new(), Rtcm3Encoder::default()] {

@@ -3,21 +3,20 @@
 //! `testdata/rtcm/GMSD7_20121014_bdt.rtcm3`.
 //!
 //! The RINEX 3 writer of C finds a field by its code, so a code option shows only in a
-//! RINEX 2.11 file: the writer takes the first slot that fits a type (`obsindex`,
-//! `src/rinex.c:2374-2436`). The runs o5 (no option) and o6 (`-GL2X -RL1P`) are in
-//! section 23 of `testdata/reference/commands.txt`. The decoder gets the whole file; its
-//! first epochs equal the epochs of the C file: the time, the satellites of the systems
-//! that a 2.11 file holds (GPS, GLONASS, SBAS, Galileo) in order, and for each header type
-//! the value and the LLI digit of the first signal that fits. The signals of a satellite
-//! come in slot order, and the writer takes the first fit in slot order, so the order is
-//! all that the compare needs. Each assert message starts with the id of its check; search
-//! the id in this file to find the check.
+//! RINEX 2.11 file: the writer takes the first slot that fits a type. The runs o5 (no
+//! option) and o6 (`-GL2X -RL1P`) are in section 23 of `testdata/reference/commands.txt`.
+//! The decoder gets the whole file; its first epochs equal the epochs of the C file: the
+//! time, the satellites of the systems that a 2.11 file holds (GPS, GLONASS, SBAS,
+//! Galileo) in order, and for each header type the value and the LLI digit of the first
+//! signal that fits. The signals of a satellite come in slot order, and the writer takes
+//! the first fit in slot order, so the order is all that the compare needs. Each assert
+//! message starts with the id of its check; search the id in this file to find the check.
 //!
 //! No C check for: Galileo, SBAS and NavIC signals (the file has none), the options
 //! `-JLss`, `-CLss`, `-SLss`, `-ELss` and `-ILss` (a 2.11 file holds no QZSS, BeiDou or
 //! NavIC, and the file has no SBAS or Galileo signal), the limit of the extended slots, a
 //! later signal of higher priority that moves the earlier one of its frequency to an
-//! extended slot (`src/rtcm3.c:2144`; no run of the file has such a case).
+//! extended slot (no run of the file has such a case).
 
 mod common;
 mod convbin;

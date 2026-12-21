@@ -38,7 +38,7 @@ use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Output, Rtcm3Reade
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Metres in a kilometre: the GLONASS file holds km, km/s and km/s^2 (`src/rinex.c:2967-2987`).
+/// Metres in a kilometre: the GLONASS file holds km, km/s and km/s^2.
 const KM: f64 = 1e3;
 
 /// One public file with its C output.
@@ -143,9 +143,9 @@ fn same_glonass_value(x: f64, p: &NavValue) {
 
 /// E1 no ephemeris frame gives an error; E2 the number of GPS records equals the number of
 /// records of the C file; E3 the satellite, the time of clock and the 29 values of each GPS
-/// record equal the C record in the same place (`assert_gps_record`, template (f)); E6
-/// `ttr` is the time of the decoder just before the frame, and an ephemeris frame leaves
-/// that time as it was (`src/rtcm3.c:873`).
+/// record equal the C record in the same place (`assert_gps_record`, template (f)); E6 `ttr`
+/// is the time of the decoder just before the frame, and an ephemeris frame leaves that time
+/// as it was.
 #[test]
 fn gps_records_equal_c_navigation_file() {
     for case in &CASES {
@@ -181,7 +181,7 @@ fn glonass_records_equal_c_navigation_file() {
         );
         for (eph, record) in decoded.glonass.iter().zip(&gnav.records) {
             assert!(eph.satellite.prn() == record.prn, "E4 the slot");
-            // The time of ephemeris of the first line is UTC (`src/rinex.c:2953-2958`).
+            // The time of ephemeris of the first line is UTC.
             assert!(same_time(eph.toe.gps_to_utc(), record.toc), "E4 the toe");
             let [
                 minus_taun,
@@ -224,12 +224,10 @@ fn glonass_records_equal_c_navigation_file() {
 
 /// E9 first `testglo` 1020 record (slot 8) keeps PZ-90 position bits at `toe`.
 ///
-/// Signed-magnitude counts at frame bits 96, 152, 208: -28515605, -28245418,
-/// 33441232. C `decode_type1020` scales by 2^-11 km then 1000 m/km
-/// (`src/rtcm3.c:907`, `910`, `913`; `src/rtklib.h:536`). First record of
-/// `testdata/reference/testglo_211.gnav` confirms counts at coded step; decimal
-/// text is rounded. At `toe`, C `geph2pos` copies position without orbit step
-/// (`src/ephemeris.c:372-380`).
+/// Signed-magnitude counts at frame bits 96, 152, 208: -28515605, -28245418, 33441232. C
+/// scales them by 2^-11 km and then by 1000 m/km. First record of
+/// `testdata/reference/testglo_211.gnav` confirms counts at coded step; decimal text is
+/// rounded. At `toe`, C copies position without orbit step.
 #[test]
 fn glonass_position_bits_at_toe() {
     const SLOT: u8 = 8;
@@ -270,11 +268,10 @@ const RNX2RTCM_FRAMES: [(u16, usize); 6] = [
     (1045, 1059),
     (1046, 1164),
 ];
-/// The text of C `SC2RAD` (`src/rtklib.h:90`).
+/// The text of the factor from semi-circles to radians of RTKLIB-EX (RTKLIB-EX value).
 const SC2RAD_TEXT: &str = "3.1415926535898";
 
-/// The C texts of the scales that the six decoders use (`src/rtklib.h:548-557`,
-/// `src/rtcm3.c:61-65`).
+/// The texts of the scales that the six ephemeris decoders of RTKLIB-EX use (RTKLIB-EX values).
 const C_P2_32: (&str, i32) = ("2.328306436538696E-10", -32);
 const C_P2_33: (&str, i32) = ("1.164153218269348E-10", -33);
 const C_P2_34: (&str, i32) = ("5.820766091346740E-11", -34);
@@ -285,17 +282,17 @@ const C_P2_55: (&str, i32) = ("2.775557561562891E-17", -55);
 const C_P2_59: (&str, i32) = ("1.734723475976810E-18", -59);
 const C_P2_66: (&str, i32) = ("1.355252715606880E-20", -66);
 
-/// The C readers of a field: `getbitu`, `getbits` (`src/rtkcmn.c:848`, `855`) and `getbitg`
-/// (`src/rtcm3.c:192-196`).
+/// The readers of a field: unsigned, signed and sign-magnitude (GLONASS) integers, as C reads
+/// them.
 enum Reader {
     Unsigned,
     Signed,
     SignMagnitude,
 }
 
-/// A scaled field: the C index `i` in the frame (the 24 bits of the header count, as in
-/// `rtcm->buff`), the width, the reader, the C text of the scale and the power of two of that
-/// text, whether C then multiplies by `SC2RAD`, and the value in the record.
+/// A scaled field: the bit index in the frame (the 24 bits of the header count included), the
+/// width, the reader, the C text of the scale and the power of two of that text, whether C
+/// then multiplies by the factor from semi-circles to radians, and the value in the record.
 struct Field {
     at: usize,
     bits: usize,
@@ -362,8 +359,7 @@ fn eccentricity(at: usize) -> Field {
 }
 
 /// The fields of a message number whose C scale literal is not the exact power of two, with
-/// the C index of each (`src/rtcm3.c:820-841`, `916`, `1237-1256`, `1315-1335`, `1394-1415`,
-/// `1472-1493`).
+/// the C index of each.
 fn fields_of(number: u16) -> Vec<Field> {
     let idot: fn(&NavEvent) -> f64 = |e| kepler(e).idot;
     let deln: fn(&NavEvent) -> f64 = |e| kepler(e).deln;
@@ -449,15 +445,15 @@ fn raw_of(bytes: &[u8], field: &Field) -> f64 {
 }
 
 /// E7 each field of every ephemeris frame of the stored `rnx2rtcm` output whose C scale
-/// literal is not the exact power of two (`P2_32`, `P2_33`, `P2_34`, `P2_40`, `P2_43`,
-/// `P2_46`, `P2_55`, `P2_59`, `P2_66`) equals the integer of the frame times the value of that
-/// literal, and for a semi-circle times `SC2RAD`, in the order of C (`src/rtcm3.c:820-841`,
-/// `916`, `1237-1256`, `1315-1335`, `1394-1415`, `1472-1493`), bit for bit; the fields with an
-/// exact literal are not read. The expected value is worked out from the C source (the C
-/// texts of the scales), not printed by a C run. A new decoder for each frame gives each frame
-/// its record (the decoder keeps no older record). The counts of fields that the exact power
-/// of two changes show that the file tells the two apart; `f2` of 1019, 1044 and 1042 is 0 in
-/// every frame, so the unit tests of `rtcm3::eph` check `P2_55` and `P2_66`.
+/// literal is not the exact power of two (`C_P2_32`, `C_P2_33`, `C_P2_34`, `C_P2_40`,
+/// `C_P2_43`, `C_P2_46`, `C_P2_55`, `C_P2_59`, `C_P2_66`) equals the integer of the frame
+/// times the value of that literal, and for a semi-circle times the factor to radians, in the
+/// order of C, bit for bit; the fields with an exact literal are not read. The expected value
+/// is worked out from the C source (the C texts of the scales), not printed by a C run. A new
+/// decoder for each frame gives each frame its record (the decoder keeps no older record).
+/// The counts of fields that the exact power of two changes show that the file tells the two
+/// apart; `f2` of 1019, 1044 and 1042 is 0 in every frame, so the unit tests of `rtcm3::eph`
+/// check the scales 2^-55 and 2^-66.
 #[test]
 fn scale_fields_have_the_bits_of_the_c_literals() {
     let bytes = common::read_bytes(RNX2RTCM_FILE);
@@ -582,11 +578,11 @@ fn galileo_records(options: &str) -> Vec<Ephemeris> {
     records
 }
 
-/// E8 the Galileo records of the decoder with `-EPHALL -GALINAV` (only 1046, every frame)
-/// and with `-GALFNAV` (only 1045) equal the records of the C runs o2 and o3: the same
-/// count (the lists are not empty), and for each record in the same place the satellite, the
-/// time of clock to the second, the IODnav and the data source (`code`; 517 for I/NAV, 258
-/// for F/NAV, `src/rtcm3.c` lines 1369 and 1450).
+/// E8 the Galileo records of the decoder with `-EPHALL -GALINAV` (only 1046, every frame) and
+/// with `-GALFNAV` (only 1045) equal the records of the C runs o2 and o3: the same count (the
+/// lists are not empty), and for each record in the same place the satellite, the time of
+/// clock to the second, the IODnav and the data source (`code`; 517 for I/NAV, 258 for
+/// F/NAV).
 #[test]
 fn galileo_options_equal_c_records() {
     for (options, list) in [("-EPHALL -GALINAV", INAV_LIST), ("-GALFNAV", FNAV_LIST)] {

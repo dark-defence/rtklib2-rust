@@ -134,10 +134,10 @@ fn check_observations(set: &LocalSet) -> Checked {
     let obs = convbin::read_obs_211(&obs_file);
     let (written, shared) = convbin::written_epochs(&log.epochs, &obs.types);
 
-    // O0 premises. K2 of `rtklib2_formats::ubx::rawx`: C reads measurements only while
-    // `n<MAXOBS` (`src/rcv/ublox.c:443`) and `n` grows at `src/rcv/ublox.c:532`, so an epoch
-    // with exactly MAXOBS satellites already loses the later signals. The premise is fewer than
-    // MAXOBS satellites.
+    // O0 premises. K2 of `rtklib2_formats::ubx::rawx`: C reads measurements only while its
+    // record count is below 96, and the count grows with each new satellite, so an epoch
+    // with exactly 96 satellites already loses the later signals. The premise is fewer than 96
+    // satellites.
     premise(
         log.epochs
             .iter()
@@ -254,19 +254,18 @@ fn same_ion_value(x: f64, p: &NavValue) {
 
 /// Rules N0 to N3: the GPS ephemerides and the ION values that the SFRBX decoder gives,
 /// against the 2.11 GPS navigation file of run 1 and against the record. The k-th GPS
-/// ephemeris event of the log pairs with the k-th record of the file: both write a record
-/// at each new ephemeris, from a fresh state, in log order, and version 2.11 has no QZSS
-/// (`src/convrnx.c:1480`).
+/// ephemeris event of the log pairs with the k-th record of the file: both write a record at
+/// each new ephemeris, from a fresh state, in log order, and version 2.11 has no QZSS.
 ///
-/// Premise of the week: C sets the week of an ephemeris from the clock of the computer
-/// (`adjgpsweek`, `src/rcvraw.c:1084`). The decoder uses the formula of `adjgpsweek` with
-/// the time of the epoch in place of the clock (`full_week`, `src/navmsg/gps_lnav.rs`).
-/// The two weeks are equal when the clock of the C run is in the window of `adjgpsweek` for
-/// the week of the data (section 10 of `testdata/reference/commands.txt`, "GPS week"). If
-/// the clock of the run was outside it, the `week` line of N2 fails.
+/// Premise of the week: C sets the week of an ephemeris from the clock of the computer. The
+/// decoder uses the week rule of C with the time of the epoch in place of the clock
+/// (`full_week`, `src/navmsg/gps_lnav.rs`). The two weeks are equal when the clock of the C
+/// run is in the window of that week rule for the week of the data (section 10 of
+/// `testdata/reference/commands.txt`, "GPS week"). If the clock of the run was outside it,
+/// the `week` line of N2 fails.
 ///
-/// The pairing by order also needs that C and the decoder start a new record by the same
-/// rule (IODE, IODC, `toe` or `toc` differ); a difference shows as N1 or N2.
+/// The pairing by order also needs that C and the decoder start a new record by the same rule
+/// (IODE, IODC, `toe` or `toc` differ); a difference shows as N1 or N2.
 #[test]
 #[ignore = "local data"]
 fn local_navigation() {
@@ -321,8 +320,8 @@ fn check_navigation(set: &LocalSet) -> Checked {
         convbin::assert_gps_record(eph, &rec.values, eph.fit, "N2");
     }
 
-    // N3 the ION lines, against the record, and the values. C writes no ION line when
-    // all 8 values are 0 (`src/rinex.c:2614`), so then the decoded values are 0.
+    // N3 the ION lines, against the record, and the values. C writes no ION line when all 8
+    // values are 0, so then the decoded values are 0.
     assert!(
         as_record_count(nav.ion_alpha_lines) == record.count("N09")[0],
         "N3 the ION ALPHA lines"
@@ -362,8 +361,8 @@ fn check_navigation(set: &LocalSet) -> Checked {
     Ok(())
 }
 
-/// Factor from m to km of a position, velocity and acceleration: C writes them with `/1E3`
-/// (`src/rinex.c:2972-2986`).
+/// Factor from m to km of a position, velocity and acceleration: RTKLIB-EX writes them divided by
+/// 1E3.
 const M_TO_KM: f64 = 1E3;
 
 /// Checks one value of a GLONASS record: `|x - p| <= 0.51 * 10^(E-12)` as
@@ -377,18 +376,17 @@ fn same_gnav_value(x: f64, p: &NavValue) {
     );
 }
 
-/// Rules G0 to G2: the GLONASS ephemerides that the SFRBX decoder gives, against the
-/// 2.11 GLONASS navigation file of run 1 and against the record. The k-th GLONASS event
-/// of the log pairs with the k-th record of the file: both make a record at each new
-/// ephemeris, from a fresh state, in log order, and version 2.11 writes the GLONASS
-/// records to a file of their own (`src/convrnx.c:1100-1141`).
+/// Rules G0 to G2: the GLONASS ephemerides that the SFRBX decoder gives, against the 2.11
+/// GLONASS navigation file of run 1 and against the record. The k-th GLONASS event of the log
+/// pairs with the k-th record of the file: both make a record at each new ephemeris, from a
+/// fresh state, in log order, and version 2.11 writes the GLONASS records to a file of their
+/// own.
 ///
-/// G0 guards the time: C decodes an SFRBX frame before the first RAWX with `raw->time`
-/// set to `str->tstart` (conversion pass, `src/convrnx.c:1357`, `:1402`, `:322`; time of
-/// the first message with time in the scan pass, `:298-300`), the oracle with the time of
-/// the first epoch; they differ with `-ts` or with a NAV-SOL, NAV-TIME or TRK message
-/// first. The day of a GLONASS record comes from that time (`src/rcvraw.c:961`). So no
-/// GLONASS event may come from such a frame.
+/// G0 guards the time: C decodes an SFRBX frame before the first RAWX with the time of its
+/// receiver state set to the start time of the stream (conversion pass; in the scan pass the
+/// time of the first message with time), the oracle with the time of the first epoch; they
+/// differ with `-ts` or with a NAV-SOL, NAV-TIME or TRK message first. The day of a GLONASS
+/// record comes from that time. So no GLONASS event may come from such a frame.
 #[test]
 #[ignore = "local data"]
 fn local_glonass_records() {
@@ -436,7 +434,7 @@ fn check_glonass_records(set: &LocalSet) -> Checked {
     );
 
     for (eph, rec) in events.iter().zip(&gnav.records) {
-        // G2 the slot and the time of ephemeris (UTC in the file, `src/rinex.c:2953-2958`).
+        // G2 the slot and the time of ephemeris (UTC in the file).
         assert!(eph.satellite.prn() == rec.prn, "G2 the slot of the record");
         let toe = Time::from_calendar(CalendarFields::from_raw(rec.toc));
         assert!(toe.is_ok(), "G2 the toe of the record is not a time");
@@ -447,7 +445,7 @@ fn check_glonass_records(set: &LocalSet) -> Checked {
             "G2 the toe"
         );
 
-        // G2 the 15 values in the order of template (g), `src/rinex.c:2967-2987`.
+        // G2 the 15 values in the order of template (g).
         let [
             minus_taun,
             gamn,
@@ -501,15 +499,13 @@ fn same_galileo_value(x: f64, p: &NavValue) {
 /// Rules E0 to E2: the Galileo ephemerides that the SFRBX decoder gives, against the `E`
 /// records of the 3.04 navigation file of run 2 and against the record. The k-th Galileo
 /// event of the log pairs with the k-th `E` record of the file: both make a record at each
-/// new ephemeris, in log order, and the 3.04 file holds all systems in one file
-/// (`src/convrnx.c:1100-1171`).
+/// new ephemeris, in log order, and the 3.04 file holds all systems in one file.
 ///
 /// E0 are the premises of the pairing. E0B and E0C: C decodes Galileo pages from the F/NAV
 /// frames (`sigId` 3) and from UBX-TRK-SFRBX, and the library does not, so the log must hold
 /// none of them. E1B to E1D check the parser and the file against the record script (both
-/// count the same body lines); only E1E (the events equal the parsed `E` records) and E2 check
-/// the decoder. E2 the satellite, the time of clock and the 29 values of template
-/// (h) (`src/rinex.c:2815-2893`).
+/// count the same body lines); only E1E (the events equal the parsed `E` records) and E2
+/// check the decoder. E2 the satellite, the time of clock and the 29 values of template (h).
 #[test]
 #[ignore = "local data"]
 fn local_galileo_records() {
@@ -646,8 +642,8 @@ fn check_galileo_records(set: &LocalSet) -> Checked {
 }
 
 /// The half of a week in seconds: the BDT time of week of the transmission time `ttr` is
-/// checked against `toes` within this distance (premise B0D; C `src/rcvraw.c:615-616`,
-/// `803-804`, KB1 of `rtklib2_formats::navmsg::beidou`).
+/// checked against `toes` within this distance (premise B0D; KB1 of
+/// `rtklib2_formats::navmsg::beidou`).
 const HALF_WEEK_S: f64 = 302_400.0;
 
 /// Checks one value of a BeiDou record, as `same_galileo_value` does, with its own text.
@@ -659,18 +655,18 @@ fn same_beidou_value(x: f64, p: &NavValue) {
     );
 }
 
-/// Rules B0 to B2: the BeiDou ephemerides that the SFRBX decoder gives, against the `C` records
-/// of the 3.04 navigation file of run 2 and against the record. The k-th BeiDou event of the
-/// log pairs with the k-th `C` record (`src/convrnx.c:1100-1171`).
+/// Rules B0 to B2: the BeiDou ephemerides that the SFRBX decoder gives, against the `C`
+/// records of the 3.04 navigation file of run 2 and against the record. The k-th BeiDou event
+/// of the log pairs with the k-th `C` record.
 ///
-/// B0A the log has an epoch. B0B the log has no TRK-SFRBX frame (C decodes BeiDou from it, the
-/// library does not). B0C the log has no GEO UTC page (subframe 5, page 102: C writes it past
-/// its row, KB3 of `rtklib2_formats::navmsg::beidou`). B0D every event has its transmission time
-/// of week within half a week of the toe: then the week rule of the library (KB1) and the one of
-/// C give the same week (true for a time of week below 604800 s: the field has 20 bits and
-/// `to_gps_week` wraps a larger value). B1A the file has a `C` record. B1B the parsed `C`
-/// records equal the record. B1C the events equal the parsed `C` records. B2 the PRN, the time
-/// of clock and the 29 values of template (h) (`src/rinex.c:2815-2893`).
+/// B0A the log has an epoch. B0B the log has no TRK-SFRBX frame (C decodes BeiDou from it,
+/// the library does not). B0C the log has no GEO UTC page (subframe 5, page 102: C writes it
+/// past its row, KB3 of `rtklib2_formats::navmsg::beidou`). B0D every event has its
+/// transmission time of week within half a week of the toe: then the week rule of the library
+/// (KB1) and the one of C give the same week (true for a time of week below 604800 s: the
+/// field has 20 bits and `to_gps_week` wraps a larger value). B1A the file has a `C` record.
+/// B1B the parsed `C` records equal the record. B1C the events equal the parsed `C` records.
+/// B2 the PRN, the time of clock and the 29 values of template (h).
 #[test]
 #[ignore = "local data"]
 fn local_beidou_records() {
@@ -728,7 +724,7 @@ fn check_beidou_records(set: &LocalSet) -> Checked {
     );
 
     for (eph, rec) in events.iter().zip(&nav.beidou) {
-        // B2 the satellite and the time of clock (BDT in the file, `src/rinex.c:2797`).
+        // B2 the satellite and the time of clock (BDT in the file).
         assert!(eph.satellite.prn() == rec.prn, "B2 the PRN of the record");
         let toc = Time::from_calendar(CalendarFields::from_raw(rec.toc));
         assert!(toc.is_ok(), "B2 the toc of the record is not a time");
@@ -884,16 +880,16 @@ fn check_qzss_records(set: &LocalSet) -> Checked {
 }
 
 /// Rules SB0 to SB2: the SBAS messages that the SFRBX decoder gives, through `SbasNav`,
-/// against the `S` records of the 3.04 navigation file of run 2 and against the record.
-/// New type 9 record k pairs with `S` record k of the file: C writes a record for each
-/// new type 9 message, in log order (`src/convrnx.c:1229-1235`).
+/// against the `S` records of the 3.04 navigation file of run 2 and against the record. New
+/// type 9 record k pairs with `S` record k of the file: C writes a record for each new type 9
+/// message, in log order.
 ///
 /// SB0 are the premises of the pairing: SB0A the log has an epoch; SB0B no SBAS event is
-/// among the events before the first epoch (C takes `raw->time` for them,
-/// `src/rcv/ublox.c:1177`; KD-UD1 of `ubx::decoder`); SB0C no TRK-SFRBX frame (C decodes
-/// SBAS from it too, `src/rcv/ublox.c:1272`). SB1A and SB1B check the parser and the
-/// file against the record script; SB1C the records of `SbasNav` equal the parsed `S`
-/// records in number. SB2 each record (`convbin::assert_sbas_record`).
+/// among the events before the first epoch (C takes the time of its receiver state for
+/// them; see KD-UD1 of `ubx::decoder`); SB0C no TRK-SFRBX frame (C decodes SBAS from it
+/// too). SB1A and SB1B check the parser and the file against the record script; SB1C the
+/// records of `SbasNav` equal the parsed `S` records in number. SB2 each record
+/// (`convbin::assert_sbas_record`).
 #[test]
 #[ignore = "local data"]
 fn local_sbas_records() {
@@ -1062,10 +1058,10 @@ fn run_gps_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Er
 /// files, against the `.pos` file of run 3 (`rnx2rtkp -p 0 -sys G`) and the counts of the
 /// record.
 ///
-/// S0 premises: P-S1 (the only GPS signal of index 0 is `L1C`), P-S2 (the epochs are
-/// more than `DTTOL` apart), P-S3 (no two GPS records with the same `toe`), P-S4
-/// (`rnx2rtkp` reads every epoch after a time mark record), and the store holds every
-/// record. The pairing of the results with the lines is by order.
+/// S0 premises: P-S1 (the only GPS signal of index 0 is `L1C`), P-S2 (the epochs are more
+/// than 0.025 s apart), P-S3 (no two GPS records with the same `toe`), P-S4 (`rnx2rtkp` reads
+/// every epoch after a time mark record), and the store holds every record. The pairing of
+/// the results with the lines is by order.
 #[test]
 #[ignore = "local data"]
 fn local_spp() {
@@ -1209,9 +1205,9 @@ fn check_observations_304(set: &LocalSet) -> Checked {
     let (written, shared) = convbin::written_epochs_304(&log.epochs, &obs.types);
     let scanned = convbin::scanned_types_304(&log.epochs);
 
-    // H0 premises. A: K2 (`src/rcv/ublox.c:443`, `src/rcv/ublox.c:532`): an epoch with `MAXOBS`
-    // satellites already loses later signals. B: K1 of `rtklib2_formats::ubx::rawx`, no slot has
-    // two signals. C: every body line that is not an epoch line is a record line of a system.
+    // H0 premises. A: K2: an epoch with 96 satellites already loses later signals. B: K1 of
+    // `rtklib2_formats::ubx::rawx`, no slot has two signals. C: every body line that is not
+    // an epoch line is a record line of a system.
     premise(
         log.epochs
             .iter()
@@ -1425,11 +1421,12 @@ fn local_spp_304_all() {
     });
 }
 
-/// The bridge premises B0 to B3: what the live path uses (the decoder data of the log) and what
-/// the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the live code
-/// choice equals the code selection of the 3.04 reader on every epoch (KC3 of
-/// `tests/convbin/mod.rs`). B2: the GLONASS health of the log survives the file (KC2 of
-/// `tests/convbin/mod.rs`). B3: the log has records of GLONASS, Galileo and BeiDou.
+/// The bridge premises B0 to B3: what the live path uses (the decoder data of the log) and
+/// what the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the
+/// live code choice equals the code selection of the 3.04 reader on every epoch (helper
+/// `same_code_choice` of `tests/convbin/mod.rs`). B2: the GLONASS health of the log survives
+/// the file (helper `glonass_health_kept` of `tests/convbin/mod.rs`). B3: the log has
+/// records of GLONASS, Galileo and BeiDou.
 #[test]
 #[ignore = "local data"]
 fn local_live_inputs_304() {
@@ -1495,7 +1492,7 @@ struct NavRun {
     /// The id of the count of the records per system (N08 or N19).
     records_id: &'static str,
     /// Whether the file has line 5 of the GLONASS record and so `dtaun`: version 3.05 and
-    /// later (`src/rinex.c:1352`, `:2989`).
+    /// later.
     glonass_dtaun: bool,
 }
 
@@ -1532,7 +1529,7 @@ const RUN_8: SppRunRecord = SppRunRecord {
 
 /// A copy of the store of the reader, made with `Navigation::new`, `insert_glonass` and
 /// `insert_sbas`; with `keep_dtaun` false every GLONASS record has `dtaun` `None`, as in a
-/// file below 3.05 (C then takes 0 as the group delay, `src/pntpos.c:86`).
+/// file below 3.05 (C then takes 0 as the group delay).
 fn rebuilt_store(nav: &Navigation, keep_dtaun: bool) -> Navigation {
     let mut rebuilt = Navigation::new(nav.ephemerides().to_vec(), nav.klobuchar().copied());
     for record in nav.glonass_ephemerides() {
@@ -1584,13 +1581,12 @@ fn local_spp_305nav_all() {
 }
 
 /// Rules GF0 to GF4B: the GLONASS events of the log against the GLONASS records of the 3.05
-/// navigation file of run 6, read by `read_nav_file`. Each event pairs with the record of
-/// the same satellite and the same whole seconds of `toe` (GF1A to GF1E: the file has one
-/// record for each event, `src/convrnx.c:1132-1136`; the decoder `toe` is a multiple of
-/// 900 s in UTC, `src/rcvraw.c:967-969`, then `utc2gpst` at `:970`). Then `dtaun` equals the
-/// value that C reads back from its own print (GF2B, exact), the health is the one that the
-/// 3.05 writer keeps (GF3A, `glonass_file_svh`) and the decoder sets no bit above 3 (GF3B),
-/// and `sva` and `flags` are equal (GF4A, GF4B; `src/rinex.c:2991-2993`, `:1353`, `:1355`).
+/// navigation file of run 6, read by `read_nav_file`. Each event pairs with the record of the
+/// same satellite and the same whole seconds of `toe` (GF1A to GF1E: the file has one record
+/// for each event; the decoder `toe` is a multiple of 900 s in UTC, then converted to GPS
+/// time). Then `dtaun` equals the value that C reads back from its own print (GF2B, exact),
+/// the health is the one that the 3.05 writer keeps (GF3A, `glonass_file_svh`) and the
+/// decoder sets no bit above 3 (GF3B), and `sva` and `flags` are equal (GF4A, GF4B).
 #[test]
 #[ignore = "local data"]
 fn local_glonass_305() {
