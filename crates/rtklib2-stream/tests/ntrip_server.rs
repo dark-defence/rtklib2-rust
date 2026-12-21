@@ -137,8 +137,9 @@ fn ntrips_answer_tail_payload_and_write_side_probe_preserves_return_data() {
     ));
 }
 
-// Checks known differences KD-NS1 (a refusal) and KD-NS4 (a write of 0 bytes sees the
-// close of the caster) of `rtklib2_stream::ntrip`: rule of rtklib2.
+// Checks known differences KD-NS1 (a refusal), KD-NS4 (a write of 0 bytes sees the
+// close of the caster) and KD-NC8 (the state `Waiting` as soon as the connection is
+// lost, after a good answer) of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrips_refusal_and_native_close_reconnect() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

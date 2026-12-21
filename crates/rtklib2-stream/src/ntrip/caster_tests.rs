@@ -382,7 +382,10 @@ fn ntripc_literal_table_date_and_authentication() {
 // Checks known differences KD-CAS1 and KD-CAS2 of `rtklib2_stream::ntrip`: an
 // incomplete request waits up to 5 s from accept, where RTKLIB-EX closes it at
 // once; a reply that the client takes only in part closes the client (case 3),
-// where RTKLIB-EX keeps a client after a short reply. Rules of rtklib2.
+// where RTKLIB-EX keeps a client after a short reply. Rules of rtklib2. The state
+// `Waiting` right after a close is known difference KD-CAS4 of
+// `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the TCP server of an earlier
+// call, so it still shows the state 2 then.
 #[test]
 fn ntripc_request_timeout_and_slots() {
     for reason in 0..5 {
@@ -535,6 +538,9 @@ fn ntripc_bounded_reply_and_data() {
     }
 }
 
+// The last assert, the state `Waiting` right after the last client failed, is known
+// difference KD-CAS4 of `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the TCP
+// server of an earlier call, so it still shows the state 2 then. Rule of rtklib2.
 #[test]
 fn ntripc_read_contract_and_return_tail() {
     let mut state = state();
@@ -694,6 +700,8 @@ fn ntripc_protocol_first_authorization_nul_and_absolute_url() {
     assert!(s.written.is_empty());
 }
 
+// After a failed accept the state is `Error` and `read` and `write` give `Err`;
+// RTKLIB-EX gives the state 0 and reads and writes nothing more.
 #[test]
 fn ntripc_credentials_hidden_and_accept_failure_is_permanent() {
     let (mut path, options) = settings();
@@ -746,6 +754,9 @@ fn ntripc_credentials_hidden_and_accept_failure_is_permanent() {
         "bind diagnostic leak"
     );
 }
+// Known difference KD-CAS4 of `rtklib2_stream::ntrip`: a write sees the close or the
+// error of a client first and closes that slot without writing to it; RTKLIB-EX reads
+// from the clients only in a read. Rule of rtklib2.
 #[test]
 fn ntripc_write_observes_eof_or_error_and_preserves_healthy_peer() {
     for kind in [None, Some(ErrorKind::ConnectionReset)] {
@@ -765,6 +776,9 @@ fn ntripc_write_observes_eof_or_error_and_preserves_healthy_peer() {
     }
 }
 
+// The state `Waiting` while the one client is still pending is known difference KD-CAS4
+// of `rtklib2_stream::ntrip`: the port counts only authorized clients; RTKLIB-EX shows
+// the state 2 from the call after the accept. Rule of rtklib2.
 #[test]
 fn ntripc_drop_closes_pending_owned_peer() {
     let (path, options) = settings();

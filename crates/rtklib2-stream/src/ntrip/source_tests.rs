@@ -277,6 +277,11 @@ fn ntrips_refusal_retry_boundary_and_failed_connect_clear_error() {
     assert_eq!(s.writes[2], b"D");
 }
 
+// In the blocks with a ready answer, the state `Waiting` after the close is known
+// difference KD-NC8 of `rtklib2_stream::ntrip`, and a write that sees the close first
+// and sends nothing is known difference KD-NS4: RTKLIB-EX shows the state 2 until its
+// next call and does not read the return side in a write after the answer. Before the
+// answer RTKLIB-EX reads the return side in a write too, and gives the same values.
 #[test]
 fn ntrips_close_in_read_and_write_and_before_ok() {
     for ready in [false, true] {
@@ -347,6 +352,11 @@ fn ntrips_new_connection_clears_answer_and_sends_fresh_request() {
     assert_eq!(s.writes[2], b"D");
 }
 
+// Known difference KD-NS3 of `rtklib2_stream::ntrip`: a request or a data block that
+// the socket takes only in part closes the connection, and the stream connects again
+// with a new request. RTKLIB-EX keeps the connection: it sends the whole request
+// again on it, and it gives the accepted count of a data block with no close. The
+// accepted count of the data block is the same.
 #[test]
 fn ntrips_partial_request_and_data_close_without_replay() {
     let (mut source, script) = core();

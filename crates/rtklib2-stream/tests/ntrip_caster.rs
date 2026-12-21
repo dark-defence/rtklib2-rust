@@ -282,6 +282,10 @@ fn ntripc_request_timeout_and_full_slots() {
     assert_eq!(caster.message().as_deref(), Some("32 clients"));
 }
 
+// The write right after the state `Connected` reaches the client: known difference
+// KD-CAS4 of `rtklib2_stream::ntrip`, the state counts an authorized client at once;
+// RTKLIB-EX copies the state of the TCP server of an earlier call, so it can show
+// `Connected` before the request is judged. Rule of rtklib2.
 #[test]
 fn ntripc_existing_get_client() {
     let mut caster = caster();
