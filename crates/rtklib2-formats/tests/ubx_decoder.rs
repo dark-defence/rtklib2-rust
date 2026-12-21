@@ -217,6 +217,10 @@ fn events_equal_the_oracle_for_every_piece_size() {
 /// 2000; 976 with w = 3100 gives 976 + (3100 - 976 + 1) / 1024 * 1024 = 3024. So the
 /// early message gives 2000 (the time of the first epoch, not 3024 of the last) and the
 /// later one 3024.
+///
+/// Known difference KD-UD1 of `rtklib2_formats::ubx::decoder`: an early message waits for
+/// the first time and is decoded with it; RTKLIB-EX decodes it at once with the time of
+/// its receiver state. The expected weeks follow the rule of rtklib2.
 #[test]
 fn subframes_take_the_time_of_the_first_then_the_last_epoch() {
     let mut bytes = ephemeris_frames(5, 49, 1);
@@ -328,6 +332,10 @@ fn counters_follow_the_frames() {
 /// The queue holds `EARLY_SUBFRAME_LIMIT` messages. The first message is one that the
 /// decoder rejects: it counts as bad when it is kept (when the queue holds the limit)
 /// and as dropped when one message more came.
+///
+/// Known difference KD-UD2 of `rtklib2_formats::ubx::decoder`: RTKLIB-EX has no queue of
+/// early subframe messages and drops nothing, so no C value exists. Expected values
+/// follow the rule of rtklib2.
 #[test]
 fn waiting_queue_has_a_limit() {
     for (extra, bad, dropped) in [(0, 1, 0), (1, 0, 1)] {

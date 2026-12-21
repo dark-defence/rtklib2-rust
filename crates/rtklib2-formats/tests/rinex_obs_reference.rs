@@ -234,8 +234,10 @@ fn expect_header_error(text: &str, expected_line: usize) {
     }
 }
 
-// Rule source: the RTKLIB-EX source (read). This reader reads the versions 3.00 to
-// 3.05, so the first unsupported version is 3.06.
+// Known difference D9 of `rtklib2_formats::rinex::read_obs`: this reader reads the
+// versions 2.00 to 2.99 and 3.00 to 3.05, so the first unsupported version is 3.06, and
+// 1.00 is unsupported too. RTKLIB-EX has no such limit, so no C value exists. Expected
+// values follow the rule of rtklib2.
 #[test]
 fn version_3_gives_unsupported_version() {
     let text = [

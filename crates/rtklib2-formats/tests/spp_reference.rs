@@ -433,6 +433,8 @@ fn duplicate_records_follow_rescode() {
 
 /// Bad input must not panic: a pseudorange of NaN or infinity gives an error (no
 /// solution), also with the same epoch time twice.
+/// RTKLIB-EX does not test the value, so it gives no result here; the error is the rule of
+/// rtklib2.
 #[test]
 fn not_finite_pseudorange_gives_an_error() {
     let epochs = spp_gps_0759_epochs();
