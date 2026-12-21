@@ -175,8 +175,8 @@ pub struct ConvertOptions {
     pub sort_satellites: bool,
     /// Whether the half-cycle correction is on (option `-halfc`). Pass 1 lists the spans
     /// of the half-cycle bit and how the receiver resolved them and pass 2 corrects the
-    /// epochs of the resolved ones. A signal with no phase keeps no phase: known
-    /// difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
+    /// epochs of the resolved ones. A signal with no phase keeps no phase:
+    /// known difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
     pub half_cycle: bool,
     /// Start time in GPST. `None` keeps all from the start of the input.
     pub start: Option<Time>,
