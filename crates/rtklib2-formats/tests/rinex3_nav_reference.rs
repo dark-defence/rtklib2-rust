@@ -771,16 +771,16 @@ fn health_values_come_from_the_file() {
     println!("E14 {e14:?}, J09 55, J02 1, R27 4, R22 [0, 2]");
 }
 
-// The 5 line record of RINEX 3.05 and the 4 line record of 3.04. The two record errors
-// at the end (a record of the other version) are known difference K7 of
-// `rtklib2_formats::rinex::read_nav`: RTKLIB-EX skips the line that does not parse. Source: the RTKLIB-EX
-// source (read): a GLONASS record has 19 values from version 3.05 and 15 before; `flags` is
-// value 15, `dtaun` value 16, `sva` value 17, and value 18 shifted left by one is or-ed into
-// `svh`. The versions 3.04 and 3.05 are the two sides of the test. Health 4 and the
-// extension 1 give 4 | (1 << 1) = 6. Every integer value of the record differs (health 4,
-// channel 5, age 2, flags 3, accuracy 7, extension 1), so a swap of two of them changes an
-// assert. The other columns (positions, velocities, accelerations, `taun`, `gamn`) are
-// pinned by `glonass_columns_have_their_own_value`.
+// The 5 line record of RINEX 3.05 and the 4 line record of 3.04. The two record errors at
+// the end (a record of the other version) are known difference K7 of
+// `rtklib2_formats::rinex::read_nav`: RTKLIB-EX skips the line that does not parse. Source:
+// the RTKLIB-EX source (read): a GLONASS record has 19 values from version 3.05 and 15
+// before; `flags` is value 15, `dtaun` value 16, `sva` value 17, and value 18 shifted left
+// by one is or-ed into `svh`. The versions 3.04 and 3.05 are the two sides of the test.
+// Health 4 and the extension 1 give 4 | (1 << 1) = 6. Every integer value of the record
+// differs (health 4, channel 5, age 2, flags 3, accuracy 7, extension 1), so a swap of two
+// of them changes an assert. The other columns (positions, velocities, accelerations,
+// `taun`, `gamn`) are pinned by `glonass_columns_have_their_own_value`.
 #[test]
 fn glonass_record_of_3_05_has_5_lines_and_of_3_04_has_4() {
     let toc = "2026 10 27 00 15 00";
@@ -1598,10 +1598,11 @@ fn stored_record_of_gps2() -> String {
         .collect()
 }
 
-// File types of RTKLIB-EX: the letters N, G, H, J and L are read; for any other letter
-// this reader gives `WrongFileType` (rule of rtklib2: RTKLIB-EX reads no record). The letter `L` (Galileo extension) and `J` (QZSS extension) of RINEX 2
-// have a satellite id in the record. The letter `M` in the system column of an `N` file of
-// RINEX 2 reads every record and keeps none (its system mask is 0).
+// File types of RTKLIB-EX: the letters N, G, H, J and L are read; for any other letter this
+// reader gives `WrongFileType` (rule of rtklib2: RTKLIB-EX reads no record). The letter `L`
+// (Galileo extension) and `J` (QZSS extension) of RINEX 2 have a satellite id in the record.
+// The letter `M` in the system column of an `N` file of RINEX 2 reads every record and keeps
+// none (its system mask is 0).
 #[test]
 fn file_types_and_the_system_letter() {
     let header = |version: &str, kind: &str| {
