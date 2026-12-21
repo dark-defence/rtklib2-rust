@@ -347,13 +347,15 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
-- C place: `src/rtkcmn.c`: function `filter_`, lines 1459-1478.
+- C place: `src/rtkcmn.c`: function `filter_`, lines 1459-1478; function `ludcmp`, lines
+  1344, 1362; function `matinv`, line 1392.
 - C place: `src/rtklib.h`: constant `MAXERRMSG`, line 290.
 - C does: The inverse of the measurement update (`matinv`) is used as it is: C has no
   test for a value that is not finite in it. Error texts are cut at `MAXERRMSG`.
-  `matinv` refuses only a zero pivot (`ludcmp`, line 1392), and the C lines do not show
-  when a finite matrix gives an inverse that is not finite. This row is the case of
-  finite inputs. A non-finite input value is the row D20 on the page of fixed defects.
+  `matinv` refuses only a zero pivot (`ludcmp`, lines 1344 and 1362; `matinv`, line
+  1392), and the C lines do not show when a finite matrix gives an inverse that is not
+  finite. This row is the case of finite inputs. A non-finite input value is the row D20
+  on the page of fixed defects.
 - rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse.
   Events have no length limit.
 - Effect: The epoch gives an error and the state stays.
@@ -710,7 +712,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   this writer only from a caller of the library: the decoders give none (rows K5 (UBX
   RXM-RAWX) and KD-U6-6 on the page of fixed defects). Both programs then print a text
   that is not a number; only the text differs. A time with a second that prints as 60
-  goes to the next minute (see the row KD-TX1).
+  goes to the next minute (see the row KD-TX1 on the page of fixed defects).
 
 ### KD-O8
 
@@ -722,8 +724,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: A value that is NaN is printed by the C library as `nan` or `-nan`, depending
   on the system. A second that prints as 60 prints as 60.0000000.
 - rtklib2 does: Prints `NaN`, as the writer of the `.pos` file does. A second that
-  prints as 60 goes to the next minute (see the row KD-TX1). An infinite observation
-  value becomes NaN after the modulo, as in C.
+  prints as 60 goes to the next minute (see the row KD-TX1 on the page of fixed
+  defects). An infinite observation value becomes NaN after the modulo, as in C.
 - Effect: The text of NaN is fixed on every system. A non-finite value reaches this
   writer only from a caller of the library: the decoders give none (rows K5 (UBX
   RXM-RAWX) and KD-U6-6 on the page of fixed defects). Both programs then print a text
@@ -999,7 +1001,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: C keeps `iTOW` in an `int`, so a value of 2^31 ms or more (far above one week)
   gives a negative time.
 - rtklib2 does: `iTOW` stays an unsigned value.
-- Effect: No negative time. A receiver does not send such a value.
+- Effect: No negative time. A UBX `iTOW` is a time of week, below 604800000 ms, so a
+  receiver that follows the UBX interface does not send such a value.
 
 ### KS1
 
