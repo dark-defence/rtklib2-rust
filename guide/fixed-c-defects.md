@@ -531,7 +531,7 @@ and stream server (9); NTRIP (5); Programs (5).
 - Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
   `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
 - C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `encode_msm_rate`, lines
-  2406-2425.
+  2406-2426.
 - C place: `src/rtcm3.c`: function `decode_msm5`, line 2480; function `decode_msm7`,
   line 2605.
 - C does: C accepts a fine phase-range rate of MSM5 and MSM7 up to 1.6384 m/s in size

@@ -660,9 +660,10 @@ mod tests {
         assert_eq!(round_c(f64::from(i32::MAX) + 1.0), None);
     }
 
-    /// Field is 15 bit two's complement, -16384 is the invalid mark. Expected low bits
-    /// by hand: 16383 is 0x3FFF; -16383 is 32768 - 16383 = 16385; -16384 is 0x4000 = 16384.
-    /// Rate 1.6384 is 16384 units, 1.63838 rounds to 16384, 1.63834 rounds to 16383.
+    /// Field is 15 bit two's complement, -16384 is the invalid mark, as the MSM decoder
+    /// of this crate and RTKLIB-EX read it. Expected low bits by hand: 16383 is 0x3FFF;
+    /// -16383 is 32768 - 16383 = 16385; -16384 is 0x4000 = 16384. Rate 1.6384 is 16384
+    /// units, 1.63838 rounds to 16384, 1.63834 rounds to 16383.
     #[test]
     fn fine_rate_edges_clamp_to_field_range() {
         use crate::navmsg::bits::get_bitu;

@@ -1483,10 +1483,11 @@ fn impossible_original_code_split_returns_no_partial_frames() {
     );
 }
 
-/// Fine rate field is 15 bit two's complement; -16384 is the invalid mark, so the
-/// largest sizes are +-16383 units of 0.0001 m/s. Rough rate of the satellite is the
+/// Fine rate field is 15 bit two's complement; -16384 is the invalid mark, as the MSM
+/// decoder of this crate and RTKLIB-EX read it, so the largest sizes are +-16383 units
+/// of 0.0001 m/s. Rough rate of the satellite is the
 /// whole m/s of the first signal, 100 here. Second signal L2P has range rate r2, so
-/// its fine rate is r2 - 100 = +-1.63838 m/s, which is 16384 units rounded: the field
+/// its fine rate is r2 - 100 = +-1.63838 m/s, which is +-16384 units rounded: the field
 /// holds +-16383 and the decoded range rate is within 1 unit of r2.
 #[test]
 fn fine_rate_edges_write_field_limits() {
@@ -1509,14 +1510,14 @@ fn fine_rate_edges_write_field_limits() {
             assert_eq!(
                 actual.satellites[&1][3],
                 Some(100),
-                "MR {number} rough rate {second}"
+                "MQ {number} rough rate {second}"
             );
             let fine = actual.cells[&(1, 9)][5];
-            assert_eq!(fine, Some(expected), "MR {number} fine rate {second}");
+            assert_eq!(fine, Some(expected), "MQ {number} fine rate {second}");
             let decoded = 100.0 + f64::from(fine.unwrap()) * 1.0e-4;
             assert!(
                 (decoded - second).abs() <= 1.0e-4 + 1.0e-9,
-                "MR {number} decoded rate {decoded} for {second}"
+                "MQ {number} decoded rate {decoded} for {second}"
             );
         }
     }
