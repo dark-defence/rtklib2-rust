@@ -211,9 +211,9 @@ fn empty_base_list_gives_no_pair() {
     assert_eq!(pair_base_epochs(&rover, &[], true), vec![None, None]);
 }
 
-/// Rule. Source: with time interpolation the first base epoch that is less than 0.025 s
-/// before the rover epoch, or later than it, is taken (C rule, tolerance 0.025 s). A base epoch 0.02 s before the
-/// rover is taken; one 0.03 s before is not (no base epoch is left).
+/// Rule. Source: with time interpolation the first base epoch that is less than 0.025 s before
+/// the rover epoch, or later than it, is taken (C rule, tolerance 0.025 s). A base epoch 0.02 s
+/// before the rover is taken; one 0.03 s before is not (no base epoch is left).
 #[test]
 fn interpolation_takes_the_first_base_epoch_after_rover_minus_tolerance() {
     let base = times(&[100.0]);

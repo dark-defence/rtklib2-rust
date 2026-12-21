@@ -39,9 +39,9 @@ fn records_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The errors of `decode_header` are known difference KD-T3 of `rtklib2_formats::timetag`:
-/// RTKLIB-EX does not test the text of the header, takes any fraction, and with fewer than
-/// 76 bytes sets the start tick to 0 and goes on.
+/// The errors of `decode_header` are known difference KD-T3 of
+/// `rtklib2_formats::timetag`: RTKLIB-EX does not test the text of the header, takes any
+/// fraction, and with fewer than 76 bytes sets the start tick to 0 and goes on.
 #[test]
 fn converter_file_time_and_replay_have_distinct_contracts() {
     // The file time reader of `convbin` (RTKLIB-EX source, read) takes 68 bytes and seven

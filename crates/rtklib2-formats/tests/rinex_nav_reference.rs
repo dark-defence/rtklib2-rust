@@ -568,10 +568,10 @@ fn bytes_that_are_not_utf8_never_panic() {
 // then the line end there; in all three cases fewer than 6 numbers are found and the
 // time does not parse, and RTKLIB-EX skips the line and goes on. Both blank lines here
 // have 3 columns, so RTKLIB-EX agrees. A line of fewer than 2 columns (0 or 1) is not
-// tested: its buffer is local to the record reader and new for each record, and column 3
-// lies behind the end of the text, so RTKLIB-EX reads a buffer that is not set. A last line without a line end: RTKLIB-EX
-// gives the text without the line end, and the field of the value 28 starts at the end
-// of the text, so it reads 0.0.
+// tested: its buffer is local to the record reader and new for each record, and column
+// 3 lies behind the end of the text, so RTKLIB-EX reads a buffer that is not set. A
+// last line without a line end: RTKLIB-EX gives the text without the line end, and the
+// field of the value 28 starts at the end of the text, so it reads 0.0.
 #[test]
 fn blank_lines_after_a_record_and_no_final_line_end() {
     let mut text = standard_header();
