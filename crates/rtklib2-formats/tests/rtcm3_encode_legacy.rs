@@ -82,6 +82,8 @@ fn rule_epoch(seconds: f64) -> ObsEpoch {
     }
 }
 
+/// Errors and sync of the legacy encoder interface; RTKLIB-EX has no such interface.
+/// Source: the documented behaviour of `Rtcm3Encoder::encode`.
 #[test]
 fn public_encoder_builds_legacy_messages() {
     let mut encoder = Rtcm3Encoder::default();
@@ -344,6 +346,10 @@ fn delayed_legacy_lock_uses_prior_msm_epochs() {
     );
 }
 
+/// This is known difference KD-RW10 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: a legacy
+/// value outside the 32-bit integer gives an error, no frame and no change of history.
+/// RTKLIB-EX casts it with an undefined result, so no C value exists. Expected values
+/// follow the rule of rtklib2.
 #[test]
 fn undefined_legacy_cast_is_typed_and_history_atomic() {
     let mut encoder = encoder(611);
@@ -641,6 +647,9 @@ fn legacy_calls_keep_later_msm_phase_offsets_for_both_systems() {
     }
 }
 
+/// Legacy calls after an epoch with 64 active cells (KD-RW9 of
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder`) leave the MSM history of the 63-cell cells
+/// unchanged; the compared cell lies in the 63-cell control of the stored runs.
 #[test]
 fn legacy_keeps_active_sixty_four_msm_slot_history() {
     let expected = rtcm3_encoding::controls(7);

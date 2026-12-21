@@ -245,7 +245,9 @@ fn eph_frames_equal_c_rnx2rtcm() {
 /// to 278) is the day number 1031 or 1032 in each frame, `M` (279 and 280) is 0 in each
 /// frame, and the frame has `Cn_a` at the message bit 24 and `ln` at the bit 230. C would
 /// read `M` from the top bits of `NT`: 1031 >> 9 = 1032 >> 9 = 2, so the flags bits 7 and 8
-/// would be 2 in each frame.
+/// would be 2 in each frame. This is known difference KD-RE6 of the documentation of
+/// `rtklib2_formats::rtcm3` for `M`; expected values follow the rule of rtklib2 for `M` and
+/// `ln`.
 #[test]
 fn c_glonass_frames_decode_with_their_own_m_and_ln() {
     let bytes = common::read_bytes("reference/rnx2rtcm_eph.rtcm3");
