@@ -27,8 +27,7 @@
 //! can differ from C text. A C token of 12 digits read back gives a quotient near an
 //! integer, so a small `log10` or `pow` error cannot change its rounding. Near a power of
 //! ten `e` can differ by one: one too large gives a leading 0 and one digit less; one too
-//! small gives `digits` + 1 digits, so the value read back is 10 times too small (C quirk
-//! of `%0*.0f`, `src/rinex.c:2600`).
+//! small is the case of KD-NW4.
 //!
 //! # Known differences from C
 //!
@@ -44,6 +43,11 @@
 //!   returns 0 (`src/rinex.c:3049`).
 //! * KD-NW3: value that is not finite: text is not C text (C text comes from `printf` of
 //!   the C library); no panic.
+//! * KD-NW4: when the digits of a value round up to the next power of ten (12 digits; 4 in
+//!   the ionosphere lines), RTKLIB-EX prints one digit more with the old exponent, so the
+//!   field is one column too wide and reads back wrong; rtklib2 prints `.100000000000`
+//!   (`.1000`) with the next exponent. The text reads back as the rounded value. Only
+//!   values less than 5 parts in 10^13 (5 in 10^5) below a power of ten change.
 //! * Time text: a record time whose second prints as 60 (`%02.0f` in version 3 form,
 //!   `%04.1f` in version 2 form) goes to the next minute; C prints `60` or `60.0`
 //!   (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
@@ -297,9 +301,9 @@ fn header_is_written(kind: NavFileKind, version: u16) -> bool {
 /// Writes number as `outnavf_n`: blank, sign, point, `digits` digits, `D`, exponent. C:
 /// `src/rinex.c:2596-2602`.
 ///
-/// Digits are `|value| / 10^(e-digits)` with 0 decimals (`%0*.0f`): when they round up to
-/// 10^digits the text has one digit more with the old exponent (C quirk, kept). Uses std
-/// `log10` and `powf` (exception in the module doc).
+/// Digits are `|value| / 10^(e-digits)` with 0 decimals (`%0*.0f`). When they round up to
+/// 10^digits the text takes the next exponent and the digits `1` then zeros (KD-NW4 of
+/// the module doc). Uses std `log10` and `powf` (exception in the module doc).
 fn nav_number(out: &mut impl Write, value: f64, digits: u8) -> core::fmt::Result {
     let size = value.abs();
     let exponent = if size < NAV_ZERO_BELOW {
@@ -308,11 +312,20 @@ fn nav_number(out: &mut impl Write, value: f64, digits: u8) -> core::fmt::Result
         (size.log10() + 1.0).floor()
     };
     let scaled = size / 10f64.powf(exponent - f64::from(digits));
+    let sign = if value < 0.0 { "-" } else { " " };
+    let width = usize::from(digits);
+    // The print rounds half to even: a tie at 10^digits - 0.5 gives 10^digits.
+    if scaled >= 10f64.powi(i32::from(digits)) - 0.5 {
+        return write!(
+            out,
+            " {sign}.{:0<width$}{NAV_EXPONENT_LETTER}{:+03.0}",
+            "1",
+            exponent + 1.0
+        );
+    }
     write!(
         out,
-        " {}.{scaled:0width$.0}{NAV_EXPONENT_LETTER}{exponent:+03.0}",
-        if value < 0.0 { "-" } else { " " },
-        width = usize::from(digits)
+        " {sign}.{scaled:0width$.0}{NAV_EXPONENT_LETTER}{exponent:+03.0}"
     )
 }
 
@@ -806,13 +819,64 @@ mod tests {
         assert_eq!(number(-1.0, 4), " -.1000D+01");
     }
 
-    // Quirk of C, kept: digits that round up to 10^n print n+1 digits with the old
-    // exponent. By hand from `src/rinex.c:2598-2601`: 0.9999999999999 has `e` =
-    // floor(-4.3E-14 + 1) = 0; digits 0.9999999999999 * 1E12 = 999999999999.9, `%012.0f`
-    // prints 1000000000000.
+    // Digits that round up to 10^n take the next exponent (KD-NW4). Expected text by hand
+    // from the field definition: a mantissa of n digits from 0.1 up to below 1 times 10^e,
+    // so 10^e is `.1` and zeros with exponent e + 1. Ties round half to even.
     #[test]
-    fn mantissa_that_rounds_up_has_one_digit_more() {
-        assert_eq!(number(0.9999999999999, 12), "  .1000000000000D+00");
+    fn mantissa_that_rounds_up_takes_next_exponent() {
+        assert_eq!(number(0.9999999999999, 12), "  .100000000000D+01");
+        assert_eq!(number(-0.9999999999999, 12), " -.100000000000D+01");
+        assert_eq!(number(1.0 - f64::EPSILON, 12), "  .100000000000D+01");
+        // Tie 10^12 - 0.5 rounds to the even 10^12; below it and the even tie below stay.
+        assert_eq!(number(999_999_999_999.5, 12), "  .100000000000D+13");
+        assert_eq!(number(999_999_999_999.25, 12), "  .999999999999D+12");
+        assert_eq!(number(999_999_999_998.5, 12), "  .999999999998D+12");
+        assert_eq!(number(9.9999999999996e-06, 12), "  .100000000000D-04");
+        assert_eq!(number(9.9999999999949e-06, 12), "  .999999999999D-05");
+        // Ionosphere lines: 4 digits.
+        assert_eq!(number(9999.5, 4), "  .1000D+05");
+        assert_eq!(number(9999.25, 4), "  .9999D+04");
+        assert_eq!(number(9998.5, 4), "  .9998D+04");
+        assert_eq!(number(9.9997e-09, 4), "  .1000D-07");
+    }
+
+    // Every value near a power of ten gives a field of the fixed width, a first digit from
+    // 1 to 9, and reads back within half a unit of the last digit (at most 5 parts in 10^n
+    // times 10 of the value, as the mantissa is 0.1 or more).
+    #[test]
+    fn values_near_a_power_of_ten_keep_width_and_value() {
+        let cases: [(u8, usize, f64, [f64; 8]); 2] = [
+            (
+                12,
+                19,
+                5e-12,
+                [0.0, 1e-16, 2.3e-16, 1e-14, 4.9e-13, 5e-13, 5.1e-13, 1e-12],
+            ),
+            (
+                4,
+                11,
+                5e-4,
+                [0.0, 1e-16, 2.3e-16, 1e-6, 4.9e-5, 5e-5, 5.1e-5, 1e-4],
+            ),
+        ];
+        for (digits, width, tolerance, gaps) in cases {
+            for exponent in -30..=30 {
+                for gap in gaps {
+                    for sign in [1.0, -1.0] {
+                        let value = sign * 10f64.powi(exponent) * (1.0 - gap);
+                        let text = number(value, digits);
+                        assert_eq!(text.len(), width, "{value:e} {text}");
+                        let first = text.as_bytes()[3];
+                        assert!((b'1'..=b'9').contains(&first), "{value:e} {text}");
+                        let read: f64 = text.replace('D', "E").trim().parse().unwrap();
+                        assert!(
+                            (read - value).abs() <= tolerance * value.abs(),
+                            "{value:e} {text}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
