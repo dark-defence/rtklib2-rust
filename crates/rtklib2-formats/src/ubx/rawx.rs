@@ -3,9 +3,9 @@
 //! UBX-RXM-RAWX (3.17.6 of UBX-22008968 R01): the raw measurements of the receiver.
 //!
 //! [`Rawx`] holds the fields of the message as the receiver sends them. [`RawxDecoder`]
-//! turns a [`Rawx`] into an [`ObsEpoch`] by the rules of RTKLIB-EX. The decoder
-//! keeps state from epoch to epoch (lock time, half-cycle bit, a carried slip flag,
-//! the GLONASS frequency channels), as RTKLIB-EX does.
+//! turns a [`Rawx`] into an [`ObsEpoch`] by the rules of RTKLIB-EX. The decoder keeps
+//! state from epoch to epoch (lock time, half-cycle bit, a carried slip flag, the
+//! GLONASS frequency channels), as RTKLIB-EX does.
 //!
 //! # Receiver options
 //!
@@ -469,8 +469,8 @@ pub(crate) fn sig_idx(system: System, code: Code) -> Option<usize> {
 
 impl RawxDecoder {
     /// A decoder with no state: no lock time, no half-cycle bit, no slip, no GLONASS
-    /// channel, and the limit of a generation 8 receiver. It has the
-    /// choice [`CodeChoice::Multicode`].
+    /// channel, and the limit of a generation 8 receiver. It has the choice
+    /// [`CodeChoice::Multicode`].
     pub fn new() -> RawxDecoder {
         RawxDecoder::default()
     }

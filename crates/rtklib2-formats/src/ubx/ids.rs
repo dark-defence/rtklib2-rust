@@ -174,8 +174,8 @@ mod tests {
     }
 
     /// 1.5.3, table 2, rows as (gnssId, first svId, last svId, system, PRN of the
-    /// first svId). The PRN ranges of RTKLIB-EX are the same, except
-    /// where `table_2_rows_outside_the_c_ranges` says.
+    /// first svId). The PRN ranges of RTKLIB-EX are the same, except where
+    /// `table_2_rows_outside_the_c_ranges` says.
     const TABLE_2: [(u8, u8, u8, System, u8); 8] = [
         (0, 1, 32, System::Gps, 1),
         (1, 120, 158, System::Sbas, 120),
@@ -247,10 +247,10 @@ mod tests {
     }
 
     /// 1.5.4, table 4: every row as (gnssId, sigId, expected code). The code is the
-    /// RINEX 3 code of the signal that the table names: L1C/A is `1C`, E1 C `1C`,
-    /// E1 B `1B`, L2 CL `2L`, L2 CM `2S`, L5 I `5I`, L5 Q `5Q`, E5b `7`, B1I `2I`
-    /// (RINEX 3 band 2), B2I `7I`, B1C `1P`, B2a `5P`, QZSS L1S `1Z`, GLONASS L1 OF
-    /// `1C`, L2 OF `2C`, NavIC L5 A `5A`. The table of RTKLIB-EX agrees for every row.
+    /// RINEX 3 code of the signal that the table names: L1C/A is `1C`, E1 C `1C`, E1 B
+    /// `1B`, L2 CL `2L`, L2 CM `2S`, L5 I `5I`, L5 Q `5Q`, E5b `7`, B1I `2I` (RINEX 3
+    /// band 2), B2I `7I`, B1C `1P`, B2a `5P`, QZSS L1S `1Z`, GLONASS L1 OF `1C`, L2 OF
+    /// `2C`, NavIC L5 A `5A`. The table of RTKLIB-EX agrees for every row.
     const TABLE_4: [(u8, u8, Code); 27] = [
         (0, 0, Code::L1C),
         (0, 3, Code::L2L),
@@ -387,8 +387,8 @@ mod tests {
         }
     }
 
-    /// A pair that `signal` never gives has no combined code, also
-    /// a code that the other system has.
+    /// A pair that `signal` never gives has no combined code, also a code that the other
+    /// system has.
     #[test]
     fn combined_code_none_outside_the_table() {
         assert_eq!(combined_code(System::Gps, Code::L1W), None);

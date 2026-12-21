@@ -8,10 +8,10 @@
 //!
 //! # Layout (little-endian)
 //!
-//! `ch` U1 at 0, `flags` X1 at 1, `count` U2 at 2, `wnR` U2 at 4, `wnF` U2 at 6,
-//! `towMsR` U4 at 8, `towSubMsR` U4 at 12, `towMsF` U4 at 16, `towSubMsF` U4 at 20 (ns),
-//! `accEst` U4 at 24. RTKLIB-EX uses `flags`, `wnF`, `towMsF` and `towSubMsF`; the rising
-//! edge, `ch` and `accEst` go only to its trace, `count` only to `rtkrcv`.
+//! `ch` U1 at 0, `flags` X1 at 1, `count` U2 at 2, `wnR` U2 at 4, `wnF` U2 at 6, `towMsR`
+//! U4 at 8, `towSubMsR` U4 at 12, `towMsF` U4 at 16, `towSubMsF` U4 at 20 (ns), `accEst`
+//! U4 at 24. RTKLIB-EX uses `flags`, `wnF`, `towMsF` and `towSubMsF`; the rising edge,
+//! `ch` and `accEst` go only to its trace, `count` only to `rtkrcv`.
 //!
 //! # Rules
 //!
@@ -59,36 +59,39 @@ const ID_TIM_TM2: u8 = 0x03;
 const PAYLOAD_LEN: usize = 28;
 
 /// Byte offset of `flags`.
-/// RTKLIB-EX value.
+/// UBX-22008968 R01, 3.19.1.1.
 const FLAGS_AT: usize = 1;
 
 /// Byte offset of `wnF`, the week of the falling edge.
+/// UBX-22008968 R01, 3.19.1.1.
 const WEEK_FALLING_AT: usize = 6;
 
 /// Byte offset of `towMsF`, the time of week of the falling edge (ms).
-/// RTKLIB-EX value.
+/// UBX-22008968 R01, 3.19.1.1.
 const TOW_MS_FALLING_AT: usize = 16;
 
 /// Byte offset of `towSubMsF`, the sub-millisecond part (ns).
+/// UBX-22008968 R01, 3.19.1.1.
 const TOW_SUB_MS_FALLING_AT: usize = 20;
 
 /// Bit of `flags`: a new falling edge.
-/// RTKLIB-EX value.
+/// UBX-22008968 R01, 3.19.1.1.
 const FLAG_NEW_FALLING_EDGE: u8 = 0x04;
 
 /// Shift of the time base in `flags` (bits 3 and 4).
+/// UBX-22008968 R01, 3.19.1.1.
 const TIME_BASE_SHIFT: u32 = 3;
 
 /// Mask of the time base after the shift.
-/// RTKLIB-EX value.
+/// UBX-22008968 R01, 3.19.1.1.
 const TIME_BASE_MASK: u8 = 0x03;
 
 /// Time base 2, UTC: it is converted to GPS time.
-/// RTKLIB-EX value.
+/// UBX-22008968 R01, 3.19.1.1.
 const TIME_BASE_UTC: u8 = 2;
 
 /// Bit of `flags`: the time is valid.
-/// RTKLIB-EX value.
+/// UBX-22008968 R01, 3.19.1.1.
 const FLAG_TIME_VALID: u8 = 0x40;
 
 /// UBX-TIM-TM2: the fields that are read.

@@ -11,22 +11,22 @@
 //!
 //! # Layout (little-endian)
 //!
-//! Header: `iTOW` U4 in ms at 0 (read as unsigned), `week` U2 at 4, `numSV` U1 at 6,
-//! one reserved byte at 7. Then `numSV` records of 24 bytes: `cpMes` R8 (phase, cycles) at
-//! 0, `prMes` R8 (pseudorange, m) at 8, `doMes` R4 (Doppler, Hz) at 16, `sv` U1 (PRN) at
-//! 20, `mesQI` U1 at 21 (not read), `cno` I1 (SNR, dB-Hz) at 22, `lli` U1 at 23.
+//! Header: `iTOW` U4 in ms at 0 (read as unsigned), `week` U2 at 4, `numSV` U1 at 6, one
+//! reserved byte at 7. Then `numSV` records of 24 bytes: `cpMes` R8 (phase, cycles) at 0,
+//! `prMes` R8 (pseudorange, m) at 8, `doMes` R4 (Doppler, Hz) at 16, `sv` U1 (PRN) at 20,
+//! `mesQI` U1 at 21 (not read), `cno` I1 (SNR, dB-Hz) at 22, `lli` U1 at 23.
 //!
 //! Epochs use [`CodeSelection::decoder_slots`]; each emitted signal claims slot 0.
 //!
 //! # Rules of the epoch
 //!
 //! - The time is `Time::from_gps_week(week, iTOW * 0.001)`. Week 0 gives no epoch.
-//! - Every record has the code `L1C`, the LLI byte as the receiver
-//!   sends it and the SNR of `cno` as an integer.
+//! - Every record has the code `L1C`, the LLI byte as the receiver sends it and the SNR
+//!   of `cno` as an integer.
 //! - PRN 120 and above is SBAS, else GPS. A PRN with no satellite skips the record.
 //! - A value of 0.0 is `None`, the same rule as [`RawxDecoder`](super::rawx::RawxDecoder)
-//!   (RTKLIB-EX writes 0.0 as blank in RINEX). A pseudorange, phase or Doppler that
-//!   is not finite is `None` too (KD-U6-6).
+//!   (RTKLIB-EX writes 0.0 as blank in RINEX). A pseudorange, phase or Doppler that is
+//!   not finite is `None` too (KD-U6-6).
 //! - Two records of one PRN in one message give one satellite: the later record replaces
 //!   the earlier one, as for one code in RXM-RAWX (KD-U6-5).
 //!
@@ -46,11 +46,11 @@
 //!   into later encoder phase/lock history.
 //! - KD-U6-5. Two records of one PRN in one message give one satellite, with the values
 //!   of the later record. C keeps both records: `convbin` writes the satellite twice in
-//!   the epoch; `rtksvr` keeps one after sorting the satellites, and the sort decides
-//!   which one. It differs for a message that repeats a PRN and, with the half-cycle
-//!   correction of the converter, at the other epochs of a span that the earlier record
-//!   changes in C. Stream conversion can also carry changed slots into later encoder
-//!   phase/lock history.
+//!   the epoch; the real-time server of RTKLIB-EX keeps one after sorting the satellites,
+//!   and the sort decides which one. It differs for a message that repeats a PRN and,
+//!   with the half-cycle correction of the converter, at the other epochs of a span that
+//!   the earlier record changes in C. Stream conversion can also carry changed slots into
+//!   later encoder phase/lock history.
 //! - KD-U6-6. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is
 //!   `None`. C keeps the value, and `convbin` writes `nan` in the RINEX field. It differs
 //!   for a message with such a value and, with the half-cycle correction of the
@@ -90,9 +90,8 @@ const CLASS_RXM: u8 = 0x02;
 /// RTKLIB-EX value.
 const ID_RXM_RAW: u8 = 0x10;
 
-/// Size of the part before the records: 8 bytes. The
-/// length test of C counts only 4 of them (KD-U6-1).
-/// RTKLIB-EX value.
+/// Size of the part before the records: 8 bytes. The length test of C counts only 4 of
+/// them (KD-U6-1). RTKLIB-EX value.
 const HEADER_LEN: usize = 8;
 
 /// Size of one record: 24 bytes.
@@ -340,9 +339,8 @@ pub(crate) mod tests {
         assert!(Frame::poll(0x02, 0x11).decode::<RxmRaw>().is_none());
     }
 
-    /// The time is `week` and `iTOW * 0.001`: 345600500 ms are
-    /// 345600.5 s, by hand. K4: the week and the second come from
-    /// `Time::to_gps_week`.
+    /// The time is `week` and `iTOW * 0.001`: 345600500 ms are 345600.5 s, by hand. K4:
+    /// the week and the second come from `Time::to_gps_week`.
     #[test]
     fn epoch_time_and_values() {
         let epoch = message(&[rec(18)]).epoch().unwrap();
@@ -481,9 +479,9 @@ pub(crate) mod tests {
         assert_eq!(good.doppler, Some(-242.5));
     }
 
-    /// KD-U6-4: no cap at 96 records (C reads at most 96). 97 records:
-    /// PRN 1 to 32 three times, then SBAS PRN 120 as record 97. All 97 are read and the
-    /// epoch holds 33 satellites; with the cap of C, PRN 120 is not in it.
+    /// KD-U6-4: no cap at 96 records (C reads at most 96). 97 records: PRN 1 to 32
+    /// three times, then SBAS PRN 120 as record 97. All 97 are read and the epoch holds
+    /// 33 satellites; with the cap of C, PRN 120 is not in it.
     #[test]
     fn more_than_96_records_are_read() {
         let mut records: Vec<RxmRawRecord> = (0..96u8).map(|n| rec(1 + n % 32)).collect();

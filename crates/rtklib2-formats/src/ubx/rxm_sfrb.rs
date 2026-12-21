@@ -25,9 +25,9 @@
 //! # Known differences from C
 //!
 //! - KD-U6-2. A payload below 42 bytes is an error ([`Error::Ubx`]; the decoder counts it
-//!   in `bad_messages`). C tests a length of 42 against the payload plus 8 bytes of
-//!   the frame, so it accepts a payload from 34 bytes and reads past it. A
-//!   longer payload is accepted; the bytes after the words are ignored.
+//!   in `bad_messages`). C tests a length of 42 against the payload plus 8 bytes of the
+//!   frame, so it accepts a payload from 34 bytes and reads past it. A longer payload is
+//!   accepted; the bytes after the words are ignored.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -118,8 +118,8 @@ impl Message for RxmSfrb {
 }
 
 impl RxmSfrb {
-    /// The satellite of the PRN: SBAS from PRN 120, else GPS.
-    /// `None` when the PRN has no satellite number.
+    /// The satellite of the PRN: SBAS from PRN 120, else GPS. `None` when the PRN has no
+    /// satellite number.
     pub fn satellite(&self) -> Option<Satellite> {
         rxm_satellite(self.prn)
     }
@@ -270,8 +270,8 @@ pub(crate) mod tests {
         assert_eq!(message.sbas_message(time), None);
     }
 
-    /// PRN rule: SBAS from 120 (PRN 120 to 158), else GPS
-    /// (PRN 1 to 32); other PRNs have no satellite.
+    /// PRN rule: SBAS from 120 (PRN 120 to 158), else GPS (PRN 1 to 32); other PRNs have
+    /// no satellite.
     #[test]
     fn satellite_of_the_prn() {
         let found = |prn: u8| {
