@@ -108,8 +108,9 @@ pub fn navsys_systems(mask: u32) -> Vec<System> {
 /// Known limit (without `interpolate`, first rover epoch only): in C the base index starts at
 /// 0 and the first time difference is taken from the first record of the sorted observation
 /// list. The sort puts records by time only when the times differ by more than the time
-/// tolerance, then by receiver. So that first record is a rover record exactly when the first
-/// rover epoch is not more than the time tolerance after the first base epoch. Then the time
+/// tolerance, then by receiver. So that first record is a rover record when the first rover
+/// epoch is not more than the time tolerance after the first base epoch, that is, also when
+/// it is earlier than the first base epoch by more than the tolerance. Then the time
 /// difference is 0, the search stops, and C takes the first base epoch. The second base epoch
 /// could be closer only when it is less than twice the tolerance after the first. The harness
 /// always starts with a normal closest search. In the 20 stored runs rover and base start at

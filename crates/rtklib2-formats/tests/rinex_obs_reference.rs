@@ -304,7 +304,7 @@ fn header_that_is_not_complete_gives_header_errors() {
         let bad = header(&format!("{count}    L1"), "# / TYPES OF OBSERV");
         expect_header_error(&[version.clone(), bad, end.clone()].concat(), 2);
     }
-    // The version does not parse.
+    // The version does not parse (K7: RTKLIB-EX reads the version 0.0).
     let bad_version = header(
         "     x.10           OBSERVATION DATA    G (GPS)",
         "RINEX VERSION / TYPE",
@@ -365,7 +365,7 @@ fn k7_fields_that_do_not_parse_give_record_errors() {
     // Header lines 1 to 4; the epoch line is line 5, the data line is line 6.
     let data = DATA;
 
-    // A letter in the value (RTKLIB-EX reads the prefix of "5592b622.160" and gives
+    // A letter in the value (K7: RTKLIB-EX reads the prefix of "5592b622.160" and gives
     // 5592.0).
     let line = data.replacen("55923622.160", "5592b622.160", 1);
     expect_record_error(
@@ -379,7 +379,7 @@ fn k7_fields_that_do_not_parse_give_record_errors() {
         &ok_epoch(&format!("{}  0  1G 3\n{line}\n", epoch_time("0.0000000"))),
         6,
     );
-    // A letter in the count (RTKLIB-EX gives 0.0 and the line is skipped).
+    // A letter in the count (K7: RTKLIB-EX gives 0.0 and the line is skipped).
     expect_record_error(
         &ok_epoch(&format!("{}  0  x\n", epoch_time("0.0000000"))),
         5,
@@ -514,7 +514,7 @@ fn satellite_id_forms_and_unknown_ids() {
 #[test]
 fn blank_and_short_data_lines_have_no_signals() {
     // A short line is blank (every missing column is blank); the satellite record
-    // stays (the stored trace counts it in the satellite count of its epoch).
+    // stays (RTKLIB-EX keeps it too and counts it in the satellite count of the epoch).
     let text = format!(
         "{}{}  0  2G 3G 7\n\n{}\n",
         standard_header(),

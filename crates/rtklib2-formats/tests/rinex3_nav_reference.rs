@@ -250,8 +250,8 @@ fn str1_counts_match_the_c_trace() {
         nav.glonass_ephemerides().len(),
         trace.uniqgeph
     );
-    // The file has 2230 Galileo records; 7 of them C drops, and this reader 8 more. 2230 -
-    // 15 = 2215.
+    // The file has 2230 Galileo records; 7 of them C drops, and this reader 8 more (known
+    // difference D11, above). 2230 - 15 = 2215.
     assert_eq!(per_system[&System::Galileo], 2230 - 15);
     assert_eq!(per_system[&System::Gps], 185);
     assert_eq!(per_system[&System::BeiDou], 458);
@@ -263,7 +263,8 @@ fn str1_counts_match_the_c_trace() {
 /// The 15 twin pairs of `commands.txt` section 9 (b): satellite PRN, text of the time of
 /// clock, the line of the first record (the one with the earlier `ttr`, which stays) and the
 /// line of the second. The first 7 pairs are the ones that C drops (`dropped` line), the
-/// other 8 stay both in C.
+/// other 8 stay both in C: these are the pairs of known difference D11 of
+/// `rtklib2_core::ephemeris`.
 const TWIN_PAIRS: [(u8, &str, usize, usize); 15] = [
     (14, "00 30 00", 737, 745),
     (12, "01 00 00", 1385, 1393),
@@ -819,7 +820,8 @@ fn glonass_record_of_3_05_has_5_lines_and_of_3_04_has_4() {
 
     // The other side: the 4 lines of a 3.04 record in a 3.05 file are the first 4 lines of
     // a 5 line record, so the file ends inside the record: an error with the line of its
-    // first line (RTKLIB-EX drops the record).
+    // first line (known difference K7 of `rtklib2_formats::rinex::read_nav`: RTKLIB-EX
+    // drops the record).
     let wrong = [header3("3.05"), record3("R03", toc, &values304)].concat();
     assert!(matches!(parse(&wrong), Err(Error::Record { line: 3, .. })));
     // The same 3.05 text in a 3.04 file: the fifth line is read as a record and does not
@@ -1600,7 +1602,8 @@ fn stored_record_of_gps2() -> String {
 }
 
 // File types of RTKLIB-EX: the letters N, G, H, J and L are read; for any other letter this
-// reader gives `WrongFileType` (rule of rtklib2: RTKLIB-EX reads no navigation record). The
+// reader gives `WrongFileType` (form only: RTKLIB-EX reads no navigation record from such a
+// file and returns the failure code). The
 // letter `L` (Galileo extension) and `J` (QZSS extension) of RINEX 2 have a satellite id in
 // the record. The letter `M` in the system column of an `N` file of RINEX 2 reads every
 // record and keeps none (its system mask is 0).
@@ -1783,8 +1786,9 @@ fn bad_input_gives_errors_and_never_panics() {
         "2.000000000000E+00-1.000000000000E+00",
     );
     assert!(matches!(parse(&health), Err(Error::Record { line: 9, .. })));
-    // GLONASS: a huge channel is an error, a channel outside -7 to 13 is kept (RTKLIB-EX only
-    // prints a trace message).
+    // GLONASS: a huge channel is an error (known difference K7 of
+    // `rtklib2_formats::rinex::read_nav`), a channel outside -7 to 13 is kept (RTKLIB-EX
+    // only prints a trace message).
     let toc = "2026 10 27 00 15 00";
     let huge_channel = [
         header.clone(),

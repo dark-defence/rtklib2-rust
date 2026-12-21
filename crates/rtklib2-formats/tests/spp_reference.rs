@@ -432,8 +432,9 @@ fn duplicate_records_follow_rescode() {
 }
 
 /// Bad input must not panic: a pseudorange of NaN or infinity gives an error (no
-/// solution), also with the same epoch time twice. RTKLIB-EX does not test the value,
-/// so it gives no solution either; the typed error is only the form of the rule of rtklib2.
+/// solution), also with the same epoch time twice. Known difference D20 of
+/// `rtklib2_core::rtk`: RTKLIB-EX does not test the value; the typed error is the rule of
+/// rtklib2, with no result of RTKLIB-EX.
 #[test]
 fn not_finite_pseudorange_gives_an_error() {
     let epochs = spp_gps_0759_epochs();
@@ -523,10 +524,10 @@ fn g03_is_below_the_mask_in_the_c_data() {
     assert_eq!(below, vec![MASKED_PRN]);
 }
 
-/// A pseudorange of NaN or infinity does not move the start of the next epoch. RTKLIB-EX
-/// does not test the value either, but it sets the start only when the solution converges,
-/// and such an epoch does not converge. After the error the same epoch gives the result of
-/// a new solver, bit for bit.
+/// A pseudorange of NaN or infinity does not move the start of the next epoch. Known
+/// difference D20 of `rtklib2_core::rtk`: RTKLIB-EX does not test the value either; here
+/// the start moves only when the solution converges, and such an epoch gives an error.
+/// After the error the same epoch gives the result of a new solver, bit for bit.
 #[test]
 fn a_pseudorange_that_is_not_finite_does_not_move_the_start() {
     let epochs = spp_gps_0759_epochs();
