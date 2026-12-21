@@ -395,7 +395,8 @@ mod tests {
     }
 
     /// Known difference K5: `FromStr` is stricter than RTKLIB-EX on purpose, and wider
-    /// in one case. Source of the RTKLIB-EX results: RTKLIB-EX source, read.
+    /// in one case. Source of the RTKLIB-EX results: RTKLIB-EX source, read; the Rust
+    /// expectations follow the rule of rtklib2 for K5.
     #[test]
     fn parse_differences_from_c() {
         // RTKLIB-EX: GPS 5 (a sign is allowed). Rust: error, K5 (no sign).

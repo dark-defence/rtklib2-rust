@@ -583,6 +583,7 @@ mod tests {
         assert_eq!(sat.transmission_pseudorange(None), Some(2.3e7));
     }
 
+    /// Source: RTKLIB-EX source, read (the first slot that has a pseudorange).
     #[test]
     fn transmission_pseudorange_without_a_selection_takes_the_lowest_index() {
         // Only L2W: its value.
@@ -679,6 +680,7 @@ mod tests {
         );
     }
 
+    /// Source: the documented behaviour of this crate (a selection changes one system).
     #[test]
     fn select_replaces_the_codes_of_one_system_only() {
         let mut s = CodeSelection::default();

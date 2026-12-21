@@ -337,8 +337,9 @@ fn utest9_format() {
     assert_eq!(cal(ep2).format(7), "2006/02/28 23:59:59.9999995");
 }
 
-/// RTKLIB-EX returns time 0 for these inputs; here they are an error. Source: the
-/// documented behaviour of this crate (an error for input out of range).
+/// RTKLIB-EX returns time 0 for these inputs; here they are an error. This difference
+/// has no label; it is in the documentation of `Time::from_calendar`. Expected values
+/// follow the rule of rtklib2.
 #[test]
 fn calendar_out_of_range_is_error() {
     let bad =
@@ -364,7 +365,8 @@ fn calendar_out_of_range_is_error() {
 }
 
 /// A field that does not fit `i32` gives an error, not a clamped time (RTKLIB-EX casts
-/// every field to a 32-bit integer). Source: the documented behaviour of this crate.
+/// every field to a 32-bit integer). This difference has no label; it is in the
+/// documentation of `Time::from_calendar`. Expected values follow the rule of rtklib2.
 #[test]
 fn calendar_field_beyond_int_is_error() {
     let two31 = 2_147_483_648.0;
@@ -470,8 +472,9 @@ fn calendar_output_can_fail_checked_construction() {
     assert!((epoch + f64::NAN).to_calendar().second().is_nan());
 }
 
-/// RTKLIB-EX sets the seconds to 0 for |tow| > 1E9; here it is an error. Source: the
-/// documented behaviour of this crate.
+/// RTKLIB-EX sets the seconds to 0 for |tow| > 1E9; here it is an error. This difference
+/// has no label; it is in the documentation of `Time::from_gps_week`. Expected values
+/// follow the rule of rtklib2.
 #[test]
 fn gps_week_tow_out_of_range_is_error() {
     assert_eq!(Time::from_gps_week(0, 2e9), Err(Error::InvalidTime));
@@ -793,10 +796,11 @@ fn format_fraction_one_rolls_over() {
     assert_eq!(t.format(12), "2000/01/01 00:00:00.000000000000");
 }
 
-/// A second that prints as 60 goes to the next minute in `format`. By hand; no result
-/// of RTKLIB-EX: it carries only when `1.0 - frac` is below half a unit of the last
-/// decimal, so it prints 60 for the first four cases. Cases below the edge keep the
-/// text of RTKLIB-EX.
+/// Known difference KD-TX1 of the documentation of `Time::to_calendar_for_text`: a
+/// second that prints as 60 goes to the next minute in `format`. By hand; no result of
+/// RTKLIB-EX; expected values follow the rule of rtklib2. It carries only when `1.0 -
+/// frac` is below half a unit of the last decimal, so it prints 60 for the first four
+/// cases. Cases below the edge keep the text of RTKLIB-EX.
 #[test]
 fn format_carries_a_second_that_prints_as_60() {
     let s59 = cal([2026.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
@@ -812,10 +816,11 @@ fn format_carries_a_second_that_prints_as_60() {
     assert_eq!(at(0.94).format(1), "2026/12/31 23:59:59.9");
 }
 
-/// `to_calendar_for_text` differs from `to_calendar` only when the second prints as
-/// second 60. By hand; no result of RTKLIB-EX: its calendar conversion gives second
-/// 60.0 for a fraction of 1.0. 13 decimals still print the largest `f64` below 60 as
-/// 60; 14 do not.
+/// Known difference KD-TX1 of the documentation of `Time::to_calendar_for_text`: it
+/// differs from `to_calendar` only when the second prints as second 60. Expected values
+/// follow the rule of rtklib2. By hand; no result of RTKLIB-EX: its calendar conversion
+/// gives second 60.0 for a fraction of 1.0. 13 decimals still print the largest `f64`
+/// below 60 as 60; 14 do not.
 #[test]
 fn to_calendar_for_text_carries_only_a_second_that_prints_as_60() {
     let s59 = cal([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
@@ -872,11 +877,12 @@ fn c_time_text(t: Time, n: usize) -> String {
     )
 }
 
-/// `format` never prints second 60, for fractions around the edges of the rounding. By
-/// hand; no result of RTKLIB-EX for the carried texts. A text whose second in RTKLIB-EX
-/// is below 60 equals its text. Others equal its text of the next whole second. The
-/// time of the text is at most half a unit of the last decimal from the time (two `f64`
-/// roundings near 60 add 1e-14).
+/// Known difference KD-TX1 of the documentation of `Time::to_calendar_for_text`:
+/// `format` never prints second 60, for fractions around the edges of the rounding.
+/// Expected values follow the rule of rtklib2. By hand; no result of RTKLIB-EX for the
+/// carried texts. A text whose second in RTKLIB-EX is below 60 equals its text. Others
+/// equal its text of the next whole second. The time of the text is at most half a unit
+/// of the last decimal from the time (two `f64` roundings near 60 add 1e-14).
 #[test]
 fn format_sweep_never_prints_60() {
     let year_end = cal([2026.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
@@ -1003,7 +1009,7 @@ fn utc_to_gps_at_every_leap_row() {
 
 /// The same rows for the conversion to UTC: at GPST = start + leap the UTC is the
 /// start; two seconds before that the older offset applies (the second before the
-/// start).
+/// start). Source: RTKLIB-EX source, read (the leap second table above).
 #[test]
 fn gps_to_utc_at_every_leap_row() {
     for (y, m, d, leap, _older) in LEAP_ROWS {
@@ -1128,8 +1134,9 @@ fn bdt_to_gps_agrees_with_leap_table() {
     assert_eq!(bdt.gps_to_bdt().bdt_to_gps(), bdt);
 }
 
-/// RTKLIB-EX sets the seconds to 0 for |sow| > 1E9; here it is an error. Source: the
-/// documented behaviour of this crate.
+/// RTKLIB-EX sets the seconds to 0 for |sow| > 1E9; here it is an error. This difference
+/// has no label; it is in the documentation of `Time::from_bdt_week`. Expected values
+/// follow the rule of rtklib2.
 #[test]
 fn bdt_week_sow_out_of_range_is_error() {
     assert_eq!(Time::from_bdt_week(0, 2e9), Err(Error::InvalidTime));
