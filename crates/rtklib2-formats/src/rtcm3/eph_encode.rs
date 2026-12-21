@@ -5,9 +5,9 @@
 //! The encoders write the record that the encoder holds for its last satellite. Each field
 //! is the record value divided by the scale of the message and rounded half up.
 //!
-//! A scale is the value of its constant in `navmsg::bits`; the encoders divide by them, so a
-//! field is the one of RTKLIB-EX for every value. The decoders multiply by the same
-//! constants.
+//! A scale is the value of its constant in `navmsg::bits`, which is the value of the
+//! RTKLIB-EX literal; the encoders divide by them as RTKLIB-EX does, so a field is the one
+//! of RTKLIB-EX for every value. The decoders multiply by the same constants.
 //!
 //! A record that is not there, one of another satellite system and a table slot of another
 //! satellite give an error, where RTKLIB-EX gives no frame.
@@ -330,7 +330,7 @@ impl Rtcm3Encoder {
         let k = Kepler::new(&r, eph, &BEIDOU_SCALES)?;
         let week = (i64::from(eph.week) % BDT_WEEK_MODULO) as u32;
         let toe = r.round(eph.toes / TIME_UNIT_8)?;
-        // The BeiDou week and time of week of `toc`.
+        // The BeiDou time of week of `toc`.
         let toc = r.round(eph.toc.gps_to_bdt().to_bdt_week().1 / TIME_UNIT_8)?;
         let [tgd1, tgd2] = eph.group_delay.to_tgd();
         writer.unsigned(NUMBER_BITS, u32::from(TYPE_1042));
@@ -757,7 +757,7 @@ mod tests {
     /// 40 has E5a health (40 >> 4) & 3 = 2 and validity (40 >> 3) & 1 = 1. The `svh` 322 has
     /// E5b health (322 >> 7) & 3 = 2, validity (322 >> 6) & 1 = 1, E1 health (322 >> 1) & 3
     /// = 1 and validity 322 & 1 = 0. BeiDou: the `toc` 532814 GPS is 532800 BDT, / 8 =
-    /// 66600; `toes` / 8 = 73800; `f2` = 2^-60 / `P2_66` = 64.
+    /// 66600; `toes` / 8 = 73800; `f2` = 2^-60 / 2^-66 = 64.
     #[test]
     fn fields_that_the_c_run_never_varies_galileo_and_beidou() {
         let mut fnav = varied_record(System::Galileo, 7, 2100, 532_800.0);
@@ -852,12 +852,12 @@ mod tests {
     /// Known difference KD-RW8 of the documentation of `Rtcm3Encoder`: `ln` of 1020 is the
     /// bit 3 of the health. The frame bytes start with 24 bits of header, and the message
     /// bits count from its number: `Cn_a` is the message bit 24 and `ln` the message bit 230
-    /// (field order of the decoder documentation), so the bits 48 and 254 of the frame. The
-    /// `svh` 8 has `ln` 1 and `Cn_a` 0; RTKLIB-EX writes 0 and 0. The `svh` 4 has `ln` 0 and
-    /// `Cn_a` 1; RTKLIB-EX writes 1 and 1. The bits come from the bytes of the frame by
-    /// hand. The decode of the same frame is a round trip through the decoder of this crate:
-    /// it proves only that encoder and decoder agree (bits 0 to 3 of `svh` and `M` 0 are
-    /// kept; the `NT` 857 has the top 2 bits 1, which RTKLIB-EX reads as `M`).
+    /// (field order of RTCM 10403), so the bits 48 and 254 of the frame. The `svh` 8 has
+    /// `ln` 1 and `Cn_a` 0; RTKLIB-EX writes 0 and 0. The `svh` 4 has `ln` 0 and `Cn_a` 1;
+    /// RTKLIB-EX writes 1 and 1. The bits come from the bytes of the frame by hand. The
+    /// decode of the same frame is a round trip through the decoder of this crate: it proves
+    /// only that encoder and decoder agree (bits 0 to 3 of `svh` and `M` 0 are kept; the
+    /// `NT` 857 has the top 2 bits 1, which RTKLIB-EX reads as `M`).
     #[test]
     fn ln_of_1020_is_bit_3_of_the_health() {
         const CN_A_BIT: usize = 48;
@@ -916,9 +916,8 @@ mod tests {
     /// Each record gives the one message of its system and no other. The last stored
     /// satellite decides: after a QZSS record the GPS record that was stored before gives no
     /// message 1019. The test asserts that a satellite of another system gives no message.
-    /// Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the ephemeris
-    /// messages: "They give `Error::Rtcm3` where RTKLIB-EX writes no frame"). Expected
-    /// values follow rtklib2's rule.
+    /// An error counts as no message here; RTKLIB-EX writes no frame for these messages
+    /// either.
     #[test]
     fn a_record_gives_only_the_message_of_its_system() {
         let mut encoder = Rtcm3Encoder::new();
@@ -976,9 +975,8 @@ mod tests {
     }
 
     /// A GLONASS record gives 1020 only, and a record of a GPS satellite is not stored
-    /// there. Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the
-    /// ephemeris messages: "They give `Error::Rtcm3` where RTKLIB-EX writes no frame").
-    /// Expected values follow rtklib2's rule.
+    /// there. An error counts as no message here; RTKLIB-EX writes no frame for these
+    /// messages either.
     #[test]
     fn glonass_record_gives_1020() {
         let mut encoder = Rtcm3Encoder::new();

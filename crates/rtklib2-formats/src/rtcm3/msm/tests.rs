@@ -1058,10 +1058,12 @@ fn outputs(bytes: &[u8]) -> Vec<Rtcm3Output> {
     out
 }
 
-/// A short frame that RTKLIB-EX reads as 1077 clears a finished epoch before its length
-/// check. The reader drops the frame, so the decoder keeps the finished epoch until the
-/// next MSM header, which clears it the same way: the outputs equal those of the stream
-/// without the short frame.
+/// Known difference KD-RC2 of the documentation of `Rtcm3Reader`: a short frame is
+/// dropped and counted. A short frame that RTKLIB-EX reads as 1077 clears a finished
+/// epoch before its length check. The reader drops the frame, so the decoder keeps the
+/// finished epoch until the next MSM header, which clears it the same way: the outputs
+/// equal those of the stream without the short frame. Expected values follow rtklib2's
+/// rule.
 #[test]
 fn short_frame_with_an_msm_number_changes_no_output() {
     let epoch1 = gps_msm7(5, 515_221_000, 0).frame();

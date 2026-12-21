@@ -44,8 +44,8 @@ pub(crate) const NUMBER_BITS: usize = 12;
 /// Bit position of the first field after the message number.
 pub(crate) const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
 
-/// The reason of an error for a message that is too short or has a wrong size. This text
-/// is of this crate.
+/// The reason of an error for a message that is too short or has a wrong size. The words
+/// of the RTKLIB-EX trace message.
 pub(super) const REASON_LENGTH: &str = "length error";
 
 /// The length error of message `number`.

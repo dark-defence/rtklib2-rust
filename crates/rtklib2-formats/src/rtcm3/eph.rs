@@ -21,10 +21,12 @@
 //!
 //! Known differences from RTKLIB-EX:
 //!
-//! - Known difference KD-RE1: the 10-bit GPS week of 1019 is completed from the time of the
-//!   decoder, not from the clock of the computer.
-//! - Known difference KD-RE2: the 13-bit BeiDou week of 1042 is completed from the time of
-//!   the decoder, not from the clock of the computer.
+//! - Known difference KD-RE1: the 10-bit GPS week of 1019 is completed with the rule of
+//!   RTKLIB-EX (steps of 1024 weeks, at least week 1560) from the time of the decoder, not
+//!   from the clock of the computer.
+//! - Known difference KD-RE2: the 13-bit BeiDou week of 1042 is completed with the rule of
+//!   RTKLIB-EX (steps of 8192 weeks, at least week 1) from the time of the decoder, not
+//!   from the clock of the computer.
 //! - Known difference KD-RE3: the 10-bit week of 1044 is completed as for 1019 (RTKLIB-EX
 //!   takes the clock of the computer).
 //! - Known difference KD-RE5: the GLONASS table starts empty, so the first 1020 record of a
@@ -82,8 +84,8 @@ const HALF_WEEK: f64 = 302_400.0;
 /// Two records have the same `toe` when they differ by less than this (s).
 const SAME_TOE_S: f64 = 1.0;
 
-/// The reason of an error for a satellite number that does not exist. This text is of this
-/// crate.
+/// The reason of an error for a satellite number that does not exist. The words of the
+/// RTKLIB-EX trace message.
 const REASON_SATELLITE: &str = "satellite number error";
 
 /// The IODE and IODC of a slot that holds no record yet. The value is the one of the empty
@@ -299,7 +301,7 @@ fn satellite(system: System, prn: u32, number: u16) -> Result<Satellite, Error> 
         })
 }
 
-/// A record with the values that a message does not set at 0.
+/// A record with 0 in every value that a message does not set.
 fn blank(satellite: Satellite, times: [Time; 3], group_delay: GroupDelay) -> Ephemeris {
     let [toe, toc, ttr] = times;
     Ephemeris {
@@ -819,7 +821,7 @@ impl Rtcm3Decoder {
         let tod = tow % DAY_S;
         let tow = tow - tod;
         let day_time = |seconds: f64| -> Result<Time, Error> {
-            // lt -> utc, then the nearest day to the time of the decoder
+            // Moscow time to UTC, then the nearest day to the time of the decoder
             let mut seconds = seconds - GLONASS_AHEAD_UTC_S;
             if seconds < tod - HALF_DAY_S {
                 seconds += DAY_S;

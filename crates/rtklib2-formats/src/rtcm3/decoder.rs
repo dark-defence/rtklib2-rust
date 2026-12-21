@@ -97,10 +97,10 @@ pub enum Rtcm3Output {
 ///   data before any use of the time. [`super::Rtcm3Converter`] supplies GPST lazily at
 ///   first actual time use instead.
 /// - KD-RC6: no option `-RT_INP`: the caller sets the time with
-///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock; the option text
-///   refuses `-RT_INP` (KD-RC7 of `Rtcm3Options::from_options`). No count per message
-///   number; the programs `rtkrcv` and `rtknavi` (monitor window) print it. No signal text
-///   per system; only the monitor window of `rtknavi` shows it.
+///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock; the option
+///   text refuses `-RT_INP` (KD-RC7 of `Rtcm3Options::from_options`). No count per message
+///   number; the RTKLIB-EX programs `rtkrcv` and `rtknavi` (monitor window) print it. No
+///   signal text per system; only the monitor window of `rtknavi` shows it.
 ///
 /// The code uses `core` and `alloc` only. The station math is integer bit reads and one
 /// multiply by a decimal step (`* 0.0001`, `* 0.02`), correctly rounded by IEEE 754, so

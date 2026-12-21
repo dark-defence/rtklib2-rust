@@ -9,11 +9,11 @@
 //! gives [`Rtcm3Output::Epoch`]. The Doppler of a signal is in its record, so a legacy
 //! message that ends the epoch gives it too.
 //!
-//! The messages MSM1 to MSM3 (1071 to 1073 and the same in the other systems) have a decoder
-//! that reads the header only: they add no record and end the epoch when the flag says so.
-//! The time of the message is completed with the time of the decoder
-//! ([`Rtcm3Decoder::set_time`]); a decoder with no time gives an error, as for the other
-//! observation messages.
+//! The messages MSM1 to MSM3 (1071 to 1073 and the same in the other systems) have a
+//! decoder that reads the header only, as RTKLIB-EX does: they add no record and end the
+//! epoch when the flag says so. The time of the message is completed with the time of the
+//! decoder ([`Rtcm3Decoder::set_time`]); a decoder with no time gives an error, as for the
+//! other observation messages.
 //!
 //! The receiver options of [`Rtcm3Options`](super::Rtcm3Options) change two steps.
 //! `invert_phase_range_rate` (option `-INVPRR`) changes the sign of the rate of a satellite

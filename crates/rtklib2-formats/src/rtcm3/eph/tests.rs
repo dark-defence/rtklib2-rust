@@ -82,10 +82,11 @@ fn fields_1019(prn: i64, iode: i64) -> Vec<(usize, i64)> {
 }
 
 /// 1019: every field at its bit position, scale and rule. The week 976 of the message is
-/// week 2000 with the time of the decoder: `week`, `toe` and `toc` are the known
-/// difference KD-RE1 of the module documentation of `crate::rtcm3::eph`, where RTKLIB-EX
-/// differs. The other expected values are the raw integers times the scale constants of
-/// RTKLIB-EX (source, read).
+/// week 2000 with the time of the decoder. `week`, `toe` and `toc` follow the known
+/// difference KD-RE1 of the module documentation of `crate::rtcm3::eph`: the week is
+/// completed from the time of the decoder, where RTKLIB-EX takes the clock of the
+/// computer; with a clock of today RTKLIB-EX gives the same values. The other expected
+/// values are the raw integers times the scale constants of RTKLIB-EX (source, read).
 #[test]
 fn decodes_1019_with_the_c_scales() {
     let mut decoder = decoder();
@@ -285,9 +286,11 @@ fn fields_1044(prn: i64, iode: i64, iodc: i64) -> Vec<(usize, i64)> {
 }
 
 /// 1044: the same values as the 1019 test, in the order of 1044, the flag fixed to 1 and
-/// the fit of 4 h for the fit flag 1. `week`, `toe` and `toc` are the known difference
-/// KD-RE3 of the module documentation of `crate::rtcm3::eph`, where RTKLIB-EX differs.
-/// The other expected values follow the field scales of RTKLIB-EX.
+/// the fit of 4 h for the fit flag 1. `week`, `toe` and `toc` follow the known
+/// difference KD-RE3 of the module documentation of `crate::rtcm3::eph`: the week is
+/// completed from the time of the decoder, where RTKLIB-EX takes the clock of the
+/// computer; with a clock of today RTKLIB-EX gives the same values. The other expected
+/// values follow the field scales of RTKLIB-EX.
 #[test]
 fn decodes_1044_with_the_c_scales() {
     let mut decoder = decoder();
@@ -610,9 +613,11 @@ fn fields_1042(prn: i64, iode_seed: i64, iodc: i64) -> Vec<(usize, i64)> {
 /// 1042: the time of the decoder is BeiDou week 644, time of week 99986 s; `toe` 12500 *
 /// 8 s = 100000 s of the BeiDou week is GPS time of week 100014 s of week 2000. The IODE
 /// is `(toc/720)%240` with `toc` 12600 * 8 = 100800: 140, where `toes` would give 138
-/// (the 5 bits of AODE are skipped, the IODC is the AODC). `toe` and `toc` are the known
-/// difference KD-RE2 of the module documentation of `crate::rtcm3::eph`, where RTKLIB-EX
-/// differs. The other expected values follow the field scales of RTKLIB-EX.
+/// (the 5 bits of AODE are skipped, the IODC is the AODC). `week`, `toe` and `toc`
+/// follow the known difference KD-RE2 of the module documentation of
+/// `crate::rtcm3::eph`: the week is completed from the time of the decoder, where
+/// RTKLIB-EX takes the clock of the computer; with a clock of today RTKLIB-EX gives the
+/// same values.
 #[test]
 fn decodes_1042_with_the_c_scales() {
     let mut decoder = decoder();
@@ -849,7 +854,8 @@ fn glonass(output: Result<Rtcm3Output, Error>) -> GlonassEphemeris {
 /// after the 11 bits `NT`, not right after `FT`: the known difference KD-RE6 of the
 /// module documentation of `crate::rtcm3::eph` (RTKLIB-EX reads `M` from the top bits of
 /// `NT`). Expected values by hand from the field scales; the `M` rule follows rtklib2's
-/// rule.
+/// rule. Here `M` 2 equals the top bits of `NT`, so RTKLIB-EX gives the same flags;
+/// `m_of_1020_comes_from_its_own_field` shows the difference.
 #[test]
 fn decodes_1020_with_the_c_scales() {
     let mut decoder = decoder();
@@ -932,12 +938,13 @@ fn time_of_ephemeris_of_1020_uses_utc_of_the_decoder() {
 
 /// The health and the status flags of 1020 take the bits of the fields, and `tk` hours
 /// of 16 or more have no sign. The first frame: `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give
-/// the health 6; `M` 1 from its own field (known difference KD-RE6 of the module
-/// documentation of `crate::rtcm3::eph`), `P4` 0, `P3` 1, `P2` 0, `P1` 1 and `P` 0 give
-/// the flags 164; `tk` 16:46:00 of Moscow time is 49560 s of the UTC day, GPS time of
-/// week 86400 + 49560 + 18 = 135978 s. The second frame: `Bn` 1 alone gives the health
-/// 1; `M` 0, `P4` 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk` 6:46:00
-/// gives 99978 s.
+/// the health 6; `M` 1, `P4` 0, `P3` 1, `P2` 0, `P1` 1 and `P` 0 give the flags 164;
+/// `tk` 16:46:00 of Moscow time is 49560 s of the UTC day, GPS time of week 86400 +
+/// 49560 + 18 = 135978 s. The second frame: `Bn` 1 alone gives the health 1; `M` 0, `P4`
+/// 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk` 6:46:00 gives 99978 s. In
+/// both frames `M` comes from its own field (known difference KD-RE6 of the module
+/// documentation of `crate::rtcm3::eph`); RTKLIB-EX reads 2, the top bits of `NT` 1400,
+/// and gives the flags 292 and 333.
 #[test]
 fn health_and_flags_of_1020_take_their_c_bits() {
     let mut b = fields_1020(8, 27, 0);

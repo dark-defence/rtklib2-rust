@@ -3,9 +3,9 @@
 //! The legacy observation messages of RTCM 3: 1001 to 1004 (GPS) and 1009 to 1012
 //! (GLONASS).
 //!
-//! The messages 1001, 1003, 1009 and 1011 have no observation fields: they read the header
-//! only, so their epoch holds the records of the messages before. The GPS time of week and
-//! the GLONASS time of day are completed with the time of the decoder
+//! The decoders of 1001, 1003, 1009 and 1011 read the header only, as the RTKLIB-EX
+//! decoders do, so their epoch holds the records of the messages before. The GPS time of
+//! week and the GLONASS time of day are completed with the time of the decoder
 //! ([`Rtcm3Decoder::set_time`]); the records are kept in [`Rtcm3Decoder`] until the last
 //! message of the epoch (flag "more messages follow" 0) gives [`Rtcm3Output::Epoch`].
 //!
@@ -1194,10 +1194,12 @@ mod tests {
         out
     }
 
-    /// A short frame that RTKLIB-EX reads as 1004 clears a finished epoch before its
-    /// length check. The reader drops the frame, so the decoder keeps the finished epoch
-    /// until the next observation message, whose header clears it the same way: the
-    /// outputs equal those of the stream without the short frame.
+    /// Known difference KD-RC2 of the documentation of `Rtcm3Reader`: a short frame is
+    /// dropped and counted. A short frame that RTKLIB-EX reads as 1004 clears a finished
+    /// epoch before its length check. The reader drops the frame, so the decoder keeps
+    /// the finished epoch until the next observation message, whose header clears it the
+    /// same way: the outputs equal those of the stream without the short frame. Expected
+    /// values follow rtklib2's rule.
     #[test]
     fn short_frame_with_a_1004_number_changes_no_output() {
         let sat7 = L1 { prn: 7, ..SAT5 };

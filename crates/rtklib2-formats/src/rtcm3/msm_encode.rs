@@ -533,10 +533,11 @@ impl Rtcm3Encoder {
 
     /// Encodes complete MSM epoch for GPS, GLONASS, Galileo, QZSS or BeiDou, kinds 1–7.
     ///
-    /// The caller split counts source satellite records and distinct original codes.
-    /// Source order stays; each piece builds its own masks. All nonfinal pieces have
-    /// sync true. Last piece uses `sync`: true means another requested message follows.
-    /// Empty system writes one empty header message.
+    /// The split is the one of the RTKLIB-EX stream server: it counts source satellite
+    /// records and distinct original codes. Source order stays; each piece builds its
+    /// own masks. All nonfinal pieces have sync true. Last piece uses `sync`: true
+    /// means another requested message follows. Empty system writes one empty header
+    /// message.
     ///
     /// Gives [`Error::Rtcm3`] for unsupported number, absent input, more than 96 source
     /// records or impossible split. Returns complete frames or error; history unchanged

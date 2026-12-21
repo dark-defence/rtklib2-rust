@@ -146,10 +146,10 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   fit the 32-bit integer of RTKLIB-EX (signed, and unsigned for `e` and the square root
 ///   of `a`), gives [`Error::Rtcm3`] and no frame. RTKLIB-EX casts such a value; the
 ///   result of that cast is undefined. A value that fits the integer but not its field is
-///   written with the low bits of the field, and in a signed field the sign bit of the
-///   value. A week or a GLONASS channel so near the `i32` limits that the integer
-///   arithmetic of RTKLIB-EX overflows (undefined there) keeps the low bits of the exact
-///   result.
+///   written as RTKLIB-EX writes it: the low bits of the field, and in a signed field the
+///   sign bit of the value. A week or a GLONASS channel so near the `i32` limits that the
+///   integer arithmetic of RTKLIB-EX overflows (undefined there) keeps the low bits of the
+///   exact result.
 /// - KD-RW8: message 1020 writes the bit `ln` (third string) from the bit 3 of the health
 ///   `svh`, the bit where [`Rtcm3Decoder`](super::Rtcm3Decoder) puts it, so a decoded
 ///   record is written back with its own `ln`. RTKLIB-EX writes `ln` from the bit 2, the

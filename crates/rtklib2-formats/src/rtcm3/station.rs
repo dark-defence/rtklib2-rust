@@ -42,7 +42,8 @@ const BODY_1006_BITS: usize = 156;
 /// Step of a coordinate and of the antenna height in m.
 pub(super) const POSITION_STEP: f64 = 0.0001;
 
-/// The reason of an error for a message of another station. This text is of this crate.
+/// The reason of an error for a message of another station. The words follow the
+/// RTKLIB-EX trace message.
 const REASON_STATION: &str = "station id invalid";
 
 /// Message numbers of the station messages.
