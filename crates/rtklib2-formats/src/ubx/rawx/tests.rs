@@ -1269,6 +1269,10 @@ fn source_slots_follow_special_combined_and_version_zero_mapping() {
 
 #[test]
 fn source_slot_follows_a_b_a_arrival_order() {
+    // Known difference K1 of the module documentation of `rawx`, in the default mode
+    // (`slot_rule` false): two signals of one slot stay where RTKLIB-EX keeps the last
+    // write of the slot. Expected values follow the rule of rtklib2; the mode with
+    // `slot_rule` true follows RTKLIB-EX.
     let a = RawxMeasurement {
         sig_id: 6,
         ..meas(GPS, 5)

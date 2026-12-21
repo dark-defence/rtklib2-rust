@@ -307,7 +307,10 @@ mod tests {
     }
 
     /// Made by hand: the second carries before the calendar time is made, and the time
-    /// prints as hour and minute with 2 digits and the second with 2 decimals.
+    /// prints as hour and minute with 2 digits and the second with 2 decimals. The case
+    /// `tiny_below` checks known difference KD-R37-5 of the module documentation: a
+    /// fraction in the 7.1e-15 s below 0.995 carries in RTKLIB-EX and does not here; the
+    /// other cases carry in both. Expected values follow the rule of rtklib2.
     #[test]
     fn second_carry_rule() {
         let below = gga(&fix(59.994));
@@ -380,7 +383,8 @@ mod tests {
 
     /// A minute that prints as 60 goes to the degree. By hand; no stored result: RTKLIB-EX
     /// prints `4860.0000000` for 48.9999999999 deg. Below the edge the text of RTKLIB-EX
-    /// stays.
+    /// stays. Known difference KD-R37-6 of the module documentation; expected values
+    /// follow the rule of rtklib2.
     #[test]
     fn minute_that_prints_as_60_goes_to_the_degree() {
         let text_of = |lat: f64, lon: f64| {
@@ -404,7 +408,9 @@ mod tests {
     }
 
     /// The minutes of `degrees_minutes` print below 60 and stay near the angle, for angles
-    /// just below a whole degree. By hand; no stored result for the carried cases.
+    /// just below a whole degree. By hand; no stored result for the carried cases. Known
+    /// difference KD-R37-6 of the module documentation; expected values follow the rule
+    /// of rtklib2.
     #[test]
     fn degrees_minutes_keep_minutes_below_60() {
         let mut carries = 0;
@@ -428,7 +434,9 @@ mod tests {
     }
 
     /// Altitude is height minus separation; the separation field is the separation;
-    /// `hdop`, `age` and `station` print as set. Made by hand.
+    /// `hdop`, `age` and `station` print as set. Made by hand. The separation comes from
+    /// the caller, known difference KD-R37-1 of the module documentation; expected values
+    /// follow the rule of rtklib2.
     #[test]
     fn optional_fields_print() {
         let mut full = fix(0.0);

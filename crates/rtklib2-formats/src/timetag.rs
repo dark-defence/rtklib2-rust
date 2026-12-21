@@ -290,8 +290,7 @@ pub fn decode_record(bytes: &[u8], size: PositionSize) -> Result<TagRecord, Erro
 #[cfg(test)]
 mod tests {
     // Source of the expected values: the layout table of the module documentation, with
-    // the bytes written by hand. A test of a known difference from RTKLIB-EX follows the
-    // rule that the module documentation states for it.
+    // the bytes written by hand. A test of a known difference says so in its own doc.
     use super::*;
     use rtklib2_core::time::CalendarFields;
 
@@ -373,6 +372,9 @@ mod tests {
         assert_eq!(decode_header(&bytes).unwrap().program, "a".repeat(43));
     }
 
+    /// Known difference KD-T3 of the module documentation: RTKLIB-EX goes on after a
+    /// failed header read; this crate gives an error for fewer than 76 bytes. Expected
+    /// values follow the rule of rtklib2.
     #[test]
     fn short_header_is_error() {
         let bytes = c_header_bytes();
@@ -380,6 +382,9 @@ mod tests {
         assert!(decode_header(&[]).is_err());
     }
 
+    /// Known difference KD-T3 of the module documentation: RTKLIB-EX goes on after a
+    /// header whose first 14 bytes are not `TIMETAG RTKLIB`; this crate gives an error.
+    /// Expected values follow the rule of rtklib2.
     #[test]
     fn wrong_text_is_error() {
         let mut bytes = c_header_bytes();
@@ -409,6 +414,9 @@ mod tests {
         assert_eq!(decode_header(&bytes).unwrap().program, "ab");
     }
 
+    /// Known difference KD-T3 of the module documentation: RTKLIB-EX takes any start
+    /// time fraction; this crate gives an error for a fraction that is not finite or
+    /// not in `0.0..=1.0`. Expected values follow the rule of rtklib2.
     #[test]
     fn bad_fraction_is_error() {
         let mut bytes = c_header_bytes();
@@ -444,6 +452,9 @@ mod tests {
         assert_eq!(decode_record(&out, PositionSize::Eight).unwrap(), record);
     }
 
+    /// Known difference KD-T2 of the module documentation: RTKLIB-EX cuts a position
+    /// that does not fit 4 bytes; this crate gives an error and writes nothing.
+    /// Expected values follow the rule of rtklib2.
     #[test]
     fn position_over_four_bytes_is_error() {
         let mut out = Vec::new();

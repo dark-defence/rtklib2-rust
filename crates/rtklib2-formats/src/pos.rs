@@ -587,8 +587,11 @@ mod tests {
     }
 
     /// NaN, infinity and a value wider than its column: no panic, no clamp. Source: the
-    /// documentation of the module (Rust `std::fmt` prints `NaN` and `inf`; C prints
-    /// `nan` and `inf`); this is not a stored result.
+    /// documentation of the module; this is not a stored result. Difference from
+    /// RTKLIB-EX, see "Values that C prints differently" in the module documentation:
+    /// NaN prints as `NaN` where RTKLIB-EX prints `nan`, and a time before the GPS start
+    /// gets a negative week (known difference K4). Expected values follow the rule of
+    /// rtklib2.
     #[test]
     fn unusual_values_are_printed_in_full() {
         let mut solution = equator_solution(DISTINCT);
@@ -616,7 +619,9 @@ mod tests {
 
     /// Worked by hand: week 1316 starts 2005-03-27, so its end is 2005-04-03 00:00:00.
     /// A time of week of 604799.96 prints 604800.0 with 1 decimal, so it is
-    /// week 1317 and 0.0; 604799.94 prints 604799.9, no carry.
+    /// week 1317 and 0.0; 604799.94 prints 604799.9, no carry. Known difference KD-PS1
+    /// of the module documentation: RTKLIB-EX prints 604800.0 with the old week; expected
+    /// values follow the rule of rtklib2.
     #[test]
     fn header_time_of_week_at_the_week_end_goes_to_the_next_week() {
         let mut head = header();
