@@ -423,6 +423,8 @@ mod tests {
     /// 0.025 s of a rover epoch) and gives `ttb` 75 and `tt` -45: the result -45. All numbers
     /// are exact in `f64`. The residuals show that the repeated base epoch of call 3 moves
     /// nothing.
+    /// Source: known difference KD-RK1 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn base_epochs_off_the_rover_grid_use_the_epoch_before() {
         let nav = Navigation::new(Vec::new(), None);
@@ -555,6 +557,7 @@ mod tests {
     /// A NaN base position does not panic. `zero_difference` does not test for NaN, and here
     /// no satellite state exists, so the saved residuals are missing and the call goes on as
     /// one with a valid position.
+    /// Source: the documented behaviour of this crate (no panic on a NaN input).
     #[test]
     fn a_nan_base_position_does_not_panic() {
         let call = Call {
@@ -569,6 +572,7 @@ mod tests {
     /// the age are false for NaN, so the call goes on as C does; it does not panic, and the
     /// result is NaN (`|ttb| < |tt|` is false, so it is `tt`). The saved residuals are missing
     /// (no satellite state), so the residuals of the base become missing.
+    /// Source: the documented behaviour of this crate (no panic on a NaN input).
     #[test]
     fn a_nan_base_time_does_not_panic() {
         let out = Call::new(f64::NAN, Some(-20.0)).run();
@@ -640,6 +644,8 @@ mod tests {
     /// slot 0 is interpolated. The code of slot 1 is interpolated too (the flag belongs to the
     /// phase, KD-RK3). The half-cycle bit (2) is not a slip. The values are exact: slot 1 code
     /// is (30*20 + 30*40)/60 = 30.
+    /// Source: known difference KD-RK3 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_slip_of_the_current_record_clears_the_phase_only() {
         let out = combined([0, LLI_SLIP, 0, 0], [0; 4], 2);
@@ -663,6 +669,8 @@ mod tests {
     /// is 1): a slip bit in slot 1 of the saved record clears the phase of slot 0 (KD-RK2);
     /// the code of slot 0 is interpolated; a flag in slot 2 is not read; with no flag both
     /// are interpolated.
+    /// Source: known difference KD-RK2 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn with_the_combination_the_flags_of_both_slots_count() {
         let options = RtkOptions {
@@ -752,6 +760,8 @@ mod tests {
     /// below the slot count (KD-RK4); the slots from the count on keep their values. The
     /// saved record is found by its satellite, not by its place. The current records are G01
     /// and G02, the saved ones G02 and G03.
+    /// Source: known difference KD-RK4 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_satellite_without_a_saved_record_has_no_residual() {
         let records = records_of(&[1, 2], [0; 4]);
@@ -785,6 +795,7 @@ mod tests {
 
     /// A NaN residual is not "no value". A NaN current or saved residual
     /// gives NaN, a NaN time difference gives NaN, and none of them panics.
+    /// Source: the documented behaviour of this crate (no panic on a NaN input).
     #[test]
     fn a_nan_residual_gives_nan() {
         let nan = f64::NAN;

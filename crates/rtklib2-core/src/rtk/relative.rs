@@ -875,6 +875,8 @@ mod tests {
 
     /// Known difference D15: a rover epoch with no record at all gives
     /// `Err(NoObservations)` and no event.
+    /// Source: known difference D15 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_rover_epoch_without_any_record_gives_no_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -956,6 +958,8 @@ mod tests {
     /// rover time. The input is that of the test of the empty base epoch (with "always" the
     /// event would be there). The NaN case of the skip test cannot be held after a call (known
     /// difference D20): see the test of the end check.
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_negative_position_variance_skips_the_single_point_position() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1034,6 +1038,8 @@ mod tests {
 
     /// Without dynamics a failed point position returns before the relative positioning, so
     /// the base epochs stay empty.
+    /// Source: known difference KD-RK1 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_skipped_relative_step_does_not_move_the_base_epochs() {
         let options = RtkOptions {
@@ -1052,6 +1058,8 @@ mod tests {
 
     /// A call that ends before the interpolation (an empty base epoch; a base position that
     /// gives no zero differences) keeps the base epochs as they were: none, here.
+    /// Source: known difference KD-RK1 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_call_that_ends_before_the_interpolation_does_not_move_the_base_epochs() {
         let options = RtkOptions {
@@ -1084,6 +1092,8 @@ mod tests {
     /// -20, `ttb` is 10, 10 is not above 30 and not equal to -20, the result is
     /// 10 and it is not above 15, so the call goes on to the common satellites and ends
     /// with no common satellite; the age of the solution is 10.
+    /// Source: known difference KD-RK1 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn the_option_decides_whether_the_base_epoch_is_kept_and_used() {
         for interpolate_base in [false, true] {
@@ -1237,6 +1247,8 @@ mod tests {
 
     /// Known difference D20: a value that is not finite in a record of the systems, or in the
     /// base position, is refused before any step, and the engine stays as it was.
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_value_that_is_not_finite_is_refused_before_any_step() {
         type Change = fn(&mut ObsEpoch, &mut ObsEpoch, &mut [f64; 3]);
@@ -1271,6 +1283,8 @@ mod tests {
 
     /// A value that is not finite in a record of a system that is not in the options is not
     /// read: the engine drops that record first.
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_value_of_a_system_that_is_not_used_is_not_read() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1316,6 +1330,8 @@ mod tests {
     /// with no L1C pseudorange E05 has no satellite state, and a value that is not finite
     /// there is not refused, in the rover or in the base (with the interpolation of the base,
     /// whose kept base epochs keep it).
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_pseudorange_of_frequency_index_4_is_not_read() {
         let options = RtkOptions {
@@ -1337,6 +1353,8 @@ mod tests {
 
     /// A pseudorange that no step reads is not checked: E05 has an L1C pseudorange, so its
     /// transmission time takes that one, and its 8Q pseudorange of NaN is not read.
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_pseudorange_that_no_step_reads_is_not_refused() {
         let mut rtk = Rtk::new(gps_and_galileo()).unwrap();
@@ -1355,6 +1373,8 @@ mod tests {
     /// Known difference D20, end check: a state that is NaN at the end of the call gives
     /// `NotFinite`, and the engine is as before the call (without the refusal, the
     /// solution time would be set).
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_call_that_ends_with_a_value_that_is_not_finite_is_refused() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1368,6 +1388,8 @@ mod tests {
     }
 
     /// Known difference D20: the check of the solution copy reads every value.
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn the_solution_copy_check_reads_every_value() {
         let good = SolutionCopy::default();

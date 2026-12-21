@@ -641,6 +641,8 @@ mod tests {
 
     /// Known difference D20: the store check reads the values, the covariance and the kept
     /// variances.
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn the_store_check_reads_values_covariance_and_kept_variances() {
         let (s, [a, b, _]) = three();
@@ -657,6 +659,8 @@ mod tests {
     }
 
     /// Known difference D20: the track check reads every float of the track.
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn the_track_check_reads_every_float() {
         let bad = f64::NAN;
@@ -684,6 +688,8 @@ mod tests {
     }
 
     /// Known difference D20: the record check reads the time and every measured value.
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn the_record_check_reads_every_value() {
         let record = ObsRecord {

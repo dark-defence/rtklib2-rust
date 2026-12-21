@@ -709,6 +709,8 @@ pub(super) mod tests {
     /// With 1 frequency only the counter of slot 0 decides (KD-RK14): a held state with the
     /// counter above 120 on slot 0 and 0 on slot 1 starts again (1E-6 and the start
     /// variance); with 120 on slot 0 it stays. RTKLIB-EX would keep the state of 0.5.
+    /// Source: known difference KD-RK14 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn udion_with_one_frequency_resets_after_the_outage_of_slot_0() {
         let one = RtkOptions {
@@ -734,6 +736,8 @@ pub(super) mod tests {
     /// With a baseline length of 0.0 no state starts (KD-RK15); the next call with a length
     /// above 0 starts it with 1E-6 and the square of `ionosphere_std*baseline/1E4`: here
     /// 0.03 with 1e4 m.
+    /// Source: known difference KD-RK15 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn udion_with_a_baseline_of_length_zero_starts_no_state() {
         let mut states = States::new();
@@ -749,6 +753,8 @@ pub(super) mod tests {
 
     /// Only the length decides (KD-RK15): with the start deviation 0.0 and a length above 0
     /// the state starts, as above, with 1E-6 and the variance 0.0.
+    /// Source: known difference KD-RK15 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn udion_with_a_start_deviation_of_zero_still_starts_the_state() {
         let options = RtkOptions {
