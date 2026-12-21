@@ -753,7 +753,8 @@ mod tests {
 
     #[test]
     fn server_request_text_follows_the_c_lines() {
-        // The password comes first.
+        // Typed from the request text of RTKLIB-EX (source, read): the password comes
+        // first.
         assert_eq!(
             text(&server_request("MOUNT", PASSWORD, "MOUNT;id;RTCM 3.2", AGENT).unwrap()),
             "SOURCE pw MOUNT\r\nSource-Agent: NTRIP RTKLIB/EX_2.5.1\r\n\
@@ -824,9 +825,9 @@ mod tests {
     }
 
     /// Known difference KD-N1 (module doc): the assert on 32767 bytes with no status
-    /// (`TooLong`) differs from C, which keeps waiting. The assert on 32766 bytes and
-    /// the one on a status inside the limit are as in C. Expected values follow the
-    /// rule of this crate.
+    /// (`TooLong`) differs from C, which waits for more bytes or, when 0 bytes come,
+    /// closes the connection. The assert on 32766 bytes and the one on a status
+    /// inside the limit are as in C. Expected values follow the rule of this crate.
     #[test]
     fn client_answer_limit_is_32767_bytes() {
         let junk = alloc::vec![b'x'; MAX_ANSWER];
@@ -1200,7 +1201,8 @@ ENDSOURCETABLE\r\n";
         );
     }
 
-    // C ends its buffer with 0 and reads it with C string functions.
+    // C ends its buffer with 0 and reads it with C string functions (RTKLIB-EX
+    // source, read).
     #[test]
     fn zero_byte_ends_the_text() {
         // The text search sees an empty text.

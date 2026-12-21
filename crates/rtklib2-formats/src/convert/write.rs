@@ -516,6 +516,10 @@ pub(crate) mod tests {
     use crate::navmsg::gps_lnav::GpsLnav;
     use crate::navmsg::gps_lnav::tests::{now, sample_words};
 
+    // Source of the expected values: the rules of RTKLIB-EX (source, read), worked by
+    // hand, unless a test names another source. A test of a known difference names its
+    // label.
+
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()
     }
@@ -814,9 +818,9 @@ pub(crate) mod tests {
 
     #[test]
     fn an_sbas_kepler_record_writes_nothing() {
-        // Known difference KD-CW5 (module doc): a defined safe drop where C has an
-        // undefined path, so the asserts differ from C. Expected values follow the rule
-        // of this crate.
+        // Known difference KD-CW5 (module doc): a defined safe drop where RTKLIB-EX has
+        // an undefined path, so it has no defined result to compare. Expected values
+        // follow the rule of this crate.
         let event = NavEvent::Ephemeris(kepler_record(System::Sbas, 120));
         let cases = [
             (211, vec![NavFileKind::Mixed, NavFileKind::Sbas]),
@@ -839,6 +843,7 @@ pub(crate) mod tests {
         assert_eq!(found, [(NavFileKind::Galileo, 0, 1)]);
     }
 
+    // Rule of this crate: two outputs of one kind are an error.
     #[test]
     fn two_outputs_of_one_kind_are_refused() {
         let scan = crate::convert::scan::scan(&[], InputFormat::Ubx, &options(304)).unwrap();

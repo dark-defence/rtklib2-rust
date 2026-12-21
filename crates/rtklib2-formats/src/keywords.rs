@@ -102,9 +102,9 @@ const STEP_HC: u32 = 12;
 const STEP_T_MIN: u32 = 15;
 /// Years of the two digit year `%y`: the year modulo 100.
 const YEAR_MOD: i64 = 100;
-/// Step (s) of the span list when the path has `%S`, `%M` or `%t`.
+/// Step (s) of the span list when the path has `%S`, `%M` or `%t` (RTKLIB-EX value).
 const STEP_SPAN_FINE: i64 = 900;
-/// Step (s) of the span list when the path has `%h` or `%H`.
+/// Step (s) of the span list when the path has `%h` or `%H` (RTKLIB-EX value).
 const STEP_SPAN_HOUR: i64 = 3600;
 /// Default step (s) of the span list, one day.
 const STEP_SPAN_DAY: i64 = SECS_PER_DAY;

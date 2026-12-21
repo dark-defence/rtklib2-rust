@@ -175,8 +175,8 @@ pub struct ConvertOptions {
     pub sort_satellites: bool,
     /// Whether the half-cycle correction is on (option `-halfc`). Pass 1 lists the spans
     /// of the half-cycle bit and how the receiver resolved them and pass 2 corrects the
-    /// epochs of the resolved ones. A signal with no phase keeps no phase:
-    /// known difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
+    /// epochs of the resolved ones. A signal with no phase keeps no phase: known
+    /// difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
     pub half_cycle: bool,
     /// Start time in GPST. `None` keeps all from the start of the input.
     pub start: Option<Time>,
@@ -250,13 +250,13 @@ impl Default for ConvertOptions {
     }
 }
 
-/// RINEX version of `convbin` without `-v`.
+/// RINEX version of `convbin` without `-v` (RTKLIB-EX value).
 const DEFAULT_VERSION: u16 = 304;
 
-/// Time tolerance of `convbin` (s).
+/// Time tolerance of `convbin` (s) (RTKLIB-EX value).
 const DEFAULT_TOLERANCE_S: f64 = 0.005;
 
-/// Number of frequencies of `convbin` without `-f`.
+/// Number of frequencies of `convbin` without `-f` (RTKLIB-EX value).
 const DEFAULT_FREQUENCIES: u8 = 6;
 
 /// Most comments of a header (RTKLIB-EX value).
@@ -355,7 +355,7 @@ mod tests {
     /// the C UBX decoder and the words that C would not find with its text search. Each
     /// assert that expects an error differs from C, which accepts these texts; the texts
     /// that give no error give the result of C. Expected values follow the rule of this
-    /// crate.
+    /// crate. The option words are those of the UBX decoder of RTKLIB-EX (source, read).
     #[test]
     fn receiver_options_of_ubx() {
         for text in ["", "  ", "-MULTICODE", " -MULTICODE	"] {

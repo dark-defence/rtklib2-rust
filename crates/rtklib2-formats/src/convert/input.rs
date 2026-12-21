@@ -705,8 +705,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_stopped_input_gives_no_more_frames() {
-        // C reads one message at a time and no byte after the stop: the second frame of
-        // the stopped input never reaches the next input.
+        // Source: RTKLIB-EX source, read. C reads one message at a time and no byte after
+        // the stop: the second frame of the stopped input never reaches the next input.
         let options = ConvertOptions::default();
         let first = Bytes([epoch_frame(), epoch_frame()].concat());
         let second = Bytes(Vec::new());
@@ -876,11 +876,11 @@ pub(crate) mod tests {
 
     #[test]
     fn zero_event_frame_advances_suffix_without_replaying_nav_time() {
-        // NAV-TIMEGPS with flags 3 sets the time of the decoder and gives no event. Known
-        // difference KD-CI2 of `crate::convert`: the epoch frame is cut after 4 bytes
-        // between the inputs and is kept here; C does not resume such a read, so the event
-        // assert after the cut differs from C. Expected values follow the rule of this
-        // crate.
+        // Source: RTKLIB-EX source, read. NAV-TIMEGPS with flags 3 sets the time of the
+        // decoder and gives no event. Known difference KD-CI2 of `crate::convert`: the
+        // epoch frame is cut after 4 bytes between the inputs and is kept here; C does not
+        // resume such a read, so the event assert after the cut differs from C. Expected
+        // values follow the rule of this crate.
         let nav = Frame::new(
             NavTimeGps::CLASS,
             NavTimeGps::ID,

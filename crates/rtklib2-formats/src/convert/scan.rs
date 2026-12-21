@@ -45,10 +45,10 @@ use crate::rtcm3::StationInfo;
 /// Systems that every RINEX version of the converter has: GPS, GLONASS and SBAS.
 const SYSTEMS_GRS: [System; 3] = [System::Gps, System::Glonass, System::Sbas];
 
-/// The rows of the rule of C that limits the systems by the version: the last version of
-/// the row and the systems that the row adds to [`SYSTEMS_GRS`]. The first row with a
-/// last version at or above the version holds. A version above the last row keeps every
-/// system.
+/// The rows of the rule of RTKLIB-EX (RTKLIB-EX value) that limits the systems by the
+/// version: the last version of the row and the systems that the row adds to
+/// [`SYSTEMS_GRS`]. The first row with a last version at or above the version holds. A
+/// version above the last row keeps every system.
 const SYSTEMS_BY_VERSION: [(u16, &[System]); 6] = [
     (210, &[]),
     (211, &[System::Galileo]),
@@ -58,7 +58,7 @@ const SYSTEMS_BY_VERSION: [(u16, &[System]); 6] = [
     (302, &[System::Galileo, System::BeiDou, System::Qzss]),
 ];
 
-/// Last version that has only two frequencies.
+/// Last version that has only two frequencies (RTKLIB-EX value).
 const VERSION_TWO_FREQUENCIES: u16 = 210;
 
 /// Number of frequencies of that version.
@@ -90,7 +90,7 @@ fn frequencies_for_version(version: u16, frequencies: u8) -> u8 {
 /// Most codes of one system that the scan keeps (RTKLIB-EX value).
 const MAX_CODES_PER_SYSTEM: usize = 32;
 
-/// Number of GLONASS slots.
+/// Number of GLONASS slots (RTKLIB-EX value).
 const GLONASS_SLOTS: usize = 27;
 
 /// Offset of a GLONASS channel in the table of C, where 0 means no channel.

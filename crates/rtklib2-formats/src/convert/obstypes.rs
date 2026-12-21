@@ -36,7 +36,7 @@ use crate::rinex::{ObsTypes, ObservationKind, ObservationType, ObservationTypeV2
 /// First version number of RINEX 4. Not ported (KD-OT3).
 const VERSION_4_FIRST: u16 = 400;
 
-/// Greatest value of `-f`; 7 gives all 6 frequency bits, as 6 does.
+/// Greatest value of `-f` (RTKLIB-EX value); 7 gives all 6 frequency bits, as 6 does.
 const FREQUENCY_OPTION_MAX: u8 = 7;
 
 /// Number of frequency bits of the choice of frequencies (L1 to L6).
@@ -542,9 +542,9 @@ mod tests {
         "CPWYMNSLEABXZCDSLXPWYMNIQXIQXABCXZSLIQXIQIQIQXIQABCABCXDDPZEDPZDPABXDP",
     ];
 
-    /// Every system, code and version 3.00 to 3.05 follows the rule on the C table: the
-    /// digit must be `0` or above and not above `0` plus the minor version. Version 2
-    /// takes every code.
+    /// Every system, code and version 3.00 to 3.05 follows the rule on the table of
+    /// RTKLIB-EX: the digit must be `0` or above and not above `0` plus the minor
+    /// version. Version 2 takes every code. By hand from the RTKLIB-EX source (read).
     #[test]
     fn ver3code_rule_for_every_code() {
         let [bands, attributes] = C_VER3_CODES;
@@ -608,7 +608,8 @@ mod tests {
     }
 
     /// `-nomask GL2X`: only the listed signals go; a second `-nomask` and a `-nomask`
-    /// after `-mask` work on the state that is there.
+    /// after `-mask` work on the state that is there. By hand from the RTKLIB-EX source
+    /// (read).
     #[test]
     fn mask_remove_listed() {
         let mut mask = SignalMask::new();
@@ -759,7 +760,8 @@ mod tests {
     }
 
     /// A code with no frequency index has index -1 and goes first (the pair `(L1C, L7Q)`
-    /// does not stay, and the codes swap). Kinds travel with the code.
+    /// does not stay, and the codes swap). Kinds travel with the code. By hand from the
+    /// RTKLIB-EX source (read).
     #[test]
     fn sort_no_index_first_and_kinds_follow() {
         let mut entries = vec![(Code::L1C, kinds("L")), (Code::L7Q, kinds("D"))];
@@ -819,7 +821,8 @@ mod tests {
     }
 
     /// Version rule on BeiDou: `2I` and `7I` are `1` (3.01), `1P` is `4` (3.04), as in
-    /// the BeiDou row of the C table. Sort: B1I 0, B2b 1, B1C 4.
+    /// the BeiDou row of the table of RTKLIB-EX. Sort: B1I 0, B2b 1, B1C 4. By hand from
+    /// the RTKLIB-EX source (read).
     #[test]
     fn select_version_3_by_minor_version() {
         let seen = [

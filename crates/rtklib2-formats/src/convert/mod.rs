@@ -18,9 +18,9 @@
 //!
 //! A made-up RTCM 1002 packet holds GPS G03 at time of week 0. Its L1 C/A range is
 //! 19986302.228 m, phase-minus-range is 1 m and CNR is 45 dB-Hz. Fields follow the
-//! RTCM 3 message type 1002. Range is `(10000000 * 20 + 66 * 299792458)` mm. Bytes
-//! include CRC-24Q. The week comes from explicit GPST. Both passes reopen the same
-//! byte slice.
+//! layout of RTCM 3 message type 1002 as RTKLIB-EX reads it (source, read). Range is
+//! `(10000000 * 20 + 66 * 299792458)` mm. Bytes include CRC-24Q. The week comes from
+//! explicit GPST. Both passes reopen the same byte slice.
 //!
 //! ```
 //! use std::io::{self, Cursor, Read};
