@@ -133,8 +133,9 @@
 //!
 //! # Errors
 //!
-//! The RINEX readers can return an error where C skips a line or reads a field as 0.0
-//! (known difference K7 of `rtklib2_formats::rinex`). Use `?` to pass it on. [`CoreError`] is the error of the engines.
+//! The RINEX readers can return an error where C skips a line or reads a field as 0.0 (known
+//! difference K7 of `rtklib2_formats::rinex`). Use `?` to pass it on. [`CoreError`] is the error of
+//! the engines.
 //! [`FormatsError`] covers formats and data conversion. [`StreamError`] covers stream
 //! paths, I/O and the server. It is the same type as [`stream::Error`].
 //! An epoch with no solution gives an `Err` from [`spp::Spp::solve`] or

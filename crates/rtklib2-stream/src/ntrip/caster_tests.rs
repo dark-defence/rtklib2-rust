@@ -702,9 +702,9 @@ fn ntripc_protocol_first_authorization_nul_and_absolute_url() {
     assert!(s.written.is_empty());
 }
 
-// Known difference KD-TC7 of `rtklib2_stream::tcp`: after a failed accept the state is
-// `Error` and `read` and `write` give `Err`; RTKLIB-EX shows the state 0 from its next
-// call, with no client, and reads and writes nothing more.
+// Known difference KD-TC7 of `rtklib2_stream::tcp`: after a failed accept the state
+// is `Error` and `read` and `write` give `Err`; RTKLIB-EX shows the state 0 from
+// its next call, with no client, and reads and writes nothing more.
 #[test]
 fn ntripc_credentials_hidden_and_accept_failure_is_permanent() {
     let (mut path, options) = settings();

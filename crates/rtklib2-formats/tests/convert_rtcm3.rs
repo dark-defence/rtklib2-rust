@@ -545,8 +545,9 @@ fn slot_provenance_reaches_rinex_and_slips() {
 }
 
 /// Check against RTKLIB-EX of each row of kind `rule` of `rtcm3_input_call_cases.tsv`
-/// (section 30 of `commands.txt`). A row gives the first stream time, the observation
-/// body and the inputs opened in pass 2. The row `cross_file_bad_crc` (kind `information`) is skipped: its CRC
+/// (section 30 of `commands.txt`). A row gives the first stream time, the observation body
+/// and the inputs opened in pass 2. The row `cross_file_bad_crc` (kind `information`) is
+/// skipped: its CRC
 /// recovery spans two files, where known difference KD-RC1 of
 /// `rtklib2_formats::rtcm3::Rtcm3Reader` makes no claim to equal RTKLIB-EX.
 #[test]

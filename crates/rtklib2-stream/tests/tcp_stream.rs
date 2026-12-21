@@ -282,8 +282,8 @@ fn client_write_makes_the_state_active() {
 /// `connect error (`. A call takes at least the poll time (a sleep is never shorter;
 /// the measure starts before the call). No time of the connect is asserted (on
 /// Windows a refused connect may take long). Known difference KD-TC8 of
-/// `rtklib2_stream::tcp`: the state `Waiting` after the failed connect differs; RTKLIB-EX
-/// has the state 0.
+/// `rtklib2_stream::tcp`: the state `Waiting` after the failed connect differs;
+/// RTKLIB-EX has the state 0.
 #[test]
 fn client_without_listener_waits_and_says_why() {
     const POLL: Duration = Duration::from_millis(10);
@@ -319,9 +319,9 @@ fn client_with_no_timeout_stays_connected_without_data() {
 }
 
 /// `open_stream` makes a `tcpcli` stream that reads the bytes of the test listener
-/// in order. Known difference KD-TC8 of `rtklib2_stream::tcp`: the state `Waiting` right
-/// after the open differs from RTKLIB-EX, which has 0 until the first read or write makes
-/// a socket.
+/// in order. Known difference KD-TC8 of `rtklib2_stream::tcp`: the state `Waiting`
+/// right after the open differs from RTKLIB-EX, which has 0 until the first read or
+/// write makes a socket.
 #[test]
 fn open_stream_tcpcli_reads_the_bytes_of_the_peer() {
     let (listener, address) = listener();

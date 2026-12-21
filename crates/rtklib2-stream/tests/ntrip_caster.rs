@@ -83,8 +83,8 @@ fn body(peer: &mut TcpStream, expected: &[u8]) {
 
 // Checks the public construction and the factory of this crate: expected values
 // follow the documentation of the items, not RTKLIB-EX. Known difference KD-NC8 of
-// `rtklib2_stream::ntrip`: the state `Waiting` right after the open or the factory call
-// differs; RTKLIB-EX has the state 0 until its first call.
+// `rtklib2_stream::ntrip`: the state `Waiting` right after the open or the factory
+// call differs; RTKLIB-EX has the state 0 until its first call.
 #[test]
 fn ntripc_public_construction_and_factory() {
     fn send<T: Send>(_: &T) {}

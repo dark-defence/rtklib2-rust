@@ -1523,8 +1523,8 @@ fn every_byte_value_in_every_column_of_a_rinex_3_line_never_panics() {
 }
 
 // A huge count of types ends the file inside the header, which is an error here (known
-// difference K7 of `rtklib2_formats::rinex::read_obs`); a huge count of records drops the
-// incomplete last epoch, as RTKLIB-EX does. Both cases are the
+// difference K7 of `rtklib2_formats::rinex::read_obs`); a huge count of records drops
+// the incomplete last epoch, as RTKLIB-EX does. Both cases are the
 // rule of rtklib2 that a count never makes the reader hang or panic.
 #[test]
 fn counts_that_are_huge_in_a_rinex_3_file_do_not_hang_or_panic() {

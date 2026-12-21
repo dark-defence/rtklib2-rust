@@ -1083,9 +1083,10 @@ ENDSOURCETABLE\r\n";
     }
 
     /// Known difference KD-N2 (module doc): the `NeedMore` asserts and the request in
-    /// two reads differ from C, which drops such a request at once. The assert of an empty
-    /// request has no result of RTKLIB-EX: it decides nothing before the first byte. The
-    /// other asserts are as in C. Expected values follow the rule of this crate.
+    /// two reads differ from C, which drops such a request at once. The assert of an
+    /// empty request has no result of RTKLIB-EX: it decides nothing before the first
+    /// byte. The other asserts are as in C. Expected values follow the rule of this
+    /// crate.
     #[test]
     fn caster_decisions_of_ntrip_1_0() {
         let reject = CasterDecision::Reject { answer: Vec::new() };
@@ -1119,8 +1120,8 @@ ENDSOURCETABLE\r\n";
             ),
             CasterDecision::NeedMore
         );
-        // Known difference KD-N2 (module doc): request in two reads: wait, then accept (C
-        // drops the first part).
+        // Known difference KD-N2 (module doc): request in two reads: wait, then accept
+        // (C drops the first part).
         let whole = request("GET /MOUNT HTTP/1.0", "");
         for end in [0, 3, 10, 21, 30] {
             assert_eq!(

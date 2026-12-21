@@ -18,8 +18,8 @@ use crate::read_result::map_read_result;
 ///
 /// # Errors
 ///
-/// [`Error::InvalidSerialSetting`] for a value outside 5 to 8 (known difference KD-P5 of
-/// `crate::path`: RTKLIB-EX on Windows takes them from `BuildCommDCB`).
+/// [`Error::InvalidSerialSetting`] for a value outside 5 to 8 (known difference KD-P5
+/// of `crate::path`: RTKLIB-EX on Windows takes them from `BuildCommDCB`).
 pub(crate) fn char_size(data_bits: u8) -> Result<CharSize, Error> {
     match data_bits {
         5 => Ok(CharSize::Bits5),
