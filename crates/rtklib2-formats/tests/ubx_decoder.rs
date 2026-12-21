@@ -210,13 +210,13 @@ fn events_equal_the_oracle_for_every_piece_size() {
 /// decoded with the time of the first epoch, later ones with the time of the last epoch.
 /// The log: an ephemeris of G05 (IODE 49), an epoch of week 2000, an epoch of week 3100,
 /// an ephemeris of G05 (IODE 50). The week bits of the ephemeris are 976. Expected weeks
-/// come from the formula of C `adjgpsweek`, `week + (w - week + 1) / 1024 * 1024`
-/// (`src/rtkcmn.c:2029-2035`, used at `src/rcvraw.c:1084`), with the epoch time in place
-/// of the computer clock (`full_week` in `src/navmsg/gps_lnav.rs`). By hand, as in the doc
-/// of `decode_ubx_log_decodes_gps_subframes_before_the_first_epoch` (`convbin_rules.rs`):
-/// 976 with w = 2000 gives 976 + (2000 - 976 + 1) / 1024 * 1024 = 2000; 976 with w = 3100
-/// gives 976 + (3100 - 976 + 1) / 1024 * 1024 = 3024. So the early message gives 2000 (the
-/// time of the first epoch, not 3024 of the last) and the later one 3024.
+/// come from the week rule of C, `week + (w - week + 1) / 1024 * 1024`, with the epoch
+/// time in place of the computer clock (`full_week` in `src/navmsg/gps_lnav.rs`). By
+/// hand, as in the doc of `decode_ubx_log_decodes_gps_subframes_before_the_first_epoch`
+/// (`convbin_rules.rs`): 976 with w = 2000 gives 976 + (2000 - 976 + 1) / 1024 * 1024 =
+/// 2000; 976 with w = 3100 gives 976 + (3100 - 976 + 1) / 1024 * 1024 = 3024. So the
+/// early message gives 2000 (the time of the first epoch, not 3024 of the last) and the
+/// later one 3024.
 #[test]
 fn subframes_take_the_time_of_the_first_then_the_last_epoch() {
     let mut bytes = ephemeris_frames(5, 49, 1);
@@ -249,8 +249,8 @@ fn subframes_take_the_time_of_the_first_then_the_last_epoch() {
 }
 
 /// A NAV-TIMEGPS frame of week 2000 with `iTOW` 100000 ms and `valid` 0x03. The bytes
-/// are the ones that C reads (`iTOW` at 0, `fTOW` at 4, week at 8, `valid` at 11,
-/// `src/rcv/ublox.c:578-581`), then leap seconds and the rest as zeros.
+/// are the ones that C reads (`iTOW` at 0, `fTOW` at 4, week at 8, `valid` at 11), then
+/// leap seconds and the rest as zeros.
 fn nav_timegps_frame() -> Vec<u8> {
     let mut payload = Vec::from(100_000_u32.to_le_bytes());
     payload.extend(0_i32.to_le_bytes());
@@ -259,12 +259,12 @@ fn nav_timegps_frame() -> Vec<u8> {
     Frame::new(0x01, 0x20, payload).unwrap().to_bytes()
 }
 
-/// A NAV-TIMEGPS frame with a valid time ends the wait of the SFRBX frames before it, as C
-/// decodes them with `raw->time` (`src/rcv/ublox.c:581-582`). The log is built by this
-/// test, not recorded: SFRBX, NAV-TIMEGPS, SFRBX, RAWX. Both SFRBX frames give an event
-/// and both come before the first epoch, so the oracle and the decoder count 2 events
-/// before the first epoch (an oracle that counts them at the first time would count 1).
-/// The time of the NAV frame is 100000 ms * 1e-3 = 100 s of week 2000.
+/// A NAV-TIMEGPS frame with a valid time ends the wait of the SFRBX frames before it, as
+/// C decodes them with the time of its receiver state. The log is built by this test,
+/// not recorded: SFRBX, NAV-TIMEGPS, SFRBX, RAWX. Both SFRBX frames give an event and
+/// both come before the first epoch, so the oracle and the decoder count 2 events before
+/// the first epoch (an oracle that counts them at the first time would count 1). The
+/// time of the NAV frame is 100000 ms * 1e-3 = 100 s of week 2000.
 #[test]
 fn a_nav_time_frame_ends_the_wait_like_the_oracle() {
     let mut bytes = ion_frame(5, 11, 0);

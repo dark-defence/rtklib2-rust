@@ -16,8 +16,9 @@
 //! Each assert message starts with the id of its check; search the id in this file to find
 //! the check.
 //!
-//! Known difference K4: the times of the epochs and of the ephemerides come from
-//! `Time::to_gps_week` and `Time::to_calendar`, which floor; it matters only before 1970.
+//! Known difference K4 of `Time::to_gps_week` (`rtklib2_core::time`): the times of the
+//! epochs and of the ephemerides come from `Time::to_gps_week` and `Time::to_calendar`,
+//! which floor; it matters only before 1970.
 
 mod common;
 mod convbin;
@@ -102,10 +103,10 @@ fn decode_public_log() -> Decoded {
 /// - XR5: the LLI digit of a phase field equals the printed one.
 /// - XR6: the log has no RXM-RAW message of week 0, no record whose PRN has no satellite
 ///   or repeats a PRN of its message (every record becomes a satellite), and no message
-///   with `MAXOBS` records or more. So the checks above do not reach these branches of C
-///   (`src/rcv/ublox.c:328-331`, `354-357`, `340`). Row 302 of the port map names week 0
-///   and a PRN with no satellite; the cap of line 340 and a repeated PRN are known
-///   differences KD-U6-4 and KD-U6-5 of `ubx/rxm_raw.rs`.
+///   with 96 records or more. So the checks above do not reach these branches of C. Row
+///   302 of the port map names week 0 and a PRN with no satellite; the cap on the number
+///   of records and a repeated PRN are known differences KD-U6-4 and KD-U6-5 of
+///   `ubx/rxm_raw.rs`.
 #[test]
 fn ubx6_observations() {
     let decoded = decode_public_log();
@@ -202,10 +203,9 @@ fn ubx6_observations() {
 /// - XS1: no message is bad, the decoder gives 18 ephemerides and the file has 18 records.
 /// - XS2: the PRN and the time of clock of each pair.
 /// - XS3: the 29 values of template (f), each within half a print step. The week is the
-///   printed week 1481. C makes it with the computer clock (`adjgpsweek`,
-///   `src/rtkcmn.c:2029-2035`), the decoder with the time of the epoch; they agree for a
-///   clock before GPS week 2504 (a derivation by hand), so a stored run with a later
-///   clock would fail at the week.
+///   printed week 1481. C makes it with the computer clock, the decoder with the time of
+///   the epoch; they agree for a clock before GPS week 2504 (a derivation by hand), so a
+///   stored run with a later clock would fail at the week.
 #[test]
 fn ubx6_navigation() {
     let decoded = decode_public_log();
@@ -231,8 +231,8 @@ fn ubx6_navigation() {
     println!("ubx6_navigation: {} ephemerides", decoded.ephemerides.len());
 }
 
-/// The line of the C log for a message: the template of `sbsoutmsg`
-/// (`src/sbas.c:599-600`), `"%4d %6d %3d %2d : "` and the 29 bytes, each `"%02X"`.
+/// The line of the C log for a message: the template of the C SBAS log,
+/// `"%4d %6d %3d %2d : "` and the 29 bytes, each `"%02X"`.
 fn sbas_log_line(message: &SbasMessage) -> String {
     let bytes: String = message
         .msg
@@ -253,21 +253,18 @@ fn sbas_log_line(message: &SbasMessage) -> String {
 ///
 /// - XB1: no message is bad (no CRC failure), the C log has 482 lines and the decoder
 ///   gives 482 SBAS messages.
-/// - XB2: message k in the C line template (`src/sbas.c:599-600`) equals line k of the C
-///   log: week and time of week (`src/sbas.c:913-914`), PRN, type and the 29 bytes
-///   (`src/sbas.c:916-919`).
+/// - XB2: message k in the C line template equals line k of the C log: week and time of
+///   week, PRN, type and the 29 bytes.
 /// - XB3: `SbasNav` over the messages in order gives 4 records and the file has 4 `S`
 ///   records; record k equals `S` record k (`convbin::assert_sbas_record`). C writes a
-///   record for each new type 9 message, in order (`src/convrnx.c:1229-1235`).
+///   record for each new type 9 message, in order.
 /// - XB4: the public log has no SBAS message whose CRC fails (XB1) and only the PRN 129
-///   and 137, so the CRC branch (`src/sbas.c:923`) and a PRN with no satellite
-///   (`src/sbas.c:233-236`) have no check here.
+///   and 137, so the CRC branch and a PRN with no satellite have no check here.
 /// - XB5: first type 9 (PRN 137, line 120 of `ubx_20080526.sbs`) keeps ECEF position
 ///   bits through `SbasNav` and propagation at `t0`. Signed counts at message bits 39,
-///   69, 99 (widths 30, 30, 25): -431804239, 302042860, -2867. C `decode_sbstype9`
-///   scales by 0.08, 0.08, 0.4 m (`src/sbas.c:246-248`). First `S` record of
-///   `ubx_20080526_304.nav` confirms counts at coded step; decimal text is rounded.
-///   At `t0`, velocity and acceleration terms vanish (`src/ephemeris.c:422-426`).
+///   69, 99 (widths 30, 30, 25): -431804239, 302042860, -2867. C scales them by 0.08,
+///   0.08, 0.4 m. First `S` record of `ubx_20080526_304.nav` confirms counts at coded
+///   step; decimal text is rounded. At `t0`, velocity and acceleration terms vanish.
 #[test]
 fn ubx6_sbas() {
     const FIRST_PRN: u8 = 137;
