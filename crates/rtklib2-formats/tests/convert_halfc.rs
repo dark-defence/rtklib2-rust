@@ -56,9 +56,10 @@ fn text(satellites: &[String]) -> String {
     text
 }
 
-/// A value of 0.500 or -0.500 over a blank value becomes 14 blanks and is counted; a 0.500
-/// over a value stays; the digits of the LLI and the signal strength, the header and the
-/// epoch line stay; a satellite line with no partner or with another length gives `None`.
+/// The helper of known difference KD-CW4 of `rtklib2_formats::convert::write`: a value of
+/// 0.500 or -0.500 over a blank value becomes 14 blanks and is counted; a 0.500 over a
+/// value stays; the digits of the LLI and the signal strength, the header and the epoch
+/// line stay; a satellite line with no partner or with another length gives `None`.
 #[test]
 fn without_phantom_phases_blanks_only_a_value_over_no_value() {
     let blank = field("", ' ', ' ');
@@ -147,7 +148,8 @@ fn half_cycle_options() -> ConvertOptions {
 /// interval that drops the epoch of that flag, so they show that pass 1 stops at the end
 /// time and has no interval screen. c0 is the copy without the option. The C files with
 /// `-halfc` equal the library file after `without_phantom_phases` with the C file of the
-/// same run without `-halfc` as the base; the count of the blanked fields is checked too.
+/// same run without `-halfc` as the base (the exception of known difference KD-CW4 of
+/// `rtklib2_formats::convert::write`); the count of the blanked fields is checked too.
 #[test]
 fn public_half_cycles_equal_c() {
     let mut until = half_cycle_options();
