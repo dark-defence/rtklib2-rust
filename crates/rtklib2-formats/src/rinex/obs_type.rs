@@ -228,9 +228,9 @@ mod tests {
         "7D", "7P", "7Z", "8D", "8P", "4A", "4B", "4X", "6D", "6P",
     ];
 
-    // The last loop (a letter that is no kind gives `None`) is known difference K8, point 1,
-    // of [`read_obs`](super::read_obs): RTKLIB-EX reads a pseudorange for an unknown letter;
-    // expected values follow the rule of this crate.
+    // The last loop (a letter that is no kind gives `None`) is known difference K8,
+    // point 1, of [`read_obs`](super::read_obs): RTKLIB-EX reads a pseudorange for an
+    // unknown letter; expected values follow the rule of this crate.
     #[test]
     fn kind_letters_follow_c() {
         let letters: String = ObservationKind::ALL
