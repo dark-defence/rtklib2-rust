@@ -2,23 +2,19 @@
 
 //! Options of the converter and the input that it reads.
 //!
-//! C: the structure `rnxopt_t` (`src/rtklib.h:1146-1189`) that `convbin` fills (`cmdopts`,
-//! `app/consapp/convbin/convbin.c:425`) and that `convrnx` reads. [`ConvertOptions`] holds
-//! the values that the scan of the input and the header need. The text parse of the command
-//! line (`-ts`, `-te`, `-span`, `-hc` and the other `-h` options) is the work of the
-//! program, not of this module.
+//! These are the options that the program `convbin` of RTKLIB-EX gives to its converter.
+//! [`ConvertOptions`] holds the values that the scan of the input and the header need. The
+//! text parse of the command line (`-ts`, `-te`, `-span`, `-hc` and the other `-h`
+//! options) is the work of the program, not of this module.
 //!
-//! Fields of `rnxopt_t` that are not here: `outtime` and `outleaps` (`-ot`, `-ol`; set by
-//! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by the navigation header
-//! writer of C: `out_time`, `src/rinex.c:2673`, and `out_leaps`, `src/rinex.c:2706`; the
-//! writer of this crate, `write_nav_header`, writes no such line), `staid` (`-c`, the
-//! names of the output files), the fields that `convbin` never sets (`tunit`, `autopos`,
-//! `phshift`, `sep_nav`, `glo_cp_bias`), and the values that the scan gives (`tobs`,
-//! `nobs`, `tstart`, `tend`: see [`crate::convert::scan`]).
+//! Options of RTKLIB-EX that are not here: `-ot` and `-ol` (the navigation header writer
+//! of C reads them; the writer of this crate, `write_nav_header`, writes no such line),
+//! `-c` (the names of the output files), the fields that `convbin` never sets, and the
+//! values that the scan gives (see [`crate::convert::scan`]).
 //!
 //! [`ConvertOptions::default`] gives the values that `convbin` has before it reads an
-//! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all
-//! seven systems, a time tolerance of 0.005 s, six frequencies and no mask.
+//! argument: RINEX 3.04, code and phase, all seven systems, a time tolerance of 0.005 s,
+//! six frequencies and no mask.
 
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::sat::{Satellite, System};
@@ -29,25 +25,21 @@ use crate::Error;
 use crate::error::{REASON_NOT_SUPPORTED, REASON_UNKNOWN_OPTION};
 use crate::ubx::rawx::MULTICODE_OPTION;
 
-/// Format of the raw input. C: `format` of `convrnx`, `STRFMT_*` (`src/rtklib.h`).
+/// Format of the raw input.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputFormat {
-    /// u-blox UBX (`STRFMT_UBX`).
+    /// u-blox UBX.
     Ubx,
-    /// RTCM 3 (`STRFMT_RTCM3`), with an explicit reference time for partial dates.
+    /// RTCM 3, with an explicit reference time for partial dates.
     Rtcm3,
 }
 
-/// The UBX receiver options of C that are words of their own, with the line of
-/// `src/rcv/ublox.c` that reads each (`-INVCP` 351, `-RCVSTDS` 435 and 637, `-EPHALL`
-/// 861, `-GALFNAV` 928, `-GALINAV` 998).
+/// The UBX receiver options of C that are words of their own.
 const UBX_WORDS_NOT_SUPPORTED: [&str; 5] =
     ["-INVCP", "-RCVSTDS", "-EPHALL", "-GALFNAV", "-GALINAV"];
 
-/// The UBX receiver options of C that start a word and take a value, with the line of
-/// `src/rcv/ublox.c` that reads each (`-TADJ=` 316 and 415, `-MAX_STD_CP=` 424,
-/// `-STD_SLIP=` 429, `-TRKM_ADJ=` 608).
+/// The UBX receiver options of C that start a word and take a value.
 const UBX_PREFIXES_NOT_SUPPORTED: [&str; 4] =
     ["-TADJ=", "-MAX_STD_CP=", "-STD_SLIP=", "-TRKM_ADJ="];
 
@@ -59,16 +51,13 @@ impl InputFormat {
     /// only word accepted here. Public UBX [all ephemerides][all] setting does not enable
     /// `-EPHALL` here. Other words of C UBX decoder (`-TADJ=`, `-INVCP`, `-MAX_STD_CP=`,
     /// `-STD_SLIP=`, `-RCVSTDS`, `-TRKM_ADJ=` as prefixes or words, `-EPHALL`,
-    /// `-GALFNAV`, `-GALINAV`; `src/rcv/ublox.c` lines 316, 351, 415, 424,
-    /// 429, 435, 608, 637, 861, 928, 998) give [`Error::ReceiverOption`] with the
-    /// reason `not supported`. Any other word, also an option of another decoder and two
+    /// `-GALFNAV`, `-GALINAV`) give [`Error::ReceiverOption`] with the reason
+    /// `not supported`. Any other word, also an option of another decoder and two
     /// options with no blank between them, gives the reason `unknown option`. C finds each
-    /// option with `strstr` anywhere in the text and ignores the rest (line 433 and the
-    /// lines above). C keeps the text in a buffer of 256 bytes (`src/rtklib.h:1172`, 1273)
-    /// and copies it with no length check (`app/consapp/convbin/convbin.c:472`,
-    /// `src/convrnx.c:202`, 1378), so a text of 256 bytes or more has no defined result in
-    /// C; this function reads a text of any length. Every shorter text that it accepts
-    /// gives the result of C.
+    /// option with a text search anywhere in the text and ignores the rest. C keeps the
+    /// text in a buffer of 256 bytes and copies it with no length check, so a text of 256
+    /// bytes or more has no defined result in C; this function reads a text of any
+    /// length. Every shorter text that it accepts gives the result of C.
     ///
     /// ```
     /// use rtklib2_formats::convert::options::InputFormat;
@@ -112,12 +101,10 @@ impl InputFormat {
 /// One input of the converter: a name for the header comment and a source of bytes. A
 /// program gives a file (the name is its path text); a test gives a slice.
 ///
-/// C: an element of the list of the files that `expath` expands (`src/convrnx.c:1313`)
-/// and the `fopen` of `open_strfile` (`src/convrnx.c:306-338`). The converter opens an
-/// input once for each pass.
+/// The converter opens an input once for each pass.
 pub trait ConvertInput {
-    /// The text that the header comment `log: ...` shows (C: the path of the file,
-    /// `src/convrnx.c:363`).
+    /// The text that the header comment `log: ...` shows (in RTKLIB-EX the path of the
+    /// file).
     fn name(&self) -> &str;
 
     /// Opens the input from its start.
@@ -128,9 +115,9 @@ pub trait ConvertInput {
     fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>>;
 }
 
-/// The texts and numbers of the header that the options give, not the data. C: the fields
-/// of `rnxopt_t` that `convbin` sets with `-hc`, `-hm`, `-hn`, `-ht`, `-ho`, `-hr`, `-ha`,
-/// `-hp` and `-hd` (`app/consapp/convbin/convbin.c:477-523`).
+/// The texts and numbers of the header that the options give, not the data. These are
+/// the fields that `convbin` sets with `-hc`, `-hm`, `-hn`, `-ht`, `-ho`, `-hr`, `-ha`,
+/// `-hp` and `-hd`.
 ///
 /// The default has no text, no position and a zero antenna delta. The shapes follow
 /// [`ObsHeader`](crate::rinex::ObsHeader), which cuts each text to the width of its field.
@@ -147,27 +134,27 @@ pub trait ConvertInput {
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeaderFields {
-    /// Comments (`comment`), first. Make them with [`add_comment`].
+    /// Comments, first. Make them with [`add_comment`].
     pub comments: Vec<String>,
-    /// Marker name (`marker`).
+    /// Marker name.
     pub marker_name: String,
-    /// Marker number (`markerno`).
+    /// Marker number.
     pub marker_number: String,
-    /// Marker type (`markertype`).
+    /// Marker type.
     pub marker_type: String,
-    /// Observer (`name[0]`).
+    /// Observer.
     pub observer: String,
-    /// Agency (`name[1]`).
+    /// Agency.
     pub agency: String,
-    /// Receiver number, type and version (`rec`).
+    /// Receiver number, type and version.
     pub receiver: [String; 3],
-    /// Antenna number, type and setup text (`ant`). Only first two are printed;
+    /// Antenna number, type and setup text. Only first two are printed;
     /// any nonempty piece blocks the station antenna group.
     pub antenna: [String; 3],
-    /// Approximate position, ECEF (m) (`apppos`). `None` lets the converter find it from
-    /// the data (`setopt_apppos`, `src/convrnx.c:1243-1258`).
+    /// Approximate position, ECEF (m). `None` lets the converter find it from the
+    /// data.
     pub approx_position: Option<EcefPosition>,
-    /// Antenna delta, height, east and north (m) (`antdel`).
+    /// Antenna delta, height, east and north (m).
     pub antenna_delta: [f64; 3],
 }
 
@@ -177,56 +164,54 @@ pub struct HeaderFields {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConvertOptions {
-    /// RINEX version number, 210 to 212 or 300 to 305 (`rnxver`).
+    /// RINEX version number, 210 to 212 or 300 to 305.
     pub version: u16,
-    /// Systems to convert (`navsys`). The scan limits them by the version first
-    /// (`convrnx`, `src/convrnx.c:1479-1484`).
+    /// Systems to convert. The scan limits them by the version first.
     pub systems: Vec<System>,
-    /// Satellites that are not written (`exsats`).
+    /// Satellites that are not written.
     pub excluded: Vec<Satellite>,
-    /// Whether pass 2 sorts the satellites of each epoch by satellite number (`sortsats`,
-    /// option `-sortsats`; `src/convrnx.c:1083-1085`); pass 1 sorts the same epochs before
-    /// the approximate position. The default is `false`: the order of the receiver.
+    /// Whether pass 2 sorts the satellites of each epoch by satellite number
+    /// (option `-sortsats`); pass 1 sorts the same epochs before the approximate
+    /// position. The default is `false`: the order of the receiver.
     pub sort_satellites: bool,
-    /// Whether the half-cycle correction is on (`halfcyc`, option `-halfc`). Pass 1 lists
-    /// the spans of the half-cycle bit and how the receiver resolved them (`scan_file`,
-    /// `src/convrnx.c:805-808`) and pass 2 corrects the epochs of the resolved ones
-    /// (`convobs`, `src/convrnx.c:1078-1081`). A signal with no phase keeps no phase:
+    /// Whether the half-cycle correction is on (option `-halfc`). Pass 1 lists the
+    /// spans of the half-cycle bit and how the receiver resolved them and pass 2 corrects
+    /// the epochs of the resolved ones. A signal with no phase keeps no phase:
     /// known difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
     pub half_cycle: bool,
-    /// Start time in GPST (`ts`). `None` keeps all from the start of the input.
+    /// Start time in GPST. `None` keeps all from the start of the input.
     pub start: Option<Time>,
-    /// End time in GPST (`te`). `None` keeps all up to the end of the input.
+    /// End time in GPST. `None` keeps all up to the end of the input.
     pub end: Option<Time>,
-    /// RTCM 3 reference time in GPST (`trtcm`, `-tr`). It does not screen epochs.
+    /// RTCM 3 reference time in GPST (`-tr`). It does not screen epochs.
     /// The library uses this, then `start`, then `end`; no file metadata or clock.
     pub rtcm_time: Option<Time>,
-    /// Interval of the epochs to write (s) (`tint`); `None` or 0 keeps all.
+    /// Interval of the epochs to write (s); `None` or 0 keeps all.
     pub interval: Option<f64>,
-    /// Tolerance of the time tests (s) (`ttol`). 0 or less gives the default 0.025 s in
-    /// the epoch screen only (`screent_ttol`, `src/convrnx.c:1025`).
+    /// Tolerance of the time tests (s). 0 or less gives the default 0.025 s in the
+    /// epoch screen only.
     pub tolerance: f64,
-    /// Number of the frequencies (`-f`, `nf`), 1 to 7. The scan limits it to 2 for
-    /// version 2.10 and below (`src/convrnx.c:1487`).
+    /// Number of the frequencies (`-f`), 1 to 7. The scan limits it to 2 for version
+    /// 2.10 and below.
     pub frequencies: u8,
-    /// Signal mask (`mask`).
+    /// Signal mask.
     pub mask: SignalMask,
-    /// Kinds of the observation types to write (`obstype`).
+    /// Kinds of the observation types to write.
     pub kinds: ObsKinds,
-    /// Whether the navigation header holds the ionosphere (`outiono`, option `-oi`).
+    /// Whether the navigation header holds the ionosphere (option `-oi`).
     pub ionosphere: bool,
-    /// Receiver options (`rcvopt`, option `-ro`), for example `-MULTICODE`.
+    /// Receiver options (option `-ro`), for example `-MULTICODE`.
     pub receiver_options: String,
-    /// GLONASS channels given by the user, as slot number and channel (`glofcn`, option
+    /// GLONASS channels given by the user, as slot number and channel (option
     /// `--glofcn`).
     pub glonass_channels: Vec<(u8, i32)>,
     /// Header texts and numbers.
     pub header: HeaderFields,
-    /// Program name of the header (`prog`).
+    /// Program name of the header.
     pub program: String,
-    /// Run by of the header (`runby`).
+    /// Run by of the header.
     pub run_by: String,
-    /// Date text of the header (`date`); [`run_date_text`](crate::rinex::run_date_text)
+    /// Date text of the header; [`run_date_text`](crate::rinex::run_date_text)
     /// gives the C text.
     pub date: String,
 }
@@ -266,45 +251,42 @@ impl Default for ConvertOptions {
     }
 }
 
-/// RINEX version of `convbin` without `-v` (`opt->rnxver=304`,
-/// `app/consapp/convbin/convbin.c:433`).
+/// RINEX version of `convbin` without `-v`.
 const DEFAULT_VERSION: u16 = 304;
 
-/// Time tolerance of `convbin` (`opt->ttol=0.005`, `app/consapp/convbin/convbin.c:436`).
+/// Time tolerance of `convbin` (s).
 const DEFAULT_TOLERANCE_S: f64 = 0.005;
 
-/// Number of frequencies of `convbin` without `-f` (`nf=6`,
-/// `app/consapp/convbin/convbin.c:430`).
+/// Number of frequencies of `convbin` without `-f`.
 const DEFAULT_FREQUENCIES: u8 = 6;
 
-/// Most comments of a header (`MAXCOMMENT`, `src/rtklib.h:282`).
+/// Most comments of a header (RTKLIB-EX value).
 const MAX_COMMENTS: usize = 100;
 
-/// Most bytes of the text of one call: the buffer holds 256 bytes with the end byte
-/// (`buff[256]`, `src/rinex.c:1714`).
+/// Most bytes of the text of one call: the buffer of RTKLIB-EX holds 256 bytes with the
+/// end byte.
 const MAX_COMMENT_BYTES: usize = 255;
 
-/// Bytes of the first line of a comment (`60-indent`, `src/rinex.c:1738`).
+/// Bytes of the first line of a comment (RTKLIB-EX value).
 const COMMENT_LINE_BYTES: usize = 60;
 
-/// Blanks at the start of each line after the first (`indent`, `src/rinex.c:1737`).
+/// Blanks at the start of each line after the first (RTKLIB-EX value).
 const CONTINUATION_INDENT: usize = 2;
 
-/// Adds a comment text to the list of comments. C: `rnxcomment`, `src/rinex.c:1713-1746`.
+/// Adds a comment text to the list of comments.
 ///
 /// * The text is cut to 255 bytes; the rest is lost (C still returns 1).
-/// * An empty text adds nothing (`src/rinex.c:1727-1728`).
+/// * An empty text adds nothing.
 /// * The first line goes to the first empty comment, or to the end of the list. It holds
 ///   at most 60 bytes. The rest goes to the next comments, each with 2 blanks and at most
-///   58 bytes of text (C `strcpy` of 4 blanks, then `memcpy` at offset 2,
-///   `src/rinex.c:1739-1741`). As in C, a next comment is overwritten even when it is not
+///   58 bytes of text. As in C, a next comment is overwritten even when it is not
 ///   empty.
 /// * The list holds at most 100 comments. When the text needs a place beyond that, the
 ///   function returns `false` and the rest of the text is lost.
 ///
-/// C takes the text as a `printf` format (`src/rinex.c:1717`), and `convbin` passes the
-/// text of `-hc` as that format (`app/consapp/convbin/convbin.c:478`); here the text is
-/// taken as it is.
+/// RTKLIB-EX uses the text as a format string, and its `-hc` option passes the comment
+/// text so: a `%` other than `%%` has no defined result there, and `%%` writes one `%`.
+/// Here the text is taken as it is.
 ///
 /// KD-CS3: a cut that would split a character moves back to the start of that character,
 /// so the line is shorter than C writes it (C cuts the bytes, which a `String` cannot
@@ -371,8 +353,11 @@ mod tests {
         }
     }
 
-    /// Words of the C UBX decoder (`src/rcv/ublox.c` lines 316 to 998) and words that C
-    /// would not find with `strstr`.
+    /// Known difference KD-CS4 ([`InputFormat::check_receiver_options`]): the words of
+    /// the C UBX decoder and the words that C would not find with its text search. Each
+    /// assert that expects an error differs from C, which accepts these texts; the texts
+    /// that give no error give the result of C. Expected values follow the rule of this
+    /// crate.
     #[test]
     fn receiver_options_of_ubx() {
         for text in ["", "  ", "-MULTICODE", " -MULTICODE	"] {
@@ -393,14 +378,15 @@ mod tests {
         );
     }
 
-    // Expected values below are worked by hand from `rnxcomment` (`src/rinex.c:1713-1746`).
+    // Expected values below are worked by hand from the RTKLIB-EX source (read), unless a
+    // test names a known difference.
 
     #[test]
     fn an_empty_text_adds_nothing_and_succeeds() {
         let mut comments = vec!["a".to_string()];
         assert!(add_comment(&mut comments, ""));
         assert_eq!(comments, ["a"]);
-        // Also when the list is full (`req==0` returns before the search, line 1727).
+        // Also when the list is full: the empty text returns before the search.
         let mut full = vec!["x".to_string(); MAX_COMMENTS];
         assert!(add_comment(&mut full, ""));
         assert_eq!(full.len(), MAX_COMMENTS);
@@ -458,7 +444,7 @@ mod tests {
     #[test]
     fn no_place_beyond_100_comments() {
         // 99 comments: the first line takes the last place (index 99), the second line has
-        // none (`i>=MAXCOMMENT` returns 0, line 1736).
+        // none.
         let mut comments = vec!["x".to_string(); MAX_COMMENTS - 1];
         assert!(!add_comment(&mut comments, &digits(70)));
         assert_eq!(comments.len(), MAX_COMMENTS);
@@ -474,6 +460,8 @@ mod tests {
 
     #[test]
     fn a_cut_inside_a_character_moves_back() {
+        // Known difference KD-CS3 (`add_comment`): C cuts the bytes, so the first assert
+        // differs from C. Expected values follow the rule of this crate.
         // "a" and 30 two-byte characters are 61 bytes. The 30th character holds the bytes
         // 59 and 60, so the cut at 60 bytes would split it: the first comment keeps 29.
         let text = format!("a{}", "\u{e9}".repeat(30));
