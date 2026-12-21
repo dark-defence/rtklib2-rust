@@ -555,9 +555,9 @@ fn the_doppler_test_of_the_base_reads_the_saved_phase_of_the_base() {
     assert_eq!(slips, [0, 0, 1]);
 }
 
-/// The skip for the base reads the base entry of `phase_time`. The base time of the saved phase is 0.01 s
-/// before the record, the rover time is 100.01 s before: the base record is skipped. A rover
-/// field in the code would not skip it and give a slip.
+/// The skip for the base reads the base entry of `phase_time`. The base time of the
+/// saved phase is 0.01 s before the record, the rover time is 100.01 s before: the base
+/// record is skipped. A rover field in the code would not skip it and give a slip.
 #[test]
 fn the_time_skip_of_the_loss_of_lock_test_reads_the_base_time() {
     let options = RtkOptions::default();
