@@ -9,10 +9,11 @@
 //! Every sum has the loop order of RTKLIB-EX: the sum starts at 0.0, the inner index runs
 //! up, and the result is then stored, added to or subtracted from the target
 //! (`coord::sum_products`). A term whose factor is exactly 0.0 is skipped: for a finite
-//! other factor it is 0.0 and does not change a sum that starts at 0.0. Difference from C:
-//! when the other factor is infinite or NaN, C gets NaN (`0*inf`, `0*NaN`) and the port
-//! does not; this needs a `P`, `H` or `v` that is not finite, or a product that overflows
-//! to infinity.
+//! other factor it is 0.0 and does not change a sum that starts at 0.0. Known difference
+//! D20 of the module documentation of `rtklib2_core::rtk`: when the other factor is
+//! infinite or NaN, RTKLIB-EX gets NaN from the product with 0.0 and the port does not;
+//! this needs a `P`, `H` or `v` that is not finite, or a product that overflows to
+//! infinity.
 //!
 //! Known difference K11: the inverse of `H' P H + R` is the matrix inverse of the single
 //! point position (`geometry::invert_finite`); it gives `None` for an inverse with a value

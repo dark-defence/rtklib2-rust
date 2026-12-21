@@ -31,7 +31,8 @@ pub enum Error {
     },
     /// An option of the RTK engine is not valid: for example the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, or a number is not finite or is negative
-    /// where it must not be. RTKLIB-EX does not check these options.
+    /// where it must not be. RTKLIB-EX does not check these options (known difference K15
+    /// of the module documentation of `rtklib2_core::rtk`).
     InvalidOptions,
     /// The base station has no observation for the epoch.
     NoBaseObservations,
@@ -51,7 +52,8 @@ pub enum Error {
     /// Fewer than 4 double differences, without the row of the baseline length constraint
     /// (known difference KD-RK12 of the module documentation of `rtklib2_core::rtk`).
     TooFewDoubleDifferences {
-        /// Number of double differences (RTKLIB-EX also counts the baseline length row).
+        /// Number of double differences (RTKLIB-EX also counts the baseline length row, known
+        /// difference KD-RK12).
         count: usize,
     },
     /// A value of the input or of the result is not finite (NaN or infinity).

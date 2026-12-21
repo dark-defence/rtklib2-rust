@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (3);
-Navigation data (14); Positioning (3); RTK (8); Solution and text formats (7); RINEX
+Navigation data (14); Positioning (3); RTK (9); Solution and text formats (7); RINEX
 (12); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -32,6 +32,11 @@ version agrees on those targets.
 - No fixed ambiguity solution, no backward or combined processing, no moving base.
 - No PPP and no positioning with precise products. No antenna models.
 - No RTK SNR mask and no RTK option for excluded satellites.
+- RTK has no earth tide correction, no receiver standard deviation term in the
+  measurement variance, no inter-channel bias of GLONASS and SBAS, and no static start.
+  Its ionosphere options are off, ionosphere-free combination and estimate only.
+- The single point solution has no SNR mask and no code bias files. Its Doppler error
+  option is fixed at its default value.
 - The position writer has no velocity columns.
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
@@ -506,6 +511,20 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Starts no state until the baseline length is above 0, then starts it
   with the start variance.
 - Effect: The ionosphere state has its start variance after a zero baseline.
+
+### K15
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `rtkinit`, lines 2241-2273; macros `NF` to `NX`, lines
+  79-86.
+- C does: `rtkinit` copies the options and sizes the filter from them. It does not check
+  any value. `rtkpos` uses the options as they are.
+- rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies is
+  not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
+  deviation, noise, ratio, limit or threshold is below 0.
+- Effect: Options that pass the checks give the same engine. The case of such options in C
+  is not measured.
 
 ## Solution and text formats
 

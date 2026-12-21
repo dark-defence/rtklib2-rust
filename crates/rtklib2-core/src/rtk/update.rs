@@ -151,7 +151,8 @@ fn set_motion(states: &mut States, solution: &[f64; 6]) {
 /// Only these entries are listed. The other entries of `F` are exactly 0.0, and the port
 /// skips their terms in the sums: for a finite `P` and `x` such a term is `0.0*p`, which is
 /// +0.0 or -0.0 and does not change a sum that starts at +0.0, so the bits of the result
-/// are equal to C.
+/// are equal to C. A `P` or `x` that is not finite is the known difference D20 of the
+/// module documentation of `rtklib2_core::rtk`.
 fn transition_row(key: StateKey, tt: f64, acceleration_term: Option<f64>) -> Vec<(StateKey, f64)> {
     let mut row = alloc::vec![(key, 1.0)];
     if let StateKey::Position(i) = key {
