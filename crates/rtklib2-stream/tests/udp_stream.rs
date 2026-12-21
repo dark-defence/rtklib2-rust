@@ -14,7 +14,7 @@ use rtklib2_stream::udp::{UdpClientStream, UdpServerStream};
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// IPv4 UDP payload ceiling, RFC 8085 section 1; native limits can be lower.
 const MAX_IPV4_PAYLOAD: usize = 65_507;
-/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+/// Default stream block of `str2str` of RTKLIB-EX.
 const DEFAULT_BLOCK_SIZE: usize = 32_768;
 
 fn options() -> StreamOptions {

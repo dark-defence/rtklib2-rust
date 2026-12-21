@@ -2,12 +2,11 @@
 //! and the fields are set by assignment, then the server relays a file input to file
 //! outputs and to TCP/UDP client outputs; UDP input also feeds file and log outputs.
 //! SOURCE/caster checks cover idle handshakes, retries, loss, return log and relay.
-//! Expected values: relayed bytes equal input bytes (C `strsvrthread` writes each
-//! block it reads to every output, `src/streamsvr.c` lines 507-515). Every wait ends
-//! at the first moment that the thing happens and fails after `TIMEOUT`. The test peer
-//! is a listener on `127.0.0.1` port 0. It also checks that the start refuses, before
-//! any open, a configuration in which two paths name one file (KD-SV1 of
-//! `rtklib2_stream::server`).
+//! Expected values: relayed bytes equal input bytes (RTKLIB-EX writes each block it
+//! reads to every output; source, read). Every wait ends at the first moment that the
+//! thing happens and fails after `TIMEOUT`. The test peer is a listener on `127.0.0.1`
+//! port 0. It also checks that the start refuses, before any open, a configuration in
+//! which two paths name one file (KD-SV1 of `rtklib2_stream::server`).
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -212,10 +211,9 @@ fn config_built_with_new_relays_a_file() {
     assert_eq!(std::fs::read(dir.path("out.bin")).expect("output"), data);
 }
 
-/// 1 MiB to two files: equal bytes and equal counts (C `strread` and `strwrite` count
-/// the bytes taken, `src/stream.c` lines 2934 and 2984). The buffer is 4096 bytes, so
-/// the input is 256 blocks, four times the queue of an output: a file input waits for
-/// room, so no block is dropped.
+/// 1 MiB to two files: equal bytes and equal counts (RTKLIB-EX counts the bytes taken;
+/// source, read). The buffer is 4096 bytes, so the input is 256 blocks, four times the
+/// queue of an output: a file input waits for room, so no block is dropped.
 #[test]
 fn one_mib_goes_to_two_files() {
     let dir = TempDir::new("two");
@@ -243,13 +241,13 @@ fn one_mib_goes_to_two_files() {
     }
 }
 
-/// Least buffer of C, 4096 bytes (`src/stream.c` line 3120).
+/// Least buffer of RTKLIB-EX, 4096 bytes.
 const STOP_BLOCK: usize = 4096;
 
 /// A stop that comes while a 4 MiB file is relayed to two files: each output holds the
 /// start of the input, with every byte that the input read written, except a block
-/// that it read after the stop, if there is one (C `src/streamsvr.c` line 507 writes no
-/// block that it reads after the stop). The write-out time is 60 s, far above the time
+/// that it read after the stop, if there is one (RTKLIB-EX writes no block that it
+/// reads after the stop; source, read). The write-out time is 60 s, far above the time
 /// of the writes, so no block is left at its end.
 #[test]
 fn stop_writes_every_block_read_before_it() {
@@ -284,7 +282,7 @@ fn stop_writes_every_block_read_before_it() {
 
 /// A file to a `tcpcli` output: the test listener gets every byte in order. The input
 /// is 10 blocks of 4096 bytes, so less than the buffers of the sockets: a write without
-/// wait (C `send_nb`) takes each block whole, whatever the speed of the peer.
+/// wait (as RTKLIB-EX sends) takes each block whole, whatever the speed of the peer.
 #[test]
 fn file_goes_to_a_tcp_client_output() {
     const SIZE: usize = 10 * 4096;
@@ -611,7 +609,7 @@ fn udp_peer() -> std::net::UdpSocket {
 
 /// IPv4 UDP payload ceiling, RFC 8085 section 1.
 const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
-/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+/// Default stream block of `str2str` of RTKLIB-EX.
 const DEFAULT_UDP_BLOCK_SIZE: usize = 32_768;
 
 fn udp_bytes(length: usize) -> Vec<u8> {
@@ -637,7 +635,7 @@ fn udp_no_second_packet(socket: &std::net::UdpSocket) {
     );
 }
 
-// C streamsvr.c 703-708, stream.c 2956-2976 and 2279-2285: startup empty send.
+// Startup empty send, as in RTKLIB-EX (source, read).
 #[test]
 fn udp_output_start_writes_one_empty_datagram() {
     use std::io::Write;

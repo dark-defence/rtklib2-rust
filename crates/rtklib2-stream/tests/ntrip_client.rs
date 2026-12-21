@@ -1,11 +1,12 @@
 //! Loopback tests of the NTRIP 1.0 client. The test caster is a thread with a
 //! `TcpListener` on `127.0.0.1` port 0. No test talks to another host.
 //!
-//! Expected texts: the request texts are written here by hand from C `reqntrip_c`
-//! (`src/stream.c:1611-1631`) for the case with no user. For the case with a user the
-//! expected bytes come from `rtklib2_formats::ntrip::client_request` (checked there),
-//! and the one line `Authorization: Basic` is checked by hand: base64 of the made-up
-//! credential `user:pw` is `dXNlcjpwdw==` (RFC 4648 encoding of the ASCII text).
+//! Expected texts: the request texts are written here by hand from the client
+//! request of RTKLIB-EX (source, read) for the case with no user. For the case with
+//! a user the expected bytes come from `rtklib2_formats::ntrip::client_request`
+//! (checked there), and the one line `Authorization: Basic` is checked by hand:
+//! base64 of the made-up credential `user:pw` is `dXNlcjpwdw==` (RFC 4648 encoding
+//! of the ASCII text).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -398,7 +399,7 @@ fn ntrip_proxy_gets_full_url_in_request_line() {
 #[test]
 fn ntrip_proxy_without_valid_port_is_typed_error() {
     let mut settings = NtripSettings::new("caster.test", "MOUNT");
-    // No port: C "port error" (src/stream.c:1472-1476).
+    // No port: the "port error" of RTKLIB-EX (source, read).
     settings.proxy = Some("127.0.0.1".to_owned());
     let result = NtripClient::connect(&settings, TIMEOUT);
     assert!(

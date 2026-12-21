@@ -64,8 +64,8 @@ pub fn read_request(stream: &mut TcpStream) -> Vec<u8> {
 }
 
 /// Checks a complete equator GGA test frame independently of the product writer.
-/// Metadata follows C `src/solution.c:1371-1377`, request values streamsvr.c:546-547.
-/// No stored sender or timing result is claimed.
+/// Metadata follows the solution output of RTKLIB-EX (source, read). No stored sender
+/// or timing result is claimed.
 #[allow(dead_code, reason = "TCP-only peers need no GGA frame check")]
 pub fn gga_fields(line: &[u8]) -> Vec<String> {
     assert!(line.starts_with(b"$GPGGA,") && line.ends_with(b"\r\n"));
@@ -91,7 +91,7 @@ pub fn gga_fields(line: &[u8]) -> Vec<String> {
     fields
 }
 
-/// C agent in stored requests (`NTRIP_AGENT`, `src/stream.c:108`).
+/// Agent text of RTKLIB-EX in stored requests.
 #[allow(dead_code, reason = "TCP-only peers need no stored request mapping")]
 const C_AGENT: &str = "RTKLIB/EX_2.5.1";
 

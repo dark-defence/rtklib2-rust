@@ -1,7 +1,8 @@
 //! Public GET caster checks. Stored pinned-C requests are inputs, not response
 //! oracles. Opaque payload: public upstream UBX fixture. Literal response values
-//! follow C stream.c:113,119,1938-1946; failure/slot cases use synthetic peer events.
-//! Exact deadlines and native backpressure rules have deterministic unit checks.
+//! follow the caster answers of RTKLIB-EX (source, read); failure/slot cases use
+//! synthetic peer events. Exact deadlines and native backpressure rules have
+//! deterministic unit checks.
 
 use rtklib2_stream::Error;
 use rtklib2_stream::ntrip::{NtripCasterStream, NtripClient, NtripSettings};

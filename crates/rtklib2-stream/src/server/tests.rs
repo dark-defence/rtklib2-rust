@@ -473,7 +473,7 @@ fn conversion_expired_drain_counts_generated_size_once() {
 
 #[test]
 fn message_text_numbers_streams_from_zero_and_skips_empty() {
-    // C `strsvrstat` prints "(%d) %s " for a non-empty message (line 780).
+    // RTKLIB-EX prints "(<count>) <text> " for a non-empty message (source, read).
     let text = server_status(&[Some("a"), None, Some("b")]).message_text();
     assert_eq!(text, "(0) a (2) b ");
     let text = server_status(&[Some(""), Some("x")]).message_text();
@@ -488,7 +488,7 @@ fn ms(base: Instant, millis: u64) -> Instant {
 
 #[test]
 fn read_rate_updates_at_the_window_and_cuts() {
-    // C `strread` uses `>=` (`src/stream.c` line 2939): 1000 bytes at 2000 ms are
+    // RTKLIB-EX reads use `>=` (source, read): 1000 bytes at 2000 ms are
     // 8000 bit / 2 s.
     let start = Instant::now();
     let mut counter = StreamCounter::new(start, WINDOW);
@@ -497,14 +497,14 @@ fn read_rate_updates_at_the_window_and_cuts() {
     counter.read(0, ms(start, 2_000));
     assert_eq!(counter.read_rate, 4_000);
     assert_eq!(counter.read_bytes, 1000);
-    // 1 byte in the next 3000 ms: 8 / 3 = 2.67, cut to 2 (`src/stream.c` line 2941).
+    // 1 byte in the next 3000 ms: 8 / 3 = 2.67, cut to 2 (RTKLIB-EX source, read).
     counter.read(1, ms(start, 5_000));
     assert_eq!(counter.read_rate, 2);
 }
 
 #[test]
 fn write_rate_updates_above_the_window() {
-    // C `strwrite` uses `>` (`src/stream.c` line 2989): no update at 2000 ms, one at
+    // RTKLIB-EX writes use `>` (source, read): no update at 2000 ms, one at
     // 2001 ms: 8000 / 2.001 = 3998.0.
     let start = Instant::now();
     let mut counter = StreamCounter::new(start, WINDOW);
@@ -669,8 +669,8 @@ fn output_that_is_the_input_is_an_error_before_its_open() {
     ));
 }
 
-// C compares the text of each output with the input text (`src/streamsvr.c` lines
-// 676-678), also for paths that the file compare leaves out.
+// RTKLIB-EX compares the text of each output with the input text (source, read),
+// also for paths that the file compare leaves out.
 #[test]
 fn output_with_the_input_text_is_refused_for_any_kind() {
     let tcp = "tcpcli://127.0.0.1:2101";
@@ -685,8 +685,8 @@ fn output_with_the_input_text_is_refused_for_any_kind() {
     ));
 }
 
-// The input opens first (C `strsvrstart`, `src/streamsvr.c` lines 675 and 691-695),
-// so a missing input is an open error and no output is made.
+// The input opens first (as in RTKLIB-EX, source read), so a missing input is an
+// open error and no output is made.
 #[test]
 fn missing_input_is_an_open_error_before_any_output_open() {
     let dir = Temp::new("missing");
@@ -752,8 +752,8 @@ fn assert_same_file(error: Error, roles: (FileRole, FileRole), name: Option<&str
     }
 }
 
-// C replaces the time keywords of each name at its open (`src/stream.c` lines 613
-// and 733). The names come out equal here: `%Y` is 2008 at GPS 2008-05-26 06:30.
+// RTKLIB-EX replaces the time keywords of each name at its open (source, read). The
+// names come out equal here: `%Y` is 2008 at GPS 2008-05-26 06:30.
 #[test]
 fn keyword_names_that_meet_are_refused() {
     let gps = Time::from_calendar(CalendarFields::from_raw([
@@ -777,8 +777,8 @@ fn keyword_names_that_meet_are_refused() {
     assert_eq!(std::fs::read(&input).expect("input"), [1, 2, 3]);
 }
 
-// C takes the start time of the tag header of an input with `::T` for the outputs
-// (`src/stream.c` lines 653 and 733): the header of the stored file starts at GPST
+// RTKLIB-EX takes the start time of the tag header of an input with `::T` for the
+// outputs (source, read): the header of the stored file starts at GPST
 // 2008/05/26 05:59:24.599 (`testdata/reference/commands.txt`, section 21: the header
 // start, and run f2, whose first output is `swap_055924.ubx`). The clock time gives
 // other names.
@@ -801,8 +801,8 @@ fn replay_header_time_names_the_outputs() {
     assert_eq!(file_count(&dir), 0);
 }
 
-// C makes `<name>.tag` of an output or log with `::T` and removes it without
-// (`src/stream.c` lines 628-674).
+// RTKLIB-EX makes `<name>.tag` of an output or log with `::T` and removes it without
+// (source, read).
 #[test]
 fn tag_file_names_are_checked() {
     let dir = fresh("tag-names");
@@ -846,8 +846,7 @@ fn tag_file_names_are_checked() {
 }
 
 // The old `.tag` file of an output without `::T` is removed at its open, so it
-// clashes only with files opened before it (`src/stream.c` lines 619-621 and
-// 669-674; `src/streamsvr.c` lines 675-701).
+// clashes only with files opened before it (RTKLIB-EX source, read).
 #[test]
 fn removal_clashes_only_with_files_opened_before() {
     let dir = fresh("removal");
@@ -875,9 +874,9 @@ fn removal_clashes_only_with_files_opened_before() {
     assert!(!dir.0.join("c.ubx").exists());
 }
 
-// The input takes the clock time for its own name (`src/stream.c` lines 613 and
-// 733), also with `::T`; a log takes the header time of an input with `::T` as the
-// outputs do (lines 653 and 733). Names as in the replay test above.
+// The input takes the clock time for its own name (RTKLIB-EX source, read), also
+// with `::T`; a log takes the header time of an input with `::T` as the outputs
+// do. Names as in the replay test above.
 #[test]
 fn each_role_takes_its_time() {
     let utc = Time::from_calendar(CalendarFields::from_raw([
@@ -1321,7 +1320,8 @@ fn nmea_follows_periodic_and_uses_send_time() {
 
 #[test]
 fn nmea_schedule_follows_c_ticks() {
-    // Made-up ticks; C initial bias and signed predicate, streamsvr.c:501,545.
+    // Made-up ticks; initial bias and signed predicate as in RTKLIB-EX (source,
+    // read).
     for (start, cycle, phases) in [
         (
             0,
@@ -1553,9 +1553,8 @@ const OUTPUT_TEXT: &str = "tcpcli://127.0.0.1:2102";
 
 #[test]
 fn logs_and_relay_back_follow_the_c_loop() {
-    // C (`src/streamsvr.c`): input bytes go to the input log (line 519); bytes read
-    // back from output 2 go to the log of output 2 (line 537) and, for relay back 2,
-    // to the input (lines 533-534).
+    // RTKLIB-EX (source, read): input bytes go to the input log; bytes read back
+    // from output 2 go to the log of output 2 and, for relay back 2, to the input.
     let input_bytes: Vec<u8> = (0..3000u32).map(|i| i as u8).collect();
     let back_bytes = vec![7u8; 1500];
     for relay_back in [Some(2), Some(1)] {
@@ -1613,8 +1612,9 @@ fn cycle_floor_is_one_millisecond() {
     );
 }
 
-// The rule of the write-out time of `stop`; C has no such time. The instants are
-// handed in, so the result does not depend on the clock.
+// The rule of the write-out time of `stop`; RTKLIB-EX has no such time (KD-SV4 of
+// `crate::server`). The instants are handed in, so the result does not depend on
+// the clock.
 #[test]
 fn stop_signal_ends_the_write_out_at_its_time() {
     let now = Instant::now();
@@ -1636,7 +1636,7 @@ fn stop_signal_ends_the_write_out_at_its_time() {
 }
 
 // The write-out time of the stop is the timeout of the checked options: 10 s for
-// `None` and 0, at least 1 s otherwise (C `strsetopt`, `src/stream.c` line 3117).
+// `None` and 0, at least 1 s otherwise (RTKLIB-EX rule, source read).
 #[test]
 fn write_out_time_is_the_timeout_of_the_options() {
     let second = Duration::from_secs(1);
@@ -1771,8 +1771,8 @@ fn stop_returns_and_drops_every_stream() {
 
 #[test]
 fn read_back_only_when_connected_and_in_blocks_of_1024() {
-    // C reads an output back only when `strstat >= 2` (`src/streamsvr.c` line 530),
-    // into `buff[1024]` (line 495).
+    // RTKLIB-EX reads an output back only when its state is 2 or more, into a
+    // buffer of 1024 bytes (source, read).
     let (input, input_probe) = test_stream();
     let (mut waiting, waiting_probe) = test_stream();
     waiting.state = StreamState::Waiting;
@@ -1801,8 +1801,7 @@ fn read_back_only_when_connected_and_in_blocks_of_1024() {
 
 #[test]
 fn input_buffer_is_at_least_4096_bytes() {
-    // C `strsvrstart` (`src/streamsvr.c` line 659) and `strsetopt` (`src/stream.c`
-    // line 3120).
+    // RTKLIB-EX source, read: the start of the server and the option setter.
     for (buffer_size, expected) in [(Some(100), 4096), (None, 32_768)] {
         let (input, input_probe) = test_stream();
         let (output, _) = test_stream();
@@ -1928,7 +1927,7 @@ fn wait_took_all(probe: &Probe, mark: usize) {
 
 #[test]
 fn write_pass_comes_before_read_back_and_is_bounded() {
-    // C writes every block before the read back (`src/streamsvr.c` lines 507-539).
+    // RTKLIB-EX writes every block before the read back (source, read).
     // The first read back call waits on the read gate, the second write waits on
     // the write gate; so one write pass holds `QUEUE_BLOCKS` blocks.
     let (input, input_probe) = test_stream();
@@ -1968,9 +1967,9 @@ fn write_pass_comes_before_read_back_and_is_bounded() {
 
 #[test]
 fn file_input_waits_for_a_full_output_queue() {
-    // Output 1 waits in its first write. The input fills its queue and then
-    // waits for room: no block is dropped (C writes each block before the next
-    // read, `src/streamsvr.c` lines 507-519).
+    // Output 1 waits in its first write. The input fills its queue and then waits
+    // for room: no block is dropped (RTKLIB-EX writes each block before the next
+    // read; source, read).
     let count = QUEUE_BLOCKS + 8;
     let (input, input_probe) = test_stream();
     let (mut slow, slow_probe) = test_stream();
@@ -2050,8 +2049,7 @@ fn give_big(probe: &Probe, first: usize, last: usize) -> usize {
 fn relay_back_blocks_left_at_stop_are_written() {
     // The input waits in its first relay write. The stop flag is set, then the
     // gate opens: the two other relay blocks are written in the write-out of the
-    // stop (C writes read back bytes to the input at once, `src/streamsvr.c` lines
-    // 533-534).
+    // stop (RTKLIB-EX writes read back bytes to the input at once; source, read).
     let (mut input, input_probe) = test_stream();
     let gate = Gate::closed();
     input.gate = Some((1, Arc::clone(&gate)));
@@ -2135,8 +2133,9 @@ fn panic_in_write_ends_the_calls_of_that_stream_only() {
 }
 
 // The write-out time ends while output 1 waits in its first write: the blocks that
-// still wait in its queue are not written, and their length is in `dropped`. The
-// least write-out time is 1 s (C `strsetopt`, `src/stream.c` line 3117).
+// still wait in its queue are not written, and their length is in `dropped`
+// (KD-SV4 of `crate::server`; RTKLIB-EX has no queue). The least write-out time is
+// 1 s (RTKLIB-EX rule, source read).
 #[test]
 fn blocks_left_when_the_write_out_time_ends_are_dropped() {
     let (input, input_probe) = test_stream();
@@ -2175,7 +2174,7 @@ fn blocks_left_when_the_write_out_time_ends_are_dropped() {
     assert_sums(&status, None);
 }
 
-// C writes each block to the log at once (`src/streamsvr.c` lines 519 and 537), so
+// RTKLIB-EX writes each block to the log at once (source, read), so
 // no block of a log waits at its stop: the write-out gives each log every block.
 #[test]
 fn logs_are_written_out_at_the_stop() {
@@ -2310,9 +2309,8 @@ fn blocks_read_at_the_stop_are_counted() {
     // with two blocks to give. The stop flag is set, then the gate opens: each
     // read gives a block after the stop, and no thread reads again. A block that a
     // thread reads after the stop is not written (KD-SV4 of `crate::server`), and
-    // it is in the counts of every stream that it goes to. C does not write an
-    // input block that it reads after the stop either (`src/streamsvr.c` line
-    // 507).
+    // it is in the counts of every stream that it goes to. RTKLIB-EX does not
+    // write an input block that it reads after the stop either (source, read).
     let gate = Gate::closed();
     let (mut input, input_probe) = test_stream();
     input.read_gate = Some(Arc::clone(&gate));
@@ -2356,10 +2354,10 @@ fn blocks_read_at_the_stop_are_counted() {
 #[test]
 fn file_input_waiting_at_the_stop_writes_every_block() {
     // A file input waits for room in the full queue of output 1, whose first write
-    // waits on the gate. The stop flag is set, then the gate opens: the input gives
-    // the block that it holds and reads no more. Output 1 writes every block that
-    // the input read, as C, which writes each block before it reads the next
-    // (`src/streamsvr.c` lines 507-519).
+    // waits on the gate. The stop flag is set, then the gate opens: the input
+    // gives the block that it holds and reads no more. Output 1 writes every block
+    // that the input read, as RTKLIB-EX does: it writes each block before it reads
+    // the next (source, read).
     let (input, input_probe) = test_stream();
     let (mut slow, slow_probe) = test_stream();
     let gate = Gate::closed();
@@ -2410,8 +2408,8 @@ fn read_back_drops_for_full_queues_whatever_the_input() {
     // A file input. The log of output 1 and the relay back write of the input wait
     // on gates in their first write. Output 1 then reads back 8 blocks more than a
     // queue holds: the queue of the log and the relay back queue each drop those 8
-    // blocks, and the output thread does not wait. C writes read back bytes at
-    // once (`src/streamsvr.c` lines 533-537).
+    // blocks, and the output thread does not wait. RTKLIB-EX writes read back
+    // bytes at once (source, read).
     let (mut input, input_probe) = test_stream();
     let relay_gate = Gate::closed();
     input.gate = Some((1, Arc::clone(&relay_gate)));
@@ -2446,10 +2444,9 @@ fn read_back_drops_for_full_queues_whatever_the_input() {
     assert_sums(&status, Some(1));
 }
 
-// C run f1 (`commands.txt` section 21; `src/streamsvr.c` lines 703-708): the write
-// of 0 bytes at the start is the first record of a time tag file, at position 0.
-// Then come the 8 reads of 32768 bytes of the log (the buffer of `str2str`): 9
-// records.
+// C run f1 (`commands.txt` section 21): the write of 0 bytes at the start is the
+// first record of a time tag file, at position 0. Then come the 8 reads of 32768
+// bytes of the log (the buffer of `str2str`): 9 records.
 #[test]
 fn start_write_gives_the_tag_records_of_c_run_f1() {
     use rtklib2_formats::timetag::{PositionSize, decode_record};
@@ -2491,8 +2488,8 @@ fn replay_input() -> String {
     format!("{}::T", log.to_str().expect("path text"))
 }
 
-// C takes the start time of the header of the time tag file for the names of the
-// outputs (`src/stream.c` lines 653 and 733): the run f2 opens `swap_055924.ubx`.
+// RTKLIB-EX takes the start time of the header of the time tag file for the names of
+// the outputs (source, read): the run f2 opens `swap_055924.ubx`.
 // The clock time of the start gives another name.
 #[test]
 fn replay_start_names_the_output_by_the_header_time() {
@@ -2509,7 +2506,7 @@ fn replay_start_names_the_output_by_the_header_time() {
     let _ = server.stop();
 }
 
-// C `readfile` through the server (`src/stream.c` lines 852-880): the first read of
+// The file replay of RTKLIB-EX through the server (source, read): the first read of
 // the replay at the tick 0 gives the 992 bytes up to the first record. The wait
 // of the start does not move a manual tick. After 250 s the replay is at the end
 // of its time tag file and has given the whole log.
@@ -2557,12 +2554,12 @@ fn bad_replay_header_opens_no_output() {
     }
 }
 
-// C waits 100 ms after each stream before its first read: `str2str` has outputs + 2
-// streams (`src/streamsvr.c` lines 585-587 and 703-708, `str2str.c` line 416). With
-// 2 outputs these are 4 waits of at least 100 ms, so at the speed 10 the target
-// tick of the first read is at least 4000, and the first record above it is (4650,
-// 4961). In run f3 of C the first read came 365 to 465 ms after the open. The
-// bounds are lower only: a sleep is never shorter than asked.
+// RTKLIB-EX waits 100 ms after each stream before its first read: `str2str` has
+// outputs + 2 streams (source, read). With 2 outputs these are 4 waits of at least
+// 100 ms, so at the speed 10 the target tick of the first read is at least 4000,
+// and the first record above it is (4650, 4961). In run f3 of C the first read
+// came 365 to 465 ms after the open. The bounds are lower only: a sleep is never
+// shorter than asked.
 #[test]
 fn replay_first_read_comes_after_the_start_waits() {
     use rtklib2_formats::timetag::{PositionSize, decode_record};
@@ -2589,10 +2586,9 @@ fn replay_first_read_comes_after_the_start_waits() {
     assert!(position(1) >= 4961, "{}", position(1));
 }
 
-// C `src/streamsvr.c` lines 703-708 and `src/stream.c` lines 726, 904, 911-917 and
-// 924: the start write is the first write of the file, so the first data, 5 s later
-// and in the next step of 3.6 s, makes the swap: `s_0000.ubx` stays empty and
-// `s_0005.ubx` has the data.
+// RTKLIB-EX source, read: the start write is the first write of the file, so the
+// first data, 5 s later and in the next step of 3.6 s, makes the swap:
+// `s_0000.ubx` stays empty and `s_0005.ubx` has the data.
 #[test]
 fn start_write_starts_the_swap_check() {
     let dir = fresh("start-write-swap");
@@ -2622,9 +2618,9 @@ fn start_write_starts_the_swap_check() {
     assert_eq!(file_count(&dir), 2);
 }
 
-// C writes the start bytes to `svr->stream+i`, not to a log (`src/streamsvr.c` lines
-// 703-708). Port writes to file and UDP client outputs; TCP input/output and
-// logs get none (the log time tag file has no record).
+// RTKLIB-EX writes the start bytes to the output streams, not to a log (source,
+// read). Port writes to file and UDP client outputs; TCP input/output and logs get
+// none (the log time tag file has no record).
 #[test]
 fn start_write_skips_logs_and_other_kinds() {
     let dir = fresh("start-write-skip");
