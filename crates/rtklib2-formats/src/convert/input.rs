@@ -2,55 +2,49 @@
 
 //! Converter input: one reader and decoder over ordered sources.
 //!
-//! C: the stream file of the converter, `gen_strfile` (`src/convrnx.c:165`),
-//! `input_strfile` (`src/convrnx.c:260`), `open_strfile` (`src/convrnx.c:306`) and
-//! `close_strfile` (`src/convrnx.c:340`), for UBX and RTCM 3. The decoder and the frame
+//! This is the stream file of the converter for UBX and RTCM 3. The decoder and the frame
 //! reader live from the first input to the last, as the raw data of C do, so the state of
 //! the decoder passes from one input to the next.
 //! Byte framing across files differs: KD-CI2 of [`crate::convert`].
 //!
-//! UBX returns one frame per call, also with no event. RTCM follows `input_rtcm3f`
-//! (`src/rtcm.c:334-350`): stop at a positive/error result, EOF or net 4096 bytes.
+//! UBX returns one frame per call, also with no event. RTCM follows the file reader of
+//! RTKLIB-EX: stop at a positive/error result, EOF or net 4096 bytes.
 //! Consumed incomplete RTCM framing survives ordinary opens and end-time stops;
 //! unread bytes are discarded at a stop. CRC recovery follows the successful
 //! within-input rewind limit of KD-RC1 in [`crate::rtcm3::Rtcm3Reader`].
 //!
 //! Known difference from C:
 //!
-//! - KD-CI1. For UBX, C sets the stream time after each message of type 1 or more
-//!   (`src/convrnx.c:283-284`). This stream sets it after a frame that gives an epoch
-//!   event, or a navigation event while the decoder had a time. The TRK frames aside,
-//!   which this library does not read (C takes epochs, navigation data and the time from
-//!   them, `src/rcv/ublox.c:722`, `837`, `1385-1387`), the two rules differ only at these
-//!   frames. C counts them and they give no event here: the UTC values of GLONASS
-//!   string 5 (KG3 of [`crate::navmsg::glonass`]); the UTC page 102 of a BeiDou
-//!   GEO satellite (KB3 of [`crate::navmsg::beidou`]); a new F/NAV ephemeris of Galileo
-//!   (KE2 of [`crate::navmsg::galileo_inav`]); an ephemeris that C gives again with the
-//!   receiver option `-EPHALL` (`src/rcv/ublox.c:861`, `985`, `1100`, `1152`), which the
-//!   converter refuses (its UBX decoder keeps default suppression); a malformed RAWX or
-//!   RXM-RAW frame that C still takes (K3 of [`crate::ubx::rawx`], KD-U6-1 of
-//!   [`crate::ubx::rxm_raw`]). They give an event here and C does not count them: an I/NAV
-//!   ephemeris of Galileo with the receiver option `-GALFNAV` (`src/rcv/ublox.c:928`);
-//!   a BeiDou record or D1 ionosphere that C loses after the page 102 of
-//!   a GEO satellite (KB3). The two times differ only from such a frame
-//!   to the next frame that sets the time on both sides, and only when a
-//!   NAV-SOL or NAV-TIMEGPS message moved the decoder time after the last such frame. A
-//!   frame that gives data on both sides sets the time on both sides, so inside one input
-//!   the time screens (`-ts`, `-te`) take the same data, for times that only go forward.
-//!   Output bytes can differ in two cases. First, an input ends while the times differ:
-//!   the next input starts the decoder with another time (`src/convrnx.c:322`), so its
-//!   SBAS messages and GLONASS records before its first epoch or NAV message get other
-//!   times (time of week of the SBAS log line, `tof` of the SBAS and GLONASS records,
-//!   and, through the screen of `convsbs` (`src/convrnx.c:1204`), the SBAS records
-//!   that the approximate position uses); with `-ts` or `-te`, whether an input is
-//!   read at all can differ too (C `mask`, `src/convrnx.c:777`, `1399`: its data and
-//!   its `log:` comment line). Second, the first time of the stream (`str->tstart`,
-//!   `src/convrnx.c:298-300`) differs, because its frame on one side is such a frame:
-//!   pass 2 starts the decoder with it (`src/convrnx.c:1357`), with the same effect on
+//! - KD-CI1. For UBX, C sets the stream time after each message of type 1 or more. This
+//!   stream sets it after a frame that gives an epoch event, or a navigation event while
+//!   the decoder had a time. The TRK frames aside, which this library does not read (C
+//!   takes epochs, navigation data and the time from them), the two rules differ only at
+//!   these frames. C counts them and they give no event here: the UTC values of GLONASS
+//!   string 5 (KG3 of [`crate::navmsg::glonass`]); the UTC page 102 of a BeiDou GEO
+//!   satellite (KB3 of [`crate::navmsg::beidou`]); a new F/NAV ephemeris of Galileo (KE2
+//!   of [`crate::navmsg::galileo_inav`]); an ephemeris that C gives again with the
+//!   receiver option `-EPHALL`, which the converter refuses (its UBX decoder keeps
+//!   default suppression); a malformed RAWX or RXM-RAW frame that C still takes (K3 of
+//!   [`crate::ubx::rawx`], KD-U6-1 of [`crate::ubx::rxm_raw`]). They give an event here
+//!   and C does not count them: an I/NAV ephemeris of Galileo with the receiver option
+//!   `-GALFNAV`; a BeiDou record or D1 ionosphere that C loses after the page 102 of a
+//!   GEO satellite (KB3). The two times differ only from such a frame to the next frame
+//!   that sets the time on both sides, and only when a NAV-SOL or NAV-TIMEGPS message
+//!   moved the decoder time after the last such frame. A frame that gives data on both
+//!   sides sets the time on both sides, so inside one input the time screens (`-ts`,
+//!   `-te`) take the same data, for times that only go forward. Output bytes can differ
+//!   in two cases. First, an input ends while the times differ: the next input starts
+//!   the decoder with another time, so its SBAS messages and GLONASS records before its
+//!   first epoch or NAV message get other times (time of week of the SBAS log line, the
+//!   time of frame of the SBAS and GLONASS records, and, through the time screen of the
+//!   SBAS messages, the SBAS records that the approximate position uses); with `-ts` or
+//!   `-te`, whether an input is read at all can differ too (its data and its `log:`
+//!   comment line). Second, the first time of the stream differs, because its frame on
+//!   one side is such a frame: pass 2 starts the decoder with it, with the same effect on
 //!   the messages before the first epoch or NAV message, and the time keywords of the
-//!   output paths take it (`src/convrnx.c:1343`). With `-ts` the stream starts at
-//!   `ts` - 1 s on both sides (`src/convrnx.c:1325`) and the first message sets the
-//!   first time the same way on both sides, so the second case needs no `-ts`.
+//!   output paths take it. With `-ts` the stream starts at `ts` - 1 s on both sides and
+//!   the first message sets the first time the same way on both sides, so the second
+//!   case needs no `-ts`.
 
 use std::io::{self, Read};
 
@@ -71,7 +65,7 @@ use crate::ubx::rawx::{CodeChoice, sig_idx};
 /// Bytes that one read of a source asks for.
 const READ_CHUNK_BYTES: usize = 1 << 16;
 
-/// Net bytes per C RTCM file call (`src/rtcm.c:341`).
+/// Net bytes per RTCM file call of RTKLIB-EX.
 const RTCM_CALL_BYTES: u64 = 4096;
 
 /// Original source coordinate at an opened input's start in pushed bytes.
@@ -86,8 +80,7 @@ fn coordinate_error() -> io::Error {
 }
 
 /// The slot of a signal in the observation record of the format: the index that the C
-/// decoder gives the signal (UBX: `sig_idx`, `src/rcv/ublox.c:284-300`). `None`: the
-/// decoder drops the signal. RTCM uses retained source slots, including holes and extras.
+/// decoder gives the signal (UBX: `sig_idx`). `None`: the decoder drops the signal. RTCM uses retained source slots, including holes and extras.
 pub(crate) fn slot(format: InputFormat, system: System, signal: &SignalObs) -> Option<usize> {
     match format {
         InputFormat::Ubx => sig_idx(system, signal.code),
@@ -122,9 +115,9 @@ pub(crate) struct InputStream<'a> {
     search_start: u64,
     frame_origin: Option<(usize, u64)>,
     last_input: Option<usize>,
-    /// The time of the stream (C `str->time`): see [`InputStream::next`]; `None` is C time 0.
+    /// The time of the stream: see [`InputStream::next`]; `None` is the time 0 of C.
     time: Option<Time>,
-    /// The first time that the stream had after a read (C `str->tstart`).
+    /// The first time that the stream had after a read.
     first_time: Option<Time>,
     station_id: Option<u16>,
 }
@@ -132,9 +125,8 @@ pub(crate) struct InputStream<'a> {
 impl<'a> InputStream<'a> {
     /// A stream with no input open and no time. The decoder takes the code choice of the
     /// receiver options (`-MULTICODE`) and the slot rule of C: one signal for each slot of
-    /// `sig_idx`, the last one, in slot order (`src/rcv/ublox.c:534-541`), and the lock state
-    /// of each slot (`src/rcv/ublox.c:503-516`), so every pass sees the codes, values and
-    /// LLI of the epochs of C (K1 of `crate::ubx::rawx`).
+    /// `sig_idx`, the last one, in slot order, and the lock state of each slot, so every
+    /// pass sees the codes, values and LLI of the epochs of C (K1 of `crate::ubx::rawx`).
     pub(crate) fn new(
         format: InputFormat,
         options: &ConvertOptions,
@@ -170,7 +162,7 @@ impl<'a> InputStream<'a> {
         })
     }
 
-    /// Sets the time of the stream (C `str->time=...`, `src/convrnx.c:1325`, `1357`).
+    /// Sets the time of the stream.
     pub(crate) fn set_time(&mut self, time: Option<Time>) {
         self.time = time;
     }
@@ -181,7 +173,7 @@ impl<'a> InputStream<'a> {
     }
 
     /// The first time that the stream had after a call of [`InputStream::next`], also a
-    /// time that was set before it (C `str->tstart`, `src/convrnx.c:298-300`).
+    /// time that was set before it.
     pub(crate) fn first_time(&self) -> Option<Time> {
         self.first_time
     }
@@ -241,8 +233,7 @@ impl<'a> InputStream<'a> {
     /// Discarded prefix is never decoded. A short prefix is an I/O error. An input that
     /// cannot be opened is an error (KD-CS1 of [`crate::convert::scan::scan`]). The decoder
     /// takes the time of the stream, when it has one, as the time of the messages until the
-    /// next epoch or NAV-SOL or NAV-TIMEGPS message with a valid time (C
-    /// `str->raw.time=str->time`, `src/convrnx.c:322`).
+    /// next epoch or NAV-SOL or NAV-TIMEGPS message with a valid time.
     pub(crate) fn open(
         &mut self,
         input: &'a dyn ConvertInput,
@@ -273,7 +264,7 @@ impl<'a> InputStream<'a> {
             match &mut self.state {
                 InputState::Ubx { decoder, .. } => decoder.set_time(time),
                 InputState::Rtcm3 { decoder, .. } => decoder.set_time(time),
-            } // src/convrnx.c:315,322
+            }
         }
         Ok(())
     }
@@ -284,8 +275,7 @@ impl<'a> InputStream<'a> {
     }
 
     /// End-time stop closes source and drops unread bytes. UBX resets framing;
-    /// RTCM retains only consumed incomplete prefix, as C keeps `nbyte`
-    /// (`src/rtcm.c:285-296`, `src/convrnx.c:1408`, `1423`). Natural EOF keeps
+    /// RTCM retains only consumed incomplete prefix, as C keeps its byte count. Natural EOF keeps
     /// partial framing; UBX follows KD-CI2 of [`crate::convert`].
     pub(crate) fn stop(&mut self) -> io::Result<()> {
         self.source = None;
@@ -327,10 +317,9 @@ impl<'a> InputStream<'a> {
     /// UBX reads the next frame and gives the events that its decoding makes (no event for a
     /// message that gives none), or `None` at the end of the input. After a frame that
     /// gives an epoch event, or a navigation event while the decoder had a time before the
-    /// frame, the time of the stream is the time of the decoder: C sets `str->time` to
-    /// `raw->time` after each message of type 1 or more (`src/convrnx.c:283-284`); a
-    /// message that waits for the first time has the C time 0 there, so it sets none
-    /// (KD-CI1, module doc). A read error is an error (KD-CS1 of
+    /// frame, the time of the stream is the time of the decoder: C sets it to the time of
+    /// its decoder after each message of type 1 or more; a message that waits for the
+    /// first time has the C time 0 there, so it sets none (KD-CI1, module doc). A read error is an error (KD-CS1 of
     /// [`crate::convert::scan::scan`]). RTCM returns at a nonzero result or the
     /// 4096-byte/EOF boundary; only positive results copy decoder time.
     pub(crate) fn next(&mut self) -> io::Result<Option<Vec<RawEvent>>> {
@@ -505,7 +494,7 @@ pub(crate) mod tests {
             .to_bytes()
     }
 
-    /// Valid 1005, station 611, remaining fields zero (`src/rtcm3.c:466-494`).
+    /// Valid 1005, station 611, remaining fields zero.
     fn station_frame() -> Vec<u8> {
         let mut payload = vec![0; 19];
         crate::navmsg::bits::set_bitu(&mut payload, 0, 12, 1005).unwrap();
@@ -684,8 +673,10 @@ pub(crate) mod tests {
 
     #[test]
     fn cross_file_crc_recovery_holds_buffer_contract_without_seek_parity() {
-        // Controlled corruption, no C failed-seek oracle. Retained prefix can
-        // precede current source; only reader recovery and bounded I/O checked.
+        // Known difference KD-RC1 of `crate::rtcm3::Rtcm3Reader` (a candidate that spans
+        // files): no claim of parity with C. Controlled corruption, no C failed-seek
+        // oracle. Retained prefix can precede current source; only reader recovery and
+        // bounded I/O checked.
         let frame = station_frame();
         let mut payload = vec![0; 400];
         payload[9..9 + frame.len()].copy_from_slice(&frame);
@@ -713,8 +704,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_stopped_input_gives_no_more_frames() {
-        // C reads one message at a time and no byte after the stop (`src/convrnx.c:1408`,
-        // `1423`): the second frame of the stopped input never reaches the next input.
+        // C reads one message at a time and no byte after the stop: the second frame of
+        // the stopped input never reaches the next input.
         let options = ConvertOptions::default();
         let first = Bytes([epoch_frame(), epoch_frame()].concat());
         let second = Bytes(Vec::new());
@@ -725,8 +716,10 @@ pub(crate) mod tests {
         stream.open(&second, 1, 0).unwrap();
         assert!(stream.next().unwrap().is_none());
 
-        // Natural EOF retains split frame: KD-CI2 of `crate::convert`. C input_ubxf
-        // does not resume a short read at old offset (src/rcv/ublox.c:1480-1489).
+        // Known difference KD-CI2 of `crate::convert`: natural EOF retains the split
+        // frame. C does not resume a short read at the old offset, so the last assert
+        // (an event from the split frame) differs from C. Expected values follow the
+        // rule of this crate.
         let frame = epoch_frame();
         let (head, tail) = frame.split_at(frame.len() / 2);
         let first = Bytes([epoch_frame(), head.to_vec()].concat());
@@ -801,6 +794,10 @@ pub(crate) mod tests {
         }
     }
 
+    /// Known difference KD-CI2 of `crate::convert`: a frame cut inside its header, body or
+    /// checksum between two inputs is kept here; C does not resume such a read, so the
+    /// asserts on the events after the cut differ from C (a cut of one byte, inside the
+    /// sync bytes, is not claimed). Expected values follow the rule of this crate.
     #[test]
     fn natural_eof_keeps_header_body_and_checksum_fragments() {
         let frame = epoch_frame();
@@ -878,7 +875,11 @@ pub(crate) mod tests {
 
     #[test]
     fn zero_event_frame_advances_suffix_without_replaying_nav_time() {
-        // NAV-TIMEGPS flags 3 set raw->time with return 0 (src/rcv/ublox.c:581-584).
+        // NAV-TIMEGPS with flags 3 sets the time of the decoder and gives no event.
+        // Known difference KD-CI2 of `crate::convert`: the epoch frame is cut after 4
+        // bytes between the inputs and is kept here; C does not resume such a read, so
+        // the event assert after the cut differs from C. Expected values follow the rule
+        // of this crate.
         let nav = Frame::new(
             NavTimeGps::CLASS,
             NavTimeGps::ID,
@@ -932,6 +933,10 @@ pub(crate) mod tests {
         (outer, (6 + inner.len()) as u64)
     }
 
+    /// Known difference KD-CI2 of `crate::convert`: the rejected frame is cut one byte
+    /// before its end between two inputs and is kept here; C does not resume such a read,
+    /// so the asserts on the events after the cut differ from C. Expected values follow
+    /// the rule of this crate.
     #[test]
     fn rejected_candidate_across_eof_keeps_search_causality() {
         let options = ConvertOptions::default();
