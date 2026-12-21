@@ -212,7 +212,9 @@ pub(crate) fn parse_satellite(id: &[u8]) -> Option<Satellite> {
 /// does not parse is [`Error::Header`]; a version outside 2.00 to `last`, and a version
 /// above [`LAST_VERSION`] and below [`FIRST_VERSION_3`] (the gap, D9), is
 /// [`Error::UnsupportedVersion`]. RTKLIB-EX has no such limits: it reads any number and
-/// keeps going with the layout that the version selects.
+/// keeps going with the layout that the version selects. For a version below 2.00
+/// (RINEX 1) that is the RINEX 2 layout: such a file is refused here (known difference
+/// D9); no claim is made on real files of that age.
 pub(crate) fn parse_version_line_up_to(
     line: &Line,
     file_type: u8,

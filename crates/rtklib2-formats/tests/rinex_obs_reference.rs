@@ -236,9 +236,8 @@ fn expect_header_error(text: &str, expected_line: usize) {
 
 // Known difference D9 of `rtklib2_formats::rinex::read_obs`: this reader reads the
 // versions 2.00 to 2.99 and 3.00 to 3.05, so the first unsupported version is 3.06;
-// RTKLIB-EX has no such limit. Version 1.00 gives the error too, a rule of rtklib2
-// (RTKLIB-EX reads any version). No C value exists; expected values follow the rule of
-// rtklib2.
+// RTKLIB-EX has no such limit. Version 1.00 gives the error too; RTKLIB-EX reads it with
+// the RINEX 2 layout. No C value exists; expected values follow the rule of rtklib2.
 #[test]
 fn version_3_gives_unsupported_version() {
     let text = [

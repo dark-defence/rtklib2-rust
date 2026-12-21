@@ -870,12 +870,18 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: stricter input check.
 - Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`;
   the readers are in `rinex/obs.rs` and `rinex/nav.rs`).
-- C place: `src/rinex.c`: function `decode_obsepoch`, lines 743 and 771; function
-  `readrnxnavb`, line 1421.
+- C place: `src/rinex.c`: function `readrnxh`, line 673 (the version is read with no
+  check); function `decode_obsh`, line 460; function `decode_obsepoch`, lines 743 and
+  771; function `readrnxnavb`, line 1421.
 - C does: C reads a RINEX 4 file, and a version above 2.99 and below 3.00 (for example
-  2.995), with the RINEX 3 layout (`ver>2.99`, `ver>=3.0`).
-- rtklib2 does: Such a file gives `Error::UnsupportedVersion`.
+  2.995), with the RINEX 3 layout (`ver>2.99`, `ver>=3.0`). A version below 2.00 (RINEX
+  1) is read with the RINEX 2 layout (`ver<=2.99`, line 743 for observations; line 1421
+  for navigation takes the RINEX 2 layout below 3.0 for GPS). Known from the sources;
+  the C program was not run on such a file.
+- rtklib2 does: Such a file gives `Error::UnsupportedVersion`. No claim is made on real
+  files of RINEX 1.
 - Effect: A valid RINEX 4 file is refused, because its layout is not the RINEX 3 layout.
+  A file of a version below 2.00 is refused.
 
 ### KD-NW3
 

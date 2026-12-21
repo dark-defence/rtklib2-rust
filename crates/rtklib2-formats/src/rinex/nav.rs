@@ -368,8 +368,8 @@ enum Decoded {
 ///   it as seconds. Those readers can spoil single-frequency positioning, because the
 ///   delay of the first record enters the group delay and the pseudorange correction. No
 ///   known delay means no delay correction here.
-/// - D9: a RINEX 4 file and a version in the gap between 2.99 and 3.00 give an error (see
-///   "Header").
+/// - D9: a RINEX 4 file, a version in the gap between 2.99 and 3.00 and a version below
+///   2.00 give an error (see "Header").
 /// - D11: see [`Navigation::new`]. On the mixed RINEX 3.04 file of one day in
 ///   `testdata/rinex` of the repository RTKLIB-EX keeps 3010 Kepler records and this
 ///   reader 3002.
