@@ -249,7 +249,7 @@ and stream server (9); NTRIP (5); Programs (5).
 - C place: `src/rinex.c`: function `decode_obsdata`, line 834.
 - C place: `src/rtklib.h`: macros `LLI_BOCTRK`, `LLI_HALFA` and `LLI_HALFS`, lines
   530-532.
-- C place: `src/rtksvr.c`: lines 713-727.
+- C place: `src/rtksvr.c`: function `rtksvrthread`, lines 713-727.
 - C place: `src/postpos.c`: function `readobsnav`, line 764.
 - C does: `detslp_ll` keeps the LLI of the epoch in the two top bits of the slip byte of
   the satellite for the rover, and in the next two bits for the base (`setbitu`, lines
@@ -264,8 +264,9 @@ and stream server (9); NTRIP (5); Programs (5).
   forward run only the stored half-cycle bit is used (line 708). A decoder record can
   carry 0x40 (the u-blox decoder sets it, `src/rcv/ublox.c` line 511); no C decoder sets
   0x80. The RINEX reader keeps only the two low bits (`src/rinex.c` line 834).
-- rtklib2 does: Reads only the bits 0 and 1 of the LLI. The saved LLI is a separate
-  field.
+- rtklib2 does: Reads only the bits 0 and 1 of the LLI of a record. The saved LLI stays
+  in the top bits of the slip byte, as in C, but only the bits 0 and 1 are ORed into
+  that byte, so a flag of a decoder never reaches the saved LLI.
 - Effect: RINEX input is equal, so the post-processing program, which reads RINEX only
   (`src/postpos.c` line 764), does not reach the case. The real-time program reaches it
   only for an epoch that is older than the last solution (`src/rtkpos.c` lines 693 and
@@ -606,7 +607,7 @@ and stream server (9); NTRIP (5); Programs (5).
   `convbin` with `strcpy` of the value of `-ro` into `rcvopt` (`convbin.c`, line 472)
   and of the receiver option into the RTCM option (`convrnx.c`, line 190), and `str2str`
   with `sprintf(conv->rtcm.opt,"-EPHALL %s",opt)` (line 114). The other unbounded copies
-  of `convbin` are the row KD-CB1.
+  of option texts in `convbin` are the row KD-CB1.
 - rtklib2 does: Reads the text word by word. A word that C ignores or reads in part
   gives `Error::ReceiverOption` with the word. A text of any length is read.
 - Effect: A text of 256 bytes or more in `convbin`, and of 248 bytes or more in
@@ -1077,28 +1078,39 @@ and stream server (9); NTRIP (5); Programs (5).
 - Kind: undefined behaviour, crash or hang.
 - Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `app/consapp/convbin/convbin.c`: function `printhelp`, lines 178-183;
-  function `setglofcn`, lines 347-348, 365; function `cmdopts`, lines 481, 484, 487,
-  490-493, 497-500, 504-507, 511, 518, 562, 565-572, 581, 599, 601.
-- C place: `src/rtklib.h`: fields `marker`, `markerno`, `markertype`, `name`, `rec` and
-  `ant` of type `rnxopt_t`, lines 1162-1167.
+  function `convbin`, lines 197-198, 203, 211-299; function `setmask`, lines 323, 326;
+  function `setglofcn`, lines 347-348, 365; function `cmdopts`, lines 431, 475, 478,
+  481, 484, 487, 490-493, 497-500, 504-507, 511, 518, 562, 565-572, 581, 593, 599, 601.
+- C place: `src/rinex.c`: function `rnxcomment`, lines 1714, 1717.
+- C place: `src/rtklib.h`: field `staid` of type `rnxopt_t`, line 1159; fields `marker`,
+  `markerno`, `markertype`, `name`, `rec` and `ant`, lines 1162-1167.
 - C does: C reads numbers with `atof`, `atoi` or `sscanf` and takes the leading part or
   0. It accepts a version number of any value, ignores an unknown satellite of `-x` or
   system of `-y`, takes the last of several input files, and prints the help and exits 0
   for an unknown option or an option with no value. C cuts `--glofcn` at 1023 bytes. The
-  defect: the texts of `-hm`, `-hn`, `-ht`, `-ho`, `-hr`, `-ha`, `-hp` and `-hd` are
-  copied with `strcpy` into fields of 32 or 64 bytes and into a buffer of 1024 bytes
-  with no length check, so a longer text overflows them. The copy of the receiver option
-  text (line 472) is the row KD-RC7.
+  defects: C copies option texts with `strcpy`, `strcat` or `sprintf` and no length
+  check, so a longer text overflows its buffer: `-c` into a field of 32 bytes; `-hm`,
+  `-hn` and `-ht` into fields of 64, 32 and 32 bytes; `-ho`, `-hr`, `-ha`, `-hp` and
+  `-hd` into a buffer of 256 bytes (line 431) and their parts into fields of 32 bytes;
+  `-mask` and `-nomask` into a buffer of 1024 bytes (line 326); the input file name, the
+  output names of `-o` to `-s` and the folder of `-d` into buffers of 1024 bytes (lines
+  197-198, 203-299). C also passes the text of `-hc` to `rnxcomment` as its `printf`
+  format (line 478; `src/rinex.c` line 1717): a `%` in the text other than `%%` has no
+  defined result, and `%%` writes one `%`. The copy of the receiver option text (line
+  472) is the row KD-RC7.
 - rtklib2 does: An option error stops the program with exit code 2 and a message before
   any file is read or written. This holds for an unknown option, an option with no
   value, a value that is not a number, `-f 0`, a version other than 2.10 to 2.12 and
   3.00 to 3.05, an unknown satellite or system, a bad `-mask` token, too many comments,
   a second input file, an unknown receiver option word, the C options that the program
   does not have (`-ot`, `-ol`, `-trace`), and a format other than `ubx` or `rtcm3`.
-  Texts have no length limit.
-- Effect: A wrong command line is refused. A text of any length is read. A number that
-  does not fit a C `int` has no defined result in C (`sscanf` with `%d` in `--glofcn`,
-  line 365); it is invalid here.
+  Every option text is read whole: there is no fixed-size buffer. The text of `-hc` is
+  written as it is.
+- Effect: A wrong command line is refused. A text of any length is read. A comment of
+  `-hc` with no `%` gives the header of C. A comment with `%` is written as typed, so
+  `%%` stays two characters where C writes one. A number that does not fit a C `int` has
+  no defined result in C (`atoi` of `-f` and `-trace`, lines 475 and 593, or `sscanf`
+  with `%d` in `--glofcn`, line 365); it is invalid here.
 
 ### KD-CL4
 
