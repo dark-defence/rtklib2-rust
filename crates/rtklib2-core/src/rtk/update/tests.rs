@@ -171,7 +171,7 @@ fn a_mean_variance_above_the_limit_resets_the_position() {
     }
 }
 
-/// With `var<thresar[1]` the acceleration term `a=SQR(tt)/2` is used;
+/// With `var` below the limit the acceleration term `a=tt*tt/2` is used;
 /// `x'=((1*x)+tt*v)+a*acc`. Position 4e6, velocity 1, acceleration 0.5 and `tt=30` give
 /// 4000000+30+450*0.5 = 4000255; with `var` equal to the limit (0.25) the term is not
 /// used (`<`): 4000030; with `tt=-30` the term is -450 and `F[i,i+3]` is -30:
@@ -519,8 +519,8 @@ impl Setup {
 }
 
 /// The first call starts a bias per satellite and frequency with
-/// `bias=cp-pr*freqi/CLIGHT` (cycles) and the variance `SQR(std[0])`; `lock` becomes
-/// `-minlock`. A missing phase or pseudorange on either side, or a slot without a
+/// `bias=cp-pr*freqi/CLIGHT` (cycles) and the variance `bias_std` squared; `lock` becomes
+/// `-min_lock`. A missing phase or pseudorange on either side, or a slot without a
 /// code, gives no bias.
 #[test]
 fn a_new_bias_has_the_estimate_and_the_start_variance() {
@@ -558,9 +558,9 @@ fn a_new_bias_has_the_estimate_and_the_start_variance() {
     assert_eq!(s.tracks.calls(), 1);
 }
 
-/// Only the bits 0-1 of `slip` are cleared for `k<nf` and the satellites
-/// of the epoch; the noise `prn[0]^2*|tt|` is added also to a key without a value (here
-/// no bias can be estimated); a slot above `nf` and a satellite that is not common stay.
+/// Only the bits 0-1 of `slip` are cleared for the slots below the state frequencies and the satellites
+/// of the epoch; the noise `bias_noise^2*|tt|` is added also to a key without a value (here
+/// no bias can be estimated); a slot above them and a satellite that is not common stay.
 #[test]
 fn the_slip_bits_are_cleared_and_the_noise_is_added_to_a_key_without_value() {
     let mut s = Setup::new();
@@ -594,7 +594,7 @@ fn the_slip_bits_are_cleared_and_the_noise_is_added_to_a_key_without_value() {
 
 /// A satellite that is not common for `max_outage+1` calls loses its bias: the
 /// state is removed, one `OutageReset` with the count `max_outage+1` is pushed for each
-/// frequency, the counter is 0 and `lock` is `-minlock`. Before that the bias stays.
+/// frequency, the counter is 0 and `lock` is `-min_lock`. Before that the bias stays.
 #[test]
 fn an_outage_removes_a_held_bias() {
     let mut s = Setup::new();
@@ -604,7 +604,7 @@ fn an_outage_removes_a_held_bias() {
     assert!(s.states.contains(s.key(0, 1)) && s.states.contains(s.key(1, 1)));
     // the engine sets the outage counter to 0 for a satellite that was used
     s.track(1).outage = [0; 4];
-    // a lock count that only the reset can change to `-minlock`
+    // a lock count that only the reset can change to `-min_lock`
     s.track(1).lock = [11; 4];
     s.call(30.0, &[]);
     s.call(30.0, &[]);
@@ -625,7 +625,7 @@ fn an_outage_removes_a_held_bias() {
 }
 
 /// A satellite that has no track is made as RTKLIB-EX has it: after `N` calls its
-/// counter is `N` before the call (`N+1` after it), and `lock` is `-minlock` when the
+/// counter is `N` before the call (`N+1` after it), and `lock` is `-min_lock` when the
 /// counter is above `max_outage`.
 #[test]
 fn a_satellite_first_seen_after_n_calls_has_the_counter_n() {
@@ -652,7 +652,7 @@ fn a_satellite_first_seen_after_n_calls_has_the_counter_n() {
 }
 
 /// After a slip the value is 0.0 and the variance stays (old variance plus the
-/// noise); the reject count is 0 and `lock` is `-minlock`. A bias is not started again
+/// noise); the reject count is 0 and `lock` is `-min_lock`. A bias is not started again
 /// without a pseudorange. With 2 rejects the reset is the same, with 1 there is none.
 #[test]
 fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
@@ -694,7 +694,7 @@ fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
 }
 
 /// After a slip with a valid pseudorange the bias is started again with the
-/// new estimate and the variance `SQR(std[0])` (the old variance is cleared by the start).
+/// new estimate and the variance `bias_std` squared (the old variance is cleared by the start).
 #[test]
 fn a_bias_is_started_again_after_a_slip_with_a_valid_code() {
     let mut s = Setup::new();
@@ -774,7 +774,7 @@ fn update_states_sets_the_position_and_the_biases_only() {
 
 /// With an estimated troposphere `update_states` runs the position update, then the
 /// troposphere update (both zenith wet delays start with `INIT_ZWD` 0.15, with
-/// `SQR(std[2])`; the gradients with `EstimateGradient`), then the bias update; with
+/// the square of the start deviation; the gradients with `EstimateGradient`), then the bias update; with
 /// `Model` no troposphere key is held.
 #[test]
 fn update_states_starts_the_troposphere_only_with_an_estimate() {
@@ -826,7 +826,7 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
 
 /// With `Estimate` the first call of `update_states` runs the position update, then the
 /// ionosphere update: the common satellite gets the value 1E-6 and the variance
-/// `SQR(std[1]*bl/1E4)`, `bl` being the norm of the position after the position update
+/// the square of `std*bl/1E4`, `bl` being the norm of the position after the position update
 /// minus the base position; then the bias update. The keys are in the index order. With
 /// `Off` no ionosphere key is held.
 #[test]
@@ -920,7 +920,7 @@ fn close_to_start_variance(got: f64, freq2: f64) -> bool {
 }
 
 /// With the ionosphere-free combination one call starts one bias per satellite, in slot
-/// 0, with the bias in m of both slots and the variance `SQR(std[0])` with `std[0]` in m
+/// 0, with the bias in m of both slots and the variance `bias_std` squared with `bias_std` in m
 /// (30 cycles times the length of one cycle); only the outage counter of slot 0 grows.
 #[test]
 fn update_biases_starts_the_ionosphere_free_bias_in_metres() {

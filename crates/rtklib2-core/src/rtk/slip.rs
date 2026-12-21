@@ -52,7 +52,7 @@ const LLI_READ_MASK: u8 = LLI_SLIP | LLI_HALFC;
 const SAVED_LLI_SHIFT_ROVER: u32 = 6;
 /// Shift of the saved LLI of the base in `slip`: the bits 5-4.
 const SAVED_LLI_SHIFT_BASE: u32 = 4;
-/// An outlier of the Doppler test has `|dopdif|` of at least this factor times the
+/// An outlier of the Doppler test has a Doppler difference of at least this factor times the
 /// threshold; it does not enter the mean.
 const DOPPLER_OUTLIER_FACTOR: f64 = 3.0;
 
@@ -508,7 +508,7 @@ pub(super) fn detect_doppler(
     let Some(threshold) = options.slip_threshold_doppler.filter(|t| *t > 0.0) else {
         return;
     };
-    // `dopdif` and the time interval start at 0; a value 0.0 is "no value"
+    // the Doppler differences and the time intervals start at 0; a value 0.0 is "no value"
     let mut dopdif = alloc::vec![[0.0_f64; MAX_FREQUENCIES]; index.len()];
     let mut interval = alloc::vec![[0.0_f64; MAX_FREQUENCIES]; index.len()];
     let mut mean_dop = 0.0;
@@ -535,7 +535,7 @@ pub(super) fn detect_doppler(
             if tts[f].abs() < DTTOL {
                 continue;
             }
-            // the order of the operations: (L-ph)/tt - (-D)
+            // the order of the operations: (phase - saved phase)/tt - (-Doppler)
             let dph = (phase - saved_phase) / tts[f];
             let dpt = -doppler;
             dif[f] = dph - dpt;
