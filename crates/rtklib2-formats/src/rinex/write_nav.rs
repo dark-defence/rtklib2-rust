@@ -12,8 +12,8 @@
 //! records. Routing of records to files belongs to the converter.
 //!
 //! Return value `Ok(true)`: text written. `Ok(false)`: nothing written (system not in
-//! `systems`, version gate of a record or of a header).
-//! [`Error::TextWrite`]: sink failed; text written before failure stays in `out`.
+//! `systems`, version gate of a record or of a header). [`Error::TextWrite`]: sink failed;
+//! text written before failure stays in `out`.
 //!
 //! The number text uses a base-10 logarithm and a power function. Exception to the core and
 //! alloc rule of this crate: `nav_number` calls std `f64::log10`, `f64::powf` and
@@ -625,11 +625,11 @@ pub fn write_ephemeris(
 /// version 3 the mixed and the GLONASS kind), then `Ok(false)` with nothing written when
 /// GLONASS is not in [`NavHeader::systems`]. Time of ephemeris and of frame are written in
 /// UTC; version 2 writes the frame time of the day. From 3.05 a fifth line has flags,
-/// `dtaun`, accuracy and extended health. Absent flags and accuracy
-/// stay 0. Absent `dtaun` uses standard unknown marker `.999999999999D+09` (known
-/// difference KD-GL1 of [`super::read_nav`]). Known zero stays zero. Older readers,
-/// including RTKLIB-EX 2.5.1 at commit 62d4677, can treat this marker as seconds and
-/// spoil single-frequency positioning.
+/// `dtaun`, accuracy and extended health. Absent flags and accuracy stay 0. Absent
+/// `dtaun` uses standard unknown marker `.999999999999D+09` (known difference KD-GL1 of
+/// [`super::read_nav`]). Known zero stays zero. Older readers, including RTKLIB-EX 2.5.1
+/// at commit 62d4677, can treat this marker as seconds and spoil single-frequency
+/// positioning.
 ///
 /// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, RTKLIB-EX
 /// divides toward zero; they differ only before 1970 (calendar) and before 1980-01-06

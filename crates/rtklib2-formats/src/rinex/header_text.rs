@@ -101,8 +101,8 @@ pub(crate) fn write_content_line(out: &mut impl Write, content: &str, label: &st
     write_label(out, label)
 }
 
-/// Writes line `RINEX VERSION / TYPE`: version `%9.2f`, 11 blanks, `file_type` and
-/// `system` of 20 chars each. Version 301 gives `3.01`.
+/// Writes line `RINEX VERSION / TYPE`: version of width 9 with 2 decimals, 11 blanks,
+/// `file_type` and `system` of 20 chars each. Version 301 gives `3.01`.
 pub(crate) fn write_version_line(
     out: &mut impl Write,
     version: u16,

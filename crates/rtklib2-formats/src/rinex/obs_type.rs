@@ -4,8 +4,10 @@
 //!
 //! A type is a kind (`C`, `L`, `D`, `S`) and a signal. RTKLIB-EX keeps the type as text,
 //! and its writer writes no field for a text with a first letter other than `C`, `P`,
-//! `L`, `D` and `S`. Here a type that the writer cannot write cannot be built (known
-//! difference KD-O3 of [`write_obs`](super::write_obs)).
+//! `L`, `D` and `S`.
+//!
+//! Known difference KD-O3 of [`write_obs`](super::write_obs): here a type that the writer
+//! cannot write cannot be built.
 //!
 //! * [`ObservationType`]: RINEX 3 type, kind and RINEX 3.04 code (`C1C`).
 //! * [`ObservationTypeV2`]: RINEX 2 name (`C1`, `P2`, `LA`). A name is no pair of kind
@@ -36,7 +38,8 @@ pub enum ObservationKind {
 }
 
 impl ObservationKind {
-    /// The kinds in the order of the types of a header: pseudorange, phase, Doppler, strength.
+    /// The kinds in the order of the types of a header: pseudorange, phase, Doppler,
+    /// strength.
     pub(crate) const ALL: [ObservationKind; 4] = [
         ObservationKind::Pseudorange,
         ObservationKind::Phase,

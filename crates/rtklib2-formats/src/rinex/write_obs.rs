@@ -766,11 +766,11 @@ fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), 
 
 /// Writes header of RINEX observation file.
 ///
-/// Version gates: `MARKER TYPE` from 3.00, `SYS / PHASE SHIFT` from 3.01, two GLONASS lines from 3.02.
-/// Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too): [`Error::UnsupportedVersion`].
-/// Type lists that do not fit version: [`Error::ObsTypes`]. Both write nothing.
-/// [`Error::TextWrite`]: sink failed; text before failure stays in `out`. Known
-/// differences: module doc (KD-O1 to KD-O8).
+/// Version gates: `MARKER TYPE` from 3.00, `SYS / PHASE SHIFT` from 3.01, two GLONASS
+/// lines from 3.02. Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too):
+/// [`Error::UnsupportedVersion`]. Type lists that do not fit version:
+/// [`Error::ObsTypes`]. Both write nothing. [`Error::TextWrite`]: sink failed; text before
+/// failure stays in `out`. Known differences: module doc (KD-O1 to KD-O8).
 ///
 /// Known difference K4: [`Time::to_calendar`] floors, RTKLIB-EX divides toward zero; differ
 /// only before 1970 (two time lines).

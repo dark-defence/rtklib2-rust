@@ -250,8 +250,7 @@ enum Decoded {
 /// [`Navigation::insert_sbas`], which sort them and remove duplicates by their own rule; this
 /// is the known difference D11 from the duplicate removal of RTKLIB-EX. The reader itself
 /// does neither. For several files read them one after the other and join the results with
-/// [`Navigation::merge`] in the order of the files (the example
-/// below).
+/// [`Navigation::merge`] in the order of the files (the example below).
 ///
 /// # Header
 ///
@@ -291,12 +290,12 @@ enum Decoded {
 /// values of 19 columns, and lines of 4 values of 19 columns from the column of `toc` (the
 /// exponent letter may be `D`). A Kepler record (GPS, Galileo, BeiDou, QZSS, NavIC) has 7
 /// lines of 4 values after the first line (31 values), a GLONASS record 3 lines (15
-/// values) and, for RINEX 3.05, 4 lines (19 values), an SBAS record 3 lines. A value that is blank, or that
-/// starts at or after the end of its line, is 0.0 (RINEX leaves spare fields and the last
-/// values blank, so a missing fit interval is 0.0). RTKLIB-EX agrees for a blank value
-/// inside the line and for a value that starts exactly at the end of the line; it differs
-/// for a value that starts behind the end of the line (known difference K7, below). Lines
-/// that are blank between records are skipped.
+/// values) and, for RINEX 3.05, 4 lines (19 values), an SBAS record 3 lines. A value that
+/// is blank, or that starts at or after the end of its line, is 0.0 (RINEX leaves spare
+/// fields and the last values blank, so a missing fit interval is 0.0). RTKLIB-EX agrees
+/// for a blank value inside the line and for a value that starts exactly at the end of
+/// the line; it differs for a value that starts behind the end of the line (known
+/// difference K7, below). Lines that are blank between records are skipped.
 ///
 /// The system of a record is the one of its satellite (RINEX 3), or the one of the file
 /// (RINEX 2). In a RINEX 3 file a record whose satellite is not known is read over with
@@ -308,9 +307,8 @@ enum Decoded {
 /// QZSS satellites with the PRN 193 to 197, which are `J01` to `J05`.
 ///
 /// SBAS records (RINEX 3 `S` satellites, RINEX 2 `H` files and RINEX 2 `N` files with the
-/// system letter `S`) are kept. In a RINEX 2 file the SBAS PRN is
-/// the PRN of the record plus 100; a record whose PRN gives no SBAS satellite (120 to 158)
-/// is read over.
+/// system letter `S`) are kept. In a RINEX 2 file the SBAS PRN is the PRN of the record
+/// plus 100; a record whose PRN gives no SBAS satellite (120 to 158) is read over.
 ///
 /// The values become the fields of [`Ephemeris`] as the RTKLIB-EX decoder makes them. The
 /// same value has a different meaning for each system:
@@ -388,11 +386,11 @@ enum Decoded {
 ///     `code` and `flag` of a Kepler record, the channel, the age and the integer values
 ///     of a GLONASS record outside the range of `i32`, a negative or too large `svh`, and
 ///     a time (of week or of day) of more than 1e9 s in absolute value (exactly 1e9 s is
-///     accepted). RTKLIB-EX casts a double that is out of range to a
-///     32-bit integer, which is undefined behavior, stores a negative `svh` as it is, and
-///     replaces such a time by 0.0. This reader does not clamp or wrap a value of the file.
-///     Only the values that a system uses are checked: for Galileo value 26 is a group
-///     delay and is not an integer.
+///     accepted). RTKLIB-EX casts a double that is out of range to a 32-bit integer, which
+///     is undefined behavior, stores a negative `svh` as it is, and replaces such a time by
+///     0.0. This reader does not clamp or wrap a value of the file. Only the values that a
+///     system uses are checked: for Galileo value 26 is a group delay and is not an
+///     integer.
 ///   - A file that ends inside a record gives [`Error::Record`] with the line number of
 ///     the first line of the record, also for a record that is read over. RTKLIB-EX drops
 ///     that record without a message.

@@ -181,8 +181,8 @@ pub struct RinexObs {
     /// not a RINEX 3.04 code, or a RINEX 2 name that RTKLIB-EX does not convert for the
     /// system (no RINEX 2 name of NavIC). A value counts when its field holds a number
     /// that is not 0 (0 is no value). Only records of a known satellite in epochs with the
-    /// flag 0, 1 or 6 count. A record of a system with no type list in a RINEX 3 header has no
-    /// column and does not count.
+    /// flag 0, 1 or 6 count. A record of a system with no type list in a RINEX 3 header has
+    /// no column and does not count.
     pub unread_values: usize,
 }
 
@@ -233,9 +233,9 @@ pub struct RinexObs {
 /// the codes first have a non-empty field in the record. The reader keeps every code.
 /// Which code a user takes for a frequency index is decided by [`ObsEpoch::code_selection`]
 /// (see "Code selection"). The names of RINEX 2 are converted to RINEX 3 codes for the
-/// system of the satellite (for example `C1` is `1C` and `P2` is `2W` for GPS). A pseudorange,
-/// phase, Doppler and strength of one code are in one signal. When two types of one
-/// kind give the same code (for example `C2` and `P2` of a version 2.12 file, both
+/// system of the satellite (for example `C1` is `1C` and `P2` is `2W` for GPS). A
+/// pseudorange, phase, Doppler and strength of one code are in one signal. When two types
+/// of one kind give the same code (for example `C2` and `P2` of a version 2.12 file, both
 /// `2W`), the last non-empty value wins; for a pseudorange in a file of version 2.11 or
 /// lower the first non-empty value wins, the value of the primary slot of RTKLIB-EX. A
 /// value that is blank or 0.0 is `None`, so the choice of [`SatObs::best_pseudorange`]
