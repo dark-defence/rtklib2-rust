@@ -519,7 +519,7 @@ impl Setup {
 }
 
 /// The first call starts a bias per satellite and frequency with
-/// `bias=cp-pr*freqi/CLIGHT` (cycles) and the variance `bias_std` squared; `lock` becomes
+/// `phase - pseudorange*freq/CLIGHT` (cycles) and the variance `bias_std` squared; `lock` becomes
 /// `-min_lock`. A missing phase or pseudorange on either side, or a slot without a
 /// code, gives no bias.
 #[test]
@@ -826,7 +826,7 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
 }
 
 /// With `Estimate` the first call of `update_states` runs the position update, then the
-/// ionosphere update: the common satellite gets the value 1E-6 and the variance the
+/// ionosphere update: the common satellite gets the value 1E-6 and the variance is the
 /// square of `std*bl/1E4`, `bl` being the norm of the position after the position update
 /// minus the base position; then the bias update. The keys are in the index order. With
 /// `Off` no ionosphere key is held.
