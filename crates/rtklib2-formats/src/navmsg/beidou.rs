@@ -183,8 +183,8 @@ const GEO_FIRST_HIGH_PRN: u8 = 59;
 ///
 /// The same rule is in `rtklib2_core::sat::Satellite::is_beidou_geo`.
 ///
-/// The decoder cannot see a PRN above 50, because the PRN range of BeiDou stops there; the
-/// upper rule is here for the day that range changes.
+/// The decoder cannot see a PRN above 50, because the BeiDou PRN range of the library
+/// (`Satellite::new`) stops there; the upper rule is here for the day that range changes.
 pub(crate) fn is_geo(prn: u8) -> bool {
     prn <= GEO_LAST_LOW_PRN || prn >= GEO_FIRST_HIGH_PRN
 }
@@ -327,7 +327,7 @@ const D2_I0: [Part; 4] = [
     (D2_P8, 46, 6),
     (D2_P8, 60, 5),
 ];
-/// `OMGd`: page 8 and page 9.
+/// `omgd`: page 8 and page 9.
 const D2_OMGD: [Part; 3] = [(D2_P8, 109, 3), (D2_P8, 120, 16), (D2_P9, 46, 5)];
 /// `omg`: page 9 and page 10.
 const D2_OMG: [Part; 3] = [(D2_P9, 99, 13), (D2_P9, 120, 14), (D2_P10, 46, 5)];
@@ -442,7 +442,8 @@ fn assemble(fields: &Fields, satellite: Satellite) -> Option<Ephemeris> {
     }
     let toc_s = fields.toc_raw * TOC_TOE_UNIT_S;
     let toes = f64::from(fields.toe_raw * TOC_TOE_UNIT_S);
-    // `toc` is a whole number of seconds, so the integer division is exact.
+    // `toc` is a whole number of seconds, so the integer division gives the whole steps
+    // of 720 s.
     let iode = i32::try_from(toc_s / IODE_STEP_S % IODE_MODULUS).ok()?;
     // `ttr` from the week of the message, then the week of `toe`.
     let week = i32::try_from(fields.week).ok()?;

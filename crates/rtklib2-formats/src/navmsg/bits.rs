@@ -17,7 +17,7 @@
 //! give `None` when the field is not completely inside the buffer or is wider than 32
 //! bits.
 
-/// Widest field in bits.
+/// Widest field in bits: 32, RTKLIB-EX value.
 pub(crate) const MAX_FIELD_BITS: usize = 32;
 
 /// Number of bits of a byte.
@@ -255,7 +255,6 @@ pub(crate) const P2P14: f64 = 16384.0;
 /// `65536.0`, exact.
 pub(crate) const P2P16: f64 = 65536.0;
 
-// RTKLIB-EX value.
 /// Half a week (s): 302400.0.
 const HALF_WEEK_S: f64 = 302400.0;
 
@@ -515,10 +514,12 @@ pub(crate) mod test_support {
 mod tests {
     use super::*;
 
+    // The rules of the field readers and writers and of `week_of_toe` come from the
+    // RTKLIB-EX source (read). The CRC tests take their values from the CRC catalogue or
+    // from the Galileo OS SIS ICD, as each test says.
+
     /// The buffer of all tests. Its bits are written out, so that the expected values
-    /// come from the patterns and not from the code under test. The rules of the field
-    /// readers and writers come from the RTKLIB-EX source (read); the two CRC tests name
-    /// their own source in their names:
+    /// come from the patterns and not from the code under test:
     ///
     /// ```text
     /// byte 0: 1000 0001   byte 1: 0111 1110   byte 2: 1111 1111   byte 3: 0000 0000
@@ -697,6 +698,9 @@ mod tests {
         );
     }
 
+    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer;
+    /// for a field outside the buffer the expected value follows the rule of rtklib2:
+    /// `None`.
     #[test]
     fn zero_width_and_bad_ranges() {
         assert_eq!(get_bitu(&BUFF, 0, 0), Some(0));
@@ -764,6 +768,9 @@ mod tests {
         assert!(get_bitg(&BUFF12, 7, 9).unwrap().is_sign_positive());
     }
 
+    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer;
+    /// for a field outside the buffer the expected value follows the rule of rtklib2:
+    /// `None`.
     #[test]
     fn sign_magnitude_bad_ranges() {
         assert_eq!(get_bitg(&BUFF, 0, 0), None);
@@ -802,6 +809,8 @@ mod tests {
     /// lies `ulp` steps of `f64` from 2^n. The steps are worked out from the texts (IEEE 754
     /// parse of the text against 2^n): a test with the power of two in place of the literal
     /// fails for 2^-32, 2^-33, 2^-34, 2^-39, 2^-40, 2^-43, 2^-46, 2^-55, 2^-59 and 2^-66.
+    ///
+    /// Source: the decimal texts of RTKLIB-EX.
     #[test]
     fn scale_constants_are_the_c_text() {
         use super::test_support::{C_P2_66_RCVRAW, C_P2_66_RTCM3, c_scale, two};
@@ -953,6 +962,10 @@ mod tests {
     }
 
     /// A part outside the buffer gives `None`; no part gives 0.
+    ///
+    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer;
+    /// for a field outside the buffer the expected value follows the rule of rtklib2:
+    /// `None`.
     #[test]
     fn bad_parts_and_no_part() {
         // the end of the buffer is bit 80
@@ -994,8 +1007,8 @@ mod tests {
         assert_ne!(crc24q(&framed), 0);
     }
 
-    /// Zero bytes before the data do not change the CRC (start value 0): the 4 pad bits of
-    /// a Galileo I/NAV page change nothing.
+    /// Zero bytes before the data do not change the CRC (start value 0): the 4 zero bits
+    /// at the start of the CRC buffer of the Galileo I/NAV decoder change nothing.
     #[test]
     fn crc24q_ignores_zero_bytes_before_the_data() {
         let mut padded = vec![0_u8; 3];

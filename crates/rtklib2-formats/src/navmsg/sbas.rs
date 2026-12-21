@@ -6,8 +6,8 @@
 //! [`SbasMessage::from_words`] makes it from the 8 words of a receiver, with the CRC test.
 //! The UBX decoder of RXM-SFRBX makes the message in `ubx::sfrbx`. [`SbasNav`] makes the
 //! SBAS ephemeris records from the messages of type 9 and keeps the records of the
-//! decoder. The other message types (the corrections) give nothing. The module uses only
-//! `core` and `alloc` items.
+//! decoder. The other message types (the corrections) give nothing. The layout and the
+//! rules are those of the RTKLIB-EX source. The module uses only `core` and `alloc` items.
 
 use super::bits;
 use crate::DTTOL;
@@ -157,7 +157,8 @@ impl SbasMessage {
     }
 
     /// Writes the line of the message in the SBAS message log: week, time of week, PRN and
-    /// message type, then the 29 bytes in hex, and a line end.
+    /// message type, then the 29 bytes in hex, and a line end. The line is the one of the
+    /// SBAS log of RTKLIB-EX (`convbin -s`).
     ///
     /// # Errors
     ///
@@ -229,7 +230,8 @@ impl SbasNav {
     /// here) or of a PRN with no satellite gives `None`. A hand-built message with a time
     /// of week far outside a week: the sum `tow + t` saturates where RTKLIB-EX overflows
     /// its 32-bit signed integer, and a time of week above 1E9 in size gives `None` here,
-    /// where RTKLIB-EX sets the time to 0 and keeps a record at the start of the week.
+    /// where RTKLIB-EX sets the time of week to 0 and keeps a record at the start of the
+    /// week.
     pub fn push(&mut self, message: &SbasMessage) -> Option<SbasEphemeris> {
         if message.week == 0 || message.message_type() != TYPE_GEO_NAV {
             return None;
@@ -248,7 +250,8 @@ impl SbasNav {
 
     /// The records in the order of the RTKLIB-EX array: the current records of the PRN 120
     /// to 158, then the previous ones. A PRN with no record is left out: the RTKLIB-EX
-    /// record is all zero there, its satellite is 0, and the satellite selection skips it.
+    /// record is all zero there, its satellite is 0, and the RTKLIB-EX selection of an
+    /// SBAS ephemeris skips it.
     pub fn records(&self) -> impl Iterator<Item = &SbasEphemeris> + '_ {
         self.current.iter().chain(&self.previous).flatten()
     }

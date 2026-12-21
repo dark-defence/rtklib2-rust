@@ -7,16 +7,16 @@ use crate::navmsg::bits::test_support::{
 // source (read), as a row, a bit position and a width for each part of each field, and
 // from the packing of the ten words of 30 bits. It uses no constant of the decoder. Layout
 // from the RTKLIB-EX source only: the BeiDou interface control document was not read (see
-// the module documentation). The rules of the decoder (the checks of the rows, the
-// buffers, when a record is new) also come from the RTKLIB-EX source (read), unless a test
-// names another source.
+// the module documentation). The rules and formulas of the decoder (the checks of the
+// rows, the buffers, when a record is new, `iode`, the group delay, the GEO rule by PRN)
+// also come from the RTKLIB-EX source (read), unless a test names another source.
 //
 // The expected values of a record are the chosen integers times the decimal literal of
-// the scale in RTKLIB-EX, times the pi of `SC2RAD` for a semi-circle, in the same order;
-// the group delays are the integer times 0.1 times 1E-9. The times are worked out by hand
-// below.
+// the scale in RTKLIB-EX, times the pi of `SC2RAD` for a semi-circle, in the order of
+// RTKLIB-EX; the group delays are the integer times 0.1 times 1E-9. The times are worked
+// out by hand below.
 //
-// The integers of the record A are bit patterns (see `D1_TABLE` and `D2_TABLE`). Every
+// The integers of the record A are bit patterns (see `d1_raw` and `d2_raw`). Every
 // signed field has its sign bit set, every unsigned field its top bit, every part of a
 // split field is non-zero and parts of equal width have other values. The record B has
 // the complement of every pattern: the sign and the top bit are clear and the parts have
@@ -26,7 +26,7 @@ use crate::navmsg::bits::test_support::{
 /// of 7 per week.
 const GPS_WEEK_OF_BDT_ORIGIN: i32 = 1356;
 
-/// BDT is 14 s behind GPS time.
+/// BDT is 14 s behind GPS time (RTKLIB-EX value).
 const GPS_MINUS_BDT_S: f64 = 14.0;
 
 /// The time of a BDT week and time of week, by hand, as the GPS time of the record.
@@ -854,6 +854,10 @@ fn polluter_d1(number: i64) -> [u32; 10] {
 /// 1 and 2 gives `None` until the next subframe 3; ids 4 and 5 give `None` and change no
 /// row; ids 0, 6 and 7 give `None` and change no row (the frames hold the content of the
 /// record B in the place of subframe 2, so a stored frame would show).
+///
+/// Known difference KB4 of the module documentation of `beidou`: RTKLIB-EX returns an
+/// error for a subframe id outside 1 to 5; the expected values follow the rule of
+/// rtklib2: `None`.
 #[test]
 fn d1_buffer_and_trigger() {
     let raw = d1_raw(Variant::A);
@@ -940,6 +944,8 @@ fn d2_buffer_and_trigger() {
 }
 
 /// Existing D1/D2 builders supply source-defined rows. No RF occurrence claim.
+///
+/// Source: the documented behaviour of this crate (the flag for all ephemerides).
 #[test]
 fn all_ephemerides_beidou() {
     use crate::raw::RawEvent;
@@ -1277,8 +1283,8 @@ fn d1_subframe5_page_10_gives_the_ionosphere() {
 /// D1 rule.
 #[test]
 fn beidou_geo_rule_by_prn() {
-    // PRNs 5 and 59 yes, 6 and 58 no. The decoder cannot reach PRN 59
-    // (the BeiDou PRN range stops at 50), so the rule is tested alone.
+    // PRNs 5 and 59 yes, 6 and 58 no. The decoder cannot reach PRN 59 (the BeiDou PRN
+    // range of the library stops at 50), so the rule is tested alone.
     assert!(is_geo(5));
     assert!(is_geo(59));
     assert!(is_geo(63));
