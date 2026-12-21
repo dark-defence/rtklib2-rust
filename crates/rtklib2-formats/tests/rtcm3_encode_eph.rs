@@ -30,17 +30,16 @@ const LABEL_COLUMN: usize = 60;
 /// Records of the file: GPS 185, GLONASS 450, Galileo 2230, BeiDou 458, QZSS 132, NavIC 12.
 const RECORDS: usize = 3467;
 
-/// The messages that C asks for a Kepler record: the list of `-typ` without 1020 (C
-/// `is_nav`, `util/rnx2rtcm/rnx2rtcm.c:33-36`, loop at `145-149`).
+/// The messages that C asks for a Kepler record: the list of `-typ` without 1020.
 const KEPLER_NUMBERS: [u16; 5] = [1019, 1042, 1044, 1045, 1046];
 
-/// The message that C asks for a GLONASS record (`is_gnav`, `38`, loop at `162-166`).
+/// The message that C asks for a GLONASS record.
 const GLONASS_NUMBER: u16 = 1020;
 
 /// The 1020 frames that C wrote.
 const GLONASS_FRAMES: usize = 450;
 
-/// The frames that C wrote, per message number: the count that C prints (`281-288`).
+/// The frames that C wrote, per message number: the count that C prints.
 const C_FRAMES: [(u16, usize); 6] = [
     (1019, 185),
     (1020, GLONASS_FRAMES),
@@ -50,16 +49,16 @@ const C_FRAMES: [(u16, usize); 6] = [
     (1046, 1164),
 ];
 
-/// Frames of the test that C does not write: before it writes, C drops 7 of the 3017 records
-/// of the other systems as duplicates (`uniqnav`, `util/rnx2rtcm/rnx2rtcm.c:362`). They are
-/// Galileo I/NAV records, so the 7 frames are of message 1046.
+/// Frames of the test that C does not write: before it writes, C drops 7 of the 3017
+/// records of the other systems as duplicates. They are Galileo I/NAV records, so the 7
+/// frames are of message 1046.
 const LEFT_OVER: usize = 7;
 
 /// The message of the left-over frames.
 const LEFT_OVER_NUMBER: u16 = 1046;
 
 /// Bit of a frame (header of 24 bits, then the message) that holds `ln` of 1020: the
-/// message bit 230 (RTCM 10403 field order, `src/rtcm3e.c:938-962`).
+/// message bit 230 (RTCM 10403 field order).
 const LN_FRAME_BIT: usize = 24 + 230;
 
 /// Bit of a frame that holds `Cn_a` of 1020: the message bit 24.
@@ -121,8 +120,8 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
     } else {
         let glonass = &nav.glonass_ephemerides()[0];
         // RINEX 3.04 has no status flags, accuracy or `dtaun`: C reads them only from 3.05
-        // on (`src/rinex.c:1352-1356`) and holds 0. The health bit 0 (`Bn`) and `age` are 0
-        // in every record of the file.
+        // on and holds 0. The health bit 0 (`Bn`) and `age` are 0 in every record of the
+        // file.
         assert!(
             glonass.flags.is_none() && glonass.sva.is_none() && glonass.dtaun.is_none(),
             "record {index}: RINEX 3.04 GLONASS record"
