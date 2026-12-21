@@ -42,12 +42,13 @@
 //!   `trkStat`, `cpMes` -0.5 and `cpStdev` (`src/rcv/ublox.c:456-457`); `convobs` passes
 //!   them on (`src/convrnx.c:1038-1098`); `outrnxobsb` writes them (`src/rinex.c:2559`,
 //!   `src/rinex.c:2565`, `src/rinex.c:2568`).
-//! * KD-O9: a value whose remainder by 1e9 lies from -1e9 to -999999999.9995 prints as
-//!   `-1000000000.000` in RTKLIB-EX: 15 columns, so its flag digits and every later field
-//!   of the line start one column late. rtklib2 prints `-999999999.999`, the most
-//!   negative F14.3 value (RINEX 3.05 section 6.7: values that overflow F14.3 are
-//!   clipped into the valid interval). The text reads back within 0.001 of the value;
-//!   the flags stay.
+//! * KD-O9: a value whose remainder by 1e9 lies above -1e9 and at most -999999999.9995
+//!   prints as `-1000000000.000` in RTKLIB-EX: 15 columns, so its flag digits and every
+//!   later field of the line start one column late. rtklib2 prints `-999999999.999`, the
+//!   most negative F14.3 value (RINEX 3.05 section 6.7: phase values that overflow F14.3
+//!   are clipped into the valid interval). The text reads back within 0.001 of the
+//!   remainder. The flags stay as given: section 6.7 also asks for bit 0 of the loss of
+//!   lock flag, but this clip moves the value by less than one cycle.
 //! * Time text: a second that prints as 60 goes to the next minute, in the epoch line, in
 //!   the time mark line and in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`; C
 //!   prints `60.0000000` (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
@@ -1220,7 +1221,8 @@ mod tests {
 
     /// KD-O9: a remainder that rounds below the most negative F14.3 value prints as
     /// that value, 14 columns. Source: RINEX 3.05 section 6.7 and Table A3 (F14.3, a
-    /// value that overflows the field is clipped into the valid interval); texts by
+    /// phase value that overflows the field is clipped into the valid interval; the
+    /// standard also asks for the loss of lock bit, which KD-O9 does not set); texts by
     /// hand from the F14.3 format.
     #[test]
     fn value_below_field_edge_prints_as_edge() {

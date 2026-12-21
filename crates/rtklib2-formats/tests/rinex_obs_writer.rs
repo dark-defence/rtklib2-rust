@@ -1684,7 +1684,7 @@ fn write_then_read_version_2_gives_every_kind() {
     assert_read_equals_input(&write_then_read(&h, &e), &e);
 }
 
-/// A carrier phase that lies 0.0004 below the most negative F14.3 value is written as
+/// A carrier phase that lies 0.0006 below the most negative F14.3 value is written as
 /// that value (14 columns), so the flag digit and every later field stay in place. The
 /// reader gives back the phase within 1e-6 of -999999999.999, the flag 1 and the other
 /// values as written. Source: RINEX 3.05 section 6.7 and Table A3, RINEX 2.11 Table A2

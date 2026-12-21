@@ -450,14 +450,15 @@ and stream server (9); NTRIP (5); Programs (5).
 - C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnxobsb`,
   lines 2559, 2565, 2568, 2569.
 - C does: C prints each observation value as `%14.3f` of its remainder by 1e9. A
-  remainder from -1e9 to -999999999.9995 rounds to `-1000000000.000`, 15 columns. The
-  flag digits and every later field of the line start one column late: a reader of
-  fixed columns takes the loss of lock flag from a digit of the value and cuts one
-  digit from each later value.
+  remainder above -1e9 and at most -999999999.9995 rounds to `-1000000000.000`, 15
+  columns. The flag digits and every later field of the line start one column late: a
+  reader of fixed columns takes the loss of lock flag from a digit of the value and
+  cuts one digit from each later value.
 - rtklib2 does: Prints such a remainder as `-999999999.999`, the most negative value of
   the F14.3 field (RINEX 3.05 section 6.7 and Table A3; RINEX 2.11 Table A2). The field
-  keeps 14 columns and reads back within 0.001 of the value. The flags stay as given:
-  the text moves the value by less than one cycle.
+  keeps 14 columns and reads back within 0.001 of the remainder. The flags stay as
+  given: both standards also ask to set the loss of lock flag (bit 0 in RINEX 3.05) for
+  a clipped phase; rtklib2 does not, as the clip moves the value by less than one cycle.
 - Effect: Only a remainder in a window 0.0005 wide above -1e9 changes; in practice a
   carrier phase in cycles. Not measured on real data: no stored file of the tests holds
   such a value.
