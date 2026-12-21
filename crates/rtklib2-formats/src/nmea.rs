@@ -307,10 +307,9 @@ mod tests {
     }
 
     /// Made by hand: the second carries before the calendar time is made, and the time
-    /// prints as hour and minute with 2 digits and the second with 2 decimals. The case
-    /// `tiny_below` checks known difference KD-R37-5 of the module documentation: a
-    /// fraction in the 7.1e-15 s below 0.995 carries in RTKLIB-EX and does not here; the
-    /// other cases carry in both. Expected values follow the rule of rtklib2.
+    /// prints as hour and minute with 2 digits and the second with 2 decimals. Source: by
+    /// hand; the rule agrees with RTKLIB-EX for these cases. The band of KD-R37-5 (a
+    /// fraction within 7.1e-15 s below 0.995) is not used here.
     #[test]
     fn second_carry_rule() {
         let below = gga(&fix(59.994));

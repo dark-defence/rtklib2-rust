@@ -382,9 +382,8 @@ mod tests {
         assert!(decode_header(&[]).is_err());
     }
 
-    /// Known difference KD-T3 of the module documentation: RTKLIB-EX goes on after a
-    /// header whose first 14 bytes are not `TIMETAG RTKLIB`; this crate gives an error.
-    /// Expected values follow the rule of rtklib2.
+    /// Source: the documented behaviour of this crate: [`decode_header`] gives an error
+    /// for a text that does not start with `TIMETAG RTKLIB`.
     #[test]
     fn wrong_text_is_error() {
         let mut bytes = c_header_bytes();
