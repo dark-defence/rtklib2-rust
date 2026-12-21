@@ -914,8 +914,8 @@ mod tests {
         }
     }
 
-    /// Known difference KD-CI2 of `crate::convert`: a frame cut across four inputs, and a
-    /// frame cut after 4 bytes between two inputs behind a NAV frame, are kept here; C
+    /// Known difference KD-CI2 of `crate::convert`: a frame cut across four inputs, and
+    /// a frame cut after 4 bytes between two inputs behind a NAV frame, are kept here; C
     /// does not resume such a read, so the `with_data` asserts and the asserts on the
     /// data after the cut differ from C. Expected values follow the rule of this crate.
     #[test]
@@ -972,8 +972,9 @@ mod tests {
 
     /// Known difference KD-CS1 of [`scan`]: an input that cannot be opened is an error
     /// here, and C skips it, so each `Err` assert differs from C. The inputs are a frame
-    /// cut across three inputs (KD-CI2 of `crate::convert`). Expected values follow the
-    /// rule of this crate.
+    /// cut across three inputs (KD-CI2 of `crate::convert`); the asserts on the number
+    /// of opens count the reopening of that case, which C does not do. Expected values
+    /// follow the rule of this crate.
     #[test]
     fn both_replays_reopen_first_and_middle_fragments() {
         use super::super::input::tests::epoch_frame;
@@ -1033,13 +1034,12 @@ mod tests {
         }
     }
 
-    /// Known differences KD-CI2 of `crate::convert` and KD-UF1 of [`crate::ubx`]: a frame
-    /// cut one byte before its end between two inputs is kept here; C does not resume
-    /// such a read, so the asserts on the epoch after the cut differ from C. The epoch
-    /// inside the rejected candidate is found and written here; C discards a whole
-    /// candidate whose checksum fails, so the `with_data`, epoch input and written epoch
-    /// asserts differ from C too. Expected values follow the rule of this
-    /// crate.
+    /// Known differences KD-CI2 of `crate::convert` and KD-UF1 of [`crate::ubx`]: a
+    /// frame cut one byte before its end between two inputs is kept here, and the epoch
+    /// inside the rejected candidate is found and written here; C does not resume such a
+    /// read and discards a whole candidate whose checksum fails, so the `with_data`,
+    /// epoch input and written epoch asserts differ from C. Expected values follow the
+    /// rule of this crate.
     #[test]
     fn rejected_candidate_discovery_replays_earlier_buffered_frames() {
         use super::super::input::tests::{read_input, rejected_candidate};
@@ -1163,8 +1163,9 @@ mod tests {
 
         // Known difference KD-CS4 ([`InputFormat::check_receiver_options`]): C accepts
         // `-EPHALL`, which changes its output; the scan names the word and opens
-        // nothing, so the error assert differs from C. The same public log scans with
-        // `-MULTICODE` (the result of C). Expected values follow the rule of this crate.
+        // nothing, so the error assert and the assert that nothing was opened differ
+        // from C. The same public log scans with `-MULTICODE` (the result of C).
+        // Expected values follow the rule of this crate.
         let input = TrackedInput {
             input: Bytes(include_bytes!("../../../../testdata/raw/ubx_20080526.ubx").to_vec()),
             opens: Cell::new(0),

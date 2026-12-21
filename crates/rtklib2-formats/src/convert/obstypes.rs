@@ -649,7 +649,8 @@ mod tests {
         assert_ne!(first, SignalMask::new());
     }
 
-    /// Letters of the systems of the mask text of RTKLIB-EX: G R E J S C I.
+    /// Letters of the systems of the mask text of RTKLIB-EX: G R E J S C I. By hand from
+    /// the RTKLIB-EX source (read).
     #[test]
     fn mask_system_letters() {
         let rows = [
@@ -710,9 +711,9 @@ mod tests {
         assert!(!SignalMask::only("").unwrap().allows(System::Gps, Code::L1C));
     }
 
-    /// `-f 1` to `-f 7`. By hand from the RTKLIB-EX source (read): the frequency with
-    /// index is asked for when the index is below the value of `-f`; 7 gives the same 6
-    /// frequencies as 6. Frequency indices from the table of `Code::frequency_index`:
+    /// `-f 1` to `-f 7`. By hand from the RTKLIB-EX source (read): a frequency is asked
+    /// for when its index is below the value of `-f`; 7 gives the same 6 frequencies as
+    /// 6. Frequency indices from the table of `Code::frequency_index`:
     /// GPS 1C 0, 2W 1, 5Q 2; Galileo 6C 3; BeiDou 1P 4 (B1C), 8X 5 (B2ab).
     #[test]
     fn frequencies_option() {
