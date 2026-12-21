@@ -82,7 +82,9 @@ fn body(peer: &mut TcpStream, expected: &[u8]) {
 }
 
 // Checks the public construction and the factory of this crate: expected values
-// follow the documentation of the items, not RTKLIB-EX.
+// follow the documentation of the items, not RTKLIB-EX. The state `Waiting` right
+// after the open or the factory call differs: RTKLIB-EX has the state 0 until its
+// first call.
 #[test]
 fn ntripc_public_construction_and_factory() {
     fn send<T: Send>(_: &T) {}
@@ -282,10 +284,6 @@ fn ntripc_request_timeout_and_full_slots() {
     assert_eq!(caster.message().as_deref(), Some("32 clients"));
 }
 
-// The write right after the state `Connected` reaches the client: known difference
-// KD-CAS4 of `rtklib2_stream::ntrip`, the state counts an authorized client at once;
-// RTKLIB-EX copies the state of the TCP server of an earlier call, so it can show
-// `Connected` before the request is judged. Rule of rtklib2.
 #[test]
 fn ntripc_existing_get_client() {
     let mut caster = caster();

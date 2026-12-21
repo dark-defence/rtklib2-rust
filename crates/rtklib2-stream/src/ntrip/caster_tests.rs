@@ -384,8 +384,9 @@ fn ntripc_literal_table_date_and_authentication() {
 // once; a reply that the client takes only in part closes the client (case 3),
 // where RTKLIB-EX keeps a client after a short reply. Rules of rtklib2. The state
 // `Waiting` right after a close is known difference KD-CAS4 of
-// `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the TCP server of an
-// earlier call, so it still shows the state 2 then.
+// `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the TCP server at the
+// start of each call, before it handles the clients, so after the close it still
+// shows the state 2 for at least one more call.
 #[test]
 fn ntripc_request_timeout_and_slots() {
     for reason in 0..5 {
@@ -540,7 +541,8 @@ fn ntripc_bounded_reply_and_data() {
 
 // The last assert, the state `Waiting` right after the last client failed, is known
 // difference KD-CAS4 of `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the
-// TCP server of an earlier call, so it shows the state 2 then. Rule of rtklib2.
+// TCP server at the start of each call, before it handles the clients, so it still
+// shows the state 2 for at least one more call. Rule of rtklib2.
 #[test]
 fn ntripc_read_contract_and_return_tail() {
     let mut state = state();
@@ -776,9 +778,6 @@ fn ntripc_write_observes_eof_or_error_and_preserves_healthy_peer() {
     }
 }
 
-// The state `Waiting` while the one client is still pending is known difference
-// KD-CAS4 of `rtklib2_stream::ntrip`: the port counts only authorized clients;
-// RTKLIB-EX shows the state 2 from the call after the accept. Rule of rtklib2.
 #[test]
 fn ntripc_drop_closes_pending_owned_peer() {
     let (path, options) = settings();
