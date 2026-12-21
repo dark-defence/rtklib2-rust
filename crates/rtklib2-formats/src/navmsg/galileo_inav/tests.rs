@@ -25,14 +25,14 @@ use crate::navmsg::bits::test_support::{PI_IS, c_scale, two};
 // - section 5.1.9.4 (page 65), Eq. 24 and 25: the CRC. The encoder divides by G(X) bit by
 //   bit, over the 196 bits that the CRC covers (no pad bits and not `crc24q`).
 //
-// Of the layout, only the packing of the page into the 8 words of UBX-RXM-SFRBX (the even part at the bit
-// 0 and the odd part at the bit 128, most significant bit first, 8 pad bits after each
-// part) comes from the RTKLIB-EX source (read), because UBX-22008968 R01 (3.17.9) does
-// not describe the Galileo words. The expected values of a record are the chosen integers
-// times the scale of the tables as its decimal literal in RTKLIB-EX gives it (a few ulp
-// from the power for 2^-32, 2^-33, 2^-34, 2^-43, 2^-46 and 2^-59) and, for a
-// semi-circle, times the pi of Table 66, in the order of RTKLIB-EX; no constant of the
-// decoder is used. The rules of the checks and of the stores of the decoder (what a page
+// Of the layout, only the packing of the page into the 8 words of UBX-RXM-SFRBX (the
+// even part at the bit 0 and the odd part at the bit 128, most significant bit first, 8
+// pad bits after each part) comes from the RTKLIB-EX source (read), because
+// UBX-22008968 R01 (3.17.9) does not describe the Galileo words. The expected values of
+// a record are the chosen integers times the scale of the tables as its decimal literal
+// in RTKLIB-EX gives it (a few ulp from the power for 2^-32, 2^-33, 2^-34, 2^-43, 2^-46
+// and 2^-59) and, for a semi-circle, times the pi of Table 66, in the order of
+// RTKLIB-EX; no constant of the decoder is used. The rules of the checks and of the stores of the decoder (what a page
 // must hold to be stored, when a record is new), the packing of `svh` and the week rule
 // of `toe` come from the RTKLIB-EX source (read), unless a test names another source.
 
