@@ -143,6 +143,50 @@ information. No whole-line assertion applies there.
 
 </details>
 
+## Version 0.1.0
+
+This is the first release. It holds five library packages, the program `rtklib2` with the
+commands `convbin` and `str2str`, and the desktop program `rtklib2-gui`.
+
+What it does:
+
+- Reads RINEX 2 and 3 files, and writes RINEX 2 and 3 from UBX and RTCM 3 logs
+  (`rtklib2 convbin`).
+- Computes single point positions and forward float RTK positions with a fixed base.
+- Decodes UBX and RTCM 3, and encodes RTCM 3.
+- Relays and converts streams: serial, files, TCP, UDP and NTRIP (`rtklib2 str2str`).
+- Shows and records the data of a u-blox receiver (`rtklib2-gui`).
+
+How to get it:
+
+- Programs: the archives on the
+  [releases list](https://github.com/dark-defence/rtklib2-rust/releases). They are named
+  `rtklib2-0.1.0-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each holds
+  `rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS and Windows on x86-64 and
+  ARM64.
+- Library: when [crates.io lists version 0.1.0](https://crates.io/crates/rtklib2/versions),
+  run `cargo add rtklib2@0.1.0`. Always give the version. If it is not listed, the command
+  fails and changes nothing.
+- Build from source: Rust 1.89 for the libraries and `rtklib2`, Rust 1.95 for
+  `rtklib2-gui`.
+
+Main limits: no fixed ambiguity solution, no PPP, no backward processing, no SBAS
+corrections, no RINEX 4. The differences from RTKLIB-EX are always on, and no switch
+restores the C behavior. `rtklib2-gui` changes message outputs of the receiver (RAM
+only); read its guide before you connect a receiver.
+
+Code written against earlier source needs changes: the method `first_pseudorange` of `SatObs` is removed,
+coordinate fields use new types, and `CalendarFields` is checked. See the
+[library guide](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/library.md).
+
+User guide:
+
+- [Use the library](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/library.md)
+- [Convert receiver logs to RINEX with `convbin`](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/convbin.md)
+- [Relay and convert streams with `str2str`](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/str2str.md)
+- [Desktop program `rtklib2-gui`](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md)
+- [Limits and differences from RTKLIB-EX](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/differences.md)
+
 ## Origin and thanks
 
 This project is based on [RTKLIB](https://github.com/tomojitakasu/RTKLIB) by
@@ -161,6 +205,10 @@ their work on the fork.
 `rtklib2 str2str` relays one input to up to four outputs. Selected outputs convert
 UBX or RTCM 3 to RTCM 3, with message lists, station metadata and visible loss counts.
 Run `cargo run --locked -p rtklib2-cli --release -- str2str -h` for options and examples.
+
+`rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
+Run `cargo run --locked -p rtklib2-cli --release -- convbin --help` for options. The
+[user guide](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/library.md) explains both commands, the library and the GUI program.
 
 `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
 signals, the sky, a dashboard, the device and the messages. It records the bytes
