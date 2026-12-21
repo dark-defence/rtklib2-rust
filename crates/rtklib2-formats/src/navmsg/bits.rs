@@ -516,7 +516,10 @@ mod tests {
 
     // The rules of the field readers and writers and of `week_of_toe` come from the
     // RTKLIB-EX source (read). The CRC tests take their values from the CRC catalogue or
-    // from the Galileo OS SIS ICD, as each test says.
+    // from the Galileo OS SIS ICD, as each test says. An assert that expects `None` for a
+    // field that does not lie in the buffer or is wider than 32 bits follows the rule of
+    // this crate (a difference from RTKLIB-EX, see the module documentation); every other
+    // expected value follows the sources named above.
 
     /// The buffer of all tests. Its bits are written out, so that the expected values
     /// come from the patterns and not from the code under test:
@@ -698,9 +701,9 @@ mod tests {
         );
     }
 
-    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer;
-    /// for a field outside the buffer the expected value follows the rule of rtklib2:
-    /// `None`.
+    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer and
+    /// takes 32-bit signed integer arguments; for a field outside the buffer or wider than
+    /// 32 bits the expected value follows the rule of this crate: `None`.
     #[test]
     fn zero_width_and_bad_ranges() {
         assert_eq!(get_bitu(&BUFF, 0, 0), Some(0));
@@ -768,9 +771,11 @@ mod tests {
         assert!(get_bitg(&BUFF12, 7, 9).unwrap().is_sign_positive());
     }
 
-    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer;
-    /// for a field outside the buffer the expected value follows the rule of rtklib2:
-    /// `None`.
+    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer and
+    /// takes 32-bit signed integer arguments; for a field outside the buffer or wider than
+    /// 32 bits the expected value follows the rule of this crate: `None`.
+    ///
+    /// A field of 0 bits gives `None` for this reader, as its documentation says.
     #[test]
     fn sign_magnitude_bad_ranges() {
         assert_eq!(get_bitg(&BUFF, 0, 0), None);
@@ -964,7 +969,7 @@ mod tests {
     /// A part outside the buffer gives `None`; no part gives 0.
     ///
     /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer;
-    /// for a field outside the buffer the expected value follows the rule of rtklib2:
+    /// for a part outside the buffer the expected value follows the rule of this crate:
     /// `None`.
     #[test]
     fn bad_parts_and_no_part() {

@@ -1245,6 +1245,10 @@ pub(crate) mod tests {
     /// tow count 100000 is 600000 s. `toes` 1600 s is below 600000 - 302400 = 297600,
     /// so the week goes up by one (2448). With tow count 1000 (6000 s) and `toes`
     /// 500000 s, which is above 6000 + 302400 = 308400, the week goes down (2446).
+    ///
+    /// The week number is resolved with `time` (a known difference of the module
+    /// documentation: RTKLIB-EX uses the computer clock); the half-week rule follows
+    /// RTKLIB-EX.
     #[test]
     fn toe_week_follows_the_half_week_rule() {
         let p = Params {
@@ -1279,6 +1283,10 @@ pub(crate) mod tests {
     /// - `tow1` count 1000 is 6000 s; the upper limit is 6000 + 302400 = 308400.
     ///   `toe` raw 19275 is 19275 * 16 = 308400 s: not above, the week stays 2447.
     ///   Raw 19276 is 308416 s: above, the week goes to 2446.
+    ///
+    /// The week number is resolved with `time` (a known difference of the module
+    /// documentation: RTKLIB-EX uses the computer clock); the half-week rule follows
+    /// RTKLIB-EX.
     #[test]
     fn half_week_edges_are_strict() {
         for (tow1_count, toe_raw, week) in [
@@ -1332,6 +1340,10 @@ pub(crate) mod tests {
     /// as for GPS (the same layout) except `fit`: 4 h with the fit flag 1 and 2 h with the
     /// flag 0 (GPS 6 h and 4 h). `assert_fields` checks all other values against the
     /// integers.
+    ///
+    /// Known difference KQ3 of the module documentation: the week of a QZSS record is
+    /// made with the `time` argument; RTKLIB-EX uses the computer clock; the expected
+    /// week follows the rule of rtklib2.
     #[test]
     fn qzss_gives_the_fields_of_gps_and_its_own_fit() {
         for (fit_flag, fit) in [(1, 4.0), (0, 2.0)] {

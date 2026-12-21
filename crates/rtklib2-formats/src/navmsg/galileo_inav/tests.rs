@@ -409,6 +409,7 @@ fn expected(raw: &Raw, shift: i32) -> Ephemeris {
     Ephemeris {
         satellite: galileo(u8::try_from(raw.svid).unwrap()),
         iode: i32::try_from(raw.iod).unwrap(),
+        // KE6: 0 here, the IODnav in RTKLIB-EX.
         iodc: 0,
         sva: u8::try_from(raw.sisa).unwrap(),
         svh: u32::try_from(raw.e5b_hs << 7 | raw.e5b_dvs << 6 | raw.e1b_hs << 1 | raw.e1b_dvs)
@@ -478,6 +479,9 @@ fn only_last(results: Vec<Option<NavEvent>>) -> Ephemeris {
 /// 45, 65, 68, 70 (the bits and the scale factors); the comparison is exact
 /// (`assert_eq!`), as both sides multiply by the same literals in the same order. The
 /// ionosphere fields and the fields of the word 6 are not zero and must not reach a field.
+///
+/// Known difference KE6 of the module documentation of `galileo_inav`: the expected
+/// `iodc` is 0; RTKLIB-EX sets it to the IODnav.
 #[test]
 fn every_field_is_decoded() {
     for (raw_kind, raw) in [('a', raw_a()), ('b', raw_b())] {
@@ -1106,6 +1110,11 @@ fn the_values_change_when_the_record_is_old() {
 
 /// When the SVID of the record is not the satellite, or the word 6 is missing, nothing is
 /// stored: the values stay as they were.
+///
+/// Known difference KE1 of the module documentation of `galileo_inav`, first case (pages
+/// with an SVID that is not the satellite): RTKLIB-EX returns an error; the expected
+/// result, nothing stored, follows the rule of rtklib2. The case without the word 6
+/// follows the sources named at the top of the file.
 #[test]
 fn no_values_without_a_record_for_the_satellite() {
     let raw = raw_a();

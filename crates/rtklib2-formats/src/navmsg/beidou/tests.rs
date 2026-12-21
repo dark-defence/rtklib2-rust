@@ -672,11 +672,16 @@ fn d2_case(week: i64, sow1: i64, toe_raw: i64) -> D2Raw {
 /// week of the message is 40 (BDT). `ttr` is made from the week of the message before the
 /// change, `toe` and `toc` from the new week.
 ///
+/// Known difference KB1 of the module documentation of `beidou`: the second and the third
+/// case differ from RTKLIB-EX; their expected values follow the rule of rtklib2. The
+/// other cases are equal in both.
+///
 /// - `toes` 4000 s, `sow1` 5000 s: a little before: no change.
 /// - `toes` 0, `sow1` 604000: `toes - sow1` is -604000, below -302400: the toe is 800 s
 ///   after the transmission, in the next week: week + 1 for `toe`, `toc` and `week`
 ///   (RTKLIB-EX gives week - 1, KB1).
-/// - `toes` 604000 (raw 75500), `sow1` 100: `toes - sow1` above 302400: week - 1.
+/// - `toes` 604000 (raw 75500), `sow1` 100: `toes - sow1` above 302400: week - 1
+///   (RTKLIB-EX gives week + 1, KB1).
 /// - `toes` 306400 (raw 38300), `sow1` 4000: exactly +302400: no change.
 /// - `toes` 4000 (raw 500), `sow1` 306400: exactly -302400: no change.
 ///
@@ -857,7 +862,9 @@ fn polluter_d1(number: i64) -> [u32; 10] {
 ///
 /// Known difference KB4 of the module documentation of `beidou`: RTKLIB-EX returns an
 /// error for a subframe id outside 1 to 5; the expected values follow the rule of
-/// rtklib2: `None`.
+/// rtklib2: `None`. Known difference KB3 of the same documentation: RTKLIB-EX stores the
+/// D1 subframes 4 and 5; the asserts for the ids 4 and 5 follow the rule of rtklib2: they
+/// change no row.
 #[test]
 fn d1_buffer_and_trigger() {
     let raw = d1_raw(Variant::A);
@@ -1226,6 +1233,10 @@ fn d1_subframe5(page: i64) -> [u32; 10] {
 /// expected values are the integers times the scales (`2^-30`, `2^-27`, `2^-24`, `2^-24`,
 /// `2^11`, `2^14`, `2^16`, `2^16`). Other pages, subframe 4, a missing subframe 1 and a
 /// GEO satellite give `None`.
+///
+/// Known difference KB3 of the module documentation of `beidou`: RTKLIB-EX stores the D1
+/// subframes 4 and 5; here the subframe 4 and the subframe 5 of a GEO satellite give
+/// `None`, and these expected values follow the rule of rtklib2.
 #[test]
 fn d1_subframe5_page_10_gives_the_ionosphere() {
     let rows = d1_rows_with_ion();

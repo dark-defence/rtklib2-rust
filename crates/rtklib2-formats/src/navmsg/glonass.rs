@@ -1296,6 +1296,10 @@ pub(crate) mod tests {
     /// another frame, then the strings 3 and 4 of the first frame give no record. Without
     /// the clear by the string 5, the string 3 would find the id of the first frame
     /// unchanged and the string 4 would make the record.
+    ///
+    /// Known difference KG3 of the module documentation of `glonass`: RTKLIB-EX reads the
+    /// UTC parameters of the string 5; here the string 5 gives `None`, and the expected
+    /// `None` for the string 5 follows the rule of rtklib2.
     #[test]
     fn a_string_5_with_a_new_frame_id_clears_the_stored_strings() {
         let all = strings(&raw_b());
@@ -1330,6 +1334,10 @@ pub(crate) mod tests {
 
     /// A string that fails the Hamming check or has the number 0 changes nothing, also
     /// when its frame id is new.
+    ///
+    /// Known difference KG2 of the module documentation of `glonass`: RTKLIB-EX returns
+    /// an error for a string that fails the Hamming check or has the number 0; the
+    /// expected `None` follows the rule of rtklib2.
     #[test]
     fn a_rejected_string_does_not_change_the_frame_id() {
         let all = strings(&raw_b());
@@ -1422,6 +1430,10 @@ pub(crate) mod tests {
     /// number 14 the string 15 would be dropped before the check and the string 4 would
     /// give the event. (b) The strings 1 to 3, the strings 5 to 15 of the same frame,
     /// then the string 4: the event.
+    ///
+    /// Known difference KG3 of the module documentation of `glonass`: RTKLIB-EX reads the
+    /// UTC parameters of the string 5; here the string 5 gives `None`, and the expected
+    /// `None` for the string 5 follows the rule of rtklib2.
     #[test]
     fn string_numbers_5_to_15_are_accepted() {
         let all = strings(&raw_b());
