@@ -28,7 +28,7 @@ writes standard output.
 | Kind | Path | Direction |
 | --- | --- | --- |
 | Serial | `serial://port[:brate[:bsize[:parity[:stopb[:fctr]]]]]` | input and output |
-| File | `[file://]path[::T][::+start][::xspeed][::S=swap]` | input and output |
+| File | `[file://]path[::T][::+start][::xspeed][::S=swap][::P=n]` | input and output |
 | Standard I/O | no path | input and output |
 | TCP server | `tcpsvr://:port` | input and output |
 | TCP client | `tcpcli://addr:port` | input and output |
@@ -115,11 +115,12 @@ has no universal limit.
 ## Time tag files
 
 A file path with the option T (see the table of stream kinds) makes a time tag file next
-to the data. Its numbers are little-endian. Positions are not cut to the signed 32 bits
-of the C type `long`, but the default four-byte tag records still hold only the low 32
-bits of a position above 4 GiB. The start tick and the timing of threaded replay and
-file swap can differ from C. Use the documented tag position sizes and the same time
-rules when you exchange replay files.
+to the data. Its numbers are little-endian. `::P=4` (the default) or `::P=8` sets the
+size in bytes of each file position in the tag records. Positions are not cut to the
+signed 32 bits of the C type `long`, but a four-byte record holds only the low 32 bits
+of a position above 4 GiB, so use `::P=8` for a larger file. A replay must give the same
+`::P` as the run that wrote the files. The start tick and the timing of threaded replay
+and file swap can differ from C. Use the same time rules when you exchange replay files.
 
 ## Position and GGA
 
@@ -136,10 +137,6 @@ rtklib2 str2str -in ntrip://127.0.0.1:2101/MOUNT -n 10000 -p 0 0 0 \
 
 ## File names
 
-At start, each file output and each log file is emptied when it exists, and the missing
-folders of its path are made. Without the option T, an old time tag file `<path>.tag`
-next to it is removed.
-
 At start, the program checks that the input, the outputs, the logs and the time tag side
 files do not name the same file. A conflict ends the run before any stream opens and
 before any file is truncated. The check does not cover the names that a file swap makes
@@ -147,6 +144,14 @@ after the start, so a swap can overwrite another file of the same run. At start 
 cannot promise to find new case or Unicode aliases, Windows hard links, cross-filesystem
 views and changes made by other programs. Keep the input, the outputs, the logs and the
 swap paths distinct.
+
+After the check, the program opens the input, then the outputs, then the logs. When it
+opens a file output or a log file, it empties the file if the file exists, and it makes
+the missing folders of the path. With the option T, it also empties an existing time tag
+file `<file>.tag` next to the file and writes a new header into it. If the path has no
+option T, it removes an existing file `<file>.tag` next to the file. A swap (option S)
+opens its new file in the same way. If one stream cannot open, the run ends with exit
+code 1. The files that were opened before that stream stay empty.
 
 ## Live positioning
 
