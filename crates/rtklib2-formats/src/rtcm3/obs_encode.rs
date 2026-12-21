@@ -15,8 +15,7 @@ use rtklib2_core::time::Time;
 #[derive(Clone, Debug, Default)]
 pub(super) struct ObservationEncoder {
     pub(super) epoch: Option<ObsEpoch>,
-    /// Current stream time for headers; records keep their own time for history
-    /// (`src/streamsvr.c:185-202`; `src/rtcm3e.c:349-357,2105,2141-2158`).
+    /// Current stream time for headers; records keep their own time for history.
     pub(super) header_time: Option<Time>,
     pub(super) channels: BTreeMap<Satellite, i32>,
     pub(super) issue: u8,
@@ -84,17 +83,17 @@ impl Rtcm3Encoder {
         Ok(())
     }
 
-    /// Sets low three bits of issue of data station (C `seqno`, `src/rtcm3e.c:2160`).
-    /// No automatic increment; a new encoder starts at 0.
+    /// Sets low three bits of issue of data station. No automatic increment; a new encoder
+    /// starts at 0.
     pub fn set_issue_of_data_station(&mut self, value: u8) {
         self.observations.issue = value & ((1 << ISSUE_BITS) - 1);
     }
 
     /// Stores GLONASS channel without changing last ephemeris satellite.
     ///
-    /// Stored ephemeris wins over this table (`src/rtcm3e.c:116-130`). Keeps decoder
-    /// channel values, including values outside physical FDMA range. A wrong system or
-    /// an overflowing C table offset gives [`Error::Rtcm3`] with number 0, unchanged state.
+    /// Stored ephemeris wins over this table. Keeps decoder channel values, including
+    /// values outside physical FDMA range. A wrong system or an overflowing table offset
+    /// gives [`Error::Rtcm3`] with number 0, unchanged state.
     pub fn set_glonass_channel(&mut self, satellite: Satellite, channel: i32) -> Result<(), Error> {
         if satellite.system() != System::Glonass {
             return Err(Error::Rtcm3 {
@@ -102,7 +101,7 @@ impl Rtcm3Encoder {
                 reason: "channel needs a GLONASS satellite",
             });
         }
-        // C stores channel + 8 (`src/rtcm3e.c:126-127`).
+        // The table stores channel + 8.
         if channel.checked_add(CHANNEL_OFFSET + 1).is_none() {
             return Err(Error::Rtcm3 {
                 number: 0,
@@ -114,7 +113,7 @@ impl Rtcm3Encoder {
     }
 }
 
-/// C `cp` and `lltime`, keyed by satellite and original observation slot.
+/// Phase and lock time history, keyed by satellite and original observation slot.
 pub(super) type History = BTreeMap<(Satellite, usize), SlotHistory>;
 
 #[derive(Clone, Debug, Default)]
@@ -124,7 +123,7 @@ pub(super) struct SlotHistory {
 }
 
 impl SlotHistory {
-    /// C `locktime_d` (`src/rtcm3e.c:110-114`), also shared with legacy lock time.
+    /// Lock time in seconds, also shared with legacy lock time.
     pub(super) fn lock_elapsed(&mut self, time: Time, slip: bool) -> f64 {
         let start = self.lock_start.get_or_insert(time);
         if start.secs() == 0 || slip {
@@ -133,8 +132,8 @@ impl SlotHistory {
         time - *start
     }
 
-    /// C `locktime` (`src/rtcm3e.c:104-107`): same start, integer seconds toward zero.
-    /// Returns `None` when the cast to C `int` is undefined.
+    /// Lock time: same start, integer seconds toward zero. Returns `None` when the cast to
+    /// a 32-bit integer is undefined.
     pub(super) fn lock_seconds(&mut self, time: Time, slip: bool) -> Option<i32> {
         let elapsed = self.lock_elapsed(time, slip);
         (elapsed > f64::from(i32::MIN) - 1.0 && elapsed < f64::from(i32::MAX) + 1.0)
@@ -143,8 +142,8 @@ impl SlotHistory {
 }
 
 impl Rtcm3Encoder {
-    /// C `fcn_glo` (`src/rtcm3e.c:116-130`): channel plus 7, or -1.
-    /// Wide addition keeps defined low field bits at integer limits.
+    /// The channel field: channel plus 7, or -1. Wide addition keeps defined low field
+    /// bits at integer limits.
     pub(super) fn fcn_glo(&self, satellite: Satellite) -> i64 {
         if satellite.system() != System::Glonass {
             return -1;
@@ -162,14 +161,14 @@ impl Rtcm3Encoder {
     }
 }
 
-/// Finite observation input, using C zero for a missing measurement.
+/// Finite observation input, using zero for a missing measurement.
 pub(super) fn value(value: Option<f64>) -> f64 {
     value.filter(|x| x.is_finite()).unwrap_or(0.0)
 }
 pub(super) fn float_value(input: Option<f64>) -> f64 {
     value(input.map(|x| f64::from(x as f32)))
 }
-/// Guard C `ROUND` cast to `int` (`src/rtcm3e.c:62`).
+/// Guards the rounding cast to a 32-bit integer.
 pub(super) fn round_c(value: f64) -> Option<i32> {
     i32::try_from(round_i64(value)?).ok()
 }
