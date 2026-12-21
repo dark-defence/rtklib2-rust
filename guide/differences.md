@@ -2433,6 +2433,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rtklib.h`: constant `MAXEXFILE`, line 275.
 - C place: `src/rtkcmn.c`: function `expath`, lines 3342-3398 (Windows branch 3346-3365,
   folders skipped at line 3362; Unix branch 3366-3391; sort 3392-3398).
+- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, line 644.
 - C does: C keeps at most 1024 matches of a file pattern (`MAXEXFILE`) and drops the
   rest with no message. The first file for the format is taken in system order. On
   Linux and macOS it also keeps entries that are not regular files and reads no data
