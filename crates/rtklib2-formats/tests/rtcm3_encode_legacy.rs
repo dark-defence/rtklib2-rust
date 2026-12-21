@@ -1315,7 +1315,7 @@ fn testglo_reencoding_has_only_explained_field_changes() {
 /// Signal strength field of 1002, 1004, 1010 and 1012 is 8 bit with a step of 0.25
 /// dB-Hz, as the decoders of this crate and RTKLIB-EX read it; 0 means not computed. The
 /// values are exact in `f32`; each expected field is worked out by hand: 63.875 / 0.25
-/// rounds to 255.5 -> 256, one above the largest field value.
+/// is 255.5 and rounds to 256, one above the largest field value.
 #[test]
 fn signal_strength_edges_write_field_limits() {
     for (snr, expected) in [

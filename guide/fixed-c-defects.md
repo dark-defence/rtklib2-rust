@@ -585,11 +585,12 @@ and stream server (9); NTRIP (5); Programs (5).
   writes the low bits of the result. A value from 63.5 dB-Hz (MSM4, MSM5), 63.96875
   dB-Hz (MSM6, MSM7) or 63.875 dB-Hz (1002, 1004, 1010, 1012) wraps: 64 dB-Hz is read
   back as 0, which means not computed, and 65 dB-Hz as 1 dB-Hz (MSM4, MSM5). A value
-  below zero is read back as a strong signal.
+  that rounds to one step below zero is read back as the largest value (63, 63.9375 or
+  63.75 dB-Hz).
 - rtklib2 does: Writes a value above the field as its largest value (63, 63.9375 or
-  63.75 dB-Hz) and a value below zero as 0 (not computed). A value whose rounding does
-  not fit a 32-bit integer stays as in row KD-RW10.
-- Effect: Only a signal strength of 63.5 dB-Hz or more, or below zero, changes. Not
+  63.75 dB-Hz) and a value that rounds below zero as 0 (not computed). A value whose
+  rounding does not fit a 32-bit integer stays as in row KD-RW10.
+- Effect: Only a signal strength of 63.5 dB-Hz or more, or one that rounds below zero, changes. Not
   measured on real data: no stored frame of the tests holds such a value.
 
 ### KD-RC1
