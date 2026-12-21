@@ -45,11 +45,10 @@
 //! * the phase shift of a signal: convbin never sets the phase shift, so every shift is 0;
 //! * `-sortsats` and `-halfc`: both are off, and run 1 does not give them;
 //! * the station event and its slips: the local station number of the conversion pass
-//!   starts at -1, so the test of the station number is true at the first epoch, where it
-//!   only sets the number to 0 (for receiver data). C writes no event and sets no slip
-//!   there only because the event needs a number of 0 or more, and the number is still -1 at
-//!   that test. Later the number stays 0,
-//!   so it never changes.
+//! starts at -1, so the test of the station number is true at the first epoch, where it
+//! only sets the number to 0 (for receiver data). C writes no event and sets no slip
+//! there only because the event needs a number of 0 or more, and the number is still -1
+//! at that test. Later the number stays 0, so it never changes.
 //!
 //! The time mark records need an event flag of 5, which only a UBX-TIM-TM2 frame gives.
 //! They are no epoch: `parse_obs_211` and `parse_obs_304` check their form (rules V8 and
@@ -59,16 +58,15 @@
 //! # The navigation file: what is not ported or differs
 //!
 //! * When the digits of a value round up to 10^n, C prints n+1 digits with the old
-//!   exponent, so the text, and the value that C reads back, are 10 times too small.
-//!   `c_nav_text` ports this and `parse_nav_value` reads it as written.
-//!   `nav_value_matches` does not model it: such a value (it needs 12 leading nines for an
-//!   ephemeris value) fails the check N2 or N3 loudly.
-//! * The header lines of the time corrections and of the leap seconds of the navigation
-//!   file are written only with `-ot` and `-ol`. Run 1 gives neither, and the parser skips
-//!   every header line that is not an ION line or `END OF HEADER`.
-//! * The label of an ION line follows the values and 10 blanks, so its column is 61 only
-//!   when no value has more than 4 digits. The parser finds the label by the end of the
-//!   line (`parse_nav_header`).
+//! exponent, so the text, and the value that C reads back, are 10 times too small.
+//! `c_nav_text` ports this and `parse_nav_value` reads it as written. `nav_value_matches`
+//! does not model it: such a value (it needs 12 leading nines for an ephemeris value)
+//! fails the check N2 or N3 loudly. * The header lines of the time corrections and of the
+//! leap seconds of the navigation file are written only with `-ot` and `-ol`. Run 1 gives
+//! neither, and the parser skips every header line that is not an ION line or
+//! `END OF HEADER`. * The label of an ION line follows the values and 10 blanks, so its
+//! column is 61 only when no value has more than 4 digits. The parser finds the label by
+//! the end of the line (`parse_nav_header`).
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
