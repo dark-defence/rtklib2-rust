@@ -378,11 +378,15 @@ mod tests {
     }
 
     /// The channel table keeps the first channel; it holds the channel + 8, so channel -7
-    /// is 1 and 0 is "none". Slots 0 and 33 (outside the table), a channel below -7 and a
-    /// satellite that is not GLONASS give no value. Source of the expected values: the
-    /// RTKLIB-EX source (read) for the first value, the table (channel + 8) and the places
-    /// outside it; the documentation of `Rtcm3Decoder::glonass_channel` for the range of
-    /// -7 to 24 and for a satellite that is not GLONASS.
+    /// is 1 and 0 is "none". A store for slot 0 or 33 (outside the table of 32 slots) or
+    /// for a channel below -7 is ignored, and a satellite that is not GLONASS gives no
+    /// value. Source of the expected values: the RTKLIB-EX source (read) for the first
+    /// value and the table (channel + 8); the documentation of
+    /// `Rtcm3Decoder::glonass_channel` for the range of -7 to 24 and for a satellite that
+    /// is not GLONASS; the ignored stores are the rule of this crate, set in
+    /// `Rtcm3Decoder::store_glonass_channel` (for an id above 32 the known difference
+    /// KD-RM1 of the module doc of the source file `rtcm3/msm.rs`, where RTKLIB-EX reads
+    /// or writes outside its table).
     #[test]
     fn glonass_channel_keeps_the_first_value() {
         let mut decoder = Rtcm3Decoder::new();
