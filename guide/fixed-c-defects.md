@@ -30,7 +30,7 @@ case happens in real data. A row says when a stored run of the tests reaches the
 
 <!-- areas -->
 Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (15);
-Solution and text formats (7); RINEX (2); RTCM 3 (13); UBX (10); Converter (8); Streams
+Solution and text formats (7); RINEX (2); RTCM 3 (13); UBX (10); Converter (9); Streams
 and stream server (2).
 <!-- /areas -->
 
@@ -838,6 +838,21 @@ and stream server (2).
 - rtklib2 does: Removes an output with no record by the name of the file that was
   written, and never removes the input.
 - Effect: No input log is deleted, and no empty file stays.
+
+### KD-CI2
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::convert` (file
+  `crates/rtklib2-formats/src/convert/mod.rs`).
+- C place: `src/rcv/ublox.c`: function `input_ubxf`, lines 1473-1489.
+- C does: `input_ubxf` does not resume a short header or body read at the old offset, so
+  it can lose the cut frame and the data after it.
+- rtklib2 does: UBX inputs are read in the given order. At natural end of file an
+  incomplete frame is kept and replayed with the next bytes, also from an input with no
+  complete frame. An explicit end-time stop drops unread bytes.
+- Effect: A frame cut by the end of one input is not lost. Time-screened state and the
+  approximate position follow the selected input history, so they can differ from one
+  whole-file run, as in aligned C inputs.
 
 ## Streams and stream server
 

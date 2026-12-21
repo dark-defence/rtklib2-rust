@@ -9,7 +9,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 <!-- areas -->
 Rows by label are listed after the sections below, in these areas: Time and coordinates
 (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX
-(12); RTCM 3 (13); UBX (10). The group "Kept as in C" follows them.
+(12); RTCM 3 (13); UBX (10); Converter (7). The group "Kept as in C" follows them.
 <!-- /areas -->
 
 ## Reference and what "match" means
@@ -121,7 +121,7 @@ changed branch has a stored comparison on real data.
 <!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10).
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10); Converter (7).
 
 ### Time and coordinates
 
@@ -783,6 +783,113 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: Differs for a message with such a value and, with the half-cycle correction,
   at other epochs of a span. Stream conversion can carry the changed phase into the
   encoder history that follows.
+
+### Converter
+
+#### KD-CI1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::convert::input` (file
+  `crates/rtklib2-formats/src/convert/input.rs`).
+- C place: `src/convrnx.c`: function `input_strfile`, lines 283-284, 298-300; function
+  `open_strfile`, line 322; function `scan_file`, line 777; function `convsbs`, line
+  1204; function `convrnx_s`, lines 1325, 1343, 1357, 1399.
+- C place: `src/rcv/ublox.c`: function `decode_trkmeas`, line 722; function
+  `decode_trkd5`, line 837; function `decode_eph`, line 861; function `decode_inav`,
+  lines 928, 985; function `decode_cnav`, line 1100; function `decode_gnav`, line 1152;
+  function `decode_ubx`, lines 1385-1387.
+- C does: For UBX, C sets the stream time after each message of type 1 or more, also for
+  frames that the library does not read (TRK frames) and for frames that give no data
+  here.
+- rtklib2 does: The stream time is set after a frame that gives an epoch event, or a
+  navigation event while the decoder had a time. The two times differ only from such a
+  frame to the next frame that sets the time on both sides.
+- Effect: Output bytes can differ in two cases: an input ends while the times differ, so
+  the next input starts the decoder with another time; and the first time of the stream
+  differs, which changes the time keywords of the output paths. With `-ts` the stream
+  starts at `ts` - 1 s on both sides.
+
+#### KD-OT1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::convert::obstypes` (file
+  `crates/rtklib2-formats/src/convert/obstypes.rs`).
+- C place: `app/consapp/convbin/convbin.c`: function `setmask`, lines 328, 329, 337,
+  339.
+- C does: A token of `-mask` or `-nomask` that C cannot read is skipped.
+- rtklib2 does: Such a token gives `Error::SignalMask`. An empty piece between commas is
+  skipped, as in C.
+- Effect: A bad mask is refused.
+
+#### KD-OT2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::convert::obstypes` (file
+  `crates/rtklib2-formats/src/convert/obstypes.rs`).
+- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, lines 606-612.
+- C does: C takes `-f` 0 as no frequency and a value above 7 as 7.
+- rtklib2 does: `-f` outside 1 to 7 gives `Error::ObsTypes`.
+- Effect: A bad count is refused.
+
+#### KD-OT3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::convert::obstypes` (file
+  `crates/rtklib2-formats/src/convert/obstypes.rs`).
+- C place: `src/convrnx.c`: function `setopt_obstype`, lines 415-421.
+- C does: For version 400 or above C checks the codes against table `ver4code`.
+- rtklib2 does: A version 400 or above (RINEX 4) gives `Error::UnsupportedVersion`. The
+  writers take only versions 2.10 to 2.12 and 3.00 to 3.05.
+- Effect: No RINEX 4 output.
+
+#### KD-CS4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::convert::options` (file
+  `crates/rtklib2-formats/src/convert/options.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmraw`, lines 316, 351; function
+  `decode_rxmrawx`, lines 415, 424, 429, 433, 435; function `decode_trkmeas`, lines 608,
+  637; function `decode_eph`, line 861; function `decode_inav`, line 928; function
+  `decode_fnav`, line 998.
+- C place: `src/rtklib.h`: field `rcvopt` of type `rnxopt_t`, line 1172; field `opt` of
+  type `raw_t`, line 1273.
+- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, line 472.
+- C place: `src/convrnx.c`: function `gen_strfile`, line 202; function `convrnx_s`, line
+  1378.
+- C does: C finds each UBX receiver option with `strstr` anywhere in the text and
+  ignores the rest. It keeps the text in a buffer of 256 bytes and copies it with no
+  length check.
+- rtklib2 does: Reads the text word by word. Only `-MULTICODE` is accepted. The other
+  words of the C UBX decoder (`-TADJ=`, `-INVCP`, `-MAX_STD_CP=`, `-STD_SLIP=`,
+  `-RCVSTDS`, `-TRKM_ADJ=`, `-EPHALL`, `-GALFNAV`, `-GALINAV`) give
+  `Error::ReceiverOption` with the reason `not supported`. Any other word gives `unknown
+  option`. A text of any length is read.
+- Effect: Every shorter text that is accepted gives the result of C. A text of 256 bytes
+  or more has no defined result in C.
+
+#### KD-CS3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::convert::options` (file
+  `crates/rtklib2-formats/src/convert/options.rs`).
+- C place: `src/rinex.c`: function `rnxcomment`, lines 1717, 1739-1741.
+- C does: A header line is cut at a byte count, which can split a character.
+- rtklib2 does: A cut that would split a character moves back to the start of that
+  character.
+- Effect: The line is shorter than C writes it for non-ASCII text. For ASCII text the
+  lines are those of C.
+
+#### KD-CS1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::convert::scan` (file
+  `crates/rtklib2-formats/src/convert/scan.rs`).
+- C place: `src/convrnx.c`: function `scan_file`, lines 771-773, 774.
+- C place: `src/rcv/ublox.c`: function `input_ubxf`, lines 1475, 1480, 1488.
+- C does: C skips an input that it cannot open. A read error ends the input as at its
+  end, with the data read so far, and C goes on with the next input.
+- rtklib2 does: Gives `Error::Io` when an input cannot be opened or read.
+- Effect: No silent skip of an input.
 
 ## Kept as in C
 
