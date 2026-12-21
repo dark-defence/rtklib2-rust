@@ -578,7 +578,9 @@ fn the_snr_term_uses_the_float_values() {
 
 /// With `IonoFree` the variance is exactly `iono_free_factor` times the one without it,
 /// for phase and code, with and without the SNR term (the factor comes after it); with
-/// `Estimate` it does not change. The port does not use the factor 9 of RTKLIB-EX.
+/// `Estimate` it does not change. The port does not use the factor 9 of RTKLIB-EX. Known
+/// difference KD-RK11 of the module documentation of `rtklib2_core::rtk`: RTKLIB-EX
+/// multiplies by 9; expected values follow the rule of rtklib2.
 #[test]
 fn measurement_variance_has_the_ionosphere_free_factor() {
     let factor = 8.87;
@@ -841,7 +843,9 @@ fn a_later_satellite_with_equal_elevation_becomes_the_reference() {
 /// a lower one is free; c) the first valid G01 is the highest and slipped, two others
 /// are free (RTKLIB-EX keeps G01); d) a saved base LLI bit (0x10, bits 5-4) is no slip;
 /// d2) the half-cycle bit 0x02 is no slip; e) all three slipped: the highest; f) a tie
-/// of elevation: the later satellite, free or all slipped.
+/// of elevation: the later satellite, free or all slipped. Known difference KD-RK8 of
+/// the module documentation of `rtklib2_core::rtk`: case c: RTKLIB-EX keeps the slipped
+/// G01 as the reference; expected values follow the rule of rtklib2.
 #[test]
 fn a_slipped_satellite_is_the_reference_only_when_all_have_a_slip() {
     let reference = |list: &[(Satellite, f64)], slipped: &[(Satellite, u8)]| {
@@ -1037,10 +1041,12 @@ fn the_half_cycle_flag_adds_to_the_phase_variance() {
 }
 
 /// With the ionosphere-free combination a half-cycle flag in the second slot (slot 1
-/// with 2 frequencies) of the rover record adds 0.01 to the phase variance, as a flag
-/// in slot 0 does (RTKLIB-EX reads slot 0 only); the code rows stay. A flag in slot 2 adds
+/// with 2 frequencies) of the rover record adds 0.01 to the phase variance, as a flag in
+/// slot 0 does (RTKLIB-EX reads slot 0 only); the code rows stay. A flag in slot 2 adds
 /// nothing. Flags in slot 0 and in the second slot of one record add 0.01 once. G01 is
-/// the other satellite j.
+/// the other satellite j. Known difference KD-RK9 of the module documentation of
+/// `rtklib2_core::rtk`: RTKLIB-EX reads slot 0 only; expected values follow the rule of
+/// rtklib2.
 #[test]
 fn the_half_cycle_flag_of_the_second_slot_adds_its_variance() {
     let mut case = iono_free_case(0.0);
@@ -1894,10 +1900,12 @@ fn the_ionosphere_free_phase_row_has_the_bias_coefficients_one() {
     ));
 }
 
-/// With the combination: a bias whose variance is the start variance of its
-/// satellite, `(bias_std * cycle length)^2`, is a new bias and opens the limit of the test
-/// (factor 10): the phase row with `v` 7.75 stays. A bias with the variance `bias_std^2`
-/// (900, the RTKLIB-EX value in m) is not new: the limit is 5.0 and the row is rejected.
+/// With the combination: a bias whose variance is the start variance of its satellite,
+/// `(bias_std * cycle length)^2`, is a new bias and opens the limit of the test (factor
+/// 10): the phase row with `v` 7.75 stays. A bias with the variance `bias_std^2` (900,
+/// the RTKLIB-EX value in m) is not new: the limit is 5.0 and the row is rejected. Known
+/// difference KD-RK16 of the module documentation of `rtklib2_core::rtk`: RTKLIB-EX
+/// tests for the variance `bias_std^2`; expected values follow the rule of rtklib2.
 #[test]
 fn a_new_ionosphere_free_bias_opens_the_outlier_threshold() {
     let mut new = iono_free_case(7.75);
@@ -2096,10 +2104,12 @@ fn a_zero_length_or_no_constraint_gives_no_baseline_row() {
     assert_eq!(empty, DoubleDifferences::default());
 }
 
-/// The rover position equals the base position, so `bb` is 0.0: RTKLIB-EX would give
-/// `v` = the length and `0.0/0.0` coefficients (NaN); the port makes no row, no group and
-/// no baseline residual, in the iteration pass and in the post-fit pass. With the
-/// position one metre away the row exists.
+/// The rover position equals the base position, so `bb` is 0.0: RTKLIB-EX would give `v`
+/// = the length and `0.0/0.0` coefficients (NaN); the port makes no row, no group and no
+/// baseline residual, in the iteration pass and in the post-fit pass. With the position
+/// one metre away the row exists. Known difference KD-RK13 of the module documentation
+/// of `rtklib2_core::rtk`: RTKLIB-EX gives the NaN row; expected values follow the rule
+/// of rtklib2.
 #[test]
 fn a_baseline_of_length_zero_gives_no_constraint_row() {
     let mut case = baseline_case(&[], 5.5, 0.2);
