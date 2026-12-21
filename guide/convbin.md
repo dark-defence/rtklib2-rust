@@ -41,8 +41,14 @@ navigation records of all systems go to the `-n` file. The files `-g`, `-h`, `-q
 `-b` and `-i` are RINEX 2 files. If you name no output file and give no `-c`, the
 program uses the input name with the endings `.obs`, `.nav` and `.sbs`, and for a RINEX
 2 version also `.gnav`, `.hnav`, `.qnav`, `.lnav`, `.cnav` and `.inav`. If you name an
-output file and give no `-c`, only the named files are written. A file with no record is
-removed at the end.
+output file and give no `-c`, only the named files are written.
+
+The program replaces existing output files without a question, also under the default
+and `-c` names. At the end of a successful run it also removes most outputs that got no
+record. So an old file can be lost even when nothing is written in its place. With a
+RINEX 2 version, the default and `-c` names cover all nine files. To keep old files,
+give new names, or use `-d` with an empty folder. On Windows, write the paths with `\`
+when you use `-d`.
 
 | Option | Output |
 | --- | --- |
@@ -61,8 +67,8 @@ to name the files by the RINEX name convention with that station id.
 
 RINEX versions: use `-v` with 2.10, 2.11, 2.12, 3.00, 3.01, 3.02, 3.03, 3.04 or 3.05.
 The default is 3.04. Another number is an option error. RINEX 2 has one navigation file
-for each system: GPS, GLONASS, SBAS, and Galileo from 2.12. Its QZSS, BeiDou and NavIC
-files stay empty.
+for each system: GPS, GLONASS, SBAS, and Galileo from 2.12. It writes nothing to the
+QZSS, BeiDou and NavIC files, nor to the Galileo file before 2.12.
 
 Other useful options:
 
@@ -136,9 +142,12 @@ the MSM7 rate. `-RT_INP` is refused.
   removes only the files and the empty folders that it made itself. A crash can leave
   such files and folders. Limits of the check: existing Windows hard links,
   cross-filesystem views and changes made by another program at the same time.
-- An output that holds no record is removed by the name of the file that was written.
-  The input is never removed.
+- An output that got no record is removed by the name of the file that was written. It
+  can stay, empty or with only a header, when the RINEX version or the options leave out
+  data that the log has. The input is never removed.
 - A write error stops the run with exit code 1.
+- An existing output loses its old content when the program opens it. A run that fails
+  after that can leave outputs empty or partly written.
 - An option error stops the run with exit code 2, before any file is read or written.
 
 ## Examples

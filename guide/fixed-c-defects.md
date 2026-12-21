@@ -1411,7 +1411,8 @@ and stream server (9); NTRIP (5); Programs (6).
   when an empty output took the input name plus `_`.
 - rtklib2 does: Removes an output with no record by the name of the file that was
   written, and never removes the input.
-- Effect: No input log is deleted, and no empty file stays.
+- Effect: No input log is deleted, and an output that counts no record is removed also
+  when its name has keywords or an added `_`.
 
 ### KD-CB8
 
