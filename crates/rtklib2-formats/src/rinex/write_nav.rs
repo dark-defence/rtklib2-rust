@@ -7,9 +7,10 @@
 //!
 //! Files: version 2 has GPS ([`NavFileKind::Mixed`]), GLONASS, SBAS ([`NavFileKind::Sbas`]),
 //! Galileo from 2.12; QZSS, BeiDou, NavIC files stay empty (`Ok(false)`, nothing written).
-//! Version 3 has the mixed file and one file for each system. The GPS file of version 3 is
-//! [`NavFileKind::Mixed`] with `systems` GPS only: same text, same ionosphere lines, same
-//! records. Routing of records to files belongs to the converter.
+//! Version 3 has the mixed file and one file for each system. [`NavFileKind::Mixed`] with
+//! `systems` GPS only gives the separate GPS file of version 3 of RTKLIB-EX: same text,
+//! same ionosphere lines, same records. Routing of records to files belongs to the
+//! converter.
 //!
 //! Return value `Ok(true)`: text written. `Ok(false)`: nothing written (system not in
 //! `systems`, version gate of a record or of a header). [`Error::TextWrite`]: sink failed;
@@ -214,7 +215,8 @@ pub struct NavHeader {
     pub program: String,
     /// Run by, 20 chars.
     pub run_by: String,
-    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives the usual text.
+    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives the text of
+    /// RTKLIB-EX.
     pub date: String,
     /// Comments, cut to 60 chars (KD-O1); empty one is not written; no limit of 100
     /// comments (KD-O7).

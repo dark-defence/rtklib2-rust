@@ -63,7 +63,7 @@ pub(crate) fn unsupported_version(version: u16) -> Error {
     }
 }
 
-/// Versions that the writers take: 2.10 to 2.12 and 3.00 to 3.05 (RTKLIB-EX values).
+/// Versions that the writers take: 2.10 to 2.12 and 3.00 to 3.05 (limits of this crate).
 const VERSIONS_2: core::ops::RangeInclusive<u16> = 210..=VERSION_2_12;
 
 /// See [`VERSIONS_2`].

@@ -390,12 +390,12 @@ enum Decoded {
 ///     all of these (it accepts finite decimal numbers only). For a time of clock that
 ///     does not parse, RTKLIB-EX ends the record at once and reads the next line as the
 ///     first line of a new record. A PRN of a RINEX 2 record that is not a number is the
-///     same case (0, and the record is dropped).
+///     same case (RTKLIB-EX reads 0 and drops the record).
 ///   - A value that does not fit its type gives [`Error::Record`]: `iode`, `iodc`, `week`,
 ///     `code` and `flag` of a Kepler record, the channel, the age and the integer values
 ///     of a GLONASS record outside the range of `i32`, a negative or too large `svh`, and
 ///     a time (of week or of day) of more than 1e9 s in absolute value (exactly 1e9 s is
-///     accepted). RTKLIB-EX casts a double that is out of range to a 32-bit integer, which
+///     accepted). RTKLIB-EX casts a value that is out of range to a 32-bit integer, which
 ///     is undefined behavior, stores a negative `svh` as it is, and replaces such a time by
 ///     0.0. This reader does not clamp or wrap a value of the file. Only the values that a
 ///     system uses are checked: for Galileo value 26 is a group delay and is not an
@@ -607,7 +607,8 @@ fn read_header<R: BufRead>(lines: &mut Lines<R>) -> Result<(Layout, Option<Klobu
                 }
             }
         } else if label_has(label, "END OF HEADER") {
-            // While the file type is blank, a line is ignored.
+            // Lines before the version line are ignored; END OF HEADER without it is
+            // an error.
             return Err(Error::Header {
                 line: line.number,
                 reason: "RINEX VERSION / TYPE is missing",

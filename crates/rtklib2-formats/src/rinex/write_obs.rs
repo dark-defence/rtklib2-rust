@@ -365,7 +365,8 @@ pub struct ObsHeader {
     pub program: String,
     /// Run by, 20 chars.
     pub run_by: String,
-    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives the usual text.
+    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives the text of
+    /// RTKLIB-EX.
     pub date: String,
     /// Comments, 60 chars each; empty one is not written.
     pub comments: Vec<String>,
@@ -381,7 +382,7 @@ pub struct ObsHeader {
     pub agency: String,
     /// Receiver number, type, version, 20 chars each.
     pub receiver: [String; 3],
-    /// Antenna number and antenna type; the type is cut to the form of an IGS antenna
+    /// Antenna number and antenna type; the type is put into the form of an IGS antenna
     /// type.
     pub antenna: [String; 2],
     /// Approximate position, ECEF (m); 1E8 or more is written as 0.
@@ -1125,7 +1126,7 @@ mod tests {
 
     #[test]
     fn missing_station_segment_keeps_c_short_event_form() {
-        // Source: RTKLIB-EX source, read. No stored output reaches a missing segment; the
+        // Source: RTKLIB-EX source, read. No stored C run reaches a missing segment; the
         // declared count remains six with two body lines.
         for (version, width) in [(211, 28), (304, 31)] {
             let mut text = String::new();

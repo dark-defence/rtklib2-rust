@@ -228,6 +228,9 @@ mod tests {
         "7D", "7P", "7Z", "8D", "8P", "4A", "4B", "4X", "6D", "6P",
     ];
 
+    // The last loop (a letter that is no kind gives `None`) is known difference K8, point 1,
+    // of [`read_obs`](super::read_obs): RTKLIB-EX reads a pseudorange for an unknown letter;
+    // expected values follow the rule of this crate.
     #[test]
     fn kind_letters_follow_c() {
         let letters: String = ObservationKind::ALL
@@ -329,8 +332,8 @@ mod tests {
         }
     }
 
-    /// A name is right-aligned in 6 columns when the width is 6. Source: the documented
-    /// behaviour of this crate.
+    /// Display honours width and alignment: `{:>6}` right-aligns a name in 6 columns.
+    /// Source: the documented behaviour of this crate.
     #[test]
     fn display_honours_width() {
         let name: ObservationTypeV2 = "C1".parse().unwrap();

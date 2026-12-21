@@ -20,8 +20,8 @@ use std::io::BufRead;
 use std::path::Path;
 
 // Versions and file type letter down to `OBSERVATION_FILE_TYPE`: the RINEX standard (2.12
-// type names, 3.02 BeiDou band names, file type `O`). The last version read and the
-// tolerance are RTKLIB-EX values.
+// type names, 3.02 BeiDou band names, file type `O`). The last version read is a limit of
+// this reader; the tolerance is an RTKLIB-EX value.
 
 /// First version with the RINEX 2.12 type names.
 const VERSION_2_12: f64 = 2.12;
@@ -250,9 +250,9 @@ pub struct RinexObs {
 /// lower the first non-empty value wins, the value of the primary slot of RTKLIB-EX. A
 /// value that is blank or 0.0 is `None`, so the choice of [`SatObs::best_pseudorange`]
 /// never takes a 0.0. A field that starts after the end of a short line is blank. The
-/// LLI is the digit of the file, and a field with a blank value and an LLI digit whose
-/// low two bits are 0 is empty. The signal strength digit after the value is not
-/// stored.
+/// LLI is the digit of the file; RTKLIB-EX keeps only its low two bits. A field with a
+/// blank value and an LLI digit whose low two bits are 0 is empty. The signal strength
+/// digit after the value is not stored.
 ///
 /// # Code selection
 ///
@@ -1159,7 +1159,7 @@ impl<R: BufRead> Decoder<R> {
     }
 
     /// Sorts the epochs and their satellites, and drops a later record of the same
-    /// satellite and time.
+    /// satellite in one epoch.
     fn finish(self) -> RinexObs {
         let mut epochs = self.epochs;
         // A difference of times that has no order (NaN) counts as equal; the sort

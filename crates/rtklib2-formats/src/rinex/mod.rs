@@ -34,8 +34,8 @@ use std::io::BufRead;
 
 // Source of the constants down to `CENTURY_1900`: the RINEX standard (versions 2 and 3, the
 // column layout of header and epoch lines, the rule for a two-digit year of RINEX 2: 80 to
-// 99 is 19xx, 0 to 79 is 20xx). The first and the last version that the readers accept
-// are limits of this crate.
+// 99 is 19xx, 0 to 79 is 20xx). The first version that the readers accept is a limit of this
+// crate.
 
 /// First RINEX version that the readers accept (RINEX 2).
 pub(crate) const FIRST_VERSION: f64 = 2.0;
@@ -48,9 +48,10 @@ pub(crate) const LAST_VERSION: f64 = 2.99;
 const VERSION_COLUMN: usize = 0;
 const VERSION_WIDTH: usize = 9;
 
-/// First RINEX 3 version. RTKLIB-EX takes the RINEX 3 layout for any version above 2.99. A
-/// version between [`LAST_VERSION`] and this one is not a version of the standard: the
-/// readers give [`Error::UnsupportedVersion`] for it (known difference D9).
+/// First RINEX 3 version. RTKLIB-EX takes the RINEX 3 layout for any version above 2.99 in
+/// its observation reader and from 3.0 in its navigation reader. A version between
+/// [`LAST_VERSION`] and this one is not a version of the standard: the readers give
+/// [`Error::UnsupportedVersion`] for it (known difference D9).
 pub(crate) const FIRST_VERSION_3: f64 = 3.0;
 
 /// Marker `.999999999999E+09` for unknown GLONASS L1/L2 delay (s), RINEX 3.05 Table A10,
@@ -201,7 +202,7 @@ pub(crate) fn parse_satellite(id: &[u8]) -> Option<Satellite> {
 }
 
 /// Reads the line `RINEX VERSION / TYPE` for a reader of one file type and gives the
-/// version. The file type decides the header decoder.
+/// version.
 ///
 /// A file type other than `file_type` is [`Error::WrongFileType`]. This is checked
 /// first, as the reader needs the type before it reads the version. A version that
@@ -436,7 +437,8 @@ mod tests {
         assert_eq!(field(b"abcdef", 2, usize::MAX), b"cdef");
     }
 
-    // Source: the RINEX standard (the label of a header line starts at column 60).
+    // Source: the RINEX standard (the label of a header line starts at column 60) and the
+    // RTKLIB-EX source, read (the label text may stand anywhere after column 60).
     #[test]
     fn label_starts_at_column_60() {
         let mut line = vec![b' '; 60];
@@ -506,7 +508,10 @@ mod tests {
         );
     }
 
-    // Source: the documented behaviour of this crate (errors of the version line).
+    // Source: the documented behaviour of this crate (errors of the version line). The
+    // versions that do not parse, the blank version and the versions outside the limits are
+    // known differences K7 and D9: RTKLIB-EX reads them; expected values follow the rule of
+    // this reader.
     #[test]
     fn version_line_errors() {
         let line = version_line("     2.10           N: GPS NAV DATA");
