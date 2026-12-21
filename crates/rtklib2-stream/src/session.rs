@@ -25,11 +25,10 @@
 //!
 //! * An epoch is solved at once; the result goes into [`SessionEvent::Epoch`] unchanged,
 //!   also an error. Before the solve, the satellites of the epoch are sorted by
-//!   [`Satellite`] (the order of the C satellite numbers), as C `update_obs` does
-//!   (`sortobs`, `src/rtksvr.c:175`; the order is that of `cmpobs`,
-//!   `src/rtkcmn.c:3097-3104`). C `sortobs` also removes a satellite that comes twice
-//!   (`src/rtkcmn.c:3121-3127`); the decoder never gives one. One [`Spp`] lives as long as
-//!   the session, so it starts each epoch at the last converged position.
+//!   [`Satellite`] (the order of the satellite numbers of RTKLIB-EX), as the real-time
+//!   server of RTKLIB-EX does. RTKLIB-EX also removes a satellite that comes twice; the
+//!   decoder never gives one. One [`Spp`] lives as long as the session, so it starts each
+//!   epoch at the last converged position.
 //! * A navigation result of a kind that this version does not know is ignored.
 //! * A time mark event (UBX-TIM-TM2) is ignored: the session solves epochs and keeps no
 //!   event records.
@@ -70,54 +69,47 @@
 //!
 //! # C and the known differences
 //!
-//! C: the real-time server `rtksvrthread` (`src/rtksvr.c:641`) calls `decoderaw`
-//! (`src/rtksvr.c:394`), which calls `input_raw` for each byte (`src/rtksvr.c:429`). For
-//! each rover epoch it copies at most `MAXOBS*2` observations (`src/rtksvr.c:715`) and
-//! calls `rtkpos` (`src/rtksvr.c:727`). It writes a solution only when the status is not
-//! `SOLQ_NONE` (`src/rtksvr.c:730-738`). The store of the server keeps a current and a
-//! previous record of each satellite (`update_eph`, `src/rtksvr.c:188-199`) and copies
-//! the ionosphere parameters at each message (`update_ionutc`, `src/rtksvr.c:251`).
-//! `update_obs` sorts the observations of each epoch by satellite (`sortobs`,
-//! `src/rtksvr.c:175`). RAWX with week 0 gives no epoch (`src/rcv/ublox.c:403-406`), RXM-RAW
-//! too (`src/rcv/ublox.c:328-331`); SFRBX goes to the decoder of its system
-//! (`src/rcv/ublox.c:1200-1217`), GPS RXM-SFRB goes to the subframe store
-//! (`src/rcv/ublox.c:1297-1304`). For an SBAS message `update_sbs`
-//! (`src/rtksvr.c:223-239`) calls `sbsupdatecorr` on the store of the server, which holds
-//! `NSATSBS*2` records (`src/rtksvr.c:819-825`), for every PRN when `sbassatsel` is 0 (the
-//! default, `src/rtkcmn.c:211`).
+//! RTKLIB-EX: the real-time server decodes the raw bytes of the receiver. For each
+//! rover epoch it copies at most 192 observations (twice the 96 that one epoch holds)
+//! and runs the RTK engine. It writes a solution only when the status is not "none".
+//! The store of the server keeps a current and a previous record of each satellite and
+//! copies the ionosphere parameters at each message. It sorts the observations of each
+//! epoch by satellite. RAWX with week 0 gives no epoch, RXM-RAW too; SFRBX goes to the
+//! decoder of its system, GPS RXM-SFRB goes to the subframe store. For an SBAS message
+//! it updates the correction store of the server, which holds 78 records, for every PRN
+//! when the SBAS satellite selection is 0 (the default).
 //!
-//! Known differences from C `rtksvr`:
+//! Known differences from the real-time server of RTKLIB-EX:
 //!
-//! * LD1 The GPS week of a subframe comes from the receiver time. C gets it from the
-//!   computer clock (`adjgpsweek`, `src/rtkcmn.c:2029-2034`).
+//! * LD1 The GPS week of a subframe comes from the receiver time. RTKLIB-EX gets it
+//!   from the computer clock.
 //! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its `rtksvr` case). For SBAS this reaches the
 //!   solution: a message of type 9 that waits for the first time gives a record here; C
-//!   decodes it with time 0 (`src/sbas.c:912`, `src/rcv/ublox.c:1177`) and gets no record
-//!   that `selseph` takes, so with SBAS in the systems an epoch here can use that
-//!   satellite before the next message of type 9 of its PRN, and C cannot.
+//!   decodes it with time 0 and gets no record that its selection step takes, so with
+//!   SBAS in the systems an epoch here can use that satellite before the next message of
+//!   type 9 of its PRN, and C cannot.
 //! * LD3 The store keeps up to 64 candidates and one expired sorted first per satellite.
-//!   C keeps a current and a previous record (`src/rtksvr.c:188-199`). Selection can use
-//!   older records that C dropped; missing history or full storage stops this session.
+//!   C keeps a current and a previous record. Selection can use older records that C
+//!   dropped; missing history or full storage stops this session.
 //! * LD4 The group delay is the one of the first record in stable sorted order. A late
-//!   earlier record can replace it. C takes the current record's delay (`gettgd`,
-//!   `src/pntpos.c:89-92`). For GLONASS it is the same: C takes `dtaun` of the current
-//!   record of the slot (`gettgd`, `src/pntpos.c:82-86`, on the server store filled by
-//!   `update_eph`, `src/rtksvr.c:205-220`).
-//! * LD5 There is no limit of `MAXOBS*2` observations (`src/rtksvr.c:715`).
+//!   earlier record can replace it. C takes the current record's delay. For GLONASS it
+//!   is the same: C takes the delay of the current record of the slot, on the server
+//!   store.
+//! * LD5 There is no limit of 192 observations.
 //! * LD6 There is an event for every epoch, also without a solution. C writes a solution
-//!   only when the status is not `SOLQ_NONE` (`src/rtksvr.c:730-738`), and a null
-//!   solution at most once a second when there is none (`src/rtksvr.c:744-748`).
-//! * LD7 The session does not set the computer clock (`timeset`, `src/rtksvr.c:733-734`).
+//!   only when the status is not "none", and a null solution at most once a second when
+//!   there is none.
+//! * LD7 The session does not set the computer clock.
 //! * LD8 (removed) The session sorts the satellites as C does.
 //! * LD9 An epoch uses only the navigation data of the frames before it. C decodes all
-//!   bytes of one read first and then solves the epochs of that read
-//!   (`src/rtksvr.c:697`, `713-727`), so it also uses navigation data that came after
-//!   the epoch in the same read.
+//!   bytes of one read first and then solves the epochs of that read, so it also uses
+//!   navigation data that came after the epoch in the same read.
 //!
-//! Same as C `rtksvr`, different from `rnx2rtkp`: the inputs are not rounded.
+//! Same as the real-time server of RTKLIB-EX, different from `rnx2rtkp`: the inputs
+//! are not rounded.
 //!
 //! An earlier epoch (a receiver reset) is solved when its requested states need no lost
-//! record. Otherwise the session stops. C has no time check (`src/rtksvr.c:715-727`).
+//! record. Otherwise the session stops. C has no time check.
 //!
 //! # Example
 //!
@@ -350,9 +342,9 @@ impl UbxSppSession {
     }
 }
 
-/// Sorts the satellites of an epoch by [`Satellite`], the order of the C satellite numbers
-/// (`satno`, `src/rtkcmn.c:398-430`), which `cmpobs` uses (`src/rtkcmn.c:3097-3104`). The
-/// satellites of a decoder epoch are unique, so an unstable sort gives one order.
+/// Sorts the satellites of an epoch by [`Satellite`], the order of the satellite numbers
+/// of RTKLIB-EX. The satellites of a decoder epoch are unique, so an unstable sort gives
+/// one order.
 fn sort_satellites(epoch: &mut ObsEpoch) {
     epoch.satellites.sort_unstable_by_key(|obs| obs.satellite);
 }
@@ -391,17 +383,16 @@ mod tests {
     const SFRBX_NUM_WORDS_AT: usize = 4;
     /// `gnssId` of GPS (UBX-22008968 R01, section 1.5.4).
     const GNSS_GPS: u8 = 0;
-    /// GPS words of one subframe (10 words, `src/rcv/ublox.c:897-900`).
+    /// GPS words of one subframe (10 words).
     const SUBFRAME_WORDS: usize = 10;
     /// A GPS week of the made-up RAWX messages.
     const TEST_WEEK: u16 = 1 << 10;
     /// A time of week of the made-up RAWX messages (s).
     const TEST_TOW: f64 = 1e3;
-    /// Size of the RXM-RAW header (`src/rcv/ublox.c:319-325`): iTOW (4), week (2), numSV
-    /// (1), reserved (1).
+    /// Size of the RXM-RAW header: iTOW (4), week (2), numSV (1), reserved (1).
     const RXM_RAW_HEADER_LEN: usize = 8;
     /// Size of a short RXM-SFRB payload: one byte below the 42 bytes of chn, svid and 10
-    /// words (`src/rcv/ublox.c:1286-1298`).
+    /// words.
     const RXM_SFRB_SHORT_LEN: usize = 41;
     /// A class that is not RXM, for a frame that the session must ignore.
     const OTHER_CLASS: u8 = 0x01;
@@ -547,10 +538,10 @@ mod tests {
         assert_eq!(session.navigation().klobuchar().copied(), given_klobuchar);
     }
 
-    /// C3: the routing and the counters. Sources: week 0 gives no epoch
-    /// (`src/rcv/ublox.c:403-406`), the decoder rejects fewer than 10 words
-    /// (`src/rcv/ublox.c:897-900`), subframe id 0 gives no event, an epoch with no
-    /// measurement gives `Error::NoObservations` (doc of `Spp::solve`).
+    /// C3: the routing and the counters. Sources: week 0 gives no epoch, the decoder
+    /// rejects fewer than 10 words (both RTKLIB-EX source, read), subframe id 0 gives no
+    /// event, an epoch with no measurement gives `Error::NoObservations` (doc of
+    /// `Spp::solve`).
     #[test]
     fn c3_routing_and_counters() {
         let mut session = UbxSppSession::new(SppOptions::default());
@@ -648,13 +639,13 @@ mod tests {
         assert!(session.navigation().klobuchar().is_none());
     }
 
-    /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder. By hand
-    /// from C: a RXM-RAW payload of 8 zero bytes is week 0 and `nsat` 0, so no epoch
-    /// (`src/rcv/ublox.c:319-331`). An RXM-SFRB payload of 41 bytes is below the 42 bytes of
-    /// `chn`, `svid` and 10 words and counts as a bad message (KD-U6-2 of
-    /// `rtklib2_formats::ubx::rxm_sfrb`; C tests `raw->len<42`, `src/rcv/ublox.c:1286`,
-    /// with `raw->len` the payload plus 8, and takes it). The short frame is pushed twice,
-    /// so the counts differ (1, 2) and a swap of the two fields fails.
+    /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder. By
+    /// hand from RTKLIB-EX (source, read): a RXM-RAW payload of 8 zero bytes is week 0
+    /// and `nsat` 0, so no epoch. An RXM-SFRB payload of 41 bytes is below the 42 bytes
+    /// of `chn`, `svid` and 10 words and counts as a bad message (KD-U6-2 of
+    /// `rtklib2_formats::ubx::rxm_sfrb`; RTKLIB-EX compares 42 with the payload length
+    /// plus 8, and takes it). The short frame is pushed twice, so the counts differ (1,
+    /// 2) and a swap of the two fields fails.
     #[test]
     fn rxm_counters_are_copied() {
         let mut session = UbxSppSession::new(SppOptions::default());
@@ -882,7 +873,7 @@ mod tests {
         // Full payload lengths of the `rtklib2_formats::ubx::nav_time` protocol tests.
         const NAV_SOL_LEN: usize = 52;
         const NAV_TIMEGPS_LEN: usize = 16;
-        // Time masks and milliseconds per second: src/rcv/ublox.c:562-563,581-582.
+        // Time masks and milliseconds per second of the UBX frame.
         const NAV_SOL_TIME: u8 = 0x0C;
         const NAV_TIMEGPS_TIME: u8 = 0x03;
         const MS_PER_SECOND: f64 = 1e3;
@@ -909,8 +900,8 @@ mod tests {
                 NAV_TIMEGPS_TIME,
             ),
         ] {
-            // C offsets: iTOW U4, fTOW I4, week U2, unused byte, flags at 11
-            // (src/rcv/ublox.c:559-564,578-583). Only time fields are set.
+            // UBX offsets: iTOW U4, fTOW I4, week U2, unused byte, flags at 11. Only
+            // time fields are set.
             let mut payload = Vec::from(((tow * MS_PER_SECOND) as u32).to_le_bytes());
             payload.extend(0_i32.to_le_bytes());
             payload.extend(u16::try_from(week + 2).unwrap().to_le_bytes());
@@ -1088,7 +1079,7 @@ mod tests {
     }
 
     /// The sort gives the order of the C satellite numbers. The expected list is written by
-    /// hand from `satno` (`src/rtkcmn.c:398-430`): GPS, GLONASS, Galileo, QZSS, BeiDou,
+    /// hand from the satellite numbering of RTKLIB-EX: GPS, GLONASS, Galileo, QZSS, BeiDou,
     /// NavIC, then SBAS (this build has no LEO). The test does not sort to make it.
     #[test]
     fn sort_follows_the_c_satellite_numbers() {
@@ -1109,7 +1100,7 @@ mod tests {
         assert_eq!(sorted, expected);
     }
 
-    /// The systems of the run `-sys G,R,E,J,C` (`app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`).
+    /// The systems of the run `-sys G,R,E,J,C`.
     const RUN_5_SYSTEMS: [System; 5] = [
         System::Gps,
         System::Glonass,
@@ -1130,7 +1121,7 @@ mod tests {
             .collect()
     }
 
-    /// Fixed fixture boundary: C skips Galileo toe at or after time, src/ephemeris.c:458.
+    /// Fixed fixture boundary: RTKLIB-EX skips a Galileo record with toe at or after time.
     /// Later toe cannot serve this hour. Keep every sorted first and all other systems.
     /// With `None`, load the full day.
     fn daily_navigation(
@@ -1198,7 +1189,7 @@ mod tests {
     }
 
     /// A2: the session solves an epoch with reversed satellites as it solves the sorted
-    /// epoch (C sorts before it solves, `src/rtksvr.c:175`). Data: the public files of the
+    /// epoch (RTKLIB-EX sorts before it solves). Data: the public files of the
     /// station STR1. Premise A2P: the engine alone gives another result for the reversed
     /// epochs in at least one epoch, so the data can see a missing sort.
     #[test]
