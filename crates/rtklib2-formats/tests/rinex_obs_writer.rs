@@ -1520,7 +1520,9 @@ fn signal_pr_cp(code: Code, pseudorange: f64, phase: f64) -> SignalObs {
 
 /// A type text that is no type gives `Error::ObservationType` with the text, so no list
 /// with a `Z1C` next to a `C1C` can be built; a header with `C1C` alone writes its value
-/// and the reader finds it.
+/// and the reader finds it. Known difference KD-O3 of `rtklib2_formats::rinex::write_obs`
+/// for the refused texts: RTKLIB-EX writes any text as a type. Expected values follow the
+/// rule of rtklib2.
 #[test]
 fn z1c_next_to_c1c_is_refused() {
     let list: Result<Vec<ObservationType>, Error> =
@@ -1545,7 +1547,8 @@ fn z1c_next_to_c1c_is_refused() {
 }
 
 /// Version 3.04 and 3.02 (BeiDou band 2 is printed as 1): the reader gives back every
-/// kind of every signal.
+/// kind of every signal. Source: the documented behaviour of `write_obs_epoch` and
+/// `read_obs`.
 #[test]
 fn write_then_read_version_3_gives_every_kind() {
     let mut h = header(
@@ -1629,7 +1632,8 @@ fn write_then_read_version_3_gives_every_kind() {
 }
 
 /// Version 2.11 and 2.12 (names `CA`, `LB`, `D` of GLONASS, `P1`): the reader gives back
-/// every kind of every signal. 2.11: `C1` is 1C, `P1` is 1W, `P2` is 2W, the other names
+/// every kind of every signal. Source: the documented behaviour of `write_obs_epoch` and
+/// `read_obs`. 2.11: `C1` is 1C, `P1` is 1W, `P2` is 2W, the other names
 /// take the first signal of their band. 2.12: `A` is 1C, `B` is 1X, `C` is 2X and `D` is
 /// 2C of GLONASS; the writer also fills `B` with 1S or 1L and `C` with 2S or 2L.
 #[test]
