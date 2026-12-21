@@ -30,7 +30,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
-Solution and text formats (5); RINEX (7); RTCM 3 (15); UBX (11); Converter (5); Streams
+Solution and text formats (5); RINEX (7); RTCM 3 (16); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (5).
 
 ## Time and coordinates
@@ -563,6 +563,32 @@ and stream server (9); NTRIP (5); Programs (5).
   as in C.
 - Effect: Only a fine rate less than 0.00005 m/s inside +-1.6384 m/s changes. It needs
   two signals of one satellite whose range rates differ by more than 1.1 m/s. Not
+  measured on real data: no stored frame of the tests holds such a value.
+
+### KD-RW13
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `gen_obs_gps`, lines
+  284-285; function `gen_obs_glo`, lines 333-334; functions `encode_type1002`, line 436,
+  `encode_type1004`, lines 516, 521, `encode_type1010`, line 699, `encode_type1012`,
+  lines 781, 786; function `encode_msm_cnr`, lines 2384-2393; function
+  `encode_msm_cnr_ex`, lines 2395-2404.
+- C place: `src/rtcm3.c`: functions `decode_type1002`, line 358, `decode_type1004`,
+  lines 410, 415, `decode_type1010`, line 665, `decode_type1012`, lines 715, 720,
+  `decode_msm4`, line 2412, `decode_msm5`, line 2476, `decode_msm6`, line 2534,
+  `decode_msm7`, line 2601.
+- C does: C rounds the signal strength to the step of its field (1 dB-Hz in MSM4 and
+  MSM5, 0.0625 dB-Hz in MSM6 and MSM7, 0.25 dB-Hz in 1002, 1004, 1010 and 1012) and
+  writes the low bits of the result. A value from 63.5 dB-Hz (MSM4, MSM5), 63.96875
+  dB-Hz (MSM6, MSM7) or 63.875 dB-Hz (1002, 1004, 1010, 1012) wraps: 64 dB-Hz is read
+  back as 0, which means not computed, and 65 dB-Hz as 1 dB-Hz (MSM4, MSM5). A value
+  below zero is read back as a strong signal.
+- rtklib2 does: Writes a value above the field as its largest value (63, 63.9375 or
+  63.75 dB-Hz) and a value below zero as 0 (not computed). A value whose rounding does
+  not fit a 32-bit integer stays as in row KD-RW10.
+- Effect: Only a signal strength of 63.5 dB-Hz or more, or below zero, changes. Not
   measured on real data: no stored frame of the tests holds such a value.
 
 ### KD-RC1
