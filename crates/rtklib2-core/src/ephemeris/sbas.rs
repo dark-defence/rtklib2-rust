@@ -7,16 +7,14 @@ use crate::coord::EcefPosition;
 use crate::sat::Satellite;
 use crate::time::Time;
 
-/// Number of iterations of the clock polynomial. C: `for (int i = 0; i < 2; i++)`,
-/// `src/ephemeris.c:398`.
+/// Number of iterations of the clock polynomial.
 const CLOCK_ITERATIONS: usize = 2;
 
 /// An SBAS broadcast ephemeris record (the GEO navigation message, message type 9).
 ///
-/// This is the C type `seph_t` (`src/rtklib.h:713-723`), with the values that C
-/// `decode_sbstype9` (`src/sbas.c:226-268`) sets, or for a RINEX file C `decode_seph`
-/// (`src/rinex.c:1367-1398`). Times are GPS time. Position is in m, velocity in m/s and
-/// acceleration in m/s^2, in the ECEF frame of the message.
+/// The values are those that RTKLIB-EX sets from a message type 9 or from a RINEX file.
+/// Times are GPS time. Position is in m, velocity in m/s and acceleration in m/s^2, in the
+/// ECEF frame of the message.
 ///
 /// Geodetic fields cannot replace the broadcast ECEF position.
 ///
@@ -30,14 +28,14 @@ const CLOCK_ITERATIONS: usize = 2;
 pub struct SbasEphemeris {
     /// Satellite.
     pub satellite: Satellite,
-    /// Reference time of the ephemeris (C `t0`).
+    /// Reference time of the ephemeris.
     pub t0: Time,
-    /// Time of the message frame (C `tof`).
+    /// Time of the message frame.
     pub tof: Time,
-    /// URA index of the message, 0 to 15 (C `sva`).
+    /// URA index of the message, 0 to 15.
     pub sva: u8,
-    /// Health. Message type 9: 1 for the URA index 15, else 0 (`src/sbas.c:244`). RINEX
-    /// file: value 6 of the record (`src/rinex.c:1394`).
+    /// Health. Message type 9: 1 for the URA index 15, else 0. RINEX file: value 6 of the
+    /// record.
     pub svh: u32,
     /// Raw position at `t0` (m) in broadcast ECEF frame, including non-finite values.
     pub position: EcefPosition,
@@ -54,8 +52,6 @@ pub struct SbasEphemeris {
 impl SbasEphemeris {
     /// Satellite clock bias (s) at `time` (GPS time): `af0 + af1 * t` with `t` the time
     /// since `t0`, where `t` is first corrected by the clock bias in two iterations.
-    ///
-    /// C: `seph2clk`, `src/ephemeris.c:391-402`.
     pub fn clock_bias(&self, time: Time) -> f64 {
         let ts = time - self.t0;
         let mut t = ts;
@@ -69,8 +65,6 @@ impl SbasEphemeris {
     /// time). With `t` the time since `t0`: `position + velocity * t + acceleration * t *
     /// t / 2` on each axis, the clock bias `af0 + af1 * t`, and the variance of the URA
     /// index `sva` ([`ura_variance`]).
-    ///
-    /// C: `seph2pos`, `src/ephemeris.c:413-430`.
     pub fn position(&self, time: Time) -> SatPosition {
         let t = time - self.t0;
         let mut position = [0.0; 3];
@@ -80,7 +74,7 @@ impl SbasEphemeris {
             .zip(&self.velocity)
             .zip(&self.acceleration)
         {
-            *out = p + v * t + a * t * t / 2.0; // src/ephemeris.c:425
+            *out = p + v * t + a * t * t / 2.0;
         }
         SatPosition {
             position: EcefPosition::from_raw(position),
@@ -128,10 +122,9 @@ mod tests {
         nav
     }
 
-    /// Source: `seph2clk`, `src/ephemeris.c:396-401`, by hand: ts = 10, t = 10 - (0.5 +
-    /// 0.25 times 10) = 7, t = 10 - (0.5 + 0.25 times 7) = 7.75, bias 0.5 + 0.25 times 7.75
-    /// = 2.4375. `seph2pos` has no iteration (`:427`): 0.5 + 0.25 times 10 = 3. All values
-    /// are exact in binary floating point.
+    /// Source: by hand: ts = 10, t = 10 - (0.5 + 0.25 times 10) = 7, t = 10 - (0.5 + 0.25
+    /// times 7) = 7.75, bias 0.5 + 0.25 times 7.75 = 2.4375. The position clock has no
+    /// iteration: 0.5 + 0.25 times 10 = 3. All values are exact in binary floating point.
     #[test]
     fn clock_follows_seph2clk_and_seph2pos() {
         let t0 = at(100_000.0);
@@ -142,8 +135,7 @@ mod tests {
         assert_eq!(eph.position(t0 + 10.0).clock_bias, 3.0);
     }
 
-    /// Source: `seph2pos`, `src/ephemeris.c:424-429`, by hand with t = 10 and t = -10; URA
-    /// index 6 gives 24 m, variance 576 (`var_uraeph`, `src/ephemeris.c:117-118`, `128`).
+    /// Source: by hand with t = 10 and t = -10; URA index 6 gives 24 m, variance 576.
     #[test]
     fn position_follows_seph2pos() {
         let t0 = at(100_000.0);
@@ -161,10 +153,9 @@ mod tests {
         );
     }
 
-    /// Source: `selseph`, `src/ephemeris.c:505-509`: the nearer record wins in either
-    /// order; of two records at the same distance the later one of the list wins; 360 s
-    /// away is a candidate, 360.5 s is not; another satellite or a record that holds a
-    /// satellite of another system gives nothing.
+    /// Source: by hand: the nearer record wins in either order; of two records at the same
+    /// distance the later one of the list wins; 360 s away is a candidate, 360.5 s is not;
+    /// another satellite or a record that holds a satellite of another system gives nothing.
     #[test]
     fn selection_follows_selseph() {
         let t0 = at(100_000.0);
@@ -197,8 +188,7 @@ mod tests {
     }
 
     /// A merge with a store that has no SBAS record keeps the order of `replace_sbas`; a
-    /// merge with SBAS records sorts as C `cmpseph` (`src/rtkcmn.c:3046-3051`: `tof`,
-    /// `t0`, satellite).
+    /// merge with SBAS records sorts by `tof`, `t0` and satellite.
     #[test]
     fn merge_without_sbas_keeps_the_order_of_replace_sbas() {
         let t0 = at(100_000.0);
@@ -220,10 +210,9 @@ mod tests {
         );
     }
 
-    /// Source: `ephpos`, `src/ephemeris.c:578-584`: the state has the health of the
-    /// record and the variance of its URA index (15 gives 6144^2, `src/ephemeris.c:128`); a
-    /// record with no velocity and no clock keeps its position. C `prange` reads no group
-    /// delay for SBAS (`src/pntpos.c:190`).
+    /// Source: by hand: the state has the health of the record and the variance of its URA
+    /// index (15 gives 6144^2); a record with no velocity and no clock keeps its position.
+    /// An SBAS satellite has no group delay.
     #[test]
     fn state_has_the_values_of_the_record() {
         let t0 = at(100_000.0);
@@ -241,9 +230,8 @@ mod tests {
         assert_eq!(state.velocity, [0.0; 3]);
     }
 
-    /// Source: `satposs`, `src/ephemeris.c:818` and `825`: `ephclk` and `satpos` select the
-    /// record with `teph`, the selection time, not with the time of the observation. By
-    /// hand: the selection time t0 + 10 is 10 s from the early record (t0) and 246 s from
+    /// Source: by hand: the clock and the position select the record with the selection
+    /// time, not with the time of the observation. The selection time t0 + 10 is 10 s from the early record (t0) and 246 s from
     /// the late one (t0 + 256), so the early record wins; the observation time t0 + 250 is
     /// 250 s from the early one and 6 s from the late one, so a selection with it would
     /// give the late record. The records differ in the x position (1 and 2 m), which has no
