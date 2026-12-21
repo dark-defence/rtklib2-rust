@@ -688,9 +688,10 @@ fn format_rounds_up_to_next_second() {
     assert_eq!(t.format(3), "2000/01/01 00:01:00.000");
 }
 
-/// Times at the limits of the `i64` range give no panic and no wrap. The week of a time
-/// before the GPS origin follows known difference K4 of the documentation of
-/// `Time::to_gps_week`. Source: the documented behaviour of this crate.
+/// Times at the limits of the `i64` range give no panic and no wrap. The time of week
+/// of a time before the GPS origin is in `0..604800` (plus the fraction) by known
+/// difference K4 of the documentation of `Time::to_gps_week`. Source: the documented
+/// behaviour of this crate.
 #[test]
 fn extreme_times_do_not_panic() {
     let base = cal([1975.0, 1.0, 1.0, 0.0, 0.0, 0.0]);

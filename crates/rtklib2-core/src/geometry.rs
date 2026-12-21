@@ -643,9 +643,11 @@ mod tests {
         assert_eq!(inverse.iter().filter(|v| **v != 0.0).count(), 5);
     }
 
-    /// An inverse with a value that is not finite is refused: the inverse of the
+    /// Known difference K11 (see `invert_finite`): an inverse with a value that is not
+    /// finite is refused, where RTKLIB-EX does not test the values. The inverse of the
     /// smallest-normal-over-8 1x1 matrix overflows to infinity. A normal matrix gives the
-    /// inverse of `invert` (the 1/3 case of the test above).
+    /// inverse of `invert` (the 1/3 case of the test above). Expected values follow the
+    /// rule of rtklib2.
     #[test]
     fn invert_finite_refuses_an_inverse_that_is_not_finite() {
         assert!(invert(1, &[f64::MIN_POSITIVE / 8.0]).is_some_and(|v| v[0].is_infinite()));
