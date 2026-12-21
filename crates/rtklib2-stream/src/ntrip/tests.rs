@@ -62,7 +62,9 @@ fn empty_proxy_text_is_no_proxy() {
 fn full_answer_buffer_ends_the_answer() {
     // The answer ends as `response overflow` here; RTKLIB-EX never reaches that
     // text (KD-NC9 of `crate::ntrip`). The buffer is set full by hand: the answer
-    // judge ends a full answer first.
+    // judge ends a full answer first. The state `Waiting` at the end is known difference
+    // KD-TC8 of `crate::tcp`: RTKLIB-EX has the state 0 after a disconnect until a
+    // later call makes a socket.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut caster = path("127.0.0.1", "MNT");

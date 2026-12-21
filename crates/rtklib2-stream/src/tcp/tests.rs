@@ -172,7 +172,9 @@ fn name_error_waits_the_options_value_after_growth() {
 
 // A failed name lookup (KD-TC9 of `crate::tcp`). A NUL byte in the host makes std
 // refuse the name before any name query (read from the std source), so no network
-// is used; the first assert makes a change of std visible.
+// is used; the first assert makes a change of std visible. The state `Waiting` after
+// the failed lookup is known difference KD-TC8 of `crate::tcp`: RTKLIB-EX keeps the
+// state 0 while the lookup fails.
 #[test]
 fn name_error_waits_the_interval_and_says_why() {
     const HOST: &str = "bad\0name";

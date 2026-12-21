@@ -144,9 +144,8 @@ fn request_equals_c_str2str() {
     }
 }
 
-// The state `Waiting` right after the open is known difference KD-TC8 of the module
-// documentation of `rtklib2_stream::tcp`: RTKLIB-EX has the state 0 until a later call
-// makes a socket. Rule of rtklib2.
+// The state `Waiting` right after the open differs: RTKLIB-EX has the state 0 until the
+// first read or write makes a socket. Rule of rtklib2.
 #[test]
 fn ok_answer_gives_bytes_after_answer_and_message() {
     let listener = listener();
