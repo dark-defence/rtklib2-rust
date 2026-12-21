@@ -610,8 +610,8 @@ fn missing_input_file_is_a_start_error() {
 /// Known difference KD-SV1 of `rtklib2_stream::server`: an output that names the
 /// input file by another text is a start error before any open, so the input keeps
 /// its bytes; RTKLIB-EX empties it. The first two lines and the exit code are those
-/// of RTKLIB-EX. The third line, the message of the stream, is printed by this program
-/// after the start error; RTKLIB-EX prints no message of the stream.
+/// of RTKLIB-EX. The third line, the message of the stream, is printed by this
+/// program after the start error; RTKLIB-EX prints no message of the stream.
 #[test]
 fn output_naming_the_input_file_is_a_start_error() {
     let dir = TempDir::new("output_is_input");
