@@ -9,8 +9,7 @@ use super::*;
 // rule of rtklib2 (KD-SV3 of the module documentation of `crate::server`), as do
 // those of the stop with a write-out time and of the serial stop reads (KD-SV4)
 // and of the separate control counts of a command batch and of a GGA request
-// (KD-NR1). A test that cites RTKLIB-EX source (source, read) checks a rule that
-// the server keeps, unless its doc names a known difference.
+// (KD-NR1).
 
 fn status(message: Option<&str>) -> StreamStatus {
     StreamStatus {
