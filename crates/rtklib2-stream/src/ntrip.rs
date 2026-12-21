@@ -28,8 +28,8 @@
 //!
 //! - KD-NC1: [`NtripClient::connect`] and [`source_table`] wait for the answer and
 //!   give a typed error: a refusal, a close before the answer, or no answer in
-//!   `timeout`. RTKLIB-EX sends the request and keeps trying in its stream loop; `msg`
-//!   holds the text. An answer `ERROR - Bad Password` is no client answer in RTKLIB-EX
+//!   `timeout`. RTKLIB-EX sends the request and keeps trying in its stream loop; its
+//!   stream message holds the text. An answer `ERROR - Bad Password` is no client answer in RTKLIB-EX
 //!   (it has no `ERROR` branch), so both wait for more bytes; when the caster then
 //!   closes, RTKLIB-EX connects again and this client gives `Err` of kind
 //!   `UnexpectedEof`.
@@ -61,7 +61,7 @@
 //!   socket and takes the first address of the name lookup. In both, the name lookup has
 //!   no time limit.
 //! - KD-NC6: no inactivity timeout. RTKLIB-EX closes a connection that read and sent
-//!   no byte for `toinact` ms (default 10000) and connects again. Here
+//!   no byte for its inactivity timeout (default 10000 ms) and connects again. Here
 //!   [`NtripClient::read`] gives `Ok(0)` as long as the connection is open; the caller
 //!   decides.
 //! - KD-NC7: [`NtripClient::write_all`] waits until the system has taken all bytes for

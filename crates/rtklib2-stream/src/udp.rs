@@ -603,9 +603,9 @@ mod tests {
         assert_eq!(script.attempts.borrow().len(), 1);
     }
 
-    // A packet that the socket accepts is never sent again (KD-UDP3 of the module
-    // documentation of `crate::udp`); a short send is a typed error with the
-    // state `Error` (KD-UDP4). Both are the rule of rtklib2.
+    // A packet that the socket accepts is sent once, as in RTKLIB-EX. A short send is
+    // a typed error with the state `Error`: known difference KD-UDP4 of the module
+    // documentation of `crate::udp`; RTKLIB-EX gives the count and keeps the state.
     #[test]
     fn udp_output_success_is_final() {
         for payload in [b"one packet".as_slice(), b""] {

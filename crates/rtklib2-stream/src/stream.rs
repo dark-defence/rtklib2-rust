@@ -1235,7 +1235,8 @@ mod tests {
         }
     }
 
-    // A serial port that does not exist: `Error::Open` with the device name.
+    // A serial port that does not exist: `Error::Open` with the device name, as
+    // RTKLIB-EX names the device in its open error (source, read).
     #[cfg(unix)]
     #[test]
     fn missing_serial_port_gives_open_error_with_device() {

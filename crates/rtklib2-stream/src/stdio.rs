@@ -301,9 +301,9 @@ mod tests {
 
     // A pipe with no bytes and its writer open: `Ok(0)` and `Connected`; the read
     // gives the bytes that come later; the end shows when the writer closes.
-    // The message `end of input` at the end is known difference KD-S3 of the module
-    // documentation of `crate::stream`: rule of rtklib2. The other values are those of
-    // RTKLIB-EX.
+    // The state `Closed` and the message `end of input` at the end are known
+    // difference KD-S3 of the module documentation of `crate::stream`: rule of
+    // rtklib2. The other values are those of RTKLIB-EX.
     #[test]
     fn stdin_pipe_without_data_is_not_an_end() {
         let (reader, mut writer) = io::pipe().unwrap();

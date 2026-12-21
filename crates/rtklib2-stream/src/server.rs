@@ -851,8 +851,8 @@ impl StreamCounter {
 }
 
 /// Bits per second of `bytes` in `elapsed_ms`, cut to an integer: the byte count times
-/// 8 as a floating point number, over `elapsed_ms * 0.001`, cast to a 32-bit unsigned
-/// integer.
+/// 8 as a floating point number, over `elapsed_ms * 0.001`, cast to `u64` (KD-SV5:
+/// RTKLIB-EX keeps it in a 32-bit unsigned integer).
 fn rate(bytes: u64, elapsed_ms: u128) -> u64 {
     ((bytes * 8) as f64 / (elapsed_ms as f64 * 0.001)) as u64
 }
