@@ -540,10 +540,10 @@ fn config(input: &str, outputs: &[&str]) -> ServerConfig {
     ServerConfig::new(spec(input), outputs.iter().map(|o| spec(o)).collect())
 }
 
-// Known difference KD-NR1 of the module documentation of `crate::server`: a cycle that
-// is not whole milliseconds or is above the signed 32-bit range, and a position that
-// is not finite, are errors; RTKLIB-EX takes such values unchecked. A cycle above 0
-// and under 1 s becomes 1000 ms, as in RTKLIB-EX (source, read).
+// Known difference KD-NR1 of the module documentation of `crate::server`: a cycle
+// that is not whole milliseconds or is above the signed 32-bit range, and a position
+// that is not finite, are errors; RTKLIB-EX takes such values unchecked. A cycle
+// above 0 and under 1 s becomes 1000 ms, as in RTKLIB-EX (source, read).
 #[test]
 fn nmea_config_cycle_and_finite_rules() {
     let mut config = config("tcpcli://127.0.0.1:2101", &["file://a"]);
@@ -876,9 +876,9 @@ fn tag_file_names_are_checked() {
 }
 
 // The old `.tag` file of an output without `::T` is removed at its open, so it
-// clashes only with files opened before it (RTKLIB-EX source, read). The two refusals
-// are known difference KD-SV1 of `crate::server`: RTKLIB-EX opens the later output and
-// removes the file of the earlier stream. Rule of rtklib2.
+// clashes only with files opened before it (RTKLIB-EX source, read). The two
+// refusals are known difference KD-SV1 of `crate::server`: RTKLIB-EX opens the later
+// output and removes the file of the earlier stream. Rule of rtklib2.
 #[test]
 fn removal_clashes_only_with_files_opened_before() {
     let dir = fresh("removal");

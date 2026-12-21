@@ -183,7 +183,8 @@ impl Replay {
             // Also for a record with the end tick.
             self.message = Some(END_TEXT.to_owned());
         } else {
-            // The target tick as a signed 32-bit value, in seconds, as RTKLIB-EX prints it.
+            // The target tick as a signed 32-bit value, in seconds, as RTKLIB-EX
+            // prints it.
             let seconds = f64::from(target as i32) * SECONDS_PER_MS;
             self.message = Some(format!("T{seconds:+.1}s"));
             let record_seconds = f64::from(self.tick_n as i32) * SECONDS_PER_MS;

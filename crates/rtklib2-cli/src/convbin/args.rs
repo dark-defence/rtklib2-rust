@@ -598,8 +598,9 @@ mod tests {
     }
 
     /// The help starts with an empty line and the word `Synopsis`. Source: RTKLIB-EX
-    /// source, read. The program name in the synopsis line is known difference KD-CB2 of
-    /// the module documentation of `convbin/mod.rs`: RTKLIB-EX names its own program.
+    /// source, read. The program name in the synopsis line is known difference KD-CB2
+    /// of the module documentation of `convbin/mod.rs`: RTKLIB-EX names its own
+    /// program.
     #[test]
     fn help_starts_as_the_help_of_c() {
         assert!(HELP_TEXT.starts_with("\n Synopsis\n\n rtklib2 convbin [option ...] file\n"));

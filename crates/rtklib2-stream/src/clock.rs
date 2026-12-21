@@ -362,7 +362,8 @@ mod tests {
     // 3487919080 after the cut to 32 bits. The tick that is not on an Apple system
     // (origin plus monotonic time) is known difference KD-CK2 of the module
     // documentation of `rtklib2_stream::clock`: rule of rtklib2. The Apple tick of a
-    // clock after 1970 equals RTKLIB-EX; before 1970 it is 0 here (doc of `unix_ms`).
+    // clock after 1970 equals RTKLIB-EX; before 1970 it is 0 here (doc of
+    // `unix_ms`).
     #[test]
     fn system_tick_is_cut_to_32_bits() {
         // Not Apple: the origin plus the whole milliseconds of the monotonic time.

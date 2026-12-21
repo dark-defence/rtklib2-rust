@@ -607,10 +607,10 @@ fn missing_input_file_is_a_start_error() {
     assert!(start < error && error < detail, "{stderr}");
 }
 
-/// Known difference KD-SV1 of `rtklib2_stream::server`: an output that names the input
-/// file by another text is a start error before any open, so the input keeps its
-/// bytes; RTKLIB-EX empties it. The first two lines and the exit code are those of
-/// RTKLIB-EX.
+/// Known difference KD-SV1 of `rtklib2_stream::server`: an output that names the
+/// input file by another text is a start error before any open, so the input keeps
+/// its bytes; RTKLIB-EX empties it. The first two lines and the exit code are those
+/// of RTKLIB-EX.
 #[test]
 fn output_naming_the_input_file_is_a_start_error() {
     let dir = TempDir::new("output_is_input");

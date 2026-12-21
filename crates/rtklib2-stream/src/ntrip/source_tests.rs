@@ -4,9 +4,8 @@ use std::sync::{Arc, Mutex};
 
 // Some tests check a rule of rtklib2 from the module documentation of
 // `crate::ntrip`: KD-NS1 (refusal and status text), KD-NS2 (answer cleared at a
-// disconnect), KD-NS3 (one write budget, the accepted prefix) and KD-NS4 (probe of a
-// close).
-// A test of the answer size also uses KD-NC9.
+// disconnect), KD-NS3 (one write budget, the accepted prefix) and KD-NS4 (probe of
+// a close). A test of the answer size also uses KD-NC9.
 
 /// Scripted native boundary; time and I/O results are explicit policy inputs.
 pub(crate) struct Script {
@@ -429,7 +428,8 @@ fn ntrips_saved_tail_bounded_through_write_only_reconnects() {
 // Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: the status text hides
 // the password and has no control character. Rule of rtklib2. The last block checks
 // KD-N3 of `rtklib2_formats::ntrip`: an `ERROR` answer with no line end waits for
-// more bytes, so a later `OK` line accepts the connection; RTKLIB-EX refuses at once.
+// more bytes, so a later `OK` line accepts the connection; RTKLIB-EX refuses at
+// once.
 #[test]
 fn ntrips_parser_boundaries_and_credentials_hidden() {
     let secret = ["hid", "den"].concat();
@@ -473,8 +473,8 @@ fn ntrips_parser_boundaries_and_credentials_hidden() {
 // The blocks with a CR, an LF or a 0 byte in the password, the mountpoint or the
 // STR text check known difference KD-N5 of `rtklib2_formats::ntrip`: these give
 // `Error::NtripRequest`; RTKLIB-EX puts the text into the request as it is. Rule of
-// rtklib2. The proxy block checks KD-NC4 of `crate::ntrip`: a mountpoint in the proxy
-// text is an error; RTKLIB-EX ignores it.
+// rtklib2. The proxy block checks KD-NC4 of `crate::ntrip`: a mountpoint in the
+// proxy text is an error; RTKLIB-EX ignores it.
 #[test]
 fn ntrips_constructor_fields_defaults_and_diagnostics() {
     use crate::path::{Direction, StreamPath, parse_stream};

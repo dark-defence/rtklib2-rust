@@ -1819,8 +1819,8 @@ fn public_runs_equal_c() {
 }
 
 /// Help exits 0 as RTKLIB-EX does; the version text and the help text (program name
-/// in the synopsis, no `-ot`, `-ol` or `-trace`) are known difference KD-CB2 and the
-/// option errors are KD-CB1 of `../src/convbin/mod.rs`: rule of rtklib2.
+/// in the synopsis, no `-ot`, `-ol` or `-trace`) are known difference KD-CB2 and
+/// the option errors are KD-CB1 of `../src/convbin/mod.rs`: rule of rtklib2.
 #[test]
 fn help_and_version() {
     let dir = TempDir::new("convbin_help");

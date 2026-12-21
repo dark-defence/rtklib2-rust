@@ -380,9 +380,9 @@ fn ntripc_literal_table_date_and_authentication() {
 }
 
 // Checks known differences KD-CAS1 and KD-CAS2 of `rtklib2_stream::ntrip`: an
-// incomplete request waits up to 5 s from accept, where RTKLIB-EX closes it at once; a
-// reply that the client takes only in part closes the client (case 3), where
-// RTKLIB-EX keeps a client after a short reply. Rules of rtklib2.
+// incomplete request waits up to 5 s from accept, where RTKLIB-EX closes it at
+// once; a reply that the client takes only in part closes the client (case 3),
+// where RTKLIB-EX keeps a client after a short reply. Rules of rtklib2.
 #[test]
 fn ntripc_request_timeout_and_slots() {
     for reason in 0..5 {
