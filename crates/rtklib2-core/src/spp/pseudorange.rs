@@ -125,8 +125,9 @@ pub(super) fn pseudorange_variance(elevation: f64, system: System) -> f64 {
 /// systems: SPP uses only the records of
 /// [`SppOptions::systems`](crate::spp::SppOptions::systems); the RTK engine drops the
 /// records outside `RtkOptions::systems` before the residuals. QZSS ignores the bit 0 of
-/// the health. GLONASS is unhealthy when `(health & 9) != 0 || (health & 6) == 4`; every
-/// other system when the health is not 0. A variance above 300^2 excludes.
+/// the health. GLONASS is unhealthy when bit 0 or bit 3 of the health is set, or bit 2 is
+/// set with bit 1 clear; every other system when the health is not 0. A variance above
+/// 300^2 excludes.
 pub(crate) fn is_excluded(system: System, state: &SatState) -> bool {
     let mut svh = state.health;
     if system == System::Qzss {
@@ -153,7 +154,7 @@ pub(crate) fn is_excluded(system: System, state: &SatState) -> bool {
 /// * BeiDou: `P1-b1` with TGD1 for the code `L2I`. For another code RTKLIB-EX takes other
 ///   group delays, which the navigation records of this crate do not have, so there is no
 ///   correction (the codes `L2Q` and `L2X` of RINEX 3 get none).
-/// * NavIC: `P1-gamma*b1` with `gamma` the square of `FREQs/FREQL5`.
+/// * NavIC: `P1-gamma*b1` with `gamma` the square of `FREQS/FREQL5`.
 /// * SBAS: `P1`.
 pub(super) fn corrected_pseudorange(
     system: System,

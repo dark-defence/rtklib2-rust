@@ -85,8 +85,9 @@ fn one_row(iteration: usize, sat: SatData, rr: [f64; 3], dtr: f64, time: Time) -
     rescode(iteration, &[sat], &x, time, None, MASK).0
 }
 
-/// Source: RTKLIB-EX source, read: `err[1]^2 + err[2]^2/sin(el)`, then `* eratio^2`.
-/// At 30 degrees: (9e-6 + 9e-6/0.5) * 90000 = 2.43. A division by `sin(el)^2`
+/// Source: RTKLIB-EX source, read: the variance is the sum of the squared constant error
+/// term and the squared elevation term divided by `sin(el)`, times the squared error ratio.
+/// At 30 degrees: (9e-6 + 9e-6/0.5) * 90000 = 2.43. A division by the square of `sin(el)`
 /// would give (9e-6 + 9e-6/0.25) * 90000 = 4.05.
 #[test]
 fn variance_divides_by_the_sine_not_its_square() {
@@ -174,7 +175,7 @@ fn later_iterations_add_the_atmosphere_and_its_variances() {
         rows[0].var,
         5.76 + 0.09 + vion + vtrp + pseudorange_variance(el, System::Gps)
     );
-    // The values with `sin(el)^2` or without the 0.1 are far from the right one.
+    // The values with the square of `sin(el)` or without the 0.1 are far from the right one.
     let wrong = 5.76 + 0.09 + vion + (0.3 / (el.sin() * el.sin() + 0.1)).powi(2);
     assert!((rows[0].var - wrong).abs() > 1e-3);
 }
@@ -458,12 +459,12 @@ fn solution_with(position: [f64; 3], covariance: [[f64; 3]; 3]) -> Solution {
     }
 }
 
-/// Source: RTKLIB-EX source, read: `sdn=SQRT(Q[4])`, `sde=SQRT(Q[0])`, `sdu=SQRT(Q[8])`,
-/// `sdne=sqvar(Q[1])`, `sdeu=sqvar(Q[2])`, `sdun=sqvar(Q[5])` of the local matrix `Q`. At
-/// latitude 0 and longitude 0 the local axes are east = y, north = z, up = x.
+/// Source: RTKLIB-EX source, read: the deviations are the roots of the diagonal of the
+/// local covariance matrix and the signed roots of its north-east, up-east and up-north
+/// terms. At latitude 0 and longitude 0 the local axes are east = y, north = z, up = x.
 /// With xx = 9, yy = 4, zz = 1 the standard deviations are up 3, east 2, north 1.
-/// The covariances: `Q[1]` is (north, east) = zy = 0.25, `Q[2]` is (up, east) =
-/// xy = -0.5, `Q[5]` is (up, north) = xz = -0.1. A swap of two of the values shows.
+/// The covariances: (north, east) = zy = 0.25, (up, east) = xy = -0.5, (up, north) =
+/// xz = -0.1. A swap of two of the values shows.
 #[test]
 fn enu_deviations_follow_outpos() {
     let cov = [[9.0, -0.5, -0.1], [-0.5, 4.0, 0.25], [-0.1, 0.25, 1.0]];
@@ -539,7 +540,7 @@ const SUM_BOUND: f64 = 1e-12;
 
 /// Source: RTKLIB-EX source, read: the factor is GPS 1.0, GLONASS 1.5, SBAS 3.0, BeiDou
 /// 1.0, QZSS 1.0, NavIC 1.5; Galileo has no case and takes the default, the factor of GPS
-/// (1.0). `SQR(fact)*varr` with `varr` 2.43 at 30 degrees (see
+/// (1.0). the square of the factor times the variance 2.43 at 30 degrees (see
 /// `variance_divides_by_the_sine_not_its_square`): 2.43 for the factor 1.0, 2.25 * 2.43 =
 /// 5.4675 for 1.5 and 9 * 2.43 = 21.87 for 3.0.
 #[test]
@@ -575,12 +576,12 @@ fn error_factor_depends_on_the_system() {
     assert!(var(System::Glonass) > gps + 0.1);
 }
 
-/// Source: RTKLIB-EX source, read: GLONASS is unhealthy when
-/// `(svh & 9) != 0 || (svh & 6) == 4`: 1 (bit 0), 8 (bit 3) and 4 are excluded; 2 and 6
-/// are not. QZSS masks bit 0: 1 is used, 2 is excluded. Every other system is excluded by
-/// any `svh`: GPS 1 and 2, Galileo 16 and 130 (the values of E14 and E18 in the STR1
-/// file) and also Galileo 1, which QZSS would mask. The same value gives a different
-/// result in two systems.
+/// Source: RTKLIB-EX source, read: GLONASS is unhealthy when bit 0 or bit 3 is set, or
+/// bit 2 is set with bit 1 clear: 1 (bit 0), 8 (bit 3) and 4 are excluded; 2 and 6 are
+/// not. QZSS masks bit 0: 1 is used, 2 is excluded. Every other system is excluded by any
+/// `svh`: GPS 1 and 2, Galileo 16 and 130 (the values of E14 and E18 in the STR1 file)
+/// and also Galileo 1, which QZSS would mask. The same value gives a different result in
+/// two systems.
 #[test]
 fn health_rule_depends_on_the_system() {
     let rr = receiver();
@@ -789,7 +790,7 @@ fn glonass_ionosphere_uses_the_channel() {
     assert!((a[0].var - b[0].var).abs() > 1e-6);
     assert_eq!(row(None, 1).len(), 0);
     assert_eq!(row(None, 0).len(), 1);
-    // a channel outside -7 to 6 has no frequency (`code2freq_GLO` returns -1)
+    // a channel outside -7 to 6 has no frequency (the frequency lookup gives none)
     assert_eq!(row(Some(7), 1).len(), 0);
 }
 
@@ -936,9 +937,9 @@ fn without_gps_the_clock_bias_stays_zero() {
 }
 
 /// The least number of used satellites is 3 plus the number of groups with a used
-/// satellite (RTKLIB-EX counts the constraint rows: `used + (6 - groups) >= 9`). One
-/// group: 4 give a solution, 3 do not. Two groups: 5 give a solution, 4 do not (also
-/// without GPS). Three groups: 6 and 5.
+/// satellite (RTKLIB-EX counts the constraint rows: the used satellites plus 6 minus the
+/// groups must be at least 9). One group: 4 give a solution, 3 do not. Two groups: 5 give
+/// a solution, 4 do not (also without GPS). Three groups: 6 and 5.
 #[test]
 fn the_least_number_of_satellites_is_three_plus_the_groups() {
     use System::{Galileo, Glonass, Gps};
@@ -1571,12 +1572,12 @@ use crate::consts::RE_WGS84;
 //
 // The expected values come from a model of the range rate that the test writes from the
 // RTKLIB-EX source: `e` is the unit vector from the receiver to the satellite, `vs` the
-// satellite velocity minus the receiver velocity, `rate` the sum of `dot3(vs,e)` and the
-// Earth rotation term, and the residual is zero when
-// `-D*CLIGHT/freq = rate + clock drift term - CLIGHT*satellite clock drift`.
-// The receiver velocity, its clock drift, the satellite velocities and the satellite
-// clock drifts are inputs; the Doppler of each record is made from them. The engine must
-// give the receiver values back.
+// satellite velocity minus the receiver velocity, `rate` the sum of the dot product of
+// `vs` and `e` and the Earth rotation term, and the residual is zero when
+// `-D*CLIGHT/freq = rate + clock drift term - CLIGHT*satellite clock drift`. The receiver
+// velocity, its clock drift, the satellite velocities and the satellite clock drifts are
+// inputs; the Doppler of each record is made from them. The engine must give the receiver
+// values back.
 
 use crate::consts::DFRQ1_GLO;
 
@@ -1639,9 +1640,9 @@ fn test_frequency(sat: &SatData) -> f64 {
 /// The Doppler of the model and the two parts of its Earth rotation term (m/s).
 struct Model {
     doppler: f64,
-    /// `OMGE/CLIGHT*(sv[1]*rr[0]-sv[0]*rr[1])`.
+    /// The Earth rotation term of the satellite velocity and the receiver position.
     velocity_part: f64,
-    /// `OMGE/CLIGHT*(sp[1]*x[0]-sp[0]*x[1])`.
+    /// The Earth rotation term of the satellite position and the receiver velocity.
     position_part: f64,
 }
 
@@ -1980,8 +1981,8 @@ fn t8_a_doppler_that_is_not_finite_gives_no_velocity() {
 /// At latitude 0 and longitude 0 the local axes are east = y, north = z, up = x. The
 /// velocity `[1, 2, 3]` in ECEF is east 2, north 3, up 1. With the covariance xx = 9, yy
 /// = 4, zz = 1, xy = 0.5, yz = 0.25, zx = 0.125 the values are as those of
-/// `enu_deviations_follow_outpos`: up 3, east 2, north 1 and the signed roots of `Q[1]`
-/// (north-east, zy), `Q[2]` (up-east, xy) and `Q[5]` (up-north, xz).
+/// `enu_deviations_follow_outpos`: up 3, east 2, north 1 and the signed roots of the
+/// north-east (zy), up-east (xy) and up-north (xz) terms.
 #[test]
 fn velocity_enu_and_its_deviations_follow_outpos() {
     let position = [crate::consts::RE_WGS84, 0.0, 0.0];
