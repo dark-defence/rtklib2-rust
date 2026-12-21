@@ -7,8 +7,8 @@
 // KD-CL1 and KD-CL2 of `../src/str2str.rs`; the stop, the command files at the start
 // and the stop and the stop commands are KD-CL3 of `../src/str2str.rs` and KD-SV4 of
 // `rtklib2_stream::server`; a GGA request is KD-NR1 and the file check is KD-SV1,
-// both of `rtklib2_stream::server`; an occupied UDP input port is an error because
-// this library sets no `SO_REUSEADDR` (KD-UDP2 of `rtklib2_stream::udp`); the direction of a stream kind and the bind
+// both of `rtklib2_stream::server`; an occupied UDP input port is an error here, with
+// no `SO_REUSEADDR`, by KD-UDP2 of `rtklib2_stream::udp`; the direction of a stream kind and the bind
 // address of a caster are KD-P1 and KD-P8 of `rtklib2_stream::path`; the SOURCE and
 // caster cases are KD-NS1 to KD-NS4 and KD-CAS1 to KD-CAS5 of
 // `rtklib2_stream::ntrip`. The signals, the exit code 1 of a stream start error and
