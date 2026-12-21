@@ -1004,7 +1004,7 @@ and stream server (9); NTRIP (5); Programs (5).
 - Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
 - C place: `src/stream.c`: function `reqntrip_s`, lines 1598-1600; function
   `reqntrip_c`, lines 1617-1618; function `openntrip`, line 1796.
-- C place: `app/consapp/str2str/str2str.c`: function `printhelp`, lines 73-74.
+- C place: `app/consapp/str2str/str2str.c`: array `help`, lines 73-74.
 - C does: C writes the mountpoint, agent, proxy URL, server password and `STR` text into
   the request with `sprintf`, so a CR or an LF makes extra header lines. A user of
   `str2str` reaches it with a CR or LF in the mountpoint of an `ntrip://` path, or in
@@ -1035,7 +1035,7 @@ and stream server (9); NTRIP (5); Programs (5).
 - Kind: output that breaks the cited standard or the format rule.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
 - C place: `src/stream.c`: function `send_srctbl`, lines 1938-1946.
-- C place: `app/consapp/str2str/str2str.c`: function `printhelp`, line 75.
+- C place: `app/consapp/str2str/str2str.c`: array `help`, line 75.
 - C does: C interpolates the mountpoint and the table text into a reply, so a CR, an LF
   or a NUL breaks the reply. A user of `str2str` reaches it with a CR, LF or NUL in the
   mountpoint or `srctbl` part of an `ntripc://` path (line 75).
