@@ -418,10 +418,10 @@ and stream server (9); NTRIP (5); Programs (6).
 - Kind: undefined behaviour, crash or hang.
 - Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`).
 - C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
-- C place: `src/rinex.c`: function `decode_obsepoch`, lines 752, 756; function
-  `decode_eph`, lines 1207 and 1226-1236; function `decode_geph`, lines 1317-1319 and
-  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1416-1450,
-  1479.
+- C place: `src/rinex.c`: function `decode_obsh`, lines 409-424 and 452-472; function
+  `decode_obsepoch`, lines 752, 756; function `decode_eph`, lines 1207 and 1226-1236;
+  function `decode_geph`, lines 1317-1319 and 1348-1356; function `decode_seph`, line
+  1394; function `readrnxnavb`, lines 1416-1450, 1479.
 - C does: C reads the longest prefix that `strtod` accepts and gives 0.0 when nothing
   parses. C skips a bad epoch line, drops a record with a bad PRN or time of clock, and
   drops a record when the file ends inside it. A value outside the range of `int` is
@@ -430,11 +430,17 @@ and stream server (9); NTRIP (5); Programs (6).
   parse, and C goes on with the next line, unless the line is so short (0 or 1 columns
   in RINEX 2, up to 2 in RINEX 3) that `readrnxnavb` reads the time of clock from bytes
   behind its end, which the line did not set. These are old bytes of the line buffer, or
-  bytes that were never set when no line came before, which has no defined result.
+  bytes that were never set when no line came before, which has no defined result. For
+  a header with no observation type list, a type count of 0 or below, or a type count
+  so large that the file ends in the header, C reads on with no observation types (read,
+  not run).
 - rtklib2 does: The reader gives an error with the line number: `Error::Record`, or
   `Error::Header` in the header. It accepts finite decimal numbers only. A file without
   `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
-  is an empty `Navigation`. A blank line between records is skipped.
+  is an empty `Navigation`. A blank line between records is skipped. The observation
+  reader also gives `Error::Header` for a header with no observation type list, a RINEX
+  2 type count of 0 or below, and a type count so large that the file ends in the
+  header.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.

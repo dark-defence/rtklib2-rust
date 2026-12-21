@@ -151,7 +151,8 @@ pub(crate) fn parse_number(field: &[u8]) -> Result<Option<f64>, BadNumber> {
 /// The numbers are separated by blanks. A year below 100 gets 2000 when it is below 80
 /// and 1900 otherwise. The text after the sixth number is not read. The error is a
 /// reason text for a `Header` or `Record` error. Known difference K7: RTKLIB-EX reads a
-/// prefix of a token and gives the time 0 for a month or a year out of range.
+/// prefix of a token. Known difference K18 of `rtklib2_core::time`: RTKLIB-EX gives the
+/// time 0 for a month or a year out of range.
 pub(crate) fn parse_time(field: &[u8]) -> Result<Time, &'static str> {
     let mut values = [0.0; CALENDAR_FIELDS];
     let mut tokens = field.split(|&b| is_space(b)).filter(|t| !t.is_empty());

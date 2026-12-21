@@ -285,7 +285,10 @@ pub struct RinexObs {
 ///   field that does not parse gives [`Error::Record`] (or [`Error::Header`] in the
 ///   header, also for the count of a `SYS / # / OBS TYPES` line) with the line number.
 ///   RTKLIB-EX skips the line or reads the field as 0.0. A valid file gives the same
-///   data. A blank count of satellites, or a count of 0 or less, skips the line.
+///   data. A blank count of satellites, or a count of 0 or less, skips the line. A header
+///   with no observation type list, a RINEX 2 type count of 0 or less, or a type count so
+///   large that the file ends inside the header gives [`Error::Header`]; RTKLIB-EX reads
+///   on with no observation types.
 /// - K19: two records of one satellite in one epoch record: the first in the file stays,
 ///   and the later one is dropped. The RINEX reader of RTKLIB-EX keeps both; its
 ///   programs sort all records by time, receiver and satellite after reading and keep one

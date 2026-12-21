@@ -1415,7 +1415,7 @@ fn epoch_lines_that_do_not_parse_give_record_errors() {
 // line number (K7); a blank or zero count gives an empty list (RTKLIB-EX reads no name
 // then). A system letter that is not one of G, R, E, J, S, C and I ignores the line. A
 // file with no type list at all gives a header error here, where RTKLIB-EX reads on and
-// finds no data.
+// finds no data: known difference K7 of `rtklib2_formats::rinex::read_obs`.
 #[test]
 fn system_types_lines_that_are_not_usual() {
     let version = version_line("3.04", 'M');
