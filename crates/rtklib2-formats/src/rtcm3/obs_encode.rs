@@ -190,7 +190,8 @@ mod tests {
     }
 
     /// Observation input of the conversion is atomic, and the direct setter clears the
-    /// header time. Source of the expected values: the documented behaviour of this crate.
+    /// header time. Source of the expected values: the documentation of
+    /// `Rtcm3Encoder::set_observations` and the comment of `set_conversion_observations`.
     #[test]
     fn conversion_observation_input_is_atomic_and_direct_setter_clears_header_time() {
         let time = Time::from_gps_week(2400, 1000.0).unwrap();

@@ -283,8 +283,9 @@ impl RawDecoder for Rtcm3Decoder {
 
 #[cfg(test)]
 mod tests {
-    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
-    //! another source.
+    //! Test frames are made by a bit writer of the tests. Expected values are written by
+    //! hand from the field scales of the module documentation, and the rules follow the
+    //! RTKLIB-EX source (read), unless a test names another source.
 
     use super::*;
     use crate::navmsg::bits::set_bitu;
@@ -362,7 +363,8 @@ mod tests {
     }
 
     /// The byte adapter appends the station and counts malformed messages. Source of the
-    /// expected values: the documented behaviour of this crate.
+    /// expected values: the documentation of `RawDecoder::push_bytes` for `Rtcm3Decoder`
+    /// and of `Rtcm3Stats`.
     #[test]
     fn byte_adapter_appends_station_and_counts_malformed_messages() {
         // Station 611, then short 1005 gives a length error. Reader CRC faults recover at
@@ -390,7 +392,8 @@ mod tests {
     }
 
     /// A message that needs the time counts as malformed when the decoder has no time.
-    /// Source of the expected values: the documented behaviour of this crate.
+    /// Source of the expected values: the documentation of `RawDecoder::push_bytes` for
+    /// `Rtcm3Decoder` (a missing time counts in `Rtcm3Stats::bad_messages`).
     #[test]
     fn byte_adapter_counts_missing_time_without_clock_fallback() {
         let mut payload = [0; 8];
@@ -412,7 +415,9 @@ mod tests {
     }
 
     /// The time fallback of the conversion is scoped, and an explicit time wins. Source of
-    /// the expected values: the documented behaviour of this crate.
+    /// the expected values: the comment of `Rtcm3Decoder::decode_frame_at` (a function of
+    /// the crate, not of the public API) and the documentation of
+    /// `Rtcm3Decoder::set_time`.
     #[test]
     fn conversion_time_fallback_is_scoped_and_explicit_time_wins() {
         let early = Time::from_gps_week(2400, 1000.0).unwrap();

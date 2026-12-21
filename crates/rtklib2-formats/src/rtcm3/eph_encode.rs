@@ -896,7 +896,9 @@ mod tests {
         .collect()
     }
 
-    /// An encoder with no record gives an error and no frame.
+    /// Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the ephemeris
+    /// messages): an encoder with no record gives an error and no frame, where RTKLIB-EX
+    /// writes no frame. Expected values follow rtklib2's rule.
     #[test]
     fn no_record_gives_an_error() {
         let mut encoder = Rtcm3Encoder::new();
@@ -912,7 +914,9 @@ mod tests {
 
     /// Each record gives the one message of its system and no other. The last stored
     /// satellite decides: after a QZSS record the GPS record that was stored before gives no
-    /// 1019.
+    /// 1019. Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the
+    /// ephemeris messages): a satellite of another system gives an error, where RTKLIB-EX
+    /// writes no frame. Expected values follow rtklib2's rule.
     #[test]
     fn a_record_gives_only_the_message_of_its_system() {
         let mut encoder = Rtcm3Encoder::new();
@@ -969,7 +973,10 @@ mod tests {
         }
     }
 
-    /// A GLONASS record gives 1020 only, and a record of a GPS satellite is not stored there.
+    /// A GLONASS record gives 1020 only, and a record of a GPS satellite is not stored
+    /// there. Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the
+    /// ephemeris messages): the other system gives an error, where RTKLIB-EX writes no
+    /// frame. Expected values follow rtklib2's rule.
     #[test]
     fn glonass_record_gives_1020() {
         let mut encoder = Rtcm3Encoder::new();

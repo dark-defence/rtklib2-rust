@@ -1,5 +1,7 @@
-//! Source of the expected rules: the RTKLIB-EX source (read), unless a test names another
-//! source. The signal ids are the position in the signal tables of RTKLIB-EX plus 1.
+//! Test frames are made by a bit writer of the tests. Expected values are written by hand
+//! from the field scales of the module documentation, and the rules follow the RTKLIB-EX
+//! source (read), unless a test names another source. The signal ids are the position in
+//! the signal tables of RTKLIB-EX plus 1.
 
 use super::super::options::Rtcm3Options;
 use super::*;

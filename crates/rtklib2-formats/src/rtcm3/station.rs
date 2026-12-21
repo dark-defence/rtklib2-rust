@@ -404,8 +404,9 @@ impl Default for StationInfo {
 
 #[cfg(test)]
 mod tests {
-    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
-    //! another source.
+    //! Test frames are made by a bit writer of the tests. Expected values are written by
+    //! hand from the field scales of the module documentation, and the rules follow the
+    //! RTKLIB-EX source (read), unless a test names another source.
 
     use super::*;
     use crate::navmsg::bits::set_bitu;

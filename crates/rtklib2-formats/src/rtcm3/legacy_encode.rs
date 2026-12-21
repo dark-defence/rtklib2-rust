@@ -523,7 +523,8 @@ mod tests {
     }
 
     /// Encoding keeps the full observation store and the selection. Source of the
-    /// expected values: the documented behaviour of this crate.
+    /// expected values: the documentation of `Rtcm3Encoder::set_observations` (raw
+    /// records and selection stay intact).
     #[test]
     fn encoding_preserves_full_observation_store_and_selection() {
         let signal = SignalObs {

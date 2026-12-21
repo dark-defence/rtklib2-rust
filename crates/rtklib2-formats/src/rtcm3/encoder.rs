@@ -349,7 +349,9 @@ mod tests {
         assert_eq!(encoder.station_id(), 0);
     }
 
-    /// Number 0 and 4073 have no encoder here (4073 is a stub in RTKLIB-EX).
+    /// Number 0 and 4073 have no encoder here (4073 is a stub in RTKLIB-EX). Difference
+    /// from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (`encode`): a number with
+    /// no encoder gives an error. Expected values follow rtklib2's rule.
     #[test]
     fn number_with_no_encoder_is_an_error() {
         let mut encoder = Rtcm3Encoder::new();
