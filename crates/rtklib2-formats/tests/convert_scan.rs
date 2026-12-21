@@ -538,9 +538,8 @@ fn public_approx_position_with_sbas_equals_c() {
 /// The defaults are the values that `convbin` has before it reads an argument:
 /// RINEX 3.04, code and phase, the seven systems, a tolerance of 0.005 s, six
 /// frequencies, a mask that allows every signal and no header text. The half-cycle
-/// correction is off.
-/// The type of the options is `#[non_exhaustive]`, so a program builds it from the
-/// default as this test does.
+/// correction is off. The type of the options is `#[non_exhaustive]`, so a program
+/// builds it from the default as this test does.
 #[test]
 fn default_options_are_the_defaults_of_convbin() {
     let options = ConvertOptions::default();
