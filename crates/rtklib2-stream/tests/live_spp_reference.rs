@@ -657,7 +657,8 @@ fn check_live(set: &LocalSet, options: SppOptions, shown: &[System]) -> Checked 
         "L3 a waiting message was dropped",
     )?;
 
-    // L1
+    // L1: an event for every epoch, also without a solution (LD6 of
+    // `rtklib2_stream::session`).
     assert!(
         epochs.len() == local.epochs.len(),
         "L1A the number of epochs differs from the oracle"

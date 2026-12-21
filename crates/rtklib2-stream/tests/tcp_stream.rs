@@ -109,7 +109,9 @@ fn client_reads_writes_and_connects_again_after_the_peer_closed() {
 }
 
 /// A connection with no data for the timeout is closed (message `timeout`) and made
-/// again after the reconnect interval (RTKLIB-EX source, read).
+/// again after the reconnect interval (RTKLIB-EX source, read). The state `Waiting`
+/// after the close is known difference KD-TC8 of `rtklib2_stream::tcp`: RTKLIB-EX has
+/// the state 0 until a later call makes a socket. Rule of rtklib2.
 #[test]
 fn client_connects_again_after_inactivity() {
     const INACTIVE: Duration = Duration::from_millis(300);
@@ -315,7 +317,9 @@ fn client_with_no_timeout_stays_connected_without_data() {
 }
 
 /// `open_stream` makes a `tcpcli` stream that reads the bytes of the test listener
-/// in order.
+/// in order. The state `Waiting` right after the open differs from RTKLIB-EX, which has
+/// 0 until the first read or write makes a socket (see KD-TC8 of
+/// `rtklib2_stream::tcp`).
 #[test]
 fn open_stream_tcpcli_reads_the_bytes_of_the_peer() {
     let (listener, address) = listener();

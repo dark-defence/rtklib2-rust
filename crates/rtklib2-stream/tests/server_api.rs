@@ -841,6 +841,8 @@ fn ntrips_config(listener: &TcpListener, input: StreamSpec) -> ServerConfig {
     config
 }
 
+// The request is the stored request of RTKLIB-EX with the agent text `rtklib2/<crate
+// version>` (KD-NC2 of the module documentation of `rtklib2_stream::ntrip`).
 fn ntrips_request(listener: &TcpListener) -> std::net::TcpStream {
     let peer = loopback::try_accept_before(listener);
     let (peer, actual) = match peer {

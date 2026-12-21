@@ -110,6 +110,9 @@ fn stored(name: &str) -> Vec<u8> {
     std::fs::read(path.join(name)).expect("stored C request")
 }
 
+// The request is the stored request of RTKLIB-EX with one change: the agent text
+// `rtklib2/<crate version>`, known difference KD-NC2 of the module documentation of
+// `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn request_equals_c_str2str() {
     let cases = [
