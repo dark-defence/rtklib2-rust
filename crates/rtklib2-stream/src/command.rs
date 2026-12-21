@@ -11,7 +11,10 @@
 //! - KD-CM1: unsupported escapes, malformed numbers and incomplete hex words fail
 //!   before sending a selected section. RTKLIB-EX ignores unknown escapes, generates
 //!   UBX, STQ and NVS commands, and accepts numeric prefixes. WAIT 0 takes no time;
-//!   RTKLIB-EX on Windows sleeps 1 ms.
+//!   RTKLIB-EX on Windows sleeps 1 ms. A BRATE rate outside the serial rate list and a
+//!   zero byte in a line fail too. RTKLIB-EX takes the rate, closes the port and opens
+//!   it again; the open fails for a rate outside its list and the stream stays failed.
+//!   It keeps of each read of at most 80 bytes only the text before a zero byte.
 //! - KD-CM2: a column-zero `@` separates sections even on the first line. CR-only
 //!   lines also separate sections. RTKLIB-EX starts its line start flag at zero
 //!   and reads lines with a line reader before sender splitting; a short CR-only

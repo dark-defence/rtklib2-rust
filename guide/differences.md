@@ -1410,12 +1410,17 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::command` (file `crates/rtklib2-stream/src/command.rs`).
 - C place: `src/stream.c`: function `gen_hex`, line 3215; function `strsendcmd`, lines
-  3263-3283.
+  3263-3283 (`BRATE` 3268-3271); function `set_brate`, lines 3220-3236; function
+  `openserial`, lines 396-400.
+- C place: `app/consapp/str2str/str2str.c`: function `readcmd`, lines 208-247.
 - C place: `src/rtkcmn.c`: function `sleepms`, lines 2072-2075.
 - C does: C ignores unknown escapes, generates UBX, STQ and NVS commands, and accepts
-  numeric prefixes. `WAIT 0` sleeps 1 ms on Windows.
-- rtklib2 does: An unsupported escape, a bad number or an incomplete hex word fails
-  before a selected section is sent. `WAIT 0` takes no time.
+  numeric prefixes. `WAIT 0` sleeps 1 ms on Windows. A `BRATE` rate outside the serial
+  list closes the port and the new open fails, so the stream stays failed. A zero byte
+  cuts the text of the read that holds it.
+- rtklib2 does: An unsupported escape, a bad number, an incomplete hex word, a `BRATE`
+  rate outside the list or a zero byte fails before a selected section is sent. `WAIT 0`
+  takes no time.
 - Effect: A bad command text is refused.
 
 ### KD-CM2
