@@ -1159,7 +1159,7 @@ fn values_past_the_field_keep_their_residue() {
                     (value - whole * 1e9 - phase).abs() < 0.0011,
                     "{value:?}: read {phase:?}"
                 );
-                let marked = value < -1e9 || value >= 1e10;
+                let marked = !(-1e9..1e10).contains(&value);
                 assert_eq!(read.lli & 1 == 1, marked, "{value:?}");
                 if !marked {
                     assert_eq!(whole, 0.0, "{value:?}");
