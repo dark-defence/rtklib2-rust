@@ -1,17 +1,15 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The state store of the RTK engine: the states and their covariance (C `rtk->x` and
-//! `rtk->P`), the satellite tracks (C `rtk->ssat`) and the observation records (C `obsd_t`).
+//! The state store of the RTK engine: the states and their covariance, the satellite tracks
+//! and the observation records.
 //!
-//! C keeps all possible states and a dense `nx x nx` covariance (`src/rtkpos.c:79-86`) and
+//! RTKLIB-EX keeps all possible states and a dense `nx x nx` covariance and
 //! treats a state with the value 0.0 as not in use. This store keeps only the states in
-//! use, in the C index order (`src/rtkpos.c:79-92`): a sum over them has the C term order.
+//! use, in the index order of RTKLIB-EX: a sum over them has the same term order.
 //!
-//! A state that C sets to 0.0 without `initx` keeps only its variance: every reader of such
-//! a state in the float engine reads the diagonal only (`udbias` `src/rtkpos.c:862`, `ddres`
-//! `1370-1371` and `1416`, `rtkoutstat` `316-317`), `filter` (`src/rtkcmn.c:1486`) and
-//! `udpos` (`src/rtkpos.c:528`) skip it, and `initx` (`src/rtkpos.c:456-463`) clears its row
-//! and column before it is used again.
+//! A state that is set to 0.0 without a restart keeps only its variance: every reader of
+//! such a state in the float engine reads the diagonal only, the filter and the position
+//! time update skip it, and the restart clears its row and column before it is used again.
 
 use super::Receiver;
 use crate::sat::{Satellite, System};
@@ -20,12 +18,12 @@ use crate::time::Time;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-/// Number of frequency slots of the C reference build (`NFREQ`, commands.txt section 2).
+/// Number of frequency slots of the reference build (`commands.txt`, section 2).
 pub(crate) const MAX_FREQUENCIES: usize = 4;
 
-/// The key of a state. The derived order is the C index order (`src/rtkpos.c:88-92`):
-/// position block (`NP`), ionosphere by satellite (`II`), troposphere of the rover then the
-/// base (`IT`), phase bias by frequency then satellite (`IB(s,f)=NR+MAXSAT*f+s-1`).
+/// The key of a state. The derived order is the index order of RTKLIB-EX:
+/// position block, ionosphere by satellite, troposphere of the rover then the
+/// base, phase bias by frequency then satellite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StateKey {
     /// Position 0 to 2, velocity 3 to 5, acceleration 6 to 8 (ECEF).
@@ -38,9 +36,9 @@ pub(crate) enum StateKey {
     Bias(usize, Satellite),
 }
 
-/// The states in use with their values and covariance (C `rtk->x`, `rtk->P`). A key is held
-/// from [`States::init`] until C removes it (`initx(rtk, 0.0, 0.0, i)`); a key that is not
-/// held has the value 0.0, as in C, and may have a kept variance.
+/// The states in use with their values and covariance. A key is held
+/// from [`States::init`] until a restart with the value 0.0 and the variance 0.0 removes it;
+/// a key that is not held has the value 0.0 and may have a kept variance.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct States {
     keys: Vec<StateKey>,           // the held keys in key order
@@ -74,14 +72,14 @@ impl States {
         self.keys.binary_search(&key).is_ok()
     }
 
-    /// The value; 0.0 when the key is not held (C `x[j]`).
+    /// The value; 0.0 when the key is not held.
     pub(crate) fn value(&self, key: StateKey) -> f64 {
         self.keys
             .binary_search(&key)
             .map_or(0.0, |i| self.values[i])
     }
 
-    /// The variance (C `P[j,j]`): of the held key, else the kept one, else 0.0.
+    /// The variance: of the held key, else the kept one, else 0.0.
     pub(crate) fn variance(&self, key: StateKey) -> f64 {
         match self.keys.binary_search(&key) {
             Ok(i) => self.covariance[i * self.keys.len() + i],
@@ -89,7 +87,7 @@ impl States {
         }
     }
 
-    /// The covariance (C `P[i,j]`); 0.0 when a key is not held, the variance for equal keys.
+    /// The covariance; 0.0 when a key is not held, the variance for equal keys.
     pub(crate) fn covariance(&self, a: StateKey, b: StateKey) -> f64 {
         if a == b {
             return self.variance(a);
@@ -100,7 +98,7 @@ impl States {
         }
     }
 
-    /// Sets a state and clears its row and column. C: `initx`, `src/rtkpos.c:456-463`.
+    /// Sets a state and clears its row and column.
     /// `init(key, 0.0, 0.0)` removes the key and its kept variance: it is the same as a
     /// state that is not held.
     pub(crate) fn init(&mut self, key: StateKey, value: f64, variance: f64) {
@@ -126,7 +124,7 @@ impl States {
         self.values[i] = value;
     }
 
-    /// C `x[j]=0.0` without `initx` (`src/rtkpos.c:871` and `583`): the value is 0.0 and
+    /// Sets the value to 0.0 without a restart: the value is 0.0 and
     /// only the variance stays (the key is no more held, so not in [`States::filter_keys`]).
     /// Does nothing for a key that is not held.
     pub(crate) fn set_zero(&mut self, key: StateKey) {
@@ -140,9 +138,8 @@ impl States {
     }
 
     /// Adds `delta` to the value of a held key and returns true; false for a key that is
-    /// not held. It acts on every held key, also one with the value 0.0. C adds to a state
-    /// only when its value is not 0.0 (`src/rtkpos.c:914`): the caller tests
-    /// `value(key) != 0.0`.
+    /// not held. It acts on every held key, also one with the value 0.0. RTKLIB-EX adds to a
+    /// state only when its value is not 0.0: the caller tests `value(key) != 0.0`.
     pub(crate) fn add_value(&mut self, key: StateKey, delta: f64) -> bool {
         self.keys
             .binary_search(&key)
@@ -150,8 +147,8 @@ impl States {
             .is_ok()
     }
 
-    /// Adds `delta` to the variance (C `P[j,j]+=...`); also for a key that is not held,
-    /// as C adds to the diagonal of any state (`src/rtkpos.c:862`).
+    /// Adds `delta` to the variance; also for a key that is not held,
+    /// as RTKLIB-EX adds to the diagonal of any state.
     pub(crate) fn add_variance(&mut self, key: StateKey, delta: f64) {
         if let Ok(i) = self.keys.binary_search(&key) {
             let n = self.keys.len();
@@ -187,19 +184,17 @@ impl States {
     }
 
     /// The states of the measurement update: held keys with a value that is not 0.0 and a
-    /// variance above 0.0, in key order. C: `filter`, `src/rtkcmn.c:1486`.
+    /// variance above 0.0, in key order.
     pub(crate) fn filter_keys(&self) -> Vec<StateKey> {
         self.transition_keys(0)
     }
 
     /// The states of the time update: the held position keys below `position_states` (3 or
-    /// 9), also with the value 0.0, and the [`States::filter_keys`] of the other keys. C:
-    /// `udpos`, `src/rtkpos.c:526-529` (`i<9||(x[i]!=0.0&&P[i+i*nx]>0.0)`). A position key
-    /// that is not held has the value 0.0 and the variance 0.0 and is not listed. C lists
-    /// the 9 position states whether they are held or not; the difference cannot be
-    /// reached: the transition runs only with dynamics (static mode returns at
-    /// `src/rtkpos.c:505`, kinematic mode without dynamics at `508-511`), and before any
-    /// transition `initx` sets all 9 states with a variance above 0 (`498-502`, `518-520`).
+    /// 9), also with the value 0.0, and the [`States::filter_keys`] of the other keys. A
+    /// position key that is not held has the value 0.0 and the variance 0.0 and is not
+    /// listed. RTKLIB-EX lists the 9 position states whether they are held or not; the
+    /// difference cannot be reached: the transition runs only with dynamics, and before any
+    /// transition all 9 states are set with a variance above 0.
     pub(crate) fn transition_keys(&self, position_states: usize) -> Vec<StateKey> {
         let used = |key: &StateKey| match key {
             StateKey::Position(i) if *i < position_states => true,
@@ -244,37 +239,36 @@ impl States {
     }
 }
 
-/// The status of a satellite. C: `ssat_t` without `icbias` (ambiguity resolution), `mw` (the
-/// MW combination) and `phw` (the phase windup of PPP), `src/rtklib.h:1191-1214`; one array
-/// entry for each frequency slot. The saved loss of lock indicator of the rover is in the
-/// bits 7-6 of `slip` and the one of the base in the bits 5-4: C `getbitu` and `setbitu`
-/// count from the most significant bit (`src/rtkcmn.c:848-877`).
+/// The status of a satellite, without the ambiguity resolution, the MW combination and the
+/// phase windup of PPP; one array entry for each frequency slot. The saved loss of lock
+/// indicator of the rover is in the bits 7-6 of `slip` and the one of the base in the bits
+/// 5-4; bit positions count from the most significant bit.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SatTrack {
-    pub(crate) system: System,  // C `sys`
-    pub(crate) spp_valid: bool, // C `vs`: used by the single point position
-    /// C `azel`: azimuth and elevation (rad). `None` where C holds 0, 0: `pntpos` did not
-    /// compute the angles (`src/pntpos.c:702`).
+    pub(crate) system: System,
+    pub(crate) spp_valid: bool, // used by the single point position
+    /// Azimuth and elevation (rad). `None` where the single point position did not compute
+    /// the angles (RTKLIB-EX holds 0, 0).
     pub(crate) azel: Option<[f64; 2]>,
-    pub(crate) code_residual: [Option<f64>; MAX_FREQUENCIES], // C `resp` (m); `None` is 0.0
-    pub(crate) phase_residual: [Option<f64>; MAX_FREQUENCIES], // C `resc` (m); `None` is 0.0
-    pub(crate) valid: [bool; MAX_FREQUENCIES],                // C `vsat`: used in the last update
-    pub(crate) snr_rover: [f32; MAX_FREQUENCIES],             // C `snr_rover` (dB-Hz), a C `float`
-    pub(crate) snr_base: [f32; MAX_FREQUENCIES],              // C `snr_base` (dB-Hz), a C `float`
-    pub(crate) fix: [u8; MAX_FREQUENCIES],                    // C `fix`: 0 in the float engine
-    pub(crate) slip: [u8; MAX_FREQUENCIES], // C `slip`, with the saved LLI in bits 7-6 and 5-4
-    pub(crate) half: [bool; MAX_FREQUENCIES], // C `half`: the half-cycle flag is valid
-    pub(crate) lock: [i32; MAX_FREQUENCIES], // C `lock`: lock count of the phase
-    pub(crate) outage: [u32; MAX_FREQUENCIES], // C `outc` (`uint32_t`: wraps)
-    pub(crate) slip_count: [u32; MAX_FREQUENCIES], // C `slipc` (`uint32_t`: wraps)
-    pub(crate) reject_count: [u32; MAX_FREQUENCIES], // C `rejc` (`uint32_t`: wraps)
-    pub(crate) gf: [f64; MAX_FREQUENCIES - 1], // C `gf`: geometry-free phase (m)
-    pub(crate) phase_time: [[Option<Time>; MAX_FREQUENCIES]; 2], // C `pt`: [rover, base]
-    pub(crate) phase: [[f64; MAX_FREQUENCIES]; 2], // C `ph` (cycles): [rover, base]
-    pub(crate) code: [[Option<Code>; 2]; MAX_FREQUENCIES], // C `code[f][rcv-1]`: [rover, base]
+    pub(crate) code_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None` is 0.0
+    pub(crate) phase_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None` is 0.0
+    pub(crate) valid: [bool; MAX_FREQUENCIES],                // used in the last update
+    pub(crate) snr_rover: [f32; MAX_FREQUENCIES],             // (dB-Hz)
+    pub(crate) snr_base: [f32; MAX_FREQUENCIES],              // (dB-Hz)
+    pub(crate) fix: [u8; MAX_FREQUENCIES],                    // 0 in the float engine
+    pub(crate) slip: [u8; MAX_FREQUENCIES], // with the saved LLI in bits 7-6 and 5-4
+    pub(crate) half: [bool; MAX_FREQUENCIES], // the half-cycle flag is valid
+    pub(crate) lock: [i32; MAX_FREQUENCIES], // lock count of the phase
+    pub(crate) outage: [u32; MAX_FREQUENCIES], // wraps
+    pub(crate) slip_count: [u32; MAX_FREQUENCIES], // wraps
+    pub(crate) reject_count: [u32; MAX_FREQUENCIES], // wraps
+    pub(crate) gf: [f64; MAX_FREQUENCIES - 1], // geometry-free phase (m)
+    pub(crate) phase_time: [[Option<Time>; MAX_FREQUENCIES]; 2], // [rover, base]
+    pub(crate) phase: [[f64; MAX_FREQUENCIES]; 2], // (cycles): [rover, base]
+    pub(crate) code: [[Option<Code>; 2]; MAX_FREQUENCIES], // per slot: [rover, base]
     /// The length of one cycle of the ionosphere-free combination of the last rover record of
     /// the satellite that had one (m); `None` before the first. One value: with the
-    /// combination the bias has slot 0 only (C `NF`). Not in C: the factor of the bias noise
+    /// combination the bias has slot 0 only. Not in RTKLIB-EX: the factor of the bias noise
     /// in a call where the record has no combination (`bias_noise_scale`, known difference
     /// KD-RK16 of the module documentation of `rtklib2_core::rtk`).
     pub(crate) cycle_length: Option<f64>,
@@ -302,7 +296,7 @@ impl SatTrack {
             && times.all(|t| t.frac().is_finite())
     }
 
-    /// A track as C has it after `rtkinit` (`src/rtkpos.c:2241-2273`): zero everywhere.
+    /// A track as it is after the start: zero everywhere.
     fn new(system: System) -> SatTrack {
         SatTrack {
             system,
@@ -329,10 +323,9 @@ impl SatTrack {
     }
 }
 
-/// The tracks of the satellites, made on first use (C `rtk->ssat`, a table of all
-/// satellites). In C, `udbias` adds 1 to the outage counter of every satellite in each call
-/// and sets the lock count to `-minlock` once the counter is above `maxout`
-/// (`src/rtkpos.c:842-858`), so the counters of a satellite that never had a bias state
+/// The tracks of the satellites, made on first use. The bias update adds 1 to the outage
+/// counter of every satellite in each call and sets the lock count to `-minlock` once the
+/// counter is above `maxout`, so the counters of a satellite that never had a bias state
 /// follow from the number of calls; [`Tracks::track_mut`] makes a missing track so.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Tracks {
@@ -345,13 +338,13 @@ impl Tracks {
         Tracks::default()
     }
 
-    /// The number of calls of `udbias` so far (wraps as the C counter).
+    /// The number of calls of the bias update so far (wraps).
     #[cfg(test)]
     pub(crate) fn calls(&self) -> u32 {
         self.calls
     }
 
-    /// Counts one call of `udbias` (at its end).
+    /// Counts one call of the bias update (at its end).
     pub(crate) fn add_call(&mut self) {
         self.calls = self.calls.wrapping_add(1);
     }
@@ -376,11 +369,10 @@ impl Tracks {
         self.tracks.iter_mut()
     }
 
-    /// The track of a satellite. A missing track is made with the values that C has for a
-    /// satellite without a bias state: for each frequency below `frequencies`, the outage
+    /// The track of a satellite. A missing track is made with the values that a satellite
+    /// without a bias state has: for each frequency below `frequencies`, the outage
     /// counter is the number of calls so far and the lock count is `-min_lock` when that
-    /// number is above `max_outage` (C `reset=++outc[k]>maxout`, `lock[k]=-minlock`,
-    /// `src/rtkpos.c:844` and `855-857`), else 0. All other values are as after `rtkinit`.
+    /// number is above `max_outage`, else 0. All other values are as after the start.
     pub(crate) fn track_mut(
         &mut self,
         satellite: Satellite,
@@ -401,19 +393,19 @@ impl Tracks {
     }
 }
 
-/// One observation record in the C slot layout (C `obsd_t`, `src/rtklib.h:588-603`). A value
-/// that C stores as 0.0 when missing is `None`.
+/// One observation record in the slot layout of RTKLIB-EX. A value
+/// that is stored as 0.0 when missing is `None`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ObsRecord {
-    pub(crate) satellite: Satellite,                        // C `sat`
-    pub(crate) receiver: Receiver,                          // C `rcv`
-    pub(crate) time: Time,                                  // C `time`
-    pub(crate) code: [Option<Code>; MAX_FREQUENCIES],       // C `code`; `None` is `CODE_NONE`
-    pub(crate) phase: [Option<f64>; MAX_FREQUENCIES],       // C `L` (cycles)
-    pub(crate) pseudorange: [Option<f64>; MAX_FREQUENCIES], // C `P` (m)
-    pub(crate) doppler: [Option<f32>; MAX_FREQUENCIES],     // C `D` (Hz), a C `float`
-    pub(crate) snr: [Option<f32>; MAX_FREQUENCIES],         // C `SNR` (dB-Hz), a C `float`
-    pub(crate) lli: [u8; MAX_FREQUENCIES],                  // C `LLI`, bits 0-1
+    pub(crate) satellite: Satellite,
+    pub(crate) receiver: Receiver,
+    pub(crate) time: Time,
+    pub(crate) code: [Option<Code>; MAX_FREQUENCIES], // `None` is no code
+    pub(crate) phase: [Option<f64>; MAX_FREQUENCIES], // (cycles)
+    pub(crate) pseudorange: [Option<f64>; MAX_FREQUENCIES], // (m)
+    pub(crate) doppler: [Option<f32>; MAX_FREQUENCIES], // (Hz)
+    pub(crate) snr: [Option<f32>; MAX_FREQUENCIES],   // (dB-Hz)
+    pub(crate) lli: [u8; MAX_FREQUENCIES],            // bits 0-1
 }
 
 impl ObsRecord {
@@ -463,7 +455,7 @@ mod tests {
         (s, keys)
     }
 
-    /// The order of the keys is the C index order (`src/rtkpos.c:88-92`): position 0 to 8,
+    /// The order of the keys is the index order: position 0 to 8,
     /// ionosphere G01 < R01 < E01 < J01 < C01, troposphere rover 0 to 2 then base 0 to 2,
     /// bias by frequency first then satellite, and the blocks in this order.
     #[test]
@@ -496,7 +488,7 @@ mod tests {
         ]);
     }
 
-    /// `init` clears the row and the column of the key (C `initx`, 460-461) and keeps
+    /// `init` clears the row and the column of the key and keeps
     /// the other entries.
     #[test]
     fn init_clears_the_row_and_the_column() {
@@ -536,7 +528,7 @@ mod tests {
         assert_eq!((s.covariance(a, c), s.variance(ion)), (2.0, 2.0));
     }
 
-    /// `init(key, 0.0, 0.0)` removes the key and a kept variance (C `initx(0,0)`).
+    /// `init(key, 0.0, 0.0)` removes the key and a kept variance.
     #[test]
     fn init_with_zero_value_and_variance_removes_the_key() {
         let (mut s, [a, b, c]) = three();
@@ -562,7 +554,7 @@ mod tests {
             (0.0, 5.0, 0.0)
         );
         assert_eq!(s.filter_keys(), vec![a, c]);
-        s.add_variance(b, 0.25); // C adds noise to P[j,j] (862)
+        s.add_variance(b, 0.25); // noise is added to the diagonal
         assert_eq!(s.variance(b), 5.25);
         s.init(b, 3.0, 2.0);
         assert_eq!((s.variance(b), s.covariance(b, c)), (2.0, 0.0));
@@ -597,7 +589,7 @@ mod tests {
         assert_eq!(s.value(other), 0.0);
     }
 
-    /// C 1486 and 528: a held key with the value 0.0 or the variance 0.0 is not in
+    /// A held key with the value 0.0 or the variance 0.0 is not in
     /// `filter_keys`, a position key below `position_states` stays in `transition_keys`,
     /// and the keys come in key order, not in the order of `init`.
     #[test]
@@ -620,8 +612,8 @@ mod tests {
     }
 
     /// A track first needed after 3 calls, with `max_outage` 2 and `min_lock` 5, has the
-    /// outage 3 below `frequencies` and 0 above, and the lock -5 (C 844 and 855-857); a
-    /// track that exists is not made again; with 2 calls there is no reset (`>`, 844).
+    /// outage 3 below `frequencies` and 0 above, and the lock -5; a
+    /// track that exists is not made again; with 2 calls there is no reset (strict `>`).
     #[test]
     fn a_new_track_has_the_counters_of_a_satellite_without_a_bias_state() {
         let mut tracks = Tracks::new();
