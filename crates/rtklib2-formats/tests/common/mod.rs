@@ -480,7 +480,7 @@ pub fn compare_pos_line(solution: &Solution, line: &PosLine) -> PosDifference {
 // the extra line `4 uniqgeph: ng=`; see `testdata/reference/commands.txt`, section 9.
 
 /// First C satellite number of each system, minus one: the number of the satellite with the
-/// PRN `MINPRN` of the system is this value plus one (the satellite number rule of C).
+/// first PRN of the system is this value plus one (the satellite number rule of C).
 const C_NUMBER_GLONASS_BASE: u8 = 32;
 const C_NUMBER_GALILEO_BASE: u8 = 59;
 const C_NUMBER_QZSS_BASE: u8 = 95;
@@ -490,7 +490,7 @@ const C_NUMBER_NAVIC_BASE: u8 = 155;
 const C_NUMBER_SBAS_OFFSET: u8 = 50;
 /// The C number of the last NavIC satellite (the satellite counts of all systems summed).
 const C_NUMBER_LAST_NAVIC: u8 = 169;
-/// The PRN that the library gives to the first QZSS satellite (`MINPRNQZS`, 193).
+/// The PRN that the library gives to the first QZSS satellite (193).
 const QZSS_PRN_BASE: u8 = 192;
 
 /// The satellite of a C satellite number (the number in the lines `4 satposs`), or `None`

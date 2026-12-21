@@ -804,7 +804,9 @@ fn whole_header_in_c_order() {
 }
 
 /// Version rules: 2.10 to 2.12 and 3.00 to 3.05 are written; version 4.00 and others
-/// give `UnsupportedVersion` and nothing is written.
+/// give `UnsupportedVersion` and nothing is written. This is known difference KD-O2 of
+/// `rtklib2_formats::rinex::write_obs` for the versions outside the two ranges:
+/// RTKLIB-EX writes any version number. Expected values follow the rule of rtklib2.
 #[test]
 fn unsupported_versions() {
     for version in [210, 211, 212, 300, 301, 302, 303, 304, 305] {
