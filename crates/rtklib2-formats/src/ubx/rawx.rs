@@ -36,13 +36,12 @@
 //! signal that [`ids::signal`] does not list, as RTKLIB-EX does (such a code has no
 //! frequency index).
 //!
-//! - KS1. The decoder has the slots of the reference build (`NFREQ` 4, `NEXOBS` 3). A C
-//!   program built with other values keeps other signals: with the header defaults
-//!   `NFREQ` 3 and `NEXOBS` 0 (`src/rtklib.h:159`, `src/rtklib.h:164`) C drops GPS and
-//!   QZSS `2S`, Galileo `1B` and `7I` and QZSS `1Z` (the guards `nex<1` and `nex<2`,
-//!   `src/rcv/ublox.c:289-297`), and every code of frequency index 3 or more (Galileo
-//!   E6, QZSS L6, BeiDou B3, `src/rcv/ublox.c:299`). This is on purpose: the reference
-//!   build is the source of the expected values.
+//! - KS1. The decoder has the slots of the reference build (4 frequency slots, 3 extra
+//!   slots). A C program built with other values keeps other signals: with the header
+//!   defaults of 3 frequency slots and 0 extra slots C drops GPS and QZSS `2S`, Galileo
+//!   `1B` and `7I` and QZSS `1Z` (the guards on the extra slots), and every code of
+//!   frequency index 3 or more (Galileo E6, QZSS L6, BeiDou B3). This is on purpose: the
+//!   reference build is the source of the expected values.
 //!
 //! # Known differences from C
 //!
