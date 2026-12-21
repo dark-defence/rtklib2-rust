@@ -52,7 +52,7 @@ use crate::time::Time;
 use alloc::vec::Vec;
 
 /// The factor of the maximum age: the saved base epoch is not used when its time difference
-/// to the rover is above this many times [`RtkOptions::max_age`].
+/// to the rover is above this many times [`RtkOptions::max_age`]. RTKLIB-EX value.
 const BASE_AGE_FACTOR: f64 = 2.0;
 
 /// A base epoch that [`interpolate_base`] keeps between the calls.

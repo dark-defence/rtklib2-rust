@@ -27,19 +27,19 @@ use crate::sat::Satellite;
 use crate::time::Time;
 use alloc::vec::Vec;
 
-/// Initial zenith wet delay (m).
+/// Initial zenith wet delay (m). RTKLIB-EX value.
 const INIT_ZWD: f64 = 0.15;
-/// Initial variance of a gradient (no unit: the gradients have none).
+/// Initial variance of a gradient (no unit: the gradients have none). RTKLIB-EX value.
 const VAR_GRA: f64 = 0.001 * 0.001;
-/// Initial value of a gradient.
+/// Initial value of a gradient. RTKLIB-EX value.
 const INITIAL_GRADIENT: f64 = 1E-6;
-/// Factor of the process noise of a gradient to that of the zenith wet delay.
+/// Factor of the process noise of a gradient to that of the zenith wet delay. RTKLIB-EX value.
 const GRADIENT_NOISE_FACTOR: f64 = 0.3;
-/// An ionosphere state is reset when the outage counters are above this value.
+/// An ionosphere state is reset when the outage counters are above this value. RTKLIB-EX value.
 const GAP_RESION: u32 = 120;
-/// Initial value of an ionosphere state (m).
+/// Initial value of an ionosphere state (m). RTKLIB-EX value.
 const INITIAL_IONOSPHERE: f64 = 1E-6;
-/// The number of receivers whose mapping factors are averaged.
+/// The number of receivers whose mapping factors are averaged. RTKLIB-EX value.
 const MAPPING_MEAN_COUNT: f64 = 2.0;
 /// The key indices of the two gradients (north, east) of a receiver.
 const GRADIENT_INDICES: [usize; 2] = [1, 2];

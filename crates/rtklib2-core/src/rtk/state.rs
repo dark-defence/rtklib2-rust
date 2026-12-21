@@ -18,7 +18,7 @@ use crate::time::Time;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-/// Number of frequency slots of the reference build (commands.txt section 2).
+/// Number of frequency slots of the reference build (commands.txt section 2). RTKLIB-EX value.
 pub(crate) const MAX_FREQUENCIES: usize = 4;
 
 /// The key of a state. The derived order is the index order of RTKLIB-EX:

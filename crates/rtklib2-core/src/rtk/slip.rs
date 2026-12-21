@@ -38,7 +38,7 @@ use crate::math::sqrt;
 use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
 
-/// Tolerance of a time difference (s).
+/// Tolerance of a time difference (s). RTKLIB-EX value.
 pub(super) const DTTOL: f64 = 0.025;
 /// LLI bit: cycle slip.
 pub(super) const LLI_SLIP: u8 = 0x01;
@@ -51,7 +51,7 @@ const SAVED_LLI_SHIFT_ROVER: u32 = 6;
 /// Shift of the saved LLI of the base in `slip`: the bits 5-4.
 const SAVED_LLI_SHIFT_BASE: u32 = 4;
 /// An outlier of the Doppler test has a Doppler difference of at least this factor times the
-/// threshold; it does not enter the mean.
+/// threshold; it does not enter the mean. RTKLIB-EX value.
 const DOPPLER_OUTLIER_FACTOR: f64 = 3.0;
 
 /// The number of frequency slots in the states with the ionosphere-free combination.
@@ -113,8 +113,8 @@ pub(super) fn slot_flag(
 
 /// The slots that the slip tests read for a satellite of `system`, in ascending order: the
 /// used frequencies, and with the ionosphere-free combination also its second slot
-/// ([`iono_free_slot`]). With one frequency that slot is not below the used ones, and
-/// RTKLIB-EX never tests it, so the slot is not read in that case. Known difference
+/// ([`iono_free_slot`]). With one frequency that slot is not below the used ones:
+/// RTKLIB-EX never tests it, and rtklib2 tests it too. Known difference
 /// KD-RK5 of the module documentation of `rtklib2_core::rtk`.
 pub(super) fn slip_slots(
     options: &RtkOptions,

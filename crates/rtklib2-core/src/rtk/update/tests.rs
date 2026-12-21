@@ -922,8 +922,8 @@ fn close_to_start_variance(got: f64, freq2: f64) -> bool {
 }
 
 /// With the ionosphere-free combination one call starts one bias per satellite, in slot
-/// 0, with the bias in m of both slots and the variance the square of `bias_std` (30
-/// cycles) times the length of one cycle; only the outage counter of slot 0 grows.
+/// 0, with the bias in m of both slots and the variance `(bias_std * length)^2`
+/// with `bias_std` 30 cycles and the length of one cycle; only the outage counter of slot 0 grows.
 #[test]
 fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
     let mut s = iono_free_setup(2);

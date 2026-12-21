@@ -41,17 +41,18 @@ use crate::time::Time;
 use alloc::vec::Vec;
 use core::array;
 
-/// The threshold of the post-fit residual test.
+/// The threshold of the post-fit residual test. RTKLIB-EX value.
 const POST_FIT_THRESHOLD: f64 = 4.0;
 /// The single point position is skipped when the variance of the first position state is
 /// not 0.0 and not above this value (a negative variance, or NaN, or between 0.0 and the
-/// value).
+/// value). RTKLIB-EX value.
 const STD_PREC_VAR_THRESH: f64 = 0.0;
 /// The least number of double differences of an iteration. The baseline length row does not
 /// count (KD-RK12 of the module documentation of `rtklib2_core::rtk`; RTKLIB-EX counts it).
+/// The least number is an RTKLIB-EX value.
 const MIN_DOUBLE_DIFFERENCES: usize = 4;
 /// The least number of satellites with a valid phase for a `Float` solution; below it the
-/// status is `Dgps`.
+/// status is `Dgps`. RTKLIB-EX value.
 const MIN_VALID_SATELLITES: usize = 4;
 /// The index of the first velocity state.
 const VELOCITY_STATE: usize = POSITION_STATES;

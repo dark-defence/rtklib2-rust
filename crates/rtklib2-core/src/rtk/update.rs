@@ -52,26 +52,26 @@ use crate::sat::Satellite;
 use alloc::vec::Vec;
 
 /// A position with a norm up to this value (m) is not set: half of the earth radius. It is
-/// used in the position update and in the zero differences.
+/// used in the position update and in the zero differences. RTKLIB-EX value.
 pub(super) const MIN_POSITION_NORM: f64 = RE_WGS84 / 2.0;
-/// Initial variance of the receiver position (m^2).
+/// Initial variance of the receiver position (m^2). RTKLIB-EX value.
 const VAR_POS: f64 = 30.0 * 30.0;
-/// Initial variance of the receiver velocity ((m/s)^2).
+/// Initial variance of the receiver velocity ((m/s)^2). RTKLIB-EX value.
 const VAR_VEL: f64 = 10.0 * 10.0;
-/// Initial variance of the receiver acceleration ((m/s^2)^2).
+/// Initial variance of the receiver acceleration ((m/s^2)^2). RTKLIB-EX value.
 const VAR_ACC: f64 = 10.0 * 10.0;
-/// Initial value of the acceleration (m/s^2).
+/// Initial value of the acceleration (m/s^2). RTKLIB-EX value.
 const INITIAL_ACCELERATION: f64 = 1E-6;
 /// Number of the position states, of the velocity states ends at 6 and of the
 /// acceleration states at 9.
 pub(super) const POSITION_STATES: usize = 3;
 const VELOCITY_END: usize = 6;
 const ACCELERATION_END: usize = 9;
-/// The mean variance of the position is the sum of 3 variances divided by 3.0.
+/// The mean variance of the position is the sum of 3 variances divided by 3.0. RTKLIB-EX value.
 const POSITION_VARIANCE_COUNT: f64 = 3.0;
 /// Clears `LLI_SLIP` and `LLI_HALFC` and keeps the saved LLI bits (mask 0xFC).
 const CLEAR_SLIP_MASK: u8 = !(LLI_SLIP | LLI_HALFC);
-/// A phase bias is reset after a slip or after this number of rejected double differences.
+/// A phase bias is reset after a slip or after this number of rejected double differences. RTKLIB-EX value.
 const MAX_REJECTS: u32 = 2;
 
 /// The inputs of the time update of one epoch.
@@ -302,7 +302,7 @@ pub(super) fn update_position(
 /// in cycles, or in m with the ionosphere-free combination from both slots, with the
 /// frequencies of the rover record; the held biases are moved by the mean offset; a new
 /// bias is started where there is none. At its end the call counter of the tracks grows by
-/// 1.
+/// one.
 ///
 /// The noise and the start variance of a bias use the options `bias_noise` and
 /// `bias_std` in cycles; with the ionosphere-free combination they are multiplied by the

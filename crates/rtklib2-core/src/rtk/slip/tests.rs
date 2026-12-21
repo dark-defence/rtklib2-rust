@@ -131,7 +131,7 @@ fn a_forward_lli_slip_is_saved_in_the_high_bits() {
     assert_eq!(events.len(), 2);
 }
 
-/// `&=0xFC` clears only the bits 0-1; the saved LLI of the rover (bits
+/// The clearing of the slip bits clears only the bits 0-1; the saved LLI of the rover (bits
 /// 7-6) and of the base (bits 5-4) stay and are read back as the previous LLI.
 #[test]
 fn the_saved_lli_survives_the_clearing_of_the_slip_bits() {
