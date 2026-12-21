@@ -37,12 +37,11 @@
 //!   holds for a word count below 10, which is an error in both (see `SfrbxDecoder`).
 //! - The UTC parameters of the ionosphere page are not read: no type of the library
 //!   holds them.
-//! - KQ1: UTC values of QZSS satellite not given, as for GPS (item above; C `utc_qzs`,
-//!   `src/rcv/ublox.c:883`). Ionosphere values given as for GPS: subframe 4 or 5 of QZSS
-//!   satellite gives [`NavEvent::QzssKlobuchar`] when a slot holds the page with SV id 56
-//!   (C `ion_qzs`, `src/rcv/ublox.c:881-882`); slot of the subframe that came in is cleared
-//!   after the try, as C (`src/rcv/ublox.c:918-921`). C SPP reads `ion_qzs` only with
-//!   option `IONOOPT_QZS` (`src/pntpos.c:225-229`); library has no such option.
+//! - KQ1: UTC values of QZSS satellite not given, as for GPS (item above). Ionosphere values
+//!   given as for GPS: subframe 4 or 5 of QZSS satellite gives [`NavEvent::QzssKlobuchar`]
+//!   when a slot holds the page with SV id 56; slot of the subframe that came in is cleared
+//!   after the try, as C. The C single point solution reads the QZSS ionosphere values only
+//!   with its QZSS ionosphere option; library has no such option.
 //!
 //! A QZSS record has `fit` of 4 h with the fit flag 1 and 2 h with the flag 0 (GPS: 6 h
 //! and 4 h). The state is keyed by the PRN; the GPS PRNs 1 to 32 and the QZSS PRNs 193 to
