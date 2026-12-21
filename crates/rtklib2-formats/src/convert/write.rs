@@ -3,45 +3,34 @@
 //! Pass 2 of the converter: writes the observation and navigation records of the RINEX
 //! files and the SBAS message log after the scan of pass 1.
 //!
-//! C: the second part of `convrnx_s` (`src/convrnx.c:1340-1432`) with `convobs`
-//! (`src/convrnx.c:1038-1098`), `convnav` (`src/convrnx.c:1100-1192`), `convsbs`
-//! (`src/convrnx.c:1194-1241`), `save_slips` (`src/convrnx.c:1001-1008`), `rest_slips`
-//! (`src/convrnx.c:1010-1020`), `cmpobs` (`src/convrnx.c:1032-1036`), `resolve_halfc`
-//! (`src/convrnx.c:730-754`), `write_header` (`src/convrnx.c:871-884`) and `closefile`
-//! (`src/convrnx.c:917-933`).
-//!
 //! Known differences from C:
 //!
-//! - KD-C1: headers are written once with final values. C rewrites them at close
-//!   (`src/convrnx.c:917-933`); fewer final GLONASS channels can shorten header
-//!   (`src/rinex.c:2183-2206`) and leave stale header bytes before observations.
-//!   This writer keeps one clean header and the full observation body.
-//! - KD-CW5: generic SBAS `Ephemeris` events from RTCM 1019 are skipped by
-//!   navigation writing and approximate-position storage. C initializes `nav.seph`
-//!   NULL with zero records (`src/rtcm.c:108`, `118`), then dereferences it in
-//!   `convnav` (`src/convrnx.c:1142-1148`). This source-read undefined C path has
-//!   no output oracle. UBX SBAS-message decoding keeps its existing path.
+//! - KD-C1: headers are written once with final values. C rewrites them at close; fewer
+//!   final GLONASS channels can shorten header and leave stale header bytes before
+//!   observations. This writer keeps one clean header and the full observation body.
+//! - KD-CW5: generic SBAS `Ephemeris` events from RTCM 1019 are skipped by navigation
+//!   writing and approximate-position storage. C initializes its SBAS record array NULL
+//!   with zero records, then dereferences it when it writes navigation records. This
+//!   source-read undefined C path has no output oracle. UBX SBAS-message decoding keeps
+//!   its existing path.
 //! - KD-CW2. A write error of an output, also of the SBAS log, stops pass 2 with
-//!   [`crate::Error::Io`]. C ignores the errors of `fprintf` and goes on.
+//!   [`crate::Error::Io`]. C ignores the write errors and goes on.
 //! - KD-CW3. With [`ConvertOptions::sort_satellites`] the time mark record holds the mark
-//!   of the last UBX-TIM-TM2 message, as without the option. C keeps the mark in the first
-//!   slot of the observation data and the sort moves it with its satellite
-//!   (`src/rcv/ublox.c:1351-1355`, `src/convrnx.c:1083-1085`), so C writes the mark of an
-//!   older message or none.
+//!   of the last UBX-TIM-TM2 message, as without the option. C keeps the mark in the
+//!   first slot of the observation data and the sort moves it with its satellite, so C
+//!   writes the mark of an older message or none.
 //! - KD-CW4. With [`ConvertOptions::half_cycle`] a signal that the receiver sent with no
 //!   phase keeps no phase. C adds or subtracts half a cycle also for such a signal when
 //!   it lies in a span that the receiver resolved later with half a cycle added or
 //!   subtracted, and writes a phase of +0.500 or -0.500 cycles where the run without the
-//!   option has a blank (`src/convrnx.c:743-748`: no test that a phase is there). The
-//!   flags are as in C.
+//!   option has a blank (C does not test that a phase is there). The flags are as in C.
 //!
-//! The time of an SBAS message, so the time of week of its log line and the `tof` of its
-//! record, comes from the decoder: KD-UD1 of [`crate::ubx::decoder`].
+//! The time of an SBAS message, so the time of week of its log line and the time of frame
+//! of its record, comes from the decoder: KD-UD1 of [`crate::ubx::decoder`].
 //!
 //! An input that cannot be opened is an error, as in pass 1 (KD-CS1 of
-//! [`crate::convert::scan`]); C skips it (`src/convrnx.c:1402`).
-//! Required UBX fragments follow KD-CI2 of [`crate::convert`]; rejected-frame search
-//! follows KD-UF1 of [`crate::ubx`].
+//! [`crate::convert::scan`]); C skips it. Required UBX fragments follow KD-CI2 of
+//! [`crate::convert`]; rejected-frame search follows KD-UF1 of [`crate::ubx`].
 
 use std::collections::BTreeSet;
 use std::io;
@@ -70,12 +59,12 @@ use crate::rinex::{
 use crate::ubx::rawx::LLI_SLIP;
 
 /// The slips that wait for the next written epoch: the satellite and the slot of the
-/// signal. C: `str->slips[sat-1][j]`.
+/// signal.
 #[derive(Default)]
 pub(crate) struct Slips(BTreeSet<(Satellite, usize)>);
 
-/// Keeps the slip bit of every signal of the epoch. C: `save_slips`,
-/// `src/convrnx.c:1001-1008`: a signal with `LLI_SLIP` sets the flag of its slot.
+/// Keeps the slip bit of every signal of the epoch: a signal with `LLI_SLIP` sets the
+/// flag of its slot.
 pub(crate) fn save_slips(slips: &mut Slips, format: InputFormat, epoch: &ObsEpoch) {
     for satellite in &epoch.satellites {
         let system = satellite.satellite.system();
@@ -91,8 +80,8 @@ pub(crate) fn save_slips(slips: &mut Slips, format: InputFormat, epoch: &ObsEpoc
 }
 
 /// Sets the slip bit on the signals that have a waiting flag and a phase, and removes the
-/// flag. C: `rest_slips`, `src/convrnx.c:1010-1020`: `L!=0.0` (here a phase that is
-/// there; the decoders give `None` for 0.0).
+/// flag. C tests the phase for a value other than 0.0 (here a phase that is there; the
+/// decoders give `None` for 0.0).
 pub(crate) fn restore_slips(slips: &mut Slips, format: InputFormat, epoch: &mut ObsEpoch) {
     for satellite in &mut epoch.satellites {
         let system = satellite.satellite.system();
@@ -110,10 +99,9 @@ pub(crate) fn restore_slips(slips: &mut Slips, format: InputFormat, epoch: &mut 
     }
 }
 
-/// Sorts the satellites of an epoch by the satellite number of C. C: `cmpobs`,
-/// `src/convrnx.c:1032-1036`, in `qsort` of `convobs` (`src/convrnx.c:1083-1085`); the
-/// order of [`Satellite`] is the order of `satno` (`src/rtkcmn.c:398-430`). A satellite
-/// occurs once in an epoch, so the order is complete.
+/// Sorts the satellites of an epoch by the satellite number of C; the order of
+/// [`Satellite`] is the order of that number. A satellite occurs once in an epoch, so the
+/// order is complete.
 pub(crate) fn sort_satellites(epoch: &mut ObsEpoch) {
     epoch
         .satellites
@@ -122,10 +110,9 @@ pub(crate) fn sort_satellites(epoch: &mut ObsEpoch) {
 
 /// The outputs of pass 2. Build it with [`RinexOutputs::new`] and set the fields.
 ///
-/// C: `ofp[0]` (observation), `ofp[1]` to `ofp[7]` (navigation) and `ofp[8]` (SBAS message
-/// log) of `convrnx_s`. The program opens the files (and names them; that is not the work of
-/// this module); an output that is not given is not written, as C does for a file name that
-/// is empty.
+/// The outputs are the observation file, the navigation files and the SBAS message log.
+/// The program opens the files (and names them; that is not the work of this module); an
+/// output that is not given is not written, as C does for a file name that is empty.
 #[non_exhaustive]
 #[derive(Default)]
 pub struct RinexOutputs<'a> {
@@ -133,10 +120,9 @@ pub struct RinexOutputs<'a> {
     pub observation: Option<&'a mut dyn io::Write>,
     /// The navigation files with their kind. A kind occurs at most once.
     pub navigation: Vec<(NavFileKind, &'a mut dyn io::Write)>,
-    /// The SBAS message log (C `ofp[8]`, `-s`): one line for each SBAS message that passes
-    /// the screen, the hand-over guard, the PRN test and the exclusion of `convsbs`
-    /// (`src/convrnx.c:1204-1228`); line of `sbsoutmsg` (`src/sbas.c:593-602`). `None`:
-    /// none.
+    /// The SBAS message log (`-s`): one line for each SBAS message that passes the
+    /// screen, the hand-over guard, the PRN test and the exclusion, in the line form of
+    /// the SBAS message log of RTKLIB-EX. `None`: none.
     pub sbas_log: Option<&'a mut dyn io::Write>,
 }
 
@@ -147,43 +133,41 @@ impl<'a> RinexOutputs<'a> {
     }
 }
 
-/// The counts of the records that pass 2 wrote. C: `n[0]` to `n[8]` of `convrnx_s`.
+/// The counts of the records that pass 2 wrote.
 ///
-/// A count of 0 is a file that C removes (`src/convrnx.c:1429-1431`); the removal is the
-/// work of the program.
+/// A count of 0 is a file that C removes; the removal is the work of the program.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WriteCounts {
-    /// C `n[0]`: the epochs that passed the guard and the screen, also one for which
-    /// the writer wrote no satellite.
+    /// The epochs that passed the guard and the screen, also one for which the writer
+    /// wrote no satellite.
     pub observation: usize,
-    /// C `n[1]` to `n[7]`, in the order of [`RinexOutputs::navigation`]: the records that
-    /// went to the writer, also one that the writer left out.
+    /// For each navigation output, in the order of [`RinexOutputs::navigation`]: the
+    /// records that went to the writer, also one that the writer left out.
     pub navigation: Vec<usize>,
-    /// C `n[8]`: the lines of the SBAS message log; 0 when there is no log.
+    /// The lines of the SBAS message log; 0 when there is no log.
     pub sbas_log: usize,
-    /// C `n[10]` (status letter `T`, `src/convrnx.c:1088-1090`): the epochs that went to
-    /// the writer with the event flag 5, also when the writer wrote no record (mark more
-    /// than 60 s from the epoch, no satellite written, or the flag that pass 1 left).
+    /// The epochs that went to the writer with the event flag 5 (status letter `T`), also
+    /// when the writer wrote no record (mark more than 60 s from the epoch, no satellite
+    /// written, or the flag that pass 1 left).
     pub time_marks: usize,
 }
 
-/// The time mark that waits for the next epoch. C keeps it in `raw->obs`: the event
-/// flag, and the event time and the time valid bit of the first slot
-/// (`src/rcv/ublox.c:1351-1357`).
+/// The time mark that waits for the next epoch. C keeps it in the observation data of the
+/// decoder: the event flag, and the event time and the time valid bit of the first slot.
 #[derive(Default)]
 struct MarkState {
-    /// C `obs.flag` 5.
+    /// The event flag 5.
     flag: bool,
-    /// The last mark with a falling edge; `None` is the event time 0 of `init_raw`
-    /// (`src/rcvraw.c:1356`).
+    /// The last mark with a falling edge; `None` is the event time 0 of the decoder
+    /// start.
     mark: Option<TimeMark>,
-    /// C count of event epochs, status letter `T` (`src/convrnx.c:1088-1090`).
+    /// The count of event epochs, status letter `T`.
     count: usize,
 }
 
 /// The state of the observation output: the slips that wait, the time of the last epoch
-/// for the guard of a hand-over (`tend`), the count and the time mark that waits.
+/// for the guard of a hand-over, the count and the time mark that waits.
 #[derive(Default)]
 struct ObsState {
     slips: Slips,
@@ -199,14 +183,13 @@ struct EpochMetadata<'a> {
     station: Option<(u16, Time, &'a StationList)>,
 }
 
-/// Writes one epoch to the observation file. C: `convobs`, `src/convrnx.c:1038-1098`:
-/// an epoch with no satellite is skipped (`1046`), a hand-over duplicate is skipped before
-/// it moves the guard time (`1051-1052`), the guard time is set before the screen
-/// (`1052`), the slips are saved before the screen and restored after it (`1055-1060`),
-/// the half cycles are resolved with the option (`1078-1081`), the satellites are sorted
-/// with the option (`1083-1085`) and the count grows for every epoch that is written
-/// (`1097`). With the event flag set, the epoch goes to the writer with the time mark, and
-/// the count of event epochs grows, also when the writer writes no record (`1087-1092`).
+/// Writes one epoch to the observation file: an epoch with no satellite is skipped, a
+/// hand-over duplicate is skipped before it moves the guard time, the guard time is set
+/// before the screen, the slips are saved before the screen and restored after it, the
+/// half cycles are resolved with the option, the satellites are sorted with the option
+/// and the count grows for every epoch that is written. With the event flag set, the
+/// epoch goes to the writer with the time mark, and the count of event epochs grows, also
+/// when the writer writes no record.
 fn convert_epoch(
     options: &ConvertOptions,
     format: InputFormat,
@@ -253,7 +236,7 @@ fn convert_epoch(
         state.station_id = Some(id);
     }
     if let Some(half_cycles) = metadata.half_cycles {
-        half_cycles.resolve(format, &mut epoch); // src/convrnx.c:1078-1081
+        half_cycles.resolve(format, &mut epoch);
     }
     if options.sort_satellites {
         sort_satellites(&mut epoch);
@@ -270,9 +253,8 @@ fn convert_epoch(
     Ok(())
 }
 
-/// Writes the headers of the outputs. C: `write_header`, `src/convrnx.c:871-884`. The
-/// headers have their final values from pass 1, so no header is written again at the
-/// end (C `closefile`, `src/convrnx.c:917-933`, rewinds the file for that). A navigation
+/// Writes the headers of the outputs. The headers have their final values from pass 1, so
+/// no header is written again at the end (C rewinds the file for that). A navigation
 /// header that the writer leaves out (`Ok(false)`) writes nothing.
 fn write_headers(
     scan: &ScanResult,
@@ -293,23 +275,21 @@ fn write_headers(
 }
 
 /// Pass 2: writes the headers, then the observation and navigation records of the inputs
-/// to the outputs. C: the second part of `convrnx_s`, `src/convrnx.c:1340-1432`.
+/// to the outputs.
 ///
 /// `inputs` and `scan` are those of pass 1 ([`scan`](super::scan::scan)); the options and
 /// the format are the ones of that call. The inputs that had no data in pass 1 are not
-/// read (`src/convrnx.c:1399`). The decoder starts with the first time of pass 1
-/// ([`ScanResult::first_time`], C `str->tstart`, `src/convrnx.c:1357`) and goes through
-/// each input to its end or to the end time, by the stream time (`src/convrnx.c:1408`;
-/// KD-CI1 of `convert/input.rs`); the next input goes on with the state of the decoder.
-/// SBAS messages that pass the tests of `convsbs` (see [`RinexOutputs::sbas_log`]) give a
+/// read. The decoder starts with the first time of pass 1 ([`ScanResult::first_time`])
+/// and goes through each input to its end or to the end time, by the stream time (KD-CI1
+/// of `convert/input.rs`); the next input goes on with the state of the decoder. SBAS
+/// messages that pass the tests of the SBAS step (see [`RinexOutputs::sbas_log`]) give a
 /// line in that log and, for a new ephemeris of message type 9, a record in the
-/// navigation file of the version (C `convsbs`, `src/convrnx.c:1194-1241`). After a write
-/// error the outputs hold the text written so far; at the end they are flushed. The
-/// counts say which files C removes (see [`WriteCounts`]).
+/// navigation file of the version. After a write error the outputs hold the text written
+/// so far; at the end they are flushed. The counts say which files C removes (see
+/// [`WriteCounts`]).
 ///
 /// A UBX-TIM-TM2 time mark goes to the writer with the next epoch that passes the guard
-/// and the screen (C `obs.flag`, `src/rcv/ublox.c:1351-1357`, `src/convrnx.c:1087-1092`);
-/// pass 2 starts with the flag that pass 1 left (`src/convrnx.c:1371-1372`).
+/// and the screen; pass 2 starts with the flag that pass 1 left.
 ///
 /// # Errors
 ///
@@ -355,21 +335,21 @@ pub fn write_rinex(
     write_headers(scan, observation.as_deref_mut(), &mut targets)?;
 
     let mut state = ObsState::default();
-    // The flag of pass 1 stays (src/rcvraw.c:1351-1356, src/convrnx.c:1371-1372).
+    // The flag of pass 1 stays.
     state.marks.flag = scan.time_mark_pending;
     let mut sbas = SbasState::default();
     let mut stream = InputStream::new(format, options)?;
-    stream.set_time(scan.first_time()); // src/convrnx.c:1357
+    stream.set_time(scan.first_time());
     for (index, input) in inputs.iter().enumerate() {
         let Some(offset) = scan.replay_offset(index) else {
-            continue; // src/convrnx.c:1399
+            continue;
         };
         stream.open(*input, index, offset)?;
         while let Some(events) = stream.next()? {
-            // C reads `str->time` after the message (`src/convrnx.c:1408`, `1124`).
+            // C reads the time of the stream after the message.
             let current = stream.time();
             if reached_end(current, options.end, options.tolerance) {
-                stream.stop()?; // src/convrnx.c:1408
+                stream.stop()?;
                 break;
             }
             for event in events {
@@ -407,9 +387,8 @@ pub fn write_rinex(
                     }
                     RawEvent::Station(_) => {}
                     RawEvent::TimeMark(mark) => {
-                        // C `decode_timtm2`, `src/rcv/ublox.c:1346-1357`; also with no
-                        // observation output, as `convobs` returns at
-                        // `src/convrnx.c:1046` and keeps it.
+                        // Also with no observation output: C keeps the mark, because its
+                        // epoch step returns at once when no observation output is open.
                         if mark.falling_edge.is_some() {
                             state.marks.flag = true;
                             state.marks.mark = Some(mark);
@@ -440,10 +419,9 @@ pub fn write_rinex(
 }
 
 /// The kind of navigation file that takes the records of a system, for a RINEX version.
-/// C: the branches of `convnav`, `src/convrnx.c:1126-1191`, with `sep_nav` true for
-/// version 2 (`src/convrnx.c:1104`) and false for version 3 (`convbin` never sets
-/// `sep_nav`): one file for every system, or one file for each system. `convsbs` picks the
-/// file of an SBAS record the same way (`src/convrnx.c:1198`, `1232-1239`).
+/// For version 2 there is one file for each system; for version 3 one file for every
+/// system (`convbin` never sets the separate-files choice). The SBAS step picks the file
+/// of an SBAS record the same way.
 pub(super) fn navigation_kind(version: u16, system: System) -> Option<NavFileKind> {
     if version > VERSION_2_LAST {
         return Some(NavFileKind::Mixed);
@@ -465,22 +443,18 @@ pub(crate) struct NavTarget<'a> {
     pub(crate) kind: NavFileKind,
     pub(crate) header: NavHeader,
     pub(crate) sink: &'a mut dyn io::Write,
-    /// C `n[i]`: records that went to the writer, also one that it left out.
+    /// Records that went to the writer, also one that it left out.
     pub(crate) count: usize,
 }
 
-/// Writes the record of a navigation event to the output of its kind. C: `convnav`,
-/// `src/convrnx.c:1100-1192`.
+/// Writes the record of a navigation event to the output of its kind.
 ///
-/// `time` is the time of the input (C `str->time`, `None` is time 0). Other events than
-/// an ephemeris write nothing (C `convrnx_s` dispatches no type 9,
-/// `src/convrnx.c:1411-1416`). A system that is not in the options, an excluded
-/// satellite and a record that the time window refuses write nothing
-/// (`src/convrnx.c:1111-1124`). The window starts at the start time minus the largest
-/// `toe` difference of the system (`src/convrnx.c:1113-1124`) and has no interval. A
-/// record that the writer leaves out still counts (`src/convrnx.c:1128-1129` and the
-/// same lines of each branch); an output of the kind that is not open writes and counts
-/// nothing.
+/// `time` is the time of the input (`None` is the time 0 of C). Other events than an
+/// ephemeris write nothing (C dispatches no type 9 here). A system that is not in the
+/// options, an excluded satellite and a record that the time window refuses write
+/// nothing. The window starts at the start time minus the largest `toe` difference of the
+/// system and has no interval. A record that the writer leaves out still counts; an
+/// output of the kind that is not open writes and counts nothing.
 pub(crate) fn convert_navigation(
     options: &ConvertOptions,
     targets: &mut [NavTarget<'_>],
@@ -505,7 +479,7 @@ pub(crate) fn convert_navigation(
         .map(|start| start - max_toe_difference(system));
     let in_window = match time {
         Some(time) => screent(time, window_start, options.end, None),
-        None => window_start.is_none(), // C time 0 is before any start
+        None => window_start.is_none(), // the time 0 of C is before any start
     };
     if !in_window {
         return Ok(());
@@ -542,6 +516,10 @@ pub(crate) mod tests {
     use crate::navmsg::gps_lnav::GpsLnav;
     use crate::navmsg::gps_lnav::tests::{now, sample_words};
 
+    // Source of the expected values: the rules of RTKLIB-EX (source, read), worked by
+    // hand, unless a test names another source. A test of a known difference names its
+    // label.
+
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()
     }
@@ -572,9 +550,8 @@ pub(crate) mod tests {
 
     #[test]
     fn restore_sets_the_slip_only_on_a_phase() {
-        // `save_slips` sets the flag of a slot with `LLI_SLIP` (`src/convrnx.c:1005-1006`);
-        // `rest_slips` needs `L!=0.0` and clears the flag (`src/convrnx.c:1015-1017`).
-        // Slot of GPS L1 C is 0, of L2 L is 1.
+        // The save step sets the flag of a slot with `LLI_SLIP`; the restore step needs a
+        // phase other than 0.0 and clears the flag. Slot of GPS L1 C is 0, of L2 L is 1.
         let g05 = sat(System::Gps, 5);
         let mut slips = Slips::default();
         let format = InputFormat::Ubx;
@@ -623,7 +600,7 @@ pub(crate) mod tests {
 
     #[test]
     fn rtcm_slips_follow_source_slots_with_equal_codes() {
-        // C save_slips/rest_slips key by slot, not code (src/convrnx.c:1005-1017).
+        // C keys the slips by slot, not by code.
         let satellite = sat(System::Gps, 5);
         let at_slot = |slot, lli| {
             let mut value = signal(Code::L1C, Some(1.0), lli);
@@ -652,8 +629,8 @@ pub(crate) mod tests {
 
     #[test]
     fn sort_satellites_follows_the_c_numbers() {
-        // `satno` order (`src/rtkcmn.c:398-430`): GPS, GLONASS, Galileo, QZSS, BeiDou,
-        // NavIC, SBAS; `cmpobs` compares `sat` (`src/convrnx.c:1032-1036`)
+        // The satellite number order of C: GPS, GLONASS, Galileo, QZSS, BeiDou, NavIC,
+        // SBAS.
         let order = [
             (System::Sbas, 129),
             (System::BeiDou, 1),
@@ -772,9 +749,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_window_of_a_record_depends_on_the_system() {
-        // `ts` minus `dtoe` of the system, `screent` with `DTTOL` 0.025
-        // (`src/convrnx.c:1113-1124`, `src/rtkcmn.c:3147-3149`); one pair at 0.024 and
-        // 0.026 s for each system.
+        // The start time minus the largest `toe` difference of the system, with a
+        // tolerance of 0.025 s; one pair at 0.024 and 0.026 s for each system.
         let start = now() + 36_000.0;
         let mut options = options(304);
         options.start = Some(start);
@@ -798,7 +774,7 @@ pub(crate) mod tests {
             let outside = run(&options, &kinds, at(0.026), &event);
             assert_eq!((outside[0].1, outside[0].2), (0, 0), "{difference} outside");
         }
-        // no start time: every time is in the window; time 0 of C passes only without
+        // no start time: every time is in the window; the time 0 of C passes only without
         // a start time
         let event = NavEvent::Ephemeris(kepler_record(System::Gps, 5));
         let free = ConvertOptions {
@@ -812,9 +788,8 @@ pub(crate) mod tests {
 
     #[test]
     fn records_go_to_the_file_of_the_version() {
-        // `sep_nav` is true up to version 2.99 (`src/convrnx.c:1104`): GPS to `ofp[1]`,
-        // GLONASS to `ofp[2]`; version 3 takes every system into `ofp[1]`
-        // (`src/convrnx.c:1126-1191`).
+        // Up to version 2.99 each system has its file: GPS to the mixed file, GLONASS to
+        // the GLONASS file; version 3 takes every system into the mixed file.
         let gps = NavEvent::Ephemeris(kepler_record(System::Gps, 5));
         let glonass = NavEvent::GlonassEphemeris(glonass_record());
         let both = [NavFileKind::Mixed, NavFileKind::Glonass];
@@ -831,7 +806,7 @@ pub(crate) mod tests {
         // no output of the kind: no text, no count
         assert_eq!(counts(&old, &[NavFileKind::Mixed], &glonass), [0]);
         assert!(run(&new, &[], Some(now()), &gps).is_empty());
-        // an excluded satellite and a system that is not in the options (`1111`)
+        // an excluded satellite and a system that is not in the options
         let mut excluded = options(304);
         excluded.excluded = vec![sat(System::Gps, 5)];
         assert_eq!(counts(&excluded, &[NavFileKind::Mixed], &gps), [0]);
@@ -843,7 +818,9 @@ pub(crate) mod tests {
 
     #[test]
     fn an_sbas_kepler_record_writes_nothing() {
-        // Defined safe drop, source-read C undefined path: KD-CW5 in this module doc.
+        // Known difference KD-CW5 (module doc): a defined safe drop where RTKLIB-EX has
+        // an undefined path, so it has no defined result to compare. Expected values
+        // follow the rule of this crate.
         let event = NavEvent::Ephemeris(kepler_record(System::Sbas, 120));
         let cases = [
             (211, vec![NavFileKind::Mixed, NavFileKind::Sbas]),
@@ -859,14 +836,14 @@ pub(crate) mod tests {
     #[test]
     fn a_record_that_the_writer_leaves_out_counts() {
         // The Galileo file of version 2.11 has no records (gate of `write_ephemeris`,
-        // `Ok(false)`); C counts the call all the same (`src/convrnx.c:1128-1129` and the
-        // same lines of each branch).
+        // `Ok(false)`); C counts the call all the same.
         let event = NavEvent::Ephemeris(kepler_record(System::Galileo, 11));
         let options = options(211);
         let found = run(&options, &[NavFileKind::Galileo], Some(now()), &event);
         assert_eq!(found, [(NavFileKind::Galileo, 0, 1)]);
     }
 
+    // Rule of this crate: two outputs of one kind are an error.
     #[test]
     fn two_outputs_of_one_kind_are_refused() {
         let scan = crate::convert::scan::scan(&[], InputFormat::Ubx, &options(304)).unwrap();
@@ -882,9 +859,9 @@ pub(crate) mod tests {
 
     #[test]
     fn a_slip_of_a_dropped_epoch_goes_to_the_next_written_one() {
-        // `convobs` (`src/convrnx.c:1051-1060`): the slip is saved before the screen and
-        // restored after it, and a hand-over duplicate returns before the save. Interval
-        // 2 s keeps the epochs at 100 s and 102 s, tolerance 0.005 s.
+        // The slip is saved before the screen and restored after it, and a hand-over
+        // duplicate returns before the save. Interval 2 s keeps the epochs at 100 s and
+        // 102 s, tolerance 0.005 s.
         let mut options = options(304);
         options.interval = Some(2.0);
         let mut types = crate::rinex::ObsTypes::new();

@@ -1,9 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! SBAS messages in pass 2 of the converter: the line of the SBAS message log and the SBAS
-//! record of the navigation file. C: `convsbs`, `src/convrnx.c:1194-1241`. The replay of
-//! the approximate position in pass 1 (`convert::scan`) runs the same function with no
-//! output and no log, so its store takes the SBAS records as the C decoder store does.
+//! SBAS messages in pass 2 of the converter: the line of the SBAS message log and the
+//! SBAS record of the navigation file. The replay of the approximate position in pass 1
+//! (`convert::scan`) runs the same function with no output and no log, so its store
+//! takes the SBAS records as the decoder store of C does.
 
 use std::io;
 
@@ -18,9 +18,8 @@ use crate::Error;
 use crate::navmsg::sbas::{SbasMessage, SbasNav};
 use crate::rinex::write_sbas_ephemeris;
 
-/// The SBAS state of pass 2: the SBAS records of the decoder (C `str->nav->seph`), the
-/// time of the last message for the guard of a hand-over (C `tend[1]`,
-/// `src/convrnx.c:1292`, `1414`) and the count of log lines (C `n[8]`).
+/// The SBAS state of pass 2: the SBAS records of the decoder, the time of the last
+/// message for the guard of a hand-over and the count of log lines.
 #[derive(Default)]
 pub(crate) struct SbasState {
     nav: SbasNav,
@@ -29,7 +28,7 @@ pub(crate) struct SbasState {
 }
 
 impl SbasState {
-    /// The SBAS records of the decoder store, in the order of the C array `nav->seph`
+    /// The SBAS records of the decoder store, in the order of the SBAS record array of C
     /// ([`SbasNav::records`]).
     pub(crate) fn records(&self) -> Vec<SbasEphemeris> {
         self.nav.records().cloned().collect()
@@ -37,17 +36,15 @@ impl SbasState {
 }
 
 /// Writes one SBAS message: its line in the log and, for a new ephemeris of message type
-/// 9, the SBAS record. C: `convsbs`, `src/convrnx.c:1194-1241`, in its order: time of the
-/// message (`1202`); screen with start and end, tolerance 0.025 s and no interval
-/// (`screent`, `1204`); hand-over guard with the option tolerance, set only by a message
-/// that passed the screen (`1207-1208`); satellite: PRN 120 to 158 SBAS, 183 to 191 the
-/// QZSS satellite of the PRN plus 10, else nothing (`1210-1221`); excluded satellite
-/// (`1222`); log line and its count when the log is open, also for a system that is not
-/// in the options (`1225-1228`); with SBAS in the options, a new record of type 9
-/// ([`SbasNav::push`], `1230`) to the file of the version: version 3 the mixed file,
-/// version 2 the SBAS file (`1198`, `1232-1239`). An output of the kind that is not open
-/// writes and counts nothing. Gives `true` when a new record entered the store (C
-/// `sbsupdatecorr` gives 9), also when no output takes it.
+/// 9, the SBAS record. The steps, in this order: time of the message; screen with start
+/// and end, tolerance 0.025 s and no interval; hand-over guard with the option
+/// tolerance, set only by a message that passed the screen; satellite: PRN 120 to 158
+/// SBAS, 183 to 191 the QZSS satellite of the PRN plus 10, else nothing; excluded
+/// satellite; log line and its count when the log is open, also for a system that is not
+/// in the options; with SBAS in the options, a new record of type 9 ([`SbasNav::push`])
+/// to the file of the version: version 3 the mixed file, version 2 the SBAS file. An
+/// output of the kind that is not open writes and counts nothing. Gives `true` when a
+/// new record entered the store, also when no output takes it.
 pub(crate) fn convert_sbas(
     options: &ConvertOptions,
     targets: &mut [NavTarget<'_>],
@@ -55,31 +52,31 @@ pub(crate) fn convert_sbas(
     state: &mut SbasState,
     message: &SbasMessage,
 ) -> Result<bool, Error> {
-    // The decoder gives a time of week inside a week (`gpst2time`, `src/rtkcmn.c:1676`).
+    // The decoder gives a time of week inside a week.
     let Ok(time) = Time::from_gps_week(message.week, f64::from(message.tow)) else {
         return Ok(false);
     };
     if !screent(time, options.start, options.end, None) {
-        return Ok(false); // src/convrnx.c:1204
+        return Ok(false);
     }
     if is_handover_duplicate(time, state.guard, options.tolerance) {
-        return Ok(false); // src/convrnx.c:1207
+        return Ok(false);
     }
-    state.guard = Some(time); // src/convrnx.c:1208
+    state.guard = Some(time);
     let Some(satellite) = message.satellite() else {
-        return Ok(false); // src/convrnx.c:1218-1221
+        return Ok(false);
     };
     if options.excluded.contains(&satellite) {
-        return Ok(false); // src/convrnx.c:1222
+        return Ok(false);
     }
     if let Some(log) = log {
         let mut line = String::new();
         message.write_log_line(&mut line)?;
         log.write_all(line.as_bytes())?;
-        state.log_count += 1; // src/convrnx.c:1225-1228
+        state.log_count += 1;
     }
     if !options.systems.contains(&System::Sbas) {
-        return Ok(false); // src/convrnx.c:1230
+        return Ok(false);
     }
     let Some(record) = state.nav.push(message) else {
         return Ok(false);
@@ -93,7 +90,7 @@ pub(crate) fn convert_sbas(
     let mut text = String::new();
     write_sbas_ephemeris(&mut text, &target.header, &record)?;
     target.sink.write_all(text.as_bytes())?;
-    target.count += 1; // src/convrnx.c:1234, 1238
+    target.count += 1;
     Ok(true)
 }
 
@@ -159,13 +156,13 @@ mod tests {
             .collect()
     }
 
-    // Expected values below are worked by hand from the C lines of `convsbs`
-    // (`src/convrnx.c:1194-1241`); there is no C check of these single rules.
+    // Expected values below are worked by hand from the RTKLIB-EX source (read), unless
+    // a test names a known difference; there is no C check of these single rules.
 
     #[test]
     fn the_screen_has_dttol_and_no_interval() {
-        // `screent` (`src/convrnx.c:1204`): tolerance 0.025 s whatever the option
-        // tolerance, and no interval.
+        // The screen has a tolerance of 0.025 s whatever the option tolerance, and no
+        // interval.
         let mut options = options(304);
         options.start = Some(at(108_000.02));
         options.end = Some(at(108_010.0));
@@ -181,8 +178,7 @@ mod tests {
 
     #[test]
     fn the_screen_comes_before_the_guard() {
-        // The screen returns first (`1204`); only a message that passes it sets the guard
-        // (`1207-1208`).
+        // The screen returns first; only a message that passes it sets the guard.
         let mut options = options(304);
         options.end = Some(at(108_050.0));
         let found = run(
@@ -196,7 +192,7 @@ mod tests {
 
     #[test]
     fn the_guard_drops_an_earlier_message_also_after_an_excluded_one() {
-        // `1207-1208` come before the exclusion (`1222`). An equal time is no duplicate.
+        // The guard comes before the exclusion. An equal time is no duplicate.
         let mut options = options(304);
         options.excluded = vec![Satellite::new(System::Sbas, 129).unwrap()];
         let messages = [
@@ -213,8 +209,9 @@ mod tests {
 
     #[test]
     fn the_guard_uses_the_option_tolerance() {
-        // `tend->time&&timediff(time,*tend)<-opt->ttol` (`1207`): with a tolerance of 1.5 s a
-        // message 1 s before the last one is no duplicate.
+        // A message earlier than the last one by more than the option tolerance is a
+        // duplicate: with a tolerance of 1.5 s a message 1 s before the last one is
+        // none.
         let mut options = options(304);
         options.tolerance = 1.5;
         let found = run(
@@ -236,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_prn_outside_both_ranges_gives_nothing() {
-        // `1210-1221`: PRN 120 to 158 and 183 to 191 only.
+        // PRN 120 to 158 and 183 to 191 only.
         let options = options(304);
         let prns = [119, 159, 182, 192, 120, 158];
         let messages = prns.map(|prn| sent(108_024, prn));
@@ -247,13 +244,13 @@ mod tests {
 
     #[test]
     fn a_qzss_l1s_message_has_a_log_line_and_no_record() {
-        // `1214-1216`: the log keeps the PRN of the message; the satellite is QZSS, so
-        // `sbsupdatecorr` gives no record (`decode_sbstype9`, `src/sbas.c:233-236`).
+        // The log keeps the PRN of the message; the satellite is QZSS, so the store
+        // gives no record.
         let options = options(304);
         let found = run(&options, &[NavFileKind::Mixed], true, &[sent(108_024, 183)]);
         assert!(found.log.starts_with("1481 108024 183  9 : "));
         assert_eq!(found.navigation[0].1, 0);
-        // The QZSS satellite of PRN 183 is 193: excluded, no line (`1222`).
+        // The QZSS satellite of PRN 183 is 193: excluded, no line.
         let mut excluded = options.clone();
         excluded.excluded = vec![Satellite::new(System::Qzss, 193).unwrap()];
         let found = run(
@@ -267,7 +264,7 @@ mod tests {
 
     #[test]
     fn the_log_needs_no_sbas_system() {
-        // The log line is written before the system test (`1225-1230`).
+        // The log line is written before the system test.
         let message = sent(108_024, 137);
         let mut options = options(304);
         options.systems = vec![System::Gps];
@@ -280,8 +277,8 @@ mod tests {
 
     #[test]
     fn records_go_to_the_file_of_the_version() {
-        // `sep_nav` is true up to version 2.99 (`1198`): the SBAS file `ofp[3]`
-        // (`1236-1239`); version 3 takes the record into `ofp[1]` (`1232-1235`).
+        // Up to version 2.99 the record goes to the SBAS file; version 3 takes it into
+        // the mixed file.
         let message = sent(108_024, 137);
         let both = [NavFileKind::Mixed, NavFileKind::Sbas];
         let found = run(&options(211), &both, false, &[message]);
@@ -314,8 +311,9 @@ mod tests {
 
     #[test]
     fn a_write_error_of_the_log_is_an_error() {
-        // KD-CW2 of `convert::write`: C ignores the errors of `fprintf` in `sbsoutmsg`
-        // (`src/convrnx.c:1226`, `src/sbas.c:593-602`) and goes on.
+        // Known difference KD-CW2 (module doc of `convert::write`): C ignores a write
+        // error of the log and goes on; here it is an error, so the error assert differs
+        // from C. Expected values follow the rule of this crate.
         let mut state = SbasState::default();
         let mut log = FailingLog;
         let found = convert_sbas(
@@ -331,8 +329,7 @@ mod tests {
 
     #[test]
     fn the_log_count_needs_an_open_log() {
-        // `ofp[NOUTFILE-1]` open: line and `n[8]++` (`1225-1228`); the record does not
-        // depend on it.
+        // With the log open: a line and a count; the record does not depend on it.
         let found = run(
             &options(304),
             &[NavFileKind::Mixed],
@@ -344,7 +341,7 @@ mod tests {
 
     #[test]
     fn the_result_says_whether_a_record_entered_the_store() {
-        // `sbsupdatecorr` gives 9 only for a new record (`1230`; `src/sbas.c:260-264`).
+        // The result is true only for a new record.
         fn send(options: &ConvertOptions, state: &mut SbasState, message: &SbasMessage) -> bool {
             convert_sbas(options, &mut [], None, state, message).unwrap()
         }
@@ -355,7 +352,7 @@ mod tests {
         // The same ephemeris one second later: the same `t0`, no new record.
         assert!(!send(&options, &mut state, &sent(108_025, 137)));
         assert_eq!(state.records().len(), 1);
-        // Dropped by the screen (`1204`) or by the system test (`1230`).
+        // Dropped by the screen or by the system test.
         let mut late = options.clone();
         late.end = Some(at(108_000.0));
         assert!(!send(&late, &mut SbasState::default(), &first));

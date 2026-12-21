@@ -6,8 +6,8 @@
 //! has one owner per format. The first owner is
 //! [`UbxDecoder`](crate::ubx::decoder::UbxDecoder).
 //!
-//! C: `input_raw` and `input_rawf` (`src/rcvraw.c`) pick the decoder by format; the
-//! result of a call is a code, and the data stay in `raw_t`. Here the data come as events.
+//! RTKLIB-EX picks the decoder by format and keeps the data in a decoder state; the
+//! result of a call is a code. Here the data come as events.
 
 use alloc::vec::Vec;
 
@@ -33,24 +33,23 @@ pub enum RawEvent {
     Epoch(ObsEpoch),
     /// One result of a navigation message decoder.
     Navigation(NavEvent),
-    /// Station metadata after an RTCM station message (C type 5). This is not a
-    /// RINEX flag-5 time mark.
+    /// Station metadata after an RTCM station message. This is not a RINEX flag-5
+    /// time mark.
     Station(StationInfo),
-    /// One time mark message (UBX-TIM-TM2); it does not move the time of the decoder
-    /// (C type 0).
+    /// One time mark message (UBX-TIM-TM2); it does not move the time of the decoder.
     TimeMark(TimeMark),
 }
 
-/// A time mark of the receiver: one UBX-TIM-TM2 message. C keeps it in `raw->obs`:
-/// the event flag, the event time and the time valid bit of the first slot
-/// (`src/rcv/ublox.c:1346-1357`).
+/// A time mark of the receiver: one UBX-TIM-TM2 message. RTKLIB-EX keeps it in the
+/// first observation slot of the decoder: the event flag, the event time and the time
+/// valid bit.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimeMark {
     /// GPS time of the new falling edge. `None`: the message has no new falling edge,
-    /// and a mark that waits for the next epoch is dropped (C event flag 0).
+    /// and a mark that waits for the next epoch is dropped.
     pub falling_edge: Option<Time>,
-    /// The receiver marks the time as valid (C `timevalid`).
+    /// The receiver marks the time as valid.
     pub time_valid: bool,
 }
 
