@@ -372,8 +372,9 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
 /// no state of the engine (known difference D15): the satellites and the states stay; the
 /// events, the double differences and the baseline rows of the call are empty. C `procpos`
 /// skips such an epoch (`src/postpos.c:461`).
-/// The sort of RTKLIB-EX is not stable, so of two records of one satellite in an epoch it
-/// keeps one without a fixed rule; the engine keeps the first.
+/// Of two records of one satellite in an epoch, RTKLIB-EX keeps one without a fixed rule;
+/// the engine keeps the first (known difference K19 of the module documentation of
+/// `rtklib2_formats::rinex::read_obs`).
 #[derive(Clone, Debug)]
 pub struct Rtk {
     options: RtkOptions,

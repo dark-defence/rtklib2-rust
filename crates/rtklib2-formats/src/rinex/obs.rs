@@ -224,9 +224,9 @@ pub struct RinexObs {
 /// records of flag 5 (an external event) are skipped. The time of such an epoch line may
 /// be blank. Every other flag gives no epoch and its records are skipped. Epochs are
 /// sorted by time (stable). Satellites of an epoch are sorted by
-/// [`Satellite`](rtklib2_core::sat::Satellite). Of duplicates at one time, first in file
-/// stays. RTKLIB-EX drops one, with a sort that is not stable, so which one stays is not
-/// defined. Epochs with no satellite record are dropped.
+/// [`Satellite`](rtklib2_core::sat::Satellite). Of two records of one satellite in one
+/// epoch record, the first in the file stays (known difference K19). Epochs with no
+/// satellite record are dropped.
 ///
 /// A record whose satellite id has no satellite is skipped and counted in
 /// [`RinexObs::skipped_records`]. This is the case for `C56` (the BeiDou numbers are 1 to
@@ -250,9 +250,9 @@ pub struct RinexObs {
 /// lower the first non-empty value wins, the value of the primary slot of RTKLIB-EX. A
 /// value that is blank or 0.0 is `None`, so the choice of [`SatObs::best_pseudorange`]
 /// never takes a 0.0. A field that starts after the end of a short line is blank. The
-/// LLI is the digit of the file; RTKLIB-EX keeps only its low two bits. A field with a
-/// blank value and an LLI digit whose low two bits are 0 is empty. The signal strength
-/// digit after the value is not stored.
+/// LLI is the digit of the file, not only its low two bits (known difference K20). A
+/// field with a blank value and an LLI digit whose low two bits are 0 is empty. The
+/// signal strength digit after the value is not stored.
 ///
 /// # Code selection
 ///
@@ -286,6 +286,17 @@ pub struct RinexObs {
 ///   header, also for the count of a `SYS / # / OBS TYPES` line) with the line number.
 ///   RTKLIB-EX skips the line or reads the field as 0.0. A valid file gives the same
 ///   data. A blank count of satellites, or a count of 0 or less, skips the line.
+/// - K19: two records of one satellite in one epoch record: the first in the file stays,
+///   and the later one is dropped. RTKLIB-EX sorts all records by time, receiver and
+///   satellite and keeps one of each equal triple. Its sort does not keep the order of
+///   equal records, so which of the two stays is not defined. The records of two epoch
+///   records with the same time stay one in each epoch (K3). The solution of a file with
+///   such records can differ from RTKLIB-EX where the two records differ.
+/// - K20: the LLI of a phase value is the whole digit of the file (0 to 9). RTKLIB-EX
+///   keeps only its low two bits. The engines of `rtklib2-core` read only the bits 0 and
+///   1 (known difference D14 of the module documentation of `rtklib2_core::rtk`), so a
+///   position does not change; a caller that reads [`SignalObs::lli`] sees the other
+///   bits. No program of this repository reads a RINEX observation file into a result.
 /// - K8: where the RINEX 2.11 and 3.04 documents and RTKLIB-EX differ, this reader follows
 ///   the documents; and it does not copy some limits of RTKLIB-EX. It holds for RINEX 3
 ///   too. Points:
@@ -936,7 +947,8 @@ impl<R: BufRead> Decoder<R> {
     /// The line `# / TYPES OF OBSERV` with its continuation lines.
     fn apply_types(&mut self, line: &Line) -> Result<usize, Fail> {
         if self.is_version_3() {
-            // RTKLIB-EX reads the count, but converts no type for a RINEX 3 file.
+            // RTKLIB-EX reads the count, but converts no type for a RINEX 3 file (known
+            // difference K8, point 11).
             return Ok(0);
         }
         let count = parse_number(field(&line.bytes, TYPES_COUNT_COLUMN, TYPES_COUNT_WIDTH))

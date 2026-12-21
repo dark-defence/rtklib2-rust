@@ -8,7 +8,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (16); Positioning (3); RTK (9); Solution and text formats (7); RINEX
-(12); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
+(14); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
 ## Reference and what "match" means
@@ -681,6 +681,39 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Each epoch record of the file is one epoch, also when two records have
   the same time. Merging needs a time per satellite.
 - Effect: Two records less than 0.025 s apart stay two epochs.
+
+### K19
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rtkcmn.c`: function `cmpobs`, lines 3097-3104; function `sortobs`,
+  lines 3110-3128 (`qsort` at line 3118, removal of equal records at lines 3120-3128).
+- C does: `sortobs` sorts all records with `qsort` by time, receiver and satellite, then
+  keeps the first record of each run with the same satellite, receiver and time. Of two
+  records of one satellite in one epoch the sorted order decides which one stays. The C
+  standard leaves the order of equal elements of `qsort` unspecified, so which record
+  stays is not defined.
+- rtklib2 does: Of two records of one satellite in one epoch record the reader keeps the
+  first in the file and drops the later one. The RTK engine also keeps the first. The
+  records of two epoch records with the same time stay, one in each epoch (row K3).
+- Effect: The solution of a file with such records can differ from C where the two
+  records differ. The case is read from the sources and not measured on real data. No
+  such file was seen.
+
+### K20
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `decode_obsdata`, line 834.
+- C does: Keeps only the bits 0 and 1 of the loss of lock digit (`&3`).
+- rtklib2 does: The reader stores the whole digit of the file (0 to 9). The engines
+  read only the bits 0 and 1 (row D14 on the page of fixed defects), and a field with a
+  blank value is empty when these two bits are 0.
+- Effect: A position is the same as in C. A caller of the library that reads the stored
+  digit sees the bits 2 to 7 that C removes. No program of this repository reads a
+  RINEX observation file into a result.
 
 ### KD-NW1
 

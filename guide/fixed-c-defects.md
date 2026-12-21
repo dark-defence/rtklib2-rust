@@ -275,14 +275,16 @@ and stream server (9); NTRIP (5); Programs (5).
   0x80. The RINEX reader keeps only the two low bits (`src/rinex.c` line 834).
 - rtklib2 does: Reads only the bits 0 and 1 of the LLI of a record. The saved LLI stays
   in the top bits of the slip byte, as in C, but only the bits 0 and 1 are ORed into
-  that byte, so a flag of a decoder never reaches the saved LLI.
-- Effect: RINEX input is equal, so the post-processing program, which reads RINEX only
-  (`src/postpos.c` line 764), does not reach the case. The real-time program reaches it
-  only for an epoch that is older than the last solution (`src/rtkpos.c` lines 693 and
-  2383; `src/rtksvr.c` lines 713-727 do not check the order): after a record with the
-  flag 0x40 it then reports a slip that the data do not hold. The same holds for a
-  caller of the C library that runs the filter backward over decoder records. rtklib2
-  does not. The case was not measured on real data.
+  that byte, so the flags 0x40 and 0x80 of a decoder never reach the saved LLI.
+- Effect: RINEX input is equal (the RINEX reader of rtklib2 keeps the whole digit, row
+  K20 on the page of differences, and the engine reads only its bits 0 and 1), so the
+  post-processing program, which reads RINEX only (`src/postpos.c` line 764), does not
+  reach the case. The real-time program reaches it only for an epoch that is older than
+  the last solution (`src/rtkpos.c` lines 693 and 2383; `src/rtksvr.c` lines 713-727 do
+  not check the order): after a record with the flag 0x40 it then reports a slip that
+  the data do not hold. The same holds for a caller of the C library that runs the
+  filter backward over decoder records. rtklib2 does not. The case was not measured on
+  real data.
 
 ## Solution and text formats
 

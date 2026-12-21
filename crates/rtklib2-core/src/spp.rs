@@ -339,8 +339,11 @@ impl Spp {
     ///
     /// The satellites are taken in the order of `epoch.satellites`. RTKLIB-EX sorts the
     /// observations by time and satellite and removes duplicates before the solution; the
-    /// RINEX reader of `rtklib2-formats` gives epochs in that order. The duplicate rule
-    /// of the solution only sees records that stand side by side.
+    /// RINEX reader of `rtklib2-formats` gives epochs in that order. Of two records of one
+    /// satellite RTKLIB-EX keeps one without a fixed rule, and the reader keeps the first
+    /// (known difference K19 of the module documentation of
+    /// `rtklib2_formats::rinex::read_obs`). The duplicate rule of the solution only sees
+    /// records that stand side by side.
     ///
     /// Input that is not finite (NaN or infinity in a pseudorange or an ephemeris value)
     /// never panics and never gives a value that is not finite: the epoch gives an error,
