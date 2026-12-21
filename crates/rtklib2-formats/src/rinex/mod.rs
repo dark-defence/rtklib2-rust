@@ -473,7 +473,8 @@ mod tests {
         }
     }
 
-    // The version is read from column 0, width 9, and the file type from column 20. The
+    // Source: RTKLIB-EX source, read. The version is read from column 0, width 9, and the
+    // file type from column 20. The
     // limits are the rule of `parse_version_line_up_to`: 2.00 to `last`, without the gap
     // between 2.99 and 3.00 (D9).
     #[test]
