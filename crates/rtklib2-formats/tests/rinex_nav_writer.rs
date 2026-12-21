@@ -1527,8 +1527,7 @@ fn header_is_built_with_new_and_set_by_assignment() {
 // KD-NW4 of `rtklib2_formats::rinex::write_nav`. Made-up value: 9.9999999999996e-06 is
 // 4e-13 of its size below 1e-05, so its 12 digits round up to 10^12. D19.12 of the RINEX
 // 3.05 navigation data records fixes the field width at 19; the value is 0.1 * 10^-4 =
-// 1e-05. Expected
-// text and values are written here by hand.
+// 1e-05. Expected text and values are written here by hand.
 #[test]
 fn nav_value_that_rounds_up_to_a_power_of_ten_keeps_its_field() {
     const ROUNDED_UP: &str = "  .100000000000D-04";
