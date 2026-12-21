@@ -2,17 +2,17 @@
 
 //! UBX-RXM-SFRBX (3.17.9 of UBX-22008968 R01).
 //!
-//! The message carries one subframe of broadcast navigation data that the receiver
-//! decoded from one signal. [`Sfrbx`] holds the fields of the payload as they are.
-//! [`SfrbxDecoder`] turns the words of GPS and QZSS LNAV subframes into an [`Ephemeris`] and
-//! the [`Klobuchar`] values (GPS and QZSS), with the decoder of [`navmsg::gps_lnav`], the
-//! words of GLONASS strings into a [`GlonassEphemeris`], with the decoder of [`navmsg::glonass`],
-//! the words of Galileo I/NAV pages (E1-B, `sigId` 1, and E5b-I, `sigId` 5) into an
-//! [`Ephemeris`], with the decoder of [`navmsg::galileo_inav`] (its ionosphere values come
-//! from [`SfrbxDecoder::galileo_ionosphere`], not from an event), and the words of BeiDou D1
-//! and D2 subframes into an [`Ephemeris`] and, for D1, the ionosphere values of the
-//! subframe 5 (`NavEvent::BeiDouKlobuchar`), with the decoder of [`navmsg::beidou`]. SBAS
-//! messages (`gnssId` 1) and QZSS L1S messages give `NavEvent::SbasMessage`.
+//! The message carries one subframe of broadcast navigation data that the receiver decoded from
+//! one signal. [`Sfrbx`] holds the fields of the payload as they are. [`SfrbxDecoder`] turns the
+//! words of GPS and QZSS LNAV subframes into an [`Ephemeris`] and the [`Klobuchar`] values (GPS
+//! and QZSS), with the decoder of [`navmsg::gps_lnav`], the words of GLONASS strings into a
+//! [`GlonassEphemeris`], with the decoder of [`navmsg::glonass`], the words of Galileo I/NAV
+//! pages (E1-B, `sigId` 1, and E5b-I, `sigId` 5) into an [`Ephemeris`], with the decoder of
+//! [`navmsg::galileo_inav`] (its ionosphere values come from
+//! [`SfrbxDecoder::galileo_ionosphere`], not from an event), and the words of BeiDou D1 and D2
+//! subframes into an [`Ephemeris`] and, for D1, the ionosphere values of the subframe 5
+//! (`NavEvent::BeiDouKlobuchar`), with the decoder of [`navmsg::beidou`]. SBAS messages (`gnssId`
+//! 1) and QZSS L1S messages give `NavEvent::SbasMessage`.
 //!
 //! RTKLIB-EX returns an error for a system that it does not know and for a satellite number
 //! that is not valid, and `0` for the GLONASS `svId` 255. This decoder gives `Ok(None)` for
@@ -217,20 +217,20 @@ impl SfrbxDecoder {
         self.galileo.ionosphere()
     }
 
-    /// Takes one message. `time` is the receiver time (for example from
-    /// UBX-RXM-RAWX); it resolves the 10-bit GPS week number, see
+    /// Takes one message. `time` is the receiver time (for example from UBX-RXM-RAWX); it
+    /// resolves the 10-bit GPS week number, see
     /// [`navmsg::gps_lnav`](crate::navmsg::gps_lnav), and gives the UTC day of a GLONASS
-    /// record, see [`navmsg::glonass`](crate::navmsg::glonass). A Galileo
-    /// page does not use it: the times of its record come from the GST week of the page. A
-    /// BeiDou subframe does not use it either: the BeiDou week has 13 bits.
+    /// record, see [`navmsg::glonass`](crate::navmsg::glonass). A Galileo page does not
+    /// use it: the times of its record come from the GST week of the page. A BeiDou
+    /// subframe does not use it either: the BeiDou week has 13 bits.
     ///
     /// Gives `Ok(None)` for a system other than GPS, QZSS, GLONASS, Galileo, BeiDou and
     /// SBAS, for a satellite that the library has no number for (for example GLONASS `svId`
     /// 255), and when the subframe, string or page gives no new result. This includes a
     /// GLONASS string with a wrong Hamming code or a string number outside 1 to 15 (C
     /// returns -1; KG2 of [`navmsg::glonass`](crate::navmsg::glonass)), a Galileo page with
-    /// wrong even/odd bits, a wrong CRC or an SVID that is not the satellite of the message,
-    /// KE1 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav) (C returns -1), a
+    /// wrong even/odd bits, a wrong CRC or an SVID that is not the satellite of the message
+    /// (KE1 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav); C returns -1), a
     /// Galileo message of E6 (`sigId` 8, before the length is checked) and a Galileo
     /// message of E5a (`sigId` 3, F/NAV, which is not decoded: KE2 of
     /// [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)), a BeiDou message of B1C or
@@ -431,7 +431,8 @@ pub(crate) mod tests {
         assert!(Frame::poll(0x02, 0x15).decode::<Sfrbx>().is_none());
     }
 
-    /// Source: 3.17.9.1: the length is `8 + numWords * 4`.
+    /// Source: 3.17.9.1: the length is `8 + numWords * 4`. RTKLIB-EX has no such check; it
+    /// uses the length of the frame. Expected values follow the rule of rtklib2.
     #[test]
     fn payload_size_must_match_num_words() {
         assert!(Sfrbx::from_payload(&[]).is_err());
@@ -503,8 +504,8 @@ pub(crate) mod tests {
     /// (also no satellite number). No error even for 2 words: the satellite check comes
     /// before the length check. Difference from RTKLIB-EX, see the documentation of the
     /// module: RTKLIB-EX returns an error for an unknown system and for an invalid
-    /// satellite number, and `0` for the GLONASS `svId` 255; this decoder gives
-    /// `Ok(None)` for all of them. Expected values follow the rule of rtklib2.
+    /// satellite number, and `0` for the GLONASS `svId` 255; this decoder gives `Ok(None)`
+    /// for all of them. Expected values follow the rule of rtklib2.
     #[test]
     fn other_systems_and_bad_satellites_give_none() {
         let (sf1, sf2, sf3, _) = sample_words();

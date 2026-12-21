@@ -2,10 +2,10 @@ use super::super::Frame;
 use super::super::frame::PayloadWriter;
 use super::*;
 
-// Sources of the expected values: the field table of 3.17.6 of UBX-22008968 R01
-// (every payload is written byte by byte by `PayloadWriter` from it) and the RTKLIB-EX
-// source (read), worked by hand, unless a test names another source. No expected value
-// comes from this decoder.
+// Sources of the expected values: the field table of 3.17.6 of UBX-22008968 R01 (every
+// payload is written byte by byte by `PayloadWriter` from it) and the RTKLIB-EX source
+// (read), worked by hand, unless a test names another source. No expected value comes
+// from this decoder.
 
 const GPS: u8 = 0;
 const SBAS: u8 = 1;
@@ -308,10 +308,10 @@ fn week_zero_gives_no_epoch_and_no_state() {
 
 #[test]
 fn time_is_gpst2time_of_week_and_tow() {
-    // The time is the GPS origin + week * 604800 + tow. By hand:
-    // the origin 1980-01-06 is 315964800 s after 1970-01-01; 2000 weeks are
-    // 1209600000 s; the time of week adds 345600 s; the sum is 1525910400 s, and
-    // the fraction is .25.
+    // The time is the GPS origin + week * 604800 + tow. By hand: the origin
+    // 1980-01-06 is 315964800 s after 1970-01-01; 2000 weeks are 1209600000 s;
+    // the time of week adds 345600 s; the sum is 1525910400 s, and the fraction
+    // is .25.
     let mut r = rawx(1, vec![]);
     r.week = 2000;
     r.rcv_tow_s = 345_600.25;
@@ -364,17 +364,17 @@ fn bad_time_of_week_gives_no_epoch() {
 
 #[test]
 fn bad_time_of_week_changes_no_state() {
-    // K3. C uses tow 0 for a value outside +-1E9 and runs the loop; for NaN the
-    // test is false and the `(int)` conversion is undefined. This decoder returns
-    // before the loop, and the test proves that no state changes. First a good
-    // epoch: GPS 1 L1 C/A with lock time 5000 ms.
+    // K3. C uses tow 0 for a value outside +-1E9 and runs the loop; for NaN the test is
+    // false and its conversion to an integer is undefined. This decoder returns before
+    // the loop, and the test proves that no state changes. First a good epoch: GPS 1 L1
+    // C/A with lock time 5000 ms.
     let mut d = RawxDecoder::new();
     let mut good = meas(GPS, 1);
     good.locktime_ms = 5000;
     assert_eq!(next(&mut d, good.clone()).lli, 0);
-    // A message with a bad time, sigId 3 (above 1, would set the Gen 9
-    // flag) and a lock time of 9000 ms for the same signal (would be stored),
-    // and a GLONASS channel.
+    // A message with a bad time, sigId 3 (above 1, would set the Gen 9 flag)
+    // and a lock time of 9000 ms for the same signal (would be stored), and a
+    // GLONASS channel.
     let mut bad_sig = meas(GPS, 1);
     bad_sig.sig_id = 3;
     let mut bad_lock = meas(GPS, 1);
@@ -386,9 +386,9 @@ fn bad_time_of_week_changes_no_state() {
     assert!(d.decode(&r).is_none());
     assert_eq!(d.glonass_channel(sat(System::Glonass, 8)), None);
     // Lock time 5000 again with cpStdev 6: the phase is still invalid (Gen 8 limit
-    // 5; a Gen 9 flag would make it valid). This epoch alone does
-    // not show the lock time: a stored 9000 would only set the pending slip,
-    // and the phase is invalid, so the slip is not reported.
+    // 5; a Gen 9 flag would make it valid). This epoch alone does not show the
+    // lock time: a stored 9000 would only set the pending slip, and the phase is
+    // invalid, so the slip is not reported.
     let mut again = good.clone();
     again.cp_std_index = 6;
     let s = next(&mut d, again);
@@ -708,7 +708,7 @@ fn cp_std_of_14_is_no_slip() {
 
 #[test]
 fn lli_halfc_when_the_half_cycle_is_not_valid() {
-    // The half cycle is not valid and the phase is there.
+    // `LLI_HALFC` is set when the half cycle is not valid and the phase is there.
     let mut m = meas(GPS, 1);
     m.half_cycle_valid = false;
     assert_eq!(one(1, m.clone()).unwrap().lli, LLI_HALFC);
@@ -1159,10 +1159,12 @@ fn the_slot_rule_keeps_the_last_signal_of_each_slot_in_slot_order() {
 
 #[test]
 fn the_slot_rule_keeps_one_lock_state_for_each_slot() {
-    // GPS L5 I (sigId 6) and L5 Q (sigId 7) share slot 2. C reads and writes one
-    // lock time for the slot; the kept signal is the later one. Epoch 1: 1000 ms,
-    // then 500 ms: 500 < 1000 is a slip. Epoch 2: 2000 ms, then 1500 ms: 1500 <
-    // 2000 is a slip again.
+    // GPS L5 I (sigId 6) and L5 Q (sigId 7) share slot 2. C reads and writes one lock
+    // time for the slot; the kept signal is the later one. Epoch 1: 1000 ms, then 500
+    // ms: 500 < 1000 is a slip. Epoch 2: 2000 ms, then 1500 ms: 1500 < 2000 is a slip
+    // again. The default decoder part is known difference K1 of the module
+    // documentation of `rawx`: both codes stay; those values follow the rule of
+    // rtklib2; the slot-rule decoder follows RTKLIB-EX.
     let at = |sig_id, locktime_ms| RawxMeasurement {
         sig_id,
         locktime_ms,

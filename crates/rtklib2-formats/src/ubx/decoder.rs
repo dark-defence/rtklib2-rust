@@ -71,11 +71,11 @@
 //!   GPS LNAV week of RTKLIB-EX is read with the computer clock, not with that time.
 //!   Values that RTKLIB-EX takes from its decoder time can differ in a live session and
 //!   after such a TRK frame, also between two epochs: GLONASS `tof`, the UTC week, and
-//!   the SBAS week and time of week. RTKLIB-EX cuts the SBAS time to whole seconds, so a
-//!   TRK time that cuts to another second than the last time moves the time of week by 1
-//!   s; in the converter that is the time of week of the SBAS log line and the `tof` of
-//!   the SBAS record. `str2str` starts with no UBX time too. Early subframes use this
-//!   queue rule.
+//!   the SBAS week and time of week. RTKLIB-EX cuts the SBAS time to whole seconds (the
+//!   time plus 0.025 s for RXM-SFRB, the time minus 1 s for RXM-SFRBX), so a TRK time
+//!   that cuts to another second than the last time moves the time of week by 1 s; in the
+//!   converter that is the time of week of the SBAS log line and the `tof` of the SBAS
+//!   record. `str2str` starts with no UBX time too. Early subframes use this queue rule.
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.
@@ -396,8 +396,9 @@ mod tests {
         Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, sfrb_payload(7, prn, words)).unwrap()
     }
 
-    /// Source-rule check: the gates of RTKLIB-EX and the documented first-time queue
-    /// policy. Setter changes flag only, at decode time.
+    /// Source-rule check: the gates of RTKLIB-EX and the first-time queue of known
+    /// difference KD-UD1 of the module documentation (those values follow the rule of
+    /// this crate). Setter changes flag only, at decode time.
     #[test]
     fn all_ephemerides_setter_keeps_waiting_and_defaults() {
         let (sf1, sf2, sf3, ion) = sample_words();
