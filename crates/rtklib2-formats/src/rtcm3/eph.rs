@@ -3,56 +3,45 @@
 //! The broadcast ephemerides of RTCM 3: the types 1019 (GPS), 1020 (GLONASS), 1042
 //! (BeiDou), 1044 (QZSS), 1045 (Galileo F/NAV) and 1046 (Galileo I/NAV).
 //!
-//! The decoders port `decode_type1019` (`src/rtcm3.c:808-882`), `decode_type1020`
-//! (884-961), `decode_type1042` (1461-1533), `decode_type1044` (1227-1299),
-//! `decode_type1045` (1301-1378) and `decode_type1046` (1380-1459). A decoded record is a
-//! [`NavEvent`] in [`Rtcm3Output::Navigation`], as C returns 2. The decoder keeps the last
-//! record of each satellite, as C keeps `nav.eph` and `nav.geph` (the Galileo F/NAV records
-//! in their own table, `nav.eph[sat-1+MAXSAT]`). A record that equals the stored one in the
-//! fields that C compares gives [`Rtcm3Output::NoData`], as C returns 0 (`src/rtcm3.c:876`,
-//! `954-955`, `1292-1293`, `1372`, `1453`, `1525-1527`). The receiver options of
-//! [`Rtcm3Options`](super::Rtcm3Options) change this: `all_ephemerides` (C `-EPHALL`)
-//! skips the test, so every frame gives a record that replaces the stored one;
-//! `galileo_inav_only` (`-GALINAV`) makes 1045 give no data and `galileo_fnav_only`
-//! (`-GALFNAV`) makes 1046 give no data, before any other check.
+//! A decoded record is a [`NavEvent`] in [`Rtcm3Output::Navigation`]. The decoder keeps the
+//! last record of each satellite (the Galileo F/NAV records in their own table). A record
+//! that equals the stored one in the compared fields gives [`Rtcm3Output::NoData`]. The
+//! receiver options of [`Rtcm3Options`](super::Rtcm3Options) change this: `all_ephemerides`
+//! (option `-EPHALL`) skips the test, so every frame gives a record that replaces the
+//! stored one; `galileo_inav_only` (`-GALINAV`) makes 1045 give no data and
+//! `galileo_fnav_only` (`-GALFNAV`) makes 1046 give no data, before any other check.
 //!
 //! Two fields of a frame do not reach the record. In 1020 the day number `NT` is skipped:
-//! the record has no field for it, as C `geph_t` has none (`src/rtklib.h:679-693`; KD-RE6).
-//! In 1042 the field AODE is read over (`src/rtcm3.c:1473`), and `iode` is made from the
-//! time of clock (`src/rtcm3.c:1515`), as in C.
+//! the record has no field for it (KD-RE6). In 1042 the field AODE is read over, and `iode`
+//! is made from the time of clock.
 //!
-//! The field `ttr` of a record is the time of the decoder at the frame, as C sets
-//! `eph.ttr=rtcm->time` (`src/rtcm3.c:873`, `1288`, `1366`, `1447`, `1522`). These decoders
-//! only read that time. C writes it here only from the clock of the computer, when it has
-//! none (`867`, `941`, `1282`, `1360`, `1441`, `1516`; KD-RC5 of [`Rtcm3Decoder`]).
+//! The field `ttr` of a record is the time of the decoder at the frame. These decoders only
+//! read that time. RTKLIB-EX writes it here only from the clock of the computer, when it
+//! has none (KD-RC5 of [`Rtcm3Decoder`]).
 //!
-//! Known differences from C:
+//! Known differences from RTKLIB-EX:
 //!
 //! - Known difference KD-RE1: the 10-bit GPS week of 1019 is completed from the time of the
-//!   decoder, with the rule of C `adjgpsweek` (`src/rtkcmn.c:2029-2035`), not from the clock
-//!   of the computer (`src/rtkcmn.c:2032`; call at `src/rtcm3.c:866`).
+//!   decoder, not from the clock of the computer.
 //! - Known difference KD-RE2: the 13-bit BeiDou week of 1042 is completed from the time of
-//!   the decoder, with the rule of C `adjbdtweek` (`src/rtcm3.c:211-217`), not from the
-//!   clock of the computer (call at `src/rtcm3.c:1514`).
-//! - Known difference KD-RE3: the 10-bit week of 1044 is completed as for 1019 (C takes the
-//!   clock of the computer, `src/rtcm3.c:1281`).
+//!   the decoder, not from the clock of the computer.
+//! - Known difference KD-RE3: the 10-bit week of 1044 is completed as for 1019 (RTKLIB-EX
+//!   takes the clock of the computer).
 //! - Known difference KD-RE5: the GLONASS table starts empty, so the first 1020 record of a
-//!   slot is always new. C starts each slot with `toe` 0 (1970-01-01 00:00:00) and the
-//!   health 0 (`geph0={0,-1}`, `src/rtcm.c:128-129`), so it drops a first record with the
-//!   health 0 whose `toe` is less than 1 s from that time. Only a time of the decoder near
-//!   1970-01-01 gives such a `toe`.
-//! - Known difference KD-RE6: in 1020 the 2 bits `M` (bits 7 and 8 of `flags`) are read from
-//!   their own field, after the 11 bits of the day number `NT`, in the field order of RTCM
-//!   10403 (`FT`, `NT`, `M`), the order that the C encoder also writes
-//!   (`src/rtcm3e.c:967-969`). C reads the 2 bits right after `FT` (`src/rtcm3.c:924`): the
-//!   top bits of `NT`, so its `M` is `NT` divided by 512 (0, 1 or 2). The status flags of a
-//!   GLONASS record in a RINEX 3.05 or later navigation file and the `M` of a 1020 frame
-//!   written from a decoded record show the difference.
+//!   slot is always new. RTKLIB-EX starts each slot with `toe` 0 (1970-01-01 00:00:00) and
+//!   the health 0, so it drops a first record with the health 0 whose `toe` is less than
+//!   one second from that time. Only a time of the decoder near 1970-01-01 gives such a `toe`.
+//! - Known difference KD-RE6: in 1020 the 2 bits `M` (bits 7 and 8 of `flags`) are read
+//!   from their own field, after the 11 bits of the day number `NT`, in the field order of
+//!   RTCM 10403 (`FT`, `NT`, `M`), the order that the RTKLIB-EX encoder also writes.
+//!   RTKLIB-EX reads the 2 bits right after `FT`: the top bits of `NT`, so its `M` is `NT`
+//!   divided by 512 (0, 1 or 2). The status flags of a GLONASS record in a RINEX 3.05 or
+//!   later navigation file and the `M` of a 1020 frame written from a decoded record show
+//!   the difference.
 //! - A message that needs the time gives [`Error::Rtcm3`] when the decoder has none (see
 //!   [`Rtcm3Decoder`]).
 //!
-//! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80), as in C
-//! (`src/rtcm3.c:851-852`).
+//! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80).
 //!
 //! The code uses `core` and `alloc` only. The decoders multiply integers by constants, so
 //! `libm` has no effect.
@@ -81,146 +70,132 @@ pub(super) const TYPE_1044: u16 = 1044;
 pub(super) const TYPE_1045: u16 = 1045;
 pub(super) const TYPE_1046: u16 = 1046;
 
-/// Draft number of the BeiDou ephemeris message: C decodes it as a 1042
-/// (`src/rtcm3.c:2778`).
+/// Draft number of the BeiDou ephemeris message: RTKLIB-EX decodes it as a 1042.
 pub(super) const TYPE_1042_DRAFT: u16 = 63;
 
-/// Half a week (s) (`302400.0`, `src/rtcm3.c:869-870`).
+/// Half a week (s).
 const HALF_WEEK: f64 = 302_400.0;
 
-/// Two records have the same `toe` when they differ by less than this (s) (`<1.0`,
-/// `src/rtcm3.c:954`, `1525`).
+/// Two records have the same `toe` when they differ by less than this (s).
 const SAME_TOE_S: f64 = 1.0;
 
-/// The reason of an error for a satellite number that does not exist
-/// (`satno` gives 0, `src/rtcm3.c:862`, `927`, `1277`, `1352`, `1433`, `1510`).
+/// The reason of an error for a satellite number that does not exist.
 const REASON_SATELLITE: &str = "satellite number error";
 
-/// The IODE and IODC of a slot of the C table that holds no record yet: `eph0={0,-1,-1}`
-/// (`src/rtcm.c:70`, `120`). No message has the IODE or IODC -1, so a first record is new.
+/// The IODE and IODC of a slot that holds no record yet. No message has the IODE or IODC
+/// -1, so a first record is new.
 const NO_IOD: i32 = -1;
 
-/// Bits of a 1019 body after the number: the smallest size (`i+476<=rtcm->len*8`,
-/// `src/rtcm3.c:815`).
+/// Bits of a 1019 body after the number: the smallest size.
 pub(super) const BODY_1019_BITS: usize = 476;
 
-/// First PRN of 1019 that is an SBAS satellite (`prn>=40`, `src/rtcm3.c:851-852`), and the
-/// number that C adds (`prn+=80`).
+/// First PRN of 1019 that is an SBAS satellite, and the number that is added to it.
 const SBAS_FIRST_PRN_1019: u32 = 40;
 const SBAS_PRN_OFFSET_1019: u32 = 80;
 
-/// Bits of a 1044 body after the number (`i+473<=rtcm->len*8`, `src/rtcm3.c:1234`).
+/// Bits of a 1044 body after the number.
 pub(super) const BODY_1044_BITS: usize = 473;
 
-/// Number that C adds to the 4-bit PRN of 1044 (`getbitu(...)+192`, `src/rtcm3.c:1235`).
+/// Number that is added to the 4-bit PRN of 1044.
 pub(super) const QZSS_PRN_OFFSET: u32 = 192;
 
-/// Bits of a 1045 body after the number (`i+484<=rtcm->len*8`, `src/rtcm3.c:1310`).
+/// Bits of a 1045 body after the number.
 pub(super) const BODY_1045_BITS: usize = 484;
 
-/// Bits of a 1046 body after the number (`i+492<=rtcm->len*8`, `src/rtcm3.c:1389`).
+/// Bits of a 1046 body after the number.
 pub(super) const BODY_1046_BITS: usize = 492;
 
-/// Unit of `toc` and `toes` of the Galileo messages in s (`*60.0`, `src/rtcm3.c:1316`).
+/// Unit of `toc` and `toes` of the Galileo messages in s.
 pub(super) const TIME_UNIT_60: f64 = 60.0;
 
-/// The data sources of a 1045 record: F/NAV and the clock for E5a/E1 (`(1<<1)+(1<<8)`,
-/// `src/rtcm3.c:1369`).
+/// The data sources of a 1045 record: F/NAV and the clock for E5a/E1 (bits 1 and 8).
 pub(super) const FNAV_CODE: i32 = (1 << 1) + (1 << 8);
 
-/// The data sources of a 1046 record: I/NAV, E1 and E5b (`(1<<0)+(1<<2)+(1<<9)`,
-/// `src/rtcm3.c:1450`).
+/// The data sources of a 1046 record: I/NAV, E1 and E5b (bits 0, 2 and 9).
 const INAV_CODE: i32 = (1 << 0) + (1 << 2) + (1 << 9);
 
-/// Bits of a 1042 body after the number (`i+499<=rtcm->len*8`, `src/rtcm3.c:1468`).
+/// Bits of a 1042 body after the number.
 pub(super) const BODY_1042_BITS: usize = 499;
 
-/// Unit of `toc` and `toes` of 1042 in s (`*8.0`, `src/rtcm3.c:1474`).
+/// Unit of `toc` and `toes` of 1042 in s.
 pub(super) const TIME_UNIT_8: f64 = 8.0;
 
-/// Unit of the group delays of 1042 in s (`*1E-10`, `src/rtcm3.c:1494-1495`).
+/// Unit of the group delays of 1042 in s.
 pub(super) const TGD_UNIT_1042: f64 = 1E-10;
 
-/// Bits of the AODE field of 1042 that C skips (`i+= 5`, `src/rtcm3.c:1473`).
+/// Bits of the AODE field of 1042 that the decoder skips.
 const AODE_BITS: usize = 5;
 
-/// The IODE of a BeiDou record is `toc` in units of this many seconds, modulo `IODE_MODULO`
-/// (`((int)(toc/720.0))%240`, `src/rtcm3.c:1515`).
+/// The IODE of a BeiDou record is `toc` in units of this many seconds, modulo
+/// `IODE_MODULO`.
 const IODE_UNIT_S: f64 = 720.0;
 const IODE_MODULO: i32 = 240;
 
-/// The BeiDou week number field has 13 bits: C completes it in steps of 8192 weeks and adds
-/// 4095 first to round (`src/rtcm3.c:216`); it takes the week 1 for a time before
-/// 2006-01-01 (`src/rtcm3.c:215`).
+/// The BeiDou week number field has 13 bits: it is completed in steps of 8192 weeks, and
+/// 4095 is added first to round; the week 1 is taken for a time before 2006-01-01.
 pub(super) const BDT_WEEK_MODULO: i64 = 8192;
 const BDT_WEEK_ROUND: i64 = 4095;
 const BDT_WEEK_MIN: i64 = 1;
 
-/// Bits of a 1020 body after the number (`i+348 > rtcm->len*8` is an error,
-/// `src/rtcm3.c:891`).
+/// Bits of a 1020 body after the number: a shorter message is an error.
 pub(super) const BODY_1020_BITS: usize = 348;
 
-/// Bits of the day number `NT` of 1020, between `FT` and `M` (RTCM 10403 DF129;
-/// `setbitu(...,11,NT)` of the C encoder, `src/rtcm3e.c:968`).
+/// Bits of the day number `NT` of 1020, between `FT` and `M` (RTCM 10403 DF129).
 const NT_BITS: usize = 11;
 
 /// Metres in a kilometre: the GLONASS position, velocity and acceleration fields are in km,
-/// km/s and km/s^2 (`*1E3`, `src/rtcm3.c:906-914`).
+/// km/s and km/s^2.
 pub(super) const KM_TO_M: f64 = 1E3;
 
-/// Seconds of a half minute: the field `tk_s` of 1020 is 0 or 1 half minute
-/// (`getbitu(...)*30.0`, `src/rtcm3.c:902`).
+/// Seconds of a half minute: the field `tk_s` of 1020 is 0 or 1 half minute.
 pub(super) const TK_SECONDS_UNIT: f64 = 30.0;
 
-/// Seconds of an hour and of a minute (`tk_h*3600.0+tk_m*60.0`, `src/rtcm3.c:944`).
+/// Seconds of an hour and of a minute.
 pub(super) const HOUR_S: f64 = 3600.0;
 pub(super) const MINUTE_S: f64 = 60.0;
 
-/// Unit of the time of ephemeris `tb` in s: 15 minutes (`tb*900.0`, `src/rtcm3.c:948`).
+/// Unit of the time of ephemeris `tb` in s: 15 minutes.
 pub(super) const TB_UNIT_S: f64 = 900.0;
 
-/// Seconds that GLONASS time is ahead of UTC: 3 hours (`10800.0`, `src/rtcm3.c:944`, `948`).
+/// Seconds that GLONASS time is ahead of UTC: 3 hours.
 pub(super) const GLONASS_AHEAD_UTC_S: f64 = 10_800.0;
 
-/// Seconds of a day and of half a day (`86400.0`, `43200.0`, `src/rtcm3.c:943-950`).
+/// Seconds of a day and of half a day.
 pub(super) const DAY_S: f64 = 86_400.0;
 const HALF_DAY_S: f64 = 43_200.0;
 
-/// The IODE of a GLONASS record is the 7 low bits of `tb` (`tb&0x7F`, `src/rtcm3.c:940`).
+/// The IODE of a GLONASS record is the 7 low bits of `tb`.
 const TB_MASK: u32 = 0x7F;
 
-/// The frequency channel of 1020 is the field minus 7 (`getbitu(...)-7`, `src/rtcm3.c:896`).
+/// The frequency channel of 1020 is the field minus 7.
 pub(super) const CHANNEL_OFFSET: i32 = 7;
 
-/// Fit interval of 1044 in hours for the fit flag 0 and 1 (`getbitu(...)?4:2`,
-/// `src/rtcm3.c:1263`).
+/// Fit interval of 1044 in hours for the fit flag 0 and 1.
 pub(super) const FIT_1044_H: [f64; 2] = [2.0, 4.0];
 
-/// The L2 P data flag of a QZSS record (`eph.flag=1`, `src/rtcm3.c:1290`).
+/// The L2 P data flag of a QZSS record.
 const QZSS_FLAG: i32 = 1;
 
-/// Fit interval of 1019 in hours for the fit flag 0 and 1 (`getbitu(...)?6:4`,
-/// `src/rtcm3.c:845`).
+/// Fit interval of 1019 in hours for the fit flag 0 and 1.
 pub(super) const FIT_1019_H: [f64; 2] = [4.0, 6.0];
 
-/// Unit of `toc` and `toes` of 1019 and 1044 in s (`*16.0`, `src/rtcm3.c:822`, `834`).
+/// Unit of `toc` and `toes` of 1019 and 1044 in s.
 pub(super) const TIME_UNIT_16: f64 = 16.0;
 
-/// The last record of each satellite that the decoder has decoded: C `nav.eph` and
-/// `nav.geph`, which the "unchanged" tests read.
+/// The last record of each satellite that the decoder has decoded, which the "unchanged"
+/// tests read.
 #[derive(Clone, Debug, Default)]
 pub(super) struct EphemerisTables {
-    /// C `nav.eph[sat-1]`.
+    /// The Kepler records.
     kepler: BTreeMap<Satellite, Ephemeris>,
-    /// C `nav.eph[sat-1+MAXSAT]`: the Galileo F/NAV records.
+    /// The Galileo F/NAV records.
     fnav: BTreeMap<Satellite, Ephemeris>,
-    /// C `nav.geph[prn-1]`, by the slot number.
+    /// The GLONASS records, by the slot number.
     glonass: BTreeMap<u8, GlonassEphemeris>,
 }
 
 impl EphemerisTables {
-    /// Stores a Kepler record in its table, the F/NAV one for `fnav` (C
-    /// `nav.eph[sat-1+MAXSAT*set]`).
+    /// Stores a Kepler record in its table, the F/NAV one for `fnav`.
     pub(super) fn put_kepler(&mut self, eph: Ephemeris, fnav: bool) {
         let table = if fnav {
             &mut self.fnav
@@ -236,13 +211,13 @@ impl EphemerisTables {
         table.get(&satellite)
     }
 
-    /// Stores a GLONASS record in the slot of its satellite (C `nav.geph[prn-1]`).
+    /// Stores a GLONASS record in the slot of its satellite.
     pub(super) fn put_glonass(&mut self, eph: GlonassEphemeris) {
         self.glonass.insert(eph.satellite.prn(), eph);
     }
 
-    /// The stored GLONASS record of `satellite`: C gives no frame when the slot holds
-    /// another satellite (`geph->sat!=rtcm->ephsat`, `src/rtcm3e.c:899`).
+    /// The stored GLONASS record of `satellite`: none when the slot holds another
+    /// satellite.
     pub(super) fn glonass_of(&self, satellite: Satellite) -> Option<&GlonassEphemeris> {
         self.glonass
             .get(&satellite.prn())
@@ -250,7 +225,7 @@ impl EphemerisTables {
     }
 }
 
-/// Reads the fields of a message at their C bit positions; a field that is not inside the
+/// Reads the fields of a message at their bit positions; a field that is not inside the
 /// frame is a length error.
 struct Fields<'a> {
     cursor: Cursor<'a>,
@@ -266,19 +241,19 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// `getbitu` of `len` bits.
+    /// The unsigned field of `len` bits.
     fn unsigned(&mut self, len: usize) -> Result<u32, Error> {
         self.cursor
             .unsigned(len)
             .ok_or_else(|| length_error(self.number))
     }
 
-    /// `getbitu` of `len` bits as a number.
+    /// The unsigned field of `len` bits as a number.
     fn real(&mut self, len: usize) -> Result<f64, Error> {
         self.unsigned(len).map(f64::from)
     }
 
-    /// `getbitg` of `len` bits: sign and magnitude.
+    /// The field of `len` bits in sign and magnitude form.
     fn sign_magnitude(&mut self, len: usize) -> Result<f64, Error> {
         self.cursor
             .sign_magnitude(len)
@@ -290,7 +265,7 @@ impl<'a> Fields<'a> {
         self.cursor.skip(len);
     }
 
-    /// `getbits` of `len` bits as a number.
+    /// The signed field of `len` bits as a number.
     fn signed(&mut self, len: usize) -> Result<f64, Error> {
         self.cursor
             .signed(len)
@@ -308,7 +283,7 @@ fn check_length(frame: &Rtcm3Frame, body: usize) -> Result<(), Error> {
     }
 }
 
-/// C `satno` for a number read from a message.
+/// The satellite of a number read from a message.
 fn satellite(system: System, prn: u32, number: u16) -> Result<Satellite, Error> {
     u8::try_from(prn)
         .ok()
@@ -319,7 +294,7 @@ fn satellite(system: System, prn: u32, number: u16) -> Result<Satellite, Error> 
         })
 }
 
-/// A record with the values that C leaves 0 in `eph={0}`.
+/// A record with the values that a message does not set at 0.
 fn blank(satellite: Satellite, times: [Time; 3], group_delay: GroupDelay) -> Ephemeris {
     let [toe, toc, ttr] = times;
     Ephemeris {
@@ -359,8 +334,7 @@ fn blank(satellite: Satellite, times: [Time; 3], group_delay: GroupDelay) -> Eph
 }
 
 /// The week of a record whose `toe` is `tt` s after the time of the decoder: `week` plus 1
-/// when `tt` is below minus half a week, `week` minus 1 when it is half a week or more (C
-/// `src/rtcm3.c:869-870`, `1284-1285`, `1362-1363`, `1443-1444`, `1518-1519`).
+/// when `tt` is below minus half a week, `week` minus 1 when it is half a week or more.
 fn moved_week(week: i32, tt: f64) -> i32 {
     if tt < -HALF_WEEK {
         week + 1
@@ -373,8 +347,7 @@ fn moved_week(week: i32, tt: f64) -> i32 {
 
 impl Rtcm3Decoder {
     /// The week of a GPS-like record whose week is `week` and whose time of ephemeris in
-    /// the week is `toes` (s), moved by `moved_week` to the time of the decoder
-    /// (`src/rtcm3.c:868-870`).
+    /// the week is `toes` (s), moved by `moved_week` to the time of the decoder.
     fn week_near_time(&mut self, week: i32, toes: f64, number: u16) -> Result<i32, Error> {
         let time = self.time_for(number)?;
         let toe = Time::from_gps_week(week, toes).map_err(|_| time_error(number))?;
@@ -390,7 +363,7 @@ impl Rtcm3Decoder {
         }
     }
 
-    /// Stores a Kepler record and makes the output: C returns 2.
+    /// Stores a Kepler record and makes the output.
     fn store_kepler(&mut self, eph: Ephemeris, fnav: bool) -> Rtcm3Output {
         let table = if fnav {
             &mut self.ephemerides.fnav
@@ -408,7 +381,7 @@ impl Rtcm3Decoder {
             .map_or(NO_IOD, |eph| eph.iode)
     }
 
-    /// Decodes a 1019 message: C `decode_type1019` (`src/rtcm3.c:808-882`).
+    /// Decodes a 1019 message.
     pub(super) fn decode_1019(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         check_length(frame, BODY_1019_BITS)?;
         let number = frame.number();
@@ -486,14 +459,14 @@ impl Rtcm3Decoder {
             f2,
             ..blank(satellite, [toe, toc, time], GroupDelay::Tgd(tgd))
         };
-        // unchanged (`src/rtcm3.c:875-876`; `-EPHALL` skips the test)
+        // unchanged (`-EPHALL` skips the test)
         if !self.options.all_ephemerides && eph.iode == self.stored_iode(satellite, false) {
             return Ok(Rtcm3Output::NoData);
         }
         Ok(self.store_kepler(eph, false))
     }
 
-    /// Decodes a 1044 message: C `decode_type1044` (`src/rtcm3.c:1227-1299`).
+    /// Decodes a 1044 message.
     pub(super) fn decode_1044(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         check_length(frame, BODY_1044_BITS)?;
         let number = frame.number();
@@ -563,7 +536,7 @@ impl Rtcm3Decoder {
             f2,
             ..blank(satellite, [toe, toc, time], GroupDelay::Tgd(tgd))
         };
-        // unchanged (`src/rtcm3.c:1291-1293`; `-EPHALL` skips the test)
+        // unchanged (`-EPHALL` skips the test)
         let unchanged = !self.options.all_ephemerides
             && self
                 .table(false)
@@ -576,9 +549,8 @@ impl Rtcm3Decoder {
         Ok(self.store_kepler(eph, false))
     }
 
-    /// Decodes a 1045 message: C `decode_type1045` (`src/rtcm3.c:1301-1378`). With the
-    /// option `-GALINAV` the message gives no data at once, before the length check (C
-    /// 1308; the second test at 1355 is never reached).
+    /// Decodes a 1045 message. With the option `-GALINAV` the message gives no data at
+    /// once, before the length check.
     pub(super) fn decode_1045(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         if self.options.galileo_inav_only {
             return Ok(Rtcm3Output::NoData);
@@ -586,9 +558,8 @@ impl Rtcm3Decoder {
         self.decode_galileo(frame, true)
     }
 
-    /// Decodes a 1046 message: C `decode_type1046` (`src/rtcm3.c:1380-1459`). With the
-    /// option `-GALFNAV` the message gives no data at once, before the length check (C
-    /// 1387; the second test at 1436 is never reached).
+    /// Decodes a 1046 message. With the option `-GALFNAV` the message gives no data at
+    /// once, before the length check.
     pub(super) fn decode_1046(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         if self.options.galileo_fnav_only {
             return Ok(Rtcm3Output::NoData);
@@ -684,7 +655,7 @@ impl Rtcm3Decoder {
                 },
             )
         };
-        // unchanged (`src/rtcm3.c:1371-1372`, `1452-1453`; `-EPHALL` skips the test)
+        // unchanged (`-EPHALL` skips the test)
         if !self.options.all_ephemerides && eph.iode == self.stored_iode(satellite, fnav) {
             return Ok(Rtcm3Output::NoData);
         }
@@ -692,8 +663,8 @@ impl Rtcm3Decoder {
     }
 
     /// The BeiDou week of `week` (13 bits) with the BeiDou week of the time of the decoder,
-    /// at least 1. C: `adjbdtweek`, `src/rtcm3.c:211-217`: `week+(w-week+4095)/8192*8192`
-    /// with the integer division of C (toward zero).
+    /// at least 1: `week + (w - week + 4095) / 8192 * 8192` with the integer division
+    /// toward zero.
     fn full_beidou_week(week: u32, time: Time, number: u16) -> Result<i32, Error> {
         let w = i64::from(time.gps_to_bdt().to_bdt_week().0).max(BDT_WEEK_MIN);
         let week = i64::from(week);
@@ -701,9 +672,8 @@ impl Rtcm3Decoder {
             .map_err(|_| time_error(number))
     }
 
-    /// Decodes a 1042 message, or one with the draft number 63 (C `case 63`,
-    /// `src/rtcm3.c:2778`): C `decode_type1042` (`src/rtcm3.c:1461-1533`). An error carries
-    /// the number of the frame.
+    /// Decodes a 1042 message, or one with the draft number 63. An error carries the number
+    /// of the frame.
     pub(super) fn decode_1042(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         check_length(frame, BODY_1042_BITS)?;
         let number = frame.number();
@@ -745,7 +715,7 @@ impl Rtcm3Decoder {
                 .map(Time::bdt_to_gps)
                 .map_err(|_| time_error(number))
         };
-        // moved to the time of the decoder (`src/rtcm3.c:1517-1519`)
+        // moved to the time of the decoder
         let week = moved_week(week, bdt_toe(week)? - time);
         let toe = bdt_toe(week)?;
         let toc = Time::from_bdt_week(week, toc)
@@ -782,7 +752,7 @@ impl Rtcm3Decoder {
                 GroupDelay::BeiDou { tgd1, tgd2 },
             )
         };
-        // unchanged (`src/rtcm3.c:1524-1527`; `-EPHALL` skips the test)
+        // unchanged (`-EPHALL` skips the test)
         let unchanged = !self.options.all_ephemerides
             && self.table(false).get(&satellite).is_some_and(|stored| {
                 (stored.toe - eph.toe).abs() < SAME_TOE_S
@@ -795,12 +765,12 @@ impl Rtcm3Decoder {
         Ok(self.store_kepler(eph, false))
     }
 
-    /// The stored GLONASS record of the slot `slot`, C `nav.geph[slot-1]`.
+    /// The stored GLONASS record of the slot `slot`.
     pub(crate) fn glonass_ephemeris(&self, slot: u8) -> Option<&GlonassEphemeris> {
         self.ephemerides.glonass.get(&slot)
     }
 
-    /// Decodes a 1020 message: C `decode_type1020` (`src/rtcm3.c:884-961`).
+    /// Decodes a 1020 message.
     pub(super) fn decode_1020(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         check_length(frame, BODY_1020_BITS)?;
         let number = frame.number();
@@ -833,7 +803,7 @@ impl Rtcm3Decoder {
         let age = f.unsigned(5)?;
         let p4 = f.unsigned(1)?;
         let sva = f.unsigned(4)?;
-        // KD-RE6: M follows the 11 bits NT; C reads it right after FT.
+        // KD-RE6: M follows the 11 bits NT; RTKLIB-EX reads it right after FT.
         f.skip(NT_BITS);
         let m = f.unsigned(2)?;
         let satellite = satellite(System::Glonass, prn, number)?;
@@ -874,7 +844,7 @@ impl Rtcm3Decoder {
             gamn,
             dtaun: Some(dtaun),
         };
-        // unchanged (`src/rtcm3.c:953-955`; `-EPHALL` skips the test)
+        // unchanged (`-EPHALL` skips the test)
         let unchanged = !self.options.all_ephemerides
             && self
                 .ephemerides
