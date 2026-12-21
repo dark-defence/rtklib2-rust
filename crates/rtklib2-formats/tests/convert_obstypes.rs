@@ -55,10 +55,10 @@ const LABEL_TYPES_2: &str = "# / TYPES OF OBSERV";
 /// Label of the type lines of version 3.
 const LABEL_TYPES_3: &str = "SYS / # / OBS TYPES";
 
-/// Width of the count in a first type line of version 2 (field of the RINEX standard).
+/// Width of the count in a first type line of version 2 (RTKLIB-EX value).
 const COUNT_WIDTH_2: usize = 6;
 
-/// Columns of the count in a first type line of version 3 (field of the RINEX standard).
+/// Columns of the count in a first type line of version 3 (RTKLIB-EX value).
 const COUNT_COLUMNS_3: std::ops::Range<usize> = 3..6;
 
 /// The scan of the log with the options of a run: RINEX version, receiver options, and

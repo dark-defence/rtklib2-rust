@@ -124,7 +124,7 @@ pub const MAXOBS: usize = 96;
 /// Time tolerance of convbin in s (the default of `-tt`, RTKLIB-EX value).
 pub const TTOL: f64 = 0.005;
 
-/// The cycle slip bit of the LLI (RINEX standard: bit 0).
+/// The cycle slip bit of the LLI (bit 0; RTKLIB-EX value).
 pub const LLI_SLIP: u8 = 0x01;
 
 /// The bits of the LLI that the observation file keeps: cycle slip, half cycle and BOC
@@ -920,7 +920,7 @@ fn is_calendar_time(month: f64, day: f64, hour: f64, minute: f64, second: f64) -
 const MARK_COMMENT_LABEL: &str = "COMMENT";
 /// The text of that comment line (RTKLIB-EX value).
 const MARK_COMMENT_TEXT: &str = " Time mark is not valid";
-/// The event flag of a time mark record (event flag 5 of the RINEX standard).
+/// The event flag of a time mark record (event flag 5; RTKLIB-EX value).
 const MARK_FLAG: u8 = b'5';
 /// The most that a second of a time mark line may print: the conversion of the time to a
 /// calendar has no carry, so the second can be 60.0000000.
@@ -1263,21 +1263,21 @@ pub fn parse_obs_211(text: &str) -> Result<ObsText, String> {
 // The GPS navigation file of version 2.11
 // ---------------------------------------------------------------------------------
 
-/// The letter before the exponent of a navigation value (RINEX standard).
+/// The letter before the exponent of a navigation value (RTKLIB-EX value).
 const NAV_EXPONENT_LETTER: char = 'D';
 /// Digits of the exponent of a navigation value: a sign and 2 digits.
 const NAV_EXPONENT_DIGITS: usize = 2;
-/// Significant digits of an ephemeris value: 12 (RINEX standard).
+/// Significant digits of an ephemeris value: 12 (RTKLIB-EX value).
 pub const NAV_DIGITS: i32 = 12;
-/// Significant digits of an ION value: 4 (RINEX standard).
+/// Significant digits of an ION value: 4 (RTKLIB-EX value).
 pub const ION_DIGITS: i32 = 4;
-/// Decimals of the second of `toc` on line 1 of a record: 1 (RINEX standard).
+/// Decimals of the second of `toc` on line 1 of a record: 1 (RTKLIB-EX value).
 pub const TOC_DECIMALS: usize = 1;
 /// A value below this absolute value is printed as 0 (RTKLIB-EX value).
 const NAV_ZERO_BELOW: f64 = 1e-99;
 /// Seconds of a week: 604800.0.
 pub const WEEK_SECONDS: f64 = 604_800.0;
-/// Lines of a GPS record of version 2.11 (RINEX standard).
+/// Lines of a GPS record of version 2.11 (RTKLIB-EX value).
 const NAV_RECORD_LINES: usize = 8;
 /// Values on each line of such a record: 3 on line 1, 4 on lines 2 to 7, 2 on line 8.
 const NAV_VALUES_PER_LINE: [usize; NAV_RECORD_LINES] = [3, 4, 4, 4, 4, 4, 4, 2];
@@ -1294,9 +1294,9 @@ const _: () = {
 };
 /// Values on an ION line of the 2.11 and 3.04 headers: 4.
 pub const ION_VALUES_PER_LINE: usize = 4;
-/// Blanks between the last ION value and the label: 10 (RINEX standard).
+/// Blanks between the last ION value and the label: 10 (RTKLIB-EX value).
 const ION_LABEL_GAP: usize = 10;
-/// The label of the alpha line and of the beta line (RINEX standard).
+/// The label of the alpha line and of the beta line (RTKLIB-EX value).
 pub const ION_ALPHA_LABEL: &str = "ION ALPHA";
 pub const ION_BETA_LABEL: &str = "ION BETA";
 /// Column (counted from 0) where the PRN field ends: 2 digits.
