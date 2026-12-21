@@ -403,6 +403,10 @@ fn positioning_choice_raw_records_and_final_claims_do_not_filter_input() {
     }
 }
 
+/// The refusals here (a sparse width above 64 in the low-level encode, more than 96
+/// source records in `encode_msm`) are the rule of rtklib2, with no label of a known
+/// difference: RTKLIB-EX gives no cell number above 64 and its caller stops at 96
+/// records, both with no message. The split cases equal RTKLIB-EX.
 #[test]
 fn epoch_split_keeps_cells_and_sync() {
     // Derived sparse 13-by-5 rectangle: 17 active cells. Source G01 last, so pieces
@@ -1481,6 +1485,8 @@ fn phase_offset_threshold_and_zero_residual_keep_c_rules() {
     );
 }
 
+/// The error for a split that cannot be made is the rule of rtklib2, with no label of a
+/// known difference; RTKLIB-EX reports a failed encoding by its return value only.
 #[test]
 fn impossible_original_code_split_returns_no_partial_frames() {
     // Deliberate caller input: every known code in source slots, including unmapped
