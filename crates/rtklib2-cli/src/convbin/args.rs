@@ -212,7 +212,8 @@ pub(crate) fn real(name: &str, text: &str) -> Result<f64, OptionError> {
 }
 
 /// The integer at the start of `text`: blanks, a sign and digits; the rest of the
-/// text is ignored. A number that does not fit an `i32` has no defined result in
+/// text is ignored. Known difference KD-CB1 of the module documentation of
+/// `convbin/mod.rs`: a number that does not fit an `i32` has no defined result in
 /// RTKLIB-EX and is not a number here.
 fn c_int(text: &str) -> Option<i32> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);

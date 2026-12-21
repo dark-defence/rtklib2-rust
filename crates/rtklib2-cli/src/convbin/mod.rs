@@ -28,7 +28,8 @@
 //!   is invalid here; RTKLIB-EX has no defined result.
 //! - KD-CB2: `--version` prints `rtklib2 <version>`; RTKLIB-EX prints
 //!   `convbin RTKLIB EX 2.5.1`. Help names only options and format of
-//!   this program. Program text of header line `PGM / RUN BY / DATE` is
+//!   this program, and its synopsis line names `rtklib2 convbin`; RTKLIB-EX names
+//!   `convbin`. Program text of header line `PGM / RUN BY / DATE` is
 //!   `rtklib2 <version>`; RTKLIB-EX writes `CONVBIN EX 2.5.1`.
 //! - KD-CB3: no `scanning:` lines and no status lines while inputs are read. Last
 //!   status line has no `E=` count: converter returns no decoder error count.
@@ -43,7 +44,8 @@
 //!   case folded, leading dots skipped, sorted by bytes. RTKLIB-EX on Windows (read,
 //!   not run) keeps leading dots, takes the folder only up to a backslash,
 //!   and gives the pattern itself when nothing matches. Entries that are not
-//!   regular files are skipped here; RTKLIB-EX keeps them and reads no data from them.
+//!   regular files are skipped here; RTKLIB-EX on Linux and macOS keeps them and reads
+//!   no data from them (on Windows it skips folders).
 //!   A matched file name that is not UTF-8 is an error. All matches are kept;
 //!   RTKLIB-EX drops matches above 1024 without a message. Without `-r`, first file in
 //!   byte order gives format; RTKLIB-EX takes the first file in system order.

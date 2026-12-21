@@ -2276,14 +2276,14 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
-- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, line 596; function
-  `main`, line 692.
+- C place: `app/consapp/convbin/convbin.c`: help text array `help`, line 64; function
+  `cmdopts`, line 596; function `main`, line 692.
 - C does: `--version` prints `convbin RTKLIB EX 2.5.1`. The header line `PGM / RUN BY /
-  DATE` holds `CONVBIN EX 2.5.1`.
+  DATE` holds `CONVBIN EX 2.5.1`. The synopsis line of the help names `convbin`.
 - rtklib2 does: `--version` prints `rtklib2 <version>`, and the program text of the
   header line is `rtklib2 <version>`. The help names only the options and formats of
-  this program.
-- Effect: The program name and version differ in these two places.
+  this program, and its synopsis line names `rtklib2 convbin`.
+- Effect: The program name and version differ in these places.
 
 ### KD-CB3
 
@@ -2360,10 +2360,17 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `src/rtklib.h`: constant `MAXEXFILE`, line 275.
-- C place: `src/rtkcmn.c`: function `expath`, lines 3366-3401.
+- C place: `src/rtkcmn.c`: function `expath`, lines 3342-3398 (Windows branch 3346-3365,
+  folders skipped at line 3362; Unix branch 3366-3391; sort 3392-3398).
 - C does: C keeps at most 1024 matches of a file pattern (`MAXEXFILE`) and drops the
-  rest with no message. The first file for the format is taken in system order.
-- rtklib2 does: Keeps every match, sorted by bytes, on every system.
+  rest with no message. The first file for the format is taken in system order. On
+  Linux and macOS it also keeps entries that are not regular files and reads no data
+  from them. On Windows it keeps leading dots, takes the folder only up to a
+  backslash, skips folders after the first match, and gives the pattern itself when
+  nothing matches.
+- rtklib2 does: Keeps every match, sorted by bytes, on every system. The rules of C on
+  Windows are not copied. Entries that are not regular files are skipped. A matched
+  name that is not UTF-8 text is an error.
 - Effect: No input file is dropped silently.
 
 ## Kept as in C
