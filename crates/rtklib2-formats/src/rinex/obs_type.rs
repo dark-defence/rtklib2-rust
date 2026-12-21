@@ -38,8 +38,8 @@ pub enum ObservationKind {
 }
 
 impl ObservationKind {
-    /// The kinds in the order of the types of a header: pseudorange, phase, Doppler,
-    /// strength.
+    /// The kinds in the order of RTKLIB-EX: pseudorange, phase, Doppler, strength. The
+    /// converter writes the types of one code in a header in this order.
     pub(crate) const ALL: [ObservationKind; 4] = [
         ObservationKind::Pseudorange,
         ObservationKind::Phase,
@@ -280,7 +280,9 @@ mod tests {
         }
     }
 
-    // Source: the documented behaviour of this crate (texts that are not a type).
+    // Source: the documented behaviour of this crate (texts that are not a type). Known
+    // difference KD-O3: RTKLIB-EX writes any type text; expected values follow the rule of
+    // this crate.
     #[test]
     fn observation_type_texts_that_are_refused() {
         let texts = [
@@ -319,6 +321,8 @@ mod tests {
     }
 
     // Source: the documented behaviour of this crate (texts that are not a RINEX 2 name).
+    // Known difference KD-O3: RTKLIB-EX writes any type text; expected values follow the rule
+    // of this crate.
     #[test]
     fn version_2_names_that_are_refused() {
         let texts = [

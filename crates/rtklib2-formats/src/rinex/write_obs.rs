@@ -735,6 +735,8 @@ pub(crate) fn write_obs_station_event(
     header: Option<&ObsHeader>,
     id: u16,
 ) -> Result<(), Error> {
+    // RINEX standard: epoch flag 3 (new site) and the width of the start of the epoch line
+    // in version 3 and in version 2. The six declared lines are an RTKLIB-EX value.
     const FLAG: u8 = 3;
     const LINES: usize = 6;
     const WIDTH_3: usize = 31;

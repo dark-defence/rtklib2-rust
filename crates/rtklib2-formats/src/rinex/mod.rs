@@ -51,7 +51,8 @@ const VERSION_WIDTH: usize = 9;
 /// First RINEX 3 version. RTKLIB-EX takes the RINEX 3 layout for any version above 2.99 in
 /// its observation reader and from 3.0 in its navigation reader. A version between
 /// [`LAST_VERSION`] and this one is not a version of the standard: the readers give
-/// [`Error::UnsupportedVersion`] for it (known difference D9).
+/// [`Error::UnsupportedVersion`] for it (known difference D9 of [`read_obs`] and
+/// [`read_nav`]).
 pub(crate) const FIRST_VERSION_3: f64 = 3.0;
 
 /// Marker `.999999999999E+09` for unknown GLONASS L1/L2 delay (s), RINEX 3.05 Table A10,
@@ -129,8 +130,9 @@ pub(crate) fn is_blank(bytes: &[u8]) -> bool {
 /// Reads a number field.
 ///
 /// A field of blanks (or an empty one) is `Ok(None)`. The letters `d` and `D` are an
-/// exponent mark. Text that is not a finite number is an error. Known difference K7:
-/// RTKLIB-EX reads a prefix of the text and gives 0.0 when nothing parses.
+/// exponent mark. Text that is not a finite number is an error. Known difference K7 of
+/// [`read_obs`] and [`read_nav`]: RTKLIB-EX reads a prefix of the text and gives 0.0 when
+/// nothing parses.
 pub(crate) fn parse_number(field: &[u8]) -> Result<Option<f64>, BadNumber> {
     let field = trim(field);
     if field.is_empty() {
@@ -371,6 +373,8 @@ mod tests {
     const T3: &[u8] = b"....  80 10 30 6 58 9.........";
     const T4: &[u8] = b"....  37 12 31 1 2 3 .........";
 
+    // The tolerances of the second here (1e-14 and 1e-13) are looser than those of the
+    // upstream test (1e-15 and 1e-14).
     #[test]
     fn time_t_time_c_utest2() {
         // Width 0, start at the end of the line: error.
@@ -409,7 +413,9 @@ mod tests {
     }
 
     // Source: the RINEX 2 rule for a two-digit year (80 to 99 is 19xx, 0 to 79 is 20xx) and
-    // the documented behaviour of this crate for a time that does not parse.
+    // the documented behaviour of this crate for a time that does not parse. Month 13 is
+    // known difference K7 (see `parse_time`): RTKLIB-EX gives the time 0 for it; the expected
+    // value follows the rule of this reader.
     #[test]
     fn time_two_digit_year_pivot_and_bad_fields() {
         assert_eq!(
