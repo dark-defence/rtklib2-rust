@@ -204,13 +204,14 @@ impl FromStr for Satellite {
     ///
     /// Known difference K5 from RTKLIB-EX. It is on purpose.
     ///
-    /// Stricter than RTKLIB-EX. This function returns [`Error::InvalidSatellite`] for:
+    /// Stricter than RTKLIB-EX (known difference K5). This function returns
+    /// [`Error::InvalidSatellite`] for:
     /// - text after the number (`"5x"`, `"G05x"`, `"G5 5"`): RTKLIB-EX ignores it;
     /// - a sign (`"G+5"`, `"+5"`): RTKLIB-EX accepts it;
     /// - a number that does not fit: RTKLIB-EX has undefined behavior;
     ///
-    /// Wider than RTKLIB-EX: blanks before the system letter are skipped (`"  G05"`).
-    /// RTKLIB-EX gives an error there.
+    /// Wider than RTKLIB-EX (known difference K5): blanks before the system letter are
+    /// skipped (`"  G05"`). RTKLIB-EX gives an error there.
     ///
     /// The empty text, a text of blanks, an unknown letter, a PRN outside the range of
     /// the system and the letter `L` (LEO, not supported) also give
@@ -450,8 +451,8 @@ mod tests {
         // RTKLIB-EX: GPS 5. It skips the blanks after the letter and ignores the blanks
         // after the number.
         assert_eq!("G \t\u{b}\u{c}05 \r\n".parse(), Ok(sat(System::Gps, 5)));
-        // RTKLIB-EX: error. U+2003 and U+3000 are no blanks in the "C" locale.
-        // Rust: error.
+        // RTKLIB-EX: error (known difference K5 does not apply). U+2003 and U+3000 are no
+        // blanks in the "C" locale. Rust: error.
         for id in ["G\u{2003}5", "\u{3000}5"] {
             assert_eq!(
                 id.parse::<Satellite>(),

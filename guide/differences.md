@@ -134,11 +134,14 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::sat` (file `crates/rtklib2-core/src/sat.rs`).
 - C place: `src/rtkcmn.c`: function `satid2no`, lines 475, 487.
 - C does: C `satid2no` reads a satellite id with `sscanf`: a sign or text after the
-  number is accepted, and blanks before the system letter give 0.
+  number is accepted, and blanks before the system letter give 0. A number that does not
+  fit `int` has no defined result in C (`sscanf` with `%d`, lines 480 and 487).
 - rtklib2 does: The id is read with `FromStr` of `Satellite`: a sign or text after the
-  number is not a satellite, and blanks before the system letter are skipped.
+  number is not a satellite, and blanks before the system letter are skipped. A number
+  that does not fit is not a satellite.
 - Effect: A valid id gives the same satellite. Only a malformed id differs. Chosen on
-  purpose.
+  purpose. The satellite id of a RINEX file has three characters, so it cannot hold a
+  number that does not fit.
 
 ### K6
 
