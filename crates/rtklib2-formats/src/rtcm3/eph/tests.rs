@@ -183,8 +183,10 @@ fn prn_of_1019_picks_the_system() {
     ));
 }
 
-/// A frame with fewer than 476 bits after the number is a length error; a decoder with no
-/// time gives an error.
+/// A frame with fewer than 476 bits after the number is a length error. Known difference
+/// KD-RC5 of the documentation of `Rtcm3Decoder`: a decoder with no time gives an error,
+/// where RTKLIB-EX takes the clock of the computer. Expected values follow rtklib2's
+/// rule.
 #[test]
 fn short_frame_and_missing_time_are_errors() {
     let mut decoder = decoder();
@@ -207,8 +209,11 @@ fn short_frame_and_missing_time_are_errors() {
     ));
 }
 
-/// The week moves by one when `toe` is more than half a week from the time: the time of
-/// the decoder is just after the week start, `toe` is at the end of the week before it.
+/// Known difference KD-RE1 of the module documentation of `crate::rtcm3::eph`: the week
+/// of 1019 is completed from the time of the decoder, not from the clock of the
+/// computer. The week moves by one when `toe` is more than half a week from the time:
+/// the time of the decoder is just after the week start, `toe` is at the end of the week
+/// before it.
 #[test]
 fn week_of_1019_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -344,10 +349,11 @@ fn unchanged_1044_compares_iode_and_iodc() {
     ));
 }
 
-/// The week of 1044 moves as the one of 1019: the time of the decoder is GPS week 2000,
-/// 1000 s, and `toes` 37000 * 16 = 592000 s of week 2000 is half a week or more after
-/// it, so the week is 1999. `toc` is 37001 * 16 = 592016 s. Both 16-bit fields have the
-/// top bit set and no sign.
+/// Known difference KD-RE3 of the module documentation of `crate::rtcm3::eph`: the week
+/// of 1044 moves as the one of 1019, from the time of the decoder: the time of the
+/// decoder is GPS week 2000, 1000 s, and `toes` 37000 * 16 = 592000 s of week 2000 is
+/// half a week or more after it, so the week is 1999. `toc` is 37001 * 16 = 592016 s.
+/// Both 16-bit fields have the top bit set and no sign.
 #[test]
 fn week_of_1044_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -659,8 +665,10 @@ fn unchanged_1042_compares_toe_iode_and_iodc() {
     assert_eq!(kepler(decoder.decode_frame(&other_iodc)).iodc, 18);
 }
 
-/// The BeiDou week completion: the 13-bit week 808 with a time in the BeiDou week 9000
-/// is the week 9000 (808 + 8192); a time before the BeiDou origin counts as week 1.
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`: the
+/// BeiDou week completion from the time of the decoder: the 13-bit week 808 with a time
+/// in the BeiDou week 9000 is the week 9000 (808 + 8192); a time before the BeiDou
+/// origin counts as week 1.
 #[test]
 fn beidou_week_is_completed_from_the_time() {
     let late = Time::from_bdt_week(9000, 1000.0).unwrap().bdt_to_gps();
@@ -672,10 +680,11 @@ fn beidou_week_is_completed_from_the_time() {
     assert_eq!(Rtcm3Decoder::full_beidou_week(5, early, 1042).unwrap(), 5);
 }
 
-/// The BeiDou week completion for the 13-bit week 808 and the time of the decoder in the
-/// BeiDou week `w`: `808 + (w - 808 + 4095) / 8192 * 8192` with the division toward
-/// zero. `w - 808` of 1000 gives 5095 / 8192 = 0, so 808; 4096 gives 8191 / 8192 = 0, so
-/// 808; 4097 gives 8192 / 8192 = 1, so 9000 (the bound); 4100 is on the same side.
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`, bounds of
+/// the completion for the 13-bit week 808 and the time of the decoder in the BeiDou week
+/// `w`: `808 + (w - 808 + 4095) / 8192 * 8192` with the division toward zero. `w - 808`
+/// of 1000 gives 5095 / 8192 = 0, so 808; 4096 gives 8191 / 8192 = 0, so 808; 4097 gives
+/// 8192 / 8192 = 1, so 9000 (the bound); 4100 is on the same side.
 #[test]
 fn beidou_week_has_its_bounds_at_the_c_values() {
     let week_of = |w: i32, tow: f64| {
@@ -695,7 +704,8 @@ fn beidou_week_has_its_bounds_at_the_c_values() {
     );
 }
 
-/// The BeiDou week of the time of the decoder is made from BeiDou time: the time is 10 s
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`: the
+/// BeiDou week of the time of the decoder is made from BeiDou time: the time is 10 s
 /// before the end of BeiDou week 4904, which is 4 s into the next week when read as GPS
 /// time (+14 s). So the week is 4904; week 4905 would give 9000 for the week 808.
 #[test]
@@ -707,7 +717,8 @@ fn beidou_week_of_the_time_uses_beidou_time() {
     );
 }
 
-/// The BeiDou week is at least 1: a time 3000 GPS weeks before the GPS origin has BeiDou
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`: the
+/// BeiDou week is at least 1: a time 3000 GPS weeks before the GPS origin has BeiDou
 /// week about -4356; the week 8191 would give (-4356 - 8191 + 4095) / 8192 = -1, so -1;
 /// with the week 1 it is (1 - 8191 + 4095) / 8192 = 0, so 8191.
 #[test]
@@ -732,11 +743,12 @@ fn changed_toe_of_1042_gives_a_new_record() {
     assert_eq!(eph.toes, 100_008.0);
 }
 
-/// The week of 1042 moves by the same rule in BeiDou time: the time of the decoder is
-/// GPS week 2000, 1014 s, which is BeiDou week 644, 1000 s, and `toes` 70000 * 8 =
-/// 560000 s of BeiDou week 644 is half a week or more after it, so the week is 643 and
-/// `toe` is GPS week 1999, 560014 s. `toc` 70002 * 8 = 560016 s is GPS time of week
-/// 560030 s. Both 17-bit fields have the top bit set and no sign.
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`: the week
+/// of 1042 moves by the same rule in BeiDou time, from the time of the decoder: the time
+/// of the decoder is GPS week 2000, 1014 s, which is BeiDou week 644, 1000 s, and `toes`
+/// 70000 * 8 = 560000 s of BeiDou week 644 is half a week or more after it, so the week
+/// is 643 and `toe` is GPS week 1999, 560014 s. `toc` 70002 * 8 = 560016 s is GPS time
+/// of week 560030 s. Both 17-bit fields have the top bit set and no sign.
 #[test]
 fn week_of_1042_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -826,8 +838,10 @@ fn glonass(output: Result<Rtcm3Output, Error>) -> GlonassEphemeris {
 /// UTC day starts at 86400 s and the time of day is 13582 s. `tk` 6:46:30 GLONASS time
 /// is 13590 s of the UTC day, so `tof` is GPS time of week 86400 + 13590 + 18 = 100008
 /// s. `tb` 27 is 24300 s, UTC 13500 s of the day, GPS time of week 99918 s. `M` comes
-/// after the 11 bits `NT` (KD-RE6 of `crate::rtcm3::eph` module source), not right after
-/// `FT`.
+/// after the 11 bits `NT`, not right after `FT`: the known difference KD-RE6 of the
+/// module documentation of `crate::rtcm3::eph` (RTKLIB-EX reads `M` from the top bits of
+/// `NT`). Expected values by hand from the field scales; the `M` rule follows rtklib2's
+/// rule.
 #[test]
 fn decodes_1020_with_the_c_scales() {
     let mut decoder = decoder();
@@ -910,11 +924,12 @@ fn time_of_ephemeris_of_1020_uses_utc_of_the_decoder() {
 
 /// The health and the status flags of 1020 take the bits of the fields, and `tk` hours
 /// of 16 or more have no sign. The first frame: `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give
-/// the health 6; `M` 1 from its own field (KD-RE6), `P4` 0, `P3` 1, `P2` 0, `P1` 1 and
-/// `P` 0 give the flags 164; `tk` 16:46:00 of Moscow time is 49560 s of the UTC day, GPS
-/// time of week 86400 + 49560 + 18 = 135978 s. The second frame: `Bn` 1 alone gives the
-/// health 1; `M` 0, `P4` 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk`
-/// 6:46:00 gives 99978 s.
+/// the health 6; `M` 1 from its own field (known difference KD-RE6 of the module
+/// documentation of `crate::rtcm3::eph`), `P4` 0, `P3` 1, `P2` 0, `P1` 1 and `P` 0 give
+/// the flags 164; `tk` 16:46:00 of Moscow time is 49560 s of the UTC day, GPS time of
+/// week 86400 + 49560 + 18 = 135978 s. The second frame: `Bn` 1 alone gives the health
+/// 1; `M` 0, `P4` 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk` 6:46:00
+/// gives 99978 s.
 #[test]
 fn health_and_flags_of_1020_take_their_c_bits() {
     let mut b = fields_1020(8, 27, 0);
@@ -951,9 +966,10 @@ fn health_and_flags_of_1020_take_their_c_bits() {
     }
 }
 
-/// `M` of 1020 comes from its own field after the 11 bits `NT` (KD-RE6). `NT` 1400 has
-/// the top 2 bits 2 (1400 >> 9), and `M` 1 gives the flags bits 7 and 8 equal to 1;
-/// RTKLIB-EX reads 2. `NT` 100 has the top bits 0, and `M` 3 gives 3; RTKLIB-EX reads 0.
+/// Known difference KD-RE6 of the module documentation of `crate::rtcm3::eph`: `M` of
+/// 1020 comes from its own field after the 11 bits `NT`. `NT` 1400 has the top 2 bits 2
+/// (1400 >> 9), and `M` 1 gives the flags bits 7 and 8 equal to 1; RTKLIB-EX reads 2.
+/// `NT` 100 has the top bits 0, and `M` 3 gives 3; RTKLIB-EX reads 0.
 #[test]
 fn m_of_1020_comes_from_its_own_field() {
     for (nt, m) in [(1400, 1), (100, 3)] {

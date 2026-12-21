@@ -313,7 +313,9 @@ fn other_station_is_an_error_after_the_time_moved() {
     assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_221.0));
 }
 
-/// A decoder with no time gives an error for a message that needs it.
+/// Known difference KD-RC5 of the documentation of `Rtcm3Decoder`: a decoder with no time
+/// gives an error for a message that needs it, where RTKLIB-EX takes the clock of the
+/// computer. Expected values follow rtklib2's rule.
 #[test]
 fn no_time_is_an_error() {
     let mut payload = header(HEAD_SIZE, 1077, false, 515_221_000, 0);

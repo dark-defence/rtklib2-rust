@@ -319,7 +319,9 @@ mod tests {
 
     use super::*;
 
-    /// A new encoder has id 0 and the default station.
+    /// Known difference KD-RW4 of the documentation of `Rtcm3Encoder`: a new encoder has
+    /// id 0 and the default station (GLONASS flag off, biases 0), where RTKLIB-EX sets
+    /// neither. Expected values follow rtklib2's rule.
     #[test]
     fn new_encoder_has_the_default_state() {
         let encoder = Rtcm3Encoder::new();
@@ -327,7 +329,9 @@ mod tests {
         assert_eq!(*encoder.station(), StationInfo::default());
     }
 
-    /// KD-RW1: 4095 is the largest id (12 bits); 4096 is an error and keeps the old id.
+    /// Known difference KD-RW1 of the documentation of `Rtcm3Encoder`: 4095 is the largest
+    /// id (12 bits); 4096 is an error and keeps the old id, where RTKLIB-EX writes the low
+    /// 12 bits. Expected values follow rtklib2's rule.
     #[test]
     fn station_id_is_at_most_12_bits() {
         let mut encoder = Rtcm3Encoder::new();

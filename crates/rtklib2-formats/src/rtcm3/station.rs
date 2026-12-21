@@ -605,8 +605,11 @@ mod tests {
         assert_eq!(station.receiver_serial, "RSN");
     }
 
-    /// A text ends at a 0 byte; a byte that is not UTF-8 gives U+FFFD (KD-RC3); a count
-    /// of 64 or more gives the text of 31 characters and no panic (KD-RC4).
+    /// A text ends at a 0 byte. Known difference KD-RC3 of the documentation of
+    /// `StationInfo`: a byte that is not UTF-8 gives U+FFFD, where RTKLIB-EX keeps the
+    /// bytes. Known difference KD-RC4 of the same documentation: a count of 64 or more
+    /// gives the text of 31 characters and no panic. Frames made by the test's bit
+    /// helper; expected values by hand from the rules of the two labels.
     #[test]
     fn texts_end_at_zero_and_replace_bad_bytes() {
         let empty: &[u8] = &[0];

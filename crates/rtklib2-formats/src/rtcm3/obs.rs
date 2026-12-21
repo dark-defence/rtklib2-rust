@@ -419,7 +419,9 @@ mod tests {
         }
     }
 
-    /// Without a time the message is an error (RTKLIB-EX takes the clock).
+    /// Known difference KD-RC5 of the documentation of `Rtcm3Decoder`: without a time the
+    /// message is an error, where RTKLIB-EX takes the clock of the computer. Expected
+    /// values follow rtklib2's rule.
     #[test]
     fn time_helpers_need_the_time_of_the_decoder() {
         let mut decoder = Rtcm3Decoder::new();

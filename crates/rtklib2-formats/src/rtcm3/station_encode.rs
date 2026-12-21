@@ -310,7 +310,10 @@ mod tests {
         assert_eq!(get_bitu(frame.payload(), 152, 16), Some(65535));
     }
 
-    /// A coordinate that does not fit gives an error with the message number (KD-RW2).
+    /// Known difference KD-RW2 of the documentation of `Rtcm3Encoder`: a coordinate that
+    /// is not finite or does not fit the 38-bit field gives an error with the message
+    /// number, where RTKLIB-EX converts with an undefined cast. Expected values follow
+    /// rtklib2's rule.
     #[test]
     fn position_outside_the_field_is_an_error() {
         for position in [
@@ -396,7 +399,10 @@ mod tests {
     }
 
     /// The bias rule with values worked out by hand: the unit is 0.02 m, so 655.34 m is
-    /// 32767 units and 655.35 m is 32767.5, which rounds to 32768.
+    /// 32767 units and 655.35 m is 32767.5, which rounds to 32768. The NaN, infinite and
+    /// huge cases are the known difference KD-RW3 of the documentation of
+    /// `Rtcm3Encoder`: -32768 (invalid), where RTKLIB-EX has an undefined cast. Expected
+    /// values follow rtklib2's rule.
     #[test]
     fn bias_is_rounded_and_invalid_outside_the_field() {
         for (bias, units) in [

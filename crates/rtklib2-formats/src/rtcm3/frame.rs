@@ -408,7 +408,10 @@ mod tests {
         (frames, reader)
     }
 
-    /// KD-RC2: the keep-alive frame is dropped and counted.
+    /// Known difference KD-RC2 of the documentation of `Rtcm3Reader`: RTKLIB-EX decodes
+    /// no data from the keep-alive frame `D3 00 00 47 EA 4B`; here it is dropped and
+    /// counted. Expected values follow rtklib2's rule: 1 short frame, 6 skipped bytes,
+    /// no frame.
     #[test]
     fn short_frame_is_dropped_and_counted() {
         let (frames, _) = read_all(&KEEP_ALIVE, 6);
@@ -441,7 +444,9 @@ mod tests {
         );
     }
 
-    /// KD-RC1: a false start `D3 00 05` fails the CRC and the good frame after it is found.
+    /// Known difference KD-RC1 of the documentation of `Rtcm3Reader`: a false start
+    /// `D3 00 05` fails the CRC and the good frame after it is found (the RTKLIB-EX
+    /// stream reader drops the whole frame). Expected values follow rtklib2's rule.
     #[test]
     fn bad_crc_keeps_the_good_frame_inside() {
         let mut bytes = vec![0x00, 0xD3, 0x00, 0x05];

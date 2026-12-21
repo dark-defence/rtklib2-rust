@@ -644,11 +644,12 @@ mod tests {
         assert_eq!(field(&bytes, 241, 11), 2);
     }
 
-    /// A week or a channel so near the `i32` limits that the integer arithmetic of RTKLIB-EX
-    /// overflows (undefined there) keeps the low bits of the exact result, and does not
-    /// panic in debug. By hand: `i32::MIN - 1024` is 2^31 - 1024 modulo 2^32, and that
-    /// modulo 4096 is 3072; `i32::MAX + 7` is `i32::MIN + 6`, whose low 5 bits are 6. The
-    /// field positions are bit indices of the frame.
+    /// Known difference KD-RW7 of the documentation of `Rtcm3Encoder`: a week or a channel
+    /// so near the `i32` limits that the integer arithmetic of RTKLIB-EX overflows
+    /// (undefined there) keeps the low bits of the exact result, and does not panic in
+    /// debug. Expected values follow rtklib2's rule. By hand: `i32::MIN - 1024` is 2^31 -
+    /// 1024 modulo 2^32, and that modulo 4096 is 3072; `i32::MAX + 7` is `i32::MIN + 6`,
+    /// whose low 5 bits are 6. The field positions are bit indices of the frame.
     #[test]
     fn int_overflow_keeps_the_low_bits() {
         let mut galileo = record(System::Galileo, 7);
@@ -848,13 +849,15 @@ mod tests {
         );
     }
 
-    /// `ln` of 1020 is the bit 3 of the health (KD-RW8). The frame bytes start with 24 bits
-    /// of header, and the message bits count from its number: `Cn_a` is the message bit 24
-    /// and `ln` the message bit 230 (RTCM 10403 field order), so the bits 48 and 254 of the
-    /// frame. The `svh` 8 has `ln` 1 and `Cn_a` 0; RTKLIB-EX writes 0 and 0. The `svh` 4 has
-    /// `ln` 0 and `Cn_a` 1; RTKLIB-EX writes 1 and 1. A decoded frame has the same bits 0 to
-    /// 3 of `svh` and the same `M` 0 (bits 7 and 8 of `flags`); its `NT` 857 has the top 2
-    /// bits 1, which RTKLIB-EX reads as `M`.
+    /// Known difference KD-RW8 of the documentation of `Rtcm3Encoder`: `ln` of 1020 is the
+    /// bit 3 of the health. The frame bytes start with 24 bits of header, and the message
+    /// bits count from its number: `Cn_a` is the message bit 24 and `ln` the message bit 230
+    /// (field order of the decoder documentation), so the bits 48 and 254 of the frame. The
+    /// `svh` 8 has `ln` 1 and `Cn_a` 0; RTKLIB-EX writes 0 and 0. The `svh` 4 has `ln` 0 and
+    /// `Cn_a` 1; RTKLIB-EX writes 1 and 1. The bits come from the bytes of the frame by
+    /// hand. The decode of the same frame is a round trip through the decoder of this crate:
+    /// it proves only that encoder and decoder agree (bits 0 to 3 of `svh` and `M` 0 are
+    /// kept; the `NT` 857 has the top 2 bits 1, which RTKLIB-EX reads as `M`).
     #[test]
     fn ln_of_1020_is_bit_3_of_the_health() {
         const CN_A_BIT: usize = 48;
@@ -983,10 +986,10 @@ mod tests {
         assert_eq!(written(&mut encoder), vec![TYPE_1019]);
     }
 
-    /// A value that is NaN or does not fit the 32-bit integer is an error with the reason of
-    /// the value, and no frame (KD-RW7 of `Rtcm3Encoder`). RTKLIB-EX has no value there (the
-    /// cast is undefined). With `e = 1.0` the field is 1.0 / `P2_33`, about 2^33, above
-    /// `u32::MAX`.
+    /// Known difference KD-RW7 of the documentation of `Rtcm3Encoder`: a value that is NaN
+    /// or does not fit the 32-bit integer is an error with the reason of the value, and no
+    /// frame, where RTKLIB-EX casts with an undefined result. With `e = 1.0` the field is
+    /// 1.0 / `P2_33`, about 2^33, above `u32::MAX`. Expected values follow rtklib2's rule.
     #[test]
     fn value_not_finite_or_above_32_bits_is_an_error() {
         for e in [f64::NAN, 1.0] {
