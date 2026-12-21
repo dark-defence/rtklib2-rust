@@ -885,10 +885,10 @@ fn check_qzss_records(set: &LocalSet) -> Checked {
 /// message, in log order.
 ///
 /// SB0 are the premises of the pairing: SB0A the log has an epoch; SB0B no SBAS event is
-/// among the events before the first epoch (C takes the time of its receiver state for them;
-/// KD-UD1 of `ubx::decoder`); SB0C no TRK-SFRBX frame (C decodes SBAS from it too). SB1A and
-/// SB1B check the parser and the file against the record script; SB1C the records of
-/// `SbasNav` equal the parsed `S` records in number. SB2 each record
+/// among the events before the first epoch (C takes the time of its receiver state for
+/// them; see KD-UD1 of `ubx::decoder`); SB0C no TRK-SFRBX frame (C decodes SBAS from it
+/// too). SB1A and SB1B check the parser and the file against the record script; SB1C the
+/// records of `SbasNav` equal the parsed `S` records in number. SB2 each record
 /// (`convbin::assert_sbas_record`).
 #[test]
 #[ignore = "local data"]
