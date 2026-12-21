@@ -622,10 +622,11 @@ and stream server (9); NTRIP (5); Programs (5).
   1500 cycles, as for any rollover.
 - Effect: Only a phase whose fold result lies at or below the field edge changes.
   Real data reach it: read from the C and Rust sources and a model of the C fold (the C
-  program was not run). By that model, the stored public RINEX files
-  `testdata/rinex/07590920.05o` and `30400920.05o` (GSI stations, 2005, from the
-  RTKLIB test data; phase not aligned to the range) give 1266 of 1866 and 1461 of 2075
-  GPS phase fields beyond the edge. No stored frame of the tests holds such a value.
+  program was not run). The model counts the GPS L1 and L2 phase fields of a file that
+  have a C1 range and whose field by the C fold lies at or below the edge of the field.
+  The stored public RINEX files `testdata/rinex/07590920.05o` and `30400920.05o` (GSI
+  stations, 2005, from the RTKLIB test data; phase not aligned to the range) give 1268
+  of 1868 and 1461 of 2075 such fields. No stored frame of the tests holds such a value.
 
 ### KD-RC1
 

@@ -743,10 +743,12 @@ fn glonass_channel_lookup_filters_before_cap_and_history() {
             .all(|record| record.prn == 1 && record.fcn == Some(14) && record.phase != -524_288),
         "LG legacy affine wavelength accepts positive channel above 6"
     );
-    // Channel 7: frequencies 1605937500/1249062500 Hz, 373.35507515 units per cycle on
-    // the first band. The first phase word is -644105, below the field, so it gets one
-    // rollover: floor(-644105 + 1500 * 373.35507515 + 0.5) = -84072 (`KD-RW14` of
-    // `Rtcm3Encoder`). The second word -418661 fits and stays. Derived rule values.
+    // Channel 7: frequencies 1605937500/1249062500 Hz, about 373.35507515 units per
+    // cycle on the first band. The fold gives about -1725.1808 cycles, so the first
+    // phase word is floor(-1725.1808 * 373.35507515 + 0.5) = -644105, below the field.
+    // One rollover more gives about -225.1808 cycles and floor(-225.1808 * 373.35507515
+    // + 0.5) = -84072 (`KD-RW14` of `Rtcm3Encoder`). The second word -418661 fits and
+    // stays. Derived rule values.
     assert_eq!(
         (
             fields.records[0].phase,
