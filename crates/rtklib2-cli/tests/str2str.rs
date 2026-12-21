@@ -610,7 +610,8 @@ fn missing_input_file_is_a_start_error() {
 /// Known difference KD-SV1 of `rtklib2_stream::server`: an output that names the
 /// input file by another text is a start error before any open, so the input keeps
 /// its bytes; RTKLIB-EX empties it. The first two lines and the exit code are those
-/// of RTKLIB-EX.
+/// of RTKLIB-EX. The third line, the message of the stream, is printed by this program
+/// after the start error; RTKLIB-EX prints no message of the stream.
 #[test]
 fn output_naming_the_input_file_is_a_start_error() {
     let dir = TempDir::new("output_is_input");
@@ -1483,7 +1484,9 @@ fn ntripc_cli_journey() {
 // Exit code 2 for an invalid conversion setting is known difference KD-CL1 of
 // `../src/str2str.rs` with KD-CV1 of `rtklib2_formats::rtcm3`: rule of rtklib2. An
 // output whose text is the input file is refused with exit code 1 and the input
-// keeps its bytes, as in RTKLIB-EX (source, read). The files stay as they were.
+// keeps its bytes, as in RTKLIB-EX (source, read). The files stay as they were. The
+// message `output path error` is printed by this program after the start error;
+// RTKLIB-EX prints only `stream server start error` and no message of the stream.
 #[test]
 fn conversion_cli_preflight_keeps_files_and_safe_errors() {
     let dir = TempDir::new("convert-preflight");
