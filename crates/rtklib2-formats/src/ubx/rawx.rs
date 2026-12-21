@@ -545,7 +545,8 @@ impl RawxDecoder {
                 continue; // GLONASS 255 included
             };
             if system == System::Glonass && !self.glonass_channels.contains_key(&satellite) {
-                // The channel of the first measurement of the satellite is kept.
+                // Only the first channel of a satellite is stored; a `freqId` whose channel
+                // does not fit `i8` is ignored (K4).
                 if let Ok(channel) = i8::try_from(i16::from(m.freq_id) - GLONASS_FREQ_ID_OFFSET) {
                     self.glonass_channels.insert(satellite, channel);
                 }

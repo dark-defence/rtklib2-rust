@@ -11,8 +11,8 @@
 //! | --- | --- |
 //! | 0..60 | text `TIMETAG RTKLIB <program>`, zero filled |
 //! | 60..64 | start tick (`u32`) |
-//! | 64..68 | start time `time.time` (`u32`) |
-//! | 68..76 | start time `time.sec` (`f64`) |
+//! | 64..68 | start time, whole seconds since 1970 (`u32`) |
+//! | 68..76 | start time, fraction of a second (`f64`) |
 //! | 76.. | records: tick (`u32`), file position (`u32` or `u64`) |
 //!
 //! Takes and gives byte slices. Only `core` and `alloc`; no clock, no file.
@@ -25,10 +25,11 @@
 //!   C cuts it to 4 bytes.
 //! - KD-T3: [`decode_header`] needs 76 bytes and the 14 bytes `TIMETAG RTKLIB`; else
 //!   error. C on a failed read of the header sets the start tick 0 and goes on. The
-//!   converter of C checks 7 bytes and reads 68. Also `time.sec` not finite or not in
-//!   `0.0..=1.0` is an error (`Time::from_parts`). C takes any value.
+//!   converter of C checks 7 bytes and reads 68. Also a start time fraction that is
+//!   not finite or not in `0.0..=1.0` is an error (`Time::from_parts`). C takes any
+//!   value.
 //!
-//! `time.time` is written as `u32`, cut to 32 bits.
+//! The whole seconds of the start time are written as `u32`, cut to 32 bits.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -41,7 +42,8 @@ use crate::Error;
 /// RTKLIB-EX value.
 pub const HEADER_LEN: usize = 64;
 
-/// Bytes of the start time after the header block: `time.time` (4) and `time.sec` (8).
+/// Bytes of the start time after the header block: the whole seconds (4) and the
+/// fraction (8).
 const START_TIME_LEN: usize = 12;
 
 /// Length of the encoded header: header block and start time.
@@ -54,7 +56,7 @@ pub const FILE_TIME_HEADER_LEN: usize = HEADER_LEN + TIME_TIME_LEN;
 /// RTKLIB-EX value.
 const TICK_LEN: usize = 4;
 
-/// Bytes of `time.time` in the start time.
+/// Bytes of the whole seconds in the start time.
 /// RTKLIB-EX value.
 const TIME_TIME_LEN: usize = 4;
 
@@ -155,7 +157,7 @@ fn cut_text(text: &str, max: usize) -> &str {
 /// Encodes the header: 76 bytes.
 ///
 /// Text is `TIMETAG RTKLIB <program>`, cut to 59 bytes, zero filled up to byte 59.
-/// `time.time` is cut to 32 bits.
+/// The whole seconds of the start time are cut to 32 bits.
 pub fn encode_header(header: &TagHeader) -> [u8; ENCODED_HEADER_LEN] {
     let mut text = String::from(TEXT_PREFIX);
     text.push(' ');
@@ -164,7 +166,7 @@ pub fn encode_header(header: &TagHeader) -> [u8; ENCODED_HEADER_LEN] {
     let mut out = [0u8; ENCODED_HEADER_LEN];
     out[..text.len()].copy_from_slice(text.as_bytes());
     out[TEXT_LEN..HEADER_LEN].copy_from_slice(&header.start_tick.to_le_bytes());
-    // `time.time` is cut to 32 bits.
+    // The whole seconds are cut to 32 bits.
     let time_time = header.start.secs() as u32;
     let time_end = HEADER_LEN + TIME_TIME_LEN;
     out[HEADER_LEN..time_end].copy_from_slice(&time_time.to_le_bytes());
@@ -189,10 +191,10 @@ fn decode_start_time(bytes: &[u8], fraction: f64) -> Result<Time, Error> {
 
 /// Decodes the header from the first 76 bytes of a tag file.
 ///
-/// Errors (KD-T3): fewer than 76 bytes; text not starting with `TIMETAG RTKLIB`;
-/// `time.sec` not finite or not in `0.0..=1.0`. C goes on after a failed read of the
-/// header. Bytes after the first zero byte of the text and bytes after byte 76 are
-/// ignored. Invalid UTF-8 in the program text is replaced.
+/// Errors (KD-T3): fewer than 76 bytes; text not starting with `TIMETAG RTKLIB`; a
+/// start time fraction that is not finite or not in `0.0..=1.0`. C goes on after a
+/// failed read of the header. Bytes after the first zero byte of the text and bytes
+/// after byte 76 are ignored. Invalid UTF-8 in the program text is replaced.
 pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
     if bytes.len() < ENCODED_HEADER_LEN {
         return Err(Error::TimeTag {
@@ -312,7 +314,7 @@ mod tests {
         v.extend_from_slice(b"TIMETAG RTKLIB EX"); // 0..17
         v.extend_from_slice(&[0u8; 43]); // 17..60
         v.extend_from_slice(&[0x04, 0x03, 0x02, 0x01]); // start tick
-        v.extend_from_slice(&[0x00, 0xF1, 0x53, 0x65]); // time.time 0x6553F100
+        v.extend_from_slice(&[0x00, 0xF1, 0x53, 0x65]); // whole seconds 0x6553F100
         v.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xE0, 0x3F]); // 0.5 = 0x3FE0000000000000
         v
     }
@@ -387,7 +389,7 @@ mod tests {
 
     #[test]
     fn time_top_bit_is_kept() {
-        // `time.time` is a `u32`: bytes 64..68 = 0x80000000.
+        // The whole seconds are a `u32`: bytes 64..68 = 0x80000000.
         let mut bytes = c_header_bytes();
         bytes[64..68].copy_from_slice(&[0x00, 0x00, 0x00, 0x80]);
         let header = decode_header(&bytes).unwrap();

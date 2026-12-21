@@ -40,7 +40,7 @@
 //!   which uses floor division (a negative week and a time of week in `0..604800`,
 //!   known difference K4). C divides toward zero: for a time less than one week before
 //!   the GPS start it prints week 0 with a negative time of week (the whole seconds
-//!   are negative and the fraction `t.sec`, below 1, is added after them, so the sum
+//!   are negative and the fraction of the second, below 1, is added after them, so the sum
 //!   stays below 0), for an earlier time a negative week with a time of week from
 //!   -604800 (not included) to below 1.
 //! - A time whose week does not fit `i32` (known difference K12): [`Time::to_gps_week`]
