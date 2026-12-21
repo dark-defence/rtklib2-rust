@@ -3,11 +3,7 @@
 //!
 //! Source of the expected values: `testdata/reference/spp_gps_0759.pos` (the solution
 //! lines) and `testdata/reference/spp_gps_0759_trace.txt` (the `gdop error` lines). The
-//! C call chain that gives them is `procpos` and `inputobs` (`src/postpos.c`), `rtkpos`
-//! (`src/rtkpos.c:2346`), `pntpos` (`src/pntpos.c:646`) with `satposs`
-//! (`src/ephemeris.c:781`), `estpos` (`src/pntpos.c:401`), `rescode` (`:277`) and
-//! `valsol` (`:371`), and `outsols` (`src/solution.c:1725`) with `outpos`. The run is
-//! `rnx2rtkp -p 0 -sys G`, see `testdata/reference/commands.txt`.
+//! run is `rnx2rtkp -p 0 -sys G`, see `testdata/reference/commands.txt`.
 
 mod common;
 mod convbin;
@@ -114,8 +110,8 @@ fn reference_run_agrees_with_the_c_program() {
 // (`testdata/reference/spp_gps_0759_trace.txt`) and the C position of line 1 of
 // `testdata/reference/spp_gps_0759.pos`; the test `g03_is_below_the_mask_in_the_c_data`
 // computes the elevations (G03 about 9.7 degrees, the next lowest about 16.2 degrees).
-// The tests with changed inputs compare the engine with itself; each test says which C
-// line defines the rule.
+// The tests with changed inputs compare the engine with itself; each test says which
+// rule of C defines the result.
 
 /// The satellite of the first epoch that is below the elevation mask.
 const MASKED_PRN: u8 = 3;
@@ -177,12 +173,12 @@ fn gps_delay_of(group_delay: GroupDelay) -> f64 {
     }
 }
 
-/// C `gettgd` (`src/pntpos.c:78-94`, called by `prange`, `src/pntpos.c:165`) takes the
-/// TGD of the first record of the satellite in the whole sorted list, not of the record
-/// that `seleph` chose. The engine does the same (`SatState::group_delay`). A record of
-/// G11 one day earlier with another TGD sorts first in the list (`uniqeph` sorts by
-/// `ttr`, `src/rtkcmn.c:2972`) but is not selected for the epoch. The C result is worked
-/// out here by giving the selected record the TGD that C would take.
+/// C takes the TGD of the first record of the satellite in the whole sorted list, not
+/// of the record that the selection chose. The engine does the same
+/// (`SatState::group_delay`). A record of G11 one day earlier with another TGD sorts
+/// first in the list (the list is sorted by `ttr`) but is not selected for the epoch.
+/// The C result is worked out here by giving the selected record the TGD that C would
+/// take.
 #[test]
 fn group_delay_comes_from_the_first_record() {
     let epochs = spp_gps_0759_epochs();
@@ -276,8 +272,7 @@ fn group_delay_comes_from_the_first_record() {
     );
 }
 
-/// An empty epoch gives `NoObservations` (C: `n<=0`,
-/// `src/pntpos.c:659`).
+/// An empty epoch gives `NoObservations` (C: no observations).
 #[test]
 fn empty_epoch_gives_no_observations() {
     let epochs = spp_gps_0759_epochs();
@@ -289,12 +284,11 @@ fn empty_epoch_gives_no_observations() {
     );
 }
 
-/// Three usable satellites give `TooFewSatellites { used: 3 }` (C: `nv<NX`,
-/// `src/pntpos.c:421`, with the constraint rows of `rescode` that add 5 to the 3 used
-/// satellites: 8 rows are fewer than 9 states). The fourth satellite is in the epoch,
-/// so its presence would change the result: it is below the mask (G03), or unhealthy
-/// (a record with `svh` 1: `satexclude`, `src/rtkcmn.c:548`), or its pseudorange is 0
-/// (`src/pntpos.c:123`).
+/// Three usable satellites give `TooFewSatellites { used: 3 }` (C: fewer rows than
+/// states, with the constraint rows that add 5 to the 3 used satellites: 8 rows are
+/// fewer than 9 states). The fourth satellite is in the epoch, so its presence would
+/// change the result: it is below the mask (G03), or unhealthy (a record with `svh` 1),
+/// or its pseudorange is 0.
 #[test]
 fn three_usable_satellites_are_too_few() {
     let epochs = spp_gps_0759_epochs();
@@ -309,8 +303,8 @@ fn three_usable_satellites_are_too_few() {
         Err(Error::TooFewSatellites { .. })
     ));
     // G03 is below the mask at the solution but not at the start (0, 0, 0), where the
-    // elevation of every satellite is PI/2 (`satazel`, `src/rtkcmn.c:3620`); the
-    // count of the later iteration decides, so it is not 4.
+    // elevation of every satellite is PI/2; the count of the later iteration decides,
+    // so it is not 4.
     let masked = only(epoch, &[8, 11, 19, MASKED_PRN]);
     assert_eq!(masked.satellites.len(), 4);
     assert!(matches!(
@@ -338,10 +332,11 @@ fn three_usable_satellites_are_too_few() {
     assert_eq!(solve_first(&zero, &nav), too_few);
 }
 
-/// A Galileo satellite in the epoch changes nothing (C: `navsys` removes it before `pntpos`;
-/// the options are the `-sys G` of the stored run `spp_gps_0759`). It stands at the start,
-/// in the middle and at the end, with the PRN of a used GPS satellite (so a test of the PRN
-/// alone would see a duplicate) and with the PRN of the satellite next to it.
+/// A Galileo satellite in the epoch changes nothing (C: the system filter removes it
+/// before the positioning; the options are the `-sys G` of the stored run
+/// `spp_gps_0759`). It stands at the start, in the middle and at the end, with the PRN
+/// of a used GPS satellite (so a test of the PRN alone would see a duplicate) and with
+/// the PRN of the satellite next to it.
 #[test]
 fn a_galileo_satellite_changes_nothing() {
     let epochs = spp_gps_0759_epochs();
@@ -379,9 +374,9 @@ fn a_galileo_satellite_changes_nothing() {
     assert_eq!(solve_gps_only(&galileo_only), Err(Error::NoObservations));
 }
 
-/// A GPS record without a signal, or without a pseudorange, is not used (C:
-/// `satposs` finds no pseudorange, `src/ephemeris.c:797-801`, and `rescode` skips it).
-/// It stands before, between and after the used satellites.
+/// A GPS record without a signal, or without a pseudorange, is not used (C: the
+/// satellite state step finds no pseudorange, and the residual step skips it). It
+/// stands before, between and after the used satellites.
 #[test]
 fn a_record_without_pseudorange_changes_nothing() {
     let epochs = spp_gps_0759_epochs();
@@ -403,9 +398,8 @@ fn a_record_without_pseudorange_changes_nothing() {
     }
 }
 
-/// C `rescode` (`src/pntpos.c:300-305`): a record whose successor has the same
-/// satellite is skipped together with its successor; two records that do not stand
-/// side by side are both used.
+/// C rule: a record whose successor has the same satellite is skipped together with its
+/// successor; two records that do not stand side by side are both used.
 #[test]
 fn duplicate_records_follow_rescode() {
     let epochs = spp_gps_0759_epochs();
@@ -462,11 +456,10 @@ fn not_finite_pseudorange_gives_an_error() {
     assert!(first.is_ok() && second.is_ok());
 }
 
-/// C `estpos` starts at `sol->rr`, the position of the last converged epoch
-/// (`src/pntpos.c:413`), and sets it before `valsol` (`:450`). An epoch with a bad
-/// geometry (the last epoch, GDOP 47.5) moves the start of the next solution: the
-/// solution of the first epoch after it is not bit for bit the one of a new solver, but
-/// stays within the position bound of it.
+/// C starts the solve at the position of the last converged epoch, and sets it before
+/// the solution check. An epoch with a bad geometry (the last epoch, GDOP 47.5) moves
+/// the start of the next solution: the solution of the first epoch after it is not bit
+/// for bit the one of a new solver, but stays within the position bound of it.
 #[test]
 fn the_position_of_a_bad_geometry_epoch_is_the_next_start() {
     let epochs = spp_gps_0759_epochs();
@@ -529,9 +522,9 @@ fn g03_is_below_the_mask_in_the_c_data() {
     assert_eq!(below, vec![MASKED_PRN]);
 }
 
-/// A pseudorange of NaN or infinity does not move the start of the next epoch: C sets the
-/// start only at convergence (`src/pntpos.c:450`), and an epoch with such a value does not
-/// converge. After the error the same epoch gives the result of a new solver, bit for bit.
+/// A pseudorange of NaN or infinity does not move the start of the next epoch: C sets
+/// the start only at convergence, and an epoch with such a value does not converge.
+/// After the error the same epoch gives the result of a new solver, bit for bit.
 #[test]
 fn a_pseudorange_that_is_not_finite_does_not_move_the_start() {
     let epochs = spp_gps_0759_epochs();
@@ -546,8 +539,8 @@ fn a_pseudorange_that_is_not_finite_does_not_move_the_start() {
 }
 
 /// With RAIM the epoch with a pseudorange that is not finite gives the solution of the
-/// trial without that record (C `raim_fde`, `src/pntpos.c:471-547`): the trials that keep
-/// the record fail, the trial without it starts at (0, 0, 0) like a new solver.
+/// trial without that record (the RAIM exclusion of C): the trials that keep the record
+/// fail, the trial without it starts at (0, 0, 0) like a new solver.
 #[test]
 fn raim_drops_a_pseudorange_that_is_not_finite() {
     let epochs = spp_gps_0759_epochs();
