@@ -76,10 +76,10 @@ pub(super) enum VelocityWriter {
     Filter,
 }
 
-/// The fields of the solution of the engine that the float engine writes or reads.
-/// `None` for `time` is the time 0 of the start, and `None` for `status` is no solution. The
-/// covariances are `f64` (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single precision.
-/// The age is `f32`.
+/// The fields of the solution of the engine that the float engine writes or reads. `None` for
+/// `time` is the time 0 of the start, and `None` for `status` is no solution. The covariances
+/// are `f64` (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single
+/// precision. The age is `f32`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SolutionCopy {
     /// The time.
@@ -902,9 +902,9 @@ mod tests {
 
     /// Each off-diagonal element of the position and velocity blocks is read from the row and
     /// column (`P[i+j*nx]` is row i, column j). The matrix has `P(i, j) = 100 + 10 * i + j`,
-    /// so `P(i, j) != P(j, i)`. Expected values from the index rule of RTKLIB-EX (source read), written by hand:
-    /// position `xy` = P(1,0) = 110, `yz` = P(1,2) = 112, `zx` = P(2,0) = 120; velocity `xy`
-    /// = P(4,3) = 143, `yz` = P(5,4) = 154, `zx` = P(5,3) = 153.
+    /// so `P(i, j) != P(j, i)`. Expected values from the index rule of RTKLIB-EX (source
+    /// read), written by hand: position `xy` = P(1,0) = 110, `yz` = P(1,2) = 112, `zx` =
+    /// P(2,0) = 120; velocity `xy` = P(4,3) = 143, `yz` = P(5,4) = 154, `zx` = P(5,3) = 153.
     #[test]
     fn the_covariance_blocks_read_the_elements_of_c() {
         let mut states = States::new();

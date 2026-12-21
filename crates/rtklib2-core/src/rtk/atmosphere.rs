@@ -49,19 +49,19 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// The time update of the ionosphere states. `tt` is the time since the last epoch (s),
 /// `baseline` the baseline length (m) and `satellites` the common satellites.
 ///
-/// First, a held state whose satellite has the outage counter above 120 on slot 0 and, with 2
-/// or more state frequencies, on slot 1 too gets the value 0.0 and keeps its variance.
+/// First, a held state whose satellite has the outage counter above 120 on slot 0 and, with
+/// 2 or more state frequencies, on slot 1 too gets the value 0.0 and keeps its variance.
 /// This is known difference KD-RK14 of the module documentation of `rtklib2_core::rtk`: C
 /// reads both counters also with 1 frequency, where the second stays 0, so it never resets.
 /// Then for each common satellite: a state with the value 0.0 is started with 1E-6 and the
 /// variance `(ionosphere_std*baseline/1E4)^2`, else the process noise
-/// `(ionosphere_noise*baseline/1E4*cos(el))^2*|tt|`
-/// is added to its variance. Known difference KD-RK15 of the module documentation
-/// of `rtklib2_core::rtk`: with a baseline length of 0.0 no state is started. `el` is the
-/// elevation of the single point position of the satellite (the rover one: the base
-/// elevation differs by at most about the baseline length over the earth radius plus the
-/// baseline length over the satellite range, 6.9e-4 rad at 3.3 km, which changes the factor
-/// by less than 2e-4 of its value at 15 degrees), 0.0 when it has none.
+/// `(ionosphere_noise*baseline/1E4*cos(el))^2*|tt|` is added to its variance. Known
+/// difference KD-RK15 of the module documentation of `rtklib2_core::rtk`: with a baseline
+/// length of 0.0 no state is started. `el` is the elevation of the single point position of
+/// the satellite (the rover one: the base elevation differs by at most about the baseline
+/// length over the earth radius plus the baseline length over the satellite range, 6.9e-4
+/// rad at 3.3 km, which changes the factor by less than 2e-4 of its value at 15 degrees),
+/// 0.0 when it has none.
 ///
 /// A state value of exactly 0.0 is the mark of a state that is not held (the filter leaves
 /// out such a state); a filter result of exactly 0.0 does not occur on real data, and the
@@ -614,8 +614,8 @@ pub(super) mod tests {
     }
 
     /// Two common satellites without a state start with 1E-6 and the square of
-    /// `ionosphere_std*baseline/1E4` (`ionosphere_std` is 0.03 by default); a held satellite that is not in the list keeps its value
-    /// and variance (no noise).
+    /// `ionosphere_std*baseline/1E4` (`ionosphere_std` is 0.03 by default); a held satellite
+    /// that is not in the list keeps its value and variance (no noise).
     #[test]
     fn udion_starts_the_state_of_each_common_satellite() {
         let mut states = States::new();
@@ -640,8 +640,8 @@ pub(super) mod tests {
     }
 
     /// A held state gets the square of `ionosphere_noise*baseline/1E4*cos(el)` times `|tt|`
-    /// (`ionosphere_noise` is 1e-3 by default) with `el` of the single point position of the satellite, 0.0 without one;
-    /// the values stay.
+    /// (`ionosphere_noise` is 1e-3 by default) with `el` of the single point position of the
+    /// satellite, 0.0 without one; the values stay.
     #[test]
     fn udion_adds_the_noise_with_the_elevation_factor() {
         let mut states = States::new();
@@ -732,8 +732,8 @@ pub(super) mod tests {
     }
 
     /// With a baseline length of 0.0 no state starts (KD-RK15); the next call with a length
-    /// above 0 starts it with 1E-6 and the square of `ionosphere_std*baseline/1E4`: here 0.03 with
-    /// 1e4 m.
+    /// above 0 starts it with 1E-6 and the square of `ionosphere_std*baseline/1E4`: here
+    /// 0.03 with 1e4 m.
     #[test]
     fn udion_with_a_baseline_of_length_zero_starts_no_state() {
         let mut states = States::new();

@@ -521,9 +521,8 @@ impl Setup {
 
 /// The first call starts a bias per satellite and frequency with `cp - pr*freqi/CLIGHT`
 /// (cycles; `cp` and `pr` are the single differences of phase and pseudorange) and the
-/// variance `bias_std` squared; `lock`
-/// becomes `-min_lock`. A missing phase or pseudorange on either side, or a slot without
-/// a code, gives no bias.
+/// variance `bias_std` squared; `lock` becomes `-min_lock`. A missing phase or
+/// pseudorange on either side, or a slot without a code, gives no bias.
 #[test]
 fn a_new_bias_has_the_estimate_and_the_start_variance() {
     let mut s = Setup::new();
@@ -829,9 +828,9 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
 
 /// With `Estimate` the first call of `update_states` runs the position update, then the
 /// ionosphere update: the common satellite gets the value 1E-6 and the variance is the
-/// square of `ionosphere_std*bl/1E4`, `bl` being the norm of the position after the position update
-/// minus the base position; then the bias update. The keys are in the index order. With
-/// `Off` no ionosphere key is held.
+/// square of `ionosphere_std*bl/1E4`, `bl` being the norm of the position after the
+/// position update minus the base position; then the bias update. The keys are in the
+/// index order. With `Off` no ionosphere key is held.
 #[test]
 fn update_states_starts_the_ionosphere_only_with_an_estimate() {
     let (r1, b1) = pair(1);
@@ -970,11 +969,11 @@ fn update_biases_without_the_combination_keeps_the_option_values() {
 
 /// This is known difference KD-RK16 of the module documentation of `rtklib2_core::rtk`:
 /// in a call where the rover record of a satellite has no combination (slot 1 without a
-/// code and a pseudorange, as the RINEX reader of RTKLIB-EX gives a slot without a pseudorange), the
-/// noise of its held bias uses the length of the combination of its last record with one:
-/// `(1e-4 * length)^2 * 30` on the variance 4.0, with the closed form of the length for
-/// GPS L1/L2. A satellite that has had no combination holds no bias, and its variance
-/// gets the noise `1e-4 * 1e-4 * 30` of RTKLIB-EX.
+/// code and a pseudorange, as the RINEX reader of RTKLIB-EX gives a slot without a
+/// pseudorange), the noise of its held bias uses the length of the combination of its
+/// last record with one: `(1e-4 * length)^2 * 30` on the variance 4.0, with the closed
+/// form of the length for GPS L1/L2. A satellite that has had no combination holds no
+/// bias, and its variance gets the noise `1e-4 * 1e-4 * 30` of RTKLIB-EX.
 #[test]
 fn update_biases_keeps_the_cycle_length_for_a_record_without_the_combination() {
     let mut s = iono_free_setup(2);

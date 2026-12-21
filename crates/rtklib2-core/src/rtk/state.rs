@@ -123,9 +123,9 @@ impl States {
         self.values[i] = value;
     }
 
-    /// Sets the value to 0.0 without [`States::init`]: the value is 0.0 and only the variance stays
-    /// (the key is no more held, so not in [`States::filter_keys`]). Does nothing for a key
-    /// that is not held.
+    /// Sets the value to 0.0 without [`States::init`]: the value is 0.0 and only the
+    /// variance stays (the key is no more held, so not in [`States::filter_keys`]). Does
+    /// nothing for a key that is not held.
     pub(crate) fn set_zero(&mut self, key: StateKey) {
         if let Ok(i) = self.keys.binary_search(&key) {
             let variance = self.variance(key);
@@ -323,10 +323,10 @@ impl SatTrack {
 }
 
 /// The tracks of the satellites, made on first use. The bias update of RTKLIB-EX adds 1 to
-/// the outage counter of every satellite in each call and sets the lock count to minus the minimum lock
-/// count once the counter is above the maximum outage, so the counters of a satellite that
-/// never had a bias state follow from the number of calls; [`Tracks::track_mut`] makes a
-/// missing track so.
+/// the outage counter of every satellite in each call and sets the lock count to minus the
+/// minimum lock count once the counter is above the maximum outage, so the counters of a
+/// satellite that never had a bias state follow from the number of calls;
+/// [`Tracks::track_mut`] makes a missing track so.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Tracks {
     tracks: BTreeMap<Satellite, SatTrack>,
