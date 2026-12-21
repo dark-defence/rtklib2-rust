@@ -7,8 +7,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (3);
-Navigation data (14); Positioning (3); RTK (9); Solution and text formats (8); RINEX
-(10); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (21);
+Navigation data (14); Positioning (3); RTK (8); Solution and text formats (7); RINEX
+(12); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
 ## Reference and what "match" means
@@ -422,28 +422,6 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Events have no length limit.
 - Effect: A long event text is whole.
 
-### D14
-
-- Kind: design choice.
-- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`; also
-  `rtk/slip.rs` and `obs.rs`).
-- C place: `src/rtkpos.c`: function `detslp_ll`, lines 689-690, 698, 705, 715-716, 719;
-  function `udbias`, line 815.
-- C place: `src/rtkcmn.c`: function `setbitu`, lines 869-876.
-- C place: `src/rinex.c`: function `decode_obsdata`, line 834.
-- C place: `src/rtklib.h`: macros `LLI_BOCTRK`, `LLI_HALFA` and `LLI_HALFS`, lines
-  530-532.
-- C does: C uses the whole LLI byte of a decoder record, which can hold the bits 0x04,
-  0x40 and 0x80. In a forward run the slip value is that whole byte (line 698). C stores
-  the LLI of the epoch in the two top bits of the slip byte for the rover and in the
-  next two bits for the base (`setbitu`, lines 715-716; read back at lines 689-690).
-  Line 719 then ORs the whole slip value into the same byte, so the bits 0x40 and 0x80
-  land in the stored rover LLI. The clearing at line 815 (`&=0xFC`) clears only the bits
-  0 and 1 and leaves them.
-- rtklib2 does: Reads only the bits 0 and 1 of the LLI.
-- Effect: RINEX input is equal, because the C RINEX reader keeps only the bits 0 and 1.
-  A decoder record with the bits 0x40 or 0x80 can give other slip flags.
-
 ### D15
 
 - Kind: design choice.
@@ -585,19 +563,6 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: No wrapped or undefined week. `rnx2rtkp` always sets the program text, so the
   second case does not occur in C runs.
 
-### K4 (path keywords)
-
-- Kind: design choice.
-- Defined in: `rtklib2_formats::keywords` (file
-  `crates/rtklib2-formats/src/keywords.rs`).
-- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1687-1695.
-- C does: `time2gpst` divides toward zero. For a time before 1980-01-06 `%W` and `%D`
-  give a week toward zero and a negative day of week. This is the same C behavior as in
-  the row K4 (time).
-- rtklib2 does: Floors: a negative week and a day of week of 0 to 6. The header of the
-  solution file uses the same rule.
-- Effect: Only a time before the GPS start differs.
-
 ## RINEX
 
 ### KD-O1
@@ -721,6 +686,40 @@ Each row below is complete on its own, with the C place at the reference commit.
   2.995), with the RINEX 3 layout (`ver>2.99`, `ver>=3.0`).
 - rtklib2 does: Such a file gives `Error::UnsupportedVersion`.
 - Effect: A valid RINEX 4 file is refused, because its layout is not the RINEX 3 layout.
+
+### KD-NW3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_nav` (file
+  `crates/rtklib2-formats/src/rinex/write_nav.rs`).
+- C place: `src/rinex.c`: function `outnavf_n`, lines 2596-2601.
+- C place: `src/rinex.c`: function `outrnxnavb`, lines 2794-2810.
+- C does: `outnavf_n` prints a value with `%.0f` of a computed number, so a value that
+  is not finite is printed by the C library, with a text that depends on the system
+  (`nan` or `inf`).
+- rtklib2 does: Prints its own text and never panics.
+- Effect: The text of a non-finite value is not the C text. A non-finite value reaches
+  this writer only from a caller of the library: the decoders give none (rows K5 (UBX
+  RXM-RAWX) and KD-U6-6 on the page of fixed defects). Both programs then print a text
+  that is not a number; only the text differs. A time with a second that prints as 60
+  goes to the next minute (see the row KD-TX1).
+
+### KD-O8
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnx_glo_bias`,
+  line 2219; function `outrnxobsb`, lines 2559, 2565, 2568.
+- C does: A value that is NaN is printed by the C library as `nan` or `-nan`, depending
+  on the system. A second that prints as 60 prints as 60.0000000.
+- rtklib2 does: Prints `NaN`, as the writer of the `.pos` file does. A second that
+  prints as 60 goes to the next minute (see the row KD-TX1). An infinite observation
+  value becomes NaN after the modulo, as in C.
+- Effect: The text of NaN is fixed on every system. A non-finite value reaches this
+  writer only from a caller of the library: the decoders give none (rows K5 (UBX
+  RXM-RAWX) and KD-U6-6 on the page of fixed defects). Both programs then print a text
+  that is not a number; only the text differs.
 
 ## RTCM 3
 
@@ -2013,16 +2012,6 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The write count is the largest accepted prefix across clients, counted
   once per input block.
 - Effect: Healthy payload bytes stay unchanged.
-
-### KD-NC10
-
-- Kind: wider counter.
-- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
-- C place: `src/stream.c`: function `rspntrip_c`, line 1710.
-- C does: The reconnect interval after a source table answer (`tirecon*5/4`) is computed
-  in `int`, which overflows above 429496729 ms (about 5 days).
-- rtklib2 does: Computes the interval in exact integer milliseconds, up to `u64::MAX`.
-- Effect: No byte differs.
 
 ### KD-NC7
 

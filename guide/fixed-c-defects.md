@@ -28,9 +28,9 @@ How to read a row: "Defined in" is the place of the label in the Rust documentat
 text of the row is complete on its own. Unless a row says so, it makes no claim that the
 case happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (12);
-Solution and text formats (5); RINEX (7); RTCM 3 (14); UBX (11); Converter (5); Streams
-and stream server (9); NTRIP (4); Programs (5).
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
+Solution and text formats (5); RINEX (5); RTCM 3 (14); UBX (11); Converter (5); Streams
+and stream server (9); NTRIP (5); Programs (5).
 
 ## Time and coordinates
 
@@ -235,6 +235,34 @@ and stream server (9); NTRIP (4); Programs (5).
 - Effect: A NaN does not spread into the filter state. On data where every value is
   finite this adds no difference.
 
+### D14
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`; also
+  `rtk/slip.rs` and `obs.rs`).
+- C place: `src/rtkpos.c`: function `detslp_ll`, lines 689-690, 698, 705, 715-716, 719;
+  function `udbias`, line 815.
+- C place: `src/rtkcmn.c`: function `setbitu`, lines 869-876.
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, line 511.
+- C place: `src/rinex.c`: function `decode_obsdata`, line 834.
+- C place: `src/rtklib.h`: macros `LLI_BOCTRK`, `LLI_HALFA` and `LLI_HALFS`, lines
+  530-532.
+- C does: In a forward run `detslp_ll` takes the whole LLI byte of the decoder record as
+  the slip value (line 698). The same function keeps the LLI of the epoch in the two top
+  bits of the slip byte of the satellite for the rover, and in the next two bits for the
+  base (`setbitu`, lines 715-716; bit position 0 is the top bit of the byte; read back
+  at lines 689-690). Line 719 then ORs the whole slip value into that byte, so the flags
+  0x40 (half cycle added) and 0x80 (half cycle subtracted) of RTKLIB-EX land in the
+  stored rover LLI. The clearing at line 815 clears only the two low bits and leaves
+  them. A decoder record can carry 0x40: the u-blox decoder sets it (`src/rcv/ublox.c`,
+  line 511), as other receiver decoders of C do. No C decoder sets 0x80. The RINEX
+  reader keeps only the two low bits (`src/rinex.c`, line 834), so a RINEX file cannot
+  carry these flags.
+- rtklib2 does: Reads only the bits 0 and 1 of the LLI. The saved LLI is a separate
+  field.
+- Effect: RINEX input is equal. A decoder record with the flag 0x40 or 0x80 can give
+  other slip flags in C and does not in rtklib2. The case is seen in no real data.
+
 ## Solution and text formats
 
 ### KD-PS1
@@ -361,34 +389,6 @@ and stream server (9); NTRIP (4); Programs (5).
   other systems keep the tail of their old list.
 - rtklib2 does: The new list changes the types of every system.
 - Effect: No old type stays behind in a system other than GPS.
-
-### KD-NW3
-
-- Kind: output that breaks the cited standard or the format rule.
-- Defined in: `rtklib2_formats::rinex::write_nav` (file
-  `crates/rtklib2-formats/src/rinex/write_nav.rs`).
-- C place: `src/rinex.c`: function `outrnxnavb`, lines 2794-2810.
-- C does: A value that is not finite is printed by the C library, with a text that
-  depends on the system.
-- rtklib2 does: Prints its own text and never panics.
-- Effect: The text of a non-finite value is not the C text. A time with a second that
-  prints as 60 goes to the next minute (see the row KD-TX1). This page does not claim
-  that real data holds a non-finite value.
-
-### KD-O8
-
-- Kind: output that breaks the cited standard or the format rule.
-- Defined in: `rtklib2_formats::rinex::write_obs` (file
-  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
-- C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnx_glo_bias`,
-  line 2219; function `outrnxobsb`, lines 2559, 2565, 2568.
-- C does: A value that is NaN is printed by the C library as `nan` or `-nan`, depending
-  on the system. A second that prints as 60 prints as 60.0000000.
-- rtklib2 does: Prints `NaN`, as the writer of the `.pos` file does. A second that
-  prints as 60 goes to the next minute (see the row KD-TX1). An infinite observation
-  value becomes NaN after the modulo, as in C.
-- Effect: The text of NaN is fixed on every system. This page does not claim that real
-  data holds a non-finite value.
 
 ### K7
 
@@ -1030,6 +1030,24 @@ and stream server (9); NTRIP (4); Programs (5).
 - rtklib2 does: A CR, an LF or a NUL in the configured mountpoint or table text fails
   before bind. The error names the field only.
 - Effect: No broken reply.
+
+### KD-NC10
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `app/consapp/str2str/str2str.c`: function `main`, line 352.
+- C place: `src/stream.c`: variable `ticonnect`, line 273; function `strsetopt`, line
+  3118; function `opentcpcli`, line 1480; function `rspntrip_c`, lines 1694 and
+  1698-1710.
+- C does: `str2str -r` sets the reconnect interval with `atoi`. When a caster answers a
+  request that names a mountpoint with a source table, C multiplies the interval by 5/4
+  in `int` while it is above 300000 ms (line 1710), with no upper limit. The product
+  overflows an `int` above 429496729 ms. That is undefined. A user reaches it with `-r`
+  above 429496729 ms at the first such answer, or with `-r` above 300000 ms after about
+  33 such answers in a row (an answer that is `OK` sets the interval back to the value
+  of `-r`, line 1694).
+- rtklib2 does: Computes the interval in exact integer milliseconds, up to `u64::MAX`.
+- Effect: No overflow. No byte differs for an interval that fits an `int`.
 
 ## Programs
 
