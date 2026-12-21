@@ -198,7 +198,7 @@ fn a_change_of_the_half_cycle_bit_gives_a_slip() {
     rover.lli[0] = 2;
     let mut events = Vec::new();
     detect_loss_of_lock(track, &rover, 30.0, &options, &mut events);
-    // slip=LLI=2, then |1; the saved LLI 2 is at the bits 7-6 (0x80)
+    // the slip value is the LLI 2, then |1; the saved LLI 2 is at the bits 7-6 (0x80)
     assert_eq!(track.slip[0], 0x80 | 0x03);
     assert!(!track.half[0]);
     assert_eq!(
