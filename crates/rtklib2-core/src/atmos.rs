@@ -410,9 +410,8 @@ fn mapf(el: f64, a: f64, b: f64, c: f64) -> f64 {
 /// RTKLIB-EX.
 ///
 /// Input that is not finite: a height of `+inf` or `-inf` gives `(0.0, 0.0)` (guard). A
-/// NaN height gives a NaN dry value (the height correction) and a finite wet value;
-/// an elevation of NaN or `+inf` gives NaN for both values. The
-/// function does not panic.
+/// NaN height gives a NaN dry value (the height correction) and a finite wet value; an
+/// elevation of NaN or `+inf` gives NaN for both values. The function does not panic.
 pub fn niell_mapping(time: Time, pos: &Geodetic, elevation: f64) -> (f64, f64) {
     let pos = pos.as_array();
     if pos[2] < NMF_MIN_HEIGHT || NMF_MAX_HEIGHT < pos[2] {
@@ -454,10 +453,11 @@ pub fn niell_mapping(time: Time, pos: &Geodetic, elevation: f64) -> (f64, f64) {
 ///
 /// `pos` is the receiver position `[latitude (rad), longitude (rad), height (m)]` and
 /// `elevation` the elevation of the satellite (rad). At the height `HION` or above the
-/// factor is 1.0; else `1.0/cos(asin((RE_WGS84+h)/(RE_WGS84+HION)*sin(PI/2.0-el)))`
-/// in this order. Input that is not finite: a height of `+inf` gives 1.0 for any
-/// elevation (guard). A height of NaN (the comparison with NaN is false) or `-inf`, or, below `HION`, an elevation of NaN, `+inf` or `-inf`, gives NaN. The function
-/// does not panic.
+/// factor is 1.0; else `1.0/cos(asin((RE_WGS84+h)/(RE_WGS84+HION)*sin(PI/2.0-el)))` in
+/// this order. Input that is not finite: a height of `+inf` gives 1.0 for any elevation
+/// (guard). A height of NaN (the comparison with NaN is false) or `-inf`, or, below
+/// `HION`, an elevation of NaN, `+inf` or `-inf`, gives NaN. The function does not
+/// panic.
 pub fn ionospheric_mapping(pos: &Geodetic, elevation: f64) -> f64 {
     let pos = pos.as_array();
     if pos[2] >= HION {
@@ -746,7 +746,8 @@ mod tests {
         );
     }
 
-    /// 0 for height -101 m, 10001 m and elevation 0. The limits are `height < -100`, `height > 1E4`, `elevation <= 0`.
+    /// 0 for height -101 m, 10001 m and elevation 0. The limits are `height < -100`,
+    /// `height > 1E4`, `elevation <= 0`.
     #[test]
     fn saastamoinen_guards() {
         let lat_lon = [35.0 * D2R, 140.0 * D2R];
