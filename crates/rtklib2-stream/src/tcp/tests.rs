@@ -61,9 +61,8 @@ fn read_until_message(server: &mut TcpServerStream, text: &str) -> bool {
 }
 
 // Instants are made from one `Instant::now()` plus offsets, so no test depends on
-// the speed of the runner. Expected values are the comparisons of C `consock`
-// lines 1438-1441 and `waittcpcli` lines 1505-1506 (`>` strict for inactivity,
-// "not under the interval" for the reconnect wait).
+// the speed of the runner. Expected values are the comparisons of RTKLIB-EX (source,
+// read): `>` strict for inactivity, "not under the interval" for the reconnect wait.
 #[test]
 fn reconnect_first_try_at_once() {
     let reconnect = Reconnect::new(&StreamOptions::default());
@@ -72,7 +71,7 @@ fn reconnect_first_try_at_once() {
 
 #[test]
 fn interval_grows_only_above_300000_ms_and_resets() {
-    // C `src/stream.c` line 1710: `if (tirecon>300000) tirecon=tirecon*5/4`, int ms.
+    // RTKLIB-EX grows an interval above 300000 ms to 5/4 of it, in integer ms.
     let options = StreamOptions {
         reconnect: Duration::from_millis(300_000),
         ..StreamOptions::default()
@@ -113,6 +112,8 @@ fn reconnect_waits_interval_after_disconnect_and_name_error() {
     }
 }
 
+// The compare is strict and only bytes that moved renew the time, as in RTKLIB-EX
+// (source, read).
 #[test]
 fn reconnect_inactivity_is_strict_and_counts_moved_bytes() {
     let ms = Duration::from_millis;
@@ -136,6 +137,7 @@ fn reconnect_inactivity_is_strict_and_counts_moved_bytes() {
     assert!(none.inactive(t + ms(301)));
 }
 
+// No timeout means no inactivity limit, as in RTKLIB-EX (source, read).
 #[test]
 fn reconnect_without_timeout_is_never_inactive() {
     let options = StreamOptions {
@@ -150,7 +152,8 @@ fn reconnect_without_timeout_is_never_inactive() {
 
 #[test]
 fn name_error_waits_the_options_value_after_growth() {
-    // C `gentcp` line 1207 (`tcon=ticonnect`), `discontcp` line 1225, line 1710.
+    // After a failed name lookup the wait is the options value; after a disconnect
+    // it is the interval (RTKLIB-EX source, read).
     let options = StreamOptions {
         reconnect: Duration::from_millis(400_000),
         ..StreamOptions::default()
@@ -169,7 +172,9 @@ fn name_error_waits_the_options_value_after_growth() {
 
 // A failed name lookup (KD-TC9 of `crate::tcp`). A NUL byte in the host makes std
 // refuse the name before any name query (read from the std source), so no network
-// is used; the first assert makes a change of std visible.
+// is used; the first assert makes a change of std visible. The state `Waiting` after
+// the failed lookup is known difference KD-TC8 of `crate::tcp`: RTKLIB-EX keeps the
+// state 0 while the lookup fails.
 #[test]
 fn name_error_waits_the_interval_and_says_why() {
     const HOST: &str = "bad\0name";
@@ -190,7 +195,7 @@ fn name_error_waits_the_interval_and_says_why() {
     assert!(!client.reconnect.may_connect(Instant::now()));
 }
 
-// C: 0 is no inactivity timeout (`toinact>0`, `waittcpcli` line 1505).
+// A timeout of 0 is no inactivity timeout, as in RTKLIB-EX (source, read).
 #[test]
 fn zero_timeout_is_no_timeout() {
     let options = StreamOptions {
@@ -208,13 +213,15 @@ fn zero_timeout_is_no_timeout() {
     assert!(!reconnect.inactive(t + Duration::from_secs(3_600)));
 }
 
-// Source: C binds `INADDR_ANY`, the address `0.0.0.0:<port>` (`gentcp` lines
-// 1169-1171).
+// Source: RTKLIB-EX binds every address, `0.0.0.0:<port>`, when the stream text has
+// no host (source, read).
 #[test]
 fn server_address_is_any_address() {
     assert_eq!(server_address(5000).to_string(), "0.0.0.0:5000");
 }
 
+// A failed bind gives `Error::Open` with the address text: rule of this crate, from
+// the documentation of `TcpServerStream::bind`.
 #[test]
 fn bind_error_is_open_error_with_the_address() {
     let (server, address) = new_server();
@@ -225,8 +232,10 @@ fn bind_error_is_open_error_with_the_address() {
     drop(server);
 }
 
-// A read with no client takes at least the poll time (a sleep is never shorter, so a
-// slow runner cannot fail it). Also: state and message with no client.
+// A read with no client takes at least the poll time (a sleep is never shorter, so
+// a slow runner cannot fail it). Also: state and message with no client. The state
+// `Waiting` and the text `waiting...` with no client are those of RTKLIB-EX
+// (source, read).
 #[test]
 fn read_without_client_waits_poll_time() {
     with_limit(|| {
@@ -241,6 +250,8 @@ fn read_without_client_waits_poll_time() {
 }
 
 // Messages of the server, and the bytes of a client, read in order.
+// The texts are those of RTKLIB-EX (source, read): the address of one client, `<n>
+// clients` and `waiting...`.
 #[test]
 fn clients_messages_and_bytes_in_order() {
     with_limit(|| {
@@ -268,8 +279,8 @@ fn clients_messages_and_bytes_in_order() {
 }
 
 // Selection rule: the first client in slot order with data wins, not the first that
-// sent. B (slot 1) sends before A (slot 0); a wrong rule returns B first (C
-// `readtcpsvr` lines 1346-1361).
+// sent. B (slot 1) sends before A (slot 0); a wrong rule returns B first. Source:
+// RTKLIB-EX source, read.
 #[test]
 fn read_takes_first_slot_with_data() {
     with_limit(|| {
@@ -326,9 +337,10 @@ fn thirty_third_client_waits_for_a_free_slot() {
     });
 }
 
-// The accepted socket has TCP_NODELAY (C `setsock` line 1037). The accepted
-// socket is also in no-wait mode: a read with no data gives `Ok(0)`, it does not
-// block (the macOS accepted socket keeps the listener mode, Linux does not).
+// The accepted socket has TCP_NODELAY, as RTKLIB-EX sets it (source, read). The
+// accepted socket is also in no-wait mode: a read with no data gives `Ok(0)`, it
+// does not block (the macOS accepted socket keeps the listener mode, Linux does
+// not).
 #[test]
 fn accepted_socket_has_nodelay_and_no_wait() {
     with_limit(|| {
@@ -451,7 +463,9 @@ fn kind_of<T: std::fmt::Debug>(result: Result<T, Error>) -> ErrorKind {
     }
 }
 
-// Rule of the `write_before` doc; no C value (C does not wait).
+// Rule of the `write_before` doc: each write gets at most `WRITE_CHUNK` bytes. No
+// RTKLIB-EX value: RTKLIB-EX hands a block to the socket in one call. Known
+// difference KD-NC7 of the module documentation of `crate::ntrip`.
 #[test]
 fn write_before_hands_at_most_one_chunk_per_write() {
     let mut socket = FakeSocket::new(Vec::new(), Duration::ZERO);
@@ -463,6 +477,8 @@ fn write_before_hands_at_most_one_chunk_per_write() {
 
 // One deadline for the whole call: a loop with no deadline check, or a fresh
 // timeout for each write, would write all 20 chunks and give `Ok`.
+// Known difference KD-TC4 of the module documentation of `crate::tcp`: the deadline
+// follows the rule of rtklib2; RTKLIB-EX waits with no limit.
 #[test]
 fn write_before_checks_the_deadline_between_writes() {
     const LIMIT: Duration = Duration::from_millis(100);
@@ -488,6 +504,8 @@ fn write_before_checks_the_deadline_between_writes() {
     assert!(elapsed < LIMIT + WAIT_LIMIT, "{elapsed:?}");
 }
 
+// Known difference KD-TC4 of the module documentation of `crate::tcp`: the timeout
+// error and its text are the rule of rtklib2; RTKLIB-EX has no such error.
 #[test]
 fn write_before_maps_write_errors() {
     let run = |script: Vec<std::io::Result<usize>>| {
@@ -497,7 +515,8 @@ fn write_before_maps_write_errors() {
         (result, socket.writes.len())
     };
     let error = |kind| Err(std::io::Error::from(kind));
-    // An interrupted write is tried again.
+    // Known difference KD-TC10 of the module documentation of `crate::tcp`: rtklib2
+    // tries an interrupted write again; RTKLIB-EX returns the error.
     let (result, writes) = run(vec![error(ErrorKind::Interrupted)]);
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(writes, 2);
@@ -513,7 +532,9 @@ fn write_before_maps_write_errors() {
     assert_eq!(kind_of(reset), ErrorKind::ConnectionReset);
 }
 
-// Hand-made cases of the rules of `connect_first`; no C value (C takes one address).
+// Hand-made cases of the rules of `connect_first`; no RTKLIB-EX value (RTKLIB-EX
+// takes one address and connects without wait): known differences KD-TC6 and KD-TC2
+// of the module documentation of `crate::tcp`.
 #[test]
 fn connect_first_with_no_address_or_no_time() {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -548,8 +569,9 @@ fn lookup_and_connect_first_reach_a_listener() {
     });
 }
 
-// No C value: C `send_nb` does not wait (lines 1126-1147); the rest-with-wait rule
-// is KD-TC4 of `crate::tcp`.
+// No RTKLIB-EX value: RTKLIB-EX writes a block to a server client in one blocking
+// send with no limit; the rest-with-wait rule is KD-TC4 of the module documentation
+// of `crate::tcp`.
 const BLOCK: [u8; 10] = [0; 10];
 const TIMEOUT_10_S: Duration = Duration::from_secs(10);
 
@@ -559,6 +581,9 @@ fn block_run(script: Vec<std::io::Result<usize>>) -> (Result<usize, Error>, Fake
     (result, socket)
 }
 
+// Every case here gives the result of RTKLIB-EX (a block taken whole, or nothing
+// taken); KD-TC4 of the module documentation of `crate::tcp` applies only when a
+// part is taken.
 #[test]
 fn send_block_all_taken_or_nothing_taken() {
     // All taken, one write, no mode change.
@@ -580,6 +605,9 @@ fn send_block_all_taken_or_nothing_taken() {
     assert!(socket.writes.is_empty());
 }
 
+// Known difference KD-TC4 of the module documentation of `crate::tcp`: the rest goes
+// out with a wait of at most the timeout, then a timeout error; RTKLIB-EX waits in
+// its blocking send with no limit.
 #[test]
 fn send_block_part_taken_writes_the_rest_with_wait() {
     // 3 bytes taken, then the rest: writes [10, 7], waiting mode only inside.
@@ -595,8 +623,10 @@ fn send_block_part_taken_writes_the_rest_with_wait() {
     assert_eq!(socket.modes, [false, true]);
 }
 
-// The slot loop of `TcpServerStream::write`. C `writetcpsvr` lines
-// 1373-1388 and `send_nb` lines 1136-1138.
+// The slot loop of `TcpServerStream::write`. A client with a full socket stays and
+// nothing is closed for it (RTKLIB-EX source, read). Known difference KD-TC4
+// of the module documentation of `crate::tcp`: the client that took a part of the
+// block and then waits past the timeout is closed here; RTKLIB-EX waits for it.
 #[test]
 fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
     let client = |script: Vec<std::io::Result<usize>>| {
@@ -624,7 +654,9 @@ fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
     assert!(slots[0].is_some());
 }
 
-// One write of `send_nowait`.
+// One write of `send_nowait`. Known difference KD-TC10 of the module documentation
+// of `crate::tcp`: rtklib2 tries an interrupted write again; RTKLIB-EX returns the
+// error (source, read). The other cases are those of RTKLIB-EX.
 #[test]
 fn send_nowait_maps_one_write() {
     let run = |script: Vec<std::io::Result<usize>>| {
@@ -635,7 +667,7 @@ fn send_nowait_maps_one_write() {
     let (result, socket) = run(vec![Err(ErrorKind::WouldBlock.into())]);
     assert_eq!(result.expect("none"), 0);
     assert_eq!(socket.modes, [true, false]);
-    // C `writetcpcli` lines 1548-1558: 0 keeps the connection.
+    // A write of 0 keeps the connection (RTKLIB-EX source, read).
     let (result, _) = run(vec![Ok(0)]);
     assert_eq!(result.expect("zero"), 0);
     let (result, socket) = run(vec![Err(ErrorKind::Interrupted.into())]);
@@ -649,6 +681,11 @@ fn send_nowait_maps_one_write() {
     assert_eq!(socket.modes, [true, false]);
 }
 
+// The error kinds of a block write. A reset is an error of that kind, as in
+// RTKLIB-EX. Known difference KD-TC10 of the module documentation of `crate::tcp`:
+// a socket that takes 0 bytes gives `WriteZero` and the client is closed; RTKLIB-EX
+// returns 0 and keeps the client. rtklib2 tries an interrupted write again;
+// RTKLIB-EX returns the error.
 #[test]
 fn send_block_errors() {
     // A reset is an error of that kind.
@@ -657,7 +694,8 @@ fn send_block_errors() {
     // A socket that takes 0 bytes.
     let (result, _) = block_run(vec![Ok(0)]);
     assert_eq!(kind_of(result), ErrorKind::WriteZero);
-    // An interrupted write is written again.
+    // Known difference KD-TC10: rtklib2 tries an interrupted write again; RTKLIB-EX
+    // returns the error.
     let (result, socket) = block_run(vec![Err(ErrorKind::Interrupted.into())]);
     assert_eq!(result.expect("all"), 10);
     assert_eq!(socket.writes, [10, 10]);
@@ -674,7 +712,8 @@ fn send_block_too_large_timeout_keeps_no_wait_mode() {
     assert_eq!(socket.writes, [10]);
 }
 
-// The write error is given back even when the restore of the mode fails too.
+// The write error is given back even when the restore of the mode fails too. Known
+// difference KD-TC4 of the module documentation of `crate::tcp`: rule of rtklib2.
 #[test]
 fn send_block_gives_the_write_error_before_the_restore_error() {
     let mut socket = FakeSocket::new(
@@ -704,9 +743,10 @@ fn send_block_gives_the_write_error_before_the_restore_error() {
 /// give back the asked 10 ms (seen in CI).
 const LONGEST_KERNEL_TICK: Duration = Duration::from_millis(10);
 
-// The client socket has TCP_NODELAY (C `setsock` line 1037) and the poll time as
-// its read timeout, which the kernel may round up by up to one tick. Connecting to
-// a listener that never accepts is enough: the connection waits in its queue.
+// The client socket has TCP_NODELAY, as RTKLIB-EX sets it (source, read), and the
+// poll time as its read timeout, which the kernel may round up by up to one tick.
+// Connecting to a listener that never accepts is enough: the connection waits in
+// its queue.
 #[test]
 fn client_socket_has_nodelay_and_the_poll_read_timeout() {
     with_limit(|| {

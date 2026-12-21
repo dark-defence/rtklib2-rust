@@ -5,6 +5,16 @@
 //! modules of `rtklib2-core` and `rtklib2-formats`, plus the whole `rtklib2-stream`
 //! crate as [`stream`].
 //!
+//! # Differences from RTKLIB-EX
+//!
+//! In this crate "C" and "RTKLIB-EX" mean RTKLIB-EX 2.5.1 (commit 62d4677), the C
+//! library that this library ports. A label such as `KD-RK12` (module documentation of
+//! [`rtk`]) marks a known difference. The pages [differences](
+//! https://github.com/dark-defence/rtklib2-rust/blob/main/guide/differences.md) and
+//! [fixed C defects](
+//! https://github.com/dark-defence/rtklib2-rust/blob/main/guide/fixed-c-defects.md)
+//! list each label with its place in the C source.
+//!
 //! # Start here
 //!
 //! [`rinex::read_obs`] shows in-memory input. [`rtk`] demonstrates successful Single
@@ -123,13 +133,13 @@
 //!
 //! # Errors
 //!
-//! The RINEX readers can return an error where C skips a line or reads a field as 0.0.
-//! Use `?` to pass it on. [`CoreError`] is the error of the engines.
-//! [`FormatsError`] covers formats and data conversion. [`StreamError`] covers stream
-//! paths, I/O and the server. It is the same type as [`stream::Error`].
-//! An epoch with no solution gives an `Err` from [`spp::Spp::solve`] or
-//! [`rtk::Rtk::solve`]. Skip that epoch when writing the `.pos` file and continue
-//! with the next epoch, as C does.
+//! The RINEX readers can return an error where C skips a line or reads a field as 0.0
+//! (known difference K7 of `rtklib2_formats::rinex`). Use `?` to pass it on.
+//! [`CoreError`] is the error of the engines. [`FormatsError`] covers formats and
+//! data conversion. [`StreamError`] covers stream paths, I/O and the server. It is
+//! the same type as [`stream::Error`]. An epoch with no solution gives an `Err` from
+//! [`spp::Spp::solve`] or [`rtk::Rtk::solve`]. Skip that epoch when writing the
+//! `.pos` file and continue with the next epoch, as C does.
 //!
 //! # Example
 //!

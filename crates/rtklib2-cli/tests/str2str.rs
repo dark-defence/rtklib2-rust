@@ -2,6 +2,19 @@
 //! binary with pipes for standard input and standard error. Every wait polls with a
 //! deadline, except each fixed wait of 1 s that shows that the program still runs.
 
+// Expected values follow the rule of rtklib2 where a known difference is named: an
+// option error with exit code 2 and its message, `--version` and the help text are
+// KD-CL1 and KD-CL2 of `../src/str2str.rs`; the stop, the command files at the start
+// and the stop and the stop commands are KD-CL3 of `../src/str2str.rs` and KD-SV4 of
+// `rtklib2_stream::server`; a GGA request is KD-NR1 and the file check is KD-SV1,
+// both of `rtklib2_stream::server`; the direction of a stream kind and the bind
+// address of a caster are KD-P1 and KD-P8 of `rtklib2_stream::path`; the SOURCE and
+// caster cases are KD-NS1 to KD-NS4 and KD-CAS1 to KD-CAS5 of
+// `rtklib2_stream::ntrip`. The signals, the exit code 1 of a stream start error and
+// the lines `stream server start` and `stream server stop` are those of RTKLIB-EX
+// (source, read). KD-UDP2 of `rtklib2_stream::udp`: an occupied UDP input port is an
+// error here, with no `SO_REUSEADDR`.
+
 mod shared;
 
 #[cfg(unix)]
@@ -594,9 +607,11 @@ fn missing_input_file_is_a_start_error() {
     assert!(start < error && error < detail, "{stderr}");
 }
 
-/// An output that names the input file by another text is a start error before any
-/// open, so the input keeps its bytes (C empties it). The first two lines and the
-/// exit code are those of C (`str2str.c` lines 422 and 434-435).
+/// Known difference KD-SV1 of `rtklib2_stream::server`: an output that names the
+/// input file by another text is a start error before any open, so the input keeps
+/// its bytes; RTKLIB-EX empties it. The first two lines and the exit code are those
+/// of RTKLIB-EX. The third line, the message of the stream, is printed by this
+/// program after the start error; RTKLIB-EX prints no message of the stream.
 #[test]
 fn output_naming_the_input_file_is_a_start_error() {
     let dir = TempDir::new("output_is_input");
@@ -622,8 +637,8 @@ fn output_naming_the_input_file_is_a_start_error() {
     assert_eq!(std::fs::read(dir.file("in.bin")).unwrap(), data);
 }
 
-/// GPS time minus UTC in seconds since 2017-01-01: the last entry of the C table
-/// `leaps` (`src/rtkcmn.c`, -18 for UTC minus GPS time).
+/// GPS time minus UTC in seconds since 2017-01-01: the last entry of the leap second
+/// table of RTKLIB-EX (-18 for UTC minus GPS time).
 const GPS_MINUS_UTC: i64 = 18;
 
 /// Whole seconds of the system clock since 1970-01-01 00:00:00 UTC.
@@ -705,11 +720,10 @@ fn replay_log() -> PathBuf {
 }
 
 // A replay sets the clock to the start time of the header of its time tag file,
-// 2008/05/26 05:59:24.599 GPST, and C names an output file by that clock at its open
-// (`src/stream.c` lines 653 and 733; run f2 of section 21 opens `swap_055924.ubx`).
-// The status line shows the same clock (`app/consapp/str2str/str2str.c` line 446; run
-// f2 shows "2008/05/26 05:59:25" at the start). Its time of day depends on whether
-// the first read came before it, so only the date is checked.
+// 2008/05/26 05:59:24.599 GPST, and RTKLIB-EX names an output file by that clock at
+// its open (run f2 of section 21 opens `swap_055924.ubx`). The status line shows the
+// same clock (run f2 shows "2008/05/26 05:59:25" at the start). Its time of day
+// depends on whether the first read came before it, so only the date is checked.
 #[test]
 fn replay_with_time_tag_to_keyword_file() {
     let dir = TempDir::new("replay");
@@ -739,7 +753,7 @@ fn udp_peer() -> std::net::UdpSocket {
 
 /// IPv4 UDP payload ceiling, RFC 8085 section 1.
 const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
-/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+/// Default stream block of RTKLIB-EX and of this program.
 const DEFAULT_UDP_BLOCK_SIZE: usize = 32_768;
 
 fn udp_payload(length: usize) -> Vec<u8> {
@@ -1387,6 +1401,10 @@ fn ntripc_cli_start(
     started.expect("caster bind collisions")
 }
 
+// The answers of the caster, the fan-out to clients, the ignored `SIGHUP`, the stop
+// on `SIGINT` and `SIGTERM` and the last line `stream server stop` are those of
+// RTKLIB-EX (source, read). The check that the status lines hold no credential is a
+// rule of this crate.
 #[test]
 fn ntripc_cli_journey() {
     use std::io::Read;
@@ -1463,6 +1481,13 @@ fn ntripc_cli_journey() {
     }
 }
 
+// Exit code 2 for an invalid conversion setting is known difference KD-CL1 of
+// `../src/str2str.rs` with KD-CV1 of `rtklib2_formats::rtcm3`: rule of rtklib2. An
+// output whose text is the input file is refused with exit code 1 and the input keeps
+// its bytes, as in RTKLIB-EX (source, read). The files stay as they were. The message
+// `output path error` is printed by this program after the start error; RTKLIB-EX
+// prints `stream server start` and `stream server start error`, and no message of the
+// stream.
 #[test]
 fn conversion_cli_preflight_keeps_files_and_safe_errors() {
     let dir = TempDir::new("convert-preflight");
@@ -1497,6 +1522,9 @@ fn conversion_cli_preflight_keeps_files_and_safe_errors() {
         assert_eq!(std::fs::read(&output).unwrap(), b"keep");
         assert_eq!(std::fs::read(&input).unwrap(), b"input");
     }
+    // Known difference KD-SV1 of `rtklib2_stream::server`: an output that names the
+    // input file with a format suffix is refused at the start; RTKLIB-EX compares
+    // the two texts, finds them different and empties the input file.
     let same = format!("{}#rtcm3", file_text(&input));
     let (code, error) = run_to_end(&["str2str", "-in", &input_text, "-out", &same]);
     assert_eq!(code, Some(1));
@@ -1534,6 +1562,8 @@ fn conversion_cli_preflight_keeps_files_and_safe_errors() {
     assert_eq!(std::fs::read(&output).unwrap(), b"keep");
 }
 
+// The converted bytes are the stored output of RTKLIB-EX for the same input; the
+// counts of the final status line are the rule of this crate.
 #[test]
 fn conversion_cli_file_journey() {
     let source = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
@@ -1679,6 +1709,8 @@ fn conversion_cli_rtcm_and_station_metadata() {
     udp_stop(&mut running);
 }
 
+// Known difference KD-CV2 of `rtklib2_formats::rtcm3`: the valid prefix is kept and
+// the exit code is 1 after the stop. This is the rule of rtklib2.
 #[cfg(unix)]
 #[test]
 fn conversion_cli_runtime_failure_drains_prefix_and_exits_one() {
@@ -1912,6 +1944,11 @@ fn conversion_cli_caster_idle_get_and_built_client() {
     assert_eq!(std::fs::read(&received_file).unwrap(), expected);
 }
 
+// Known difference KD-SV4 of the module documentation of `rtklib2_stream::server`:
+// the reads of the command phase and the stop are the rule of rtklib2; no GGA request
+// follows the stop commands (RTKLIB-EX sends its stop commands while its thread runs,
+// so its thread may send one more); the converted bytes are the stored output of
+// RTKLIB-EX.
 #[cfg(unix)]
 #[test]
 fn conversion_cli_signal_drains_command_phase_and_stops_gga() {

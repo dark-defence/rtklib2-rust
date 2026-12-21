@@ -16,19 +16,17 @@ use rtklib2_formats::Error;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, StationInfo};
 use std::collections::BTreeMap;
 
-/// Bytes that the C frame length `rtcm->len` has on top of the payload: the 3 header
-/// bytes (`src/rtcm.c:291`; the trace prints `len` at `src/rtcm3.c:2731`).
+/// Bytes that the C frame length has on top of the payload: the 3 header bytes.
 const C_LEN_EXTRA: usize = 3;
 
 /// Width of the numbers of the header lines `APPROX POSITION XYZ` and
-/// `ANTENNA: DELTA H/E/N`: `%14.4f` (`src/rinex.c:2324-2327`).
+/// `ANTENNA: DELTA H/E/N`: the RTKLIB-EX format `%14.4f`.
 const HEADER_NUMBER_WIDTH: usize = 14;
 
 /// Decimals of those numbers.
 const HEADER_DECIMALS: usize = 4;
 
-/// Width of a field of the header line `REC # / TYPE / VERS` (`%-20.20s`,
-/// `src/rinex.c:2316-2317`).
+/// Width of a field of the header line `REC # / TYPE / VERS` (`%-20.20s`).
 const HEADER_TEXT_WIDTH: usize = 20;
 
 /// One public file with its C output.
@@ -113,9 +111,8 @@ fn header_numbers(value: &str) -> [f64; 3] {
     numbers
 }
 
-/// The fields that C writes for message `number` (`src/rtcm3.c:487-494` for 1005,
-/// `526-533` for 1006, `563-566` for 1007, `600-603` for 1008, `1110-1116` for 1033), as a
-/// comparable value: the station id first, then the fields of the message.
+/// The fields that C writes for message `number`, as a comparable value: the station id
+/// first, then the fields of the message.
 fn written_fields(number: u16, s: &StationInfo) -> String {
     let reference_point = format!(
         "{:?} {:?} {:?} {:?} {:?} {:?}",
@@ -143,14 +140,13 @@ fn written_fields(number: u16, s: &StationInfo) -> String {
 /// Every frame 1005, 1006, 1007, 1008 and 1033 gives `Ok(Station(s))`. After all frames,
 /// the fields that C writes for the number of each `s` (`written_fields`) equal the same
 /// fields of the final `decoder.station()`, the first message of a number included. C
-/// prints the state after the last station message: `update_stainf` copies `*str->sta` into
-/// the station list at each type 5 (`src/convrnx.c:624-628`, call at `815`) and
-/// `setopt_sta` takes that copy (`541-548`). Premise: the values are constant in each file
-/// and the antenna serial is empty in both, so the clear by 1007 (`src/rtcm3.c:566`) equals
-/// what 1008 and 1033 write. The final `station()` equals the station lines of the 3.04
-/// observation header of the C run. The station id of each station message and of the final
-/// station equals the `MARKER NAME` of the C header (`sta.name`, `%04d`: `src/rtcm3.c:487`,
-/// `526`, `563`, `600`, `1110`; `src/rinex.c:2308`).
+/// prints the state after the last station message: the converter copies the station of
+/// the stream into its station list at each station message, and the header takes that
+/// copy. Premise: the values are constant in each file and the antenna serial is empty in
+/// both, so the clear by 1007 equals what 1008 and 1033 write. The final `station()`
+/// equals the station lines of the 3.04 observation header of the C run. The station id of
+/// each station message and of the final station equals the `MARKER NAME` of the C header
+/// (the station name, written with 4 digits).
 #[test]
 fn station_equals_c_header() {
     let station_numbers = [1005, 1006, 1007, 1008, 1033];
@@ -200,7 +196,7 @@ fn station_equals_c_header() {
         assert_eq!(field(1), station.receiver_type);
         assert_eq!(field(2), station.receiver_version);
         // The antenna texts are empty in both files. The C header writer changes the
-        // descriptor with `igsanttype` (`src/rinex.c:2319`); this decoder does not.
+        // descriptor with the IGS antenna rule; this decoder does not.
         let ant = value("ANT # / TYPE");
         assert_eq!(station.antenna_descriptor, "");
         assert_eq!(station.antenna_serial, "");
@@ -214,7 +210,7 @@ fn station_equals_c_header() {
         for (printed, decoded) in position.iter().zip(station.position.as_array()) {
             assert!((printed - decoded).abs() <= bound, "{}", case.file);
         }
-        // Delta 0: C writes H = hgt, E = N = 0 (`src/convrnx.c:601-604`).
+        // Delta 0: C writes H = hgt, E = N = 0.
         let delta = header_numbers(value("ANTENNA: DELTA H/E/N"));
         assert!((delta[0] - station.antenna_height).abs() <= bound);
         assert_eq!(delta[1..], [0.0, 0.0]);
@@ -223,7 +219,8 @@ fn station_equals_c_header() {
 }
 
 /// A caller outside the crate builds a `StationInfo` with `default()` and field
-/// assignment, a frame with `from_payload`, and gets the length error of C `466`.
+/// assignment, a frame with `from_payload`, and gets the length error that C gives for a
+/// short message.
 #[test]
 fn types_build_outside_the_crate() {
     let mut station = StationInfo::default();

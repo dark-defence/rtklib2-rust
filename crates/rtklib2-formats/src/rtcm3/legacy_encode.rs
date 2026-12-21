@@ -2,6 +2,9 @@
 // BSD 2-Clause license, see LICENSE.
 
 //! Legacy observation fields and one packer; history belongs to the shared encoder.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::encoder::{Rtcm3Encoder, floor_i64};
 use super::frame::{NUMBER_BITS, Rtcm3Frame};
@@ -17,11 +20,11 @@ use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
-/// C `RTCMSATS=31`, matching header count (`src/rtcm3e.c:66,360`).
+/// Most satellites of a message, matching the header count.
 const MAX_SATELLITES: usize = (1 << legacy::COUNT_BITS) - 1;
-/// Inclusive valid L2 difference in metres (`src/rtcm3e.c:271,319`).
+/// Inclusive valid L2 difference in metres.
 const MAX_DIFFERENCE: f64 = 163.82;
-/// C lock bands: end, numerator offset, divisor (`src/rtcm3e.c:135-140`).
+/// Lock bands: end, numerator offset, divisor.
 const LOCK_BANDS: [(i32, i32, i32); 6] = [
     (24, 0, 1),
     (72, 24, 2),
@@ -30,7 +33,7 @@ const LOCK_BANDS: [(i32, i32, i32); 6] = [
     (744, 1176, 16),
     (937, 3096, 32),
 ];
-/// C saturated indicator and zero smoothing fields (`src/rtcm3e.c:141,361-362`).
+/// Saturated lock indicator and zero smoothing fields.
 const MAX_LOCK: u32 = (1 << legacy::LOCK_BITS) - 1;
 const SMOOTHING_BITS: usize = 4;
 
@@ -40,7 +43,7 @@ pub(super) struct Message {
     dual: bool,
 }
 
-/// Eight dispatch arms; member differences are data (`src/rtcm3e.c:2711-2722`).
+/// Eight dispatch arms; member differences are data.
 pub(super) fn message(number: u16) -> Option<Message> {
     let (layout, extended, dual) = match number {
         legacy::TYPE_1001 => (&legacy::GPS, false, false),
@@ -93,7 +96,7 @@ impl Slot {
     }
 }
 
-/// Four C code tables, including defaults (`src/rtcm3e.c:193-237`).
+/// Four code tables, including defaults.
 fn code_flags(code: [Option<Code>; 2], glonass: bool) -> [u32; 2] {
     if glonass {
         [
@@ -116,7 +119,7 @@ fn code_flags(code: [Option<Code>; 2], glonass: bool) -> [u32; 2] {
     }
 }
 
-/// C strict lock bands (`src/rtcm3e.c:132-142`). Input already truncated to seconds.
+/// Strict lock bands. Input already truncated to seconds.
 fn to_lock(seconds: i32) -> u32 {
     if seconds < 0 {
         return 0;
@@ -129,7 +132,7 @@ fn to_lock(seconds: i32) -> u32 {
     MAX_LOCK
 }
 
-/// C signed `fmod`, not Euclidean remainder (`src/rtcm3e.c:239-241`).
+/// Signed remainder, not Euclidean remainder.
 fn cp_pr(phase: f64, range_cycles: f64) -> f64 {
     (phase - range_cycles + HALF_PHASE_ROLLOVER) % PHASE_ROLLOVER - HALF_PHASE_ROLLOVER
 }
@@ -144,8 +147,8 @@ struct Values {
     difference: i32,
 }
 
-/// C GPS/SBAS and GLO generators (`src/rtcm3e.c:244-337`). Only requested fields cast;
-/// both lock slots always advance. Legacy neither reads nor writes MSM phase offsets.
+/// GPS/SBAS and GLONASS field generators. Only requested fields cast; both lock slots
+/// always advance. Legacy neither reads nor writes MSM phase offsets.
 fn values(
     message: &Message,
     number: u16,
@@ -252,8 +255,8 @@ fn write_satellite(
 }
 
 impl Rtcm3Encoder {
-    /// One source-order legacy frame (`src/rtcm3e.c:339-525,629-790`). Commit history
-    /// only after header, fields, padding and frame construction all succeed.
+    /// One source-order legacy frame. Commit history only after header, fields,
+    /// padding and frame construction all succeed.
     pub(super) fn encode_legacy(&mut self, number: u16, sync: bool) -> Result<Rtcm3Frame, Error> {
         let message = message(number).ok_or(Error::Rtcm3 {
             number,
@@ -297,7 +300,7 @@ impl Rtcm3Encoder {
         writer.unsigned(message.layout.time_bits, milliseconds as u32);
         writer.unsigned(legacy::SYNC_BITS, u32::from(sync));
         writer.unsigned(legacy::COUNT_BITS, records.len() as u32);
-        // C smoothing indicator and interval are zero (`src/rtcm3e.c:361-362`).
+        // The smoothing indicator and interval are zero.
         writer.unsigned(SMOOTHING_BITS, 0);
         let mut history = self.observations.history.clone();
         for (record, fcn) in records {
@@ -324,6 +327,9 @@ impl Rtcm3Encoder {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
     use crate::rtcm3::obs_encode::SlotHistory;
     use rtklib2_core::obs::{CodeSelection, ObsEpoch};
@@ -346,7 +352,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Hand-chosen C-array rules, not received data (`src/rtcm3e.c:193-237`).
+    /// Hand-chosen code table rules of RTKLIB-EX (source, read), not received data.
     #[test]
     fn code_tables_keep_all_nonzero_classes_and_defaults() {
         for (code, gps, glonass) in [
@@ -373,7 +379,11 @@ mod tests {
         assert_eq!(code_flags([None; 2], false), [0, 0]);
     }
 
-    /// C strict bands and casts toward zero (`src/rtcm3e.c:104-107,132-142`).
+    /// Strict bands and casts toward zero. An elapsed time of `i32::MAX + 1` or more,
+    /// or of `i32::MIN - 1` or less, gives `None` (a lock time that cannot be
+    /// written, so the message is an error): known difference KD-RW10 of the
+    /// documentation of `Rtcm3Encoder`, where the cast of RTKLIB-EX is undefined.
+    /// Expected values follow the rule of rtklib2 for those two cases only.
     #[test]
     fn lock_bands_fractional_truncation_and_cast_domain() {
         for (seconds, expected) in [
@@ -418,7 +428,7 @@ mod tests {
         assert_eq!(history.lock_seconds(start + 12.0, false), Some(2));
     }
 
-    /// C `fmod` signs and floor(x+.5), including binary half ties (`239-241,62`).
+    /// Remainder signs and floor(x+.5), including binary half ties.
     #[test]
     fn phase_folds_and_signed_rounding_keep_c_rules() {
         for (phase, expected) in [
@@ -435,8 +445,9 @@ mod tests {
         }
     }
 
-    /// C P0c=.02 for P0=.01. With phase 1 cycle, ROUND((lambda-.02)/.0005)=341,
-    /// not 361 from unquantized P0 (`src/rtcm3e.c:259-277`). Rule values, not C output.
+    /// The quantized pseudorange is .02 for P0=.01. With phase 1 cycle,
+    /// round((lambda - .02) / .0005) = 341, not 361 from unquantized P0. Rule values,
+    /// not output of a C run.
     #[test]
     fn reconstructed_range_and_inclusive_difference_threshold() {
         let p0 = Slot {
@@ -449,7 +460,7 @@ mod tests {
         assert_eq!(actual.p, 1);
         assert_eq!(actual.phase[0], 341);
         // P0=.001 rounds to zero while original P0 stays nonzero. P0c=0 makes the
-        // exact binary representation of C's decimal 163.82 the compared endpoint.
+        // exact binary representation of the decimal 163.82 the compared endpoint.
         let p0 = Slot { p: 0.001, ..p0 };
         for (p1, expected) in [
             (163.82, 8191),
@@ -466,8 +477,12 @@ mod tests {
         }
     }
 
-    /// The GLO P0 guard does not require code; phases/difference do (`307-326`).
-    /// CNR casts run only for requested fields (`284-285,333-334`).
+    /// The GLO P0 guard does not require code; phases/difference do. CNR casts run
+    /// only for requested fields. Known difference KD-RW10 of the documentation of
+    /// `Rtcm3Encoder`, where the casts of RTKLIB-EX are undefined: the message 1002
+    /// with a signal to noise ratio of 1e10 (outside the 32-bit integer) is an error,
+    /// and a signal whose values are NaN or infinite is missing. Expected values
+    /// follow the rule of rtklib2 for those two cases only.
     #[test]
     fn missing_code_glonass_range_and_unused_fields() {
         let slot = Slot {
@@ -515,6 +530,9 @@ mod tests {
         assert_eq!(actual.cnr, [0; 2]);
     }
 
+    /// Encoding keeps the full observation store and the selection. Source of the
+    /// expected values: the documentation of `Rtcm3Encoder::set_observations` (raw
+    /// records and selection stay intact).
     #[test]
     fn encoding_preserves_full_observation_store_and_selection() {
         let signal = SignalObs {

@@ -10,9 +10,8 @@ use alloc::vec::Vec;
 /// matrix (rows one after the other), or `None` when the normal matrix cannot be inverted or
 /// its inverse is not finite. The caller checks that there are at least `n` rows.
 ///
-/// C: `lsq`, `src/rtkcmn.c:1428-1441`: `Ay=A*y`, `Q=A*A'`, `matinv`, `x=Q*Ay`
-/// (`src/rtkcmn.c:1436-1438`). The sums keep the order of the C `matmul`. One owner for the
-/// position and the velocity.
+/// The sums keep the order of the RTKLIB-EX matrix product. One owner for the position and
+/// the velocity.
 pub(super) fn least_squares(rows: &[(Vec<f64>, f64)], n: usize) -> Option<(Vec<f64>, Vec<f64>)> {
     let mut ay = vec![0.0; n];
     for (i, out) in ay.iter_mut().enumerate() {

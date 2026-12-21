@@ -2,6 +2,9 @@
 // BSD 2-Clause license, see LICENSE.
 
 //! Stream conversion state, separate from immutable validated settings.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::{
     Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Options, Rtcm3Output, Rtcm3Reader, StationInfo,
@@ -18,13 +21,13 @@ use core::fmt;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
-/// C message-list bound (`src/streamsvr.c:94`).
+/// The most entries of a message list.
 const MAX_MESSAGES: usize = 32;
-/// Milliseconds per second (`src/streamsvr.c:374,407`).
+/// Milliseconds per second.
 const MILLIS: f64 = 1000.0;
-/// Default station cycle, milliseconds (`src/streamsvr.c:407`).
+/// Default station cycle, milliseconds.
 const STATION_PERIOD: i32 = 30_000;
-/// First QZSS PRN (`src/rtklib.h:195`; `src/streamsvr.c:340`).
+/// First QZSS PRN.
 const FIRST_QZSS: u8 = 193;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +37,7 @@ enum Family {
     Station,
 }
 
-/// Supported encoder families only; C classifiers are `src/streamsvr.c:39-56`.
+/// Supported encoder families only.
 fn family(number: u16) -> Option<Family> {
     if super::legacy_encode::message(number).is_some()
         || super::msm_encode::message(number).is_some()
@@ -49,7 +52,7 @@ fn family(number: u16) -> Option<Family> {
     }
 }
 
-/// System and Galileo set from C `nextsat` (`src/streamsvr.c:337-345`).
+/// The system, and the Galileo flag, of a navigation message number.
 fn navigation(number: u16) -> Option<(System, bool)> {
     Some(match number {
         1019 => (System::Gps, false),
@@ -110,7 +113,8 @@ fn messages(text: &str) -> Result<Vec<Message>, Error> {
         let millis = if family == Family::Station || (family == Family::Navigation && seconds > 0.0)
         {
             let value = seconds * MILLIS;
-            // Same truncation as C int; reject overflow before the saturating Rust cast.
+            // Truncate to a signed 32-bit integer; reject overflow before the
+            // saturating cast.
             if !(value > f64::from(i32::MIN) - 1.0 && value < f64::from(i32::MAX) + 1.0) {
                 return Err(fail("period milliseconds outside signed 32-bit range"));
             }
@@ -432,7 +436,7 @@ impl Rtcm3Converter {
         self.write_cycles(tick, Family::Station, frames)
     }
 
-    /// C `raw2rtcm`/`rtcm2rtcm` (`src/streamsvr.c:132-223`).
+    /// Converts one decoded event into output frames.
     fn transfer(&mut self, event: RawEvent, frames: &mut Vec<Rtcm3Frame>) -> Result<(), Error> {
         match event {
             RawEvent::Epoch(epoch) => {
@@ -497,7 +501,7 @@ impl Rtcm3Converter {
         Ok(())
     }
 
-    /// C cycles consume tick before search/encoding, without catch-up (`365-422`).
+    /// A cycle consumes its tick before search and encoding, without catch-up.
     fn write_cycles(
         &mut self,
         tick: u32,
@@ -541,7 +545,7 @@ impl Rtcm3Converter {
             }
     }
 
-    /// C `nextsat`: first minimum without availability; later scan excludes previous.
+    /// First minimum without availability; a later scan excludes the previous one.
     fn next_satellite(&self, index: usize) -> Option<Satellite> {
         let number = self.config.messages[index].number;
         let (system, _) = navigation(number)?;
@@ -601,7 +605,7 @@ impl Rtcm3Converter {
     }
 }
 
-/// C `is_tint` (`src/streamsvr.c:59-62`).
+/// True when an observation message is due at `time`.
 fn due_observation(message: &Message, time: Time) -> bool {
     message.family == Family::Observation
         && (message.seconds <= 0.0

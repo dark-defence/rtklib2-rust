@@ -7,12 +7,17 @@ use std::collections::VecDeque;
 use std::io::{ErrorKind, Write};
 use std::sync::{Arc, Mutex};
 
+// Some tests check a rule of rtklib2 from the module documentation of
+// `crate::ntrip`: KD-CAS1 (wait for an incomplete request), KD-CAS2 (one write
+// budget per client), KD-CAS3 (count of a write) and KD-CAS4 (status and idle
+// progress).
+
 const REQUEST: &[u8] = include_bytes!("../../../../testdata/reference/str2str_ntrip_request_a.txt");
 const ICY: &[u8] = b"ICY 200 OK\r\n";
 const UNAUTHORIZED: &[u8] = b"HTTP/1.0 401 Unauthorized\r\n";
 /// Pending request policy: 5 s from accept, even while bytes arrive.
 const PENDING_REQUEST_AGE: Duration = Duration::from_secs(5);
-/// C rejects requests at NTRIP_MAXRSP-1 bytes (`src/stream.c:111`, 1962).
+/// RTKLIB-EX rejects requests at 32767 bytes (RTKLIB-EX value; source, read).
 const C_REQUEST_REFUSAL_BYTES: usize = 32_767;
 /// Finite loopback peer guard, independent of the pending request policy.
 const PEER_GUARD: Duration = Duration::from_secs(10);
@@ -219,6 +224,9 @@ pub(crate) fn scripted_caster() -> (Box<dyn ByteStream>, Arc<Mutex<Harness>>) {
     (Box::new(HarnessStream(Arc::clone(&harness))), harness)
 }
 
+// The first block checks known difference KD-CAS1 of `rtklib2_stream::ntrip`: an
+// incomplete request waits and nothing is written; RTKLIB-EX closes it at once.
+// Rule of rtklib2.
 #[test]
 fn ntripc_protocol_owner_boundaries() {
     let mut state = state();
@@ -320,7 +328,7 @@ fn ntripc_protocol_owner_boundaries() {
 
 #[test]
 fn ntripc_literal_table_date_and_authentication() {
-    // C source-read bytes: stream.c:1938-1946. Independent literal, no C-run claim.
+    // Bytes read from the RTKLIB-EX source. Independent literal, no C-run claim.
     let expected = b"SOURCETABLE 200 OK\r\nServer: RTKLIB EX 2.5.1\r\nDate: 2026/01/02 03:04:05 UTC\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 33\r\n\r\nSTR;MOUNT;RTCM3\r\nENDSOURCETABLE\r\n";
     let mut state = state();
     for request in [
@@ -371,6 +379,14 @@ fn ntripc_literal_table_date_and_authentication() {
     assert!(slots[0].as_ref().unwrap().phase.ready());
 }
 
+// Checks known differences KD-CAS1 and KD-CAS2 of `rtklib2_stream::ntrip`: an
+// incomplete request waits up to 5 s from accept, where RTKLIB-EX closes it at
+// once; a reply that the client takes only in part closes the client (case 3),
+// where RTKLIB-EX keeps a client after a short reply. Rules of rtklib2. The state
+// `Waiting` right after a close is known difference KD-CAS4 of
+// `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the TCP server at the
+// start of each call, before it handles the clients, so it shows the state 2 right
+// after the close and after its next call.
 #[test]
 fn ntripc_request_timeout_and_slots() {
     for reason in 0..5 {
@@ -440,6 +456,9 @@ fn ntripc_request_timeout_and_slots() {
     }
 }
 
+// Checks known difference KD-CAS2 of `rtklib2_stream::ntrip`: one bounded write
+// budget per client, with one original deadline. RTKLIB-EX sends a reply once. Rule
+// of rtklib2.
 #[test]
 fn ntripc_bounded_reply_and_data() {
     let mut state = state();
@@ -520,6 +539,10 @@ fn ntripc_bounded_reply_and_data() {
     }
 }
 
+// The last assert, the state `Waiting` right after the last client failed, is known
+// difference KD-CAS4 of `rtklib2_stream::ntrip`: RTKLIB-EX copies the state of the
+// TCP server at the start of each call, before it handles the clients, so it shows
+// the state 2 right after the close and after its next call. Rule of rtklib2.
 #[test]
 fn ntripc_read_contract_and_return_tail() {
     let mut state = state();
@@ -567,6 +590,9 @@ fn ntripc_read_contract_and_return_tail() {
     state.read(&mut slots, &mut buffer);
     assert_eq!(state.state(&slots), StreamState::Waiting);
 }
+// Checks known difference KD-CAS2 of `rtklib2_stream::ntrip`: one bounded write
+// budget per client for a refusal or a table. RTKLIB-EX sends a reply once. Rule of
+// rtklib2.
 #[test]
 fn ntripc_complete_refusal_table_budget_and_restored_mode() {
     let mut state = state();
@@ -616,6 +642,9 @@ fn ntripc_complete_refusal_table_budget_and_restored_mode() {
     assert!(script.lock().unwrap().modes.is_empty());
 }
 
+// The last block checks known difference KD-CAS1 of `rtklib2_stream::ntrip`: a
+// request just under the refusal size with no end waits and keeps its slot;
+// RTKLIB-EX closes missing parts at once. Rule of rtklib2.
 #[test]
 fn ntripc_protocol_first_authorization_nul_and_absolute_url() {
     let mut state = state();
@@ -673,6 +702,9 @@ fn ntripc_protocol_first_authorization_nul_and_absolute_url() {
     assert!(s.written.is_empty());
 }
 
+// Known difference KD-TC7 of `rtklib2_stream::tcp`: after a failed accept the
+// state is `Error` and `read` and `write` give `Err`; RTKLIB-EX shows the state 0
+// from its next call, with no client, and reads and writes nothing more.
 #[test]
 fn ntripc_credentials_hidden_and_accept_failure_is_permanent() {
     let (mut path, options) = settings();
@@ -725,6 +757,9 @@ fn ntripc_credentials_hidden_and_accept_failure_is_permanent() {
         "bind diagnostic leak"
     );
 }
+// Known difference KD-CAS4 of `rtklib2_stream::ntrip`: a write sees the close or
+// the error of a client first and closes that slot without writing to it; RTKLIB-EX
+// reads from the clients only in a read. Rule of rtklib2.
 #[test]
 fn ntripc_write_observes_eof_or_error_and_preserves_healthy_peer() {
     for kind in [None, Some(ErrorKind::ConnectionReset)] {

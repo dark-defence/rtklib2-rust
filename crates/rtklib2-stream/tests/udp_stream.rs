@@ -14,7 +14,7 @@ use rtklib2_stream::udp::{UdpClientStream, UdpServerStream};
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// IPv4 UDP payload ceiling, RFC 8085 section 1; native limits can be lower.
 const MAX_IPV4_PAYLOAD: usize = 65_507;
-/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+/// Default stream block of `str2str` of RTKLIB-EX.
 const DEFAULT_BLOCK_SIZE: usize = 32_768;
 
 fn options() -> StreamOptions {
@@ -112,7 +112,9 @@ fn udp_read_without_datagram_is_zero_connected() {
     assert_eq!(input.message(), None);
 }
 
-// RFC 8085 section 5: zero-length payload valid, no UDP EOF.
+// RFC 8085 section 5: zero-length payload valid, no UDP EOF. Known difference
+// KD-UDP4 of the module documentation of `rtklib2_stream::udp`: an empty packet
+// gives 0 here; RTKLIB-EX maps it to -1.
 #[test]
 fn udp_empty_datagrams_are_not_eof() {
     let mut input = server();
@@ -136,6 +138,8 @@ fn udp_empty_datagrams_are_not_eof() {
     no_packet(&socket);
 }
 
+// Checks known difference KD-UDP4 of `rtklib2_stream::udp`: a read into an empty
+// buffer consumes no datagram. This is the rule of rtklib2.
 #[test]
 fn udp_empty_buffer_keeps_pending_datagram() {
     let mut input = server();
@@ -232,6 +236,8 @@ fn udp_unused_directions_and_factory_guards() {
     }
 }
 
+// Known difference KD-UDP4 of the module documentation of `rtklib2_stream::udp`: the
+// sticky typed error and the state `Error` follow the rule of rtklib2.
 #[test]
 fn udp_oversize_write_fails_without_sending() {
     let socket = peer();
@@ -279,7 +285,11 @@ fn udp_bind_failure_and_drop_release_port() {
     );
 }
 
-// Linux udp(7), Apple recvfrom(2), Winsock recvfrom Remarks: native short-buffer rule.
+// Linux udp(7), Apple recvfrom(2), Winsock recvfrom Remarks: native short-buffer
+// rule. The sticky typed error and the state `Error` after a native error (Windows
+// case) are known difference KD-UDP4 of the module documentation of
+// `rtklib2_stream::udp`: rule of rtklib2. The short-buffer result itself is the
+// native rule.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn udp_short_receive_buffer_uses_platform_rule() {

@@ -1,54 +1,51 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! RINEX navigation writer: header and records, text of C.
+//! RINEX navigation writer: header and records, in the text form of RTKLIB-EX.
 //!
-//! Port of `outrnxnavh`, `outrnxgnavh`, `outrnxhnavh`, `outrnxlnavh`, `outrnxqnavh`,
-//! `outrnxcnavh`, `outrnxinavh` (headers, `src/rinex.c:2736-2775`, `2903-2931`,
-//! `3005-3033`, `3095-3223`) and `outrnxnavb`, `outrnxgnavb`, `outrnxhnavb` (records,
-//! `src/rinex.c:2783-2895`, `2939-2997`, `3041-3087`) with their helpers. Text goes into
-//! `core::fmt::Write`; no file, no clock. Versions 2.10, 2.11, 2.12, 3.00 to 3.05.
+//! Text goes into `core::fmt::Write`; no file, no clock. Versions 2.10, 2.11, 2.12, 3.00
+//! to 3.05.
 //!
 //! Files: version 2 has GPS ([`NavFileKind::Mixed`]), GLONASS, SBAS ([`NavFileKind::Sbas`]),
-//! Galileo from 2.12; QZSS, BeiDou, NavIC files stay empty as in C (`Ok(false)`, nothing
-//! written). Version 3 has the mixed file and one file for each system (C `sep_nav`). C
-//! `sep_nav` GPS file of version 3 (`src/rinex.c:2757`) is [`NavFileKind::Mixed`] with
-//! `systems` GPS only: same text, same ionosphere lines, same records. Routing of records to
-//! files belongs to the converter (C `convnav`, `src/convrnx.c:1100-1192`).
+//! Galileo from 2.12; QZSS, BeiDou, NavIC files stay empty (`Ok(false)`, nothing written).
+//! Version 3 has the mixed file and one file for each system. [`NavFileKind::Mixed`] with
+//! `systems` GPS only gives the separate GPS file of version 3 of RTKLIB-EX: same text,
+//! same ionosphere lines, same records. Routing of records to files belongs to the
+//! converter.
 //!
-//! Return value `Ok(true)`: text written. `Ok(false)`: C returns 0 and writes nothing
-//! (system not in `systems`, version gate of a record or of a header).
-//! [`Error::TextWrite`]: sink failed; text written before failure stays in `out`.
+//! Return value `Ok(true)`: text written. `Ok(false)`: nothing written (system not in
+//! `systems`, version gate of a record or of a header). [`Error::TextWrite`]: sink failed;
+//! text written before failure stays in `out`.
 //!
-//! Number text `outnavf_n` (`src/rinex.c:2596-2602`) uses `log10` and `pow` of C.
-//! Exception to the core and alloc rule of this crate: `nav_number` calls std
-//! `f64::log10`, `f64::powf` and `f64::floor`, the ionosphere norm and `sqrt(A)` call
+//! The number text uses a base-10 logarithm and a power function. Exception to the core and
+//! alloc rule of this crate: `nav_number` calls std `f64::log10`, `f64::powf` and
+//! `f64::floor`, the ionosphere norm and the square root of the semi-major axis call
 //! `f64::sqrt`; scope is this writer module only. `floor` and `sqrt` are exact (IEEE
-//! 754), as in C. On a platform whose C library `log10` or `pow` differs from std, text
-//! can differ from C text. A C token of 12 digits read back gives a quotient near an
+//! 754). On a platform whose math library `log10` or `pow` differs from std, text can
+//! differ from the RTKLIB-EX text. A token of 12 digits read back gives a quotient near an
 //! integer, so a small `log10` or `pow` error cannot change its rounding. Near a power of
 //! ten `e` can differ by one: one too large gives a leading 0 and one digit less; one too
-//! small gives `digits` + 1 digits, so the value read back is 10 times too small (C quirk
-//! of `%0*.0f`, `src/rinex.c:2600`).
+//! small gives `digits` + 1 digits, so the value read back is 10 times too small (quirk of
+//! the number format of RTKLIB-EX).
 //!
 //! # Known differences from C
 //!
 //! * KD-NW1: version outside 2.10 to 2.12 and 3.00 to 3.05 gives
-//!   [`Error::UnsupportedVersion`]. C writes any number.
+//!   [`Error::UnsupportedVersion`]. RTKLIB-EX writes any number.
 //! * KD-NW2: record whose system does not fit `kind` gives [`Error::NavFileKind`].
 //!   Version 2: [`NavFileKind::Mixed`] takes GPS only, other kinds take their own system.
 //!   Version 3: [`NavFileKind::Mixed`] takes GPS, Galileo, QZSS, BeiDou and NavIC, other
-//!   kinds their own. C writes the record into the open file. An [`Ephemeris`] of GLONASS
-//!   or SBAS gives the error in every kind; C returns 0 (`src/rinex.c:2812-2814`). An
+//!   kinds their own. RTKLIB-EX writes the record into the open file. An [`Ephemeris`] of
+//!   GLONASS or SBAS gives the error in every kind; RTKLIB-EX writes nothing. An
 //!   [`SbasEphemeris`] goes into [`NavFileKind::Sbas`], and into [`NavFileKind::Mixed`]
-//!   from version 3.00; one whose satellite is not SBAS gives the error in every kind, C
-//!   returns 0 (`src/rinex.c:3049`).
-//! * KD-NW3: value that is not finite: text is not C text (C text comes from `printf` of
-//!   the C library); no panic.
-//! * Time text: a record time whose second prints as 60 (`%02.0f` in version 3 form,
-//!   `%04.1f` in version 2 form) goes to the next minute; C prints `60` or `60.0`
-//!   (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
+//!   from version 3.00; one whose satellite is not SBAS gives the error in every kind,
+//!   RTKLIB-EX writes nothing.
+//! * KD-NW3: value that is not finite: the text is not the RTKLIB-EX text (that text comes
+//!   from the C library); no panic.
+//! * Time text: a record time whose second prints as 60 (two digits in version 3 form,
+//!   one decimal in version 2 form) goes to the next minute; RTKLIB-EX prints `60` or
+//!   `60.0` (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
 //! * KD-O1, KD-O7 apply through `header_text` (see the module doc of `write_obs`).
-//! * K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides toward zero;
+//! * K4: `Time::to_calendar` and `Time::to_gps_week` floor, RTKLIB-EX divides toward zero;
 //!   differ before 1970 (calendar), before 1980-01-06 (GPS week of `ttr`, frame time of
 //!   GLONASS, time of message of SBAS) and before 2006 (BeiDou week).
 
@@ -67,37 +64,34 @@ use super::header_text::{
 use super::write_obs::rinex_satellite_id;
 use crate::Error;
 
-/// Last version with ionosphere lines of GPS without system tag. C: `opt->rnxver<=211`,
-/// `src/rinex.c:2632`.
+// Source of the constants down to `TYPE_GNSS`: the RINEX standard (the versions that add a
+// system or a line, the file type texts).
+
+/// Last version with ionosphere lines of GPS without system tag.
 const VERSION_2_11: u16 = 211;
 
-/// First version with QZSS and BeiDou. C: `opt->rnxver>=302`, `src/rinex.c:2638`, `2800`;
-/// `opt->rnxver<302`, `3136`, `3170`.
+/// First version with QZSS and BeiDou.
 const VERSION_3_02: u16 = 302;
 
-/// First version with NavIC. C: `opt->rnxver>=303`, `src/rinex.c:2644`, `2801`;
-/// `opt->rnxver<303`, `3204`.
+/// First version with NavIC.
 const VERSION_3_03: u16 = 303;
 
 /// First version with the GLONASS line of flags, `dtaun`, accuracy and extended health.
-/// C: `opt->rnxver>=305`, `src/rinex.c:2989`.
 const VERSION_3_05: u16 = 305;
 
-/// Text of file type in a version 2 GPS file. C: `src/rinex.c:2747`.
+/// Text of file type in a version 2 GPS file.
 const TYPE_GPS_V2: &str = "N: GPS NAV DATA";
 
-/// Text of file type in a version 2 GLONASS file. C: `src/rinex.c:2914`.
+/// Text of file type in a version 2 GLONASS file.
 const TYPE_GLONASS_V2: &str = "GLONASS NAV DATA";
 
-/// File type of the SBAS file of version 2 (`src/rinex.c:3016`).
+/// File type of the SBAS file of version 2.
 const TYPE_SBAS_V2: &str = "H: GEO NAV MSG DATA";
 
-/// Text of file type of a file with a system text. C: `src/rinex.c:2761`, `2918`, `3107`,
-/// `3141`, `3175`, `3209`.
+/// Text of file type of a file with a system text.
 const TYPE_GNSS: &str = "N: GNSS NAV DATA";
 
-/// Texts of system on the version line of version 3. C: `src/rinex.c:2750-2758`, `2918`,
-/// `3107`, `3141`, `3175`, `3209`.
+/// Texts of system on the version line of version 3 (RTKLIB-EX values).
 const TEXT_GPS: &str = "G: GPS";
 const TEXT_GLONASS: &str = "R: GLONASS";
 const TEXT_GALILEO: &str = "E: Galileo";
@@ -107,125 +101,127 @@ const TEXT_NAVIC: &str = "I: IRNSS";
 const TEXT_SBAS: &str = "S: SBAS Payload";
 const TEXT_MIXED: &str = "M: Mixed";
 
-/// Significant digits of a record value. C: `outnavf`, `src/rinex.c:2605`.
+// Source of the constants down to `NAV_EXPONENT_LETTER`: the RINEX standard (record values
+// of 12 digits, ionosphere values of 4 digits, exponent letter `D`). The zero limit is an
+// RTKLIB-EX value.
+
+/// Significant digits of a record value.
 const NAV_DIGITS: u8 = 12;
 
-/// Significant digits of an ionosphere value. C: `src/rinex.c:2621`.
+/// Significant digits of an ionosphere value.
 const ION_DIGITS: u8 = 4;
 
-/// A value below this size is printed with exponent 0. C: `fabs(value)<1E-99`,
-/// `src/rinex.c:2598`.
+/// A value below this size is printed with exponent 0.
 const NAV_ZERO_BELOW: f64 = 1e-99;
 
-/// Letter before the exponent. C: `NAVEXP`, `src/rinex.c:126`.
+/// Letter before the exponent.
 const NAV_EXPONENT_LETTER: char = 'D';
 
-/// Seconds of a week. C: literal `604800.0`, `src/rinex.c:2880`.
+/// Seconds of a week.
 const WEEK_SECONDS: f64 = 604_800.0;
 
-/// Seconds of a day. C: literal `86400.0`, `src/rinex.c:2951`.
+/// Seconds of a day.
 const DAY_SECONDS: f64 = 86_400.0;
 
-/// URA nominal values. C: `ura_nominal`, `src/rinex.c:145-148`.
+// Source of the constants down to `QZSS_FIT_LIMIT`: RTKLIB-EX values, except `KILO` (km to
+// m).
+
+/// URA nominal values (m).
 const URA_NOMINAL: [f64; 16] = [
     2.0, 2.8, 4.0, 5.7, 8.0, 11.3, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1024.0, 2048.0, 4096.0,
     8192.0,
 ];
 
-/// URA value for an index outside 0 to 14. C: `uravalue`, `src/rinex.c:206`.
+/// URA value for an index outside 0 to 14.
 const URA_UNKNOWN: f64 = 8192.0;
 
-/// Largest URA index with a table value. C: `sva<15`, `src/rinex.c:206`.
+/// Largest URA index with a table value.
 const URA_LAST_INDEX: i32 = 14;
 
-/// Value of SISA index outside the ranges. C: `sisa_value`, `src/rinex.c:218`, `223`.
+/// Value of SISA index outside the ranges.
 const SISA_UNKNOWN: f64 = -1.0;
 
-/// Km to m. C: literal `1E3`, `src/rinex.c:2972`.
+/// Km to m.
 const KILO: f64 = 1e3;
 
-/// Number that C takes from the PRN of an SBAS satellite in the version 2 record
-/// (`prn-100`, `src/rinex.c:3054`).
+/// Number taken from the PRN of an SBAS satellite in the version 2 record.
 const SBAS_V2_PRN_OFFSET: u8 = 100;
 
-/// Mask of bit 0 of GLONASS health. C: `geph->svh & 1`, `src/rinex.c:2975`.
+/// Mask of bit 0 of GLONASS health.
 const GLONASS_HEALTH_MASK: u32 = 1;
 
-/// Mask of extended health after the shift. C: `(geph->svh >> 1) & 7`,
-/// `src/rinex.c:2994`.
+/// Mask of extended health after the shift.
 const GLONASS_EXTENDED_MASK: u32 = 7;
 
-/// Fit value above which QZSS writes 1. C: `eph->fit>2?1.0:0.0`, `src/rinex.c:2886`.
+/// Fit value above which QZSS writes 1.
 const QZSS_FIT_LIMIT: f64 = 2.0;
 
 /// Kind of RINEX navigation file.
 ///
-/// C writes one file per system when `sep_nav` is set (RINEX 2 always, RTKCONV for RINEX
-/// 3) and one mixed file otherwise. `Mixed` is the mixed file of version 3 and the GPS
-/// file of version 2; it is also the C `sep_nav` GPS file of version 3 when
+/// RTKLIB-EX writes one file per system when separate files are chosen (RINEX 2 always,
+/// RTKCONV for RINEX 3) and one mixed file otherwise. `Mixed` is the mixed file of
+/// version 3 and the GPS file of version 2; it is also the GPS file of version 3 when
 /// [`NavHeader::systems`] holds GPS only.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavFileKind {
-    /// Mixed file (3.xx) or GPS file (2.xx). C: `outrnxnavh`.
+    /// Mixed file (3.xx) or GPS file (2.xx).
     Mixed,
-    /// GLONASS file. C: `outrnxgnavh`.
+    /// GLONASS file.
     Glonass,
-    /// Galileo file, from version 2.12. C: `outrnxlnavh`.
+    /// Galileo file, from version 2.12.
     Galileo,
-    /// QZSS file, from version 3.02. C: `outrnxqnavh`.
+    /// QZSS file, from version 3.02.
     Qzss,
-    /// BeiDou file, from version 3.02. C: `outrnxcnavh`.
+    /// BeiDou file, from version 3.02.
     BeiDou,
-    /// NavIC file, from version 3.03. C: `outrnxinavh`.
+    /// NavIC file, from version 3.03.
     NavIc,
-    /// SBAS file (GEO navigation messages), `H: GEO NAV MSG DATA` in version 2. C:
-    /// `outrnxhnavh`.
+    /// SBAS file (GEO navigation messages), `H: GEO NAV MSG DATA` in version 2.
     Sbas,
 }
 
-/// Ionosphere values of a navigation header. C: `ion_gps`, `ion_gal`, `ion_qzs`,
-/// `ion_cmp`, `ion_irn` of `nav_t`, written by `out_iono` (`src/rinex.c:2627-2647`).
+/// Ionosphere values of a navigation header.
 ///
-/// Caller gives `None` where C does not write the lines (no `-oi`). `Some` with all
-/// values 0 writes no line (`norm(ion,n)<=0.0`, `src/rinex.c:2614`).
+/// Caller gives `None` where the lines are not written (no `-oi` option of RTKLIB-EX).
+/// `Some` with all values 0 writes no line.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NavIonosphere {
-    /// GPS Klobuchar values (`ion_gps`).
+    /// GPS Klobuchar values.
     pub gps: Option<Klobuchar>,
-    /// Galileo `ai0`, `ai1`, `ai2` in sfu, sfu/degree, sfu/degree^2 (`ion_gal`).
+    /// Galileo `ai0`, `ai1`, `ai2` in sfu, sfu/degree, sfu/degree^2.
     pub galileo: Option<[f64; 3]>,
-    /// QZSS Klobuchar values (`ion_qzs`).
+    /// QZSS Klobuchar values.
     pub qzss: Option<Klobuchar>,
-    /// BeiDou Klobuchar values (`ion_cmp`).
+    /// BeiDou Klobuchar values.
     pub beidou: Option<Klobuchar>,
-    /// NavIC Klobuchar values (`ion_irn`). No decoder of the library gives them.
+    /// NavIC Klobuchar values. No decoder of the library gives them.
     pub navic: Option<Klobuchar>,
 }
 
-/// Values of a RINEX navigation header. C: fields of `rnxopt_t` that `outrnxnavh` and its
-/// siblings read.
+/// Values of a RINEX navigation header.
 ///
 /// Build it with [`NavHeader::new`] and set other fields by assignment. Text is cut to
 /// width of its field (KD-O1).
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct NavHeader {
-    /// Version number: 210, 211, 212 or 300 to 305 (`rnxver`).
+    /// Version number: 210, 211, 212 or 300 to 305.
     pub version: u16,
     /// Kind of file.
     pub kind: NavFileKind,
-    /// Program name, 20 chars (`prog`).
+    /// Program name, 20 chars.
     pub program: String,
-    /// Run by, 20 chars (`runby`).
+    /// Run by, 20 chars.
     pub run_by: String,
-    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives C text.
+    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives the text of
+    /// RTKLIB-EX.
     pub date: String,
     /// Comments, cut to 60 chars (KD-O1); empty one is not written; no limit of 100
-    /// comments (KD-O7) (`comment`).
+    /// comments (KD-O7).
     pub comments: Vec<String>,
-    /// Systems of file (`navsys`). Version 3 mixed file with one system gives its name on
+    /// Systems of file. Version 3 mixed file with one system gives its name on
     /// the version line, else `Mixed`. A record of another system is not written.
     pub systems: Vec<System>,
     /// Ionosphere values.
@@ -248,7 +244,7 @@ impl NavHeader {
         }
     }
 
-    /// Whether the system is in `navsys`. C: `sys&opt->navsys`.
+    /// Whether the system is in the systems of the file.
     fn has_system(&self, system: System) -> bool {
         self.systems.contains(&system)
     }
@@ -267,8 +263,8 @@ fn kind_system(kind: NavFileKind) -> Option<System> {
     }
 }
 
-/// Text of the system on the version line of the mixed file of version 3. C:
-/// `src/rinex.c:2750-2758`: one system gives its text, else `Mixed`.
+/// Text of the system on the version line of the mixed file of version 3: one system gives
+/// its text, else `Mixed`.
 fn mixed_system_text(systems: &[System]) -> &'static str {
     let first = systems.first().copied();
     match first.filter(|first| systems.iter().all(|system| system == first)) {
@@ -283,8 +279,7 @@ fn mixed_system_text(systems: &[System]) -> &'static str {
     }
 }
 
-/// Whether the header of this kind and version is written. C: `src/rinex.c:3102`, `3136`,
-/// `3170`, `3204` (`return 0`).
+/// Whether the header of this kind and version is written.
 fn header_is_written(kind: NavFileKind, version: u16) -> bool {
     match kind {
         NavFileKind::Galileo => version >= VERSION_2_12,
@@ -294,11 +289,10 @@ fn header_is_written(kind: NavFileKind, version: u16) -> bool {
     }
 }
 
-/// Writes number as `outnavf_n`: blank, sign, point, `digits` digits, `D`, exponent. C:
-/// `src/rinex.c:2596-2602`.
+/// Writes a number: blank, sign, point, `digits` digits, `D`, exponent.
 ///
-/// Digits are `|value| / 10^(e-digits)` with 0 decimals (`%0*.0f`): when they round up to
-/// 10^digits the text has one digit more with the old exponent (C quirk, kept). Uses std
+/// Digits are `|value| / 10^(e-digits)` with 0 decimals: when they round up to 10^digits
+/// the text has one digit more with the old exponent (quirk of RTKLIB-EX, kept). Uses std
 /// `log10` and `powf` (exception in the module doc).
 fn nav_number(out: &mut impl Write, value: f64, digits: u8) -> core::fmt::Result {
     let size = value.abs();
@@ -316,23 +310,20 @@ fn nav_number(out: &mut impl Write, value: f64, digits: u8) -> core::fmt::Result
     )
 }
 
-/// `nav_number` with 12 digits. C: `outnavf`, `src/rinex.c:2603-2606`.
+/// `nav_number` with 12 digits.
 fn nav_value(out: &mut impl Write, value: f64) -> core::fmt::Result {
     nav_number(out, value, NAV_DIGITS)
 }
 
-/// Writes ionosphere lines of one system. C: `out_iono_sys`, `src/rinex.c:2608-2625`.
-/// `tag` is empty for GPS up to 2.11. No line when the norm is 0.
+/// Writes ionosphere lines of one system. `tag` is empty for GPS up to 2.11. No line when
+/// the norm is 0.
 fn write_ion_system(out: &mut impl Write, tag: &str, values: &[f64]) -> core::fmt::Result {
-    // C: `label1` and `label2`, `src/rinex.c:2610`.
+    // RINEX standard: the labels and the field layout of the ionosphere lines.
     const LABEL_ALPHA_BETA: [&str; 2] = ["ION ALPHA", "ION BETA"];
     const LABEL_CORRECTION: &str = "IONOSPHERIC CORR";
-    // C: `j<4`, `src/rinex.c:2619`.
     const VALUES_PER_LINE: usize = 4;
-    // C: `(!*sys||n<4)?' ':'A'+i`, `!*sys?1:4`, `src/rinex.c:2617-2618`.
     const TAG_WIDTH: usize = 4;
     const TAG_WIDTH_EMPTY: usize = 1;
-    // C: `!*sys?10:7+12*(4-j)`, `src/rinex.c:2623`.
     const GAP_EMPTY: usize = 10;
     const GAP_BASE: usize = 7;
     const GAP_PER_VALUE: usize = 12;
@@ -374,16 +365,15 @@ fn write_ion_system(out: &mut impl Write, tag: &str, values: &[f64]) -> core::fm
     Ok(())
 }
 
-/// Values of Klobuchar set in the order of C `ion_*[8]`: alpha then beta.
+/// Values of a Klobuchar set: alpha then beta.
 fn klobuchar_values(klobuchar: &Klobuchar) -> [f64; 8] {
     let [a0, a1, a2, a3] = klobuchar.alpha;
     let [b0, b1, b2, b3] = klobuchar.beta;
     [a0, a1, a2, a3, b0, b1, b2, b3]
 }
 
-/// Writes ionosphere lines of the systems of the file. C: `out_iono`,
-/// `src/rinex.c:2627-2647`; the mask is all systems for the mixed file (`2770`) and the
-/// system of the file for the others (`3116`, `3150`, `3184`, `3218`).
+/// Writes ionosphere lines of the systems of the file: all systems for the mixed file and
+/// the system of the file for the others.
 fn write_ionosphere(out: &mut impl Write, header: &NavHeader) -> core::fmt::Result {
     let version = header.version;
     let ion = &header.ionosphere;
@@ -426,13 +416,10 @@ fn write_ionosphere(out: &mut impl Write, header: &NavHeader) -> core::fmt::Resu
 
 /// Writes header of RINEX navigation file.
 ///
-/// C: `outrnxnavh` (`src/rinex.c:2736-2775`) for [`NavFileKind::Mixed`], `outrnxgnavh`
-/// (`2903-2931`) for GLONASS, `outrnxhnavh` (`3005-3033`) for SBAS, `outrnxlnavh`,
-/// `outrnxqnavh`, `outrnxcnavh`, `outrnxinavh` (`3095-3223`) for the others. Lines in C
-/// order: version, program, comments, ionosphere (not for GLONASS and SBAS), end. Time system
-/// correction lines (`TIME SYSTEM CORR`, or `DELTA-UTC: A0,A1,T,W` for GPS up to version
-/// 2.11) and `LEAP SECONDS` (C `out_time`, `out_leaps`) are not written; the header has no
-/// values for them.
+/// Lines in order: version, program, comments, ionosphere (not for GLONASS and SBAS), end.
+/// Time system correction lines (`TIME SYSTEM CORR`, or `DELTA-UTC: A0,A1,T,W` for GPS up
+/// to version 2.11) and `LEAP SECONDS` are not written; the header has no values for
+/// them.
 ///
 /// Gates, `Ok(false)` and nothing written: Galileo kind below 2.12, QZSS and BeiDou kinds
 /// below 3.02, NavIC kind below 3.03. Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00
@@ -443,7 +430,6 @@ pub fn write_nav_header(out: &mut impl Write, header: &NavHeader) -> Result<bool
         return Ok(false);
     }
     let is_v2 = header.version <= VERSION_2_LAST;
-    // C: `src/rinex.c:2745-2761`, `2912-2918`, `3014-3020`, `3106-3107` and its siblings.
     let (file_type, system) = match (header.kind, is_v2) {
         (NavFileKind::Mixed, true) => (TYPE_GPS_V2, ""),
         (NavFileKind::Mixed, false) => (TYPE_GNSS, mixed_system_text(&header.systems)),
@@ -459,8 +445,7 @@ pub fn write_nav_header(out: &mut impl Write, header: &NavHeader) -> Result<bool
     write_version_line(out, header.version, file_type, system)?;
     write_program_line(out, &header.program, &header.run_by, &header.date)?;
     write_comment_lines(out, &header.comments)?;
-    // C: `outrnxgnavh` and `outrnxhnavh` (`src/rinex.c:2903-2931`, `3005-3033`) have no
-    // `out_iono` call.
+    // The GLONASS and SBAS headers have no ionosphere lines.
     if !matches!(header.kind, NavFileKind::Glonass | NavFileKind::Sbas) {
         write_ionosphere(out, header)?;
     }
@@ -489,7 +474,7 @@ fn check_record_kind(header: &NavHeader, system: System) -> Result<(), Error> {
     }
 }
 
-/// URA index to nominal value (m). C: `uravalue`, `src/rinex.c:204-207`.
+/// URA index to nominal value (m).
 fn ura_value(sva: i32) -> f64 {
     usize::try_from(sva)
         .ok()
@@ -498,24 +483,22 @@ fn ura_value(sva: i32) -> f64 {
         .unwrap_or(URA_UNKNOWN)
 }
 
-/// Writes line start of a record: satellite and time of clock. C:
-/// `src/rinex.c:2803-2810`, `2957-2965`. Gives the separator of the next lines. C prints
-/// the second of `time2epoch` with no carry (`2794-2797`, `2954`), so `60` or `60.0` can
-/// occur. Here it goes to the next minute (KD-TX1 of [`Time::to_calendar_for_text`]).
-/// Version 2 form: the PRN, less 100 for SBAS (`src/rinex.c:3054`).
+/// Writes line start of a record: satellite and time of clock. Gives the separator of the
+/// next lines. RTKLIB-EX prints the second with no carry, so `60` or `60.0` can occur. Here
+/// it goes to the next minute (KD-TX1 of [`Time::to_calendar_for_text`]). Version 2 form:
+/// the PRN, less 100 for SBAS.
 fn write_record_start(
     out: &mut impl Write,
     is_v3_form: bool,
     satellite: rtklib2_core::sat::Satellite,
     time: Time,
 ) -> Result<&'static str, Error> {
-    // C: `sep="    "` (version 3 form) and `sep="   "` (version 2 form).
+    // RINEX standard: the layout of the time of a record in the version 3 form and in the
+    // version 2 form (separator, two-digit year, decimals of the second).
     const SEPARATOR_V3: &str = "    ";
     const SEPARATOR_V2: &str = "   ";
-    // C: `(int)ep[0]%100`, `src/rinex.c:2809`.
     const YEAR_MODULUS: i64 = 100;
-    // C: decimals of the second, `%02.0f` (version 3 form, `src/rinex.c:2803`, `2963`) and
-    // `%04.1f` (version 2 form, `2808`, `2957`).
+    // Decimals of the second in the version 3 form and in the version 2 form.
     const SECOND_DECIMALS_V3: usize = 0;
     const SECOND_DECIMALS_V2: usize = 1;
     if is_v3_form {
@@ -569,15 +552,14 @@ fn write_lines(out: &mut impl Write, sep: &str, lines: &[&[f64]]) -> Result<(), 
 
 /// Writes one Kepler record: GPS, Galileo, QZSS, BeiDou or NavIC.
 ///
-/// C: `outrnxnavb`, `src/rinex.c:2783-2895`. Check order: version (KD-NW1), kind
-/// (KD-NW2), then the C gates, each `Ok(false)` with nothing written: system not in
-/// [`NavHeader::systems`] (`2791`); version gates (`2799-2814`): Galileo from 2.12, QZSS
-/// and BeiDou from 3.02, NavIC from 3.03, GPS in version 2 form up to 2.99 and in version
-/// 3 form from 3.00.
+/// Check order: version (KD-NW1), kind (KD-NW2), then the gates, each `Ok(false)` with
+/// nothing written: system not in [`NavHeader::systems`]; version gates: Galileo from
+/// 2.12, QZSS and BeiDou from 3.02, NavIC from 3.03, GPS in version 2 form up to 2.99 and
+/// in version 3 form from 3.00.
 ///
-/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides
-/// toward zero; they differ only before 1970 (calendar), before 1980-01-06 (GPS week of
-/// `ttr`) and before 2006 (BeiDou week).
+/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, RTKLIB-EX
+/// divides toward zero; they differ only before 1970 (calendar), before 1980-01-06 (GPS
+/// week of `ttr`) and before 2006 (BeiDou week).
 pub fn write_ephemeris(
     out: &mut impl Write,
     header: &NavHeader,
@@ -591,7 +573,6 @@ pub fn write_ephemeris(
         return Ok(false);
     }
     let version = header.version;
-    // C: the gates of `src/rinex.c:2799-2814`.
     let is_v3_form = (version >= VERSION_3_FIRST && system == System::Gps)
         || (version >= VERSION_2_12 && system == System::Galileo)
         || (version >= VERSION_3_02 && matches!(system, System::Qzss | System::BeiDou))
@@ -601,7 +582,7 @@ pub fn write_ephemeris(
         return Ok(false);
     }
     let is_beidou = system == System::BeiDou;
-    // C: BeiDou time of clock goes through `gpst2bdt` (`src/rinex.c:2797`).
+    // The BeiDou time of clock is written in BeiDou time.
     let toc = if is_beidou {
         eph.toc.gps_to_bdt()
     } else {
@@ -610,7 +591,7 @@ pub fn write_ephemeris(
     let sep = write_record_start(out, is_v3_form, satellite, toc)?;
     let [tgd0, tgd1] = eph.group_delay.to_tgd();
     let has_flag = matches!(system, System::Gps | System::Qzss);
-    // C: spare values are 0.0 (`src/rinex.c:2851`, `2870`, `2892`).
+    // Spare values are 0.0.
     let flag = if has_flag { f64::from(eph.flag) } else { 0.0 };
     let accuracy = if system == System::Galileo {
         sisa_value(eph.sva).unwrap_or(SISA_UNKNOWN)
@@ -622,7 +603,7 @@ pub fn write_ephemeris(
         System::Gps | System::Qzss => f64::from(eph.iodc),
         _ => 0.0,
     };
-    // C: `ttr` in GPS time, or in BDT for BeiDou (`src/rinex.c:2874-2880`).
+    // `ttr` in GPS time, or in BeiDou time for BeiDou.
     let (week, tow) = if is_beidou {
         eph.ttr.gps_to_bdt().to_bdt_week()
     } else {
@@ -655,20 +636,19 @@ pub fn write_ephemeris(
 
 /// Writes one GLONASS record.
 ///
-/// C: `outrnxgnavb`, `src/rinex.c:2939-2997`. Check order: version (KD-NW1), kind
-/// (KD-NW2: version 2 takes the GLONASS kind only, version 3 the mixed and the GLONASS
-/// kind), then `Ok(false)` with nothing written when GLONASS is not in
-/// [`NavHeader::systems`] (`2948`). Time of ephemeris and of frame are written in UTC
-/// (`2950-2954`); version 2 writes the frame time of the day. From 3.05 a fifth line has
-/// flags, `dtaun`, accuracy and extended health (`2989-2995`). Absent flags and accuracy
-/// stay 0. Absent `dtaun` uses standard unknown marker `.999999999999D+09` (known
-/// difference KD-GL1 of [`super::read_nav`]). Known zero stays zero. Older readers,
-/// including RTKLIB-EX 2.5.1 at commit 62d4677, can treat this marker as seconds and
-/// spoil single-frequency positioning.
+/// Check order: version (KD-NW1), kind (KD-NW2: version 2 takes the GLONASS kind only,
+/// version 3 the mixed and the GLONASS kind), then `Ok(false)` with nothing written when
+/// GLONASS is not in [`NavHeader::systems`]. Time of ephemeris and of frame are written in
+/// UTC; version 2 writes the frame time of the day. From 3.05 a fifth line has flags,
+/// `dtaun`, accuracy and extended health. Absent flags and accuracy stay 0. Absent
+/// `dtaun` uses standard unknown marker `.999999999999D+09` (known difference KD-GL1 of
+/// [`super::read_nav`]). Known zero stays zero. Older readers, including RTKLIB-EX 2.5.1
+/// at commit 62d4677, can treat this marker as seconds and spoil single-frequency
+/// positioning.
 ///
-/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides
-/// toward zero; they differ only before 1970 (calendar) and before 1980-01-06 (week of
-/// the frame time).
+/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, RTKLIB-EX
+/// divides toward zero; they differ only before 1970 (calendar) and before 1980-01-06
+/// (week of the frame time).
 pub fn write_glonass_ephemeris(
     out: &mut impl Write,
     header: &NavHeader,
@@ -690,7 +670,7 @@ pub fn write_glonass_ephemeris(
     if !header.has_system(System::Glonass) {
         return Ok(false);
     }
-    // C: `v.3: tow in utc`, `v.2: tod in utc` (`src/rinex.c:2950-2951`).
+    // Version 3: time of week in UTC. Version 2: time of day in UTC.
     let (_, utc_tow) = eph.tof.gps_to_utc().to_gps_week();
     let tof = if is_v2 {
         utc_tow % DAY_SECONDS
@@ -725,17 +705,17 @@ pub fn write_glonass_ephemeris(
 
 /// Writes one SBAS record (GEO navigation message).
 ///
-/// C: `outrnxhnavb`, `src/rinex.c:3041-3087`. Check order: version (KD-NW1), satellite
-/// (KD-NW2: a satellite that is not SBAS is an error), kind (KD-NW2:
-/// [`NavFileKind::Sbas`] in every version, [`NavFileKind::Mixed`] from version 3.00), then
-/// `Ok(false)` with nothing written when SBAS is not in [`NavHeader::systems`] (`3049`).
-/// Line 1: `t0` in GPS time, `af0`, `af1` and `tof` as the second of the GPS week
-/// (`3051-3066`); the version 2 form has the PRN less 100 (`3054`). Lines 2 to 4: position
-/// (km), velocity (km/s) and acceleration (km/s^2) of x, y and z, then the health, the URA
-/// in m and 0 (`3069-3084`).
+/// Check order: version (KD-NW1), satellite (KD-NW2: a satellite that is not SBAS is an
+/// error), kind (KD-NW2: [`NavFileKind::Sbas`] in every version, [`NavFileKind::Mixed`]
+/// from version 3.00), then `Ok(false)` with nothing written when SBAS is not in
+/// [`NavHeader::systems`]. Line 1: `t0` in GPS time, `af0`, `af1` and `tof` as the second
+/// of the GPS week; the version 2 form has the PRN less 100. Lines 2 to 4: position (km),
+/// velocity (km/s) and acceleration (km/s^2) of x, y and z, then the health, the URA in m
+/// and 0.
 ///
-/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides
-/// toward zero; they differ only before 1970 (calendar) and before 1980-01-06 (`tof`).
+/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, RTKLIB-EX
+/// divides toward zero; they differ only before 1970 (calendar) and before 1980-01-06
+/// (`tof`).
 pub fn write_sbas_ephemeris(
     out: &mut impl Write,
     header: &NavHeader,
@@ -755,10 +735,10 @@ pub fn write_sbas_ephemeris(
         return Err(kind_error("record system is not the system of the file"));
     }
     if !header.has_system(System::Sbas) {
-        return Ok(false); // src/rinex.c:3049
+        return Ok(false);
     }
     let sep = write_record_start(out, !is_v2, eph.satellite, eph.t0)?;
-    let (_, tof) = eph.tof.to_gps_week(); // src/rinex.c:3066
+    let (_, tof) = eph.tof.to_gps_week();
     let [px, py, pz] = eph.position.into_array().map(|value| value / KILO);
     let [vx, vy, vz] = eph.velocity.map(|value| value / KILO);
     let [ax, ay, az] = eph.acceleration.map(|value| value / KILO);
@@ -786,8 +766,9 @@ mod tests {
         out
     }
 
-    // By hand from `src/rinex.c:2598-2601`: `e = floor(log10(|v|)+1)`, digits
-    // `|v| / 10^(e-n)` as `%0*.0f`, text ` `, sign, `.`, digits, `D`, `%+03.0f` of `e`.
+    // Source: hand calculation of the number rule of the RTKLIB-EX source (read):
+    // `e = floor(log10(|v|)+1)`, digits `|v| / 10^(e-n)` with no decimals, text ` `, sign,
+    // `.`, digits, `D`, the signed exponent `e` with at least 2 digits.
     #[test]
     fn number_text_of_outnavf_n() {
         // 0: below 1E-99, e = 0, digits 0.
@@ -797,7 +778,7 @@ mod tests {
         // -0.5: sign, e = 0, digits 5E11.
         assert_eq!(number(-0.5, 12), " -.500000000000D+00");
         // 1.5E100: e = floor(100.18+1) = 101, digits 1.5E100 / 10^89 = 1.5E11; the
-        // exponent `%+03.0f` has 3 digits.
+        // exponent has 3 digits.
         assert_eq!(number(1.5e100, 12), "  .150000000000D+101");
         // 2.5E-50: e = floor(-49.60+1) = -49, digits 2.5E-50 / 10^-61 = 2.5E11.
         assert_eq!(number(2.5e-50, 12), "  .250000000000D-49");
@@ -806,10 +787,10 @@ mod tests {
         assert_eq!(number(-1.0, 4), " -.1000D+01");
     }
 
-    // Quirk of C, kept: digits that round up to 10^n print n+1 digits with the old
-    // exponent. By hand from `src/rinex.c:2598-2601`: 0.9999999999999 has `e` =
-    // floor(-4.3E-14 + 1) = 0; digits 0.9999999999999 * 1E12 = 999999999999.9, `%012.0f`
-    // prints 1000000000000.
+    // Quirk of RTKLIB-EX, kept: digits that round up to 10^n print n+1 digits with the old
+    // exponent. Source: hand calculation of the number rule of the RTKLIB-EX source (read):
+    // 0.9999999999999 has `e` = floor(-4.3E-14 + 1) = 0; digits 0.9999999999999 * 1E12 =
+    // 999999999999.9, which prints as 1000000000000 with no decimals.
     #[test]
     fn mantissa_that_rounds_up_has_one_digit_more() {
         assert_eq!(number(0.9999999999999, 12), "  .1000000000000D+00");
@@ -817,7 +798,7 @@ mod tests {
 
     #[test]
     fn ura_nominal_values_of_c() {
-        // `ura_nominal`, `src/rinex.c:145-148`, literal.
+        // Source: the table of nominal URA values of the RTKLIB-EX source (read).
         let table = [
             2.0, 2.8, 4.0, 5.7, 8.0, 11.3, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1024.0, 2048.0,
             4096.0,
@@ -825,7 +806,7 @@ mod tests {
         for (index, value) in table.iter().enumerate() {
             assert_eq!(ura_value(index as i32), *value, "{index}");
         }
-        // `0<=sva&&sva<15`, else 8192.0 (`src/rinex.c:206`): index 15 is outside.
+        // An index from 0 to 14 has a table value, else 8192.0: index 15 is outside.
         assert_eq!(ura_value(15), 8192.0);
         assert_eq!(ura_value(-1), 8192.0);
         assert_eq!(ura_value(255), 8192.0);

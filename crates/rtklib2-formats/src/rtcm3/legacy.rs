@@ -3,20 +3,19 @@
 //! The legacy observation messages of RTCM 3: 1001 to 1004 (GPS) and 1009 to 1012
 //! (GLONASS).
 //!
-//! The decoders port `decode_type1001` to `decode_type1004` (`src/rtcm3.c:301-453`) and
-//! `decode_type1009` to `decode_type1012` (`607-757`). The messages 1001, 1003, 1009 and
-//! 1011 have no observation fields in C decoders (`src/rtcm3.c:2742-2753`): they
-//! read the header only, so their epoch holds the records of the messages before. The
-//! GPS time of week and the GLONASS time of day are completed with the time of the decoder
-//! ([`Rtcm3Decoder::set_time`]); the records are kept in [`Rtcm3Decoder`] until the
-//! last message of the epoch (flag "more messages follow" 0) gives
-//! [`Rtcm3Output::Epoch`].
+//! The decoders of 1001, 1003, 1009 and 1011 read the header only, as the RTKLIB-EX
+//! decoders do, so their epoch holds the records of the messages before. The GPS time of
+//! week and the GLONASS time of day are completed with the time of the decoder
+//! ([`Rtcm3Decoder::set_time`]); the records are kept in [`Rtcm3Decoder`] until the last
+//! message of the epoch (flag "more messages follow" 0) gives [`Rtcm3Output::Epoch`].
 //!
-//! Values that C writes as 0 are `None`. C sets the flag of a complete epoch at the end
-//! of 1004 and 1012 and in the header-only messages (`src/rtcm3.c:340`, `390`, `451`,
-//! `646`, `695`, `755`), not in 1002 and 1010; a new header clears a finished epoch
-//! (`307`, `613`), and a satellite of a new time clears the records of the old one (`370`,
-//! `427`, `674`, `729`). The port does the same.
+//! Values that RTKLIB-EX writes as 0 are `None`. The flag of a complete epoch is set at
+//! the end of 1004 and 1012 and in the header-only messages, not in 1002 and 1010; a new
+//! header clears a finished epoch, and a satellite of a new time clears the records of the
+//! old one.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
@@ -27,7 +26,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
-/// Message numbers (`src/rtcm3.c:2742-2753`).
+/// Message numbers.
 pub(super) const TYPE_1001: u16 = 1001;
 pub(super) const TYPE_1002: u16 = 1002;
 pub(super) const TYPE_1003: u16 = 1003;
@@ -37,103 +36,96 @@ pub(super) const TYPE_1010: u16 = 1010;
 pub(super) const TYPE_1011: u16 = 1011;
 pub(super) const TYPE_1012: u16 = 1012;
 
-/// Width of the station id (`src/rtcm3.c:312`).
+/// Width of the station id.
 pub(super) const STATION_ID_BITS: usize = 12;
 
-/// Width of the flag "more messages of this epoch follow" (`src/rtcm3.c:314`, `620`).
+/// Width of the flag "more messages of this epoch follow".
 pub(super) const SYNC_BITS: usize = 1;
 
-/// Width of the satellite count (`src/rtcm3.c:315`).
+/// Width of the satellite count.
 pub(super) const COUNT_BITS: usize = 5;
 
-/// Step of the time of week and of the time of day in s (`*0.001`, `src/rtcm3.c:313`,
-/// `619`).
+/// Step of the time of week and of the time of day in s.
 pub(super) const TIME_STEP: f64 = 0.001;
 
-/// Two times of an epoch are the same when they differ by at most this (s)
-/// (`fabs(tt)>1E-9`, `src/rtcm3.c:370`).
+/// Two times of an epoch are the same when they differ by at most this (s).
 const SAME_TIME: f64 = 1e-9;
 
-/// Width of the satellite number (`src/rtcm3.c:352`).
+/// Width of the satellite number.
 pub(super) const PRN_BITS: usize = 6;
 
-/// Width of a code flag (`src/rtcm3.c:353`).
+/// Width of a code flag.
 pub(super) const CODE_BITS: usize = 1;
 
-/// Width of the carrier-phase minus pseudorange field of the L1 phase and of the L2 phase
-/// (`getbits(..,20)`, `src/rtcm3.c:355`).
+/// Width of the carrier-phase minus pseudorange field of the L1 phase and of the L2 phase.
 pub(super) const PHASE_BITS: usize = 20;
 
-/// Width of the lock time (`src/rtcm3.c:356`).
+/// Width of the lock time.
 pub(super) const LOCK_BITS: usize = 7;
 
-/// Width of the carrier to noise ratio (`src/rtcm3.c:358`).
+/// Width of the carrier to noise ratio.
 pub(super) const CNR_BITS: usize = 8;
 
-/// Width of the GLONASS channel field, channel + 7 (`src/rtcm3.c:660`).
+/// Width of the GLONASS channel field, channel + 7.
 const FCN_BITS: usize = 5;
 
-/// Offset of the GLONASS channel field (`fcn-7`, `src/rtcm3.c:671`).
+/// Offset of the GLONASS channel field.
 pub(super) const FCN_OFFSET: i32 = 7;
 
-/// Width of the L2 code field (`src/rtcm3.c:411`).
+/// Width of the L2 code field.
 pub(super) const CODE2_BITS: usize = 2;
 
-/// Width of the L2 pseudorange difference (`getbits(..,14)`, `src/rtcm3.c:412`).
+/// Width of the L2 pseudorange difference.
 pub(super) const PR_DIFF_BITS: usize = 14;
 
-/// Bits of the L2 part of a satellite of 1004 and 1012 (`src/rtcm3.c:411-415`).
+/// Bits of the L2 part of a satellite of 1004 and 1012.
 const BAND2_BITS: usize = CODE2_BITS + PR_DIFF_BITS + PHASE_BITS + LOCK_BITS + CNR_BITS;
 
-/// Step of the pseudorange and of the pseudorange difference in m (`*0.02`,
-/// `src/rtcm3.c:372`, `429`, `676`, `731`).
+/// Step of the pseudorange and of the pseudorange difference in m.
 pub(super) const PR_STEP: f64 = 0.02;
 
-/// Step of the carrier phase minus pseudorange in m (`*0.0005`, `src/rtcm3.c:376`).
+/// Step of the carrier phase minus pseudorange in m.
 pub(super) const PHASE_STEP: f64 = 0.0005;
 
-/// Step of the carrier to noise ratio in dB-Hz (`*0.25`, `src/rtcm3.c:380`).
+/// Step of the carrier to noise ratio in dB-Hz.
 pub(super) const CNR_STEP: f64 = 0.25;
 
-/// The phase value that means "not valid": `(int)0xFFF80000`, the smallest 20-bit number
-/// (`src/rtcm3.c:375`).
+/// The phase value that means "not valid": the smallest 20-bit signed number.
 pub(super) const PHASE_INVALID: i32 = -(1 << (PHASE_BITS - 1));
 
-/// The L2 pseudorange difference that means "not valid": `(int)0xFFFFE000`, the smallest
-/// 14-bit number (`src/rtcm3.c:440`).
+/// The L2 pseudorange difference that means "not valid": the smallest
+/// 14-bit signed number.
 pub(super) const PR_DIFF_INVALID: i32 = -(1 << (PR_DIFF_BITS - 1));
 
-/// One ambiguity unit of GPS pseudoranges in m (`PRUNIT_GPS`, `src/rtcm3.c:55`).
+/// One ambiguity unit of GPS pseudoranges in m.
 const PRUNIT_GPS: f64 = 299_792.458;
 
-/// One ambiguity unit of GLONASS pseudoranges in m (`PRUNIT_GLO`, `src/rtcm3.c:56`).
+/// One ambiguity unit of GLONASS pseudoranges in m.
 const PRUNIT_GLO: f64 = 599_584.916;
 
 /// First PRN that is an SBAS satellite in 1002 and 1004: the PRN field of 40 to 63 is the
-/// PRN 120 to 143 (`prn<40`, `prn+=80`, `src/rtcm3.c:359-364`).
+/// PRN 120 to 143.
 const SBAS_FIRST_FIELD: u8 = 40;
 
-/// The PRN of an SBAS satellite minus its PRN field in 1002 and 1004 (`prn+=80`,
-/// `src/rtcm3.c:363`, `420`).
+/// The PRN of an SBAS satellite minus its PRN field in 1002 and 1004.
 pub(super) const SBAS_PRN_OFFSET: u8 = 80;
 
-/// The GPS L2 code of each value of the 2-bit code field of 1004 (`L2codes`,
-/// `src/rtcm3.c:396`, `449`).
+/// The GPS L2 code of each value of the 2-bit code field of 1004.
 const GPS_L2_CODES: [Code; 4] = [Code::L2X, Code::L2P, Code::L2D, Code::L2W];
 
 /// What differs between the GPS and the GLONASS messages.
 pub(super) struct Layout {
-    /// Bits of the header after the number (`i+52`, `src/rtcm3.c:311`; `i+49`, `617`).
+    /// Bits of the header after the number.
     head_bits: usize,
-    /// Width of the time field (30 or 27 bits, `src/rtcm3.c:313`, `619`).
+    /// Width of the time field (30 or 27 bits).
     pub(super) time_bits: usize,
     /// The time field is the time of day in GLONASS time, not the time of week.
     pub(super) glonass: bool,
     /// Width of the channel field: 0 for GPS.
     pub(super) fcn_bits: usize,
-    /// Width of the L1 pseudorange (`src/rtcm3.c:354`, `661`).
+    /// Width of the L1 pseudorange.
     pub(super) pr_bits: usize,
-    /// Width of the ambiguity (`src/rtcm3.c:357`, `664`).
+    /// Width of the ambiguity.
     pub(super) amb_bits: usize,
     /// The ambiguity unit in m.
     pub(super) pr_unit: f64,
@@ -141,7 +133,7 @@ pub(super) struct Layout {
 
 impl Layout {
     /// Bits of one satellite, with the L2 part when `dual`: 74, 125, 79 and 130 for 1002,
-    /// 1004, 1010 and 1012 (`i+74`, `i+125`, `src/rtcm3.c:351`, `403`, `657`, `707`).
+    /// 1004, 1010 and 1012.
     const fn satellite_bits(&self, dual: bool) -> usize {
         let l1 = PRN_BITS
             + CODE_BITS
@@ -154,7 +146,7 @@ impl Layout {
         if dual { l1 + BAND2_BITS } else { l1 }
     }
 
-    /// The satellite of a PRN field (`satno`, `src/rtcm3.c:359-365`, `666`).
+    /// The satellite of a PRN field.
     fn satellite(&self, prn: u8) -> Option<Satellite> {
         let satellite = if self.glonass {
             Satellite::new(System::Glonass, prn)
@@ -166,8 +158,7 @@ impl Layout {
         satellite.ok()
     }
 
-    /// The code of the L2 signal of a code field (`L2codes[code2]`, `src/rtcm3.c:396`,
-    /// `449`; `code2?CODE_L2P:CODE_L2C`, `src/rtcm3.c:753`).
+    /// The code of the L2 signal of a code field.
     fn code2(&self, field: u32) -> Code {
         if self.glonass {
             if field == 0 { Code::L2C } else { Code::L2P }
@@ -177,8 +168,7 @@ impl Layout {
     }
 
     /// The carrier frequency of band 0 (L1) or 1 (L2) in Hz. GLONASS has a frequency for
-    /// each channel number: -7 to 6 (`code2freq`, `src/rtcm3.c:680`, `747`); C gives 0
-    /// for another channel.
+    /// each channel number: -7 to 6; RTKLIB-EX gives 0 for another channel.
     fn frequency(&self, band: usize, channel: i32) -> f64 {
         if self.glonass {
             let code = if band == 0 { Code::L1C } else { Code::L2C };
@@ -241,19 +231,18 @@ struct Band2 {
     cnr: u32,
 }
 
-/// The fields of a header (`decode_head1001`, `decode_head1009`).
+/// The fields of a header.
 struct Head {
-    /// Number of satellites (`nsat`).
+    /// Number of satellites.
     satellites: usize,
-    /// The flag "more messages of this epoch follow" (`sync`).
+    /// The flag "more messages of this epoch follow".
     sync: bool,
     /// The time of the decoder after the header.
     time: Time,
 }
 
-/// The L1 fields and, when `dual`, the L2 fields of the satellite at `pos`
-/// (`src/rtcm3.c:352-358`, `404-415`, `658-665`, `708-720`). `None` when they are not
-/// inside the buffer.
+/// The L1 fields and, when `dual`, the L2 fields of the satellite at `pos`. `None` when
+/// they are not inside the buffer.
 fn read_satellite(
     buff: &[u8],
     pos: usize,
@@ -293,9 +282,9 @@ fn read_satellite(
 }
 
 impl Rtcm3Decoder {
-    /// Decodes a message 1001 to 1004 or 1009 to 1012 (`src/rtcm3.c:2742-2753`). The result
-    /// is [`Rtcm3Output::Epoch`] when C returns 1 (the epoch is complete) and
-    /// [`Rtcm3Output::NoData`] when it returns 0 (more messages follow).
+    /// Decodes a message 1001 to 1004 or 1009 to 1012. The result is
+    /// [`Rtcm3Output::Epoch`] when the epoch is complete and [`Rtcm3Output::NoData`] when
+    /// more messages follow.
     pub(super) fn decode_legacy(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let number = frame.number();
         let complete = match number {
@@ -314,9 +303,8 @@ impl Rtcm3Decoder {
         }
     }
 
-    /// The header: `decode_head1001` (`src/rtcm3.c:301-334`) and `decode_head1009`
-    /// (`607-640`). A finished epoch is cleared first (`307`, `613`). The size is checked
-    /// before the station id; the time is completed last (`adjweek`, `adjday_glot`).
+    /// The header. A finished epoch is cleared first, as RTKLIB-EX does. The size is
+    /// checked before the station id; the time is completed last.
     fn decode_head(&mut self, frame: &Rtcm3Frame, layout: &Layout) -> Result<Head, Error> {
         let number = frame.number();
         if self.obs_complete {
@@ -350,8 +338,7 @@ impl Rtcm3Decoder {
         })
     }
 
-    /// 1001, 1003, 1009 and 1011 (`decode_type1001`, `336-342`, and the same in `386-392`,
-    /// `642-648`, `691-697`): the header, then the flag of a complete epoch. Returns
+    /// 1001, 1003, 1009 and 1011: the header, then the flag of a complete epoch. Returns
     /// `!sync`.
     fn decode_head_only(&mut self, frame: &Rtcm3Frame, layout: &Layout) -> Result<bool, Error> {
         let head = self.decode_head(frame, layout)?;
@@ -359,10 +346,9 @@ impl Rtcm3Decoder {
         Ok(!head.sync)
     }
 
-    /// 1002, 1004, 1010 and 1012 (`src/rtcm3.c:344-384`, `394-453`, `650-689`, `699-757`):
-    /// the header and the satellites. A satellite that does not fit in the message ends the
-    /// loop without an error (`i+74<=rtcm->len*8` in the loop condition, `351`). C sets the
-    /// flag of a complete epoch for the dual messages only (`451`, `755`). Returns `!sync`.
+    /// 1002, 1004, 1010 and 1012: the header and the satellites. A satellite that does not
+    /// fit in the message ends the loop without an error. The flag of a complete epoch is
+    /// set for the dual messages only. Returns `!sync`.
     fn decode_observations(
         &mut self,
         frame: &Rtcm3Frame,
@@ -387,9 +373,8 @@ impl Rtcm3Decoder {
         Ok(!head.sync)
     }
 
-    /// The body of the satellite loop of the four decoders: the records of the satellite in
-    /// the epoch under construction (`src/rtcm3.c:359-381`, `416-449`, `666-686`,
-    /// `721-753`). A satellite with no number is skipped.
+    /// The body of the satellite loop of the four decoders: the records of the satellite
+    /// in the epoch under construction. A satellite with no number is skipped.
     fn store_satellite(
         &mut self,
         layout: &Layout,
@@ -404,7 +389,7 @@ impl Rtcm3Decoder {
         if layout.glonass {
             self.store_glonass_channel(band1.prn, channel);
         }
-        // A new time starts a new epoch (`tt=timediff(rtcm->obs.data[0].time,rtcm->time)`).
+        // A new time starts a new epoch.
         if self
             .first_obs_time()
             .is_some_and(|first| (first - time).abs() > SAME_TIME)
@@ -450,9 +435,9 @@ impl Rtcm3Decoder {
         record.code[1] = Some(layout.code2(band2.code));
     }
 
-    /// The carrier phase of a band in cycles, or `None` when the field is not valid:
-    /// `pr1*freq/CLIGHT+adjcp(ppr*0.0005*freq/CLIGHT)` (`src/rtcm3.c:375-378`, `432-435`,
-    /// `443-446`, `679-683`, `734-738`, `746-750`).
+    /// The carrier phase of a band in cycles, or `None` when the field is not valid: the
+    /// L1 pseudorange times the frequency over the speed of light plus the adjusted phase
+    /// minus pseudorange field in cycles.
     fn phase_of(
         &mut self,
         layout: &Layout,
@@ -473,6 +458,10 @@ impl Rtcm3Decoder {
 
 #[cfg(test)]
 mod tests {
+    //! Test frames are made by a bit writer of the tests. Expected values are written by
+    //! hand from the field scales of the module documentation, and the rules follow the
+    //! RTKLIB-EX source (read), unless a test names another source.
+
     use super::super::frame::NUMBER_BITS;
     use super::*;
     use crate::navmsg::bits::set_bitu;
@@ -543,9 +532,8 @@ mod tests {
         decoder
     }
 
-    /// The header-only messages 1001 and 1003 (C returns `sync?0:1`, `src/rtcm3.c:336-342`):
-    /// 515220000 ms is 515220 s, an epoch of no records with the time of week, or no data
-    /// while more messages follow.
+    /// The header-only messages 1001 and 1003: 515220000 ms is 515220 s, an epoch of no
+    /// records with the time of week, or no data while more messages follow.
     #[test]
     fn gps_header_only_messages_end_the_epoch_by_the_sync_flag() {
         for number in [TYPE_1001, TYPE_1003] {
@@ -589,11 +577,10 @@ mod tests {
         }
     }
 
-    /// The size check (`i+52<=len*8`, `src/rtcm3.c:311`; `i+49`, `617`): the length of C
-    /// counts the 3 header bytes, so a GPS header needs 36 + 52 = 88 bits and a GLONASS
-    /// header 36 + 49 = 85 bits, both 8 payload bytes (24 + 7 * 8 = 80 bits is too short).
-    /// A short message is an error and does not change the time; a finished epoch is
-    /// cleared first, as C does (`307` before `311`).
+    /// The size check: the length of the frame counts the 3 header bytes, so a GPS header
+    /// needs 36 + 52 = 88 bits and a GLONASS header 36 + 49 = 85 bits, both 8 payload
+    /// bytes (24 + 7 * 8 = 80 bits is too short). A short message is an error and does not
+    /// change the time; a finished epoch is cleared first.
     #[test]
     fn short_header_is_a_length_error() {
         let mut decoder = gps_decoder();
@@ -621,8 +608,8 @@ mod tests {
         assert!(decoder.first_obs_time().is_none());
     }
 
-    /// A header clears a finished epoch (`src/rtcm3.c:307`): the second 1004 has the time
-    /// of the first, so only the clear of the header removes the record of satellite 5.
+    /// A header clears a finished epoch: the second 1004 has the time of the first, so
+    /// only the clear of the header removes the record of satellite 5.
     #[test]
     fn header_clears_a_finished_epoch_of_the_same_time() {
         let sat7 = L1 { prn: 7, ..SAT5 };
@@ -647,8 +634,8 @@ mod tests {
         assert_eq!(prns(&epoch), [7]);
     }
 
-    /// The loop ends at the satellite count of the header (`j<nsat`, `src/rtcm3.c:403`):
-    /// the message holds 2 satellites, the count is 1.
+    /// The loop ends at the satellite count of the header: the message holds 2 satellites,
+    /// the count is 1.
     #[test]
     fn satellite_count_ends_the_loop() {
         let sat7 = L1 { prn: 7, ..SAT5 };
@@ -658,10 +645,10 @@ mod tests {
         assert_eq!(prns(&epoch), [5]);
     }
 
-    /// Unsigned fields with the top bit set (`getbitu`, `src/rtcm3.c:312-313`, `357`): the
-    /// station id 3000; the time of week 600000000 ms, 10000 s after the time of the
-    /// decoder (week 1562, 590000 s), so the week stays; the ambiguity 200, so the
-    /// pseudorange is 1000000 * 0.02 + 200 * 299792.458 = 59978491.6 m.
+    /// Unsigned fields with the top bit set: the station id 3000; the time of week
+    /// 600000000 ms, 10000 s after the time of the decoder (week 1562, 590000 s), so the
+    /// week stays; the ambiguity 200, so the pseudorange is 1000000 * 0.02 + 200 *
+    /// 299792.458 = 59978491.6 m.
     #[test]
     fn gps_fields_with_the_top_bit_set() {
         let mut decoder = Rtcm3Decoder::new();
@@ -681,10 +668,9 @@ mod tests {
         assert!((pseudorange - 59_978_491.6).abs() < 1e-6);
     }
 
-    /// The time of day 79180000 ms has the top bit of its 27 bits set (`getbitu`,
-    /// `src/rtcm3.c:619`). The decoder at GPS 2009-12-18 19:00:00 is at UTC 18:59:45 (GPS
-    /// minus UTC is 15 s, `src/rtkcmn.c:175`) and GLONASS 21:59:45, 79185 s of the day, so
-    /// the time is GLONASS 21:59:40, GPS 18:59:55.
+    /// The time of day 79180000 ms has the top bit of its 27 bits set. The decoder at GPS
+    /// 2009-12-18 19:00:00 is at UTC 18:59:45 (GPS minus UTC is 15 s) and GLONASS
+    /// 21:59:45, 79185 s of the day, so the time is GLONASS 21:59:40, GPS 18:59:55.
     #[test]
     fn glonass_time_of_day_with_the_top_bit_set() {
         let mut decoder = Rtcm3Decoder::new();
@@ -702,7 +688,9 @@ mod tests {
         );
     }
 
-    /// Without a time the message is an error (C takes the clock, `src/rtcm3.c:204`).
+    /// Known difference KD-RC5 of the documentation of `Rtcm3Decoder`: without a time the
+    /// message is an error, where RTKLIB-EX takes the clock of the computer. Expected
+    /// values follow the rule of rtklib2.
     #[test]
     fn header_without_time_is_an_error() {
         let mut decoder = Rtcm3Decoder::new();
@@ -713,7 +701,7 @@ mod tests {
         ));
     }
 
-    /// `test_staid` (`src/rtcm3.c:290-297`): a second station id is an error.
+    /// A second station id is an error.
     #[test]
     fn other_station_in_an_epoch_is_an_error() {
         let mut decoder = gps_decoder();
@@ -769,7 +757,8 @@ mod tests {
         p.put(layout.time_bits, time_ms);
         p.put(1, sync);
         p.put(COUNT_BITS, count);
-        // the smoothing indicator (1 bit) and interval (3 bits) that C does not read
+        // the smoothing indicator (1 bit) and interval (3 bits) that the decoder does not
+        // read
         p.put(4, 0);
         for (l1, l2) in satellites {
             p.put(PRN_BITS, l1.prn);
@@ -828,14 +817,14 @@ mod tests {
         }
     }
 
-    /// Message 1004 (`src/rtcm3.c:394-453`) with two satellites and a satellite that has no
-    /// number (GPS 33). Values by hand from the fields of `SAT5` and `SAT5_L2`:
-    /// L1 phase = 21005472.06 * 1575420000 / 299792458 - 2.6275177 = 110384498.0818537
-    /// cycles; L2 phase = 21005472.06 * 1227600000 / 299792458 + 1 * 1227600000 /
-    /// 299792458 = 86013900.7514859 cycles (decimal arithmetic outside this code). The L2
-    /// lock time 0 after 0 is a loss of lock (LLI 1); the L1 lock time 40 is not. SBAS: the
-    /// field 45 is PRN 125; pseudorange 2000000 * 0.02 = 40000 m; phase -524288 and
-    /// difference -8192 are "not valid".
+    /// Message 1004 with two satellites and a satellite that has no number (GPS 33).
+    /// Values by hand from the fields of `SAT5` and `SAT5_L2`: L1 phase = 21005472.06 *
+    /// 1575420000 / 299792458 - 2.6275177 = 110384498.0818537 cycles; L2 phase =
+    /// 21005472.06 * 1227600000 / 299792458 + 1 * 1227600000 / 299792458 =
+    /// 86013900.7514859 cycles (decimal arithmetic outside this code). The L2 lock time 0
+    /// after 0 is a loss of lock (LLI 1); the L1 lock time 40 is not. SBAS: the field 45
+    /// is PRN 125; pseudorange 2000000 * 0.02 = 40000 m; phase -524288 and difference
+    /// -8192 are "not valid".
     #[test]
     fn type_1004_gives_both_bands_and_skips_invalid_fields() {
         let sbas = L1 {
@@ -884,13 +873,12 @@ mod tests {
         assert!((l1.pseudorange.unwrap() - 40_000.0).abs() < 1e-6);
         assert_eq!((l2.pseudorange, l1.phase, l2.phase), (None, None, None));
         assert_eq!((l1.snr, l2.snr), (None, Some(1.0)));
-        // the flag of a complete epoch is set by 1004 (`src/rtcm3.c:451`)
+        // the flag of a complete epoch is set by 1004
         assert!(decoder.obs_complete);
     }
 
-    /// Message 1002 (`src/rtcm3.c:344-384`): the L1 fields only, and no flag of a complete
-    /// epoch (C does not set `obsflag` here). The L2 code field of 1004 is an L2 code table
-    /// `L2X, L2P, L2D, L2W`.
+    /// Message 1002: the L1 fields only, and no flag of a complete epoch. The L2 code
+    /// field of 1004 is an L2 code table `L2X, L2P, L2D, L2W`.
     #[test]
     fn type_1002_gives_l1_only_and_leaves_the_flag() {
         let frame = message(&GPS, TYPE_1002, 515_220_000, (0, 1), &[(SAT5, None)]);
@@ -940,13 +928,13 @@ mod tests {
         cnr: 120,
     };
 
-    /// Message 1012 (`src/rtcm3.c:699-757`). The decoder is at GPS 2009-12-18 23:07:00, and
-    /// the time of day 7600 s gives GPS 23:06:55. Values by hand (decimal arithmetic
-    /// outside this code): channel 3 gives L1 1602000000 + 562500 * 3 = 1603687500 Hz and L2
-    /// 1246000000 + 437500 * 3 = 1247312500 Hz; L1 phase = 19816302.228 * 1603687500 /
-    /// 299792458 + 2 * 1603687500 / 299792458 = 106003865.4696268 cycles; L2 phase =
-    /// 19816302.228 * 1247312500 / 299792458 - 1.5 * 1247312500 / 299792458 =
-    /// 82447436.3587676 cycles. The channel table holds channel 3.
+    /// Message 1012. The decoder is at GPS 2009-12-18 23:07:00, and the time of day 7600 s
+    /// gives GPS 23:06:55. Values by hand (decimal arithmetic outside this code): channel
+    /// 3 gives L1 1602000000 + 562500 * 3 = 1603687500 Hz and L2 1246000000 + 437500 * 3 =
+    /// 1247312500 Hz; L1 phase = 19816302.228 * 1603687500 / 299792458 + 2 * 1603687500 /
+    /// 299792458 = 106003865.4696268 cycles; L2 phase = 19816302.228 * 1247312500 /
+    /// 299792458 - 1.5 * 1247312500 / 299792458 = 82447436.3587676 cycles. The channel
+    /// table holds channel 3.
     #[test]
     fn type_1012_gives_both_bands_and_the_channel() {
         let frame = message(
@@ -985,9 +973,8 @@ mod tests {
         assert!(decoder.obs_complete);
     }
 
-    /// The code fields of 1012: the L1 bit gives `code1?CODE_L1P:CODE_L1C` (`src/rtcm3.c:741`)
-    /// and every non-zero value of the 2-bit L2 field gives `code2?CODE_L2P:CODE_L2C`
-    /// (`src/rtcm3.c:753`), so 2 and 3 are L2P like 1.
+    /// The code fields of 1012: the L1 bit gives L1P or L1C and every non-zero value of
+    /// the 2-bit L2 field gives L2P, so 2 and 3 are L2P like 1.
     #[test]
     fn type_1012_code_fields_follow_the_c_conditions() {
         for (field1, code1) in [(0, Code::L1C), (1, Code::L1P)] {
@@ -1020,8 +1007,7 @@ mod tests {
         }
     }
 
-    /// The L1 code bit of the L1-only messages: 1002 stores `code?CODE_L1P:CODE_L1C`
-    /// (`src/rtcm3.c:381`) and 1010 the same (`src/rtcm3.c:686`).
+    /// The L1 code bit of the L1-only messages: 1002 stores L1P or L1C and 1010 the same.
     #[test]
     fn l1_only_messages_store_the_l1_code_bit() {
         for (field, code) in [(0, Code::L1C), (1, Code::L1P)] {
@@ -1049,10 +1035,9 @@ mod tests {
         }
     }
 
-    /// Message 1010 (`src/rtcm3.c:650-689`): the L1 fields only, no flag. The first channel
-    /// stays in the table (`src/rtcm3.c:670-672`); a channel above 6 has no frequency in C
-    /// (`code2freq_GLO`, `src/rtkcmn.c:629`), so the phase is 0 and the value is `None`,
-    /// while the pseudorange stays. The slot number 28 is not a GLONASS satellite.
+    /// Message 1010: the L1 fields only, no flag. The first channel stays in the table; a
+    /// channel above 6 has no frequency in RTKLIB-EX, so the phase is 0 and the value is
+    /// `None`, while the pseudorange stays. The slot number 28 is not a GLONASS satellite.
     #[test]
     fn type_1010_keeps_the_first_channel_and_drops_a_phase_without_frequency() {
         let high = L1 { fcn: 20, ..GLO3 };
@@ -1083,16 +1068,16 @@ mod tests {
         let none = L1 { prn: 28, ..GLO3 };
         let frame = message(&GLONASS, TYPE_1010, 7_602_000, (0, 1), &[(none, None)]);
         // the satellite is skipped before the new time is seen, so the epoch keeps the
-        // record of the message before (`src/rtcm3.c:666-669` and `673-674`)
+        // record of the message before
         let epoch = epoch_of(&mut decoder, &frame);
         assert_eq!(epoch.satellites.len(), 1);
         assert_eq!(epoch.time.to_calendar().into_array()[5], 56.0);
     }
 
     /// The satellites of an epoch from several messages: the first message has the flag
-    /// "more follow" and gives no data, the last gives the epoch with both satellites.
-    /// The next message of a later time starts a new epoch (a finished epoch is cleared by
-    /// the header, `src/rtcm3.c:307`).
+    /// "more follow" and gives no data, the last gives the epoch with both satellites. The
+    /// next message of a later time starts a new epoch (a finished epoch is cleared by the
+    /// header).
     #[test]
     fn epoch_collects_messages_until_the_sync_flag_is_0() {
         let sat7 = L1 { prn: 7, ..SAT5 };
@@ -1128,9 +1113,9 @@ mod tests {
         assert_eq!(epoch.time.to_gps_week(), (1562, 515_221.0));
     }
 
-    /// 1002 does not set the flag of a complete epoch (`src/rtcm3.c:344-384`), so the
-    /// records of the old epoch go when a satellite of a new time comes (`369-370`), and a
-    /// satellite that is seen twice at one time keeps one record.
+    /// 1002 does not set the flag of a complete epoch, so the records of the old epoch go
+    /// when a satellite of a new time comes, and a satellite that is seen twice at one
+    /// time keeps one record.
     #[test]
     fn type_1002_epochs_are_separated_by_the_time() {
         let sat7 = L1 { prn: 7, ..SAT5 };
@@ -1152,7 +1137,7 @@ mod tests {
     }
 
     /// The count says 3 satellites, the message holds 2: the loop ends at the end of the
-    /// message with no error (`i+125<=rtcm->len*8`, `src/rtcm3.c:403`).
+    /// message with no error.
     #[test]
     fn missing_satellites_end_the_loop_without_an_error() {
         let sat7 = L1 { prn: 7, ..SAT5 };
@@ -1162,12 +1147,12 @@ mod tests {
         assert_eq!(epoch.satellites.len(), 2);
     }
 
-    /// The lock time of the next epoch is smaller (40 then 10): LLI 1 (`lossoflock`). The
-    /// L1 phase of 400000 * 0.0005 m is 1051.0070937 cycles and of -400000 it is
-    /// -1051.0070937; that jump is more than 750 cycles, so `adjcp` adds 1500 and the phase
-    /// is 1500 - 1051.0070937 = 448.9929063 cycles. The phase is the pseudorange of
-    /// `SAT5` (21005472.06 m, 110384500.7093714 cycles) plus that value (decimal
-    /// arithmetic outside this code): 110385551.7164651 and 110384949.7022777.
+    /// The lock time of the next epoch is smaller (40 then 10): LLI 1. The L1 phase of
+    /// 400000 * 0.0005 m is 1051.0070937 cycles and of -400000 it is -1051.0070937; that
+    /// jump is more than 750 cycles, so 1500 is added and the phase is 1500 - 1051.0070937
+    /// = 448.9929063 cycles. The phase is the pseudorange of `SAT5` (21005472.06 m,
+    /// 110384500.7093714 cycles) plus that value (decimal arithmetic outside this code):
+    /// 110385551.7164651 and 110384949.7022777.
     #[test]
     fn lock_time_and_phase_rollover_follow_the_earlier_epochs() {
         let mut decoder = gps_decoder();
@@ -1191,10 +1176,10 @@ mod tests {
     }
 
     /// A frame with a good CRC and a payload of 1 byte whose number, read from the bits
-    /// that run into the CRC as C does (`src/rtcm3.c:2729`), is 1004. The payload byte is
-    /// 0x3E and the CRC starts with the nibble 0xC, so the 12 bits are 0x3EC = 1004. The 6
-    /// reserved bits are 001101, which C does not read (`src/rtcm.c:291`); with them the CRC
-    /// is 0xC8AF49 (CRC-24Q of `D3 34 01 3E`, computed outside this code).
+    /// that run into the CRC as RTKLIB-EX does, is 1004. The payload byte is 0x3E and the
+    /// CRC starts with the nibble 0xC, so the 12 bits are 0x3EC = 1004. The 6 reserved
+    /// bits are 001101, which the reader does not read; with them the CRC is 0xC8AF49
+    /// (CRC-24Q of `D3 34 01 3E`, computed outside this code).
     const SHORT_1004: [u8; 7] = [0xD3, 0x34, 0x01, 0x3E, 0xC8, 0xAF, 0x49];
 
     /// The decoder output of a byte stream.
@@ -1209,10 +1194,12 @@ mod tests {
         out
     }
 
-    /// A short frame that C reads as 1004 clears a finished epoch before its length check
-    /// (`src/rtcm3.c:307`). The reader drops the frame, so the decoder keeps the finished
-    /// epoch until the next observation message, whose header clears it the same way: the
-    /// outputs equal those of the stream without the short frame.
+    /// Known difference KD-RC2 of the documentation of `Rtcm3Reader`: a short frame is
+    /// dropped and counted. A short frame that RTKLIB-EX reads as 1004 clears a finished
+    /// epoch before its length check. The reader drops the frame, so the decoder keeps
+    /// the finished epoch until the next observation message, whose header clears it the
+    /// same way: the outputs equal those of the stream without the short frame. Expected
+    /// values follow rtklib2's rule.
     #[test]
     fn short_frame_with_a_1004_number_changes_no_output() {
         let sat7 = L1 { prn: 7, ..SAT5 };

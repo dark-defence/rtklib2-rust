@@ -16,7 +16,7 @@ pub enum Error {
     /// A port is not a number from 1 to 65535. Holds the text of the port when it
     /// is ASCII digits only, else empty text.
     InvalidPort(String),
-    /// A serial setting has a value outside the C values.
+    /// A serial setting has a value outside the values of RTKLIB-EX.
     InvalidSerialSetting {
         /// Name of the setting: `baud rate`, `data bits`, `parity`, `stop bits` or
         /// `flow control`.
@@ -25,7 +25,7 @@ pub enum Error {
         value: String,
     },
     /// The text after the last `#` of a stream text is ASCII letters and digits
-    /// only (as all C names, `str2str.c` lines 155-170) and is not a format name.
+    /// only (as all format names of RTKLIB-EX) and is not a format name.
     /// Holds it. Another text after a `#` stays in the path (it may be part of a
     /// password).
     UnknownFormat(String),
@@ -48,12 +48,12 @@ pub enum Error {
         /// any part.
         text: String,
     },
-    /// The stream kind or a stream option is not supported yet. Holds its name.
+    /// The stream kind or a stream option is not supported. Holds its name.
     Unsupported(&'static str),
     /// A file, serial device or TCP/UDP socket cannot be opened. Holds its
-    /// path and the error of the operating system (C `file open error: <path>`,
-    /// `src/stream.c` line 622; `<device> open error (<errno>)`, line 467;
-    /// `bind error (<errno>) : <port>`, line 1192). UDP also uses this for name
+    /// path and the error of the operating system (the texts of RTKLIB-EX:
+    /// `file open error: <path>`, `<device> open error (<errno>)`,
+    /// `bind error (<errno>) : <port>`). UDP also uses this for name
     /// lookup and required socket-option failures.
     Open {
         /// The path of the file, the device name of the serial port, or the address
@@ -70,14 +70,13 @@ pub enum Error {
     /// A text for an NTRIP request holds a CR, an LF or a 0 byte (KD-N5 of
     /// `rtklib2_formats::ntrip`). The error names the field, never its text.
     NtripRequest(rtklib2_formats::Error),
-    /// The number of outputs is not 1 to 4 (C: one input and at most four outputs,
-    /// `MAXSTR`, `app/consapp/str2str/str2str.c` lines 39 and 319). Holds the
-    /// number.
+    /// The number of outputs is not 1 to 4 (RTKLIB-EX: one input and at most four
+    /// outputs). Holds the number.
     OutputCount(usize),
     /// The relay back names no output. Holds the number (outputs count from 1).
     RelayBack(usize),
-    /// An output path is the input path, or names the input file (C `output path
-    /// error`, `src/streamsvr.c` line 679; KD-SV1 of [`crate::server`]). Holds the
+    /// An output path is the input path, or names the input file (the text
+    /// `output path error` of RTKLIB-EX; KD-SV1 of [`crate::server`]). Holds the
     /// number of the output, from 1.
     OutputPath(usize),
     /// Two streams or logs of the server, or their time tag files, name one file

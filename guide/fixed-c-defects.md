@@ -29,9 +29,9 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (14);
 Solution and text formats (5); RINEX (5); RTCM 3 (14); UBX (11); Converter (5); Streams
-and stream server (9); NTRIP (5); Programs (5).
+and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
 
@@ -65,7 +65,9 @@ and stream server (9); NTRIP (5); Programs (5).
 - rtklib2 does: Has no such branch, for any system.
 - Effect: The variance of the first satellite of an epoch is not overwritten. The case
   needs a clock bias of exactly 0.0, for example an SBAS record with `af0` and `af1`
-  both 0.
+  both 0. A Kepler record with `a <= 0` also reaches the branch: C `eph2pos` writes a
+  zero position and a zero clock for it (`src/ephemeris.c`, lines 232-235). rtklib2
+  gives no position for that record.
 
 ### K13
 
@@ -113,9 +115,11 @@ and stream server (9); NTRIP (5); Programs (5).
 - C place: `src/rtkpos.c`: function `detslp_code`, line 659; function `detslp_ll`, line
   682; function `detslp_gf`, lines 734-737; function `detslp_dop`, line 769; function
   `udbias`, line 815.
+- C place: `src/rtkcmn.c`: function `seliflc`, line 3768.
 - C does: The slip tests (code change, loss of lock, geometry-free, Doppler) and the
   clearing of the slip flags cover only the used frequencies. With one frequency the
-  second slot of the combination is never tested.
+  second slot of the combination is never tested: it is slot 2, or slot 1 for GLONASS
+  (`seliflc`).
 - rtklib2 does: With the ionosphere-free combination the tests and the clearing also
   cover the second slot.
 - Effect: A slip on the second slot is found.
@@ -224,15 +228,27 @@ and stream server (9); NTRIP (5); Programs (5).
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`, the section on
   non-finite values).
 - C place: `src/rtkpos.c`: function `udbias`, lines 906-916; function `relpos`, lines
-  2124-2125.
-- C place: `src/rtkcmn.c`: function `filter`, lines 1479-1503.
-- C place: `src/pntpos.c`: function `estpos`, line 413.
+  2124-2125; function `detslp_dop`, lines 780 and 796.
+- C place: `src/rtkcmn.c`: function `filter`, lines 1479-1503; function `timeadd`, line
+  1766.
+- C place: `src/pntpos.c`: function `estpos`, line 413; function `resdop`, lines
+  565 and 587; function `estvel`, lines 608-630.
+- C place: `src/ephemeris.c`: function `satposs`, lines 797, 804 and 818-822.
 - C does: C tests no value for NaN. A NaN phase gives a NaN bias (`udbias`), the offset
   adds it to every phase bias of the frequency, `filter` stores NaN states, and the
   single point solution of the next epoch starts from that position (`estpos`) and
-  fails.
+  fails. In the single point solution a pseudorange or satellite clock that is not
+  finite goes into the time of transmission (`satposs`), and `timeadd` converts its
+  floor to `int`: C has no defined result there. The velocity solution (`estvel`, lines
+  608-630) does not test the Doppler for NaN: it stores a velocity only when the step
+  is below 1E-6, so a NaN Doppler of a satellite that it uses gives no velocity. The
+  Doppler slip test (`detslp_dop`, lines 780 and 796) compares with `<` and `>`, so a
+  NaN gives no slip.
 - rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
-  input or final state and restores the state from before the call.
+  input or final state and restores the state from before the call. The single point
+  solution gives an error for such an epoch (a normal matrix that is not finite gives
+  `Error::SingularMatrix`), or with RAIM the solution of a trial without that record,
+  and moves its start position only at convergence.
 - Effect: A NaN does not spread into the filter state. On data where every value is
   finite this adds no difference. This page does not claim that real data holds a
   non-finite value.
@@ -266,14 +282,45 @@ and stream server (9); NTRIP (5); Programs (5).
   0x80. The RINEX reader keeps only the two low bits (`src/rinex.c` line 834).
 - rtklib2 does: Reads only the bits 0 and 1 of the LLI of a record. The saved LLI stays
   in the top bits of the slip byte, as in C, but only the bits 0 and 1 are ORed into
-  that byte, so a flag of a decoder never reaches the saved LLI.
-- Effect: RINEX input is equal, so the post-processing program, which reads RINEX only
-  (`src/postpos.c` line 764), does not reach the case. The real-time program reaches it
-  only for an epoch that is older than the last solution (`src/rtkpos.c` lines 693 and
-  2383; `src/rtksvr.c` lines 713-727 do not check the order): after a record with the
-  flag 0x40 it then reports a slip that the data do not hold. The same holds for a
-  caller of the C library that runs the filter backward over decoder records. rtklib2
-  does not. The case was not measured on real data.
+  that byte, so the flags 0x40 and 0x80 of a decoder never reach the saved LLI.
+- Effect: RINEX input is equal (the RINEX reader of rtklib2 keeps the whole digit, row
+  K20 on the page of differences, and the engine reads only its bits 0 and 1), so the
+  post-processing program, which reads RINEX only (`src/postpos.c` line 764), does not
+  reach the case. The real-time program reaches it only for an epoch that is older than
+  the last solution (`src/rtkpos.c` lines 693 and 2383; `src/rtksvr.c` lines 713-727 do
+  not check the order): after a record with the flag 0x40 it then reports a slip that
+  the data do not hold. The same holds for a caller of the C library that runs the
+  filter backward over decoder records. rtklib2 does not. The case was not measured on
+  real data.
+
+### K15
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `rtkinit`, lines 2241-2273; macros `NF` to `NX`,
+  lines 79-86; function `detslp_ll`, lines 682-720; function `udbias`, lines 828-829;
+  function `udstate`, line 957; function `ddres`, lines 1263 and 1361-1362; function
+  `relpos`, lines 2046 and 2096; function `rtkpos`, line 2452.
+- C place: `src/rtklib.h`: field `slip` of type `ssat_t`, line 1203.
+- C place: `src/options.c`: function `buff2sysopts`, lines 455-458.
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, lines 110 and 140.
+- C does: `rtkinit` copies the options and sizes the filter from them. It does not check
+  any value. `rtkpos` uses the options as they are. The option `-f` of `rnx2rtkp` is
+  read with `atoi` into the number of frequencies and no later code cuts it. The default
+  mode of the program is kinematic, so `rtkpos` runs the relative solution (`relpos`,
+  `udstate`, `udbias`, `detslp_ll`, then `ddres`). With more frequencies than C is built
+  for (`NFREQ`, 4 in the build of the stored C output), C reads and writes past the end
+  of the arrays of each frequency in the satellite state: `detslp_ll` loops to the
+  number of frequencies and writes `slip[f]` and `half[f]`; `ddres` reads `slip[frq]`
+  (line 1263) and writes `resp[frq]` and `resc[frq]` (lines 1361-1362) with no guard on
+  `frq`. C has no defined result there. The options file reader of C cuts the number to
+  `NFREQ` with a message; the option `-f` of `rnx2rtkp` does not. This was read in the C
+  source, not run.
+- rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies
+  is not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
+  deviation, noise, ratio, limit or threshold is below 0.
+- Effect: Options that pass the checks give the same engine. This page does not claim
+  that real use gives options that fail them.
 
 ## Solution and text formats
 
@@ -367,15 +414,30 @@ and stream server (9); NTRIP (5); Programs (5).
 - C place: `src/rinex.c`: function `set_index`, line 1001; function `readrnxobsb`, lines
   1108-1113, 1120-1125; function `readrnxobs`, lines 1149-1153; function
   `decode_obsepoch`, line 765.
-- C place: `src/rtklib.h`: constant `MAXOBS`, line 253.
+- C place: `src/rinex.c`: function `decode_obsepoch`, lines 752-756; function
+  `decode_obsdata`, lines 834, 858-926; function `convcode`, line 266; function
+  `decode_obsh`, lines 409-424, 452-472; function `set_index`, line 999.
+- C place: `src/rtklib.h`: constant `MAXOBS`, line 253; macros `NFREQ` and `NEXOBS`,
+  lines 159, 164; fields `P`, `D` and `SNR` of `obsd_t`, lines 595-597.
+- C place: `src/rtkcmn.c`: function `code2idx`, line 722; function `setstr`, line 1568.
 - C does: The RINEX observation reader of C reads a type name with an unknown first
   letter as a pseudorange. It reads the records of flag 2 as observation data and the
   event lines of flag 5 as epoch lines. It counts the continuation lines of a special
   record wrongly, can drop the epoch after a flag 5 record, and keeps at most 96
-  satellites in an epoch.
+  satellites in an epoch. It stores the Doppler and the signal strength as `float`
+  (lines 924-925). With a blank epoch time it agrees for flags 3 to 5 and skips the line
+  for flag 2. Two pseudorange types of one code of RINEX 2.11 or lower give a second
+  value in an extra slot, or, outside the slots 0 to 2, the last value wins (lines
+  858-926), and a build with fewer slots writes outside its array. It reads a type list
+  label of the other main version, and `setstr` trims a blank type name to an empty
+  string, which ends the type list. A second type of one code with a blank value and
+  LLI bits writes 0.0 over the first value (lines 834, 914, 916).
 - rtklib2 does: Follows the RINEX 2.11 and 3.04 documents. An unknown type gives no data
   and counts in `RinexObs::unread_values`. Special records are read as header lines or
-  skipped. An epoch has no satellite limit. Doppler and signal strength are `f64`.
+  skipped. An epoch has no satellite limit. Doppler and signal strength are `f64`. Of
+  two types of one code it keeps the first value, also outside the slots 0 to 2 and
+  when the second has a blank value with LLI bits. A type list label of the other main
+  version is ignored, and a blank type name does not end the list.
 - Effect: A file with such records gives data that follows the documents. The two values
   of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
   read, as the positioning of C uses it.
@@ -407,18 +469,31 @@ and stream server (9); NTRIP (5); Programs (5).
 - Kind: undefined behaviour, crash or hang.
 - Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`).
 - C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
-- C place: `src/rinex.c`: function `decode_obsepoch`, lines 752, 756; function
+- C place: `src/rinex.c`: function `decode_obsh`, lines 409-424 and 452-472; function
+  `readrnxh`, lines 728-732; function `decode_obsepoch`, lines 752, 756; function
   `decode_eph`, lines 1207 and 1226-1236; function `decode_geph`, lines 1317-1319 and
-  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1447-1449,
+  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1416-1450,
   1479.
 - C does: C reads the longest prefix that `strtod` accepts and gives 0.0 when nothing
   parses. C skips a bad epoch line, drops a record with a bad PRN or time of clock, and
   drops a record when the file ends inside it. A value outside the range of `int` is
-  cast to `int` (for example `(int)data[3]`), which is undefined.
+  cast to `int` (for example `(int)data[3]`), which is undefined. A blank or very short
+  line between records is read as the first line of a record. Its time of clock does not
+  parse, and C goes on with the next line, unless the line is so short (0 or 1 columns
+  in RINEX 2, up to 2 in RINEX 3) that `readrnxnavb` reads the time of clock from bytes
+  behind its end, which the line did not set. These are old bytes of the line buffer, or
+  bytes that were never set when no line came before, which has no defined result. For
+  a header with no observation type list or a type count of 0 or below, C reads on with
+  no observation types. For a type count so large that the file ends in the header, C
+  reads the later lines as type lines up to the end of the file, the header reader
+  returns 0 and no data comes from the file (read, not run).
 - rtklib2 does: The reader gives an error with the line number: `Error::Record`, or
   `Error::Header` in the header. It accepts finite decimal numbers only. A file without
   `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
-  is an empty `Navigation`.
+  is an empty `Navigation`. A blank line between records is skipped. The observation
+  reader also gives `Error::Header` for a header with no observation type list, a RINEX
+  2 type count of 0 or below, and a type count so large that the file ends in the
+  header.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.
@@ -445,9 +520,18 @@ and stream server (9); NTRIP (5); Programs (5).
   `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
 - C place: `src/rtcm3e.c`: macros `ROUND` and `ROUND_U`, lines 62-63; function
   `encode_type1020`, line 912.
+- C place: `src/rtkcmn.c`: function `setbits`, lines 878-882.
+- C place: `src/rtcm3e.c`: functions `encode_type1020`, `encode_type1045` and
+  `encode_type1046`, lines 900, 1168 and 1238.
 - C does: C casts an ephemeris value that is NaN or infinite, or too large for the
-  32-bit integer, to an integer. The result of such a cast is undefined.
-- rtklib2 does: Returns an error and writes no frame.
+  32-bit integer, to an integer. The result of such a cast is undefined. A value that
+  fits the integer but not its field is written as its low bits, and in a signed field
+  the sign bit of the value (`setbits`). A week or a GLONASS channel so near the `int`
+  limits that the integer arithmetic overflows is undefined in C too.
+- rtklib2 does: A value that is NaN or infinite, or too large for the 32-bit integer,
+  gives an error and no frame. A value that fits the integer but not its field is
+  written as C writes it. A week or a GLONASS channel near the `int` limits keeps the
+  low bits of the exact result.
 - Effect: No frame with a made-up value is written.
 
 ### KD-RW8
@@ -651,9 +735,13 @@ and stream server (9); NTRIP (5); Programs (5).
   `crates/rtklib2-formats/src/navmsg/beidou.rs`).
 - C place: `src/rcv/ublox.c`: function `decode_cnav`, lines 1069, 1075, 1093.
 - C place: `src/rcvraw.c`: function `decode_bds_d1_eph`, line 600; function
-  `decode_bds_d1_ion`, line 632.
+  `decode_bds_d1_ion`, lines 625-643.
+- C place: `src/rcvraw.c`: functions `decode_bds_d1_utc` and `decode_bds_d2_utc`, lines
+  645-665 and 813-834.
+- C place: `src/rtklib.h`: field `subfrm` of `raw_t`, line 1259.
 - C does: For BeiDou D2 page 102 C writes 38 bytes past the end of the row of the
-  satellite, into row 0 of the next satellite number.
+  satellite (the row has 380 bytes), into row 0 of the next satellite number. C also
+  decodes the BeiDou UTC values.
 - rtklib2 does: Does not copy the page into another satellite row, and gives no BeiDou
   UTC values.
 - Effect: The ephemeris and ionosphere events of the next satellite no longer depend on
@@ -1106,26 +1194,32 @@ and stream server (9); NTRIP (5); Programs (5).
   a second input file, an unknown receiver option word, the C options that the program
   does not have (`-ot`, `-ol`, `-trace`), and a format other than `ubx` or `rtcm3`.
   Every option text is read whole: there is no fixed-size buffer. The text of `-hc` is
-  written as it is.
+  taken as plain text, not as a format.
 - Effect: A wrong command line is refused. A text of any length is read. A comment of
-  `-hc` with no `%` gives the header of C. A comment with `%` is written as typed, so
-  `%%` stays two characters where C writes one. A number that does not fit a C `int` has
-  no defined result in C (`atoi` of `-f` and `-trace`, lines 475 and 593, or `sscanf`
-  with `%d` in `--glofcn`, line 365); it is invalid here.
+  `-hc` with no `%` gives the comment lines of C, except a cut inside a character that
+  is not ASCII (row KD-CS3 on the page of differences) and too many comments (refused,
+  see above). A comment with `%` is written as typed, so `%%` stays two characters where
+  C writes one. A number that does not fit a C `int` has no defined result in C (`atoi`
+  of `-f` and `-trace`, lines 475 and 593, or `sscanf` with `%d` in `--glofcn`, line
+  365); it is invalid here.
 
 ### KD-CL4
 
 - Kind: undefined behaviour, crash or hang.
 - Defined in: program `rtklib2 str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
 - C place: `src/streamsvr.c`: function `strsvrstat`, lines 777-781.
-- C place: `app/consapp/str2str/str2str.c`: function `main`, line 293.
+- C place: `app/consapp/str2str/str2str.c`: function `main`, lines 293 and 450.
+- C place: `src/rtkcmn.c`: function `sleepms`, line 2072.
 - C place: `src/rtklib.h`: constant `MAXSTRMSG`, line 284.
 - C does: Each stream adds `sprintf(p,"(%d) %s ",i,s)` (line 779) to the status buffer
-  `strmsg[MAXSTRMSG]` of 1024 bytes with no bound check.
-- rtklib2 does: The message of a status line has no length limit. The wait between
-  status lines is the row KD-SV6 (on the page of differences), and a second that prints
-  as 60 is the row KD-TX1.
-- Effect: No overflow of the status line buffer.
+  `strmsg[MAXSTRMSG]` of 1024 bytes with no bound check. Between two status lines `main`
+  waits `-d` ms with `sleepms` (line 450); on Windows a wait under 5 ms is 1 ms (line
+  2072).
+- rtklib2 does: The message of a status line has no length limit. Between two status
+  lines the program waits `-d` ms on every system, also under 5 ms. A second that
+  prints as 60 is the row KD-TX1.
+- Effect: No overflow of the status line buffer. The status lines have the same pace
+  on every system.
 
 ### KD-CB7
 
@@ -1168,3 +1262,19 @@ and stream server (9); NTRIP (5); Programs (5).
 - rtklib2 does: Removes an output with no record by the name of the file that was
   written, and never removes the input.
 - Effect: No input log is deleted, and no empty file stays.
+
+### KD-CB8
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, lines 665-666 and
+  669-670 (the tests `strcmp(p+3, ...)`), with the buffer `path[1024]` of line 431.
+- C does: When no format is given, C takes the text from the last `.` of the input name
+  and compares the text from the third byte after the dot for the RINEX year forms such
+  as `.08o`. For an extension of one or two bytes (a dot and at most one character)
+  that byte lies after the end of the text. C reads it from the buffer, which it never
+  clears, so bytes that no name set can decide the format. For a name that fills the
+  buffer the read leaves the buffer.
+- rtklib2 does: An extension of one or two bytes gives no format.
+- Effect: The guessed format never depends on bytes that no name set. This page does
+  not claim that real use gives such names. Not measured.

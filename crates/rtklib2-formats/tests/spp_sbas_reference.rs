@@ -6,9 +6,7 @@
 //! satellites), section 24 of `testdata/reference/commands.txt`: the files of run u1 of
 //! section 19 with the systems GPS and SBAS. The navigation file holds 4 SBAS records of
 //! message type 9, two for each of the satellites S29 and S37, and C uses both
-//! satellites in every epoch. The C call chain: `satposs` (`src/ephemeris.c:781`) with
-//! `ephclk`, `ephpos`, `selseph`, `seph2clk` and `seph2pos`, then `pntpos`
-//! (`src/pntpos.c:646`).
+//! satellites in every epoch.
 
 mod common;
 mod convbin;
@@ -96,9 +94,9 @@ fn position_difference_rejects_nonfinite_components() {
 
 /// Source: the stored trace extract. For each `4 satposs` line of S29 and S37: the clock
 /// correction `dt`, the fraction of the second of the transmission time, the position,
-/// the clock bias (C `seph2pos`, `src/ephemeris.c:427`: no relativity correction for
-/// SBAS) and the variance that C gives. Bounds: the print step of each field (`common`).
-/// Each assert message holds the C value.
+/// the clock bias (C does no relativity correction for SBAS) and the variance that C
+/// gives. Bounds: the print step of each field (`common`). Each assert message holds the
+/// C value.
 #[test]
 fn sbas_satellite_states_match_the_c_trace() {
     let text = std::fs::read_to_string(testdata("reference").join("spp_sbas_ubx_trace.txt"))

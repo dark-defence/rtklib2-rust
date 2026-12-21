@@ -2,72 +2,68 @@
 
 //! The `.pos` solution file of RTKLIB.
 //!
-//! [`PosWriter`] writes the file that the C program `rnx2rtkp` writes with its default
-//! options: latitude, longitude and ellipsoidal height in degrees and metres (WGS84),
-//! the time as GPS week and time of week with 3 decimals, a single space between the
-//! fields, the header on, no option lines and no velocity. The other formats of the C
+//! [`PosWriter`] writes the file that the RTKLIB-EX program `rnx2rtkp` writes with its
+//! default options: latitude, longitude and ellipsoidal height in degrees and metres
+//! (WGS84), the time as GPS week and time of week with 3 decimals, a single space between
+//! the fields, the header on, no option lines and no velocity. The other formats of that
 //! program (XYZ, ENU, UTC, JST, degrees-minutes-seconds, velocity, option lines) are not
-//! written yet.
+//! written.
 //!
-//! The C call chain that gives the bytes is `outheader` (`src/postpos.c:135`), which
-//! calls `outsolhead` (`src/solution.c:1826`) and `outsolheads` (`src/solution.c:1633`)
-//! for the legend, and `outsols` (`src/solution.c:1725`), which calls `outpos`
-//! (`src/solution.c:1234`) for each solution. The number formats follow the C `printf`
-//! rule (C11 7.21.6.1): the value is rounded to the printed decimals from its exact
-//! value, half to even; Rust float formatting does the same. A negative value that
-//! rounds to zero keeps its sign in both (`-0.0000`).
+//! The header comes first, then the legend of two lines, then one line for each
+//! solution. The number formats follow the `printf` rule of C11 (7.21.6.1): the value
+//! is rounded to the printed decimals from its exact value, half to even; Rust float
+//! formatting does the same. A negative value that rounds to zero keeps its sign in
+//! both (`-0.0000`).
 //!
 //! # Line ends
 //!
-//! The header lines of `outheader` end with LF (`\n`). The two legend lines and every
-//! solution line end with CR LF (`\r\n`, `src/solution.c:1652`, `:1706` and `:1275`). The
-//! writer writes exactly these bytes on every host.
+//! The header lines end with LF (`\n`). The two legend lines and every solution line
+//! end with CR LF (`\r\n`). The writer writes exactly these bytes on every host.
 //!
 //! # Known difference K10
 //!
-//! C stores the covariance of a solution as `float` (`src/pntpos.c:451-454`). The
-//! writer prints [`Solution::enu_deviations`], which is `f64`, so a standard deviation
-//! can differ from the C file in its last digit (one print step, 0.0001 m).
+//! C stores the covariance of a solution in single precision. The writer prints
+//! [`Solution::enu_deviations`], which is `f64`, so a standard deviation can differ
+//! from the C file in its last digit (one print step, 0.0001 m).
 //!
 //! # Values that C prints differently
 //!
-//! - A value that is NaN: the writer prints `NaN`; C `printf` prints `nan` (or `-nan`
-//!   on some systems). A standard deviation on the diagonal is never NaN: it is 0.0
-//!   for a NaN (`sqrt_or_zero`, C macro `SQRT`, `src/solution.c:63`). The three
-//!   signed roots (C `sqvar`, `src/solution.c:132`) and the other values can be NaN.
+//! - KD-PS2: a value that is NaN. The writer prints `NaN`; RTKLIB-EX prints the text of
+//!   the C library, in lower case (`nan`, or `-nan` on some systems). A standard
+//!   deviation on the diagonal is never NaN: it is 0.0 for a NaN. The three signed roots
+//!   and the other values can be NaN.
 //! - A value that is infinite: both print `inf` or `-inf`.
 //! - A value that is wider than its column: both print all digits and the line gets
-//!   longer; nothing is cut and no value is clamped. C writes into a buffer of
-//!   `MAXSOLMSG` bytes (`src/rtklib.h:288`) and the writer builds a `String`, so the
-//!   writer has no limit of the line length.
+//!   longer; nothing is cut and no value is clamped. C writes into a buffer of 32768
+//!   bytes and the writer builds a `String`, so the writer has no limit of the line
+//!   length.
 //! - A time before the GPS start: the writer prints the week of [`Time::to_gps_week`],
-//!   which uses floor division (a negative week and a time of week in `0..604800`,
-//!   known difference K4). C `time2gpst` (`src/rtkcmn.c:1687-1695`) divides toward zero:
-//!   for a time less than one week before the GPS start it prints week 0 with a
-//!   negative time of week (the whole seconds are negative and the fraction `t.sec`,
-//!   below 1, is added after them, so the sum stays below 0), for an earlier time a
-//!   negative week with a time of week from -604800 (not included) to below 1.
+//!   which uses floor division (a negative week and a time of week in `0..604800`, known
+//!   difference K4). C divides toward zero: for a time less than one week before the GPS
+//!   start it prints week 0 with a negative time of week (the whole seconds are negative
+//!   and the fraction of the second, below 1, is added after them, so the sum stays below
+//!   0), for an earlier time a negative week with a time of week from -604800 (not
+//!   included) to below 1.
 //! - A time whose week does not fit `i32` (known difference K12): [`Time::to_gps_week`]
 //!   stops the week at `i32::MIN` or `i32::MAX`, and the time of week still comes from
-//!   the whole number of seconds, so the pair is not a valid week and time of week.
-//!   The writer prints these two numbers. C casts the week to `int` (`src/rtkcmn.c:1691`),
-//!   which is implementation-defined for such a value (C11 6.3.1.3 paragraph 3).
+//!   the whole number of seconds, so the pair is not a valid week and time of week. The
+//!   writer prints these two numbers. C casts the week to a 32-bit integer, which is
+//!   implementation-defined for such a value (C11 6.3.1.3 paragraph 3).
 //! - An empty program text (known difference K12): the writer prints it as it is, the
-//!   line `% program   : `. C prints `RTKLIB ver.<version> <patch level>` then
-//!   (`src/postpos.c:150-152`); `rnx2rtkp` always sets the text
-//!   (`app/consapp/rnx2rtkp/rnx2rtkp.c:115`), so this case does not occur in C runs.
-//! - The week rollover (see below) at the largest `i32` week prints the week as a
-//!   number one above it; C overflows an `int` there, which is undefined.
-//! - The date and time text of the lines `obs start` and `obs end`: where C prints second
-//!   `60.0` (`time2str`, `src/postpos.c:174-177`), the writer prints second `00.0` of the
-//!   next minute. Known difference KD-TX1 of [`Time::to_calendar_for_text`].
+//!   line `% program   : `. C prints `RTKLIB ver.<version> <patch level>` then;
+//!   `rnx2rtkp` always sets the text, so this case does not occur in C runs.
+//! - The week rollover (see below) at the largest `i32` week (known difference K12)
+//!   prints the week as a number one above it; C overflows a 32-bit integer there, which
+//!   is undefined.
+//! - The date and time text of the lines `obs start` and `obs end`: where C prints
+//!   second `60.0`, the writer prints second `00.0` of the next minute. Known
+//!   difference KD-TX1 of [`Time::to_calendar_for_text`].
 //! - Known difference KD-PS1: the time of week of the lines `obs start` and `obs end`
 //!   never prints as `604800.0`. A time of week that would print so prints as `0.0` of
-//!   the next week, the rule of the solution lines (C `outsols`,
-//!   `src/solution.c:1757-1760`, here with 1 decimal). C prints these two values with no
-//!   such rule (`src/postpos.c:176-177`): a time in the last 0.05 s of a GPS week prints
-//!   `604800.0` with the old week, while the date text of the same line already shows
-//!   the next day.
+//!   the next week, the rule of the solution lines (here with 1 decimal). C prints
+//!   these two values with no such rule: a time in the last 0.05 s of a GPS week
+//!   prints `604800.0` with the old week, while the date text of the same line already
+//!   shows the next day.
 //!
 //! ```
 //! use rtklib2_core::coord::EcefPosition;
@@ -109,112 +105,127 @@ use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use std::io::Write;
 
-/// Comment mark of a header line. C: `COMMENTH`, `src/rtklib.h:520`.
+/// Comment mark of a header line.
+/// RTKLIB-EX value.
 const COMMENT: &str = "%";
 
-/// Line end of the header lines of `outheader`. C: `\n` in the `fprintf` calls,
-/// `src/postpos.c:151-177` and `:187`.
+/// Line end of the header lines.
+/// RTKLIB-EX value.
 const HEADER_LINE_END: &str = "\n";
 
-/// Line end of the legend lines and of the solution lines. C: `\r\n` in `outsolheads`
-/// (`src/solution.c:1652` and `:1706`) and in `outpos` (`src/solution.c:1275`).
+/// Line end of the legend lines and of the solution lines.
+/// RTKLIB-EX value.
 const SOLUTION_LINE_END: &str = "\r\n";
 
-/// The field separator. C: `opt2sep`, `src/solution.c:112`, for the default separator
-/// `" "` of `solopt_default` (`src/rtkcmn.c:232`).
+/// The field separator: a single space.
+/// RTKLIB-EX value.
 const SEPARATOR: &str = " ";
 
-/// Number of decimals of the times of the lines `obs start` and `obs end`. C:
-/// `time2str(ts,s2,1)`, `src/postpos.c:174-175`.
+/// Number of decimals of the times of the lines `obs start` and `obs end`.
+/// RTKLIB-EX value.
 const HEADER_TIME_DECIMALS: usize = 1;
 
-/// Name of the time system in the lines `obs start` and `obs end`. C: `s1[]`,
-/// `src/postpos.c:138`, index `TIMES_GPST` of `solopt_default` (`src/rtkcmn.c:228`).
+/// Name of the time system in the lines `obs start` and `obs end`.
+/// RTKLIB-EX value.
 const HEADER_TIME_SYSTEM: &str = "GPST";
 
-/// Width of the week in the header (`%04d`, zero filled). C: `src/postpos.c:176`.
+/// Width of the week in the header (zero filled).
+/// RTKLIB-EX value.
 const HEADER_WEEK_WIDTH: usize = 4;
 
-/// Width and decimals of the time of week in the header (`%8.1f`). C:
-/// `src/postpos.c:176`.
+/// Width and decimals of the time of week in the header.
+/// RTKLIB-EX value.
 const HEADER_TOW_WIDTH: usize = 8;
 const HEADER_TOW_DECIMALS: usize = 1;
 /// Half of the unit of the last decimal of the time of week in the header: the limit of
-/// the week carry, as `TOW_HALF_UNIT` for 1 decimal (`0.5/pow(10.0,timeu)`,
-/// `src/solution.c:1757`; the header decimals are those of `src/postpos.c:176`).
+/// the week carry, as `TOW_HALF_UNIT` for 1 decimal.
 const HEADER_TOW_HALF_UNIT: f64 = 0.5 / 10.0;
 
-/// The label of the program line. C: `src/postpos.c:154`.
+/// The label of the program line.
+/// RTKLIB-EX value.
 const PROGRAM_LABEL: &str = "program   :";
 
-/// The label of an input file line. C: `src/postpos.c:157`.
+/// The label of an input file line.
+/// RTKLIB-EX value.
 const INPUT_LABEL: &str = "inp file  :";
 
-/// The label of the line of the first observation. C: `src/postpos.c:176`.
+/// The label of the line of the first observation.
+/// RTKLIB-EX value.
 const OBS_START_LABEL: &str = "obs start :";
 
-/// The label of the line of the last observation. C: `src/postpos.c:177`.
+/// The label of the line of the last observation.
+/// RTKLIB-EX value.
 const OBS_END_LABEL: &str = "obs end   :";
 
-/// The first legend line. C: `outsolheads`, `src/solution.c:1647-1652`: the text
-/// `% (`, then `lat/lon/height=WGS84/ellipsoidal` (line 1651, `s1[0]` and `s2[0]`, the
-/// datum and the height of `solopt_default`, `src/rtkcmn.c:229`), then `,leg1,leg2)` (`leg1` and `leg2` at
-/// lines 1637-1638).
+/// The first legend line: the text `% (`, then `lat/lon/height=WGS84/ellipsoidal` (the
+/// datum and the height), then the legends of the quality flag and of the number of
+/// satellites.
+///
+/// RTKLIB-EX value.
 const LEGEND_FIRST: &str = "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)";
 
-/// Number of decimals of the time of week of a solution line. C: `timeu` of
-/// `solopt_default` (3, `src/rtkcmn.c:228`), used at `src/solution.c:1748` and
-/// `:1757-1761`.
+/// Number of decimals of the time of week of a solution line.
+/// RTKLIB-EX value.
 const TOW_DECIMALS: usize = 3;
 
-/// Width of the time of week of a solution line: `6+(timeu<=0?0:timeu+1)`,
-/// `src/solution.c:1761`.
+/// Width of the time of week of a solution line: 6 digits, the point and the decimals.
+/// RTKLIB-EX value.
 const TOW_WIDTH: usize = 6 + TOW_DECIMALS + 1;
 
-/// Width of the week of a solution line (`%4d`). C: `src/solution.c:1761`.
+/// Width of the week of a solution line.
+/// RTKLIB-EX value.
 const WEEK_WIDTH: usize = 4;
 
-/// Width of the first column of the legend, the time label (`%-*s` with
-/// `(opt->timef?16:8)+timeu+1`, `src/solution.c:1654-1655`; `timef` is 0 in `rnx2rtkp`,
-/// `app/consapp/rnx2rtkp/rnx2rtkp.c:114`).
+/// Width of the first column of the legend, the time label: 8 characters, the point and
+/// the decimals of the time of week.
+///
+/// RTKLIB-EX value.
 const TIME_COLUMN_WIDTH: usize = 8 + TOW_DECIMALS + 1;
 
-/// The label of the time column of the legend: `s3[0]`, `src/solution.c:1636`.
+/// The label of the time column of the legend.
+/// RTKLIB-EX value.
 const TIME_LABEL: &str = "GPST";
 
-/// Seconds of a week. C: `86400*7`, `src/solution.c:1757`.
+/// Seconds of a week.
 const SECS_PER_WEEK: f64 = 86400.0 * 7.0;
 
 /// Half of the unit of the last printed decimal of the time of week is the limit of the
-/// rollover: `0.5/pow(10.0,timeu)`, `src/solution.c:1757`.
+/// rollover.
+///
+/// RTKLIB-EX value.
 const TOW_HALF_UNIT: f64 = 0.5 / 1000.0;
 
-/// Width and decimals of latitude and longitude (`%14.9f`). C: `src/solution.c:1257`.
+/// Width and decimals of latitude and longitude.
+/// RTKLIB-EX value.
 const ANGLE_WIDTH: usize = 14;
 const ANGLE_DECIMALS: usize = 9;
 
-/// Width and decimals of the height (`%10.4f`). C: `src/solution.c:1259`.
+/// Width and decimals of the height.
+/// RTKLIB-EX value.
 const HEIGHT_WIDTH: usize = 10;
 const HEIGHT_DECIMALS: usize = 4;
 
-/// Width of Q and of the number of satellites (`%3d`). C: `src/solution.c:1259`.
+/// Width of Q and of the number of satellites.
+/// RTKLIB-EX value.
 const COUNT_WIDTH: usize = 3;
 
-/// Width and decimals of a standard deviation (`%8.4f`). C: `src/solution.c:1259`.
+/// Width and decimals of a standard deviation.
+/// RTKLIB-EX value.
 const DEVIATION_WIDTH: usize = 8;
 const DEVIATION_DECIMALS: usize = 4;
 
-/// Width and decimals of the age (`%6.2f`). C: `src/solution.c:1260`.
+/// Width and decimals of the age.
+/// RTKLIB-EX value.
 const AGE_WIDTH: usize = 6;
 const AGE_DECIMALS: usize = 2;
 
-/// Width and decimals of the ratio (`%6.1f`). C: `src/solution.c:1260`.
+/// Width and decimals of the ratio.
+/// RTKLIB-EX value.
 const RATIO_WIDTH: usize = 6;
 const RATIO_DECIMALS: usize = 1;
 
-/// The names of the columns after the time, with the width of each column. C:
-/// `outsolheads`, `src/solution.c:1667-1672`: the format
-/// `%14s %14s %10s %3s %3s %8s %8s %8s %8s %8s %8s %6s %6s` and these names.
+/// The names of the columns after the time, with the width of each column.
+/// RTKLIB-EX value.
 const LEGEND_COLUMNS: [(&str, usize); 13] = [
     ("latitude(deg)", ANGLE_WIDTH),
     ("longitude(deg)", ANGLE_WIDTH),
@@ -233,20 +244,15 @@ const LEGEND_COLUMNS: [(&str, usize); 13] = [
 
 /// The values of the header of a `.pos` file.
 ///
-/// C: `outheader`, `src/postpos.c:135`. The texts are written as given. The first and
-/// the last epoch are the times of the first and the last observation epoch of the
-/// rover, also epochs without a solution (C: `obss.data[i].time` and
-/// `obss.data[j].time`, `src/postpos.c:159-163`).
+/// The texts are written as given. The first and the last epoch are the times of the
+/// first and the last observation epoch of the rover, also epochs without a solution.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PosHeader {
-    /// The program name of the line `% program   :`. C: `sopt->prog`,
-    /// `src/postpos.c:154`. An empty text is printed as it is; C prints
-    /// `RTKLIB ver.<version> <patch level>` then (`src/postpos.c:150-152`), and
-    /// `rnx2rtkp` always sets the text (`app/consapp/rnx2rtkp/rnx2rtkp.c:115`). Known
-    /// difference K12.
+    /// The program name of the line `% program   :`. An empty text is printed as it
+    /// is; C prints `RTKLIB ver.<version> <patch level>` then, and `rnx2rtkp` always
+    /// sets the text. Known difference K12.
     pub program: String,
     /// The input files, one line `% inp file  :` each, in this order and as given.
-    /// C: `file[i]`, `src/postpos.c:156-158`.
     pub inputs: Vec<String>,
     /// Time of the first observation epoch in GPST (line `% obs start :`).
     pub first_epoch: Time,
@@ -266,10 +272,8 @@ pub struct PosWriter<W: Write> {
 impl<W: Write> PosWriter<W> {
     /// Writes the header and the legend of the file to `out` and returns the writer.
     ///
-    /// C: `outheader`, `src/postpos.c:135-190`, with `outsolheads`
-    /// (`src/solution.c:1633`) for the legend. The header lines end with LF, the two
-    /// legend lines with CR LF. The lines `obs start` and `obs end`: known difference
-    /// KD-PS1, module doc.
+    /// The header lines end with LF, the two legend lines with CR LF. The lines
+    /// `obs start` and `obs end`: known difference KD-PS1, module doc.
     ///
     /// # Errors
     ///
@@ -283,14 +287,13 @@ impl<W: Write> PosWriter<W> {
 
     /// Writes one solution line.
     ///
-    /// C: `outsols`, `src/solution.c:1725`, and `outpos`, `src/solution.c:1234`. The
-    /// time is the GPS week and the time of week; when the time of week rounds to 604800
-    /// at 3 decimals (`604800 - tow < 0.0005`) the week goes up by one and the time of
-    /// week is 0 (`src/solution.c:1757-1760`). The position is
+    /// The time is the GPS week and the time of week; when the time of week rounds to
+    /// 604800 at 3 decimals (`604800 - tow < 0.0005`) the week goes up by one and the
+    /// time of week is 0. The position is
     /// [`ecef_to_geodetic`](rtklib2_core::coord::ecef_to_geodetic), the six standard
     /// deviations are [`Solution::enu_deviations`] in the order `sdn`, `sde`, `sdu`,
-    /// `sdne`, `sdeu`, `sdun`. A missing age or ratio is printed as 0 (C prints the
-    /// value 0 of a single point solution).
+    /// `sdne`, `sdeu`, `sdun`. A missing age or ratio is printed as 0 (the value of a
+    /// single point solution).
     ///
     /// # Errors
     ///
@@ -308,8 +311,7 @@ impl<W: Write> PosWriter<W> {
     }
 }
 
-/// The header lines of `outheader` (LF line ends), the last one is the line `%`
-/// (`src/postpos.c:187`).
+/// The header lines (LF line ends), the last one is the line `%`.
 fn header_text(header: &PosHeader) -> String {
     let mut text = format!(
         "{COMMENT} {PROGRAM_LABEL} {}{HEADER_LINE_END}",
@@ -326,8 +328,7 @@ fn header_text(header: &PosHeader) -> String {
 
 /// GPS week and time of week of a time as text. A time of week that would print as the
 /// week length (its half unit of the last printed decimal reaches it) becomes week + 1
-/// and 0.0. C: `src/solution.c:1756-1760`. The week is `i64` so that the rollover cannot
-/// overflow (C: `int`).
+/// and 0.0. The week is `i64` so that the rollover cannot overflow.
 fn week_for_text(time: Time, half_unit: f64) -> (i64, f64) {
     let (week, tow) = time.to_gps_week();
     if SECS_PER_WEEK - tow < half_unit {
@@ -337,10 +338,8 @@ fn week_for_text(time: Time, half_unit: f64) -> (i64, f64) {
     }
 }
 
-/// One line `obs start` or `obs end`. C: `src/postpos.c:176-177`, with `time2gpst`
-/// (`src/rtkcmn.c:1687`) for the week and the time of week and `time2str`
-/// (`src/rtkcmn.c:2000`) for the date. Known difference KD-PS1 (module doc): the week
-/// carry of the solution lines.
+/// One line `obs start` or `obs end`: the date, the GPS week and the time of week. Known
+/// difference KD-PS1 (module doc): the week carry of the solution lines.
 fn time_line(label: &str, time: Time) -> String {
     let (week, tow) = week_for_text(time, HEADER_TOW_HALF_UNIT);
     format!(
@@ -352,8 +351,7 @@ fn time_line(label: &str, time: Time) -> String {
     )
 }
 
-/// The two legend lines of `outsolheads` (CR LF line ends). C:
-/// `src/solution.c:1647-1652`, `:1654-1655` and `:1667-1672`.
+/// The two legend lines (CR LF line ends).
 fn legend_text() -> String {
     let mut text = format!("{LEGEND_FIRST}{SOLUTION_LINE_END}");
     text.push_str(&format!(
@@ -368,13 +366,12 @@ fn legend_text() -> String {
     text
 }
 
-/// A number with a width and decimals, as the C conversion `%<width>.<decimals>f`.
+/// A number with a width and decimals, as the `printf` conversion `%<width>.<decimals>f`.
 fn number(value: f64, width: usize, decimals: usize) -> String {
     format!("{value:width$.decimals$}")
 }
 
-/// One solution line. C: `outsols` (`src/solution.c:1748-1762`) for the time and
-/// `outpos` (`src/solution.c:1234-1263`) for the other fields.
+/// One solution line: the week and the time of week, then the other fields.
 fn solution_text(solution: &Solution) -> String {
     let (week_number, tow) = week_for_text(solution.time, TOW_HALF_UNIT);
     let position = rtklib2_core::coord::ecef_to_geodetic(&solution.position);
@@ -460,11 +457,10 @@ mod tests {
         text.split_inclusive('\n').next_back().unwrap()
     }
 
-    /// Source: `outheader` (`src/postpos.c:135-190`), `outsolheads`
-    /// (`src/solution.c:1633-1706`), the printf rule (C11 7.21.6.1). The first and the
-    /// last epoch differ, so a swap shows. The date of week 1317 second 3600.5 is
-    /// 2005/04/03 01:00:00.5 (week 1316 starts 2005/03/27, the stored C file has week
-    /// 1316 second 518400 at 2005/04/02).
+    /// Source: the printf rule (C11 7.21.6.1) and the RTKLIB-EX source, read. The
+    /// first and the last epoch differ, so a swap shows. The date of week 1317 second
+    /// 3600.5 is 2005/04/03 01:00:00.5 (week 1316 starts 2005/03/27, the stored file
+    /// has week 1316 second 518400 at 2005/04/02).
     #[test]
     fn header_and_legend_bytes() {
         let writer = PosWriter::new(Vec::new(), &header()).unwrap();
@@ -483,12 +479,9 @@ mod tests {
         assert_eq!(text, expected);
     }
 
-    /// Source: `outpos` (`src/solution.c:1259-1263`): the order of the six values is
-    /// `SQRT(Q[4])` (north), `SQRT(Q[0])` (east), `SQRT(Q[8])` (up), `sqvar(Q[1])`
-    /// (north-east), `sqvar(Q[2])` (east-up) and `sqvar(Q[5])` (up-north), with the
-    /// ENU matrix `Q` of `covenu` in the order east, north, up. The input has a different
-    /// value for each column: north 3, east 2, up 4, north-east 0.5, east-up -1.5,
-    /// up-north 2.5.
+    /// Source: RTKLIB-EX source, read: the order of the six values is north, east, up,
+    /// north-east, east-up and up-north. The input has a different value for each
+    /// column: north 3, east 2, up 4, north-east 0.5, east-up -1.5, up-north 2.5.
     #[test]
     fn the_six_deviations_are_in_the_order_of_c() {
         let text = text_of(&equator_solution(DISTINCT));
@@ -505,8 +498,8 @@ mod tests {
         );
     }
 
-    /// Source: `outpos` (`src/solution.c:1257`): latitude first, then longitude. The
-    /// position has latitude 30 and longitude 60 degrees, 100 m height.
+    /// Source: RTKLIB-EX source, read: latitude first, then longitude. The position has
+    /// latitude 30 and longitude 60 degrees, 100 m height.
     #[test]
     fn latitude_comes_before_longitude() {
         let mut solution = equator_solution(DISTINCT);
@@ -520,8 +513,8 @@ mod tests {
         assert_eq!(&fields[2..5], ["30.000000000", "60.000000000", "100.0000"]);
     }
 
-    /// Source: `outpos` (`src/solution.c:1259-1263`) for the order Q, ns, age, ratio and
-    /// the widths `%3d %3d ... %6.2f %6.1f`. Q 2, ns 12, age 1.25, ratio 6.5.
+    /// Source: RTKLIB-EX source, read, for the order Q, ns, age, ratio and their
+    /// widths. Q 2, ns 12, age 1.25, ratio 6.5.
     #[test]
     fn status_satellites_age_and_ratio_are_in_their_columns() {
         let mut solution = equator_solution(DISTINCT);
@@ -535,18 +528,18 @@ mod tests {
         assert!(line.ends_with("   2.5000   1.25    6.5\r\n"), "{line:?}");
     }
 
-    /// Source: `outpos` (`src/solution.c:1260`): C prints the value 0 of a single point
-    /// solution as `%6.2f` and `%6.1f`.
+    /// Source: RTKLIB-EX source, read: it prints the value 0 of a single point
+    /// solution with 2 decimals for the age and 1 decimal for the ratio.
     #[test]
     fn missing_age_and_ratio_print_as_zero() {
         let text = text_of(&equator_solution(DISTINCT));
         assert!(last_line(&text).ends_with("   2.5000   0.00    0.0\r\n"));
     }
 
-    /// Source: `outsols` (`src/solution.c:1756-1761`): `86400*7-gpst<0.5/pow(10.0,3)`
-    /// gives week + 1 and time of week 0, printed as `%4d`, a space and `%10.3f`. The
-    /// time of week 604799.9996 is 0.0004 s below the end of the week (below 0.0005); the
-    /// time of week 604799.9994 is 0.0006 s below, so it stays: `%10.3f` gives 604799.999.
+    /// Source: RTKLIB-EX source, read: a time of week less than 0.0005 s below the
+    /// week end gives week + 1 and time of week 0. The time of week 604799.9996 is
+    /// 0.0004 s below the end of the week (below 0.0005); the time of week 604799.9994
+    /// is 0.0006 s below, so it stays: printed with 3 decimals it gives 604799.999.
     #[test]
     fn the_week_rolls_over_when_the_time_rounds_to_the_next_week() {
         let mut solution = equator_solution(DISTINCT);
@@ -558,8 +551,9 @@ mod tests {
         assert!(last_line(&text).starts_with("1316 604799.999 "));
     }
 
-    /// The week of the largest `i32` rolls over without overflow (C: `int` overflow,
-    /// undefined). Source: the module documentation of this file; not a C result.
+    /// The week of the largest `i32` rolls over without overflow (C overflows a 32-bit
+    /// integer there, which is undefined; known difference K12). Source: the module
+    /// documentation of this file; not a stored result.
     #[test]
     fn the_rollover_at_the_largest_week_does_not_overflow() {
         let mut solution = equator_solution(DISTINCT);
@@ -569,8 +563,8 @@ mod tests {
     }
 
     /// Source: C11 7.21.6.1 (the value -0.00001 is rounded to 4 decimals and keeps its
-    /// sign, `-0.0000`, in a field of width 8) and `sqvar` (`src/solution.c:132`): the
-    /// east-north covariance -1e-10 gives -1e-5.
+    /// sign, `-0.0000`, in a field of width 8): the east-north covariance -1e-10 gives
+    /// -1e-5.
     #[test]
     fn a_small_negative_deviation_keeps_its_sign() {
         let mut covariance = DISTINCT;
@@ -595,8 +589,11 @@ mod tests {
     }
 
     /// NaN, infinity and a value wider than its column: no panic, no clamp. Source: the
-    /// documentation of the module (Rust `std::fmt` prints `NaN` and `inf`; C prints
-    /// `nan` and `inf`); this is not a C result.
+    /// documentation of the module; this is not a stored result. Difference from
+    /// RTKLIB-EX, see "Values that C prints differently" in the module documentation:
+    /// NaN prints as `NaN` where RTKLIB-EX prints `nan` (known difference KD-PS2), and a
+    /// time before the GPS start gets a negative week (known difference K4). Expected
+    /// values follow the rule of rtklib2.
     #[test]
     fn unusual_values_are_printed_in_full() {
         let mut solution = equator_solution(DISTINCT);
@@ -622,9 +619,11 @@ mod tests {
         assert!(text.ends_with("\r\n"));
     }
 
-    /// Worked by hand: week 1316 starts 2005-03-27, so its end is 2005-04-03 00:00:00.
-    /// A time of week of 604799.96 prints 604800.0 with 1 decimal (C rule), so it is
-    /// week 1317 and 0.0; 604799.94 prints 604799.9, no carry.
+    /// Worked by hand: week 1316 starts 2005-03-27, so its end is 2005-04-03 00:00:00. A
+    /// time of week of 604799.96 prints 604800.0 with 1 decimal, so it is week 1317 and
+    /// 0.0; 604799.94 prints 604799.9, no carry. Known difference KD-PS1 of the module
+    /// documentation: RTKLIB-EX prints 604800.0 with the old week; expected values follow
+    /// the rule of rtklib2.
     #[test]
     fn header_time_of_week_at_the_week_end_goes_to_the_next_week() {
         let mut head = header();
@@ -641,7 +640,7 @@ mod tests {
         );
     }
 
-    /// Source: not a C result; bad input must not panic: a header time that is NaN.
+    /// Source: not a stored result; bad input must not panic: a header time that is NaN.
     #[test]
     fn a_header_with_a_time_that_is_not_finite_does_not_panic() {
         let mut bad = header();
@@ -669,7 +668,8 @@ mod tests {
         }
     }
 
-    /// A write error gives `Error::Io`, in `new` and in `write`.
+    /// A write error gives `Error::Io`, in `new` and in `write`. Source: the documented
+    /// behaviour of this crate; not a stored result.
     #[test]
     fn a_write_error_is_an_io_error() {
         assert!(matches!(

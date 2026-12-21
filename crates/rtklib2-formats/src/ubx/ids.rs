@@ -4,24 +4,24 @@
 //!
 //! The tables are 1.5.2 (GNSS identifiers, `gnssId`), 1.5.3 (satellite identifiers,
 //! `svId`) and 1.5.4 (signal identifiers, `sigId`) of UBX-22008968 R01. The mapping of
-//! a signal to a [`Code`] is the C function `ubx_sig` (`src/rcv/ublox.c:178`), because
-//! the document names the signals and the C library names the codes.
+//! a signal to a [`Code`] is the one of RTKLIB-EX, because the document names the
+//! signals and the library names the codes.
 //!
-//! [`combined_code`] is the C function `ubx_sig_combined` (`src/rcv/ublox.c:231`), the
-//! code of a signal when the converter does not use `-ro -MULTICODE`.
+//! [`combined_code`] is the code of a signal when the converter does not use
+//! `-ro -MULTICODE`.
 //!
-//! The C table has rows that the document table 4 lacks (Galileo E6, BeiDou B3I, B1 Cd,
-//! B2 ad and B3I D2). They are kept. No row of the C table gives another signal than the
-//! document for a row that both have.
+//! The table of RTKLIB-EX has rows that the document table 4 lacks (Galileo E6, BeiDou
+//! B3I, B1 Cd, B2 ad and B3I D2). They are kept. No row of that table gives another
+//! signal than the document for a row that both have.
 
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 
-/// Number that is added to the `svId` of a QZSS satellite to get the C PRN.
-/// C: `prn=svid+(sys==SYS_QZS?192:0)`, `src/rcv/ublox.c:464`.
+/// Number that is added to the `svId` of a QZSS satellite to get the PRN.
+/// RTKLIB-EX value.
 const QZSS_PRN_OFFSET: u8 = 192;
 
-/// The system of a `gnssId` (1.5.2, table 1). C: `ubx_sys`, `src/rcv/ublox.c:164`.
+/// The system of a `gnssId` (1.5.2, table 1).
 ///
 /// Returns `None` for IMES (`gnssId` 4) and for an unknown id: the library has no
 /// system for them.
@@ -40,12 +40,11 @@ pub fn system(gnss_id: u8) -> Option<System> {
 
 /// The satellite of a `gnssId` and an `svId` (1.5.3, table 2).
 ///
-/// QZSS `svId` 1 to 10 is PRN 193 to 202 (`svId` + 192, C `src/rcv/ublox.c:464`). The
-/// PRN of every other system is the `svId`. Returns `None` for an unknown system, for
-/// the unknown GLONASS satellite `svId` 255 (`src/rcv/ublox.c:466`) and for an `svId`
-/// outside the PRN range of the system in this library, which is the C range
-/// (`src/rtklib.h:167-245`): GLONASS 28 to 32 and BeiDou 51 to 63 are in table 2 but
-/// not in the C range.
+/// QZSS `svId` 1 to 10 is PRN 193 to 202 (`svId` + 192). The PRN of every other system
+/// is the `svId`. Returns `None` for an unknown system, for the unknown GLONASS
+/// satellite `svId` 255 and for an `svId` outside the PRN range of the system in this
+/// library, which is the range of RTKLIB-EX: GLONASS 28 to 32 and BeiDou 51 to 63 are
+/// in table 2 but not in that range.
 ///
 /// ```
 /// use rtklib2_formats::ubx::ids::satellite;
@@ -64,8 +63,7 @@ pub fn satellite(gnss_id: u8, sv_id: u8) -> Option<Satellite> {
     Satellite::new(system, prn).ok()
 }
 
-/// The observation code of a `gnssId` and a `sigId` (1.5.4, table 4). C: `ubx_sig`,
-/// `src/rcv/ublox.c:178`.
+/// The observation code of a `gnssId` and a `sigId` (1.5.4, table 4).
 ///
 /// Returns `None` for a signal that the table does not list.
 pub fn signal(gnss_id: u8, sig_id: u8) -> Option<Code> {
@@ -105,16 +103,14 @@ pub fn signal(gnss_id: u8, sig_id: u8) -> Option<Code> {
     }
 }
 
-/// The combined code of a signal: one code for each frequency. C: `ubx_sig_combined`,
-/// `src/rcv/ublox.c:231-282`, which the converter uses when `-ro -MULTICODE` is not
-/// given (`src/rcv/ublox.c:475-480`).
+/// The combined code of a signal: one code for each frequency. The converter uses it
+/// when `-ro -MULTICODE` is not given.
 ///
-/// `code` is the result of [`signal`] for the system. For every `sigId`, the C combined
-/// code is a function of the system and the `ubx_sig` code, so no `sigId` is needed. For
-/// example the GPS codes `L2L` and `L2S` both give `L2X`.
+/// `code` is the result of [`signal`] for the system. For every `sigId`, the combined
+/// code is a function of the system and the code of [`signal`], so no `sigId` is
+/// needed. For example the GPS codes `L2L` and `L2S` both give `L2X`.
 ///
-/// Returns `None` for a pair that [`signal`] never gives (C `CODE_NONE`,
-/// `src/rcv/ublox.c:281`).
+/// Returns `None` for a pair that [`signal`] never gives.
 ///
 /// ```
 /// use rtklib2_core::sat::System;
@@ -178,17 +174,17 @@ mod tests {
     }
 
     /// 1.5.3, table 2, rows as (gnssId, first svId, last svId, system, PRN of the
-    /// first svId). The C PRN ranges (`src/rtklib.h:167-245`) are the same, except
-    /// where `table_2_rows_outside_the_c_ranges` says.
+    /// first svId). The PRN ranges of RTKLIB-EX are the same, except where
+    /// `table_2_rows_outside_the_c_ranges` says.
     const TABLE_2: [(u8, u8, u8, System, u8); 8] = [
         (0, 1, 32, System::Gps, 1),
         (1, 120, 158, System::Sbas, 120),
         (2, 1, 36, System::Galileo, 1),
-        (3, 1, 50, System::BeiDou, 1),  // table 2: B1-B63, C: 1 to 50
-        (5, 1, 10, System::Qzss, 193),  // Q1-Q10, PRN = svId + 192
-        (6, 1, 27, System::Glonass, 1), // table 2: R1-R32, C: 1 to 27
+        (3, 1, 50, System::BeiDou, 1), // table 2: B1-B63, here: 1 to 50
+        (5, 1, 10, System::Qzss, 193), // Q1-Q10, PRN = svId + 192
+        (6, 1, 27, System::Glonass, 1), // table 2: R1-R32, here: 1 to 27
         (7, 1, 7, System::Navic, 1),
-        (7, 8, 14, System::Navic, 8), // C range is 1 to 14, table 2 stops at 7
+        (7, 8, 14, System::Navic, 8), // the range here is 1 to 14, table 2 stops at 7
     ];
 
     #[test]
@@ -205,7 +201,7 @@ mod tests {
         }
     }
 
-    /// Just outside each range: svId 0, and the first svId above the C range.
+    /// Just outside each range: svId 0, and the first svId above the range.
     #[test]
     fn satellites_outside_the_ranges() {
         for (gnss_id, last) in [
@@ -226,8 +222,9 @@ mod tests {
         assert_eq!(sat(5, 255), None);
     }
 
-    /// Table 2 has rows that the C PRN ranges do not have: R28-R32 and B51-B63.
-    /// `satno` (`src/rtkcmn.c:398`) rejects them, so this function does too.
+    /// Table 2 has rows that the PRN ranges of RTKLIB-EX do not have: R28-R32 and
+    /// B51-B63. The satellite numbering of RTKLIB-EX rejects them, so this function does
+    /// too.
     #[test]
     fn table_2_rows_outside_the_c_ranges() {
         for sv_id in 28..=32 {
@@ -251,10 +248,10 @@ mod tests {
     }
 
     /// 1.5.4, table 4: every row as (gnssId, sigId, expected code). The code is the
-    /// RINEX 3 code of the signal that the table names: L1C/A is `1C`, E1 C `1C`,
-    /// E1 B `1B`, L2 CL `2L`, L2 CM `2S`, L5 I `5I`, L5 Q `5Q`, E5b `7`, B1I `2I`
-    /// (RINEX 3 band 2), B2I `7I`, B1C `1P`, B2a `5P`, QZSS L1S `1Z`, GLONASS L1 OF
-    /// `1C`, L2 OF `2C`, NavIC L5 A `5A`. The C table agrees for every row.
+    /// RINEX 3 code of the signal that the table names: L1C/A is `1C`, E1 C `1C`, E1 B
+    /// `1B`, L2 CL `2L`, L2 CM `2S`, L5 I `5I`, L5 Q `5Q`, E5b `7`, B1I `2I` (RINEX 3
+    /// band 2), B2I `7I`, B1C `1P`, B2a `5P`, QZSS L1S `1Z`, GLONASS L1 OF `1C`, L2 OF
+    /// `2C`, NavIC L5 A `5A`. The table of RTKLIB-EX agrees for every row.
     const TABLE_4: [(u8, u8, Code); 27] = [
         (0, 0, Code::L1C),
         (0, 3, Code::L2L),
@@ -292,7 +289,7 @@ mod tests {
         }
     }
 
-    /// Rows of C `ubx_sig` (`src/rcv/ublox.c:178-229`) that table 4 does not have.
+    /// Rows of the signal table of RTKLIB-EX that table 4 does not have.
     #[test]
     fn signals_only_in_the_c_table() {
         let rows = [
@@ -337,10 +334,9 @@ mod tests {
         }
     }
 
-    /// Rows of C `ubx_sig` (`src/rcv/ublox.c:178-229`) and `ubx_sig_combined`
-    /// (`src/rcv/ublox.c:231-282`): (gnssId, system, sigId, `ubx_sig` code, combined
-    /// code). Typed from the C text, one row for each `if` of the combined function.
-    /// Values come from the C lines, not from the code under test.
+    /// Rows of the signal tables of RTKLIB-EX: (gnssId, system, sigId, signal code,
+    /// combined code). Typed from the RTKLIB-EX source (read), one row for each case of the
+    /// combined code. Values come from that source, not from the code under test.
     const COMBINED_ROWS: [(u8, System, u8, Code, Code); 34] = [
         (0, System::Gps, 0, Code::L1C, Code::L1C),
         (0, System::Gps, 3, Code::L2L, Code::L2X),
@@ -378,8 +374,8 @@ mod tests {
         (1, System::Sbas, 0, Code::L1C, Code::L1C),
     ];
 
-    /// For every row, `signal` gives the `ubx_sig` code of the row and `combined_code`
-    /// of it gives the combined code of the row. By hand from `src/rcv/ublox.c:178-282`.
+    /// For every row, `signal` gives the signal code of the row and `combined_code`
+    /// of it gives the combined code of the row. By hand from the RTKLIB-EX source.
     #[test]
     fn combined_code_rows_of_c() {
         for (gnss_id, system, sig_id, plain, combined) in COMBINED_ROWS {
@@ -392,8 +388,8 @@ mod tests {
         }
     }
 
-    /// A pair that `ubx_sig` never gives has no combined code (C `CODE_NONE`, 281), also
-    /// a code that the other system has.
+    /// A pair that `signal` never gives has no combined code, also a code that the other
+    /// system has.
     #[test]
     fn combined_code_none_outside_the_table() {
         assert_eq!(combined_code(System::Gps, Code::L1W), None);

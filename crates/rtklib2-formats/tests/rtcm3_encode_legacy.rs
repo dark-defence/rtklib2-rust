@@ -56,8 +56,8 @@ fn assert_stream_with(
     }
 }
 
-/// Made-up source-slot rule values, not received data. Phase residual: 10 cycles.
-/// C fields/units: `src/rtcm3e.c:251-287`. No expected encoder byte supplies input.
+/// Made-up source-slot rule values, not received data. Phase residual: 10 cycles. C
+/// fields and units. No expected encoder byte supplies input.
 fn rule_epoch(seconds: f64) -> ObsEpoch {
     let p = 299_792.458 * 70.0 + 100.0;
     let signals = [
@@ -82,6 +82,9 @@ fn rule_epoch(seconds: f64) -> ObsEpoch {
     }
 }
 
+/// Errors and sync of the legacy encoder interface. RTKLIB-EX reports a failed
+/// encoding by its return value, with no error kind; the typed errors are the rule
+/// of rtklib2 (no C value) for `Rtcm3Encoder::encode`.
 #[test]
 fn public_encoder_builds_legacy_messages() {
     let mut encoder = Rtcm3Encoder::default();
@@ -327,7 +330,7 @@ fn delayed_legacy_lock_uses_prior_msm_epochs() {
     let mut encoder = encoder(611);
     let mut actual = Vec::new();
     for epoch in ubx_epochs() {
-        // C stream interval, DTTOL=.025 (`src/streamsvr.c:59-62`).
+        // C stream interval, tolerance .025 s.
         let scheduled = (epoch.time.to_gps_week().1 + 0.025) % 10.0 <= 0.05;
         encoder.set_observations(epoch).unwrap();
         actual.extend(encoder.encode_msm(1077, scheduled).unwrap());
@@ -344,6 +347,10 @@ fn delayed_legacy_lock_uses_prior_msm_epochs() {
     );
 }
 
+/// This is known difference KD-RW10 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: a legacy
+/// value outside the 32-bit integer gives an error, no frame and no change of history.
+/// RTKLIB-EX casts it with an undefined result, so no C value exists. Expected values
+/// follow the rule of rtklib2.
 #[test]
 fn undefined_legacy_cast_is_typed_and_history_atomic() {
     let mut encoder = encoder(611);
@@ -474,8 +481,8 @@ fn legacy_public_readback_matches_c() -> std::io::Result<()> {
     export_stream("legacy_str1_input.rtcm3", &str1)
 }
 
-/// C updates both lltime slots even when their fields are not written
-/// (`src/rtcm3e.c:279-280,328-329`). Assertions observe public frames only.
+/// C updates both lock-time slots even when their fields are not written.
+/// Assertions observe public frames only.
 #[test]
 fn hidden_l2_and_slot_history_survive_input_and_kind_changes() {
     let mut encoder = encoder(611);
@@ -641,6 +648,9 @@ fn legacy_calls_keep_later_msm_phase_offsets_for_both_systems() {
     }
 }
 
+/// Legacy calls after an epoch with 64 active cells (KD-RW9 of
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder`) leave the MSM history of the 63-cell cells
+/// unchanged; the compared cell lies in the 63-cell control of the stored runs.
 #[test]
 fn legacy_keeps_active_sixty_four_msm_slot_history() {
     let expected = rtcm3_encoding::controls(7);
@@ -743,10 +753,10 @@ fn glonass_channel_lookup_filters_before_cap_and_history() {
             .all(|record| record.prn == 1 && record.fcn == Some(14) && record.phase != -524_288),
         "LG legacy affine wavelength accepts positive channel above 6"
     );
-    // C gen_obs_glo at channel 7: frequencies 1605937500/1249062500 Hz.
-    // ROUND phase words -644105/-418661; C setbits keeps signed low 20 bits
-    // C signed field: ((-644105 | 524288) & 1048575) - 1048576 = -119817.
-    // Source: src/rtcm3e.c:290-336; src/rtkcmn.c:878-882. Derived rule values.
+    // C GLONASS observation generator at channel 7: frequencies
+    // 1605937500/1249062500 Hz. Rounded phase words -644105/-418661; C keeps the
+    // signed low 20 bits. C signed field: ((-644105 | 524288) & 1048575) - 1048576
+    // = -119817. Derived rule values.
     assert_eq!(
         (
             fields.records[0].phase,
@@ -846,8 +856,8 @@ fn exact_source_slots_ignore_selection_band_and_raw_fallback() {
     control.set_observations(final_claim).unwrap();
     let fields = legacy_fields(&control.encode(1004, false).unwrap());
     assert_eq!(fields.records[0].cnr, Some(0), "LS CNR low 8 bits wrap 256");
-    // C fmod gives -1700 cycles. Rounded raw phase=-646998; setbits sets sign bit:
-    // ((-646998 | 524288) & 1048575) - 1048576 = -122710 (rtkcmn.c:878-882).
+    // C remainder gives -1700 cycles. Rounded raw phase=-646998; the sign bit is
+    // set: ((-646998 | 524288) & 1048575) - 1048576 = -122710.
     assert_eq!(
         fields.records[0].phase, -122_710,
         "LS C signed low bits preserve sign"
@@ -935,8 +945,8 @@ fn decoder_slot_controls_keep_legacy_primary_values() {
     }
 }
 
-/// Expected wavelength, with GLO channel or fixed GPS/SBAS frequencies.
-/// C `src/rtcm3e.c:251-252,297-299`; constants `src/rtklib.h:89,103-113`.
+/// Expected wavelength, with GLO channel or fixed GPS/SBAS frequencies (the C rule
+/// and its constants).
 fn expected_wavelength(slot: usize, channel: Option<f64>) -> f64 {
     let frequency = if let Some(channel) = channel {
         if slot == 0 {
@@ -1085,8 +1095,8 @@ fn legacy_readback_preserves_source_with_stated_bounds() {
     );
 }
 
-/// Inverse intervals of the C indicator table (`src/rtcm3e.c:132-142`). This checks
-/// elapsed seconds against the wire interval, rather than calling encoder helpers.
+/// Inverse intervals of the C indicator table. This checks elapsed seconds against
+/// the wire interval, rather than calling encoder helpers.
 fn lock_interval(indicator: u32) -> (i32, i32) {
     let i = indicator as i32;
     match indicator {

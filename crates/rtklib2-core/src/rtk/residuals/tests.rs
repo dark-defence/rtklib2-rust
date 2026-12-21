@@ -1,3 +1,8 @@
+//! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+//! another source; a test of a known difference names its label and the contrast. In the
+//! test docs, `var_i` and `var_j` are the two variance entries of a row
+//! (`reference_variances`, `satellite_variances`).
+
 use super::*;
 use crate::atmos::ionospheric_mapping;
 use crate::consts::{FREQL1, FREQL2, FREQL5, RE_WGS84};
@@ -74,7 +79,7 @@ fn nav() -> Navigation {
     Navigation::new(Vec::new(), None)
 }
 
-/// The range of C `zdres` for a record, with the owners of the single steps.
+/// The range of a record, with the owners of the single steps.
 fn expected_range(rr: &[f64; 3], state: &SatState) -> f64 {
     let rr = EcefPosition::from_raw(*rr);
     let (distance, unit) = geometric_distance(&state.position, &rr).unwrap();
@@ -83,12 +88,12 @@ fn expected_range(rr: &[f64; 3], state: &SatState) -> f64 {
     let zhd = saastamoinen_delay(&geodetic, 90.0 * D2R, 0.0);
     let (mapfh, _) = niell_mapping(epoch(), &geodetic, elevation);
     let mut r = distance;
-    r += -CLIGHT * state.clock_bias; // 1060
-    r += mapfh * zhd; // 1065
+    r += -CLIGHT * state.clock_bias;
+    r += mapfh * zhd;
     r
 }
 
-/// C 1036: a position with a norm up to `RE_WGS84/2` is not a position.
+/// A position with a norm up to `RE_WGS84/2` is not a position.
 #[test]
 fn a_receiver_at_the_origin_gives_an_error() {
     let (records, states) = (vec![record(g(1))], vec![None]);
@@ -115,7 +120,7 @@ fn a_receiver_at_the_origin_gives_an_error() {
     assert!(run(Receiver::Rover, [half + 1.0, 0.0, 0.0]).is_ok());
 }
 
-/// C 1053: no state, a state with a norm below `RE_WGS84`, and a distance that is 0
+/// No state, a state with a norm below `RE_WGS84`, and a distance that is 0
 /// (the satellite is at the receiver) give no look angles and no residuals.
 #[test]
 fn a_record_without_state_or_distance_has_nothing() {
@@ -138,7 +143,7 @@ fn a_record_without_state_or_distance_has_nothing() {
     assert_eq!(out, vec![ZeroDifference::default(); 3]);
 }
 
-/// C 1054: below the mask the look angles are set and nothing else.
+/// Below the mask the look angles are set and nothing else.
 #[test]
 fn a_record_below_the_mask_has_look_angles_only() {
     let rr = geodetic_to_ecef(&geodetic()).into_array();
@@ -159,7 +164,7 @@ fn a_record_below_the_mask_has_look_angles_only() {
     assert_eq!(out[0].frequency, [None; 4]);
 }
 
-/// C 1057: an unhealthy satellite has the look angles and nothing else.
+/// An unhealthy satellite has the look angles and nothing else.
 #[test]
 fn an_unhealthy_record_has_look_angles_only() {
     let rr = geodetic_to_ecef(&geodetic()).into_array();
@@ -180,9 +185,8 @@ fn an_unhealthy_record_has_look_angles_only() {
     assert!(out[1].phase[0].is_some() && out[1].code[0].is_some());
 }
 
-/// C 992: a slot without a carrier frequency has no residual; a slot at or above
-/// `frequencies` is not looked at (the loop of 991); GLONASS band 1 without a
-/// channel has no frequency (`code2freq_GLO`, `src/rtkcmn.c:629`).
+/// A slot without a carrier frequency has no residual; a slot at or above
+/// `frequencies` is not looked at; GLONASS band 1 without a channel has no frequency.
 #[test]
 fn a_slot_without_a_carrier_frequency_has_no_residual() {
     let rr = geodetic_to_ecef(&geodetic()).into_array();
@@ -206,7 +210,7 @@ fn a_slot_without_a_carrier_frequency_has_no_residual() {
     assert_eq!(out[0].frequency, [Some(FREQL1), None, None, None]);
     assert!(out[0].phase[0].is_some() && out[0].phase[1].is_none());
     assert!(out[0].code[1].is_none());
-    assert_eq!(out[1].frequency, [None; 4]); // 992
+    assert_eq!(out[1].frequency, [None; 4]);
     assert_eq!(out[2].frequency, [Some(FREQL1), Some(FREQL2), None, None]);
     let mut one = options();
     one.frequencies = 1;
@@ -223,9 +227,9 @@ fn a_slot_without_a_carrier_frequency_has_no_residual() {
     assert_eq!(out[2].phase[1], None);
 }
 
-/// C 999-1000 and 1060-1065: `L*CLIGHT/freq-r-dant` and `P-r-dant` with
-/// `r = geodist - CLIGHT*dts + mapfh*zhd`. The bits are equal: the test makes the C
-/// operations in the C order with the owners of the single steps.
+/// `L*CLIGHT/freq-r-dant` and `P-r-dant` with
+/// `r = distance - CLIGHT*clock_bias + mapfh*zhd`. The bits are equal: the test makes the
+/// operations in the same order with the owners of the single steps.
 #[test]
 fn residuals_follow_the_c_formula() {
     let rr = geodetic_to_ecef(&geodetic()).into_array();
@@ -271,7 +275,7 @@ fn three_slot_record() -> ObsRecord {
 }
 
 /// Runs `zero_difference` for one record of a high satellite and gives the result with
-/// the range `r` of C.
+/// the range `r`.
 fn iono_free_run(record: &ObsRecord, options: &RtkOptions) -> (ZeroDifference, f64) {
     let rr = geodetic_to_ecef(&geodetic()).into_array();
     let high = state(point(&rr, 0.2, 0.8), 1.0e-4, 0);
@@ -288,10 +292,10 @@ fn iono_free_run(record: &ObsRecord, options: &RtkOptions) -> (ZeroDifference, f
     (out.unwrap().remove(0), r)
 }
 
-/// C 980-988 (`IONOOPT_IFLC`):
-/// `y[0]=C1*L[0]*CLIGHT/freq1+C2*L[f2]*CLIGHT/freq2-r-dant_if` and
-/// `y[nf]=C1*P[0]+C2*P[f2]-r-dant_if` with `dant_if` 0.0; `freq[0]` is 1.0; the other
-/// slots stay empty. The values come from `c_iono_free`, the C formulas.
+/// With the ionosphere-free combination: slot 0 phase
+/// `C1*L0*CLIGHT/freq1+C2*L2*CLIGHT/freq2-r-dant_if` and code `C1*P0+C2*P2-r-dant_if`,
+/// with `dant_if` 0.0 and the frequency 1.0; the other slots stay empty. The values come
+/// from `c_iono_free`, the same formulas.
 #[test]
 fn zero_difference_makes_the_ionosphere_free_residuals() {
     let record = record(g(1));
@@ -312,9 +316,8 @@ fn zero_difference_makes_the_ionosphere_free_residuals() {
     }
 }
 
-/// C 973, 982 and 985: a missing phase or pseudorange of one of the two slots leaves
-/// that residual out; no code in slot 1 means no frequency, so nothing at all, also
-/// no `frequency[0]` (973 comes before 988).
+/// A missing phase or pseudorange of one of the two slots leaves that residual out; no
+/// code in slot 1 means no frequency, so nothing at all, also no `frequency[0]`.
 #[test]
 fn the_ionosphere_free_residual_needs_both_slots() {
     let options = iono_free_options(2);
@@ -342,8 +345,8 @@ fn the_ionosphere_free_residual_needs_both_slots() {
     assert_eq!(out.frequency, [None; 4]);
 }
 
-/// C 970 (`seliflc`): with 3 frequencies a GPS record uses slot 2 and `FREQL5`, with
-/// 2 frequencies slot 1 and `FREQL2`.
+/// The second slot of the combination: with 3 frequencies a GPS record uses slot 2 and
+/// `FREQL5`, with 2 frequencies slot 1 and `FREQL2`.
 #[test]
 fn the_ionosphere_free_residual_takes_the_slot_of_seliflc() {
     let record = three_slot_record();
@@ -364,7 +367,7 @@ fn the_ionosphere_free_residual_takes_the_slot_of_seliflc() {
     }
 }
 
-/// C 999-1000 and 1091: a phase or code value of 0.0 gives no residual, and a
+/// A phase or code value of 0.0 gives no residual, and a
 /// residual that is exactly 0.0 counts as missing.
 #[test]
 fn a_zero_value_or_a_zero_residual_is_missing() {
@@ -406,7 +409,7 @@ fn look(elevation: f64) -> ZeroDifference {
     }
 }
 
-/// C 472-479: two sorted lists with gaps on both sides; the common satellites come in
+/// Two sorted lists with gaps on both sides; the common satellites come in
 /// order with both indexes. The base elevation of G02 is above the mask, of G04 equal
 /// to it, of G06 one bit below; E01 is above.
 #[test]
@@ -437,8 +440,8 @@ fn common_satellites_are_found_in_order_with_the_mask() {
     assert_eq!(common_satellites(&rover, &[], &[], mask), vec![]);
 }
 
-/// C 475 and 1996: a base record without look angles has the elevation 0.0 (the array
-/// `azel` starts with zeros), so a mask of 0.0 takes it and a mask above does not.
+/// A base record without look angles has the elevation 0.0, so a mask of 0.0 takes it and
+/// a mask above does not.
 #[test]
 fn a_base_record_without_look_angles_has_the_elevation_zero() {
     let rover = [record(g(1))];
@@ -475,7 +478,7 @@ fn terms(system: System, frequency: usize, code: bool) -> VarianceTerms {
     }
 }
 
-/// C 413-415 and 434: phase `fact=eratio[frq]/eratio[0]`, code `fact=eratio[frq]`,
+/// Phase `fact=error_ratio[frq]/error_ratio[0]`, code `fact=error_ratio[frq]`,
 /// `var=2.0*(a*a+b*b/sinel/sinel+c*c)+d*d` with powers of two, so the tolerance is 0. GPS
 /// phase: a=0.5, b=0.25: 2*(0.25+0.0625). Phase on frequency 2: fact 2. Code on frequency
 /// 2: fact 600, a=300, b=150. GLONASS phase: fact 1.5, a=0.75, b=0.375.
@@ -489,7 +492,7 @@ fn variances_of_gps_and_glonass_are_exact() {
     assert_eq!(var(System::Glonass, 0, false), 1.40625);
 }
 
-/// C 418-427: the factor of each system (`src/rtklib.h:121-127`), phase on
+/// The factor of each system, phase on
 /// frequency 1 with `b=0`: `2*(fact*0.5)^2`.
 #[test]
 fn each_system_has_its_error_factor() {
@@ -514,8 +517,8 @@ fn close(value: f64, expected: f64) {
     );
 }
 
-/// C 429-434 with `dt` and `bl` not 0 and the elevation of 30 degrees. The expected
-/// numbers come from the C formula worked out in double precision outside the code:
+/// With `dt` and `bl` not 0 and the elevation of 30 degrees. The expected
+/// numbers come from the formula worked out in double precision outside the code:
 /// GLONASS code on frequency 2 (fact 900, a=450, b=225, c=0.5*10000/1e4,
 /// d=CLIGHT*1e-9*2) and GPS code on frequency 1 (fact 300).
 #[test]
@@ -542,10 +545,10 @@ fn variances_with_baseline_clock_and_elevation() {
     close(measurement_variance(&o, &plain), 90000.00000000001);
 }
 
-/// C 435-439: the SNR term for `err[6]>0`, with the SNR as a C `float` (40.3 is
-/// 40.29999923706055 in `double`). Rover 40.3 and base 60 (above `err[5]`, the maximum
+/// The SNR term for `snr_error>0`, with the SNR as a 32-bit value (40.3 is
+/// 40.29999923706055 in `f64`). Rover 40.3 and base 60 (above `snr_max`, the maximum
 /// is 0 dB: the factor is 1); and rover 40.3 and base 45.7. The numbers are worked out
-/// in double precision outside the code. With `err[6]` of 0 there is no term.
+/// in double precision outside the code. With `snr_error` of 0 there is no term.
 #[test]
 fn the_snr_term_uses_the_float_values() {
     let o = RtkOptions {
@@ -575,7 +578,9 @@ fn the_snr_term_uses_the_float_values() {
 
 /// With `IonoFree` the variance is exactly `iono_free_factor` times the one without it,
 /// for phase and code, with and without the SNR term (the factor comes after it); with
-/// `Estimate` it does not change. The port does not use the factor 9 of C (445).
+/// `Estimate` it does not change. The port does not use the factor 9 of RTKLIB-EX. Known
+/// difference KD-RK11 of the module documentation of `rtklib2_core::rtk`: RTKLIB-EX
+/// multiplies by 9; expected values follow the rule of rtklib2.
 #[test]
 fn measurement_variance_has_the_ionosphere_free_factor() {
     let factor = 8.87;
@@ -604,8 +609,8 @@ fn measurement_variance_has_the_ionosphere_free_factor() {
     }
 }
 
-/// `validate` does not reject an error ratio of 0, so `varerr` runs with it (C
-/// 413-415). Phase with `eratio[0]` of 0: `0/0` is NaN for the first frequency, and
+/// `validate` does not reject an error ratio of 0, so `measurement_variance` runs with it.
+/// Phase with `error_ratio[0]` of 0: `0/0` is NaN for the first frequency, and
 /// another ratio above 0 divided by 0 is infinity (the variance is infinity, or NaN
 /// with an error term of 0 since `inf*0` is NaN); code with a ratio of 0 has the factor
 /// 0 and keeps the baseline and clock terms.
@@ -637,10 +642,9 @@ fn an_error_ratio_of_zero_does_what_c_does() {
 
 // ---- double_difference_covariance ----
 
-/// C 1101-1116: two groups of 2 and 1 rows. The element `(k+i, k+j)` is `Ri[k+i]`
-/// plus `Rj[k+i]` on the diagonal; the others are 0.0. The matrix, with the element
-/// `(a, b)` at `a + b*3`, is [[11, 1, 0], [2, 22, 0], [0, 0, 33]]. An empty group
-/// changes nothing.
+/// Two groups of 2 and 1 rows. The element `(k+i, k+j)` is `ri[k+i]` plus `rj[k+i]` on
+/// the diagonal; the others are 0.0. The matrix, with the element `(a, b)` at `a + b*3`,
+/// is [[11, 1, 0], [2, 22, 0], [0, 0, 33]]. An empty group changes nothing.
 #[test]
 fn the_covariance_is_the_c_block_matrix() {
     let (ri, rj) = ([1.0, 2.0, 3.0], [10.0, 20.0, 30.0]);
@@ -769,14 +773,13 @@ fn trace(out: &DoubleDifferences) -> Vec<(Satellite, Satellite, ResidualKind)> {
 
 use ResidualKind::{Code as P, Phase as L};
 
-/// C 1258-1266 and 1269-1425: the reference is the satellite with the highest rover
-/// elevation (G02); phase rows come before code rows; a phase row has the coefficients
-/// `-e_i+e_j` (1291) and the two biases with `CLIGHT/freq` of 1 and -1 (1320-1323); a
-/// code row has the position only (1313); `Ri` and `Rj` are the variances of `varerr`
-/// (phase `2*0.5^2`, code `2*(300*0.5)^2`); the residuals of the satellites are saved
-/// (1361-1362) after all were cleared (1235-1237); the trace row has the lock of the
-/// satellite, the value and the variance of its bias state (1418-1420); the valid flags
-/// are set for phase only (1399).
+/// The reference is the satellite with the highest rover elevation (G02); phase rows
+/// come before code rows; a phase row has the coefficients `-e_i+e_j` and the two biases
+/// with `CLIGHT/freq` of 1 and -1; a code row has the position only; `var_i` and `var_j` are
+/// the variances of the measurement (phase `2*0.5^2`, code `2*(300*0.5)^2`); the
+/// residuals of the satellites are saved after all were cleared; the trace row has the
+/// lock of the satellite, the value and the variance of its bias state; the valid flags
+/// are set for phase only.
 #[test]
 fn the_reference_has_the_highest_elevation_and_the_rows_are_built() {
     let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0), (g(3), 45.0)]);
@@ -825,7 +828,7 @@ fn the_reference_has_the_highest_elevation_and_the_rows_are_built() {
     assert!(case.events.is_empty());
 }
 
-/// C 1264: a later satellite with the same elevation replaces the reference (`>=`);
+/// A later satellite with the same elevation replaces the reference (`>=`);
 /// a lower one does not.
 #[test]
 fn a_later_satellite_with_equal_elevation_becomes_the_reference() {
@@ -834,14 +837,16 @@ fn a_later_satellite_with_equal_elevation_becomes_the_reference() {
     assert_eq!(trace(&out)[..2], [(g(2), g(1), L), (g(2), g(3), L)]);
 }
 
-/// C 1262 (comment "skip sat with slip unless no other valid sat"): the reference is the
-/// highest valid satellite without a slip bit; only when every valid satellite has one
-/// it is the highest valid one. Only bit 0 of `slip` counts. Cases: a) G02 is higher
-/// but slipped; b) the first valid satellite G01 is slipped and a lower one is free;
-/// c) the first valid G01 is the highest and slipped, two others are free (C keeps G01);
-/// d) a saved base LLI bit (0x10, bits 5-4) is no slip; d2) the half-cycle bit 0x02 is no
-/// slip; e) all three slipped: the highest; f) a tie of elevation: the later satellite,
-/// free or all slipped.
+/// The reference is the highest valid satellite without a slip bit; only when every
+/// valid satellite has one it is the highest valid one. Only bit 0 of `slip` counts.
+/// Cases: a) G02 is higher but slipped; b) the first valid satellite G01 is slipped and
+/// a lower one is free; c) the first valid G01 is the highest and slipped, two others
+/// are free (RTKLIB-EX keeps G01); d) a saved base LLI bit (0x10, bits 5-4) is no slip;
+/// d2) the half-cycle bit 0x02 is no slip; e) all three slipped: the highest; f) a tie
+/// of elevation: the later satellite, free or all slipped. Known difference KD-RK8 of
+/// the module documentation of `rtklib2_core::rtk`: in cases b, c, e and the tie of f with
+/// all satellites slipped, RTKLIB-EX keeps the first valid satellite G01 as the
+/// reference; expected values follow the rule of rtklib2.
 #[test]
 fn a_slipped_satellite_is_the_reference_only_when_all_have_a_slip() {
     let reference = |list: &[(Satellite, f64)], slipped: &[(Satellite, u8)]| {
@@ -868,7 +873,7 @@ fn a_slipped_satellite_is_the_reference_only_when_all_have_a_slip() {
     assert_eq!(reference(&f, &[(g(3), 1)]), g(2)); // f
 }
 
-/// C 1260: SBAS is never the reference but is a satellite of the group of GPS. Without
+/// SBAS is never the reference but is a satellite of the group of GPS. Without
 /// a GPS satellite there is no reference and no row.
 #[test]
 fn sbas_is_never_the_reference() {
@@ -883,11 +888,10 @@ fn sbas_is_never_the_reference() {
     assert_eq!((out.rows.len(), out.group_sizes.len()), (0, 0));
 }
 
-/// C 1251 and 1183-1195: the systems form separate groups in the order GPS, GLONASS,
-/// Galileo, BeiDou, QZSS, NavIC, whatever the order of the input. In each group the
-/// phase comes before the code. The second satellite of each system is the higher
-/// one, so it is the reference; the variance has the factor of the system (GLONASS
-/// and NavIC 1.5).
+/// The systems form separate groups in the order GPS, GLONASS, Galileo, BeiDou, QZSS,
+/// NavIC, whatever the order of the input. In each group the phase comes before the
+/// code. The second satellite of each system is the higher one, so it is the reference;
+/// the variance has the factor of the system (GLONASS and NavIC 1.5).
 #[test]
 fn systems_form_separate_groups_in_the_c_order() {
     let order = [
@@ -931,7 +935,7 @@ fn systems_form_separate_groups_in_the_c_order() {
     assert_eq!(phase, [&0.5, &1.125, &0.5, &0.5, &0.5, &1.125]);
 }
 
-/// C 1320: the bias terms. G02 (reference, k=1) has the bias 3 and the frequency
+/// The bias terms. G02 (reference, k=1) has the bias 3 and the frequency
 /// CLIGHT; G01 has the bias 1 and the frequency CLIGHT/2. `CLIGHT/freq` is 1 and 2:
 /// `v = 0.25 - (1*3 - 2*1) = -0.75`, `H` has 1 and -2 for the two biases.
 #[test]
@@ -956,12 +960,12 @@ fn the_bias_terms_change_the_residual_and_the_coefficients() {
     assert_eq!(out.rows[1].v, 0.25); // code: no bias
 }
 
-/// C 1375-1381 and 1399: a phase residual of 7.75 (limit 5) is rejected: no row and no
-/// trace row, the group has size 0, the residual is saved (1362), the valid flag of the
-/// satellite is false, `reject_count` is 1, one event is pushed, and the reference is
-/// not valid (no accepted phase row). A code residual of 19.75 passes (limit 30), one
-/// of 40.25 is rejected and also clears the valid flag that the phase row set (1376: C
-/// `vsat=0` for code too).
+/// A phase residual of 7.75 (limit 5) is rejected: no row and no trace row, the group
+/// has size 0, the residual is saved, the valid flag of the satellite is false,
+/// `reject_count` is 1, one event is pushed, and the reference is not valid (no accepted
+/// phase row). A code residual of 19.75 passes (limit 30), one of 40.25 is rejected and
+/// also clears the valid flag that the phase row set (the valid flag is cleared for code
+/// too).
 #[test]
 fn a_large_residual_is_rejected() {
     let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -998,8 +1002,8 @@ fn a_large_residual_is_rejected() {
     ));
 }
 
-/// C 1365-1373: with the variance of a bias state exactly `bias_std^2` (4*4, computed
-/// as `SQR(std[0])`) the limit is 10 times larger: 7.75 passes (limit 50); for the
+/// With the variance of a bias state exactly `bias_std^2` (4*4, computed
+/// as the product) the limit is 10 times larger: 7.75 passes (limit 50); for the
 /// second satellite and for the reference. With a variance one bit above it is rejected
 /// again, and one bit below too.
 #[test]
@@ -1020,8 +1024,8 @@ fn a_new_bias_opens_the_outlier_limit() {
     assert_eq!(run(g(1), below), (1, 1));
 }
 
-/// C 1393-1394: for a phase row `Ri` gets 0.01 when the rover record of the reference
-/// has the half-cycle bit (0x02) in the slot and `Rj` gets it when the rover record of
+/// For a phase row `var_i` gets 0.01 when the rover record of the reference
+/// has the half-cycle bit (0x02) in the slot and `var_j` gets it when the rover record of
 /// the other satellite has it; the code row gets nothing; bit 0 alone gets nothing.
 #[test]
 fn the_half_cycle_flag_adds_to_the_phase_variance() {
@@ -1038,10 +1042,12 @@ fn the_half_cycle_flag_adds_to_the_phase_variance() {
 }
 
 /// With the ionosphere-free combination a half-cycle flag in the second slot (slot 1
-/// with 2 frequencies) of the rover record adds 0.01 to the phase variance, as a flag
-/// in slot 0 does (C reads slot 0 only); the code rows stay. A flag in slot 2 adds
+/// with 2 frequencies) of the rover record adds 0.01 to the phase variance, as a flag in
+/// slot 0 does (RTKLIB-EX reads slot 0 only); the code rows stay. A flag in slot 2 adds
 /// nothing. Flags in slot 0 and in the second slot of one record add 0.01 once. G01 is
-/// the other satellite j.
+/// the other satellite j. Known difference KD-RK9 of the module documentation of
+/// `rtklib2_core::rtk`: RTKLIB-EX reads slot 0 only; expected values follow the rule of
+/// rtklib2.
 #[test]
 fn the_half_cycle_flag_of_the_second_slot_adds_its_variance() {
     let mut case = iono_free_case(0.0);
@@ -1074,7 +1080,9 @@ fn the_half_cycle_flag_of_the_second_slot_adds_its_variance() {
 /// 0.01` differs in the last bit from `0.18 + 0.02`. G02 is the reference i, G01 the
 /// other satellite j; the code row stays. The base list has the other order of the rover
 /// list (pairs `(0, 1)` and `(1, 0)`), so a read of the base record by the rover index
-/// reads the flag of the other satellite.
+/// reads the flag of the other satellite. Known difference KD-RK10 of the module
+/// documentation of `rtklib2_core::rtk`: RTKLIB-EX reads only the rover record; expected
+/// values follow the rule of rtklib2.
 #[test]
 fn the_half_cycle_flag_of_the_base_adds_its_variance() {
     let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -1098,11 +1106,11 @@ fn the_half_cycle_flag_of_the_base_adds_its_variance() {
         let out = case.run(true);
         (out.reference_variances, out.satellite_variances)
     };
-    // the base record of G02 (base index 0): Ri only
+    // the base record of G02 (base index 0): var_i only
     let (ri, rj) = flag(&mut case, 0, None);
     assert_eq!(ri, [plain + 0.01, 16200.0]);
     assert_eq!(rj, [plain, 16200.0]);
-    // the base record of G01 (base index 1): Rj only
+    // the base record of G01 (base index 1): var_j only
     let (ri, rj) = flag(&mut case, 1, None);
     assert_eq!(ri, [plain, 16200.0]);
     assert_eq!(rj, [plain + 0.01, 16200.0]);
@@ -1112,8 +1120,8 @@ fn the_half_cycle_flag_of_the_base_adds_its_variance() {
     assert_ne!(plain + 0.01 + 0.01, plain + 0.02);
 }
 
-/// C 2118: with no rows requested (the pass after the update) the trace, the
-/// variances and the counters are made as before, and the outlier test still rejects.
+/// With no rows requested (the pass after the update) the trace, the variances and the
+/// counters are made as before, and the outlier test still rejects.
 #[test]
 fn the_pass_without_rows_still_rejects() {
     let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -1130,9 +1138,9 @@ fn the_pass_without_rows_still_rejects() {
     assert!(full.tracks.get(g(1)).unwrap().valid[0]);
 }
 
-/// Every trace row carries the pass of the call (C 2096 and 2118). A pass of the
-/// iteration loop also makes the rows of the measurement update, one for each trace row
-/// here (no row is rejected); the pass after the update makes none.
+/// Every trace row carries the pass of the call. A pass of the iteration loop also makes
+/// the rows of the measurement update, one for each trace row here (no row is rejected);
+/// the pass after the update makes none.
 #[test]
 fn every_row_carries_its_pass() {
     let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0), (g(3), 45.0)]);
@@ -1151,7 +1159,7 @@ fn every_row_carries_its_pass() {
     assert!(out.rows.is_empty());
 }
 
-/// C 1399: `valid` is set for phase rows only. Without a rover phase residual the
+/// `valid` is set for phase rows only. Without a rover phase residual the
 /// code row exists and no flag is set.
 #[test]
 fn valid_is_set_by_phase_rows_only() {
@@ -1163,8 +1171,8 @@ fn valid_is_set_by_phase_rows_only() {
     assert!(case.tracks.get(g(2)).is_none_or(|t| !t.valid[0]));
 }
 
-/// C 1261, 1275 and 1277 (`validobs`): a satellite without a base residual, with a
-/// residual of exactly 0.0, or with a carrier frequency of 0 has no row.
+/// A satellite without a base residual, with a residual of exactly 0.0, or with a
+/// carrier frequency of 0 has no row.
 #[test]
 fn a_satellite_without_valid_data_has_no_row() {
     let list = [
@@ -1183,13 +1191,13 @@ fn a_satellite_without_valid_data_has_no_row() {
     assert_eq!(phase, [(g(2), g(5), L)]);
 }
 
-/// C 1227 and 1384-1391: the baseline length (3, 4, 0 against the base at the origin: 5
-/// m) with `err[3]` of 10000 gives `c=5`; `dt` of 2 s with a clock stability of 1e-9
-/// gives `d=CLIGHT*1e-9*2`; the SNR of the track of each satellite (rover 40.3 and base
-/// 45.7 as C `float` for G02, none for G01) gives the SNR term with `err[6]` 0.5 and
-/// `err[5]` 52. The reference G02 (60 degrees) has `Ri` 55.62372230117235 and G01 has
-/// `Rj` 79295.5191251272 (the SNR 0.0 gives a large term). Both numbers are the C formula
-/// of lines 429-438 worked out in double precision outside the code.
+/// The baseline length (3, 4, 0 against the base at the origin: 5 m) with
+/// `phase_error_baseline` of 10000 gives `c=5`; `dt` of 2 s with a clock stability of
+/// 1e-9 gives `d=CLIGHT*1e-9*2`; the SNR of the track of each satellite (rover 40.3 and
+/// base 45.7 as 32-bit values for G02, none for G01) gives the SNR term with `snr_error`
+/// 0.5 and `snr_max` 52. The reference G02 (60 degrees) has `var_i` 55.62372230117235 and
+/// G01 has `var_j` 79295.5191251272 (the SNR 0.0 gives a large term). Both numbers are the
+/// formula worked out in double precision outside the code.
 #[test]
 fn baseline_time_difference_and_snr_reach_the_variance() {
     let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -1204,11 +1212,11 @@ fn baseline_time_difference_and_snr_reach_the_variance() {
     close(out.satellite_variances[0], 79295.5191251272);
 }
 
-/// C 1384-1391 and 434: `Ri` uses the rover elevation of the reference i (60 degrees) and
-/// `Rj` that of the other satellite j (30 degrees) with `err[2]` of 0.25. Phase:
+/// `var_i` uses the rover elevation of the reference i (60 degrees) and `var_j` that of the
+/// other satellite j (30 degrees) with `phase_error_elevation` of 0.25. Phase:
 /// `2*(0.5^2 + 0.25^2/sin^2)`: 0.6666666666666667 at 60 degrees (`sin^2` is 0.75) and
-/// 1.0000000000000002 at 30 degrees; code (fact 300): 60000.0 and 90000.00000000001.
-/// The numbers are worked out in double precision outside the code.
+/// 1.0000000000000002 at 30 degrees; code (fact 300): 60000.0 and 90000.00000000001. The
+/// numbers are worked out in double precision outside the code.
 #[test]
 fn each_variance_uses_the_elevation_of_its_own_satellite() {
     let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -1224,8 +1232,8 @@ fn each_variance_uses_the_elevation_of_its_own_satellite() {
 /// rover phase `30+0.5k`, the code `40+0.5k`, the base 30 and 40, and the frequency
 /// CLIGHT/2, so `CLIGHT/freq` is 2.0; the bias states of slot 1 have the value 0 and the
 /// variance 1. The double difference of the reference i and j in slot 1 is
-/// `0.5*(k_i-k_j)`. Phase `fact` of slot 1 is 150/300 = 0.5: `Ri = 2*(0.5*0.5)^2 =
-/// 0.125`; code `fact` 150: `Ri = 2*(150*0.5)^2 = 11250`.
+/// `0.5*(k_i-k_j)`. Phase `fact` of slot 1 is 150/300 = 0.5: `var_i = 2*(0.5*0.5)^2 =
+/// 0.125`; code `fact` 150: `var_i = 2*(150*0.5)^2 = 11250`.
 fn two_frequencies(list: &[(Satellite, f64)]) -> Case {
     let mut case = Case::new(list);
     case.options.frequencies = 2;
@@ -1246,11 +1254,11 @@ fn track_two(case: &mut Case, satellite: Satellite) -> &mut super::super::state:
     case.tracks.track_mut(satellite, 2, 20, 0)
 }
 
-/// C 1254-1255 and 1313-1325: with two frequencies the rows of a group are phase slot 0,
-/// phase slot 1, code slot 0, code slot 1 (not L1, P1, L2, P2). The slot-1 phase row has
-/// the keys `Bias(1,i)` and `Bias(1,j)` with `CLIGHT/freq` of slot 1 (2 and -2), and
+/// With two frequencies the rows of a group are phase slot 0, phase slot 1, code slot 0,
+/// code slot 1 (not L1, P1, L2, P2). The slot-1 phase row has the keys `Bias(1,i)` and
+/// `Bias(1,j)` with `CLIGHT/freq` of slot 1 (2 and -2), and
 /// `v = 0.5 - (2*1 - 2*0.5) = -0.5` with the biases 1 and 0.5 of slot 1 (G03 has 0:
-/// `-0.5 - 2 = -2.5`) (the biases of slot 0 are 0, so slot 0 does not change). `Ri`
+/// `-0.5 - 2 = -2.5`) (the biases of slot 0 are 0, so slot 0 does not change). `var_i`
 /// follows the slot: 0.5, 0.125, 45000, 11250. The lock and the bias state of the trace
 /// row are those of slot 1.
 #[test]
@@ -1299,8 +1307,8 @@ fn two_frequencies_make_rows_in_the_c_order_with_the_slot_data() {
     assert_eq!(t.valid[..2], [true, true]);
 }
 
-/// C 1393: the half-cycle bit only in slot 1 of the reference record adds 0.01 to the
-/// slot-1 phase `Ri` only (0.125 + 0.01); slot 0 phase and both code rows stay.
+/// The half-cycle bit only in slot 1 of the reference record adds 0.01 to the
+/// slot-1 phase `var_i` only (0.125 + 0.01); slot 0 phase and both code rows stay.
 #[test]
 fn a_half_cycle_flag_in_slot_1_changes_the_slot_1_phase_variance_only() {
     let mut case = two_frequencies(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -1313,9 +1321,9 @@ fn a_half_cycle_flag_in_slot_1_changes_the_slot_1_phase_variance_only() {
     assert_eq!(out.satellite_variances, [0.5, 0.125, 45000.0, 11250.0]);
 }
 
-/// C 1394: the half-cycle bit only in slot 1 of the rover record of the other satellite
-/// (G01, the second satellite j) adds 0.01 to the slot-1 phase `Rj` only (0.125 + 0.01);
-/// `Ri` and the rows of slot 0 and of both code rows stay.
+/// The half-cycle bit only in slot 1 of the rover record of the other satellite
+/// (G01, the second satellite j) adds 0.01 to the slot-1 phase `var_j` only (0.125 + 0.01);
+/// `var_i` and the rows of slot 0 and of both code rows stay.
 #[test]
 fn a_half_cycle_flag_in_slot_1_of_the_second_satellite_changes_rj_only() {
     let mut case = two_frequencies(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -1328,7 +1336,7 @@ fn a_half_cycle_flag_in_slot_1_of_the_second_satellite_changes_rj_only() {
     assert_eq!(out.reference_variances, [0.5, 0.125, 45000.0, 11250.0]);
 }
 
-/// C 1263-1264: a slip bit only in slot 1 of G02 (80 degrees, the highest) changes the
+/// A slip bit only in slot 1 of G02 (80 degrees, the highest) changes the
 /// reference of slot 1 to G01 (the first valid one, 40 degrees) for phase and code;
 /// slot 0 keeps G02.
 #[test]
@@ -1347,9 +1355,9 @@ fn a_slip_bit_in_slot_1_changes_the_slot_1_reference_only() {
     );
 }
 
-/// C 1375-1381: a slot-1 phase residual of 8.5 (`0.5 - (22 - 30)`, limit 5) is
-/// rejected; only `valid[1]`, `reject_count[1]` and `phase_residual[1]` of the other
-/// satellite change; slot 0 and the slot-1 code row are as without the outlier.
+/// A slot-1 phase residual of 8.5 (`0.5 - (22 - 30)`, limit 5) is rejected; only
+/// `valid[1]`, `reject_count[1]` and `phase_residual[1]` of the other satellite change;
+/// slot 0 and the slot-1 code row are as without the outlier.
 #[test]
 fn an_outlier_in_slot_1_writes_slot_1_only() {
     let mut case = two_frequencies(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -1373,10 +1381,10 @@ fn an_outlier_in_slot_1_writes_slot_1_only() {
     );
 }
 
-/// C 766-785 and 623-635: a GLONASS satellite with a record of the navigation data has the
-/// channel of the first record (`fcn=nav->geph[i].frq`, line 778). Channel 3 gives G1
-/// `1.602e9 + 0.5625e6*3 = 1603687500` Hz and G2 `1.246e9 + 0.4375e6*3 = 1247312500` Hz
-/// (`FREQ1_GLO`, `DFRQ1_GLO`, `FREQ2_GLO`, `DFRQ2_GLO`, `src/rtklib.h:110-113`).
+/// A GLONASS satellite with a record of the navigation data has the channel of the first
+/// record. Channel 3 gives G1 `1.602e9 + 0.5625e6*3 = 1603687500` Hz and G2
+/// `1.246e9 + 0.4375e6*3 = 1247312500` Hz (`FREQ1_GLO`, `DFRQ1_GLO`, `FREQ2_GLO`,
+/// `DFRQ2_GLO`).
 #[test]
 fn a_glonass_channel_from_the_navigation_data_gives_the_fdma_frequency() {
     use crate::ephemeris::GlonassEphemeris;
@@ -1475,7 +1483,7 @@ fn entries(row: &Measurement, kind: fn(&StateKey) -> bool, of_kind: bool) -> Vec
 const ROVER_TROPOSPHERE: [f64; 3] = [0.125, 0.0625, -0.03125];
 const BASE_TROPOSPHERE: [f64; 3] = [0.25, 0.03125, -0.0625];
 
-/// The delays and the derivatives of C 1246-1247 (`prectrop`) for G01 and G02 of
+/// The delays and the derivatives of the troposphere states for G01 and G02 of
 /// `troposphere_case`, in the order rover G01, rover G02, base G01, base G02. The rover
 /// delays use the geodetic position of the case and the rover look angles (azimuth,
 /// elevation) of `two_receiver_case`, the base ones the base position and the base look
@@ -1493,8 +1501,8 @@ fn c_troposphere_delays(base_position: &[f64; 3], gradients: bool) -> [(f64, [f6
     ]
 }
 
-/// The troposphere term of C 1306: `(tropu[i]-tropu[j])-(tropr[i]-tropr[j])` of the delays
-/// of [`c_troposphere_delays`].
+/// The troposphere term: the rover delay difference minus the base delay difference,
+/// `(rover_i - rover_j) - (base_i - base_j)`, of the delays of [`c_troposphere_delays`].
 fn c_troposphere_term(delays: &[(f64, [f64; 3]); 4]) -> f64 {
     (delays[0].0 - delays[1].0) - (delays[2].0 - delays[3].0)
 }
@@ -1523,13 +1531,13 @@ fn troposphere_case(troposphere: RtkTroposphere) -> Case {
     case
 }
 
-/// C 1229, 1241-1248 and 1304-1312: with an estimated troposphere the phase row and the code
-/// row of the second satellite have `v` of the model case minus
-/// `(tropu[i]-tropu[j])-(tropr[i]-tropr[j])` and the coefficients `dtdxu[k+i*3]-dtdxu[k+j*3]`
-/// of the rover and the negative of the base ones, 1 per receiver with `Estimate` and 3 with
-/// `EstimateGradient`. The rover delays use the geodetic position of the states and the rover
-/// look angles, the base ones the base position and the base look angles. With `Model` no row
-/// has a troposphere key and the other coefficients do not change.
+/// With an estimated troposphere the phase row and the code row of the second satellite
+/// have `v` of the model case minus the troposphere term (the rover delay difference
+/// minus the base one) and the coefficients: the rover derivative difference `(i - j)`
+/// and the negative of the base ones, 1 per receiver with `Estimate` and 3 with
+/// `EstimateGradient`. The rover delays use the geodetic position of the states and the
+/// rover look angles, the base ones the base position and the base look angles. With
+/// `Model` no row has a troposphere key and the other coefficients do not change.
 #[test]
 fn the_troposphere_terms_change_the_residual_and_the_coefficients() {
     let mut model = troposphere_case(RtkTroposphere::Model);
@@ -1580,8 +1588,8 @@ fn the_troposphere_terms_change_the_residual_and_the_coefficients() {
     }
 }
 
-/// C 1306 and `H` NULL (2118): the pass after the update has no rows and its residuals
-/// carry the troposphere term, equal to the `v` of the first pass.
+/// The pass after the update has no rows and its residuals carry the troposphere term,
+/// equal to the `v` of the first pass.
 #[test]
 fn the_post_fit_pass_has_the_troposphere_term_in_the_residual() {
     let mut case = troposphere_case(RtkTroposphere::EstimateGradient);
@@ -1625,8 +1633,8 @@ fn add_ionosphere(case: &mut Case, ionosphere: RtkIonosphere) {
 }
 
 /// The mapping factors of G01 and G02 for the given base elevations, worked out from
-/// `ionospheric_mapping` (checked by the tests of `atmos`): C 1243,
-/// `(ionmapf(posu,azel+iu*2)+ionmapf(posr,azel+ir*2))/2.0`.
+/// `ionospheric_mapping` (checked by the tests of `atmos`): the mean of the rover and
+/// the base mapping factors, `(rover + base) / 2`.
 fn c_ionosphere_factors(base_position: &[f64; 3], base_elevation: [f64; 2]) -> [f64; 2] {
     let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
     let base = ecef_to_geodetic(&EcefPosition::from_raw(*base_position));
@@ -1638,11 +1646,11 @@ fn c_ionosphere_factors(base_position: &[f64; 3], base_elevation: [f64; 2]) -> [
     })
 }
 
-/// C 1229, 1241-1244 and 1294-1303: with the estimated ionosphere the phase row and the
-/// code row of the second satellite have `v` of the case without it minus
-/// `didxi*x[II(i)]-didxj*x[II(j)]` with `didx=(code?-1:1)*im*SQR(FREQL1/freq)` and the
-/// coefficients `didxi` and `-didxj`. With `Off` no row has an ionosphere key. A base
-/// look of G02 that is missing gives the base elevation 0.0 (the zeros of 1996).
+/// With the estimated ionosphere the phase row and the code row of the second satellite
+/// have `v` of the case without it minus `didx_i*x_i - didx_j*x_j`, with `x` the
+/// ionosphere state and `didx = sign*im*(FREQL1/freq)^2` (`sign` -1 for code, 1 for
+/// phase), and the coefficients `didx_i` and `-didx_j`. With `Off` no row has an
+/// ionosphere key. A base look of G02 that is missing gives the base elevation 0.0.
 #[test]
 fn the_ionosphere_terms_change_the_residual_and_the_coefficients() {
     let mut off = ionosphere_case(RtkIonosphere::Off);
@@ -1684,8 +1692,8 @@ fn the_ionosphere_terms_change_the_residual_and_the_coefficients() {
     }
 }
 
-/// C 1298 and `H` NULL (2118): the pass after the update has no rows and its residuals
-/// carry the ionosphere term, equal to the `v` of the first pass.
+/// The pass after the update has no rows and its residuals carry the ionosphere term,
+/// equal to the `v` of the first pass.
 #[test]
 fn the_post_fit_pass_has_the_ionosphere_term_in_the_residual() {
     let mut case = ionosphere_case(RtkIonosphere::Estimate);
@@ -1702,14 +1710,13 @@ fn the_post_fit_pass_has_the_ionosphere_term_in_the_residual() {
     assert_ne!(post_v, off_v);
 }
 
-/// C 1298 then 1306: with the estimated ionosphere and the estimated troposphere both
-/// held (values that are not 0.0) each row, phase and code, has
-/// `v = ((v_off - iono) - trop)` in this order, with `v_off` the `v` of the same zero
-/// differences with the model troposphere and without the estimated ionosphere,
-/// `iono=didxi*x[II(i)]-didxj*x[II(j)]` (1298) and
-/// `trop=(tropu[i]-tropu[j])-(tropr[i]-tropr[j])` (1306). The row `h` has the ionosphere
-/// and the troposphere coefficients. A swap of the two blocks changes the last bits of
-/// `v`.
+/// With the estimated ionosphere and the estimated troposphere both held (values that
+/// are not 0.0) each row, phase and code, has `v = ((v_off - iono) - trop)` in this
+/// order, with `v_off` the `v` of the same zero differences with the model troposphere
+/// and without the estimated ionosphere, `iono=didx_i*x_i - didx_j*x_j` (`x` the
+/// ionosphere state) and `trop` the rover delay difference minus the base one. The row
+/// `h` has the ionosphere and the troposphere coefficients. A swap of the two blocks
+/// changes the last bits of `v`.
 #[test]
 fn the_ionosphere_term_comes_before_the_troposphere_term() {
     let mut off = ionosphere_case(RtkIonosphere::Off);
@@ -1738,7 +1745,7 @@ fn the_ionosphere_term_comes_before_the_troposphere_term() {
 /// The bias states of the ionosphere-free case (m, exact in binary).
 const BIAS_G01: f64 = 1734651.875;
 const BIAS_G02: f64 = 8716013.375;
-/// The variance of a new bias with the combination (1370): the square of `bias_std` (30
+/// The variance of a new bias with the combination: the square of `bias_std` (30
 /// cycles) times the length of one cycle of the combination, 0.614143 m for GPS L1 and L2
 /// (known difference KD-RK16 of the module documentation of `rtklib2_core::rtk`). The value
 /// is the one the engine starts a bias with, so that the compare of the test is exact; the
@@ -1751,7 +1758,7 @@ fn new_bias_variance(case: &Case) -> f64 {
 }
 
 /// G01 (index 0, elevation 30) and G02 (the reference, 60) with the ionosphere-free
-/// combination, the frequency 1.0 of C 988, the bias states of m above and the rover
+/// combination, the frequency 1.0, the bias states of m above and the rover
 /// phase of G02 so that the double difference without the bias term is `extra` more than
 /// the double difference of the biases `BIAS_G02 - BIAS_G01` (6981361.5).
 fn iono_free_case(extra: f64) -> Case {
@@ -1778,7 +1785,8 @@ fn iono_free_case(extra: f64) -> Case {
 /// `(a*a+b*b)/((a-b)*(a-b))`, 8.8700 at 4 decimals. Phase rows: G01 and the reference
 /// G02 have `2*0.5^2` = 0.5 plain, so 0.5 times the factor (each); code rows have
 /// 45000 plain, so 45000 times the factor. A satellite without a second frequency gives
-/// no row.
+/// no row. Known difference KD-RK11 of the module documentation of `rtklib2_core::rtk`:
+/// RTKLIB-EX multiplies by 9; expected values follow the rule of rtklib2.
 #[test]
 fn an_ionosphere_free_row_has_the_factor_of_its_satellite() {
     let (a, b) = (FREQL1 * FREQL1, FREQL2 * FREQL2);
@@ -1808,7 +1816,9 @@ fn an_ionosphere_free_row_has_the_factor_of_its_satellite() {
 /// `b=f2*f2` the factor of a pair is `(a*a+b*b)/((a-b)*(a-b))`: F12 for L1 and L2, F15 for
 /// L1 and L5. Plain variances: G02 phase `2*0.5^2` = 0.5, code `2*(300*0.5)^2` = 45000;
 /// SBAS phase `2*(3*0.5)^2` = 4.5, code 405000. So the reference has 0.5*F12 (phase) and
-/// 45000*F12 (code), the SBAS satellite 4.5*F15 and 405000*F15.
+/// 45000*F12 (code), the SBAS satellite 4.5*F15 and 405000*F15. Known difference KD-RK11
+/// of the module documentation of `rtklib2_core::rtk`: RTKLIB-EX multiplies by 9 for
+/// every pair; expected values follow the rule of rtklib2.
 #[test]
 fn the_two_satellites_of_a_row_have_the_factors_of_their_own_frequencies() {
     let factor = |f1: f64, f2: f64| {
@@ -1834,22 +1844,19 @@ fn the_two_satellites_of_a_row_have_the_factors_of_their_own_frequencies() {
     close(out.satellite_variances[1], 405000.0 * f15);
 }
 
-/// C 1326-1331 and 1370-1371: the phase row has `v` of the double difference of the
-/// residuals minus `x[ii]-x[jj]` (m), the coefficients 1.0 and -1.0 of the two biases
-/// (reference first); the code row has no bias key; the variance of each bias state is
-/// exactly the start variance of its satellite (`new_bias_variance`), so the limit of the
-/// test is 10 times the limit 5.0 and a `v` of 7.75 stays; with another variance it is
-/// rejected. The trace row has the bias of the second satellite.
+/// The phase row has `v` of the double difference of the residuals minus `x_i - x_j`
+/// (the two bias states, m), the coefficients 1.0 and -1.0 of the two biases (reference
+/// first); the code row has no bias key; the variance of each bias state is exactly the
+/// start variance of its satellite (`new_bias_variance`), so the limit of the test is 10
+/// times the limit 5.0 and a `v` of 7.75 stays; with another variance it is rejected.
+/// The trace row has the bias of the second satellite.
 #[test]
 fn the_ionosphere_free_phase_row_has_the_bias_coefficients_one() {
     let mut case = iono_free_case(7.75);
     let out = case.run(true);
     assert_eq!(out.rows.len(), 2);
     let double_difference = (10.0 + (BIAS_G02 - BIAS_G01) + 7.75 - 10.0) - (10.0 - 10.0);
-    assert_eq!(
-        out.rows[0].v,
-        double_difference - (BIAS_G02 - BIAS_G01) // 1327
-    );
+    assert_eq!(out.rows[0].v, double_difference - (BIAS_G02 - BIAS_G01));
     assert_eq!(out.rows[0].v, 7.75);
     assert_eq!(
         out.rows[0].h[3..],
@@ -1895,10 +1902,12 @@ fn the_ionosphere_free_phase_row_has_the_bias_coefficients_one() {
     ));
 }
 
-/// C 1370-1373 with the combination: a bias whose variance is the start variance of its
-/// satellite, `(bias_std * cycle length)^2`, is a new bias and opens the limit of the test
-/// (factor 10): the phase row with `v` 7.75 stays. A bias with the variance `bias_std^2`
-/// (900, the C value in m) is not new: the limit is 5.0 and the row is rejected.
+/// With the combination: a bias whose variance is the start variance of its satellite,
+/// `(bias_std * cycle length)^2`, is a new bias and opens the limit of the test (factor
+/// 10): the phase row with `v` 7.75 stays. A bias with the variance `bias_std^2` (900,
+/// the RTKLIB-EX value in m) is not new: the limit is 5.0 and the row is rejected. Known
+/// difference KD-RK16 of the module documentation of `rtklib2_core::rtk`: RTKLIB-EX
+/// tests for the variance `bias_std^2`; expected values follow the rule of rtklib2.
 #[test]
 fn a_new_ionosphere_free_bias_opens_the_outlier_threshold() {
     let mut new = iono_free_case(7.75);
@@ -1919,7 +1928,7 @@ fn a_new_ionosphere_free_bias_opens_the_outlier_threshold() {
     ));
 }
 
-/// C 1327 and `H` NULL (2118): the pass after the update has no rows, and its trace
+/// The pass after the update has no rows, and its trace
 /// row has the bias term in the residual.
 #[test]
 fn the_ionosphere_free_post_fit_pass_has_the_bias_term() {
@@ -1931,10 +1940,12 @@ fn the_ionosphere_free_post_fit_pass_has_the_bias_term() {
 }
 
 /// With the ionosphere-free combination the reference skips a satellite with a slip bit
-/// in slot 0 or in the second slot (slot 1 with 2 frequencies), as the bias reset of C
-/// 865-868 does. G02 has the highest elevation: a slip in either slot gives the
+/// in slot 0 or in the second slot (slot 1 with 2 frequencies), as the bias reset
+/// does. G02 has the highest elevation: a slip in either slot gives the
 /// reference to G01; a slip in an unrelated slot 2 keeps G02. Without the combination
-/// the slot 1 slip does not count for slot 0 rows.
+/// the slot 1 slip does not count for slot 0 rows. Known difference KD-RK7 of the module
+/// documentation of `rtklib2_core::rtk`: RTKLIB-EX reads only slot 0 for the reference;
+/// expected values follow the rule of rtklib2.
 #[test]
 fn the_ionosphere_free_reference_skips_a_slip_of_the_second_slot() {
     let reference = |slot: usize, iono_free: bool| {
@@ -1952,7 +1963,7 @@ fn the_ionosphere_free_reference_skips_a_slip_of_the_second_slot() {
 }
 
 /// A second term in the same residual: with the estimated troposphere with gradients
-/// and the ionosphere-free bias term, C 1306 comes before 1327:
+/// and the ionosphere-free bias term, the troposphere term comes before the bias term:
 /// `v == (v0 - trop) - (x_i - x_j)` exactly, where `v0` is `v` with the model
 /// troposphere and zero biases and `trop` the double difference of the delays; the keys
 /// of `h` are the position, the troposphere of the rover, of the base, then the biases.
@@ -1979,7 +1990,7 @@ fn the_ionosphere_free_row_has_the_c_order_with_the_estimated_troposphere() {
     )
     .run(true);
     let base_position = build(RtkTroposphere::Model, None).base_position;
-    // the reference is G01 (index 0): the rover elevation 60 against 30 of G02 (1258-1264)
+    // the reference is G01 (index 0): the rover elevation 60 against 30 of G02
     let trop = c_troposphere_term(&c_troposphere_delays(&base_position, true));
     assert!(trop != 0.0);
     let (reference, other) = (out.trace[0].reference, out.trace[0].satellite);
@@ -2001,17 +2012,17 @@ fn the_ionosphere_free_row_has_the_c_order_with_the_estimated_troposphere() {
 
 /// A case with the baseline constraint of `length` and `sigma` (m). The position states
 /// are (3, 4, 0) and the base position is the origin, so the baseline vector is (3, 4, 0)
-/// and its length is 5 (C 1128-1132).
+/// and its length is 5.
 fn baseline_case(list: &[(Satellite, f64)], length: f64, sigma: f64) -> Case {
     let mut case = Case::new(list);
     case.options.baseline = Some(BaselineConstraint::new(length, sigma));
     case
 }
 
-/// C 1128-1151: in a pass of the iteration loop the last row has `v` = 5.5 - 5 = 0.5 and
-/// the coefficients `b[i]/bb` = (0.6, 0.8, 0.0), worked out by hand; `Ri` is 0.0 and `Rj`
-/// is the square of 0.2; the group has the size 1. The input has no pair, so the baseline
-/// row is the only row and the only group.
+/// In a pass of the iteration loop the last row has `v` = 5.5 - 5 = 0.5 and the
+/// coefficients `b[i]/bb` = (0.6, 0.8, 0.0), worked out by hand; `var_i` is 0.0 and
+/// `var_j` is the square of 0.2; the group has the size 1. The input has no pair, so the
+/// baseline row is the only row and the only group.
 #[test]
 fn the_baseline_row_has_the_c_residual_coefficients_and_variances() {
     let out = baseline_case(&[], 5.5, 0.2).run(true);
@@ -2040,7 +2051,7 @@ fn the_baseline_row_has_the_c_residual_coefficients_and_variances() {
     );
 }
 
-/// C 1430-1434 with double differences: the baseline row is the last row, after the
+/// With double differences: the baseline row is the last row, after the
 /// double differences of all groups, and the last group. The rows and the variances have
 /// one entry more than the trace; the trace has no baseline entry.
 #[test]
@@ -2063,8 +2074,8 @@ fn the_baseline_row_comes_after_the_double_differences() {
     assert_eq!(out.group_sizes.len(), plain.group_sizes.len() + 1);
 }
 
-/// C 2118: in the post-fit pass (C `H` is NULL) there is no row, but the variances, the
-/// group and the residual are there, and the residual uses the states of the pass.
+/// In the post-fit pass there is no row, but the variances, the group and the residual
+/// are there, and the residual uses the states of the pass.
 #[test]
 fn the_post_fit_pass_has_no_baseline_row_but_the_rest() {
     let out = baseline_case(&[], 5.5, 0.2).run(false);
@@ -2082,8 +2093,8 @@ fn the_post_fit_pass_has_no_baseline_row_but_the_rest() {
     );
 }
 
-/// C 1431 (`baseline[0]>0.0`): a length of 0 and no constraint give no row, no group and
-/// no baseline, and the result equals the one without the option.
+/// A length of 0 and no constraint give no row, no group and no baseline, and the result
+/// equals the one without the option.
 #[test]
 fn a_zero_length_or_no_constraint_gives_no_baseline_row() {
     let list = [(g(1), 30.0), (g(2), 60.0), (g(3), 45.0)];
@@ -2095,10 +2106,12 @@ fn a_zero_length_or_no_constraint_gives_no_baseline_row() {
     assert_eq!(empty, DoubleDifferences::default());
 }
 
-/// The rover position equals the base position, so `bb` is 0.0: C 1146-1149 would give
-/// `v` = the length and `0.0/0.0` coefficients (NaN); the port makes no row, no group and
-/// no baseline residual, in the iteration pass and in the post-fit pass. With the
-/// position one metre away the row exists.
+/// The rover position equals the base position, so `bb` is 0.0: RTKLIB-EX would give `v`
+/// = the length and `0.0/0.0` coefficients (NaN); the port makes no row, no group and no
+/// baseline residual, in the iteration pass and in the post-fit pass. With the position
+/// one metre away the row exists. Known difference KD-RK13 of the module documentation
+/// of `rtklib2_core::rtk`: RTKLIB-EX gives the NaN row; expected values follow the rule
+/// of rtklib2.
 #[test]
 fn a_baseline_of_length_zero_gives_no_constraint_row() {
     let mut case = baseline_case(&[], 5.5, 0.2);
@@ -2113,7 +2126,7 @@ fn a_baseline_of_length_zero_gives_no_constraint_row() {
     assert!(out.baseline.is_some());
 }
 
-/// C 1146-1151 with NaN input: a NaN position state or a NaN base position gives a NaN
+/// With NaN input: a NaN position state or a NaN base position gives a NaN
 /// residual and NaN coefficients, a NaN sigma gives a NaN variance; the row is always made.
 /// No panic (the states of the engine are finite in practice).
 #[test]
@@ -2143,7 +2156,7 @@ fn a_nan_input_gives_a_nan_baseline_row() {
     assert!(out.baseline.is_some_and(|row| row.variance.is_nan()));
 }
 
-/// C 1112: the covariance of a group list that ends with the baseline group. The first
+/// The covariance of a group list that ends with the baseline group. The first
 /// group has 2 rows (`ri` 1 and 2, `rj` 10 and 20), the baseline group has `ri` 0.0 and
 /// `rj` the square of 0.2: the last diagonal element is `0.0 + 0.2*0.2`, and the other
 /// elements of its row and column are 0.0.

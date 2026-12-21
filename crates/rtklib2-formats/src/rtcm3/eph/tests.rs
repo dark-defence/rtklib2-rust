@@ -1,3 +1,7 @@
+//! Test frames are made by a bit writer of the tests. Expected values are written by
+//! hand from the field scales of the module documentation, and the rules follow the
+//! RTKLIB-EX source (read), unless a test names another source.
+
 use super::super::decoder::REASON_NO_TIME;
 use super::super::frame::{NUMBER_BITS, REASON_LENGTH};
 use super::super::options::Rtcm3Options;
@@ -77,9 +81,13 @@ fn fields_1019(prn: i64, iode: i64) -> Vec<(usize, i64)> {
     ]
 }
 
-/// 1019: every field at its C bit position, scale and rule. The week 976 of the message
-/// is week 2000 with the time of the decoder; the expected values are the raw integers
-/// times the C scale literals of the C lines (`src/rtcm3.c:816-845`).
+/// 1019: every field at its bit position, scale and rule. The week 976 of the message is
+/// week 2000 with the time of the decoder. `week`, `toe` and `toc` follow the known
+/// difference KD-RE1 of the module documentation of `crate::rtcm3::eph`: the week is
+/// completed from the time of the decoder, where RTKLIB-EX takes the clock of the
+/// computer; with a computer clock from 2018-04-29 to 2037-12-12 RTKLIB-EX gives the
+/// same values. The other expected values are the raw integers times the scale constants
+/// of RTKLIB-EX (source, read).
 #[test]
 fn decodes_1019_with_the_c_scales() {
     let mut decoder = decoder();
@@ -123,7 +131,7 @@ fn decodes_1019_with_the_c_scales() {
     assert_eq!(eph, expected);
 }
 
-/// A record with the IODE of the stored one is not new (`src/rtcm3.c:876`); a new IODE is.
+/// A record with the IODE of the stored one is not new; a new IODE is.
 #[test]
 fn unchanged_1019_gives_no_data() {
     let mut decoder = decoder();
@@ -139,9 +147,8 @@ fn unchanged_1019_gives_no_data() {
     assert_eq!(eph.iode, 78);
 }
 
-/// The C table starts with the IODE and IODC -1 (`eph0={0,-1,-1}`, `src/rtcm.c:70`,
-/// `120`), so a first record with the IODE 0 is new (`src/rtcm3.c:876`, `1292-1293`,
-/// `1372`, `1453`); the same frame again gives no data.
+/// The table starts with the IODE and IODC -1, so a first record with the IODE 0 is new;
+/// the same frame again gives no data.
 #[test]
 fn first_record_with_iode_zero_is_new() {
     let mut decoder = decoder();
@@ -164,8 +171,8 @@ fn first_record_with_iode_zero_is_new() {
     }
 }
 
-/// A PRN of 40 or more is an SBAS satellite with the PRN plus 80 (`src/rtcm3.c:851-852`); a
-/// GPS PRN above 32 and below 40 does not exist.
+/// A PRN of 40 or more is an SBAS satellite with the PRN plus 80; a GPS PRN above 32 and
+/// below 40 does not exist.
 #[test]
 fn prn_of_1019_picks_the_system() {
     let mut decoder = decoder();
@@ -181,8 +188,10 @@ fn prn_of_1019_picks_the_system() {
     ));
 }
 
-/// A frame with fewer than 476 bits after the number is a length error; a decoder with no
-/// time gives an error.
+/// A frame with fewer than 476 bits after the number is a length error. Known difference
+/// KD-RC5 of the documentation of `Rtcm3Decoder`: a decoder with no time gives an error,
+/// where RTKLIB-EX takes the clock of the computer. Expected values follow rtklib2's
+/// rule.
 #[test]
 fn short_frame_and_missing_time_are_errors() {
     let mut decoder = decoder();
@@ -205,9 +214,12 @@ fn short_frame_and_missing_time_are_errors() {
     ));
 }
 
-/// The week moves by one when `toe` is more than half a week from the time
-/// (`src/rtcm3.c:868-870`): the time of the decoder is just after the week start, `toe`
-/// is at the end of the week before it.
+/// Known difference KD-RE1 of the module documentation of `crate::rtcm3::eph`: the week
+/// of 1019 is completed from the time of the decoder, not from the clock of the
+/// computer. The week moves by one when `toe` is more than half a week from the time:
+/// the time of the decoder is just after the week start, `toe` is at the end of the week
+/// before it. With a computer clock from 2018-04-29 to 2037-12-12 RTKLIB-EX gives the
+/// same values.
 #[test]
 fn week_of_1019_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -220,9 +232,8 @@ fn week_of_1019_follows_the_time() {
     assert_eq!(eph.toe, Time::from_gps_week(1999, 592_000.0).unwrap());
 }
 
-/// `tt` of minus half a week and of 302399.5 s keeps the week; -302400.5 s adds one
-/// week and half a week takes one off (`tt<-302400.0`, `tt>=302400.0`,
-/// `src/rtcm3.c:869-870`).
+/// `tt` of minus half a week and of 302399.5 s keeps the week; -302400.5 s adds one week
+/// and half a week takes one off.
 #[test]
 fn moved_week_has_its_bounds_at_the_c_values() {
     assert_eq!(moved_week(2000, -302_400.5), 2001);
@@ -231,8 +242,8 @@ fn moved_week_has_its_bounds_at_the_c_values() {
     assert_eq!(moved_week(2000, 302_400.0), 1999);
 }
 
-/// The L2 P data flag and the fit flag of 1019 are two fields (`src/rtcm3.c:844-845`):
-/// the flag 1 with the fit flag 0 gives the flag 1 and the fit 4 h.
+/// The L2 P data flag and the fit flag of 1019 are two fields: the flag 1 with the fit
+/// flag 0 gives the flag 1 and the fit 4 h.
 #[test]
 fn flag_and_fit_of_1019_are_two_fields() {
     let mut fields = fields_1019(5, 77);
@@ -276,8 +287,12 @@ fn fields_1044(prn: i64, iode: i64, iodc: i64) -> Vec<(usize, i64)> {
     ]
 }
 
-/// 1044: the layout of `src/rtcm3.c:1235-1263`: the same values as the 1019 test, in the
-/// order of 1044, the flag fixed to 1 and the fit of 4 h for the fit flag 1.
+/// 1044: the same values as the 1019 test, in the order of 1044, the flag fixed to 1 and
+/// the fit of 4 h for the fit flag 1. `week`, `toe` and `toc` follow the known
+/// difference KD-RE3 of the module documentation of `crate::rtcm3::eph`: the week is
+/// completed from the time of the decoder, where RTKLIB-EX takes the clock of the
+/// computer; with a computer clock from 2018-04-29 to 2037-12-12 RTKLIB-EX gives the
+/// same values. The other expected values follow the field scales of RTKLIB-EX.
 #[test]
 fn decodes_1044_with_the_c_scales() {
     let mut decoder = decoder();
@@ -321,8 +336,8 @@ fn decodes_1044_with_the_c_scales() {
     assert_eq!(eph, expected);
 }
 
-/// 1044 is unchanged only when IODE and IODC are both equal (`src/rtcm3.c:1292-1293`);
-/// the PRN 0 of the message is the number 192, which is no QZSS satellite.
+/// 1044 is unchanged only when IODE and IODC are both equal; the PRN 0 of the message is
+/// the number 192, which is no QZSS satellite.
 #[test]
 fn unchanged_1044_compares_iode_and_iodc() {
     let mut decoder = decoder();
@@ -344,11 +359,12 @@ fn unchanged_1044_compares_iode_and_iodc() {
     ));
 }
 
-/// The week of 1044 moves as the one of 1019 (`src/rtcm3.c:1283-1285`): the time of the
+/// Known difference KD-RE3 of the module documentation of `crate::rtcm3::eph`: the week
+/// of 1044 moves as the one of 1019, from the time of the decoder: the time of the
 /// decoder is GPS week 2000, 1000 s, and `toes` 37000 * 16 = 592000 s of week 2000 is
 /// half a week or more after it, so the week is 1999. `toc` is 37001 * 16 = 592016 s.
-/// Both 16-bit fields have the top bit set and no sign (`getbitu`, `src/rtcm3.c:1236`,
-/// `1248`).
+/// Both 16-bit fields have the top bit set and no sign. With a computer clock from
+/// 2018-04-29 to 2037-12-12 RTKLIB-EX gives the same values.
 #[test]
 fn week_of_1044_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -362,7 +378,7 @@ fn week_of_1044_follows_the_time() {
     assert_eq!(eph.toc, Time::from_gps_week(1999, 592_016.0).unwrap());
 }
 
-/// The fit flag 0 of 1044 gives 2 h (`getbitu(...)?4:2`, `src/rtcm3.c:1263`).
+/// The fit flag 0 of 1044 gives 2 h.
 #[test]
 fn fit_flag_0_of_1044_gives_2_hours() {
     let mut fields = fields_1044(1, 77, 333);
@@ -403,8 +419,8 @@ fn fields_galileo(prn: i64, iode: i64) -> Vec<(usize, i64)> {
 }
 
 /// The record that the Galileo fields of the tests give, without the data source, the
-/// health and the group delay: the integers times the C scale literals of
-/// `src/rtcm3.c:1311-1338`. `toes` is 1666 times 60 s and `toc` 1667 times 60 s.
+/// health and the group delay: the integers times the scale constants of RTKLIB-EX
+/// (source, read). `toes` is 1666 times 60 s and `toc` 1667 times 60 s.
 fn galileo_expected(group_delay: GroupDelay) -> Ephemeris {
     let toe = Time::from_gps_week(2000, 99_960.0).unwrap();
     let toc = Time::from_gps_week(2000, 100_020.0).unwrap();
@@ -440,8 +456,8 @@ fn galileo_expected(group_delay: GroupDelay) -> Ephemeris {
     }
 }
 
-/// 1045 (F/NAV): the layout of `src/rtcm3.c:1311-1338`; the health is `(hs<<4)+(dvs<<3)`
-/// and the data source bits 1 and 8 (`src/rtcm3.c:1368-1369`); the group delay E5b/E1 is 0.
+/// 1045 (F/NAV): the health is `(hs<<4)+(dvs<<3)` and the data source bits 1 and 8; the
+/// group delay E5b/E1 is 0.
 #[test]
 fn decodes_1045_with_the_c_scales() {
     let mut decoder = decoder();
@@ -459,9 +475,8 @@ fn decodes_1045_with_the_c_scales() {
     assert_eq!(eph, expected);
 }
 
-/// 1046 (I/NAV): the layout of `src/rtcm3.c:1390-1419`; the health is
-/// `(e5b_hs<<7)+(e5b_dvs<<6)+(e1_hs<<1)+e1_dvs` and the data source bits 0, 2 and 9
-/// (`src/rtcm3.c:1449-1450`).
+/// 1046 (I/NAV): the health is `(e5b_hs<<7)+(e5b_dvs<<6)+(e1_hs<<1)+e1_dvs` and the data
+/// source bits 0, 2 and 9.
 #[test]
 fn decodes_1046_with_the_c_scales() {
     let mut decoder = decoder();
@@ -479,8 +494,8 @@ fn decodes_1046_with_the_c_scales() {
     assert_eq!(eph, expected);
 }
 
-/// A 1045 and a 1046 record of one satellite do not replace each other: C keeps them in
-/// two tables (`src/rtcm3.c:1372`, `1374`, `1453`, `1455`).
+/// A 1045 and a 1046 record of one satellite do not replace each other: they are kept in
+/// two tables.
 #[test]
 fn fnav_and_inav_records_are_kept_apart() {
     let mut decoder = decoder();
@@ -502,9 +517,9 @@ fn fnav_and_inav_records_are_kept_apart() {
     ));
 }
 
-/// The two tables are read by their own record (`src/rtcm3.c:1372`, `1453`): an I/NAV
-/// record with the IODE 513 does not make an F/NAV record with 513 old, and an F/NAV 513
-/// stays old when an I/NAV record with 514 came between.
+/// The two tables are read by their own record: an I/NAV record with the IODE 513 does
+/// not make an F/NAV record with 513 old, and an F/NAV 513 stays old when an I/NAV
+/// record with 514 came between.
 #[test]
 fn unchanged_test_reads_the_table_of_its_own_message() {
     let mut decoder = decoder();
@@ -526,11 +541,10 @@ fn unchanged_test_reads_the_table_of_its_own_message() {
     ));
 }
 
-/// The week of a Galileo record moves as the one of 1019 (`src/rtcm3.c:1442-1444`): the
-/// week 976 of the message is GPS week 2000 (`week+1024`), and `toes`
-/// 9000 * 60 = 540000 s is half a week or more after the time of the decoder (GPS week
-/// 2000, 1000 s), so the week is 1999. `toc` is 9001 * 60 = 540060 s. Both 14-bit
-/// fields have the top bit set and no sign (`getbitu`, `src/rtcm3.c:1395`, `1406`).
+/// The week of a Galileo record moves as the one of 1019: the week 976 of the message is
+/// GPS week 2000 (`week+1024`), and `toes` 9000 * 60 = 540000 s is half a week or more
+/// after the time of the decoder (GPS week 2000, 1000 s), so the week is 1999. `toc` is
+/// 9001 * 60 = 540060 s. Both 14-bit fields have the top bit set and no sign.
 #[test]
 fn week_of_galileo_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -545,9 +559,8 @@ fn week_of_galileo_follows_the_time() {
     assert_eq!(eph.toc, Time::from_gps_week(1999, 540_060.0).unwrap());
 }
 
-/// 1045 with the health 2 and the data validity 0 (`src/rtcm3.c:1336-1337`) has the
-/// health `(2<<4)+(0<<3)` = 32 (`src/rtcm3.c:1368`); the two fields the other way round
-/// give 16.
+/// 1045 with the health 2 and the data validity 0 has the health `(2<<4)+(0<<3)` = 32;
+/// the two fields the other way round give 16.
 #[test]
 fn health_of_1045_takes_its_c_bits() {
     let mut fields = fields_galileo(7, 513);
@@ -557,8 +570,7 @@ fn health_of_1045_takes_its_c_bits() {
 }
 
 /// 1046 with the E5b health 1, the E5b data validity 0, the E1 health 2 and the E1 data
-/// validity 1 (`src/rtcm3.c:1416-1419`) has the health `(1<<7)+(0<<6)+(2<<1)+1` = 133
-/// (`src/rtcm3.c:1449`).
+/// validity 1 has the health `(1<<7)+(0<<6)+(2<<1)+1` = 133.
 #[test]
 fn health_of_1046_takes_its_c_bits() {
     let mut fields = fields_galileo(7, 513);
@@ -601,11 +613,14 @@ fn fields_1042(prn: i64, iode_seed: i64, iodc: i64) -> Vec<(usize, i64)> {
     ]
 }
 
-/// 1042: the layout of `src/rtcm3.c:1469-1496`. The time of the decoder is BeiDou week
-/// 644, time of week 99986 s; `toe` 12500 * 8 s = 100000 s of the BeiDou week is GPS time
-/// of week 100014 s of week 2000. The IODE is `(toc/720)%240` (`src/rtcm3.c:1515`) with
-/// `toc` 12600 * 8 = 100800: 140, where `toes` would give 138 (the 5 bits of AODE are
-/// skipped, the IODC is the AODC).
+/// 1042: the time of the decoder is BeiDou week 644, time of week 99986 s; `toe` 12500 *
+/// 8 s = 100000 s of the BeiDou week is GPS time of week 100014 s of week 2000. The IODE
+/// is `(toc/720)%240` with `toc` 12600 * 8 = 100800: 140, where `toes` would give 138
+/// (the 5 bits of AODE are skipped, the IODC is the AODC). `week`, `toe` and `toc`
+/// follow the known difference KD-RE2 of the module documentation of
+/// `crate::rtcm3::eph`: the week is completed from the time of the decoder, where
+/// RTKLIB-EX takes the clock of the computer; with a computer clock before 2096-11-11
+/// RTKLIB-EX gives the same values.
 #[test]
 fn decodes_1042_with_the_c_scales() {
     let mut decoder = decoder();
@@ -649,8 +664,8 @@ fn decodes_1042_with_the_c_scales() {
     assert_eq!(eph, expected);
 }
 
-/// 1042 is unchanged only when `toe` (within 1 s), IODE and IODC are equal
-/// (`src/rtcm3.c:1525-1527`); the AODE is not part of the record.
+/// 1042 is unchanged only when `toe` (within 1 s), IODE and IODC are equal; the AODE is
+/// not part of the record.
 #[test]
 fn unchanged_1042_compares_toe_iode_and_iodc() {
     let mut decoder = decoder();
@@ -665,8 +680,10 @@ fn unchanged_1042_compares_toe_iode_and_iodc() {
     assert_eq!(kepler(decoder.decode_frame(&other_iodc)).iodc, 18);
 }
 
-/// `adjbdtweek` (`src/rtcm3.c:211-217`): the 13-bit week 808 with a time in the BeiDou week
-/// 9000 is the week 9000 (808 + 8192); a time before the BeiDou origin counts as week 1.
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`: the
+/// BeiDou week completion from the time of the decoder: the 13-bit week 808 with a time
+/// in the BeiDou week 9000 is the week 9000 (808 + 8192); a time before the BeiDou
+/// origin counts as week 1.
 #[test]
 fn beidou_week_is_completed_from_the_time() {
     let late = Time::from_bdt_week(9000, 1000.0).unwrap().bdt_to_gps();
@@ -678,10 +695,11 @@ fn beidou_week_is_completed_from_the_time() {
     assert_eq!(Rtcm3Decoder::full_beidou_week(5, early, 1042).unwrap(), 5);
 }
 
-/// `adjbdtweek` (`src/rtcm3.c:211-217`) for the 13-bit week 808 and the time of the decoder
-/// in the BeiDou week `w`: `808 + (w - 808 + 4095) / 8192 * 8192` with the division of C
-/// toward zero. `w - 808` of 1000 gives 5095 / 8192 = 0, so 808; 4096 gives 8191 / 8192 =
-/// 0, so 808; 4097 gives 8192 / 8192 = 1, so 9000 (the bound); 4100 is on the same side.
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`, bounds of
+/// the completion for the 13-bit week 808 and the time of the decoder in the BeiDou week
+/// `w`: `808 + (w - 808 + 4095) / 8192 * 8192` with the division toward zero. `w - 808`
+/// of 1000 gives 5095 / 8192 = 0, so 808; 4096 gives 8191 / 8192 = 0, so 808; 4097 gives
+/// 8192 / 8192 = 1, so 9000 (the bound); 4100 is on the same side.
 #[test]
 fn beidou_week_has_its_bounds_at_the_c_values() {
     let week_of = |w: i32, tow: f64| {
@@ -701,10 +719,10 @@ fn beidou_week_has_its_bounds_at_the_c_values() {
     );
 }
 
-/// The BeiDou week of the time of the decoder is made from BeiDou time (`gpst2bdt`): the
-/// time is 10 s before the end of BeiDou week 4904, which is 4 s into the next week when
-/// read as GPS time (+14 s). So the week is 4904; week 4905 would give 9000 for the
-/// week 808.
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`: the
+/// BeiDou week of the time of the decoder is made from BeiDou time: the time is 10 s
+/// before the end of BeiDou week 4904, which is 4 s into the next week when read as GPS
+/// time (+14 s). So the week is 4904; week 4905 would give 9000 for the week 808.
 #[test]
 fn beidou_week_of_the_time_uses_beidou_time() {
     let time = Time::from_bdt_week(4904, 604_790.0).unwrap().bdt_to_gps();
@@ -714,10 +732,10 @@ fn beidou_week_of_the_time_uses_beidou_time() {
     );
 }
 
-/// `w` is at least 1 (`if (w<1) w=1`, `src/rtcm3.c:215`): a time 3000 GPS weeks before the
-/// GPS origin has BeiDou week about -4356; the week 8191 would give
-/// (-4356 - 8191 + 4095) / 8192 = -1, so -1; with `w` 1 it is (1 - 8191 + 4095) / 8192 = 0,
-/// so 8191.
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`: the
+/// BeiDou week is at least 1: a time 3000 GPS weeks before the GPS origin has BeiDou
+/// week about -4356; the week 8191 would give (-4356 - 8191 + 4095) / 8192 = -1, so -1;
+/// with the week 1 it is (1 - 8191 + 4095) / 8192 = 0, so 8191.
 #[test]
 fn beidou_week_of_a_very_early_time_counts_as_week_1() {
     let time = Time::from_gps_week(-3000, 0.0).unwrap();
@@ -727,8 +745,8 @@ fn beidou_week_of_a_very_early_time_counts_as_week_1() {
     );
 }
 
-/// 1042 is a new record when only `toe` differs by 8 s (`fabs(timediff(...))<1.0`,
-/// `src/rtcm3.c:1525`): `toes` 12501 instead of 12500, the same IODE and IODC.
+/// 1042 is a new record when only `toe` differs by 8 s: `toes` 12501 instead of 12500,
+/// the same IODE and IODC.
 #[test]
 fn changed_toe_of_1042_gives_a_new_record() {
     let mut decoder = decoder();
@@ -740,12 +758,13 @@ fn changed_toe_of_1042_gives_a_new_record() {
     assert_eq!(eph.toes, 100_008.0);
 }
 
-/// The week of 1042 moves by the same rule in BeiDou time (`src/rtcm3.c:1517-1519`):
-/// the time of the decoder is GPS week 2000, 1014 s, which is BeiDou week 644, 1000 s,
-/// and `toes` 70000 * 8 = 560000 s of BeiDou week 644 is half a week or more after it,
-/// so the week is 643 and `toe` is GPS week 1999, 560014 s. `toc` 70002 * 8 = 560016 s
-/// is GPS time of week 560030 s. Both 17-bit fields have the top bit set and no sign
-/// (`getbitu`, `src/rtcm3.c:1474`, `1486`).
+/// Known difference KD-RE2 of the module documentation of `crate::rtcm3::eph`: the week
+/// of 1042 moves by the same rule in BeiDou time, from the time of the decoder: the time
+/// of the decoder is GPS week 2000, 1014 s, which is BeiDou week 644, 1000 s, and `toes`
+/// 70000 * 8 = 560000 s of BeiDou week 644 is half a week or more after it, so the week
+/// is 643 and `toe` is GPS week 1999, 560014 s. `toc` 70002 * 8 = 560016 s is GPS time
+/// of week 560030 s. Both 17-bit fields have the top bit set and no sign. With a
+/// computer clock before 2096-11-11 RTKLIB-EX gives the same values.
 #[test]
 fn week_of_1042_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -759,7 +778,7 @@ fn week_of_1042_follows_the_time() {
     assert_eq!(eph.toc, Time::from_gps_week(1999, 560_030.0).unwrap());
 }
 
-/// The health of 1042 is its last bit (`src/rtcm3.c:1496`): 0 gives 0.
+/// The health of 1042 is its last bit: 0 gives 0.
 #[test]
 fn health_0_of_1042_gives_0() {
     let mut fields = fields_1042(3, 9, 17);
@@ -768,8 +787,9 @@ fn health_0_of_1042_gives_0() {
     assert_eq!(eph.svh, 0);
 }
 
-/// C decodes the draft number 63 as a 1042 (`src/rtcm3.c:2778`): the payload of a 1042
-/// gives the same record.
+/// The draft number 63 is decoded as a 1042: the payload of a 1042 gives the same
+/// record. The test compares two decodes of this crate and asserts no value of
+/// RTKLIB-EX.
 #[test]
 fn draft_number_63_decodes_as_1042() {
     let fields = fields_1042(3, 9, 17);
@@ -830,13 +850,16 @@ fn glonass(output: Result<Rtcm3Output, Error>) -> GlonassEphemeris {
     }
 }
 
-/// 1020: the layout of `src/rtcm3.c:895-923` and the rules of `src/rtcm3.c:938-951`. The
-/// time of the decoder is GPS week 2000, time of week 100000 s, which is UTC time of
-/// week 99982 s (18 leap seconds), the UTC day starts at 86400 s and the time of day is
-/// 13582 s. `tk` 6:46:30 GLONASS time is 13590 s of the UTC day, so `tof` is GPS time of
-/// week 86400 + 13590 + 18 = 100008 s. `tb` 27 is 24300 s, UTC 13500 s of the day, GPS
-/// time of week 99918 s. `M` comes after the 11 bits `NT` (KD-RE6 of `crate::rtcm3::eph`
-/// module source), not at `src/rtcm3.c:924`.
+/// 1020: the layout and the rules of the message. The time of the decoder is GPS week
+/// 2000, time of week 100000 s, which is UTC time of week 99982 s (18 leap seconds), the
+/// UTC day starts at 86400 s and the time of day is 13582 s. `tk` 6:46:30 GLONASS time
+/// is 13590 s of the UTC day, so `tof` is GPS time of week 86400 + 13590 + 18 = 100008
+/// s. `tb` 27 is 24300 s, UTC 13500 s of the day, GPS time of week 99918 s. `M` comes
+/// after the 11 bits `NT`, not right after `FT`: the known difference KD-RE6 of the
+/// module documentation of `crate::rtcm3::eph` (RTKLIB-EX reads `M` from the top bits of
+/// `NT`). Expected values by hand from the field scales; the `M` rule follows rtklib2's
+/// rule. Here `M` 2 equals the top bits of `NT`, so RTKLIB-EX gives the same flags;
+/// `m_of_1020_comes_from_its_own_field` shows the difference.
 #[test]
 fn decodes_1020_with_the_c_scales() {
     let mut decoder = decoder();
@@ -873,9 +896,8 @@ fn decodes_1020_with_the_c_scales() {
     assert_eq!(eph, expected);
 }
 
-/// A `tb` that is more than half a day after the time of day moves back one day
-/// (`src/rtcm3.c:948-951`): `tb` 127 is 114300 s, 103500 s in UTC, which is 17100 s of the
-/// next day.
+/// A `tb` that is more than half a day after the time of day moves back one day: `tb`
+/// 127 is 114300 s, 103500 s in UTC, which is 17100 s of the next day.
 #[test]
 fn time_of_ephemeris_of_1020_moves_by_a_day() {
     let mut decoder = decoder();
@@ -883,8 +905,8 @@ fn time_of_ephemeris_of_1020_moves_by_a_day() {
     assert_eq!(eph.toe, Time::from_gps_week(2000, 103_518.0).unwrap());
 }
 
-/// 1020 is unchanged when `toe` is within 1 s and the health is equal
-/// (`src/rtcm3.c:954-955`); the table is by slot.
+/// 1020 is unchanged when `toe` is within 1 s and the health is equal; the table is by
+/// slot.
 #[test]
 fn unchanged_1020_compares_toe_and_health() {
     let mut decoder = decoder();
@@ -904,12 +926,11 @@ fn unchanged_1020_compares_toe_and_health() {
     assert!(decoder.decode_frame(&slot_28).is_err());
 }
 
-/// UTC and GPS time lie on different days (`gpst2utc`, `src/rtcm3.c:942`): GPS time of
-/// week 36009 s is UTC 35991 s. `tb` 100 is 90000 s, 79200 s of the UTC day. That is
-/// 79200 - 35991 = 43209 s after the decoder, more than half a day, so it moves back one
-/// day to -7200 s UTC, GPS time of week -7182 s (week 1999, 597618 s). With GPS time in
-/// place of UTC the time would be 79200 s, which is 43191 s after, no move. The IODE is
-/// `tb & 0x7F`, so 100 (`src/rtcm3.c:940`).
+/// UTC and GPS time lie on different days: GPS time of week 36009 s is UTC 35991 s. `tb`
+/// 100 is 90000 s, 79200 s of the UTC day. That is 79200 - 35991 = 43209 s after the
+/// decoder, more than half a day, so it moves back one day to -7200 s UTC, GPS time of
+/// week -7182 s (week 1999, 597618 s). With GPS time in place of UTC the time would be
+/// 79200 s, which is 43191 s after, no move. The IODE is `tb & 0x7F`, so 100.
 #[test]
 fn time_of_ephemeris_of_1020_uses_utc_of_the_decoder() {
     let mut decoder = Rtcm3Decoder::new();
@@ -919,13 +940,15 @@ fn time_of_ephemeris_of_1020_uses_utc_of_the_decoder() {
     assert_eq!(eph.iode, 100);
 }
 
-/// The health and the status flags of 1020 take the bits of `src/rtcm3.c:938-939`, and
-/// `tk` hours of 16 or more have no sign (`getbitu`, `src/rtcm3.c:900`). Frame B:
-/// `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give the health 6; `M` 1 from its own field
-/// (KD-RE6), `P4` 0, `P3` 1, `P2` 0, `P1` 1 and `P` 0 give the flags 164; `tk` 16:46:00
-/// of Moscow time is 49560 s of the UTC day (`src/rtcm3.c:944`), GPS time of week
-/// 86400 + 49560 + 18 = 135978 s. Frame C: `Bn` 1 alone gives the health 1; `M` 0, `P4`
-/// 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk` 6:46:00 gives 99978 s.
+/// The health and the status flags of 1020 take the bits of the fields, and `tk` hours
+/// of 16 or more have no sign. The first frame: `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give
+/// the health 6; `M` 1, `P4` 0, `P3` 1, `P2` 0, `P1` 1 and `P` 0 give the flags 164;
+/// `tk` 16:46:00 of Moscow time is 49560 s of the UTC day, GPS time of week 86400 +
+/// 49560 + 18 = 135978 s. The second frame: `Bn` 1 alone gives the health 1; `M` 0, `P4`
+/// 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk` 6:46:00 gives 99978 s. In
+/// both frames `M` comes from its own field (known difference KD-RE6 of the module
+/// documentation of `crate::rtcm3::eph`); RTKLIB-EX reads 2, the top bits of `NT` 1400,
+/// and gives the flags 292 and 333.
 #[test]
 fn health_and_flags_of_1020_take_their_c_bits() {
     let mut b = fields_1020(8, 27, 0);
@@ -962,9 +985,10 @@ fn health_and_flags_of_1020_take_their_c_bits() {
     }
 }
 
-/// `M` of 1020 comes from its own field after the 11 bits `NT` (KD-RE6). `NT` 1400 has
-/// the top 2 bits 2 (1400 >> 9), and `M` 1 gives the flags bits 7 and 8 equal to 1; C
-/// reads 2. `NT` 100 has the top bits 0, and `M` 3 gives 3; C reads 0.
+/// Known difference KD-RE6 of the module documentation of `crate::rtcm3::eph`: `M` of
+/// 1020 comes from its own field after the 11 bits `NT`. `NT` 1400 has the top 2 bits 2
+/// (1400 >> 9), and `M` 1 gives the flags bits 7 and 8 equal to 1; RTKLIB-EX reads 2.
+/// `NT` 100 has the top bits 0, and `M` 3 gives 3; RTKLIB-EX reads 0.
 #[test]
 fn m_of_1020_comes_from_its_own_field() {
     for (nt, m) in [(1400, 1), (100, 3)] {
@@ -1029,8 +1053,8 @@ fn all_ephemerides_gives_a_repeated_record() {
     }
 }
 
-/// `-GALINAV` gives no data for 1045 before the length check (`src/rtcm3.c:1308`),
-/// nothing is stored, and 1046 still decodes. `-GALFNAV` is the mirror (1387).
+/// `-GALINAV` gives no data for 1045 before the length check, nothing is stored, and
+/// 1046 still decodes. `-GALFNAV` is the mirror.
 #[test]
 fn galileo_options_drop_one_message_type() {
     let mut fnav = fields_galileo(7, 513);

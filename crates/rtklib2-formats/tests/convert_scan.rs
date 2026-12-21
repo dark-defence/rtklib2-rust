@@ -83,8 +83,9 @@ fn u3_options() -> ConvertOptions {
     options
 }
 
-/// u4: `-v 3.03 -ts 2008/05/26 06:00:00 -span 0.05 -tt 0.01 -y S`, with the end time of
-/// `app/consapp/convbin/convbin.c:603-605`: `ts + span*3600 - 1e-3`.
+/// u4: `-v 3.03 -ts 2008/05/26 06:00:00 -span 0.05 -tt 0.01 -y S`, with the end time that
+/// `convbin` gives from `-ts` and `-span`: the start time plus the span in seconds minus
+/// 1 ms.
 fn u4_options() -> ConvertOptions {
     let mut options = run_options(303);
     options.kinds = ObsKinds::new(true, true, false, false);
@@ -157,6 +158,13 @@ fn public_headers_equal_c() {
 /// Intact ordered fragments retain whole-C output. Controlled damage retains its
 /// intact observation frames; damaged SBAS message itself is not recovered.
 /// Sources: "UBX file fragments and rejected frames" in `commands.txt`, whole u1.
+///
+/// Known differences KD-CI2 of `rtklib2_formats::convert` and KD-UF1 of
+/// `rtklib2_formats::ubx`: RTKLIB-EX run on the same pieces writes 241 epochs for the
+/// cases `first`, `first_100`, `first_three`, `center_three`, `split` and `empty_middle`
+/// (KD-CI2) and for `bad_checksum` and `bad_length` (KD-UF1); the library keeps all 242.
+/// The cases `whole`, `boundary` and `complete_first` give the result of RTKLIB-EX. For
+/// the cases of the two labels the expected values follow the rule of rtklib2.
 fn check_ubx_framing(names: &[&str]) {
     let bytes = common::read_bytes("raw/ubx_20080526.ubx");
     for case in convbin::ubx_framing_cases(&bytes)
@@ -222,26 +230,33 @@ fn check_ubx_framing(names: &[&str]) {
     }
 }
 
+/// Case `first` of `check_ubx_framing` (known difference KD-CI2).
 #[test]
 fn public_ubx_first_byte_fragment_equals_c() {
     check_ubx_framing(&["first"]);
 }
 
+/// Case `first_100` of `check_ubx_framing` (known difference KD-CI2).
 #[test]
 fn public_ubx_first_header_fragment_equals_c() {
     check_ubx_framing(&["first_100"]);
 }
 
+/// Case `first_three` of `check_ubx_framing` (known difference KD-CI2).
 #[test]
 fn public_ubx_three_initial_fragments_equal_c() {
     check_ubx_framing(&["first_three"]);
 }
 
+/// Case `center_three` of `check_ubx_framing` (known difference KD-CI2).
 #[test]
 fn public_ubx_three_middle_fragments_equal_c() {
     check_ubx_framing(&["center_three"]);
 }
 
+/// Cases `whole`, `boundary` and `complete_first` (result of RTKLIB-EX), `split` and
+/// `empty_middle` (KD-CI2), `bad_checksum` and `bad_length` (KD-UF1) of
+/// `check_ubx_framing`.
 #[test]
 fn public_ubx_other_framing_cases_equal_c() {
     check_ubx_framing(&[
@@ -258,6 +273,10 @@ fn public_ubx_other_framing_cases_equal_c() {
 /// Cuts within first in-window RAW frame: preceding input has complete messages
 /// before -ts only. Suffix replay excludes those messages. u3 uses whole C output;
 /// u4 header/navigation use aligned C split (convbin::ubx_u4_split_files).
+///
+/// Known difference KD-CI2 of `rtklib2_formats::convert`: RTKLIB-EX run on the u4 pieces
+/// cut at byte 36965 writes 179 epochs; the library keeps 180, the epochs of the aligned
+/// C split. u3 expects the whole C output.
 #[test]
 fn public_ubx_window_fragments_equal_c() {
     let bytes = common::read_bytes("raw/ubx_20080526.ubx");
@@ -326,8 +345,8 @@ fn public_ubx_window_fragments_equal_c() {
     }
 }
 
-/// u7: u4 with the SBAS satellite 129 excluded (`-x S29`; `satid2no` adds 100,
-/// `src/rtkcmn.c:497`) and the SBAS message log (`-s`).
+/// u7: u4 with the SBAS satellite 129 excluded (`-x S29`: the PRN of an SBAS
+/// satellite is the number after `S` plus 100) and the SBAS message log (`-s`).
 fn u7_options() -> ConvertOptions {
     let mut options = u4_options();
     options.excluded = vec![Satellite::new(System::Sbas, 129).unwrap()];
@@ -473,10 +492,10 @@ fn public_files_equal_c() {
 const U9_START: usize = 892;
 
 /// Check against C, run u9: SBAS messages before the first epoch, with a start time. C
-/// gives them the time of the start minus 1 s (`src/convrnx.c:322`, `1325`, `1357`), and
-/// the screen of `convsbs` drops them (`1204`), so the log holds 28 lines and no line of
-/// the 2 early messages. Without the time given to the decoder at the file open the 2
-/// messages take the time of the first epoch and the log holds 30 lines.
+/// gives them the time of the start minus 1 s, and its time screen drops them, so the
+/// log holds 28 lines and no line of the 2 early messages. Without the time given to the
+/// decoder at the file open the 2 messages take the time of the first epoch and the log
+/// holds 30 lines.
 #[test]
 fn public_sbas_messages_before_the_first_epoch_equal_c() {
     let bytes = std::fs::read(common::testdata("raw/ubx_20080526.ubx")).expect("the public log");
@@ -513,10 +532,9 @@ fn public_sbas_messages_before_the_first_epoch_equal_c() {
 const U12_START: usize = 58_590;
 
 /// Check against C, runs u12 and u13: the approximate position with and without SBAS
-/// satellites. C gives the SBAS records to the store of the decoder (`sbsupdatecorr`,
-/// `src/convrnx.c:1230`) and the first single point solution uses them (`setopt_apppos`,
-/// `1243-1258`); u13 has `-y S`. The two headers differ in `APPROX POSITION XYZ` by up to
-/// 0.04 m.
+/// satellites. C gives the SBAS records to the store of the decoder and the first single
+/// point solution uses them; u13 has `-y S`. The two headers differ in
+/// `APPROX POSITION XYZ` by up to 0.04 m.
 #[test]
 fn public_approx_position_with_sbas_equals_c() {
     let bytes = std::fs::read(common::testdata("raw/ubx_20080526.ubx")).expect("the public log");
@@ -535,12 +553,11 @@ fn public_approx_position_with_sbas_equals_c() {
     }
 }
 
-/// The defaults are the values that `convbin` has before it reads an argument
-/// (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, the seven
-/// systems, a tolerance of 0.005 s, six frequencies, a mask that allows every signal and
-/// no header text. The half-cycle correction is off (`rnxopt_t opt={{0}}`,
-/// `app/consapp/convbin/convbin.c:677`). The type of the options is `#[non_exhaustive]`,
-/// so a program builds it from the default as this test does.
+/// The defaults are the values that `convbin` has before it reads an argument:
+/// RINEX 3.04, code and phase, the seven systems, a tolerance of 0.005 s, six
+/// frequencies, a mask that allows every signal and no header text. The half-cycle
+/// correction is off. The type of the options is `#[non_exhaustive]`, so a program
+/// builds it from the default as this test does.
 #[test]
 fn default_options_are_the_defaults_of_convbin() {
     let options = ConvertOptions::default();
@@ -740,7 +757,7 @@ fn file_match_tells_equal_and_names_the_first_difference() {
 }
 
 /// A nonfinite axis cannot meet the finite position bound. Made-up fields use the
-/// three `%14.4f` columns of `src/rinex.c:2324`; no converter output is used.
+/// three position columns (14 characters, 4 decimals); no converter output is used.
 fn check_nonfinite_positions(compare: Compare) {
     let position = [1000.0, 2000.0, 3000.0];
     let stored = made_up_file(position);
@@ -775,7 +792,7 @@ fn observation_comparison_rejects_nonfinite_positions() {
     check_nonfinite_positions(obs_file_difference);
 }
 
-/// One step of `%14.4f` is 0.0001 m (`src/rinex.c:2324`). Only the numerical path
+/// One step of the position field (4 decimals) is 0.0001 m. Only the numerical path
 /// permits one step. Other header fields and observation records stay exact.
 #[test]
 fn position_comparison_keeps_bound_and_error_classes() {
@@ -1205,9 +1222,8 @@ fn check_time_marks(set: &LocalSet) -> Checked {
 /// file of run 13, after `without_phantom_phases` with the C file of run 2 as the base.
 /// The helper blanks the fields where C writes a half cycle for a signal with no phase
 /// (known difference KD-CW4 of `rtklib2_formats::convert::write`); the library keeps them
-/// blank. C source: `src/convrnx.c:655-754` (the lists and the correction) and the calls
-/// at `src/convrnx.c:805-808` and `1078-1081`. One status line with a fixed class text;
-/// no assert or helper shows a value, a line or a count.
+/// blank. One status line with a fixed class text; no assert or helper shows a value, a
+/// line or a count.
 #[test]
 #[ignore = "local data"]
 fn local_convert_halfc() {

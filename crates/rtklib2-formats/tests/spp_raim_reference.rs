@@ -4,11 +4,8 @@
 //! Source of the expected values: `testdata/reference/spp_raim_off_fault.pos` and
 //! `spp_raim_on_fault.pos` (the solution lines), `spp_raim_off_fault_trace.txt` and
 //! `spp_raim_on_fault_trace.txt` (the lines `3 satposs :`, `3 raim_fde:`, `excluded by raim`
-//! and `point pos error`) and `spp_multi_str1.pos` (the clean hour). The C call chain is
-//! `procpos` and `inputobs` (`src/postpos.c`), `rtkpos` (`src/rtkpos.c:2374-2375`), `pntpos`
-//! (`src/pntpos.c:646`) with `satposs`, `estpos` (`:401`), `raim_fde` (`:472`), `rescode`
-//! (`:277`) and `valsol` (`:371`), and `outsols` (`src/solution.c:1725`). The runs, the
-//! fault file and the line kinds are in `testdata/reference/commands.txt`, section 11.
+//! and `point pos error`) and `spp_multi_str1.pos` (the clean hour). The runs, the fault
+//! file and the line kinds are in `testdata/reference/commands.txt`, section 11.
 //!
 //! The fault file `testdata/rinex/str1_raim_fault.rnx` has 20 epochs. In the epochs 6 to 15
 //! the pseudorange of G12 is 1.0e8 m too large.
@@ -57,8 +54,8 @@ const FIELD_CHARACTERS: usize = 132;
 /// The epochs 1 to 5 of the fault runs: before the fault.
 const EPOCHS_BEFORE_FAULT: usize = 5;
 
-/// The number `i` in the C message `iteration divergent i=<i>`: the loop ends at `MAXITR`,
-/// `src/pntpos.c:40`.
+/// The number `i` in the C message `iteration divergent i=<i>`: the loop ends at the
+/// iteration limit of RTKLIB-EX.
 const C_MAX_ITERATIONS: usize = 10;
 
 fn nav() -> &'static Navigation {
@@ -116,8 +113,7 @@ fn gps(prn: u8) -> Satellite {
     Satellite::new(System::Gps, prn).expect("valid satellite")
 }
 
-/// The records of an epoch of the systems of the runs, as C `postpos` keeps them
-/// (`src/postpos.c:457-461`).
+/// The records of an epoch of the systems of the runs, as C keeps them.
 fn records(epoch: &ObsEpoch) -> Vec<Satellite> {
     epoch
         .satellites
@@ -355,7 +351,7 @@ fn raim_off_agrees_with_the_c_program() {
 }
 
 /// The clean hour with `raim = true`: all 120 epochs agree with `spp_multi_str1.pos` and
-/// nothing is excluded (C never calls `raim_fde` here, `commands.txt`, section 11).
+/// nothing is excluded (C never calls RAIM here, `commands.txt`, section 11).
 #[test]
 fn raim_changes_nothing_on_the_clean_hour() {
     let epochs = clean_epochs();

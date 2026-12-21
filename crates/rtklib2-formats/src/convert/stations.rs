@@ -1,6 +1,6 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Station segments and header mapping (`src/convrnx.c:512-629`, `949-989`).
+//! Station segments and header mapping.
 
 use rtklib2_core::coord::{EcefPosition, EcefVector, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::time::Time;
@@ -91,7 +91,7 @@ impl StationList {
     }
 
     /// C's newest-to-oldest search keeps replacing its match; oldest qualifying
-    /// repeated-ID segment wins (`src/convrnx.c:949-951`).
+    /// repeated-ID segment wins.
     pub(super) fn event_header(
         &self,
         id: u16,
@@ -117,7 +117,8 @@ impl StationList {
     }
 }
 
-/// Same norm-positive test as C; NaN does not count as a position or delta.
+/// A position or a delta counts when its norm is positive, as in C; NaN does not
+/// count.
 fn nonzero(values: &[f64; 3]) -> bool {
     values.iter().map(|value| value * value).sum::<f64>() > 0.0
 }
@@ -178,7 +179,7 @@ mod tests {
 
     #[test]
     fn third_antenna_piece_and_coordinate_delta_follow_c_mapping() {
-        // Source rules only: src/convrnx.c:572-603. RTCM station messages give
+        // Source: RTKLIB-EX source, read; rules only. RTCM station messages give
         // zero delta, so this direct mapping check claims no recorded delta case.
         let station = StationInfo {
             antenna_descriptor: "TYPE".into(),

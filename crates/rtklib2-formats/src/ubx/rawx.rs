@@ -3,109 +3,99 @@
 //! UBX-RXM-RAWX (3.17.6 of UBX-22008968 R01): the raw measurements of the receiver.
 //!
 //! [`Rawx`] holds the fields of the message as the receiver sends them. [`RawxDecoder`]
-//! turns a [`Rawx`] into an [`ObsEpoch`] by the rules of the C function
-//! `decode_rxmrawx` (`src/rcv/ublox.c:378-547` at the reference commit). The decoder
-//! keeps state from epoch to epoch (lock time, half-cycle bit, a carried slip flag,
-//! the GLONASS frequency channels), as C keeps it in `raw_t`.
+//! turns a [`Rawx`] into an [`ObsEpoch`] by the rules of RTKLIB-EX. The decoder keeps
+//! state from epoch to epoch (lock time, half-cycle bit, a carried slip flag, the
+//! GLONASS frequency channels), as RTKLIB-EX does.
 //!
-//! # What follows C, and with which receiver options
+//! # Receiver options
 //!
-//! The decoder follows C with none of the options `-TADJ`, `-RCVSTDS`, `-MAX_STD_CP` and
-//! `-STD_SLIP`. The option `-MULTICODE` changes only the choice of the code
-//! (`src/rcv/ublox.c:433`, `475-483`), and [`CodeChoice`] holds both ways. For a message
-//! version of 1 or more, [`CodeChoice::Multicode`] gives [`ids::signal`] (C `ubx_sig`,
-//! `src/rcv/ublox.c:178`) and [`CodeChoice::Combined`] gives the combined code of it
-//! ([`ids::combined_code`]; C `ubx_sig_combined`, `src/rcv/ublox.c:231`). For version 0
-//! both give one fixed code per system (`src/rcv/ublox.c:482`). [`RawxDecoder::new`]
-//! takes `Multicode`; [`CodeChoice::from_options`] reads the receiver options as C does,
-//! so a decoder made with it follows C without `-MULTICODE` too.
+//! The decoder follows RTKLIB-EX with none of the options `-TADJ`, `-RCVSTDS`,
+//! `-MAX_STD_CP` and `-STD_SLIP`. The option `-MULTICODE` changes only the choice of
+//! the code, and [`CodeChoice`] holds both ways. For a message version of 1 or more,
+//! [`CodeChoice::Multicode`] gives [`ids::signal`] and [`CodeChoice::Combined`] gives
+//! the combined code of it ([`ids::combined_code`]). For version 0 both give one fixed
+//! code per system. [`RawxDecoder::new`] takes `Multicode`;
+//! [`CodeChoice::from_options`] reads the receiver options as RTKLIB-EX does, so a
+//! decoder made with it follows RTKLIB-EX without `-MULTICODE` too.
 //!
-//! The limits of C are `MAX_CPSTD_VALID_GEN8` 5 and `MAX_CPSTD_VALID_GEN9` 14
-//! (`src/rcv/ublox.c:115-116`) and `CPSTD_SLIP` 15 (`src/rcv/ublox.c:117`).
+//! The limits of the `cpStdev` index are 5 for a generation 8 receiver and 14 for a
+//! generation 9 receiver, and the index 15 marks a cycle slip.
 //!
-//! # The signals that C drops
+//! # The signals that are dropped
 //!
-//! C drops a signal when `sig_idx` gives a negative index (`src/rcv/ublox.c:284-300`,
-//! `src/rcv/ublox.c:485-488`). The decoder ports the rule as the private function
-//! `sig_idx`. The reference build of `rnx2rtkp` (`testdata/reference/commands.txt`,
-//! section 2, "Build command") and the one of `convbin` (section 10, "Build of convbin")
-//! have `NFREQ=4` and `NEXOBS=3`, not the defaults 3 and 0 of `src/rtklib.h:159-164`.
-//! With these values `sig_idx` keeps every code that [`ids::signal`] gives for a signal of
-//! GPS, GLONASS, Galileo, QZSS, NavIC and SBAS, because the extra slots hold GPS and QZSS
-//! L2 CM, Galileo E1 B and E5b I and QZSS L1S (`src/rcv/ublox.c:289-297`) and every other
-//! code has a frequency index below 4 (`src/rtkcmn.c:611-706`, the last function is
-//! `code2freq_IRN`). It drops one
-//! case: BeiDou `1P` and `1D` (sigId 5 and 6), because the frequency index of BeiDou B1C
-//! is 4 (`src/rtkcmn.c:690`). The decoder drops them too. It also drops a signal that
-//! [`ids::signal`] does not list, as C does (`CODE_NONE` has no frequency index).
+//! RTKLIB-EX drops a signal when its frequency slot has no place in the observation
+//! data. The decoder ports the rule as the private function `sig_idx`. The reference
+//! build of `rnx2rtkp` (`testdata/reference/commands.txt`, section 2, "Build command")
+//! and the one of `convbin` (section 10, "Build of convbin") have 4 ordinary frequency
+//! slots and 3 extra slots, not the defaults 3 and 0 of the RTKLIB-EX header. With
+//! these values `sig_idx` keeps every code that [`ids::signal`] gives for a signal of
+//! GPS, GLONASS, Galileo, QZSS, NavIC and SBAS, because the extra slots hold GPS and
+//! QZSS L2 CM, Galileo E1 B and E5b I and QZSS L1S and every other code has a frequency
+//! index below 4. It drops one case: BeiDou `1P` and `1D` (sigId 5 and 6), because the
+//! frequency index of BeiDou B1C is 4. The decoder drops them too. It also drops a
+//! signal that [`ids::signal`] does not list, as RTKLIB-EX does (such a code has no
+//! frequency index).
 //!
-//! - KS1. The decoder has the slots of the reference build (`NFREQ` 4, `NEXOBS` 3). A C
-//!   program built with other values keeps other signals: with the header defaults
-//!   `NFREQ` 3 and `NEXOBS` 0 (`src/rtklib.h:159`, `src/rtklib.h:164`) C drops GPS and
-//!   QZSS `2S`, Galileo `1B` and `7I` and QZSS `1Z` (the guards `nex<1` and `nex<2`,
-//!   `src/rcv/ublox.c:289-297`), and every code of frequency index 3 or more (Galileo
-//!   E6, QZSS L6, BeiDou B3, `src/rcv/ublox.c:299`). This is on purpose: the reference
-//!   build is the source of the expected values.
+//! - KS1. The decoder has the slots of the reference build (4 frequency slots, 3 extra
+//!   slots). A C program built with other values keeps other signals: with the header
+//!   defaults of 3 frequency slots and 0 extra slots C drops GPS and QZSS `2S`, Galileo
+//!   `1B` and `7I` and QZSS `1Z` (the guards on the extra slots), and every code of
+//!   frequency index 3 or more (Galileo E6, QZSS L6, BeiDou B3). This is on purpose: the
+//!   reference build is the source of the expected values.
 //!
 //! # Known differences from C
 //!
 //! - K1. Default raw decoder keeps latest measurement of each distinct code. C keeps
-//!   only final write of each slot (`src/rcv/ublox.c:534-541`). Both decoder modes use
-//!   C state per satellite and actual slot (`src/rcv/ublox.c:503-516`). Overwritten raw
-//!   records keep their values with no source slot; positioning reads final slot owner.
-//!   Converter mode keeps only final records, in slot order. No source establishes
-//!   whether a receiver sends two codes of one satellite sharing one slot per epoch.
-//! - K2. C stops when `obs.data` holds `MAXOBS` satellite records (`n<MAXOBS`,
-//!   `src/rtklib.h:253`, `src/rcv/ublox.c:443`; `n` grows at `src/rcv/ublox.c:532`). There
-//!   is no limit here (the same as known difference K8 of
+//!   only final write of each slot. Both decoder modes use C state per satellite and
+//!   actual slot. Overwritten raw records keep their values with no source slot;
+//!   positioning reads final slot owner. Converter mode keeps only final records, in
+//!   slot order. No source establishes whether a receiver sends two codes of one
+//!   satellite sharing one slot per epoch.
+//! - K2. C stops when the observation data hold the maximum number of satellite records
+//!   (96). There is no limit here (the same as known difference K8 of
 //!   `rtklib2_formats::rinex::read_obs`).
 //! - K3. A time of week that is not finite or is outside +-1E9 s gives no epoch, and no
 //!   state is changed, because [`Time::from_gps_week`] rejects it. C uses tow 0 for a
-//!   value outside +-1E9, which covers +-infinity (`src/rtkcmn.c:1676`), still runs the
-//!   loop and updates its state. A NaN passes the C test, and its conversion with `(int)`
-//!   (`src/rtkcmn.c:1677`) is undefined in C.
+//!   value outside +-1E9, which covers +-infinity, still runs the loop and updates its
+//!   state. A NaN passes the C test, and its conversion to an integer is undefined in
+//!   C.
 //! - K4. A GLONASS frequency channel that does not fit [`i8`] after `freqId - 7` is not
 //!   stored. The valid range of `freqId` is 0 to 13 (3.17.6).
-//! - K5. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is not there:
-//!   `None`, and the rules of the BeiDou GEO shift and of the LLI see such a phase as 0.0
-//!   (`src/rcv/ublox.c:495-497`, `509`, `516`, `542`). C keeps the value: a NaN phase
-//!   passes the tests of line 457, gets `LLI_HALFC` when the half cycle is not valid,
-//!   takes a waiting slip flag (lines 516 and 542, so the next valid phase has none),
-//!   and `convbin` writes `nan` in the RINEX field (`outrnxobsf`, `src/rinex.c:2363`).
-//!   It differs for a message with such a value, through the slip flag for the next valid
-//!   phase of that slot, and, with half-cycle correction of the converter, at the
-//!   other epochs of a span that such a phase or that slip flag changes (`update_halfc`,
-//!   `src/convrnx.c:672`, `679-703`).
+//! - K5. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is not
+//!   there: `None`, and the rules of the BeiDou GEO shift and of the LLI see such a
+//!   phase as 0.0. C keeps the value: a NaN phase passes the validity tests, gets
+//!   `LLI_HALFC` when the half cycle is not valid, takes a waiting slip flag (so the
+//!   next valid phase has none), and `convbin` writes `nan` in the RINEX field. It
+//!   differs for a message with such a value, through the slip flag for the next valid
+//!   phase of that slot, and, with half-cycle correction of the converter, at the other
+//!   epochs of a span that such a phase or that slip flag changes.
 //!
 //! In stream conversion, the source-slot, record-limit and finite-value differences
 //! above can also change phase/lock history and later encoded frames. C copies complete
-//! epochs (`src/streamsvr.c:138-148`); its encoder keeps slot-keyed phase and lock state
-//! (`src/rtcm3e.c:2080-2112`).
+//! epochs; its encoder keeps slot-keyed phase and lock state.
 //!
 //! # Length of the payload
 //!
 //! 3.17.6 gives the length 16 + numMeas * 32, and the other decoders of this crate
 //! require the exact length. [`Rawx::from_payload`] accepts a longer payload and
-//! ignores the bytes after the last measurement, as C does (`src/rcv/ublox.c:399` tests
-//! only for too few bytes). A shorter payload is an error.
+//! ignores the bytes after the last measurement (RTKLIB-EX tests only for too few
+//! bytes). A shorter payload is an error.
 //!
 //! # Values that are not there
 //!
 //! C writes 0.0 for a value that is not there. This decoder gives `None`: for the
-//! pseudorange, the phase, the Doppler and the C/N0 (`SNR`, `src/rtklib.h:597`), the
-//! same rule as the RINEX reader (`src/rinex.c:914`). A measurement whose C/N0 is 0 has
-//! no signal strength. A pseudorange, phase or Doppler that is not finite is `None` too
-//! (K5). The LLI is always set.
+//! pseudorange, the phase, the Doppler and the C/N0, the same rule as the RINEX reader.
+//! A measurement whose C/N0 is 0 has no signal strength. A pseudorange, phase or
+//! Doppler that is not finite is `None` too (K5). The LLI is always set.
 //!
 //! The satellites of the epoch are in the order of their first measurement in the
-//! message, as in `obs.data` of C (`src/rcv/ublox.c:518-533`). C puts each signal into
-//! a slot of the satellite that `sig_idx` chooses (`src/rcv/ublox.c:485`, `534-541`): a
+//! message. C puts each signal into a slot of the satellite that `sig_idx` chooses: a
 //! later signal of a slot replaces the earlier one, code included. The default decoder
 //! keeps the signals of a satellite in the order of their first measurement, one for
-//! each code. The decoder of the converter follows C: one signal for each slot, the
-//! last one, in the order of the slots.
-//! Both modes emit [`CodeSelection::decoder_slots`]. Positioning reads final primary
-//! slots only; extra and overwritten records remain raw values in default mode.
+//! each code. The decoder of the converter keeps one signal for each slot, the last
+//! one, in the order of the slots. Both modes emit [`CodeSelection::decoder_slots`].
+//! Positioning reads final primary slots only; extra and overwritten records remain raw
+//! values in default mode.
 
 //!
 //! ```
@@ -192,59 +182,63 @@ const TRK_STAT_AT: usize = 30;
 const REC_LEAP_SEC: u8 = 1 << 0;
 const REC_CLK_RESET: u8 = 1 << 1;
 
-// Bits of `trkStat` (3.17.6). C: `tstat&1`, `tstat&2`, `tstat&4`, `tstat&8`,
-// `src/rcv/ublox.c:456-457`, `501-502`.
+// Bits of `trkStat` (3.17.6).
 const TRK_PR_VALID: u8 = 1 << 0;
 const TRK_CP_VALID: u8 = 1 << 1;
 const TRK_HALF_CYC: u8 = 1 << 2;
 const TRK_SUB_HALF_CYC: u8 = 1 << 3;
 
-/// Mask of the 4 bits of `prStdev`, `cpStdev` and `doStdev` (3.17.6). C: `&15`,
-/// `src/rcv/ublox.c:453-454`.
+/// Mask of the 4 bits of `prStdev`, `cpStdev` and `doStdev` (3.17.6).
 const STDEV_MASK: u8 = 0x0f;
 
 /// Largest `cpStdev` index for which the carrier phase is valid, before the decoder has
-/// seen a signal of a generation 9 receiver. C: `MAX_CPSTD_VALID_GEN8`,
-/// `src/rcv/ublox.c:115`.
+/// seen a signal of a generation 9 receiver.
+///
+/// RTKLIB-EX value.
 const MAX_CP_STD_VALID_GEN8: u8 = 5;
 
 /// Largest `cpStdev` index for which the carrier phase is valid, after the decoder has
-/// seen a signal of a generation 9 receiver. C: `MAX_CPSTD_VALID_GEN9`,
-/// `src/rcv/ublox.c:116`.
+/// seen a signal of a generation 9 receiver.
+///
+/// RTKLIB-EX value.
 const MAX_CP_STD_VALID_GEN9: u8 = 14;
 
-/// A `cpStdev` index from this value on is a cycle slip. C: `CPSTD_SLIP`,
-/// `src/rcv/ublox.c:117`.
+/// A `cpStdev` index from this value on is a cycle slip.
+/// RTKLIB-EX value.
 const CP_STD_SLIP: u8 = 15;
 
-/// A `sigId` above this value marks a generation 9 receiver. C: `sigid>1`,
-/// `src/rcv/ublox.c:458`.
+/// A `sigId` above this value marks a generation 9 receiver.
+/// RTKLIB-EX value.
 const GEN9_SIG_ID_ABOVE: u8 = 1;
 
-/// A carrier phase of exactly this value (cycles) is invalid. C: `L==-0.5`,
-/// `src/rcv/ublox.c:457`.
+/// A carrier phase of exactly this value (cycles) is invalid.
+/// RTKLIB-EX value.
 const INVALID_PHASE_CYCLES: f64 = -0.5;
 
-/// Shift of the phase of a BeiDou GEO satellite (cycles). C: `L+=0.5`,
-/// `src/rcv/ublox.c:496`.
+/// Shift of the phase of a BeiDou GEO satellite (cycles).
+/// RTKLIB-EX value.
 const BEIDOU_GEO_PHASE_SHIFT_CYCLES: f64 = 0.5;
 
-/// For SBAS the half cycle is valid when the lock time is above this value (ms). C:
-/// `lockt>8000`, `src/rcv/ublox.c:499`.
+/// For SBAS the half cycle is valid when the lock time is above this value (ms).
+/// RTKLIB-EX value.
 const SBAS_HALF_CYCLE_LOCKTIME_ABOVE_MS: u16 = 8000;
 
 /// Number that is added to `freqId` to get the GLONASS frequency channel number
-/// (3.17.6: "frequency slot + 7"). C: `frqid-7`, `src/rcv/ublox.c:473`.
+/// (3.17.6: "frequency slot + 7").
 const GLONASS_FREQ_ID_OFFSET: i16 = 7;
 
-// Bits of the loss of lock indicator (`src/rtklib.h:528-532`).
-/// C: `LLI_SLIP`, cycle slip (`src/rtklib.h:528`).
+// Bits of the loss of lock indicator.
+/// Cycle slip.
+/// RTKLIB-EX value.
 pub(crate) const LLI_SLIP: u8 = 0x01;
-/// C: `LLI_HALFC`, half cycle not resolved (`src/rtklib.h:529`).
+/// Half cycle not resolved.
+/// RTKLIB-EX value.
 pub(crate) const LLI_HALFC: u8 = 0x02;
-/// C: `LLI_HALFA`, half cycle added (`src/rtklib.h:531`).
+/// Half cycle added.
+/// RTKLIB-EX value.
 pub(crate) const LLI_HALFA: u8 = 0x40;
-/// C: `LLI_HALFS`, half cycle subtracted (`src/rtklib.h:532`).
+/// Half cycle subtracted.
+/// RTKLIB-EX value.
 pub(crate) const LLI_HALFS: u8 = 0x80;
 
 /// One measurement of UBX-RXM-RAWX: one signal of one satellite (3.17.6).
@@ -270,7 +264,7 @@ pub struct RawxMeasurement {
     pub freq_id: u8,
     /// `locktime`: carrier phase lock time (ms), at most 64500.
     pub locktime_ms: u16,
-    /// `cno`: carrier-to-noise density ratio (dB-Hz). 0 means no value in C.
+    /// `cno`: carrier-to-noise density ratio (dB-Hz). 0 means no value.
     pub cno_dbhz: u8,
     /// `prStdev`, bits 3 to 0: index n of the pseudorange standard deviation
     /// 0.01 * 2^n m.
@@ -309,8 +303,8 @@ pub struct Rawx {
     pub measurements: Vec<RawxMeasurement>,
 }
 
-/// A measured value, or `None` when it is not there: 0.0 (C writes 0.0 for a value that is
-/// not there, `src/rinex.c:2359-2360`) or a value that is not finite (K5).
+/// A measured value, or `None` when it is not there: 0.0 (RTKLIB-EX writes 0.0 for a
+/// value that is not there) or a value that is not finite (K5).
 pub(super) fn measured(value: f64) -> Option<f64> {
     (value != 0.0 && value.is_finite()).then_some(value)
 }
@@ -344,11 +338,9 @@ impl Message for Rawx {
     const ID: u8 = ID_RAWX;
     const NAME: &'static str = "RXM-RAWX";
 
-    /// Reads the message. C: the length checks of `decode_rxmrawx`
-    /// (`src/rcv/ublox.c:390` and `399`, where C counts 8 bytes of frame more than the
-    /// payload): a payload shorter than 16 bytes, or shorter than 16 + 32 * numMeas,
-    /// gives [`Error::Ubx`]. A longer payload is accepted (see "Length of the payload"
-    /// in the module documentation).
+    /// Reads the message. A payload shorter than 16 bytes, or shorter than 16 + 32 *
+    /// numMeas, gives [`Error::Ubx`]. A longer payload is accepted (see "Length of the
+    /// payload" in the module documentation).
     fn from_payload(payload: &[u8]) -> Result<Rawx, Error> {
         let fields = Fields::new(CLASS_RXM, ID_RAWX, payload);
         fields.expect_min_len(HEADER_LEN)?;
@@ -370,12 +362,12 @@ impl Message for Rawx {
     }
 }
 
-/// State of one satellite and actual slot: `raw->lockt`, `raw->halfc` and
-/// `raw->lockflag` (`src/rcv/ublox.c:503-516`).
+/// State of one satellite and actual slot: the lock time, the half-cycle bit and the
+/// slip flag of the last epoch.
 #[derive(Clone, Copy, Debug, Default)]
 struct SignalState {
-    /// The lock time of the last epoch (ms). C keeps seconds (`lockt*1E-3`); the
-    /// comparison of two such values gives the same result as one of the integers.
+    /// The lock time of the last epoch (ms). C keeps seconds; the comparison of two
+    /// such values gives the same result as one of the integers.
     locktime_ms: u16,
     /// `subHalfCyc` of the last epoch.
     half_cycle_subtracted: bool,
@@ -383,27 +375,26 @@ struct SignalState {
     slip_pending: bool,
 }
 
-/// The choice of the code of a signal of a message with a version of 1 or more. C: the
-/// receiver option `-MULTICODE` (`src/rcv/ublox.c:433`, `475-479`).
+/// The choice of the code of a signal of a message with a version of 1 or more: the
+/// receiver option `-MULTICODE`.
 ///
 /// [`Default`] gives [`CodeChoice::Multicode`], which keeps every code of the receiver;
 /// `convbin` without `-MULTICODE` uses [`CodeChoice::Combined`] (see
 /// [`CodeChoice::from_options`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CodeChoice {
-    /// The code of the signal, as [`ids::signal`] gives it. C: with `-MULTICODE`.
+    /// The code of the signal, as [`ids::signal`] gives it: with `-MULTICODE`.
     #[default]
     Multicode,
     /// The combined code of the signal, as [`ids::combined_code`] gives it: one code for
     /// the signals of a frequency, for example `L2X` for GPS `L2L` and `L2S`. A signal
-    /// with no combined code is dropped. C: the default, without `-MULTICODE`.
+    /// with no combined code is dropped. This is the choice without `-MULTICODE`.
     Combined,
 }
 
 impl CodeChoice {
-    /// The choice that C makes from the text of the receiver options: `-MULTICODE`
-    /// anywhere in the text gives [`CodeChoice::Multicode`] (`strstr`,
-    /// `src/rcv/ublox.c:433`), else [`CodeChoice::Combined`].
+    /// The choice that RTKLIB-EX makes from the text of the receiver options: `-MULTICODE`
+    /// anywhere in the text gives [`CodeChoice::Multicode`], else [`CodeChoice::Combined`].
     pub fn from_options(text: &str) -> CodeChoice {
         if text.contains(MULTICODE_OPTION) {
             CodeChoice::Multicode
@@ -413,12 +404,12 @@ impl CodeChoice {
     }
 }
 
-/// The receiver option that selects [`CodeChoice::Multicode`] (`src/rcv/ublox.c:433`).
+/// The receiver option that selects [`CodeChoice::Multicode`].
+/// RTKLIB-EX value.
 pub(crate) const MULTICODE_OPTION: &str = "-MULTICODE";
 
-/// The decoder of UBX-RXM-RAWX: the C function `decode_rxmrawx`
-/// (`src/rcv/ublox.c:378-547`) with its state. See the module documentation for the
-/// options of C that it follows and for the known differences.
+/// The decoder of UBX-RXM-RAWX with its state. See the module documentation for the
+/// options of RTKLIB-EX that it follows and for the known differences.
 ///
 /// One decoder is for one receiver: it must see the epochs in the order of the
 /// receiver.
@@ -428,16 +419,15 @@ pub struct RawxDecoder {
     glonass_channels: BTreeMap<Satellite, i8>,
     /// The choice of the code of a message with a version of 1 or more.
     code_choice: CodeChoice,
-    /// A signal with `sigId` above 1 has been seen (C: `raw->rcvtype=1`).
+    /// A signal with `sigId` above 1 has been seen.
     generation_9: bool,
-    /// The slot rule of C: one signal for each `sig_idx` slot, the last one, and the
-    /// signals of a satellite in the order of the slots (`src/rcv/ublox.c:534-541`).
+    /// The slot rule: one signal for each `sig_idx` slot, the last one, and the
+    /// signals of a satellite in the order of the slots.
     slot_rule: bool,
 }
 
-/// The code of a signal when the message has version 0 (no `sigId`). C:
-/// `code=(sys==SYS_CMP)?CODE_L2I:((sys==SYS_GAL)?CODE_L1X:CODE_L1C)`,
-/// `src/rcv/ublox.c:482`.
+/// The code of a signal when the message has version 0 (no `sigId`): `L2I` for BeiDou,
+/// `L1X` for Galileo, `L1C` for the others.
 fn version_0_code(system: System) -> Code {
     match system {
         System::BeiDou => Code::L2I,
@@ -446,30 +436,25 @@ fn version_0_code(system: System) -> Code {
     }
 }
 
-/// `NFREQ` of the reference build: the number of the ordinary frequency slots of C
-/// (`src/rtklib.h:159`; the build value 4 is in `testdata/reference/commands.txt`,
-/// section "Build of convbin"). The one owner of the value is the core item.
+/// The number of the ordinary frequency slots of the reference build (the build value 4
+/// is in `testdata/reference/commands.txt`, section "Build of convbin"). The one owner
+/// of the value is the core item.
 const NFREQ: usize = CodeSelection::FREQUENCY_INDEXES;
 
-/// `NEXOBS` of the reference build: the number of the extra slots of C after the
-/// ordinary ones (`src/rtklib.h:164`; the build value 3 is in
-/// `testdata/reference/commands.txt`, section "Build of convbin").
+/// The number of the extra slots after the ordinary ones in the reference build (the
+/// build value 3 is in `testdata/reference/commands.txt`, section "Build of convbin").
 const EXTRA_SLOTS: usize = 3;
 
-// The guards `nex<1` and `nex<2` of `sig_idx` (`src/rcv/ublox.c:289-297`) cannot fire
-// with `NEXOBS` 3. They are ported as this compile-time check, not testable at run time.
+// The two extra slots that `sig_idx` needs exist with 3 extra slots. This is a
+// compile-time check, not testable at run time.
 const _: () = assert!(EXTRA_SLOTS >= 2);
 
-/// The frequency slot that C gives a signal, or `None` when C drops it. C: `sig_idx`,
-/// `src/rcv/ublox.c:284-300`; the call that drops a signal with a negative index is
-/// `src/rcv/ublox.c:485-488`. The special codes have an extra slot after the `NFREQ`
-/// ordinary ones: GPS `2S` (`src/rcv/ublox.c:289`), QZSS `2S` (`src/rcv/ublox.c:296`),
-/// Galileo `1B` (`src/rcv/ublox.c:292`), Galileo `7I` (`src/rcv/ublox.c:293`) and QZSS
-/// `1Z` (`src/rcv/ublox.c:297`).
-/// Every other code has its frequency index ([`Code::frequency_index`]) when that is
-/// below `NFREQ` (`src/rcv/ublox.c:299`). Both modes retain actual source slots and
-/// keep state per satellite and slot. Default mode also retains overwritten raw codes
-/// without a source slot (K1).
+/// The frequency slot of a signal, or `None` when the signal is dropped. The special
+/// codes have an extra slot after the `NFREQ` ordinary ones: GPS `2S`, QZSS `2S`,
+/// Galileo `1B`, Galileo `7I` and QZSS `1Z`. Every other code has its frequency index
+/// ([`Code::frequency_index`]) when that is below `NFREQ`. Both modes retain actual
+/// source slots and keep state per satellite and slot. Default mode also retains
+/// overwritten raw codes without a source slot (K1).
 pub(crate) fn sig_idx(system: System, code: Code) -> Option<usize> {
     match (system, code) {
         (System::Gps, Code::L2S) => Some(NFREQ),
@@ -483,8 +468,8 @@ pub(crate) fn sig_idx(system: System, code: Code) -> Option<usize> {
 
 impl RawxDecoder {
     /// A decoder with no state: no lock time, no half-cycle bit, no slip, no GLONASS
-    /// channel, and the limit of a generation 8 receiver (as C at the start). It has the
-    /// choice [`CodeChoice::Multicode`].
+    /// channel, and the limit of a generation 8 receiver. It has the choice
+    /// [`CodeChoice::Multicode`].
     pub fn new() -> RawxDecoder {
         RawxDecoder::default()
     }
@@ -497,11 +482,10 @@ impl RawxDecoder {
         }
     }
 
-    /// A decoder as [`RawxDecoder::with_code_choice`] that keeps the signals as the obs
-    /// data of C hold them: a later signal of a slot of `sig_idx` replaces the earlier one,
-    /// code included (`src/rcv/ublox.c:534-541`), and the signals of a satellite are in the
-    /// order of their slots, the order in which C reads them (`src/convrnx.c:788`). The
-    /// lock state is kept for each satellite and slot, as C does (K1).
+    /// A decoder as [`RawxDecoder::with_code_choice`] that keeps the signals as the
+    /// observation data of RTKLIB-EX hold them: a later signal of a slot of `sig_idx`
+    /// replaces the earlier one, code included, and the signals of a satellite are in the
+    /// order of their slots. The lock state is kept for each satellite and slot (K1).
     pub(crate) fn with_slot_rule(code_choice: CodeChoice) -> RawxDecoder {
         RawxDecoder {
             code_choice,
@@ -511,27 +495,26 @@ impl RawxDecoder {
     }
 
     /// The GLONASS frequency channel number (-7 to 6) of a satellite, as `freqId - 7`
-    /// of the first measurement of the satellite. C: `raw->nav.glo_fcn`, set once,
-    /// `src/rcv/ublox.c:472-474`. Returns `None` when no measurement of the satellite
-    /// has been decoded, and for a satellite that is not GLONASS.
+    /// of the first measurement of the satellite, set once. Returns `None` when no
+    /// measurement of the satellite has been decoded, and for a satellite that is not
+    /// GLONASS.
     pub fn glonass_channel(&self, satellite: Satellite) -> Option<i8> {
         self.glonass_channels.get(&satellite).copied()
     }
 
-    /// Decodes one message into an epoch. C: `decode_rxmrawx`, `src/rcv/ublox.c:378`.
+    /// Decodes one message into an epoch.
     ///
-    /// Returns `None` when the message gives no epoch: week 0 (`src/rcv/ublox.c:403`,
-    /// the state is not changed) or a time of week that [`Time::from_gps_week`]
-    /// rejects (known difference K3; C changes its state in this case, this decoder
-    /// does not). A message with no usable measurement gives an
-    /// epoch with no satellite, as C gives `obs.n=0` (`src/rcv/ublox.c:545`).
+    /// Returns `None` when the message gives no epoch: week 0 (the state is not
+    /// changed) or a time of week that [`Time::from_gps_week`] rejects (known
+    /// difference K3; C changes its state in this case, this decoder does not). A
+    /// message with no usable measurement gives an epoch with no satellite.
     pub fn decode(&mut self, rawx: &Rawx) -> Option<ObsEpoch> {
         if rawx.week == 0 {
             return None;
         }
         let time = Time::from_gps_week(i32::from(rawx.week), rawx.rcv_tow_s).ok()?;
         // The limit is chosen once for the message; a signal that marks a Gen 9
-        // receiver changes it from the next message (`src/rcv/ublox.c:420-423`, `458`).
+        // receiver changes it from the next message.
         let max_cp_std_valid = if self.generation_9 {
             MAX_CP_STD_VALID_GEN9
         } else {
@@ -541,7 +524,7 @@ impl RawxDecoder {
         for m in &rawx.measurements {
             let mut pseudorange = m.pr_m;
             if !m.pr_valid {
-                pseudorange = 0.0; // src/rcv/ublox.c:456
+                pseudorange = 0.0;
             }
             let mut phase = m.cp_cycles;
             if !m.cp_valid
@@ -549,76 +532,75 @@ impl RawxDecoder {
                 || m.cp_std_index > max_cp_std_valid
                 || !phase.is_finite()
             {
-                phase = 0.0; // src/rcv/ublox.c:457; not finite: K5
+                phase = 0.0; // not finite: K5
             }
             if m.sig_id > GEN9_SIG_ID_ABOVE {
-                self.generation_9 = true; // src/rcv/ublox.c:458
+                self.generation_9 = true;
             }
             let Some(system) = ids::system(m.gnss_id) else {
-                continue; // src/rcv/ublox.c:460-463
+                continue;
             };
             let Some(satellite) = ids::satellite(m.gnss_id, m.sv_id) else {
-                continue; // src/rcv/ublox.c:465-471, GLONASS 255 included
+                continue; // GLONASS 255 included
             };
             if system == System::Glonass && !self.glonass_channels.contains_key(&satellite) {
-                // src/rcv/ublox.c:472-474
+                // Only the first channel of a satellite is stored; a `freqId` whose channel
+                // does not fit `i8` is ignored (K4).
                 if let Ok(channel) = i8::try_from(i16::from(m.freq_id) - GLONASS_FREQ_ID_OFFSET) {
                     self.glonass_channels.insert(satellite, channel);
                 }
             }
             let code = if rawx.version >= 1 {
-                // src/rcv/ublox.c:475-479
                 ids::signal(m.gnss_id, m.sig_id).and_then(|code| match self.code_choice {
                     CodeChoice::Multicode => Some(code),
                     CodeChoice::Combined => ids::combined_code(system, code),
                 })
             } else {
-                Some(version_0_code(system)) // src/rcv/ublox.c:481-483
+                Some(version_0_code(system))
             };
             let Some(code) = code else {
-                continue; // CODE_NONE has no slot, src/rcv/ublox.c:485-488
+                continue; // no code for the signal
             };
             let Some(slot) = sig_idx(system, code) else {
-                continue; // src/rcv/ublox.c:485-488
+                continue;
             };
             if system == System::BeiDou && is_geo(satellite.prn()) && phase != 0.0 {
-                phase += BEIDOU_GEO_PHASE_SHIFT_CYCLES; // src/rcv/ublox.c:495-497
+                phase += BEIDOU_GEO_PHASE_SHIFT_CYCLES;
             }
             let half_cycle_valid = if system == System::Sbas {
-                m.locktime_ms > SBAS_HALF_CYCLE_LOCKTIME_ABOVE_MS // src/rcv/ublox.c:499
+                m.locktime_ms > SBAS_HALF_CYCLE_LOCKTIME_ABOVE_MS
             } else {
-                m.half_cycle_valid // src/rcv/ublox.c:501
+                m.half_cycle_valid
             };
-            let half_cycle_subtracted = m.half_cycle_subtracted; // src/rcv/ublox.c:502
+            let half_cycle_subtracted = m.half_cycle_subtracted;
 
             let state = self.state.entry((satellite, slot)).or_default();
-            // src/rcv/ublox.c:503-506
             let mut slip = m.locktime_ms == 0
                 || m.locktime_ms < state.locktime_ms
                 || half_cycle_subtracted != state.half_cycle_subtracted;
             if m.cp_std_index >= CP_STD_SLIP {
-                slip = true; // src/rcv/ublox.c:505
+                slip = true;
             }
             if slip {
                 state.slip_pending = true;
             }
-            state.locktime_ms = m.locktime_ms; // src/rcv/ublox.c:507
+            state.locktime_ms = m.locktime_ms;
             let mut lli = 0;
             if !half_cycle_valid && phase != 0.0 {
-                lli |= LLI_HALFC; // src/rcv/ublox.c:509
+                lli |= LLI_HALFC;
             }
             if half_cycle_subtracted {
-                lli |= LLI_HALFA; // src/rcv/ublox.c:511
+                lli |= LLI_HALFA;
             }
             if half_cycle_subtracted != state.half_cycle_subtracted {
-                lli |= LLI_SLIP; // src/rcv/ublox.c:513
+                lli |= LLI_SLIP;
             }
-            state.half_cycle_subtracted = half_cycle_subtracted; // src/rcv/ublox.c:514
+            state.half_cycle_subtracted = half_cycle_subtracted;
             if phase != 0.0 && state.slip_pending {
-                lli |= LLI_SLIP; // src/rcv/ublox.c:516
+                lli |= LLI_SLIP;
             }
             if phase != 0.0 {
-                state.slip_pending = false; // src/rcv/ublox.c:542
+                state.slip_pending = false;
             }
 
             let signal = SignalObs {
@@ -630,10 +612,9 @@ impl RawxDecoder {
                 snr: measured(f64::from(m.cno_dbhz)),
                 lli,
             };
-            // src/rcv/ublox.c:518-541: one record for each satellite. With the slot rule a
-            // later measurement of the same slot replaces every field and the code
-            // (`src/rcv/ublox.c:534-541`); without it, a later measurement of the same code
-            // replaces the earlier one.
+            // One record for each satellite. With the slot rule a later measurement of
+            // the same slot replaces every field and the code; without it, a later
+            // measurement of the same code replaces the earlier one.
             let index = match satellites.iter().position(|s| s.satellite == satellite) {
                 Some(index) => index,
                 None => {
@@ -662,7 +643,7 @@ impl RawxDecoder {
             }
         }
         if self.slot_rule {
-            // C reads slots in order (`src/convrnx.c:788`).
+            // The slots are in order.
             for satellite in &mut satellites {
                 satellite.signals.sort_by_key(|signal| signal.source_slot);
             }

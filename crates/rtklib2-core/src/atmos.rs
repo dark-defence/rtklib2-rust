@@ -12,133 +12,122 @@ use crate::math;
 use crate::time::{SECS_PER_DAY, Time};
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
-/// Height below which `klobuchar_delay` gives 0 (m). C: `-1E3`, `src/rtkcmn.c:3685`.
+// The Klobuchar constants below are RTKLIB-EX values, unless a doc cites IS-GPS-200.
+
+/// Height below which `klobuchar_delay` gives 0 (m).
 const KLOB_MIN_HEIGHT: f64 = -1e3;
 
-/// Earth centred angle: numerator (semi-circle). C: `0.0137`, `src/rtkcmn.c:3689`.
+/// Earth centred angle: numerator (semi-circle).
 const KLOB_PSI_NUM: f64 = 0.0137;
 
-/// Earth centred angle: offset of the elevation (semi-circle). C: `0.11`,
-/// `src/rtkcmn.c:3689`.
+/// Earth centred angle: offset of the elevation (semi-circle).
 const KLOB_PSI_ELEV_OFFSET: f64 = 0.11;
 
-/// Earth centred angle: constant term (semi-circle). C: `0.022`, `src/rtkcmn.c:3689`.
+/// Earth centred angle: constant term (semi-circle).
 const KLOB_PSI_OFFSET: f64 = 0.022;
 
-/// Largest absolute latitude of the subionospheric point (semi-circle). C: `0.416`,
-/// `src/rtkcmn.c:3693-3694`.
+/// Largest absolute latitude of the subionospheric point (semi-circle).
 const KLOB_PHI_LIMIT: f64 = 0.416;
 
-/// Factor of the geomagnetic latitude correction (semi-circle). C: `0.064`,
-/// `src/rtkcmn.c:3698`.
+/// Factor of the geomagnetic latitude correction (semi-circle).
 const KLOB_GEOMAG_AMP: f64 = 0.064;
 
-/// Longitude of the geomagnetic pole (semi-circle). C: `1.617`, `src/rtkcmn.c:3698`.
+/// Longitude of the geomagnetic pole (semi-circle).
 const KLOB_GEOMAG_LON: f64 = 1.617;
 
-/// Seconds of local time per semi-circle of longitude (12 h). C: `43200.0`,
-/// `src/rtkcmn.c:3701`.
+/// Seconds of local time per semi-circle of longitude (12 h).
 const KLOB_SECS_PER_SEMICIRCLE: f64 = 43200.0;
 
-/// Slant factor: offset of the elevation (semi-circle). C: `0.53`, `src/rtkcmn.c:3705`.
+/// Slant factor: offset of the elevation (semi-circle).
 const KLOB_SLANT_ELEV_OFFSET: f64 = 0.53;
 
-/// Slant factor: factor of the cubic term. C: `16.0`, `src/rtkcmn.c:3705`.
+/// Slant factor: factor of the cubic term.
 const KLOB_SLANT_FACTOR: f64 = 16.0;
 
-/// Slant factor: exponent. C: `3.0`, `src/rtkcmn.c:3705`.
+/// Slant factor: exponent.
 const KLOB_SLANT_EXPONENT: f64 = 3.0;
 
-/// Smallest period of the cosine (s). C: `72000.0`, `src/rtkcmn.c:3711`.
+/// Smallest period of the cosine (s).
 const KLOB_MIN_PERIOD: f64 = 72000.0;
 
-/// Local time of the maximum of the delay (s, 14:00). C: `50400.0`,
-/// `src/rtkcmn.c:3712`.
+/// Local time of the maximum of the delay (s, 14:00).
 const KLOB_PEAK_TIME: f64 = 50400.0;
 
 /// Phase limit of the cosine (rad), a little below PI/2; beyond it the delay is the
-/// night value. Klobuchar model, IS-GPS-200 section 20.3.3.5.2.5. C: `1.57`,
-/// `src/rtkcmn.c:3714`.
+/// night value. Klobuchar model, IS-GPS-200 section 20.3.3.5.2.5.
 const KLOB_PHASE_LIMIT: f64 = 1.57;
 
-/// Constant night delay (s, 5 ns). IS-GPS-200 section 20.3.3.5.2.5. C: `5E-9`,
-/// `src/rtkcmn.c:3714`.
+/// Constant night delay (s, 5 ns). IS-GPS-200 section 20.3.3.5.2.5.
 const KLOB_NIGHT_DELAY: f64 = 5e-9;
 
-/// Coefficient of `x^2` of the cosine series. C: `-0.5`, `src/rtkcmn.c:3714`.
+/// Coefficient of `x^2` of the cosine series.
 const KLOB_COS_C2: f64 = -0.5;
 
-/// Divisor of the `x^4` term of the cosine series (4 factorial). C: `24.0`,
-/// `src/rtkcmn.c:3714`.
+/// Divisor of the `x^4` term of the cosine series (4 factorial).
 const KLOB_COS_C4_DIV: f64 = 24.0;
 
-/// Height below which `saastamoinen_delay` gives 0 (m). C: `-100.0`,
-/// `src/rtkcmn.c:3785`.
+// The Saastamoinen constants below are RTKLIB-EX values.
+
+/// Height below which `saastamoinen_delay` gives 0 (m).
 const TROP_MIN_HEIGHT: f64 = -100.0;
 
-/// Height above which `saastamoinen_delay` gives 0 (m). C: `1E4`, `src/rtkcmn.c:3785`.
+/// Height above which `saastamoinen_delay` gives 0 (m).
 const TROP_MAX_HEIGHT: f64 = 1e4;
 
-/// Temperature at sea level (C). C: `temp0`, `src/rtkcmn.c:3782`.
+/// Temperature at sea level (degrees Celsius).
 const TROP_TEMP0: f64 = 15.0;
 
-/// Pressure at sea level (hPa). C: `1013.25`, `src/rtkcmn.c:3790`.
+/// Pressure at sea level (hPa).
 const TROP_PRES0: f64 = 1013.25;
 
-/// Standard atmosphere: height factor of the pressure (1/m). C: `2.2557E-5`,
-/// `src/rtkcmn.c:3790`.
+/// Standard atmosphere: height factor of the pressure (1/m).
 const TROP_PRES_HEIGHT_FACTOR: f64 = 2.2557e-5;
 
-/// Standard atmosphere: exponent of the pressure. C: `5.2568`, `src/rtkcmn.c:3790`.
+/// Standard atmosphere: exponent of the pressure.
 const TROP_PRES_EXPONENT: f64 = 5.2568;
 
-/// Standard atmosphere: temperature lapse rate (K/m). C: `6.5E-3`, `src/rtkcmn.c:3791`.
+/// Standard atmosphere: temperature lapse rate (K/m).
 const TROP_LAPSE_RATE: f64 = 6.5e-3;
 
-/// Offset from Celsius to Kelvin used by the C code. C: `273.16`, `src/rtkcmn.c:3791`.
+/// Offset from Celsius to Kelvin used by RTKLIB-EX.
 const TROP_CELSIUS_TO_KELVIN: f64 = 273.16;
 
-/// Water vapour pressure at saturation (hPa): factor. C: `6.108`, `src/rtkcmn.c:3792`.
+/// Water vapour pressure at saturation (hPa): factor.
 const TROP_VAPOR_FACTOR: f64 = 6.108;
 
 /// Water vapour pressure at saturation: factor of the temperature in the exponent.
-/// C: `17.15`, `src/rtkcmn.c:3792`.
 const TROP_VAPOR_EXP_A: f64 = 17.15;
 
 /// Water vapour pressure at saturation: offset in the numerator of the exponent.
-/// C: `4684.0`, `src/rtkcmn.c:3792`.
 const TROP_VAPOR_EXP_B: f64 = 4684.0;
 
-/// Water vapour pressure at saturation: offset of the temperature in the exponent
-/// (K). C: `38.45`, `src/rtkcmn.c:3792`.
+/// Water vapour pressure at saturation: offset of the temperature in the exponent (K).
 const TROP_VAPOR_EXP_C: f64 = 38.45;
 
-/// Saastamoinen hydrostatic delay: factor (m/hPa). C: `0.0022768`, `src/rtkcmn.c:3796`.
+/// Saastamoinen hydrostatic delay: factor (m/hPa).
 const TROP_HYDRO_FACTOR: f64 = 0.0022768;
 
-/// Saastamoinen hydrostatic delay: latitude term. C: `0.00266`, `src/rtkcmn.c:3796`.
+/// Saastamoinen hydrostatic delay: latitude term.
 const TROP_HYDRO_LAT_FACTOR: f64 = 0.00266;
 
-/// Saastamoinen hydrostatic delay: height term (1/km). C: `0.00028`,
-/// `src/rtkcmn.c:3796`.
+/// Saastamoinen hydrostatic delay: height term (1/km).
 const TROP_HYDRO_HEIGHT_FACTOR: f64 = 0.00028;
 
-/// Metres per kilometre. C: `1E3`, `src/rtkcmn.c:3796`.
+/// Metres per kilometre.
 const METERS_PER_KM: f64 = 1e3;
 
-/// Saastamoinen wet delay: factor (m). C: `0.002277`, `src/rtkcmn.c:3797`.
+/// Saastamoinen wet delay: factor (m).
 const TROP_WET_FACTOR: f64 = 0.002277;
 
-/// Saastamoinen wet delay: coefficient of `1/T` (K). C: `1255.0`, `src/rtkcmn.c:3797`.
+/// Saastamoinen wet delay: coefficient of `1/T` (K).
 const TROP_WET_TEMP_COEF: f64 = 1255.0;
 
-/// Saastamoinen wet delay: constant term. C: `0.05`, `src/rtkcmn.c:3797`.
+/// Saastamoinen wet delay: constant term.
 const TROP_WET_OFFSET: f64 = 0.05;
 
 /// Parameters of the Klobuchar ionosphere model, as broadcast in the GPS navigation
 /// message: `alpha` is the amplitude polynomial and `beta` is the period polynomial.
 /// Coefficient `j` of either array has units `s/(semi-circle)^j`, for `j` from 0 to 3.
-/// C: `ion[0..4]` and `ion[4..8]` of `ionmodel`, `src/rtkcmn.c:3675`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Klobuchar {
     /// Amplitude coefficients `a0..a3`.
@@ -148,14 +137,14 @@ pub struct Klobuchar {
 }
 
 impl Klobuchar {
-    /// Default parameters of the C code (the broadcast values of 2004/1/1), used when
-    /// no parameters are known. C: `ion_default`, `src/rtkcmn.c:3678`.
+    /// Default parameters of RTKLIB-EX (the broadcast values of 2004/1/1), used when no
+    /// parameters are known.
     pub const DEFAULT: Klobuchar = Klobuchar {
         alpha: [0.1118E-07, -0.7451E-08, -0.5961E-07, 0.1192E-06],
         beta: [0.1167E+06, -0.2294E+06, -0.1311E+06, 0.1049E+07],
     };
 
-    /// The eight values in the order of the C array `ion`.
+    /// The eight values: `alpha`, then `beta`.
     fn as_array(&self) -> [f64; 8] {
         let [a0, a1, a2, a3] = self.alpha;
         let [b0, b1, b2, b3] = self.beta;
@@ -167,14 +156,14 @@ impl Klobuchar {
 ///
 /// `time` is GPS time, `params` the broadcast parameters, `pos` the receiver position
 /// `[lat (rad), lon (rad), h (m)]`, `azimuth` and `elevation` the look angles (rad).
-/// With `None`, or when all eight values are 0.0, the C default set
+/// With `None`, or when all eight values are 0.0, the default set
 /// [`Klobuchar::DEFAULT`] is used.
 ///
-/// C: `ionmodel`, `src/rtkcmn.c:3675`. The result is 0.0 when the height is below
-/// -1000 m or the elevation is not above 0 (`elevation <= 0.0`).
+/// The result is 0.0 when the height is below -1000 m or the elevation is not above 0
+/// (`elevation <= 0.0`).
 ///
-/// Input that is not finite, argument by argument (the comparisons with NaN are false
-/// as in C): a height of `-inf` or an elevation of `-inf` gives 0. The height has no
+/// Input that is not finite, argument by argument (the comparisons with NaN are
+/// false): a height of `-inf` or an elevation of `-inf` gives 0. The height has no
 /// other use, so a height of NaN or `+inf` changes nothing. An elevation of NaN or
 /// `+inf` gives a result that is not finite. A NaN or infinite azimuth, a NaN
 /// latitude or longitude, or a NaN in `beta` makes the phase `x` NaN, so the daytime
@@ -182,9 +171,9 @@ impl Klobuchar {
 /// `alpha` makes the amplitude NaN: the result is NaN when the phase is inside the
 /// daytime branch (`|x| < 1.57`) and the night value otherwise. The function does
 /// not panic.
-/// The time of week comes from
-/// [`Time::to_gps_week`]; for a time before the GPS origin it differs from C by whole
-/// weeks, which does not change the local time of day.
+/// The time of week comes from [`Time::to_gps_week`]; for a time before the GPS origin
+/// it differs from RTKLIB-EX by whole weeks (known difference K4 of
+/// [`Time::to_gps_week`]), which does not change the local time of day.
 pub fn klobuchar_delay(
     time: Time,
     params: Option<&Klobuchar>,
@@ -209,7 +198,7 @@ pub fn klobuchar_delay(
 
     // subionospheric latitude/longitude (semi-circle)
     let mut phi = pos[0] / PI + psi * math::cos(azimuth);
-    phi = phi.clamp(-KLOB_PHI_LIMIT, KLOB_PHI_LIMIT); // C: `src/rtkcmn.c:3693-3694`
+    phi = phi.clamp(-KLOB_PHI_LIMIT, KLOB_PHI_LIMIT);
     let lam = pos[1] / PI + psi * math::sin(azimuth) / math::cos(phi * PI);
 
     // geomagnetic latitude (semi-circle)
@@ -245,51 +234,50 @@ pub fn klobuchar_delay(
         }
 }
 
-/// Lowest height for the NMF mapping (m). C: `-1000.0`, `src/rtkcmn.c:3881`.
+// The NMF constants below, down to and including `NMF_HEIGHT_COEF`, are RTKLIB-EX values.
+
+/// Lowest height for the NMF mapping (m).
 const NMF_MIN_HEIGHT: f64 = -1000.0;
 
-/// Highest height for the NMF mapping (m). C: `20000.0`, `src/rtkcmn.c:3881`.
+/// Highest height for the NMF mapping (m).
 const NMF_MAX_HEIGHT: f64 = 20000.0;
 
 /// Day of the year that is subtracted before the seasonal angle is made: for a northern
 /// latitude the angle is 0 and the cosine of the seasonal term is 1 on this day. A southern
 /// latitude adds half a year ([`NMF_SOUTH_SHIFT`]), so on this day the angle is pi and the
-/// cosine is -1. C: `28.0`, `src/rtkcmn.c:3841`, `3843`.
+/// cosine is -1.
 const NMF_DOY_OFFSET: f64 = 28.0;
 
-/// Days per year of the NMF seasonal term. C: `365.25`, `src/rtkcmn.c:3841`.
+/// Days per year of the NMF seasonal term.
 const NMF_DAYS_PER_YEAR: f64 = 365.25;
 
-/// Half a year, added for southern latitudes. C: `0.5`, `src/rtkcmn.c:3841`.
+/// Half a year, added for southern latitudes.
 const NMF_SOUTH_SHIFT: f64 = 0.5;
 
-/// Latitude step of the NMF coefficient table (deg). C: `15.0`, `src/rtkcmn.c:3804`.
+/// Latitude step of the NMF coefficient table (deg).
 const NMF_LAT_STEP: f64 = 15.0;
 
-/// Index of the last latitude column of the NMF table. C: `4`, `src/rtkcmn.c:3805`.
+/// Index of the last latitude column of the NMF table.
 const NMF_LAST_COLUMN: i32 = 4;
 
-/// Number of coefficients a, b, c of one mapping function. C: `for (i=0;i<3;i++)`,
-/// `src/rtkcmn.c:3846`.
+/// Number of coefficients a, b, c of one mapping function.
 const NMF_TERMS: usize = 3;
 
-/// Offset of the wet rows (a, b, c) in the NMF table. C: `coef[i+6]`,
-/// `src/rtkcmn.c:3848`.
+/// Offset of the wet rows (a, b, c) in the NMF table.
 const NMF_WET_ROW: usize = 6;
 
-/// Offset of the hydrostatic amplitude rows in the NMF table. C: `coef[i+3]`,
-/// `src/rtkcmn.c:3847`.
+/// Offset of the hydrostatic amplitude rows in the NMF table.
 const NMF_AMP_ROW: usize = 3;
 
-/// C: `R2D`, `src/rtklib.h:88`.
+/// Radians to degrees.
 const R2D: f64 = 180.0 / PI;
 
-/// Height correction coefficients of the NMF (a, b, c). C: `aht`, `src/rtkcmn.c:3831`.
+/// Height correction coefficients of the NMF (a, b, c).
 const NMF_HEIGHT_COEF: [f64; 3] = [2.53E-5, 5.49E-3, 1.14E-3];
 
 /// Coefficients of the NMF at the latitudes 15, 30, 45, 60 and 75 deg: hydrostatic
 /// average a, b, c, hydrostatic amplitude a, b, c and wet a, b, c. Reference: Niell
-/// (1996), table 3. C: `coef`, `src/rtkcmn.c:3818-3830`.
+/// (1996), table 3.
 const NMF_COEF: [[f64; 5]; 9] = [
     [
         1.2769934E-3,
@@ -357,19 +345,19 @@ const NMF_COEF: [[f64; 5]; 9] = [
 ];
 
 /// Returns the total troposphere delay (m) by the Saastamoinen model with a standard
-/// atmosphere (temperature 15 C and pressure 1013.25 hPa at sea level).
+/// atmosphere (temperature 15 degrees Celsius and pressure 1013.25 hPa at sea level).
 ///
 /// `pos` is the receiver position `[lat (rad), lon (rad), h (m)]`, `elevation` the
 /// elevation (rad) and `humidity` the relative humidity (0 to 1; the SPP uses 0.7).
 ///
-/// C: `tropmodel`, `src/rtkcmn.c:3778`. The result is 0.0 when the height is below
-/// -100 m or above 10000 m, or the elevation is not above 0 (`elevation <= 0.0`).
-/// A height between -100 m and 0 m is treated as 0 m in the atmosphere.
+/// The result is 0.0 when the height is below -100 m or above 10000 m, or the
+/// elevation is not above 0 (`elevation <= 0.0`). A height between -100 m and 0 m is
+/// treated as 0 m in the atmosphere.
 ///
 /// Input that is not finite: a height of `+inf` or `-inf` gives 0 (guard). An
 /// elevation of `-inf` gives 0. A height of NaN, an elevation of NaN or `+inf`, a
 /// latitude that is not finite and a humidity of NaN give NaN (the comparisons with
-/// NaN are false as in C). The function does not panic.
+/// NaN are false). The function does not panic.
 pub fn saastamoinen_delay(pos: &Geodetic, elevation: f64, humidity: f64) -> f64 {
     let pos = pos.as_array();
     if pos[2] < TROP_MIN_HEIGHT || TROP_MAX_HEIGHT < pos[2] || elevation <= 0.0 {
@@ -395,10 +383,9 @@ pub fn saastamoinen_delay(pos: &Geodetic, elevation: f64, humidity: f64) -> f64 
     trph + trpw
 }
 
-/// Interpolates a row of the NMF table in latitude (deg, not negative). C: `interpc`,
-/// `src/rtkcmn.c:3802-3807`.
+/// Interpolates a row of the NMF table in latitude (deg, not negative).
 fn interpc(coef: &[f64; 5], lat: f64) -> f64 {
-    // C: `(int)(lat/15.0)`; the cast truncates toward zero
+    // the cast truncates toward zero
     let i = (lat / NMF_LAT_STEP) as i32;
     if i < 1 {
         return coef[0];
@@ -411,8 +398,7 @@ fn interpc(coef: &[f64; 5], lat: f64) -> f64 {
     coef[k - 1] * (1.0 - lat / NMF_LAT_STEP + fi) + coef[k] * (lat / NMF_LAT_STEP - fi)
 }
 
-/// Continued fraction form of the Niell mapping function. C: `mapf`,
-/// `src/rtkcmn.c:3808-3812`.
+/// Continued fraction form of the Niell mapping function.
 fn mapf(el: f64, a: f64, b: f64, c: f64) -> f64 {
     let sinel = math::sin(el);
     (1.0 + a / (1.0 + b / (1.0 + c))) / (sinel + (a / (sinel + b / (sinel + c))))
@@ -424,17 +410,14 @@ fn mapf(el: f64, a: f64, b: f64, c: f64) -> f64 {
 /// `pos` is the receiver position `[lat (rad), lon (rad), h (m)]` (h is the ellipsoidal
 /// height) and `elevation` the elevation (rad).
 ///
-/// C: `tropmapf`, `src/rtkcmn.c:3871-3900`, built without `IERS_MODEL`, so it calls
-/// `nmf` (`src/rtkcmn.c:3813-3856`). Both values are 0.0 when the height is below
-/// -1000 m or above 20000 m (`src/rtkcmn.c:3881-3884`) and when the elevation is not
-/// above 0 (`src/rtkcmn.c:3836-3839`). The time gives the season through
-/// [`Time::day_of_year`]. The dry value has the height correction with the ellipsoidal
-/// height, as C does (`src/rtkcmn.c:3850-3855`).
+/// Both values are 0.0 when the height is below -1000 m or above 20000 m and when the
+/// elevation is not above 0. The time gives the season through [`Time::day_of_year`].
+/// The dry value has the height correction with the ellipsoidal height, as in
+/// RTKLIB-EX.
 ///
 /// Input that is not finite: a height of `+inf` or `-inf` gives `(0.0, 0.0)` (guard). A
-/// NaN height gives a NaN dry value (the height correction) and a finite wet value
-/// (`src/rtkcmn.c:3853`); an elevation of NaN or `+inf` gives NaN for both values. The
-/// function does not panic.
+/// NaN height gives a NaN dry value (the height correction) and a finite wet value; an
+/// elevation of NaN or `+inf` gives NaN for both values. The function does not panic.
 pub fn niell_mapping(time: Time, pos: &Geodetic, elevation: f64) -> (f64, f64) {
     let pos = pos.as_array();
     if pos[2] < NMF_MIN_HEIGHT || NMF_MAX_HEIGHT < pos[2] {
@@ -444,7 +427,7 @@ pub fn niell_mapping(time: Time, pos: &Geodetic, elevation: f64) -> (f64, f64) {
         return (0.0, 0.0);
     }
     let lat = pos[0] * R2D;
-    // year from doy 28, added half a year for southern latitudes
+    // year from day of year 28, added half a year for southern latitudes
     let y = (time.day_of_year() - NMF_DOY_OFFSET) / NMF_DAYS_PER_YEAR
         + if lat < 0.0 { NMF_SOUTH_SHIFT } else { 0.0 };
     let cosy = math::cos(2.0 * PI * y);
@@ -472,21 +455,21 @@ pub fn niell_mapping(time: Time, pos: &Geodetic, elevation: f64) -> (f64, f64) {
 }
 
 /// Ionosphere mapping function of the single layer model: the factor from the vertical
-/// to the slant ionosphere delay. C: `ionmapf`, `src/rtkcmn.c:3722-3726`.
+/// to the slant ionosphere delay.
 ///
 /// `pos` is the receiver position `[latitude (rad), longitude (rad), height (m)]` and
 /// `elevation` the elevation of the satellite (rad). At the height `HION` or above the
-/// factor is 1.0 (3724); else `1.0/cos(asin((RE_WGS84+h)/(RE_WGS84+HION)*sin(PI/2.0-el)))`
-/// in this order (3725). Input that is not finite: a height of `+inf` gives 1.0 for any
-/// elevation (guard, 3724). A height of NaN (the comparison with NaN is false, as in C) or
-/// `-inf`, or, below `HION`, an elevation of NaN, `+inf` or `-inf`, gives NaN. The function
-/// does not panic.
+/// factor is 1.0; else `1.0/cos(asin((RE_WGS84+h)/(RE_WGS84+HION)*sin(PI/2.0-el)))` in
+/// this order. Input that is not finite: a height of `+inf` gives 1.0 for any elevation
+/// (guard). A height of NaN (the comparison with NaN is false) or `-inf`, or, below
+/// `HION`, an elevation of NaN, `+inf` or `-inf`, gives NaN. The function does not
+/// panic.
 pub fn ionospheric_mapping(pos: &Geodetic, elevation: f64) -> f64 {
     let pos = pos.as_array();
     if pos[2] >= HION {
-        return 1.0; // 3724
+        return 1.0;
     }
-    // 3725; `FRAC_PI_2` has the bits of `PI/2.0` (a division by 2 is exact)
+    // `FRAC_PI_2` has the bits of `PI/2.0` (a division by 2 is exact)
     1.0 / math::cos(math::asin(
         (RE_WGS84 + pos[2]) / (RE_WGS84 + HION) * math::sin(FRAC_PI_2 - elevation),
     ))
@@ -499,45 +482,46 @@ mod tests {
     use crate::time::CalendarFields;
     use core::f64::consts::PI;
 
-    /// C: `D2R`, `src/rtklib.h:87`.
+    /// Degrees to radians.
     const D2R: f64 = PI / 180.0;
 
-    // Source of the expected values: reference/RTKLIB-EX/test/utest/t_atmos.c,
-    // function and line numbers in the comments.
+    // Source of the expected values: RTKLIB-EX unit test `t_atmos.c` for the `utest`
+    // tests; the other tests take their rules from the RTKLIB-EX source (read), unless
+    // their doc names another source (derived by hand, or a rule of this crate).
 
-    /// `epoch2time` of a valid calendar time.
+    /// Time of a valid calendar date and time.
     fn cal(ep: [f64; 6]) -> Time {
         Time::from_calendar(CalendarFields::from_raw(ep)).unwrap()
     }
 
-    /// t_atmos.c:9-58 utest1, `ionmodel`: 9 values, tolerance 1e-8.
+    /// `utest1` of `t_atmos.c`, the Klobuchar delay: 9 values, tolerance 1e-8.
     #[test]
     fn utest1_klobuchar_delay() {
-        let t1 = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]); // line 11
-        let t2 = cal([2007.0, 1.0, 16.0, 13.0, 0.0, 0.0]); // line 12
-        let t3 = cal([2007.0, 1.0, 16.0, 22.0, 0.0, 0.0]); // line 13
-        // lines 14-19: ion1 and ion2 hold the same eight values
+        let t1 = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
+        let t2 = cal([2007.0, 1.0, 16.0, 13.0, 0.0, 0.0]);
+        let t3 = cal([2007.0, 1.0, 16.0, 22.0, 0.0, 0.0]);
+        // the upstream test has two parameter sets with the same eight values
         let ion = Klobuchar {
             alpha: [0.2E-7, -0.8e-8, -0.5e-7, 0.1e-6],
             beta: [0.2E+6, 0.2e+6, -0.1e+6, -0.1e+7],
         };
-        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]); // line 20
-        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]); // line 21
-        let pos3 = Geodetic::from_raw([10.0 * D2R, 30.0 * D2R, 0.0]); // line 22
-        let azel1 = (60.0 * D2R, 75.0 * D2R); // line 23
-        let azel2 = (190.0 * D2R, 3.0 * D2R); // line 24
-        let azel3 = (350.0 * D2R, 60.0 * D2R); // line 25
-        let azel4 = (0.0 * D2R, 90.0 * D2R); // line 26
+        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]);
+        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]);
+        let pos3 = Geodetic::from_raw([10.0 * D2R, 30.0 * D2R, 0.0]);
+        let azel1 = (60.0 * D2R, 75.0 * D2R);
+        let azel2 = (190.0 * D2R, 3.0 * D2R);
+        let azel3 = (350.0 * D2R, 60.0 * D2R);
+        let azel4 = (0.0 * D2R, 90.0 * D2R);
         let cases = [
-            (t1, pos1, azel1, 6.73590532099438), // line 30
-            (t1, pos2, azel1, 3.56895382197387), // line 33
-            (t1, pos3, azel1, 3.80716435655161), // line 36
-            (t2, pos1, azel1, 5.21796954585452), // line 39
-            (t3, pos1, azel1, 5.90190539264777), // line 42
-            (t1, pos1, azel2, 21.6345415123632), // line 45
-            (t1, pos1, azel3, 7.33844278822561), // line 48
-            (t1, pos1, azel4, 6.58339711400694), // line 51
-            (t1, pos1, azel1, 6.73590532099438), // line 54, ion2
+            (t1, pos1, azel1, 6.73590532099438),
+            (t1, pos2, azel1, 3.56895382197387),
+            (t1, pos3, azel1, 3.80716435655161),
+            (t2, pos1, azel1, 5.21796954585452),
+            (t3, pos1, azel1, 5.90190539264777),
+            (t1, pos1, azel2, 21.6345415123632),
+            (t1, pos1, azel3, 7.33844278822561),
+            (t1, pos1, azel4, 6.58339711400694),
+            (t1, pos1, azel1, 6.73590532099438),
         ];
         for (i, (t, pos, azel, want)) in cases.into_iter().enumerate() {
             let d = klobuchar_delay(t, Some(&ion), &pos, azel.0, azel.1);
@@ -545,23 +529,23 @@ mod tests {
         }
     }
 
-    /// t_atmos.c:65-96 utest3, `tropmodel`: 6 values, tolerance 1e-8.
+    /// `utest3` of `t_atmos.c`, the Saastamoinen delay: 6 values, tolerance 1e-8.
     #[test]
     fn utest3_saastamoinen_delay() {
-        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]); // line 68
-        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]); // line 69
-        let pos3 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 100000.0]); // line 70
-        let pos4 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, -200.0]); // line 71
-        let el1 = 75.0 * D2R; // line 72
-        let el2 = 3.0 * D2R; // line 73
-        let el3 = -10.0 * D2R; // line 74
+        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]);
+        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]);
+        let pos3 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 100000.0]);
+        let pos4 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, -200.0]);
+        let el1 = 75.0 * D2R;
+        let el2 = 3.0 * D2R;
+        let el3 = -10.0 * D2R;
         let cases = [
-            (pos1, el1, 0.5, 2.44799870144088), // line 77
-            (pos1, el2, 0.5, 45.1808916506163), // line 80
-            (pos2, el1, 0.5, 2.17295817298152), // line 83
-            (pos1, el3, 0.0, 0.0),              // line 86
-            (pos3, el1, 0.0, 0.0),              // line 89
-            (pos4, el1, 0.0, 0.0),              // line 92
+            (pos1, el1, 0.5, 2.44799870144088),
+            (pos1, el2, 0.5, 45.1808916506163),
+            (pos2, el1, 0.5, 2.17295817298152),
+            (pos1, el3, 0.0, 0.0),
+            (pos3, el1, 0.0, 0.0),
+            (pos4, el1, 0.0, 0.0),
         ];
         for (i, (pos, el, humi, want)) in cases.into_iter().enumerate() {
             let d = saastamoinen_delay(&pos, el, humi);
@@ -576,8 +560,8 @@ mod tests {
         }
     }
 
-    /// C (`src/rtkcmn.c:3685`): elevation 0 or height -2000 m gives 0; the limits are
-    /// `height < -1000` and `elevation <= 0`.
+    /// Elevation 0 or height -2000 m gives 0; the limits are `height < -1000` and
+    /// `elevation <= 0`. Source: RTKLIB-EX source, read.
     #[test]
     fn klobuchar_guards() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -596,7 +580,7 @@ mod tests {
             ),
             0.0
         );
-        // -1000 m is still valid (the C test is `< -1E3`)
+        // -1000 m is still valid
         assert!(
             klobuchar_delay(
                 t,
@@ -609,8 +593,8 @@ mod tests {
         assert!(klobuchar_delay(t, Some(&ion), &pos, 1.0, 1e-9) > 1.0);
     }
 
-    /// C (`src/rtkcmn.c:3678-3686`): `None` and all-zero parameters both select the
-    /// default set, and the default set is the one of the C code.
+    /// `None` and all-zero parameters both select the default set, and the default set is
+    /// the one of RTKLIB-EX. Source: RTKLIB-EX source, read.
     #[test]
     fn klobuchar_default_parameters() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -628,7 +612,6 @@ mod tests {
         assert_eq!(none, zeros);
         // the default differs from the sample set
         assert_ne!(none, klobuchar_delay(t, Some(&sample_ion()), &pos, az, el));
-        // C: `src/rtkcmn.c:3678-3681`
         assert_eq!(
             Klobuchar::DEFAULT.alpha,
             [0.1118E-07, -0.7451E-08, -0.5961E-07, 0.1192E-06]
@@ -639,10 +622,9 @@ mod tests {
         );
     }
 
-    /// Derived: with negative alpha the amplitude is clamped to 0 (C: `3710`), so the
-    /// delay is the night value `CLIGHT * 5E-9` times the slant factor
-    /// `1 + 16 * (0.53 - el/PI)^3` (C: `3705`). At 90 degrees the factor is
-    /// `1 + 16 * 0.03^3`.
+    /// Derived: with negative alpha the amplitude is clamped to 0, so the delay is the
+    /// night value `CLIGHT * 5E-9` times the slant factor `1 + 16 * (0.53 - el/PI)^3`. At
+    /// 90 degrees the factor is `1 + 16 * 0.03^3`. Source: derived by hand.
     #[test]
     fn klobuchar_negative_amplitude_is_clamped() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -656,7 +638,7 @@ mod tests {
         assert!((d - want).abs() < 1e-12, "{d} vs {want}");
     }
 
-    /// Bad input must not panic.
+    /// Bad input must not panic. Source: the documented behaviour of this crate.
     #[test]
     fn not_finite_input_does_not_panic() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -682,7 +664,7 @@ mod tests {
         let k = |p: Option<&Klobuchar>, pos: &Geodetic, az: f64, el: f64| {
             klobuchar_delay(t, p, pos, az, el)
         };
-        // night value `CLIGHT * f * 5E-9` for el = 1 rad (C: `src/rtkcmn.c:3705`, `3714`)
+        // night value `CLIGHT * f * 5E-9` for el = 1 rad
         let night = CLIGHT * (1.0 + 16.0 * (0.53 - 1.0 / PI).powi(3)) * 5e-9;
         let normal = k(Some(&ion), &pos, 1.0, 1.0);
         assert!(normal != night && normal.is_finite());
@@ -743,9 +725,9 @@ mod tests {
         assert!(s(&pos, 1.0, nan).is_nan());
     }
 
-    /// The period floor (C: `src/rtkcmn.c:3711`): a period below 72000 s is raised to
-    /// 72000 s. The alpha values are not zero, so the default set is not used (the
-    /// default is chosen only when all eight values are 0, C: `3686`).
+    /// The period floor: a period below 72000 s is raised to 72000 s. The alpha values
+    /// are not zero, so the default set is not used (the default is chosen only when
+    /// all eight values are 0). Source: RTKLIB-EX source, read.
     #[test]
     fn klobuchar_period_floor() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -772,8 +754,8 @@ mod tests {
         );
     }
 
-    /// C (`src/rtkcmn.c:3785`): 0 for height -101 m, 10001 m and elevation 0. The
-    /// limits are `height < -100`, `height > 1E4`, `elevation <= 0`.
+    /// 0 for height -101 m, 10001 m and elevation 0. The limits are `height < -100`,
+    /// `height > 1E4`, `elevation <= 0`. Source: RTKLIB-EX source, read.
     #[test]
     fn saastamoinen_guards() {
         let lat_lon = [35.0 * D2R, 140.0 * D2R];
@@ -789,8 +771,8 @@ mod tests {
         assert!(at(10000.0, el) > 0.1);
     }
 
-    /// Derived selection rule (C: `src/rtkcmn.c:3788`): a height between -100 and 0 m
-    /// is treated as 0 m in the atmosphere, so the delay equals the one at 0 m.
+    /// Derived selection rule: a height between -100 and 0 m is treated as 0 m in the
+    /// atmosphere, so the delay equals the one at 0 m. Source: RTKLIB-EX source, read.
     #[test]
     fn saastamoinen_negative_height_uses_sea_level() {
         let el = 30.0 * D2R;
@@ -799,27 +781,27 @@ mod tests {
         assert_ne!(at(50.0), at(0.0));
     }
 
-    /// t_atmos.c:97-141 utest4, `tropmapf`: seven cases with both values, tolerance
-    /// 1e-8 (lines 110-136; the NULL case of lines 138-139 gives the same dry value).
+    /// `utest4` of `t_atmos.c`, the Niell mapping: seven cases with both values,
+    /// tolerance 1e-8 (the upstream case with no wet output gives the same dry value).
     #[test]
     fn utest4_niell_mapping() {
-        let t1 = cal([2007.0, 1.0, 16.0, 6.0, 0.0, 0.0]); // lines 100, 108
-        let t2 = cal([2030.0, 12.0, 31.0, 23.0, 59.0, 59.0]); // lines 100, 108
-        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]); // line 101
-        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]); // line 102
-        let pos3 = Geodetic::from_raw([10.0 * D2R, 30.0 * D2R, 0.0]); // line 103
-        let el1 = 75.0 * D2R; // line 104
-        let el2 = 3.0 * D2R; // line 105
-        let el3 = 60.0 * D2R; // line 106
-        let el4 = 90.0 * D2R; // line 107
+        let t1 = cal([2007.0, 1.0, 16.0, 6.0, 0.0, 0.0]);
+        let t2 = cal([2030.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
+        let pos1 = Geodetic::from_raw([35.0 * D2R, 140.0 * D2R, 100.0]);
+        let pos2 = Geodetic::from_raw([-80.0 * D2R, -170.0 * D2R, 1000.0]);
+        let pos3 = Geodetic::from_raw([10.0 * D2R, 30.0 * D2R, 0.0]);
+        let el1 = 75.0 * D2R;
+        let el2 = 3.0 * D2R;
+        let el3 = 60.0 * D2R;
+        let el4 = 90.0 * D2R;
         let cases = [
-            (t1, pos1, el1, 1.035184526466435, 1.035233787448654), // lines 110-112
-            (t1, pos1, el2, 14.6432717117482, 16.455045694559484), // lines 114-116
-            (t1, pos1, el3, 1.154226397147367, 1.15448112613961),  // lines 118-120
-            (t1, pos1, el4, 1.000000000000000, 1.000000000000000), // lines 122-124
-            (t2, pos1, el1, 1.035184415128022, 1.035233787448654), // lines 126-128
-            (t1, pos2, el1, 1.035186155749051, 1.035230548304367), // lines 130-132
-            (t1, pos3, el1, 1.035181919429758, 1.03523320031821),  // lines 134-136
+            (t1, pos1, el1, 1.035184526466435, 1.035233787448654),
+            (t1, pos1, el2, 14.6432717117482, 16.455045694559484),
+            (t1, pos1, el3, 1.154226397147367, 1.15448112613961),
+            (t1, pos1, el4, 1.000000000000000, 1.000000000000000),
+            (t2, pos1, el1, 1.035184415128022, 1.035233787448654),
+            (t1, pos2, el1, 1.035186155749051, 1.035230548304367),
+            (t1, pos3, el1, 1.035181919429758, 1.03523320031821),
         ];
         for (i, (t, pos, el, dry, wet)) in cases.into_iter().enumerate() {
             let (d, w) = niell_mapping(t, &pos, el);
@@ -828,9 +810,9 @@ mod tests {
         }
     }
 
-    /// `tropmapf`: height above 20000 m (`src/rtkcmn.c:3881-3884`) and elevation 0
-    /// (`src/rtkcmn.c:3836-3839`) give 0 for both. The height 20000 m and a small
-    /// positive elevation still give values.
+    /// The Niell mapping: height above 20000 m and elevation 0 give 0 for both. The
+    /// height 20000 m and a small positive elevation still give values.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn niell_mapping_zero_cases() {
         let t = cal([2007.0, 1.0, 16.0, 6.0, 0.0, 0.0]);
@@ -856,8 +838,8 @@ mod tests {
         );
     }
 
-    /// C 3724: at the height `HION` and above the factor is exactly 1.0, for any
-    /// elevation.
+    /// At the height `HION` and above the factor is exactly 1.0, for any elevation.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn ionospheric_mapping_is_one_at_and_above_the_ionosphere_height() {
         for height in [HION, HION + 1000.0] {
@@ -868,8 +850,8 @@ mod tests {
         }
     }
 
-    /// C 3725: at the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is
-    /// 1.0.
+    /// At the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is 1.0. Source:
+    /// derived by hand.
     #[test]
     fn ionospheric_mapping_is_one_at_the_zenith() {
         for height in [0.0, 100.0] {
@@ -878,9 +860,10 @@ mod tests {
         }
     }
 
-    /// C 3725 in a second form: `sin(PI/2-el) = cos(el)` and
+    /// The formula in a second form: `sin(PI/2-el) = cos(el)` and
     /// `cos(asin(s)) = sqrt(1-s^2)` give `1.0 / sqrt(1.0 - (r * cos(el))^2)` with
     /// `r = (RE_WGS84 + h) / (RE_WGS84 + HION)`. This proves the formula, not the bits.
+    /// Source: derived by hand.
     #[test]
     fn ionospheric_mapping_follows_the_single_layer_formula() {
         for (height, elevation) in [
@@ -901,9 +884,10 @@ mod tests {
         }
     }
 
-    /// `ionmapf` with input that is not finite, as the rustdoc says: the guard of
-    /// `src/rtkcmn.c:3724` gives 1.0 for a height of `+inf` and any elevation; a NaN or
-    /// `-inf` height, and below `HION` an elevation that is NaN or infinite, give NaN.
+    /// The ionosphere mapping with input that is not finite, as the rustdoc says: the
+    /// guard gives 1.0 for a height of `+inf` and any elevation; a NaN or `-inf`
+    /// height, and below `HION` an elevation that is NaN or infinite, give NaN.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn ionospheric_mapping_with_input_that_is_not_finite() {
         let pos = |height: f64| Geodetic::from_raw([35.0 * D2R, 135.0 * D2R, height]);

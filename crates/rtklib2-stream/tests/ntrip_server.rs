@@ -38,6 +38,10 @@ fn wait(mut done: impl FnMut() -> bool) {
     }
 }
 
+// Checks the public construction and the factory of this crate: expected values follow
+// the documentation of the items, not RTKLIB-EX. Known difference KD-NC8 of
+// `rtklib2_stream::ntrip`: the state `Waiting` right after the open differs; RTKLIB-EX
+// has the state 0 until the first call makes a socket.
 #[test]
 fn ntrips_external_construction_and_factory() {
     fn send<T: Send>(_: &T) {}
@@ -94,6 +98,9 @@ fn ntrips_request_equals_c() {
     }
 }
 
+// Bytes written before `OK` are lost; the tail of the answer after `OK` and later
+// return bytes reach `read` in order, also after writes. The values are those of
+// RTKLIB-EX (source, read).
 #[test]
 fn ntrips_answer_tail_payload_and_write_side_probe_preserves_return_data() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -132,6 +139,8 @@ fn ntrips_answer_tail_payload_and_write_side_probe_preserves_return_data() {
     ));
 }
 
+// Checks known differences KD-NS1 (a refusal) and KD-NS4 (a write of 0 bytes sees the
+// close of the caster) of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrips_refusal_and_native_close_reconnect() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

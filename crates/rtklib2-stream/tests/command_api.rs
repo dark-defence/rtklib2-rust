@@ -135,6 +135,9 @@ fn start(mut config: ServerConfig, plan: CommandFile) -> (StreamServer, Arc<Memo
     (server, input_memory, output_memory)
 }
 
+// The bytes are the stored output of RTKLIB-EX. The count `command_bytes_written`
+// is known difference KD-NR1 of the module documentation of
+// `rtklib2_stream::server`: rule of rtklib2.
 #[test]
 fn command_lifecycle_matches_c_bytes() {
     for (name, text, expected) in CASES {
@@ -168,6 +171,8 @@ fn command_sender_matches_same_c_artifacts() {
     }
 }
 
+// Stop commands run once: at the drop, or from a valid override; an invalid
+// override sends none and gives an error.
 #[test]
 fn command_default_drop_and_fresh_override_send_once() {
     for mode in ["drop", "override", "invalid"] {
@@ -200,6 +205,10 @@ fn command_default_drop_and_fresh_override_send_once() {
     }
 }
 
+// Known difference KD-NR1 of the module documentation of `rtklib2_stream::server`:
+// command bytes count in `command_bytes_written`, apart from `bytes_written`;
+// RTKLIB-EX counts them with the data. Rule of rtklib2. The periodic command is
+// sent at phase 0, as in RTKLIB-EX (source, read).
 #[test]
 fn command_periodic_through_public_caller_opened_streams() {
     let mut plan = CommandFile::default();
@@ -221,6 +230,8 @@ fn command_periodic_through_public_caller_opened_streams() {
     assert_eq!(status.streams[1].bytes_written, PAYLOAD.len() as u64);
 }
 
+// Known difference KD-SV4 of the module documentation of `rtklib2_stream::server`:
+// the serial stop reads are the rule of rtklib2.
 #[test]
 fn serial_stop_read_public_capability_and_configured_flow_control() {
     for (input_path, capable, waiting) in [

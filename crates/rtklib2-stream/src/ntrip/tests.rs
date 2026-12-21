@@ -32,6 +32,8 @@ fn bad_proxy_text_is_an_error_at_open() {
     }
 }
 
+// Known difference KD-N5 of the module documentation of `rtklib2_formats::ntrip`:
+// rule of rtklib2.
 #[test]
 fn request_text_with_a_line_end_is_an_error_at_open() {
     let result = NtripClientStream::new(&path("caster.example", "A\r\nB"), &with_proxy(""));
@@ -40,7 +42,7 @@ fn request_text_with_a_line_end_is_an_error_at_open() {
 
 #[test]
 fn proxy_gives_the_full_url_with_the_default_port() {
-    // C `openntrip`: `http://`, the caster address, port 2101 if none (1789-1796).
+    // RTKLIB-EX source, read: `http://`, the caster address, port 2101 if none.
     let options = with_proxy("127.0.0.1:3128");
     let stream = NtripClientStream::new(&path("caster.example", "MNT"), &options).unwrap();
     let text = String::from_utf8(stream.core.request).unwrap();
@@ -58,9 +60,11 @@ fn empty_proxy_text_is_no_proxy() {
 
 #[test]
 fn full_answer_buffer_ends_the_answer() {
-    // C ends the answer as `response overflow` (lines 1724-1730; KD-NC9 of
-    // `crate::ntrip`). The buffer is set full by hand: the answer judge ends a full
-    // answer first.
+    // The answer ends as `response overflow` here; RTKLIB-EX never reaches that text
+    // (KD-NC9 of `crate::ntrip`). The buffer is set full by hand: the answer judge
+    // ends a full answer first. The state `Waiting` at the end is known difference
+    // KD-TC8 of `crate::tcp`: RTKLIB-EX has the state 0 after a disconnect until a
+    // later call makes a socket.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut caster = path("127.0.0.1", "MNT");
@@ -202,8 +206,8 @@ fn io_error_of<T: std::fmt::Debug>(result: Result<T, Error>) -> (ErrorKind, Stri
 /// Time of the whole call in the tests of the read loops.
 const CALL_TIME: Duration = Duration::from_millis(100);
 
-/// The answer line of a source table (C `NTRIP_RSP_SRCTBL`, `src/stream.c` line
-/// 115). The tests of the table read give it no header lines.
+/// The answer line of a source table (the text of RTKLIB-EX). The tests of the table
+/// read give it no header lines.
 const TABLE_ANSWER: &[u8] = b"SOURCETABLE 200 OK\r\n";
 
 // Rule of the `read_before` doc: no time left gives `TimedOut` with the given text,
@@ -273,6 +277,7 @@ fn read_before_maps_read_results() {
 // Parts of an answer that never completes come at 30, 60 and 90 ms. Each read waits
 // the time left, and the call ends at the deadline. A fresh wait of the whole call
 // time for each read would end at 190 ms.
+// Checks known difference KD-NC1 of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn answer_wait_has_one_deadline_for_all_reads() {
     let start = Instant::now();
@@ -294,6 +299,7 @@ fn answer_wait_has_one_deadline_for_all_reads() {
 // One deadline for the answer and the whole table (doc of `source_table`): the
 // answer took 40 ms of the call. Table lines come at 60 and 80 ms, and the line
 // `ENDSOURCETABLE` never comes.
+// Checks known difference KD-NC3 of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn table_read_keeps_the_deadline_of_the_call() {
     let start = Instant::now();
@@ -312,8 +318,8 @@ fn table_read_keeps_the_deadline_of_the_call() {
     assert!(received.ends_with(b"STR;A\r\nSTR;B\r\n"));
 }
 
-// The read ends at the line `ENDSOURCETABLE` (C `NTRIP_RSP_TBLEND`, `src/stream.c`
-// line 116), also when the line comes in two parts, and reads no more.
+// The read ends at the line `ENDSOURCETABLE` (the text of RTKLIB-EX), also when the
+// line comes in two parts, and reads no more.
 #[test]
 fn table_read_ends_at_the_end_line_in_two_parts() {
     let start = Instant::now();
@@ -334,7 +340,9 @@ fn table_read_ends_at_the_end_line_in_two_parts() {
 }
 
 // Doc of `source_table`: answer, headers and table count toward `MAX_SOURCE_TABLE`.
-// No end line at that limit gives `InvalidData`, with no read of EOF or extra bytes.
+// No end line at that limit gives `InvalidData`, with no read of EOF or extra bytes:
+// known difference KD-NC3 of the module documentation of `crate::ntrip`, rule of
+// rtklib2.
 #[test]
 fn table_read_stops_at_the_limit_and_reads_no_more() {
     let start = Instant::now();

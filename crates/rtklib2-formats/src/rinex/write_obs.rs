@@ -1,51 +1,47 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! RINEX observation writer: header and epoch records, text of C.
+//! RINEX observation writer: header and epoch records, in the text form of RTKLIB-EX.
 //!
-//! Port of `outrnxobsh` (header, `src/rinex.c:2280-2355`) and `outrnxobsb` (epoch,
-//! `src/rinex.c:2472-2594`) with their helpers. Text goes into `core::fmt::Write`; no
-//! file, no clock. Versions 2.10, 2.11, 2.12, 3.00 to 3.05.
+//! Text goes into `core::fmt::Write`; no file, no clock. Versions 2.10, 2.11, 2.12, 3.00
+//! to 3.05.
 //!
-//! Version 2 mask rule (`src/rinex.c:2497-2501`, `2529-2531`): satellite filter uses GPS
-//! mask and GPS type list for every system; field write uses mask of satellite system.
+//! Version 2 mask rule: the satellite filter uses the GPS mask and the GPS type list for
+//! every system; the field write uses the mask of the satellite system.
 //!
 //! [`Error::TextWrite`]: sink failed. Text written before failure stays in `out`.
 //!
 //! # Known differences from C
 //!
-//! * KD-O1: text field cut and padded by chars; C counts bytes (`%-20.20s`). Same for
-//!   ASCII.
+//! * KD-O1: text field cut and padded by chars; RTKLIB-EX counts bytes. Same for ASCII.
 //! * KD-O2: version outside 2.10 to 2.12 and 3.00 to 3.05 gives
-//!   [`Error::UnsupportedVersion`]. C writes any number.
+//!   [`Error::UnsupportedVersion`]. RTKLIB-EX writes any number.
 //! * KD-O3: type lists that do not fit the version give [`Error::ObsTypes`]: a version 3
 //!   list in a header of version 2, a version 2 list in a header of version 3, or a
-//!   version 2 name with second char `A` to `D` in a header before 2.12. C writes one list
-//!   for version 2 (`src/rinex.c:2099-2104`) and any text; a name `A` to `D` fits no
-//!   signal before 2.12 (`rnxver>=212`, `src/rinex.c:2407-2420`), so C writes its column
-//!   blank. A type is an [`ObservationType`] or [`ObservationTypeV2`] value; a text that
-//!   is no such type gives [`Error::ObservationType`] when it is parsed. C writes any
-//!   text, and for a kind letter other than `C`, `P`, `L`, `D`, `S` it writes no field
-//!   (`src/rinex.c:2553-2570`), so the later fields of the line move.
-//! * KD-O4: phase shift of every type is 0 (header has no field for it). C takes
-//!   `opt->shift`; `convbin` never sets `phshift`, so `setopt_phshift` does not run
-//!   (`src/convrnx.c:851-853`). Record shift `dL` is 0 too (`src/rinex.c:2550`).
-//! * KD-O5: strength digit always blank. C writes it from `Pstd` and `Lstd`
-//!   (`src/rinex.c:2557-2565`); [`SignalObs`] has no deviation field.
-//! * KD-O7: no limit of 100 comments (`MAXCOMMENT`, `src/rtklib.h:282`), none of 64 chars
-//!   per comment before cut to 60.
-//! * KD-O8: NaN value prints `NaN`; C `printf` prints `nan` (or `-nan` on some systems).
-//!   Same rule as `.pos` writer (`crate::pos`). Infinite observation value is NaN after
-//!   modulo (C `fmod(obs,1e9)`, `src/rinex.c:2363`), so prints `NaN` too. Infinite
-//!   GLONASS bias (`%8.3f`, `src/rinex.c:2219`): `inf` or `-inf` in both. C path has no
-//!   NaN test: RXM-RAWX takes `prMes`, `cpMes`, `doMes` as sent
-//!   (`src/rcv/ublox.c:444-446`); sets `prMes` to 0 only by `trkStat`, `cpMes` only by
-//!   `trkStat`, `cpMes` -0.5 and `cpStdev` (`src/rcv/ublox.c:456-457`); `convobs` passes
-//!   them on (`src/convrnx.c:1038-1098`); `outrnxobsb` writes them (`src/rinex.c:2559`,
-//!   `src/rinex.c:2565`, `src/rinex.c:2568`).
+//!   version 2 name with second char `A` to `D` in a header before 2.12. RTKLIB-EX writes
+//!   one list for version 2 and any text; a name `A` to `D` fits no signal before 2.12, so
+//!   RTKLIB-EX writes its column blank. A type is an [`ObservationType`] or
+//!   [`ObservationTypeV2`] value; a text that is no such type gives
+//!   [`Error::ObservationType`] when it is parsed. RTKLIB-EX writes any text, and for a
+//!   kind letter other than `C`, `P`, `L`, `D`, `S` it writes no field, so the later
+//!   fields of the line move.
+//! * KD-O4: phase shift of every type is 0 (header has no field for it). RTKLIB-EX takes
+//!   the shift from its options; its `convbin` never sets it. Record shift is 0 too.
+//! * KD-O5: strength digit always blank. RTKLIB-EX writes it from the signal deviation;
+//!   [`SignalObs`] has no deviation field.
+//! * KD-O7: no limit of 100 comments, none of 64 chars per comment before cut to 60.
+//! * KD-O8: NaN value prints `NaN`; the C library prints `nan` (or `-nan` on some
+//!   systems). Same rule as `.pos` writer (`crate::pos`). Infinite observation value is
+//!   NaN after the modulo, so prints `NaN` too. Infinite GLONASS bias: `inf` or `-inf` in
+//!   both. RTKLIB-EX has no NaN test: its u-blox RXM-RAWX decoder takes the pseudorange,
+//!   carrier phase and Doppler as sent, sets the pseudorange to 0 only by the tracking
+//!   status, and the carrier phase only by the tracking status, a value of -0.5 and its
+//!   deviation; its converter passes them on and its writer writes them.
 //! * Time text: a second that prints as 60 goes to the next minute, in the epoch line, in
-//!   the time mark line and in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`; C
-//!   prints `60.0000000` (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
-//! * K4: [`Time::to_calendar`] floors, C divides toward zero; differ only before 1970.
+//!   the time mark line and in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`;
+//!   RTKLIB-EX prints `60.0000000` (known difference KD-TX1 of
+//!   [`Time::to_calendar_for_text`]).
+//! * K4: [`Time::to_calendar`] floors, RTKLIB-EX divides toward zero; differ
+//!   only before 1970.
 
 use core::fmt::Write;
 
@@ -67,12 +63,14 @@ use crate::raw::TimeMark;
 // Module `obs` is private to `rinex`; the converter reads the cap through this path.
 pub(crate) use super::obs::MAX_OBS_TYPES;
 
-/// Number of systems of RINEX tables. C: `RNX_NUMSYS`, `src/rtklib.h:148`.
+// Source of the constants down to `MAXOBS`: the system order of the tables and the satellite
+// limit are RTKLIB-EX values.
+
+/// Number of systems of RINEX tables.
 pub(crate) const RNX_NUMSYS: usize = 7;
 
-/// Systems in order of C tables `RNX_SYS_*` (`src/rtklib.h:141-147`, `navsys` at
-/// `src/rinex.c:133-135` and `src/convrnx.c:91-93`). Letters of `System::letter` are C
-/// `syscodes` (`src/rinex.c:137`).
+/// Systems in the order of the RTKLIB-EX tables: GPS, GLONASS, Galileo, QZSS, SBAS, BeiDou,
+/// NavIC.
 pub(crate) const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
     System::Gps,
     System::Glonass,
@@ -83,137 +81,131 @@ pub(crate) const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
     System::Navic,
 ];
 
-/// Index of GPS in `RNX_SYSTEMS`. C: `RNX_SYS_GPS`, `src/rtklib.h:141`. Version 2 has one
-/// type list, GPS list (`src/rinex.c:2099`, `2497`).
+/// Index of GPS in `RNX_SYSTEMS`. Version 2 has one type list, the GPS list.
 const RNX_SYS_GPS: usize = 0;
 
-/// Most satellites of epoch that writer takes. C: `MAXOBS`, `src/rtklib.h:253`, loop
-/// `src/rinex.c:2483`.
+/// Most satellites of epoch that writer takes.
 const MAXOBS: usize = 96;
 
-/// First version with `SYS / PHASE SHIFT`. C: `opt->rnxver>=301`, `src/rinex.c:2347`.
+// Source of the constants down to `PHASE_SHIFT_VALUE_BLANK`: the RINEX standard (versions
+// that add a header line, formats of the type, slot, bias and phase shift lines).
+
+/// First version with `SYS / PHASE SHIFT`.
 const VERSION_PHASE_SHIFT: u16 = 301;
 
 /// First version with `GLONASS SLOT / FRQ #` and `GLONASS COD/PHS/BIS`, and version that
-/// names BeiDou B2 types as B1. C: `opt->rnxver>=302`, `src/rinex.c:2350`; `==302`,
-/// `src/rinex.c:2133`.
+/// names BeiDou B2 types as B1.
 const VERSION_GLONASS_LINES: u16 = 302;
 
-/// Types of version 2 list on one line. C: `i%9==8`, `src/rinex.c:2106`.
+/// Types of version 2 list on one line.
 const V2_TYPES_PER_LINE: usize = 9;
 
-/// Width of version 2 type. C: `%6s`, `src/rinex.c:2104`.
+/// Width of version 2 type.
 const V2_TYPE_WIDTH: usize = 6;
 
-/// Types of version 3 list on one line. C: `j%13==12`, `src/rinex.c:2137`.
+/// Types of version 3 list on one line.
 const V3_TYPES_PER_LINE: usize = 13;
 
-/// Width of version 3 type with its blank. C: `" %3s"`, `src/rinex.c:2135`.
+/// Width of version 3 type with its blank.
 const V3_TYPE_WIDTH: usize = 4;
 
-/// Blanks before continuation of version 3 type list. C: `"      "`, `src/rinex.c:2127`.
+/// Blanks before continuation of version 3 type list.
 const V3_CONTINUATION: &str = "      ";
 
-/// Blanks before continuation of version 2 type list. C: `"      "`, `src/rinex.c:2102`.
+/// Blanks before continuation of version 2 type list.
 const V2_CONTINUATION: &str = "      ";
 
-/// GLONASS slots on one line. C: `(n-1)/8+1`, `k<8`, `src/rinex.c:2204-2206`.
+/// GLONASS slots on one line.
 const GLONASS_SLOTS_PER_LINE: usize = 8;
 
-/// Width of one slot of line `GLONASS SLOT / FRQ #`. C: `" R%02d %2d"`,
-/// `src/rinex.c:2207`.
+/// Width of one slot of line `GLONASS SLOT / FRQ #`.
 const GLONASS_SLOT_WIDTH: usize = 7;
 
-/// Code names of line `GLONASS COD/PHS/BIS`. C: `tobs`, `src/rinex.c:2216`.
+/// Code names of line `GLONASS COD/PHS/BIS`.
 const GLONASS_BIAS_CODES: [&str; 4] = ["C1C", "C1P", "C2C", "C2P"];
 
-/// Width of blank text of line `GLONASS COD/PHS/BIS` without GLONASS. C: `%*s` with 60,
-/// `src/rinex.c:2225`.
+/// Width of blank text of line `GLONASS COD/PHS/BIS` without GLONASS.
 const GLONASS_NO_BIAS_WIDTH: usize = 60;
 
-/// Width of blank before phase shift value of reference code. C: `%54s`,
-/// `src/rinex.c:2173`.
+/// Width of blank before phase shift value of reference code.
 const PHASE_SHIFT_REFERENCE_BLANK: usize = 54;
 
-/// Width of blank after phase shift value. C: `%46s`, `src/rinex.c:2176`.
+/// Width of blank after phase shift value.
 const PHASE_SHIFT_VALUE_BLANK: usize = 46;
 
-/// Phase shift of type (cycles). `convbin` never sets it (`src/convrnx.c:851`), so it is
-/// 0 (KD-O4).
+/// Phase shift of type (cycles). The RTKLIB-EX `convbin` never sets it, so it is 0
+/// (KD-O4).
 const PHASE_SHIFT_NONE: f64 = 0.0;
 
-/// Position or delta of this size or more is written as 0. C: `fabs(...)<1E8`,
-/// `src/rinex.c:2322-2323`.
+/// RTKLIB-EX value: a position or delta of this size or more is written as 0.
 const COORDINATE_LIMIT: f64 = 1e8;
 
-/// System text of time lines. C: `tsys="GPS"`, `src/rinex.c:2283`.
+// Source of the constants down to `FIELD_WIDTH`: the RINEX standard (formats of the epoch
+// line, the time mark line and the observation field), except the time system text, the
+// time mark limit and the time mark text (RTKLIB-EX values).
+
+/// System text of time lines.
 const TIME_SYSTEM: &str = "GPS";
 
-/// Fractional digits of epoch time in epoch line. C: `time2epoch_n(...,7)`,
-/// `src/rinex.c:2481`.
+/// Fractional digits of epoch time in epoch line.
 const EPOCH_DECIMALS: usize = 7;
 
-/// Decimals of the second of the time lines. C: `%010.7f`, `src/rinex.c:2340`, `2344`.
+/// Decimals of the second of the time lines.
 const TIME_LINE_DECIMALS: usize = 7;
 
-/// Satellites on epoch line of version 2. C: `i%12==0`, `src/rinex.c:2516`.
+/// Satellites on epoch line of version 2.
 const V2_SATELLITES_PER_LINE: usize = 12;
 
-/// Fields on one line of record of version 2. C: `j%5==0`, `src/rinex.c:2541`.
+/// Fields on one line of record of version 2.
 const V2_FIELDS_PER_LINE: usize = 5;
 
-/// Blanks before satellites of continuation line of version 2 epoch line. C: `%32s`,
-/// `src/rinex.c:2516`.
+/// Blanks before satellites of continuation line of version 2 epoch line.
 const V2_EPOCH_CONTINUATION: usize = 32;
 
-/// Blanks at end of epoch line of version 3. C: `%21s`, `src/rinex.c:2522`.
+/// Blanks at end of epoch line of version 3.
 const V3_EPOCH_TAIL: usize = 21;
 
-/// Epoch flag of normal epoch. C: `0` in format, `src/rinex.c:2514`, `2522`.
+/// Epoch flag of normal epoch.
 const EPOCH_FLAG_OK: u8 = 0;
 
-/// Epoch flag of a time mark record. C: `5` in format, `src/rinex.c:2454`, `2458`.
+/// Epoch flag of a time mark record.
 const EPOCH_FLAG_EVENT: u8 = 5;
 
-/// A time mark further than this from the epoch time (s) writes no record. C:
-/// `fabs(epdiff)>60`, `src/rinex.c:2445`.
+/// A time mark further than this from the epoch time (s) writes no record.
 const MARK_LIMIT_S: f64 = 60.0;
 
-/// Width of the second in the time mark line. C: `%11.7f`, `src/rinex.c:2454`, `2458`.
+/// Width of the second in the time mark line.
 const MARK_SECOND_WIDTH: usize = 11;
 
-/// Text of the comment line of a mark that is not valid. C: `src/rinex.c:2461`.
+/// Text of the comment line of a mark that is not valid.
 const MARK_NOT_VALID: &str = " Time mark is not valid";
 
-/// Width of satellite id. C: `%-3s`, `src/rinex.c:2517`, `2534`.
+/// Width of satellite id.
 const SATELLITE_ID_WIDTH: usize = 3;
 
-/// Width of observation value. C: `%14.3f`, `src/rinex.c:2363`.
+/// Width of observation value.
 const FIELD_WIDTH: usize = 14;
 
-/// Value of this size or more is written modulo it. C: `fmod(obs,1e9)`,
-/// `src/rinex.c:2363`.
+/// RTKLIB-EX value: a value of this size or more is written modulo it.
 const FIELD_MODULUS: f64 = 1e9;
 
-/// Bits of loss of lock indicator that writer prints. C: `LLI_SLIP|LLI_HALFC|LLI_BOCTRK`
-/// = 0x01, 0x02, 0x04 (`src/rtklib.h:528-530`), `src/rinex.c:2365`.
+/// Bits of loss of lock indicator that writer prints: cycle slip (0x01), half cycle not
+/// resolved (0x02) and BOC tracking of an mBOC signal (0x04). RTKLIB-EX value.
 const LLI_PRINTED: u8 = 0x01 | 0x02 | 0x04;
 
-/// Longest antenna name in `igsanttype`. C: `j<15`, `src/rinex.c:2246`.
+/// Longest antenna name in an IGS antenna type (RTKLIB-EX value).
 const ANTENNA_NAME_WIDTH: usize = 15;
 
-/// Column where radome name starts in `igsanttype`. C: `j=16`, `src/rinex.c:2262`.
+/// Column where radome name starts in an IGS antenna type (RTKLIB-EX value).
 const RADOME_COLUMN: usize = 16;
 
-/// Width of antenna type buffer of `igsanttype`. C: `buff[21]`, `src/rinex.c:2234`.
+/// Width of an IGS antenna type (RTKLIB-EX value).
 const ANTENNA_TYPE_WIDTH: usize = 20;
 
-/// Number taken from PRN of SBAS satellite. C: `prn-100`, `src/rinex.c:195`.
+/// Number taken from PRN of SBAS satellite (RTKLIB-EX value).
 const SBAS_ID_OFFSET: u8 = 100;
 
-// Header labels. C: `src/rinex.c:2308-2345` (`MARKER NAME` to `TIME OF LAST OBS`), `2094`
-// (`# / TYPES OF OBSERV`), `2115` (`SYS / # / OBS TYPES`), `2157` (`SYS / PHASE SHIFT`),
-// `2185` (`GLONASS SLOT / FRQ #`), `2215` (`GLONASS COD/PHS/BIS`).
+// Header labels of the RINEX standard.
 const LABEL_MARKER_NAME: &str = "MARKER NAME";
 const LABEL_MARKER_NUMBER: &str = "MARKER NUMBER";
 const LABEL_MARKER_TYPE: &str = "MARKER TYPE";
@@ -232,20 +224,19 @@ const LABEL_PHASE_SHIFT: &str = "SYS / PHASE SHIFT";
 const LABEL_GLONASS_SLOTS: &str = "GLONASS SLOT / FRQ #";
 const LABEL_GLONASS_BIAS: &str = "GLONASS COD/PHS/BIS";
 
-/// File type text of version line. C: `src/rinex.c:2300`.
+/// File type text of version line (RINEX standard).
 const FILE_TYPE: &str = "OBSERVATION DATA";
 
 /// Width of first text of `MARKER NUMBER`, `MARKER TYPE` and `OBSERVER / AGENCY` and of
-/// each text of receiver and antenna lines. C: `%-20.20s`, `src/rinex.c:2309`, `2312`,
-/// `2314`, `2316`.
+/// each text of receiver and antenna lines (RINEX standard header format).
 const SHORT_FIELD_WIDTH: usize = 20;
 
-/// Width of second text of `MARKER NUMBER`, `MARKER TYPE` and `OBSERVER / AGENCY`. C:
-/// `%-40.40s`, `src/rinex.c:2309`, `2312`, `2314`.
+/// Width of second text of `MARKER NUMBER`, `MARKER TYPE` and `OBSERVER / AGENCY` (RINEX
+/// standard header format).
 const LONG_FIELD_WIDTH: usize = 40;
 
-/// Reference signals of phase shift table, per system in order of `RNX_SYSTEMS`. C:
-/// `ref_code`, `src/rinex.c:2148-2156` (table A23).
+/// Reference signals of phase shift table, per system in order of `RNX_SYSTEMS` (table
+/// A23).
 const PHASE_SHIFT_REFERENCE: [&[Code]; RNX_NUMSYS] = [
     &[Code::L1C, Code::L2P, Code::L5I],
     &[Code::L1C, Code::L4A, Code::L2C, Code::L6A, Code::L3I],
@@ -264,7 +255,7 @@ const PHASE_SHIFT_REFERENCE: [&[Code]; RNX_NUMSYS] = [
     &[Code::L5A, Code::L9A],
 ];
 
-/// Observation types of header, as values of C table `tobs`.
+/// Observation types of header, as values.
 ///
 /// Version 3 has one list for each system ([`ObsTypes::set`]); version 2 has one list
 /// ([`ObsTypes::set_version2`]). Writer gives [`Error::ObsTypes`] when lists do not fit
@@ -314,7 +305,7 @@ impl ObsTypes {
     }
 
     /// List that version uses for table position `index`: version 2 list for every system
-    /// of version 2 (C `m=RNX_SYS_GPS`, `src/rinex.c:2497`, `2530`).
+    /// of version 2.
     fn list(&self, version: u16, index: usize) -> impl Iterator<Item = HeaderType> + '_ {
         let is_v2 = version <= VERSION_2_LAST;
         let list_2: &[ObservationTypeV2] = if is_v2 { &self.version2 } else { &[] };
@@ -342,8 +333,7 @@ impl HeaderType {
         }
     }
 
-    /// Whether signal fills the type. C: `obsindex`, `src/rinex.c:2387-2432`. Version 3:
-    /// code text equal (`2430-2432`).
+    /// Whether signal fills the type. Version 3: code text equal.
     fn matches(self, version: u16, system: System, code: Code) -> bool {
         match self {
             HeaderType::V2(tobs) => matches_version_2(version, system, code, tobs),
@@ -352,8 +342,7 @@ impl HeaderType {
     }
 }
 
-/// Values of RINEX observation header. C: fields of `rnxopt_t` that `outrnxobsh` and
-/// `outrnxobsb` read.
+/// Values of RINEX observation header.
 ///
 /// Build it with [`ObsHeader::new`] and set other fields by assignment. Text is cut to
 /// width of its field (KD-O1).
@@ -370,55 +359,55 @@ impl HeaderType {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObsHeader {
-    /// Version number: 210, 211, 212 or 300 to 305 (`rnxver`).
+    /// Version number: 210, 211, 212 or 300 to 305.
     pub version: u16,
-    /// Program name, 20 chars (`prog`).
+    /// Program name, 20 chars.
     pub program: String,
-    /// Run by, 20 chars (`runby`).
+    /// Run by, 20 chars.
     pub run_by: String,
-    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives C text.
+    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives the text of
+    /// RTKLIB-EX.
     pub date: String,
-    /// Comments, 60 chars each; empty one is not written (`comment`).
+    /// Comments, 60 chars each; empty one is not written.
     pub comments: Vec<String>,
-    /// Marker name, 60 chars (`marker`).
+    /// Marker name, 60 chars.
     pub marker_name: String,
-    /// Marker number, 20 chars (`markerno`).
+    /// Marker number, 20 chars.
     pub marker_number: String,
-    /// Marker type, 20 chars; written from version 3 (`markertype`).
+    /// Marker type, 20 chars; written from version 3.
     pub marker_type: String,
-    /// Observer, 20 chars (`name[0]`).
+    /// Observer, 20 chars.
     pub observer: String,
-    /// Agency, 40 chars (`name[1]`).
+    /// Agency, 40 chars.
     pub agency: String,
-    /// Receiver number, type, version, 20 chars each (`rec`).
+    /// Receiver number, type, version, 20 chars each.
     pub receiver: [String; 3],
-    /// Antenna number and antenna type (`ant[0]`, `ant[1]`); type goes through
-    /// `igsanttype`.
+    /// Antenna number and antenna type; the type is put into the form of an IGS antenna
+    /// type.
     pub antenna: [String; 2],
-    /// Approximate position, ECEF (m); 1E8 or more is written as 0 (`apppos`).
+    /// Approximate position, ECEF (m); 1E8 or more is written as 0.
     pub approx_position: EcefPosition,
-    /// Antenna delta, height, east, north (m); 1E8 or more is written as 0 (`antdel`).
+    /// Antenna delta, height, east, north (m); 1E8 or more is written as 0.
     pub antenna_delta: [f64; 3],
-    /// Systems of file (`navsys`). One system gives its name on version line, else
-    /// `Mixed`. Satellite of another system is not written.
+    /// Systems of file. One system gives its name on version line, else `Mixed`.
+    /// Satellite of another system is not written.
     pub systems: Vec<System>,
-    /// Observation types (`nobs`, `tobs`).
+    /// Observation types.
     pub types: ObsTypes,
-    /// Codes switched off (`mask` with `0`); empty = C default, all on. Version 2: filter
-    /// of satellite uses GPS mask, field uses mask of satellite system (module doc).
+    /// Codes switched off; empty = default, all on. Version 2: filter of satellite uses
+    /// GPS mask, field uses mask of satellite system (module doc).
     pub masked: Vec<(System, Code)>,
-    /// Interval (s); written when above 0 (`tint`).
+    /// Interval (s); written when above 0.
     pub interval: Option<f64>,
-    /// Time of first observation in GPST (`tstart`).
+    /// Time of first observation in GPST.
     pub first: Time,
-    /// Time of last observation in GPST (`tend`).
+    /// Time of last observation in GPST.
     pub last: Time,
-    /// GLONASS slots with their channel numbers (`prn`, `fcn` of `outrnx_glo_fcn`),
-    /// written in order of slot number.
+    /// GLONASS slots with their channel numbers, written in order of slot number.
     pub glonass_slots: Vec<(u8, i32)>,
-    /// GLONASS code phase biases in m for C1C, C1P, C2C, C2P (`glo_cp_bias`).
+    /// GLONASS code phase biases in m for C1C, C1P, C2C, C2P.
     pub glonass_biases: [f64; 4],
-    /// Satellites that are not written (`exsats`).
+    /// Satellites that are not written.
     pub excluded: Vec<Satellite>,
 }
 
@@ -453,22 +442,21 @@ impl ObsHeader {
         }
     }
 
-    /// Whether code of system is switched off. C: `mask[c-1]=='0'`, `src/rinex.c:2385`.
+    /// Whether code of system is switched off.
     fn is_masked(&self, system: System, code: Code) -> bool {
         self.masked.contains(&(system, code))
     }
 }
 
-/// Position of system in C tables. C: `RNX_SYS_*`.
+/// Position of system in the RINEX tables.
 fn rnx_index(system: System) -> Option<usize> {
     RNX_SYSTEMS
         .iter()
         .position(|&candidate| candidate == system)
 }
 
-/// Id of satellite in RINEX record. C: `sat2code`, `src/rinex.c:188-202`. Same text as
-/// [`Satellite`] `Display` (C `satno2id`, `src/rtkcmn.c:508-522`), except SBAS: `S` and
-/// PRN minus 100 (`src/rinex.c:195`).
+/// Id of satellite in RINEX record. Same text as [`Satellite`] `Display`, except SBAS: `S`
+/// and PRN minus 100.
 pub(crate) fn rinex_satellite_id(satellite: Satellite) -> String {
     if satellite.system() == System::Sbas {
         format!("S{:02}", satellite.prn() - SBAS_ID_OFFSET)
@@ -502,7 +490,7 @@ fn check_header(header: &ObsHeader) -> Result<(), Error> {
     Ok(())
 }
 
-/// System text of version line. C: `src/rinex.c:2290-2297`.
+/// System text of version line.
 fn system_text(systems: &[System]) -> &'static str {
     let first = systems.first().copied();
     let single = first.filter(|first| systems.iter().all(|system| system == first));
@@ -519,7 +507,7 @@ fn system_text(systems: &[System]) -> &'static str {
 }
 
 /// Antenna type in IGS form: name of 15 chars, radome of 4 chars from column 17, 20 chars
-/// in all. C: `igsanttype`, `src/rinex.c:2234-2271` (the `trace` calls are not ported).
+/// in all.
 fn igs_antenna_type(anttype: &str) -> String {
     let source: Vec<char> = anttype.chars().collect();
     let at = |index: usize| source.get(index).copied().unwrap_or('\0');
@@ -564,8 +552,7 @@ fn igs_antenna_type(anttype: &str) -> String {
     buffer.iter().collect()
 }
 
-/// Type text of header line: BeiDou B2 is named B1 in version 3.02. C:
-/// `src/rinex.c:2132-2134`, `2169-2171`.
+/// Type text of header line: BeiDou B2 is named B1 in version 3.02.
 fn printed_type(version: u16, index: usize, tobs: ObservationType) -> String {
     let is_beidou = RNX_SYSTEMS.get(index) == Some(&System::BeiDou);
     let code = tobs.code().rinex();
@@ -580,7 +567,7 @@ fn printed_type(version: u16, index: usize, tobs: ObservationType) -> String {
     }
 }
 
-/// Version 2 type list. C: `outobstype_ver2`, `src/rinex.c:2092-2111`.
+/// Version 2 type list.
 fn write_types_2(out: &mut impl Write, types: &[ObservationTypeV2]) -> Result<(), Error> {
     write!(out, "{:6}", types.len())?;
     for (i, tobs) in types.iter().enumerate() {
@@ -601,7 +588,7 @@ fn write_types_2(out: &mut impl Write, types: &[ObservationTypeV2]) -> Result<()
     Ok(())
 }
 
-/// Version 3 type lists. C: `outobstype_ver3`, `src/rinex.c:2113-2143`.
+/// Version 3 type lists.
 fn write_types_3(out: &mut impl Write, header: &ObsHeader) -> Result<(), Error> {
     for (index, &system) in RNX_SYSTEMS.iter().enumerate() {
         let types = header.types.list3(index);
@@ -629,7 +616,7 @@ fn write_types_3(out: &mut impl Write, header: &ObsHeader) -> Result<(), Error> 
     Ok(())
 }
 
-/// Lines `SYS / PHASE SHIFT`. C: `outrnx_phase_shift`, `src/rinex.c:2145-2181`.
+/// Lines `SYS / PHASE SHIFT`.
 fn write_phase_shift(out: &mut impl Write, header: &ObsHeader) -> Result<(), Error> {
     for (index, &system) in RNX_SYSTEMS.iter().enumerate() {
         let types = header.types.list3(index);
@@ -656,7 +643,7 @@ fn write_phase_shift(out: &mut impl Write, header: &ObsHeader) -> Result<(), Err
     Ok(())
 }
 
-/// Lines `GLONASS SLOT / FRQ #`. C: `outrnx_glo_fcn`, `src/rinex.c:2183-2211`.
+/// Lines `GLONASS SLOT / FRQ #`.
 fn write_glonass_slots(out: &mut impl Write, header: &ObsHeader) -> Result<(), Error> {
     let mut slots = if header.systems.contains(&System::Glonass) {
         header.glonass_slots.clone()
@@ -688,7 +675,7 @@ fn write_glonass_slots(out: &mut impl Write, header: &ObsHeader) -> Result<(), E
     Ok(())
 }
 
-/// Line `GLONASS COD/PHS/BIS`. C: `outrnx_glo_bias`, `src/rinex.c:2213-2227`.
+/// Line `GLONASS COD/PHS/BIS`.
 fn write_glonass_bias(out: &mut impl Write, header: &ObsHeader) -> Result<(), Error> {
     if header.systems.contains(&System::Glonass) {
         for (code, bias) in GLONASS_BIAS_CODES.iter().zip(header.glonass_biases) {
@@ -702,7 +689,7 @@ fn write_glonass_bias(out: &mut impl Write, header: &ObsHeader) -> Result<(), Er
     Ok(())
 }
 
-/// Position or delta line: three `%14.4f` values, 18 blanks. C: `src/rinex.c:2322-2327`.
+/// Position or delta line: three values of width 14 with 4 decimals, 18 blanks.
 fn write_vector_line(
     out: &mut impl Write,
     values: [f64; 3],
@@ -740,14 +727,16 @@ fn write_equipment(out: &mut impl Write, header: &ObsHeader, normalize: bool) ->
     Ok(())
 }
 
-/// New-site event (`src/convrnx.c:948-989`): blank epoch time, flag 3 and six
-/// declared lines. Missing segment keeps C's short two-line body.
+/// New-site event: blank epoch time, flag 3 and six declared lines. A missing header
+/// gives a short two-line body.
 pub(crate) fn write_obs_station_event(
     out: &mut impl Write,
     version: u16,
     header: Option<&ObsHeader>,
     id: u16,
 ) -> Result<(), Error> {
+    // RINEX standard: epoch flag 3 (new site) and the width of the start of the epoch line
+    // in version 3 and in version 2. The six declared lines are an RTKLIB-EX value.
     const FLAG: u8 = 3;
     const LINES: usize = 6;
     const WIDTH_3: usize = 31;
@@ -775,9 +764,9 @@ pub(crate) fn write_obs_station_event(
     Ok(())
 }
 
-/// Time line: `TIME OF FIRST OBS` or `TIME OF LAST OBS`. C: `src/rinex.c:2339-2345`. No
-/// carry test, as `time2epoch`, but a second that prints as `60.0000000` goes to the next
-/// minute (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
+/// Time line: `TIME OF FIRST OBS` or `TIME OF LAST OBS`. A second that prints as
+/// `60.0000000` goes to the next minute (known difference KD-TX1 of
+/// [`Time::to_calendar_for_text`]).
 fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), Error> {
     let ep = time.to_calendar_for_text(TIME_LINE_DECIMALS).into_array();
     write!(
@@ -791,15 +780,14 @@ fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), 
 
 /// Writes header of RINEX observation file.
 ///
-/// C: `outrnxobsh`, `src/rinex.c:2280-2355`. Lines in C order. Version gates:
-/// `MARKER TYPE` from 3.00, `SYS / PHASE SHIFT` from 3.01, two GLONASS lines from 3.02.
-/// Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too): [`Error::UnsupportedVersion`].
-/// Type lists that do not fit version: [`Error::ObsTypes`]. Both write nothing.
-/// [`Error::TextWrite`]: sink failed; text before failure stays in `out`. Known
-/// differences: module doc (KD-O1 to KD-O8).
+/// Version gates: `MARKER TYPE` from 3.00, `SYS / PHASE SHIFT` from 3.01, two GLONASS
+/// lines from 3.02. Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too):
+/// [`Error::UnsupportedVersion`]. Type lists that do not fit version:
+/// [`Error::ObsTypes`]. Both write nothing. [`Error::TextWrite`]: sink failed; text before
+/// failure stays in `out`. Known differences: module doc (KD-O1 to KD-O8).
 ///
-/// Known difference K4: [`Time::to_calendar`] floors, C divides toward zero; differ only
-/// before 1970 (two time lines).
+/// Known difference K4: [`Time::to_calendar`] floors, RTKLIB-EX divides toward zero; differ
+/// only before 1970 (two time lines).
 pub fn write_obs_header(out: &mut impl Write, header: &ObsHeader) -> Result<(), Error> {
     check_header(header)?;
     let version = header.version;
@@ -850,8 +838,7 @@ pub fn write_obs_header(out: &mut impl Write, header: &ObsHeader) -> Result<(), 
     Ok(())
 }
 
-/// Whether signal fills version 2 type `tobs`. C: version 2 branch of `obsindex`,
-/// `src/rinex.c:2387-2429`; chain of `else if` keeps its order.
+/// Whether signal fills version 2 type `tobs`. The rules are tried in the order below.
 fn matches_version_2(version: u16, system: System, code: Code, tobs: ObservationTypeV2) -> bool {
     let tobs = tobs.as_str();
     let second = tobs.as_bytes().get(1).copied().unwrap_or(0);
@@ -890,7 +877,7 @@ fn matches_version_2(version: u16, system: System, code: Code, tobs: Observation
 }
 
 /// Signal of satellite that fills type `tobs`: first one in list that is not masked and
-/// matches. C: `obsindex`, `src/rinex.c:2374-2436`. Signals are in order of C slots.
+/// matches.
 fn obs_index<'a>(
     header: &ObsHeader,
     system: System,
@@ -906,9 +893,8 @@ fn obs_index<'a>(
     })
 }
 
-/// One observation field: value, LLI digit, strength digit (always blank, KD-O5). C:
-/// `outrnxobsf`, `src/rinex.c:2357-2372`. `lli` is `None` for type that has no LLI (C
-/// passes -1).
+/// One observation field: value, LLI digit, strength digit (always blank, KD-O5). `lli` is
+/// `None` for type that has no LLI.
 fn write_field(out: &mut impl Write, value: Option<f64>, lli: Option<u8>) -> Result<(), Error> {
     match value.filter(|&value| value != 0.0) {
         None => write!(out, "{:FIELD_WIDTH$}", "")?,
@@ -935,18 +921,16 @@ struct Selected<'a> {
 /// Writes one epoch of RINEX observation file: epoch line, then record of each satellite.
 /// Flag 0; [`write_obs_epoch_with_mark`] also writes a time mark record.
 ///
-/// C: `outrnxobsb`, `src/rinex.c:2472-2594`, with `obsindex` and `outrnxobsf`. Satellite
-/// is written when its system is in [`ObsHeader::systems`], it is not in
+/// Satellite is written when its system is in [`ObsHeader::systems`], it is not in
 /// [`ObsHeader::excluded`], and one header type matches one of its signals; at most 96
-/// satellites. Version 2: filter uses GPS mask and GPS type list for every system
-/// (`src/rinex.c:2497-2501`); field uses mask of satellite system (`2529-2531`). Order of
-/// epoch kept. Signal chosen by order of [`SignalObs`] in satellite (C: slot order).
-/// Epoch with no written satellite writes nothing. Epoch time rounded to 7 decimals as
-/// `time2epoch_n` (text of [`Time::format`]). Errors: those of [`write_obs_header`], also
-/// [`Error::TextWrite`] (text before failure stays in `out`).
+/// satellites. Version 2: filter uses GPS mask and GPS type list for every system; field
+/// uses mask of satellite system. Order of epoch kept. Signal chosen by order of
+/// [`SignalObs`] in satellite. Epoch with no written satellite writes nothing. Epoch time
+/// rounded to 7 decimals (text of [`Time::format`]). Errors: those of
+/// [`write_obs_header`], also [`Error::TextWrite`] (text before failure stays in `out`).
 ///
-/// Known difference K4: [`Time::to_calendar`] floors, C divides toward zero; differ only
-/// before 1970. Other known differences: module doc.
+/// Known difference K4: [`Time::to_calendar`] floors, RTKLIB-EX divides toward zero; differ
+/// only before 1970. Other known differences: module doc.
 pub fn write_obs_epoch(
     out: &mut impl Write,
     header: &ObsHeader,
@@ -957,17 +941,15 @@ pub fn write_obs_epoch(
 
 /// Writes one epoch as [`write_obs_epoch`] and the record of a time mark (epoch flag 5).
 ///
-/// C: `outrnxobsb` with flag 5 and `outrinexevent` (`src/rinex.c:2438-2462`,
-/// `2505-2511`, `2588-2590`). An epoch with no written satellite writes nothing, also
-/// no mark (`2505`). A mark with no falling edge, or more than 60 s from the epoch time
-/// (`2445`), writes no record. The record stands before the epoch line when the epoch is
-/// not before the mark (`2509`), else after the records of the epoch (`2588`). Version
-/// 3: `>`, the time of the mark, `  5` and 0 for a valid time, 1 for a time that is not
-/// valid (`2450`, `2458`); version 2: the same with a year of two digits and no `>`
-/// (`2454`). The second is blank padded to 11 characters (`%11.7f`); the epoch line
+/// An epoch with no written satellite writes nothing, also no mark. A mark with no
+/// falling edge, or more than 60 s from the epoch time, writes no record. The record
+/// stands before the epoch line when the epoch is not before the mark, else after the
+/// records of the epoch. Version 3: `>`, the time of the mark, `  5` and 0 for a valid
+/// time, 1 for a time that is not valid; version 2: the same with a year of two digits and
+/// no `>`. The second is blank padded to 11 characters with 7 decimals; the epoch line
 /// pads it with zeros. A mark that is not valid adds the line ` Time mark is not valid`
-/// with the label `COMMENT` (`2461`); in version 2 after the records it joins the mark
-/// line, and the empty line that ends the epoch follows (`2453`, `2593`).
+/// with the label `COMMENT`; in version 2 after the records it joins the mark line, and
+/// the empty line that ends the epoch follows.
 ///
 /// Known differences: those of [`write_obs_epoch`].
 pub fn write_obs_epoch_with_mark(
@@ -991,7 +973,7 @@ pub fn write_obs_epoch_with_mark(
         if !header.systems.contains(&system) || header.excluded.contains(&sat.satellite) {
             continue;
         }
-        // C: version 2 filter takes GPS mask and GPS list (`src/rinex.c:2497-2501`).
+        // Version 2: the filter takes the GPS mask and the GPS list.
         let filter_system = if is_v2 {
             RNX_SYSTEMS[RNX_SYS_GPS]
         } else {
@@ -1014,7 +996,7 @@ pub fn write_obs_epoch_with_mark(
     if selected.is_empty() {
         return Ok(());
     }
-    // C: the time mark record comes first when the epoch is not before the mark.
+    // The time mark record comes first when the epoch is not before the mark.
     let mark_at = mark.and_then(|m| m.falling_edge.map(|t| (m.time_valid, t)));
     let diff = mark_at.map(|(_, t)| epoch.time - t);
     if let (Some((valid, t)), Some(diff)) = (mark_at, diff)
@@ -1024,8 +1006,7 @@ pub fn write_obs_epoch_with_mark(
     }
     write_epoch_line(out, version, epoch.time, &selected)?;
     for item in &selected {
-        // C: field uses mask of satellite system, both versions
-        // (`src/rinex.c:2529-2536`).
+        // The field uses the mask of the satellite system, in both versions.
         let list = header.types.list(version, item.table);
         if !is_v2 {
             write!(out, "{:<SATELLITE_ID_WIDTH$}", item.id)?;
@@ -1061,10 +1042,9 @@ pub fn write_obs_epoch_with_mark(
     Ok(())
 }
 
-/// Time mark record. C: `outrinexevent`, `src/rinex.c:2438-2462`; `diff` is the epoch
-/// time less the mark time (`epdiff`). The calendar fields carry a second that prints as
-/// 60 (known difference KD-TX1 of [`Time::to_calendar_for_text`]; C `time2epoch` does
-/// not).
+/// Time mark record; `diff` is the epoch time less the mark time. A second that would
+/// print as 60 goes to the next minute (known difference KD-TX1 of
+/// [`Time::to_calendar_for_text`]).
 fn write_time_mark(
     out: &mut impl Write,
     version: u16,
@@ -1082,7 +1062,7 @@ fn write_time_mark(
         if diff < 0.0 {
             writeln!(out)?;
         }
-        // C: `(int)epe[0]%100`: last two digits of year.
+        // The last two digits of the year.
         let short_year = year as i64 % 100;
         write!(
             out,
@@ -1105,9 +1085,8 @@ fn write_time_mark(
     Ok(())
 }
 
-/// Epoch line. C: `src/rinex.c:2481`, `2512-2523`. Calendar fields come from text of
-/// `Time::format(7)`, which rounds as `time2epoch_n` (`src/rtkcmn.c:1660-1665`) but never
-/// prints second 60 (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
+/// Epoch line. Calendar fields come from text of `Time::format(7)`, which never prints
+/// second 60 (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
 fn write_epoch_line(
     out: &mut impl Write,
     version: u16,
@@ -1120,7 +1099,7 @@ fn write_epoch_line(
     let (year, month, day, hour, minute, second) = (next(), next(), next(), next(), next(), next());
     let count = selected.len();
     if version <= VERSION_2_LAST {
-        // C: `(int)ep[0]%100`: last two digits of year.
+        // The last two digits of the year.
         let short_year = year.get(year.len().saturating_sub(2)..).unwrap_or(year);
         write!(
             out,
@@ -1149,8 +1128,8 @@ mod tests {
 
     #[test]
     fn missing_station_segment_keeps_c_short_event_form() {
-        // Source rule only: src/convrnx.c:952-956. No stored C input reaches
-        // missing segment; declared count remains six with two body lines.
+        // Source: RTKLIB-EX source, read. No stored C run reaches a missing segment; the
+        // declared count remains six with two body lines.
         for (version, width) in [(211, 28), (304, 31)] {
             let mut text = String::new();
             write_obs_station_event(&mut text, version, None, 7).unwrap();
@@ -1164,9 +1143,9 @@ mod tests {
         }
     }
 
-    /// By hand from `src/rinex.c:192-198` (`sat2code`) with `MINPRNQZS` 193
-    /// (`src/rtklib.h:195`) and SBAS offset 100 (`src/rinex.c:195`). Row: system, C PRN,
-    /// id that format of its line gives.
+    /// Source: hand calculation from the RTKLIB-EX source (read), with the first QZSS PRN
+    /// 193 and the SBAS offset 100. Row: system, PRN, id that the format of its line
+    /// gives.
     #[test]
     fn satellite_id_by_c_format() {
         let rows = [
@@ -1188,7 +1167,7 @@ mod tests {
     }
 
     /// KD-O8: NaN and infinite value print `NaN`, no panic. Source: KD-O8 (Rust
-    /// `std::fmt` text; C text differs by C library, so no C value).
+    /// `std::fmt` text; the C library text differs, so there is no RTKLIB-EX value).
     #[test]
     fn non_finite_value_prints_nan() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -1198,10 +1177,10 @@ mod tests {
         }
     }
 
-    /// Rule KD-TX1 (module doc): a mark at 05:59:59.99999996 prints as 06:00:00 with the
-    /// second 0; C would print `05 59 60.0000000` (`time2epoch` with no carry,
-    /// `src/rinex.c:2449`). The rest of the line is the C format `src/rinex.c:2458`: blank
-    /// padded second, `  5`, count 0.
+    /// Known difference KD-TX1 (module doc): a mark at 05:59:59.99999996 prints as 06:00:00
+    /// with the second 0; RTKLIB-EX would print `05 59 60.0000000`. Expected values follow
+    /// the rule of this crate. The rest of the line has a blank padded second, `  5` and
+    /// count 0.
     #[test]
     fn mark_second_that_prints_as_60_goes_to_the_next_minute() {
         let mark = Time::from_calendar(CalendarFields::from_raw([

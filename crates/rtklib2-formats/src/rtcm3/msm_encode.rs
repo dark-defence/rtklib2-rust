@@ -2,6 +2,9 @@
 // BSD 2-Clause license, see LICENSE.
 
 //! MSM masks, fields and complete caller split. All kinds update shared slot history.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::encoder::Rtcm3Encoder;
 use super::frame::{NUMBER_BITS, Rtcm3Frame};
@@ -19,20 +22,20 @@ use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 
-/// C caller bound (`MAXOBS`, `src/rtklib.h:253`; `src/streamsvr.c:243,266`).
+/// Most source records of one caller call.
 const MAX_OBSERVATIONS: usize = 96;
-/// C guards of fine P, phase and rate (`src/rtcm3e.c:2268,2313,2414`).
+/// Guards of fine pseudorange, phase and rate.
 const MAX_FINE_P: f64 = 292.7;
 const MAX_FINE_PHASE: f64 = 1171.0;
 const MAX_FINE_RATE: f64 = 1.6384;
-/// Time field milliseconds (`src/rtcm3e.c:2145-2153,166`).
+/// Time field milliseconds.
 const MILLISECONDS_PER_SECOND: f64 = 1000.0;
 
 fn error(number: u16, reason: &'static str) -> Error {
     Error::Rtcm3 { number, reason }
 }
 
-/// Supported dispatch arms, C `encode_rtcm3` (`src/rtcm3e.c:2704-2827`).
+/// Supported dispatch arms.
 pub(super) fn message(number: u16) -> Option<(System, u8, &'static Layout)> {
     let offset = number.checked_sub(msm::TYPE_MSM_FIRST)?;
     let &system = msm::MSM_SYSTEMS.get(usize::from(offset / msm::SYSTEM_STEP))?;
@@ -56,7 +59,7 @@ pub(super) fn message(number: u16) -> Option<(System, u8, &'static Layout)> {
     Some((system, kind, layout))
 }
 
-/// C `to_satid` (`src/rtcm3e.c:1943-1953`).
+/// The satellite id of the MSM mask.
 fn satellite_id(system: System, satellite: Satellite) -> Option<u8> {
     (system == satellite.system()).then(|| {
         if system == System::Qzss {
@@ -67,7 +70,7 @@ fn satellite_id(system: System, satellite: Satellite) -> Option<u8> {
     })
 }
 
-/// C `to_sigid` (`src/rtcm3e.c:1955-1987`). First table match wins.
+/// The signal id of the MSM mask. First table match wins.
 fn signal_id(system: System, code: Code) -> Option<u8> {
     let code = match (system, code) {
         (System::Gps, Code::L1Y | Code::L1M | Code::L1N) => Code::L1P,
@@ -92,7 +95,7 @@ struct Index {
 }
 
 impl Index {
-    /// C `gen_msm_index` (`src/rtcm3e.c:1989-2027`), with rectangle check before writes.
+    /// The mask index, with rectangle check before writes.
     fn new(number: u16, system: System, records: &[&SatObs]) -> Result<Self, Error> {
         let mut satellites = BTreeSet::new();
         let mut signals = BTreeSet::new();
@@ -177,7 +180,7 @@ fn frequency(system: System, signal: &SignalObs, fcn: i64) -> f64 {
     .unwrap_or(0.0)
 }
 
-/// C `gen_msm_sat` (`src/rtcm3e.c:2029-2061`). Rounded zero permits a later slot.
+/// The satellite values. Rounded zero permits a later slot.
 fn satellite_values(
     encoder: &Rtcm3Encoder,
     system: System,
@@ -214,7 +217,7 @@ fn satellite_values(
     values
 }
 
-/// C `gen_msm_sig` (`src/rtcm3e.c:2063-2115`). Every kind updates original slot history.
+/// The cell values. Every kind updates original slot history.
 fn cell_values(
     encoder: &Rtcm3Encoder,
     epoch: &ObsEpoch,
@@ -268,7 +271,7 @@ fn cell_values(
             }
             l -= state.phase_offset;
             let cell = &mut values[cell];
-            // Alias collisions retain earlier nonzero fields, as C array assignments do.
+            // Alias collisions retain earlier nonzero fields, as in RTKLIB-EX.
             if p != 0.0 {
                 cell.pseudorange = p;
             }
@@ -286,7 +289,9 @@ fn cell_values(
     values
 }
 
-/// C compact and extended lock thresholds (`src/rtcm3e.c:144-191`).
+/// The lock time indicator of a lock time in s. `COMPACT` (the thresholds of the compact
+/// indicator) and `EXTENDED` (end, offset and divisor of each band of the extended
+/// indicator) are RTKLIB-EX values.
 fn lock_indicator(lock: f64, extended: bool) -> u32 {
     const COMPACT: [f64; 15] = [
         0.032, 0.064, 0.128, 0.256, 0.512, 1.024, 2.048, 4.096, 8.192, 16.384, 32.768, 65.536,
@@ -332,7 +337,7 @@ fn lock_indicator(lock: f64, extended: bool) -> u32 {
     704
 }
 
-/// C fine P/phase sentinels, signed fields (`src/rtcm3e.c:2260-2347`).
+/// Fine pseudorange and phase sentinels, signed fields.
 fn fine_range(value: f64, bits: usize, step: f64, bound: f64) -> i32 {
     if value == 0.0 || value.abs() > bound {
         return msm::invalid_field(bits);
@@ -340,7 +345,7 @@ fn fine_range(value: f64, bits: usize, step: f64, bound: f64) -> i32 {
     round_c(value / msm::RANGE_MS / step).unwrap_or_else(|| msm::invalid_field(bits))
 }
 
-/// C satellite field writers (`src/rtcm3e.c:2189-2257`), array order, not record order.
+/// Satellite field writers, array order, not record order.
 fn write_satellites(
     writer: &mut BitWriter,
     kind: u8,
@@ -386,7 +391,7 @@ fn write_satellites(
     }
 }
 
-/// C cell writers (`src/rtcm3e.c:2260-2425`), each field over all active cells.
+/// Cell writers, each field over all active cells.
 fn write_cells(writer: &mut BitWriter, layout: &Layout, cells: &[CellValues]) {
     if layout.pseudorange_bits > 0 {
         for cell in cells {
@@ -439,13 +444,14 @@ fn write_cells(writer: &mut BitWriter, layout: &Layout, cells: &[CellValues]) {
                 round_c(cell.rate / msm::FINE_RATE_STEP)
                     .unwrap_or(msm::invalid_field(msm::FINE_RATE_BITS))
             };
-            // C uses unsigned low bits here, including positive endpoint +16384.
+            // Unsigned low bits here, as RTKLIB-EX writes them, including positive
+            // endpoint +16384.
             writer.unsigned(msm::FINE_RATE_BITS, rate as u32);
         }
     }
 }
 
-/// C `encode_msm_head` and kind layouts (`src/rtcm3e.c:2117-2187,2428-2617`).
+/// The MSM header and the kind layouts.
 fn frame(
     encoder: &Rtcm3Encoder,
     number: u16,
@@ -528,10 +534,11 @@ impl Rtcm3Encoder {
 
     /// Encodes complete MSM epoch for GPS, GLONASS, Galileo, QZSS or BeiDou, kinds 1–7.
     ///
-    /// C caller split counts source satellite records and distinct original codes
-    /// (`src/streamsvr.c:225-278`). Source order stays; each piece builds its own masks.
-    /// All nonfinal pieces have sync true. Last piece uses `sync`: true means another
-    /// requested message follows. Empty system writes one empty header message.
+    /// The split is the one of the RTKLIB-EX stream server: it counts source satellite
+    /// records and distinct original codes. Source order stays; each piece builds its
+    /// own masks. All nonfinal pieces have sync true. Last piece uses `sync`: true
+    /// means another requested message follows. Empty system writes one empty header
+    /// message.
     ///
     /// Gives [`Error::Rtcm3`] for unsupported number, absent input, more than 96 source
     /// records or impossible split. Returns complete frames or error; history unchanged
@@ -589,10 +596,13 @@ impl Rtcm3Encoder {
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
     use crate::navmsg::bits::{P2_24, P2_29, P2_31};
 
-    /// C thresholds and truncation, `src/rtcm3e.c:144-191`.
+    /// Thresholds and truncation.
     #[test]
     fn lock_thresholds_keep_strict_comparisons_and_truncation() {
         let compact = [
@@ -618,8 +628,11 @@ mod tests {
         }
     }
 
-    /// C sentinel and guard endpoints (`src/rtcm3e.c:2260-2347`). Negative halves use
-    /// floor(x+0.5). Integer-domain/nonfinite guards apply before casts.
+    /// Sentinel and guard endpoints. Negative halves use floor(x+0.5).
+    /// Integer-domain/nonfinite guards apply before casts. A NaN value and a rounded
+    /// value outside the 32-bit integer are missing: known difference KD-RW10 of the
+    /// documentation of `Rtcm3Encoder`, where the casts of RTKLIB-EX are undefined.
+    /// Expected values follow the rule of rtklib2 for those cases.
     #[test]
     fn fine_fields_keep_c_zero_endpoints_and_negative_half() {
         for (bits, step, bound) in [
@@ -654,8 +667,8 @@ mod tests {
         assert_eq!(round_c(f64::from(i32::MAX) + 1.0), None);
     }
 
-    /// C fine rate uses unsigned low bits, including +16384 at exact positive guard
-    /// endpoint (`src/rtcm3e.c:2414-2423`). Signed writer would force its sign bit off.
+    /// The fine rate uses unsigned low bits, including +16384 at exact positive guard
+    /// endpoint. Signed writer would force its sign bit off.
     #[test]
     fn fine_rate_endpoint_keeps_unsigned_low_bits() {
         use crate::navmsg::bits::get_bitu;

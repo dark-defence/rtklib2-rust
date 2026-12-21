@@ -2,7 +2,7 @@
 //!
 //! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
 //! 14). [`read_rtk_run`] reads its option file, its three input files, the base position
-//! and the base epoch that C gives to `rtkpos` with each rover epoch ([`pair_base_epochs`]).
+//! and the base epoch that C gives to its RTK step with each rover epoch ([`pair_base_epochs`]).
 //! The tests that compare the RTK engine with the stored C output use this module. It also
 //! has `engine_base` and the helper `assert_baseline_residuals`; the argument
 //! `covariance_rule` of `assert_status_views` and `assert_double_differences` (false for the
@@ -37,22 +37,22 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosHeader, PosWriter};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
-/// Tolerance of a time difference (s). C: `DTTOL`, `src/rtklib.h:260` (0.005 only with
-/// `OBS_100HZ`, `src/rtklib.h:257-258`; the stored runs do not use it). The same value as
-/// `DTTOL` in `rtk/slip.rs`, which is crate-private.
+/// Tolerance of a time difference (s): the RTKLIB-EX value (0.005 only with a 100 Hz build
+/// option of RTKLIB-EX; the stored runs do not use it). The same value as `DTTOL` in
+/// `rtk/slip.rs`, which is crate-private.
 const DTTOL: f64 = 0.025;
 
-/// The system bits of `pos1-navsys`, in the order of the bits. C: `SYS_GPS` to `SYS_IRN`,
-/// `src/rtklib.h:130-136`. C also has `SYS_LEO` (0x80, line 137): no stored run uses it and
-/// `System` has no such system, so the bit is ignored.
+/// The system bits of `pos1-navsys`, in the order of the bits of the system mask of C. C also
+/// has a bit 0x80 for LEO: no stored run uses it and `System` has no such system, so the bit
+/// is ignored.
 const NAVSYS_BITS: [(u32, System); 7] = [
-    (0x01, System::Gps),     // SYS_GPS, `src/rtklib.h:130`
-    (0x02, System::Sbas),    // SYS_SBS, 131
-    (0x04, System::Glonass), // SYS_GLO, 132
-    (0x08, System::Galileo), // SYS_GAL, 133
-    (0x10, System::Qzss),    // SYS_QZS, 134
-    (0x20, System::BeiDou),  // SYS_CMP, 135
-    (0x40, System::Navic),   // SYS_IRN, 136
+    (0x01, System::Gps),
+    (0x02, System::Sbas),
+    (0x04, System::Glonass),
+    (0x08, System::Galileo),
+    (0x10, System::Qzss),
+    (0x20, System::BeiDou),
+    (0x40, System::Navic),
 ];
 
 /// The three input files of a run, as paths below `testdata/` (the argument of
@@ -92,37 +92,35 @@ pub fn navsys_systems(mask: u32) -> Vec<System> {
         .collect()
 }
 
-/// The index of the base epoch that C gives to each rover epoch, for a forward run: one
-/// entry per rover epoch, `None` when C has no base record for it. C: `inputobs`,
-/// `src/postpos.c:255-316`, forward branch 270-301; the base epochs are the groups of
-/// `nextobsf` (194-205).
+/// The index of the base epoch that C gives to each rover epoch, for a forward run: one entry
+/// per rover epoch, `None` when C has no base record for it. The base epochs are the groups
+/// of the base observation list.
 ///
-/// * Without `interpolate` (C `popt->intpref` 0, lines 284-296): C keeps the base index of
-///   the last epoch and moves it forward while the next base epoch is not farther from the
-///   rover time (`if (dt_next>dt) break;`, 290), so a tie moves forward. The index never
-///   moves back. The search starts at the first base epoch. With a base list that is not
-///   empty every entry is `Some`.
-/// * With `interpolate` (C `misc-timeinterp` on, lines 276-283): C takes the first base
-///   epoch whose time is later than the rover time minus `DTTOL`
-///   (`timediff(base,rover)>-DTTOL`, 280); the index never moves back. When no base epoch is
-///   left, the entry is `None` (C adds no base record, 298-299), also for every later epoch.
+/// * Without `interpolate`: C keeps the base index of the last epoch and moves it forward
+///   while the next base epoch is not farther from the rover time, so a tie moves forward.
+///   The index never moves back. The search starts at the first base epoch. With a base list
+///   that is not empty every entry is `Some`.
+/// * With `interpolate` (the option `misc-timeinterp` on): C takes the first base epoch whose
+///   time is later than the rover time minus the time tolerance (0.025 s); the index never
+///   moves back. When no base epoch is left, the entry is `None` (C adds no base record),
+///   also for every later epoch.
 ///
-/// Known limit (without `interpolate`, first rover epoch only): in C the base index `iobsr`
-/// starts at 0 (`src/postpos.c:67`, `1155`) and the first `dt` is taken from
-/// `obss.data[iobsr]` (286), the first record of the sorted observation list. `cmpobs`
-/// (`src/rtkcmn.c:3097-3104`) sorts by time only when the times differ by more than `DTTOL`
-/// (3101), then by receiver (3102). So that first record is a rover record exactly when the
-/// first rover epoch is not more than `DTTOL` after the first base epoch. Then `dt` is 0 (286),
-/// the search stops at 290, and 298 takes the first base epoch. The second base epoch could be
-/// closer only when it is less than `2 * DTTOL` after the first. The harness always starts
-/// with a normal closest search. In the 20 stored runs rover and base start at the same time,
-/// and every step between base epochs is within 1 ms of 30 s or of 60 s (counted over the whole
-/// stored files), so the harness gives the base epoch of C. The test
+/// Known limit (without `interpolate`, first rover epoch only): in C the base index starts at
+/// 0 and the first time difference is taken from the first record of the sorted observation
+/// list. The sort puts records by time only when the times differ by more than the time
+/// tolerance, then by receiver. So that first record is a rover record when the first rover
+/// epoch is not more than the time tolerance after the first base epoch, that is, also when
+/// it is earlier than the first base epoch by more than the tolerance. Then the time
+/// difference is 0, the search stops, and C takes the first base epoch. The second base epoch
+/// could be closer only when it is less than twice the tolerance after the first. The harness
+/// always starts with a normal closest search. In the 20 stored runs rover and base start at
+/// the same time, and every step between base epochs is within 1 ms of 30 s or of 60 s
+/// (counted over the whole stored files), so the harness gives the base epoch of C. The test
 /// `age_of_gps_kin_is_the_float_difference` of `rtk_reference.rs` checks the epoch for
 /// `gps_kin` (a wrong epoch would give an age of about 30 s).
 ///
-/// Each list is sorted by time. This rule of C `inputobs` is not ported to the
-/// library yet; the harness holds it.
+/// Each list is sorted by time. This rule of C is not ported to the library; the harness
+/// holds it.
 pub fn pair_base_epochs(rover: &[Time], base: &[Time], interpolate: bool) -> Vec<Option<usize>> {
     let mut index = 0;
     rover
@@ -173,9 +171,9 @@ impl RtkRun {
     }
 
     /// The base epoch that the engine gets with the rover epoch `index`: the paired epoch (a
-    /// clone), or an epoch without records at the rover time when C has none. C `rtkpos` then
-    /// gets `nr` 0. In `gps_intp` that epoch (the last one) ends at the single point position
-    /// (`src/rtkpos.c:2379`, without dynamics), before the test of the base records (2412).
+    /// clone), or an epoch without records at the rover time when C has none. C then gets a
+    /// base record count of 0. In `gps_intp` that epoch (the last one) ends at the single
+    /// point position (without dynamics), before the test of the base records.
     pub fn engine_base(&self, index: usize) -> ObsEpoch {
         self.base_epoch(index).cloned().unwrap_or_else(|| ObsEpoch {
             time: self.rover[index].time,
@@ -187,9 +185,9 @@ impl RtkRun {
 
 /// Reads a run of `RTK_RUNS`: the option file, the files of [`rtk_run_inputs`], the base
 /// position, the systems and the pairs. It asserts `ant2-postype=xyz`. It asserts that
-/// `pos1-exclsats` is empty: C drops excluded satellites together with the system filter
-/// (`src/postpos.c:458-459`), and the harness does not. The pairs use the time interpolation
-/// rule when `misc-timeinterp` is `on`.
+/// `pos1-exclsats` is empty: C drops excluded satellites together with the system filter, and
+/// the harness does not. The pairs use the time interpolation rule when `misc-timeinterp` is
+/// `on`.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(
@@ -323,9 +321,9 @@ fn assert_optional(
     assert_within(place, field, optional_difference(port, c), bound, largest);
 }
 
-/// The systems of the clock values `dtr[1]` to `dtr[5]` that `$CLK` prints, in this order: the
-/// time offsets GLONASS, Galileo, BeiDou, NavIC and QZSS from GPS (C `src/pntpos.c:443-448`;
-/// the QZSS value exists only with the C flag `QZSDT`, 447-449; `QZSDT` is defined at line 34).
+/// The systems of the clock values 1 to 5 that `$CLK` prints, in this order: the time offsets
+/// GLONASS, Galileo, BeiDou, NavIC and QZSS from GPS (the QZSS value exists only with the QZSS
+/// time option of RTKLIB-EX, which its source turns on).
 const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
     System::Glonass,
     System::Galileo,
@@ -334,11 +332,10 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
     System::Qzss,
 ];
 
-/// The status views of `rtk` after a call that gave `solution`, against the status epoch
-/// `c`. The asserts are exact (`==`) for the identities of the float solution (C 2194, 2203,
-/// 501) and for the values that C prints as the constant 0.0 (bullets c, g and h), and
-/// within the `STAT_*` bounds for the other printed numbers. Panics on a difference;
-/// `largest` gets every difference.
+/// The status views of `rtk` after a call that gave `solution`, against the status epoch `c`.
+/// The asserts are exact (`==`) for the identities of the float solution and for the values
+/// that C prints as the constant 0.0 (bullets c, g and h), and within the `STAT_*` bounds for
+/// the other printed numbers. Panics on a difference; `largest` gets every difference.
 ///
 /// `covariance_rule`: with `false` the field "$SAT variance" is information only (it goes to
 /// `largest` and is not asserted), for a run that is not sound, whose C covariance is not a
@@ -347,37 +344,36 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 /// output (macOS on ARM64), one print step of `%.3f` on another target.
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
-/// solution) holds only for a solution that passed C line 2203; the `Single` solution after the age
-/// error returns at line 2034, before it, so the identity would not hold for it. No run that this
-/// helper checks has dynamics on with a `Single` solution: `rtk_gps_static.pos` and
-/// `rtk_multi_static.pos` have only Q2 lines, and `gps_kin` is checked only at epoch 0 (Q2).
+/// solution) holds only for a solution that passed the state update of C; the `Single`
+/// solution after the age error returns before it, so the identity would not hold for it. No
+/// run that this helper checks has dynamics on with a `Single` solution: `rtk_gps_static.pos`
+/// and `rtk_multi_static.pos` have only Q2 lines, and `gps_kin` is checked only at epoch 0
+/// (Q2).
 ///
-/// * a. Every view has `options.frequencies` entries (C 228-229 and 310), or 1 entry with the
-///   ionosphere-free combination (C `NF`, `src/rtkpos.c:79`, used at 225).
+/// * a. Every view has `options.frequencies` entries, or 1 entry with the ionosphere-free
+///   combination.
 /// * b. `states.position` equals `solution.position` for every solution except
-///   `SolutionStatus::Single`: C 2030-2034 returns before the state update, and 2402-2404
-///   keeps the single point solution. `$POS` is compared with `states.position` in every case
-///   (C 239-240 prints the state).
-/// * c. `$VELACC` without dynamics (C 259-264): the velocity of the solution in east, north
-///   and up, at the position of the solution, against the C velocity (`None` pairs with 0.0
-///   exactly); the three C accelerations are 0.0 exactly (C 264).
-/// * d. `$CLK` (C 267-270, `src/pntpos.c:442-448`): the clock bias of the solution in ns
-///   against `dtr[0]`, and the offsets of the systems of [`CLOCK_OFFSET_SYSTEMS`] in ns
-///   against `dtr[1]` to `dtr[5]` (0.0 for a system that the solution does not list).
-/// * g. `$TROP` (C 286-293, printed only with `tropopt>=TROPOPT_EST`). With
+///   `SolutionStatus::Single`: after the age error C returns before the state update, and
+///   with no base record C keeps the single point solution. `$POS` is compared with
+///   `states.position` in every case (C prints the state).
+/// * c. `$VELACC` without dynamics: the velocity of the solution in east, north and up, at
+///   the position of the solution, against the C velocity (`None` pairs with 0.0 exactly);
+///   the three C accelerations are 0.0 exactly.
+/// * d. `$CLK`: the clock bias of the solution in ns against the first clock value, and the
+///   offsets of the systems of [`CLOCK_OFFSET_SYSTEMS`] in ns against clock values 1 to 5
+///   (0.0 for a system that the solution does not list).
+/// * g. `$TROP` (printed only when the troposphere is estimated). With
 ///   `options.troposphere == Model` the status epoch has no `$TROP` line and
-///   `states.troposphere` is `[None, None]`. Otherwise the receivers of the `$TROP` lines are 1
-///   and 2 in this order (`i+1`, 290-291), the zenith delay of each is compared with
-///   `states.troposphere[r][0]` within `STAT_ATMOSPHERE_BOUND` (`%.4f` of `x[IT(i)]`, 291), and
-///   the fixed column is exactly 0.0 (`xa[0]=j<rtk->na?rtk->xa[j]:0.0`, 289; `rtk->na=NR(opt)`
-///   2253 and `xa=zeros(na,1)` 2258: the ambiguity resolution is not ported).
-/// * h. `$ION` (C 273-284, printed only with `ionoopt==IONOOPT_EST`, before `$TROP`). Without
+///   `states.troposphere` is `[None, None]`. Otherwise the receivers of the `$TROP` lines are
+///   1 and 2 in this order, the zenith delay of each is compared with
+///   `states.troposphere[r][0]` within `STAT_ATMOSPHERE_BOUND` (`%.4f`), and the fixed column
+///   is exactly 0.0 (the ambiguity resolution is not ported).
+/// * h. `$ION` (printed only when the ionosphere is estimated, before `$TROP`). Without
 ///   `options.ionosphere == Estimate` the status epoch has no `$ION` line and every view has
 ///   `ionosphere` `None`. Otherwise the satellites of the `$ION` lines are those of the views
-///   with `spp_valid`, in order (276); the azimuth and the elevation (deg) are compared within
+///   with `spp_valid`, in order; the azimuth and the elevation (deg) are compared within
 ///   `STAT_ANGLE_BOUND` as for `$SAT`, the delay with `view.ionosphere` within
-///   `STAT_ATMOSPHERE_BOUND` (`%.4f` of `x[II]`, 282), and the fixed column is exactly 0.0
-///   (279, 2253 and 2258 as for bullet g).
+///   `STAT_ATMOSPHERE_BOUND` (`%.4f`), and the fixed column is exactly 0.0 (as for bullet g).
 pub fn assert_status_views(
     context: &str,
     index: usize,
@@ -405,7 +401,7 @@ pub fn assert_status_views(
             "{context}epoch {index}: velocity"
         );
         if options.mode == RtkMode::Static {
-            let acceleration = Some([1e-6; 3]); // C `initx(1E-6)`, `src/rtkpos.c:501`
+            let acceleration = Some([1e-6; 3]); // start variance of the acceleration state
             assert_eq!(states.acceleration, acceleration, "{context}epoch {index}");
         }
     } else {
@@ -421,7 +417,7 @@ pub fn assert_status_views(
         let difference = (value - wanted).abs();
         assert_within(place, "$POS", difference, STAT_POSITION_BOUND, largest);
     }
-    // c: `$VELACC` (C 250-252)
+    // c: `$VELACC`
     if options.dynamics {
         let geodetic = ecef_to_geodetic(&solution.position);
         let blocks = [
@@ -446,7 +442,7 @@ pub fn assert_status_views(
             }
         }
     } else {
-        // `$VELACC` without dynamics (C 259-264)
+        // `$VELACC` without dynamics
         let geodetic = ecef_to_geodetic(&solution.position);
         match solution.velocity {
             Some(velocity) => {
@@ -467,9 +463,9 @@ pub fn assert_status_views(
         assert_eq!(
             c.acceleration, [0.0; 3],
             "{context}epoch {index}: acceleration"
-        ); // C 264 prints the constant 0.0
+        ); // C prints the constant 0.0
     }
-    // `$CLK` (C 267-270)
+    // `$CLK`
     let [clock, offsets @ ..] = &c.clock;
     let bias = (solution.clock_bias * NANO - clock).abs();
     assert_within(place, "$CLK clock", bias, STAT_CLOCK_BOUND, largest);
@@ -483,7 +479,7 @@ pub fn assert_status_views(
         assert_within(place, "$CLK offset", difference, STAT_CLOCK_BOUND, largest);
     }
     let views = rtk.satellites();
-    // h: `$ION` (C 273-284)
+    // h: `$ION`
     if options.ionosphere != RtkIonosphere::Estimate {
         assert!(
             c.ionosphere.is_empty(),
@@ -525,10 +521,10 @@ pub fn assert_status_views(
             assert_eq!(
                 i.fixed_delay, 0.0,
                 "{context}epoch {index}: $ION fixed delay"
-            ); // C 279 with `xa` zeros
+            ); // the fixed column is 0.0 (no ambiguity resolution)
         }
     }
-    // g: `$TROP` (C 286-293)
+    // g: `$TROP`
     if options.troposphere == RtkTroposphere::Model {
         assert!(
             c.troposphere.is_empty(),
@@ -554,12 +550,12 @@ pub fn assert_status_views(
             assert_eq!(
                 t.fixed_delay, 0.0,
                 "{context}epoch {index}: $TROP fixed delay"
-            ); // C 289 with `xa` zeros
+            ); // the fixed column is 0.0 (no ambiguity resolution)
         }
     }
-    // d: the list of `$SAT` (C 306-310)
+    // d: the list of `$SAT`
     let counted = match options.ionosphere {
-        RtkIonosphere::IonoFree => 1, // C `NF`, 225-229
+        RtkIonosphere::IonoFree => 1,
         _ => options.frequencies,
     };
     assert!(
@@ -666,14 +662,13 @@ pub fn assert_status_views(
 
 /// The rows of `rows` against the `3 sat=` lines of the trace epoch `c`. `iterations` is the
 /// count of iteration passes of the run (`pos2-niter`). C has no pass marker, and the helper
-/// takes the rows as `iterations` parts of `Iteration(k)`, k from 0, then one `PostFit`
-/// part, all of equal length. That is the C order only for an epoch where every pass ran (C
-/// 2065-2113 and 2118) and kept the same double differences: true in every epoch of
-/// `gps_nodyn`. It is not true when the outlier test (C 1375) rejects other double
-/// differences in another pass (`gps_kin`, epoch 00:03:30: 4 lines, then 8), or when the
-/// epoch ends inside the iteration loop or at C 2115 after a pass with rows; the helper
-/// panics on such an epoch. An epoch without rows passes when C has no line. Panics on a
-/// difference; `largest` gets every difference.
+/// takes the rows as `iterations` parts of `Iteration(k)`, k from 0, then one `PostFit` part,
+/// all of equal length. That is the C order only for an epoch where every pass ran and kept
+/// the same double differences: true in every epoch of `gps_nodyn`. It is not true when the
+/// outlier test rejects other double differences in another pass (`gps_kin`, epoch 00:03:30:
+/// 4 lines, then 8), or when the epoch ends inside the iteration loop or after a pass with
+/// rows; the helper panics on such an epoch. An epoch without rows passes when C has no line.
+/// Panics on a difference; `largest` gets every difference.
 ///
 /// `covariance_rule`: with `false` the field "P" (the variance of the bias state) is
 /// information only, for a run that is not sound (`UNSOUND_RUNS`); "R reference", "R
@@ -782,13 +777,13 @@ pub fn assert_double_differences(
 }
 
 /// The baseline length rows of one call against the `3 constbl` lines of the trace epoch `c`.
-/// C writes one line for each call of `ddres` with a baseline constraint: first the
-/// `iterations` passes of the iteration loop (`src/rtkpos.c:2096`), then the post-fit pass
-/// (2118). The counts of rows and lines are equal; row `k` has the pass `Iteration(k)` for `k`
-/// below `iterations` and `PostFit` for `k` equal to `iterations`; the residual is within
-/// `TRACE_RESIDUAL_BOUND` (field "constbl v") and the variance within `TRACE_VARIANCE_BOUND`
-/// (field "constbl R") of the line (C 1153). An epoch without lines and without rows passes.
-/// Panics on a difference; `largest` gets every difference.
+/// C writes one line for each double difference step with a baseline constraint: first the
+/// `iterations` passes of the iteration loop, then the post-fit pass. The counts of rows and
+/// lines are equal; row `k` has the pass `Iteration(k)` for `k` below `iterations` and
+/// `PostFit` for `k` equal to `iterations`; the residual is within `TRACE_RESIDUAL_BOUND`
+/// (field "constbl v") and the variance within `TRACE_VARIANCE_BOUND` (field "constbl R") of
+/// the line. An epoch without lines and without rows passes. Panics on a difference;
+/// `largest` gets every difference.
 pub fn assert_baseline_residuals(
     context: &str,
     index: usize,
@@ -837,33 +832,30 @@ pub fn assert_baseline_residuals(
     }
 }
 
-/// The events of one call against the message, reset and outage lines of the trace epoch
-/// `c`. C side: the lines of `c.lines` that are `Message`, `PositionReset` or `OutageReset`,
-/// in file order. Port side: all `events`, in order. The counts are equal and the pairs have
-/// the same kind. The kinds with a field rule (six kinds of the stored runs and two more of
-/// the multi-system runs), the printed frequency being the port frequency plus 1 in each:
+/// The events of one call against the message, reset and outage lines of the trace epoch `c`.
+/// C side: the lines of `c.lines` that are `Message`, `PositionReset` or `OutageReset`, in
+/// file order. Port side: all `events`, in order. The counts are equal and the pairs have the
+/// same kind. The kinds with a field rule (six kinds of the stored runs and two more of the
+/// multi-system runs), the printed frequency being the port frequency plus 1 in each:
 ///
-/// * `PointPositionFailed` with `GdopError`: the gdop with one decimal is the same text
-///   (C `src/pntpos.c:395`, `src/rtkpos.c:2375`).
-/// * `AgeOfDifferential`: the age with one decimal is the same text (C 2032).
-/// * `SlipGeometryFree`: satellite, frequency, and the jump within `TRACE_RESIDUAL_BOUND`
-///   (C 747-748).
+/// * `PointPositionFailed` with `GdopError`: the gdop with one decimal is the same text.
+/// * `AgeOfDifferential`: the age with one decimal is the same text.
+/// * `SlipGeometryFree`: satellite, frequency, and the jump within `TRACE_RESIDUAL_BOUND`.
 /// * `OutlierRejected`: both satellites, the kind (`P` is `Code`), frequency, and the
-///   residual within `TRACE_RESIDUAL_BOUND` (C 1378-1379).
-/// * `LargeResidual`: both satellites (`None` pairs with 0), the kind (`L` is `Phase`, `P`
-///   is `Code`, `C` is `BaselineLength`), frequency, the residual and sigma within
-///   `TRACE_RESIDUAL_BOUND` (C 1964-1966).
-/// * `OutageReset`: satellite, frequency and count (C 851-852).
-/// * `SlipLossOfLock` with `SlipForward` (C 695-696): satellite, the receiver (the rover
-///   is 1 and the base is 2), frequency, the indicator bits `lli`, and `backward` is
-///   `false` (the engine runs forward).
-/// * `SlipDoppler` (C 798-799): satellite, receiver and frequency as above, the
-///   difference and the mean within `TRACE_DOPPLER_BOUND` and the interval within
-///   `TRACE_INTERVAL_BOUND`.
+///   residual within `TRACE_RESIDUAL_BOUND`.
+/// * `LargeResidual`: both satellites (`None` pairs with 0), the kind (`L` is `Phase`, `P` is
+///   `Code`, `C` is `BaselineLength`), frequency, the residual and sigma within
+///   `TRACE_RESIDUAL_BOUND`.
+/// * `OutageReset`: satellite, frequency and count.
+/// * `SlipLossOfLock` with `SlipForward`: satellite, the receiver (the rover is 1 and the
+///   base is 2), frequency, the indicator bits `lli`, and `backward` is `false` (the engine
+///   runs forward).
+/// * `SlipDoppler`: satellite, receiver and frequency as above, the difference and the mean
+///   within `TRACE_DOPPLER_BOUND` and the interval within `TRACE_INTERVAL_BOUND`.
 ///
-/// Any other kind on either side panics with both items and the text "no field rule (or
-/// the kinds differ)". `largest` gets each number difference, and the absolute differences
-/// of gdop and age as information. Panics on a difference.
+/// Any other kind on either side panics with both items and the text "no field rule (or the
+/// kinds differ)". `largest` gets each number difference, and the absolute differences of
+/// gdop and age as information. Panics on a difference.
 pub fn assert_events(
     context: &str,
     index: usize,
@@ -900,8 +892,8 @@ pub fn assert_events(
         let same_frequency = |frequency: usize, printed: u8| {
             assert_eq!(frequency + 1, usize::from(printed), "{}", what("frequency"));
         };
-        // the printed receiver of C `rcv`: the rover is 1 and the base is 2 (the calls of
-        // `detslp_dop`, `src/rtkpos.c:819-820`, and of `detslp_ll`, `828-829`)
+        // the printed receiver of C: the rover is 1 and the base is 2 (the same for the
+        // Doppler slip and the loss-of-lock slip)
         let same_receiver = |port: &Receiver, printed: u8| {
             let wanted = match port {
                 Receiver::Rover => 1,
@@ -1135,9 +1127,8 @@ pub fn assert_events(
 /// The `Solution` that a line of a `.pos` file stands for (the inverse of the `PosWriter`
 /// text, up to rounding). The position is the geodetic position of the line. The covariance
 /// is built from the ENU values: the squares of `sde`, `sdn` and `sdu` on the diagonal, and
-/// `s * |s|` of the signed roots of the other three (C `sqvar`, `src/solution.c:132-134`,
-/// and `outpos`, `src/solution.c:1259-1263`). `ratio` is `None`; the line must have 0.0.
-/// Panics on a Q other than 1, 2, 4 and 5.
+/// `s * |s|` of the signed roots of the other three (the print rule of C for the signed
+/// roots). `ratio` is `None`; the line must have 0.0. Panics on a Q other than 1, 2, 4 and 5.
 pub fn solution_from_pos_line(line: &PosLine) -> Solution {
     let signed_square = |s: f64| s * s.abs();
     let (east, north, up) = (0, 1, 2); // the rows of the ENU matrix

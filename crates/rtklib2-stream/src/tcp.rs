@@ -1,60 +1,68 @@
 //! The TCP server stream and the TCP client stream.
 //!
-//! [`TcpServerStream`] is the port of the C functions `opentcpsvr`, `accsock`,
-//! `waittcpsvr`, `readtcpsvr`, `writetcpsvr`, `statetcpsvr` and `updatetcpsvr`
-//! (`src/stream.c` lines 1229, 1289, 1326, 1338, 1365, 1392 and 1266). It listens on
-//! one address and keeps at most 32 clients (`MAXCLI`, line 104). [`TcpClientStream`]
-//! is the port of `opentcpcli`, `waittcpcli`, `readtcpcli`, `writetcpcli` and
-//! `statetcpcli` (lines 1462, 1492, 1516, 1540 and 1561). `Reconnect` is the one owner
-//! of the reconnect and inactivity rules of the client kinds (C `consock` line 1431,
-//! `waittcpcli` line 1492, `discontcp` line 1219).
+//! [`TcpServerStream`] listens on one address and keeps at most 32 clients (RTKLIB-EX
+//! value). [`TcpClientStream`] connects to a host and a port. `Reconnect` is the one
+//! owner of the reconnect and inactivity rules of the client kinds.
 //!
 //! # Known differences from C
 //!
-//! - KD-TC1: no `SO_RCVBUF` and no `SO_SNDBUF`. C sets both to the buffer size
-//!   (`setsock` lines 1032-1033); std has no setter. The system sizes stay.
+//! - KD-TC1: no `SO_RCVBUF` and no `SO_SNDBUF`. RTKLIB-EX sets both to the buffer
+//!   size; std has no setter. The system sizes stay. A failed `TCP_NODELAY` gives no
+//!   message here and the socket stays; RTKLIB-EX writes a message and keeps the socket
+//!   too.
 //! - KD-TC2: `TcpClientStream` connects with a wait of at most the timeout
-//!   (`TcpStream::connect_timeout`), in the worker thread of the stream. C connects
-//!   without wait and shows `connecting...` (`connect_nb` lines 1067-1097, `consock`
-//!   line 1452). The name lookup has no time limit, as C `gethostbyname` (line 1201).
-//! - KD-TC3: the length of the listen queue is set by std. C sets 5 (`gentcp` line
-//!   1198).
+//!   (`TcpStream::connect_timeout`), in the worker thread of the stream. RTKLIB-EX
+//!   connects without wait and shows `connecting...`. The name lookup has no time
+//!   limit, as in RTKLIB-EX.
+//! - KD-TC3: the length of the listen queue is set by std. RTKLIB-EX sets 5.
 //! - KD-TC4: a client of [`TcpServerStream`] that takes a part of a block gets the
 //!   rest with a wait of at most the timeout of the options (10 s when `None` or 0);
-//!   then it is closed and the other clients go on. C writes to these sockets with a
-//!   blocking `send` and no send timeout (`src/stream.c:1019-1026`, 1140): when
-//!   `select` reports room and the block does not fit, C waits until that client
-//!   reads, and its whole stream server waits with it (one thread for all streams,
-//!   `src/streamsvr.c:503-554`; its stop waits for the thread, `src/streamsvr.c:751`).
-//!   A client whose socket is full gets nothing of the block and stays, as in C
-//!   (`src/stream.c:1136-1138`). C asks `select` whether the socket is writable; the
-//!   port tries a write without wait, so for a socket with a little room C may skip a
-//!   block that the port sends with the wait above (not checked by a run).
-//! - KD-TC5: an error text holds the text of the std error. C prints a number
-//!   (for example `accept error (<n>)`, `accsock` line 1306).
+//!   then it is closed and the other clients go on. RTKLIB-EX writes to these sockets
+//!   with a blocking send and no send timeout: when its readiness check reports room
+//!   and the block does not fit, RTKLIB-EX waits until that client reads, and its whole
+//!   stream server waits with it (one thread for all streams; its stop waits for the
+//!   thread). A client whose socket is full gets nothing of the block and stays, as in
+//!   RTKLIB-EX. RTKLIB-EX asks the readiness check whether the socket is writable; the
+//!   port tries a write without wait, so for a socket with a little room RTKLIB-EX may
+//!   skip a block that the port sends with the wait above (not checked by a run).
+//! - KD-TC5: an error text holds the text of the std error. RTKLIB-EX prints a number
+//!   (for example `accept error (<n>)`).
 //! - KD-TC6: `TcpClientStream` tries each address of the host name in order, IPv4 and
-//!   IPv6, until one connects (same rule as KD-NC5 of [`crate::ntrip`]). C takes
-//!   the first IPv4 address (`gentcp` lines 1170, 1201 and 1211).
+//!   IPv6, until one connects (same rule as KD-NC5 of [`crate::ntrip`]). RTKLIB-EX
+//!   takes the first IPv4 address.
 //! - KD-TC7: a failed `accept` that is not "no client waiting": from then on `read`
 //!   and `write` give `Err`, the state is [`StreamState::Error`] and `message()` is
-//!   `accept error (<error text>)`. C closes the listener, sets the state 0 and the
-//!   message `accept error (<n>)`, and reads and writes nothing more (`accsock`
-//!   lines 1305-1310, `waittcpsvr` line 1330).
+//!   `accept error (<error text>)`. RTKLIB-EX closes the listener, sets the state 0 and
+//!   the message `accept error (<n>)`, and reads and writes nothing more. The NTRIP
+//!   caster stream has the same rule for its state and message and gives `Err` also for
+//!   the clients that were connected before; RTKLIB-EX keeps reading and writing those
+//!   clients (read, not run).
 //! - KD-TC8: the state of `TcpClientStream` is [`StreamState::Waiting`] from a
-//!   disconnect or a failed name lookup until it is connected. C has 0 after a
-//!   disconnect until the next call makes a socket (`discontcp` line 1224, `waittcpcli`
-//!   lines 1498-1499), and keeps 0 while the name lookup fails (`gentcp` line 1206).
+//!   disconnect or a failed name lookup until it is connected, and right after the
+//!   open and after a failed connect. RTKLIB-EX has 0 after a disconnect until the next
+//!   call makes a socket, and keeps 0 while the name lookup fails, right after the open
+//!   and after a failed connect.
 //! - KD-TC9: `TcpClientStream` looks the host name up right before each connect try,
 //!   and after a disconnect or a failed lookup that try waits the reconnect interval.
-//!   C looks the name up each time it makes a socket (`waittcpcli` lines 1498-1499,
-//!   `gentcp` line 1201): at the first call after a disconnect, and at each call while
-//!   the lookup fails, where each failure sets the disconnect time again (`gentcp`
-//!   lines 1206-1208); it waits the interval from that time only before the connect
-//!   (`consock` lines 1438-1441). After failed lookups C connects one interval after
-//!   the last failed one, and the port connects up to one interval earlier, at its
-//!   first lookup that works (read from the code, not checked by a run). The bytes are
-//!   the same. A lookup at each call would ask the name server up to 100 times a
-//!   second (one call each poll time of 10 ms).
+//!   RTKLIB-EX looks the name up each time it makes a socket: at the first call after a
+//!   disconnect, and at each call while the lookup fails, where each failure sets the
+//!   disconnect time again; it waits the interval from that time only before the
+//!   connect. After failed lookups RTKLIB-EX connects one interval after the last
+//!   failed one, and the port connects up to one interval earlier, at its first lookup
+//!   that works (read from the code, not checked by a run). The bytes are the same. A
+//!   lookup at each call would ask the name server up to 100 times a second (one call
+//!   each poll time of 10 ms).
+//! - KD-TC10: a write that a signal interrupts is tried again. This holds for the
+//!   writes of [`TcpServerStream`], [`TcpClientStream`] (also under the NTRIP client
+//!   and server streams) and the NTRIP caster stream, and for
+//!   `NtripClient::write_all`. RTKLIB-EX does not try again: its readiness check or
+//!   send that a signal interrupts gives -1, and it then closes that client of a TCP
+//!   server or of an NTRIP caster, or disconnects a TCP client (its NTRIP client and
+//!   server too). A client of [`TcpServerStream`] whose socket takes 0 bytes of a
+//!   block gets `WriteZero` and is closed; the other clients go on. RTKLIB-EX keeps a
+//!   client of a TCP server whose send gives 0 bytes. `TcpClientStream` keeps the
+//!   connection after 0 bytes, as RTKLIB-EX does. The NTRIP server stream closes a
+//!   write that is not complete (KD-NS3 of `rtklib2_stream::ntrip`).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -65,36 +73,32 @@ use crate::Error;
 use crate::read_result::map_read_result;
 use crate::stream::{Activity, ByteStream, Failure, POLL_TIME, StreamOptions, StreamState};
 
-/// An interval above this grows after a source table answer (C `src/stream.c` line
-/// 1710: `tirecon>300000`).
+/// An interval above this grows after a source table answer (RTKLIB-EX value).
 const GROW_ABOVE: Duration = Duration::from_millis(300_000);
-/// The growth is `interval * 5 / 4` (C `src/stream.c` line 1710).
+/// The growth is `interval * 5 / 4` (RTKLIB-EX rule).
 const GROW_NUMERATOR: u128 = 5;
 /// See [`GROW_NUMERATOR`].
 const GROW_DENOMINATOR: u128 = 4;
 
-/// Most clients of a TCP server (`MAXCLI`, `src/stream.c` line 104).
+/// Most clients of a TCP server (RTKLIB-EX value).
 pub(crate) const MAX_CLIENTS: usize = 32;
 
-/// Text of the server message with no client (`updatetcpsvr`, `src/stream.c` line
-/// 1282).
+/// Text of the server message with no client.
 const WAITING_MESSAGE: &str = "waiting...";
 
-/// Text that `read` of a client gives at the end of its stream (`readtcpcli`,
-/// `src/stream.c` line 1530; the server closes the client with no message).
+/// Text that `read` of a client gives at the end of its stream (the server closes the
+/// client with no message).
 const DISCONNECTED_TEXT: &str = "disconnected";
 
 /// Smallest read or write timeout of a socket. A std socket refuses a zero timeout.
 pub(crate) const MIN_READ_TIMEOUT: Duration = Duration::from_millis(1);
 
-/// Most bytes that one socket write gets: the default buffer of the C stream server,
-/// which reads and writes at most that many bytes per call (`opts[3]`,
-/// `app/consapp/str2str/str2str.c:295`; `src/streamsvr.c:507`, 515). It bounds each
+/// Most bytes that one socket write gets: the default buffer of the stream server of
+/// RTKLIB-EX, which reads and writes at most that many bytes per call. It bounds each
 /// hand-off to the system (KD-NC7 of `rtklib2_stream::ntrip`).
 pub(crate) const WRITE_CHUNK: usize = 32_768;
 
-/// Sets the options of a connected socket: `TCP_NODELAY` (`setsock`, `src/stream.c`
-/// line 1037). The buffer sizes are KD-TC1.
+/// Sets the options of a connected socket: `TCP_NODELAY`. The buffer sizes are KD-TC1.
 pub(crate) fn set_socket_options(socket: &TcpStream) -> std::io::Result<()> {
     socket.set_nodelay(true)
 }
@@ -231,10 +235,9 @@ impl NoWait for TcpStream {
     }
 }
 
-/// One write without wait, the port of C `send_nb` (`src/stream.c` lines 1126-1147).
-/// Gives `None` when the socket has no room (`WouldBlock`; C lines 1136-1138), else
-/// the bytes that the socket took, maybe 0. `Interrupted`: write again. The caller
-/// sets the no-wait mode.
+/// One write without wait. Gives `None` when the socket has no room (`WouldBlock`),
+/// else the bytes that the socket took, maybe 0. `Interrupted`: write again. The
+/// caller sets the no-wait mode.
 fn write_now<W: Write>(socket: &mut W, bytes: &[u8]) -> std::io::Result<Option<usize>> {
     loop {
         match socket.write(bytes) {
@@ -251,9 +254,8 @@ fn write_now<W: Write>(socket: &mut W, bytes: &[u8]) -> std::io::Result<Option<u
 ///
 /// - Empty `bytes`: `Ok(0)`, no write.
 /// - One write without wait. All taken: `Ok(len)`. `WouldBlock` before the first byte:
-///   `Ok(0)`, the client stays and gets nothing of this block (C `send_nb` lines
-///   1136-1138). `Interrupted`: write again. `Ok(0)` from the socket: `Err` of kind
-///   `WriteZero`. Another error: `Err`.
+///   `Ok(0)`, the client stays and gets nothing of this block. `Interrupted`: write
+///   again. `Ok(0)` from the socket: `Err` of kind `WriteZero`. Another error: `Err`.
 /// - A part taken: the rest goes out with a wait of at most `timeout`
 ///   ([`write_before`]), so a client never gets a cut block while it stays. The first
 ///   `Err` (timeout or error) is given back; the caller closes that client.
@@ -309,8 +311,7 @@ pub(crate) fn send_counted<S: NoWait>(
 
 /// The addresses of a host name or an address text, in the order of the system. The
 /// lookup has no time limit (KD-TC2). The client uses it apart from the connect, so a
-/// name error is told from a connect error (C `gentcp` lines 1201-1209 against
-/// `consock` lines 1443-1449).
+/// name error is told from a connect error.
 pub(crate) fn lookup(host: &str, port: u16) -> Result<Vec<SocketAddr>, Error> {
     Ok((host, port).to_socket_addrs()?.collect())
 }
@@ -344,8 +345,8 @@ pub(crate) fn tcp_connect(host: &str, port: u16, deadline: Instant) -> Result<Tc
 }
 
 /// The address that a `tcpsvr` stream listens on: every IPv4 address of the host,
-/// `0.0.0.0` (C binds `INADDR_ANY` when the stream text has no host, `gentcp` lines
-/// 1169-1171; the parser rejects a host in a `tcpsvr` text).
+/// `0.0.0.0` (RTKLIB-EX binds every address when the stream text has no host; the
+/// parser rejects a host in a `tcpsvr` text).
 pub(crate) fn server_address(port: u16) -> SocketAddr {
     SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
 }
@@ -353,35 +354,32 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
 /// The reconnect and inactivity rules of the TCP client kinds. All methods take the
 /// time as an argument.
 ///
-/// - A first try is allowed at once (`tcon` 0, `opentcpcli` line 1478).
+/// - A first try is allowed at once.
 /// - After a disconnect the next try, lookup and connect, waits the interval from that
-///   time; after a failed name lookup it waits the options value (`discontcp` lines
-///   1219-1227 take the interval, `gentcp` line 1207 takes `ticonnect`; `consock` lines
-///   1438-1441). C waits only before the connect and looks the name up again at each
-///   call while it fails (KD-TC9).
-/// - A failed connect changes nothing: the next call tries again (`consock` lines
-///   1444-1449).
-/// - Data that moved in a read or a write count as activity (`readtcpcli` line 1535,
-///   `writetcpcli` line 1556); `timeout` with no activity is inactivity (`waittcpcli`
-///   lines 1505-1506, strict "longer than").
+///   time; after a failed name lookup it waits the options value. RTKLIB-EX waits only
+///   before the connect and looks the name up again at each call while it fails
+///   (KD-TC9).
+/// - A failed connect changes nothing: the next call tries again.
+/// - Data that moved in a read or a write count as activity; `timeout` with no
+///   activity is inactivity (strict "longer than").
 /// - The NTRIP client makes the interval 5/4 as long after a source table answer to a
 ///   mountpoint request when it is above 300000 ms, and sets it back to the options
-///   value after a good answer (`src/stream.c` lines 1694 and 1710).
+///   value after a good answer.
 #[derive(Clone, Debug)]
 pub(crate) struct Reconnect {
     /// Wait between a disconnect and the next try. Starts as `base`; the NTRIP client
-    /// changes it (C `tirecon`).
+    /// changes it.
     interval: Duration,
-    /// The `options.reconnect` value (C `ticonnect`).
+    /// The `options.reconnect` value.
     base: Duration,
     /// Wait of the next try from `disconnect`: `interval` after a disconnect, `base`
-    /// after a failed name lookup (C `discontcp` line 1225, `gentcp` line 1207).
+    /// after a failed name lookup.
     wait: Duration,
     /// Inactivity timeout (`options.timeout`); `None` or 0: no timeout.
     timeout: Option<Duration>,
-    /// When the last disconnect or name error happened (C `tdis`).
+    /// When the last disconnect or name error happened.
     disconnect: Option<Instant>,
-    /// When data moved last, or the connect time (C `svr.tact`).
+    /// When data moved last, or the connect time.
     activity: Option<Instant>,
 }
 
@@ -398,9 +396,9 @@ impl Reconnect {
         }
     }
 
-    /// Makes the interval 5/4 as long when it is above 300000 ms (C `src/stream.c`
-    /// line 1710, integer ms). It never grows from a smaller value, and it does not
-    /// overflow (KD-NC10 of [`crate::ntrip`]).
+    /// Makes the interval 5/4 as long when it is above 300000 ms (integer ms). It
+    /// never grows from a smaller value, and it does not overflow (KD-NC10 of
+    /// [`crate::ntrip`]).
     pub(crate) fn grow(&mut self) {
         if self.interval > GROW_ABOVE {
             let millis = self.interval.as_millis() * GROW_NUMERATOR / GROW_DENOMINATOR;
@@ -408,7 +406,7 @@ impl Reconnect {
         }
     }
 
-    /// Sets the interval back to the value of the options (C line 1694).
+    /// Sets the interval back to the value of the options.
     pub(crate) fn reset_interval(&mut self) {
         self.interval = self.base;
     }
@@ -421,7 +419,7 @@ impl Reconnect {
         }
     }
 
-    /// The connection is made at `now` (C line 1458).
+    /// The connection is made at `now`.
     pub(crate) fn connected(&mut self, now: Instant) {
         self.activity = Some(now);
     }
@@ -442,15 +440,14 @@ impl Reconnect {
         }
     }
 
-    /// The connection was closed at `now`: the next try waits the interval (C
-    /// `discontcp` line 1225).
+    /// The connection was closed at `now`: the next try waits the interval.
     pub(crate) fn disconnected(&mut self, now: Instant) {
         self.disconnect = Some(now);
         self.wait = self.interval;
     }
 
     /// The name lookup failed at `now`: the next try waits the options value, also when
-    /// the interval grew (C `gentcp` line 1207 sets `tcon=ticonnect`; KD-TC9).
+    /// the interval grew (KD-TC9).
     pub(crate) fn name_error(&mut self, now: Instant) {
         self.disconnect = Some(now);
         self.wait = self.base;
@@ -463,7 +460,7 @@ impl Reconnect {
 pub(crate) struct Client<S = TcpStream, P = ()> {
     /// The socket, in no-wait mode.
     pub(crate) socket: S,
-    /// The IP address text of the peer, without the port (C `inet_ntoa`, line 1317).
+    /// The IP address text of the peer, without the port.
     pub(crate) address: String,
     pub(crate) phase: P,
 }
@@ -582,9 +579,8 @@ impl<P> ServerSockets<P> {
 }
 
 /// Writes `bytes` to each client in slot order with [`send_block`] and closes each
-/// client that gives `Err` (C `writetcpsvr` lines 1373-1388). A client that took
-/// nothing stays (C `send_nb` lines 1136-1138). Gives the largest count that one
-/// client took and whether a client was closed.
+/// client that gives `Err`. A client that took nothing stays. Gives the largest count
+/// that one client took and whether a client was closed.
 fn write_clients<S: NoWait>(
     slots: &mut [Option<Client<S>>],
     bytes: &[u8],
@@ -629,9 +625,8 @@ impl TcpServerStream {
     ///
     /// # Errors
     ///
-    /// - [`Error::Open`]: the address cannot be bound (C
-    ///   `bind error (<errno>) : <port>`, `src/stream.c` line 1192). Holds the address
-    ///   text.
+    /// - [`Error::Open`]: the address cannot be bound (RTKLIB-EX gives
+    ///   `bind error (<errno>) : <port>`). Holds the address text.
     /// - [`Error::Io`]: the listener cannot be set to no-wait mode, or the timeout is
     ///   too large for an `Instant`.
     pub fn bind(address: SocketAddr, options: &StreamOptions) -> Result<Self, Error> {
@@ -656,9 +651,8 @@ impl TcpServerStream {
         self.sockets.local_addr()
     }
 
-    /// Accepts the clients that wait, while a slot is free (C `waittcpsvr` line 1332,
-    /// `accsock` lines 1298-1304: with 32 clients nothing is accepted and the others
-    /// wait in the listen queue).
+    /// Accepts the clients that wait, while a slot is free: with 32 clients nothing is
+    /// accepted and the others wait in the listen queue.
     fn accept_clients(&mut self) -> Result<(), Error> {
         if let Err(error) = self.sockets.accept_clients(false, |_| ()) {
             return Err(self.accept_failed(&error));
@@ -673,7 +667,7 @@ impl TcpServerStream {
         self.failure.keep(failed)
     }
 
-    /// Makes the message from the clients (C `updatetcpsvr`, lines 1275-1286).
+    /// Makes the message from the clients.
     fn update_message(&mut self) {
         self.message = self.sockets.message(|_| true);
     }
@@ -681,9 +675,8 @@ impl TcpServerStream {
 
 impl ByteStream for TcpServerStream {
     /// Reads from the first client that has data, in slot order. New clients are
-    /// accepted first (C `readtcpsvr` line 1344). A client at its end or with an error
-    /// is closed in this call. With no data the call waits the poll time (10 ms) and
-    /// gives `Ok(0)`.
+    /// accepted first. A client at its end or with an error is closed in this call.
+    /// With no data the call waits the poll time (10 ms) and gives `Ok(0)`.
     ///
     /// # Errors
     ///
@@ -703,13 +696,13 @@ impl ByteStream for TcpServerStream {
         Ok(count)
     }
 
-    /// Writes `bytes` to every client in slot order (C `writetcpsvr`, line 1365) and
-    /// gives the largest count that one client took (lines 1385 and 1389). New clients
-    /// are accepted first. A client that takes none of the block stays; a client that
-    /// takes a part gets the rest with a wait of at most the timeout; a client with an
-    /// error or a timeout is closed and the others go on (KD-TC4). Each client that
-    /// takes a part has its own wait, so one call may take up to 32 times the timeout
-    /// (320 s with a timeout of 10 s). No client: `Ok(0)`.
+    /// Writes `bytes` to every client in slot order and gives the largest count that
+    /// one client took. New clients are accepted first. A client that takes none of
+    /// the block stays; a client that takes a part gets the rest with a wait of at
+    /// most the timeout; a client with an error or a timeout is closed and the others
+    /// go on (KD-TC4). Each client that takes a part has its own wait, so one call may
+    /// take up to 32 times the timeout (320 s with a timeout of 10 s). No client:
+    /// `Ok(0)`.
     ///
     /// # Errors
     ///
@@ -726,7 +719,7 @@ impl ByteStream for TcpServerStream {
     }
 
     /// `Waiting` with no client, else `Connected`, or `Active` when data moved in the
-    /// last 200 ms (C `updatetcpsvr` lines 1280-1285). `Error` after a failed accept.
+    /// last 200 ms. `Error` after a failed accept.
     fn state(&self) -> StreamState {
         if self.failure.is_set() {
             StreamState::Error
@@ -738,8 +731,7 @@ impl ByteStream for TcpServerStream {
     }
 
     /// The message: `waiting...` with no client, the address of the client with one,
-    /// `<n> clients` with more (C `updatetcpsvr` lines 1282 and 1286); the failure
-    /// text after a failed accept.
+    /// `<n> clients` with more; the failure text after a failed accept.
     fn message(&self) -> Option<String> {
         match self.failure.text() {
             Some(text) => Some(text.to_owned()),
@@ -751,12 +743,12 @@ impl ByteStream for TcpServerStream {
 /// A TCP client stream: connects to a host and a port, and connects again after the
 /// peer closed or the connection was silent too long.
 ///
-/// It connects inside its first `read` or `write`, as C `opentcpcli` does no connect
-/// (line 1462), and again after the reconnect interval of the options. A failed connect
+/// It connects inside its first `read` or `write`, as the open of RTKLIB-EX makes no
+/// connect, and again after the reconnect interval of the options. A failed connect
 /// is no error of `read` or `write`: the state is [`StreamState::Waiting`] and
-/// `message()` names the failure, as C keeps trying. With a timeout set, a connection
-/// with no data moved for that time is closed and connected again (C `waittcpcli`, line
-/// 1492). Known differences: KD-TC1, KD-TC2, KD-TC5, KD-TC6, KD-TC8 and KD-TC9 in the
+/// `message()` names the failure, as RTKLIB-EX keeps trying. With a timeout set, a
+/// connection with no data moved for that time is closed and connected again. Known
+/// differences: KD-TC1, KD-TC2, KD-TC5, KD-TC6, KD-TC8 and KD-TC9 in the
 /// [module documentation](self).
 #[derive(Debug)]
 pub struct TcpClientStream {
@@ -790,41 +782,40 @@ impl TcpClientStream {
         })
     }
 
-    /// True when the connection is made (C `svr.state` at least 2).
+    /// True when the connection is made.
     pub(crate) fn is_connected(&self) -> bool {
         self.socket.is_some()
     }
 
-    /// Closes the connection, keeps `message` and starts the reconnect wait (C
-    /// `discontcp`, line 1219). For the NTRIP layer.
+    /// Closes the connection, keeps `message` and starts the reconnect wait. For the
+    /// NTRIP layer.
     pub(crate) fn disconnect(&mut self, message: String) {
         self.close(message, Instant::now());
     }
 
-    /// Replaces the status text. C has one text buffer for the TCP and the NTRIP layer
-    /// (`msg` of `readntrip` and `readtcpcli`).
+    /// Replaces the status text. RTKLIB-EX has one text buffer for the TCP and the
+    /// NTRIP layer.
     pub(crate) fn set_message(&mut self, message: String) {
         self.message = Some(message);
     }
 
-    /// The reconnect rules, for the NTRIP layer (C `tirecon`).
+    /// The reconnect rules, for the NTRIP layer.
     pub(crate) fn reconnect_mut(&mut self) -> &mut Reconnect {
         &mut self.reconnect
     }
 
-    /// Closes the connection and keeps `message` (C `discontcp`, line 1219).
+    /// Closes the connection and keeps `message`.
     fn close(&mut self, message: String, now: Instant) {
         self.socket = None;
         self.message = Some(message);
         self.reconnect.disconnected(now);
     }
 
-    /// Makes sure that the stream is connected, as C `waittcpcli` (line 1492). Gives
-    /// true when it is. A connection with no activity for too long is closed first
-    /// (message `timeout`). A lookup and a connect are tried only when the reconnect
-    /// interval has passed since the last disconnect or failed lookup (KD-TC9). A name
-    /// error and a connect error give `address error (<host>)` and
-    /// `connect error (<error text>)` (C lines 1202 and 1445) and no `Err`.
+    /// Makes sure that the stream is connected. Gives true when it is. A connection
+    /// with no activity for too long is closed first (message `timeout`). A lookup and
+    /// a connect are tried only when the reconnect interval has passed since the last
+    /// disconnect or failed lookup (KD-TC9). A name error and a connect error give
+    /// `address error (<host>)` and `connect error (<error text>)` and no `Err`.
     pub(crate) fn ready(&mut self) -> bool {
         let now = Instant::now();
         if self.socket.is_some() {
@@ -848,7 +839,9 @@ impl TcpClientStream {
         let connected = deadline_after(self.connect_timeout)
             .and_then(|deadline| connect_first(&addresses, deadline))
             .and_then(|socket| {
-                // C only writes a message for a failed option (`setsock`, line 1039).
+                // Known difference KD-TC1 of the module documentation: a failed
+                // `TCP_NODELAY` gives no message here; RTKLIB-EX writes one and keeps
+                // the socket.
                 let _ = set_socket_options(&socket);
                 socket.set_read_timeout(Some(POLL_TIME))?;
                 Ok(socket)
@@ -927,11 +920,11 @@ impl TcpClientStream {
 }
 
 impl ByteStream for TcpClientStream {
-    /// Reads bytes (C `readtcpcli`, line 1516). Connects first when it is due. The end
-    /// of the stream (the peer closed) gives `Ok(0)` and the message `disconnected`; a
-    /// read error gives `Ok(0)` and `recv error (<error text>)` (lines 1527 and 1530).
-    /// Both set the state `Waiting`, and the stream connects again after the reconnect
-    /// interval. Not connected: waits the poll time (10 ms), gives `Ok(0)`.
+    /// Reads bytes. Connects first when it is due. The end of the stream (the peer
+    /// closed) gives `Ok(0)` and the message `disconnected`; a read error gives
+    /// `Ok(0)` and `recv error (<error text>)`. Both set the state `Waiting`, and the
+    /// stream connects again after the reconnect interval. Not connected: waits the
+    /// poll time (10 ms), gives `Ok(0)`.
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         if !self.ready() {
             thread::sleep(POLL_TIME);
@@ -960,11 +953,10 @@ impl ByteStream for TcpClientStream {
         }
     }
 
-    /// Writes bytes with one write without wait (C `writetcpcli`, line 1540). Connects
-    /// first when it is due. Gives the bytes that the socket took, maybe a part, maybe
-    /// 0; the rest is not sent again (C line 1140). An error gives `Ok(0)` and
-    /// `send error (<error text>)`, and the stream connects again after the reconnect
-    /// interval (lines 1551 and 1553).
+    /// Writes bytes with one write without wait. Connects first when it is due. Gives
+    /// the bytes that the socket took, maybe a part, maybe 0; the rest is not sent
+    /// again. An error gives `Ok(0)` and `send error (<error text>)`, and the stream
+    /// connects again after the reconnect interval.
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
         if bytes.is_empty() || !self.ready() {
             return Ok(0);
@@ -1003,11 +995,11 @@ impl ByteStream for TcpClientStream {
     }
 }
 
-/// One write to a socket without wait. `WouldBlock` gives 0 bytes (C `send_nb` lines
-/// 1136-1138). The socket waits again after the call.
+/// One write to a socket without wait. `WouldBlock` gives 0 bytes. The socket waits
+/// again after the call.
 fn send_nowait<S: NoWait>(socket: &mut S, bytes: &[u8]) -> std::io::Result<usize> {
     socket.set_no_wait(true)?;
-    // `None` (no room) and `Some(0)` both keep the connection (C lines 1548-1558).
+    // `None` (no room) and `Some(0)` both keep the connection.
     let result = write_now(socket, bytes).map(Option::unwrap_or_default);
     socket.set_no_wait(false)?;
     result

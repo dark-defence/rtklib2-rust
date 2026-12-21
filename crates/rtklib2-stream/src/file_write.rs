@@ -1,12 +1,11 @@
 //! The output side of a file stream: the file name with keywords, the folder, the
 //! removal of an old time tag file, the time tag file and the swap of the file.
 //!
-//! Port of the write side of C `openfile_`, of `swapfile`, `swapclose` and `writefile`
-//! (`src/stream.c` lines 591-676, 752-784 and 888-960): the output file swaps at the
-//! interval of `::S`, and the old file gets the writes of the margin. A failed write or
-//! a failed open at a swap gives `Err` and the stream keeps it. A position past 2 GiB
-//! is written on every system as C writes it where `long` has 64 bits (KD-S9, KD-S12
-//! and KD-S13 of [`stream`](crate::stream)).
+//! The output file swaps at the interval of `::S`, and the old file gets the writes of
+//! the margin, as in RTKLIB-EX. A failed write or a failed open at a swap gives `Err`
+//! and the stream keeps it. A position past 2 GiB is written on every system as
+//! RTKLIB-EX writes it where `long` has 64 bits (KD-S9, KD-S12 and KD-S13 of
+//! [`stream`](crate::stream)).
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -20,52 +19,50 @@ use crate::clock::Clock;
 use crate::file::{create_with_folder, open_name, tag_name};
 use crate::path::FilePath;
 
-/// The program name in the header of a time tag file (C `VER_RTKLIB`,
-/// `src/rtklib.h` line 79).
+/// The program name in the header of a time tag file (RTKLIB-EX value).
 const TAG_PROGRAM: &str = "EX";
 
-/// The value of `::P=` that gives a 4 byte position; every other value is 8 bytes (C
-/// `size_fpos`, `src/stream.c` lines 710 and 934).
+/// The value of `::P=` that gives a 4 byte position; every other value is 8 bytes (as
+/// in RTKLIB-EX).
 const FOUR_BYTE_POSITION: u8 = 4;
 
-/// Seconds in an hour, the unit of `::S=` (C `src/stream.c` line 905).
+/// Seconds in an hour, the unit of `::S=`.
 const SECONDS_PER_HOUR: f64 = 3600.0;
 
-/// Seconds in a GPS week (C `src/stream.c` line 908).
+/// Seconds in a GPS week.
 const SECONDS_PER_WEEK: f64 = 604_800.0;
 
 /// An output file that is open: its data file, its time tag file when it has one, the
 /// tick of the open, and with `::S` its swap and the file before the last swap.
 #[derive(Debug)]
 pub(crate) struct OutputFile {
-    /// The path with its keywords (C `file->path`).
+    /// The path with its keywords.
     path: String,
-    /// The name of the open file (C `file->openpath`).
+    /// The name of the open file.
     name: String,
     data: File,
     tag: Option<TagFile>,
-    /// The size of a tag position, `None` without `::T` (C `timetag`, `size_fpos`).
+    /// The size of a tag position, `None` without `::T`.
     tag_size: Option<PositionSize>,
     swap: Option<Swap>,
-    /// The time of the last write (C `file->wtime`, line 924); `None` before the first.
+    /// The time of the last write; `None` before the first.
     wtime: Option<Time>,
-    /// The tick at the open (C `file->tick`, `src/stream.c` line 603).
+    /// The tick at the open.
     open_tick: u32,
-    /// The bytes written to the data file (C `ftell`, line 922).
+    /// The bytes written to the data file.
     position: u64,
     old: Option<OldFile>,
     clock: Clock,
 }
 
-/// The swap of an output file, in seconds (C `swapintv` and `fswapmargin`).
+/// The swap of an output file, in seconds (the interval and the margin).
 #[derive(Clone, Copy, Debug)]
 struct Swap {
     interval: f64,
     margin: f64,
 }
 
-/// The file before the last swap, open while the margin runs (C `fp_tmp`,
-/// `fp_tag_tmp`).
+/// The file before the last swap, open while the margin runs.
 #[derive(Debug)]
 struct OldFile {
     data: File,
@@ -82,7 +79,7 @@ struct TagFile {
 
 impl TagFile {
     /// Writes the record of one write: the tick since the open and the position after
-    /// the write (C lines 932-942).
+    /// the write.
     fn record(&mut self, tick: u32, position: u64) -> io::Result<()> {
         let record = TagRecord {
             tick,
@@ -95,8 +92,8 @@ impl TagFile {
     }
 }
 
-/// The position as a record holds it: C cuts it to 4 bytes with a cast (`src/stream.c`
-/// line 935), also past 4 GiB.
+/// The position as a record holds it: RTKLIB-EX cuts it to 4 bytes with a cast, also
+/// past 4 GiB.
 fn tag_position(position: u64, size: PositionSize) -> u64 {
     match size {
         PositionSize::Four => u64::from(position as u32),
@@ -114,8 +111,8 @@ pub(crate) fn position_size(bytes: u8) -> PositionSize {
 }
 
 /// Opens the files of the name `name`: the data file, the time tag file with its header
-/// or the removal of an old one, and the tick of the open (C `openfile_`, `src/stream.c`
-/// lines 602-603 and 616-674). The header takes the time and the tick of `clock`.
+/// or the removal of an old one, and the tick of the open. The header takes the time and
+/// the tick of `clock`.
 fn open_files(
     name: &str,
     tag_size: Option<PositionSize>,
@@ -143,7 +140,7 @@ fn open_files(
             size,
         })
     } else {
-        // C opens the file and removes it; a missing file is the usual case.
+        // RTKLIB-EX opens the file and removes it; a missing file is the usual case.
         let _ = std::fs::remove_file(&tag_path);
         None
     };
@@ -151,25 +148,25 @@ fn open_files(
 }
 
 impl OutputFile {
-    /// Opens the output file of `file` (C `openfile_`, `src/stream.c` lines 613-624,
-    /// 669-674).
+    /// Opens the output file of `file`.
     ///
-    /// The name is `file.path` with the keywords of `keyword_time` (GPS time; line 613).
-    /// The folder of the file is made and the file is made or emptied. With `::T` the
-    /// file `<name>.tag` is made and gets its header: the program name, the tick of
-    /// `clock` and its time in GPS time (lines 602-603, 632-662). Without `::T` an old
-    /// `<name>.tag` file is removed when it exists. C removes it only when it can open
-    /// it for reading (lines 669-674); here it is removed also when it cannot be read,
-    /// and a folder of that name stays, where C may remove an empty one.
+    /// The name is `file.path` with the keywords of `keyword_time` (GPS time). The
+    /// folder of the file is made and the file is made or emptied. With `::T` the file
+    /// `<name>.tag` is made and gets its header: the program name, the tick of `clock`
+    /// and its time in GPS time. Without `::T` an old `<name>.tag` file is removed when
+    /// it exists. Known difference KD-S15 of the module documentation of
+    /// [`crate::stream`]: RTKLIB-EX removes it only when it can open it for reading; here
+    /// it is removed also when it cannot be read, and a folder of that name stays, where
+    /// RTKLIB-EX may remove an empty one.
     ///
     /// With `::S` the interval of the path and `swap_margin` give the swap of
-    /// [`OutputFile::write`]; the first write makes no swap (C lines 726 and 904).
+    /// [`OutputFile::write`]; the first write makes no swap.
     ///
     /// # Errors
     ///
     /// [`Error::Open`] with the file name when the folder or the file cannot be made,
-    /// and with the name of the tag file when that cannot be made or written (C
-    /// `tag open error`, line 633).
+    /// and with the name of the tag file when that cannot be made or written (the text
+    /// `tag open error` of RTKLIB-EX).
     pub(crate) fn open(
         file: &FilePath,
         clock: &Clock,
@@ -200,9 +197,8 @@ impl OutputFile {
         })
     }
 
-    /// Opens the file named for `time` and keeps the current one as the old one (C
-    /// `swapfile`, `src/stream.c` lines 752-775). Nothing happens while an old file is
-    /// open (line 760) or when the new name is the current one (line 765).
+    /// Opens the file named for `time` and keeps the current one as the old one. Nothing
+    /// happens while an old file is open or when the new name is the current one.
     ///
     /// # Errors
     ///
@@ -230,40 +226,39 @@ impl OutputFile {
     /// Writes `bytes` to the data file and gives their count. With `::S` the file swaps
     /// first when the write time reaches the next interval less the margin, and the old
     /// file closes when it reaches the interval plus the margin; the old file gets the
-    /// same bytes until then (C `writefile`, lines 901-930). With a time tag file it
-    /// adds one record, also for 0 bytes, and the old tag file a record with the same
-    /// tick (lines 931-955).
+    /// same bytes until then. With a time tag file it adds one record, also for 0
+    /// bytes, and the old tag file a record with the same tick.
     ///
     /// # Errors
     ///
     /// [`Error::Open`] when the open at a swap fails (KD-S12), [`Error::Io`] when a
     /// write fails. A part of the bytes may be written before it.
     pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
-        // C takes the tick (line 892) and the write time (line 901) before the swap.
+        // The tick and the write time are taken before the swap.
         let tick = self.clock.tick();
         let wtime = self.clock.now().utc_to_gps();
         if let (Some(swap), Some(last)) = (self.swap, self.wtime) {
             // Before the GPS origin (not at the start of a week) `to_gps_week` floors
-            // where C truncates (K4 of `Time::to_gps_week`). When the last write is
-            // there, both times of week are 604800 s higher than in C, so the steps
-            // differ from C when the interval does not divide a week.
-            // Lines 906-908: both times of week count from the week of the last write.
+            // where RTKLIB-EX truncates (K4 of `Time::to_gps_week`). When the last write
+            // is there, both times of week are 604800 s higher than in RTKLIB-EX, so the
+            // steps differ from it when the interval does not divide a week.
+            // Both times of week count from the week of the last write.
             let (week1, tow1) = last.to_gps_week();
             let (week2, tow2) = wtime.to_gps_week();
             let tow2 = tow2 + SECONDS_PER_WEEK * (f64::from(week2) - f64::from(week1));
             let step = |tow: f64| (tow / swap.interval).floor();
             if step(tow1 + swap.margin) < step(tow2 + swap.margin) {
-                self.swap_open(wtime + swap.margin)?; // lines 911-912
+                self.swap_open(wtime + swap.margin)?;
             }
             if step(tow1 - swap.margin) < step(tow2 - swap.margin) {
-                self.old = None; // `swapclose`, lines 915-916 and 777-784
+                self.old = None;
             }
         }
         self.data.write_all(bytes)?;
         self.position += bytes.len() as u64;
-        self.wtime = Some(wtime); // line 924
+        self.wtime = Some(wtime);
         if let Some(old) = &mut self.old {
-            // Lines 926-930: the old file gets the same bytes while the margin runs.
+            // The old file gets the same bytes while the margin runs.
             old.data.write_all(bytes)?;
             old.position += bytes.len() as u64;
         }
@@ -274,8 +269,7 @@ impl OutputFile {
         if let Some(old) = &mut self.old
             && let Some(tag) = &mut old.tag
         {
-            // C writes the tick of the new file to the old tag file too (`src/stream.c`
-            // lines 932 and 945).
+            // The tick of the new file goes to the old tag file too, as in RTKLIB-EX.
             tag.record(tick, old.position)?;
         }
         Ok(bytes.len())
@@ -334,13 +328,12 @@ mod tests {
             .collect()
     }
 
-    // Run f1 (`str2str` with two outputs `::T` and `::T::P=8`, input `ubx_20080526.ubx`):
-    // tag files of 148 and 184 bytes (a header of 76 bytes and 9 records of 8 or 12
-    // bytes), the header text and zero bytes up to byte 59, the positions 0, 32768 ...
-    // 262144 (the first record is the write of 0 bytes at the start, C
-    // `src/streamsvr.c` lines 703-708), the data equal to the log. The start tick and
-    // the start time are the tick and the GPS time of the clock at the open (C
-    // `src/stream.c` lines 602-603, 657-659).
+    // Run f1 (`str2str` with two outputs `::T` and `::T::P=8`, input
+    // `ubx_20080526.ubx`): tag files of 148 and 184 bytes (a header of 76 bytes and 9
+    // records of 8 or 12 bytes), the header text and zero bytes up to byte 59, the
+    // positions 0, 32768 ... 262144 (the first record is the write of 0 bytes at the
+    // start, as in RTKLIB-EX), the data equal to the log. The start tick and the start
+    // time are the tick and the GPS time of the clock at the open.
     #[test]
     fn tag_header_and_records_equal_c_run_f1() {
         let log = log();
@@ -414,7 +407,7 @@ mod tests {
         }
     }
 
-    // C `writefile` lines 921-942: a write of 0 bytes writes no byte and adds a record.
+    // A write of 0 bytes writes no byte and adds a record (RTKLIB-EX source, read).
     #[test]
     fn zero_byte_write_adds_a_record() {
         let folder = Temp::new("zero");
@@ -425,7 +418,7 @@ mod tests {
         assert_eq!(records(&tag, PositionSize::Four), [(0, 0)]);
     }
 
-    // C `tick-=file->tick` with `uint32_t` ticks (lines 892, 932): the difference wraps.
+    // RTKLIB-EX takes the tick difference in 32-bit unsigned ticks: the difference wraps.
     // The tick of the open is 10 below the largest value; 20 ms later the clock has
     // wrapped to 9, and the record holds 9 - (2^32 - 11) mod 2^32 = 20.
     #[test]
@@ -439,8 +432,8 @@ mod tests {
         assert_eq!(records(&tag, PositionSize::Four), [(20, 1)]);
     }
 
-    // C `fpos_4B=(uint32_t)fpos` (line 935): a position past 4 GiB is cut; 0x1_0000_0005
-    // keeps its low 32 bits, 5. A position of 8 bytes stays.
+    // RTKLIB-EX casts the position to 32 bits: a position past 4 GiB is cut;
+    // 0x1_0000_0005 keeps its low 32 bits, 5. A position of 8 bytes stays.
     #[test]
     fn position_cut_to_four_bytes() {
         assert_eq!(tag_position(0x1_0000_0005, PositionSize::Four), 5);
@@ -450,8 +443,8 @@ mod tests {
         );
     }
 
-    // Run f4: the output `x.ubx` has no `::T`, so an old `x.ubx.tag` is removed (C lines
-    // 669-674); `y.ubx.tag` is another name and stays.
+    // Run f4: the output `x.ubx` has no `::T`, so an old `x.ubx.tag` is removed;
+    // `y.ubx.tag` is another name and stays.
     #[test]
     fn old_tag_file_is_removed() {
         let folder = Temp::new("old-tag");
@@ -462,17 +455,16 @@ mod tests {
         output.write(&[1]).unwrap();
         assert!(!folder.0.join("x.ubx.tag").exists());
         assert_eq!(std::fs::read(folder.0.join("y.ubx.tag")).unwrap(), b"abc");
-        // With `::T` the old tag file is emptied and gets a new header (`wb`, line 632).
+        // With `::T` the old tag file is emptied and gets a new header.
         let _output = open(&folder.0, "y.ubx::T", &clock(0));
         let tag = std::fs::read(folder.0.join("y.ubx.tag")).unwrap();
         assert_eq!(tag.len(), ENCODED_HEADER_LEN);
     }
 
-    // Run f4: the keywords of the output name take the time of the open (lines 613,
-    // 616-618) and the folders are made. C writes the time of the clock into the tag
-    // header (line 602), not the keyword time (line 613); the two differ at a swap
-    // (line 912). Here the keyword time is one hour after the clock (GPS time
-    // 2008/05/26 05:59:24.599): name 06:59:24, header 05:59:24.
+    // Run f4: the keywords of the output name take the time of the open and the folders
+    // are made. RTKLIB-EX writes the time of the clock into the tag header, not the
+    // keyword time; the two differ at a swap. Here the keyword time is one hour after
+    // the clock (GPS time 2008/05/26 05:59:24.599): name 06:59:24, header 05:59:24.
     #[test]
     fn keyword_name_and_folders() {
         let folder = Temp::new("keywords");
@@ -490,8 +482,8 @@ mod tests {
         );
     }
 
-    // C `tag open error: <tagpath>` (line 633): a folder with the name of the tag file
-    // makes the open fail with that path.
+    // The error `tag open error: <tagpath>` of RTKLIB-EX: a folder with the name of the
+    // tag file makes the open fail with that path.
     #[test]
     fn tag_open_error_names_the_tag_file() {
         let folder = Temp::new("tag-error");
@@ -505,9 +497,8 @@ mod tests {
         }
     }
 
-    /// Runs the C server of runs f2, f3 and f5 on the manual clock (`src/streamsvr.c`
-    /// lines 500-553 and 703-708; `app/consapp/str2str/str2str.c` lines 295 and 416): the
-    /// input `input`, a file of `testdata/stream` with its options, is opened as a
+    /// Models the server loop of RTKLIB-EX for runs f2, f3 and f5 on the manual clock:
+    /// the input `input`, a file of `testdata/stream` with its options, is opened as a
     /// replay and shares `clock`. The server waits 100 ms after the input, after each
     /// output, which gets a write of 0 bytes, and once more. Then each cycle of 10 ms
     /// reads blocks of at most 32768 bytes (the buffer of `str2str`) from the replay
@@ -565,12 +556,11 @@ mod tests {
         std::fs::read_dir(folder).unwrap().count()
     }
 
-    // Run f2 (C `src/stream.c` lines 892-955 and 752-784): swap each 36 s with the
-    // margin 3 s. Each file holds the log bytes of its range; a file with `::T` equals
-    // the file without it of the same time; `same_%h` swaps at no write (line 765).
-    // The first tag record is the write of 0 bytes. The swap at the record with the tick
-    // 32650 (05:59:57.249 GPST) takes the header time of the clock (line 602), 05:59:57,
-    // not the time of the name, 06:00:00.
+    // Run f2: swap each 36 s with the margin 3 s. Each file holds the log bytes of its
+    // range; a file with `::T` equals the file without it of the same time; `same_%h`
+    // swaps at no write. The first tag record is the write of 0 bytes. The swap at the
+    // record with the tick 32650 (05:59:57.249 GPST) takes the header time of the clock,
+    // 05:59:57, not the time of the name, 06:00:00.
     #[test]
     fn swap_files_equal_c_run_f2() {
         let log = log();
@@ -672,9 +662,9 @@ mod tests {
         assert_eq!(tag[64..68], 1_211_781_597u32.to_le_bytes());
     }
 
-    // C lines 892, 603, 932 and 945: the old tag file gets the tick of the new file, so
-    // the last six ticks of `tag_5924.ubx.tag` are the first six of `tag_0000.ubx.tag`
-    // (run f2). The blocks here are 100 ms apart.
+    // The old tag file gets the tick of the new file, so the last six ticks of
+    // `tag_5924.ubx.tag` are the first six of `tag_0000.ubx.tag` (run f2). The blocks
+    // here are 100 ms apart.
     #[test]
     fn old_tag_gets_ticks_of_the_new_file() {
         let folder = Temp::new("swap-ticks");
@@ -703,7 +693,7 @@ mod tests {
             .collect()
     }
 
-    // Run f3 (C lines 911-917): the margin 0 swaps and closes in one write, so the file
+    // Run f3: the margin 0 swaps and closes in one write, so the file
     // opened at the start stays empty, and the first data write of the replay (the
     // record with the tick 104650) opens `start_060109.ubx` with all bytes up to it.
     #[test]
@@ -752,10 +742,10 @@ mod tests {
         assert_eq!(count_files(&folder.0), 18);
     }
 
-    // Run f5 (C lines 760 and 911-917): the first swap is at 3.0 s. At 7.0 s the next
-    // one is due, but the old file is still open, so C makes no file (line 760) and
-    // then closes the old one. The old tag file gets the tick 0 of the new file (line
-    // 945). The data and the tag records are those of `testdata/stream/ubx_head.ubx`.
+    // Run f5: the first swap is at 3.0 s. At 7.0 s the next one is due, but the old
+    // file is still open, so no file is made and then the old one is closed. The old
+    // tag file gets the tick 0 of the new file. The data and the tag records are those
+    // of `testdata/stream/ubx_head.ubx`.
     #[test]
     fn old_swap_file_blocks_a_new_swap() {
         let data = std::fs::read(stream_testdata("ubx_head.ubx")).unwrap();
@@ -790,8 +780,8 @@ mod tests {
         );
     }
 
-    // A write makes the swap check only after an earlier write (C `src/stream.c` lines
-    // 726, 904 and 924). The first write, 5 s after the open, is past a step of 3.6 s
+    // A write makes the swap check only after an earlier write, as in RTKLIB-EX (source,
+    // read). The first write, 5 s after the open, is past a step of 3.6 s
     // and goes to the file of the open; the next one, 0.1 s later, is in the same step.
     #[test]
     fn first_write_does_not_swap() {
@@ -809,11 +799,10 @@ mod tests {
         assert_eq!(count_files(&folder.0), 1);
     }
 
-    // C lines 906-908 and 911-916: the times of week count from the week of the last
-    // write. A write at Saturday 23:59:59.5 GPST and one at Sunday 00:00:00.5 are 1 s
-    // apart; with the week term the second time of week is 604800.5, the hour step
-    // grows from 167 to 168, and the file swaps. Without it the second time of week is
-    // 0.5 and nothing swaps.
+    // The times of week count from the week of the last write. A write at Saturday
+    // 23:59:59.5 GPST and one at Sunday 00:00:00.5 are 1 s apart; with the week term
+    // the second time of week is 604800.5, the hour step grows from 167 to 168, and the
+    // file swaps. Without it the second time of week is 0.5 and nothing swaps.
     #[test]
     fn swap_across_the_gps_week() {
         let folder = Temp::new("swap-week");

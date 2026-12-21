@@ -1,7 +1,8 @@
-//! Public UBX navigation events against complete C `str2str -msg 1019` output.
-//! Source, build, commands and ordered repeat census: "UBX all ephemerides" in
-//! `testdata/reference/commands.txt`. C forces `-EPHALL` in `src/streamsvr.c:115`.
-//! Compare every complete frame in event order, including unchanged records.
+//! Public UBX navigation events against complete output of the C program
+//! `str2str -msg 1019`. Source, build, commands and ordered repeat census: "UBX all
+//! ephemerides" in `testdata/reference/commands.txt`. C `str2str` forces the option
+//! `-EPHALL`. Compare every complete frame in event order, including unchanged
+//! records.
 
 mod common;
 
@@ -12,7 +13,7 @@ use rtklib2_formats::rtcm3::Rtcm3Encoder;
 use rtklib2_formats::ubx::FrameReader;
 use rtklib2_formats::ubx::decoder::UbxDecoder;
 
-/// C command's selected message, GPS ephemeris (`src/rtcm3e.c:817`).
+/// C command's selected message, GPS ephemeris.
 const GPS_EPHEMERIS: u16 = 1019;
 
 fn encode_events(events: Vec<RawEvent>) -> Vec<u8> {

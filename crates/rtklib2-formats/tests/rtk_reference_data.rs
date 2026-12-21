@@ -562,22 +562,21 @@ fn gps_base_file_has_the_records_of_section_13() {
     assert_eq!(short_records, GPS_BASE_60S_RECORDS);
 }
 
-// The message of C line 668 of `src/rtkpos.c` (the reference commit):
-// `errmsg(rtk, "slip detected, code change (sat=%3d rcv=%d F=%d code=%2d %2s to %2d %2s)\n", ...)`.
-// No stored extract has this message, so the lines below are built from that format: sat 5 is
-// `%3d` = "  5", the code numbers are `%2d`, the names are `%2s`.
+// The message of C for a code change that the slip test finds, with the format
+// `slip detected, code change (sat=%3d rcv=%d F=%d code=%2d %2s to %2d %2s)`. No stored
+// extract has this message, so the lines below are built from that format: sat 5 is printed
+// by `%3d` as two spaces and 5, the code numbers are `%2d`, the names are `%2s`.
 
-/// The format of line 668 with two code names (satellite 5, rover, F=0, code 1 `1C` to code 12
-/// `1X`). The numbers and names are the ones of the C table `obscodes` (`src/rtkcmn.c:260-261`:
-/// index 1 is `1C`, index 12 is `1X`). Both names start with `1`, so `code2freq_GPS` gives both
-/// codes the slot 0 (`src/rtkcmn.c:611-616`), and `detslp_code` (`src/rtkpos.c:659-669`) can
-/// print this line for F=0.
+/// The format with two code names (satellite 5, rover, F=0, code 1 `1C` to code 12 `1X`). The
+/// numbers and names are the ones of the code table of C (index 1 is `1C`, index 12 is `1X`).
+/// Both names start with `1`, so C gives both codes the frequency slot 0, and the code change
+/// test can print this line for F=0.
 const CODE_CHANGE_TWO_NAMES: &str =
     "slip detected, code change (sat=  5 rcv=1 F=0 code= 1 1C to 12 1X)";
 
-/// The same with a blank `%2s` name for the old code. C cannot print this line from line 668
-/// (the name of code 0 is blank, but line 666 and line 661 exclude code 0); it only checks that
-/// the parser does not move the fields when a name is blank.
+/// The same with a blank `%2s` name for the old code. C cannot print this line in that format
+/// (the name of code 0 is blank, but the code change test excludes code 0); it only checks
+/// that the parser does not move the fields when a name is blank.
 const CODE_CHANGE_BLANK_NAME: &str =
     "slip detected, code change (sat=  5 rcv=1 F=0 code= 1    to 20 2W)";
 
