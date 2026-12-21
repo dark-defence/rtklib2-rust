@@ -678,13 +678,12 @@ mod tests {
         assert_clock(&clock, 2_147_483.648);
     }
 
-    // While the target tick is below 2^31, a record with the end tick
-    // 4294967295 does not stop the loop, because 4294967295 minus the target tick is
-    // negative as a signed 32-bit value.
-    // The read goes on to the next record, which limits the read and sets the clock.
-    // The next read meets the end of the time tag file; its message `end of file` is
-    // known difference KD-S4 of the module documentation of `crate::stream`: RTKLIB-EX
-    // sets `end`. Source: RTKLIB-EX source, read.
+    // While the target tick is below 2^31, a record with the end tick 4294967295 does
+    // not stop the loop, because 4294967295 minus the target tick is negative as a
+    // signed 32-bit value. The read goes on to the next record, which limits the read
+    // and sets the clock. The next read meets the end of the time tag file; its message
+    // `end of file` is known difference KD-S4 of the module documentation of
+    // `crate::stream`: RTKLIB-EX sets `end`. Source: RTKLIB-EX source, read.
     #[test]
     fn end_tick_record_is_passed_while_the_compare_holds() {
         let dir = Temp::new("replay-pass-end-tick");

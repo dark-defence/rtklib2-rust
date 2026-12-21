@@ -57,10 +57,10 @@
 //!   or to 4294967295, as the conversion instruction of ARM64 does (read, not run). For
 //!   a record position before the read position RTKLIB-EX reads no byte, but it
 //!   narrows that difference to a 32-bit integer (from 64 bits where its integer type
-//!   has 64 bits): more than 2 GiB before
-//!   the read position the result depends on the compiler, and for a position of 8
-//!   bytes of 2^63 or a little more, negative in RTKLIB-EX (KD-S13), the difference can
-//!   overflow, which is undefined. The port reads no byte for every such position.
+//!   has 64 bits): more than 2 GiB before the read position the result depends on the
+//!   compiler, and for a position of 8 bytes of 2^63 or a little more, negative in
+//!   RTKLIB-EX (KD-S13), the difference can overflow, which is undefined. The port
+//!   reads no byte for every such position.
 //! - KD-S11: a bad time tag file of a replay (`::T`): a header that cannot be read,
 //!   that is shorter than 76 bytes, that does not start with `TIMETAG RTKLIB`, or whose
 //!   fraction of a second is not finite or not in 0 to 1 (KD-T3 of
