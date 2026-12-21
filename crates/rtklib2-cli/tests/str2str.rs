@@ -4,8 +4,8 @@
 
 // Expected values follow the rule of rtklib2 where a known difference is named: an
 // option error with exit code 2 and its message, `--version` and the help text are
-// KD-CL1 and KD-CL2 of `crate::str2str`; the stop, the command files at the start
-// and the stop and the stop commands are KD-CL3 of `crate::str2str` and KD-SV4 of
+// KD-CL1 and KD-CL2 of `../src/str2str.rs`; the stop, the command files at the start
+// and the stop and the stop commands are KD-CL3 of `../src/str2str.rs` and KD-SV4 of
 // `rtklib2_stream::server`; a GGA request is KD-NR1 and the file check is KD-SV1,
 // both of `rtklib2_stream::server`; an occupied UDP input port is an error by
 // KD-UDP2 of `rtklib2_stream::udp`; the direction of a stream kind and the bind
@@ -607,9 +607,10 @@ fn missing_input_file_is_a_start_error() {
     assert!(start < error && error < detail, "{stderr}");
 }
 
-/// An output that names the input file by another text is a start error before any
-/// open, so the input keeps its bytes (RTKLIB-EX empties it). The first two lines and
-/// the exit code are those of RTKLIB-EX.
+/// Known difference KD-SV1 of `rtklib2_stream::server`: an output that names the input
+/// file by another text is a start error before any open, so the input keeps its
+/// bytes; RTKLIB-EX empties it. The first two lines and the exit code are those of
+/// RTKLIB-EX.
 #[test]
 fn output_naming_the_input_file_is_a_start_error() {
     let dir = TempDir::new("output_is_input");
@@ -1401,8 +1402,8 @@ fn ntripc_cli_start(
 
 // The answers of the caster, the fan-out to clients, the ignored `SIGHUP`, the stop
 // on `SIGINT` and `SIGTERM` and the last line `stream server stop` are those of
-// RTKLIB-EX (source, read; KD-CL3 of `crate::str2str` for the signals). The check
-// that the status lines hold no credential is a rule of this crate.
+// RTKLIB-EX (source, read). The check that the status lines hold no credential is a
+// rule of this crate.
 #[test]
 fn ntripc_cli_journey() {
     use std::io::Read;
@@ -1480,9 +1481,9 @@ fn ntripc_cli_journey() {
 }
 
 // Exit code 2 for an invalid conversion setting is known difference KD-CL1 of
-// `crate::str2str` with KD-CV1 of `rtklib2_formats::rtcm3`; an output that is the
-// input file is refused before any open (KD-SV1 of `rtklib2_stream::server`). Both
-// are the rule of rtklib2; the files stay as they were.
+// `../src/str2str.rs` with KD-CV1 of `rtklib2_formats::rtcm3`: rule of rtklib2. An
+// output whose text is the input file is refused with exit code 1 and the input
+// keeps its bytes, as in RTKLIB-EX (source, read). The files stay as they were.
 #[test]
 fn conversion_cli_preflight_keeps_files_and_safe_errors() {
     let dir = TempDir::new("convert-preflight");

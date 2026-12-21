@@ -656,9 +656,9 @@ mod tests {
     }
 
     /// Known difference KD-CB1 of the module documentation of `convbin/mod.rs`:
-    /// every assert expects an error where RTKLIB-EX prints the help, takes the
-    /// leading part of a text, or writes any version; expected values follow the
-    /// rule of this program.
+    /// every assert expects an error where RTKLIB-EX prints the help, takes the last
+    /// input file, takes the leading part of a text, or writes any version; expected
+    /// values follow the rule of this program.
     #[test]
     fn errors_name_the_option_or_the_value() {
         assert_eq!(error_text(&["-o"]), "option needs a value: -o");
@@ -676,11 +676,11 @@ mod tests {
         );
     }
 
-    /// The version is cut to hundredths by a cast to `int` in RTKLIB-EX. Source:
-    /// RTKLIB-EX source, read. The versions of the second loop (`4.0`, `3.06`,
-    /// `2.09`, `-3.04`, `inf`, `nan`) are the known difference KD-CB1 of the module
-    /// documentation of `convbin/mod.rs`: they are errors here and RTKLIB-EX writes
-    /// any number.
+    /// RTKLIB-EX cuts the version to hundredths: it drops the digits after the second
+    /// decimal place. Source: RTKLIB-EX source, read. The versions of the second loop
+    /// (`4.0`, `3.06`, `2.09`, `-3.04`, `inf`, `nan`) are known difference KD-CB1 of
+    /// the module documentation of `convbin/mod.rs`: they are errors here; RTKLIB-EX
+    /// writes any finite number and has no defined result for `inf` and `nan`.
     #[test]
     fn version_is_cut_to_hundredths_as_c() {
         for (text, version) in [
@@ -771,9 +771,10 @@ mod tests {
 
     /// The pieces fill the fields from the start and the other fields keep their
     /// value, also from an earlier `-ts`; `-span` sets the end. Source: RTKLIB-EX
-    /// source, read. The date `2008/xx/26` (a piece that is no number) and `-te`
-    /// with one value are errors here: known difference KD-CB1 of the module
-    /// documentation of `convbin/mod.rs`.
+    /// source, read. Every date of the error loop and `-te` with one value are errors
+    /// here: known difference KD-CB1 of the module documentation of `convbin/mod.rs`.
+    /// RTKLIB-EX reads the leading numbers of each piece, keeps the other fields, and
+    /// takes month 13 as no time; with `-te` and one value it prints the help.
     #[test]
     fn dates_fill_the_fields_as_c() {
         let options = config(&["-ts", "2008/05/26", "06:00:00", "-te", "2009/1", "2"]).options;

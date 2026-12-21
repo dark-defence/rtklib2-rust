@@ -1091,7 +1091,7 @@ fn linked_output_paths_follow_the_same_identity_rules() {
     }
 }
 
-// Known difference KD-CB5 of `../src/convbin/mod.rs`: rule of rtklib2.
+// The open of the link fails and makes no folder, as in RTKLIB-EX (source, read).
 #[cfg(unix)]
 #[test]
 fn dangling_link_target_parents_are_not_created() {
@@ -1818,9 +1818,9 @@ fn public_runs_equal_c() {
     }
 }
 
-/// Help exits 0 as C; version text and option errors follow the command rules.
-/// The version text is known difference KD-CB2 and the option errors are KD-CB1 of
-/// `../src/convbin/mod.rs`: rule of rtklib2.
+/// Help exits 0 as RTKLIB-EX does; the version text and the help text (program name
+/// in the synopsis, no `-ot`, `-ol` or `-trace`) are known difference KD-CB2 and the
+/// option errors are KD-CB1 of `../src/convbin/mod.rs`: rule of rtklib2.
 #[test]
 fn help_and_version() {
     let dir = TempDir::new("convbin_help");

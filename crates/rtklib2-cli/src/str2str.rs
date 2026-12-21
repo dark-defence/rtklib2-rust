@@ -927,8 +927,11 @@ mod tests {
         assert_eq!(error_of(&["-n", "1"]), "positive -n needs -p or -px");
     }
 
-    // Checks known difference KD-CL1 of the module documentation of `str2str.rs`: an
-    // invalid value of `-n` is an error with a message. This is the rule of rtklib2.
+    // Checks known differences KD-CL1 of the module documentation of `str2str.rs` (an
+    // invalid value of `-n`, `-p` or `-px` is an error whose message hides the
+    // position), KD-NR1 of `rtklib2_stream::server` (an ECEF position whose geodetic
+    // values are not finite fails the check) and KD-CL2 (the help lines of `-n`, `-p`
+    // and `-px` of this program). These are rules of rtklib2.
     #[test]
     fn nmea_invalid_values_hide_position_and_help_names_units() {
         for args in [
@@ -1316,8 +1319,9 @@ mod tests {
     #[test]
     fn help_names_the_file_options() {
         // Known difference KD-CL2 of the module documentation of `str2str.rs`: the
-        // line of the file path says `::xspeed` where RTKLIB-EX says `::xseppd`; the
-        // other lines are the help text of RTKLIB-EX.
+        // line of the file path says `::xspeed` where RTKLIB-EX says `::xseppd`, and
+        // the `-f` line follows the `-r` line, where RTKLIB-EX has the `-n` line
+        // between them; the texts of the `-r` and `-f` lines are those of RTKLIB-EX.
         let file = "\n    file         : [file://]path[::T][::+start][::xspeed][::S=swap]\n";
         assert!(HELP_TEXT.contains(file));
         assert!(HELP_TEXT.contains("\n -f  sec           file swap margin (s) [30]\n"));
