@@ -688,12 +688,12 @@ fn written_epochs_where(
 // The parser of the RINEX 2.11 observation file
 // ---------------------------------------------------------------------------------
 
-/// First column (counted from 0) of the label of a header line: column 61 (RINEX layout:
-/// text in 60 columns, label in 20).
+/// First column (counted from 0) of the label of a header line: column 61 (text in 60
+/// columns, label in 20; RTKLIB-EX value).
 pub const LABEL_AT: usize = 60;
-/// Width of the count of the type list: 6 columns (RINEX 2.11 layout).
+/// Width of the count of the type list: 6 columns (RTKLIB-EX value).
 const TYPES_COUNT_WIDTH: usize = 6;
-/// Width of a type of the list: 6 columns (RINEX 2.11 layout).
+/// Width of a type of the list: 6 columns (RTKLIB-EX value).
 const TYPE_WIDTH: usize = 6;
 
 /// Columns 1 to 60 of the first header line with the label `label` (columns 61 to 80,
@@ -705,21 +705,21 @@ pub fn header_value<'a>(text: &'a str, label: &str) -> Option<&'a str> {
 }
 
 /// Width of an observation field: 14 value columns, the LLI and the deviation digit
-/// (RINEX layout).
+/// (RTKLIB-EX value).
 const FIELD_WIDTH: usize = 16;
 /// Width of the value of a field: 14 columns.
 const VALUE_WIDTH: usize = 14;
-/// Fields on a data line: a new line starts before the types 1, 6, 11 and so on (RINEX 2
-/// layout).
+/// Fields on a data line: a new line starts before the types 1, 6, 11 and so on (RTKLIB-EX
+/// value).
 const FIELDS_PER_LINE: usize = 5;
-/// Satellite codes on an epoch line: a new line after 12 codes (RINEX 2 layout).
+/// Satellite codes on an epoch line: a new line after 12 codes (RTKLIB-EX value).
 const CODES_PER_LINE: usize = 12;
 /// Width of a satellite code: 3 columns.
 const CODE_WIDTH: usize = 3;
 /// Column (counted from 0) of the first satellite code, and the number of blanks that
 /// start a continuation line: 32.
 const CODES_AT: usize = 32;
-/// Columns (counted from 0) that are blank in the epoch line (RINEX 2 layout): the first
+/// Columns (counted from 0) that are blank in the epoch line (RTKLIB-EX value): the first
 /// column, the 5 blanks between the date and time fields, and the 2 blanks after the
 /// second.
 const EPOCH_BLANK_AT: [usize; 8] = [0, 3, 6, 9, 12, 15, 26, 27];
