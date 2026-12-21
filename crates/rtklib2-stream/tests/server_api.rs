@@ -70,6 +70,8 @@ fn nmea_request_reaches_ntrip_input() {
     });
 }
 
+// Known difference KD-NR1 of the module documentation of `rtklib2_stream::server`: the
+// separate control counts and the text `control bytes dropped:` are the rule of rtklib2.
 #[test]
 fn nmea_config_default_and_external_build() {
     use rtklib2_stream::stream::{StreamOptions, open_stream};
@@ -100,6 +102,9 @@ fn nmea_config_default_and_external_build() {
     assert!(status.message_text().contains("control bytes dropped:"));
 }
 
+// Known difference KD-NR1 of the module documentation of `rtklib2_stream::server`: an
+// invalid active GGA setting is an error before any open; RTKLIB-EX accepts it. This is
+// the rule of rtklib2.
 #[test]
 fn nmea_invalid_active_settings_preserve_files_before_open() {
     let dir = TempDir::new("nmea-preopen");
@@ -743,6 +748,8 @@ fn udp_input_goes_to_file_and_input_log() {
     assert_eq!(std::fs::read(log).unwrap(), expected);
 }
 
+// The first empty datagram is the startup write of RTKLIB-EX (KD-SV8 of
+// `rtklib2_stream::server`, equal to RTKLIB-EX).
 #[test]
 fn udp_file_input_sends_one_positive_datagram() {
     let dir = TempDir::new("udp-output");
@@ -780,6 +787,9 @@ fn udp_file_input_sends_one_positive_datagram() {
     udp_no_second_packet(&socket);
 }
 
+// The empty startup datagram is equal to RTKLIB-EX (KD-SV8 of
+// `rtklib2_stream::server`). The separate count of the command bytes is KD-NR1 of the
+// same module documentation: rule of rtklib2.
 #[test]
 fn udp_configured_start_sends_existing_empty_then_command_packet() {
     use rtklib2_stream::command::parse_command_file;
@@ -847,6 +857,9 @@ fn ntrips_ready(server: &StreamServer) -> bool {
     )
 }
 
+// Known difference KD-NS4 of the module documentation of `rtklib2_stream::ntrip`: a
+// source output progresses once per idle server cycle, so the handshake and the
+// reconnect need no data. This is the rule of rtklib2.
 #[test]
 fn ntrips_idle_handshake_and_reconnect() {
     let dir = TempDir::new("source-idle");
@@ -872,6 +885,8 @@ fn ntrips_idle_handshake_and_reconnect() {
     assert!(status.streams[1].command_error.is_none());
 }
 
+// Known difference KD-NS4 of the module documentation of `rtklib2_stream::ntrip`: a
+// block before the answer `OK` is dropped with no replay. This is the rule of rtklib2.
 #[test]
 fn ntrips_final_pre_ok_block_stays_dropped() {
     let dir = TempDir::new("source-final-block");
@@ -898,6 +913,9 @@ fn ntrips_final_pre_ok_block_stays_dropped() {
     assert_eq!(status.streams[0].bytes_read, data.len() as u64);
 }
 
+// Known differences KD-NS2 and KD-NS4 of the module documentation of
+// `rtklib2_stream::ntrip`: the return data stays separate and the counts follow the
+// rule of rtklib2.
 #[test]
 fn ntrips_paced_input_return_log_and_relay() {
     let dir = TempDir::new("source-return");
@@ -1022,6 +1040,8 @@ fn ntripc_peer(address: std::net::SocketAddr) -> std::net::TcpStream {
     peer
 }
 
+// Known difference KD-CAS4 of the module documentation of `rtklib2_stream::ntrip`: idle
+// outputs progress requests and closure. This is the rule of rtklib2.
 #[test]
 fn ntripc_idle_output_progress() {
     let dir = TempDir::new("caster-idle");
@@ -1052,6 +1072,8 @@ fn ntripc_idle_output_progress() {
     assert!(std::fs::read(dir.path("return.log")).unwrap().is_empty());
 }
 
+// Known difference KD-CAS4 of the module documentation of `rtklib2_stream::ntrip`: a
+// block before the client joins is not replayed. This is the rule of rtklib2.
 #[test]
 fn ntripc_final_pre_join_block_stays_dropped() {
     let dir = TempDir::new("caster-final");
@@ -1073,6 +1095,9 @@ fn ntripc_final_pre_join_block_stays_dropped() {
     assert_eq!(std::fs::read(dir.path("direct.bin")).unwrap(), data);
 }
 
+// The count of a write is known difference KD-CAS3 of the module documentation of
+// `rtklib2_stream::ntrip`: rule of rtklib2. The payload to each client and the return
+// bytes are those of RTKLIB-EX (source, read).
 #[test]
 fn ntripc_server_payload_log_and_stop() {
     let dir = TempDir::new("caster-return");
@@ -1132,6 +1157,8 @@ fn conversion_config() -> rtklib2_formats::rtcm3::Rtcm3ConvertConfig {
     .unwrap()
 }
 
+// The converted bytes are the stored output of RTKLIB-EX; the fields of the public
+// configuration and the conversion counts are the rule of this crate.
 #[test]
 fn conversion_public_config_factory_and_caller_streams() {
     use rtklib2_stream::stream::{StreamOptions, open_stream};
