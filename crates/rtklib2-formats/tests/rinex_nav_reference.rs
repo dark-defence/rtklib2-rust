@@ -507,9 +507,9 @@ fn crlf_gives_the_same_result_as_lf() {
     assert_eq!(parse(&crlf).unwrap(), parse(&lf).unwrap());
 }
 
-// Known difference: the file ends inside a record. RTKLIB-EX drops the record silently;
-// this reader gives `Error::Record` with the line of the first line of the record. The
-// test cuts the stored file after every line.
+// Known difference K7 of `rtklib2_formats::rinex::read_nav`: the file ends inside a
+// record. RTKLIB-EX drops the record silently; this reader gives `Error::Record` with the
+// line of the first line of the record. The test cuts the stored file after every line.
 #[test]
 fn stored_file_cut_after_every_line_never_panics() {
     let text = stored_text();
