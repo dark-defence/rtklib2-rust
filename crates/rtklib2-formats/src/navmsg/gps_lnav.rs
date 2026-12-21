@@ -29,10 +29,10 @@
 //!
 //! # Differences from C
 //!
-//! - The 10-bit week number is made a full week with the `time` argument of
-//!   [`GpsLnav::push`], not with the computer clock as RTKLIB-EX does: a result of the
-//!   library must not depend on the day of the run. The formula is the same, with `time`
-//!   in the place of the clock.
+//! - KQ3: the 10-bit week number of a GPS or QZSS record is made a full week with the
+//!   `time` argument of [`GpsLnav::push`], not with the computer clock as RTKLIB-EX does:
+//!   a result of the library must not depend on the day of the run. The formula is the
+//!   same, with `time` in the place of the clock.
 //! - A subframe id outside 1 to 5 gives `None` here. RTKLIB-EX returns an error. The same
 //!   holds for a word count below 10, which is an error in both (see `SfrbxDecoder`).
 //! - The UTC parameters of the ionosphere page are not read: no type of the library
@@ -43,8 +43,6 @@
 //!   (C `ion_qzs`, `src/rcv/ublox.c:881-882`); slot of the subframe that came in is cleared
 //!   after the try, as C (`src/rcv/ublox.c:918-921`). C SPP reads `ion_qzs` only with
 //!   option `IONOOPT_QZS` (`src/pntpos.c:225-229`); library has no such option.
-//! - KQ3: the week of a QZSS record is made with the `time` argument, as for GPS; C uses the
-//!   computer clock (`src/rcvraw.c:1084`).
 //!
 //! A QZSS record has `fit` of 4 h with the fit flag 1 and 2 h with the flag 0 (GPS: 6 h
 //! and 4 h). The state is keyed by the PRN; the GPS PRNs 1 to 32 and the QZSS PRNs 193 to
@@ -1250,7 +1248,7 @@ pub(crate) mod tests {
     /// so the week goes up by one (2448). With tow count 1000 (6000 s) and `toes`
     /// 500000 s, which is above 6000 + 302400 = 308400, the week goes down (2446).
     ///
-    /// The week number is resolved with `time` (a known difference of the module
+    /// The week number is resolved with `time` (known difference KQ3 of the module
     /// documentation: RTKLIB-EX uses the computer clock); the half-week rule follows
     /// RTKLIB-EX.
     #[test]
@@ -1288,7 +1286,7 @@ pub(crate) mod tests {
     ///   `toe` raw 19275 is 19275 * 16 = 308400 s: not above, the week stays 2447.
     ///   Raw 19276 is 308416 s: above, the week goes to 2446.
     ///
-    /// The week number is resolved with `time` (a known difference of the module
+    /// The week number is resolved with `time` (known difference KQ3 of the module
     /// documentation: RTKLIB-EX uses the computer clock); the half-week rule follows
     /// RTKLIB-EX.
     #[test]

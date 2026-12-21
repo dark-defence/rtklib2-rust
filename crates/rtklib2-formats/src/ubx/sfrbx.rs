@@ -163,8 +163,11 @@ impl Message for Sfrbx {
     const NAME: &'static str = "RXM-SFRBX";
 
     /// Reads the payload. Gives [`Error::Ubx`] when the payload is shorter than the 8
-    /// bytes before the words or its size is not `8 + numWords * 4` (3.17.9.1). C has
-    /// no such check; it uses the length of the frame.
+    /// bytes before the words or its size is not `8 + numWords * 4` (3.17.9.1).
+    ///
+    /// Known difference KD-SF1: RTKLIB-EX has no such check. It does not read `numWords`
+    /// and tests the length of the frame against the length that its decoder of the
+    /// system needs. A frame whose size matches `numWords` gives the same data.
     fn from_payload(payload: &[u8]) -> Result<Sfrbx, Error> {
         let fields = Fields::new(CLASS_RXM, ID_SFRBX, payload);
         fields.expect_min_len(HEADER_LEN)?;
@@ -432,8 +435,9 @@ pub(crate) mod tests {
         assert!(Frame::poll(0x02, 0x15).decode::<Sfrbx>().is_none());
     }
 
-    /// Source: 3.17.9.1: the length is `8 + numWords * 4`. RTKLIB-EX has no such check; it
-    /// uses the length of the frame. Expected values follow the rule of rtklib2.
+    /// Source: 3.17.9.1: the length is `8 + numWords * 4`. Known difference KD-SF1 of
+    /// `Sfrbx::from_payload`: RTKLIB-EX has no such check; it uses the length of the frame.
+    /// Expected values follow the rule of rtklib2.
     #[test]
     fn payload_size_must_match_num_words() {
         assert!(Sfrbx::from_payload(&[]).is_err());

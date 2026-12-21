@@ -7,8 +7,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Solution and text formats (7); RINEX
-(14); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
+Navigation data (18); Positioning (3); RTK (9); Solution and text formats (8); RINEX
+(14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
 ## Reference and what "match" means
@@ -364,7 +364,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: C makes the week of a GPS or QZSS record from the computer clock
   (`adjgpsweek`).
 - rtklib2 does: Makes the week with the `time` argument of the decoder, for GPS and QZSS
-  alike. The GPS case has no label of its own.
+  alike.
 - Effect: A log gives the same week on every run and on every computer.
 
 ### KG4
@@ -701,6 +701,19 @@ Each row below is complete on its own, with the C place at the reference commit.
   64 bits. An empty program text is printed as it is.
 - Effect: No wrapped or undefined week. `rnx2rtkp` always sets the program text, so the
   second case does not occur in C runs.
+
+### KD-PS2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outpos`, lines 1257 and 1259-1263.
+- C does: A NaN is printed by the C library, as `nan` (or `-nan` on some systems),
+  padded to the width of its column.
+- rtklib2 does: Prints `NaN`, padded to the width of the column. An infinite value
+  prints as `inf` or `-inf` in both.
+- Effect: The text of NaN is fixed on every system and differs from the C text in its
+  case. The column keeps its width. The same choice as in the rows KD-O8 and KD-NW3.
+  This page does not claim that a solution of a program holds a NaN.
 
 ## RINEX
 
@@ -1165,7 +1178,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   gives a negative time.
 - rtklib2 does: `iTOW` stays an unsigned value.
 - Effect: No negative time. A UBX `iTOW` is a time of week, below 604800000 ms, so a
-  receiver that follows the UBX interface does not send such a value.
+  receiver that follows the UBX interface does not send such a value (u-blox F9 HPG 1.32
+  Interface Description, UBX-22008968 R01, 3.15.25, for NAV-TIMEGPS). NAV-SOL is not in
+  that document, and this page names no source for it.
 
 ### KS1
 
@@ -1181,6 +1196,23 @@ Each row below is complete on its own, with the C place at the reference commit.
   keeps all these signals.
 - Effect: Equal to the reference build. A C program built with other values keeps other
   signals.
+
+### KD-SF1
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::ubx::sfrbx` (file
+  `crates/rtklib2-formats/src/ubx/sfrbx.rs`; function `Sfrbx::from_payload`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmsfrbx`, lines 1189-1246; the length
+  tests of `decode_nav`, line 897, `decode_inav`, lines 934 and 938, `decode_fnav`,
+  line 1000, `decode_cnav`, line 1054, `decode_gnav`, line 1119 and `decode_snav`,
+  line 1173.
+- C does: C does not read `numWords`. Each decoder tests only that the frame is at
+  least as long as it needs, and reads its words from the frame.
+- rtklib2 does: `Sfrbx::from_payload` gives `Error::Ubx` when the payload has fewer
+  than 8 bytes or its size is not `8 + numWords * 4`.
+- Effect: A frame whose size matches `numWords` gives the same data. A frame with a
+  valid checksum and another payload size is refused here, and C decodes it by the
+  length of the frame. This page does not claim that real data holds such a frame.
 
 ## Converter
 
