@@ -2,17 +2,17 @@
 
 //! UBX-RXM-SFRBX (3.17.9 of UBX-22008968 R01).
 //!
-//! The message carries one subframe of broadcast navigation data that the receiver decoded from
-//! one signal. [`Sfrbx`] holds the fields of the payload as they are. [`SfrbxDecoder`] turns the
-//! words of GPS and QZSS LNAV subframes into an [`Ephemeris`] and the [`Klobuchar`] values (GPS
-//! and QZSS), with the decoder of [`navmsg::gps_lnav`], the words of GLONASS strings into a
-//! [`GlonassEphemeris`], with the decoder of [`navmsg::glonass`], the words of Galileo I/NAV
-//! pages (E1-B, `sigId` 1, and E5b-I, `sigId` 5) into an [`Ephemeris`], with the decoder of
-//! [`navmsg::galileo_inav`] (its ionosphere values come from
-//! [`SfrbxDecoder::galileo_ionosphere`], not from an event), and the words of BeiDou D1 and D2
-//! subframes into an [`Ephemeris`] and, for D1, the ionosphere values of the subframe 5
-//! (`NavEvent::BeiDouKlobuchar`), with the decoder of [`navmsg::beidou`]. SBAS messages (`gnssId`
-//! 1) and QZSS L1S messages give `NavEvent::SbasMessage`.
+//! The message carries one subframe of broadcast navigation data that the receiver
+//! decoded from one signal. [`Sfrbx`] holds the fields of the payload as they are.
+//! [`SfrbxDecoder`] turns the words of GPS and QZSS LNAV subframes into an [`Ephemeris`] and
+//! the [`Klobuchar`] values (GPS and QZSS), with the decoder of [`navmsg::gps_lnav`], the
+//! words of GLONASS strings into a [`GlonassEphemeris`], with the decoder of [`navmsg::glonass`],
+//! the words of Galileo I/NAV pages (E1-B, `sigId` 1, and E5b-I, `sigId` 5) into an
+//! [`Ephemeris`], with the decoder of [`navmsg::galileo_inav`] (its ionosphere values come
+//! from [`SfrbxDecoder::galileo_ionosphere`], not from an event), and the words of BeiDou D1
+//! and D2 subframes into an [`Ephemeris`] and, for D1, the ionosphere values of the
+//! subframe 5 (`NavEvent::BeiDouKlobuchar`), with the decoder of [`navmsg::beidou`]. SBAS
+//! messages (`gnssId` 1) and QZSS L1S messages give `NavEvent::SbasMessage`.
 //!
 //! RTKLIB-EX returns an error for a system that it does not know and for a satellite number
 //! that is not valid, and `0` for the GLONASS `svId` 255. This decoder gives `Ok(None)` for

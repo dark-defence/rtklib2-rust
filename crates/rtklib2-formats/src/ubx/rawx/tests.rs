@@ -364,10 +364,10 @@ fn bad_time_of_week_gives_no_epoch() {
 
 #[test]
 fn bad_time_of_week_changes_no_state() {
-    // K3. C uses tow 0 for a value outside +-1E9 and runs the loop; for NaN the test is
-    // false and its conversion to an integer is undefined. This decoder returns before
-    // the loop, and the test proves that no state changes. First a good epoch: GPS 1 L1
-    // C/A with lock time 5000 ms.
+    // K3. C uses tow 0 for a value outside +-1E9 and runs the loop; for NaN the
+    // test is false and its conversion to an integer is undefined. This decoder
+    // returns before the loop, and the test proves that no state changes. First a
+    // good epoch: GPS 1 L1 C/A with lock time 5000 ms.
     let mut d = RawxDecoder::new();
     let mut good = meas(GPS, 1);
     good.locktime_ms = 5000;
