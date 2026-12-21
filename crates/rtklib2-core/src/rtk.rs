@@ -488,20 +488,22 @@ impl Rtk {
     /// Else the call gives `Err` with the error of the step that ended the epoch, in this
     /// order of the C code: the error of the single point position (without dynamics, C
     /// returns at once), [`Error::NoBaseObservations`] (the base epoch has no record),
-    /// [`Error::BasePositionUnknown`], [`Error::AgeOfDifferential`] (the age is above
-    /// [`RtkOptions::max_age`]), [`Error::NoCommonSatellites`], [`Error::RoverPositionUnknown`],
-    /// [`Error::TooFewDoubleDifferences`] and [`Error::SingularMatrix`] (the measurement
-    /// update failed). A rover epoch without a record of the systems gives
-    /// [`Error::NoObservations`] and changes no state of the engine: the satellites and the
-    /// states stay, and the events, the double differences and the baseline rows of the call
-    /// are empty (known difference D15 of this engine). A value that is not finite (NaN or
-    /// infinity) in a record of the systems (pseudorange, phase, Doppler, SNR, time) or in
-    /// `base_position` gives [`Error::NotFinite`] before any step. A call that would end with a
-    /// value that is not finite in the states, the satellite tracks, the solution or the time
-    /// since the last epoch gives [`Error::NotFinite`] in place of its result. In both cases the
-    /// engine keeps the state of before the call, the events are [`RtkEvent::NotFinite`] alone,
-    /// and there is no double difference and no baseline row (known difference D20).
-    /// [`Rtk::events`] lists what happened in the call, also after an `Err`.
+    /// [`Error::BasePositionUnknown`], [`Error::AgeOfDifferential`] (the magnitude of the
+    /// signed age, after storage as `f32`, is strictly above [`RtkOptions::max_age`], so a
+    /// base epoch before or after the rover can fail), [`Error::NoCommonSatellites`],
+    /// [`Error::RoverPositionUnknown`], [`Error::TooFewDoubleDifferences`] and
+    /// [`Error::SingularMatrix`] (the measurement update failed). A rover epoch without a
+    /// record of the systems gives [`Error::NoObservations`] and changes no state of the
+    /// engine: the satellites and the states stay, and the events, the double differences and
+    /// the baseline rows of the call are empty (known difference D15 of this engine). A value
+    /// that is not finite (NaN or infinity) in a record of the systems (pseudorange, phase,
+    /// Doppler, SNR, time) or in `base_position` gives [`Error::NotFinite`] before any step. A
+    /// call that would end with a value that is not finite in the states, the satellite
+    /// tracks, the solution or the time since the last epoch gives [`Error::NotFinite`] in
+    /// place of its result. In both cases the engine keeps the state of before the call, the
+    /// events are [`RtkEvent::NotFinite`] alone, and there is no double difference and no
+    /// baseline row (known difference D20). [`Rtk::events`] lists what happened in the call,
+    /// also after an `Err`.
     ///
     /// The static start of C (`src/rtkpos.c:2386-2394`) is not ported.
     ///
@@ -826,8 +828,12 @@ pub struct RtkOptions {
     /// Lock count of a new or reset phase bias is the negative of this (C `minlock`).
     /// C: option `pos2-arlockcnt` (`src/options.c:105`), default 0 (`src/rtkcmn.c:209`).
     pub min_lock: i32,
-    /// Largest age of the base observations (s) (C `maxtdiff`).
-    /// C: option `pos2-maxage` (`src/options.c:114`), default 30 (`src/rtkcmn.c:220`).
+    /// Largest allowed magnitude of the signed age of differential (s) (C `maxtdiff`). The
+    /// rover time minus the base time, or the value from [`RtkOptions::interpolate_base`], is
+    /// stored as `f32` before its magnitude is compared with this limit. Only a value strictly
+    /// above the limit fails, so equality passes and either sign can fail (C
+    /// `src/rtkpos.c:2030-2031`). C: option `pos2-maxage` (`src/options.c:114`), default 30
+    /// (`src/rtkcmn.c:220`).
     pub max_age: f64,
     /// Threshold of the geometry-free phase jump (m). `None` turns the test off (the C value
     /// 0). `Some(0.0)` turns it off too (C `if (rtk->opt.thresslip==0) return;`,
@@ -859,12 +865,14 @@ pub struct RtkOptions {
     /// one epoch, KD-RK1 of the module documentation). The caller pairs the epochs as C does
     /// with this option (see [`Rtk::solve`]). The first base epoch, or a base epoch less than
     /// 0.025 s from the rover time, is used as it is (1457-1461). Else the epoch before it is
-    /// used while its time difference is not above twice [`RtkOptions::max_age`] (1468); a
-    /// missing value on either side gives no value for the slot (1494), a slip flag clears only
-    /// the phase (KD-RK2, KD-RK3), and a satellite with no record in the epoch before has no
-    /// residual (KD-RK4). When the epoch before is used, the age of the solution is its time
-    /// difference when the absolute value is smaller, else the one of the current epoch (1502);
-    /// in the other cases it is the one of the current epoch. C: option `misc-timeinterp`
+    /// used while the magnitude of its time difference is not above twice
+    /// [`RtkOptions::max_age`] and its time difference is not equal to that of the current
+    /// epoch (1468). A missing value on either side gives no value for the slot (1494), a slip
+    /// flag clears only the phase (KD-RK2, KD-RK3), and a satellite with no record in the
+    /// epoch before has no residual (KD-RK4). When that epoch is used, the solution age is its
+    /// signed time difference if its magnitude is smaller. Otherwise the current epoch's
+    /// time difference is used, including equal magnitudes (1502). If interpolation returns
+    /// earlier, it also uses the current epoch's time difference. C: option `misc-timeinterp`
     /// (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
     pub interpolate_base: bool,
     /// The baseline length constraint, length (m) and standard deviation (m). `None` is C 0.
@@ -1136,10 +1144,12 @@ pub enum RtkEvent {
     /// The base position is not known. C: "initial base station position error",
     /// `src/rtkpos.c:2016`.
     BasePositionError,
-    /// The base observations are too old. C: "age of differential error", `src/rtkpos.c:2032`.
+    /// The magnitude of the signed age is strictly above [`RtkOptions::max_age`]. A base
+    /// epoch before or after the rover can cause this event. C: "age of differential error",
+    /// `src/rtkpos.c:2032`.
     AgeOfDifferential {
-        /// Time difference between rover and base (s); with [`RtkOptions::interpolate_base`] the
-        /// value that the interpolation gives.
+        /// Signed rover time minus base time (s), or the value from
+        /// [`RtkOptions::interpolate_base`], stored as `f32` then widened to `f64`.
         age: f64,
     },
     /// No satellite is in common. C: "no common satellite", `src/rtkpos.c:2039`.
