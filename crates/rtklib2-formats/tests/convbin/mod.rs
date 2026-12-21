@@ -47,8 +47,8 @@
 //! * the station event and its slips: the local station number of the conversion pass
 //!   starts at -1, so the test of the station number is true at the first epoch, where
 //!   it only sets the number to 0 (for receiver data). C writes no event and sets no slip
-//!   there only because the event needs a number of 0 or more, and the number is still
-//!   -1 at that test. Later the number stays 0, so it never changes.
+//!   there only because the event needs a number of 0 or more, and the number is
+//!   still -1 at that test. Later the number stays 0, so it never changes.
 //!
 //! The time mark records need an event flag of 5, which only a UBX-TIM-TM2 frame gives.
 //! They are no epoch: `parse_obs_211` and `parse_obs_304` check their form (rules V8 and
