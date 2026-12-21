@@ -409,7 +409,7 @@ fn expected(raw: &Raw, shift: i32) -> Ephemeris {
     Ephemeris {
         satellite: galileo(u8::try_from(raw.svid).unwrap()),
         iode: i32::try_from(raw.iod).unwrap(),
-        // KE6: 0 here, the IODnav in RTKLIB-EX.
+        // KE6 of `crate::navmsg::galileo_inav`: 0 here, the IODnav in RTKLIB-EX.
         iodc: 0,
         sva: u8::try_from(raw.sisa).unwrap(),
         svh: u32::try_from(raw.e5b_hs << 7 | raw.e5b_dvs << 6 | raw.e1b_hs << 1 | raw.e1b_dvs)
@@ -691,7 +691,12 @@ fn a_record_is_new_by_toc_toe_or_iodnav() {
 /// ICD builders above supply valid pages. The flag for all ephemerides keeps validation,
 /// type-5 trigger and ionosphere store.
 ///
-/// Source: the documented behaviour of this crate (the flag for all ephemerides).
+/// Source: the RTKLIB-EX source (read) with the receiver option `-EPHALL` for the flag; the
+/// switch of the flag at run time is the documented behaviour of this crate. Known difference
+/// KE1 of the module documentation of `galileo_inav`: RTKLIB-EX returns an error for the page
+/// with a wrong CRC, for the pages with wrong even/odd bits and for the word 5 that makes a
+/// record with the SVID 6 for the satellite 5; the expected empty event lists follow the rule
+/// of rtklib2.
 #[test]
 fn all_ephemerides_galileo() {
     use crate::raw::RawEvent;
@@ -1027,8 +1032,9 @@ fn a_flipped_uncovered_bit_is_accepted() {
 /// defined) gives nothing. An SVID of another satellite gives nothing and does not change
 /// the state: the pages with the right SVID then give the event.
 ///
-/// Known difference KE1 of the module documentation of `galileo_inav`: RTKLIB-EX returns
-/// an error here; the expected values follow the rule of rtklib2: `None`.
+/// Known difference KE1 of the module documentation of `galileo_inav`, for the SVID 7 in the
+/// message of the satellite 5: RTKLIB-EX returns an error at the word 5; the expected `None`
+/// follows the rule of rtklib2. The SVIDs 0, 37 and 63 give no record and no error in both.
 #[test]
 fn the_svid_must_be_the_satellite_of_the_message() {
     for svid in [0, 37, 63] {
@@ -1111,10 +1117,9 @@ fn the_values_change_when_the_record_is_old() {
 /// When the SVID of the record is not the satellite, or the word 6 is missing, nothing is
 /// stored: the values stay as they were.
 ///
-/// Known difference KE1 of the module documentation of `galileo_inav`, first case (pages
-/// with an SVID that is not the satellite): RTKLIB-EX returns an error; the expected
-/// result, nothing stored, follows the rule of rtklib2. The case without the word 6
-/// follows the sources named at the top of the file.
+/// RTKLIB-EX stores nothing in both cases too (the sources named at the top of the file). For
+/// the first case it also returns an error (known difference KE1 of the module documentation
+/// of `galileo_inav`), which this test does not check.
 #[test]
 fn no_values_without_a_record_for_the_satellite() {
     let raw = raw_a();

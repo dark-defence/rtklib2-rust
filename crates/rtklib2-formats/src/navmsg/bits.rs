@@ -12,11 +12,12 @@
 //! than one decoder needs. For the RTCM 3 encoder it has `set_bits` and the moving writer
 //! `BitWriter`.
 //!
-//! Known difference from RTKLIB-EX: its functions read and write outside the buffer when
-//! the position is too large and take 32-bit signed integer arguments; these functions
-//! give `None` when the field is not completely inside the buffer or is wider than 32
-//! bits. A sign-magnitude field of 0 bits gives a zero with the sign of its first bit in
-//! RTKLIB-EX; here it gives `None`.
+//! Known difference from RTKLIB-EX: its functions take 32-bit signed integer arguments,
+//! read and write outside the buffer when the position is too large, give the low 32 bits
+//! of a field wider than 32 bits (a writer writes nothing there) and give 0 for a field of
+//! 0 bits at any position. These functions give `None` when the field is not completely
+//! inside the buffer or is wider than 32 bits. A sign-magnitude field of 0 bits gives a
+//! zero with the sign of the bit at its position in RTKLIB-EX; here it gives `None`.
 
 /// Widest field in bits: 32, RTKLIB-EX value.
 pub(crate) const MAX_FIELD_BITS: usize = 32;
@@ -777,7 +778,7 @@ mod tests {
     /// 32 bits the expected value follows the rule of this crate: `None`.
     ///
     /// A sign-magnitude field of 0 bits gives `None` here; RTKLIB-EX gives a zero with the
-    /// sign of the first bit (a difference, see the module documentation).
+    /// sign of the bit at its position (a difference, see the module documentation).
     #[test]
     fn sign_magnitude_bad_ranges() {
         assert_eq!(get_bitg(&BUFF, 0, 0), None);

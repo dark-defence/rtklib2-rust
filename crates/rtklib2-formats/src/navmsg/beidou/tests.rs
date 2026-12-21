@@ -862,9 +862,9 @@ fn polluter_d1(number: i64) -> [u32; 10] {
 ///
 /// Known difference KB4 of the module documentation of `beidou`: RTKLIB-EX returns an
 /// error for a subframe id outside 1 to 5; the expected values follow the rule of
-/// rtklib2: `None`. Known difference KB3 of the same documentation: RTKLIB-EX stores the
-/// D1 subframes 4 and 5; the asserts for the ids 4 and 5 follow the rule of rtklib2: they
-/// change no row.
+/// rtklib2: `None`. RTKLIB-EX stores the D1 subframes 4 and 5 (known difference KB3 of the
+/// same documentation) in rows that the record does not read, so the asserts for the ids 4
+/// and 5 are the same in both.
 #[test]
 fn d1_buffer_and_trigger() {
     let raw = d1_raw(Variant::A);
@@ -952,7 +952,10 @@ fn d2_buffer_and_trigger() {
 
 /// Existing D1/D2 builders supply source-defined rows. No RF occurrence claim.
 ///
-/// Source: the documented behaviour of this crate (the flag for all ephemerides).
+/// Source: the RTKLIB-EX source (read) with the receiver option `-EPHALL` for the flag; the
+/// switch of the flag at run time is the documented behaviour of this crate. Known
+/// difference KB4 of the module documentation of `beidou`: RTKLIB-EX returns an error for
+/// the subframe id 0; the expected empty event list follows the rule of rtklib2.
 #[test]
 fn all_ephemerides_beidou() {
     use crate::raw::RawEvent;
@@ -1234,9 +1237,9 @@ fn d1_subframe5(page: i64) -> [u32; 10] {
 /// `2^11`, `2^14`, `2^16`, `2^16`). Other pages, subframe 4, a missing subframe 1 and a
 /// GEO satellite give `None`.
 ///
-/// Known difference KB3 of the module documentation of `beidou`: RTKLIB-EX stores the D1
-/// subframes 4 and 5; in this test the `None` for the subframe 4 follows the rule of
-/// rtklib2. The page 10 of a GEO satellite gives `None` in both.
+/// Every asserted value is the same in RTKLIB-EX; it also stores the D1 subframes 4 and 5
+/// and gives the UTC values (known difference KB3 of the module documentation of `beidou`),
+/// which this test does not check.
 #[test]
 fn d1_subframe5_page_10_gives_the_ionosphere() {
     let rows = d1_rows_with_ion();

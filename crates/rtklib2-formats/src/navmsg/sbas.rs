@@ -114,7 +114,7 @@ pub struct SbasMessage {
     pub week: i32,
     /// Time of week of the reception (s, whole seconds).
     pub tow: i32,
-    /// PRN of the satellite: 120 to 158, or 183 to 192 for a QZSS L1S message.
+    /// PRN of the satellite: 120 to 158, or 183 to 191 for a QZSS L1S message.
     pub prn: u8,
     /// The message without its CRC: 226 bits, most significant bit first; the low 6 bits
     /// of the last byte are 0.

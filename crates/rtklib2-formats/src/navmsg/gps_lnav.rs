@@ -901,8 +901,8 @@ pub(crate) mod tests {
         assert!(decoder.push(gps(5), &other, now()).is_some());
     }
 
-    /// The id must be 1 to 5. Ids 0 and 6 give nothing and change no slot (the page below
-    /// would give an ephemeris).
+    /// The id must be 1 to 5. Ids 0, 6 and 7 give nothing and change no slot (the page
+    /// below would give an ephemeris).
     ///
     /// Known difference of the module documentation (a subframe id outside 1 to 5):
     /// RTKLIB-EX returns an error; the expected values follow the rule of rtklib2:
@@ -947,7 +947,11 @@ pub(crate) mod tests {
     /// The flag for all ephemerides bypasses the four-field equality only. Builders above
     /// supply LNAV data, not RF evidence.
     ///
-    /// Source: the documented behaviour of this crate (the flag for all ephemerides).
+    /// Source: the RTKLIB-EX source (read) with the receiver option `-EPHALL` for the
+    /// flag; the switch of the flag at run time is the documented behaviour of this crate.
+    /// Known difference of the module documentation (a subframe id outside 1 to 5):
+    /// RTKLIB-EX returns an error for the ids 0 and 6; the expected empty event lists
+    /// follow the rule of rtklib2.
     #[test]
     fn all_ephemerides_gps_qzss() {
         use crate::raw::RawEvent;

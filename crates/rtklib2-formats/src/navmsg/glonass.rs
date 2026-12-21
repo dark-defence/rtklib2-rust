@@ -1036,8 +1036,8 @@ pub(crate) mod tests {
 
     /// Only beta8 wrong: one sum (all bits) is 1, so n is 1 and the string is rejected.
     ///
-    /// Known difference KG2 of the module documentation of `glonass`: RTKLIB-EX returns
-    /// an error here; the expected values follow the rule of rtklib2: `None`.
+    /// RTKLIB-EX makes no record either; the error that it returns for the rejected string
+    /// (known difference KG2 of the module documentation of `glonass`) is not checked here.
     #[test]
     fn hamming_rejects_a_wrong_beta8() {
         assert!(!gives_event(&run_with(1, |s| s.flip(8))));
@@ -1046,8 +1046,8 @@ pub(crate) mod tests {
     /// A wrong data bit 9 to 85 sets three or more sums, so the string is rejected and the
     /// record is not made.
     ///
-    /// Known difference KG2 of the module documentation of `glonass`: RTKLIB-EX returns
-    /// an error here; the expected values follow the rule of rtklib2: `None`.
+    /// RTKLIB-EX makes no record either; the error that it returns for the rejected string
+    /// (known difference KG2 of the module documentation of `glonass`) is not checked here.
     #[test]
     fn hamming_rejects_each_wrong_data_bit() {
         for bit in 9..=85 {
@@ -1057,8 +1057,8 @@ pub(crate) mod tests {
 
     /// Two wrong bits leave the sum of all bits at 0, so the string is rejected.
     ///
-    /// Known difference KG2 of the module documentation of `glonass`: RTKLIB-EX returns
-    /// an error here; the expected values follow the rule of rtklib2: `None`.
+    /// RTKLIB-EX makes no record either; the error that it returns for the rejected string
+    /// (known difference KG2 of the module documentation of `glonass`) is not checked here.
     #[test]
     fn hamming_rejects_two_wrong_bits() {
         for (a, b) in [(1, 2), (6, 7), (1, 8), (3, 40), (9, 10), (30, 85), (7, 50)] {
@@ -1101,7 +1101,12 @@ pub(crate) mod tests {
     /// ICD builders above supply valid strings. The flag for all ephemerides bypasses IODE
     /// suppression only.
     ///
-    /// Source: the documented behaviour of this crate (the flag for all ephemerides).
+    /// Source: the RTKLIB-EX source (read) with the receiver option `-EPHALL` for the flag;
+    /// the switch of the flag at run time is the documented behaviour of this crate. Known
+    /// differences of the module documentation of `glonass`: RTKLIB-EX returns an error for
+    /// the string with a wrong Hamming code and for the string number 0 (KG2), and it reads
+    /// the UTC parameters of the string 5 (KG3); the expected empty event lists for these
+    /// strings follow the rule of rtklib2.
     #[test]
     fn all_ephemerides_glonass() {
         use crate::raw::RawEvent;
