@@ -53,28 +53,29 @@
 //!   is decoded in order with that time; its events come out with the frame that gives
 //!   it. RTKLIB-EX decodes at once with the time of its decoder. The converter gives the
 //!   decoder the time of its stream at each file open when the stream has one, as
-//!   RTKLIB-EX does; in the conversion pass of RTKLIB-EX that is the time of the stream after the
-//!   first message of the scan pass that has a time; with `-ts` the stream starts at
-//!   `ts` - 1 s, so the stream time is `ts` - 1 s unless that first message is an epoch. So
-//!   there no message waits and the time is the one of RTKLIB-EX, when the scan pass
-//!   gives the stream a time. When it gives none (no `-ts`, no epoch, and no navigation
-//!   data after the first NAV-SOL or NAV-TIMEGPS message with a valid time), the messages
-//!   wait in the conversion pass too and come out only at such a NAV message, with its
-//!   time; with none they never come out. RTKLIB-EX decodes them at once with its stream
-//!   time (0 here, or the NAV time after a frame of KD-CI1 of `convert/input.rs`): it
-//!   writes their records, with other GLONASS `tof` and SFRBX SBAS times, and at the time
-//!   0 gives no SBAS message of RXM-SFRB. In a live session the time of RTKLIB-EX is 0
-//!   until the first message with a time (a RAWX or RXM-RAW epoch, or a NAV-SOL or
-//!   NAV-TIMEGPS message with a valid time); while it is 0, RTKLIB-EX gives no SBAS
-//!   message of RXM-SFRB. It also moves the time in the TRK frames; this decoder reads
-//!   none of them, so a later message keeps the last time. The GPS LNAV week of RTKLIB-EX
-//!   is read with the computer clock, not with that time. Values that RTKLIB-EX takes
-//!   from its decoder time can differ in a live session and after such a TRK frame, also
-//!   between two epochs: GLONASS `tof`, the UTC week, and the SBAS week and time of week.
-//!   RTKLIB-EX cuts the SBAS time to whole seconds, so a TRK time that cuts to another
-//!   second than the last time moves the time of week by 1 s; in the converter that is
-//!   the time of week of the SBAS log line and the `tof` of the SBAS record. `str2str`
-//!   starts with no UBX time too. Early subframes use this queue rule.
+//!   RTKLIB-EX does; in the conversion pass of RTKLIB-EX that is the time of the stream
+//!   after the first message of the scan pass that has a time; with `-ts` the stream
+//!   starts at `ts` - 1 s, so the stream time is `ts` - 1 s unless that first message is
+//!   an epoch. So there no message waits and the time is the one of RTKLIB-EX, when the
+//!   scan pass gives the stream a time. When it gives none (no `-ts`, no epoch, and no
+//!   navigation data after the first NAV-SOL or NAV-TIMEGPS message with a valid time),
+//!   the messages wait in the conversion pass too and come out only at such a NAV
+//!   message, with its time; with none they never come out. RTKLIB-EX decodes them at
+//!   once with its stream time (0 here, or the NAV time after a frame of KD-CI1 of
+//!   `convert/input.rs`): it writes their records, with other GLONASS `tof` and SFRBX
+//!   SBAS times, and at the time 0 gives no SBAS message of RXM-SFRB. In a live session
+//!   the time of RTKLIB-EX is 0 until the first message with a time (a RAWX or RXM-RAW
+//!   epoch, or a NAV-SOL or NAV-TIMEGPS message with a valid time); while it is 0,
+//!   RTKLIB-EX gives no SBAS message of RXM-SFRB. It also moves the time in the TRK
+//!   frames; this decoder reads none of them, so a later message keeps the last time. The
+//!   GPS LNAV week of RTKLIB-EX is read with the computer clock, not with that time.
+//!   Values that RTKLIB-EX takes from its decoder time can differ in a live session and
+//!   after such a TRK frame, also between two epochs: GLONASS `tof`, the UTC week, and
+//!   the SBAS week and time of week. RTKLIB-EX cuts the SBAS time to whole seconds, so a
+//!   TRK time that cuts to another second than the last time moves the time of week by 1
+//!   s; in the converter that is the time of week of the SBAS log line and the `tof` of
+//!   the SBAS record. `str2str` starts with no UBX time too. Early subframes use this
+//!   queue rule.
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.

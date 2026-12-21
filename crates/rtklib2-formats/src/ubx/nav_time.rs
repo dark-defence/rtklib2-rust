@@ -24,8 +24,8 @@
 //!   it in `bad_messages`). C has no length test and reads the bytes of its buffer
 //!   after the payload. A longer payload is accepted; the bytes after byte 11 are
 //!   ignored.
-//! - KD-NT2. `iTOW` stays an unsigned value. C keeps it in a signed 32-bit integer, so a value of
-//!   2^31 ms or more, far above one week, gives a negative time in C.
+//! - KD-NT2. `iTOW` stays an unsigned value. C keeps it in a signed 32-bit integer, so
+//!   a value of 2^31 ms or more, far above one week, gives a negative time in C.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
