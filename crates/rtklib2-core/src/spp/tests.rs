@@ -1020,9 +1020,9 @@ fn below_the_horizon(number: u8, clock: f64) -> SatData {
 
 /// A group that has a row in the iteration 0 and none at convergence. The iteration
 /// starts at the origin (0, 0, 0), where every satellite has the elevation PI/2, so the
-/// GLONASS satellite that is below the horizon of the receiver is used in the iteration
-/// 0. From the iteration 1 on the elevation is that of the position found, below the mask
-/// (the test result shows it): the elevation mask skips it, so its group stays unused and
+/// GLONASS satellite that is below the horizon of the receiver is used in the first
+/// iteration. From the iteration 1 on the elevation is that of the position found, below
+/// the mask (the test result shows it): the elevation mask skips it, so its group stays unused and
 /// RTKLIB-EX ties its state with a constraint row. By hand, in the last iteration: 5 GPS
 /// rows and 5 constraint rows give 10 rows, not below the 9 states; the count of used
 /// satellites is 5. The group is not in the offsets, and `satellites` is the 5 rows of
