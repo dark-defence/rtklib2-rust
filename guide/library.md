@@ -32,7 +32,8 @@ cargo add rtklib2@0.1.0
 ```
 
 Always give the version in the command. If the version is not listed, the command fails
-with an error and changes nothing. The same rule holds for the three other library packages.
+with an error and changes nothing. The same rule holds for the three other library
+packages.
 
 Without the registry, use a path dependency to a source checkout, or a git dependency on
 the repository. A git dependency in `Cargo.toml` looks like this.
@@ -115,8 +116,9 @@ Receiver data:
 - Observation and navigation input from UBX covers RXM-RAWX, RXM-RAW, RXM-SFRBX,
   RXM-SFRB, NAV-SOL, NAV-TIMEGPS and TIM-TM2. The module `rtklib2::ubx` also decodes
   other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, MON-VER,
-  MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS LNAV, GLONASS, Galileo I/NAV, BeiDou
-  D1 and D2, and SBAS type 9. Galileo F/NAV comes through RTCM 1045, not through UBX.
+  MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS LNAV,
+  GLONASS, Galileo I/NAV, BeiDou D1 and D2, and SBAS type 9. Galileo F/NAV comes through
+  RTCM 1045, not through UBX.
 - RTCM 3 decoding and encoding cover different message sets.
 
 | Data | Decode | Encode |

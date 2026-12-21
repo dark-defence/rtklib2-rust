@@ -218,9 +218,9 @@ UBX or RTCM 3 to RTCM 3, with message lists, station metadata and visible loss c
 Run `cargo run --locked -p rtklib2-cli --release -- str2str -h` for options and examples.
 
 `rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
-Run `cargo run --locked -p rtklib2-cli --release -- convbin --help` for options. The section
-Version 0.1.0 above links one guide page for each command, for the library and for the
-GUI program.
+Run `cargo run --locked -p rtklib2-cli --release -- convbin --help` for options. The
+section Version 0.1.0 above links one guide page for each command, for the library and
+for the GUI program.
 
 `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
 signals, the sky, a dashboard, the device and the messages. It records the bytes
