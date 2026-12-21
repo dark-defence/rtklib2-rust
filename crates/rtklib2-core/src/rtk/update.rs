@@ -71,7 +71,8 @@ const ACCELERATION_END: usize = 9;
 const POSITION_VARIANCE_COUNT: f64 = 3.0;
 /// Clears `LLI_SLIP` and `LLI_HALFC` and keeps the saved LLI bits (mask 0xFC).
 const CLEAR_SLIP_MASK: u8 = !(LLI_SLIP | LLI_HALFC);
-/// A phase bias is reset after a slip or after this number of rejected double differences. RTKLIB-EX value.
+/// A phase bias is reset after a slip or after this number of rejected double differences.
+/// RTKLIB-EX value.
 const MAX_REJECTS: u32 = 2;
 
 /// The inputs of the time update of one epoch.
