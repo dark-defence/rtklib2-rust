@@ -6,8 +6,8 @@
 //! sets no time at the end tick 4294967295: at the end of the time tag file and at a
 //! record with that tick.
 //!
-//! Known differences: KD-S4, KD-S9, KD-S10, KD-S11, KD-S13 and KD-S14 in the [module
-//! documentation of `stream`](crate::stream).
+//! Known differences: KD-S9, KD-S10, KD-S11, KD-S13 and KD-S14, and KD-S4 for the
+//! message at the end, in the [module documentation of `stream`](crate::stream).
 
 use std::fs::File;
 use std::io::{self, BufReader, ErrorKind, Read};
