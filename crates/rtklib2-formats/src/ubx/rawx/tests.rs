@@ -224,8 +224,8 @@ fn message_decoder_example_values_are_exact() {
 
 // ---- Length errors ----
 
-/// Source: the documented behaviour of this crate (the layout of 3.17.6 of UBX-22008968
-/// R01 gives the lengths).
+/// Source: the documented behaviour of this crate (the layout of 3.17.6 of
+/// UBX-22008968 R01 gives the lengths).
 #[test]
 fn length_errors_are_ubx_errors() {
     let full = payload(&rawx(1, vec![meas(GPS, 1), meas(GPS, 2)]));
@@ -425,8 +425,9 @@ fn plain_measurement_gives_every_value() {
     assert_eq!(s.phase, Some(110_000_000.25));
     assert_eq!(s.doppler, Some(-1500.5));
     assert_eq!(s.snr, Some(42.0));
-    // Lock time 5000 ms is above 0 and not below the old 0, the half-cycle bit equals the
-    // old 0 and the cpStdev index 2 is below 15: no slip; half cycle valid: LLI 0.
+    // Lock time 5000 ms is above 0 and not below the old 0, the half-cycle bit
+    // equals the old 0 and the cpStdev index 2 is below 15: no slip; half cycle
+    // valid: LLI 0.
     assert_eq!(s.lli, 0);
 }
 
@@ -442,8 +443,8 @@ fn pseudorange_is_invalid_when_pr_valid_is_clear() {
 
 #[test]
 fn phase_is_invalid_for_each_of_the_three_reasons() {
-    // The phase is not there when the carrier phase valid bit is clear, when the phase is
-    // exactly -0.5 cycles, or when the cpStdev index is above the limit.
+    // The phase is not there when the carrier phase valid bit is clear, when the
+    // phase is exactly -0.5 cycles, or when the cpStdev index is above the limit.
     let mut a = meas(GPS, 1);
     a.cp_valid = false;
     assert_eq!(one(1, a).unwrap().phase, None);
@@ -508,8 +509,8 @@ fn gen9_flag_is_set_by_a_dropped_measurement() {
 
 #[test]
 fn unknown_systems_and_satellites_are_dropped() {
-    // gnssId 4 (IMES), 8 and 255 have no system; a satellite outside the PRN range of its
-    // system is dropped too.
+    // gnssId 4 (IMES), 8 and 255 have no system; a satellite outside the PRN range
+    // of its system is dropped too.
     let measurements = vec![
         meas(4, 1),
         meas(8, 1),
@@ -578,7 +579,8 @@ fn glonass_channel_is_freq_id_minus_7_and_set_once() {
 
 #[test]
 fn beidou_geo_phase_gets_half_a_cycle() {
-    // PRN 5 or below, or 59 or above, and only for a valid phase (a phase that is there).
+    // PRN 5 or below, or 59 or above, and only for a valid phase (a phase that is
+    // there).
     for (prn, shifted) in [(1u8, true), (5, true), (6, false), (30, false), (50, false)] {
         let s = one(1, meas(BEIDOU, prn)).unwrap();
         let expected = 110_000_000.25 + if shifted { 0.5 } else { 0.0 };
@@ -737,8 +739,8 @@ fn lli_halfa_is_set_even_when_the_phase_is_invalid() {
 
 #[test]
 fn sbas_half_cycle_rule() {
-    // A lock time above 8000 ms makes the half cycle valid; the half-cycle bit of trkStat
-    // is not used.
+    // A lock time above 8000 ms makes the half cycle valid; the half-cycle bit of
+    // trkStat is not used.
     for (lock, bit, lli) in [
         (8000u16, true, LLI_HALFC),
         (8001, false, 0),

@@ -849,9 +849,9 @@ mod tests {
         assert_eq!(decoder.time(), Some(later));
     }
 
-    /// Flags without both validity bits set no time: the SBAS frame
-    /// still waits and comes out with the next epoch. Known difference KD-UD1 of the module
-    /// documentation: the expected values follow the waiting rule of this crate.
+    /// Flags without both validity bits set no time: the SBAS frame still waits and comes
+    /// out with the next epoch. Known difference KD-UD1 of the module documentation: the
+    /// expected values follow the waiting rule of this crate.
     #[test]
     fn nav_time_not_valid_changes_nothing() {
         let mut decoder = UbxDecoder::new();
