@@ -1,13 +1,12 @@
 //! A file as a byte stream.
 //!
-//! Port of C `openfile_`, `readfile`, `writefile` and `statefile` (`src/stream.c` lines
-//! 591-676, 817-886, 888-960 and 786). A path of a stream has the keywords of the time
-//! of its open (line 613). An output file made from a parsed path has the file options
+//! The file stream of RTKLIB-EX. A path of a stream has the keywords of the time
+//! of its open. An output file made from a parsed path has the file options
 //! of its output side: the time tag file (`::T`, `::P=`), the removal of an old tag
 //! file and the swap of the file (`::S`) with its margin; that code is in the module
 //! `file_write`. An input file with `::T` is a replay by its time tag file, with `::+`,
 //! `::x` and `::P=`; that code is in the module `file_replay`. Known differences from
-//! C: KD-S4 and KD-S9 to KD-S14 in the [module documentation of
+//! RTKLIB-EX: KD-S4 and KD-S9 to KD-S14 in the [module documentation of
 //! `stream`](crate::stream).
 
 use std::ffi::OsString;
@@ -25,19 +24,19 @@ use crate::path::{Direction, FilePath};
 use crate::read_result::map_read_result;
 use crate::stream::{Activity, ByteStream, Failure, StreamOptions, StreamState};
 
-/// Message at the end of a file (C `readfile` line 882 sets `end`; KD-S4).
+/// Message at the end of a file (RTKLIB-EX sets `end`; KD-S4).
 pub(crate) const END_TEXT: &str = "end of file";
 
 /// A file, open for reading or for writing.
 ///
-/// At its end a read gives `Ok(0)`, the state stays `Connected` (`Active` within 200 ms
-/// of data) and the message is `end of file` (C `readfile`, `src/stream.c` lines
-/// 817-886). After the end no byte is read, also when the file grows (KD-S4). A replay
-/// (`::T`) gives the bytes of its file at the pace of its time tag file, gives `Ok(0)`
-/// while no record is due, and after the end of its time tag file reads the bytes that
-/// are added to the file (KD-S14). A failed read or write gives `Err`, the state
-/// `Error` and the error text as message (KD-S9). `write` gives the bytes to the
-/// operating system at once: no buffer of the program holds them.
+/// At its end a read gives `Ok(0)`, the state stays `Connected` (`Active` within 200
+/// ms of data) and the message is `end of file`. After the end no byte is read, also
+/// when the file grows (KD-S4). A replay (`::T`) gives the bytes of its file at the
+/// pace of its time tag file, gives `Ok(0)` while no record is due, and after the end
+/// of its time tag file reads the bytes that are added to the file (KD-S14). A failed
+/// read or write gives `Err`, the state `Error` and the error text as message (KD-S9).
+/// `write` gives the bytes to the operating system at once: no buffer of the program
+/// holds them.
 #[derive(Debug)]
 pub struct FileStream {
     handle: Handle,
@@ -58,20 +57,19 @@ enum Handle {
     Replay(Replay),
 }
 
-/// The name of a file at its open: `path` with the time keywords of `keyword_time` (C
-/// `reppath`, `src/stream.c` line 613). `%r` and `%b` stay as they are (empty rover and
-/// base, `src/rtkcmn.c` lines 3520-3521). C takes no time whose whole seconds are 0
-/// (line 3522): then the name is the text of `path`, also with time keywords (lines
-/// 3517 and 3543-3548; line 613 of `src/stream.c` does not test the result).
+/// The name of a file at its open: `path` with the time keywords of `keyword_time`.
+/// `%r` and `%b` stay as they are (empty rover and base). RTKLIB-EX takes no time whose
+/// whole seconds are 0: then the name is the text of `path`, also with time keywords
+/// (and it does not test the result).
 pub(crate) fn open_name(path: &str, keyword_time: Time) -> String {
     let mut values = KeywordValues::default();
     values.time = (keyword_time.secs() != 0).then_some(keyword_time);
-    // With no time only a time keyword gives an error; C then keeps the text.
+    // With no time only a time keyword gives an error; RTKLIB-EX then keeps the text.
     replace_keywords(path, &values).unwrap_or_else(|_| path.to_owned())
 }
 
 /// Makes the folder of `path` when it is missing, then makes the file or empties an old
-/// one (C `createdir` and `fopen` with mode `wb`, `src/stream.c` lines 616-621).
+/// one (as RTKLIB-EX does).
 pub(crate) fn create_with_folder(path: &str) -> io::Result<File> {
     if let Some(folder) = Path::new(path).parent() {
         // The parent of a bare file name is empty: nothing to make.
@@ -82,25 +80,24 @@ pub(crate) fn create_with_folder(path: &str) -> io::Result<File> {
     File::create(path)
 }
 
-/// The name of the time tag file of a file: its open name and `.tag` (C `openfile_`,
-/// `src/stream.c` line 628).
+/// The name of the time tag file of a file: its open name and `.tag`.
 pub(crate) fn tag_name(name: &str) -> String {
     format!("{name}.tag")
 }
 
 impl FileStream {
     /// Opens `path`. [`Direction::Input`] opens it read only. [`Direction::Output`]
-    /// makes the folder of the file when it is missing (C `createdir`, lines 616-618),
-    /// then makes the file or empties an old one (C `fopen` mode `wb`, line 619).
+    /// makes the folder of the file when it is missing, then makes the file or empties
+    /// an old one.
     ///
-    /// Path keywords are not replaced and no `.tag` file is touched. C removes an old
-    /// `<path>.tag` of every output without `::T` (lines 669-674); the open of
+    /// Path keywords are not replaced and no `.tag` file is touched. RTKLIB-EX removes
+    /// an old `<path>.tag` of every output without `::T`; the open of
     /// [`open_stream`](crate::stream::open_stream) does that too.
     ///
     /// # Errors
     ///
     /// [`Error::Open`] with `path` when the folder cannot be made or the file cannot
-    /// be opened (C `file open error: <path>`, lines 621-624).
+    /// be opened (the text `file open error: <path>` of RTKLIB-EX).
     pub fn open(path: &str, direction: Direction) -> Result<FileStream, Error> {
         let open_error = |error| Error::Open {
             path: path.to_owned(),
@@ -113,15 +110,15 @@ impl FileStream {
         Ok(FileStream::new(Handle::Plain(file), direction))
     }
 
-    /// Opens the file of a parsed path with its file options (C `openfile_`,
-    /// `src/stream.c` lines 591-676). The name has the keywords of `keyword_time` (GPS
-    /// time). An output gets its time tag file and removes an old one (see
-    /// `OutputFile::open`), and with `::S` it swaps its file with the margin
-    /// `options.swap_margin`; its tick and time come from `options.clock`.
+    /// Opens the file of a parsed path with its file options. The name has the
+    /// keywords of `keyword_time` (GPS time). An output gets its time tag file and
+    /// removes an old one (see `OutputFile::open`), and with `::S` it swaps its file
+    /// with the margin `options.swap_margin`; its tick and time come from
+    /// `options.clock`.
     ///
     /// An input with `::T` is a replay: it takes its tick from `options.clock`, opens
     /// the file and its time tag file `<name>.tag`, reads the header and sets the clock
-    /// to its start time (C `openfile_`, lines 602-605 and 621-654).
+    /// to its start time.
     ///
     /// # Errors
     ///
@@ -799,7 +796,7 @@ impl ByteStream for FileStream {
                 self.activity.moved(count);
                 Ok(count)
             }
-            // The end of a file is no failure (C `readfile` gives 0); it is final
+            // The end of a file is no failure (RTKLIB-EX gives 0); it is final
             // (KD-S4).
             Err(Error::Io(error)) if error.kind() == ErrorKind::UnexpectedEof => {
                 self.at_end = true;
@@ -858,8 +855,8 @@ mod tests {
     use super::*;
     use crate::stream::test_support::{Temp, assert_active_since};
 
-    // C `reppath` (`src/rtkcmn.c` lines 3517-3548) takes no time whose whole seconds
-    // are 0 and keeps the text of the path; one second later the keywords take 1970.
+    // RTKLIB-EX takes no time whose whole seconds are 0 and keeps the text of the path
+    // (source, read); one second later the keywords take 1970.
     #[test]
     fn open_name_keeps_the_text_at_time_zero() {
         let zero = Time::from_parts(0, 0.5).unwrap();
@@ -899,8 +896,7 @@ mod tests {
             let mut buffer = vec![0u8; chunk];
             assert_eq!(stream.read(&mut buffer).unwrap(), 0);
             assert_eq!(stream.message().as_deref(), Some("end of file"));
-            // Still open at the end (C `statefile` line 788); `Active` right after data
-            // (C `strstat` line 3035).
+            // Still open at the end; `Active` right after data (as in RTKLIB-EX).
             assert!(matches!(
                 stream.state(),
                 StreamState::Connected | StreamState::Active
@@ -908,9 +904,8 @@ mod tests {
         }
     }
 
-    // Active right after data, Connected after a pause over 200 ms (C
-    // `TINTACT`, `src/stream.c` line 101). The sleep of 300 ms is never shorter, so
-    // `Connected` is sure.
+    // Active right after data, Connected after a pause over 200 ms (RTKLIB-EX value).
+    // The sleep of 300 ms is never shorter, so `Connected` is sure.
     #[test]
     fn file_state_active_then_connected() {
         let temp = Temp::new("state.bin");
@@ -926,16 +921,16 @@ mod tests {
         assert_eq!(stream.state(), StreamState::Connected);
     }
 
-    // KD-S4: the end of a file is final. Expected values: the C read path (`fread` at
-    // `src/stream.c` line 879, no `clearerr`, no new open) and the C standard rule that
-    // a read with the end-of-file indicator set gives no byte (C11 7.21.7.1, 7.21.8.1).
-    // Not checked by a run of C.
+    // KD-S4: the end of a file is final. Expected values: the read path of RTKLIB-EX
+    // (source, read: no clearing of the end indicator, no new open) and the C standard
+    // rule that a read with the end-of-file indicator set gives no byte (C11 7.21.7.1,
+    // 7.21.8.1). Not checked by a run of C.
     #[test]
     fn file_end_is_final() {
         let temp = Temp::new("grow.bin");
         std::fs::write(&temp.0, [1u8, 2]).unwrap();
         let mut stream = FileStream::open(temp.text(), Direction::Input).unwrap();
-        // C `stropen` clears the message and `openfile_` sets none.
+        // RTKLIB-EX clears the message at the open and sets none.
         assert_eq!(stream.message(), None);
         let mut buffer = [0u8; 8];
         assert_eq!(stream.read(&mut buffer).unwrap(), 2);
@@ -1009,8 +1004,8 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [1, 2, 3]);
     }
 
-    // A missing input file is an error with the path (C
-    // `file open error: <path>`, `src/stream.c` line 622).
+    // A missing input file is an error with the path (the text
+    // `file open error: <path>` of RTKLIB-EX).
     #[test]
     fn file_missing_input_is_an_open_error() {
         let folder = Temp::new("missing");
@@ -1087,7 +1082,7 @@ mod tests {
     }
 
     /// File constructions and standard open/seek behavior supply these properties;
-    /// C has no reservation check.
+    /// RTKLIB-EX has no reservation check.
     #[test]
     fn distinct_outputs_keep_slots_and_reserved_handles() {
         use std::io::{Seek, SeekFrom};
