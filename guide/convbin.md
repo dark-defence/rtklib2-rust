@@ -119,11 +119,14 @@ the MSM7 rate. `-RT_INP` is refused.
 
 ## File rules
 
-- A wildcard keeps every match, and all matches are the inputs of one conversion with
-  one set of output files. The default output names come from the pattern with each `*`
-  replaced by `0`. Matching ignores ASCII case and skips names that start with a dot.
-  Matches are sorted by bytes on every system. Entries that are not regular files are
-  skipped. A file name that is not UTF-8 is an error.
+- The program matches every input name against the names in its folder, also a name with
+  no `*`. Matching ignores ASCII case and skips names that start with a dot. So a file
+  whose name starts with a dot is never an input, and on a file system that tells case
+  apart, `rover.ubx` also takes `ROVER.ubx`. All matches are the inputs of one
+  conversion with one set of output files. The default output names come from the input
+  name with each `*` replaced by `0`. Matches are sorted by bytes on every system.
+  Entries that are not regular files are skipped. A file name that is not UTF-8 is an
+  error.
 - Before any data is written, the program checks that no output is the same file as an
   input or as another output. The check also sees case and Unicode aliases on file
   systems that have them. A conflict ends the run with exit code 1, and no existing file
