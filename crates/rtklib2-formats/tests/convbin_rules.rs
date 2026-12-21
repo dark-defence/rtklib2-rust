@@ -1,10 +1,12 @@
 //! CI tests of the C rules of convbin and of the parsers of the 2.11 observation file, of
 //! the 2.11 GPS navigation file, of the 2.11 GLONASS navigation file and of the Galileo,
 //! BeiDou and QZSS records of the 3.04 navigation file (`tests/convbin/mod.rs`). They use
-//! made-up data that each test builds and never read the local test data folder.
+//! made-up data that each test builds and never read the local test data folder. The ids
+//! of the premises and checks of that module (for example P-S1) are printed by the
+//! asserts of the test files that use it; search the id under `tests/` to find the check.
 //!
-//! The source of each expected value is named at the test: the RTKLIB-EX source
-//! (commit 62d4677) worked by hand, the templates (a), (b), (e) and (f) of section 10 of
+//! The source of each expected value is named at the test: the RTKLIB-EX source (commit
+//! 62d4677) worked by hand, the templates (a), (b), (e) and (f) of section 10 of
 //! `testdata/reference/commands.txt`, or the formula of a rule of RTKLIB-EX. No expected
 //! value comes from the code under test.
 
@@ -4025,14 +4027,16 @@ fn split_marks(text: &str) -> (Vec<String>, Vec<String>) {
     (marks, others)
 }
 
-/// Source: the C files of the runs t1 and t4 (`testdata/reference/ubx_20080526_tm2_304.obs`
-/// and `_sort.obs`), and the C file of the run on the log with no time mark
-/// (`testdata/reference/ubx_20080526_304.obs`). With the marks of a text in its own text,
-/// the result is that text (`t1` with `t1`). With the marks of t1 in t4, the result
-/// differs from t4 (C moves the marks at the sort: the exception of known difference
-/// KD-CW3 of the module documentation of `rtklib2_formats::convert::write`), has the mark
-/// records of t1 in order and the other lines of t4. Two texts with other epoch lines
-/// give `None`.
+/// Source: the C files of the runs t1 and t4
+/// (`testdata/reference/ubx_20080526_tm2_304.obs` and `_sort.obs`), and the C file of the
+/// run on the log with no time mark (`testdata/reference/ubx_20080526_304.obs`). With the
+/// marks of a text in its own text, the result is that text (`t1` with `t1`). With the
+/// marks of t1 in t4, the result differs from t4 (C moves the marks at the sort: the
+/// exception of known difference KD-CW3 of the module documentation of
+/// `rtklib2_formats::convert::write`), has the mark records of t1 in order and the other
+/// lines of t4. Two texts with other epoch lines give `None`. The asserts that the marks
+/// equal those of t1 and the other lines equal those of t4 follow the rule of rtklib2
+/// (the mark of the last time mark message); they have no result of RTKLIB-EX.
 #[test]
 fn with_marks_of_puts_the_marks_of_t1_into_t4() {
     let t1 = stored_text("ubx_20080526_tm2_304.obs");

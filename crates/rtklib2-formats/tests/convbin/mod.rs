@@ -19,6 +19,19 @@
 //! use the RINEX readers of the library (the observation reader joins the types into
 //! codes, so it loses which field is blank).
 //!
+//! The ids of the premises and checks of this module (for example P-S1) are printed by
+//! the asserts of the test files that use it; search the id under `tests/` to find the
+//! check. A layout, limit or code value of this module whose doc names no standard is a
+//! value of RTKLIB-EX.
+//!
+//! The comparisons with stored C files have these exceptions, and each helper that
+//! applies one says why: the run date of the program line differs by nature (it is the
+//! time of the run); the line `APPROX POSITION XYZ`, which comes from a single point
+//! solution, and the numbers of a navigation file are equal only on the host of the
+//! stored output in a release build, else within one print step, because the last bits of
+//! the math library differ; known differences KD-CW3 and KD-CW4 of
+//! `rtklib2_formats::convert::write`.
+//!
 //! This module never prints anything. The types of this module derive no `Debug`, and
 //! an error text names a rule id (V1 to V8 for the observation file, V1 and F2 to F5 for
 //! the 2.11 navigation files, V1, F2, F3 and F6 to F8 for the 3.04 navigation file, V1 and
@@ -233,10 +246,10 @@ pub fn decode_ubx_log(bytes: &[u8]) -> UbxLog {
     decode_ubx_log_with_state(bytes).0
 }
 
-/// The bits of `flags` of NAV-SOL that give a time: 0x0C.
+/// The bits of `flags` of NAV-SOL that give a time: 0x0C (RTKLIB-EX value).
 const NAV_SOL_TIME_MASK: u8 = 0x0C;
 
-/// The bits of `valid` of NAV-TIMEGPS that give a time: 0x03.
+/// The bits of `valid` of NAV-TIMEGPS that give a time: 0x03 (RTKLIB-EX value).
 const NAV_TIMEGPS_TIME_MASK: u8 = 0x03;
 
 /// The time of a NAV-SOL or NAV-TIMEGPS frame whose flags pass the test of C: the GPS
@@ -331,16 +344,16 @@ pub fn decode_ubx_log_with_state(bytes: &[u8]) -> (UbxLog, SfrbxDecoder) {
     (log, sfrbx_decoder)
 }
 
-/// The `gnssId` of Galileo: 2.
+/// The `gnssId` of Galileo: 2 (UBX interface description).
 const GNSS_ID_GALILEO: u8 = 2;
 
-/// The `gnssId` of BeiDou: 3.
+/// The `gnssId` of BeiDou: 3 (UBX interface description).
 const GNSS_ID_BEIDOU: u8 = 3;
 
-/// The `sigId` of Galileo E5a (F/NAV): 3.
+/// The `sigId` of Galileo E5a (F/NAV): 3 (UBX interface description).
 const SIG_ID_GALILEO_E5A: u8 = 3;
 
-/// The `sigId` of BeiDou B1C and B2a, which C does not decode: 6 and 8.
+/// The `sigId` of BeiDou B1C and B2a, which C does not decode: 6 and 8 (RTKLIB-EX value).
 const SIG_ID_BEIDOU_B1C: u8 = 6;
 const SIG_ID_BEIDOU_B2A: u8 = 8;
 
@@ -1364,7 +1377,7 @@ pub fn ttr_value(ttr: Time, week: i32) -> f64 {
 /// in both counts.
 const BDT_ORIGIN_GPS_WEEK: i32 = 1356;
 
-/// BDT is this many seconds behind GPS time.
+/// BDT is this many seconds behind GPS time (BeiDou interface control document).
 const BDT_BEHIND_GPS_S: f64 = 14.0;
 
 /// The transmission time of a BeiDou record as RTKLIB-EX prints it: of `ttr` in BDT take
@@ -1436,7 +1449,8 @@ pub fn nav_value_matches(x: f64, p: &NavValue, digits: i32) -> bool {
 }
 
 /// Whether the run is a release build on the host of the stored output: the written text
-/// must equal the C text byte for byte.
+/// must equal the C text byte for byte. Off that host the exception for the last bits of
+/// the math library holds: values within one print step.
 pub const EXACT: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
 /// Text of a line with each navigation value replaced by `N`, and the values. Split at
@@ -2319,10 +2333,10 @@ pub fn c_round_nav(value: f64, n: i32) -> f64 {
 }
 
 /// The time of an epoch as the 2.11 observation file prints it and C reads it back: the
-/// calendar of the time with 7 decimals (when `1.0-t.sec` is below half of the last
-/// printed digit the time moves to the next whole second), the seconds in 10 columns
-/// with 7 decimals, then the time of that text. `None` when the calendar does not give
-/// a time.
+/// calendar of the time with 7 decimals (when the distance of the seconds to the next
+/// whole second is below half of the last printed digit the time moves to the next whole
+/// second), the seconds in 10 columns with 7 decimals, then the time of that text. `None`
+/// when the calendar does not give a time.
 pub fn round_epoch_time(t: Time) -> Option<Time> {
     let mut calendar = t.to_calendar().into_array();
     let decimals = i32::try_from(SECOND_DECIMALS).ok()?;
@@ -2735,7 +2749,7 @@ pub fn same_code_choice(epoch: &ObsEpoch, selection: &CodeSelection, systems: &[
 }
 
 /// The bits of the GLONASS `svh` that the health test of `rnx2rtkp` reads: a satellite is
-/// out when `(svh & 9) != 0` or `(svh & 6) == 4`.
+/// out when `(svh & 9) != 0` or `(svh & 6) == 4` (RTKLIB-EX value).
 const GLONASS_SVH_OUT_MASK: u32 = 9;
 
 /// The mask of the second test of that health test.
@@ -3118,7 +3132,7 @@ const SYSTEM_LETTER_END: usize = 3;
 const TYPE_LIST_START: usize = 6;
 /// The width of one type of a list with its blank before: 4 columns.
 const TYPE_FIELD_WIDTH: usize = 4;
-/// Types on one line of a list: 13.
+/// Types on one line of a list: 13 (RINEX 3 standard).
 const TYPES_PER_LIST_LINE: usize = 13;
 /// The text of the first 9 columns of the version line: 3.04 in a field of 9 columns.
 const VERSION_TEXT_304: &str = "     3.04";
@@ -3713,7 +3727,8 @@ pub fn is_program_line(line: &str) -> bool {
 }
 
 /// Text with the 20 columns of run date removed from program line (section 10 of
-/// `commands.txt`).
+/// `commands.txt`): the exception for the run date, which differs by nature (it is the
+/// time of the run).
 pub fn without_run_date(text: &str) -> Vec<String> {
     text.split('\n')
         .map(|line| {
@@ -4335,7 +4350,7 @@ pub fn with_marks_of(epochs: &str, marks: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------------
-// The fields of known difference KD-CW4
+// The fields of known difference KD-CW4 of `rtklib2_formats::convert::write`
 // ---------------------------------------------------------------------------------
 
 /// The phase value that C adds to a signal with no phase: half a cycle, with either sign.
@@ -4445,8 +4460,9 @@ fn obs_file_difference_with_position(
 /// line and a fixed text, or `None` when they are equal. The run date is left out. Each
 /// header line and each record line matches by [`line_matches`] (equal text in `EXACT`
 /// mode, else equal layout and values within one print step; ION lines have 4 digits,
-/// the others 12), and the number of lines is equal. The result holds no text and no
-/// value of either file.
+/// the others 12; this is the exception for the last bits of the math library off the
+/// host of the stored output), and the number of lines is equal. The result holds no
+/// text and no value of either file.
 pub fn nav_file_difference(written: &str, c_text: &str) -> Option<(usize, &'static str)> {
     let left = without_run_date(written);
     let right = without_run_date(c_text);
