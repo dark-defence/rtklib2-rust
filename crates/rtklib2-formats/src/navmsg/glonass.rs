@@ -7,29 +7,24 @@
 //! them and gives a [`NavEvent::GlonassEphemeris`] when the string 4 completes a new
 //! ephemeris.
 //!
-//! It ports these functions of the reference commit (RTKLIB-EX `62d4677`):
+//! The decoder works in these steps:
 //!
-//! - `decode_gnav` (`src/rcv/ublox.c:1110-1166`): the four words go big-endian into a
-//!   16-byte buffer (`src/rcv/ublox.c:1123-1125`); a string with a wrong Hamming code
-//!   is dropped (`src/rcv/ublox.c:1127-1130`); the string number (4 bits) must be 1 to
-//!   15 (`src/rcv/ublox.c:1131-1135`); a change of the frame id, the two bytes 12 and
-//!   13 of the buffer, clears the strings 1 to 4 of the satellite
-//!   (`src/rcv/ublox.c:1136-1141`); the first 10 bytes of the string are stored
-//!   (`src/rcv/ublox.c:1142`); the string 4 starts the ephemeris decoder
-//!   (`src/rcv/ublox.c:1144-1159`); a record whose `iode` equals the `iode` of the last
-//!   record of the satellite is not new (`src/rcv/ublox.c:1153`, C without the receiver
-//!   option `-EPHALL`);
-//! - `test_glostr` (`src/rcvraw.c:866-898`): the Hamming code of the string;
-//! - `decode_glostr_eph` (`src/rcvraw.c:900-973`): the fields of the strings 1 to 4 and
-//!   the times.
+//! - the four words go big-endian into a 16-byte buffer;
+//! - a string with a wrong Hamming code is dropped;
+//! - the string number (4 bits) must be 1 to 15;
+//! - a change of the frame id, the two bytes 12 and 13 of the buffer, clears the strings
+//!   1 to 4 of the satellite;
+//! - the first 10 bytes of the string are stored;
+//! - the string 4 starts the ephemeris decoder, with the fields of the strings 1 to 4 and
+//!   the times;
+//! - a record whose `iode` equals the `iode` of the last record of the satellite is not
+//!   new (RTKLIB-EX without the receiver option `-EPHALL`).
 //!
-//! The source of every bit position, scale factor and time rule is the C code at the
-//! reference commit. The GLONASS interface control document, edition 5.1 (2008), Table
-//! 4.5 (scale factors), Table 4.6 (the bits of the strings) and Table 4.13 (the Hamming
-//! code), agrees with it for every field: they were compared with the C lines, and the
-//! layout of the test encoder was compared with the pages of the PDF (see the test
-//! module). The u-blox document UBX-22008968 R01 (3.17.9.1) does not describe the
-//! layout of the words or the frame id: C is the only source for them.
+//! The GLONASS interface control document, edition 5.1 (2008), Table 4.5 (scale factors),
+//! Table 4.6 (the bits of the strings) and Table 4.13 (the Hamming code), describes every
+//! field; the layout of the test encoder was compared with the pages of the PDF (see the
+//! test module). The u-blox document UBX-22008968 R01 (3.17.9.1) does not describe the
+//! layout of the words or the frame id: the RTKLIB-EX source is the only source for them.
 //!
 //! # Bit positions
 //!
@@ -43,23 +38,22 @@
 //! # Differences from C
 //!
 //! - KG2: a string with a wrong Hamming code or a string number outside 1 to 15 gives
-//!   `None` here. C returns -1, an error (`src/rcv/ublox.c:1127-1135`). The other
-//!   reasons that give no record (the string numbers 1 to 4 are not all there, the slot
-//!   is not a GLONASS satellite or not the satellite of the message, an `iode` that is
-//!   not new) are no difference: C returns 0 there (`src/rcv/ublox.c:1147-1154`), which
-//!   is no error, and this decoder gives `None` as C gives no record.
-//! - KG3: the UTC parameters of the string 5 are not read (C
-//!   `src/rcv/ublox.c:1160-1164`): no type of the library holds them.
+//!   `None` here. RTKLIB-EX returns an error. The other reasons that give no record (the
+//!   string numbers 1 to 4 are not all there, the slot is not a GLONASS satellite or not
+//!   the satellite of the message, an `iode` that is not new) are no difference:
+//!   RTKLIB-EX returns no error there, and this decoder gives `None`.
+//! - KG3: the UTC parameters of the string 5 are not read: no type of the library holds
+//!   them.
 //! - KG4: a time before 1980 follows the floor division of `Time::to_gps_week` of
-//!   `rtklib2-core`. C truncates toward zero there.
+//!   `rtklib2-core`. RTKLIB-EX truncates toward zero there.
 //!
 //! Public [`GlonassNav::push`] suppresses records with unchanged `iode`. UBX callers can
 //! emit every completed record with [all ephemerides][all].
 //!
 //! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
-//! The receiver time comes from the caller, as C `raw->time`: the day of the times of a
-//! record is the UTC day of `time`.
+//! The receiver time comes from the caller: the day of the times of a record is the UTC
+//! day of `time`.
 //!
 //! # Example
 //!
@@ -86,66 +80,60 @@ use rtklib2_core::time::Time;
 use super::NavEvent;
 use super::bits::{Cursor, P2_11, P2_20, P2_30, P2_40, get_bitu};
 
-/// Number of words of a string (C: `raw->len<24+off`, 4 words of 4 bytes,
-/// `src/rcv/ublox.c:1119` and the loop `i<4`, `src/rcv/ublox.c:1123`).
+/// Number of words of a string (4 words of 4 bytes).
 pub const WORDS_PER_STRING: usize = 4;
 
 /// Number of bytes of a word.
 const WORD_BYTES: usize = 4;
 
-/// Size of the buffer of one string in bytes (C: `buff[64]`, of which the 16 bytes of
-/// the four words are used, `src/rcv/ublox.c:1115`, `1123-1125`).
+/// Size of the buffer of one string in bytes, of which the 16 bytes of the four words are
+/// used.
 const STRING_BYTES: usize = WORDS_PER_STRING * WORD_BYTES;
 
-/// Number of bytes of a string that are stored (C: `memcpy(..,buff,10)`,
-/// `src/rcv/ublox.c:1142`).
+/// Number of bytes of a string that are stored.
 const STORED_BYTES: usize = 10;
 
-/// Number of strings that make an ephemeris (C: `decode_glostr_eph` reads the strings 1
-/// to 4, `src/rcvraw.c:909-947`).
+/// Number of strings that make an ephemeris (the strings 1 to 4).
 const EPH_STRINGS: usize = 4;
 
 /// Size of the stored strings 1 to 4 in bytes.
 const STORED_STRINGS_BYTES: usize = EPH_STRINGS * STORED_BYTES;
 
-/// Byte offset of the frame id in the buffer of a string (C: `buff+12`,
-/// `src/rcv/ublox.c:1138-1140`).
+/// Byte offset of the frame id in the buffer of a string.
 const FRAME_ID_AT: usize = 12;
 
-/// Number of bytes of the frame id (C: `memcpy(fid,buff+12,2)`,
-/// `src/rcv/ublox.c:1140`).
+/// Number of bytes of the frame id.
 const FRAME_ID_BYTES: usize = 2;
 
 /// The decoder of the fields starts at the bit position 1, after the idle bit 85 of the
-/// string (C: `int i=1`, `src/rcvraw.c:905`).
+/// string.
 const FIRST_BIT: usize = 1;
 
-/// Bit position of the string number (C: `getbitu(buff,1,4)`, `src/rcv/ublox.c:1131`).
+/// Bit position of the string number.
 const STRING_NO_AT: usize = 1;
 
 /// Width of the string number.
 const STRING_NO_BITS: usize = 4;
 
-/// The string that completes an ephemeris (C: `m==4`, `src/rcv/ublox.c:1144`).
+/// The string that completes an ephemeris.
 const LAST_EPH_STRING: usize = 4;
 
-/// The largest string number (C: `15<m`, `src/rcv/ublox.c:1132`).
+/// The largest string number.
 const MAX_STRING_NO: usize = 15;
 
-/// Number of bytes of the string that the Hamming check reads (C: the loop `j<11`,
-/// `src/rcvraw.c:892`).
+/// Number of bytes of the string that the Hamming check reads.
 const HAMMING_BYTES: usize = 11;
 
-/// Number of sums of the Hamming check (C: the loop `i<8`, `src/rcvraw.c:891`): the
-/// seven check sums C1 to C7 and the sum of all bits.
+/// Number of sums of the Hamming check: the seven check sums C1 to C7 and the sum of all
+/// bits.
 const HAMMING_SUMS: usize = 8;
 
-/// Number of sums that are 1 when one check bit beta1 to beta7 is wrong (C: `n==2`,
-/// `src/rcvraw.c:897`): the sum of the bit and the sum of all bits.
+/// Number of sums that are 1 when one check bit beta1 to beta7 is wrong: the sum of the
+/// bit and the sum of all bits.
 const HAMMING_ONE_CHECK_BIT_SUMS: usize = 2;
 
-/// The masks of the Hamming code: the bits of the string that go into each sum (C:
-/// `mask_hamming`, `src/rcvraw.c:878-887`). The last row is the sum of all bits.
+/// The masks of the Hamming code: the bits of the string that go into each sum. The last
+/// row is the sum of all bits.
 const MASK_HAMMING: [[u8; HAMMING_BYTES]; HAMMING_SUMS] = [
     [
         0x55, 0x55, 0x5A, 0xAA, 0xAA, 0xAA, 0xB5, 0x55, 0x6A, 0xD8, 0x08,
@@ -173,52 +161,47 @@ const MASK_HAMMING: [[u8; HAMMING_BYTES]; HAMMING_SUMS] = [
     ],
 ];
 
-/// Scale of a position (C: `P2_11`, `src/rtklib.h:536`).
+/// Scale of a position: `P2_11`.
 const SCALE_POS: f64 = P2_11;
-/// Scale of a velocity (C: `P2_20`, `src/rtklib.h:540`).
+/// Scale of a velocity: `P2_20`.
 const SCALE_VEL: f64 = P2_20;
-/// Scale of an acceleration, of `taun` and of `dtaun` (C: `P2_30`, `src/rtklib.h:546`).
+/// Scale of an acceleration, of `taun` and of `dtaun`: `P2_30`.
 const SCALE_ACC: f64 = P2_30;
-/// Scale of `gamn` (C: `P2_40`, `src/rtklib.h:553`).
+/// Scale of `gamn`: `P2_40`.
 const SCALE_GAMN: f64 = P2_40;
 
-/// Factor from km to m of a position, velocity or acceleration (C: `1E3`,
-/// `src/rcvraw.c:915-917`).
+/// Factor from km to m of a position, velocity or acceleration.
 const KM_TO_M: f64 = 1E3;
 
-/// Seconds of a day (C: `86400.0`, `src/rcvraw.c:962`).
+/// Seconds of a day.
 const DAY_SECS: f64 = 86400.0;
 
-/// Half a day, the window around the receiver time (C: `43200.0`,
-/// `src/rcvraw.c:964-965`).
+/// Half a day, the window around the receiver time.
 const HALF_DAY_SECS: f64 = 43200.0;
 
-/// Seconds of the Moscow time before UTC (C: `10800.0`, `src/rcvraw.c:963`, `967`).
+/// Seconds of the Moscow time before UTC.
 const MOSCOW_SECS: f64 = 10800.0;
 
-/// Seconds of an hour (C: `3600.0`, `src/rcvraw.c:963`).
+/// Seconds of an hour.
 const HOUR_SECS: f64 = 3600.0;
 
-/// Seconds of a minute (C: `60.0`, `src/rcvraw.c:963`).
+/// Seconds of a minute.
 const MINUTE_SECS: f64 = 60.0;
 
-/// Seconds of the 30-second bit of `tk` (C: `*30`, `src/rcvraw.c:914`).
+/// Seconds of the 30-second bit of `tk`.
 const HALF_MINUTE_SECS: f64 = 30.0;
 
-/// Seconds of one step of `tb` (C: `tb*900.0`, `src/rcvraw.c:967`).
+/// Seconds of one step of `tb`.
 const TB_STEP_SECS: f64 = 900.0;
 
-/// The state of one satellite: what C keeps in `raw->subfrm[sat-1]` and in
-/// `raw->nav.geph[prn-1]`.
+/// The state of one satellite: the stored strings, the frame id and the last `iode`.
 #[derive(Clone, Debug)]
 struct SatelliteState {
-    /// The strings 1 to 4, 10 bytes each (C: `raw->subfrm[sat-1]`).
+    /// The strings 1 to 4, 10 bytes each.
     strings: [u8; STORED_STRINGS_BYTES],
-    /// The frame id of the stored strings; starts as 0, 0 (C: `fid`,
-    /// `src/rcv/ublox.c:1137`, cleared by `init_raw`, `src/rcvraw.c:1317`).
+    /// The frame id of the stored strings; starts as 0, 0.
     frame_id: [u8; FRAME_ID_BYTES],
-    /// The `iode` of the last record; `None` is the -1 of C
-    /// (`src/rcvraw.c:1377-1378`).
+    /// The `iode` of the last record; `None` before the first record.
     iode: Option<i32>,
 }
 
@@ -234,7 +217,7 @@ impl SatelliteState {
 
 /// Decoder of the GLONASS strings. It keeps the state that the strings of one
 /// satellite need over time. The strings of the two signals (L1OF and L2OF) of one
-/// satellite share the state, as in C.
+/// satellite share the state.
 #[derive(Clone, Debug, Default)]
 pub struct GlonassNav {
     /// The state of each satellite, by slot number.
@@ -293,8 +276,7 @@ impl GlonassNav {
             state.strings = [0; STORED_STRINGS_BYTES];
             state.frame_id.copy_from_slice(frame_id);
         }
-        // C also stores the strings 5 to 15 (`src/rcv/ublox.c:1142`); only the string 5
-        // is read, for the UTC parameters (KG3), so they are not kept here.
+        // The strings 5 to 15 are not kept here (KG3).
         if number > LAST_EPH_STRING {
             return None;
         }
@@ -318,11 +300,10 @@ impl GlonassNav {
 
 /// Checks the Hamming code of a string.
 ///
-/// C: `test_glostr`, `src/rcvraw.c:866-898`. Each of the 8 sums is the parity of the bits
-/// that its mask selects. C accepts the string when no sum is 1, or when exactly two
-/// sums are 1 and the last one (all bits) is one of them (`src/rcvraw.c:897`): this is a
-/// string with one wrong check bit beta1 to beta7. C never corrects a bit; a wrong data
-/// bit sets three or more sums and the string is rejected.
+/// Each of the 8 sums is the parity of the bits that its mask selects. The string is
+/// accepted when no sum is 1, or when exactly two sums are 1 and the last one (all bits)
+/// is one of them: this is a string with one wrong check bit beta1 to beta7. No bit is
+/// corrected; a wrong data bit sets three or more sums and the string is rejected.
 fn test_glostr(buff: &[u8; STRING_BYTES]) -> bool {
     let mut ones = 0;
     let mut last = false;
@@ -344,7 +325,7 @@ fn test_glostr(buff: &[u8; STRING_BYTES]) -> bool {
 /// The time of a time of day `secs` (UTC, from the day start `tow` of the week `week`),
 /// moved by a day so that it lies within half a day of the receiver time of day `tod`.
 ///
-/// C: `src/rcvraw.c:964-966` and `968-970`. The result is in GPS time.
+/// The result is in GPS time.
 fn day_time(week: i32, tow: f64, tod: f64, secs: f64) -> Option<Time> {
     let mut secs = secs;
     if secs < tod - HALF_DAY_SECS {
@@ -357,13 +338,11 @@ fn day_time(week: i32, tow: f64, tod: f64, secs: f64) -> Option<Time> {
 
 /// Decodes the ephemeris of the strings 1 to 4 and sets the times from `time`.
 ///
-/// C: `decode_glostr_eph`, `src/rcvraw.c:900-973`. Gives `None` where C returns 0:
-/// the string numbers are not 1, 2, 3, 4 (`src/rcvraw.c:949-952`) or the slot is not a
-/// GLONASS satellite (`src/rcvraw.c:953-956`). `channel` is 0 (C: `geph_glo.frq=0`,
-/// `src/rcvraw.c:957`); the caller sets it.
+/// Gives `None` when the string numbers are not 1, 2, 3, 4 or the slot is not a GLONASS
+/// satellite. `channel` is 0; the caller sets it.
 fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<GlonassEphemeris> {
     let mut c = Cursor::at(strings, FIRST_BIT);
-    // String 1, `src/rcvraw.c:910-917`.
+    // String 1.
     let frn1 = c.unsigned(4)?;
     c.skip(2);
     let p1 = c.unsigned(2)?;
@@ -374,7 +353,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
     let acc_x = c.sign_magnitude(5)? * SCALE_ACC * KM_TO_M;
     let pos_x = c.sign_magnitude(27)? * SCALE_POS * KM_TO_M;
     c.skip(4);
-    // String 2, `src/rcvraw.c:920-926`. Of the three bits of Bn only the first is read.
+    // String 2. Of the three bits of Bn only the first is read.
     let frn2 = c.unsigned(4)?;
     let bn = c.unsigned(1)?;
     c.skip(2);
@@ -385,7 +364,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
     let acc_y = c.sign_magnitude(5)? * SCALE_ACC * KM_TO_M;
     let pos_y = c.sign_magnitude(27)? * SCALE_POS * KM_TO_M;
     c.skip(4);
-    // String 3, `src/rcvraw.c:929-936`.
+    // String 3.
     let frn3 = c.unsigned(4)?;
     let p3 = c.unsigned(1)?;
     let gamn = c.sign_magnitude(11)? * SCALE_GAMN;
@@ -396,8 +375,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
     let acc_z = c.sign_magnitude(5)? * SCALE_ACC * KM_TO_M;
     let pos_z = c.sign_magnitude(27)? * SCALE_POS * KM_TO_M;
     c.skip(4);
-    // String 4, `src/rcvraw.c:939-947`. The day number NT (11 bits, `src/rcvraw.c:945`) is read
-    // by C and not used.
+    // String 4. The day number NT (11 bits) is skipped.
     let frn4 = c.unsigned(4)?;
     let taun = c.sign_magnitude(22)? * SCALE_ACC;
     let dtaun = c.sign_magnitude(5)? * SCALE_ACC;
@@ -405,7 +383,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
     c.skip(14);
     let p4 = c.unsigned(1)?;
     let sva = c.unsigned(4)?;
-    // 3 bits skipped, then the 11 bits of NT (`src/rcvraw.c:944-945`).
+    // 3 bits skipped, then the 11 bits of NT.
     c.skip(3 + 11);
     let slot = c.unsigned(5)?;
     let m = c.unsigned(2)?;
@@ -413,7 +391,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
         return None;
     }
     let satellite = Satellite::new(System::Glonass, u8::try_from(slot).ok()?).ok()?;
-    // Times, `src/rcvraw.c:961-970`.
+    // Times.
     let (week, utc_tow) = time.gps_to_utc().to_gps_week();
     let tod = utc_tow % DAY_SECS;
     let tow = utc_tow - tod;
@@ -426,11 +404,9 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
         satellite,
         iode: i32::try_from(tb).ok()?,
         channel: 0,
-        // `src/rcvraw.c:959`: `(ln << 3) | Bn`.
         svh: (ln << 3) | bn,
         sva: Some(i32::try_from(sva).ok()?),
         age: i32::try_from(age).ok()?,
-        // `src/rcvraw.c:960`.
         flags: Some(
             i32::try_from((m << 7) | (p4 << 6) | (p3 << 5) | (p2 << 4) | (p1 << 2) | p).ok()?,
         ),
@@ -457,20 +433,21 @@ pub(crate) mod tests {
     // control document, edition 5.1 (2008). The index lists and the bit ranges below were
     // first written down from memory, then compared one by one with the document (the
     // PDF, read as page images), and every entry is equal: Table 4.5 on pages 33 and 34
-    // of the PDF, Table 4.6 on page 35, Table 4.13 on pages 42 and 43. The encoder does
-    // not use the C positions or the C mask table:
+    // of the PDF, Table 4.6 on page 35, Table 4.13 on pages 42 and 43. The rules of the
+    // decoder (frame id, string numbers, which strings are stored, when a record is new)
+    // come from the RTKLIB-EX source (read), unless a test names another source:
     //
     // - Table 4.6 gives the bits of each field of the strings 1 to 4 (bit 85 is the
     //   first bit of a string, bit 1 the last one);
     // - Table 4.5 gives the sign-magnitude fields and their scale factors (the
     //   expected value is the raw integer times the scale, and times 1E3 for km; for
-    //   `gamn` the scale is the C literal `P2_40`, `src/rtklib.h:553`, 2 ulp below
-    //   2^-40; the C code does the same with one rounding after each product);
+    //   `gamn` the scale is the decimal literal of RTKLIB-EX, 2 ulp below 2^-40; one
+    //   rounding after each product);
     // - Table 4.13 gives the Hamming code: the data bits of the sums C1 to C7 and the
     //   check bits beta1 to beta8 (bit k of the string is the bit number k).
     //
     // The encoder keeps the string as 85 bits indexed by the bit number of the
-    // document and makes the 16-byte buffer of C only at the end: the bit number k goes
+    // document and makes the 16-byte buffer only at the end: the bit number k goes
     // to the position 85 - k (the bit 85 is the first bit of the buffer).
 
     /// Sign-magnitude value: the sign (true is minus) and the size.
@@ -561,7 +538,7 @@ pub(crate) mod tests {
             self.bits[k] = !self.bits[k];
         }
 
-        /// The 16-byte buffer of C: the bit 85 is the first bit, the frame id is in
+        /// The 16-byte buffer: the bit 85 is the first bit, the frame id is in
         /// bytes 12 and 13, the idle bits after the bit 1 and the bytes 11, 14 and 15 are
         /// `junk`.
         fn buffer(&self, frame_id: [u8; 2], junk: u8) -> [u8; 16] {
@@ -776,8 +753,7 @@ pub(crate) mod tests {
         signed * f64::from(1_u32 << n).recip()
     }
 
-    /// The scale of `gamn`: the value of the C literal `P2_40` (`src/rtklib.h:553`), from
-    /// its C text.
+    /// The scale of `gamn`: the value of the decimal literal of 2^-40, from its text.
     fn sm40(value: Sm) -> f64 {
         sm(value, 0) * c_scale(-40)
     }
@@ -847,8 +823,8 @@ pub(crate) mod tests {
         assert!(eph.gamn < 0.0 && eph.taun < 0.0 && eph.dtaun.unwrap() < 0.0);
     }
 
-    /// Each flag of `flags` alone: the formula is `(M<<7)|(P4<<6)|(P3<<5)|(P2<<4)|
-    /// (P1<<2)|P`, `src/rcvraw.c:960`.
+    /// Each flag of `flags` alone: M is at bit 7, P4 at bit 6, P3 at bit 5, P2 at bit 4, P1
+    /// from bit 2 and P from bit 0.
     #[test]
     fn every_flag_is_set_alone() {
         let zero = Raw {
@@ -935,8 +911,8 @@ pub(crate) mod tests {
 
     #[test]
     fn sign_one_with_size_zero_is_minus_zero() {
-        // C `getbitg` returns a double: -0.0 (`src/rcvraw.c:110-114`), and the product
-        // with a positive scale stays -0.0.
+        // The sign 1 with the size 0 is -0.0, and the product with a positive scale stays
+        // -0.0.
         let raw = Raw {
             vel: [(true, 0), (false, 0), (false, 1)],
             acc: [(true, 0), (false, 0), (false, 1)],
@@ -972,7 +948,7 @@ pub(crate) mod tests {
     // ---- Times -----------------------------------------------------------------------
 
     /// The GPS time of a UTC calendar time of the leap second era: 18 s are added
-    /// (`src/rtkcmn.c:172`: {2017,1,1,0,0,0,-18}), worked out by hand.
+    /// (the leap second table: 2017-01-01, -18 s), worked out by hand.
     fn gpst(cal: [f64; 6]) -> Time {
         Time::from_calendar(CalendarFields::from_raw([
             cal[0],
@@ -1041,7 +1017,7 @@ pub(crate) mod tests {
         matches!(results[3], Some(NavEvent::GlonassEphemeris(_)))
     }
 
-    /// C `test_glostr` (`src/rcvraw.c:897`): a string with no error is accepted, and so is
+    /// A string with no error is accepted, and so is
     /// a string with one wrong check bit beta1 to beta7 (two sums are 1 and the sum of all
     /// bits is one of them).
     #[test]
@@ -1058,8 +1034,8 @@ pub(crate) mod tests {
         assert!(!gives_event(&run_with(1, |s| s.flip(8))));
     }
 
-    /// A wrong data bit 9 to 85 sets three or more sums (checked with the masks of C),
-    /// so the string is rejected and the record is not made.
+    /// A wrong data bit 9 to 85 sets three or more sums, so the string is rejected and the
+    /// record is not made.
     #[test]
     fn hamming_rejects_each_wrong_data_bit() {
         for bit in 9..=85 {
@@ -1107,8 +1083,8 @@ pub(crate) mod tests {
 
     // ---- Records ---------------------------------------------------------------------
 
-    /// Source-rule check, C `decode_gnav` (`src/rcv/ublox.c:1127-1158`). ICD builders
-    /// above supply valid strings. Flag bypasses IODE suppression only.
+    /// ICD builders above supply valid strings. The flag for all ephemerides bypasses IODE
+    /// suppression only.
     #[test]
     fn all_ephemerides_glonass() {
         use crate::raw::RawEvent;
@@ -1235,7 +1211,7 @@ pub(crate) mod tests {
         assert!(gives_event(&results));
     }
 
-    /// C starts with `iode` -1 (`src/rcvraw.c:1377-1378`): the record with `tb` 0 is new.
+    /// A new slot has no last `iode`: the record with `tb` 0 is new.
     #[test]
     fn tb_zero_is_a_new_record_for_a_new_slot() {
         let raw = Raw { tb: 0, ..raw_b() };
@@ -1283,8 +1259,8 @@ pub(crate) mod tests {
 
     // ---- Frame id --------------------------------------------------------------------
 
-    /// A change of the frame id between the strings 2 and 3 clears the strings 1 and 2
-    /// (`src/rcv/ublox.c:1136-1141`): the string 4 finds no string 1 and no string 2.
+    /// A change of the frame id between the strings 2 and 3 clears the strings 1 and 2: the
+    /// string 4 finds no string 1 and no string 2.
     #[test]
     fn a_new_frame_id_clears_the_stored_strings() {
         let all = strings(&raw_b());
@@ -1298,8 +1274,8 @@ pub(crate) mod tests {
         assert!(results.iter().all(Option::is_none));
     }
 
-    /// A string 5 with a new frame id clears the strings as well (C checks the frame id
-    /// for the strings 1 to 15, `src/rcv/ublox.c:1136-1141`): the strings 1 and 2 of one
+    /// A string 5 with a new frame id clears the strings as well (the frame id is checked
+    /// for the strings 1 to 15): the strings 1 and 2 of one
     /// frame, then a string 5 of another frame, then the strings 3 and 4 of the first
     /// frame give no record. Without the clear by the string 5, the string 3 would find
     /// the id of the first frame unchanged and the string 4 would make the record.
@@ -1361,7 +1337,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Strings of two frames that both have the frame id 0, 0 are mixed (C: the stored id
+    /// Strings of two frames that both have the frame id 0, 0 are mixed (the stored id
     /// starts as 0, 0 and no change is seen).
     #[test]
     fn strings_with_the_frame_id_zero_mix() {
@@ -1385,9 +1361,8 @@ pub(crate) mod tests {
 
     // ---- String number -----------------------------------------------------------------
 
-    /// The string number 0 gives `None` and stores nothing (`src/rcv/ublox.c:1132`): a
-    /// string that has the content of the string 1 of another record and the number 0 does
-    /// not replace the string 1.
+    /// The string number 0 gives `None` and stores nothing: a string that has the content
+    /// of the string 1 of another record and the number 0 does not replace the string 1.
     #[test]
     fn string_number_zero_stores_nothing() {
         let all = strings(&raw_b());
@@ -1421,10 +1396,9 @@ pub(crate) mod tests {
     }
 
     /// The numbers 5 to 15 are accepted: they give `None`, they check the frame id, and
-    /// they do not clear the strings 1 to 4 of the same frame (`src/rcv/ublox.c:1131-1142`).
+    /// they do not clear the strings 1 to 4 of the same frame.
     /// (a) The strings 1 to 3, a string 15 of another frame, then the string 4 of the first
-    /// frame: the accepted string 15 cleared the strings (`src/rcv/ublox.c:1136-1141`) and
-    /// the string 4 gives `None`. With the largest number 14 the string 15 would be
+    /// frame: the accepted string 15 cleared the strings and the string 4 gives `None`. With the largest number 14 the string 15 would be
     /// dropped before the check and the string 4 would give the event.
     /// (b) The strings 1 to 3, the strings 5 to 15 of the same frame, then the string 4:
     /// the event.
@@ -1462,13 +1436,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_slot_that_is_not_a_satellite_or_not_the_called_one_gives_none() {
-        // slot 0 and slot 28 are not GLONASS satellites (`src/rcvraw.c:953-956`)
+        // slot 0 and slot 28 are not GLONASS satellites
         for slot in [0, 28, 31] {
             let raw = Raw { slot, ..raw_b() };
             let results = push_all(&mut GlonassNav::new(), sat(5), &strings(&raw), FRAME, now());
             assert!(results.iter().all(Option::is_none), "slot {slot}");
         }
-        // slot 6 in the message of the satellite 5 (`src/rcv/ublox.c:1147`)
+        // slot 6 in the message of the satellite 5
         let other = Raw { slot: 6, ..raw_b() };
         let mut nav = GlonassNav::new();
         let results = push_all(&mut nav, sat(5), &strings(&other), FRAME, now());
