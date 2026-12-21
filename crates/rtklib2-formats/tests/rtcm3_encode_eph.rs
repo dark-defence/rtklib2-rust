@@ -30,7 +30,8 @@ const LABEL_COLUMN: usize = 60;
 /// Records of the file: GPS 185, GLONASS 450, Galileo 2230, BeiDou 458, QZSS 132, NavIC 12.
 const RECORDS: usize = 3467;
 
-/// The messages that the C program asks for a Kepler record: the list of `-typ` without 1020.
+/// The messages that the C program asks for a Kepler record: the list of `-typ` without
+/// 1020.
 const KEPLER_NUMBERS: [u16; 5] = [1019, 1042, 1044, 1045, 1046];
 
 /// The message that C asks for a GLONASS record.

@@ -605,10 +605,11 @@ fn empty_epoch(tow_ms: u32) -> Vec<u8> {
     frame
 }
 
-/// The message list and the schedule. Known difference KD-CV1 of `rtklib2_formats::rtcm3`
-/// for the lists that give an error: RTKLIB-EX skips a bad entry and stops after 32
-/// entries, so no C value exists for those lists. The time-interval and cycle cases equal
-/// RTKLIB-EX. Expected values for the error lists follow the rule of rtklib2.
+/// The message list and the schedule. Known difference KD-CV1 of
+/// `rtklib2_formats::rtcm3` for the lists that give an error: RTKLIB-EX skips a bad
+/// entry and stops after 32 entries, so no C value exists for those lists. The
+/// time-interval and cycle cases equal RTKLIB-EX. Expected values for the error lists
+/// follow the rule of rtklib2.
 #[test]
 fn conversion_message_schedule_matches_c_rules() {
     let valid = [
@@ -887,10 +888,10 @@ fn conversion_time_fallback_is_lazy() {
     assert_eq!(decoder.time(), Some(seed));
 }
 
-/// An encoding failure gives an error with the frames written before it: known difference
-/// KD-CV2 of `rtklib2_formats::rtcm3` (RTKLIB-EX skips a failed write with no message).
-/// The frames before the failure equal the stored C bytes; the counters follow the rule
-/// of rtklib2.
+/// An encoding failure gives an error with the frames written before it: known
+/// difference KD-CV2 of `rtklib2_formats::rtcm3` (RTKLIB-EX skips a failed write with
+/// no message). The frames before the failure equal the stored C bytes; the counters
+/// follow the rule of rtklib2.
 #[test]
 fn conversion_prefix_and_failure_accounting() {
     // RXM-RAW interface fields: one GPS record with ambiguity outside C legacy int.
@@ -1060,8 +1061,9 @@ fn conversion_complete_split_and_outer_sync() {
     assert!(last.cells.is_empty());
 }
 
-/// A damaged frame is counted and decoding goes on (KD-CV2 of `rtklib2_formats::rtcm3`);
-/// the counters and the debug text follow the rule of rtklib2, made-up data.
+/// A damaged frame is counted and decoding goes on (KD-CV2 of
+/// `rtklib2_formats::rtcm3`); the counters and the debug text follow the rule of
+/// rtklib2, made-up data.
 #[test]
 fn conversion_damage_counts_and_safe_debug() {
     let input = common::read_bytes("rtcm/convert_id_1230.rtcm3");

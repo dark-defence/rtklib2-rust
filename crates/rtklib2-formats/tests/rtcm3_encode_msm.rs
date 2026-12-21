@@ -157,11 +157,11 @@ fn history_encoder() -> Rtcm3Encoder {
     encoder
 }
 
-/// This is known difference KD-RW9 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: all 64 cells
-/// keep their measurements; RTKLIB-EX skips cell 64. Expected values: the 63-cell frames
-/// of the stored runs for every field they hold ("MSM encoder reference runs" in
-/// `testdata/reference/commands.txt`); no stored result has 64 active cells, so the
-/// values of cell 64 follow the rule of rtklib2.
+/// This is known difference KD-RW9 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: all 64
+/// cells keep their measurements; RTKLIB-EX skips cell 64. Expected values: the
+/// 63-cell frames of the stored runs for every field they hold ("MSM encoder reference
+/// runs" in `testdata/reference/commands.txt`); no stored result has 64 active cells,
+/// so the values of cell 64 follow the rule of rtklib2.
 #[test]
 fn sixty_four_active_cells_keep_all_measurements() {
     let epochs = rinex_epochs("reference/msm_cells64_history.rnx");

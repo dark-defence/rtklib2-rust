@@ -38,8 +38,8 @@ use rtklib2_formats::pos::{PosHeader, PosWriter};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
 /// Tolerance of a time difference (s): the RTKLIB-EX value (0.005 only with a 100 Hz build
-/// option of RTKLIB-EX; the stored runs do not use it). The same value as `DTTOL` in `rtk/slip.rs`, which is
-/// crate-private.
+/// option of RTKLIB-EX; the stored runs do not use it). The same value as `DTTOL` in
+/// `rtk/slip.rs`, which is crate-private.
 const DTTOL: f64 = 0.025;
 
 /// The system bits of `pos1-navsys`, in the order of the bits of the system mask of C. C also

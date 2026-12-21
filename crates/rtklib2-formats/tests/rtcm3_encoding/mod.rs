@@ -361,8 +361,8 @@ pub struct MsmFields {
     pub cells: BTreeMap<(u8, u8), Vec<Option<i32>>>,
 }
 
-/// Widths of the cell fields of the MSM layouts of RTKLIB-EX: P, phase, lock, half, CNR, fine
-/// rate.
+/// Widths of the cell fields of the MSM layouts of RTKLIB-EX: P, phase, lock, half,
+/// CNR, fine rate.
 const CELL_WIDTHS: [[usize; 6]; 7] = [
     [15, 0, 0, 0, 0, 0],
     [0, 22, 4, 1, 0, 0],
