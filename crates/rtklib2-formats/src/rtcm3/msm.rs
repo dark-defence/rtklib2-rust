@@ -4,39 +4,34 @@
 //! (GLONASS), 1091 to 1097 (Galileo), 1101 to 1107 (SBAS), 1111 to 1117 (QZSS), 1121 to
 //! 1127 (BeiDou) and 1131 to 1137 (NavIC).
 //!
-//! The decoders port `decode_msm_head` (`src/rtcm3.c:2277-2356`), `decode_msm0` (2358-2365),
-//! `decode_msm4` (2367-2419), `decode_msm5` (2421-2487), `decode_msm6` (2489-2541),
-//! `decode_msm7` (2543-2615), `save_msm_obs` (2164-2275) and `sigindex` (2126-2162), and
-//! the dispatch of `decode_rtcm3` (2792-2840). A message adds its records to the epoch of
-//! the decoder, the same epoch that the legacy messages 1001 to 1012 use; the last message
-//! of an epoch (flag "more messages follow" 0) gives [`Rtcm3Output::Epoch`]. The Doppler
-//! of a signal is in its record, as C `D` (`src/rtcm3.c:2263-2266`), so a legacy message
-//! that ends the epoch gives it too.
+//! A message adds its records to the epoch of the decoder, the same epoch that the legacy
+//! messages 1001 to 1012 use; the last message of an epoch (flag "more messages follow" 0)
+//! gives [`Rtcm3Output::Epoch`]. The Doppler of a signal is in its record, so a legacy
+//! message that ends the epoch gives it too.
 //!
-//! The messages MSM1 to MSM3 (1071 to 1073 and the same in the other systems) have a
-//! decoder that reads the header only, as C does ("not supported", `src/rtcm3.c:2792-2840`):
-//! they add no record and end the epoch when the flag says so. The time of the message is
-//! completed with the time of the decoder ([`Rtcm3Decoder::set_time`]); a decoder with no
-//! time gives an error, as for the other observation messages.
+//! The messages MSM1 to MSM3 (1071 to 1073 and the same in the other systems) have a decoder
+//! that reads the header only: they add no record and end the epoch when the flag says so.
+//! The time of the message is completed with the time of the decoder
+//! ([`Rtcm3Decoder::set_time`]); a decoder with no time gives an error, as for the other
+//! observation messages.
 //!
 //! The receiver options of [`Rtcm3Options`](super::Rtcm3Options) change two steps.
-//! `invert_phase_range_rate` (C `-INVPRR`, `src/rtcm3.c:2582`, `2607`) changes the sign of
-//! the rate of a satellite and of the fine rate of a cell in MSM7 when they are valid, so
-//! the Doppler changes its sign; MSM5 is not changed. `codes` (C `-GLss` and the like,
-//! `getcodepri`, `src/rtkcmn.c:814-840`) chooses the code of a band that takes the slot of
-//! the band in `sigindex`.
+//! `invert_phase_range_rate` (option `-INVPRR`) changes the sign of the rate of a satellite
+//! and of the fine rate of a cell in MSM7 when they are valid, so the Doppler changes its
+//! sign; MSM5 is not changed. `codes` (options `-GLss` and the like) chooses the code of a
+//! band that takes the slot of the band.
 //!
-//! BeiDou time is BDT: the decoder adds 14 s to the time of week (`src/rtcm3.c:2300`) and
-//! then completes it as GPS time, as C does. A record of another time than the earlier ones
-//! of the epoch starts a new epoch (`src/rtcm3.c:2223-2226`), so messages of two systems
-//! that carry different times, for example GPS time and BDT time, do not make one epoch.
+//! BeiDou time is BDT: the decoder adds 14 s to the time of week and then completes it as
+//! GPS time. A record of another time than the earlier ones of the epoch starts a new epoch,
+//! so messages of two systems that carry different times, for example GPS time and BDT time,
+//! do not make one epoch.
 //!
-//! Known differences from C:
+//! Known differences from RTKLIB-EX:
 //!
 //! - KD-RM1: a GLONASS satellite id above 32 (the mask allows 1 to 64) reads, and with
-//!   extended information of 13 or less writes, outside the channel table in C
-//!   (`glo_fcn[prn-1]`, `src/rtcm3.c:2237-2238`, `2244-2245`); the port ignores such an id.
-//!   C uses no value of such a satellite (`satno` gives 0, `2222`), so no output changes.
+//!   extended information of 13 or less writes, outside the channel table in RTKLIB-EX; the
+//!   port ignores such an id. RTKLIB-EX uses no value of such a satellite, so no output
+//!   changes.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
@@ -50,22 +45,19 @@ use rtklib2_core::obs::CodeSelection;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::{Code, CodeOptions};
 
-/// Number of frequency slots that hold the signals of the first priority (`NFREQ`,
-/// `src/rtklib.h:158-160`; the reference build sets 4). The one owner of the value is the
-/// core item.
+/// Number of frequency slots that hold the signals of the first priority (the reference
+/// build has 4). The one owner of the value is the core item.
 const NFREQ: usize = CodeSelection::FREQUENCY_INDEXES;
 
-/// Number of extended slots after the first `NFREQ` (`NEXOBS`, `src/rtklib.h:162-164`; the
-/// reference build sets 3, so `NFREQ + NEXOBS` is `SLOTS` of `obs.rs`).
+/// Number of extended slots after the first `NFREQ` (the reference build has 3, so
+/// `NFREQ + NEXOBS` is `SLOTS` of `obs.rs`).
 const NEXOBS: usize = SLOTS - NFREQ;
 
-/// Signal ids of a message: the width of the signal mask (`src/rtcm3.c:2318-2321`).
+/// Signal ids of a message: the width of the signal mask.
 pub(super) const SIGNAL_IDS: usize = 32;
 
-/// The signal ids of each system: the text of the RINEX code of each id from 1 to 32, `""` for
-/// an id that has no signal. C: `msm_sig_gps` (`src/rtcm3.c:83-88`), `msm_sig_glo` (89-95),
-/// `msm_sig_gal` (96-101), `msm_sig_qzs` (102-108), `msm_sig_sbs` (109-113), `msm_sig_bds`
-/// (114-119) and `msm_sig_irn` (120-126).
+/// The signal ids of each system: the text of the RINEX code of each id from 1 to 32, `""`
+/// for an id that has no signal.
 type SignalTable = [&'static str; SIGNAL_IDS];
 
 /// GPS, RTCM 10403.3 table 3.5-91.
@@ -74,8 +66,8 @@ const SIGNALS_GPS: SignalTable = [
     "", "", "5I", "5Q", "5X", "", "", "", "", "", "1S", "1L", "1X",
 ];
 
-/// GLONASS, table 3.5-96; the ids 14 to 16, 18 to 20 and 22 to 24 are tentative in C (a
-/// comment says that they come from an extension of a receiver library).
+/// GLONASS, table 3.5-96; the ids 14 to 16, 18 to 20 and 22 to 24 are tentative in RTKLIB-EX
+/// (a comment there says that they come from an extension of a receiver library).
 const SIGNALS_GLONASS: SignalTable = [
     "", "1C", "1P", "", "", "", "", "2C", "2P", "", "", "", "", "3I", "3Q", "3X", "", "4A", "4B",
     "4X", "", "6A", "6B", "6X", "", "", "", "", "", "", "", "",
@@ -124,32 +116,30 @@ pub(crate) fn signal_table(system: System) -> &'static SignalTable {
         System::Sbas => &SIGNALS_SBAS,
         System::BeiDou => &SIGNALS_BEIDOU,
         System::Navic => &SIGNALS_NAVIC,
-        // C `default: sig[i]=""` (`src/rtcm3.c:2196`)
+        // another system has no signal text
         _ => &NO_SIGNALS,
     }
 }
 
-/// The code of the signal `id` (1 to 32) of a system: C `obs2code(msm_sig_*[id-1])`
-/// (`src/rtcm3.c:2181-2192`). `None` is `CODE_NONE`: an id with no signal, or an id out of
-/// range.
+/// The code of the signal `id` (1 to 32) of a system. `None` is no code: an id with no
+/// signal, or an id out of range.
 pub(crate) fn signal_code(system: System, id: u8) -> Option<Code> {
     let index = usize::from(id).checked_sub(1)?;
     Code::from_rinex(signal_table(system).get(index)?)
 }
 
-/// The slot of each signal of a message in the record of a satellite: C `sigindex`
-/// (`src/rtcm3.c:2126-2162`). `codes` are the codes of the signal ids of the message
-/// ([`signal_code`]); the result has one entry per signal, `None` for no slot.
+/// The slot of each signal of a message in the record of a satellite. `codes` are the codes
+/// of the signal ids of the message ([`signal_code`]); the result has one entry per signal,
+/// `None` for no slot.
 ///
-/// The signal of the highest priority of each frequency index takes the slot of the index
-/// (0 to `NFREQ-1`). Every other signal, and every signal of an index from `NFREQ` on, takes
+/// The signal of the highest priority of each frequency index takes the slot of the index (0
+/// to `NFREQ-1`). Every other signal, and every signal of an index from `NFREQ` on, takes
 /// the next extended slot (`NFREQ` and up) in the order of the message; with no extended
-/// slot left it has no slot (`src/rtcm3.c:2154-2157`). A signal with no code has no slot.
-/// C `getcodepri` gives 0 for a code that is not in its table, so such a code never wins.
-/// A code with no frequency index (C reads `pri_h[-1]` there) has no slot; the signal
-/// tables hold no such code. The priority takes the code options `options` of the decoder
-/// ([`Code::priority_with`]): a chosen code of a band wins it, and the other codes of the
-/// band have the priority 0.
+/// slot left it has no slot. A signal with no code has no slot. A code that is not in the
+/// priority table has priority 0, so such a code never wins. A code with no frequency index
+/// has no slot; the signal tables hold no such code. The priority takes the code options
+/// `options` of the decoder ([`Code::priority_with`]): a chosen code of a band wins it, and
+/// the other codes of the band have the priority 0.
 pub(crate) fn signal_index(
     system: System,
     codes: &[Option<Code>],
@@ -160,7 +150,7 @@ pub(crate) fn signal_index(
         .map(|code| code.and_then(|code| code.frequency_index(system)))
         .collect();
     let mut priority = [0_u8; NFREQ];
-    // The best signal of an index, as its position plus 1; 0 = none (C `index[8]`).
+    // The best signal of an index, as its position plus 1; 0 = none.
     let mut best = [0_usize; NFREQ];
     let mut extended = alloc::vec![false; codes.len()];
     for (i, code) in codes.iter().enumerate() {
@@ -197,67 +187,64 @@ pub(crate) fn signal_index(
     slots
 }
 
-/// Width of the GLONASS day of the week, which the decoder does not use (`src/rtcm3.c:2294`).
+/// Width of the GLONASS day of the week, which the decoder does not use.
 const DAY_OF_WEEK_BITS: usize = 3;
 
-/// Width of the GLONASS time of day (`src/rtcm3.c:2295`).
+/// Width of the GLONASS time of day.
 const TIME_OF_DAY_BITS: usize = 27;
 
-/// Width of the time of week of the other systems (`src/rtcm3.c:2299`, `2304`).
+/// Width of the time of week of the other systems.
 pub(super) const TIME_OF_WEEK_BITS: usize = 30;
 
-/// Step of the time fields in s (`*0.001`, `src/rtcm3.c:2295`, `2299`, `2304`).
+/// Step of the time fields in s.
 const TIME_STEP: f64 = 0.001;
 
-/// The time of BeiDou is 14 s behind GPS time (`tow+=14.0`, `src/rtcm3.c:2300`).
+/// The time of BeiDou is 14 s behind GPS time.
 const BDT_TO_GPST: f64 = 14.0;
 
-/// Issue of data station width (`src/rtcm3e.c:2160`).
+/// Issue of data station width.
 pub(super) const ISSUE_BITS: usize = 3;
 
 /// Width of the fields between the flag "more messages follow" and the masks: IOD station
 /// (3), time steered (7), clock steering (2), external clock (2), smoothing (1) and
-/// smoothing interval (3) (`src/rtcm3.c:2308-2313`).
+/// smoothing interval (3).
 pub(super) const SKIPPED_FIELD_BITS: usize = 3 + 7 + 2 + 2 + 1 + 3;
 
-/// Number of satellite ids and of signal ids of the masks (`src/rtcm3.c:2314-2321`).
+/// Number of satellite ids and of signal ids of the masks.
 pub(super) const SATELLITE_IDS: usize = 64;
 
-/// The most cells (satellite and signal pairs) of a message (`h->nsat*h->nsig>64`,
-/// `src/rtcm3.c:2330`).
+/// The most cells (satellite and signal pairs) of a message.
 pub(super) const MAX_CELLS: usize = 64;
 
-/// Size of the header in bits from the start of the station id, 157 (`i+157`,
-/// `src/rtcm3.c:2290`).
+/// Size of the header in bits from the start of the station id, 157.
 const HEAD_BITS: usize =
     STATION_ID_BITS + TIME_OF_WEEK_BITS + 1 + SKIPPED_FIELD_BITS + SATELLITE_IDS + SIGNAL_IDS;
 
 /// The reason of an error for a message with more than 64 cells.
 const REASON_CELLS: &str = "too many satellites and signals";
 
-/// The header of an MSM message: C `msm_h_t` with the flag of `decode_msm_head`.
+/// The header of an MSM message.
 #[derive(Debug)]
 struct MsmHead {
-    /// The flag "more messages of the epoch follow" (C `sync`).
+    /// The flag "more messages of the epoch follow".
     sync: bool,
-    /// The ids of the satellites in the mask, 1 to 64 (C `sats`).
+    /// The ids of the satellites in the mask, 1 to 64.
     satellites: Vec<u8>,
-    /// The ids of the signals in the mask, 1 to 32 (C `sigs`).
+    /// The ids of the signals in the mask, 1 to 32.
     signals: Vec<u8>,
-    /// The cell mask: satellite `i`, signal `k` is at `i * signals.len() + k` (C `cellmask`).
+    /// The cell mask: satellite `i`, signal `k` is at `i * signals.len() + k`.
     cells: Vec<bool>,
-    /// The number of cells in the mask (C `ncell`).
+    /// The number of cells in the mask.
     cell_count: usize,
-    /// The bit position after the header, the start of the satellite data (C `hsize`).
+    /// The bit position after the header, the start of the satellite data.
     end: usize,
 }
 
 impl Rtcm3Decoder {
-    /// C `decode_msm_head` (`src/rtcm3.c:2277-2356`) for `system`: the header of an MSM
-    /// message. A finished epoch is cleared first (`2285`). The time of the message moves the
-    /// time of the decoder (`adjday_glot` for GLONASS, `adjweek` for the others, BeiDou 14 s
-    /// later) before the station id is tested, as in C, so a message of another station
-    /// still moves the time.
+    /// The header of an MSM message for `system`. A finished epoch is cleared first. The
+    /// time of the message moves the time of the decoder (the day is completed for GLONASS,
+    /// the week for the others, BeiDou 14 s later) before the station id is tested, so a
+    /// message of another station still moves the time.
     fn decode_msm_head(&mut self, frame: &Rtcm3Frame, system: System) -> Result<MsmHead, Error> {
         let number = frame.number();
         if self.obs_complete {
@@ -326,70 +313,64 @@ impl Rtcm3Decoder {
     }
 }
 
-/// The number added to the satellite id of QZSS to get the PRN: `MINPRNQZS-1`
-/// (`src/rtcm3.c:2219`).
+/// The number added to the satellite id of QZSS to get the PRN.
 pub(super) const QZSS_PRN_OFFSET: u16 = 192;
 
-/// The number added to the satellite id of SBAS to get the PRN: `MINPRNSBS-1`
-/// (`src/rtcm3.c:2220`).
+/// The number added to the satellite id of SBAS to get the PRN.
 const SBAS_PRN_OFFSET: u16 = 119;
 
-/// The channel that stands for "no channel known" (`fcn=-8`, `src/rtcm3.c:2234`).
+/// The channel that stands for "no channel known" (-8).
 const NO_CHANNEL: i32 = -8;
 
 /// Offset of the extended information of a GLONASS satellite to its channel: the field holds
-/// the channel plus 7 (`fcn=ex[i]-7`, `src/rtcm3.c:2236`).
+/// the channel plus 7.
 pub(super) const CHANNEL_OFFSET: i32 = 7;
 
-/// The largest extended information that is a channel: 14 and 15 mean "not known"
-/// (`ex[i]<=13`, `src/rtcm3.c:2235`).
+/// The largest extended information that is a channel: 14 and 15 mean "not known".
 const MAX_CHANNEL_FIELD: u32 = 13;
 
-/// The lowest channel for which C takes a frequency: a lower value gives 0 (`fcn<-7`,
-/// `src/rtcm3.c:2252`).
+/// The lowest channel for which a frequency is taken: a lower value gives 0.
 const MIN_CHANNEL: i32 = -7;
 
-/// Two times of an epoch are the same when they differ by at most this (s) (`fabs(tt)>1E-9`,
-/// `src/rtcm3.c:2224`).
+/// Two times of an epoch are the same when they differ by at most this (s).
 const SAME_TIME: f64 = 1e-9;
 
-/// The value of the flag "half-cycle ambiguity" in the LLI (`half[j]?2:0`, `src/rtcm3.c:2268`).
+/// The value of the flag "half-cycle ambiguity" in the LLI.
 const HALF_CYCLE_LLI: u8 = 2;
 
-/// The values of the satellites and the cells of one message, as the arrays of C
-/// `decode_msm4` to `decode_msm7`. A value that the message marks as invalid is `None` (C
-/// `-1E16`); the range of a satellite is 0 when it is invalid.
+/// The values of the satellites and the cells of one message. A value that the message marks
+/// as invalid is `None`; the range of a satellite is 0 when it is invalid.
 #[derive(Debug)]
 struct MsmValues {
-    /// Range of each satellite in m (C `r`).
+    /// Range of each satellite in m.
     range: Vec<f64>,
     /// The phase range rate of each satellite and of each cell: MSM5 and MSM7 only.
     rates: Option<Rates>,
-    /// The extended information of each satellite (C `ex`): MSM5 and MSM7 only.
+    /// The extended information of each satellite: MSM5 and MSM7 only.
     extended: Option<Vec<u32>>,
-    /// Pseudorange of each cell in m, before the range of the satellite is added (C `pr`).
+    /// Pseudorange of each cell in m, before the range of the satellite is added.
     pseudorange: Vec<Option<f64>>,
-    /// Phase range of each cell in m (C `cp`).
+    /// Phase range of each cell in m.
     phase: Vec<Option<f64>>,
-    /// Signal to noise ratio of each cell (C `cnr`).
+    /// Signal to noise ratio of each cell.
     cnr: Vec<f64>,
-    /// Lock time indicator of each cell (C `lock`).
+    /// Lock time indicator of each cell.
     lock: Vec<u16>,
-    /// Half-cycle ambiguity flag of each cell (C `half`).
+    /// Half-cycle ambiguity flag of each cell.
     half: Vec<bool>,
 }
 
-/// The phase range rates of MSM5 and MSM7 (C `rr` and `rrf`).
+/// The phase range rates of MSM5 and MSM7.
 #[derive(Debug)]
 struct Rates {
-    /// The rate of each satellite in m/s; 0 when invalid (C `rr`).
+    /// The rate of each satellite in m/s; 0 when invalid.
     satellite: Vec<f64>,
-    /// The fine rate of each cell in m/s (C `rrf`).
+    /// The fine rate of each cell in m/s.
     cell: Vec<Option<f64>>,
 }
 
-/// The satellite of the id of a mask: C `prn=h->sats[i]`, plus the offset of QZSS and SBAS,
-/// then `satno` (`src/rtcm3.c:2218-2222`). `None` when C `satno` gives 0.
+/// The satellite of the id of a mask, plus the offset of QZSS and SBAS. `None` when the
+/// number is not a satellite.
 fn satellite_of(system: System, id: u8) -> Option<Satellite> {
     let offset = match system {
         System::Qzss => QZSS_PRN_OFFSET,
@@ -401,11 +382,11 @@ fn satellite_of(system: System, id: u8) -> Option<Satellite> {
 }
 
 impl Rtcm3Decoder {
-    /// The channel number of the GLONASS satellite with the mask id `id` (C `fcn`,
-    /// `src/rtcm3.c:2232-2247`). First the extended information of the message: a value of 13
-    /// or less is the channel plus 7, and it is stored when the table has none. Else the
-    /// channel of the stored GLONASS ephemeris, else the stored channel. -8 when none is
-    /// known. The ephemeris and the stored channel need a satellite with a number.
+    /// The channel number of the GLONASS satellite with the mask id `id`. First the extended
+    /// information of the message: a value of 13 or less is the channel plus 7, and it is
+    /// stored when the table has none. Else the channel of the stored GLONASS ephemeris,
+    /// else the stored channel. -8 when none is known. The ephemeris and the stored channel
+    /// need a satellite with a number.
     fn glonass_slot_channel(
         &mut self,
         id: u8,
@@ -427,10 +408,9 @@ impl Rtcm3Decoder {
         self.glonass_channel(satellite).unwrap_or(NO_CHANNEL)
     }
 
-    /// C `save_msm_obs` (`src/rtcm3.c:2164-2275`): adds the values of a message to the records
-    /// of the epoch under construction. A satellite that has no number is skipped; so is a
-    /// cell with no code, no slot or no record (the epoch holds 96 records). A new time
-    /// starts a new epoch (`2223-2226`).
+    /// Adds the values of a message to the records of the epoch under construction. A
+    /// satellite that has no number is skipped; so is a cell with no code, no slot or no
+    /// record (the epoch holds 96 records). A new time starts a new epoch.
     fn save_msm_obs(
         &mut self,
         number: u16,
@@ -479,7 +459,7 @@ impl Rtcm3Decoder {
         Ok(())
     }
 
-    /// The values of one cell in the record `index` (C `src/rtcm3.c:2251-2271`).
+    /// The values of one cell in the record `index`.
     #[allow(
         clippy::too_many_arguments,
         reason = "the variables of one C loop body"
@@ -522,19 +502,19 @@ impl Rtcm3Decoder {
         if let Some(rates) = &values.rates
             && let Some(fine) = rates.cell[j]
         {
-            // a float in C (`D` is `float`)
+            // a single precision value, as in RTKLIB-EX
             record.doppler[slot] =
                 f64::from((-(rates.satellite[i] + fine) * frequency / CLIGHT) as f32);
         }
     }
 }
 
-/// The first and the last message number of the MSM messages (`src/rtcm3.c:2792-2840`).
+/// The first and the last message number of the MSM messages.
 pub(super) const TYPE_MSM_FIRST: u16 = 1071;
 pub(super) const TYPE_MSM_LAST: u16 = 1137;
 
 /// The first number of the messages of each system, in steps of 10: 1071 GPS, 1081 GLONASS,
-/// 1091 Galileo, 1101 SBAS, 1111 QZSS, 1121 BeiDou, 1131 NavIC (`src/rtcm3.c:2792-2840`).
+/// 1091 Galileo, 1101 SBAS, 1111 QZSS, 1121 BeiDou, 1131 NavIC.
 pub(super) const SYSTEM_STEP: u16 = 10;
 
 /// The systems of the message groups, in the order of the numbers.
@@ -548,15 +528,14 @@ pub(super) const MSM_SYSTEMS: [System; 7] = [
     System::Navic,
 ];
 
-/// Range of a satellite in 1 ms of light: `RANGE_MS` (`src/rtcm3.c:57`).
+/// Range of a satellite in 1 ms of light.
 pub(super) const RANGE_MS: f64 = CLIGHT * 0.001;
 
-/// The range field that stands for "invalid" (`rng!=255`, `src/rtcm3.c:2390`).
+/// The range field that stands for "invalid".
 pub(super) const RANGE_INVALID: u32 = 255;
 
-/// Widths of the fields (`src/rtcm3.c:2386-2417`, `2443-2485`): the rough range, the extended
-/// information, the fine range, the rate of the satellite, the fine rate of a cell and the
-/// half-cycle flag.
+/// Widths of the fields: the rough range, the extended information, the fine range, the rate
+/// of the satellite, the fine rate of a cell and the half-cycle flag.
 pub(super) const RANGE_BITS: usize = 8;
 pub(super) const EXTENDED_BITS: usize = 4;
 pub(super) const RANGE_FINE_BITS: usize = 10;
@@ -564,16 +543,16 @@ pub(super) const RATE_BITS: usize = 14;
 pub(super) const FINE_RATE_BITS: usize = 15;
 pub(super) const HALF_BITS: usize = 1;
 
-/// Unit of the fine range: 2^-10 of `RANGE_MS` (`P2_10`, `src/rtcm3.c:59`).
+/// Unit of the fine range: 2^-10 of `RANGE_MS`.
 const RANGE_FINE_STEP: f64 = P2_10;
 
-/// Unit of the rate of a satellite, m/s (`rate*1.0`, `src/rtcm3.c:2458`, `2581`).
+/// Unit of the rate of a satellite, m/s.
 const RATE_STEP: f64 = 1.0;
 
-/// Unit of the fine rate of a cell, m/s (`rrv*0.0001`, `src/rtcm3.c:2480`, `2606`).
+/// Unit of the fine rate of a cell, m/s.
 pub(super) const FINE_RATE_STEP: f64 = 0.0001;
 
-/// The field widths and units of one of the messages MSM4 to MSM7 (the four C decoders differ
+/// The field widths and units of one of the messages MSM4 to MSM7 (the four decoders differ
 /// only in these).
 pub(super) struct Layout {
     /// Width of the pseudorange field of a cell and its unit (times `RANGE_MS`).
@@ -589,12 +568,12 @@ pub(super) struct Layout {
     pub(super) cnr_step: f64,
     /// The message has the extended information and the phase range rates (MSM5, MSM7).
     pub(super) rates: bool,
-    /// The option `-INVPRR` changes the sign of the rates: MSM7 only (C `src/rtcm3.c:2582`,
-    /// `2607`; `decode_msm5` has no such test).
+    /// The option `-INVPRR` changes the sign of the rates: MSM7 only (MSM5 has no such
+    /// test).
     invertible_rates: bool,
 }
 
-/// MSM4: `decode_msm4` (`src/rtcm3.c:2367-2419`).
+/// MSM4.
 pub(super) const MSM4: Layout = Layout {
     pseudorange_bits: 15,
     pseudorange_step: P2_24,
@@ -607,8 +586,7 @@ pub(super) const MSM4: Layout = Layout {
     invertible_rates: false,
 };
 
-/// Compact layouts, C `encode_msm1` to `encode_msm3` (`src/rtcm3e.c:2428-2497`).
-/// Zero width means no field. All use rough modulo only.
+/// Compact layouts of MSM1 to MSM3. Zero width means no field. All use rough modulo only.
 pub(super) const MSM1: Layout = Layout {
     phase_bits: 0,
     lock_bits: 0,
@@ -625,13 +603,13 @@ pub(super) const MSM3: Layout = Layout {
     ..MSM4
 };
 
-/// MSM5: `decode_msm5` (`src/rtcm3.c:2421-2487`).
+/// MSM5.
 pub(super) const MSM5: Layout = Layout {
     rates: true,
     ..MSM4
 };
 
-/// MSM6: `decode_msm6` (`src/rtcm3.c:2489-2541`).
+/// MSM6.
 pub(super) const MSM6: Layout = Layout {
     pseudorange_bits: 20,
     pseudorange_step: P2_29,
@@ -644,7 +622,7 @@ pub(super) const MSM6: Layout = Layout {
     invertible_rates: false,
 };
 
-/// MSM7: `decode_msm7` (`src/rtcm3.c:2543-2615`).
+/// MSM7.
 pub(super) const MSM7: Layout = Layout {
     rates: true,
     invertible_rates: true,
@@ -652,8 +630,7 @@ pub(super) const MSM7: Layout = Layout {
 };
 
 impl Layout {
-    /// Bits of the data of one satellite: 18 for MSM4 and MSM6, 36 for MSM5 and MSM7 (the
-    /// size checks `nsat*18`, `nsat*36`, `src/rtcm3.c:2378`, `2433`, `2500`, `2555`).
+    /// Bits of the data of one satellite: 18 for MSM4 and MSM6, 36 for MSM5 and MSM7.
     fn satellite_bits(&self) -> usize {
         let rates = if self.rates {
             EXTENDED_BITS + RATE_BITS
@@ -663,7 +640,7 @@ impl Layout {
         RANGE_BITS + RANGE_FINE_BITS + rates
     }
 
-    /// Bits of the data of one cell: 48, 63, 65 and 80 (`ncell*48`, `63`, `65`, `80`).
+    /// Bits of the data of one cell: 48, 63, 65 and 80.
     fn cell_bits(&self) -> usize {
         let rate = if self.rates { FINE_RATE_BITS } else { 0 };
         self.pseudorange_bits + self.phase_bits + self.lock_bits + HALF_BITS + self.cnr_bits + rate
@@ -705,7 +682,7 @@ impl Reader<'_> {
 
 impl Rtcm3Decoder {
     /// The end of a message: the flag of a complete epoch is `!sync` and the result is the
-    /// epoch when it is set (C `rtcm->obsflag=!sync; return sync?0:1;`).
+    /// epoch when it is set.
     fn finish_msm(&mut self, number: u16, sync: bool) -> Result<Rtcm3Output, Error> {
         self.obs_complete = !sync;
         if sync {
@@ -716,7 +693,7 @@ impl Rtcm3Decoder {
     }
 
     /// The values of the satellites and the cells of an MSM4 to MSM7 message that follow the
-    /// header (C `src/rtcm3.c:2386-2417` and the same in the other three decoders).
+    /// header.
     fn read_msm_values(
         frame: &Rtcm3Frame,
         head: &MsmHead,
@@ -809,10 +786,9 @@ impl Rtcm3Decoder {
         })
     }
 
-    /// The common part of C `decode_msm4`, `decode_msm5`, `decode_msm6` and `decode_msm7`: the
-    /// header, the size check, the values and the records. A message that is too short for its
-    /// cells is not an error: it adds no record and gives the flag of the header
-    /// (`src/rtcm3.c:2378-2384`).
+    /// The common part of the decoders of MSM4 to MSM7: the header, the size check, the
+    /// values and the records. A message that is too short for its cells is not an error: it
+    /// adds no record and gives the flag of the header.
     fn decode_msm_layout(
         &mut self,
         frame: &Rtcm3Frame,
@@ -833,36 +809,35 @@ impl Rtcm3Decoder {
         self.finish_msm(number, head.sync)
     }
 
-    /// C `decode_msm0` (`src/rtcm3.c:2358-2365`): MSM1 to MSM3, header only.
+    /// MSM1 to MSM3: header only.
     fn decode_msm0(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
         let head = self.decode_msm_head(frame, system)?;
         self.finish_msm(frame.number(), head.sync)
     }
 
-    /// C `decode_msm4`: full pseudorange and phase range plus signal to noise ratio.
+    /// MSM4: full pseudorange and phase range plus signal to noise ratio.
     fn decode_msm4(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
         self.decode_msm_layout(frame, system, &MSM4)
     }
 
-    /// C `decode_msm5`: MSM4 plus the phase range rate and the extended information.
+    /// MSM5: MSM4 plus the phase range rate and the extended information.
     fn decode_msm5(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
         self.decode_msm_layout(frame, system, &MSM5)
     }
 
-    /// C `decode_msm6`: MSM4 with a finer pseudorange, phase range and signal to noise ratio.
+    /// MSM6: MSM4 with a finer pseudorange, phase range and signal to noise ratio.
     fn decode_msm6(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
         self.decode_msm_layout(frame, system, &MSM6)
     }
 
-    /// C `decode_msm7`: MSM6 plus the phase range rate and the extended information.
+    /// MSM7: MSM6 plus the phase range rate and the extended information.
     fn decode_msm7(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
         self.decode_msm_layout(frame, system, &MSM7)
     }
 
-    /// Decodes a message 1071 to 1137 (`src/rtcm3.c:2792-2840`). The result is
-    /// [`Rtcm3Output::Epoch`] when C returns 1 (the epoch is complete) and
-    /// [`Rtcm3Output::NoData`] when it returns 0 (more messages follow). A number of the range
-    /// that C has no case for (for example 1078) gives `NoData`.
+    /// Decodes a message 1071 to 1137. The result is [`Rtcm3Output::Epoch`] when the epoch
+    /// is complete and [`Rtcm3Output::NoData`] when more messages follow. A number of the
+    /// range that has no decoder (for example 1078) gives `NoData`.
     pub(super) fn decode_msm(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let offset = frame.number() - TYPE_MSM_FIRST;
         let Some(&system) = MSM_SYSTEMS.get(usize::from(offset / SYSTEM_STEP)) else {
