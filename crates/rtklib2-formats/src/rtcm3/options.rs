@@ -1,6 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! The receiver options of the RTCM 3 decoder.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::station::STATION_ID_BITS;
 use crate::Error;

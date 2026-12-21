@@ -23,6 +23,9 @@
 //! The 1020 encoder writes the leap-year day number `NT` (11 bits) before the 2 bits `M` and
 //! the bit `ln` from the bit 3 of the health, where the decoder puts it (KD-RW8 of
 //! [`Rtcm3Encoder`]).
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, floor_i64, round_i64};
 use super::eph::{
@@ -43,7 +46,6 @@ use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::sat::System;
 use rtklib2_core::time::{CalendarFields, Time};
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// The Galileo week field has 12 bits: the week minus 1024, modulo 4096.
 const GALILEO_WEEK_MODULO: i32 = 4096;
 
@@ -109,7 +111,6 @@ struct Scales {
     clock: [f64; 3],
 }
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// GPS and QZSS.
 const GPS_SCALES: Scales = Scales {
     radius: P2_5,

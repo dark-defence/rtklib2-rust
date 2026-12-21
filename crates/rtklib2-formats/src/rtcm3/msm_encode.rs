@@ -2,6 +2,9 @@
 // BSD 2-Clause license, see LICENSE.
 
 //! MSM masks, fields and complete caller split. All kinds update shared slot history.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::encoder::Rtcm3Encoder;
 use super::frame::{NUMBER_BITS, Rtcm3Frame};
@@ -19,7 +22,6 @@ use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// Most source records of one caller call.
 const MAX_OBSERVATIONS: usize = 96;
 /// Guards of fine pseudorange, phase and rate.
@@ -287,7 +289,9 @@ fn cell_values(
     values
 }
 
-/// Compact and extended lock thresholds.
+/// The lock time indicator of a lock time in s. `COMPACT` (the thresholds of the compact
+/// indicator) and `EXTENDED` (end, offset and divisor of each band of the extended
+/// indicator) are RTKLIB-EX values.
 fn lock_indicator(lock: f64, extended: bool) -> u32 {
     const COMPACT: [f64; 15] = [
         0.032, 0.064, 0.128, 0.256, 0.512, 1.024, 2.048, 4.096, 8.192, 16.384, 32.768, 65.536,

@@ -6,6 +6,9 @@
 //! The frame layout is the one of RTCM 3: the byte 0xD3, 6 reserved bits, a 10-bit
 //! payload length, the payload and 3 bytes of CRC-24Q over all bytes before it. The
 //! message number is the first 12 bits of the payload.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use crate::Error;
 use crate::navmsg::bits::{crc24q, get_bitu, set_bitu};
@@ -13,7 +16,6 @@ use crate::navmsg::bits::{crc24q, get_bitu, set_bitu};
 /// First byte of a frame.
 pub(crate) const PREAMBLE: u8 = 0xD3;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// Bytes before the payload: the preamble and the 2 bytes of the reserved bits and the
 /// length.
 pub(crate) const HEADER_LEN: usize = 3;

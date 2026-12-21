@@ -1,6 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! The RTCM 3 decoder: its state and the dispatch of a frame by message number.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::eph::{
     EphemerisTables, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1042_DRAFT, TYPE_1044, TYPE_1045,

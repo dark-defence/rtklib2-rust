@@ -219,7 +219,7 @@ fn head_gives_the_masks_and_the_cells() {
     assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_221.0));
 }
 
-/// BeiDou adds 14 s to the time of week before the week is completed : 515220000 ms is
+/// BeiDou adds 14 s to the time of week before the week is completed: 515220000 ms is
 /// 515220 s, so the time is 515234 s.
 #[test]
 fn beidou_time_is_14_seconds_later() {
@@ -525,7 +525,7 @@ fn the_four_layouts_give_the_same_values() {
     }
 }
 
-/// The invalid markers : the rough range 255 gives range 0, so no pseudorange and no
+/// The invalid markers: the rough range 255 gives range 0, so no pseudorange and no
 /// phase even when their fields are valid; the other markers of MSM7 are -524288
 /// (pseudorange), -8388608 (phase) and -16384 (fine rate). A value that is not marked is
 /// kept: the phase here, with the pseudorange marked.
@@ -612,7 +612,7 @@ fn prns(epoch: &ObsEpoch) -> Vec<u8> {
 }
 
 /// The flag "more messages follow" 1 gives no data and keeps the records; the message
-/// with 0 gives the epoch with the satellites of both .
+/// with 0 gives the epoch with the satellites of both.
 #[test]
 fn the_epoch_ends_with_the_message_that_has_flag_0() {
     let mut decoder = gps_decoder();
@@ -627,7 +627,7 @@ fn the_epoch_ends_with_the_message_that_has_flag_0() {
     assert!(decoder.obs_complete);
 }
 
-/// A message of another time starts a new epoch , and a finished epoch is cleared by the
+/// A message of another time starts a new epoch, and a finished epoch is cleared by the
 /// next header.
 #[test]
 fn a_new_time_or_a_finished_epoch_starts_a_new_epoch() {
@@ -1147,7 +1147,7 @@ fn rate_message(kind: u8, rate: i32, fine: i32) -> Payload {
     )
 }
 
-/// `-INVPRR` negates the rate and the fine rate of MSM7 , so the Doppler of
+/// `-INVPRR` negates the rate and the fine rate of MSM7, so the Doppler of
 /// `msm7_gives_the_values_of_the_cell` (-(100 + 0.5) * f / c) has the other sign:
 /// 528.1310424804688 (the negation is exact).
 #[test]

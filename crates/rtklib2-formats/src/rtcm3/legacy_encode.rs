@@ -2,6 +2,9 @@
 // BSD 2-Clause license, see LICENSE.
 
 //! Legacy observation fields and one packer; history belongs to the shared encoder.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::encoder::{Rtcm3Encoder, floor_i64};
 use super::frame::{NUMBER_BITS, Rtcm3Frame};
@@ -17,7 +20,6 @@ use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// Most satellites of a message, matching the header count.
 const MAX_SATELLITES: usize = (1 << legacy::COUNT_BITS) - 1;
 /// Inclusive valid L2 difference in metres.

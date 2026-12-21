@@ -3,6 +3,9 @@
 //! The station data of RTCM 3: the types 1005, 1006, 1007, 1008, 1033 and 1230.
 //!
 //! The decoders write the data into the station of the decoder.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::decoder::Rtcm3Decoder;
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
@@ -11,7 +14,6 @@ use crate::navmsg::bits::{get_bits, get_bits_38, get_bitu};
 use crate::ubx::mon::text;
 use rtklib2_core::coord::EcefPosition;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// Width of the station id.
 pub(super) const STATION_ID_BITS: usize = 12;
 
@@ -51,7 +53,6 @@ pub(super) const TYPE_1008: u16 = 1008;
 pub(super) const TYPE_1033: u16 = 1033;
 pub(super) const TYPE_1230: u16 = 1230;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// Width of a text count.
 pub(super) const COUNT_BITS: usize = 8;
 

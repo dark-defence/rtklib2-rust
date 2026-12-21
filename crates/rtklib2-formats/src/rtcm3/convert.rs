@@ -2,6 +2,9 @@
 // BSD 2-Clause license, see LICENSE.
 
 //! Stream conversion state, separate from immutable validated settings.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::{
     Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Options, Rtcm3Output, Rtcm3Reader, StationInfo,
@@ -18,7 +21,6 @@ use core::fmt;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// The most entries of a message list.
 const MAX_MESSAGES: usize = 32;
 /// Milliseconds per second.

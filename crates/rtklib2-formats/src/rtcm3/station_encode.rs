@@ -3,6 +3,9 @@
 //! The encoders of the station messages 1005, 1006, 1007, 1008, 1033 and 1230.
 //!
 //! The encoders write the station of the encoder.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::encoder::{Rtcm3Encoder, floor_i64, round_i64};
 use super::frame::NUMBER_BITS;
@@ -14,7 +17,6 @@ use super::station::{
 use crate::Error;
 use crate::navmsg::bits::{BITS_38_HIGH, BITS_38_LOW, BITS_38_SCALE, BitWriter};
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// Largest antenna height in m that is written.
 const HEIGHT_MAX: f64 = 6.5535;
 

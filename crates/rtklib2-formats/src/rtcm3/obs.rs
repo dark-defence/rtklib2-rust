@@ -6,6 +6,9 @@
 //! the carrier-phase rollover state, the lock time state and the GLONASS channel table. The
 //! helpers complete the week and the day of a time, move a phase over a rollover, find a
 //! loss of lock, scale the signal to noise ratio and find the record of a satellite.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::decoder::{Rtcm3Decoder, time_error};
 use crate::Error;
@@ -20,7 +23,6 @@ use rtklib2_core::time::Time;
 /// build command of `convbin`).
 pub(super) const SLOTS: usize = 7;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// Most records in an epoch.
 const MAX_OBS: usize = 96;
 
@@ -30,7 +32,6 @@ const GLO_FCN_SIZE: usize = 32;
 /// Offset of a stored GLONASS channel: the table holds `fcn+8`, 0 = not known.
 const GLO_FCN_OFFSET: i32 = 8;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// A phase rollover step in cycles.
 pub(super) const PHASE_ROLLOVER: f64 = 1500.0;
 

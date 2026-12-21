@@ -13,6 +13,9 @@
 //! the end of 1004 and 1012 and in the header-only messages, not in 1002 and 1010; a new
 //! header clears a finished epoch, and a satellite of a new time clears the records of the
 //! old one.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
+//! standard.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
@@ -33,7 +36,6 @@ pub(super) const TYPE_1010: u16 = 1010;
 pub(super) const TYPE_1011: u16 = 1011;
 pub(super) const TYPE_1012: u16 = 1012;
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// Width of the station id.
 pub(super) const STATION_ID_BITS: usize = 12;
 
