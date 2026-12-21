@@ -96,9 +96,9 @@ fn a_slot_without_a_code_is_skipped() {
     );
 }
 
-/// Forward (`tt>=0`) the LLI 1 of the observation gives an event and the slip value is the LLI; the
-/// rover LLI is saved in the bits 7-6, the base LLI in the bits 5-4; `half` is valid
-/// without `LLI_HALFC`.
+/// Forward (`tt>=0`) the LLI 1 of the observation gives an event and the slip value is
+/// the LLI; the rover LLI is saved in the bits 7-6, the base LLI in the bits 5-4; `half`
+/// is valid without `LLI_HALFC`.
 #[test]
 fn a_forward_lli_slip_is_saved_in_the_high_bits() {
     let options = RtkOptions::default();
@@ -152,8 +152,8 @@ fn the_saved_lli_survives_the_clearing_of_the_slip_bits() {
     assert_eq!(slip, 0x40 | 0x10);
 }
 
-/// Backward (`tt<0`) the previous (saved) LLI decides: an event with
-/// the saved LLI and the slip value is the LLI; the observed LLI is saved instead.
+/// Backward (`tt<0`) the previous (saved) LLI decides: an event with the saved LLI and
+/// the slip value is the LLI; the observed LLI is saved instead.
 #[test]
 fn a_backward_run_uses_the_saved_lli() {
     let options = RtkOptions::default();
@@ -277,11 +277,11 @@ fn a_skipped_record_changes_nothing() {
     assert_eq!((track.slip[0], events.len()), (0x41, 1));
 }
 
-/// An observation with an LLI but no phase is used (only a record with no phase and no LLI
-/// is skipped). The bits above bit 1 are not read (known difference D14): with the LLI 0x81
-/// (the slip bit and a half cycle bit) C takes 0x81 as the slip value and the message prints 81, so
-/// the saved rover LLI is 2 bits at 7-6 (01) and the OR puts 0x81 on top: 0xC1. The port
-/// reads `0x81&3=1`: the slip is 0x41 and the event has `lli` 1.
+/// An observation with an LLI but no phase is used (only a record with no phase and no
+/// LLI is skipped). The bits above bit 1 are not read (known difference D14): with the
+/// LLI 0x81 (the slip bit and a half cycle bit) C takes 0x81 as the slip value and the
+/// message prints 81, so the saved rover LLI is 2 bits at 7-6 (01) and the OR puts 0x81
+/// on top: 0xC1. The port reads `0x81&3=1`: the slip is 0x41 and the event has `lli` 1.
 #[test]
 fn an_lli_without_a_phase_is_used_and_only_two_bits_are_read() {
     let options = RtkOptions::default();
@@ -422,10 +422,11 @@ fn set_doppler(record: &mut ObsRecord, rate: f64, doppler: f32) {
 }
 
 /// The Doppler difference is `(phase-saved phase)/tt-(-D)`; a value of at least 3 times
-/// the threshold does not enter the mean (strict `<`); only a satellite with a difference
-/// from the mean above the threshold gets a slip. With threshold 1 and D=-3, the phase rates 3.5, 3.5, 5.5, 103 and 6 cycles/s give
-/// 0.5, 0.5, 2.5, 100 and 3.0; the last two are not below 3 and stay out of the mean
-/// (0.5+0.5+2.5)/3. The satellites 3, 4 and 5 are more than 1 away from the mean.
+/// the threshold does not enter the mean (strict `<`); only a satellite with a
+/// difference from the mean above the threshold gets a slip. With threshold 1 and D=-3,
+/// the phase rates 3.5, 3.5, 5.5, 103 and 6 cycles/s give 0.5, 0.5, 2.5, 100 and 3.0;
+/// the last two are not below 3 and stay out of the mean (0.5+0.5+2.5)/3. The satellites
+/// 3, 4 and 5 are more than 1 away from the mean.
 #[test]
 fn the_doppler_test_sets_only_the_satellite_with_a_jump() {
     let options = RtkOptions {
@@ -497,7 +498,8 @@ fn the_doppler_enters_as_a_float() {
     assert_ne!(mean, (0.1 + 0.1 + 0.5) / 3.0);
     let mut events = Vec::new();
     detect_doppler(&mut tracks, &obs, &[0, 1, 2], &options, &mut events);
-    // the Doppler difference is (phase-saved phase)/tt - (-D) = D; the satellite 3 is 0.2667 from the mean
+    // the Doppler difference is (phase-saved phase)/tt - (-D) = D; the satellite 3 is
+    // 0.2667 from the mean
     assert_eq!(
         events,
         [RtkEvent::SlipDoppler {
@@ -677,7 +679,8 @@ fn with_ionosphere(ionosphere: RtkIonosphere, frequencies: usize) -> RtkOptions 
     }
 }
 
-/// The number of state frequencies is 1 with the ionosphere-free combination and the number of used frequencies else.
+/// The number of state frequencies is 1 with the ionosphere-free combination and the
+/// number of used frequencies else.
 #[test]
 fn state_frequencies_is_one_with_the_ionosphere_free_combination() {
     for frequencies in 1..=3 {
@@ -967,10 +970,10 @@ fn with_one_frequency_and_the_combination_a_code_change_on_slot_2_is_found() {
 }
 
 /// The Doppler test on the slot of the combination, one frequency, threshold 1. Saved
-/// phases 1000.0 (slot 0) and 800.0 (slot 2) at the tow 100.0; at 101.0 the phases 1010.5
-/// and 809.0 with the Dopplers -10 and -4 give the Doppler differences 0.5 and 5.0. 5.0 is not below 3, so
-/// the mean is 0.5; slot 2 is 4.5 from it: one slip and one event of the
-/// frequency 2. RTKLIB-EX reads slot 0 only and finds no slip.
+/// phases 1000.0 (slot 0) and 800.0 (slot 2) at the tow 100.0; at 101.0 the phases
+/// 1010.5 and 809.0 with the Dopplers -10 and -4 give the Doppler differences 0.5 and
+/// 5.0. 5.0 is not below 3, so the mean is 0.5; slot 2 is 4.5 from it: one slip and one
+/// event of the frequency 2. RTKLIB-EX reads slot 0 only and finds no slip.
 #[test]
 fn with_one_frequency_and_the_combination_the_doppler_test_reads_slot_2() {
     let mut options = with_ionosphere(RtkIonosphere::IonoFree, 1);

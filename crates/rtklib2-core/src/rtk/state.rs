@@ -323,9 +323,10 @@ impl SatTrack {
 }
 
 /// The tracks of the satellites, made on first use. The bias update adds 1 to the outage
-/// counter of every satellite in each call and sets the lock count to minus the minimum lock count once the
-/// counter is above the maximum outage, so the counters of a satellite that never had a bias state
-/// follow from the number of calls; [`Tracks::track_mut`] makes a missing track so.
+/// counter of every satellite in each call and sets the lock count to minus the minimum lock
+/// count once the counter is above the maximum outage, so the counters of a satellite that
+/// never had a bias state follow from the number of calls; [`Tracks::track_mut`] makes a
+/// missing track so.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Tracks {
     tracks: BTreeMap<Satellite, SatTrack>,

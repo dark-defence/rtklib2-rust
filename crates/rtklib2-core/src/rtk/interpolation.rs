@@ -299,8 +299,9 @@ mod tests {
     /// `at(base)` (so `tt` is `-base`) and a saved epoch at `at(saved)` (so `ttb` is
     /// `-saved`), or none. The navigation is empty, so the satellite states of the saved
     /// records are `None` and every residual of the saved records is missing: a call that
-    /// goes on to the interpolation sets the residuals of the base in the slots below the number of
-    /// state frequencies of the options to `None`, and a call that returns before it does not.
+    /// goes on to the interpolation sets the residuals of the base in the slots below the
+    /// number of state frequencies of the options to `None`, and a call that returns before
+    /// it does not.
     struct Call {
         base: f64,
         saved: Option<f64>,
@@ -518,10 +519,10 @@ mod tests {
         assert_eq!(tie.bases.previous.expect("previous").epoch.time, at(-30.0));
     }
 
-    /// The number of slots is the number of state frequencies, so with 3 frequencies the slots 0 to 2 of the phase
-    /// and of the code become missing (the saved residuals are missing), and slot 3 stays.
-    /// The result is `ttb` (20 against 30). With the ionosphere-free combination it is 1:
-    /// only slot 0 changes, slot 1 keeps its value.
+    /// The number of slots is the number of state frequencies, so with 3 frequencies the
+    /// slots 0 to 2 of the phase and of the code become missing (the saved residuals are
+    /// missing), and slot 3 stays. The result is `ttb` (20 against 30). With the
+    /// ionosphere-free combination it is 1: only slot 0 changes, slot 1 keeps its value.
     #[test]
     fn the_number_of_slots_comes_from_the_options() {
         let three = Call {

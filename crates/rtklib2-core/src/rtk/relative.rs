@@ -709,8 +709,8 @@ fn relative_position(
     failure.map_or(Ok(()), Err)
 }
 
-/// The post-fit residual test: for each row with `v*v > threshold*threshold * variance`, the message
-/// "large residual". The variance is the variance of the first satellite plus the one
+/// The post-fit residual test: for each row with `v*v > threshold*threshold * variance`, the
+/// message "large residual". The variance is the variance of the first satellite plus the one
 /// of the second. It always gives 1.
 ///
 /// The rows are the double differences of `trace` in order, then the baseline length row of
@@ -880,9 +880,9 @@ mod tests {
     }
 
     /// With dynamics a failed single point position does not end the call; a base epoch with
-    /// no record of the systems gives the event and the error of an empty base epoch. The events are in
-    /// the order of RTKLIB-EX: "point pos error", then "no base station observation data for
-    /// rtk".
+    /// no record of the systems gives the event and the error of an empty base epoch. The
+    /// events are in the order of RTKLIB-EX: "point pos error", then "no base station
+    /// observation data for rtk".
     #[test]
     fn an_empty_base_epoch_gives_no_base_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();

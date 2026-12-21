@@ -558,9 +558,10 @@ fn a_new_bias_has_the_estimate_and_the_start_variance() {
     assert_eq!(s.tracks.calls(), 1);
 }
 
-/// Only the bits 0-1 of `slip` are cleared for the slots below the state frequencies and the satellites
-/// of the epoch; the noise `bias_noise^2*|tt|` is added also to a key without a value (here
-/// no bias can be estimated); a slot above them and a satellite that is not common stay.
+/// Only the bits 0-1 of `slip` are cleared for the slots below the state frequencies and
+/// the satellites of the epoch; the noise `bias_noise^2*|tt|` is added also to a key
+/// without a value (here no bias can be estimated); a slot above them and a satellite
+/// that is not common stay.
 #[test]
 fn the_slip_bits_are_cleared_and_the_noise_is_added_to_a_key_without_value() {
     let mut s = Setup::new();
@@ -693,8 +694,8 @@ fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
     }
 }
 
-/// After a slip with a valid pseudorange the bias is started again with the
-/// new estimate and the variance `bias_std` squared (the old variance is cleared by the start).
+/// After a slip with a valid pseudorange the bias is started again with the new estimate
+/// and the variance `bias_std` squared (the old variance is cleared by the start).
 #[test]
 fn a_bias_is_started_again_after_a_slip_with_a_valid_code() {
     let mut s = Setup::new();
@@ -773,9 +774,9 @@ fn update_states_sets_the_position_and_the_biases_only() {
 }
 
 /// With an estimated troposphere `update_states` runs the position update, then the
-/// troposphere update (both zenith wet delays start with `INIT_ZWD` 0.15, with
-/// the square of the start deviation; the gradients with `EstimateGradient`), then the bias update; with
-/// `Model` no troposphere key is held.
+/// troposphere update (both zenith wet delays start with `INIT_ZWD` 0.15, with the square
+/// of the start deviation; the gradients with `EstimateGradient`), then the bias update;
+/// with `Model` no troposphere key is held.
 #[test]
 fn update_states_starts_the_troposphere_only_with_an_estimate() {
     let (r1, b1) = pair(1);
@@ -825,8 +826,8 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
 }
 
 /// With `Estimate` the first call of `update_states` runs the position update, then the
-/// ionosphere update: the common satellite gets the value 1E-6 and the variance
-/// the square of `std*bl/1E4`, `bl` being the norm of the position after the position update
+/// ionosphere update: the common satellite gets the value 1E-6 and the variance the
+/// square of `std*bl/1E4`, `bl` being the norm of the position after the position update
 /// minus the base position; then the bias update. The keys are in the index order. With
 /// `Off` no ionosphere key is held.
 #[test]
@@ -920,8 +921,9 @@ fn close_to_start_variance(got: f64, freq2: f64) -> bool {
 }
 
 /// With the ionosphere-free combination one call starts one bias per satellite, in slot
-/// 0, with the bias in m of both slots and the variance `bias_std` squared with `bias_std` in m
-/// (30 cycles times the length of one cycle); only the outage counter of slot 0 grows.
+/// 0, with the bias in m of both slots and the variance `bias_std` squared with
+/// `bias_std` in m (30 cycles times the length of one cycle); only the outage counter of
+/// slot 0 grows.
 #[test]
 fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
     let mut s = iono_free_setup(2);
