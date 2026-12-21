@@ -83,15 +83,14 @@ fn assert_counts(run: &str, counts: &convbin::Written, expected: (usize, usize, 
 /// n1: the observation file, the navigation file and the SBAS message log equal the
 /// stored C files, and the counts are the ones of the status line: `O=80 N=20 S=156`. The
 /// NAV frames change no observation. NAV-TIMEGPS with `valid` 0x01 or 0x02 and NAV-SOL
-/// with `flags` 0x04 or 0x08 set no time, 0x03, 0x07, 0x0C and 0x0D set it
-/// (`src/rcv/ublox.c:562-563`, `581-582`); the SBAS messages after such a frame take its
-/// time and C cuts it to whole seconds (`src/sbas.c:914`), so the time of week of the log
-/// lines follows the `fTOW` and the week of the frames.
+/// with `flags` 0x04 or 0x08 set no time, 0x03, 0x07, 0x0C and 0x0D set it; the SBAS
+/// messages after such a frame take its time and C cuts it to whole seconds, so the time
+/// of week of the log lines follows the `fTOW` and the week of the frames.
 ///
-/// n2: the end time 05:59:49 (`-te`). The NAV-SOL frame after the epoch 05:59:47.999 gives
-/// the time 05:59:49.000; the next message of type 1 or more, a GPS ephemeris, sets the
-/// stream time to it (`src/convrnx.c:283-284`), and the end test (`src/convrnx.c:1408`)
-/// stops pass 2 before the navigation record: `O=24 S=44` and no record.
+/// n2: the end time 05:59:49 (`-te`). The NAV-SOL frame after the epoch 05:59:47.999
+/// gives the time 05:59:49.000; the next message of type 1 or more, a GPS ephemeris, sets
+/// the stream time to it, and the end test stops pass 2 before the navigation record:
+/// `O=24 S=44` and no record.
 #[test]
 fn public_nav_time_files_equal_c() {
     let copy = nav_copy();
@@ -136,12 +135,11 @@ fn public_nav_time_files_equal_c() {
 /// Check against C, runs n3 and n4: the input starts at an SBAS RXM-SFRB frame, before the
 /// first epoch.
 ///
-/// n3 starts at the first RXM-SFRB frame. C has no time yet and gives no SBAS message
-/// (`src/sbas.c:912`). The next frame, a NAV-TIMEGPS frame, gives the time 05:59:27.000;
-/// the next SBAS message has it, sets the stream time and so the start time of pass 2
-/// (`src/convrnx.c:283-284`, `298-300`), which gives it to the first SBAS frame at the
-/// file open (`src/convrnx.c:322`): the log has 156 lines, the first two of second
-/// 107967.
+/// n3 starts at the first RXM-SFRB frame. C has no time yet and gives no SBAS message.
+/// The next frame, a NAV-TIMEGPS frame, gives the time 05:59:27.000; the next SBAS
+/// message has it, sets the stream time and so the start time of pass 2, which gives it
+/// to the first SBAS frame at the file open: the log has 156 lines, the first two of
+/// second 107967.
 ///
 /// n4 starts at the second RXM-SFRB frame. The NAV-SOL frame after it sets the decoder
 /// time, but no message of type 1 or more follows before the next epoch, so the start
@@ -227,15 +225,13 @@ fn assert_mark_counts(run: &str, written: &convbin::Written, expected: (usize, u
 ///
 /// t1 (3.04), t2 (2.11) and t3 (3.04, interval 2 s): the observation file equals the
 /// stored C file, the mark records included, and the counts are the ones of the status
-/// line. A mark stands before the epoch line when the epoch is not before the mark
-/// (`src/rinex.c:2509`), else after the records (`2588`); a mark more than 60 s away
-/// writes no record (`2445`); a mark that is not valid has the comment line (`2461`); in
-/// 2.11 after the last records the comment joins the mark line and an empty line follows
-/// (`2453`, `2593`). The time base 2 goes to GPS time (`src/rcv/ublox.c:1349-1350`); a
-/// message with no new falling edge drops the mark (`1357`); of two marks between two
-/// epochs the second wins (`1352`). t3 keeps a mark over the epochs that the screen drops
-/// (`src/convrnx.c:1057`). Pass 1 leaves the flag of its last message, and pass 2 starts
-/// with it (`src/convrnx.c:1371-1372`).
+/// line. A mark stands before the epoch line when the epoch is not before the mark, else
+/// after the records; a mark more than 60 s away writes no record; a mark that is not
+/// valid has the comment line; in 2.11 after the last records the comment joins the mark
+/// line and an empty line follows. The time base 2 goes to GPS time; a message with no
+/// new falling edge drops the mark; of two marks between two epochs the second wins. t3
+/// keeps a mark over the epochs that the screen drops. Pass 1 leaves the flag of its last
+/// message, and pass 2 starts with it.
 ///
 /// t5 (end 05:59:41) and t6 (end 05:59:38): no output but the counts, 16, 0, 4 and
 /// 13, 0, 5. The last message of pass 1 has no new falling edge in t5 and a new one in t6.
@@ -263,12 +259,12 @@ fn public_time_marks_equal_c() {
 
 /// Check of the time mark of run t4 (`-sortsats`), from two C runs.
 ///
-/// C moves the time mark with the first satellite at the sort, so its file of t4 holds the
-/// mark of an older message (`src/rcv/ublox.c:1351-1355`, `src/convrnx.c:1083-1085`). The
-/// library writes the mark of the last UBX-TIM-TM2 message, as without the option (known
-/// difference KD-CW3 of `rtklib2_formats::convert::write`). Expected text: the C file of
-/// t4 with the time mark records of the C file of t1 in their place (`with_marks_of`); the
-/// two runs differ only in the sort. The counts are those of the status line of t4.
+/// C moves the time mark with the first satellite at the sort, so its file of t4 holds
+/// the mark of an older message. The library writes the mark of the last UBX-TIM-TM2
+/// message, as without the option (known difference KD-CW3 of
+/// `rtklib2_formats::convert::write`). Expected text: the C file of t4 with the time mark
+/// records of the C file of t1 in their place (`with_marks_of`); the two runs differ only
+/// in the sort. The counts are those of the status line of t4.
 #[test]
 fn public_time_marks_with_sorted_satellites_keep_the_mark() {
     let c_t4 = stored_text("ubx_20080526_tm2_sort.obs");
