@@ -2,9 +2,7 @@
 
 //! Reader of RINEX 2 and RINEX 3 observation files.
 //!
-//! Ported from `readrnxh`, `decode_obsh`, `decode_obsepoch`, `decode_obsdata`,
-//! `readrnxobsb`, `readrnxobs` and `convcode` of `src/rinex.c` at the reference
-//! commit. Column positions are the ones of the RINEX 2.11 and 3.04 documents.
+//! Column positions are the ones of the RINEX 2.11 and 3.04 documents.
 
 use super::obs_type::{ObservationKind, ObservationType};
 use super::{
@@ -21,165 +19,140 @@ use std::cmp::Ordering;
 use std::io::BufRead;
 use std::path::Path;
 
-/// First version with the RINEX 2.12 type names. C: `ver>=2.12`, `convcode`,
-/// `src/rinex.c:279`.
+/// First version with the RINEX 2.12 type names.
 const VERSION_2_12: f64 = 2.12;
 
 /// Last RINEX version that the reader accepts. Versions above it (RINEX 4 and later)
-/// give [`Error::UnsupportedVersion`] (known difference D9: C reads them with the
-/// version 3 rules, `ver>2.99`, `src/rinex.c:771`).
+/// give [`Error::UnsupportedVersion`] (known difference D9: RTKLIB-EX reads them
+/// with the version 3 rules).
 const LAST_OBS_VERSION: f64 = 3.05;
 
-/// The version whose BeiDou band `1` is band `2`. C: `fabs(ver-3.02)<1e-3`,
-/// `src/rinex.c:427`.
+/// The version whose BeiDou band `1` is band `2`.
 const BEIDOU_B1_VERSION: f64 = 3.02;
 
-/// Tolerance of the compare with [`BEIDOU_B1_VERSION`]. C: `src/rinex.c:427`.
+/// Tolerance of the compare with [`BEIDOU_B1_VERSION`].
 const BEIDOU_B1_TOLERANCE: f64 = 1e-3;
 
-/// File type letter of an observation file. C: `case 'O'`, `src/rinex.c:721`.
+/// File type letter of an observation file.
 const OBSERVATION_FILE_TYPE: u8 = b'O';
 
-/// Column and width of the time system of `TIME OF FIRST OBS`. C:
-/// `strncmp(buff+48,"GPS",3)`, `src/rinex.c:477`.
+/// Column and width of the time system of `TIME OF FIRST OBS`.
 const TIME_SYSTEM_COLUMN: usize = 48;
 const TIME_SYSTEM_WIDTH: usize = 3;
 
-/// Column and width of the number of observation types. C: `str2num(buff,0,6)`,
-/// `src/rinex.c:453`.
+/// Column and width of the number of observation types.
 const TYPES_COUNT_COLUMN: usize = 0;
 const TYPES_COUNT_WIDTH: usize = 6;
 
-/// Column of the first observation type name. C: `j=10`, `src/rinex.c:454`.
+/// Column of the first observation type name.
 const FIRST_TYPE_COLUMN: usize = 10;
 
 /// Last column where a type name starts on a line; a name behind it is on the next
-/// line. C: `if (j>58)`, `src/rinex.c:455`.
+/// line.
 const LAST_TYPE_COLUMN: usize = 58;
 
-/// Distance of two type names (RINEX 2.11: 6 columns each). C: `j+=6`,
-/// `src/rinex.c:454`.
+/// Distance of two type names (RINEX 2.11: 6 columns each).
 const TYPE_STEP: usize = 6;
 
-/// Width of a type name. C: `setstr(str,buff+j,2)`, `src/rinex.c:461`.
+/// Width of a type name.
 const TYPE_NAME_WIDTH: usize = 2;
 
-/// Column of the system letter of a `SYS / # / OBS TYPES` line. C: `buff[0]`,
-/// `src/rinex.c:410`.
+/// Column of the system letter of a `SYS / # / OBS TYPES` line.
 const SYSTEM_TYPES_LETTER_COLUMN: usize = 0;
 
 /// Column and width of the count of observation types of a `SYS / # / OBS TYPES` line.
-/// C: `str2num(buff,3,3)`, `src/rinex.c:416`.
 const SYSTEM_TYPES_COUNT_COLUMN: usize = 3;
 const SYSTEM_TYPES_COUNT_WIDTH: usize = 3;
 
-/// Column of the first type name of a `SYS / # / OBS TYPES` line. C: `k=7`,
-/// `src/rinex.c:417`.
+/// Column of the first type name of a `SYS / # / OBS TYPES` line.
 const SYSTEM_FIRST_TYPE_COLUMN: usize = 7;
 
-/// Last column where a type name starts; a name behind it is on the next line. C:
-/// `if (k>58)`, `src/rinex.c:418`.
+/// Last column where a type name starts; a name behind it is on the next line.
 const SYSTEM_LAST_TYPE_COLUMN: usize = 58;
 
-/// Distance of two type names of a `SYS / # / OBS TYPES` line (4 columns each). C:
-/// `k+=4`, `src/rinex.c:417`.
+/// Distance of two type names of a `SYS / # / OBS TYPES` line (4 columns each).
 const SYSTEM_TYPE_STEP: usize = 4;
 
-/// Width of a type name of RINEX 3 (kind letter, band digit, attribute letter). C:
-/// `setstr(tobs[i][nt++],buff+k,3)`, `src/rinex.c:422`.
+/// Width of a type name of RINEX 3 (kind letter, band digit, attribute letter).
 const SYSTEM_TYPE_NAME_WIDTH: usize = 3;
 
-/// The epoch line of RINEX 3 starts with this mark. C: `buff[0]!='>'`,
-/// `src/rinex.c:783`.
+/// The epoch line of RINEX 3 starts with this mark.
 const EPOCH_MARK: u8 = b'>';
 
-/// Column and width of the epoch time of a RINEX 3 epoch line. C:
-/// `str2time(buff,1,28,time)`, `src/rinex.c:783`.
+/// Column and width of the epoch time of a RINEX 3 epoch line.
 const EPOCH_3_TIME_COLUMN: usize = 1;
 const EPOCH_3_TIME_WIDTH: usize = 28;
 
-/// Column of the epoch flag of a RINEX 3 epoch line. C: `str2num(buff,31,1)`,
-/// `src/rinex.c:772`.
+/// Column of the epoch flag of a RINEX 3 epoch line.
 const EPOCH_3_FLAG_COLUMN: usize = 31;
 
-/// Column of the count of records of a RINEX 3 epoch line (width [`COUNT_WIDTH`]). C:
-/// `str2num(buff,32,3)`, `src/rinex.c:779`.
+/// Column of the count of records of a RINEX 3 epoch line (width [`COUNT_WIDTH`]).
 const EPOCH_3_COUNT_COLUMN: usize = 32;
 
 /// Column of the first observation field of a RINEX 3 data line (after the satellite
-/// id). C: `j=ver<=2.99?0:3`, `src/rinex.c:826`.
+/// id).
 const RECORD_3_FIRST_FIELD_COLUMN: usize = 3;
 
-/// Maximum number of observation types of C, with one place for the end mark. C:
-/// `MAXOBSTYPE` (`src/rtklib.h:256`) and `nt>=MAXOBSTYPE-1`, `src/rinex.c:459`. The
-/// converter takes up to this many types (`setopt_obstype`, `src/convrnx.c:447`, `451`).
+/// Maximum number of observation types of RTKLIB-EX, with one place for the end mark. The
+/// converter takes up to this many types.
 pub(crate) const MAX_OBS_TYPES: usize = 64;
 
-/// Column of the epoch flag. C: `str2num(buff,28,1)`, `src/rinex.c:745`.
+/// Column of the epoch flag.
 const FLAG_COLUMN: usize = 28;
 
-/// Column and width of the count of satellites (or of special lines). C:
-/// `str2num(buff,29,3)`, `src/rinex.c:752`.
+/// Column and width of the count of satellites (or of special lines).
 const COUNT_COLUMN: usize = 29;
 const COUNT_WIDTH: usize = 3;
 
-/// Column of the first satellite id of an epoch line. C: `j=32`, `src/rinex.c:760`.
+/// Column of the first satellite id of an epoch line.
 const FIRST_SAT_COLUMN: usize = 32;
 
-/// Width of a satellite id. C: `strncpy(satid,buff+j,3)`, `src/rinex.c:766`.
+/// Width of a satellite id.
 const SAT_WIDTH: usize = 3;
 
-/// Satellite ids on one line. C: `if (j>=68)` with `j=32` and `j+=3`,
-/// `src/rinex.c:761`: (68 - 32) / 3.
+/// Satellite ids on one line: (68 - 32) / 3.
 const SATS_PER_LINE: usize = 12;
 
 /// The epoch flags 2 (moving antenna), 3 (new site), 4 (header information) and 5
 /// (external event) have special records after the epoch line; their count is the
-/// number of these records (RINEX 2.11 document, epoch record). C: `readrnxobsb`,
-/// `src/rinex.c:1101-1126`. Known difference K8: C reads the records of flag 2 as
-/// observation data.
+/// number of these records (RINEX 2.11 document, epoch record). Known difference K8:
+/// RTKLIB-EX reads the records of flag 2 as observation data.
 const FLAG_MOVING_ANTENNA: u8 = 2;
 const FLAG_EVENT: u8 = 5;
 
 /// Epoch flags whose records are observation data: 0 (ok), 1 (power failure), 6 (cycle
-/// slip). C: `*flag<=2||*flag==6`, `src/rinex.c:1113` (C reads flag 2 here too, see K8).
+/// slip). RTKLIB-EX reads flag 2 here too, see K8.
 const DATA_FLAGS: [u8; 3] = [0, 1, 6];
 
-/// Width of one observation field of a data line (value, LLI, strength). C: `j+=16`,
-/// `src/rinex.c:826`.
+/// Width of one observation field of a data line (value, LLI, strength).
 const FIELD_WIDTH: usize = 16;
 
-/// Width of the value of an observation field (F14.3). C: `str2num(buff,j,14)`,
-/// `src/rinex.c:833`.
+/// Width of the value of an observation field (F14.3).
 const VALUE_WIDTH: usize = 14;
 
-/// Position of the LLI inside an observation field. C: `str2num(buff,j+14,1)`,
-/// `src/rinex.c:834`.
+/// Position of the LLI inside an observation field.
 const LLI_OFFSET: usize = 14;
 
-/// Observation fields on one data line: 80 columns of 16. C: `j>=80`, `src/rinex.c:828`.
+/// Observation fields on one data line: 80 columns of 16.
 const FIELDS_PER_LINE: usize = 5;
 
-/// Up to this version C uses the old rule: the slot of a type is its index `idx` and the
-/// first of two pseudoranges of one code wins (`ver<=2.11`, `src/rinex.c:850`, `:858`).
-/// A later version (also one between 2.11 and 2.12, such as 2.115) uses the code
-/// selection `pos` of `set_index` and the last value wins (the save loop,
-/// `src/rinex.c:912-926`).
+/// Up to this version RTKLIB-EX uses the old rule: the slot of a type is its index and the
+/// first of two pseudoranges of one code wins. A later version (also one between 2.11
+/// and 2.12, such as 2.115) uses the code selection and the last value wins.
 const OLD_RULE_UP_TO: f64 = 2.11;
 
-/// The smallest count of types or of satellites that is read. C: `n<=0` skips,
-/// `src/rinex.c:752`.
+/// The smallest count of types or of satellites that is read.
 const MIN_COUNT: f64 = 1.0;
 
 /// The largest value of a one-column digit field (LLI or flag).
 const MAX_DIGIT: f64 = 9.0;
 
-/// The LLI bits that C keeps. C: `&3`, `src/rinex.c:834`. The reader stores the whole
-/// digit of the file; the mask only decides when a field is empty (`src/rinex.c:914`).
+/// The LLI bits that RTKLIB-EX keeps. The reader stores the whole digit of the file; the
+/// mask only decides when a field is empty.
 const LLI_C_MASK: u8 = 3;
 
-/// The satellite systems that `convcode` converts (the C code has no case for
-/// NavIC). C: `readrnxh` calls `convcode` for these six, `src/rinex.c:462-467`.
+/// The satellite systems whose RINEX 2 type names are converted (RTKLIB-EX has no case
+/// for NavIC).
 const CONVERTED_SYSTEMS: [System; 6] = [
     System::Gps,
     System::Glonass,
@@ -199,28 +172,23 @@ pub struct RinexObs {
     pub epochs: Vec<ObsEpoch>,
     /// The number of records that were skipped because the satellite id has no
     /// satellite: the id is not valid or its PRN is outside the range of its system (for
-    /// example `C56`, `C57` or `R28`). C `satid2no` gives 0 for such an id and
-    /// `decode_obsdata` rejects the record (`src/rinex.c:809-812`). Only records of epochs
-    /// with the flag 0, 1 or 6 are counted.
+    /// example `C56`, `C57` or `R28`). Only records of epochs with the flag 0, 1 or 6 are
+    /// counted.
     pub skipped_records: usize,
     /// The number of observation values that were not read because the reader does not
     /// know the type of their column for the system of the satellite: a type letter
     /// other than `C`, `P`, `L`, `D` or `S` (known difference K8, point 1), a code that is
-    /// not a RINEX 3.04 code (C `obs2code` gives none and `decode_obsdata` skips the
-    /// value, `src/rinex.c:914`), or a RINEX 2 name that C `convcode` does not convert for
-    /// the system (`src/rinex.c:266-349`; no RINEX 2 name of NavIC, `src/rinex.c:468`).
-    /// A value counts when its field holds a number that is not 0 (0 is no value,
-    /// `src/rinex.c:914`). Only records of a known satellite in epochs with the flag 0, 1
-    /// or 6 count. A record of a system with no type list in a RINEX 3 header has no
+    /// not a RINEX 3.04 code, or a RINEX 2 name that RTKLIB-EX does not convert for the
+    /// system (no RINEX 2 name of NavIC). A value counts when its field holds a number
+    /// that is not 0 (0 is no value). Only records of a known satellite in epochs with the
+    /// flag 0, 1 or 6 count. A record of a system with no type list in a RINEX 3 header has no
     /// column and does not count.
     pub unread_values: usize,
 }
 
 /// Reads a RINEX 2 or RINEX 3 observation file.
 ///
-/// Ported from `readrnxh` (`src/rinex.c:657`), `readrnxobsb` (`src/rinex.c:1065`),
-/// `readrnxobs` (`src/rinex.c:1130`) and the functions that they call. Versions 2.00 to
-/// 2.99 and 3.00 to 3.05 are read; a later version (RINEX 4) gives
+/// Versions 2.00 to 2.99 and 3.00 to 3.05 are read; a later version (RINEX 4) gives
 /// [`Error::UnsupportedVersion`] (known difference D9). A file type other than `O`
 /// gives [`Error::WrongFileType`]. A missing `# / TYPES OF OBSERV` (RINEX 2) or
 /// `SYS / # / OBS TYPES` (RINEX 3) or `END OF HEADER` gives [`Error::Header`]. The
@@ -230,13 +198,11 @@ pub struct RinexObs {
 /// # Time systems
 ///
 /// The time system comes from the system letter of `RINEX VERSION / TYPE` and from
-/// `TIME OF FIRST OBS` (C `readrnxh`, `src/rinex.c:698-707`; `decode_obsh`,
-/// `src/rinex.c:477-482`). GPS, Galileo and QZSS times are read as GPS time, as C does.
-/// GLONASS time (UTC, the letter `R` or `GLO`) is converted with
-/// [`rtklib2_core::time::Time::utc_to_gps`], as C does for every epoch (`utc2gpst`,
-/// `src/rinex.c:1170`). BeiDou time and NavIC time give [`Error::Header`] (known
-/// difference D4: C keeps these times without a conversion, so a BeiDou-time file is
-/// read 14 s off).
+/// `TIME OF FIRST OBS`. GPS, Galileo and QZSS times are read as GPS time. GLONASS time
+/// (UTC, the letter `R` or `GLO`) is converted with
+/// [`rtklib2_core::time::Time::utc_to_gps`] for every epoch. BeiDou time and NavIC time
+/// give [`Error::Header`] (known difference D4: RTKLIB-EX keeps these times without a
+/// conversion, so a BeiDou-time file is read 14 s off).
 ///
 /// # Result
 ///
@@ -249,17 +215,16 @@ pub struct RinexObs {
 /// be blank. Every other flag gives no epoch and its records are skipped. Epochs are
 /// sorted by time (stable). Satellites of an epoch are sorted by
 /// [`Satellite`](rtklib2_core::sat::Satellite). Of duplicates at one time, first in file
-/// stays. C `sortobs` (`src/rtkcmn.c:3110`) drops one. Its `qsort` is not stable, so
-/// which one stays is not defined. Epochs with no satellite record are dropped.
+/// stays. RTKLIB-EX drops one, with a sort that is not stable, so which one stays is not
+/// defined. Epochs with no satellite record are dropped.
 ///
-/// A record whose satellite id has no satellite is skipped, as in C (`satid2no`
-/// gives 0, `src/rinex.c:809-812`), and counted in [`RinexObs::skipped_records`]. This
-/// is the case for `C56` (the BeiDou numbers of C are 1 to 50), `C57` or `R28`. The next
-/// record is read as usual. A record of a system without a type list in the header stays
-/// and has no signal. NavIC records are kept: the choice of systems belongs to the user
-/// of the data, as `-sys` of `rnx2rtkp` does it after the reader (`src/postpos.c:457`).
-/// A file that ends inside an epoch gives the epochs before it; the last, incomplete
-/// epoch is dropped, as in C.
+/// A record whose satellite id has no satellite is skipped and counted in
+/// [`RinexObs::skipped_records`]. This is the case for `C56` (the BeiDou numbers are 1 to
+/// 50), `C57` or `R28`. The next record is read as usual. A record of a system without a
+/// type list in the header stays and has no signal. NavIC records are kept: the choice
+/// of systems belongs to the user of the data, as the `-sys` option of `rnx2rtkp` does it
+/// after the reader. A file that ends inside an epoch gives the epochs before it; the
+/// last, incomplete epoch is dropped.
 ///
 /// A type that the reader does not know gives no error and moves no column: its values
 /// are not read and are counted in [`RinexObs::unread_values`].
@@ -268,117 +233,95 @@ pub struct RinexObs {
 /// the codes first have a non-empty field in the record. The reader keeps every code.
 /// Which code a user takes for a frequency index is decided by [`ObsEpoch::code_selection`]
 /// (see "Code selection"). The names of RINEX 2 are converted to RINEX 3 codes for the system
-/// of the satellite (C: `convcode`, `src/rinex.c:266`; for example `C1` is `1C` and
-/// `P2` is `2W` for GPS). A pseudorange, phase, Doppler and strength of one code are in
-/// one signal. When two types of one kind give the same code (for example `C2`
-/// and `P2` of a version 2.12 file, both `2W`), the last non-empty value wins, as in
-/// the C save loop (`src/rinex.c:912-926`); for a pseudorange in a file of version 2.11
-/// or lower the first non-empty value wins, the value of the primary slot of C
-/// (`ver<=2.11`, `src/rinex.c:858`). A value that is blank or 0.0 is `None` (C:
-/// `src/rinex.c:914`), so the choice of [`SatObs::best_pseudorange`] never takes a
-/// 0.0. A field that starts after the end of a short line is blank (C `str2num` gives
-/// 0.0 for a start behind the end of the string, `src/rtkcmn.c:1583`). The LLI is the
-/// digit of the file; C keeps only its low two bits (`src/rinex.c:834`), and a field with
-/// a blank value and an LLI digit whose low two bits are 0 is empty, as in C
-/// (`src/rinex.c:914`). The signal strength digit after the value (C `Pstd`, `Lstd`)
-/// is not stored.
+/// of the satellite (for example `C1` is `1C` and `P2` is `2W` for GPS). A pseudorange,
+/// phase, Doppler and strength of one code are in one signal. When two types of one
+/// kind give the same code (for example `C2` and `P2` of a version 2.12 file, both
+/// `2W`), the last non-empty value wins; for a pseudorange in a file of version 2.11 or
+/// lower the first non-empty value wins, the value of the primary slot of RTKLIB-EX. A
+/// value that is blank or 0.0 is `None`, so the choice of [`SatObs::best_pseudorange`]
+/// never takes a 0.0. A field that starts after the end of a short line is blank. The
+/// LLI is the digit of the file, and a field with a blank value and an LLI digit whose
+/// low two bits are 0 is empty. The signal strength digit after the value is not
+/// stored.
 ///
 /// # Code selection
 ///
 /// For a file of a version later than 2.11, each epoch has `code_selection` `Some`: for
-/// each system and frequency index, the one code that C `set_index` puts into the slot
-/// (`src/rinex.c:1026-1037`), made by [`CodeSelection::select`] from the codes of all
-/// types (pseudorange, phase, Doppler and strength, in list order) of the type list of
-/// that system. The list is the one that is valid for the epoch: a special record (flag
-/// 3 or 4) that changes a list counts from the next epoch on, as C calls `set_index` at
-/// each `readrnxobsb` call (`src/rinex.c:1077-1098`). For the RINEX 2 types the codes
-/// are the ones after the conversion of C `convcode`, and for BeiDou in a file of version
-/// 3.02 after the change of band `1` to `2`. [`SatObs::transmission_pseudorange`] and
-/// [`SatObs::pseudorange`] with this selection give the values of the C slots. For a file
-/// of version 2.11 or earlier the field is `None`: C takes the better of two codes of
-/// one index for each satellite (`src/rinex.c:858-910`), which is
-/// [`SatObs::best_pseudorange`].
+/// each system and frequency index, the one code that RTKLIB-EX puts into the slot, made
+/// by [`CodeSelection::select`] from the codes of all types (pseudorange, phase, Doppler
+/// and strength, in list order) of the type list of that system. The list is the one
+/// that is valid for the epoch: a special record (flag 3 or 4) that changes a list counts
+/// from the next epoch on. For the RINEX 2 types the codes are the ones after the
+/// conversion of the names, and for BeiDou in a file of version 3.02 after the change of
+/// band `1` to `2`. [`SatObs::transmission_pseudorange`] and [`SatObs::pseudorange`] with
+/// this selection give the values of the RTKLIB-EX slots. For a file of version 2.11 or
+/// earlier the field is `None`: RTKLIB-EX takes the better of two codes of one index for
+/// each satellite, which is [`SatObs::best_pseudorange`].
 ///
 /// # Known differences from C
 ///
-/// - D4: BeiDou time and NavIC time give an error (see "Time systems"); C reads them
-///   without a conversion (`src/rinex.c:1170`).
+/// - D4: BeiDou time and NavIC time give an error (see "Time systems"); RTKLIB-EX reads
+///   them without a conversion.
 /// - D7: in a mixed RINEX 2 file, a special record (flag 4) with `# / TYPES OF OBSERV`
-///   changes the types of every system. C ends the new list only for GPS
-///   (`*tobs[0][nt]='\0'`, `src/rinex.c:472`), so the other systems keep the tail of
-///   their old list.
+///   changes the types of every system. RTKLIB-EX ends the new list only for GPS, so the
+///   other systems keep the tail of their old list.
 /// - D9: a RINEX 4 file, and a version above 2.99 and below 3.00 (for example 2.995),
-///   give [`Error::UnsupportedVersion`]; C reads them with the RINEX 3 rules
-///   (`ver>2.99`, `src/rinex.c:743` and `:771`).
-/// - K3: records that are less than 0.025 s apart (C: `DTTOL`, `src/rtklib.h:260`)
-///   are not merged into one epoch, as C `inputobs` (`src/postpos.c:255`) does. Each
-///   epoch record of the file is one epoch, also when two records have the same time
-///   (C merges them in `inputobs`, which groups the records that `sortobs` sorted;
-///   `src/postpos.c:255`). Merging would need a time per satellite.
+///   give [`Error::UnsupportedVersion`]; RTKLIB-EX reads them with the RINEX 3 rules.
+/// - K3: records that are less than 0.025 s apart are not merged into one epoch, as the
+///   RTKLIB-EX input of observations does. Each epoch record of the file is one epoch,
+///   also when two records have the same time (RTKLIB-EX merges them when it groups the
+///   sorted records). Merging would need a time per satellite.
 /// - K7: an epoch line (also a RINEX 3 one that does not start with `>`) or a number
 ///   field that does not parse gives [`Error::Record`] (or [`Error::Header`] in the
-///   header, also for the count of a `SYS / # / OBS TYPES` line) with the line number. C
-///   skips the line or reads the field as 0.0 (`str2num`, `src/rtkcmn.c:1576`; `decode_obsepoch`,
-///   `src/rinex.c:756`). A valid file gives the same data. A blank count of
-///   satellites, or a count of 0 or less, skips the line as in C (`src/rinex.c:752`).
-/// - K8: where the RINEX 2.11 and 3.04 documents and C differ, this reader follows the
-///   documents; and it does not copy some C limits. It holds for RINEX 3 too. The C
-///   chain is `readrnxobs` (`src/rinex.c:1130`) around `readrnxobsb`
-///   (`src/rinex.c:1065`), then `sortobs` and `inputobs`. Points:
+///   header, also for the count of a `SYS / # / OBS TYPES` line) with the line number.
+///   RTKLIB-EX skips the line or reads the field as 0.0. A valid file gives the same
+///   data. A blank count of satellites, or a count of 0 or less, skips the line.
+/// - K8: where the RINEX 2.11 and 3.04 documents and RTKLIB-EX differ, this reader follows
+///   the documents; and it does not copy some limits of RTKLIB-EX. It holds for RINEX 3
+///   too. Points:
 ///   1. A type name whose first letter is not `C`, `P`, `L`, `D` or `S` gives no data.
-///      C reads such a type as a pseudorange: `strchr(obscodes,tobs[i][0])` is `NULL`
-///      and the type becomes 0 (`src/rinex.c:1001`, `obscodes` at `src/rinex.c:139`).
-///      Its values count in [`RinexObs::unread_values`].
+///      RTKLIB-EX reads such a type as a pseudorange. Its values count in
+///      [`RinexObs::unread_values`].
 ///   2. The count of an epoch record with flag 2, 3, 4 or 5 is the number of special
-///      records that follow. Flags 2, 3 and 4 read them as header lines. C reads the
-///      records of flag 2 as observation data (`*flag<=2`, `src/rinex.c:1113`).
-///   3. Flag 5 skips its event lines. C returns at once and reads them as epoch lines
-///      (`src/rinex.c:1108-1111`).
-///   4. After a flag 5 record C can drop the next epoch: when its interval to the last
-///      epoch differs from the last interval by `DTTOL` or more, `readrnxobs` reads
-///      one more epoch over it (`src/rinex.c:1149-1153`). This reader keeps it.
-///   5. The continuation lines of a special record count as lines of the record. C
-///      counts only the outer lines (`src/rinex.c:1120-1125`; the continuation line is
-///      read inside `decode_obsh`, `src/rinex.c:455-456`) and reads one line too many
-///      for each continuation line.
-///   6. The epoch time of a record with flag 2 to 5 may be blank. C agrees for flags 3
-///      to 5 (`src/rinex.c:752-754`) and skips the line for flag 2 (`src/rinex.c:756`).
-///   7. The Doppler and the signal strength are kept as `f64`; C stores a `float`
-///      (`src/rinex.c:924-925`, `src/rtklib.h:596-597`).
-///   8. An epoch has no limit of satellites. C reads at most 96 (`MAXOBS`,
-///      `src/rtklib.h:253`) and drops the rest (`src/rinex.c:765` and `:1113`).
+///      records that follow. Flags 2, 3 and 4 read them as header lines. RTKLIB-EX reads
+///      the records of flag 2 as observation data.
+///   3. Flag 5 skips its event lines. RTKLIB-EX returns at once and reads them as epoch
+///      lines.
+///   4. After a flag 5 record RTKLIB-EX can drop the next epoch: when its interval to the
+///      last epoch differs from the last interval by 0.025 s or more, it reads one more
+///      epoch over it. This reader keeps it.
+///   5. The continuation lines of a special record count as lines of the record.
+///      RTKLIB-EX counts only the outer lines and reads one line too many for each
+///      continuation line.
+///   6. The epoch time of a record with flag 2 to 5 may be blank. RTKLIB-EX agrees for
+///      flags 3 to 5 and skips the line for flag 2.
+///   7. The Doppler and the signal strength are kept as `f64`; RTKLIB-EX stores a
+///      single-precision number.
+///   8. An epoch has no limit of satellites. RTKLIB-EX reads at most 96 and drops the
+///      rest.
 ///   9. For version 2.11 or lower, two pseudorange types of one code in the frequency
-///      slots 0 to 2 (`C5` and `P5`, `C7` and `P7`, from `convcode`,
-///      `src/rinex.c:266`) give two values in C: the first in the primary slot and the
-///      second in an extra slot (`NEXOBS`, `src/rinex.c:873`). This reader keeps the
-///      first value only. Positioning in C uses the first value.
+///      slots 0 to 2 (`C5` and `P5`, `C7` and `P7`) give two values in RTKLIB-EX: the
+///      first in the primary slot and the second in an extra slot. This reader keeps the
+///      first value only. Positioning in RTKLIB-EX uses the first value.
 ///  10. For version 2.11 or lower, two pseudorange types of one code outside the slots
 ///      0 to 2 (`C6` and `P6`, frequency index 3 for Galileo, QZSS and BeiDou; `C8`
-///      and `P8`, index 4 for Galileo; `code2idx`, `src/rtkcmn.c:722`) are not handled
-///      by the priority code of C (`src/rinex.c:858-910` knows the slots 0 to 2), so C
-///      keeps the last value (`src/rinex.c:912-926`). This reader keeps the first
-///      value. The reference build (`NFREQ=4`, `NEXOBS=3`) writes inside `P[]`. A build
-///      with the header defaults `NFREQ=3` and `NEXOBS=0` (`src/rtklib.h:159` and
-///      `:164`) has `P[3]` (`src/rtklib.h:595`), and the save loop has no upper check
-///      of the slot (`src/rinex.c:912-926`), so it writes outside `P[]` for the
-///      indexes 3 and 4.
+///      and `P8`, index 4 for Galileo) are not handled by the priority rule of
+///      RTKLIB-EX, so it keeps the last value. This reader keeps the first value. The
+///      reference build of RTKLIB-EX has room for these indexes. A build with fewer
+///      frequency slots writes outside its array for the indexes 3 and 4.
 ///  11. A type list label of the other main version is read over: `# / TYPES OF OBSERV`
-///      in a RINEX 3 file (C reads it and ends the GPS list, `src/rinex.c:452-472`) and
-///      `SYS / # / OBS TYPES` in a RINEX 2 file (C reads it, `src/rinex.c:409-424`). The
-///      RINEX 2.11 and 3.04 documents name each label for one version only.
-///  12. A blank type name inside a `SYS / # / OBS TYPES` list does not end the list. C
-///      `setstr` trims the name to an empty string (`src/rtkcmn.c:1568`), `decode_obsh`
-///      counts it (`src/rinex.c:417-424`) and `set_index` stops the list at the first
-///      empty name (`for (i=n=0;*tobs[i];i++,n++)`, `src/rinex.c:999`), so C loses the
-///      later types of a malformed header. This reader reads them.
+///      in a RINEX 3 file (RTKLIB-EX reads it and ends the GPS list) and
+///      `SYS / # / OBS TYPES` in a RINEX 2 file (RTKLIB-EX reads it). The RINEX 2.11 and
+///      3.04 documents name each label for one version only.
+///  12. A blank type name inside a `SYS / # / OBS TYPES` list does not end the list.
+///      RTKLIB-EX counts the blank name and stops the list at the first empty name, so it
+///      loses the later types of a malformed header. This reader reads them.
 ///  13. Two types of one code (for example `C2` and `P2` of RINEX 2.12, both `2W`) where
-///      the second has a blank value and an LLI digit with one of its two low bits set: C
-///      writes 0.0 over the first value (`src/rinex.c:834` keeps `&3` of the digit, `:914`
-///      lets the field pass, `:916` stores it). This reader keeps the first value.
+///      the second has a blank value and an LLI digit with one of its two low bits set:
+///      RTKLIB-EX writes 0.0 over the first value. This reader keeps the first value.
 ///
-/// A pseudorange or Doppler field with a blank value and LLI bits gives no value; C
-/// stores 0.0 (`src/rinex.c:916-917` and `:924`), which every C user reads as no value.
-/// This is not a difference.
+/// A pseudorange or Doppler field with a blank value and LLI bits gives no value;
+/// RTKLIB-EX stores 0.0, which every user reads as no value. This is not a difference.
 ///
 /// ```
 /// use rtklib2_formats::rinex::read_obs;
@@ -422,7 +365,7 @@ pub fn read_obs_file<P: AsRef<Path>>(path: P) -> Result<RinexObs, Error> {
 /// Why a read stops.
 enum Fail {
     /// The file ends. In the header this is an error; in the body the incomplete
-    /// epoch is dropped, as C does (`readrnxobsb` returns -1).
+    /// epoch is dropped.
     Eof,
     Error(Error),
 }
@@ -452,7 +395,7 @@ fn take_line<R: BufRead>(lines: &mut Lines<R>) -> Result<Line, Fail> {
     lines.next_line()?.ok_or(Fail::Eof)
 }
 
-/// Reads a one-column digit field. A blank is 0. C: `str2num(buff,j,1)`.
+/// Reads a one-column digit field. A blank is 0.
 fn parse_digit(column: &[u8]) -> Result<u8, ()> {
     match parse_number(column) {
         Ok(None) => Ok(0),
@@ -462,9 +405,8 @@ fn parse_digit(column: &[u8]) -> Result<u8, ()> {
     }
 }
 
-/// The RINEX 3 code of a RINEX 2 observation type for one system, or `None`. C:
-/// `convcode`, `src/rinex.c:266-349`. Returns the kind letter and the code text
-/// (band digit and attribute letter).
+/// The RINEX 3 code of a RINEX 2 observation type for one system, or `None`. Returns the
+/// kind letter and the code text (band digit and attribute letter).
 fn convert_type(
     version: f64,
     system: System,
@@ -549,7 +491,7 @@ fn convert_type(
         _ => return None,
     };
     // The explicit names P1, P2, C1 and C2 give a pseudorange; the others keep the
-    // letter of the file (`sprintf(type,"%c1W",str[0])`).
+    // letter of the file.
     let kind = if matches!(&name, b"P1" | b"P2" | b"C1" | b"C2") {
         b'C'
     } else {
@@ -576,8 +518,7 @@ fn build_columns(
 }
 
 /// The codes of all types of a RINEX 2 list for one system, in list order (the code of
-/// every type, whatever its kind). C: `set_index` reads the code of each type
-/// (`src/rinex.c:1000`).
+/// every type, whatever its kind).
 fn listed_codes_2(version: f64, system: System, names: &[[u8; TYPE_NAME_WIDTH]]) -> Vec<Code> {
     names
         .iter()
@@ -611,8 +552,7 @@ fn empty_signal(code: Code) -> SignalObs {
 
 /// Reads the fields of one data line into `signals`. `columns` are the types of the
 /// line, `first_column` is the column of the first field. A value that is not 0 in a
-/// column with no type adds 1 to `unread`. C: the loops of `decode_obsdata`,
-/// `src/rinex.c:826-838` and `:913-926`.
+/// column with no type adds 1 to `unread`.
 fn decode_line(
     current: &Line,
     columns: &[Option<ObservationType>],
@@ -631,7 +571,7 @@ fn decode_line(
             }
             continue;
         };
-        // C: a value of 0.0 is missing (`src/rinex.c:914`).
+        // A value of 0.0 is missing.
         let value = parse_number(field(&current.bytes, begin, VALUE_WIDTH))
             .map_err(|_| record_error(current.number, "observation value does not parse"))?
             .filter(|value| *value != 0.0);
@@ -655,9 +595,8 @@ fn decode_line(
         let Some(target) = signals.get_mut(index) else {
             continue;
         };
-        // Two types of one kind and one code: the last non-empty value wins, as in
-        // the C save loop (`src/rinex.c:912-926`). Up to version 2.11 the first
-        // pseudorange wins (`src/rinex.c:858`).
+        // Two types of one kind and one code: the last non-empty value wins. Up to
+        // version 2.11 the first pseudorange wins.
         match column.kind() {
             ObservationKind::Pseudorange
                 if first_pseudorange_wins && target.pseudorange.is_some() => {}
@@ -674,7 +613,7 @@ fn decode_line(
 }
 
 /// Reads one RINEX 2 satellite record: the first line and, for more than 5 types, the
-/// following lines. C: `decode_obsdata`, `src/rinex.c:793`.
+/// following lines.
 ///
 /// With `decode` false (an unknown satellite, or an epoch whose flag has no data) the
 /// lines are read and dropped. The number of lines depends on the number of header
@@ -711,11 +650,10 @@ fn read_record<R: BufRead>(
     Ok(signals)
 }
 
-/// The time system of the file. C: `tsys`, `src/rinex.c:698-707` and `:477-482`.
+/// The time system of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TimeSystem {
-    /// GPS time. Galileo and QZSS times are kept as they are, as C does (known
-    /// difference: none; C converts only UTC, `src/rinex.c:1170`).
+    /// GPS time. Galileo and QZSS times are kept as they are; only UTC is converted.
     Gps,
     /// GLONASS time (UTC): converted to GPS time.
     Utc,
@@ -725,8 +663,7 @@ enum TimeSystem {
     Navic,
 }
 
-/// The satellite system of a `SYS / # / OBS TYPES` line. C: `strchr(syscodes,buff[0])`,
-/// `src/rinex.c:410`, with `syscodes` "GREJSCI" (`src/rinex.c:137`).
+/// The satellite system of a `SYS / # / OBS TYPES` line, from the letters `GREJSCI`.
 fn system_of_letter(letter: u8) -> Option<System> {
     match letter {
         b'G' | b'R' | b'E' | b'J' | b'S' | b'C' | b'I' => System::from_letter(char::from(letter)),
@@ -735,9 +672,9 @@ fn system_of_letter(letter: u8) -> Option<System> {
 }
 
 /// The columns of a `SYS / # / OBS TYPES` line: a type is a kind letter and a RINEX 3
-/// code. C: `set_index`, `src/rinex.c:1000-1001`. A type with an unknown kind letter or
-/// code gives no data (known difference K8, point 1: C reads a pseudorange for an
-/// unknown letter, and drops a type with an unknown code, `src/rinex.c:914`).
+/// code. A type with an unknown kind letter or code gives no data (known difference K8,
+/// point 1: RTKLIB-EX reads a pseudorange for an unknown letter, and drops a type with an
+/// unknown code).
 fn build_columns_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Option<ObservationType>> {
     names
         .iter()
@@ -792,12 +729,12 @@ impl<R: BufRead> Decoder<R> {
         take_line(&mut self.lines)
     }
 
-    /// True for a RINEX 3 file. C: `ver>2.99`, `src/rinex.c:771`.
+    /// True for a RINEX 3 file.
     fn is_version_3(&self) -> bool {
         self.version >= FIRST_VERSION_3
     }
 
-    /// Reads the header up to `END OF HEADER`. C: `readrnxh`, `src/rinex.c:657`.
+    /// Reads the header up to `END OF HEADER`.
     fn read_header(&mut self) -> Result<(), Error> {
         match self.header_loop() {
             Ok(()) => Ok(()),
@@ -818,8 +755,7 @@ impl<R: BufRead> Decoder<R> {
             } else if label_has(label, "PGM / RUN BY / DATE") || label_has(label, "COMMENT") {
                 // No data of these lines is used.
             } else if !self.version_seen {
-                // C: while the file type is blank, a line is ignored
-                // (`switch (*type)`, `src/rinex.c:720`).
+                // While the file type is blank, a line is ignored.
                 if label_has(label, "END OF HEADER") {
                     return Err(header_error(line.number, "RINEX VERSION / TYPE is missing"));
                 }
@@ -853,9 +789,8 @@ impl<R: BufRead> Decoder<R> {
         }
     }
 
-    /// Makes the code selection of the epochs from the lists now. C: `set_index` at
-    /// each `readrnxobsb` call (`src/rinex.c:1077-1098`). Up to version 2.11 C uses the
-    /// rule of each satellite and there is no selection (`src/rinex.c:850`, `:858-910`).
+    /// Makes the code selection of the epochs from the lists now. Up to version 2.11
+    /// RTKLIB-EX uses the rule of each satellite and there is no selection.
     fn update_selection(&mut self) {
         self.selection = (self.version > OLD_RULE_UP_TO).then(|| {
             let mut selection = CodeSelection::default();
@@ -875,13 +810,13 @@ impl<R: BufRead> Decoder<R> {
         self.update_selection();
     }
 
-    /// The line `RINEX VERSION / TYPE`. C: `readrnxh`, `src/rinex.c:672-712`.
+    /// The line `RINEX VERSION / TYPE`.
     fn apply_version(&mut self, line: &Line) -> Result<(), Fail> {
         let version = parse_version_line_up_to(line, OBSERVATION_FILE_TYPE, LAST_OBS_VERSION)?;
         self.version = version;
         self.version_seen = true;
-        // The system letter sets the default time system (`src/rinex.c:698-710`). C
-        // keeps Galileo and QZSS times as they are, so they are read as GPS time.
+        // The system letter sets the default time system. Galileo and QZSS times are
+        // kept as they are, so they are read as GPS time.
         match system_letter(&line.bytes) {
             b' ' | b'G' | b'S' | b'M' | b'E' | b'J' => self.time_system = TimeSystem::Gps,
             b'R' => self.time_system = TimeSystem::Utc,
@@ -893,8 +828,7 @@ impl<R: BufRead> Decoder<R> {
     }
 
     /// A header line of an observation file, in the header or after epoch flag 3 or
-    /// 4. C: `decode_obsh`, `src/rinex.c:352`. Returns the number of continuation
-    /// lines that the function read.
+    /// 4. Returns the number of continuation lines that the function read.
     fn apply_header_line(&mut self, line: &Line) -> Result<usize, Fail> {
         let label = header_label(&line.bytes);
         if label_has(label, "SYS / # / OBS TYPES") {
@@ -904,7 +838,7 @@ impl<R: BufRead> Decoder<R> {
             return self.apply_types(line);
         }
         if label_has(label, "TIME OF FIRST OBS") {
-            // C: an unknown or blank text keeps the time system (`src/rinex.c:477`).
+            // An unknown or blank text keeps the time system.
             match field(&line.bytes, TIME_SYSTEM_COLUMN, TIME_SYSTEM_WIDTH) {
                 b"GPS" | b"GAL" | b"QZS" => self.time_system = TimeSystem::Gps,
                 b"GLO" => self.time_system = TimeSystem::Utc,
@@ -916,10 +850,9 @@ impl<R: BufRead> Decoder<R> {
         Ok(0)
     }
 
-    /// The line `SYS / # / OBS TYPES` with its continuation lines (RINEX 3). C:
-    /// `decode_obsh`, `src/rinex.c:409-429`. A RINEX 2 file ignores it (C reads it
-    /// too, and a RINEX 2 file has none). A system letter that is not known ignores the
-    /// line, as C does (`src/rinex.c:411-414`).
+    /// The line `SYS / # / OBS TYPES` with its continuation lines (RINEX 3). A RINEX 2 file
+    /// ignores it (RTKLIB-EX reads it too, and a RINEX 2 file has none). A system letter
+    /// that is not known ignores the line.
     fn apply_system_types(&mut self, line: &Line) -> Result<usize, Fail> {
         if !self.is_version_3() {
             return Ok(0);
@@ -931,7 +864,7 @@ impl<R: BufRead> Decoder<R> {
         let Some(system) = system_of_letter(letter) else {
             return Ok(0);
         };
-        // C: a blank or non-positive count gives an empty list (`src/rinex.c:416-424`).
+        // A blank or non-positive count gives an empty list.
         let count = parse_number(field(
             &line.bytes,
             SYSTEM_TYPES_COUNT_COLUMN,
@@ -967,7 +900,7 @@ impl<R: BufRead> Decoder<R> {
             }
             column += SYSTEM_TYPE_STEP;
         }
-        // BeiDou of version 3.02: band 1 is band 2 (`src/rinex.c:426-429`).
+        // BeiDou of version 3.02: band 1 is band 2.
         if system == System::BeiDou
             && (self.version - BEIDOU_B1_VERSION).abs() < BEIDOU_B1_TOLERANCE
         {
@@ -990,12 +923,10 @@ impl<R: BufRead> Decoder<R> {
         Ok(extra_lines)
     }
 
-    /// The line `# / TYPES OF OBSERV` with its continuation lines. C: `decode_obsh`,
-    /// `src/rinex.c:452-475`.
+    /// The line `# / TYPES OF OBSERV` with its continuation lines.
     fn apply_types(&mut self, line: &Line) -> Result<usize, Fail> {
         if self.is_version_3() {
-            // C reads the count, but converts no type for a RINEX 3 file
-            // (`ver<=2.99`, `src/rinex.c:460`).
+            // RTKLIB-EX reads the count, but converts no type for a RINEX 3 file.
             return Ok(0);
         }
         let count = parse_number(field(&line.bytes, TYPES_COUNT_COLUMN, TYPES_COUNT_WIDTH))
@@ -1040,8 +971,8 @@ impl<R: BufRead> Decoder<R> {
             .iter()
             .map(|system| (*system, build_columns(self.version, *system, &self.names)))
             .collect();
-        // C converts no RINEX 2 name of NavIC (`src/rinex.c:462-468`): its columns are
-        // all unknown, so its values count as unread.
+        // RTKLIB-EX converts no RINEX 2 name of NavIC: its columns are all unknown, so its
+        // values count as unread.
         self.columns
             .push((System::Navic, vec![None; self.names.len()]));
         Ok(extra_lines)
@@ -1052,7 +983,7 @@ impl<R: BufRead> Decoder<R> {
         while let Some(line) = self.lines.next_line()? {
             match self.read_epoch(&line) {
                 Ok(()) => {}
-                // A file that ends inside an epoch: C drops that epoch.
+                // A file that ends inside an epoch: that epoch is dropped.
                 Err(Fail::Eof) => break,
                 Err(Fail::Error(error)) => return Err(error),
             }
@@ -1060,8 +991,7 @@ impl<R: BufRead> Decoder<R> {
         Ok(())
     }
 
-    /// One epoch record. C: `decode_obsepoch`, `src/rinex.c:735`, and the loop of
-    /// `readrnxobsb`, `src/rinex.c:1101-1126`.
+    /// One epoch record.
     fn read_epoch(&mut self, head: &Line) -> Result<(), Fail> {
         let version_3 = self.is_version_3();
         let flag_column = if version_3 {
@@ -1078,7 +1008,7 @@ impl<R: BufRead> Decoder<R> {
             .map_err(|()| record_error(head.number, "epoch flag does not parse"))?;
         let count = parse_number(field(&head.bytes, count_column, COUNT_WIDTH))
             .map_err(|_| record_error(head.number, "satellite count does not parse"))?;
-        // C: a count of 0 or less skips the line (`src/rinex.c:752`, `:779`).
+        // A count of 0 or less skips the line.
         let Some(count) = count.filter(|count| *count >= MIN_COUNT) else {
             return Ok(());
         };
@@ -1105,7 +1035,7 @@ impl<R: BufRead> Decoder<R> {
             (time, self.read_records_2(head, count, keep)?)
         };
         if keep && !records.is_empty() {
-            // C: only UTC is converted (`src/rinex.c:1170`).
+            // Only UTC is converted.
             let time = if self.time_system == TimeSystem::Utc {
                 time.utc_to_gps()
             } else {
@@ -1169,7 +1099,7 @@ impl<R: BufRead> Decoder<R> {
     }
 
     /// The satellite records of a RINEX 3 epoch: one line each, with the satellite id
-    /// in the first three columns. C: `decode_obsdata`, `src/rinex.c:805-838`.
+    /// in the first three columns.
     fn read_records_3(&mut self, count: usize, keep: bool) -> Result<Vec<SatObs>, Fail> {
         let mut records = Vec::new();
         for _ in 0..count {
@@ -1218,8 +1148,8 @@ impl<R: BufRead> Decoder<R> {
         Ok(())
     }
 
-    /// Sorts the epochs and their satellites. C: `sortobs` (`src/rtkcmn.c:3110`) sorts
-    /// the records and drops a later record of the same satellite and time.
+    /// Sorts the epochs and their satellites, and drops a later record of the same
+    /// satellite and time.
     fn finish(self) -> RinexObs {
         let mut epochs = self.epochs;
         // A difference of times that has no order (NaN) counts as equal; the sort
