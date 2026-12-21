@@ -40,8 +40,8 @@
 //!   the time mark line and in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`;
 //!   RTKLIB-EX prints `60.0000000` (known difference KD-TX1 of
 //!   [`Time::to_calendar_for_text`]).
-//! * K4: [`Time::to_calendar`] floors, RTKLIB-EX divides toward zero; differ only before
-//!   1970.
+//! * K4: [`Time::to_calendar`] floors, RTKLIB-EX divides toward zero; differ
+//!   only before 1970.
 
 use core::fmt::Write;
 

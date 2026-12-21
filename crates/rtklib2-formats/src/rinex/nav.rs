@@ -370,8 +370,8 @@ enum Decoded {
 /// - D9: a RINEX 4 file and a version in the gap between 2.99 and 3.00 give an error (see
 ///   "Header").
 /// - D11: see [`Navigation::new`]. On the mixed RINEX 3.04 file of one day in
-///   `testdata/rinex` of the repository RTKLIB-EX keeps 3010 Kepler records and this reader
-///   3002.
+///   `testdata/rinex` of the repository RTKLIB-EX keeps 3010 Kepler records and this
+///   reader 3002.
 /// - K5: the satellite id of a record is read with [`Satellite`]'s `FromStr`, which is
 ///   stricter than the id reader of RTKLIB-EX: an id with a sign or with text after the
 ///   number is not a satellite here, and the record is read over; RTKLIB-EX reads such an

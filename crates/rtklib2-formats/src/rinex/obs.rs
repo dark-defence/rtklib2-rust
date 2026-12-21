@@ -232,8 +232,7 @@ pub struct RinexObs {
 /// [`RinexObs::skipped_records`]. This is the case for `C56` (the BeiDou numbers are 1 to
 /// 50), `C57` or `R28`. The next record is read as usual. A record of a system without a
 /// type list in the header stays and has no signal. NavIC records are kept: the choice
-/// of systems belongs to the user of the data, as the `-sys` option of `rnx2rtkp` does it
-/// after the reader. A file that ends inside an epoch gives the epochs before it; the
+/// of systems belongs to the user of the data, who makes it after the reader. A file that ends inside an epoch gives the epochs before it; the
 /// last, incomplete epoch is dropped.
 ///
 /// A type that the reader does not know gives no error and moves no column: its values
@@ -837,8 +836,8 @@ impl<R: BufRead> Decoder<R> {
         Ok(())
     }
 
-    /// A header line of an observation file, in the header or after epoch flag 3 or
-    /// 4. Returns the number of continuation lines that the function read.
+    /// A header line of an observation file, in the header or after epoch flag 3 or 4.
+    /// Returns the number of continuation lines that the function read.
     fn apply_header_line(&mut self, line: &Line) -> Result<usize, Fail> {
         let label = header_label(&line.bytes);
         if label_has(label, "SYS / # / OBS TYPES") {
