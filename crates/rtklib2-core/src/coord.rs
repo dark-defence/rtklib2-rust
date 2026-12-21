@@ -3,6 +3,7 @@
 //! Coordinate transforms: ECEF, geodetic (WGS84) and local east-north-up.
 //!
 //! Positions and vectors have distinct types. Matrices stay row-major `[[f64; 3]; 3]`.
+//! Covariance entries use squared vector units. Rotation keeps those units.
 //! Floating-point operations keep C order, so results agree with the
 //! C library to the last bit where the platform math library agrees.
 //!

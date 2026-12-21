@@ -40,6 +40,83 @@
 //! * `relative`: one epoch (C `rtkpos` and `relpos`) with the solution that C keeps between
 //!   the epochs.
 //!
+//! # Single and Float from measurements
+//!
+//! Made-up circular GPS orbits at GPST week 2300, second 0. Input ranges were calculated from
+//! circular orbit geometry with light travel and first-order Earth rotation, a 120 m receiver
+//! clock and a simple 3/sin(elevation) m atmosphere, using ECEF +X as local up for both
+//! receivers. Base and rover antenna positions share one ECEF frame, at [6378137, 0, 0] and
+//! [6378137, 10, 5] m. This example shows API use. Position accuracy needs separate
+//! validation. Phases use GPS L1 cycles with made-up constant ambiguities. Both solvers use
+//! public constructors.
+//!
+//! ```
+//! use rtklib2_core::coord::EcefPosition;
+//! use rtklib2_core::ephemeris::{Ephemeris, GroupDelay, Navigation};
+//! use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
+//! use rtklib2_core::rtk::{DoubleDifferencePass, ResidualKind, Rtk, RtkOptions};
+//! use rtklib2_core::sat::{Satellite, System};
+//! use rtklib2_core::signal::Code;
+//! use rtklib2_core::spp::{SolutionStatus, Spp, SppOptions};
+//! use rtklib2_core::time::Time;
+//!
+//! let time = Time::from_gps_week(2300, 0.0)?;
+//! // Ascending node (rad), mean anomaly (rad), base range (m), rover range (m).
+//! let inputs = [
+//!     (0.0, -1.0, 23729004.071619, 23729013.123425),
+//!     (0.0, 1.0, 23728865.363996, 23728856.312326),
+//!     (-0.9, -0.5, 25100746.988286, 25100758.100586),
+//!     (-0.9, 0.5, 22193453.682535, 22193457.568590),
+//!     (0.9, -0.5, 22193441.582558, 22193437.696777),
+//!     (0.9, 0.5, 25100636.637409, 25100625.525183),
+//!     (0.0, 0.0, 20181986.000304, 20181986.000431),
+//!     (0.5, 0.0, 21184611.715012, 21184605.704349),
+//! ];
+//! let mut records = Vec::new();
+//! let mut base = ObsEpoch { time, satellites: Vec::new(), code_selection: None };
+//! let mut rover = base.clone();
+//! let wavelength = 299_792_458.0 / 1_575_420_000.0; // GPS L1, m/cycle
+//! for (index, (node, anomaly, base_range, rover_range)) in inputs.into_iter().enumerate() {
+//!     let satellite = Satellite::new(System::Gps, (index + 1) as u8)?;
+//!     records.push(Ephemeris {
+//!         satellite, iode: 1, iodc: 1, sva: 0, svh: 0, week: 2300, code: 0, flag: 0,
+//!         toe: time, toc: time, ttr: time, a: 26_560_000.0, e: 0.0, i0: 1.0,
+//!         omg0: node, omg: 0.0, m0: anomaly, deln: 0.0, omgd: 0.0, idot: 0.0,
+//!         crc: 0.0, crs: 0.0, cuc: 0.0, cus: 0.0, cic: 0.0, cis: 0.0,
+//!         toes: 0.0, fit: 0.0, f0: 0.0, f1: 0.0, f2: 0.0,
+//!         group_delay: GroupDelay::Tgd(0.0),
+//!     });
+//!     for (epoch, range) in [(&mut base, base_range), (&mut rover, rover_range)] {
+//!         epoch.satellites.push(SatObs { satellite, signals: vec![SignalObs {
+//!             source_slot: None, code: Code::L1C, pseudorange: Some(range),
+//!             phase: Some(range / wavelength + 100.0 + index as f64),
+//!             doppler: None, snr: Some(45.0), lli: 0,
+//!         }] });
+//!     }
+//! }
+//! let nav = Navigation::new(records, None);
+//! let single = Spp::new(SppOptions::default()).solve(&rover, &nav)?;
+//! assert_eq!(single.status, SolutionStatus::Single);
+//! assert!(single.position.as_array().iter().all(|v| v.is_finite()));
+//!
+//! let mut options = RtkOptions::default();
+//! options.frequencies = 1; // One L1 signal; keep default masks and residual limits.
+//! assert!(!options.output_single);
+//! let mut rtk = Rtk::new(options)?;
+//! let base_position = EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]);
+//! let relative = rtk.solve(&rover, &base, &base_position, &nav)?;
+//! assert_eq!(relative.status, SolutionStatus::Float);
+//! assert_eq!(relative.age, Some(0.0));
+//! assert!(relative.position.as_array().iter().all(|v| v.is_finite()));
+//! for kind in [ResidualKind::Phase, ResidualKind::Code] {
+//!     assert!(rtk.double_differences().iter().any(|row|
+//!         matches!(row.pass, DoubleDifferencePass::Iteration(_)) && row.kind == kind));
+//!     assert!(rtk.double_differences().iter().any(|row|
+//!         row.pass == DoubleDifferencePass::PostFit && row.kind == kind));
+//! }
+//! # Ok::<(), rtklib2_core::Error>(())
+//! ```
+//!
 //! # Memory
 //!
 //! The store keeps only the states in use, with a dense covariance of these states; C keeps
@@ -103,9 +180,10 @@
 //! frequency, `filter` (`src/rtkcmn.c:1479-1503`) and the copy of `src/rtkpos.c:2124-2125`
 //! store NaN states, C prints a solution line with NaN values, and `pntpos` of the next epoch
 //! starts from that position (`src/pntpos.c:413`) and fails. On data where every value is
-//! finite the results are those of C. A refused value can also be one that C does not keep,
-//! for example a Doppler: C `estvel` then gives no velocity (`src/pntpos.c:608-630`) and the
-//! slip test by Doppler skips it (`src/rtkpos.c:780`, `796`), so C writes its usual solution line.
+//! finite this guard adds no difference. The other known differences below still apply.
+//! A refused value can also be one that C does not keep. For example, C `estvel` gives
+//! no velocity for a nonfinite Doppler (`src/pntpos.c:608-630`), and the Doppler slip
+//! test skips it (`src/rtkpos.c:780`, `796`). C can then write its usual solution line.
 //!
 //! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
 //! keeps the last two base epochs that it got and interpolates between the current one and the

@@ -80,6 +80,7 @@ pub fn azimuth_elevation(pos: &Geodetic, e: &EcefVector) -> (f64, f64) {
 }
 
 /// Dilution of precision values of a set of satellites, from [`dops`].
+/// All values are dimensionless.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dops {
     /// Geometric DOP.

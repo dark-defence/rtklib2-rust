@@ -380,6 +380,9 @@ impl TryFrom<[f64; 6]> for CalendarFields {
 /// `1e-17`, but the second time minus the first is `0.0`. Code that follows a C test
 /// of `timediff` against 0 or a tolerance uses the difference, not the comparison.
 ///
+/// Representation stores no time-scale tag. Calendar and parts constructors retain the
+/// caller's scale. Convert UTC or BDT explicitly before a positioning call.
+///
 /// There is no "no time" value: use `Option<Time>`.
 ///
 /// ```

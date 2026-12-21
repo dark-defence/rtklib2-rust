@@ -8,6 +8,9 @@ use crate::time::Time;
 use alloc::vec::Vec;
 
 /// The status of a solution. C: `SOLQ_FIX` and the next ones, `src/rtklib.h:408-414`.
+/// [`Spp`](crate::spp::Spp) produces `Single`. [`Rtk`](crate::rtk::Rtk) produces
+/// `Float`, `Dgps` or, with its fallback option, `Single`. Other codes can be stored
+/// by callers. Engine support stays limited to the cases above.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SolutionStatus {

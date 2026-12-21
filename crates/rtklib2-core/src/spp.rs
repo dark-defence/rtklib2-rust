@@ -7,6 +7,7 @@
 //! frequency pseudorange, the broadcast ionosphere model, the Saastamoinen troposphere model
 //! and the broadcast ephemeris. Which systems are used is the option [`SppOptions::systems`].
 //! The SNR mask and code bias files are not ported.
+//! Explicit SBAS selection uses type 9 satellite positions, without SBAS corrections.
 //!
 //! The states are the receiver position and clock values in m. C estimates nine states: the
 //! position, the clock of GPS and SBAS, and one clock offset for each of GLONASS, Galileo,
@@ -37,6 +38,7 @@
 //! difference over 1 ms, see [`Spp::solve`]) and D5 (no velocity where C prints 0, see
 //! [`Solution::velocity`]).
 //! The other differences are named at the items: [`Spp::solve`] and [`dops`].
+//! A successful Single and Float walkthrough is in [`crate::rtk`].
 //!
 //! NavIC follows the rules of the C functions `prange`, `varerr` and `satexclude`. The
 //! checks against the output of the C program have no NavIC satellite: the stored runs leave
