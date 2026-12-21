@@ -909,12 +909,12 @@ fn time_of_ephemeris_of_1020_uses_utc_of_the_decoder() {
 }
 
 /// The health and the status flags of 1020 take the bits of the fields, and `tk` hours
-/// of 16 or more have no sign. Frame B: `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give the
-/// health 6; `M` 1 from its own field (KD-RE6), `P4` 0, `P3` 1, `P2` 0, `P1` 1 and `P` 0
-/// give the flags 164; `tk` 16:46:00 of Moscow time is 49560 s of the UTC day, GPS time
-/// of week 86400 + 49560 + 18 = 135978 s. Frame C: `Bn` 1 alone gives the health 1; `M`
-/// 0, `P4` 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk` 6:46:00 gives
-/// 99978 s.
+/// of 16 or more have no sign. The first frame: `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give
+/// the health 6; `M` 1 from its own field (KD-RE6), `P4` 0, `P3` 1, `P2` 0, `P1` 1 and
+/// `P` 0 give the flags 164; `tk` 16:46:00 of Moscow time is 49560 s of the UTC day, GPS
+/// time of week 86400 + 49560 + 18 = 135978 s. The second frame: `Bn` 1 alone gives the
+/// health 1; `M` 0, `P4` 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk`
+/// 6:46:00 gives 99978 s.
 #[test]
 fn health_and_flags_of_1020_take_their_c_bits() {
     let mut b = fields_1020(8, 27, 0);
