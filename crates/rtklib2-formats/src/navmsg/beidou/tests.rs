@@ -516,7 +516,8 @@ fn assert_d2(eph: &Ephemeris, raw: &D2Raw, prn: u8) {
     assert_eq!(eph.cuc, scaled(raw.cuc, -31));
     assert_eq!(eph.m0, semicircles(raw.m0, -31));
     assert_eq!(eph.cus, scaled(raw.cus, -31));
-    // KB2: `e` is unsigned although RTKLIB-EX reads the high part signed.
+    // KB2 of `crate::navmsg::beidou`: `e` is unsigned although RTKLIB-EX reads the high
+    // part signed.
     assert_eq!(eph.e, scaled(raw.e, -33));
     assert_eq!(eph.cic, scaled(raw.cic, -31));
     assert_eq!(eph.cis, scaled(raw.cis, -31));
