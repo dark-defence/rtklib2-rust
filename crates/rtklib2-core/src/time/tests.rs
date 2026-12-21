@@ -798,9 +798,9 @@ fn format_fraction_one_rolls_over() {
 
 /// Known difference KD-TX1 of the documentation of `Time::to_calendar_for_text`: a
 /// second that prints as 60 goes to the next minute in `format`. By hand; no result of
-/// RTKLIB-EX; expected values follow the rule of rtklib2. It carries only when `1.0 -
-/// frac` is below half a unit of the last decimal, so it prints 60 for the first four
-/// cases. Cases below the edge keep the text of RTKLIB-EX.
+/// RTKLIB-EX; expected values follow the rule of rtklib2. RTKLIB-EX carries only when
+/// `1.0 - frac` is below half a unit of the last decimal, so it prints 60 for the first
+/// four cases. Cases below the edge keep the text of RTKLIB-EX.
 #[test]
 fn format_carries_a_second_that_prints_as_60() {
     let s59 = cal([2026.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
