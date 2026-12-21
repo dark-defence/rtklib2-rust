@@ -97,10 +97,10 @@ pub const CONTROL_MARK: [u8; 2] = *b"FZ";
 ///
 /// * byte 0: chunk size of `rtcm3_stream` and `ubx_stream`: the value modulo
 ///   64, plus 1;
-/// * byte 1: flags, bit 0 the lowest. RTCM 3 targets (the options of C,
-///   `src/rtcm.c:219-229`): bit 0 `-EPHALL`, bit 1 `-GALINAV`, bit 2
-///   `-GALFNAV`, bit 3 `-INVPRR`, bit 4 `-STA=` with bytes 2 and 3, bit 5 no
-///   start time, bit 6 one chosen code from bytes 4 to 6. `convbin`: bit 0
+/// * byte 1: flags, bit 0 the lowest. RTCM 3 targets (the options of RTKLIB-EX): bit 0
+///   `-EPHALL`, bit 1 `-GALINAV`, bit 2 `-GALFNAV`, bit 3 `-INVPRR`, bit 4
+///   `-STA=` with bytes 2 and 3, bit 5 no start time, bit 6 one chosen code
+///   from bytes 4 to 6. `convbin`: bit 0
 ///   RINEX 2.11 (else 3.04), bit 1 receiver option `-MULTICODE`, bit 2 sorted
 ///   satellites, bit 3 ionosphere in the navigation header, bit 4 half-cycle
 ///   correction (`-halfc`);
@@ -174,13 +174,12 @@ const CONVBIN_HALF_CYCLE: u8 = 1 << 4;
 /// RINEX version of `convbin -v 2.11`.
 const RINEX_2_VERSION: u16 = 211;
 
-/// The receiver option that keeps every code of a band (C
-/// `src/rcv/ublox.c:432-433`).
+/// The receiver option of RTKLIB-EX that keeps every code of a band.
 const MULTICODE_OPTION: &str = "-MULTICODE";
 
-/// The navigation outputs of `convbin` with no output names: one of each kind
-/// (C `app/consapp/convbin/convbin.c:211-294`). Version 3 writes every record to
-/// `Mixed`; version 2 writes the records of each system to its own kind.
+/// The navigation outputs of `convbin` with no output names: one of each kind.
+/// Version 3 writes every record to `Mixed`; version 2 writes the records of each
+/// system to its own kind.
 const NAV_KINDS: [NavFileKind; 7] = [
     NavFileKind::Mixed,
     NavFileKind::Glonass,
@@ -213,7 +212,7 @@ const RTCM_START_WEEK: i32 = 1710;
 const CHUNK_SIZES: usize = 64;
 
 /// A payload of a packed RTCM 3 frame is shorter than this number of bytes: the
-/// frame header holds the payload length in 10 bits (C `src/rtcm.c:291`).
+/// frame header holds the payload length in 10 bits.
 const RTCM_PAYLOAD_LIMIT: usize = 1024;
 
 /// Number of UBX message types that the library decodes.

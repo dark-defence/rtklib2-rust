@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn satellite_label_uses_the_library_id_or_the_raw_ids() {
-        // `G05`: the C satellite id of GPS PRN 5 (RTKLIB `satno2id`).
+        // `G05`: the satellite id of GPS PRN 5, as RTKLIB-EX writes it.
         let gps5 = Satellite::new(System::Gps, 5).unwrap();
         assert_eq!(satellite_label(Some(gps5), 0, 5), "G05");
         assert_eq!(satellite_label(None, 4, 9), "?4/9");

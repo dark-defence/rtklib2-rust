@@ -36,7 +36,7 @@ fn workspace() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Width of program text: `%-20.20s` (`src/rinex.c:2301`).
+/// Width of program text: 20 characters, as the header of the stored C files has it.
 const PROGRAM_WIDTH: usize = 20;
 
 /// Checks program text and run-date form, then swaps only program text for C text.
