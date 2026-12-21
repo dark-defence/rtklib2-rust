@@ -165,6 +165,11 @@ fn station_option_groups_equal_c() {
     }
 }
 
+/// Rule of the comparison helper `public_rtcm_obs_file_difference`, no result of
+/// RTKLIB-EX: a position that comes straight from a 1005 message is compared exactly, so
+/// a change of one printed step (4 decimals) or of the field layout in any of the 3
+/// values is found. Source: the stored files of "Converter RTCM input, time reference
+/// and station events" in `commands.txt`, changed by the test.
 #[test]
 fn direct_station_comparison_rejects_printed_steps() {
     let mut differences = Vec::new();
@@ -236,6 +241,10 @@ fn direct_station_comparison_rejects_printed_steps() {
     );
 }
 
+/// Rule of the comparison helpers `header_difference` and `obs_file_difference`, no
+/// result of RTKLIB-EX: a triplet of zeros, which RTKLIB-EX keeps after a failed single
+/// point solution, is compared exactly on every host; a change of one printed step is
+/// found. Source: the stored files named in the test (public and made-up changes).
 #[test]
 fn retained_zero_positions_compare_exactly() {
     type Compare = fn(&str, &str) -> Option<(usize, &'static str)>;
@@ -291,6 +300,11 @@ fn retained_zero_positions_compare_exactly() {
     );
 }
 
+/// Rule of the comparison helper `public_rtcm_obs_file_difference`, no result of
+/// RTKLIB-EX: a position that comes from a single point solution may differ by one
+/// printed step (4 decimals) off the host of the stored output or in a debug build
+/// (the math library differs in the last bits), and exactly on that host in a release
+/// build. Made-up changes of one stored file of the public input.
 #[test]
 fn public_rtcm_spp_comparison_keeps_bound() {
     // One printed unit of the position field (4 decimals).
@@ -451,6 +465,13 @@ fn channel_sources_equal_c() {
     }
 }
 
+/// Known difference KD-C1 of `rtklib2_formats::convert::write`: with channel 0 given for
+/// the GLONASS slots 1 to 9, RTKLIB-EX rewrites a shorter header at close and leaves 81
+/// stale bytes (a second `END OF HEADER` line) before the observations
+/// (`testglo_header_shrink_raw_304.obs`); the library writes one clean header and equals
+/// the control run `testglo_header_shrink_control_304.obs`. The test also checks that the
+/// two C bodies differ only by that span. Source: the files named, section "Converter
+/// RTCM input, time reference and station events" of `commands.txt`.
 #[test]
 fn header_rewrite_difference_is_bounded() {
     let input = convbin::FileInput {
@@ -580,6 +601,11 @@ fn input_call_boundaries_equal_c() {
     }
 }
 
+/// Known difference KD-CS1 of `rtklib2_formats::convert::scan`: RTKLIB-EX skips an input
+/// that it cannot open; the library gives `Error::Io`. The error with no reference,
+/// start or end time is the documented rule of `ConvertOptions::rtcm_time`: the library
+/// reads no file time, so the scan stops before it opens an input. Expected values follow
+/// the rule of rtklib2; they have no result of RTKLIB-EX.
 #[test]
 fn missing_reference_is_rejected_before_input_open() {
     use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions};
@@ -613,6 +639,8 @@ fn missing_reference_is_rejected_before_input_open() {
     assert_eq!(input.0.get(), 1);
 }
 
+/// Rule of the test helper `parse_rtcm_case_bodies`, no result of RTKLIB-EX: the stored
+/// pack of case bodies is read only when its sizes and keys are exact. Made-up packs.
 #[test]
 fn stored_body_pack_has_checked_bounds_and_unique_keys() {
     let key = "a".repeat(64);
@@ -631,6 +659,10 @@ fn stored_body_pack_has_checked_bounds_and_unique_keys() {
     }
 }
 
+/// Rule of the stored inventory, no result of RTKLIB-EX: every artifact of the table of
+/// the converter RTCM cases (46 rows) is present with its size or absent with zero
+/// values. Source: the table `convert_rtcm3_manifest.tsv` under `testdata/reference`
+/// and "Converter RTCM input, time reference and station events" in `commands.txt`.
 #[test]
 fn canonical_rtcm_inventory_keeps_present_and_absent_artifacts() {
     let rows = convbin::rtcm_case_rows("convert_rtcm3_manifest.tsv");

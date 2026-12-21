@@ -42,12 +42,13 @@
 //!
 //! Run 1 of the local data set uses none of these, so the file has no such record or change:
 //!
-//! * the phase shift `dL`: convbin never sets the phase shift, so every shift is 0;
+//! * the phase shift of a signal: convbin never sets the phase shift, so every shift is 0;
 //! * `-sortsats` and `-halfc`: both are off, and run 1 does not give them;
 //! * the station event and its slips: the local station number of the conversion pass
 //!   starts at -1, so the test of the station number is true at the first epoch, where it
 //!   only sets the number to 0 (for receiver data). C writes no event and sets no slip
-//!   there only because the number is not below 0 at that test. Later the number stays 0,
+//!   there only because the event needs a number of 0 or more, and the number is still -1 at
+//!   that test. Later the number stays 0,
 //!   so it never changes.
 //!
 //! The time mark records need an event flag of 5, which only a UBX-TIM-TM2 frame gives.
@@ -114,7 +115,7 @@ pub const NEXOBS: usize = 3;
 /// observation record of C.
 pub const SLOTS: usize = NFREQ + NEXOBS;
 
-/// The slot rule uses slots `NFREQ` and `NFREQ+1` for the extra codes, so it needs 2 extra
+/// The UBX slot rule uses slots `NFREQ` and `NFREQ+1` for the extra codes, so it needs 2 extra
 /// slots; with `NEXOBS` below 2 the port would be wrong.
 const _: () = assert!(NEXOBS >= 2);
 
@@ -135,10 +136,12 @@ pub const LLI_MASK: u8 = 0x07;
 /// 211.
 pub const RINEX_VERSION: u32 = 211;
 
-/// The highest version number that the slot rule treats as version 2 (RTKLIB-EX value).
+/// The highest version number that the header type rule `rinex2_slot` treats as version 2
+/// (RTKLIB-EX value).
 const VERSION_2_LAST: u32 = 299;
 
-/// The first version number of the RINEX 2.12 rules of the slot rule (RTKLIB-EX value).
+/// The first version number of the RINEX 2.12 rules of the header type rule `rinex2_slot`
+/// (RTKLIB-EX value).
 const VERSION_2_12: u32 = 212;
 
 /// The factor of the number rule for a printed value: `|x - p| <= 0.51 u`, where `u` is
@@ -246,10 +249,12 @@ pub fn decode_ubx_log(bytes: &[u8]) -> UbxLog {
     decode_ubx_log_with_state(bytes).0
 }
 
-/// The bits of `flags` of NAV-SOL that give a time: 0x0C (RTKLIB-EX value).
+/// The bits of `flags` of NAV-SOL that give a time when both are set: 0x0C (RTKLIB-EX
+/// value).
 const NAV_SOL_TIME_MASK: u8 = 0x0C;
 
-/// The bits of `valid` of NAV-TIMEGPS that give a time: 0x03 (RTKLIB-EX value).
+/// The bits of `valid` of NAV-TIMEGPS that give a time when both are set: 0x03 (RTKLIB-EX
+/// value).
 const NAV_TIMEGPS_TIME_MASK: u8 = 0x03;
 
 /// The time of a NAV-SOL or NAV-TIMEGPS frame whose flags pass the test of C: the GPS
@@ -344,16 +349,16 @@ pub fn decode_ubx_log_with_state(bytes: &[u8]) -> (UbxLog, SfrbxDecoder) {
     (log, sfrbx_decoder)
 }
 
-/// The `gnssId` of Galileo: 2 (UBX interface description).
+/// The GNSS id of Galileo: 2 (UBX interface description).
 const GNSS_ID_GALILEO: u8 = 2;
 
-/// The `gnssId` of BeiDou: 3 (UBX interface description).
+/// The GNSS id of BeiDou: 3 (UBX interface description).
 const GNSS_ID_BEIDOU: u8 = 3;
 
-/// The `sigId` of Galileo E5a (F/NAV): 3 (UBX interface description).
+/// The signal id of Galileo E5a (F/NAV): 3 (UBX interface description).
 const SIG_ID_GALILEO_E5A: u8 = 3;
 
-/// The `sigId` of BeiDou B1C and B2a, which C does not decode: 6 and 8 (RTKLIB-EX value).
+/// The signal id of BeiDou B1C and B2a, which C does not decode: 6 and 8 (RTKLIB-EX value).
 const SIG_ID_BEIDOU_B1C: u8 = 6;
 const SIG_ID_BEIDOU_B2A: u8 = 8;
 
@@ -442,7 +447,7 @@ pub fn sfrbx_premises(bytes: &[u8]) -> SfrbxPremises {
 // The slots of a satellite
 // ---------------------------------------------------------------------------------
 
-/// The C slot of a decoded signal: the slot rule of RTKLIB-EX, with
+/// The C slot of a decoded signal: the UBX slot rule of RTKLIB-EX, with
 /// `Code::frequency_index` as the frequency index of a code. `None` is C -1 (the signal
 /// is dropped). Do not call or copy `sig_idx` of `rawx.rs`: this function is the oracle
 /// of the test, so the two implementations of one rule are on purpose.
@@ -644,7 +649,7 @@ fn written_epochs_where(
             continue; // step 2
         }
         last_time = Some(epoch.time);
-        // Step 3, the flags are set.
+        // Step 3, the slip flags are saved.
         for sat in &satellites {
             for (slot, signal) in sat.slots.iter().enumerate() {
                 if signal.as_ref().is_some_and(|s| s.lli & LLI_SLIP != 0) {
@@ -652,7 +657,7 @@ fn written_epochs_where(
                 }
             }
         }
-        // Step 3, the flags are restored.
+        // Step 3, the saved slip flags are restored.
         for sat in &mut satellites {
             for (slot, signal) in sat.slots.iter_mut().enumerate() {
                 let Some(signal) = signal else { continue };
@@ -1350,8 +1355,8 @@ pub fn parse_nav_value(token: &str) -> Option<NavValue> {
 /// `|value| < 1e-99`, else `floor(log10(|value|)+1)`. The digits are `|value| / 10^(e-n)`
 /// with 0 decimals and at least `n` digits; when they round up to 10^n the text has `n+1`
 /// digits. The text is a blank, the sign (`-` or a blank), `.`, the digits, `D` and `e`
-/// with a sign and 2 digits. `powf` and `{:.0}` round an exact half to even in a tie that
-/// no test uses.
+/// with a sign and 2 digits. `powf` gives the power as RTKLIB-EX computes it, and `{:.0}`
+/// rounds an exact half to even as the print of RTKLIB-EX does; no test uses such a tie.
 pub fn c_nav_text(value: f64, n: i32) -> String {
     let magnitude = value.abs();
     let e = if magnitude < NAV_ZERO_BELOW {
@@ -1390,8 +1395,8 @@ pub fn bdt_ttr_value(ttr: Time, week: i32) -> f64 {
     ttr_value(ttr - BDT_BEHIND_GPS_S, week + BDT_ORIGIN_GPS_WEEK)
 }
 
-/// The `fit` of a QZSS record as the 3.04 file prints it: 1 when `fit` is above 2, else
-/// 0.
+/// The `fit` of a QZSS record as RTKLIB-EX prints it in a 3.04 file: 1 when `fit` is
+/// above 2, else 0.
 pub fn qzss_fit_value(fit: f64) -> f64 {
     if fit > QZSS_FIT_PRINT_ABOVE_H {
         1.0
@@ -1449,7 +1454,7 @@ pub fn nav_value_matches(x: f64, p: &NavValue, digits: i32) -> bool {
 }
 
 /// Whether the run is a release build on the host of the stored output: the written text
-/// must equal the C text byte for byte. Off that host the exception for the last bits of
+/// must equal the C text byte for byte. Off that host or in a debug build the exception for the last bits of
 /// the math library holds: values within one print step.
 pub const EXACT: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
@@ -1952,7 +1957,7 @@ pub struct GnavText {
     /// The whole records of 4 lines. `RecordText::toc` holds the time of ephemeris in
     /// UTC, `prn` the slot, `values` the 15 values in the order of template (g): `-taun`,
     /// `gamn`, `tof`; position, velocity and acceleration of x and `svh & 1`; the same of
-    /// y and `frq`; the same of z and `age`.
+    /// y and the frequency number (`channel`); the same of z and `age`.
     pub records: Vec<RecordText>,
     /// The body lines after the whole records: the number of body lines modulo 4.
     pub lines_left: usize,
@@ -2693,8 +2698,8 @@ pub fn compare_spp_run(
     Ok(())
 }
 
-/// The options of the local SPP runs: the defaults of the library, which are the defaults
-/// of `rnx2rtkp`, with the system GPS only. RAIM is not set: run 3 used no RAIM (the
+/// The options of the local SPP runs: the defaults of the library, which are the processing
+/// defaults of RTKLIB-EX, with the system GPS only. RAIM is not set: run 3 used no RAIM (the
 /// default is off). The one owner for `run_gps_spp` of `ubx_reference.rs` and for the live
 /// session test.
 pub fn gps_options() -> SppOptions {
@@ -2726,7 +2731,7 @@ pub const RUN_5_SYSTEMS: [System; 5] = [
 ];
 
 /// The options of an SPP run with `systems` (`-sys`): the defaults of the library, which
-/// are the defaults of `rnx2rtkp`, with `systems` set. RAIM is off.
+/// are the processing defaults of RTKLIB-EX, with `systems` set. RAIM is off.
 pub fn options_of(systems: &[System]) -> SppOptions {
     let mut options = SppOptions::default();
     options.systems = systems.to_vec();
@@ -2772,8 +2777,9 @@ const GLONASS_SVH_EXTENSION_SHIFT: u32 = 1;
 /// The GLONASS health that a navigation file of version `rnxver` keeps and that the C
 /// reader gives back. Below 3.05 (2.11, 3.04) only `svh & 1`. From 3.05 also bits 1 to 3
 /// (`(svh >> 1) & 7`, put back with a shift left by one), so `svh & 15`. The receiver
-/// decoder sets `svh = (ln << 3) | Bn`, so bit 3 (`ln`) is lost only in a file below
-/// 3.05. This is the one owner of the rule for the tests of every file version.
+/// decoder sets the health as the flag ln of the GLONASS message (bit 3) and the 3 bits
+/// of Bn (bits 0 to 2), so bit 3 is lost only in a file below 3.05. This is the one owner
+/// of the rule for the tests of every file version.
 pub fn glonass_file_svh(svh: u32, rnxver: u32) -> u32 {
     let line_2 = svh & GLONASS_SVH_LINE_2_MASK;
     if rnxver < RINEX_VERSION_305 {
@@ -2791,8 +2797,9 @@ fn c_glonass_out(svh: u32) -> bool {
 
 /// Premise: for each record, the health test gives the same answer for the `svh` of the
 /// decoder and for the part that a file below version 3.05 keeps (`glonass_file_svh`;
-/// runs 4 and 5 use 3.04 files). So a record with `ln` set and `Bn` clear (`svh` 8) makes
-/// it false: the live path leaves the satellite out and the file does not.
+/// runs 4 and 5 use 3.04 files). So a record with the flag ln set and the 3 bits of Bn
+/// clear (`svh` 8) makes it false: the live path leaves the satellite out and the file
+/// does not.
 pub fn glonass_health_kept(records: &[&GlonassEphemeris]) -> bool {
     records.iter().all(|record| {
         c_glonass_out(record.svh) == c_glonass_out(glonass_file_svh(record.svh, RINEX_VERSION_304))
@@ -2822,8 +2829,8 @@ pub const RINEX_VERSION_304: u32 = 304;
 /// GLONASS record has line 5.
 pub const RINEX_VERSION_305: u32 = 305;
 
-/// The first `rnxver` of RINEX 3: the digit of the code table is compared with
-/// `rnxver - 300`.
+/// The first version number of RINEX 3 (the version times 100): the digit of the code
+/// table is compared with the version number minus 300.
 pub const VERSION_3_FIRST: u32 = 300;
 
 /// The order of the systems in a 3.04 header and in the choice of the types.
@@ -2833,7 +2840,7 @@ const SYSCODES: &str = "GREJSCI";
 pub const TYPE_KINDS: [char; 4] = ['C', 'L', 'D', 'S'];
 
 /// The digit of the code table of RTKLIB-EX for a code that a decoder can give: the
-/// lowest `rnxver` minus 300 at which convbin writes the code, or `None` for a code that
+/// lowest version number minus 300 at which convbin writes the code, or `None` for a code that
 /// it never writes in version 3. It holds exactly the codes of the UBX decoder and the
 /// GPS and GLONASS codes of the RTCM 3 messages 1002, 1004, 1010 and 1012 (the digits of
 /// the columns 1P, 2C, 2D, 2X, 2P and 2W): another code gives `None` here.
@@ -2903,12 +2910,12 @@ pub fn version_3_digit(system: System, code: Code) -> Option<u32> {
     listed.0.then_some(listed.1)
 }
 
-/// The first `rnxver` that is read with the table of RINEX 4 and not with the table of
-/// RINEX 3: 400.
+/// The first version number that is read with the table of RINEX 4 and not with the
+/// table of RINEX 3: 400.
 pub const VERSION_4_FIRST: u32 = 400;
 
 /// Whether convbin takes the code for a RINEX version of 3.00 to 3.99: the digit of the
-/// code table is at most `rnxver - 300`. From 4.00 RTKLIB-EX reads another table; that
+/// code table is at most `version - 300`. From 4.00 RTKLIB-EX reads another table; that
 /// rule is not here, so a version of `VERSION_4_FIRST` or more panics and does not give a
 /// wrong answer, as `rinex2_slot` does above 299.
 pub fn version_3_takes(version: u32, system: System, code: Code) -> bool {
@@ -3142,7 +3149,8 @@ const VERSION_LABEL: &str = "RINEX VERSION / TYPE";
 const TYPE_LIST_LABEL: &str = "SYS / # / OBS TYPES";
 /// The label of the end of the header.
 pub const END_LABEL: &str = "END OF HEADER";
-/// The width of the epoch line of a 3.04 file: 35 columns, with 21 blanks after the count.
+/// The width of the epoch line of a 3.04 file: 56 columns (35 of fields, then 21 blanks
+/// after the count).
 const EPOCH_304_WIDTH: usize = 56;
 /// The columns (counted from 0) of the epoch line (template (c)) that are blank before
 /// the count: the 5 blanks between the date and time fields, the one after `>` and the 2
@@ -4461,7 +4469,7 @@ fn obs_file_difference_with_position(
 /// header line and each record line matches by [`line_matches`] (equal text in `EXACT`
 /// mode, else equal layout and values within one print step; ION lines have 4 digits,
 /// the others 12; this is the exception for the last bits of the math library off the
-/// host of the stored output), and the number of lines is equal. The result holds no
+/// host of the stored output or in a debug build), and the number of lines is equal. The result holds no
 /// text and no value of either file.
 pub fn nav_file_difference(written: &str, c_text: &str) -> Option<(usize, &'static str)> {
     let left = without_run_date(written);

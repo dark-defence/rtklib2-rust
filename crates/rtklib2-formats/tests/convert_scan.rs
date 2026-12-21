@@ -158,6 +158,13 @@ fn public_headers_equal_c() {
 /// Intact ordered fragments retain whole-C output. Controlled damage retains its
 /// intact observation frames; damaged SBAS message itself is not recovered.
 /// Sources: "UBX file fragments and rejected frames" in `commands.txt`, whole u1.
+///
+/// Known differences KD-CI2 of `rtklib2_formats::convert` and KD-UF1 of
+/// `rtklib2_formats::ubx`: RTKLIB-EX run on the same pieces writes 241 epochs for the
+/// cases `first`, `first_100`, `first_three`, `center_three`, `split` and `empty_middle`
+/// (KD-CI2) and for `bad_checksum` and `bad_length` (KD-UF1); the library keeps all 242.
+/// The cases `whole`, `boundary` and `complete_first` give the result of RTKLIB-EX. For
+/// the cases of the two labels the expected values follow the rule of rtklib2.
 fn check_ubx_framing(names: &[&str]) {
     let bytes = common::read_bytes("raw/ubx_20080526.ubx");
     for case in convbin::ubx_framing_cases(&bytes)
@@ -223,26 +230,33 @@ fn check_ubx_framing(names: &[&str]) {
     }
 }
 
+/// Case `first` of `check_ubx_framing` (known difference KD-CI2).
 #[test]
 fn public_ubx_first_byte_fragment_equals_c() {
     check_ubx_framing(&["first"]);
 }
 
+/// Case `first_100` of `check_ubx_framing` (known difference KD-CI2).
 #[test]
 fn public_ubx_first_header_fragment_equals_c() {
     check_ubx_framing(&["first_100"]);
 }
 
+/// Case `first_three` of `check_ubx_framing` (known difference KD-CI2).
 #[test]
 fn public_ubx_three_initial_fragments_equal_c() {
     check_ubx_framing(&["first_three"]);
 }
 
+/// Case `center_three` of `check_ubx_framing` (known difference KD-CI2).
 #[test]
 fn public_ubx_three_middle_fragments_equal_c() {
     check_ubx_framing(&["center_three"]);
 }
 
+/// Cases `whole`, `boundary` and `complete_first` (result of RTKLIB-EX), `split` and
+/// `empty_middle` (KD-CI2), `bad_checksum` and `bad_length` (KD-UF1) of
+/// `check_ubx_framing`.
 #[test]
 fn public_ubx_other_framing_cases_equal_c() {
     check_ubx_framing(&[
@@ -259,6 +273,10 @@ fn public_ubx_other_framing_cases_equal_c() {
 /// Cuts within first in-window RAW frame: preceding input has complete messages
 /// before -ts only. Suffix replay excludes those messages. u3 uses whole C output;
 /// u4 header/navigation use aligned C split (convbin::ubx_u4_split_files).
+///
+/// Known difference KD-CI2 of `rtklib2_formats::convert`: RTKLIB-EX run on the u4 pieces
+/// cut at byte 36965 writes 179 epochs; the library keeps 180, the epochs of the aligned
+/// C split. u3 expects the whole C output.
 #[test]
 fn public_ubx_window_fragments_equal_c() {
     let bytes = common::read_bytes("raw/ubx_20080526.ubx");
@@ -327,8 +345,8 @@ fn public_ubx_window_fragments_equal_c() {
     }
 }
 
-/// u7: u4 with the SBAS satellite 129 excluded (`-x S29`; the number of an SBAS
-/// satellite is its number plus 100) and the SBAS message log (`-s`).
+/// u7: u4 with the SBAS satellite 129 excluded (`-x S29`: the PRN of an SBAS
+/// satellite is the number after `S` plus 100) and the SBAS message log (`-s`).
 fn u7_options() -> ConvertOptions {
     let mut options = u4_options();
     options.excluded = vec![Satellite::new(System::Sbas, 129).unwrap()];

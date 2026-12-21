@@ -138,7 +138,7 @@ fn c_slot_follows_sig_idx() {
 }
 
 /// Source: RTKLIB-EX source, read: the slot of each measurement is written again, so the
-/// later one stays. The expected slots come from the slot rule (GPS L5 I and L5 Q are both
+/// later one stays. The expected slots come from the UBX slot rule (GPS L5 I and L5 Q are both
 /// band 5, slot 2).
 #[test]
 fn c_slots_gives_the_later_signal_of_a_shared_slot() {
@@ -2270,9 +2270,9 @@ fn sfrbx_frame(gnss_id: u8, sig_id: u8) -> Vec<u8> {
         .to_bytes()
 }
 
-/// `sfrbx_premises` counts the Galileo SFRBX frames with `sigId` 3 and the TRK-SFRBX
-/// frames (class 0x03, id 0x0F) and no other frame: a Galileo frame of `sigId` 1, a GPS
-/// frame of `sigId` 3 and a frame of another message do not count.
+/// `sfrbx_premises` counts the Galileo SFRBX frames with signal id 3 and the TRK-SFRBX
+/// frames (class 0x03, id 0x0F) and no other frame: a Galileo frame of signal id 1, a GPS
+/// frame of signal id 3 and a frame of another message do not count.
 #[test]
 fn sfrbx_premises_counts_fnav_pages_and_trk_sfrbx_frames() {
     let mut bytes = Vec::new();
@@ -2307,7 +2307,7 @@ fn beidou_words(id: u32, page: u32, count: usize) -> Vec<u32> {
     words
 }
 
-/// `sfrbx_premises` counts the BeiDou frames of a GEO satellite with the subframe
+/// Premise B0C: `sfrbx_premises` counts the BeiDou frames of a GEO satellite with the subframe
 /// 5, the page 102, on a signal that C decodes and with 10 words, and no other frame. The cases
 /// that do not count: the page 101, the subframe 4, a satellite of the PRN 6 and 58 (not GEO),
 /// the signals 6 and 8, 9 words, a GPS frame with the same words and a Galileo frame. The cases
@@ -2512,7 +2512,8 @@ fn bdt_ttr_value_is_the_time_of_week_in_bdt_with_the_weeks_of_the_record() {
     assert_eq!(bdt_ttr_value(at(1396, 13.0), 40), -1.0);
 }
 
-/// `qzss_fit_value`: the fit 4 h gives 1, and the fit 2 h and 0 give 0.
+/// `qzss_fit_value`, the rule of RTKLIB-EX worked by hand: the 3.04 file prints 1 when
+/// the fit is above 2 h, else 0. The fit 4 h gives 1, and the fit 2 h and 0 give 0.
 #[test]
 fn qzss_fit_value_is_one_above_two_hours() {
     assert_eq!(qzss_fit_value(4.0), 1.0);
