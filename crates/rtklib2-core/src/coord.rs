@@ -4,7 +4,7 @@
 //!
 //! Positions and vectors have distinct types. Matrices stay row-major `[[f64; 3]; 3]`.
 //! Covariance entries use squared vector units. Rotation keeps those units.
-//! Floating-point operations keep C order, so results agree with the
+//! Floating-point operations keep the order of RTKLIB-EX, so results agree with the
 //! C library to the last bit where the platform math library agrees.
 //!
 //! Checked constructors reject non-finite components and invalid finite angles. Raw
@@ -301,41 +301,39 @@ fn finite_components(components: &[f64; 3]) -> Result<(), Error> {
     }
 }
 
-/// Stop limit of the height iteration of `ecef_to_geodetic` (m). C: `1E-4`,
-/// `src/rtkcmn.c:2126`.
+/// Stop limit of the height iteration of `ecef_to_geodetic` (m). RTKLIB-EX value.
 const HEIGHT_ITER_TOL: f64 = 1e-4;
 
 /// Largest horizontal distance squared (m^2) that still counts as the polar axis.
-/// C: `1E-12`, `src/rtkcmn.c:2132`.
+/// RTKLIB-EX value.
 const POLAR_AXIS_R2: f64 = 1e-12;
 
-/// Largest number of rounds of the height iteration of `ecef_to_geodetic`. The C
-/// loop has no limit (`src/rtkcmn.c:2126`); this is the known difference K6. It
-/// keeps every input from looping without end.
+/// Largest number of rounds of the height iteration of `ecef_to_geodetic`. The loop of
+/// RTKLIB-EX has no limit; this is the known difference K6. It keeps every input from
+/// looping without end.
 ///
 /// Why 100 is enough from about 52 km outward: each round shrinks the step `z - zk` by a
 /// factor of at most `e2 * RE_WGS84 / |r|` (the slope of the map of `z`), and the
 /// first step is at most about 42.9 km (`v * e2` with `v` at most 6399594 m, the
 /// radius of curvature at the pole, gives 42.84 km). For `|r|` of 52.2 km or more
 /// the factor is at most 0.818 (`e2 * RE_WGS84` is 42697.7 m, divided by 52200 m),
-/// and 42.9 km * 0.818^99 is 0.0989 mm, below `HEIGHT_ITER_TOL` (0.1 mm), so the C
-/// loop ends within 100 rounds (a derived, sufficient bound). At the surface the
-/// factor is about 0.0067 and 5 rounds are enough. Nearer to the centre of the Earth the C loop can
-/// need many more rounds (about 1300 for `[43000, 0, 1]`) and the result of this
-/// function can differ from C.
+/// and 42.9 km * 0.818^99 is 0.0989 mm, below `HEIGHT_ITER_TOL` (0.1 mm), so the
+/// loop of RTKLIB-EX ends within 100 rounds (a derived, sufficient bound). At the
+/// surface the factor is about 0.0067 and 5 rounds are enough. Nearer to the centre of
+/// the Earth the loop of RTKLIB-EX can need many more rounds (about 1300 for
+/// `[43000, 0, 1]`) and the result of this function can differ from it.
 const MAX_HEIGHT_ITER: usize = 100;
 
-/// Eccentricity squared of the WGS84 ellipsoid. C: `e2=FE_WGS84*(2.0-FE_WGS84)`,
-/// `src/rtkcmn.c:2124` and `2146`.
+/// Eccentricity squared of the WGS84 ellipsoid.
 const E2_WGS84: f64 = FE_WGS84 * (2.0 - FE_WGS84);
 
-/// Sum of the products of the first two elements. C: `dot2`, `src/rtkcmn.c:1039`.
+/// Sum of the products of the first two elements.
 pub(crate) fn dot2(a: &[f64], b: &[f64]) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 
-/// Sum of products in the order of the C `matmul`: starts at 0.0 and adds the
-/// terms one by one. C: `d=0.0; d+=A[..]*B[..]`, `src/rtkcmn.c:1203-1215`.
+/// Sum of products in the order of the matrix product of RTKLIB-EX: starts at 0.0 and
+/// adds the terms one by one.
 pub(crate) fn sum_products(terms: impl Iterator<Item = f64>) -> f64 {
     let mut d = 0.0;
     for t in terms {
@@ -344,8 +342,7 @@ pub(crate) fn sum_products(terms: impl Iterator<Item = f64>) -> f64 {
     d
 }
 
-/// Euclidean norm. The sum runs from the last element to the first, as in C:
-/// `dot` and `norm`, `src/rtkcmn.c:1057` and `1071`.
+/// Euclidean norm. The sum runs from the last element to the first, as in RTKLIB-EX.
 pub(crate) fn norm(a: &[f64]) -> f64 {
     let mut c = 0.0;
     for x in a.iter().rev() {
@@ -358,22 +355,21 @@ pub(crate) fn norm(a: &[f64]) -> f64 {
 /// longitude (rad), ellipsoidal height (m)]` on the WGS84 ellipsoid.
 /// No datum conversion. Caller supplies compatible datum and epoch.
 ///
-/// C: `ecef2pos`, `src/rtkcmn.c:2122`. On the polar axis (horizontal distance
-/// squared at most `1E-12`) the longitude is 0 and the latitude is `PI/2` for
-/// `z > 0` and `-PI/2` otherwise. So the point `(0, 0, 0)` gives
-/// `[-PI/2, 0, -RE_WGS84]`; the positioning engine starts from this point.
-/// Input that is not finite gives a result that is not finite; the function does not
-/// panic and always ends.
+/// On the polar axis (horizontal distance squared at most `1E-12`) the longitude is 0
+/// and the latitude is `PI/2` for `z > 0` and `-PI/2` otherwise. So the point
+/// `(0, 0, 0)` gives `[-PI/2, 0, -RE_WGS84]`; the positioning engine starts from this
+/// point. Input that is not finite gives a result that is not finite; the function does
+/// not panic and always ends.
 ///
-/// Known difference K6: the C loop (`src/rtkcmn.c:2126-2131`) has no limit on the
-/// number of rounds; this function stops after 100 rounds. The result can differ from
-/// C only for points nearer than about 52 km to the centre of the Earth, where no
-/// receiver is. For every other point the result is the one of C.
+/// Known difference K6: the loop of RTKLIB-EX has no limit on the number of rounds;
+/// this function stops after 100 rounds. The result can differ from RTKLIB-EX only for
+/// points nearer than about 52 km to the centre of the Earth, where no receiver is. For
+/// every other point the result is the one of RTKLIB-EX.
 ///
 /// ```
 /// use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 ///
-/// // A point at latitude 31.8 and longitude 130.4 degrees (t_coord.c:17 of RTKLIB).
+/// // A point at latitude 31.8 and longitude 130.4 degrees (`t_coord.c` of RTKLIB-EX).
 /// let ecef = EcefPosition::from_raw([-3.5173197701E+06, 4.1316679161E+06, 3.3412651227E+06]);
 /// let pos = ecef_to_geodetic(&ecef);
 /// assert!((pos.latitude_rad().to_degrees() - 31.796021375).abs() < 1e-7);
@@ -413,8 +409,8 @@ pub fn ecef_to_geodetic(r: &EcefPosition) -> Geodetic {
 /// height (m)]` to an ECEF position (m) on the WGS84 ellipsoid.
 /// No datum conversion. Caller supplies compatible datum and epoch.
 ///
-/// C: `pos2ecef`, `src/rtkcmn.c:2143`. Input that is not finite gives a result that
-/// is not finite; the function does not panic.
+/// Input that is not finite gives a result that is not finite; the function does not
+/// panic.
 pub fn geodetic_to_ecef(pos: &Geodetic) -> EcefPosition {
     let pos = pos.as_array();
     let (sinp, cosp) = (math::sin(pos[0]), math::cos(pos[0]));
@@ -431,9 +427,9 @@ pub fn geodetic_to_ecef(pos: &Geodetic) -> EcefPosition {
 /// up]`. The rows are the east, north and up axes in ECEF. Only latitude and
 /// longitude of `pos` are used.
 ///
-/// C: `xyz2enu`, `src/rtkcmn.c:2159`; C stores the matrix column by column, this
-/// function returns the same matrix by rows. Input that is not finite gives
-/// elements that are not finite; the function does not panic.
+/// RTKLIB-EX stores the matrix column by column; this function returns the same matrix
+/// by rows. Input that is not finite gives elements that are not finite; the function
+/// does not panic.
 pub fn enu_rotation(pos: &Geodetic) -> [[f64; 3]; 3] {
     let pos = pos.as_array();
     let (sinp, cosp) = (math::sin(pos[0]), math::cos(pos[0]));
@@ -448,10 +444,9 @@ pub fn enu_rotation(pos: &Geodetic) -> [[f64; 3]; 3] {
 /// Transforms an ECEF vector `r` to the local tangential frame `[east, north, up]`
 /// at the geodetic position `pos` (only latitude and longitude are used).
 ///
-/// C: `ecef2enu`, `src/rtkcmn.c:2174` with `matmul("NN",3,1,3,...)`; the sums keep
-/// the loop order of the C `matmul` (start at 0.0, add the products in the order of
-/// the columns). Input that is not finite gives a result that is not finite; the
-/// function does not panic.
+/// The sums keep the loop order of the matrix product of RTKLIB-EX (start at 0.0, add
+/// the products in the order of the columns). Input that is not finite gives a result
+/// that is not finite; the function does not panic.
 pub fn ecef_to_enu(pos: &Geodetic, r: &EcefVector) -> EnuVector {
     let r = r.as_array();
     let m = enu_rotation(pos);
@@ -466,9 +461,8 @@ pub fn ecef_to_enu(pos: &Geodetic, r: &EcefVector) -> EnuVector {
 /// with the matrix `E` of [`enu_rotation`]. Rows and columns of the result are east,
 /// north, up. `p[i][j]` is the element in row `i` and column `j`.
 ///
-/// C: `covenu`, `src/rtkcmn.c:2202` with `matmul("NN",3,3,3,...)` and
-/// `matmul("NT",3,3,3,...)`; the loop order of the C `matmul` is kept. Input that is
-/// not finite gives a result that is not finite; the function does not panic.
+/// The loop order of the matrix product of RTKLIB-EX is kept. Input that is not finite
+/// gives a result that is not finite; the function does not panic.
 pub fn covariance_to_enu(pos: &Geodetic, p: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let e = enu_rotation(pos);
     // EP = E * P
@@ -492,10 +486,8 @@ pub fn covariance_to_enu(pos: &Geodetic, p: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
 /// `P = E'*Q*E` with the matrix `E` of [`enu_rotation`]. This is the inverse of
 /// [`covariance_to_enu`]. `q[i][j]` is the element in row `i` and column `j`.
 ///
-/// C: `covecef`, `src/rtkcmn.c:2217-2224` with `matmul("TN",3,3,3,...)` and
-/// `matmul("NN",3,3,3,...)`; the loop order of the C `matmul` (`src/rtkcmn.c:1203`)
-/// is kept. Input that is not finite gives a result that is not finite; the function
-/// does not panic.
+/// The loop order of the matrix product of RTKLIB-EX is kept. Input that is not finite
+/// gives a result that is not finite; the function does not panic.
 pub fn covariance_to_ecef(pos: &Geodetic, q: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let e = enu_rotation(pos);
     // EQ = E' * Q
@@ -521,9 +513,9 @@ mod tests {
     use crate::consts::{FE_WGS84, RE_WGS84};
     use core::f64::consts::{FRAC_PI_2, PI};
 
-    /// C: `D2R`, `src/rtklib.h:87`.
+    /// Degrees to radians.
     const D2R: f64 = PI / 180.0;
-    /// C: `R2D`, `src/rtklib.h:88`.
+    /// Radians to degrees.
     const R2D: f64 = 180.0 / PI;
 
     /// Interface properties: exact component order, finite checks and raw bits.
@@ -713,29 +705,28 @@ mod tests {
         check!(EnuVector, east, north, up);
     }
 
-    // Source of the expected values: reference/RTKLIB-EX/test/utest/t_coord.c,
-    // function and line numbers in the comments (17 values of utest1, the loop of
-    // utest2, 12 values of the ecef2enu part of utest3).
+    // Source of the expected values: RTKLIB-EX unit test `t_coord.c` (17 values of
+    // `utest1`, the loop of `utest2`, 12 values of the ECEF to ENU part of `utest3`).
 
-    /// t_coord.c:10-40 utest1, `ecef2pos`.
+    /// `utest1` of `t_coord.c`: the geodetic position of an ECEF position.
     #[test]
     fn utest1_ecef_to_geodetic() {
-        // r1 (line 12), lines 20-21: origin
+        // Origin
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, 0.0])).into_array();
         assert!(pos[2] < 0.0);
-        // r2 (line 13), lines 22-23: x axis; exact zeros
+        // X axis; exact zeros
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([10000000.0, 0.0, 0.0])).into_array();
         assert!(pos[0] == 0.0 && pos[1] == 0.0 && pos[2] > 0.0);
-        // r3 (line 14), lines 24-25: y axis
+        // Y axis
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 10000000.0, 0.0])).into_array();
         assert!(pos[0] == 0.0 && (pos[1] - PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
-        // r4 (line 15), lines 26-27: +z axis
+        // +Z axis
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, 10000000.0])).into_array();
         assert!((pos[0] - PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
-        // r5 (line 16), lines 28-29: -z axis
+        // -Z axis
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, -10000000.0])).into_array();
         assert!((pos[0] + PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
-        // r6 (line 17), lines 30-33
+        // Point in the northern hemisphere
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([
             -3.5173197701E+06,
             4.1316679161E+06,
@@ -745,7 +736,7 @@ mod tests {
         assert!((pos[0] * R2D - 3.1796021375E+01).abs() < 1e-7);
         assert!((pos[1] * R2D - 1.3040799917E+02).abs() < 1e-7);
         assert!((pos[2] - 6.8863206206E+01).abs() < 1e-4);
-        // r7 (line 18), lines 34-37
+        // Point in the southern hemisphere
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([
             -3.5173197701E+06,
             4.1316679161E+06,
@@ -757,7 +748,8 @@ mod tests {
         assert!((pos[2] - 6.8863206206E+01).abs() < 1e-4);
     }
 
-    /// t_coord.c:42-60 utest2, `pos2ecef` then `ecef2pos` on a grid.
+    /// `utest2` of `t_coord.c`: ECEF position of a geodetic position, then back, on a
+    /// grid.
     #[test]
     fn utest2_geodetic_round_trip() {
         let mut count = 0;
@@ -786,12 +778,13 @@ mod tests {
         assert_eq!(count, 37 * 72 * 101);
     }
 
-    /// t_coord.c:62-87 utest3, `ecef2enu` part (lines 64-80); `enu2ecef` is out of scope.
+    /// `utest3` of `t_coord.c`, the ECEF to ENU part; the reverse transform is out of
+    /// scope.
     #[test]
     fn utest3_ecef_to_enu() {
         let pos1 = Geodetic::from_raw([0.000 * D2R, 0.000 * D2R, 0.0]);
         let pos2 = Geodetic::from_raw([35.000 * D2R, 140.000 * D2R, 0.0]);
-        // lines 71-76: exact values
+        // exact values
         assert_eq!(
             ecef_to_enu(&pos1, &EcefVector::from_raw([1.0, 0.0, 0.0])).into_array(),
             [0.0, 0.0, 1.0]
@@ -804,15 +797,15 @@ mod tests {
             ecef_to_enu(&pos1, &EcefVector::from_raw([0.0, 0.0, 1.0])).into_array(),
             [0.0, 1.0, 0.0]
         );
-        // lines 77-80, tolerance 1E-6
+        // tolerance 1E-6
         let e = ecef_to_enu(&pos2, &EcefVector::from_raw([0.3, 0.4, 0.5])).into_array();
         assert!((e[0] + 0.499254).abs() < 1e-6);
         assert!((e[1] - 0.393916).abs() < 1e-6);
         assert!((e[2] - 0.309152).abs() < 1e-6);
     }
 
-    /// C (`src/rtkcmn.c:2132-2134`): the origin gives latitude -PI/2, longitude 0 and
-    /// height -RE_WGS84.
+    /// The origin gives latitude -PI/2, longitude 0 and height -RE_WGS84.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn origin_gives_south_pole_and_minus_radius() {
         assert_eq!(
@@ -896,8 +889,9 @@ mod tests {
         assert_eq!(q, [[5.0, 6.0, 4.0], [8.0, 9.0, 7.0], [2.0, 3.0, 1.0]]);
     }
 
-    /// `covecef` is the inverse of `covenu` because `E` is orthonormal: three made-up
-    /// symmetric matrices at three positions, relative error below 1e-12.
+    /// The covariance to ECEF is the inverse of the covariance to ENU because `E` is
+    /// orthonormal: three made-up symmetric matrices at three positions, relative error
+    /// below 1e-12.
     #[test]
     fn covariance_to_ecef_inverts_covariance_to_enu() {
         let matrices: [[[f64; 3]; 3]; 3] = [
@@ -928,10 +922,10 @@ mod tests {
         }
     }
 
-    /// `covecef` at latitude 0 and longitude 0: `E` has the rows (y, z, x) (from
-    /// `xyz2enu`, `src/rtkcmn.c:2159`), so `P[i][j] = sum E[a][i]*Q[a][b]*E[b][j]`
-    /// gives `P[1][1] = Q[0][0]`, `P[1][2] = Q[0][1]`, `P[2][0] = Q[1][2]` and so on.
-    /// Worked out by hand for a matrix that is not symmetric.
+    /// The covariance to ECEF at latitude 0 and longitude 0: `E` has the rows (y, z,
+    /// x), so `P[i][j] = sum E[a][i]*Q[a][b]*E[b][j]` gives `P[1][1] = Q[0][0]`,
+    /// `P[1][2] = Q[0][1]`, `P[2][0] = Q[1][2]` and so on. Worked out by hand for a
+    /// matrix that is not symmetric.
     #[test]
     fn covariance_to_ecef_at_origin_is_a_permutation() {
         let q = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
@@ -950,8 +944,8 @@ mod tests {
         assert!((r[2] - 6356752.3142).abs() < 1e-3);
     }
 
-    /// The C loop of `ecef2pos` without a round limit (C: `src/rtkcmn.c:2124-2134`),
-    /// written here as a derivation. Returns the position and the number of rounds.
+    /// The loop of the geodetic conversion without a round limit, written here as a
+    /// derivation. Returns the position and the number of rounds.
     /// A cap of one million rounds only keeps the test itself from hanging.
     fn c_ecef2pos(r: &[f64; 3]) -> ([f64; 3], usize) {
         let e2 = FE_WGS84 * (2.0 - FE_WGS84);
@@ -977,12 +971,13 @@ mod tests {
 
     /// Known difference K6: the limit `MAX_HEIGHT_ITER` of rounds. Points at the
     /// surface and at 60 km from the centre need fewer rounds than the limit, so the
-    /// result is exactly the one of the C loop. The point `[43000, 0, 1]` is near the
-    /// centre; C needs more rounds than the limit there and the result differs.
+    /// result is exactly the one of the loop without limit. The point `[43000, 0, 1]` is
+    /// near the centre; the loop without limit needs more rounds than the limit there
+    /// and the result differs.
     #[test]
     fn k6_iteration_limit() {
         let same = [
-            [-3.5173197701E+06, 4.1316679161E+06, 3.3412651227E+06], // t_coord.c:17
+            [-3.5173197701E+06, 4.1316679161E+06, 3.3412651227E+06], // `t_coord.c`
             [4.5e6, 3.0e6, 4.5e6],   // 7.04e6 m from the centre, 5 rounds
             [30000.0, 0.0, 51961.5], // 60.0 km from the centre
         ];
