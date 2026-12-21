@@ -30,10 +30,10 @@ const SECS_PER_WEEK: i64 = DAYS_PER_WEEK * SECS_PER_DAY;
 /// Half a GPS week (s).
 const HALF_WEEK: f64 = (SECS_PER_WEEK / 2) as f64;
 
-/// Largest absolute time of week that `gpst2time` accepts (s).
+/// Largest absolute time of week that `from_gps_week` accepts (s).
 const MAX_TOW: f64 = 1e9;
 
-/// Largest absolute time of week that `bdt2time` accepts (s).
+/// Largest absolute time of week that `from_bdt_week` accepts (s).
 const MAX_BDT_SOW: f64 = 1e9;
 
 /// Seconds from 1970-01-01 00:00:00 to the BeiDou time origin 2006-01-01 00:00:00.
@@ -145,10 +145,10 @@ impl LeapRow {
 /// First year of the calendar tables of `from_calendar` and `to_calendar`.
 const BASE_YEAR: i32 = 1970;
 
-/// Last year that `epoch2time` accepts.
+/// Last year that `from_calendar` accepts.
 const LAST_YEAR: i32 = 2099;
 
-/// Years that `epoch2time` accepts.
+/// Years that `from_calendar` accepts.
 const YEAR_RANGE: RangeInclusive<i32> = BASE_YEAR..=LAST_YEAR;
 
 /// Months of a year.
