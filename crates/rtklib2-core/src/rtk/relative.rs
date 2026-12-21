@@ -247,7 +247,7 @@ pub(super) fn solve(
     rtk.events.clear();
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
-    // an epoch without records is skipped (known difference D15, `src/postpos.c:461`)
+    // an epoch without records is skipped (known difference D15)
     let rover = prepare(rover, &rtk.options.systems);
     if rover.satellites.is_empty() {
         return Err(Error::NoObservations);

@@ -13,17 +13,14 @@
 //! # Known differences from C
 //!
 //! D14: the port reads only the bits 0 and 1 of the LLI of a record (`LLI&3`). C uses the
-//! whole LLI byte of a decoder, which can have `LLI_BOCTRK` (0x04), `LLI_HALFA` (0x40) and
-//! `LLI_HALFS` (0x80) (`src/rtklib.h:530-532`), in these places of `detslp_ll`: the skip
-//! test `obs[i].LLI[f]==0` (`src/rtkpos.c:684`), the value printed in the messages (696
-//! and 711), `slip=obs[i].LLI[f]` (698) and the OR into `slip[f]` (719). So C puts a bit
-//! 0x40 or 0x80 of a rover or base record into the saved rover LLI at the bits 7-6, and only
-//! by this OR. `setbitu` (715-716) writes only the low 2 bits of its data
-//! (`src/rtkcmn.c:869-876`), so these two lines save `LLI&3`; the bits 0x40 and 0x80 enter
-//! the saved rover field only by the OR of 719. The line 698 is the branch of a forward run
-//! (`tt>=0.0`, 693); in a backward run (700) `slip` is `LLI`, the saved 2-bit value (705),
-//! so the bits 0x40 and 0x80 enter the saved rover field only in a forward run. RINEX input
-//! is equal: the C reader keeps only the bits 0 and 1 (`src/rinex.c:834`).
+//! whole LLI byte of a decoder, which can have the bits 0x04, 0x40 and 0x80, in these places
+//! of the loss of lock test: the skip test, the value printed in the messages, the slip
+//! value of a forward run and the OR into the slip field. So C puts a bit 0x40 or 0x80 of a
+//! rover or base record into the saved rover LLI at the bits 7-6, and only by this OR. The
+//! save of the LLI writes only the low 2 bits of its data, so the bits 0x40 and 0x80 enter
+//! the saved rover field only by the OR. In a backward run the slip value is the saved 2-bit
+//! LLI, so these bits enter the saved rover field only in a forward run. RINEX input is
+//! equal: the RTKLIB-EX reader keeps only the bits 0 and 1.
 //!
 //! A threshold of the option that is `Some(0.0)` turns the test off, as the value 0 does in C.
 //!
