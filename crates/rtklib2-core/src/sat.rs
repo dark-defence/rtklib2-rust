@@ -508,7 +508,8 @@ mod tests {
         assert!(sat(System::Gps, 4) < sat(System::Gps, 5));
     }
 
-    /// The system letters. Source: a property of this crate (round trip).
+    /// The system letters. Source: RTKLIB-EX source, read (the letters; no LEO in the
+    /// reference build); the round trip is a property of this crate.
     #[test]
     fn letters_round_trip() {
         for (system, _, _) in RANGES {

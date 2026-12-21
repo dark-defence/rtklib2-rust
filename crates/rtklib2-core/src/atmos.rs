@@ -500,7 +500,7 @@ mod tests {
         let t1 = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
         let t2 = cal([2007.0, 1.0, 16.0, 13.0, 0.0, 0.0]);
         let t3 = cal([2007.0, 1.0, 16.0, 22.0, 0.0, 0.0]);
-        // the first and the second parameter set hold the same eight values
+        // the upstream test has two parameter sets with the same eight values
         let ion = Klobuchar {
             alpha: [0.2E-7, -0.8e-8, -0.5e-7, 0.1e-6],
             beta: [0.2E+6, 0.2e+6, -0.1e+6, -0.1e+7],

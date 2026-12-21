@@ -446,8 +446,8 @@ fn calendar_raw_truncation_and_normalization() {
     }
 }
 
-/// Unchecked output includes K4 dates, second 60 and NaN; the conversion never
-/// validates.
+/// Unchecked output includes K4 dates (known difference K4 of the documentation of
+/// `Time::to_calendar`), second 60 and NaN; the conversion never validates.
 #[test]
 fn calendar_output_can_fail_checked_construction() {
     let epoch = Time::from_parts(0, 0.0).unwrap();
@@ -688,8 +688,9 @@ fn format_rounds_up_to_next_second() {
     assert_eq!(t.format(3), "2000/01/01 00:01:00.000");
 }
 
-/// Times at the limits of the `i64` range give no panic and no wrap. Source: the
-/// documented behaviour of this crate.
+/// Times at the limits of the `i64` range give no panic and no wrap. The week of a time
+/// before the GPS origin follows known difference K4 of the documentation of
+/// `Time::to_gps_week`. Source: the documented behaviour of this crate.
 #[test]
 fn extreme_times_do_not_panic() {
     let base = cal([1975.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
@@ -947,7 +948,9 @@ fn format_sweep_never_prints_60() {
 }
 
 /// A negative time of week with a fraction: the time minus the time of the same week
-/// with tow 0 equals the tow, within the tolerance of `utest3` (1E-14).
+/// with tow 0 equals the tow, within the tolerance of `utest3` (1E-14). Source:
+/// RTKLIB-EX source, read; the fraction in `0.0..=1.0` follows the documentation of
+/// `Time::from_gps_week` (RTKLIB-EX keeps a negative fraction).
 #[test]
 fn gps_week_negative_tow_with_fraction() {
     for (week, tow) in [(1000, -0.25), (1000, -1.5), (2000, -86400.75), (0, -0.1)] {
@@ -1173,7 +1176,8 @@ fn adjust_day_window_and_directions() {
 
 /// Negative time of week with a fraction, as `gps_week_negative_tow_with_fraction`.
 /// The rule of RTKLIB-EX gives for week 1 and sec -0.25 the moment BDT origin +
-/// 604800 s - 0.25 s. Source: RTKLIB-EX source, read.
+/// 604800 s - 0.25 s. Source: RTKLIB-EX source, read; the fraction in `0.0..=1.0`
+/// follows the documentation of `Time::from_bdt_week`.
 #[test]
 fn bdt_week_negative_sow_with_fraction() {
     let origin = Time::from_bdt_week(0, 0.0).unwrap();
@@ -1204,7 +1208,7 @@ fn bdt_epoch_constant() {
     );
 }
 
-/// `utest11` of `t_time.c`: time of the year, tolerance 1E-6.
+/// `utest11` of `t_time.c`: day of the year, tolerance 1E-6.
 #[test]
 fn day_of_year_matches_utest11() {
     let cases = [

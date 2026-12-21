@@ -705,7 +705,7 @@ impl Time {
     ///
     /// The result is the time since the start of the calendar year divided by one day,
     /// plus 1.0. For a time outside the valid calendar range (1970 to 2099), the start
-    /// of the year is time 0, as in RTKLIB-EX; this function does the same.
+    /// of the year is time 0, as in RTKLIB-EX.
     ///
     /// ```
     /// use rtklib2_core::time::{CalendarFields, Time};

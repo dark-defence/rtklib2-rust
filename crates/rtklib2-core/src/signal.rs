@@ -422,7 +422,7 @@ mod tests {
         assert_eq!(Code::ALL[69], Code::L6P);
     }
 
-    /// An unknown text gives no code. Source: the documented behaviour of this crate.
+    /// An unknown text gives no code. Source: RTKLIB-EX source, read.
     #[test]
     fn from_rinex_rejects_unknown_text() {
         assert_eq!(Code::from_rinex("1Q"), Some(Code::L1Q));
@@ -783,7 +783,8 @@ mod tests {
         );
     }
 
-    // Expected values of the code option tests: RTKLIB-EX source, read.
+    // Expected values of the code option tests: RTKLIB-EX source, read, except the test
+    // that names its own source.
 
     /// Empty options give the table priority for every code and system.
     #[test]

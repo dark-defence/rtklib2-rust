@@ -715,8 +715,7 @@ mod tests {
         assert_eq!(rows.len(), systems.len());
     }
 
-    /// A selection holds only the indexes 0 to 3. Source: the documented behaviour of
-    /// this crate.
+    /// A selection holds only the indexes 0 to 3. Source: RTKLIB-EX source, read.
     #[test]
     fn select_of_index_4_or_more_is_none() {
         // BeiDou band 1 (C1P) is index 4: not covered by the four frequency indexes.
@@ -995,7 +994,7 @@ mod tests {
 
     // Source-derived: the slot stores of the UBX and RTCM decoders of RTKLIB-EX retain
     // code and LLI without a pseudorange. Equal codes in different slots must remain
-    // distinct.
+    // distinct. The LLI 0x43 gives 3: known difference D14 (`SatObs::lli`).
     #[test]
     fn decoder_slots_read_one_exact_record_for_every_field() {
         let mut extra = full_signal(Code::L1C, Some(11.0), Some(45.0), 0);
