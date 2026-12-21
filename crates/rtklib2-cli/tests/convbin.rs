@@ -2166,10 +2166,10 @@ fn public_rtcm_formats_equal_c() {
     }
 }
 
-// Known difference KD-CB7 of `../src/convbin/mod.rs`: an input with no usable time is an
-// error with exit code 1, and a zero tag time falls through to the file time. This is the
-// rule of rtklib2; RTKLIB-EX accepts a zero tag time. The output and the input stay as
-// they were.
+// Known difference KD-CB7 of `../src/convbin/mod.rs`: an input with no usable time
+// is an error with exit code 1, and a zero tag time falls through to the file
+// time. This is the rule of rtklib2; RTKLIB-EX accepts a zero tag time. The output
+// and the input stay as they were.
 #[test]
 fn rtcm_time_failure_keeps_files() {
     use rtklib2_core::time::Time;

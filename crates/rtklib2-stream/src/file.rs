@@ -883,10 +883,10 @@ mod tests {
         }
     }
 
-    // All bytes in order for buffers of 1, 7 and 4096 bytes; `Ok(0)` and
-    // `Connected` at the end.
-    // The message `end of file` is known difference KD-S4 of the module documentation of
-    // `crate::stream`: rule of rtklib2. The bytes and the state are those of RTKLIB-EX.
+    // All bytes in order for buffers of 1, 7 and 4096 bytes; `Ok(0)` and `Connected`
+    // at the end. The message `end of file` is known difference KD-S4 of the module
+    // documentation of `crate::stream`: rule of rtklib2. The bytes and the state are
+    // those of RTKLIB-EX.
     #[test]
     fn file_read_in_order() {
         let data = sample(10_000);

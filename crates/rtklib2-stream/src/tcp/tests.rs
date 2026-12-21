@@ -214,8 +214,8 @@ fn server_address_is_any_address() {
     assert_eq!(server_address(5000).to_string(), "0.0.0.0:5000");
 }
 
-// A failed bind gives `Error::Open` with the address text: rule of this crate, from the
-// documentation of `TcpServerStream::bind`.
+// A failed bind gives `Error::Open` with the address text: rule of this crate, from
+// the documentation of `TcpServerStream::bind`.
 #[test]
 fn bind_error_is_open_error_with_the_address() {
     let (server, address) = new_server();
@@ -226,9 +226,9 @@ fn bind_error_is_open_error_with_the_address() {
     drop(server);
 }
 
-// A read with no client takes at least the poll time (a sleep is never shorter, so a
-// slow runner cannot fail it). Also: state and message with no client.
-// The state `Waiting` and the text `waiting...` with no client are those of RTKLIB-EX
+// A read with no client takes at least the poll time (a sleep is never shorter, so
+// a slow runner cannot fail it). Also: state and message with no client. The state
+// `Waiting` and the text `waiting...` with no client are those of RTKLIB-EX
 // (source, read).
 #[test]
 fn read_without_client_waits_poll_time() {
@@ -643,10 +643,9 @@ fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
     assert!(slots[0].is_some());
 }
 
-// One write of `send_nowait`.
-// An interrupted call is written again: rule of rtklib2, as RTKLIB-EX gives the error of
-// that call as for any other error (source, read). The other cases are those of
-// RTKLIB-EX.
+// One write of `send_nowait`. An interrupted call is written again: rule of
+// rtklib2, as RTKLIB-EX gives the error of that call as for any other error
+// (source, read). The other cases are those of RTKLIB-EX.
 #[test]
 fn send_nowait_maps_one_write() {
     let run = |script: Vec<std::io::Result<usize>>| {

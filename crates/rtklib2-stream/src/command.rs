@@ -481,8 +481,8 @@ mod tests {
         );
     }
 
-    // A malformed or too large number is an error: known difference KD-CM1 of the module
-    // documentation of `crate::command`, the rule of rtklib2.
+    // A malformed or too large number is an error: known difference KD-CM1 of the
+    // module documentation of `crate::command`, the rule of rtklib2.
     #[test]
     fn command_wait_baud_hex_and_period_source_values() {
         // Defaults and caps of RTKLIB-EX (source, read); HEX takes the low byte of a
@@ -551,8 +551,9 @@ mod tests {
         );
     }
 
-    // Known difference KD-CM4 of the module documentation of `crate::command`: a section,
-    // a line or a HEX list over its limit is an error. This is the rule of rtklib2.
+    // Known difference KD-CM4 of the module documentation of `crate::command`: a
+    // section, a line or a HEX list over its limit is an error. This is the rule
+    // of rtklib2.
     #[test]
     fn command_safe_limits_before_any_action() {
         assert!(parse_command_file(&"x".repeat(MAX_TEXT)).is_ok());
@@ -577,8 +578,8 @@ mod tests {
         }
     }
 
-    // The baud change in place is known difference KD-CM3 of the module documentation of
-    // `crate::command`: rule of rtklib2.
+    // The baud change in place is known difference KD-CM3 of the module
+    // documentation of `crate::command`: rule of rtklib2.
     #[test]
     fn command_sender_exact_writes_waits_baud_and_literal_text() {
         let mut writer = Writer::default();
@@ -612,7 +613,8 @@ mod tests {
         assert!(report.error.is_none());
     }
 
-    // The counts of written and dropped bytes of a report are the rule of this crate.
+    // The counts of written and dropped bytes of a report are the rule of this
+    // crate.
     #[test]
     fn command_short_native_error_and_cancel_end_batch_once() {
         let commands = [Command::Text("A".into()), Command::Hex(vec![2, 3])];

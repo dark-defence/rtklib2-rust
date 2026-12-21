@@ -71,7 +71,8 @@ fn nmea_request_reaches_ntrip_input() {
 }
 
 // Known difference KD-NR1 of the module documentation of `rtklib2_stream::server`: the
-// separate control counts and the text `control bytes dropped:` are the rule of rtklib2.
+// separate control counts and the text `control bytes dropped:` are the rule of
+// rtklib2.
 #[test]
 fn nmea_config_default_and_external_build() {
     use rtklib2_stream::stream::{StreamOptions, open_stream};

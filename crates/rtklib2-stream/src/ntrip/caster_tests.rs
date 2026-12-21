@@ -8,10 +8,11 @@ use std::io::{ErrorKind, Write};
 use std::sync::{Arc, Mutex};
 
 // Expected values follow the rule of rtklib2 in the module documentation of
-// `crate::ntrip`: KD-CAS1 (wait for an incomplete request), KD-CAS2 (one write budget
-// per client), KD-CAS3 (count of a write) and KD-CAS4 (status and idle progress).
-// Each test that names none of them checks a rule of this crate (a close on drop,
-// hidden credentials), and takes its expected values from the documentation of the item.
+// `crate::ntrip`: KD-CAS1 (wait for an incomplete request), KD-CAS2 (one write
+// budget per client), KD-CAS3 (count of a write) and KD-CAS4 (status and idle
+// progress). Each test that names none of them checks a rule of this crate (a close
+// on drop, hidden credentials), and takes its expected values from the
+// documentation of the item.
 
 const REQUEST: &[u8] = include_bytes!("../../../../testdata/reference/str2str_ntrip_request_a.txt");
 const ICY: &[u8] = b"ICY 200 OK\r\n";

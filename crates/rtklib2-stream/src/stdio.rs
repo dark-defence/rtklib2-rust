@@ -278,8 +278,8 @@ mod tests {
     /// for seconds, and a wait ends as soon as the thing comes.
     const DEADLINE: Duration = Duration::from_secs(10);
 
-    // A reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`.
-    // The state `Closed` and the message `end of input` are known difference KD-S3 of the
+    // A reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`. The
+    // state `Closed` and the message `end of input` are known difference KD-S3 of the
     // module documentation of `crate::stream`: rule of rtklib2.
     #[test]
     fn stdin_end_of_input_is_closed() {

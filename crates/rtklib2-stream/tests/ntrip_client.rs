@@ -474,8 +474,8 @@ fn ntrip_no_password_in_debug_or_error_text() {
 }
 
 // The default agent text `rtklib2/<crate version>` is known difference KD-NC2 of the
-// module documentation of `rtklib2_stream::ntrip`: rule of rtklib2. The other defaults
-// follow the documentation of `NtripSettings`.
+// module documentation of `rtklib2_stream::ntrip`: rule of rtklib2. The other
+// defaults follow the documentation of `NtripSettings`.
 #[test]
 fn ntrip_settings_defaults() {
     let settings = NtripSettings::new("host", "MNT");

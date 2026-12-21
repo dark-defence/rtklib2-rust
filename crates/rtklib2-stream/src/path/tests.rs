@@ -848,9 +848,9 @@ fn file_scheme_with_empty_path_is_stdio() {
     );
 }
 
-// The `-log` text is a file path with the file options. An empty path and an unknown
-// option are errors: known differences KD-P10 and KD-P7 of the module documentation of
-// `crate::path`, the rule of rtklib2.
+// The `-log` text is a file path with the file options. An empty path and an
+// unknown option are errors: known differences KD-P10 and KD-P7 of the module
+// documentation of `crate::path`, the rule of rtklib2.
 #[test]
 fn log_text_is_a_file_path() {
     let mut tagged = file("a.log");

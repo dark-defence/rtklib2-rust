@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 // Expected values follow the rule of rtklib2 in the module documentation of
 // `crate::ntrip`: KD-NS1 (refusal and status text), KD-NS2 (answer cleared at a
 // disconnect), KD-NS3 (one write budget, no replay) and KD-NS4 (probe of a close).
-// A test of the answer size also uses KD-NC9. The constructor test checks fields and
-// error values of this crate, and takes its expected values from the documentation of
-// the item.
+// A test of the answer size also uses KD-NC9. The constructor test checks fields
+// and error values of this crate, and takes its expected values from the
+// documentation of the item.
 
 /// Scripted native boundary; time and I/O results are explicit policy inputs.
 pub(crate) struct Script {

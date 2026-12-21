@@ -4,15 +4,16 @@
 
 // Expected values follow the rule of rtklib2 where a known difference is named: an
 // option error with exit code 2 and its message, `--version` and the help text are
-// KD-CL1 and KD-CL2 of `crate::str2str`; the stop, the command files at the start and
-// the stop and the stop commands are KD-CL3 of `crate::str2str` and KD-SV4 of
-// `rtklib2_stream::server`; a GGA request is KD-NR1 and the file check is KD-SV1, both
-// of `rtklib2_stream::server`; an occupied UDP input port is an error by KD-UDP2 of
-// `rtklib2_stream::udp`; the direction of a stream kind and the bind address of a
-// caster are KD-P1 and KD-P8 of `rtklib2_stream::path`; the SOURCE and caster cases
-// are KD-NS1 to KD-NS4 and KD-CAS1 to KD-CAS5 of `rtklib2_stream::ntrip`. The signals,
-// the exit code 1 of a stream start error and the lines `stream server start` and
-// `stream server stop` are those of RTKLIB-EX (source, read).
+// KD-CL1 and KD-CL2 of `crate::str2str`; the stop, the command files at the start
+// and the stop and the stop commands are KD-CL3 of `crate::str2str` and KD-SV4 of
+// `rtklib2_stream::server`; a GGA request is KD-NR1 and the file check is KD-SV1,
+// both of `rtklib2_stream::server`; an occupied UDP input port is an error by
+// KD-UDP2 of `rtklib2_stream::udp`; the direction of a stream kind and the bind
+// address of a caster are KD-P1 and KD-P8 of `rtklib2_stream::path`; the SOURCE and
+// caster cases are KD-NS1 to KD-NS4 and KD-CAS1 to KD-CAS5 of
+// `rtklib2_stream::ntrip`. The signals, the exit code 1 of a stream start error and
+// the lines `stream server start` and `stream server stop` are those of RTKLIB-EX
+// (source, read).
 
 mod shared;
 
@@ -1398,10 +1399,10 @@ fn ntripc_cli_start(
     started.expect("caster bind collisions")
 }
 
-// The answers of the caster, the fan-out to clients, the ignored `SIGHUP`, the stop on
-// `SIGINT` and `SIGTERM` and the last line `stream server stop` are those of RTKLIB-EX
-// (source, read; KD-CL3 of `crate::str2str` for the signals). The check that the status
-// lines hold no credential is a rule of this crate.
+// The answers of the caster, the fan-out to clients, the ignored `SIGHUP`, the stop
+// on `SIGINT` and `SIGTERM` and the last line `stream server stop` are those of
+// RTKLIB-EX (source, read; KD-CL3 of `crate::str2str` for the signals). The check
+// that the status lines hold no credential is a rule of this crate.
 #[test]
 fn ntripc_cli_journey() {
     use std::io::Read;
@@ -1479,9 +1480,9 @@ fn ntripc_cli_journey() {
 }
 
 // Exit code 2 for an invalid conversion setting is known difference KD-CL1 of
-// `crate::str2str` with KD-CV1 of `rtklib2_formats::rtcm3`; an output that is the input
-// file is refused before any open (KD-SV1 of `rtklib2_stream::server`). Both are the rule
-// of rtklib2; the files stay as they were.
+// `crate::str2str` with KD-CV1 of `rtklib2_formats::rtcm3`; an output that is the
+// input file is refused before any open (KD-SV1 of `rtklib2_stream::server`). Both
+// are the rule of rtklib2; the files stay as they were.
 #[test]
 fn conversion_cli_preflight_keeps_files_and_safe_errors() {
     let dir = TempDir::new("convert-preflight");
@@ -1553,8 +1554,8 @@ fn conversion_cli_preflight_keeps_files_and_safe_errors() {
     assert_eq!(std::fs::read(&output).unwrap(), b"keep");
 }
 
-// The converted bytes are the stored output of RTKLIB-EX for the same input; the counts
-// of the final status line are the rule of this crate.
+// The converted bytes are the stored output of RTKLIB-EX for the same input; the
+// counts of the final status line are the rule of this crate.
 #[test]
 fn conversion_cli_file_journey() {
     let source = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
@@ -1700,8 +1701,8 @@ fn conversion_cli_rtcm_and_station_metadata() {
     udp_stop(&mut running);
 }
 
-// Known difference KD-CV2 of `rtklib2_formats::rtcm3`: the valid prefix is kept and the
-// exit code is 1 after the stop. This is the rule of rtklib2.
+// Known difference KD-CV2 of `rtklib2_formats::rtcm3`: the valid prefix is kept and
+// the exit code is 1 after the stop. This is the rule of rtklib2.
 #[cfg(unix)]
 #[test]
 fn conversion_cli_runtime_failure_drains_prefix_and_exits_one() {
@@ -1935,9 +1936,9 @@ fn conversion_cli_caster_idle_get_and_built_client() {
     assert_eq!(std::fs::read(&received_file).unwrap(), expected);
 }
 
-// Known difference KD-SV4 of the module documentation of `rtklib2_stream::server`: the
-// reads of the command phase and the stop are the rule of rtklib2; the converted bytes
-// are the stored output of RTKLIB-EX.
+// Known difference KD-SV4 of the module documentation of `rtklib2_stream::server`:
+// the reads of the command phase and the stop are the rule of rtklib2; the converted
+// bytes are the stored output of RTKLIB-EX.
 #[cfg(unix)]
 #[test]
 fn conversion_cli_signal_drains_command_phase_and_stops_gga() {
