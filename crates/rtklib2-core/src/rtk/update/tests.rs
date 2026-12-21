@@ -519,9 +519,9 @@ impl Setup {
 }
 
 /// The first call starts a bias per satellite and frequency with
-/// `phase - pseudorange*freq/CLIGHT` (cycles) and the variance `bias_std` squared; `lock` becomes
-/// `-min_lock`. A missing phase or pseudorange on either side, or a slot without a
-/// code, gives no bias.
+/// `phase - pseudorange*freq/CLIGHT` (cycles) and the variance `bias_std` squared; `lock`
+/// becomes `-min_lock`. A missing phase or pseudorange on either side, or a slot without
+/// a code, gives no bias.
 #[test]
 fn a_new_bias_has_the_estimate_and_the_start_variance() {
     let mut s = Setup::new();
