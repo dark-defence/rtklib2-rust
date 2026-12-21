@@ -1758,18 +1758,20 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
-- C place: `src/streamsvr.c`: function `strsvrthread`, lines 507, 507-519, 527-539;
-  function `strsvrstop`, lines 748, 751.
+- C place: `src/streamsvr.c`: function `strsvrthread`, lines 507, 507-519, 527-539,
+  545-550; function `strsvrstop`, lines 736-752.
 - C does: C writes each block to every output before it reads the next one, so no block
   waits at the stop. C writes no input block that it reads after the stop, but reads
-  back from each output and writes those bytes at once. C waits for its thread with no
-  limit (on Windows at most 10 s).
+  back from each output and writes those bytes at once. C sends the stop commands while
+  its thread still runs, so the thread may send one more periodic GGA request after a
+  stop command (read, not run). C waits for its thread with no limit (on Windows at
+  most 10 s).
 - rtklib2 does: At the stop the worker threads write the queued blocks for at most the
   write-out time (the timeout of the options, 10 s for `None` or 0). Blocks that still
   wait after that time are not written and are added to `dropped`. A block read after
-  the stop is not written. The stop can take longer when a stream call waits: a TCP
-  server `write` up to 32 times the timeout, a TCP or NTRIP client connect, a serial
-  port that takes no bytes for 3 s.
+  the stop is not written. No GGA request follows the stop commands. The stop can take
+  longer when a stream call waits: a TCP server `write` up to 32 times the timeout, a
+  TCP or NTRIP client connect, a serial port that takes no bytes for 3 s.
 - Effect: A stop never waits for ever, and queued data is written when the outputs take
   it.
 
