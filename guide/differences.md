@@ -7,8 +7,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (16); Positioning (3); RTK (9); Solution and text formats (7); RINEX
-(12); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
+Navigation data (18); Positioning (3); RTK (9); Solution and text formats (8); RINEX
+(14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
 ## Reference and what "match" means
@@ -43,6 +43,13 @@ version agrees on those targets.
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
   of UBX TRK-MEAS and TRK-D5.
+- The RTCM 3 decoder reads no fields of the messages 1013, 1029 and 1041, of the
+  correction messages 1057 to 1068 and 1240 to 1270, and of message 4076. RTKLIB-EX
+  decodes them into its state; message 1041 is the NavIC ephemeris, which RTKLIB-EX
+  decodes into an ephemeris of a NavIC satellite. Message 4073 is read by neither:
+  RTKLIB-EX reads only its subtype and reports it as unsupported.
+- The decoder of GPS and QZSS navigation messages reads no UTC parameters of the
+  ionosphere page.
 - NavIC has no stored positioning comparison.
 - RINEX observation files that use BeiDou or NavIC time are refused. This is separate
   from BeiDou or NavIC satellite records inside a file with a supported time system.
@@ -162,17 +169,25 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::time` (file `crates/rtklib2-core/src/time.rs`).
 - C place: `src/rtkcmn.c`: function `time2epoch`, lines 1640 and 1651-1656; function
   `time2gpst`, lines 1690-1691; function `time2bdt`, lines 1749-1751.
+- C place: `src/sbas.c`: function `sbsdecodemsg`, lines 912-914; function
+  `sbsupdatecorr`, line 432.
+- C place: `src/rcv/ublox.c`: function `decode_snav`, line 1177.
 - C does: C divides toward zero when it makes the calendar date, the GPS week and the
   BeiDou week. The source says that `time2epoch` is proper in 1970-2037 or 1970-2099. A
   time before 1970 gives a wrong date, and a time before the start of the GPS time
   (1980-01-06) or of the BeiDou time (2006) gives a week toward zero and a negative day
-  of week.
+  of week. `sbsdecodemsg` (UBX RXM-SFRB) and `decode_snav` (UBX RXM-SFRBX) take the week
+  of an SBAS message from `time2gpst`, so a message of the week before the GPS origin
+  gets week 0, and `sbsupdatecorr` drops every message of week 0.
 - rtklib2 does: Uses floor division: the true date of the proleptic Gregorian calendar,
   a negative week and a day of week of 0 to 6. The same rule holds in the path keywords
   `%W` and `%D` (`rtklib2_formats::keywords`), in the header of the solution file, in
   the RINEX navigation writers (the week of the transmission time, the frame time of
   GLONASS, the message time of SBAS, the BeiDou week). The GLONASS decoder follows it
-  too (row KG4).
+  too (row KG4). A message of the week before the GPS origin has the week -1 in
+  `SbasMessage::from_words` (`rtklib2_formats::navmsg::sbas`) and in the decoder of UBX
+  RXM-SFRBX (`rtklib2_formats::ubx::sfrbx`), and `SbasNav::push` takes it, so a type 9
+  message of that week gives a record.
 - Effect: Only a time before the start of its time system differs. No receiver time lies
   there.
 
@@ -358,7 +373,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: C makes the week of a GPS or QZSS record from the computer clock
   (`adjgpsweek`).
 - rtklib2 does: Makes the week with the `time` argument of the decoder, for GPS and QZSS
-  alike. The GPS case has no label of its own.
+  alike.
 - Effect: A log gives the same week on every run and on every computer.
 
 ### KG4
@@ -405,6 +420,49 @@ Each row below is complete on its own, with the C place at the reference commit.
   function never panics.
 - Effect: Within the limit the integration is the same. A time beyond the limit gives
   NaN values here. This page does not claim that real data holds such a time.
+
+### KD-BT1
+
+- Kind: stricter input check.
+- Defined in: File `crates/rtklib2-formats/src/navmsg/bits.rs`.
+- C place: `src/rtkcmn.c`: function `getbitu`, lines 848-854; function `getbits`,
+  lines 855-860; function `setbitu`, lines 869-876; function `setbits`, lines 878-881.
+- C place: `src/rcvraw.c`: function `getbitg`, lines 110-114.
+- C does: The functions take the position and the length as `int` and do not check the
+  buffer. A field that is not inside the buffer reads or writes memory that the buffer
+  does not hold, and C has no defined result for that. A field wider than 32 bits gives
+  its low 32 bits in `getbitu` and `getbits`. The writers shift by a count out of range
+  for a field of 0 bits or wider than 32 bits, which has no defined result (in practice
+  `setbitu` then writes nothing). A field of 0 bits gives 0 in the readers, and
+  `getbitg` gives a zero with the sign of the bit at its position.
+- rtklib2 does: The readers give `None` for a field that is not completely inside the
+  buffer or is wider than 32 bits, and a sign-magnitude field of 0 bits gives `None`.
+  The writers write nothing and give `None` in the same cases. A field of 0 bits gives
+  0 (`get_bitu`, `get_bits`) or writes nothing and gives `Some` (`set_bitu`, `set_bits`)
+  when its position is inside the buffer or at its end, and `None` when the position is
+  past the end. The readers of split fields give 0 for no part and follow `get_bitu` for
+  each part.
+- Effect: A field inside the buffer and up to 32 bits gives the same bits as in C,
+  except a sign-magnitude field of 0 bits. A field outside the buffer gives no value
+  here, where C reads other memory. This page does not claim that real data reaches such
+  a field.
+
+### KD-SB1
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::navmsg::sbas` (file
+  `crates/rtklib2-formats/src/navmsg/sbas.rs`; function `SbasNav::push`).
+- C place: `src/sbas.c`: function `decode_sbstype9`, lines 237-242.
+- C place: `src/rtkcmn.c`: function `gpst2time`, line 1676.
+- C does: The time of the record is `gpst2time(week, tow + t)`. The sum is an `int` sum,
+  and it has no defined result when it overflows. `gpst2time` sets a time of week
+  below -1E9 or above 1E9 to 0, so the record gets the start of the week.
+- rtklib2 does: The sum saturates, and `Time::from_gps_week` (row K18) gives an error
+  for a time of week beyond 1E9 s, so `SbasNav::push` gives no record.
+- Effect: A message that `SbasMessage::from_words` or the decoder of UBX RXM-SFRBX makes
+  has a time of week inside one week and gives the same record as C (a message of the
+  week before the GPS origin differs by the row K4 (time)). Only a hand-built message
+  reaches the case. This page does not claim that real data holds one.
 
 ## Positioning
 
@@ -658,6 +716,20 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: No wrapped or undefined week. `rnx2rtkp` always sets the program text, so the
   second case does not occur in C runs.
 
+### KD-PS2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outpos`, lines 1257 and 1259-1263.
+- C does: A NaN is printed by the C library, as `nan` (or `-nan` on some systems),
+  padded to the width of its column.
+- rtklib2 does: Prints `NaN`, padded to the width of the column. An infinite value
+  prints as `inf` or `-inf` in both.
+- Effect: The text of NaN is fixed on every system and differs from the C text (`nan`,
+  `-nan`). The column keeps its width. The same choice as in the rows KD-O8 and KD-NW3.
+  The C text is read from the sources and the rules of the C library, not from a run.
+  This page does not claim that a solution of a program holds a NaN.
+
 ## RINEX
 
 ### KD-O1
@@ -681,6 +753,45 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Each epoch record of the file is one epoch, also when two records have
   the same time. Merging needs a time per satellite.
 - Effect: Two records less than 0.025 s apart stay two epochs.
+
+### K19
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rtkcmn.c`: function `cmpobs`, lines 3097-3104; function `sortobs`,
+  lines 3110-3128 (`qsort` at line 3118, removal of equal records at lines 3120-3128).
+- C place: `src/postpos.c`: function `readobsnav`, line 782.
+- C does: The RINEX reader of C keeps both records; `rnx2rtkp` calls `sortobs` after
+  reading (`src/postpos.c` line 782), and so does the real-time server (`src/rtksvr.c`
+  line 175). `sortobs` sorts all records with `qsort` by time, receiver and satellite,
+  then keeps the first record of each run with the same satellite, receiver and time. Of
+  two records of one satellite in one epoch the sorted order decides which one stays.
+  The C standard leaves the order of equal elements of `qsort` unspecified, so which
+  record stays is not defined.
+- rtklib2 does: Of two records of one satellite in one epoch record the reader keeps the
+  first in the file and drops the later one. The RTK engine, given two records of one
+  satellite in one epoch, sorts by satellite and keeps the first. The single point
+  engine drops both when they stand side by side, as the single point solution of
+  RTKLIB-EX does. The records of two epoch records with the same time stay, one in each
+  epoch (row K3).
+- Effect: The solution of a file with such records can differ from C where the two
+  records differ. The case is read from the sources and not measured on real data. No
+  such file was seen.
+
+### K20
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `decode_obsdata`, line 834.
+- C does: Keeps only the bits 0 and 1 of the loss of lock digit (`&3`).
+- rtklib2 does: The reader stores the whole digit of the file (0 to 9). The engines
+  read only the bits 0 and 1 (row D14 on the page of fixed defects), and a field with a
+  blank value is empty when these two bits are 0.
+- Effect: A position is the same as in C. A caller of the library that reads the stored
+  digit sees the bits 2 and 3 that C removes. No program of this repository reads a
+  RINEX observation file into a result.
 
 ### KD-NW1
 
@@ -1104,6 +1215,24 @@ Each row below is complete on its own, with the C place at the reference commit.
   keeps all these signals.
 - Effect: Equal to the reference build. A C program built with other values keeps other
   signals.
+
+### KD-SF1
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::ubx::sfrbx` (file
+  `crates/rtklib2-formats/src/ubx/sfrbx.rs`; function `Sfrbx::from_payload`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmsfrbx`, lines 1189-1246; the length
+  tests of `decode_nav`, line 897, `decode_inav`, lines 934 and 938, `decode_fnav`,
+  line 1000, `decode_cnav`, line 1054, `decode_gnav`, line 1119 and `decode_snav`,
+  line 1173.
+- C does: C does not read `numWords`. Each decoder tests only that the frame is at
+  least as long as it needs, and reads its words from the frame.
+- rtklib2 does: `Sfrbx::from_payload` gives `Error::Ubx` when the payload has fewer
+  than 8 bytes or its size is not `8 + numWords * 4`.
+- Effect: A frame whose size matches `numWords` gives the same data. A frame with a
+  valid checksum and another payload size is refused here, and C decodes it when the
+  frame is long enough for its decoder. This page does not claim that real data holds
+  such a frame.
 
 ## Converter
 

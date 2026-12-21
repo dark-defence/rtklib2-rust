@@ -41,8 +41,8 @@
 //!   divided by 512 (0, 1 or 2). The status flags of a GLONASS record in a RINEX 3.05 or
 //!   later navigation file and the `M` of a 1020 frame written from a decoded record show
 //!   the difference.
-//! - A message that needs the time gives [`Error::Rtcm3`] when the decoder has none (see
-//!   [`Rtcm3Decoder`]).
+//! - A message that needs the time gives [`Error::Rtcm3`] when the decoder has none
+//!   (known difference KD-RC5 of [`Rtcm3Decoder`]).
 //!
 //! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80), as in
 //! RTKLIB-EX.

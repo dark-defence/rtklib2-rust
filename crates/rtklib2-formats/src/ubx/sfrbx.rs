@@ -163,8 +163,11 @@ impl Message for Sfrbx {
     const NAME: &'static str = "RXM-SFRBX";
 
     /// Reads the payload. Gives [`Error::Ubx`] when the payload is shorter than the 8
-    /// bytes before the words or its size is not `8 + numWords * 4` (3.17.9.1). C has
-    /// no such check; it uses the length of the frame.
+    /// bytes before the words or its size is not `8 + numWords * 4` (3.17.9.1).
+    ///
+    /// Known difference KD-SF1: RTKLIB-EX has no such check. It does not read `numWords`
+    /// and tests the length of the frame against the length that its decoder of the
+    /// system needs. A frame whose size matches `numWords` gives the same data.
     fn from_payload(payload: &[u8]) -> Result<Sfrbx, Error> {
         let fields = Fields::new(CLASS_RXM, ID_SFRBX, payload);
         fields.expect_min_len(HEADER_LEN)?;
@@ -432,8 +435,9 @@ pub(crate) mod tests {
         assert!(Frame::poll(0x02, 0x15).decode::<Sfrbx>().is_none());
     }
 
-    /// Source: 3.17.9.1: the length is `8 + numWords * 4`. RTKLIB-EX has no such check; it
-    /// uses the length of the frame. Expected values follow the rule of rtklib2.
+    /// Source: 3.17.9.1: the length is `8 + numWords * 4`. Known difference KD-SF1 of
+    /// `Sfrbx::from_payload`: RTKLIB-EX has no such check; it uses the length of the frame.
+    /// Expected values follow the rule of rtklib2.
     #[test]
     fn payload_size_must_match_num_words() {
         assert!(Sfrbx::from_payload(&[]).is_err());
@@ -503,10 +507,10 @@ pub(crate) mod tests {
     /// satellite number), an unknown `gnssId` 9, a GPS `svId` 0 or 33, a Galileo `svId` 0
     /// or 37, a QZSS `svId` 0 (the PRN 192) or 11 (the PRN 203) and a BeiDou `svId` 0 or 51
     /// (also no satellite number). No error even for 2 words: the satellite check comes
-    /// before the length check. Difference from RTKLIB-EX, see the documentation of the
-    /// module: RTKLIB-EX returns an error for an unknown system and for an invalid
-    /// satellite number, and `0` for the GLONASS `svId` 255; this decoder gives `Ok(None)`
-    /// for all of them. Expected values follow the rule of rtklib2.
+    /// before the length check. RTKLIB-EX returns an error for an unknown system and for
+    /// an invalid satellite number, and `0` for the GLONASS `svId` 255 (see the
+    /// documentation of the module); this decoder gives `Ok(None)` for all of them.
+    /// Expected values follow the rule of rtklib2.
     #[test]
     fn other_systems_and_bad_satellites_give_none() {
         let (sf1, sf2, sf3, _) = sample_words();
@@ -774,9 +778,9 @@ pub(crate) mod tests {
     }
 
     /// A Galileo `svId` of 0 or 37 gives `Ok(None)` for a full page and for 2 words.
-    /// Difference from RTKLIB-EX, see the documentation of the module: RTKLIB-EX
-    /// returns an error for an invalid satellite number; this decoder gives `Ok(None)`.
-    /// Expected values follow the rule of rtklib2.
+    /// RTKLIB-EX returns an error for an invalid satellite number (see the documentation
+    /// of the module); this decoder gives `Ok(None)`. Expected values follow the rule of
+    /// rtklib2.
     #[test]
     fn galileo_sv_id_outside_1_to_36_gives_none() {
         let pages = galileo_pages('b', 5);
@@ -956,9 +960,9 @@ pub(crate) mod tests {
     /// QZSS with 9 words gives an SBAS message with the PRN 183 (`svId` 1, PRN 193 minus 10)
     /// also for the words that make a record with 10 words (the frame length 52), and stores
     /// nothing; 0 to 8 words give an error, and `svId` 0 and 11 give `Ok(None)` (the PRN 192
-    /// and 203 have no satellite number). The `svId` 0 and 11 cases are a difference from
-    /// RTKLIB-EX, see the documentation of the module: RTKLIB-EX returns an error for an
-    /// invalid satellite number. Expected values follow the rule of rtklib2.
+    /// and 203 have no satellite number). For `svId` 0 and 11 RTKLIB-EX returns an error
+    /// for an invalid satellite number (see the documentation of the module). Expected
+    /// values follow the rule of rtklib2.
     #[test]
     fn qzss_l1s_and_short_messages() {
         let (sf1, sf2, sf3, _) = sample_words();

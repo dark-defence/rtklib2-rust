@@ -275,14 +275,16 @@ and stream server (9); NTRIP (5); Programs (5).
   0x80. The RINEX reader keeps only the two low bits (`src/rinex.c` line 834).
 - rtklib2 does: Reads only the bits 0 and 1 of the LLI of a record. The saved LLI stays
   in the top bits of the slip byte, as in C, but only the bits 0 and 1 are ORed into
-  that byte, so a flag of a decoder never reaches the saved LLI.
-- Effect: RINEX input is equal, so the post-processing program, which reads RINEX only
-  (`src/postpos.c` line 764), does not reach the case. The real-time program reaches it
-  only for an epoch that is older than the last solution (`src/rtkpos.c` lines 693 and
-  2383; `src/rtksvr.c` lines 713-727 do not check the order): after a record with the
-  flag 0x40 it then reports a slip that the data do not hold. The same holds for a
-  caller of the C library that runs the filter backward over decoder records. rtklib2
-  does not. The case was not measured on real data.
+  that byte, so the flags 0x40 and 0x80 of a decoder never reach the saved LLI.
+- Effect: RINEX input is equal (the RINEX reader of rtklib2 keeps the whole digit, row
+  K20 on the page of differences, and the engine reads only its bits 0 and 1), so the
+  post-processing program, which reads RINEX only (`src/postpos.c` line 764), does not
+  reach the case. The real-time program reaches it only for an epoch that is older than
+  the last solution (`src/rtkpos.c` lines 693 and 2383; `src/rtksvr.c` lines 713-727 do
+  not check the order): after a record with the flag 0x40 it then reports a slip that
+  the data do not hold. The same holds for a caller of the C library that runs the
+  filter backward over decoder records. rtklib2 does not. The case was not measured on
+  real data.
 
 ## Solution and text formats
 
@@ -418,16 +420,21 @@ and stream server (9); NTRIP (5); Programs (5).
 - C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
 - C place: `src/rinex.c`: function `decode_obsepoch`, lines 752, 756; function
   `decode_eph`, lines 1207 and 1226-1236; function `decode_geph`, lines 1317-1319 and
-  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1447-1449,
+  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1416-1450,
   1479.
 - C does: C reads the longest prefix that `strtod` accepts and gives 0.0 when nothing
   parses. C skips a bad epoch line, drops a record with a bad PRN or time of clock, and
   drops a record when the file ends inside it. A value outside the range of `int` is
-  cast to `int` (for example `(int)data[3]`), which is undefined.
+  cast to `int` (for example `(int)data[3]`), which is undefined. A blank or very short
+  line between records is read as the first line of a record. Its time of clock does not
+  parse, and C goes on with the next line, unless the line is so short (0 or 1 columns
+  in RINEX 2, up to 2 in RINEX 3) that `readrnxnavb` reads the time of clock from bytes
+  behind its end, which the line did not set. These are old bytes of the line buffer, or
+  bytes that were never set when no line came before, which has no defined result.
 - rtklib2 does: The reader gives an error with the line number: `Error::Record`, or
   `Error::Header` in the header. It accepts finite decimal numbers only. A file without
   `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
-  is an empty `Navigation`.
+  is an empty `Navigation`. A blank line between records is skipped.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.
@@ -1115,12 +1122,14 @@ and stream server (9); NTRIP (5); Programs (5).
   a second input file, an unknown receiver option word, the C options that the program
   does not have (`-ot`, `-ol`, `-trace`), and a format other than `ubx` or `rtcm3`.
   Every option text is read whole: there is no fixed-size buffer. The text of `-hc` is
-  written as it is.
+  taken as plain text, not as a format.
 - Effect: A wrong command line is refused. A text of any length is read. A comment of
-  `-hc` with no `%` gives the header of C. A comment with `%` is written as typed, so
-  `%%` stays two characters where C writes one. A number that does not fit a C `int` has
-  no defined result in C (`atoi` of `-f` and `-trace`, lines 475 and 593, or `sscanf`
-  with `%d` in `--glofcn`, line 365); it is invalid here.
+  `-hc` with no `%` gives the comment lines of C, except a cut inside a character that
+  is not ASCII (row KD-CS3 on the page of differences) and too many comments (refused,
+  see above). A comment with `%` is written as typed, so `%%` stays two characters where
+  C writes one. A number that does not fit a C `int` has no defined result in C (`atoi`
+  of `-f` and `-trace`, lines 475 and 593, or `sscanf` with `%d` in `--glofcn`, line
+  365); it is invalid here.
 
 ### KD-CL4
 

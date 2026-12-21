@@ -28,9 +28,10 @@
 //!
 //! # Values that C prints differently
 //!
-//! - A value that is NaN: the writer prints `NaN`; C prints it in lower case (`nan`,
-//!   or `-nan` on some systems). A standard deviation on the diagonal is never NaN: it
-//!   is 0.0 for a NaN. The three signed roots and the other values can be NaN.
+//! - KD-PS2: a value that is NaN. The writer prints `NaN`; RTKLIB-EX prints the text of
+//!   the C library, in lower case (`nan`, or `-nan` on some systems). A standard
+//!   deviation on the diagonal is never NaN: it is 0.0 for a NaN. The three signed roots
+//!   and the other values can be NaN.
 //! - A value that is infinite: both print `inf` or `-inf`.
 //! - A value that is wider than its column: both print all digits and the line gets
 //!   longer; nothing is cut and no value is clamped. C writes into a buffer of 32768
@@ -590,9 +591,9 @@ mod tests {
     /// NaN, infinity and a value wider than its column: no panic, no clamp. Source: the
     /// documentation of the module; this is not a stored result. Difference from
     /// RTKLIB-EX, see "Values that C prints differently" in the module documentation:
-    /// NaN prints as `NaN` where RTKLIB-EX prints `nan`, and a time before the GPS start
-    /// gets a negative week (known difference K4). Expected values follow the rule of
-    /// rtklib2.
+    /// NaN prints as `NaN` where RTKLIB-EX prints `nan` (known difference KD-PS2), and a
+    /// time before the GPS start gets a negative week (known difference K4). Expected
+    /// values follow the rule of rtklib2.
     #[test]
     fn unusual_values_are_printed_in_full() {
         let mut solution = equator_solution(DISTINCT);

@@ -4,7 +4,7 @@
 //!
 //! A type is a kind (`C`, `L`, `D`, `S`) and a signal. RTKLIB-EX keeps the type as text,
 //! and its writer writes no field for a text with a first letter other than `C`, `P`,
-//! `L`, `D` and `S`.
+//! `L`, `D` and `S` (known difference KD-O3 of [`write_obs`](super::write_obs)).
 //!
 //! Known difference KD-O3 of [`write_obs`](super::write_obs): here a type that the writer
 //! cannot write cannot be built.
@@ -58,7 +58,7 @@ impl ObservationKind {
     }
 
     /// The kind of a type letter. `C` and `P` are pseudoranges. Any other letter gives
-    /// `None` (the reader gives no value for it, a difference from RTKLIB-EX, see
+    /// `None` (the reader gives no value for it: known difference K8, point 1, of
     /// [`read_obs`](super::read_obs)).
     pub(crate) fn from_letter(letter: u8) -> Option<ObservationKind> {
         match letter {

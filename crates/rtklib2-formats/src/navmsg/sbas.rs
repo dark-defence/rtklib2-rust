@@ -128,7 +128,10 @@ impl SbasMessage {
     /// The words hold the first 28 bytes of the message, most significant byte first, and
     /// in the last word the 2 last data bits (bits 24 and 25) and the CRC-24Q (the low 24
     /// bits). Gives `None` when the CRC does not match. RTKLIB-EX also returns nothing for
-    /// a time 0; here the caller gives a time. A time before the GPS origin:
+    /// a time 0; here the caller gives a time (the decoder of UBX messages holds a message
+    /// back until it has a time: known difference KD-UD1 of the module documentation of
+    /// `rtklib2_formats::ubx::decoder`). A time before the GPS origin (known
+    /// difference K4 of the module documentation of `rtklib2_core::time`):
     /// [`Time::to_gps_week`] gives a week one lower and a time of week 604800 s higher than
     /// RTKLIB-EX, except at the start of a week. In the week before the origin RTKLIB-EX
     /// gives the week 0, and [`SbasNav::push`] drops a message of week 0; here that message
@@ -227,11 +230,14 @@ impl SbasNav {
     /// Takes a message. Gives the new record when the message is of type 9 and its `t0`
     /// differs from the current record of the PRN. The current record becomes the
     /// previous one. A message of week 0, of another type (the corrections are not decoded
-    /// here) or of a PRN with no satellite gives `None`. A hand-built message with a time
-    /// of week far outside a week: the sum `tow + t` saturates where RTKLIB-EX overflows
-    /// its 32-bit signed integer, and a time of week above 1E9 in size gives `None` here,
-    /// where RTKLIB-EX sets the time of week to 0 and keeps a record at the start of the
-    /// week.
+    /// here) or of a PRN with no satellite gives `None`.
+    ///
+    /// Known difference KD-SB1: a hand-built message with a time of week far outside a
+    /// week. The sum `tow + t` saturates where RTKLIB-EX overflows its 32-bit signed
+    /// integer (no defined result), and a time of week above 1E9 in size gives `None`
+    /// here, where RTKLIB-EX sets the time of week to 0 and keeps a record at the start of
+    /// the week. A message made by [`SbasMessage::from_words`] or by the decoder of UBX
+    /// RXM-SFRBX has a time of week inside one week and does not reach this case.
     pub fn push(&mut self, message: &SbasMessage) -> Option<SbasEphemeris> {
         if message.week == 0 || message.message_type() != TYPE_GEO_NAV {
             return None;

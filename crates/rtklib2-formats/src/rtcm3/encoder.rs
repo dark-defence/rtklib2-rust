@@ -302,7 +302,8 @@ const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 /// toward 0, is corrected for a negative value with a fraction. The result is exact.
 ///
 /// Gives `None` for NaN and for a value outside the `i64` range, where the cast of
-/// RTKLIB-EX is undefined.
+/// RTKLIB-EX is undefined (known differences KD-RW2, KD-RW3, KD-RW7 and KD-RW10 of the
+/// documentation of `Rtcm3Encoder`).
 pub(super) fn floor_i64(x: f64) -> Option<i64> {
     if !(-I64_LIMIT..I64_LIMIT).contains(&x) {
         return None;
@@ -354,9 +355,9 @@ mod tests {
         assert_eq!(encoder.station_id(), 0);
     }
 
-    /// Number 0 and 4073 have no encoder here. Difference from RTKLIB-EX: RTKLIB-EX gives
-    /// no frame (its encoder returns 0) for a number with no encoder, and 4073 is a stub
-    /// there; this crate gives `Error::Rtcm3`. Expected values follow rtklib2's rule.
+    /// Number 0 and 4073 have no encoder here. RTKLIB-EX gives no frame (its encoder
+    /// returns 0) for a number with no encoder, and 4073 is a stub there; this crate gives
+    /// `Error::Rtcm3`. Expected values follow rtklib2's rule.
     #[test]
     fn number_with_no_encoder_is_an_error() {
         let mut encoder = Rtcm3Encoder::new();
@@ -375,8 +376,9 @@ mod tests {
     }
 
     /// The floor and the integer cast, worked out by hand. NaN, infinity and 2^63 give
-    /// `None`, where the cast of RTKLIB-EX is undefined (see the documentation of
-    /// `floor_i64`); expected values follow the rule of rtklib2 for those cases.
+    /// `None`, where the cast of RTKLIB-EX is undefined (known differences KD-RW2, KD-RW3,
+    /// KD-RW7 and KD-RW10 of the documentation of `Rtcm3Encoder`); expected values follow
+    /// the rule of rtklib2 for those cases.
     #[test]
     fn floor_is_exact_and_total() {
         for (x, floor) in [(2.5, 2), (-2.5, -3), (-0.0, 0), (-1e-300, -1), (3.0, 3)] {
@@ -390,8 +392,8 @@ mod tests {
     }
 
     /// The rounding `floor(x + 0.5)`: halves go up. NaN gives `None`, where the cast of
-    /// RTKLIB-EX is undefined; the expected value follows the rule of rtklib2 (see the
-    /// documentation of `floor_i64`).
+    /// RTKLIB-EX is undefined (known differences KD-RW2, KD-RW3, KD-RW7 and KD-RW10 of
+    /// the documentation of `Rtcm3Encoder`); the expected value follows the rule of rtklib2.
     #[test]
     fn round_goes_up_on_halves() {
         assert_eq!(round_i64(2.5), Some(3));

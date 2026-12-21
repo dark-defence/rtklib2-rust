@@ -93,7 +93,8 @@ impl Rtcm3Decoder {
     /// Completes the time of week `tow` with the week of the time of the decoder, moves it
     /// by one week when it is more than half a week away, and sets the time of the decoder.
     /// The rule of `Time::adjust_week` is the same (a time difference, strict, 302400 s).
-    /// Without a time RTKLIB-EX takes the clock of the computer; here it is an error.
+    /// Without a time RTKLIB-EX takes the clock of the computer; here it is an error
+    /// (known difference KD-RC5 of the documentation of `Rtcm3Decoder`).
     pub(super) fn adjweek(&mut self, tow: f64, number: u16) -> Result<Time, Error> {
         let reference = self.time_for(number)?;
         let (week, _) = reference.to_gps_week();
