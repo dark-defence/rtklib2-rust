@@ -60,6 +60,8 @@ fn read_while(
 }
 
 /// Connect, bytes in order both ways, the end of the peer, a new connection.
+/// The state `Waiting` at the call that sees the end is known difference KD-TC8 of
+/// `rtklib2_stream::tcp`: rule of rtklib2. The other values are those of RTKLIB-EX.
 #[test]
 fn client_reads_writes_and_connects_again_after_the_peer_closed() {
     let (listener, address) = listener();

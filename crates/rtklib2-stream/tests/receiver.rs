@@ -5,6 +5,9 @@
 //! are ignored by default; run them with `--ignored`. The other tests need no
 //! receiver.
 
+// RTKLIB-EX has no counterpart of these checks: they test the recording code of this file
+// and the u-blox interface description, which is the source of their expected values.
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;

@@ -284,6 +284,9 @@ fn udp_bind_failure_and_drop_release_port() {
 }
 
 // Linux udp(7), Apple recvfrom(2), Winsock recvfrom Remarks: native short-buffer rule.
+// The sticky typed error and the state `Error` after a native error (Windows case) are
+// known difference KD-UDP4 of the module documentation of `rtklib2_stream::udp`: rule of
+// rtklib2. The short-buffer result itself is the native rule.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn udp_short_receive_buffer_uses_platform_rule() {
