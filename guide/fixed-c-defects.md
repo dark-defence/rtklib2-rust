@@ -115,9 +115,11 @@ and stream server (9); NTRIP (5); Programs (6).
 - C place: `src/rtkpos.c`: function `detslp_code`, line 659; function `detslp_ll`, line
   682; function `detslp_gf`, lines 734-737; function `detslp_dop`, line 769; function
   `udbias`, line 815.
+- C place: `src/rtkcmn.c`: function `seliflc`, line 3768.
 - C does: The slip tests (code change, loss of lock, geometry-free, Doppler) and the
   clearing of the slip flags cover only the used frequencies. With one frequency the
-  second slot of the combination is never tested.
+  second slot of the combination is never tested: with one frequency it is slot 2, or
+  slot 1 for GLONASS (`seliflc`).
 - rtklib2 does: With the ionosphere-free combination the tests and the clearing also
   cover the second slot.
 - Effect: A slip on the second slot is found.
@@ -412,12 +414,24 @@ and stream server (9); NTRIP (5); Programs (6).
 - C place: `src/rinex.c`: function `set_index`, line 1001; function `readrnxobsb`, lines
   1108-1113, 1120-1125; function `readrnxobs`, lines 1149-1153; function
   `decode_obsepoch`, line 765.
-- C place: `src/rtklib.h`: constant `MAXOBS`, line 253.
+- C place: `src/rinex.c`: function `decode_obsepoch`, lines 752-756; function
+  `decode_obsdata`, lines 858-926; function `convcode`, line 266; function
+  `decode_obsh`, lines 409-424, 452-472; function `set_index`, line 999.
+- C place: `src/rtklib.h`: constant `MAXOBS`, line 253; macros `NFREQ` and `NEXOBS`,
+  lines 159, 164; fields `P`, `D` and `SNR` of `obsd_t`, lines 595-597.
+- C place: `src/rtkcmn.c`: function `code2idx`, line 722; function `setstr`, line 1568.
 - C does: The RINEX observation reader of C reads a type name with an unknown first
   letter as a pseudorange. It reads the records of flag 2 as observation data and the
   event lines of flag 5 as epoch lines. It counts the continuation lines of a special
   record wrongly, can drop the epoch after a flag 5 record, and keeps at most 96
-  satellites in an epoch.
+  satellites in an epoch. It stores the Doppler and the signal strength as `float`
+  (lines 924-925). With a blank epoch time it agrees for flags 3 to 5 and skips the line
+  for flag 2. Two pseudorange types of one code of RINEX 2.11 or lower give a second
+  value in an extra slot, or, outside the slots 0 to 2, the last value wins (lines
+  858-926), and a build with fewer slots writes outside its array. It reads a type list
+  label of the other main version, and `setstr` trims a blank type name to an empty
+  string, which ends the type list. A second type of one code with a blank value and
+  LLI bits writes 0.0 over the first value (lines 834, 914, 916).
 - rtklib2 does: Follows the RINEX 2.11 and 3.04 documents. An unknown type gives no data
   and counts in `RinexObs::unread_values`. Special records are read as header lines or
   skipped. An epoch has no satellite limit. Doppler and signal strength are `f64`.
@@ -503,8 +517,14 @@ and stream server (9); NTRIP (5); Programs (6).
   `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
 - C place: `src/rtcm3e.c`: macros `ROUND` and `ROUND_U`, lines 62-63; function
   `encode_type1020`, line 912.
+- C place: `src/rtkcmn.c`: function `setbits`, lines 878-882.
+- C place: `src/rtcm3e.c`: functions `encode_type1020`, `encode_type1045` and
+  `encode_type1046`, lines 900, 1168 and 1238.
 - C does: C casts an ephemeris value that is NaN or infinite, or too large for the
-  32-bit integer, to an integer. The result of such a cast is undefined.
+  32-bit integer, to an integer. The result of such a cast is undefined. A value that
+  fits the integer but not its field is written as its low bits, and in a signed field
+  the sign bit of the value (`setbits`). A week or a GLONASS channel so near the `int`
+  limits that the integer arithmetic overflows is undefined in C too.
 - rtklib2 does: Returns an error and writes no frame.
 - Effect: No frame with a made-up value is written.
 
@@ -709,9 +729,13 @@ and stream server (9); NTRIP (5); Programs (6).
   `crates/rtklib2-formats/src/navmsg/beidou.rs`).
 - C place: `src/rcv/ublox.c`: function `decode_cnav`, lines 1069, 1075, 1093.
 - C place: `src/rcvraw.c`: function `decode_bds_d1_eph`, line 600; function
-  `decode_bds_d1_ion`, line 632.
+  `decode_bds_d1_ion`, lines 625-643.
+- C place: `src/rcvraw.c`: functions `decode_bds_d1_utc` and `decode_bds_d2_utc`, lines
+  645-665 and 813-834.
+- C place: `src/rtklib.h`: field `subfrm` of `raw_t`, line 1259.
 - C does: For BeiDou D2 page 102 C writes 38 bytes past the end of the row of the
-  satellite, into row 0 of the next satellite number.
+  satellite (the row has 380 bytes), into row 0 of the next satellite number. C also
+  decodes the BeiDou UTC values.
 - rtklib2 does: Does not copy the page into another satellite row, and gives no BeiDou
   UTC values.
 - Effect: The ephemeris and ionosphere events of the next satellite no longer depend on

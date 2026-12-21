@@ -493,6 +493,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::spp` (file `crates/rtklib2-core/src/spp.rs`).
 - C place: `src/pntpos.c`: function `estvel`, lines 608-630; function `estpos`, line
   450; function `raim_fde`, lines 478 and 531.
+- C place: `src/rtkpos.c`: function `rtkpos`, line 2374.
 - C does: With fewer than 4 rows, a failed least squares or no convergence, C has no
   velocity result, but it prints a velocity 0 and the deviations `qv` that it still
   holds: those of the last epoch with a velocity, or 0 after a kept RAIM trial.
@@ -611,6 +612,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkpos.c`: function `udion`, lines 588-596.
+- C place: `src/rtkcmn.c`: function `filter`, line 1486.
 - C does: The start variance of the ionosphere state follows the baseline length by the
   model of the code (`SQR(std[1]*bl/1E4)` at line 590; the noise of line 596 also scales
   with the length). At a baseline length of 0 the variance is 0 and the filter leaves
@@ -692,6 +694,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rtkcmn.c`: function `time2gpst`, lines 1687-1695.
 - C place: `src/postpos.c`: function `outheader`, lines 150-154; function
   `outinvalidtm`, line 380.
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 115.
 - C does: C casts the GPS week to `int`, which is implementation-defined for a week that
   does not fit, and `week++` at the week rollover (line 380) overflows an `int` at the
   largest week: C has no defined result there. A week that does not fit `int` is a time
@@ -913,8 +916,14 @@ Each row below is complete on its own, with the C place at the reference commit.
   `crates/rtklib2-formats/src/rinex/write_obs.rs`).
 - C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnx_glo_bias`,
   line 2219; function `outrnxobsb`, lines 2559, 2565, 2568.
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, lines 444-446, 456-457.
+- C place: `src/convrnx.c`: function `convobs`, lines 1038-1098.
 - C does: A value that is NaN is printed by the C library as `nan` or `-nan`, depending
-  on the system. A second that prints as 60 prints as 60.0000000.
+  on the system. A second that prints as 60 prints as 60.0000000. C has no NaN test on
+  this path: `decode_rxmrawx` takes the pseudorange, carrier phase and Doppler as sent
+  (it sets the pseudorange to 0 only by the tracking status, and the carrier phase only
+  by the tracking status, the value -0.5 and its deviation), `convobs` passes them on
+  and `outrnxobsb` writes them.
 - rtklib2 does: Prints `NaN`, as the writer of the `.pos` file does. A second that
   prints as 60 goes to the next minute (see the row KD-TX1 on the page of fixed
   defects). An infinite observation value becomes NaN after the modulo, as in C.
@@ -959,8 +968,10 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: File `crates/rtklib2-formats/src/rtcm3/decoder.rs`.
 - C place: `src/rtcm3.c`: function `decode_rtcm3`, lines 2737-2740, 2876-2880; function
   `save_msm_obs`, lines 2178-2210.
+- C place: `app/consapp/rtkrcv/rtkrcv.c`: function `prstatus`, lines 773-783.
 - C does: The option `-RT_INP` sets the time from the input. C counts messages per
-  message number and keeps a signal text per system for its monitor windows.
+  message number (`rtkrcv` prints the counts, `prstatus`) and keeps a signal text per
+  system for its monitor windows.
 - rtklib2 does: The crate has no clock: the caller sets the time with
   `Rtcm3Decoder::set_time`, and the option text refuses `-RT_INP`. The counts and the
   signal texts are not kept.
@@ -1343,11 +1354,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_formats::convert::write` (file
   `crates/rtklib2-formats/src/convert/write.rs`).
 - C place: `src/convrnx.c`: function `convobs`, line 1087; function `convnav`, lines
-  1128-1168.
+  1128-1168; function `convsbs`, line 1226.
+- C place: `src/sbas.c`: function `sbsoutmsg`, lines 593-602.
 - C place: `app/consapp/convbin/convbin.c`: function `main`, line 701.
 - C does: C ignores the result of the observation and navigation writers (`convobs` and
   `convnav` call them and drop the result), so a failed write is not reported. The exit
-  code of the program does not depend on it.
+  code of the program does not depend on it. The SBAS log is the same: `convsbs` calls
+  `sbsoutmsg`, which ignores the results of `fprintf`.
 - rtklib2 does: A write error of an output stops the second pass with an error, and the
   program ends with exit code 1.
 - Effect: A full disk or a failed write is no longer hidden.
