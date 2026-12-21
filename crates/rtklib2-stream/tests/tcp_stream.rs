@@ -3,11 +3,12 @@
 //!
 //! Expected values come from the TCP server and client behaviours of RTKLIB-EX
 //! (source, read) and, where the port differs from it, from the known differences of
-//! `rtklib2_stream::tcp` (for example KD-TC4, a stuck client, and
-//! KD-TC8, the state `Waiting`). Timing: every lower bound is measured from an
-//! instant taken before the call that starts the wait, so a slow runner cannot break
-//! it. Waits end at the first moment that the thing happens and fail only after
-//! `TIMEOUT`.
+//! `rtklib2_stream::tcp`.
+//!
+//! Known differences: KD-TC8 (the state `Waiting`) and KD-TC4 (a stuck client), for
+//! example. Timing: every lower bound is measured from an instant taken before the
+//! call that starts the wait, so a slow runner cannot break it. Waits end at the
+//! first moment that the thing happens and fail only after `TIMEOUT`.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
