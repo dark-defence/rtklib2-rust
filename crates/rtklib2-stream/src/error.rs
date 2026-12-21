@@ -48,7 +48,7 @@ pub enum Error {
         /// any part.
         text: String,
     },
-    /// The stream kind or a stream option is not supported yet. Holds its name.
+    /// The stream kind or a stream option is not supported. Holds its name.
     Unsupported(&'static str),
     /// A file, serial device or TCP/UDP socket cannot be opened. Holds its
     /// path and the error of the operating system (the texts of RTKLIB-EX:

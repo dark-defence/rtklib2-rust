@@ -39,8 +39,9 @@ fn wait(mut done: impl FnMut() -> bool) {
 }
 
 // Checks the public construction and the factory of this crate: expected values follow
-// the documentation of the items, not RTKLIB-EX. The state `Waiting` right after the
-// open differs: RTKLIB-EX has the state 0 until the first call makes a socket.
+// the documentation of the items, not RTKLIB-EX. Known difference KD-NC8 of
+// `rtklib2_stream::ntrip`: the state `Waiting` right after the open differs; RTKLIB-EX
+// has the state 0 until the first call makes a socket.
 #[test]
 fn ntrips_external_construction_and_factory() {
     fn send<T: Send>(_: &T) {}

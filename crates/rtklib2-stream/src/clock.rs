@@ -10,7 +10,9 @@
 //! the tick from the system time of day, because of the order of its feature defines
 //! the monotonic clock name is not visible there. The tick is the whole UTC
 //! milliseconds since 1970 of the system clock, cut to 32 bits. The tick here is the
-//! same on Apple systems. Elsewhere RTKLIB-EX reads the monotonic clock, the time
+//! same on Apple systems, except for a system clock before 1970: the tick here is 0,
+//! where RTKLIB-EX gives the negative milliseconds cut to 32 bits (read, not run).
+//! Elsewhere RTKLIB-EX reads the monotonic clock, the time
 //! since boot (Linux), or `timeGetTime`, the time since the start of the system
 //! (Windows). There the tick here is the whole UTC milliseconds since 1970 at the
 //! creation of the clock plus the monotonic time of the Rust standard library since
@@ -93,8 +95,9 @@ impl Clock {
 
     /// Moves the time of this clock to `time`: the offset grows by `time - now()`.
     /// When two threads set the clock at the same time, it ends at the time of one
-    /// of them; RTKLIB-EX keeps the offset in one global value with no lock, and its
-    /// `str2str` never sets it from two threads at once.
+    /// of them; RTKLIB-EX keeps the offset in one global value with no lock (known
+    /// difference KD-CK3 of the module documentation), and its `str2str` never sets it
+    /// from two threads at once.
     pub fn set(&self, time: Time) {
         let mut bits = self.inner.offset_bits.load(Ordering::Relaxed);
         loop {

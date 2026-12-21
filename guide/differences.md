@@ -1384,10 +1384,12 @@ Each row below is complete on its own, with the C place at the reference commit.
   152; function `tickget`, lines 2044, 2051-2052, 2059-2060.
 - C place: `src/stream.c`: function `readfile`, line 848.
 - C does: The start tick of a time tag file is the system clock in UTC ms on macOS, the
-  time since boot on Linux, and `timeGetTime` on Windows.
-- rtklib2 does: On Apple systems the same as C. Elsewhere it is the UTC milliseconds at
-  the creation of the clock plus the monotonic time since then, cut to 32 bits. On
-  Windows a sleep of the system counts as replay time.
+  time since boot on Linux, and `timeGetTime` on Windows. On macOS a system clock before
+  1970 gives the negative milliseconds cut to 32 bits (read, not run).
+- rtklib2 does: On Apple systems the same as C, but a system clock before 1970 gives the
+  tick 0. Elsewhere it is the UTC milliseconds at the creation of the clock plus the
+  monotonic time since then, cut to 32 bits. On Windows a sleep of the system counts as
+  replay time.
 - Effect: The start tick in the header of a written time tag file has another value.
   Ticks of records are differences, as in C.
 
@@ -1561,9 +1563,12 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
-- C place: `src/stream.c`: function `setsock`, lines 1032-1033.
-- C does: C sets `SO_RCVBUF` and `SO_SNDBUF` to the buffer size.
-- rtklib2 does: Does not set them: std has no setter. The system sizes stay.
+- C place: `src/stream.c`: function `setsock`, lines 1015-1043.
+- C does: C sets `SO_RCVBUF` and `SO_SNDBUF` to the buffer size. A failed buffer size or
+  `TCP_NODELAY` writes the message `sockopt error: bufsiz` or `sockopt error: nodelay`
+  and keeps the socket.
+- rtklib2 does: Does not set the buffer sizes: std has no setter. The system sizes stay.
+  A failed `TCP_NODELAY` gives no message.
 - Effect: Socket buffer sizes are the defaults of the system.
 
 ### KD-TC2
@@ -1610,11 +1615,15 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
 - C place: `src/stream.c`: function `accsock`, lines 1305-1310; function `waittcpsvr`,
-  line 1330.
+  line 1330; function `wait_ntripc`, lines 2016-2025; functions `readntripc` and
+  `writentripc`, lines 2052-2103.
 - C does: After a failed `accept` C closes the listener, sets the state 0 and the
-  message `accept error (<n>)`, and reads and writes nothing more.
+  message `accept error (<n>)`, and reads and writes nothing more. The NTRIP caster
+  takes its state from the TCP server it holds, so it has the state 0 from the next
+  call, but it still reads and writes the clients that were connected before.
 - rtklib2 does: From then on `read` and `write` give `Err`, the state is
-  `StreamState::Error` and `message()` is `accept error (<error text>)`.
+  `StreamState::Error` and `message()` is `accept error (<error text>)`. The NTRIP
+  caster stream has the same rule, also for the clients that were connected before.
 - Effect: The failure is seen by the caller.
 
 ### KD-TC8
@@ -1622,11 +1631,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
 - C place: `src/stream.c`: function `gentcp`, line 1206; function `discontcp`, line
-  1224; function `waittcpcli`, lines 1498-1499.
+  1224; function `waittcpcli`, lines 1498-1499; function `opentcpcli`, lines 1462-1482;
+  function `consock`, lines 1431-1460.
 - C does: The state of a client is 0 after a disconnect until the next call makes a
-  socket, and stays 0 while the name lookup fails.
+  socket, and stays 0 while the name lookup fails. It is also 0 right after the open and
+  after a failed connect.
 - rtklib2 does: The state is `StreamState::Waiting` from a disconnect or a failed name
-  lookup until it is connected.
+  lookup until it is connected, and right after the open and after a failed connect.
 - Effect: The state shows that the client waits to connect.
 
 ### KD-TC9
@@ -1836,9 +1847,11 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
 - C place: `src/rtksvr.c`: function `update_eph`, lines 188-199.
-- C does: The store keeps a current and a previous record per satellite.
+- C does: The store keeps a current and a previous record per satellite. The server
+  makes no time check of an epoch.
 - rtklib2 does: Keeps up to 64 candidates and one expired record sorted first per
-  satellite.
+  satellite. An earlier epoch (a receiver reset) is solved when its requested states
+  need no lost record; otherwise the session stops.
 - Effect: A selection can use older records that C dropped. Missing history or full
   storage stops the session.
 
@@ -1939,11 +1952,14 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
-- C place: `src/stream.c`: function `openserial`, lines 424-425, 480-482.
+- C place: `src/stream.c`: function `openserial`, lines 388, 424-425, 432, 480-483.
 - C does: C on Unix sets 7 data bits for 7 and 8 for every other value, takes every
-  parity letter except `O` and `E` as none, and every stop bit value except 2 as 1.
+  parity letter except `O` and `E` as none, and every stop bit value except 2 as 1. On
+  Windows C passes data bits, parity and stop bits to `BuildCommDCB`. Only the flow
+  control text `rts` turns flow control on; any other text, also `rts:extra`, turns it
+  off.
 - rtklib2 does: Takes 5 to 8 data bits, `N`, `O` and `E` (either case) and 1 or 2 stop
-  bits. Other values are errors.
+  bits. Other values are errors, also a flow control text other than `rts`.
 - Effect: A wrong serial setting is refused.
 
 ### KD-P6
@@ -2170,12 +2186,14 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
-- C place: `src/stream.c`: function `waitntrip`, line 1745; function `statentrip`, line
-  1851.
+- C place: `src/stream.c`: function `waitntrip`, line 1745; function `openntrip`, line
+  1767; function `statentrip`, lines 1849-1852; function `openntripc`, line 1875;
+  function `statentripc`, lines 2105-2108.
 - C does: After a connection loss the NTRIP state is 2 until the next `readntrip` or
-  `writentrip` call, where `waitntrip` sets it to 0.
+  `writentrip` call, where `waitntrip` sets it to 0. Right after the open the state is
+  0 until the first call, for the NTRIP client, server and caster.
 - rtklib2 does: The state is `StreamState::Waiting` as soon as the TCP connection is
-  lost.
+  lost, and right after the open.
 - Effect: Only the state differs, until that call.
 
 ### KD-NS1
