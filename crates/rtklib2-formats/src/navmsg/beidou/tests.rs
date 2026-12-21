@@ -3,30 +3,30 @@ use crate::navmsg::bits::test_support::{
     C_P2_66_RCVRAW, c_scale, ephemeris, scaled, scaled_by, semicircles,
 };
 
-// The test frames are made by an encoder that is written from the layout of the C code
-// (`src/rcvraw.c:551-623` for D1 and `694-811` for D2), as a row, a bit position and a width
-// for each part of each field (the row k is `i=8*38*k`), and from the packing of C
-// `decode_cnav` (the ten words of 30 bits, `src/rcv/ublox.c:1058-1060`). It uses no
-// constant of the decoder. Layout from C only: the BeiDou interface control document was
-// not read (see the module documentation).
+// The test frames are made by an encoder that is written from the layout of the RTKLIB-EX
+// source (read), as a row, a bit position and a width for each part of each field, and
+// from the packing of the ten words of 30 bits. It uses no constant of the decoder. Layout
+// from the RTKLIB-EX source only: the BeiDou interface control document was not read (see
+// the module documentation). The rules and formulas of the decoder (the checks of the
+// rows, the buffers, when a record is new, `iode`, the group delay, the GEO rule by PRN)
+// also come from the RTKLIB-EX source (read), unless a test names another source.
 //
-// The expected values of a record are the chosen integers times the C literal of the
-// scale (`src/rtklib.h:534-557`, `src/rcvraw.c:57-62`), times the pi of `SC2RAD`
-// (`src/rtklib.h:90`) for a semi-circle, in the order of C; the group delays are the
-// integer times 0.1 times 1E-9 (`src/rcvraw.c:566-567`). The times are worked out by hand
-// below.
+// The expected values of a record are the chosen integers times the decimal literal of
+// the scale in RTKLIB-EX, times the pi of `SC2RAD` for a semi-circle, in the order of
+// RTKLIB-EX; the group delays are the integer times 0.1 times 1E-9. The times are worked
+// out by hand below.
 //
-// The integers of the record A are bit patterns (see `D1_TABLE` and `D2_TABLE`). Every
+// The integers of the record A are bit patterns (see `d1_raw` and `d2_raw`). Every
 // signed field has its sign bit set, every unsigned field its top bit, every part of a
 // split field is non-zero and parts of equal width have other values. The record B has
 // the complement of every pattern: the sign and the top bit are clear and the parts have
 // other values.
 
 /// The weeks from the GPS origin (1980-01-06) to the BeiDou origin (2006-01-01): 9492 days
-/// of 7 per week (C: `gpst0` and `bdt0`, `src/rtkcmn.c:167`, `169`).
+/// of 7 per week.
 const GPS_WEEK_OF_BDT_ORIGIN: i32 = 1356;
 
-/// BDT is 14 s behind GPS time (C: `src/rtkcmn.c:1950`, `1960`).
+/// BDT is 14 s behind GPS time (RTKLIB-EX value).
 const GPS_MINUS_BDT_S: f64 = 14.0;
 
 /// The time of a BDT week and time of week, by hand, as the GPS time of the record.
@@ -71,7 +71,7 @@ struct Put {
     raw: i64,
 }
 
-/// The 10 rows of 300 bits (30 bits of 10 words), as C keeps the rows. A bit that no field
+/// The 10 rows of 300 bits (30 bits of 10 words). A bit that no field
 /// covers (the parity bits too) holds junk.
 struct Rows {
     bits: [[bool; 300]; 10],
@@ -140,7 +140,7 @@ fn sow(row: usize) -> [TestPart; 2] {
     [(row, 18, 8), (row, 30, 12)]
 }
 
-/// The integers of a D1 message (the fields of `decode_bds_d1_eph`).
+/// The integers of a D1 message.
 #[derive(Clone)]
 struct D1Raw {
     sow1: i64,
@@ -206,18 +206,18 @@ fn d1_raw(v: Variant) -> D1Raw {
     }
 }
 
-/// The three D1 subframes of a record as rows 0 to 2 (the layout of `src/rcvraw.c:558-597`:
-/// the row, the bit position and the width of every part).
+/// The three D1 subframes of a record as rows 0 to 2 (the row, the bit position and the
+/// width of every part).
 fn d1_rows(raw: &D1Raw) -> Rows {
     let mut r = Rows::new();
-    // The subframe numbers (559, 573, 587) and the times of week (560, 574, 588).
+    // The subframe numbers and the times of week.
     for (row, number) in [(0, 1), (1, 2), (2, 3)] {
         r.put_fixed(&[(row, 15, 3)], number);
     }
     r.put(&sow(0), raw.sow1);
     r.put_fixed(&sow(1), raw.sow1 + 6);
     r.put_fixed(&sow(2), raw.sow1 + 12);
-    // Subframe 1 (561-570).
+    // Subframe 1.
     r.put(&[(0, 42, 1)], raw.svh);
     r.put(&[(0, 43, 5)], raw.aodc);
     r.put(&[(0, 48, 4)], raw.urai);
@@ -228,7 +228,7 @@ fn d1_rows(raw: &D1Raw) -> Rows {
     r.put(&[(0, 214, 11)], raw.f2);
     r.put(&[(0, 225, 7), (0, 240, 17)], raw.f0);
     r.put(&[(0, 257, 5), (0, 270, 17)], raw.f1);
-    // Subframe 2 (575-583); `toe` is the 2 high bits here and 15 low bits in subframe 3.
+    // Subframe 2; `toe` is the 2 high bits here and 15 low bits in subframe 3.
     r.put(&[(1, 42, 10), (1, 60, 6)], raw.deln);
     r.put(&[(1, 66, 16), (1, 90, 2)], raw.cuc);
     r.put(&[(1, 92, 20), (1, 120, 12)], raw.m0);
@@ -238,7 +238,7 @@ fn d1_rows(raw: &D1Raw) -> Rows {
     r.put(&[(1, 224, 8), (1, 240, 10)], raw.crs);
     r.put(&[(1, 250, 12), (1, 270, 20)], raw.sqrt_a);
     r.put(&[(1, 290, 2), (2, 42, 10), (2, 60, 5)], raw.toe);
-    // Subframe 3 (589-596).
+    // Subframe 3.
     r.put(&[(2, 65, 17), (2, 90, 15)], raw.i0);
     r.put(&[(2, 105, 7), (2, 120, 11)], raw.cic);
     r.put(&[(2, 131, 11), (2, 150, 13)], raw.omgd);
@@ -249,7 +249,7 @@ fn d1_rows(raw: &D1Raw) -> Rows {
     r
 }
 
-/// The integers of a D2 message (the fields of `decode_bds_d2_eph`).
+/// The integers of a D2 message.
 #[derive(Clone)]
 struct D2Raw {
     sow1: i64,
@@ -314,16 +314,15 @@ fn d2_raw(v: Variant) -> D2Raw {
     }
 }
 
-/// The D2 pages of a record as rows 0 to 9 (the layout of `src/rcvraw.c:705-773`). Every
-/// row has the subframe number 1 and its page number; the page 2 (row 1) is not read and
-/// holds junk apart from these two.
+/// The D2 pages of a record as rows 0 to 9. Every row has the subframe number 1 and its
+/// page number; the page 2 (row 1) is not read and holds junk apart from these two.
 fn d2_rows(raw: &D2Raw) -> Rows {
     let mut r = Rows::new();
     for row in 0..10 {
         r.put_fixed(&[(row, 15, 3)], 1);
         r.put_fixed(&[(row, 42, 4)], row as i64 + 1);
     }
-    // Times of week: page 1, then page 3 at +6 s and each next page at +3 s (782-783).
+    // Times of week: page 1, then page 3 at +6 s and each next page at +3 s.
     r.put(&sow(0), raw.sow1);
     for (row, step) in [
         (2, 6),
@@ -337,7 +336,7 @@ fn d2_rows(raw: &D2Raw) -> Rows {
     ] {
         r.put_fixed(&sow(row), raw.sow1 + step);
     }
-    // Page 1 (706-714).
+    // Page 1.
     r.put(&[(0, 46, 1)], raw.svh);
     r.put(&[(0, 47, 5)], raw.aodc);
     r.put(&[(0, 60, 4)], raw.urai);
@@ -345,7 +344,7 @@ fn d2_rows(raw: &D2Raw) -> Rows {
     r.put(&[(0, 77, 5), (0, 90, 12)], raw.toc);
     r.put(&[(0, 102, 10)], raw.tgd1);
     r.put(&[(0, 120, 10)], raw.tgd2);
-    // Page 3 (719-720), page 4 (725-728), page 5 (733-736).
+    // Page 3, page 4, page 5.
     r.put(&[(2, 100, 12), (2, 120, 12)], raw.f0);
     r.put(&[(2, 132, 4), (3, 46, 6), (3, 60, 12)], raw.f1);
     r.put(&[(3, 72, 10), (3, 90, 1)], raw.f2);
@@ -353,19 +352,19 @@ fn d2_rows(raw: &D2Raw) -> Rows {
     r.put(&[(3, 120, 14), (4, 46, 4)], raw.cuc);
     r.put(&[(4, 50, 2), (4, 60, 22), (4, 90, 8)], raw.m0);
     r.put(&[(4, 98, 14), (4, 120, 4)], raw.cus);
-    // Page 5 high part and page 6 (741-743): `e` over two pages.
+    // Page 5 high part and page 6: `e` over two pages.
     r.put(&[(4, 124, 10), (5, 46, 6), (5, 60, 16)], raw.e);
     r.put(&[(5, 76, 6), (5, 90, 22), (5, 120, 4)], raw.sqrt_a);
-    // Page 6 high part and page 7 (743, 749-752).
+    // Page 6 high part and page 7.
     r.put(&[(5, 124, 10), (6, 46, 6), (6, 60, 2)], raw.cic);
     r.put(&[(6, 62, 18)], raw.cis);
     r.put(&[(6, 80, 2), (6, 90, 15)], raw.toe);
-    // Page 7 high part and page 8 (752-760).
+    // Page 7 high part and page 8.
     r.put(&[(6, 105, 7), (6, 120, 14), (7, 46, 6), (7, 60, 5)], raw.i0);
     r.put(&[(7, 65, 17), (7, 90, 1)], raw.crc);
     r.put(&[(7, 91, 18)], raw.crs);
     r.put(&[(7, 109, 3), (7, 120, 16), (8, 46, 5)], raw.omgd);
-    // Page 9 (766-767) and page 10 (772-773).
+    // Page 9 and page 10.
     r.put(&[(8, 51, 1), (8, 60, 22), (8, 90, 9)], raw.omg0);
     r.put(&[(8, 99, 13), (8, 120, 14), (9, 46, 5)], raw.omg);
     r.put(&[(9, 51, 1), (9, 60, 13)], raw.idot);
@@ -412,13 +411,13 @@ fn push_d2(decoder: &mut BeidouNav, prn: u8, rows: &Rows) -> Option<NavEvent> {
     push(decoder, prn, &rows.words(9))
 }
 
-/// The group delay as C prints it: the integer times 0.1 times 1E-9 (`src/rcvraw.c:566`).
+/// The group delay: the integer times 0.1 times 1E-9.
 fn tgd(raw: i64) -> f64 {
     raw as f64 * 0.1 * 1E-9
 }
 
-/// Checks the fields that D1 and D2 have in common against the integers, by the C lines
-/// of the two functions. The times are checked apart.
+/// Checks the fields that D1 and D2 have in common against the integers. The times are
+/// checked apart.
 #[allow(
     clippy::too_many_arguments,
     reason = "the integers of the record, one by one"
@@ -460,12 +459,12 @@ fn assert_times(eph: &Ephemeris, week: i64, sow1: i64, toe_raw: i64, shift: i64)
     assert_eq!(i64::from(eph.week), week + shift);
 }
 
-/// The `iode` of C 613: `((int)(toc/720.0))%240` by hand.
+/// The `iode`: `toc` in s divided by 720 as an integer, modulo 240, by hand.
 fn iode(toc_raw: i64) -> i32 {
     (toc_raw * 8 / 720 % 240) as i32
 }
 
-/// Checks every field of a D1 record against the integers (`src/rcvraw.c:559-620`).
+/// Checks every field of a D1 record against the integers.
 fn assert_d1(eph: &Ephemeris, raw: &D1Raw, prn: u8) {
     assert_eq!(eph.satellite, sat(prn));
     assert_common(
@@ -497,7 +496,7 @@ fn assert_d1(eph: &Ephemeris, raw: &D1Raw, prn: u8) {
     assert_eq!(eph.omg, semicircles(raw.omg, -31));
 }
 
-/// Checks every field of a D2 record against the integers (`src/rcvraw.c:706-808`).
+/// Checks every field of a D2 record against the integers.
 fn assert_d2(eph: &Ephemeris, raw: &D2Raw, prn: u8) {
     assert_eq!(eph.satellite, sat(prn));
     assert_common(
@@ -517,7 +516,8 @@ fn assert_d2(eph: &Ephemeris, raw: &D2Raw, prn: u8) {
     assert_eq!(eph.cuc, scaled(raw.cuc, -31));
     assert_eq!(eph.m0, semicircles(raw.m0, -31));
     assert_eq!(eph.cus, scaled(raw.cus, -31));
-    // KB2: `e` is unsigned although the high part is signed in C (736, 796).
+    // KB2 of `crate::navmsg::beidou`: `e` is unsigned although RTKLIB-EX reads the high
+    // part signed.
     assert_eq!(eph.e, scaled(raw.e, -33));
     assert_eq!(eph.cic, scaled(raw.cic, -31));
     assert_eq!(eph.cis, scaled(raw.cis, -31));
@@ -615,9 +615,9 @@ fn no_part_covers_a_parity_bit() {
     }
 }
 
-/// Every field of D1 equals the integer times the scale of C, for the record A (signs and
-/// top bits set) and the record B (the complement), with `assert_eq!` (both sides multiply
-/// the integer by the same C value and then by pi, in the order of C).
+/// Every field of D1 equals the integer times the scale, for the record A (signs and top
+/// bits set) and the record B (the complement), with `assert_eq!` (both sides multiply the
+/// integer by the same value and then by pi, in the same order).
 #[test]
 fn d1_fields_are_integers_times_scale() {
     for variant in [Variant::A, Variant::B] {
@@ -629,7 +629,7 @@ fn d1_fields_are_integers_times_scale() {
 
 /// Every field of D2, over the pages 1 and 3 to 10; the joins over two pages have other
 /// values in each part. `e` has its top bit set in the record A: the value is unsigned
-/// (KB2; C reads the high part signed, `src/rcvraw.c:736`, `796`).
+/// (KB2; RTKLIB-EX reads the high part signed).
 #[test]
 fn d2_fields_are_integers_times_scale() {
     for variant in [Variant::A, Variant::B] {
@@ -671,14 +671,18 @@ fn d2_case(week: i64, sow1: i64, toe_raw: i64) -> D2Raw {
 
 /// The week of `toe` (KB1 of `crate::navmsg::beidou`) and the times, for D1 and D2. The
 /// week of the message is 40 (BDT). `ttr` is made from the week of the message before the
-/// change (`src/rcvraw.c:614`, `802`), `toe` and `toc` from the new week (`617-618`,
-/// `805-806`).
+/// change, `toe` and `toc` from the new week.
+///
+/// Known difference KB1 of the module documentation of `beidou`: the second and the third
+/// case differ from RTKLIB-EX; their expected values follow the rule of rtklib2. The
+/// other cases are equal in both.
 ///
 /// - `toes` 4000 s, `sow1` 5000 s: a little before: no change.
 /// - `toes` 0, `sow1` 604000: `toes - sow1` is -604000, below -302400: the toe is 800 s
-///   after the transmission, in the next week: week + 1 for `toe`, `toc` and `week` (C
-///   gives week - 1, KB1).
-/// - `toes` 604000 (raw 75500), `sow1` 100: `toes - sow1` above 302400: week - 1.
+///   after the transmission, in the next week: week + 1 for `toe`, `toc` and `week`
+///   (RTKLIB-EX gives week - 1, KB1).
+/// - `toes` 604000 (raw 75500), `sow1` 100: `toes - sow1` above 302400: week - 1
+///   (RTKLIB-EX gives week + 1, KB1).
 /// - `toes` 306400 (raw 38300), `sow1` 4000: exactly +302400: no change.
 /// - `toes` 4000 (raw 500), `sow1` 306400: exactly -302400: no change.
 ///
@@ -704,10 +708,10 @@ fn the_week_of_toe_follows_the_time() {
     }
 }
 
-/// `iode` by hand from C 613 (`((int)(toc/720.0))%240`): `toc` 0 gives 0; `toc` 7200 s (raw
-/// 900) gives 7200 / 720 = 10; `toc` 172800 s (raw 21600) gives 240 % 240 = 0; the largest
-/// `toc` of 17 bits, raw 131071, is 1048568 s: 1048568 / 720 = 1456 (1456 * 720 = 1048320,
-/// the rest is 248), and 1456 % 240 = 1456 - 6 * 240 = 16.
+/// `iode` by hand (`toc` in s divided by 720 as an integer, modulo 240): `toc` 0 gives 0;
+/// `toc` 7200 s (raw 900) gives 7200 / 720 = 10; `toc` 172800 s (raw 21600) gives 240 %
+/// 240 = 0; the largest `toc` of 17 bits, raw 131071, is 1048568 s: 1048568 / 720 = 1456
+/// (1456 * 720 = 1048320, the rest is 248), and 1456 % 240 = 1456 - 6 * 240 = 16.
 #[test]
 fn iode_is_the_toc_over_720_modulo_240() {
     for (toe_raw, expected) in [(0, 0), (900, 10), (21_600, 0), (131_071, 16)] {
@@ -738,7 +742,7 @@ fn buffer_of(rows: &Rows, count: usize) -> Buffer {
     buffer
 }
 
-/// D1 (C 600-612): each wrong subframe number, a time of week that is not 6 s after the
+/// D1: each wrong subframe number, a time of week that is not 6 s after the
 /// one before (twice), and `toc` that is not `toe` give `None` from the decoder; the good
 /// rows give the record. Rows that came through `push` always have the number of their
 /// subframe, so the decoder is called with a changed row.
@@ -783,7 +787,7 @@ fn d1_checks_give_none() {
     assert_d1(&ephemeris(push(&mut decoder, 8, &good.words(2))), &raw, 8);
 }
 
-/// D2 (C 776-792): each wrong page number in a row, each break of the chain of the times of
+/// D2: each wrong page number in a row, each break of the chain of the times of
 /// week (the +6 and each +3) and `toc` that is not `toe` give `None`.
 #[test]
 fn d2_checks_give_none() {
@@ -852,10 +856,16 @@ fn polluter_d1(number: i64) -> [u32; 10] {
     rows.words(1)
 }
 
-/// D1 (C 1061-1073): subframes 1 to 3 give one event, at subframe 3 only; subframe 3 before
+/// D1: subframes 1 to 3 give one event, at subframe 3 only; subframe 3 before
 /// 1 and 2 gives `None` until the next subframe 3; ids 4 and 5 give `None` and change no
 /// row; ids 0, 6 and 7 give `None` and change no row (the frames hold the content of the
 /// record B in the place of subframe 2, so a stored frame would show).
+///
+/// Known difference KB4 of the module documentation of `beidou`: RTKLIB-EX returns an
+/// error for a subframe id outside 1 to 5; the expected values follow the rule of
+/// rtklib2: `None`. RTKLIB-EX stores the D1 subframes 4 and 5 (known difference KB3 of the
+/// same documentation) in rows that the record does not read, so the asserts for the ids 4
+/// and 5 are the same in both.
 #[test]
 fn d1_buffer_and_trigger() {
     let raw = d1_raw(Variant::A);
@@ -896,11 +906,11 @@ fn polluter_d2(number: i64) -> [u32; 10] {
     rows.words(2)
 }
 
-/// D2 (C 1083-1099): pages 1 and 3 to 9 give `None`, page 10 the event; page numbers 0
+/// D2: pages 1 and 3 to 9 give `None`, page 10 the event; page numbers 0
 /// and 11 to 15 give `None` and change no row (the frames hold the page 3 of the record
 /// B); a subframe 5 with the page 102 gives `None`, and the state of the next PRN is
-/// unchanged (C writes it into the row of the next satellite number,
-/// `src/rcv/ublox.c:1093`: KB3 of `crate::navmsg::beidou`).
+/// unchanged (RTKLIB-EX writes it into the row of the next satellite number: KB3 of
+/// `crate::navmsg::beidou`).
 #[test]
 fn d2_buffer_and_trigger() {
     let raw = d2_raw(Variant::A);
@@ -941,8 +951,12 @@ fn d2_buffer_and_trigger() {
     assert!(push(&mut decoder, 3, &utc.words(0)).is_none());
 }
 
-/// Source-rule check, C `decode_cnav` (`src/rcv/ublox.c:1061-1107`). Existing
-/// D1/D2 builders supply source-defined rows. No RF occurrence claim.
+/// Existing D1/D2 builders supply source-defined rows. No RF occurrence claim.
+///
+/// Source: the RTKLIB-EX source (read) with the receiver option `-EPHALL` for the flag; the
+/// switch of the flag at run time is the documented behaviour of this crate. Known
+/// difference KB4 of the module documentation of `beidou`: RTKLIB-EX returns an error for
+/// the subframe id 0; the expected empty event list follows the rule of rtklib2.
 #[test]
 fn all_ephemerides_beidou() {
     use crate::raw::RawEvent;
@@ -1075,7 +1089,7 @@ fn all_ephemerides_beidou() {
     }
 }
 
-/// C 1100-1102: the same frames again give `None`; a new `toe` (and `toc`) gives an
+/// The same frames again give `None`; a new `toe` (and `toc`) gives an
 /// event; a new `f0` with the same `toe` gives `None` (the rule of GPS uses more
 /// values and would give an event). Two satellites keep their own buffer and last
 /// record. A satellite of another system gives `None`.
@@ -1164,7 +1178,7 @@ fn satellites_keep_their_own_state() {
     }
 }
 
-/// C 1068, 495: the PRN 5 with D2 pages gives the event and with D1 subframes `None`; the
+/// The PRN 5 with D2 pages gives the event and with D1 subframes `None`; the
 /// PRN 6 with D1 subframes gives the event and with D2 pages `None`.
 #[test]
 fn the_prn_chooses_d1_or_d2() {
@@ -1193,12 +1207,12 @@ fn the_prn_chooses_d1_or_d2() {
 }
 
 /// The integers of the eight D1 ionosphere values: alpha 0 to 3 and beta 0 to 3, each
-/// with its sign bit set and a distinct value (C `src/rcvraw.c:634-641`).
+/// with its sign bit set and a distinct value.
 const ION_ALPHA_RAW: [i64; 4] = [-100, -55, -7, -127];
 const ION_BETA_RAW: [i64; 4] = [-128, -90, -33, -21];
 
-/// The subframe 1 row with the ionosphere fields written at the positions of C
-/// `decode_bds_d1_ion` (`src/rcvraw.c:634-641`); `beta 0` and `beta 3` are split.
+/// The subframe 1 row with the ionosphere fields written at their positions; `beta 0` and
+/// `beta 3` are split.
 fn d1_rows_with_ion() -> Rows {
     let mut rows = d1_rows(&d1_raw(Variant::A));
     for (pos, raw) in [126, 134, 150, 158].into_iter().zip(ION_ALPHA_RAW) {
@@ -1219,11 +1233,14 @@ fn d1_subframe5(page: i64) -> [u32; 10] {
     rows.words(4)
 }
 
-/// A D1 subframe 5 with the page 10 gives the eight values of the stored subframe 1 (C
-/// `src/rcv/ublox.c:1074-1078`, `src/rcvraw.c:625-643`). The expected values are the
-/// integers times the scales of C (`2^-30`, `2^-27`, `2^-24`, `2^-24`, `2^11`, `2^14`,
-/// `2^16`, `2^16`). Other pages, subframe 4, a missing subframe 1 and a GEO satellite
-/// give `None`.
+/// A D1 subframe 5 with the page 10 gives the eight values of the stored subframe 1. The
+/// expected values are the integers times the scales (`2^-30`, `2^-27`, `2^-24`, `2^-24`,
+/// `2^11`, `2^14`, `2^16`, `2^16`). Other pages, subframe 4, a missing subframe 1 and a
+/// GEO satellite give `None`.
+///
+/// Every asserted value is the same in RTKLIB-EX; it also stores the D1 subframes 4 and 5
+/// and gives the UTC values (known difference KB3 of the module documentation of `beidou`),
+/// which this test does not check.
 #[test]
 fn d1_subframe5_page_10_gives_the_ionosphere() {
     let rows = d1_rows_with_ion();
@@ -1247,26 +1264,26 @@ fn d1_subframe5_page_10_gives_the_ionosphere() {
             "beta {n}"
         );
     }
-    // The same subframe 5 again gives the same values: C returns 9 each time.
+    // The same subframe 5 again gives the same values.
     assert!(matches!(
         push(&mut decoder, 8, &d1_subframe5(10)),
         Some(NavEvent::BeiDouKlobuchar(_))
     ));
-    // Another page number: `decode_bds_d1_utc` fails (`src/rcvraw.c:654`).
+    // Another page number gives nothing.
     for page in [0, 9, 11, 102] {
         assert!(
             push(&mut decoder, 8, &d1_subframe5(page)).is_none(),
             "page {page}"
         );
     }
-    // Subframe 4 gives nothing (`src/rcv/ublox.c:1080`).
+    // Subframe 4 gives nothing.
     let mut four = Rows::new();
     four.put_fixed(&[(3, 15, 3)], 4);
     four.put_fixed(&[(3, 43, 7)], 10);
     assert!(push(&mut decoder, 8, &four.words(3)).is_none());
-    // No stored subframe 1: `decode_bds_d1_ion` fails (`src/rcvraw.c:632`). A decoder
-    // with no state for the satellite, and one with only a subframe 2 stored (row 0 has
-    // the id 0, so the guard of the id decides).
+    // No stored subframe 1: nothing is given. A decoder with no state for the satellite,
+    // and one with only a subframe 2 stored (row 0 has the id 0, so the guard of the id
+    // decides).
     assert!(push(&mut BeidouNav::new(), 8, &d1_subframe5(10)).is_none());
     let mut only_two = BeidouNav::new();
     assert!(push(&mut only_two, 8, &rows.words(1)).is_none());
@@ -1277,12 +1294,12 @@ fn d1_subframe5_page_10_gives_the_ionosphere() {
     assert!(push(&mut geo, 3, &d1_subframe5(10)).is_none());
 }
 
-/// The GEO rule (C `prn<=5||prn>=59`, `src/rcv/ublox.c:495`; the complement is the D1
-/// rule `prn>=6&&prn<=58` of `src/rcv/ublox.c:1068`).
+/// The GEO rule: PRN 5 or below, or PRN 59 or above; the complement (PRN 6 to 58) is the
+/// D1 rule.
 #[test]
 fn beidou_geo_rule_by_prn() {
-    // Line 495, PRNs 5 and 59 yes, 6 and 58 no. The decoder cannot reach PRN 59
-    // (the C range stops at 50), so the rule is tested alone.
+    // PRNs 5 and 59 yes, 6 and 58 no. The decoder cannot reach PRN 59 (the BeiDou PRN
+    // range of the library stops at 50), so the rule is tested alone.
     assert!(is_geo(5));
     assert!(is_geo(59));
     assert!(is_geo(63));

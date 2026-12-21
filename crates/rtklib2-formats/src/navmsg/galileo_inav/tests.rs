@@ -25,14 +25,17 @@ use crate::navmsg::bits::test_support::{PI_IS, c_scale, two};
 // - section 5.1.9.4 (page 65), Eq. 24 and 25: the CRC. The encoder divides by G(X) bit by
 //   bit, over the 196 bits that the CRC covers (no pad bits and not `crc24q`).
 //
-// Only the packing of the page into the 8 words of UBX-RXM-SFRBX (the even part at the bit
-// 0 and the odd part at the bit 128, most significant bit first, 8 pad bits after each
-// part) comes from C (`src/rcv/ublox.c:940-946`), because UBX-22008968 R01 (3.17.9) does
-// not describe the Galileo words. The expected values of a record are the chosen integers
-// times the scale of the tables as its C literal gives it (`src/rtklib.h:534-557`,
-// `src/rcvraw.c:57-61`; a few ulp from the power for 2^-32, 2^-33, 2^-34, 2^-43,
-// 2^-46 and 2^-59) and, for a semi-circle, times the pi of Table 66, in the order of
-// C; no constant of the decoder is used.
+// Of the layout, only the packing of the page into the 8 words of UBX-RXM-SFRBX (the
+// even part at the bit 0 and the odd part at the bit 128, most significant bit first, 8
+// pad bits after each part) comes from the RTKLIB-EX source (read), because
+// UBX-22008968 R01 (3.17.9) does not describe the Galileo words. The expected values of
+// a record are the chosen integers times the scale of the tables as its decimal literal
+// in RTKLIB-EX gives it (a few ulp from the power for 2^-32, 2^-33, 2^-34, 2^-43, 2^-46
+// and 2^-59) and, for a semi-circle, times the pi of Table 66, in the order of
+// RTKLIB-EX; no constant of the decoder is used. The rules of the checks and of the
+// stores of the decoder (what a page must hold to be stored, when a record is new), the
+// packing of `svh` and the week rule of `toe` come from the RTKLIB-EX source (read),
+// unless a test names another source.
 
 // ----- The layout of the encoder (ICD Tables 35, 36 and 40 to 45) -----
 
@@ -40,8 +43,7 @@ use crate::navmsg::bits::test_support::{PI_IS, c_scale, two};
 const WORD_BITS_ICD: usize = 128;
 /// Bits of the data (1/2) in the even part and of the data (2/2) in the odd part.
 const DATA_EVEN_BITS: usize = 112;
-/// The positions in the 256 bits of the page (the even part from 0, the odd part from 128,
-/// as C packs the words).
+/// The positions in the 256 bits of the page (the even part from 0, the odd part from 128).
 const EVEN_DATA_FROM: usize = 2;
 const EVEN_TAIL_FROM: usize = 114;
 const EVEN_PAD_FROM: usize = 120;
@@ -368,8 +370,7 @@ fn page_bits(word: &[bool], variant: Variant) -> Vec<bool> {
     page
 }
 
-/// The 8 words of UBX-RXM-SFRBX of a page (C `src/rcv/ublox.c:940-942`: 32 bits each,
-/// most significant bit first).
+/// The 8 words of UBX-RXM-SFRBX of a page (32 bits each, most significant bit first).
 fn words_of(page: &[bool]) -> [u32; WORDS_PER_PAGE] {
     let mut words = [0_u32; WORDS_PER_PAGE];
     for (index, word) in words.iter_mut().enumerate() {
@@ -408,6 +409,7 @@ fn expected(raw: &Raw, shift: i32) -> Ephemeris {
     Ephemeris {
         satellite: galileo(u8::try_from(raw.svid).unwrap()),
         iode: i32::try_from(raw.iod).unwrap(),
+        // KE6 of `crate::navmsg::galileo_inav`: 0 here, the IODnav in RTKLIB-EX.
         iodc: 0,
         sva: u8::try_from(raw.sisa).unwrap(),
         svh: u32::try_from(raw.e5b_hs << 7 | raw.e5b_dvs << 6 | raw.e1b_hs << 1 | raw.e1b_dvs)
@@ -474,10 +476,12 @@ fn only_last(results: Vec<Option<NavEvent>>) -> Ephemeris {
 
 /// Every field of the record, from the words of record A (negative signed values, unsigned
 /// values with the top bit set) and of record B (positive values). Source: ICD Tables 40 to
-/// 45, 65, 68, 70 (the bits and the scale factors) and C `src/rcvraw.c:261-336`; the
-/// comparison is exact (`assert_eq!`), as both sides multiply by the C literals in the
-/// order of C. The ionosphere fields and the fields of the word 6 are not zero and must
-/// not reach a field.
+/// 45, 65, 68, 70 (the bits and the scale factors); the comparison is exact
+/// (`assert_eq!`), as both sides multiply by the same literals in the same order. The
+/// ionosphere fields and the fields of the word 6 are not zero and must not reach a field.
+///
+/// Known difference KE6 of the module documentation of `galileo_inav`: the expected
+/// `iodc` is 0; RTKLIB-EX sets it to the IODnav.
 #[test]
 fn every_field_is_decoded() {
     for (raw_kind, raw) in [('a', raw_a()), ('b', raw_b())] {
@@ -494,8 +498,9 @@ fn every_field_is_decoded() {
 
 // ----- The health -----
 
-/// `svh` of `src/rcvraw.c:328`, `(e5b_hs<<7)|(e5b_dvs<<6)|(e1b_hs<<1)|e1b_dvs`, one field
-/// at a time (ICD Tables 78, 81 and 82), worked by hand.
+/// `svh` is `(e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs`, the packing of
+/// RTKLIB-EX; the fields are those of ICD Tables 78, 81 and 82. One field at a time,
+/// worked by hand.
 #[test]
 fn health_bits_are_placed_by_the_c_formula() {
     // (e5b_hs, e1b_hs, e5b_dvs, e1b_dvs, svh)
@@ -522,8 +527,8 @@ fn health_bits_are_placed_by_the_c_formula() {
 
 // ----- The times -----
 
-/// The week of `toe` and `toc` (C `src/rcvraw.c:329-335`, ICD Table 67 and 5.1.2: the GST
-/// week plus 1024 is the GPS week). The expected times are written by hand as
+/// The week of `toe` and `toc` (ICD Table 67 and 5.1.2: the GST week plus 1024 is the GPS
+/// week). The expected times are written by hand as
 /// `Time::from_gps_week(GST week + 1024, s)`.
 #[test]
 fn toe_week_follows_the_half_week_rule() {
@@ -539,9 +544,9 @@ fn toe_week_follows_the_half_week_rule() {
         (90, 3 << 17, 80, 1),
         // above 302400: the week before
         (1 << 13, 1 << 17, 70, -1),
-        // exactly 302400: no change (C uses `>`)
+        // exactly 302400: no change (the test is `>`)
         (half_week_toe, 0, 70, 0),
-        // exactly -302400: no change (C uses `<`)
+        // exactly -302400: no change (the test is `<`)
         (0, half_week_tow, 70, 0),
         // one second beyond the limit, both ways
         (half_week_toe + 1, 0, 70, -1),
@@ -584,11 +589,9 @@ fn decoder_with_record() -> (GalileoInav, [[u32; WORDS_PER_PAGE]; 6], Satellite)
     (decoder, pages, galileo(5))
 }
 
-/// The words 1, 2, 3, 4, 6 and 5 give one event, at the word 5 (C
-/// `src/rcv/ublox.c:972-973`); words 1 to 5 without a word 6 give nothing at the word 5,
-/// the word 6 gives nothing, and the next word 5 gives the event (C
-/// `src/rcvraw.c:362`); without the word 2 the word 5 gives nothing (C
-/// `src/rcvraw.c:311-315`).
+/// The words 1, 2, 3, 4, 6 and 5 give one event, at the word 5; words 1 to 5 without a
+/// word 6 give nothing at the word 5, the word 6 gives nothing, and the next word 5 gives
+/// the event; without the word 2 the word 5 gives nothing.
 #[test]
 fn the_word_5_gives_the_event_when_the_words_1_to_4_and_6_are_there() {
     let pages = pages_in_order('b', 5);
@@ -618,9 +621,8 @@ fn the_word_5_gives_the_event_when_the_words_1_to_4_and_6_are_there() {
     assert!(decoder.push(sat, &w(5)).is_some());
 }
 
-/// The word types 7, 10, 16 and 63 give nothing and change no slot (C
-/// `src/rcv/ublox.c:963`): their data are all ones, so a slot that they changed would
-/// change the record.
+/// The word types 7, 10, 16 and 63 give nothing and change no slot: their data are all
+/// ones, so a slot that they changed would change the record.
 #[test]
 fn word_types_above_6_change_nothing() {
     let w = |kind| page(&word(kind, &raw_b()));
@@ -643,8 +645,7 @@ fn word_types_above_6_change_nothing() {
 }
 
 /// The same record again gives nothing; a new `toc` (a new word 4), a new `toe` (a new
-/// word 1) and a new IODnav in the words 1 to 4 each give an event (C
-/// `src/rcv/ublox.c:985-989`).
+/// word 1) and a new IODnav in the words 1 to 4 each give an event.
 #[test]
 fn a_record_is_new_by_toc_toe_or_iodnav() {
     // the same pages again
@@ -687,8 +688,15 @@ fn a_record_is_new_by_toc_toe_or_iodnav() {
     assert_eq!(eph, expected(&raw, 0));
 }
 
-/// Source-rule check, C `decode_inav` (`src/rcv/ublox.c:943-993`). ICD builders
-/// above supply valid pages. Flag keeps validation, type-5 trigger and ionosphere store.
+/// ICD builders above supply valid pages. The flag for all ephemerides keeps validation,
+/// type-5 trigger and ionosphere store.
+///
+/// Source: the RTKLIB-EX source (read) with the receiver option `-EPHALL` for the flag; the
+/// switch of the flag at run time is the documented behaviour of this crate. Known difference
+/// KE1 of the module documentation of `galileo_inav`: RTKLIB-EX returns an error for the page
+/// with a wrong CRC, for the pages with wrong even/odd bits and for the word 5 that makes a
+/// record with the SVID 6 for the satellite 5; the expected empty event lists follow the rule
+/// of rtklib2.
 #[test]
 fn all_ephemerides_galileo() {
     use crate::raw::RawEvent;
@@ -748,7 +756,7 @@ fn all_ephemerides_galileo() {
     assert!(send(&mut decoder, 5, &pages[3], 1).is_empty());
     assert_eq!(send(&mut decoder, 5, &pages[5], 1), first);
 
-    // C stores ionosphere values before duplicate suppression.
+    // The ionosphere values are stored before duplicate suppression.
     let ion = Raw {
         ion: (1, 2, 3),
         storm: 0,
@@ -820,9 +828,8 @@ fn all_ephemerides_galileo() {
     assert_eq!(send(&mut fresh, 5, &pages[5], 1), first);
 }
 
-/// An IODnav of one of the words 1 to 4 that differs from the others gives nothing (C
-/// `src/rcvraw.c:317-321`), for each of the four words; then a good word and the word 5
-/// give the event.
+/// An IODnav of one of the words 1 to 4 that differs from the others gives nothing, for
+/// each of the four words; then a good word and the word 5 give the event.
 #[test]
 fn a_different_iodnav_in_one_word_gives_nothing() {
     let good = raw_b();
@@ -850,8 +857,8 @@ fn a_different_iodnav_in_one_word_gives_nothing() {
     }
 }
 
-/// Two satellites keep their own buffer and their own last record (C `raw->subfrm[sat-1]`
-/// and `raw->nav.eph[sat-1]`); a satellite of another system gives nothing.
+/// Two satellites keep their own buffer and their own last record; a satellite of another
+/// system gives nothing.
 #[test]
 fn satellites_keep_their_own_state() {
     let a = pages_in_order('a', 33);
@@ -887,7 +894,7 @@ fn satellites_keep_their_own_state() {
 
 /// Whether a page is stored. The decoder has the record of A; the page under test is a
 /// word 4 with a new `toc`; the word 5 that follows gives an event only when that page
-/// was stored (C `src/rcv/ublox.c:961-973`).
+/// was stored.
 fn stores_word4(page: &[u32; WORDS_PER_PAGE]) -> bool {
     let raw = raw_a();
     let pages = pages_in_order('a', raw.svid);
@@ -925,8 +932,11 @@ fn with_flip(mut bits: Vec<bool>, position: usize) -> [u32; WORDS_PER_PAGE] {
     words_of(&bits)
 }
 
-/// The even/odd bits (C `src/rcv/ublox.c:948-951`): a 1 in the even part and a 0 in the
-/// odd part, each with a correct CRC. The control page is stored.
+/// The even/odd bits: a 1 in the even part and a 0 in the odd part, each with a correct
+/// CRC. The control page is stored.
+///
+/// Known difference KE1 of the module documentation of `galileo_inav`: RTKLIB-EX returns
+/// an error here; the expected values follow the rule of rtklib2: `None`.
 #[test]
 fn wrong_even_odd_bits_are_rejected() {
     let word = word4_new_toc();
@@ -948,8 +958,8 @@ fn wrong_even_odd_bits_are_rejected() {
     }
 }
 
-/// An alert page (C `src/rcv/ublox.c:952`): the page type bit in the even part or in the
-/// odd part, with a correct CRC, is not stored.
+/// An alert page: the page type bit in the even part or in the odd part, with a correct
+/// CRC, is not stored.
 #[test]
 fn alert_pages_are_rejected() {
     let word = word4_new_toc();
@@ -967,12 +977,15 @@ fn alert_pages_are_rejected() {
     }
 }
 
-/// One flipped bit in each part that the CRC covers (ICD 4.3.2.3 and 5.1.9.4; C
-/// `src/rcv/ublox.c:954-960`) is rejected: the data of the even part, the data of the odd
-/// part, the 64 bits between the data and the CRC, and the CRC field itself, at the first
-/// and the last bit of the part where the word 4 allows it (the bits before 24 are the
-/// type, the IODnav and the SVID, and a flip there changes the word); the word 6, whose
-/// fields are read past, gives the bits from 8.
+/// One flipped bit in each part that the CRC covers (ICD 4.3.2.3 and 5.1.9.4) is
+/// rejected: the data of the even part, the data of the odd part, the 64 bits between the
+/// data and the CRC, and the CRC field itself, at the first and the last bit of the part
+/// where the word 4 allows it (the bits before 24 are the type, the IODnav and the SVID,
+/// and a flip there changes the word); the word 6, whose fields are read past, gives the
+/// bits from 8.
+///
+/// Known difference KE1 of the module documentation of `galileo_inav`: RTKLIB-EX returns
+/// an error here; the expected values follow the rule of rtklib2: `None`.
 #[test]
 fn a_flipped_covered_bit_is_rejected() {
     let word4 = page_bits(&word4_new_toc(), Variant::default());
@@ -1016,9 +1029,12 @@ fn a_flipped_uncovered_bit_is_accepted() {
 // ----- The satellite -----
 
 /// An SVID that is no Galileo satellite (0, 37 and 63; ICD Table 75: 1 to 36 are
-/// defined) gives nothing (C `src/rcvraw.c:322-325`). An SVID of another satellite gives
-/// nothing (C `src/rcv/ublox.c:975-978`) and does not change the state: the pages with the
-/// right SVID then give the event.
+/// defined) gives nothing. An SVID of another satellite gives nothing and does not change
+/// the state: the pages with the right SVID then give the event.
+///
+/// Known difference KE1 of the module documentation of `galileo_inav`, for the SVID 7 in the
+/// message of the satellite 5: RTKLIB-EX returns an error at the word 5; the expected `None`
+/// follows the rule of rtklib2. The SVIDs 0, 37 and 63 give no record and no error in both.
 #[test]
 fn the_svid_must_be_the_satellite_of_the_message() {
     for svid in [0, 37, 63] {
@@ -1039,11 +1055,10 @@ fn the_svid_must_be_the_satellite_of_the_message() {
     assert_eq!(eph, expected(&raw_b(), 0));
 }
 
-// ----- Ionosphere values (C `decode_gal_inav_ion`, `src/rcvraw.c:341-354`) -----
+// ----- Ionosphere values -----
 
-/// The values that the C formulas give for the chosen integers: `ai0` unsigned 11 bits
-/// times 0.25, `ai1` signed 11 bits times `2^-8`, `ai2` signed 14 bits times `2^-15`,
-/// the flags unsigned 5 bits (`src/rcvraw.c:349-352`).
+/// The values for the chosen integers: `ai0` unsigned 11 bits times 0.25, `ai1` signed 11
+/// bits times `2^-8`, `ai2` signed 14 bits times `2^-15`, the flags unsigned 5 bits.
 fn expected_ionosphere(raw: &Raw) -> GalileoIonosphere {
     GalileoIonosphere {
         ai: [
@@ -1081,9 +1096,9 @@ fn the_word_5_gives_the_ionosphere_values() {
     assert!(a.ai[1] < 0.0 && a.ai[2] < 0.0);
 }
 
-/// C stores the values before the test of the last record (`src/rcv/ublox.c:982` and
-/// `985-989`): the same record with other ionosphere values gives no event and changes the
-/// values. The values are one set for all satellites (`raw->nav.ion_gal`).
+/// The values are stored before the test of the last record: the same record with other
+/// ionosphere values gives no event and changes the values. The values are one set for all
+/// satellites.
 #[test]
 fn the_values_change_when_the_record_is_old() {
     let raw = raw_a();
@@ -1099,9 +1114,12 @@ fn the_values_change_when_the_record_is_old() {
     assert_ne!(expected_ionosphere(&other), expected_ionosphere(&raw));
 }
 
-/// C returns -1 before the store when the SVID of the record is not the satellite
-/// (`src/rcv/ublox.c:975-978`), and 0 before it when the word 6 is missing
-/// (`src/rcvraw.c:362`): the values stay as they were.
+/// When the SVID of the record is not the satellite, or the word 6 is missing, nothing is
+/// stored: the values stay as they were.
+///
+/// RTKLIB-EX stores nothing in both cases too (the sources named at the top of the file). For
+/// the first case it also returns an error (known difference KE1 of the module documentation
+/// of `galileo_inav`), which this test does not check.
 #[test]
 fn no_values_without_a_record_for_the_satellite() {
     let raw = raw_a();
@@ -1117,9 +1135,8 @@ fn no_values_without_a_record_for_the_satellite() {
     assert!(decoder.ionosphere().is_none());
 }
 
-/// C keeps one set of values for the decoder, `raw->nav.ion_gal` (`src/rcv/ublox.c:982`),
-/// so the later word 5 of another satellite sets the value. The values are from the C
-/// formulas (`src/rcvraw.c:349-352`) applied to the chosen integers.
+/// One set of values is kept for the decoder, so the later word 5 of another satellite
+/// sets the value. The values are those of the formulas applied to the chosen integers.
 #[test]
 fn a_later_word_5_of_another_satellite_sets_the_ionosphere() {
     let mut decoder = GalileoInav::new();
