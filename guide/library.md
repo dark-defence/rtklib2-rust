@@ -8,7 +8,8 @@ Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
 
 ## Packages
 
-The library has five packages. They are listed in dependency order.
+The release has five packages: four library packages and the program package
+`rtklib2-cli`. They are listed in dependency order.
 
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
    point positioning (SPP) and float RTK.

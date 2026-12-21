@@ -172,8 +172,9 @@ How to get it:
 
 Main limits: no fixed ambiguity solution, no PPP, no backward processing, no SBAS
 corrections, no RINEX 4. The differences from RTKLIB-EX are always on, and no switch
-restores the C behavior. `rtklib2-gui` changes message outputs of the receiver (RAM
-only); read its guide before you connect a receiver.
+restores the C behavior. `rtklib2-gui` changes message outputs of the receiver: its
+automatic requests use RAM only, and its Configuration view can also write BBR and Flash
+on request. Read its guide before you connect a receiver.
 
 Code written against earlier source needs changes: the method `first_pseudorange` of
 `SatObs` is removed, coordinate fields use new types, and `CalendarFields` is checked.
