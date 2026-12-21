@@ -7,7 +7,7 @@ use crate::coord::EcefPosition;
 use crate::sat::Satellite;
 use crate::time::Time;
 
-/// Number of iterations of the clock polynomial.
+/// Number of iterations of the clock polynomial. RTKLIB-EX value.
 const CLOCK_ITERATIONS: usize = 2;
 
 /// An SBAS broadcast ephemeris record (the GEO navigation message, message type 9).
@@ -122,9 +122,10 @@ mod tests {
         nav
     }
 
-    /// Source: by hand: ts = 10, t = 10 - (0.5 + 0.25 times 10) = 7, t = 10 - (0.5 + 0.25
-    /// times 7) = 7.75, bias 0.5 + 0.25 times 7.75 = 2.4375. The position clock has no
-    /// iteration: 0.5 + 0.25 times 10 = 3. All values are exact in binary floating point.
+    /// Source: RTKLIB-EX source, read; values by hand: ts = 10, t = 10 - (0.5 + 0.25 times
+    /// 10) = 7, t = 10 - (0.5 + 0.25 times 7) = 7.75, bias 0.5 + 0.25 times 7.75 = 2.4375.
+    /// `SbasEphemeris::position` takes the clock bias with no iteration: 0.5 + 0.25 times
+    /// 10 = 3. All values are exact in binary floating point.
     #[test]
     fn clock_follows_seph2clk_and_seph2pos() {
         let t0 = at(100_000.0);
@@ -135,7 +136,8 @@ mod tests {
         assert_eq!(eph.position(t0 + 10.0).clock_bias, 3.0);
     }
 
-    /// Source: by hand with t = 10 and t = -10; URA index 6 gives 24 m, variance 576.
+    /// Source: RTKLIB-EX source, read; values by hand with t = 10 and t = -10; URA index 6
+    /// gives 24 m, variance 576.
     #[test]
     fn position_follows_seph2pos() {
         let t0 = at(100_000.0);
@@ -153,9 +155,10 @@ mod tests {
         );
     }
 
-    /// Source: by hand: the nearer record wins in either order; of two records at the same
-    /// distance the later one of the list wins; 360 s away is a candidate, 360.5 s is not;
-    /// another satellite or a record that holds a satellite of another system gives nothing.
+    /// Source: RTKLIB-EX source, read: the nearer record wins in either order; of two
+    /// records at the same distance the later one of the list wins; 360 s away is a
+    /// candidate, 360.5 s is not; another satellite or a record that holds a satellite of
+    /// another system gives nothing.
     #[test]
     fn selection_follows_selseph() {
         let t0 = at(100_000.0);
@@ -188,7 +191,8 @@ mod tests {
     }
 
     /// A merge with a store that has no SBAS record keeps the order of `replace_sbas`; a
-    /// merge with SBAS records sorts by `tof`, `t0` and satellite.
+    /// merge with SBAS records sorts by `tof`, `t0` and satellite (source: RTKLIB-EX source,
+    /// read).
     #[test]
     fn merge_without_sbas_keeps_the_order_of_replace_sbas() {
         let t0 = at(100_000.0);
@@ -210,9 +214,9 @@ mod tests {
         );
     }
 
-    /// Source: by hand: the state has the health of the record and the variance of its URA
-    /// index (15 gives 6144^2); a record with no velocity and no clock keeps its position.
-    /// An SBAS satellite has no group delay.
+    /// Source: RTKLIB-EX source, read: the state has the health of the record and the
+    /// variance of its URA index (15 gives 6144^2); a record with no velocity and no clock
+    /// keeps its position. An SBAS satellite has no group delay.
     #[test]
     fn state_has_the_values_of_the_record() {
         let t0 = at(100_000.0);
@@ -230,13 +234,13 @@ mod tests {
         assert_eq!(state.velocity, [0.0; 3]);
     }
 
-    /// Source: by hand: the clock and the position select the record with the selection
-    /// time, not with the time of the observation. The selection time t0 + 10 is 10 s from
-    /// the early record (t0) and 246 s from the late one (t0 + 256), so the early record
-    /// wins; the observation time t0 + 250 is 250 s from the early one and 6 s from the
-    /// late one, so a selection with it would give the late record. The records differ in
-    /// the x position (1 and 2 m), which has no velocity and no clock, so the state holds
-    /// the position of the record that was chosen.
+    /// Source: RTKLIB-EX source, read: the clock and the position select the record with
+    /// the selection time, not with the time of the observation. By hand: the selection
+    /// time t0 + 10 is 10 s from the early record (t0) and 246 s from the late one (t0 +
+    /// 256), so the early record wins; the observation time t0 + 250 is 250 s from the
+    /// early one and 6 s from the late one, so a selection with it would give the late
+    /// record. The records differ in the x position (1 and 2 m), which has no velocity and
+    /// no clock, so the state holds the position of the record that was chosen.
     #[test]
     fn state_selects_with_the_selection_time() {
         let t0 = at(100_000.0);

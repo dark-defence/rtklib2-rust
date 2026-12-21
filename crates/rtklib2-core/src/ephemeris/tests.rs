@@ -943,7 +943,7 @@ fn k9_sort_is_stable_and_exact() {
     assert_eq!(ids(&nav), vec![4, 3]);
 }
 
-/// Source: worked out by hand. The record has toc = T,
+/// Source: RTKLIB-EX source, read, worked out by hand. The record has toc = T,
 /// toe = T + 100 s, e = 0, f0 = 0, f1 = 0.5, f2 = 0.
 ///
 /// `clock_bias(T + 10)`: ts = 10 (from `toc`). Round 1: t = 10 - 0.5 * 10 = 5.
@@ -1074,10 +1074,9 @@ fn field(line: &str, from: usize, to: usize) -> f64 {
     }
 }
 
-/// The satellite, the time of clock (the calendar time of the first line as it
-/// stands in the file) and the values 0 to 30 of the lines of a RINEX 3
-/// record, in the order of the file: three values in the first line after the time,
-/// then four in each following line.
+/// The satellite, the time of clock (the calendar time of the first line as it stands in
+/// the file) and the values 0 to 30 of the lines of a RINEX 3 record, in the order of the
+/// file: three values in the first line after the time, then four in each following line.
 fn record_values(lines: &[&str]) -> (Satellite, Time, Vec<f64>) {
     let first = lines[0];
     let satellite = sat_of(&first[0..3]);
@@ -1230,9 +1229,10 @@ fn beidou_geo_branch_is_used_for_geo_satellites_only() {
     }
 }
 
-/// NavIC and QZSS use the GPS constants; Galileo and BeiDou use their own. The same
-/// record under the five satellites, 7200 s after `toe`: GPS, QZSS and NavIC give the
-/// same position; Galileo and BeiDou differ by more than 0.1 m from it.
+/// Source: RTKLIB-EX source, read: NavIC and QZSS use the GPS constants; Galileo and
+/// BeiDou use their own. The same record under the five satellites, 7200 s after
+/// `toe`: GPS, QZSS and NavIC give the same position; Galileo and BeiDou differ by
+/// more than 0.1 m from it.
 #[test]
 fn navic_and_qzss_use_the_gps_constants() {
     let toe = week_time(100_000.0);
@@ -1308,9 +1308,9 @@ fn sisa_index_follows_the_c_ranges() {
     }
 }
 
-/// Source: RTKLIB-EX source, read: the square of `ura*0.01`, `0.5+(ura- 50)*0.02`,
-/// `1.0+(ura- 75)*0.04` and `2.0+(ura-100)*0.16` for the four ranges, and the square of
-/// 500 m above 125. Expected values worked out by hand.
+/// Source: RTKLIB-EX source, read: the square of 0.01 times the index, of 0.5 + 0.02
+/// (index - 50), of 1.0 + 0.04 (index - 75) and of 2.0 + 0.16 (index - 100) for the four
+/// ranges, and the square of 500 m above 125. Expected values worked out by hand.
 #[test]
 fn sisa_variance_follows_the_c_ranges() {
     let cases = [
@@ -1331,8 +1331,9 @@ fn sisa_variance_follows_the_c_ranges() {
     }
 }
 
-/// Outcome of `sisa_value`: by hand: `sisa*0.01`, `0.5+(sisa- 50)*0.02`,
-/// `1.0+(sisa- 75)*0.04`, `2.0+(sisa-100)*0.16`; above 125 the value is `None` (C: -1.0).
+/// Outcome of `sisa_value`, by hand from the RTKLIB-EX source: 0.01 times the index,
+/// 0.5 + 0.02 (index - 50), 1.0 + 0.04 (index - 75), 2.0 + 0.16 (index - 100); above 125
+/// the value is `None` (RTKLIB-EX gives -1.0).
 #[test]
 fn sisa_value_follows_the_c_ranges() {
     let cases = [
@@ -1365,7 +1366,8 @@ fn galileo_record(id: i32, toe: Time, ttr: Time, code: i32) -> Ephemeris {
 const INAV: i32 = 517;
 const FNAV: i32 = 258;
 
-/// Independent bit vectors for the Galileo F/NAV set of the sort and the duplicate rule.
+/// Independent bit vectors for the Galileo F/NAV set of the sort and the duplicate rule
+/// (source: RTKLIB-EX source, read).
 #[test]
 fn galileo_fnav_classification_uses_either_source_bit() {
     let time = week_time(0.0);
@@ -1555,11 +1557,12 @@ fn gps_duplicate_keeps_the_earlier_ttr() {
     }
 }
 
-/// Known difference D11. The records A (satellite 5, `ttr` 100), B (satellite 6, `ttr`
-/// 100) and A2 (satellite 5, `ttr` 101) sort as A, B, A2. C compares A2 with the last
-/// kept record B, so it keeps all three; this code removes A2. A record with another
-/// `iode` stays (it is not a duplicate). `insert` of the earlier twin after the later
-/// one leaves the earlier one; `insert` of the later one changes nothing.
+/// Known difference D11; source of the C behaviour: RTKLIB-EX source, read. The
+/// records A (satellite 5, `ttr` 100), B (satellite 6, `ttr` 100) and A2 (satellite 5,
+/// `ttr` 101) sort as A, B, A2. C compares A2 with the last kept record B, so it keeps
+/// all three; this code removes A2. A record with another `iode` stays (it is not a
+/// duplicate). `insert` of the earlier twin after the later one leaves the earlier
+/// one; `insert` of the later one changes nothing.
 #[test]
 fn d11_removes_a_twin_that_is_not_next_to_its_pair() {
     let toe = week_time(5000.0);
@@ -2495,10 +2498,10 @@ fn glonass_k9_sort_is_stable_and_exact() {
 }
 
 /// A `GlonassEphemeris` that holds a satellite of another system is never used:
-/// `glonass_channel` and `select_glonass` give `None` for it, and `satellite_state` of
-/// that satellite takes the Kepler list only, with the group delay of the first Kepler
-/// record, not of the record in the GLONASS list. A GLONASS satellite that has no such
-/// record gives no state.
+/// `glonass_channel` and `select_glonass` give `None` for it (RTKLIB-EX source, read:
+/// it tests the system), and `satellite_state` of that satellite takes the Kepler list
+/// only, with the group delay of the first Kepler record, not of the record in the
+/// GLONASS list. A GLONASS satellite that has no such record gives no state.
 #[test]
 fn glonass_record_with_another_system_is_not_used() {
     let toe = week_time(100_000.0);
@@ -2520,11 +2523,11 @@ fn glonass_record_with_another_system_is_not_used() {
     assert_eq!(nav.glonass_channel(gps(5)), None);
 }
 
-/// The duplicate key of GLONASS records with known difference D11: the
-/// same satellite and `toe` with another `svh` are two records, both kept in the order
-/// of `tof`; with an equal `svh` one is kept, the one with the earlier `tof`, for both
-/// orders of the input. A `toe` that differs by a whole second is another record; one
-/// that differs by a fraction only is the same.
+/// Source: RTKLIB-EX source, read: the duplicate key of GLONASS records, with known
+/// difference D11: the same satellite and `toe` with another `svh` are two records,
+/// both kept in the order of `tof`; with an equal `svh` one is kept, the one with the
+/// earlier `tof`, for both orders of the input. A `toe` that differs by a whole second
+/// is another record; one that differs by a fraction only is the same.
 #[test]
 fn glonass_duplicates_follow_the_key_of_uniqgeph() {
     let toe = week_time(5000.0);
@@ -2552,10 +2555,11 @@ fn glonass_duplicates_follow_the_key_of_uniqgeph() {
     }
 }
 
-/// Known difference D11: the records A (satellite 5, `tof` 100), B (satellite 6, `tof`
-/// 100) and A2 (satellite 5, `tof` 101) sort as A, B, A2. C compares A2 with the last
-/// kept record B and so keeps all three; this code removes A2. `insert_glonass` of the
-/// earlier twin after the later one leaves the earlier one.
+/// Known difference D11, source: RTKLIB-EX source, read: the records A (satellite 5,
+/// `tof` 100), B (satellite 6, `tof` 100) and A2 (satellite 5, `tof` 101) sort as A,
+/// B, A2. C compares A2 with the last kept record B and so keeps all three; this code
+/// removes A2. `insert_glonass` of the earlier twin after the later one leaves the
+/// earlier one.
 #[test]
 fn glonass_d11_removes_a_twin_that_is_not_next_to_its_pair() {
     let toe = week_time(5000.0);
@@ -2814,6 +2818,8 @@ fn glonass_bad_input_does_not_panic() {
     assert!(nav.select(glo(5), toe).is_none());
 }
 
+/// Source: RTKLIB-EX source, read: the largest time difference between `toe` and the time
+/// for each system.
 #[test]
 fn max_toe_difference_is_the_c_table() {
     let table = [

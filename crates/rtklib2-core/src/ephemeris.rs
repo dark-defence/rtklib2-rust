@@ -31,113 +31,127 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 /// Gravitational constant of GPS (m^3/s^2). It is also used for QZSS and NavIC.
+/// RTKLIB-EX value.
 const MU_GPS: f64 = 3.9860050E14;
 
-/// Gravitational constant of Galileo (m^3/s^2).
+/// Gravitational constant of Galileo (m^3/s^2). RTKLIB-EX value.
 const MU_GAL: f64 = 3.986004418E14;
 
-/// Gravitational constant of BeiDou (m^3/s^2).
+/// Gravitational constant of BeiDou (m^3/s^2). RTKLIB-EX value.
 const MU_CMP: f64 = 3.986004418E14;
 
-/// Earth angular velocity of Galileo (rad/s).
+/// Earth angular velocity of Galileo (rad/s). RTKLIB-EX value.
 const OMGE_GAL: f64 = 7.2921151467E-5;
 
-/// Earth angular velocity of BeiDou (rad/s).
+/// Earth angular velocity of BeiDou (rad/s). RTKLIB-EX value.
 const OMGE_CMP: f64 = 7.292115E-5;
 
-/// Sine of the angle -5 degrees.
+/// Sine of the angle -5 degrees. RTKLIB-EX value.
 const SIN_5: f64 = -0.0871557427476582;
 
-/// Cosine of the angle -5 degrees.
+/// Cosine of the angle -5 degrees. RTKLIB-EX value.
 const COS_5: f64 = 0.9961946980917456;
 
 /// Step of the difference that gives the satellite velocity and the clock drift (s).
+/// RTKLIB-EX value.
 const VELOCITY_STEP: f64 = 1E-3;
 
 /// Standard deviation of the Galileo SISA when no accurate prediction is available (m).
+/// RTKLIB-EX value.
 const STD_GAL_NAPA: f64 = 500.0;
 
-/// Largest index of the first SISA range (0 to 49).
+/// Largest index of the first SISA range (0 to 49). RTKLIB-EX value.
 const SISA_LAST_INDEX_1: u8 = 49;
 
-/// Largest index of the second SISA range (50 to 74).
+/// Largest index of the second SISA range (50 to 74). RTKLIB-EX value.
 const SISA_LAST_INDEX_2: u8 = 74;
 
-/// Largest index of the third SISA range (75 to 99).
+/// Largest index of the third SISA range (75 to 99). RTKLIB-EX value.
 const SISA_LAST_INDEX_3: u8 = 99;
 
-/// Largest index of the fourth SISA range (100 to 125).
+/// Largest index of the fourth SISA range (100 to 125). RTKLIB-EX value.
 const SISA_LAST_INDEX_4: u8 = 125;
 
-/// Step (m) of the first SISA range.
+/// Step (m) of the first SISA range. RTKLIB-EX value.
 const SISA_STEP_1: f64 = 0.01;
 
-/// Start (m) and step (m) of the second SISA range.
+/// Start (m) and step (m) of the second SISA range. RTKLIB-EX values.
 const SISA_START_2: f64 = 0.5;
 const SISA_STEP_2: f64 = 0.02;
 
-/// Start (m) and step (m) of the third SISA range.
+/// Start (m) and step (m) of the third SISA range. RTKLIB-EX values.
 const SISA_START_3: f64 = 1.0;
 const SISA_STEP_3: f64 = 0.04;
 
-/// Start (m) and step (m) of the fourth SISA range.
+/// Start (m) and step (m) of the fourth SISA range. RTKLIB-EX values.
 const SISA_START_4: f64 = 2.0;
 const SISA_STEP_4: f64 = 0.16;
 
 /// Largest SISA value (m) of the first, second and third range of `sisa_index`.
+/// RTKLIB-EX values.
 const SISA_LIMIT_1: f64 = 0.49;
 const SISA_LIMIT_2: f64 = 0.98;
 const SISA_LIMIT_3: f64 = 1.96;
 
 /// Largest SISA value (m) that has an index; a larger value gives the unknown index.
+/// RTKLIB-EX value.
 const SISA_MAX_VALUE: f64 = 6.0;
 
 /// Value of the SISA index that means unknown or "no accurate prediction available".
+/// RTKLIB-EX value.
 const SISA_UNKNOWN: u8 = 255;
 
 /// Fraction at which the rounding of `sisa_index` goes up (half away from zero).
 const ROUND_HALF: f64 = 0.5;
 
 /// Bits of the Galileo data source (`code`) that mark the F/NAV set of a record.
+/// RTKLIB-EX value.
 const GALILEO_FNAV_BITS: i32 = (1 << 8) | (1 << 1);
 
 /// Largest time difference between `toe` and the time for a QZSS ephemeris (s).
+/// RTKLIB-EX value.
 const MAXDTOE_QZS: f64 = 7200.0;
 
 /// Largest time difference between `toe` and the time for a Galileo ephemeris (s).
+/// RTKLIB-EX value.
 const MAXDTOE_GAL: f64 = 14400.0;
 
 /// Largest time difference between `toe` and the time for a BeiDou ephemeris (s).
+/// RTKLIB-EX value.
 const MAXDTOE_CMP: f64 = 21600.0;
 
 /// Largest time difference between `toe` and the time for a NavIC ephemeris (s).
+/// RTKLIB-EX value.
 const MAXDTOE_IRN: f64 = 7200.0;
 
 /// Largest time difference between `toe` and the time for a GLONASS ephemeris (s). The
-/// selection adds no margin.
+/// selection adds no margin. RTKLIB-EX value.
 const MAXDTOE_GLO: f64 = 1800.0;
 
 /// Largest time difference between `toe` and the time for an SBAS ephemeris (s).
+/// RTKLIB-EX value.
 const MAXDTOE_SBS: f64 = 360.0;
 
 /// Largest `|taun|` of a GLONASS record that gives a clock; a record with a larger value
-/// gives no state.
+/// gives no state. RTKLIB-EX value.
 const MAX_GLONASS_TAUN: f64 = 1.0;
 
 /// The part of the limit that the selection adds for every system but Galileo (s).
+/// RTKLIB-EX value.
 const MAXDTOE_MARGIN: f64 = 1.0;
 
-/// Relative tolerance of the Kepler iteration.
+/// Relative tolerance of the Kepler iteration. RTKLIB-EX value.
 const RTOL_KEPLER: f64 = 1E-13;
 
 /// Largest number of Kepler iterations. When the limit is reached, the last value is used,
 /// as in RTKLIB-EX.
 const MAX_ITER_KEPLER: usize = 30;
 
-/// Number of iterations of the clock polynomial.
+/// Number of iterations of the clock polynomial. RTKLIB-EX value.
 const CLOCK_ITERATIONS: usize = 2;
 
 /// Largest time difference between `toe` and the time for a GPS ephemeris (s).
+/// RTKLIB-EX value.
 const MAXDTOE: f64 = 7200.0;
 
 /// URA values (m) of the GPS URA index 0 to 14 (IS-GPS-200 20.3.3.3.1.1).
@@ -149,7 +163,7 @@ const URA_VALUES: [f64; 15] = [
 /// Value of the URA index for an unknown or too large URA: the number of table values.
 const URA_UNKNOWN: u8 = 15;
 
-/// URA value (m) that is used for a URA index above 14.
+/// URA value (m) that is used for a URA index above 14. RTKLIB-EX value.
 const URA_MAX_VALUE: f64 = 6144.0;
 
 /// Group delay of a satellite as the broadcast message gives it (s).
@@ -390,8 +404,8 @@ impl Ephemeris {
 
     /// Satellite position, clock bias and variance at `time` (GPS time).
     ///
-    /// The order of the floating-point operations is the one of RTKLIB-EX. The constants
-    /// depend on the system: Galileo, BeiDou, and GPS, QZSS and NavIC (the GPS values). A
+    /// The order of the floating-point operations is the one of RTKLIB-EX. Galileo and
+    /// BeiDou use their own constants; GPS, QZSS and NavIC use the GPS values. A
     /// BeiDou GEO satellite (PRN 5 or less, or 59 or more) uses its own rotation.
     /// The clock bias includes the relativity correction and no group delay. The
     /// variance is [`sisa_variance`] of `sva` for Galileo and [`ura_variance`] of
@@ -1043,7 +1057,7 @@ impl Navigation {
     /// [`Navigation::select_sbas`] reads the list in this order: of two records at the same
     /// distance from the time, the later one wins. So D11 can change the record of a time:
     /// when C keeps two duplicates (see above) with the same `t0` that differ in other
-    /// values, the selection takes the later one, and only the earlier one stays here.
+    /// values, the selection of C takes the later one, and only the earlier one stays here.
     pub fn insert_sbas(&mut self, ephemeris: SbasEphemeris) {
         self.index = None;
         insert_unique(&mut self.sbas, ephemeris, compare_sbas, sbas_duplicate_key);

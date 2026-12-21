@@ -3,7 +3,7 @@
 
 use super::*;
 
-// Selection windows of each system with their margins (s).
+// Selection windows of each system with their margins (s): RTKLIB-EX values.
 const WINDOWS: [(&str, f64); 6] = [
     ("G01", 7201.0),
     ("E01", 14400.0),
