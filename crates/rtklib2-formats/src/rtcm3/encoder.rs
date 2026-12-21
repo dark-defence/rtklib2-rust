@@ -181,6 +181,12 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   0.0001 m/s is written as +-16383. RTKLIB-EX writes bits that read back as the invalid
 ///   mark, and the Doppler is lost. Error at most 0.0001 m/s. A rate above 1.6384 m/s in
 ///   size, or 0, stays invalid.
+/// - KD-RW13: a signal strength above the largest value of its field (63 dB-Hz in MSM4 and
+///   MSM5, 63.9375 dB-Hz in MSM6 and MSM7, 63.75 dB-Hz in 1002, 1004, 1010 and 1012) is
+///   written as that value, and one below zero as 0 (not computed). RTKLIB-EX writes the
+///   low bits of the rounded value, so 64 dB-Hz reads back as 0 (not computed) and 65
+///   dB-Hz as 1 dB-Hz in MSM4, and a value below zero reads back as a strong signal. A
+///   value whose rounding does not fit `i32` keeps KD-RW10.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.

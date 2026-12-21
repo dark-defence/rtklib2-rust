@@ -426,10 +426,14 @@ fn write_cells(writer: &mut BitWriter, layout: &Layout, cells: &[CellValues]) {
         }
     }
     if layout.cnr_bits > 0 {
+        // A value above the field is written as its largest value, one below zero as 0
+        // (`KD-RW13` of `Rtcm3Encoder`); a rounding outside `i32` stays 0.
+        let largest = (1_i32 << layout.cnr_bits) - 1;
         for cell in cells {
             writer.unsigned(
                 layout.cnr_bits,
-                round_c(cell.cnr / layout.cnr_step).unwrap_or(0) as u32,
+                round_c(cell.cnr / layout.cnr_step).map_or(0, |units| units.clamp(0, largest))
+                    as u32,
             );
         }
     }
