@@ -439,9 +439,9 @@ mod tests {
         }
     }
 
-    /// The quantized pseudorange is .02 for P0=.01. With phase 1 cycle, round((lambda
-    /// - .02) / .0005) = 341, not 361 from unquantized P0. Rule values, not output of
-    /// a C run.
+    /// The quantized pseudorange is .02 for P0=.01. With phase 1 cycle,
+    /// round((lambda - .02) / .0005) = 341, not 361 from unquantized P0. Rule values,
+    /// not output of a C run.
     #[test]
     fn reconstructed_range_and_inclusive_difference_threshold() {
         let p0 = Slot {
