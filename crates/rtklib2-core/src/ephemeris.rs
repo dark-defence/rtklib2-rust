@@ -8,8 +8,9 @@
 //! keeps it ([`Navigation::insert_sbas`]), and its position and clock come from
 //! [`SbasEphemeris::position`] and [`SbasEphemeris::clock_bias`]. The container keeps the
 //! rules of RTKLIB-EX for sorting, choosing a record, and for the group delay and the channel
-//! of a satellite. It removes duplicates by one key rule for each kind of record (known difference D11, see
-//! [`Navigation::new`], [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]).
+//! of a satellite. It removes duplicates by one key rule for each kind of record (known
+//! difference D11, see [`Navigation::new`], [`Navigation::insert_glonass`] and
+//! [`Navigation::insert_sbas`]).
 
 mod glonass;
 mod live;
