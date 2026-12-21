@@ -71,8 +71,8 @@ pub const MAX_ANSWER: usize = 32767;
 const MAX_STATUS_MSG: usize = 32;
 /// Size of a token of the request line, 255 bytes (RTKLIB-EX value).
 const MAX_TOKEN: usize = 255;
-/// Vertical tab, a space byte of C that `u8::is_ascii_whitespace` leaves out (RTKLIB-EX
-/// rule).
+/// Vertical tab, a space byte of C that `u8::is_ascii_whitespace` leaves out
+/// (RTKLIB-EX rule).
 const VERTICAL_TAB: u8 = 0x0b;
 /// Line end of the NTRIP texts.
 const CRLF: &[u8] = b"\r\n";
@@ -778,8 +778,9 @@ mod tests {
     /// Known differences KD-N3 and KD-N4 (module doc): the refusal asserts (the
     /// `HTTP/1.1 404` line fed byte by byte, `NoMountpoint`) differ from C, which
     /// refuses at once with the bytes it has and gives a status text. The asserts for
-    /// `ICY 200 OK`, the source table, `Unauthorized`, the `HTTP/1.1 404` line with a 0
-    /// byte in one read and the wait on `ERROR` are as in C. Expected values follow the rule of this crate.
+    /// `ICY 200 OK`, the source table, `Unauthorized`, the `HTTP/1.1 404` line with a
+    /// 0 byte in one read and the wait on `ERROR` are as in C. Expected values follow
+    /// the rule of this crate.
     #[test]
     fn client_answers_of_ntrip_1_0() {
         let ok = b"ICY 200 OK\r\n\xd3\x00\x13data";
@@ -826,10 +827,10 @@ mod tests {
     }
 
     /// Known difference KD-N1 (module doc): the assert on 32767 bytes with no status
-    /// (`TooLong`) differs from C. Here the answer is refused at once; C waits until more
-    /// bytes come or the peer closes, and then closes the connection (text
-    /// `disconnected`). The assert on 32766 bytes and the one on a status
-    /// inside the limit are as in C. Expected values follow the rule of this crate.
+    /// (`TooLong`) differs from C. Here the answer is refused at once; C waits until
+    /// more bytes come or the peer closes, and then closes the connection (text
+    /// `disconnected`). The assert on 32766 bytes and the one on a status inside the
+    /// limit are as in C. Expected values follow the rule of this crate.
     #[test]
     fn client_answer_limit_is_32767_bytes() {
         let junk = alloc::vec![b'x'; MAX_ANSWER];

@@ -935,13 +935,12 @@ pub(crate) mod tests {
     }
 
     /// Known differences KD-CI2 of `crate::convert` and KD-UF1 of [`crate::ubx`]: the
-    /// rejected frame is cut one byte before its end between two inputs and is kept
-    /// here; after its checksum fails the search goes on one byte after its first sync
-    /// byte, so the NAV time and the epoch inside it set the decoder time and give the
-    /// event. C does not resume such a read and discards a whole candidate whose
-    /// checksum fails, so the asserts on the decoder time and the events after the cut
-    /// differ from C. Expected values follow
-    /// the rule of this crate.
+    /// rejected frame is cut one byte before its end between two inputs and is kept here;
+    /// after its checksum fails the search goes on one byte after its first sync byte, so
+    /// the NAV time and the epoch inside it set the decoder time and give the event. C
+    /// does not resume such a read and discards a whole candidate whose checksum fails, so
+    /// the asserts on the decoder time and the events after the cut differ from C.
+    /// Expected values follow the rule of this crate.
     #[test]
     fn rejected_candidate_across_eof_keeps_search_causality() {
         let options = ConvertOptions::default();

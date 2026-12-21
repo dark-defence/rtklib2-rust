@@ -673,9 +673,8 @@ mod tests {
     /// Known difference KD-OT1 (module doc): each token that C skips gives an error with
     /// the token, so each bad token differs from C, and so does the assert that the mask
     /// stays as it was (C switches `GL1C` off before it skips `XL1C`); empty pieces are
-    /// skipped as C does.
-    /// By hand from the RTKLIB-EX source (read); the expected errors follow the rule of
-    /// this crate.
+    /// skipped as C does. By hand from the RTKLIB-EX source (read); the expected errors
+    /// follow the rule of this crate.
     #[test]
     fn mask_bad_tokens_and_empty_pieces() {
         let bad = [
@@ -712,8 +711,8 @@ mod tests {
     }
 
     /// `-f 1` to `-f 7`. By hand from the RTKLIB-EX source (read): the frequency with
-    /// index is asked for when the index is below the value of `-f`; 7 gives the same
-    /// 6 frequencies as 6. Frequency indices from the table of `Code::frequency_index`:
+    /// index is asked for when the index is below the value of `-f`; 7 gives the same 6
+    /// frequencies as 6. Frequency indices from the table of `Code::frequency_index`:
     /// GPS 1C 0, 2W 1, 5Q 2; Galileo 6C 3; BeiDou 1P 4 (B1C), 8X 5 (B2ab).
     #[test]
     fn frequencies_option() {
