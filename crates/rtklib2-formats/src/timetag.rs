@@ -289,6 +289,9 @@ pub fn decode_record(bytes: &[u8], size: PositionSize) -> Result<TagRecord, Erro
 
 #[cfg(test)]
 mod tests {
+    // Source of the expected values: the layout table of the module documentation, with
+    // the bytes written by hand. A test of a known difference from RTKLIB-EX follows the
+    // rule that the module documentation states for it.
     use super::*;
     use rtklib2_core::time::CalendarFields;
 

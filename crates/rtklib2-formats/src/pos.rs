@@ -661,7 +661,8 @@ mod tests {
         }
     }
 
-    /// A write error gives `Error::Io`, in `new` and in `write`.
+    /// A write error gives `Error::Io`, in `new` and in `write`. Source: the documented
+    /// behaviour of this crate; not a stored result.
     #[test]
     fn a_write_error_is_an_io_error() {
         assert!(matches!(

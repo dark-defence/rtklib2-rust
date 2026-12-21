@@ -470,8 +470,8 @@ pub(crate) mod tests {
         assert!(matches!(event, Some(NavEvent::Klobuchar(_))), "{event:?}");
     }
 
-    /// Fewer than 10 words is an error for GPS; more
-    /// words are ignored (C reads the first ten).
+    /// Fewer than 10 words is an error for GPS; more words are ignored, only the first
+    /// ten are read.
     #[test]
     fn too_few_words_is_an_error() {
         let (sf1, ..) = sample_words();
@@ -577,8 +577,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Fewer than 4 words is an error for GLONASS; more words are ignored (C reads the
-    /// first four words).
+    /// Fewer than 4 words is an error for GLONASS; more words are ignored, only the
+    /// first four are read.
     #[test]
     fn too_few_glonass_words_is_an_error() {
         let strings = glonass_words(5);
@@ -735,8 +735,8 @@ pub(crate) mod tests {
         ));
     }
 
-    /// Fewer than 8 words is an error for a Galileo satellite; more words are ignored (C
-    /// reads the first eight).
+    /// Fewer than 8 words is an error for a Galileo satellite; more words are ignored,
+    /// only the first eight are read.
     #[test]
     fn too_few_galileo_words_is_an_error() {
         let pages = galileo_pages('b', 5);
@@ -871,8 +871,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Fewer than 10 words is an error for BeiDou; more
-    /// words are ignored (C reads the first ten).
+    /// Fewer than 10 words is an error for BeiDou; more words are ignored, only the
+    /// first ten are read.
     #[test]
     fn too_few_beidou_words_is_an_error() {
         let [sf1, sf2, sf3] = d1_sample();
