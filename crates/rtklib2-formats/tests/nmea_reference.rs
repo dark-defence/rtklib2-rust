@@ -2,22 +2,18 @@
 //! `rnx2rtkp -n` built from the reference commit.
 //!
 //! Source of the expected values: `testdata/reference/spp_gps_0759.nmea` (the GGA lines; run
-//! `spp_gps_0759_nmea`, `testdata/reference/commands.txt`, section 18). The C call chain that
-//! gives a line is `procpos` (`src/postpos.c`), `outsol` (`src/solution.c:1845`, its line 1853
-//! calls `outsols`) and `outsols` (`src/solution.c:1725`, lines 1767-1769) with
-//! `outnmea_gga` (`src/solution.c:1347`), `gpst2utc` (`src/rtkcmn.c:1914`), `ecef2pos` and
-//! `deg2dms` (`src/rtkcmn.c:2088`). The positions come from the single point positioning that
-//! `spp_reference.rs` checks.
+//! `spp_gps_0759_nmea`, `testdata/reference/commands.txt`, section 18). The positions come
+//! from the single point positioning that `spp_reference.rs` checks.
 //!
 //! The latitude, the longitude and the altitude pass through `sin`, `cos`, `atan2` (engine,
-//! `ecef_to_geodetic`) and `pow` (C `deg2dms`), so they are compared by a bound on every target
-//! and build, never as text. Bounds, all print rounding: an angle field has the position bound
-//! of the single point check (`common::POSITION_BOUND`) plus half a print step of `%010.7f`. The
-//! altitude has 0.001 m plus half a print step: C prints the altitude and the separation with
-//! `%.3f` (at most 0.5 mm each, 0.001 m together) and the writer prints its altitude with `%.3f`
-//! (at most 0.5 mm more). That the height of the engine agrees with C is checked in
-//! `spp_reference.rs` with `POSITION_BOUND`. Time, letters, quality, satellites, HDOP, age,
-//! station and line end come from exact values and are compared as text.
+//! `ecef_to_geodetic`) and a power function (C), so they are compared by a bound on every
+//! target and build, never as text. Bounds, all print rounding: an angle field has the
+//! position bound of the single point check (`common::POSITION_BOUND`) plus half a print step
+//! of `%010.7f`. The altitude has 0.001 m plus half a print step: C prints the altitude and
+//! the separation with `%.3f` (at most 0.5 mm each, 0.001 m together) and the writer prints
+//! its altitude with `%.3f` (at most 0.5 mm more). That the height of the engine agrees with C
+//! is checked in `spp_reference.rs` with `POSITION_BOUND`. Time, letters, quality, satellites,
+//! HDOP, age, station and line end come from exact values and are compared as text.
 
 mod common;
 mod convbin;

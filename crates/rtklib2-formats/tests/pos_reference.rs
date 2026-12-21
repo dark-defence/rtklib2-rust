@@ -1,12 +1,9 @@
 //! Comparison of the `.pos` file of `PosWriter` with the stored output of the C
 //! program `rnx2rtkp` built from the reference commit.
 //!
-//! Source of the expected bytes: `testdata/reference/spp_gps_0759.pos`. The C call chain
-//! that writes it is `postpos` and `outheader` (`src/postpos.c:135`), which calls
-//! `outsolhead` and `outsolheads` (`src/solution.c:1826` and `:1633`) for the legend,
-//! and `outsols` (`src/solution.c:1725`) with `outpos` (`src/solution.c:1234`) for each
-//! solution; the number formats are the `printf` rule of C11 7.21.6.1. The run is
-//! `rnx2rtkp -p 0 -sys G`, see `testdata/reference/commands.txt`.
+//! Source of the expected bytes: `testdata/reference/spp_gps_0759.pos`. The number
+//! formats are the `printf` rule of C11 7.21.6.1. The run is `rnx2rtkp -p 0 -sys G`,
+//! see `testdata/reference/commands.txt`.
 //!
 //! The writer prints the standard deviations from `f64`, C from `float` (known
 //! difference K10 of `rtklib2_formats::pos`). The six standard deviation fields can
@@ -31,8 +28,7 @@ const PROGRAM: &str = "rtklib2 test";
 const OBS_INPUT: &str = "testdata/rinex/07590920.05o";
 const NAV_INPUT: &str = "testdata/rinex/07590920.05n";
 
-/// One print step of a standard deviation (m): 4 decimals, `%8.4f`
-/// (`src/solution.c:1259`).
+/// One print step of a standard deviation (m): 4 decimals, `%8.4f`.
 const PRINT_STEP: f64 = 0.0001;
 
 /// Float margin of the difference of two printed numbers (m).
