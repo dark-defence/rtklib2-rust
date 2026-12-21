@@ -574,7 +574,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkcmn.c`: function `sat2freq`, lines 780-782.
 - C place: `src/rinex.c`: function `decode_obsh`, lines 490-497.
-- C place: `src/rtkpos.c`: function `udbias`, lines 846-851, 906-920; function `ddres`,
+- C place: `src/rtkpos.c`: function `udbias`, lines 849-851, 906-920; function `ddres`,
   lines 1320 and 1327; function `zdres`, line 1053; function `relpos`, line 1996;
   function `selsat`, line 475; function `detslp_gf`, line 747.
 - C does: For a GLONASS satellite with no ephemeris record, C takes the channel from the
@@ -585,10 +585,11 @@ Each row below is complete on its own, with the C place at the reference commit.
   satellite has no frequency and the satellite has no position and no residual.
 - Effect: Without the ionosphere-free combination, in a double difference of two GLONASS
   satellites with different channels the offset does not cancel, so the float position
-  and the events can differ. The events are the slip message of `detslp_gf` (line 747,
-  an error message) and the reset of a phase bias after an outage (`udbias`, lines
-  846-851; line 851 only writes a trace line, no event). With the combination the
-  position differs only in the last bits, and the bias values and events can differ.
+  and the events can differ. These events are the slip message of `detslp_gf` (line 747,
+  `RtkEvent::SlipGeometryFree` in rtklib2) and the trace line of `udbias` at the reset
+  of a phase bias after an outage (line 851, `RtkEvent::OutageReset` in rtklib2). With
+  the combination the position differs only in the last bits, and the bias values and
+  events can differ.
 
 ### KD-RK1
 

@@ -229,8 +229,8 @@ and stream server (9); NTRIP (5); Programs (6).
   2124-2125; function `detslp_dop`, lines 780 and 796.
 - C place: `src/rtkcmn.c`: function `filter`, lines 1479-1503; function `timeadd`, line
   1766.
-- C place: `src/pntpos.c`: function `estpos`, line 413; function `estvel`, lines
-  608-630.
+- C place: `src/pntpos.c`: function `estpos`, line 413; function `resdop`, lines
+  565 and 587; function `estvel`, lines 608-630.
 - C place: `src/ephemeris.c`: function `satposs`, lines 797, 804 and 818-822.
 - C does: C tests no value for NaN. A NaN phase gives a NaN bias (`udbias`), the offset
   adds it to every phase bias of the frequency, `filter` stores NaN states, and the
@@ -238,9 +238,10 @@ and stream server (9); NTRIP (5); Programs (6).
   fails. In the single point solution a pseudorange or satellite clock that is not
   finite goes into the time of transmission (`satposs`), and `timeadd` converts its
   floor to `int`: C has no defined result there. The velocity solution (`estvel`, lines
-  608-630) has no test of the Doppler: it stores a velocity only when the step is below
-  1E-6, so a NaN Doppler gives no velocity. The Doppler slip test (`detslp_dop`, lines
-  780 and 796) compares with `<` and `>`, so a NaN gives no slip.
+  608-630) does not test the Doppler for NaN: it stores a velocity only when the step
+  is below 1E-6, so a NaN Doppler of a satellite that it uses gives no velocity. The
+  Doppler slip test (`detslp_dop`, lines 780 and 796) compares with `<` and `>`, so a
+  NaN gives no slip.
 - rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
   input or final state and restores the state from before the call. The single point
   solution gives an error for such an epoch (a normal matrix that is not finite gives
