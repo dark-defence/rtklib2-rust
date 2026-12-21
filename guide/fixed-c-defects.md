@@ -31,7 +31,7 @@ case happens in real data. A row says when a stored run of the tests reaches the
 <!-- areas -->
 Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (15);
 Solution and text formats (7); RINEX (2); RTCM 3 (13); UBX (10); Converter (9); Streams
-and stream server (2).
+and stream server (8).
 <!-- /areas -->
 
 ## Time and coordinates
@@ -882,3 +882,87 @@ and stream server (2).
 - rtklib2 does: Writes and reads true file positions on every system.
 - Effect: A time tag file past 2 GiB replays. A record of 4 bytes still holds only the
   low 32 bits of a position above 4 GiB, as in C.
+
+### KD-CK1
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2_stream::clock` (file `crates/rtklib2-stream/src/clock.rs`).
+- C place: `src/rtkcmn.c`: function `epoch2time`, line 1626; function `timeget`, lines
+  1793, 1804.
+- C does: C gives the time 0 for a year after 2099 and reads the clock in microseconds
+  (on Windows in milliseconds).
+- rtklib2 does: `Clock` gives each time that `Time` can take, with the resolution of the
+  system clock.
+- Effect: No time 0 for a late year.
+
+### KD-CM4
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_stream::command` (file `crates/rtklib2-stream/src/command.rs`).
+- C place: `app/consapp/str2str/str2str.c`: function `readcmd`, lines 234-244.
+- C place: `src/rtklib.h`: constant `MAXRCVCMD`, line 297.
+- C place: `src/stream.c`: function `gen_hex`, lines 3203-3215; function `strsendcmd`,
+  lines 3247-3256, 3287.
+- C place: `src/streamsvr.c`: function `periodic_cmd`, lines 460-465.
+- C does: Oversized sections, lines and HEX lists overflow fixed buffers of C or are
+  sent as a cut prefix.
+- rtklib2 does: They fail: 4095 bytes per section, 1021 bytes per text payload, 1023
+  bytes per escape or periodic line, 256 HEX bytes.
+- Effect: No overflow and no cut command.
+
+### KD-S6
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `openserial`, lines 387, 390, 460.
+- C does: C copies the text before the first `:` into `port[128]` with no length check
+  and on Unix opens `/dev/` and at most 122 bytes of it.
+- rtklib2 does: Opens `/dev/` and the whole text.
+- Effect: No overflow of the port name buffer.
+
+### KD-S10
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `readfile`, lines 848, 874-875.
+- C does: The target tick of a replay is cast from `double` to `uint32_t`, which is
+  undefined for -1 or less (for example a negative speed `::x`) and for 4294967296 or
+  more. The difference of a record position is converted from `long` to `int`, which can
+  overflow.
+- rtklib2 does: The target tick is cut to 0 or to 4294967295. No byte is read for a
+  record position before the read position.
+- Effect: No undefined conversion.
+
+### KD-S12
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `openfile_`, lines 624, 632, 635; function
+  `swapfile`, lines 760-768, 771; function `swapclose`, line 782; function `writefile`,
+  lines 911-917, 919.
+- C does: After a failed open at a swap of an output file C writes nothing at the writes
+  that follow, closes the old time tag file twice, or keeps a pointer to a closed new
+  data file and writes to it. All are undefined.
+- rtklib2 does: The write gives `Err`, the state is `Error`, and each following `write`
+  gives `Err`.
+- Effect: No double close and no write to a closed file.
+
+### KD-SV1
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/streamsvr.c`: function `strsvrstart`, lines 675-700.
+- C place: `src/stream.c`: function `openfile_`, lines 613, 628-674, 653, 672; function
+  `openfile`, line 733; function `swapfile`, lines 752-775.
+- C does: C checks and opens stream by stream. It refuses only an output whose path text
+  equals the input text, and it opens the logs with no check. So C empties the input
+  file when an output or a log names it by another text (`./a`, a relative path, a
+  link), lets two outputs or logs write one file, and has emptied earlier outputs when
+  the next output fails its check.
+- rtklib2 does: The start checks all paths before it opens any stream. An output that
+  names the input gives `Error::OutputPath`. Two other streams or logs that name one
+  file give `Error::SameFile`. Files are compared by identity (device and inode on Unix,
+  canonical path elsewhere), also the `.tag` files. The names of swaps after the first
+  (`::S`) are not checked, as in C.
+- Effect: No input file is emptied and no two streams write one file. A path that names
+  no regular file, or two file systems that show one file, are not found by the compare.

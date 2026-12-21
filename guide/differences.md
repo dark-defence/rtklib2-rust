@@ -9,8 +9,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 <!-- areas -->
 Rows by label are listed after the sections below, in these areas: Time and coordinates
 (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX
-(12); RTCM 3 (13); UBX (10); Converter (7); Programs (8). The group "Kept as in C"
-follows them.
+(12); RTCM 3 (13); UBX (10); Converter (7); Streams and stream server (57); Programs
+(8). The group "Kept as in C" follows them.
 <!-- /areas -->
 
 ## Reference and what "match" means
@@ -122,7 +122,7 @@ changed branch has a stored comparison on real data.
 <!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10); Converter (7); Programs (8).
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10); Converter (7); Streams and stream server (57); Programs (8).
 
 ### Time and coordinates
 
@@ -891,6 +891,684 @@ Each row below is complete on its own, with the C place at the reference commit.
   end, with the data read so far, and C goes on with the next input.
 - rtklib2 does: Gives `Error::Io` when an input cannot be opened or read.
 - Effect: No silent skip of an input.
+
+### Streams and stream server
+
+#### KD-T1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::timetag` (file `crates/rtklib2-formats/src/timetag.rs`).
+- C place: `src/stream.c`: function `writefile`, line 935; function `openfile_`, lines
+  641-651.
+- C does: Numbers of the time tag file have the byte order of the computer.
+- rtklib2 does: Numbers are always little endian.
+- Effect: A tag file of a big-endian computer is not read.
+
+#### KD-T2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::timetag` (file `crates/rtklib2-formats/src/timetag.rs`).
+- C place: `src/stream.c`: function `writefile`, line 935.
+- C does: A position that does not fit 4 bytes is cut to 4 bytes.
+- rtklib2 does: With `PositionSize::Four` such a position is an error.
+- Effect: No silent cut of a file position.
+
+#### KD-T3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::timetag` (file `crates/rtklib2-formats/src/timetag.rs`).
+- C place: `src/stream.c`: function `openfile_`, lines 641-651, 646.
+- C place: `app/consapp/convbin/convbin.c`: function `get_filetime`, lines 393-394.
+- C does: On a failed read of the header C sets the tick to 0 and goes on. A time value
+  of any size is taken.
+- rtklib2 does: `decode_header` needs 76 bytes and the text `TIMETAG RTKLIB`, else it
+  gives an error. A second that is not finite or not in 0.0 to 1.0 is an error.
+- Effect: A damaged tag file is refused.
+
+#### KD-CK2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::clock` (file `crates/rtklib2-stream/src/clock.rs`).
+- C place: `src/rtkcmn.c`: macro `_POSIX_C_SOURCE`, line 146; include of `time.h`, line
+  152; function `tickget`, lines 2044, 2051-2052, 2059-2060.
+- C place: `src/stream.c`: function `readfile`, line 848.
+- C does: The start tick of a time tag file is the system clock in UTC ms on macOS, the
+  time since boot on Linux, and `timeGetTime` on Windows.
+- rtklib2 does: On Apple systems the same as C. Elsewhere it is the UTC milliseconds at
+  the creation of the clock plus the monotonic time since then, cut to 32 bits. On
+  Windows a sleep of the system counts as replay time.
+- Effect: The start tick in the header of a written time tag file has another value.
+  Ticks of records are differences, as in C.
+
+#### KD-CK3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::clock` (file `crates/rtklib2-stream/src/clock.rs`).
+- C place: `src/stream.c`: function `closefile_`, line 689; function `swapclose`, lines
+  777-784.
+- C does: C has one time offset for the whole program, and the close of each file stream
+  resets it.
+- rtklib2 does: Each `Clock` value has its own offset, clones share it, and no close
+  resets it.
+- Effect: A close of one stream does not move the time of another.
+
+#### KD-CM1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::command` (file `crates/rtklib2-stream/src/command.rs`).
+- C place: `src/stream.c`: function `gen_hex`, line 3215; function `strsendcmd`, lines
+  3263-3283.
+- C place: `src/rtkcmn.c`: function `sleepms`, lines 2072-2075.
+- C does: C ignores unknown escapes, generates UBX, STQ and NVS commands, and accepts
+  numeric prefixes. `WAIT 0` sleeps 1 ms on Windows.
+- rtklib2 does: An unsupported escape, a bad number or an incomplete hex word fails
+  before a selected section is sent. `WAIT 0` takes no time.
+- Effect: A bad command text is refused.
+
+#### KD-CM2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::command` (file `crates/rtklib2-stream/src/command.rs`).
+- C place: `app/consapp/str2str/str2str.c`: function `readcmd`, lines 216-230.
+- C does: C starts `line_start` at zero and uses `fgets` before it splits senders, so a
+  short CR-only file on POSIX can send an inner `@` as text.
+- rtklib2 does: A column-zero `@` separates sections also on the first line. CR-only
+  lines separate sections too. LF, CRLF and CR CR LF work.
+- Effect: A command file with CR-only lines is read in the way a user expects.
+
+#### KD-CM3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::command` (file `crates/rtklib2-stream/src/command.rs`).
+- C place: `src/stream.c`: function `set_brate`, lines 3220-3237.
+- C does: A change of the serial baud rate closes and opens the port.
+- rtklib2 does: The baud rate changes in place and keeps frame, flow and timeouts, with
+  no buffer discard.
+- Effect: No data lost at a baud change.
+
+#### KD-S1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `readserial`, line 532; function `stateserial`, line
+  570.
+- C does: A serial read error gives 0 bytes and the state stays 2.
+- rtklib2 does: `read` gives `Err`, the state is `Error` and `message()` holds the error
+  text.
+- Effect: The error is seen by the caller.
+
+#### KD-S2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `writeserial`, lines 555-561; function
+  `stateserial`, line 570.
+- C does: A serial write writes what the device takes, and a failure sets the state -1.
+- rtklib2 does: Writes all bytes or gives `Err` (at once on a device error, else after
+  the 3 s timeout of `SerialPort::write_all`). The state is `Error`.
+- Effect: No silent partial write.
+
+#### KD-S3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `statefile`, line 788; function `readfile`, lines
+  837-838.
+- C does: On Windows standard input reads nothing. At the end of input C keeps the state
+  2 and reads 0 bytes.
+- rtklib2 does: Reads standard input on every platform. At the end the state is `Closed`
+  and `message()` is `end of input`.
+- Effect: The same input works on every system.
+
+#### KD-S4
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `readfile`, lines 859-861, 879, 882.
+- C does: At the end of a plain file C sets the message `end` in the read that gives the
+  last bytes when they are fewer than asked.
+- rtklib2 does: The message is `end of file`, set in the first read that gives 0 bytes.
+  In both a byte added afterwards is not read.
+- Effect: The message text and the read where it appears differ. A C library that does
+  not keep the end-of-file indicator would read added bytes (not checked by a run of C).
+
+#### KD-S5
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `strstat`, line 3012.
+- C place: `src/rtklib.h`: constant `MAXSTRMSG`, line 284.
+- C does: C cuts the message at 1023 bytes (`MAXSTRMSG` 1024).
+- rtklib2 does: Keeps the whole text.
+- Effect: A long message is whole.
+
+#### KD-S7
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `openserial`, lines 458, 486; function `readserial`,
+  line 532; function `writeserial`, line 561; function `stateserial`, line 570.
+- C does: After a write failure C keeps the state -1 but uses the device again in each
+  call. After a read failure its state stays 2. The message stays the device name.
+- rtklib2 does: After a failure each following `read` and `write` gives `Err` of the
+  same kind and text and does not use the device. The state stays `Error` and
+  `message()` is the error text.
+- Effect: A failed port is not used again.
+
+#### KD-S8
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `statefile`, line 788; function `readfile`, line
+  835.
+- C does: A failed read of standard input gives 0 bytes and the state stays 2.
+- rtklib2 does: Gives `Err`, the state `Error` and the error text in `message()`. Each
+  following `read` gives `Err` again.
+- Effect: The error is seen by the caller.
+
+#### KD-S9
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `openfile_`, lines 660-662; function `statefile`,
+  line 788; function `readfile`, lines 854-861, 879; function `writefile`, lines 921,
+  927, 933-941, 945-953.
+- C does: A failed read or write of a file or of standard output gives the count of
+  `fread` or `fwrite`, maybe 0, and the state stays 2. Writes to a time tag file are not
+  checked, and a failed read of the time tag file in a replay is taken as its end.
+- rtklib2 does: Gives `Err`, the state `Error` and the error text in `message()`. Each
+  following `read` and `write` gives `Err` of the same kind and text. A part of the
+  bytes may be written before the `Err`. A failed write of the tag header is an open
+  error with the name of the tag file.
+- Effect: A write error is seen by the caller.
+
+#### KD-S11
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `openfile_`, lines 641-651.
+- C does: A header of a time tag file that cannot be read or is short is accepted. After
+  a short header or a failed read C keeps the time of the clock and gives all bytes of
+  the data file at once.
+- rtklib2 does: A header that cannot be read, is shorter than 76 bytes, does not start
+  with `TIMETAG RTKLIB`, or has a fraction of a second outside 0 to 1, gives
+  `Error::Open` with the name of the time tag file.
+- Effect: A damaged time tag file is refused.
+
+#### KD-S14
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `readfile`, lines 852, 857, 859-861, 879-883.
+- C does: After the end of its time tag file a replay can take the size of the data file
+  again as its limit and read bytes that are added afterwards.
+- rtklib2 does: Reads no record that is added to the time tag file after the start. A
+  read of the data file that ends before the position of its record gives the bytes up
+  to that end and the message `end of file`.
+- Effect: A replay ends when its time tag file ends. A C library that does not keep the
+  end-of-file indicator would read added data (not checked by a run of C).
+
+#### KD-TC1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `setsock`, lines 1032-1033.
+- C does: C sets `SO_RCVBUF` and `SO_SNDBUF` to the buffer size.
+- rtklib2 does: Does not set them: std has no setter. The system sizes stay.
+- Effect: Socket buffer sizes are the defaults of the system.
+
+#### KD-TC2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `connect_nb`, lines 1067-1097; function `gentcp`,
+  line 1201; function `consock`, line 1452.
+- C does: C connects without waiting and shows `connecting...`.
+- rtklib2 does: `TcpClientStream` connects with a wait of at most the timeout, in the
+  worker thread. The name lookup has no time limit, as in C.
+- Effect: A connect that does not finish is stopped after the timeout.
+
+#### KD-TC3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `gentcp`, line 1198.
+- C does: C sets the length of the listen queue to 5.
+- rtklib2 does: std sets the length.
+- Effect: The queue length is the one of the system.
+
+#### KD-TC5
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `accsock`, line 1306.
+- C does: An error text holds a number (for example `accept error (<n>)`).
+- rtklib2 does: The error text holds the text of the std error.
+- Effect: Only the text differs.
+
+#### KD-TC6
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `gentcp`, lines 1170, 1201, 1211.
+- C does: C takes the first IPv4 address of the host name.
+- rtklib2 does: `TcpClientStream` tries each address of the host name in order, IPv4 and
+  IPv6, until one connects.
+- Effect: A host with IPv6 addresses works.
+
+#### KD-TC7
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `accsock`, lines 1305-1310; function `waittcpsvr`,
+  line 1330.
+- C does: After a failed `accept` C closes the listener, sets the state 0 and the
+  message `accept error (<n>)`, and reads and writes nothing more.
+- rtklib2 does: From then on `read` and `write` give `Err`, the state is
+  `StreamState::Error` and `message()` is `accept error (<error text>)`.
+- Effect: The failure is seen by the caller.
+
+#### KD-TC8
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `gentcp`, line 1206; function `discontcp`, line
+  1224; function `waittcpcli`, lines 1498-1499.
+- C does: The state of a client is 0 after a disconnect until the next call makes a
+  socket, and stays 0 while the name lookup fails.
+- rtklib2 does: The state is `StreamState::Waiting` from a disconnect or a failed name
+  lookup until it is connected.
+- Effect: The state shows that the client waits to connect.
+
+#### KD-TC9
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `gentcp`, lines 1201, 1206-1208; function `consock`,
+  lines 1438-1441; function `waittcpcli`, lines 1498-1499.
+- C does: C looks the host name up each time it makes a socket and sets the disconnect
+  time again at each failure. After failed lookups C connects one interval after the
+  last failed one.
+- rtklib2 does: `TcpClientStream` looks the host name up right before each connect try.
+  After failed lookups it connects up to one interval earlier, at the first lookup that
+  works (read from the code, not checked by a run).
+- Effect: The bytes are the same. A lookup at each poll would ask the name server up to
+  100 times a second.
+
+#### KD-UDP1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
+- C place: `src/stream.c`: function `genudp`, lines 2154-2157.
+- C does: C requests both buffer sizes from its stream buffer.
+- rtklib2 does: On Apple systems an output raises its system send buffer to the stream
+  buffer size when the current value is smaller, and never lowers it. Other systems keep
+  the default sizes.
+- Effect: Buffer sizes can differ from C.
+
+#### KD-UDP2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
+- C place: `src/stream.c`: function `genudp`, lines 2165-2167.
+- C does: The recorded C build enables `SO_REUSEADDR`.
+- rtklib2 does: Does not set it: std UDP bind has no portable setter. One listener owns
+  its address.
+- Effect: Two programs cannot listen on one address through this library.
+
+#### KD-UDP3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
+- C place: `src/stream.c`: function `genudp`, lines 2149-2189; function `writeudpcli`,
+  lines 2279-2285.
+- C does: C `sendto` can wait without limit.
+- rtklib2 does: An output waits at most one stream-timeout budget per whole packet (10 s
+  for `None` or 0). Expiry returns 0 with the message `write timeout` and no `Error`
+  state. The stream server counts the whole packet once in `dropped` and goes on.
+- Effect: A blocked send does not stop the stream. No timing bound under kernel pressure
+  is claimed.
+
+#### KD-UDP4
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
+- C place: `src/stream.c`: function `genudp`, lines 2144, 2154-2157, 2177-2182; function
+  `readudpsvr`, lines 2231-2232; function `stateudpsvr`, lines 2235-2237; function
+  `writeudpcli`, lines 2279-2290.
+- C does: C maps an empty receive to -1, returns the native failure and keeps the state
+  2, and goes on after a failed buffer or broadcast option.
+- rtklib2 does: An empty packet read gives 0. A non-transient I/O error and an oversized
+  write are typed and sticky with the `Error` state. A failure of a buffer or broadcast
+  option stops the open.
+- Effect: Errors are seen by the caller.
+
+#### KD-SV2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/streamsvr.c`: function `strsvrstart`, lines 699, 700.
+- C does: C opens no log for a file stream, and opens any log text as a file name with
+  no check of the open.
+- rtklib2 does: A log for a file stream or for standard input or output, a log path that
+  is not a file, and a log that cannot open are start errors.
+- Effect: A wrong log setting is refused.
+
+#### KD-SV3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/streamsvr.c`: function `strsvrthread`, lines 503, 507-519, 542, 503-554.
+- C place: `src/stream.c`: function `openfile_`, lines 608-610.
+- C does: C reads and writes all streams in one thread, so a write that waits stops the
+  input and every output.
+- rtklib2 does: Each stream and each log has its own thread. An output or a log gets its
+  blocks through a queue of 64 blocks. For a file or standard input the input thread
+  waits while a queue is full, so no block is dropped. For another input a block is
+  dropped for that stream only and its length is added to `dropped`. The relay back is
+  written by the input thread, as in C.
+- Effect: A slow output does not stop the other outputs and the reads of a live input.
+
+#### KD-SV4
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/streamsvr.c`: function `strsvrthread`, lines 507, 507-519, 527-539;
+  function `strsvrstop`, lines 748, 751.
+- C does: C writes each block to every output before it reads the next one, so no block
+  waits at the stop. C writes no input block that it reads after the stop, but reads
+  back from each output and writes those bytes at once. C waits for its thread with no
+  limit (on Windows at most 10 s).
+- rtklib2 does: At the stop the worker threads write the queued blocks for at most the
+  write-out time (the timeout of the options, 10 s for `None` or 0). Blocks that still
+  wait after that time are not written and are added to `dropped`. A block read after
+  the stop is not written. The stop can take longer when a stream call waits: a TCP
+  server `write` up to 32 times the timeout, a TCP or NTRIP client connect, a serial
+  port that takes no bytes for 3 s.
+- Effect: A stop never waits for ever, and queued data is written when the outputs take
+  it.
+
+#### KD-SV5
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/rtklib.h`: fields `inb` and `inr` of type `stream_t`, lines 1283-1284.
+- C place: `src/stream.c`: function `strsum`, lines 3088-3096.
+- C does: Byte counts and rates are `uint32_t` and are given as `int`, so they wrap.
+- rtklib2 does: Byte counts and rates are `u64` and do not wrap.
+- Effect: Counts stay right after 4 GiB.
+
+#### KD-SV6
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/streamsvr.c`: function `strsvrthread`, line 553; function `strsvrstart`,
+  line 658.
+- C place: `src/rtkcmn.c`: function `sleepms`, lines 2072, 2075.
+- C does: C takes any cycle and waits the rest of it with `sleepms`: on Windows 1 ms
+  when the rest is under 5 ms, on other systems not at all when the rest is 0 ms or
+  less.
+- rtklib2 does: A cycle under 1 ms is raised to 1 ms, so that no thread turns without a
+  wait.
+- Effect: No busy loop.
+
+#### KD-SV7
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/streamsvr.c`: function `strsvrthread`, lines 507-517.
+- C place: `src/stream.c`: function `readfile`, lines 866-872.
+- C does: C writes each block to the outputs right after the read, in one thread.
+- rtklib2 does: Each output writes in its own thread, a little afterwards. When the
+  input has read the next block by then and moved the clock, a block close to a swap
+  time (`::S`) can go to the next file, and its tag record gets a higher tick.
+- Effect: A block next to a swap time can land in the next file.
+
+#### KD-SV8
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/streamsvr.c`: function `strsvrinit`, lines 585-587; function
+  `strsvrstart`, lines 703-708, 706.
+- C place: `app/consapp/str2str/str2str.c`: function `main`, lines 284, 290-296, 307,
+  375-378, 416.
+- C does: Before the threads start C writes 0 bytes to every stream and waits 100 ms
+  after the input and each output, and once more for a stream of no kind. With 4 outputs
+  the stream of no kind lies past the end of the arrays of `str2str`, which is
+  undefined.
+- rtklib2 does: Each output whose path is a file or a UDP client gets the write of 0
+  bytes (the first write of a file, a first time tag record at position 0, one empty UDP
+  datagram). The server waits 100 ms after the input and each output, and once more at
+  the end. The other stream kinds get only the wait.
+- Effect: The first read follows these waits, so a replay (`::T`) may take more records
+  in the first read. No access past the arrays.
+
+#### KD-NR1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `app/consapp/str2str/str2str.c`: function `main`, lines 332-353.
+- C place: `src/streamsvr.c`: function `strsvrstart`, lines 660-662.
+- C place: `src/stream.c`: function `strsendnmea`, lines 3196-3197.
+- C does: C accepts unchecked values for an active GGA request and ignores the result of
+  the control write.
+- rtklib2 does: An active GGA request needs a finite ECEF and geodetic position and a
+  whole-millisecond cycle in the signed C range. The command line program needs an
+  explicit position for a positive cycle. Native control errors stay visible and the
+  program exits 1 after a clean shutdown.
+- Effect: A bad request setting is refused.
+
+#### LD1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
+- C place: `src/rtkcmn.c`: function `adjgpsweek`, lines 2029-2034.
+- C does: The GPS week of a subframe comes from the computer clock (`adjgpsweek`).
+- rtklib2 does: The GPS week comes from the receiver time.
+- Effect: The week does not depend on the clock of the computer.
+
+#### LD2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
+- C place: `src/sbas.c`: function `sbsdecodemsg`, line 912.
+- C place: `src/rcv/ublox.c`: function `decode_snav`, line 1177.
+- C does: An SBAS message of type 9 before the first time is decoded with time 0 and
+  gives no record that `selseph` takes.
+- rtklib2 does: The message waits for the first time and then gives a record (see
+  KD-UD1).
+- Effect: With SBAS in the systems an epoch can use that satellite before the next
+  message of type 9 of its PRN, and C cannot.
+
+#### LD3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
+- C place: `src/rtksvr.c`: function `update_eph`, lines 188-199.
+- C does: The store keeps a current and a previous record per satellite.
+- rtklib2 does: Keeps up to 64 candidates and one expired record sorted first per
+  satellite.
+- Effect: A selection can use older records that C dropped. Missing history or full
+  storage stops the session.
+
+#### LD4
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
+- C place: `src/pntpos.c`: function `gettgd`, lines 82-86, 89-92.
+- C place: `src/rtksvr.c`: function `update_eph`, lines 205-220.
+- C does: The group delay is the one of the current record. For GLONASS it is `dtaun` of
+  the current record of the slot.
+- rtklib2 does: The group delay is the one of the first record in stable sorted order. A
+  late earlier record can replace it. GLONASS is the same as C.
+- Effect: A late record can change the group delay of a satellite.
+
+#### LD5
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
+- C place: `src/rtksvr.c`: function `rtksvrthread`, line 715.
+- C does: The session keeps at most `MAXOBS*2` observations.
+- rtklib2 does: Has no limit.
+- Effect: More observations than C can be used.
+
+#### LD6
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
+- C place: `src/rtksvr.c`: function `rtksvrthread`, lines 730-738, 744-748.
+- C does: C writes a solution only when the status is not `SOLQ_NONE`, and a null
+  solution at most once a second when there is none.
+- rtklib2 does: There is an event for every epoch, also without a solution.
+- Effect: A caller sees epochs without a solution.
+
+#### LD7
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
+- C place: `src/rtksvr.c`: function `rtksvrthread`, lines 733-734.
+- C does: C sets the clock of the computer (`timeset`).
+- rtklib2 does: The session does not set the clock of the computer.
+- Effect: No change of the system time.
+
+#### LD9
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
+- C place: `src/rtksvr.c`: function `rtksvrthread`, lines 697, 713-727.
+- C does: C decodes all bytes of one read first and then solves the epochs of that read,
+  so it also uses navigation data that came after an epoch in the same read.
+- rtklib2 does: An epoch uses only the navigation data of the frames before it.
+- Effect: Results can differ from C for an epoch in a read that holds navigation data
+  after the epoch.
+
+#### KD-P1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `app/consapp/str2str/str2str.c`: help text array `help`, lines 74-77.
+- C does: C does not check the direction of a stream path.
+- rtklib2 does: Gives `Error::DirectionNotAllowed` for `ntrips`, `ntripc` and `udpcli`
+  as input and for `udpsvr` as output.
+- Effect: A wrong direction is refused.
+
+#### KD-P2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `app/consapp/str2str/str2str.c`: function `decodefmt`, line 171.
+- C does: C keeps an unknown `#name` in the path.
+- rtklib2 does: Does the same when the name after the last `#` is empty or has a byte
+  that is not an ASCII letter or digit. A name of ASCII letters and digits that is not a
+  format name gives `Error::UnknownFormat`.
+- Effect: A `#` inside a password is kept.
+
+#### KD-P3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `app/consapp/str2str/str2str.c`: function `decodepath`, lines 191-199.
+- C does: C compares only the first 4 to 6 characters of the text with a scheme, so
+  `serialx://` is serial.
+- rtklib2 does: Compares the whole scheme before `://`.
+- Effect: A wrong scheme is refused.
+
+#### KD-P4
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `src/stream.c`: function `openserial`, lines 352-355, 363-365, 370-373.
+- C does: C takes the baud rate from the list of its platform (macOS lists only up to
+  230400).
+- rtklib2 does: Takes the 13 values of the Linux list (300 to 921600) on every platform.
+  A rate that the system refuses fails at open.
+- Effect: One list on every system.
+
+#### KD-P5
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `src/stream.c`: function `openserial`, lines 424-425, 480-482.
+- C does: C on Unix sets 7 data bits for 7 and 8 for every other value, takes every
+  parity letter except `O` and `E` as none, and every stop bit value except 2 as 1.
+- rtklib2 does: Takes 5 to 8 data bits, `N`, `O` and `E` (either case) and 1 or 2 stop
+  bits. Other values are errors.
+- Effect: A wrong serial setting is refused.
+
+#### KD-P6
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `src/stream.c`: function `decodetcppath`, lines 989, 991, 996, 998, 1003,
+  1005.
+- C does: C cuts the user, password and mountpoint to 255 bytes, the string to 255
+  bytes, and the port and the address to 255 bytes.
+- rtklib2 does: Keeps the whole text.
+- Effect: A long text is whole.
+
+#### KD-P7
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `src/stream.c`: function `openfile`, lines 705-711.
+- C does: C ignores a left-out or bad number of a `::` file option and an unknown `::`
+  option.
+- rtklib2 does: Gives `Error::InvalidPathPart`. `::P=` takes only 4 or 8.
+- Effect: A wrong option is refused.
+
+#### KD-P8
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `src/stream.c`: function `gentcp`, lines 1180-1190; function `opentcpsvr`,
+  line 1239; function `opentcpcli`, line 1472; function `openntripc`, lines 1893, 1896,
+  1905; function `genudp`, line 2164; function `openudpsvr`, lines 2201, 2203, 2208;
+  function `openudpcli`, line 2263.
+- C does: C ignores a user, a password, a mountpoint and a string in `tcpsvr`, `tcpcli`,
+  `udpsvr` and `udpcli`, a host in `ntripc`, and a UDP input host (it binds every IPv4
+  interface). `tcpsvr` binds to a host that the text gives.
+- rtklib2 does: Plain socket fields give `Error::InvalidPathPart`. Caster URLs and a UDP
+  input accept an optional numeric IPv4 host (omitted means every IPv4 interface). A
+  host name or IPv6 gives `InvalidPathPart`. A host in a `tcpsvr` text gives
+  `InvalidPathPart`. A port is required and an empty port gives `Error::InvalidPort`.
+- Effect: A wrong path is refused.
+
+#### KD-P9
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `src/stream.c`: function `openserial`, line 388.
+- C does: A serial text with a left-out field between two colons (`port::8`): C stops
+  reading at the empty field and keeps the defaults of the rest.
+- rtklib2 does: Takes the default for that field only and reads the next ones.
+- Effect: The fields after it are used.
+
+#### KD-P10
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `src/stream.c`: function `openfile_`, lines 607-611; function `openfile`,
+  line 719.
+- C does: A file text with an empty path and options (`::T`, `file://::x2`) uses
+  standard input or output and opens no tag file.
+- rtklib2 does: Gives `Error::InvalidPathPart`. An empty file text with no option
+  (`file://`) is `StreamPath::Stdio`, as in C.
+- Effect: A wrong path is refused.
+
+#### KD-P11
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
+- C place: `src/stream.c`: function `openserial`, line 388; function `opentcpsvr`, line
+  1239; function `opentcpcli`, line 1472; function `openudpsvr`, line 2203; function
+  `openudpcli`, line 2263.
+- C does: C reads a number with `sscanf %d`: it takes leading blanks and a sign, stops
+  at the first byte that is not a digit (`80x` is 80), and gives a port of 0 or above
+  65535 to the socket call.
+- rtklib2 does: Takes only ASCII digits for a port, a baud rate, data bits and stop
+  bits. A port is 1 to 65535 (`Error::InvalidPort`). A serial value outside its list
+  gives `Error::InvalidSerialSetting`.
+- Effect: A bad number is refused.
 
 ### Programs
 
