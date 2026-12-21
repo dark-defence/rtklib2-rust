@@ -34,8 +34,8 @@
 //! * KD-O7: no limit of 100 comments (`MAXCOMMENT`, `src/rtklib.h:282`), none of 64 chars
 //!   per comment before cut to 60.
 //! * KD-O8: NaN value prints `NaN`; C `printf` prints `nan` (or `-nan` on some systems).
-//!   Same rule as `.pos` writer (`crate::pos`). Infinite observation value is NaN after
-//!   modulo (C `fmod(obs,1e9)`, `src/rinex.c:2363`), so prints `NaN` too. Infinite
+//!   Same rule as `.pos` writer (`crate::pos`). An infinite observation value prints
+//!   `NaN` too. Infinite
 //!   GLONASS bias (`%8.3f`, `src/rinex.c:2219`): `inf` or `-inf` in both. C path has no
 //!   NaN test: RXM-RAWX takes `prMes`, `cpMes`, `doMes` as sent
 //!   (`src/rcv/ublox.c:444-446`); sets `prMes` to 0 only by `trkStat`, `cpMes` only by
@@ -44,11 +44,18 @@
 //!   `src/rinex.c:2565`, `src/rinex.c:2568`).
 //! * KD-O9: a value whose remainder by 1e9 lies above -1e9 and at most -999999999.9995
 //!   prints as `-1000000000.000` in RTKLIB-EX: 15 columns, so its flag digits and every
-//!   later field of the line start one column late. rtklib2 prints `-999999999.999`, the
-//!   most negative F14.3 value (RINEX 3.05 section 6.7: phase values that overflow F14.3
-//!   are clipped into the valid interval). The text reads back within 0.001 of the
-//!   remainder. The flags stay as given: section 6.7 also asks for bit 0 of the loss of
-//!   lock flag, but this clip moves the value by less than one cycle.
+//!   later field of the line start one column late. rtklib2 prints a value from -1e9 to
+//!   -999999999.9995 as `-999999999.999`, the most negative F14.3 value (RINEX 3.05
+//!   section 6.7: phase values that overflow F14.3 are clipped into the valid interval).
+//!   The text reads back within 0.001 of the value. The flags stay as given: section 6.7
+//!   also asks for bit 0 of the loss of lock flag, but this clip moves the value by less
+//!   than one cycle. Values below -1e9: KD-O10.
+//! * KD-O10: RTKLIB-EX writes the remainder of every value by 1e9 and sets no loss of
+//!   lock mark. rtklib2 writes a value that fits F14.3 as it is, the bound for one unit
+//!   past it, and a phase further out (below -1e9 or from 1e10) as its remainder by 1e9,
+//!   from 0.001 to 1000000000.000 and never `0.000`, with bit 0 of the loss of lock
+//!   indicator set in that epoch; any other kind further out is written as missing
+//!   (RINEX 3.05 section 6.7).
 //! * Time text: a second that prints as 60 goes to the next minute, in the epoch line, in
 //!   the time mark line and in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`; C
 //!   prints `60.0000000` (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
@@ -198,13 +205,33 @@ const SATELLITE_ID_WIDTH: usize = 3;
 /// Width of observation value. C: `%14.3f`, `src/rinex.c:2363`.
 const FIELD_WIDTH: usize = 14;
 
-/// Value of this size or more is written modulo it. C: `fmod(obs,1e9)`,
-/// `src/rinex.c:2363`.
-const FIELD_MODULUS: f64 = 1e9;
+/// Step of the reduction of a phase that overflows the field: 1e9 cycles (RINEX 3.05
+/// section 6.7: "add or subtract 10**9").
+const OVERFLOW_STEP: f64 = 1e9;
 
 /// Most negative value of the field: 14 columns, 3 decimals (RINEX 3.05 section 6.7). A
-/// remainder below it is printed as it (KD-O9 of the module doc).
+/// value from [`CLIP_LOW`] up to it is printed as it (KD-O9 of the module doc).
 const FIELD_MIN: f64 = -999_999_999.999;
+
+/// Largest value of the field: 14 columns, 3 decimals (RINEX 3.05 section 6.7). A value
+/// above it and below [`CLIP_HIGH`] is printed as it (KD-O10 of the module doc).
+const FIELD_MAX: f64 = 9_999_999_999.999;
+
+/// A value below this overflows the field by more than one unit (KD-O10 of the module
+/// doc); from it up to [`FIELD_MIN`] the value is printed as [`FIELD_MIN`].
+const CLIP_LOW: f64 = -1e9;
+
+/// A value of this size or more overflows the field by more than one unit (KD-O10 of the
+/// module doc); below it and above [`FIELD_MAX`] the value is printed as [`FIELD_MAX`].
+const CLIP_HIGH: f64 = 1e10;
+
+/// Half of the last printed unit: a reduced phase below it would print as zero, which a
+/// reader takes as missing (RINEX 3.05 section 6.7: zero is missing).
+const HALF_UNIT: f64 = 0.0005;
+
+/// Bit 0 of the loss of lock indicator: lost lock between the previous and the current
+/// observation (RINEX 3.05 section 6.7.1).
+const LLI_LOSS_OF_LOCK: u8 = 0x01;
 
 /// Bits of loss of lock indicator that writer prints. C: `LLI_SLIP|LLI_HALFC|LLI_BOCTRK`
 /// = 0x01, 0x02, 0x04 (`src/rtklib.h:528-530`), `src/rinex.c:2365`.
@@ -807,7 +834,7 @@ fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), 
 /// Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too): [`Error::UnsupportedVersion`].
 /// Type lists that do not fit version: [`Error::ObsTypes`]. Both write nothing.
 /// [`Error::TextWrite`]: sink failed; text before failure stays in `out`. Known
-/// differences: module doc (KD-O1 to KD-O9).
+/// differences: module doc (KD-O1 to KD-O10).
 ///
 /// Known difference K4: [`Time::to_calendar`] floors, C divides toward zero; differ only
 /// before 1970 (two time lines).
@@ -919,23 +946,41 @@ fn obs_index<'a>(
 
 /// One observation field: value, LLI digit, strength digit (always blank, KD-O5). C:
 /// `outrnxobsf`, `src/rinex.c:2357-2372`. `lli` is `None` for type that has no LLI (C
-/// passes -1). A remainder below [`FIELD_MIN`] prints as [`FIELD_MIN`] (KD-O9 of the
-/// module doc); NaN stays NaN.
+/// passes -1); a field with an LLI is a phase. A value that fits F14.3 prints as it is;
+/// from -1e9 up to [`FIELD_MIN`] it prints as [`FIELD_MIN`] (KD-O9 of the module doc),
+/// and one unit past [`FIELD_MAX`] as [`FIELD_MAX`]. Further out, a phase prints as its
+/// remainder by 1e9 with bit 0 of the LLI set and any other kind is missing (KD-O10 of
+/// the module doc). NaN and infinity print `NaN` (KD-O8).
 fn write_field(out: &mut impl Write, value: Option<f64>, lli: Option<u8>) -> Result<(), Error> {
+    let mut digit = lli.map_or(0, |lli| lli & LLI_PRINTED);
     match value.filter(|&value| value != 0.0) {
         None => write!(out, "{:FIELD_WIDTH$}", "")?,
+        // Not finite first: every compare below is false for NaN, and infinity must not
+        // reach the reduction.
+        Some(value) if !value.is_finite() => write!(out, "{:FIELD_WIDTH$.3}", f64::NAN)?,
+        Some(value) if (FIELD_MIN..=FIELD_MAX).contains(&value) => {
+            write!(out, "{value:FIELD_WIDTH$.3}")?;
+        }
+        Some(value) if (CLIP_LOW..FIELD_MIN).contains(&value) => {
+            write!(out, "{FIELD_MIN:FIELD_WIDTH$.3}")?;
+        }
+        Some(value) if value > FIELD_MAX && value < CLIP_HIGH => {
+            write!(out, "{FIELD_MAX:FIELD_WIDTH$.3}")?;
+        }
         Some(value) => {
-            let remainder = value % FIELD_MODULUS;
-            // Explicit compare: NaN is not below the bound, so it stays NaN.
-            let printed = if remainder < FIELD_MIN {
-                FIELD_MIN
+            // Overflow: below -1e9 or from 1e10.
+            if lli.is_some() {
+                let mut reduced = value.rem_euclid(OVERFLOW_STEP);
+                if reduced < HALF_UNIT {
+                    reduced += OVERFLOW_STEP;
+                }
+                digit |= LLI_LOSS_OF_LOCK;
+                write!(out, "{reduced:FIELD_WIDTH$.3}")?;
             } else {
-                remainder
-            };
-            write!(out, "{printed:FIELD_WIDTH$.3}")?;
+                write!(out, "{:FIELD_WIDTH$}", "")?;
+            }
         }
     }
-    let digit = lli.map_or(0, |lli| lli & LLI_PRINTED);
     if digit == 0 {
         write!(out, " ")?;
     } else {
@@ -1226,7 +1271,7 @@ mod tests {
     /// hand from the F14.3 format.
     #[test]
     fn value_below_field_edge_prints_as_edge() {
-        for value in [-999999999.9995, -999999999.9999, -1999999999.9996] {
+        for value in [-999999999.9995, -999999999.9999, -1e9] {
             let mut text = String::new();
             write_field(&mut text, Some(value), None).unwrap();
             assert_eq!(text, "-999999999.999  ", "value {value}");
@@ -1240,7 +1285,6 @@ mod tests {
             (-999999999.9994, "-999999999.999"),
             (-999_999_999.999, "-999999999.999"),
             (-999_999_999.998, "-999999999.998"),
-            (-1e9, "        -0.000"),
             (999999999.9996, "1000000000.000"),
             (f64::NAN, "           NaN"),
         ];
@@ -1249,6 +1293,19 @@ mod tests {
             write_field(&mut text, Some(value), None).unwrap();
             assert_eq!(text, format!("{expected}  "), "value {value}");
         }
+    }
+
+    /// KD-O10: a value below -1e9 is a phase with a lock mark or, with no LLI, missing.
+    /// Source: RINEX 3.05 section 6.7 (F14.3, clip by 10**9, bit 0 of LLI, phase only);
+    /// -1999999999.9996 plus 2e9 is 0.0004, which would print `0.000`, so 1e9 is added.
+    #[test]
+    fn value_below_minus_1e9_is_marked_phase_or_missing() {
+        let mut text = String::new();
+        write_field(&mut text, Some(-1999999999.9996), Some(0)).unwrap();
+        assert_eq!(text, "1000000000.0001 ");
+        let mut text = String::new();
+        write_field(&mut text, Some(-1999999999.9996), None).unwrap();
+        assert_eq!(text, " ".repeat(16));
     }
 
     /// KD-O9: the loss of lock digit stays as given; the field has 16 columns.

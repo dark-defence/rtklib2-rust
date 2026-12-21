@@ -1010,9 +1010,10 @@ fn lli_digit_of_the_phase_field() {
     }
 }
 
-/// By hand from `src/rinex.c:2359-2364`: value of 0 is 14 blanks; value of 1e9 or more is
-/// `fmod(value,1e9)` (test for 0 comes first, so exactly 1e9 gives `0.000`); negative
-/// value keeps its sign. Blank phase keeps its LLI digit (line 2365 tests only `lli`).
+/// Value of 0 is 14 blanks; a nonzero value that fits F14.3 is written as it is, also
+/// from 1e9 to 9999999999.999; a negative value keeps its sign. Blank phase keeps its
+/// LLI digit. Source: RINEX 2.11 Table A2, RINEX 3.05 section 6.7 (F14.3, 14 columns);
+/// texts by hand.
 #[test]
 fn value_forms_of_a_field() {
     let types = ["L1C"];
@@ -1027,9 +1028,9 @@ fn value_forms_of_a_field() {
         lli,
     };
     let rows: [(Option<f64>, u8, String); 7] = [
-        (Some(1234567890.123), 0, field("234567890.123", "")),
-        (Some(1e9), 0, field("0.000", "")),
-        (Some(-1234567890.5), 0, field("-234567890.500", "")),
+        (Some(1234567890.123), 0, field("1234567890.123", "")),
+        (Some(1e9), 0, field("1000000000.000", "")),
+        (Some(-1234567890.5), 0, field("765432109.500", "1")),
         (Some(0.0), 0, blank_field()),
         (None, 0, blank_field()),
         (None, 1, format!("{}1 ", " ".repeat(14))),
