@@ -896,10 +896,9 @@ mod tests {
         .collect()
     }
 
-    /// An encoder with no record gives an error and no frame. Difference from RTKLIB-EX, see
-    /// the documentation of `Rtcm3Encoder` (the ephemeris messages: "They give
-    /// `Error::Rtcm3` where RTKLIB-EX writes no frame"). Expected values follow rtklib2's
-    /// rule.
+    /// An encoder with no record gives an error and no frame. See the documentation of
+    /// `Rtcm3Encoder` (the ephemeris messages: "They give `Error::Rtcm3` where RTKLIB-EX
+    /// writes no frame"). Expected values follow rtklib2's rule.
     #[test]
     fn no_record_gives_an_error() {
         let mut encoder = Rtcm3Encoder::new();

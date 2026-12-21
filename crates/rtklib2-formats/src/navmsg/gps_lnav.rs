@@ -902,9 +902,8 @@ pub(crate) mod tests {
     /// The id must be 1 to 5. Ids 0, 6 and 7 give nothing and change no slot (the page
     /// below would give an ephemeris).
     ///
-    /// Known difference of the module documentation (a subframe id outside 1 to 5):
-    /// RTKLIB-EX returns an error; the expected values follow the rule of rtklib2:
-    /// `None`.
+    /// RTKLIB-EX returns an error for a subframe id outside 1 to 5 (see the module
+    /// documentation); the expected values follow the rule of rtklib2: `None`.
     #[test]
     fn subframe_id_zero_and_six_are_rejected() {
         let p = params();
@@ -947,9 +946,8 @@ pub(crate) mod tests {
     ///
     /// Source: the RTKLIB-EX source (read) with the receiver option `-EPHALL` for the
     /// flag; the switch of the flag at run time is the documented behaviour of this crate.
-    /// Known difference of the module documentation (a subframe id outside 1 to 5):
-    /// RTKLIB-EX returns an error for the ids 0 and 6; the expected empty event lists
-    /// follow the rule of rtklib2.
+    /// RTKLIB-EX returns an error for a subframe id of 0 or 6 (see the module
+    /// documentation); the expected empty event lists follow the rule of rtklib2.
     #[test]
     fn all_ephemerides_gps_qzss() {
         use crate::raw::RawEvent;
@@ -1192,8 +1190,9 @@ pub(crate) mod tests {
     /// - bits 0: (2447 - 0 + 1) = 2448, 2448 / 1024 = 2: 0 + 2048 = 2048, which is the
     ///   week of 2019/04/07 (not of 2026: week 0 mod 1024 is not a week of 2026).
     ///
-    /// Known difference of the module documentation (the week from the `time` argument,
-    /// not from the computer clock): the expected values follow the rule of rtklib2.
+    /// Known difference KQ3 of the module documentation (the week from the `time`
+    /// argument, not from the computer clock): the expected values follow the rule of
+    /// rtklib2.
     #[test]
     fn week_number_is_resolved_with_the_given_time() {
         for (bits, week) in [
@@ -1220,8 +1219,9 @@ pub(crate) mod tests {
     /// - bits 538: 538 + (1560 - 538 + 1) / 1024 * 1024 = 538 + 0 = 538 (1023 / 1024
     ///   is 0).
     ///
-    /// Known difference of the module documentation (the week from the `time` argument,
-    /// not from the computer clock): the expected values follow the rule of rtklib2.
+    /// Known difference KQ3 of the module documentation (the week from the `time`
+    /// argument, not from the computer clock): the expected values follow the rule of
+    /// rtklib2.
     #[test]
     fn week_resolution_uses_week_1560_for_an_early_time() {
         let early =
