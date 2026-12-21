@@ -244,7 +244,7 @@ fn matmul_nt(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// The dense matrix `F` of 10 states: `eye`, `F[i,i+3]=tt` for `i<6`, `F[i,i+6]=a` for
+/// The dense matrix `F` of 10 states: the identity matrix, `F[i,i+3]=tt` for `i<6`, `F[i,i+6]=a` for
 /// `i<3` when `a` is given.
 fn dense_f(tt: f64, a: Option<f64>) -> Vec<Vec<f64>> {
     let mut f: Vec<Vec<f64>> = (0..10)
@@ -263,7 +263,7 @@ fn dense_f(tt: f64, a: Option<f64>) -> Vec<Vec<f64>> {
 
 /// `x=F*x`, `P=F*P*F'` with the order of the terms of RTKLIB-EX, for 9 states and a held
 /// bias (value 7.0, which is not changed but has covariance with the position). The
-/// reference is the dense product (`NN`, then `NT`) of the whole `F`; the result
+/// reference is the dense product (`matmul_nn`, then `matmul_nt`) of the whole `F`; the result
 /// must be equal bit by bit, with and without the acceleration term.
 #[test]
 fn the_transition_equals_f_p_f_transposed_in_the_c_order() {
@@ -925,6 +925,9 @@ fn close_to_start_variance(got: f64, freq2: f64) -> bool {
 /// 0, with the bias in m of both slots and the variance `(bias_std * length)^2` with
 /// `bias_std` 30 cycles and the length of one cycle; only the outage counter of slot 0
 /// grows.
+///
+/// Source: known difference KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
     let mut s = iono_free_setup(2);
@@ -958,8 +961,9 @@ fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
 /// 0 and 1 would make one (2 frequencies): the start variance is 900 (30 squared) and the
 /// noise of a held bias is `1e-4 * 1e-4 * abs(tt)`, the numbers of RTKLIB-EX.
 ///
-/// Source: known difference KD-RK16 of the module documentation of
-/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+/// Source: known difference KD-RK16 of the module documentation of `rtklib2_core::rtk` (a
+/// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+/// rule.
 #[test]
 fn update_biases_without_the_combination_keeps_the_option_values() {
     let mut s = Setup::new();
@@ -1010,6 +1014,9 @@ fn update_biases_keeps_the_cycle_length_for_a_record_without_the_combination() {
 /// the clear of the slip bits (the used slots, also with the combination, where the
 /// number of state frequencies is 1) removed the bit of the slot of call 2, so that bit
 /// does not stay for call 3.
+///
+/// Source: known difference KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot() {
     // the bias noise of one call in m2: (1e-4 cycles * length)^2 * 30 s
@@ -1053,12 +1060,12 @@ fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot
 }
 
 /// With one frequency and the combination: the second slot of GPS is slot 2. An LLI flag
-/// on it resets the bias (the start variance: the square of 30 cycles times the length of
-/// one cycle of the combination). The slip of call 2 is cleared before call 3, which has
+/// on it resets the bias (the start variance: `(30 * length)^2` with `bias_std` 30 cycles and the length of one
+/// cycle of the combination). The slip of call 2 is cleared before call 3, which has
 /// no flag: the bias keeps its variance 4.0 plus the noise. RTKLIB-EX reads no flag on
 /// slot 2 with one frequency.
 ///
-/// Source: known difference KD-RK5 of the module documentation of
+/// Source: known differences KD-RK5 and KD-RK16 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {

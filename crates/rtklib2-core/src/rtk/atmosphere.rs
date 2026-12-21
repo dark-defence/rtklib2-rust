@@ -756,8 +756,9 @@ pub(super) mod tests {
     /// Only the length decides (KD-RK15): with the start deviation 0.0 and a length above 0
     /// the state starts, as above, with 1E-6 and the variance 0.0.
     ///
-    /// Source: known difference KD-RK15 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: known difference KD-RK15 of the module documentation of `rtklib2_core::rtk` (a
+    /// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+    /// rule.
     #[test]
     fn udion_with_a_start_deviation_of_zero_still_starts_the_state() {
         let options = RtkOptions {

@@ -18,7 +18,7 @@ use crate::time::Time;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-/// Number of frequency slots of the reference build (commands.txt section 2). RTKLIB-EX value.
+/// Number of frequency slots of the RTKLIB-EX reference build (commands.txt section 2).
 pub(crate) const MAX_FREQUENCIES: usize = 4;
 
 /// The key of a state. The derived order is the index order of RTKLIB-EX:
@@ -249,12 +249,12 @@ pub(crate) struct SatTrack {
     /// Azimuth and elevation (rad). `None` where the single point position did not compute
     /// the angles (RTKLIB-EX holds 0, 0).
     pub(crate) azel: Option<[f64; 2]>,
-    pub(crate) code_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None` where RTKLIB-EX holds 0.0
-    pub(crate) phase_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None` where RTKLIB-EX holds 0.0
-    pub(crate) valid: [bool; MAX_FREQUENCIES],                 // used in the last update
-    pub(crate) snr_rover: [f32; MAX_FREQUENCIES],              // (dB-Hz)
-    pub(crate) snr_base: [f32; MAX_FREQUENCIES],               // (dB-Hz)
-    pub(crate) fix: [u8; MAX_FREQUENCIES],                     // 0 in the float engine
+    pub(crate) code_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None`: 0.0 in RTKLIB-EX
+    pub(crate) phase_residual: [Option<f64>; MAX_FREQUENCIES], // (m); `None`: 0.0 in RTKLIB-EX
+    pub(crate) valid: [bool; MAX_FREQUENCIES],                // used in the last update
+    pub(crate) snr_rover: [f32; MAX_FREQUENCIES],             // (dB-Hz)
+    pub(crate) snr_base: [f32; MAX_FREQUENCIES],              // (dB-Hz)
+    pub(crate) fix: [u8; MAX_FREQUENCIES],                    // 0 in the float engine
     pub(crate) slip: [u8; MAX_FREQUENCIES], // with the saved LLI in bits 7-6 and 5-4
     pub(crate) half: [bool; MAX_FREQUENCIES], // the half-cycle flag is valid
     pub(crate) lock: [i32; MAX_FREQUENCIES], // lock count of the phase
@@ -432,7 +432,7 @@ mod tests {
     use super::*;
 
     // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
-    // exact binary numbers; a test of a known difference takes the rule of its label.
+    // exact binary numbers; a test of a known difference takes the rule of its label, and a test of a rule that only this crate has (memory, keys, input length) takes the rule of its documentation.
 
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()

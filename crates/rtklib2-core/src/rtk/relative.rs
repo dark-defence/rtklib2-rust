@@ -818,6 +818,10 @@ mod tests {
     /// The engine drops the records of other systems and sorts by satellite and drops the
     /// second of two records of a satellite. The records of the epoch: G07, E05, G03 (twice,
     /// with different pseudoranges).
+    ///
+    /// Source: the documentation of `Rtk` in `rtklib2_core::rtk` for the pair (RTKLIB-EX
+    /// keeps one of the two records without a fixed rule; the engine keeps the first); the
+    /// rest follows the RTKLIB-EX rule.
     #[test]
     fn prepare_drops_other_systems_sorts_and_keeps_the_first_of_a_pair() {
         let epoch = epoch(
@@ -848,6 +852,9 @@ mod tests {
     /// An epoch without a record of the systems is skipped. The rover epoch
     /// has only a Galileo record and the systems are GPS: `Err(NoObservations)`, no event.
     /// A call before it left events: they are cleared (the clear is step 1).
+    ///
+    /// Source: known difference D15 of the documentation of `Rtk::solve` in
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_rover_epoch_without_records_of_the_systems_gives_no_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -942,6 +949,9 @@ mod tests {
 
     /// The skip of the single point position leaves no RAIM exclusion of an earlier
     /// epoch in the result: `raim_excluded` is `None`, as after a failed single point position.
+    ///
+    /// Source: the documentation of `Rtk::solve` in `rtklib2_core::rtk` (`raim_excluded` is
+    /// `None` when the single point position was skipped); RTKLIB-EX has no such field.
     #[test]
     fn a_skipped_single_point_position_clears_the_raim_exclusion() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1040,8 +1050,9 @@ mod tests {
     /// Without dynamics a failed point position returns before the relative positioning, so
     /// the base epochs stay empty.
     ///
-    /// Source: known difference KD-RK1 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: known difference KD-RK1 of the module documentation of `rtklib2_core::rtk` (a
+    /// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+    /// rule.
     #[test]
     fn a_skipped_relative_step_does_not_move_the_base_epochs() {
         let options = RtkOptions {
@@ -1061,8 +1072,9 @@ mod tests {
     /// A call that ends before the interpolation (an empty base epoch; a base position that
     /// gives no zero differences) keeps the base epochs as they were: none, here.
     ///
-    /// Source: known difference KD-RK1 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: known difference KD-RK1 of the module documentation of `rtklib2_core::rtk` (a
+    /// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+    /// rule.
     #[test]
     fn a_call_that_ends_before_the_interpolation_does_not_move_the_base_epochs() {
         let options = RtkOptions {
@@ -1096,8 +1108,9 @@ mod tests {
     /// 10 and it is not above 15, so the call goes on to the common satellites and ends
     /// with no common satellite; the age of the solution is 10.
     ///
-    /// Source: known difference KD-RK1 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: known difference KD-RK1 of the module documentation of `rtklib2_core::rtk` (a
+    /// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+    /// rule.
     #[test]
     fn the_option_decides_whether_the_base_epoch_is_kept_and_used() {
         for interpolate_base in [false, true] {
@@ -1454,8 +1467,9 @@ mod tests {
         }
     }
 
-    // Source-derived: UBX/RTCM write code independently of P; RTK reads that code for
-    // phase frequency.
+    // Source: RTKLIB-EX (source read): its UBX and RTCM 3 decoders set the code of a slot
+    // also when the slot has no pseudorange, and its RTK engine takes the phase frequency
+    // from that code.
     #[test]
     fn decoder_record_keeps_phase_only_code_and_blank_phase_lli() {
         let mut epoch = epoch(start(), alloc::vec![record(sat(System::Gps, 5), 21.0e6)]);

@@ -662,6 +662,9 @@ mod tests {
 
     /// The same for a slip bit of the saved record in slot 0: no phase, the code is
     /// (30*2 + 30*4)/60 = 3.
+    ///
+    /// Source: known difference KD-RK3 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_slip_of_the_saved_record_clears_the_phase_only() {
         let out = combined([0; 4], [LLI_SLIP, 0, 0, 0], 2);
@@ -701,6 +704,9 @@ mod tests {
     /// frequencies it is slot 2 for GPS and slot 1 for GLONASS. A slip bit in `lli[1]` of the
     /// saved record: GPS keeps the phase of slot 0, which is (30*1 + 30*3)/60 = 2; GLONASS
     /// has no phase.
+    ///
+    /// Source: known difference KD-RK2 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn the_second_slot_of_the_combination_comes_from_the_system() {
         let options = RtkOptions {

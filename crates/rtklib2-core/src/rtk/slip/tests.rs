@@ -425,9 +425,9 @@ fn set_doppler(record: &mut ObsRecord, rate: f64, doppler: f32) {
     record.doppler[0] = Some(doppler);
 }
 
-/// The Doppler difference is `(phase-saved phase)/tt-(-D)`; a value of at least 3 times
+/// The Doppler difference is `(phase-saved phase)/tt-(-doppler)`; a value of at least 3 times
 /// the threshold does not enter the mean (strict `<`); only a satellite with a
-/// difference from the mean above the threshold gets a slip. With threshold 1 and D=-3,
+/// difference from the mean above the threshold gets a slip. With threshold 1 and the Doppler -3,
 /// the phase rates 3.5, 3.5, 5.5, 103 and 6 cycles/s give 0.5, 0.5, 2.5, 100 and 3.0;
 /// the last two are not below 3 and stay out of the mean (0.5+0.5+2.5)/3. The satellites
 /// 3, 4 and 5 are more than 1 away from the mean.
@@ -483,7 +483,7 @@ fn the_doppler_test_flags_one_of_three() {
     assert_eq!(events.len(), 1);
 }
 
-/// The Doppler `D` is an `f32` and enters as `-D`: the values 0.1 and 0.5 of `f32` give
+/// The Doppler is an `f32` and enters with a minus sign: the values 0.1 and 0.5 of `f32` give
 /// the differences 0.1f32, 0.1f32 and 0.5, and the mean is not the mean of the `f64`
 /// 0.1.
 #[test]
@@ -502,7 +502,7 @@ fn the_doppler_enters_as_a_float() {
     assert_ne!(mean, (0.1 + 0.1 + 0.5) / 3.0);
     let mut events = Vec::new();
     detect_doppler(&mut tracks, &obs, &[0, 1, 2], &options, &mut events);
-    // the Doppler difference is (phase-saved phase)/tt - (-D) = D; the satellite 3 is
+    // the Doppler difference is (phase-saved phase)/tt - (-doppler) = doppler; the satellite 3 is
     // 0.2667 from the mean
     assert_eq!(
         events,
@@ -517,10 +517,10 @@ fn the_doppler_enters_as_a_float() {
     );
 }
 
-/// The same for the base (receiver 2): the base uses its own saved phase and time. The saved
+/// The same for the base: the base uses its own saved phase and time. The saved
 /// phase and time of the rover are made wrong on purpose (5000 cycles at 50 s): with
 /// them every base record would be a jump. The base records have the rates 3.5, 3.5,
-/// 5.5 and D=-3, so only the third is more than 1 from the mean; the event has the
+/// 5.5 and the Doppler -3, so only the third is more than 1 from the mean; the event has the
 /// receiver `Base`.
 #[test]
 fn the_doppler_test_of_the_base_reads_the_saved_phase_of_the_base() {
@@ -758,6 +758,9 @@ fn the_iono_free_combination_follows_the_c_formulas() {
 /// documents, `(f1^4+f2^4)/(f1^2-f2^2)^2`: GPS L1 1575.42 MHz and L2 1227.60 MHz
 /// (IS-GPS-200), L5 1176.45 MHz (IS-GPS-705), GLONASS G1 1602 MHz and G2 1246 MHz at
 /// channel 0 (GLONASS ICD). Values at 4 decimals: 8.8700, 6.6995 and 8.7520.
+///
+/// Source: known difference KD-RK11 of the module documentation of
+/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn the_variance_factor_is_the_sum_of_the_squared_coefficients() {
     let cases = [
@@ -937,6 +940,9 @@ fn with_the_combination_the_phase_of_slot_1_is_saved() {
 /// combination, a base record with the LLI 1 on slot 1 gives the slip once: after
 /// `save_phases` the second read of the same record (a base epoch that pairs with another
 /// rover epoch) is skipped, and the slip bits of the first read stay as saved.
+///
+/// Source: known difference KD-RK6 of the module documentation of
+/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn a_repeated_base_epoch_reads_its_lost_lock_once() {
     let options = with_ionosphere(RtkIonosphere::IonoFree, 2);
