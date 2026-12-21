@@ -67,6 +67,7 @@ const SECOND_CARRY_MARGIN: f64 = 1.0 / 140_737_488_355_328.0;
 
 /// Unit of the last digit of the arc seconds: the 7 decimals of the minutes. Known
 /// difference KD-R37-3.
+///
 /// RTKLIB-EX value.
 const ARC_SECOND_UNIT: f64 = 1e-7;
 

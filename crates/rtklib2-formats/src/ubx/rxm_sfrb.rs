@@ -84,6 +84,7 @@ const WORD_DATA_BITS: u32 = 24;
 
 /// Parity bits at the low end of a word of RXM-SFRBX, which `GpsLnav::push` drops
 /// (the words of an RXM-SFRB message have none).
+///
 /// RTKLIB-EX value.
 const WORD_PARITY_BITS: u32 = 6;
 

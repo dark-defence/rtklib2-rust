@@ -125,6 +125,7 @@ const BEIDOU_SIG_ID_B2A: u8 = 8;
 /// The number of words of a QZSS message that goes to the SBAS decoder: the frame length 52
 /// is 16 bytes plus 9 words (the frame has 8 bytes besides the payload; the payload is 8
 /// bytes plus the words).
+///
 /// RTKLIB-EX value.
 const QZSS_L1S_WORDS: usize = 9;
 

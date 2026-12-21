@@ -158,6 +158,7 @@ const OBS_END_LABEL: &str = "obs end   :";
 /// The first legend line: the text `% (`, then `lat/lon/height=WGS84/ellipsoidal` (the
 /// datum and the height), then the legends of the quality flag and of the number of
 /// satellites.
+///
 /// RTKLIB-EX value.
 const LEGEND_FIRST: &str = "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)";
 
@@ -175,6 +176,7 @@ const WEEK_WIDTH: usize = 4;
 
 /// Width of the first column of the legend, the time label: 8 characters, the point and
 /// the decimals of the time of week.
+///
 /// RTKLIB-EX value.
 const TIME_COLUMN_WIDTH: usize = 8 + TOW_DECIMALS + 1;
 
@@ -187,6 +189,7 @@ const SECS_PER_WEEK: f64 = 86400.0 * 7.0;
 
 /// Half of the unit of the last printed decimal of the time of week is the limit of the
 /// rollover.
+///
 /// RTKLIB-EX value.
 const TOW_HALF_UNIT: f64 = 0.5 / 1000.0;
 

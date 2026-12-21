@@ -194,11 +194,13 @@ const STDEV_MASK: u8 = 0x0f;
 
 /// Largest `cpStdev` index for which the carrier phase is valid, before the decoder has
 /// seen a signal of a generation 9 receiver.
+///
 /// RTKLIB-EX value.
 const MAX_CP_STD_VALID_GEN8: u8 = 5;
 
 /// Largest `cpStdev` index for which the carrier phase is valid, after the decoder has
 /// seen a signal of a generation 9 receiver.
+///
 /// RTKLIB-EX value.
 const MAX_CP_STD_VALID_GEN9: u8 = 14;
 
