@@ -14,8 +14,8 @@
 //! header clears a finished epoch, and a satellite of a new time clears the records of the
 //! old one.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};

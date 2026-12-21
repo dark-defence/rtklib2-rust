@@ -2,8 +2,8 @@
 
 //! The RTCM 3 encoder: its state and the dispatch of a message number to its encoder.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::eph::{
     EphemerisTables, FNAV_CODE, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
@@ -20,14 +20,17 @@ use rtklib2_core::sat::{Satellite, System};
 /// Largest station id: the id has 12 bits.
 const MAX_STATION_ID: u16 = (1 << STATION_ID_BITS) - 1;
 
-/// The reason of the error of [`Rtcm3Encoder::set_station_id`].
+/// The reason of the error of [`Rtcm3Encoder::set_station_id`]. This text is of this
+/// crate.
 const REASON_STATION_ID: &str = "station id is above 4095";
 
-/// The reason of the error for a message number with no encoder.
+/// The reason of the error for a message number with no encoder. This text is of this
+/// crate.
 const REASON_NUMBER: &str = "no encoder for this message number";
 
 /// The reason of the error of an ephemeris message with no record to write: the last
-/// satellite is of another system or its table slot holds another satellite.
+/// satellite is of another system or its table slot holds another satellite. This text is
+/// of this crate.
 pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite for this message";
 
 /// Encodes RTCM 3 messages. It holds one state for encoding: the station id, the station
@@ -291,7 +294,8 @@ impl Rtcm3Encoder {
     }
 }
 
-/// 2^63: `i64` values lie in `-2^63 <= x < 2^63`.
+/// 2^63: `i64` values lie in `-2^63 <= x < 2^63`. Own value of this crate, not from
+/// RTKLIB-EX.
 const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 
 /// The floor of `x` as an integer. `f64::floor` is not in `core`, so the cast, which cuts
@@ -319,9 +323,10 @@ mod tests {
 
     use super::*;
 
-    /// Known difference KD-RW4 of the documentation of `Rtcm3Encoder`: a new encoder has
-    /// id 0 and the default station (GLONASS flag off, biases 0), where RTKLIB-EX sets
-    /// neither. Expected values follow rtklib2's rule.
+    /// A new encoder has id 0. Known difference KD-RW4 of the documentation of
+    /// `Rtcm3Encoder`: it has the default station (GLONASS flag off, biases 0), where
+    /// RTKLIB-EX sets neither; the id 0 is not part of the difference. Expected values
+    /// follow rtklib2's rule.
     #[test]
     fn new_encoder_has_the_default_state() {
         let encoder = Rtcm3Encoder::new();
@@ -349,9 +354,9 @@ mod tests {
         assert_eq!(encoder.station_id(), 0);
     }
 
-    /// Number 0 and 4073 have no encoder here (4073 is a stub in RTKLIB-EX). Difference
-    /// from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (`encode`): a number with
-    /// no encoder gives an error. Expected values follow rtklib2's rule.
+    /// Number 0 and 4073 have no encoder here. Difference from RTKLIB-EX: RTKLIB-EX gives
+    /// no frame (its encoder returns 0) for a number with no encoder, and 4073 is a stub
+    /// there; this crate gives `Error::Rtcm3`. Expected values follow rtklib2's rule.
     #[test]
     fn number_with_no_encoder_is_an_error() {
         let mut encoder = Rtcm3Encoder::new();

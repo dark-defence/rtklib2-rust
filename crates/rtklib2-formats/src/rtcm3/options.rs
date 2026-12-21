@@ -2,8 +2,8 @@
 
 //! The receiver options of the RTCM 3 decoder.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::station::STATION_ID_BITS;
 use crate::Error;
@@ -11,16 +11,18 @@ use crate::error::{REASON_NOT_SUPPORTED, REASON_UNKNOWN_OPTION};
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::{Code, CodeOptions};
 
-/// The reason for a station id that is not a number from 0 to 4095.
+/// The reason for a station id that is not a number from 0 to 4095. This text is of this
+/// crate.
 const REASON_STATION: &str = "station id is not a number in 0 to 4095";
 
-/// The reason for a second `-STA=`.
+/// The reason for a second `-STA=`. This text is of this crate.
 const REASON_STATION_TWICE: &str = "station id given twice";
 
-/// The reason for a code option whose code the system has not.
+/// The reason for a code option whose code the system has not. This text is of this
+/// crate.
 const REASON_CODE: &str = "not a code of the system";
 
-/// The reason for a second code option of one band.
+/// The reason for a second code option of one band. This text is of this crate.
 const REASON_BAND_TWICE: &str = "band given twice";
 
 /// The highest station id: the id has `STATION_ID_BITS` bits in the RTCM 3 messages.

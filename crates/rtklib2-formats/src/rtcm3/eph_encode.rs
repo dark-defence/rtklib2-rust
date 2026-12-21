@@ -24,8 +24,8 @@
 //! the bit `ln` from the bit 3 of the health, where the decoder puts it (KD-RW8 of
 //! [`Rtcm3Encoder`]).
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, floor_i64, round_i64};
 use super::eph::{
@@ -55,8 +55,8 @@ const LEAP_CYCLE_YEARS: f64 = 4.0;
 /// The bit of the health `svh` that holds `ln` of 1020: the bit where the decoder puts it.
 const LN_BIT: u32 = 3;
 
-/// The reason of the error for a value that is not finite or whose rounded value does not fit
-/// a 32-bit integer (KD-RW7).
+/// The reason of the error for a value that is not finite or whose rounded value does not
+/// fit a 32-bit integer (KD-RW7). This text is of this crate.
 const REASON_FIELD: &str = "ephemeris value is not finite or does not fit a 32-bit integer";
 
 /// Writes a value in sign and magnitude form: a sign bit, 1 for a negative value, then the
@@ -896,9 +896,10 @@ mod tests {
         .collect()
     }
 
-    /// Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the ephemeris
-    /// messages): an encoder with no record gives an error and no frame, where RTKLIB-EX
-    /// writes no frame. Expected values follow rtklib2's rule.
+    /// An encoder with no record gives an error and no frame. Difference from RTKLIB-EX, see
+    /// the documentation of `Rtcm3Encoder` (the ephemeris messages: "They give
+    /// `Error::Rtcm3` where RTKLIB-EX writes no frame"). Expected values follow rtklib2's
+    /// rule.
     #[test]
     fn no_record_gives_an_error() {
         let mut encoder = Rtcm3Encoder::new();
@@ -914,9 +915,10 @@ mod tests {
 
     /// Each record gives the one message of its system and no other. The last stored
     /// satellite decides: after a QZSS record the GPS record that was stored before gives no
-    /// 1019. Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the
-    /// ephemeris messages): a satellite of another system gives an error, where RTKLIB-EX
-    /// writes no frame. Expected values follow rtklib2's rule.
+    /// message 1019. The test asserts that a satellite of another system gives no message.
+    /// Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the ephemeris
+    /// messages: "They give `Error::Rtcm3` where RTKLIB-EX writes no frame"). Expected
+    /// values follow rtklib2's rule.
     #[test]
     fn a_record_gives_only_the_message_of_its_system() {
         let mut encoder = Rtcm3Encoder::new();
@@ -975,8 +977,8 @@ mod tests {
 
     /// A GLONASS record gives 1020 only, and a record of a GPS satellite is not stored
     /// there. Difference from RTKLIB-EX, see the documentation of `Rtcm3Encoder` (the
-    /// ephemeris messages): the other system gives an error, where RTKLIB-EX writes no
-    /// frame. Expected values follow rtklib2's rule.
+    /// ephemeris messages: "They give `Error::Rtcm3` where RTKLIB-EX writes no frame").
+    /// Expected values follow rtklib2's rule.
     #[test]
     fn glonass_record_gives_1020() {
         let mut encoder = Rtcm3Encoder::new();

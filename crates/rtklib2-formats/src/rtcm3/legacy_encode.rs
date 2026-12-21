@@ -3,8 +3,8 @@
 
 //! Legacy observation fields and one packer; history belongs to the shared encoder.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites
-//! a standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::encoder::{Rtcm3Encoder, floor_i64};
 use super::frame::{NUMBER_BITS, Rtcm3Frame};

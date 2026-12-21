@@ -4,8 +4,8 @@
 //!
 //! The encoders write the station of the encoder.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::encoder::{Rtcm3Encoder, floor_i64, round_i64};
 use super::frame::NUMBER_BITS;
@@ -60,7 +60,7 @@ const SIGNAL_MASK: u32 = 15;
 const BIAS_MAX: i64 = 32767;
 
 /// The reason of the error for a position that the 38-bit field cannot hold (KD-RW2 of
-/// `rtklib2_formats::rtcm3::Rtcm3Encoder`).
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder`). This text is of this crate.
 const REASON_POSITION: &str = "station position is not finite or is outside the 38-bit field";
 
 /// Writes a 38-bit field: the value divided by 64 and floored as a 32-bit signed number,

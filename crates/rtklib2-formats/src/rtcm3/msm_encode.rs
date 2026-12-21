@@ -3,8 +3,8 @@
 
 //! MSM masks, fields and complete caller split. All kinds update shared slot history.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::encoder::Rtcm3Encoder;
 use super::frame::{NUMBER_BITS, Rtcm3Frame};

@@ -33,8 +33,8 @@
 //!   port ignores such an id. RTKLIB-EX uses no value of such a satellite, so no output
 //!   changes.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
@@ -223,7 +223,8 @@ pub(super) const MAX_CELLS: usize = 64;
 const HEAD_BITS: usize =
     STATION_ID_BITS + TIME_OF_WEEK_BITS + 1 + SKIPPED_FIELD_BITS + SATELLITE_IDS + SIGNAL_IDS;
 
-/// The reason of an error for a message with more than 64 cells.
+/// The reason of an error for a message with more than 64 cells. This text is of this
+/// crate.
 const REASON_CELLS: &str = "too many satellites and signals";
 
 /// The header of an MSM message.

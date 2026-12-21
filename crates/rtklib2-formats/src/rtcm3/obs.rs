@@ -7,8 +7,8 @@
 //! helpers complete the week and the day of a time, move a phase over a rollover, find a
 //! loss of lock, scale the signal to noise ratio and find the record of a satellite.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::decoder::{Rtcm3Decoder, time_error};
 use crate::Error;

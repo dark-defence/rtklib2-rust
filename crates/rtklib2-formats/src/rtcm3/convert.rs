@@ -3,8 +3,8 @@
 
 //! Stream conversion state, separate from immutable validated settings.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::{
     Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Options, Rtcm3Output, Rtcm3Reader, StationInfo,

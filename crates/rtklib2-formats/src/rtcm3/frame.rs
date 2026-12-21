@@ -7,8 +7,8 @@
 //! payload length, the payload and 3 bytes of CRC-24Q over all bytes before it. The
 //! message number is the first 12 bits of the payload.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use crate::Error;
 use crate::navmsg::bits::{crc24q, get_bitu, set_bitu};
@@ -44,7 +44,8 @@ pub(crate) const NUMBER_BITS: usize = 12;
 /// Bit position of the first field after the message number.
 pub(crate) const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
 
-/// The reason of an error for a message that is too short or has a wrong size.
+/// The reason of an error for a message that is too short or has a wrong size. This text
+/// is of this crate.
 pub(super) const REASON_LENGTH: &str = "length error";
 
 /// The length error of message `number`.

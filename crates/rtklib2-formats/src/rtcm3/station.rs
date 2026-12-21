@@ -4,8 +4,8 @@
 //!
 //! The decoders write the data into the station of the decoder.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::decoder::Rtcm3Decoder;
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
@@ -42,7 +42,7 @@ const BODY_1006_BITS: usize = 156;
 /// Step of a coordinate and of the antenna height in m.
 pub(super) const POSITION_STEP: f64 = 0.0001;
 
-/// The reason of an error for a message of another station.
+/// The reason of an error for a message of another station. This text is of this crate.
 const REASON_STATION: &str = "station id invalid";
 
 /// Message numbers of the station messages.

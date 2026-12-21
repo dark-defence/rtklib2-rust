@@ -46,8 +46,8 @@
 //! The code uses `core` and `alloc` only. The decoders multiply integers by constants, so
 //! `libm` has no effect.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output, time_error};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
@@ -82,11 +82,12 @@ const HALF_WEEK: f64 = 302_400.0;
 /// Two records have the same `toe` when they differ by less than this (s).
 const SAME_TOE_S: f64 = 1.0;
 
-/// The reason of an error for a satellite number that does not exist.
+/// The reason of an error for a satellite number that does not exist. This text is of this
+/// crate.
 const REASON_SATELLITE: &str = "satellite number error";
 
 /// The IODE and IODC of a slot that holds no record yet. No message has the IODE or IODC
-/// -1, so a first record is new.
+/// -1, so a first record is new. Own value of this crate, not from RTKLIB-EX.
 const NO_IOD: i32 = -1;
 
 /// Bits of a 1019 body after the number: the smallest size.

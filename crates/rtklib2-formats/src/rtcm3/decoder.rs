@@ -2,8 +2,8 @@
 
 //! The RTCM 3 decoder: its state and the dispatch of a frame by message number.
 //!
-//! The values of the constants of this module are RTKLIB-EX values, unless a doc cites a
-//! standard.
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::eph::{
     EphemerisTables, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1042_DRAFT, TYPE_1044, TYPE_1045,
@@ -26,9 +26,10 @@ use rtklib2_core::sat::Satellite;
 use rtklib2_core::time::Time;
 
 /// The reason of an error for a message that needs the time when the decoder has none.
+/// This text is of this crate.
 pub(super) const REASON_NO_TIME: &str = "time of the decoder is not set";
 
-/// The reason of an error for a time that is out of range.
+/// The reason of an error for a time that is out of range. This text is of this crate.
 const REASON_TIME: &str = "time out of range";
 
 /// Byte-adapter counters. Direct [`Rtcm3Decoder::decode_frame`] errors remain typed
