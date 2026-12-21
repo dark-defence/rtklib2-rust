@@ -15,7 +15,8 @@
 //! Known difference from RTKLIB-EX: its functions read and write outside the buffer when
 //! the position is too large and take 32-bit signed integer arguments; these functions
 //! give `None` when the field is not completely inside the buffer or is wider than 32
-//! bits.
+//! bits. A sign-magnitude field of 0 bits gives a zero with the sign of its first bit in
+//! RTKLIB-EX; here it gives `None`.
 
 /// Widest field in bits: 32, RTKLIB-EX value.
 pub(crate) const MAX_FIELD_BITS: usize = 32;
@@ -517,9 +518,9 @@ mod tests {
     // The rules of the field readers and writers and of `week_of_toe` come from the
     // RTKLIB-EX source (read). The CRC tests take their values from the CRC catalogue or
     // from the Galileo OS SIS ICD, as each test says. An assert that expects `None` for a
-    // field that does not lie in the buffer or is wider than 32 bits follows the rule of
-    // this crate (a difference from RTKLIB-EX, see the module documentation); every other
-    // expected value follows the sources named above.
+    // field that does not lie in the buffer, is wider than 32 bits, or is a sign-magnitude
+    // field of 0 bits follows the rule of this crate (a difference from RTKLIB-EX, see the
+    // module documentation); every other expected value follows the sources named above.
 
     /// The buffer of all tests. Its bits are written out, so that the expected values
     /// come from the patterns and not from the code under test:
@@ -775,7 +776,8 @@ mod tests {
     /// takes 32-bit signed integer arguments; for a field outside the buffer or wider than
     /// 32 bits the expected value follows the rule of this crate: `None`.
     ///
-    /// A field of 0 bits gives `None` for this reader, as its documentation says.
+    /// A sign-magnitude field of 0 bits gives `None` here; RTKLIB-EX gives a zero with the
+    /// sign of the first bit (a difference, see the module documentation).
     #[test]
     fn sign_magnitude_bad_ranges() {
         assert_eq!(get_bitg(&BUFF, 0, 0), None);

@@ -1235,8 +1235,8 @@ fn d1_subframe5(page: i64) -> [u32; 10] {
 /// GEO satellite give `None`.
 ///
 /// Known difference KB3 of the module documentation of `beidou`: RTKLIB-EX stores the D1
-/// subframes 4 and 5; here the subframe 4 and the subframe 5 of a GEO satellite give
-/// `None`, and these expected values follow the rule of rtklib2.
+/// subframes 4 and 5; in this test the `None` for the subframe 4 follows the rule of
+/// rtklib2. The page 10 of a GEO satellite gives `None` in both.
 #[test]
 fn d1_subframe5_page_10_gives_the_ionosphere() {
     let rows = d1_rows_with_ion();
