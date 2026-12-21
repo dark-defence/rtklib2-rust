@@ -39,20 +39,18 @@ const CHECKSUM_LEN: usize = 2;
 /// Number of bytes of a frame that are not payload: header and checksum (3.2).
 pub const FRAME_OVERHEAD: usize = HEADER_LEN + CHECKSUM_LEN;
 
-/// Longest size of a whole frame that the C reader accepts. C: `MAXRAWLEN`,
-/// `src/rtklib.h:289`, used as the limit in `input_ubx`, `src/rcv/ublox.c:1436`.
+/// Longest size of a whole frame that the reader of RTKLIB-EX accepts.
 const MAX_FRAME_LEN: usize = 16384;
 
-/// Largest payload of a frame that this module builds or reads: the C limit
-/// `MAXRAWLEN` (16384, `src/rtklib.h:289`) minus the 8 bytes of the frame
+/// Largest payload of a frame that this module builds or reads: the frame limit of
+/// RTKLIB-EX (16384 bytes) minus the 8 bytes of the frame
 /// ([`FRAME_OVERHEAD`]). The value is not tested against a receiver.
 pub const MAX_PAYLOAD: usize = MAX_FRAME_LEN - FRAME_OVERHEAD;
 
 /// The 8-bit Fletcher checksum (3.4) of `data`.
 ///
 /// `data` is the frame from the class byte to the end of the payload: the sync bytes
-/// and the checksum bytes are not part of it. The result is `[CK_A, CK_B]`. C:
-/// `checksum`, `src/rcv/ublox.c:142`.
+/// and the checksum bytes are not part of it. The result is `[CK_A, CK_B]`.
 ///
 /// ```
 /// use rtklib2_formats::ubx::checksum;
@@ -77,8 +75,8 @@ pub trait Message: Sized {
     /// Message id (3.2).
     const ID: u8;
     /// The name of the message in UBX-22008968 R01 without the prefix `UBX-`, for example
-    /// `NAV-PVT`. RXM-RAW, RXM-SFRB, NAV-SOL and NAV-TIMEGPS: names of C comments,
-    /// `src/rcv/ublox.c:301`, `1276`, `548`, `567`.
+    /// `NAV-PVT`. RXM-RAW, RXM-SFRB, NAV-SOL and NAV-TIMEGPS are not in the document: the
+    /// names are those of RTKLIB-EX.
     const NAME: &'static str;
     /// Reads the message from the payload of a frame of this class and id.
     ///
@@ -192,7 +190,7 @@ pub struct ReaderStats {
 /// [`crate::ubx`]. A checksum-valid frame inside rejected bytes can be retained.
 ///
 /// A false start with a length that is not above [`MAX_PAYLOAD`] holds the reader
-/// until that many bytes have come, as in C.
+/// until that many bytes have come.
 ///
 /// The reader drops the bytes that it has used.
 #[derive(Clone, Debug, Default)]
@@ -544,7 +542,7 @@ mod tests {
         assert_eq!(long.len(), 0x0102 + FRAME_OVERHEAD);
     }
 
-    // Source: 3.2 frame layout and the limit `MAX_PAYLOAD` (C `MAXRAWLEN`, `rtklib.h:289`, minus 8).
+    // Source: 3.2 frame layout and the limit `MAX_PAYLOAD` (the 16384 bytes of the frame limit minus 8).
     #[test]
     fn new_checks_the_payload_size() {
         assert!(Frame::new(1, 2, vec![0; MAX_PAYLOAD]).is_ok());
@@ -556,7 +554,7 @@ mod tests {
         );
     }
 
-    // Source: C `MAXRAWLEN` 16384 (`src/rtklib.h:289`) minus the 8 frame bytes of 3.2.
+    // Source: the frame limit of 16384 bytes minus the 8 frame bytes of 3.2.
     #[test]
     fn max_payload_is_the_c_limit_minus_the_frame() {
         assert_eq!(MAX_PAYLOAD, 16384 - 8);
@@ -684,7 +682,7 @@ mod tests {
     }
 
     /// A frame with a wrong checksum whose payload holds a good frame: the reader
-    /// returns good frame (KD-UF1 of `crate::ubx`; C drops whole candidate).
+    /// returns good frame (KD-UF1 of `crate::ubx`; C drops the whole candidate).
     #[test]
     fn bad_checksum_frame_that_holds_a_good_frame() {
         let inner = Frame::poll(0x0a, 0x04);
@@ -706,8 +704,8 @@ mod tests {
         }
     }
 
-    // Source: C `input_ubx` accepts `U2 + 8 == MAXRAWLEN` (`ublox.c:1448` rejects only `>`),
-    // `MAXRAWLEN` 16384 (`rtklib.h:289`); so a payload of `MAX_PAYLOAD` is a good frame.
+    // Source: the reader of RTKLIB-EX accepts a frame of exactly 16384 bytes and rejects
+    // only a longer one; so a payload of `MAX_PAYLOAD` is a good frame.
     #[test]
     fn frame_with_the_largest_payload_is_accepted() {
         let frame = Frame::new(1, 2, vec![0; MAX_PAYLOAD]).unwrap();
@@ -721,8 +719,7 @@ mod tests {
         );
     }
 
-    // Source: the rustdoc of `FrameReader` (`too_long`, search again after the 0xb5); C
-    // `ublox.c:1448`.
+    // Source: the rustdoc of `FrameReader` (`too_long`, search again after the 0xb5).
     #[test]
     fn false_start_with_a_length_above_the_limit() {
         let good = Frame::new(0x01, 0x07, vec![9]).unwrap();

@@ -5,10 +5,9 @@
 //! document.
 //!
 //! Modules `rxm_raw` and `rxm_sfrb` decode two u-blox 6 messages that this document
-//! does not have, with the layout that C reads (`src/rcv/ublox.c:302-376`,
-//! `1277-1312`). Module `nav_time` reads UBX-NAV-SOL and UBX-NAV-TIMEGPS, module
-//! `tim` UBX-TIM-TM2, only as far as C reads them (`src/rcv/ublox.c:549-585`,
-//! `1314-1364`).
+//! does not have, with the layout that RTKLIB-EX reads. Module `nav_time` reads
+//! UBX-NAV-SOL and UBX-NAV-TIMEGPS, module `tim` UBX-TIM-TM2, only as far as RTKLIB-EX
+//! reads them.
 //!
 //! This module is the one owner of the UBX frame:
 //!
@@ -53,8 +52,7 @@
 //!
 //! - KD-UF1: after length above [`MAX_PAYLOAD`] or wrong checksum, [`FrameReader`]
 //!   searches one byte after rejected first sync byte. C discards six header bytes
-//!   after length failure, and whole candidate before checksum rejection
-//!   (`src/rcv/ublox.c:1447-1458`, `1480-1492`, `1374-1377`). Shared byte decoder,
+//!   after length failure, and whole candidate before checksum rejection. Shared byte decoder,
 //!   converter and session can retain checksum-valid frames inside rejected bytes.
 //!   An incomplete candidate within limit still waits for declared length. Damaged
 //!   payload is not repaired.
@@ -147,9 +145,8 @@ mod tests {
     // MON-RF 0a 38 (3.14.9), MON-VER 0a 04 (3.14.15), NAV-DOP 01 04 (3.15.3),
     // NAV-HPPOSLLH 01 14 (3.15.7), NAV-PVT 01 07 (3.15.13), NAV-SAT 01 35 (3.15.16),
     // NAV-SIG 01 43 (3.15.18), RXM-RAWX 02 15 (3.17.6), RXM-SFRBX 02 13 (3.17.9),
-    // TIM-TM2 0d 03 (3.19.1). RXM-RAW 02 10, RXM-SFRB 02 11: ids C
-    // src/rcv/ublox.c:90-91, names C comments 301, 1276. NAV-SOL 01 06, NAV-TIMEGPS
-    // 01 20: ids C src/rcv/ublox.c:88-89, names C comments 548, 567.
+    // TIM-TM2 0d 03 (3.19.1). RXM-RAW 02 10, RXM-SFRB 02 11, NAV-SOL 01 06 and
+    // NAV-TIMEGPS 01 20 are not in the document: ids and names as RTKLIB-EX uses them.
     #[test]
     fn names_of_decoded_messages() {
         let expected: [(u8, u8, &str); 17] = [
