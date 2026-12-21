@@ -493,10 +493,10 @@ const C_NUMBER_LAST_NAVIC: u8 = 169;
 /// The PRN that the library gives to the first QZSS satellite (`MINPRNQZS`, 193).
 const QZSS_PRN_BASE: u8 = 192;
 
-/// The satellite of a C satellite number (the number in the lines `4 satposs`), or
-/// `None` for a number without a satellite. The numbers follow the satellite number rule of C: GPS PRN; GLONASS
-/// 32 plus slot; Galileo 59 plus PRN; QZSS 95 plus the number of `Jnn` (J01 is 96);
-/// BeiDou 105 plus PRN; NavIC 155 plus PRN; SBAS 50 plus PRN.
+/// The satellite of a C satellite number (the number in the lines `4 satposs`), or `None`
+/// for a number without a satellite. The numbers follow the satellite number rule of C: GPS
+/// PRN; GLONASS 32 plus slot; Galileo 59 plus PRN; QZSS 95 plus the number of `Jnn` (J01 is
+/// 96); BeiDou 105 plus PRN; NavIC 155 plus PRN; SBAS 50 plus PRN.
 pub fn satellite_of_c_number(number: u8) -> Option<rtklib2_core::sat::Satellite> {
     use rtklib2_core::sat::{Satellite, System};
     let (system, prn) = match number {
