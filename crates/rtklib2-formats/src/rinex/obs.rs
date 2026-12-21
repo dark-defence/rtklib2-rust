@@ -232,8 +232,8 @@ pub struct RinexObs {
 /// Each satellite has one [`SignalObs`] per observation code, in the order in which
 /// the codes first have a non-empty field in the record. The reader keeps every code.
 /// Which code a user takes for a frequency index is decided by [`ObsEpoch::code_selection`]
-/// (see "Code selection"). The names of RINEX 2 are converted to RINEX 3 codes for the system
-/// of the satellite (for example `C1` is `1C` and `P2` is `2W` for GPS). A pseudorange,
+/// (see "Code selection"). The names of RINEX 2 are converted to RINEX 3 codes for the
+/// system of the satellite (for example `C1` is `1C` and `P2` is `2W` for GPS). A pseudorange,
 /// phase, Doppler and strength of one code are in one signal. When two types of one
 /// kind give the same code (for example `C2` and `P2` of a version 2.12 file, both
 /// `2W`), the last non-empty value wins; for a pseudorange in a file of version 2.11 or

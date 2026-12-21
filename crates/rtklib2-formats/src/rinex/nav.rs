@@ -2,10 +2,8 @@
 
 //! Reader of RINEX 2 and RINEX 3 navigation files.
 //!
-//! Ported from `readrnxh`, `decode_navh`, `readrnxnavb`, `decode_eph`, `decode_geph`,
-//! `decode_seph` and `readrnxnav` of `src/rinex.c` at the reference commit. Column
-//! positions are the ones of the RINEX 2.11 document (table A3 and A4), of the RINEX 3.04
-//! document and of the C reader.
+//! Column positions are the ones of the RINEX 2.11 document (table A3 and A4) and of the
+//! RINEX 3.04 document.
 
 use super::{
     FIRST_VERSION_3, GLONASS_UNKNOWN_DELAY, LAST_VERSION, Line, Lines, field, file_type_letter,
@@ -24,10 +22,9 @@ use std::io::BufRead;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
-/// File type letters of the navigation files that C reads: `N` (RINEX 3, and GPS of
-/// RINEX 2), `G` (GLONASS of RINEX 2), `H` (SBAS of RINEX 2) and the extensions `J`
-/// (QZSS) and `L` (Galileo). C: `readrnxh`, `src/rinex.c:720-727`, and `readrnxfp`,
-/// `src/rinex.c:1667-1671`.
+/// File type letters of the navigation files that the reader takes: `N` (RINEX 3, and GPS
+/// of RINEX 2), `G` (GLONASS of RINEX 2), `H` (SBAS of RINEX 2) and the extensions `J`
+/// (QZSS) and `L` (Galileo).
 const NAVIGATION_FILE_TYPE: u8 = b'N';
 const GLONASS_FILE_TYPE: u8 = b'G';
 const SBAS_FILE_TYPE: u8 = b'H';
@@ -38,92 +35,76 @@ const GALILEO_FILE_TYPE: u8 = b'L';
 /// [`Error::UnsupportedVersion`] (known difference D9).
 const LAST_NAV_VERSION: f64 = 3.05;
 
-/// First version whose GLONASS record has 5 lines. C: `ver >= 3.05`, `src/rinex.c:1414`
-/// (the record length) and `:1352` (the extra values).
+/// First version whose GLONASS record has 5 lines.
 const GLONASS_LONG_VERSION: f64 = 3.05;
 
-/// Column of the first value of the lines `ION ALPHA` and `ION BETA`. C: `j=2`,
-/// `src/rinex.c:532` and `:537`.
+/// Column of the first value of the lines `ION ALPHA` and `ION BETA`.
 const ION_COLUMN: usize = 2;
 
-/// Column of the first value of the line `IONOSPHERIC CORR`. C: `j=5`, `src/rinex.c:549`
-/// and `:552`.
+/// Column of the first value of the line `IONOSPHERIC CORR`.
 const ION_3_COLUMN: usize = 5;
 
-/// Width of one value of the lines `ION ALPHA`, `ION BETA` and `IONOSPHERIC CORR`. C:
-/// `j+=12`, `str2num(buff,j,12)`, `src/rinex.c:532` and `:549`.
+/// Width of one value of the lines `ION ALPHA`, `ION BETA` and `IONOSPHERIC CORR`.
 const ION_WIDTH: usize = 12;
 
-/// Number of values of the line `ION ALPHA`, of `ION BETA` and of `IONOSPHERIC CORR`. C:
-/// `i<4`, `src/rinex.c:532`, `:537` and `:549`.
+/// Number of values of the line `ION ALPHA`, of `ION BETA` and of `IONOSPHERIC CORR`.
 const ION_VALUES: usize = 4;
 
 /// Start of the `IONOSPHERIC CORR` lines that hold the alpha and the beta values of GPS.
-/// C: `strncmp(buff,"GPSA",4)` and `"GPSB"`, `src/rinex.c:548` and `:551`.
 const GPS_ALPHA_ID: &[u8] = b"GPSA";
 const GPS_BETA_ID: &[u8] = b"GPSB";
 
-/// Column and width of the PRN of a RINEX 2 record. C: `str2num(buff,0,2)`,
-/// `src/rinex.c:1433`.
+/// Column and width of the PRN of a RINEX 2 record.
 const PRN_COLUMN: usize = 0;
 const PRN_WIDTH: usize = 2;
 
-/// Width of the satellite id of a RINEX 3 record. C: `snprintf(id,8,"%.3s",buff)`,
-/// `src/rinex.c:1422`.
+/// Width of the satellite id of a RINEX 3 record.
 const ID_WIDTH: usize = 3;
 
-/// Column of the time of clock of a RINEX 2 record. C: `sp=3` and
-/// `str2time(buff+sp,0,19,&toc)`, `src/rinex.c:1405` and `:1447`.
+/// Column of the time of clock of a RINEX 2 record.
 const TOC_COLUMN: usize = 3;
 
 /// Column of the time of clock of a record with a satellite id (RINEX 3, and a file of
-/// Galileo or QZSS). C: `sp=4`, `src/rinex.c:1424`.
+/// Galileo or QZSS).
 const TOC_ID_COLUMN: usize = 4;
 
-/// Width of the time of clock. C: `str2time(buff+sp,0,19,&toc)`, `src/rinex.c:1447`.
+/// Width of the time of clock.
 const TOC_WIDTH: usize = 19;
 
-/// Width of one value of a record. C: `p+=19`, `str2num(p,0,19)`, `src/rinex.c:1452`
-/// and `:1458`.
+/// Width of one value of a record.
 const VALUE_WIDTH: usize = 19;
 
-/// Number of values on the first line of a record. C: `j<3`, `src/rinex.c:1452`.
+/// Number of values on the first line of a record.
 const FIRST_LINE_VALUES: usize = 3;
 
-/// Number of values on each following line. C: `j<4`, `src/rinex.c:1458`.
+/// Number of values on each following line.
 const NEXT_LINE_VALUES: usize = 4;
 
-/// Number of values of a Kepler record. C: `i>=31`, `src/rinex.c:1472`: 3 values on the
-/// first line and 7 lines of 4 values.
+/// Number of values of a Kepler record: 3 values on the first line and 7 lines of 4
+/// values.
 const KEPLER_VALUES: usize = 31;
 
-/// Number of values of a GLONASS record before RINEX 3.05. C: `int nglo = ver >= 3.05 ? 19 : 15;`,
-/// `src/rinex.c:1414`.
+/// Number of values of a GLONASS record before RINEX 3.05.
 const GLONASS_VALUES: usize = 15;
 
-/// Number of values of a GLONASS record of RINEX 3.05. C: `int nglo = ver >= 3.05 ? 19 : 15;`,
-/// `src/rinex.c:1414`.
+/// Number of values of a GLONASS record of RINEX 3.05.
 const GLONASS_LONG_VALUES: usize = 19;
 
-/// Number of values of an SBAS record. C: `i>=15`, `src/rinex.c:1467`.
+/// Number of values of an SBAS record.
 const SBAS_VALUES: usize = 15;
 
-/// Number added to the PRN of an SBAS record of RINEX 2 to get the SBAS PRN. C: `prn+100`,
-/// `src/rinex.c:1436`.
+/// Number added to the PRN of an SBAS record of RINEX 2 to get the SBAS PRN.
 const SBAS_PRN_OFFSET: i32 = 100;
 
-/// The PRNs 93 to 97 of a RINEX 2 file are QZSS satellites. C: `93<=prn&&prn<=97`,
-/// `src/rinex.c:1441`.
+/// The PRNs 93 to 97 of a RINEX 2 file are QZSS satellites.
 const QZSS_EXTENSION_PRNS: RangeInclusive<i32> = 93..=97;
 
-/// Number added to such a PRN to get the QZSS PRN of the library. C: `prn+100`,
-/// `src/rinex.c:1442`.
+/// Number added to such a PRN to get the QZSS PRN of the library.
 const QZSS_EXTENSION_OFFSET: i32 = 100;
 
-// Indexes of the values of a record: the array `data[]` of C `decode_eph`,
-// `src/rinex.c:1197`. The order is the one of the broadcast orbit lines of the RINEX 2.11
-// document, table A4; the meaning of a value from 20 to 28 depends on the system (see
-// `decode_eph`).
+// Indexes of the values of a record. The order is the one of the broadcast orbit lines of
+// the RINEX 2.11 document, table A4; the meaning of a value from 20 to 28 depends on the
+// system (see `decode_eph`).
 const F0: usize = 0;
 const F1: usize = 1;
 const F2: usize = 2;
@@ -160,15 +141,14 @@ const TTR: usize = 27;
 /// GPS: fit interval. QZSS: fit flag. BeiDou: AODC.
 const FIT: usize = 28;
 
-// Indexes of the values of a GLONASS record: the array `data[]` of C `decode_geph`,
-// `src/rinex.c:1307`. The order is the one of the broadcast orbit lines of the RINEX 3.04
-// document, table A10.
+// Indexes of the values of a GLONASS record. The order is the one of the broadcast orbit
+// lines of the RINEX 3.04 document, table A10.
 /// Minus the clock bias `taun` (s).
 const TAUN: usize = 0;
 /// Relative frequency bias `gamn`.
 const GAMN: usize = 1;
 /// Time of the message frame: seconds of the day (RINEX 2) or of the week (RINEX 3); for
-/// an SBAS record seconds of the week in both (`src/rinex.c:1385`).
+/// an SBAS record seconds of the week in both.
 const FRAME_TIME: usize = 2;
 const POS_X: usize = 3;
 const VEL_X: usize = 4;
@@ -187,44 +167,40 @@ const DTAUN: usize = 16;
 const ACCURACY: usize = 17;
 const EXTENDED_HEALTH: usize = 18;
 
-// Indexes of the values of an SBAS record that differ from the GLONASS record: the array
-// `data[]` of C `decode_seph`, `src/rinex.c:1367-1398`. The time of the frame, the position,
-// the velocity and the acceleration have the places of the GLONASS record.
+// Indexes of the values of an SBAS record that differ from the GLONASS record. The time
+// of the frame, the position, the velocity and the acceleration have the places of the
+// GLONASS record.
 /// Clock offset `af0` (s).
 const SBAS_AF0: usize = 0;
 /// Clock drift `af1` (s/s).
 const SBAS_AF1: usize = 1;
 /// Health `svh`.
 const SBAS_HEALTH: usize = 6;
-/// URA (m), as `sva` by `uraindex`.
+/// URA (m), converted to the index `sva` by [`ura_index`].
 const SBAS_URA: usize = 10;
 
-/// A channel above this value is a negative channel with 256 added. C: `frq>128`,
-/// `frq-=256`, `src/rinex.c:1359`.
+/// A channel above this value is a negative channel with 256 added.
 const CHANNEL_WRAP_LIMIT: i32 = 128;
 const CHANNEL_WRAP: i32 = 256;
 
 /// Kilometres to metres: the broadcast position, velocity and acceleration are in km,
-/// km/s and km/s^2. C: `*1E3`, `src/rinex.c:1344-1346` and `:1390-1392`.
+/// km/s and km/s^2.
 const KILO: f64 = 1e3;
 
-/// Seconds of a day. C: `86400.0`, `src/rinex.c:1328` and `:1331`.
+/// Seconds of a day.
 const SECS_PER_DAY: f64 = 86400.0;
 
-/// Step of the time of clock of a GLONASS record (15 min) and half of it. C: `900.0` and
-/// `450.0`, `src/rinex.c:1327`.
+/// Step of the time of clock of a GLONASS record (15 min) and half of it.
 const GLONASS_STEP: f64 = 900.0;
 const GLONASS_HALF_STEP: f64 = 450.0;
 
-/// Offset of Moscow time (UTC+3 h) in seconds. C: `10800.0`, `src/rinex.c:1339`.
+/// Offset of Moscow time (UTC+3 h) in seconds.
 const MOSCOW_OFFSET: f64 = 10800.0;
 
-/// Added before the cast to `int` to round the interval number. C: `+0.5`,
-/// `src/rinex.c:1339`.
+/// Added before the cast to `i32` to round the interval number.
 const ROUND_HALF: f64 = 0.5;
 
-/// QZSS fit interval (h) for the fit flag 0 and for any other flag. C: `data[28]==0.0?2:4`,
-/// `src/rinex.c:1243`.
+/// QZSS fit interval (h) for the fit flag 0 and for any other flag.
 const QZSS_FIT_SHORT: f64 = 2.0;
 const QZSS_FIT_LONG: f64 = 4.0;
 
@@ -238,20 +214,19 @@ struct Layout {
     version: f64,
     /// The file type letter.
     file_type: u8,
-    /// The system that C `readrnxfp` passes to `readrnxnav` as `sys`: the system of the
-    /// file type, or for type `N` the one of the system letter. `None` is C `SYS_NONE`
-    /// (the letter `M`).
+    /// The system of the file: the system of the file type, or for type `N` the one of
+    /// the system letter. `None` is a file without a system (the letter `M`).
     system: Option<System>,
 }
 
 impl Layout {
-    /// True for a RINEX 3 file. C: `ver>=3.0`, `src/rinex.c:1421`.
+    /// True for a RINEX 3 file.
     fn is_version_3(&self) -> bool {
         self.version >= FIRST_VERSION_3
     }
 
-    /// True when the header decoder of C reads the ionosphere lines (`decode_navh`):
-    /// the file types `N`, `J` and `L`. C: `src/rinex.c:722-726`.
+    /// True when the header decoder reads the ionosphere lines: the file types `N`, `J`
+    /// and `L`.
     fn reads_ionosphere(&self) -> bool {
         matches!(
             self.file_type,
@@ -269,206 +244,179 @@ enum Decoded {
 
 /// Reads a RINEX 2 or RINEX 3 navigation file.
 ///
-/// Ported from `readrnxnav` (`src/rinex.c:1531`) around `readrnxnavb` (`src/rinex.c:1400`),
-/// which calls `decode_eph` (`src/rinex.c:1197`), `decode_geph` (`src/rinex.c:1307`) and
-/// `decode_seph` (`src/rinex.c:1367`), and from `readrnxh` (`src/rinex.c:657`) with
-/// `decode_navh` (`src/rinex.c:523`) for the header. C then runs `uniqnav`
-/// (`src/rtkcmn.c:3087`) over the records of all files.
-///
 /// The result is a [`Navigation`] with the Kepler records (GPS, Galileo, BeiDou, QZSS and
 /// NavIC), the GLONASS records and the SBAS records of the file, and the Klobuchar
 /// parameters. The records go through [`Navigation::new`], [`Navigation::insert_glonass`] and
 /// [`Navigation::insert_sbas`], which sort them and remove duplicates by their own rule; this
-/// is the known difference D11 from C `uniqeph`, `uniqgeph` and `uniqseph`
-/// (`src/rtkcmn.c:2972`, `:3015`, `:3053`). The reader itself does neither. For several files
-/// read them one after the other and join the results with [`Navigation::merge`] in the order
-/// of the files, as C reads them (the example below).
+/// is the known difference D11 from the duplicate removal of RTKLIB-EX. The reader itself
+/// does neither. For several files read them one after the other and join the results with
+/// [`Navigation::merge`] in the order of the files, as RTKLIB-EX reads them (the example
+/// below).
 ///
 /// # Header
 ///
 /// Versions 2.00 to 2.99 (RINEX 2) and 3.00 to 3.05 (RINEX 3) are read. A later version
 /// (RINEX 4), a version below 2.00 and a version between 2.99 and 3.00 give
-/// [`Error::UnsupportedVersion`] (known difference D9: C reads any version and takes
-/// the RINEX 3 layout for `ver>=3.0`, `src/rinex.c:1421`, but the RINEX 2 rule for a
-/// GLONASS time of the day for `ver<=2.99`, `src/rinex.c:1331`, so a version in the gap
-/// would be read with the RINEX 2 layout and the RINEX 3 time rule).
+/// [`Error::UnsupportedVersion`] (known difference D9: RTKLIB-EX reads any version and
+/// takes the RINEX 3 layout from 3.0, but the RINEX 2 rule for a GLONASS time of the day up
+/// to 2.99, so a version in the gap would be read with the RINEX 2 layout and the RINEX 3
+/// time rule).
 ///
-/// The file type letter is read from column 20, as C does (`src/rinex.c:693`). The letters
-/// `N` (RINEX 3 files and GPS files of RINEX 2), `G` (GLONASS of RINEX 2), `H` (SBAS of
-/// RINEX 2) and the extensions `J` (QZSS) and `L` (Galileo) are read; any other letter
-/// gives [`Error::WrongFileType`]. For type `N` the system letter in column 40 gives the
-/// system of the file: blank or `G` GPS, `R`, `E`, `S`, `J`, `C` and `I` the other
-/// systems, `M` none; any other letter is GPS, as in C (`src/rinex.c:698-711`). In a
-/// RINEX 3 file the system of each record comes from its satellite, so the letter does
-/// not matter. In a RINEX 2 file the letter `M` makes C read every record and keep none
-/// (`mask&sys` is 0, `src/rinex.c:1473`); this reader does the same. A missing
-/// `RINEX VERSION / TYPE` or `END OF HEADER` gives [`Error::Header`].
+/// The file type letter is read from column 20. The letters `N` (RINEX 3 files and GPS
+/// files of RINEX 2), `G` (GLONASS of RINEX 2), `H` (SBAS of RINEX 2) and the extensions
+/// `J` (QZSS) and `L` (Galileo) are read; any other letter gives [`Error::WrongFileType`].
+/// For type `N` the system letter in column 40 gives the system of the file: blank or `G`
+/// GPS, `R`, `E`, `S`, `J`, `C` and `I` the other systems, `M` none; any other letter is
+/// GPS. In a RINEX 3 file the system of each record comes from its satellite, so the
+/// letter does not matter. In a RINEX 2 file the letter `M` makes RTKLIB-EX read every
+/// record and keep none; this reader does the same. A missing `RINEX VERSION / TYPE` or
+/// `END OF HEADER` gives [`Error::Header`].
 ///
 /// The Klobuchar parameters are read from the lines `ION ALPHA` and `ION BETA` (RINEX 2)
 /// and from the lines `IONOSPHERIC CORR` that start with `GPSA` and `GPSB` (RINEX 3), for
-/// the file types `N`, `J` and `L` (`decode_navh`, `src/rinex.c:523`, writes `nav->ion_gps`
-/// at `:532`, `:537`, `:549` and `:552`). The other `IONOSPHERIC CORR` lines (`GAL`,
+/// the file types `N`, `J` and `L`. The other `IONOSPHERIC CORR` lines (`GAL`,
 /// `QZSA`, `BDSA`, `IRNA` and the others), `TIME SYSTEM CORR`, `DELTA-UTC: A0,A1,T,W` and
 /// `LEAP SECONDS` are not used. When no such line is in the header, [`Navigation::klobuchar`]
-/// is `None`: in C the eight values stay 0.0 (`navs` is a static, zeroed variable,
-/// `src/postpos.c:61`), and the model then uses its default parameters (`ionmodel`,
-/// `src/rtkcmn.c:3686`, when `norm(ion,8)<=0.0`; called from `ionocorr`,
-/// `src/pntpos.c:232`). The reader never puts the default into the result. When only one
-/// of the alpha and the beta lines is present, the result is `Some` and the four values of
-/// the missing line are 0.0, as in C.
+/// is `None`: in RTKLIB-EX the eight values stay 0.0, and its ionosphere model then uses
+/// its default parameters. The reader never puts the default into the result. When only
+/// one of the alpha and the beta lines is present, the result is `Some` and the four
+/// values of the missing line are 0.0, as in RTKLIB-EX.
 ///
 /// # Records
 ///
-/// A RINEX 2 record starts with the PRN (columns 0 and 1) and the time of clock `toc` (columns 3 to
-/// 21). A RINEX 3 record starts with the satellite id of 3 characters (for example `E14`) and `toc`
-/// in the columns 4 to 22. A RINEX 2 file of type `J` or `L`, and a RINEX 2 `N` file with the
-/// system letter `E` or `J`, has the id too, as C reads it (`ver>=3.0||sys==SYS_GAL||sys==SYS_QZS`,
-/// `src/rinex.c:1421`). Then follow 3 values of 19 columns, and lines of 4 values of 19 columns
-/// from the column of `toc` (the exponent letter may be `D`). A Kepler record (GPS, Galileo,
-/// BeiDou, QZSS, NavIC) has 7 lines of 4 values after the first line (31 values), a GLONASS record
-/// 3 lines (15 values) and, for RINEX 3.05, 4 lines (19 values), an SBAS record 3 lines. A value
-/// that is blank, or that starts at or after the end of its line, is 0.0 (RINEX leaves spare fields
-/// and the last values blank, so a missing fit interval is 0.0). C agrees for a blank value inside
-/// the line and for a value that starts exactly at the end of the line (C reads the line end,
-/// `str2num`, `src/rtkcmn.c:1576`); it differs for a value that starts behind the end of the line
-/// (known difference K7, below). Lines that are blank between records are skipped.
+/// A RINEX 2 record starts with the PRN (columns 0 and 1) and the time of clock `toc`
+/// (columns 3 to 21). A RINEX 3 record starts with the satellite id of 3 characters (for
+/// example `E14`) and `toc` in the columns 4 to 22. A RINEX 2 file of type `J` or `L`,
+/// and a RINEX 2 `N` file with the system letter `E` or `J`, has the id too, as
+/// RTKLIB-EX reads it. Then follow 3 values of 19 columns, and lines of 4 values of 19
+/// columns from the column of `toc` (the exponent letter may be `D`). A Kepler record
+/// (GPS, Galileo, BeiDou, QZSS, NavIC) has 7 lines of 4 values after the first line (31
+/// values), a GLONASS record 3 lines (15 values) and, for RINEX 3.05, 4 lines (19
+/// values), an SBAS record 3 lines. A value that is blank, or that starts at or after the
+/// end of its line, is 0.0 (RINEX leaves spare fields and the last values blank, so a
+/// missing fit interval is 0.0). RTKLIB-EX agrees for a blank value inside the line and
+/// for a value that starts exactly at the end of the line; it differs for a value that
+/// starts behind the end of the line (known difference K7, below). Lines that are blank
+/// between records are skipped.
 ///
 /// The system of a record is the one of its satellite (RINEX 3), or the one of the file
 /// (RINEX 2). In a RINEX 3 file a record whose satellite is not known is read over with
-/// the length that C uses: 15 values for an id that starts with `S`, the GLONASS length
-/// for `R`, the Kepler length for any other letter (`src/rinex.c:1425-1430`), and it is
-/// not kept. This is the case for `C57`, `R28` (the library has BeiDou 1 to 50 and
-/// GLONASS 1 to 27) and `L01` (the LEO letter of C, which the library does not have). A
-/// GPS PRN of RINEX 2 outside 1 to 32 is read over too (`satno` gives 0,
-/// `src/rinex.c:1444`). In a RINEX 2 file the PRNs 93 to 97 are the QZSS satellites with
-/// the PRN 193 to 197, which are `J01` to `J05` (`prn+100`, `src/rinex.c:1441-1442`).
+/// the length that RTKLIB-EX uses: 15 values for an id that starts with `S`, the GLONASS
+/// length for `R`, the Kepler length for any other letter, and it is not kept. This is
+/// the case for `C57`, `R28` (the library has BeiDou 1 to 50 and GLONASS 1 to 27) and
+/// `L01` (the LEO letter of RTKLIB-EX, which the library does not have). A GPS PRN of
+/// RINEX 2 outside 1 to 32 is read over too. In a RINEX 2 file the PRNs 93 to 97 are the
+/// QZSS satellites with the PRN 193 to 197, which are `J01` to `J05`.
 ///
 /// SBAS records (RINEX 3 `S` satellites, RINEX 2 `H` files and RINEX 2 `N` files with the
-/// system letter `S`) are kept, as C keeps them in `seph` (`src/rinex.c:1467-1471`). In a
-/// RINEX 2 file the SBAS PRN is the PRN of the record plus 100 (`src/rinex.c:1436`); a
-/// record whose PRN gives no SBAS satellite (120 to 158) is read over, as C `decode_seph`
-/// drops it (`src/rinex.c:1375-1378`).
+/// system letter `S`) are kept, as RTKLIB-EX keeps them. In a RINEX 2 file the SBAS PRN is
+/// the PRN of the record plus 100; a record whose PRN gives no SBAS satellite (120 to 158)
+/// is read over, as RTKLIB-EX drops it.
 ///
-/// The values become the fields of [`Ephemeris`] as `decode_eph` makes them
-/// (`src/rinex.c:1197-1305`). The same value has a different meaning for each system:
+/// The values become the fields of [`Ephemeris`] as the RTKLIB-EX decoder makes them. The
+/// same value has a different meaning for each system:
 ///
 /// - GPS and QZSS: `toe` is the time of `week` and `toes` (value 11) and `ttr` the time of
-///   `week` and value 27, each moved to `toc` by `adjweek` (`src/rinex.c:1230-1231`:
-///   `adjweek(gpst2time(eph->week,data[11]),toc)`; [`Time::from_gps_week`] and
-///   [`Time::adjust_week`]); `a` is the square of value 10; `iodc` is value 26, `code`
+///   `week` and value 27, each moved to `toc` by a week adjustment ([`Time::from_gps_week`]
+///   and [`Time::adjust_week`]); `a` is the square of value 10; `iodc` is value 26, `code`
 ///   value 20, `flag` value 22, `svh` value 24, the group delay is [`GroupDelay::Tgd`] of
-///   value 25 and `sva` is [`ura_index`] of value 23 (`uraindex`, `src/rinex.c:209`).
-///   `fit` is value 28 for GPS, and 2 (value 28 is 0) or 4 (any other value) hours for QZSS.
+///   value 25 and `sva` is [`ura_index`] of value 23. `fit` is value 28 for GPS, and 2
+///   (value 28 is 0) or 4 (any other value) hours for QZSS.
 /// - Galileo: `code` is the data source (value 20), `svh` value 24, `sva` is
-///   [`sisa_index`] of value 23 (`src/rinex.c:226`), the group delay is
-///   [`GroupDelay::Galileo`] with the values 25 and 26 (BGD E5a/E1 and E5b/E1); `iodc`,
-///   `flag` and `fit` are 0. Times as for GPS.
+///   [`sisa_index`] of value 23, the group delay is [`GroupDelay::Galileo`] with the
+///   values 25 and 26 (BGD E5a/E1 and E5b/E1); `iodc`, `flag` and `fit` are 0. Times as
+///   for GPS.
 /// - BeiDou: `iodc` is value 28 (AODC), `svh` value 24, `sva` is [`ura_index`] of value
 ///   23, the group delay is [`GroupDelay::BeiDou`] with the values 25 and 26; `code`,
 ///   `flag` and `fit` are 0. `toc`, `toe` and `ttr` are BeiDou time in the file and 14 s
 ///   later in the record, which holds GPS time ([`Time::from_bdt_week`] and
-///   [`Time::bdt_to_gps`]). `toe` and `ttr` are moved by `adjweek` (by one week at most,
-///   `src/rinex.c:161-167`) towards `toc` of the file, which is still in BeiDou time, as in
-///   C (`src/rinex.c:1279-1280`).
+///   [`Time::bdt_to_gps`]). `toe` and `ttr` are moved by the week adjustment (by one week
+///   at most) towards `toc` of the file, which is still in BeiDou time, as in RTKLIB-EX.
 /// - NavIC: as GPS without `iodc`, `code`, `flag` and `fit` (all 0).
 ///
-/// A GLONASS record becomes a [`GlonassEphemeris`] as `decode_geph` makes it
-/// (`src/rinex.c:1307-1365`): the time of clock is rounded to 15 minutes and taken as UTC;
-/// `toe` is that time and `tof` the time of the message frame, both converted to GPS time
-/// ([`Time::utc_to_gps`]); the time of the frame is a time of the day in a RINEX 2 file
-/// (`ver<=2.99`) and a time of the week in a RINEX 3 file, of which the time of the day
-/// is used; `iode` is the number of the 15 minute interval in Moscow time; `taun` is minus
-/// value 0; position, velocity and acceleration are in m; `svh` is value 6, and for
-/// RINEX 3.05 `svh` also holds value 18 shifted by 1 bit, `flags`, `dtaun` and `sva`
-/// are values 15, 16 and 17 (they are `None` for an older file). Unknown `dtaun` is also
-/// `None` (KD-GL1 below). Known zero stays `Some(0.0)`. A channel above 128 is
-/// reduced by 256 (some receivers write a negative channel as 256 more); a channel
-/// outside -7 to 13 stays in the record, as in C, which only writes a trace line
-/// (`MINFREQ_GLO` and `MAXFREQ_GLO`, `src/rinex.c:129-130` and `:1361-1363`).
+/// A GLONASS record becomes a [`GlonassEphemeris`] as the RTKLIB-EX decoder makes it: the
+/// time of clock is rounded to 15 minutes and taken as UTC; `toe` is that time and `tof`
+/// the time of the message frame, both converted to GPS time ([`Time::utc_to_gps`]); the
+/// time of the frame is a time of the day in a RINEX 2 file (up to 2.99) and a time of
+/// the week in a RINEX 3 file, of which the time of the day is used; `iode` is the number
+/// of the 15 minute interval in Moscow time; `taun` is minus value 0; position, velocity
+/// and acceleration are in m; `svh` is value 6, and for RINEX 3.05 `svh` also holds value
+/// 18 shifted by 1 bit, `flags`, `dtaun` and `sva` are values 15, 16 and 17 (they are
+/// `None` for an older file). Unknown `dtaun` is also `None` (KD-GL1 below). Known zero
+/// stays `Some(0.0)`. A channel above 128 is reduced by 256 (some receivers write a
+/// negative channel as 256 more); a channel outside -7 to 13 stays in the record, as in
+/// RTKLIB-EX, which only writes a trace line.
 ///
-/// An SBAS record becomes an [`SbasEphemeris`] as `decode_seph` makes it
-/// (`src/rinex.c:1367-1398`): `t0` is the time of clock (GPS time, as in the file); `tof` is
-/// the time of week of value 2 in the GPS week of `t0`, moved to `t0` by `adjweek`
-/// ([`Time::from_gps_week`] and [`Time::adjust_week`]); `af0` and `af1` are the values 0 and
-/// 1; position, velocity and acceleration are the values 3, 7 and 11, 4, 8 and 12, and 5, 9
-/// and 13 (km, km/s and km/s^2 in the file, m, m/s and m/s^2 in the record); `svh` is value
-/// 6 and `sva` is [`ura_index`] of value 10. Value 14 (IODN) is not used.
+/// An SBAS record becomes an [`SbasEphemeris`] as the RTKLIB-EX decoder makes it: `t0` is
+/// the time of clock (GPS time, as in the file); `tof` is the time of week of value 2 in
+/// the GPS week of `t0`, moved to `t0` by the week adjustment ([`Time::from_gps_week`] and
+/// [`Time::adjust_week`]); `af0` and `af1` are the values 0 and 1; position, velocity and
+/// acceleration are the values 3, 7 and 11, 4, 8 and 12, and 5, 9 and 13 (km, km/s and
+/// km/s^2 in the file, m, m/s and m/s^2 in the record); `svh` is value 6 and `sva` is
+/// [`ura_index`] of value 10. Value 14 (IODN) is not used.
 ///
 /// # Known differences from C
 ///
 /// - KD-GL1: RINEX 3.05 unknown GLONASS L1/L2 delay marker `.999999999999E+09` becomes
 ///   `None` (Table A10, pp. 73-74, footnote 3). RTKLIB-EX 2.5.1 at commit 62d4677 reads
-///   it as seconds (`src/rinex.c:1352-1357`). Those readers can spoil single-frequency
-///   positioning. First-record delay enters `gettgd` and `prange`
-///   (`src/pntpos.c:82-86`, `:168-171`). No known delay means no delay correction here.
+///   it as seconds. Those readers can spoil single-frequency positioning, because the
+///   delay of the first record enters the group delay and the pseudorange correction. No
+///   known delay means no delay correction here.
 /// - D9: a RINEX 4 file and a version in the gap between 2.99 and 3.00 give an error (see
 ///   "Header").
-/// - D11: see [`Navigation::new`]. On the mixed RINEX 3.04 file of one day in `testdata/rinex` of
-///   the repository C keeps 3010 Kepler records and this reader 3002.
-/// - K5: the satellite id of a record is read with [`Satellite`]'s `FromStr`, which is stricter
-///   than C `satid2no` (`src/rtkcmn.c:475`): an id with a sign or with text after the number is not
-///   a satellite here, and the record is read over; C reads such an id. `FromStr` is also wider
-///   than C: blanks before the system letter are skipped. A RINEX 3 record with the id ` G5` is G05
-///   here. In C `satid2no` gives 0 (`sscanf(id,"%c%d",&code,&prn)` reads the blank with `%c`,
-///   `src/rtkcmn.c:487`) and the record is dropped. For ` R5` C reads 31 values (`id[0]` is neither
-///   `'S'` nor `'R'`, so `SYS_GPS`, `src/rinex.c:1428`) where this reader reads the GLONASS length.
-///   A valid file has no such id.
-/// - K7: the reader gives an error with the line number where C skips, drops or reads
-///   0.0:
+/// - D11: see [`Navigation::new`]. On the mixed RINEX 3.04 file of one day in
+///   `testdata/rinex` of the repository RTKLIB-EX keeps 3010 Kepler records and this reader
+///   3002.
+/// - K5: the satellite id of a record is read with [`Satellite`]'s `FromStr`, which is
+///   stricter than the id reader of RTKLIB-EX: an id with a sign or with text after the
+///   number is not a satellite here, and the record is read over; RTKLIB-EX reads such an
+///   id. `FromStr` is also wider: blanks before the system letter are skipped. A RINEX 3
+///   record with the id ` G5` is G05 here. In RTKLIB-EX the blank is read as the system
+///   letter, the id gives no satellite and the record is dropped. For ` R5` RTKLIB-EX
+///   reads 31 values (the id letter is neither `S` nor `R`, so GPS) where this reader
+///   reads the GLONASS length. A valid file has no such id.
+/// - K7: the reader gives an error with the line number where RTKLIB-EX skips, drops or
+///   reads 0.0:
 ///   - A field that does not parse gives [`Error::Record`] (or [`Error::Header`] in the
-///     header), also for a value that C does not use. C reads the longest prefix that
-///     `strtod` accepts (`str2num`, `src/rtkcmn.c:1576`), and 0.0 when there is none. That
-///     includes `inf`, `nan` and hexadecimal numbers, and a number that overflows gives
-///     infinity; this reader gives an error for all of these (it accepts finite decimal
-///     numbers only). For a time of clock that does not parse, C ends the record at once
-///     (`src/rinex.c:1447-1449`) and reads the next line as the first line of a new
-///     record. A PRN of a RINEX 2 record that is not a number is the same case (C: 0, and
-///     the record is dropped: `decode_eph` does it for a Kepler record, `src/rinex.c:1207`,
-///     and `decode_geph` for a GLONASS record, `src/rinex.c:1317-1319`).
-///   - A value that does not fit its type gives [`Error::Record`]: `iode`, `iodc`, `week`, `code`
-///     and `flag` of a Kepler record, the channel, the age and the integer values of a GLONASS
-///     record outside the range of `i32`, a negative or too large `svh`, and a time (of week or of
-///     day) of more than 1e9 s in absolute value (exactly 1e9 s is accepted, as in C). C casts a
-///     double that is out of range to `int`, which is undefined behavior (`src/rinex.c:1225-1245`,
-///     `:1348-1356`, `:1394`), stores a negative `svh` as it is, and replaces such a time by 0.0
-///     (`gpst2time`, `src/rtkcmn.c:1676`, and `bdt2time` for BeiDou, `src/rtkcmn.c:1736`). This
-///     reader does not clamp or wrap a value of the file. Only the values that a system uses are
-///     checked: for Galileo value 26 is a group delay and is not an integer.
+///     header), also for a value that is not used. RTKLIB-EX reads the longest numeric
+///     prefix, and 0.0 when there is none. That includes `inf`, `nan` and hexadecimal
+///     numbers, and a number that overflows gives infinity; this reader gives an error for
+///     all of these (it accepts finite decimal numbers only). For a time of clock that
+///     does not parse, RTKLIB-EX ends the record at once and reads the next line as the
+///     first line of a new record. A PRN of a RINEX 2 record that is not a number is the
+///     same case (0, and the record is dropped).
+///   - A value that does not fit its type gives [`Error::Record`]: `iode`, `iodc`, `week`,
+///     `code` and `flag` of a Kepler record, the channel, the age and the integer values
+///     of a GLONASS record outside the range of `i32`, a negative or too large `svh`, and
+///     a time (of week or of day) of more than 1e9 s in absolute value (exactly 1e9 s is
+///     accepted, as in RTKLIB-EX). RTKLIB-EX casts a double that is out of range to a
+///     32-bit integer, which is undefined behavior, stores a negative `svh` as it is, and
+///     replaces such a time by 0.0. This reader does not clamp or wrap a value of the file.
+///     Only the values that a system uses are checked: for Galileo value 26 is a group
+///     delay and is not an integer.
 ///   - A file that ends inside a record gives [`Error::Record`] with the line number of
-///     the first line of the record, also for a record that is read over. C drops that
-///     record without a message: `fgets` fails and `readrnxnavb` returns -1
-///     (`src/rinex.c:1479`), and `readrnxnav` ends the loop (`src/rinex.c:1544`).
+///     the first line of the record, also for a record that is read over. RTKLIB-EX drops
+///     that record without a message.
 ///   - A file without `END OF HEADER` or without `RINEX VERSION / TYPE` gives
-///     [`Error::Header`]. C ignores such a file: without `END OF HEADER` `readrnxh`
-///     returns 0 (`src/rinex.c:732`); with `END OF HEADER` but no version line it returns
-///     1 (`src/rinex.c:728`), and `readrnxfp` returns 0 for the blank file type
-///     (`src/rinex.c:1674-1675`).
+///     [`Error::Header`]. RTKLIB-EX ignores such a file.
 ///   - A value of a record that starts behind the end of its line is 0.0 (a blank value).
-///     C calls `str2num(p,0,19)` with `p` behind the end of the line (`src/rinex.c:1458`);
-///     with a start of 0 `str2num` skips the length check (`src/rtkcmn.c:1583`) and reads
-///     bytes that are not of this line. On lines 2 to 8 of a record these are the bytes
-///     that an earlier `fgets` left in the buffer. `buff` is a local array of
-///     `readrnxnavb` (`src/rinex.c:1406`), and every record starts a new call
-///     (`src/rinex.c:1544`), so on line 1 of a record the buffer is not set and the
-///     result is undefined. The same holds for the time of clock (`str2time`,
-///     `src/rinex.c:1447`) and the values 0 to 2 of a first line that is shorter than
-///     their columns. A value that starts exactly at the end of the line is not this
-///     case: C reads the line end and gets 0.0, as here. In the stored GPS file this
-///     concerns only the values 29 and 30, which no field uses.
-///   - A file with no record is an empty [`Navigation`]. C `readrnxnav` returns 0 for it
-///     (`src/rinex.c:1556`) and the caller reports that there is no data.
+///     RTKLIB-EX reads bytes that are not of this line: on lines 2 to 8 of a record these
+///     are the bytes that an earlier line left in its buffer, and on line 1 of a record
+///     the buffer is not set and the result is undefined. The same holds for the time of
+///     clock and the values 0 to 2 of a first line that is shorter than their columns. A
+///     value that starts exactly at the end of the line is not this case: RTKLIB-EX reads
+///     the line end and gets 0.0, as here. In the stored GPS file this concerns only the
+///     values 29 and 30, which no field uses.
+///   - A file with no record is an empty [`Navigation`]. RTKLIB-EX returns no data for it
+///     and its caller reports that there is no data.
 ///
-/// A valid file gives the same data as in C, except for KD-GL1, D9 (a valid RINEX 4 file
-/// is an error here, while C reads it with the RINEX 3 layout, `ver>=3.0`,
-/// `src/rinex.c:1421`) and D11.
+/// A valid file gives the same data as in RTKLIB-EX, except for KD-GL1, D9 (a valid RINEX
+/// 4 file is an error here, while RTKLIB-EX reads it with the RINEX 3 layout) and D11.
 ///
-/// A blank line between records is skipped, as in C: C reads the line with `fgets` into
-/// `buff` (the line end and then a NUL follow the blanks) and decodes the time of clock
-/// from `buff+3` (RINEX 2) or `buff+4` (RINEX 3, `src/rinex.c:1447`). When the line is
-/// long enough (2 columns in RINEX 2, 3 in RINEX 3) the text is empty or blank, the time
-/// does not parse and C goes on (`src/rinex.c:1447-1449`). For a shorter line (0 or 1
-/// columns in RINEX 2, up to 2 in RINEX 3) the start lies behind the NUL, in a buffer
-/// that is not set (`src/rinex.c:1406`), which is undefined.
+/// A blank line between records is skipped, as in RTKLIB-EX: it reads the line as the
+/// start of a record whose time of clock does not parse, and goes on. For a very short
+/// line (0 or 1 columns in RINEX 2, up to 2 in RINEX 3) the time of clock starts behind
+/// the end of the line, in a buffer that is not set, which is undefined.
 ///
 /// # Example
 ///
@@ -514,8 +462,7 @@ pub fn read_nav<R: BufRead>(reader: R) -> Result<Navigation, Error> {
     let mut glonass = Vec::new();
     let mut sbas = Vec::new();
     while let Some(first) = lines.next_line()? {
-        // C reads a blank line as the start of a record whose time of clock does not
-        // parse, and goes on (`src/rinex.c:1447-1449`).
+        // A blank line is skipped.
         if is_blank(&first.bytes) {
             continue;
         }
@@ -558,8 +505,7 @@ struct IonLines {
     beta: Option<[f64; ION_VALUES]>,
 }
 
-/// Reads the four values of an ionosphere line from `column`. C: `decode_navh`,
-/// `src/rinex.c:523`. A blank value is 0.0.
+/// Reads the four values of an ionosphere line from `column`. A blank value is 0.0.
 fn read_ion_values(line: &Line, column: usize) -> Result<[f64; ION_VALUES], Error> {
     let mut values = [0.0; ION_VALUES];
     for (index, value) in values.iter_mut().enumerate() {
@@ -574,9 +520,8 @@ fn read_ion_values(line: &Line, column: usize) -> Result<[f64; ION_VALUES], Erro
     Ok(values)
 }
 
-/// The system that C `readrnxh` gives for the system letter of a file of type `N`
-/// (`src/rinex.c:698-711`). `None` is `SYS_NONE`. A letter that C does not know leaves the
-/// first value of C, `SYS_GPS` (`src/rinex.c:665`).
+/// The system for the system letter of a file of type `N`. `None` is a file without a
+/// system (the letter `M`). A letter that is not known gives GPS.
 fn system_of_letter(letter: u8) -> Option<System> {
     match letter {
         b'R' => Some(System::Glonass),
@@ -590,9 +535,7 @@ fn system_of_letter(letter: u8) -> Option<System> {
     }
 }
 
-/// Reads the line `RINEX VERSION / TYPE`. C: `readrnxh`, `src/rinex.c:672-712` (the file
-/// type and the system) and `:720-727`, `readrnxfp`, `src/rinex.c:1667-1671` (the system
-/// of the other file types).
+/// Reads the line `RINEX VERSION / TYPE`: the file type, the system and the version.
 fn read_version_line(line: &Line) -> Result<Layout, Error> {
     let file_type = file_type_letter(&line.bytes);
     let system = match file_type {
@@ -615,8 +558,8 @@ fn read_version_line(line: &Line) -> Result<Layout, Error> {
     })
 }
 
-/// Reads the header up to `END OF HEADER`. C: `readrnxh`, `src/rinex.c:657`. Gives the
-/// layout of the file and the Klobuchar parameters.
+/// Reads the header up to `END OF HEADER`. Gives the layout of the file and the Klobuchar
+/// parameters.
 fn read_header<R: BufRead>(lines: &mut Lines<R>) -> Result<(Layout, Option<Klobuchar>), Error> {
     let mut ion = IonLines::default();
     let mut layout: Option<Layout> = None;
@@ -658,7 +601,7 @@ fn read_header<R: BufRead>(lines: &mut Lines<R>) -> Result<(Layout, Option<Klobu
                 }
             }
         } else if label_has(label, "END OF HEADER") {
-            // C: while the file type is blank, a line is ignored (`src/rinex.c:720`).
+            // While the file type is blank, a line is ignored.
             return Err(Error::Header {
                 line: line.number,
                 reason: "RINEX VERSION / TYPE is missing",
@@ -678,8 +621,7 @@ fn value_line(first: usize, index: usize) -> usize {
 }
 
 /// Reads the values of one line of a record: `count` values of 19 columns from
-/// `column`. A blank value is 0.0. C: `str2num(p,0,19)`, `src/rinex.c:1452` and
-/// `:1458`.
+/// `column`. A blank value is 0.0.
 fn read_line_values(
     line: &Line,
     column: usize,
@@ -698,9 +640,8 @@ fn read_line_values(
     Ok(())
 }
 
-/// The system that C gives to a RINEX 3 record whose satellite is not known: the letter
-/// `S` is SBAS, `R` GLONASS and any other letter GPS (the Kepler length). C:
-/// `src/rinex.c:1428`.
+/// The system that RTKLIB-EX gives to a RINEX 3 record whose satellite is not known: the
+/// letter `S` is SBAS, `R` GLONASS and any other letter GPS (the Kepler length).
 fn system_of_unknown_id(line: &Line) -> System {
     match line.bytes.first() {
         Some(b'S') => System::Sbas,
@@ -709,8 +650,8 @@ fn system_of_unknown_id(line: &Line) -> System {
     }
 }
 
-/// The satellite of a RINEX 2 record for the system of the file. C: `readrnxnavb`,
-/// `src/rinex.c:1433-1444`. The SBAS PRN is the PRN plus 100.
+/// The satellite of a RINEX 2 record for the system of the file. The SBAS PRN is the PRN
+/// plus 100.
 fn satellite_of_prn(system: Option<System>, prn: f64) -> Option<Satellite> {
     let prn = int_value(prn)?;
     let (system, prn) = match system {
@@ -722,8 +663,8 @@ fn satellite_of_prn(system: Option<System>, prn: f64) -> Option<Satellite> {
     Satellite::new(system, u8::try_from(prn).ok()?).ok()
 }
 
-/// The number of values of a record of the system. C: `readrnxnavb`,
-/// `src/rinex.c:1462-1476`. The number is 3 plus a whole number of lines of 4 values.
+/// The number of values of a record of the system. The number is 3 plus a whole number
+/// of lines of 4 values.
 fn record_values(version: f64, system: Option<System>) -> usize {
     match system {
         Some(System::Glonass) if version >= GLONASS_LONG_VERSION => GLONASS_LONG_VALUES,
@@ -733,8 +674,7 @@ fn record_values(version: f64, system: Option<System>) -> usize {
     }
 }
 
-/// Reads one record that starts at `first`. C: `readrnxnavb`, `src/rinex.c:1400`.
-/// Gives `None` for a record that is read over.
+/// Reads one record that starts at `first`. Gives `None` for a record that is read over.
 fn read_record<R: BufRead>(
     lines: &mut Lines<R>,
     first: &Line,
@@ -744,7 +684,7 @@ fn read_record<R: BufRead>(
         line: first.number,
         reason,
     };
-    // C: `ver>=3.0||sys==SYS_GAL||sys==SYS_QZS`, `src/rinex.c:1421`.
+    // A RINEX 3 record, and a Galileo or QZSS record of RINEX 2, starts with a satellite id.
     let has_id =
         layout.is_version_3() || matches!(layout.system, Some(System::Galileo | System::Qzss));
     let (satellite, system, column) = if has_id {
@@ -783,8 +723,7 @@ fn read_record<R: BufRead>(
         data: &values,
         first_line: first.number,
     };
-    // C: a record of a file without a system is read and not kept (`mask&sys`,
-    // `src/rinex.c:1473`).
+    // A record of a file without a system is read and not kept.
     match (system, satellite) {
         (Some(System::Glonass), Some(satellite)) if satellite.system() == System::Glonass => {
             decode_geph(layout.version, satellite, toc, &record)
@@ -798,8 +737,8 @@ fn read_record<R: BufRead>(
     }
 }
 
-/// The whole part of a value as `i32`, as the C cast `(int)`. `None` when the value
-/// does not fit (C: undefined behavior).
+/// The whole part of a value as `i32`. `None` when the value does not fit (RTKLIB-EX:
+/// undefined behavior).
 fn int_value(value: f64) -> Option<i32> {
     let whole = value.trunc();
     if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&whole) {
@@ -847,9 +786,8 @@ impl RecordValues<'_> {
     }
 }
 
-/// Makes the record of a Kepler satellite from its values. C: `decode_eph`,
-/// `src/rinex.c:1197`. Gives `None` for a satellite of another system
-/// (`src/rinex.c:1207-1210`).
+/// Makes the record of a Kepler satellite from its values. Gives `None` for a satellite
+/// of another system.
 fn decode_eph(
     satellite: Satellite,
     toc: Time,
@@ -865,9 +803,8 @@ fn decode_eph(
     let value = |index: usize| values.value(index);
     let week = values.int(WEEK)?;
     let beidou = system == System::BeiDou;
-    // C: `adjweek` moves the time to `toc` of the file. For BeiDou the time is already
-    // GPS time and `toc` is still BeiDou time (`src/rinex.c:1272` changes `eph->toc`, the
-    // argument `toc` keeps its value, `src/rinex.c:1279-1280`).
+    // The week adjustment moves the time to `toc` of the file. For BeiDou the time is
+    // already GPS time and `toc` is still BeiDou time.
     let time_of_week = |index: usize| {
         let time = if beidou {
             Time::from_bdt_week(week, value(index)).map(Time::bdt_to_gps)
@@ -945,8 +882,7 @@ fn decode_eph(
     Ok(Some(eph))
 }
 
-/// Makes the record of a GLONASS satellite from its values. C: `decode_geph`,
-/// `src/rinex.c:1307`.
+/// Makes the record of a GLONASS satellite from its values.
 fn decode_geph(
     version: f64,
     satellite: Satellite,
@@ -955,15 +891,14 @@ fn decode_geph(
 ) -> Result<GlonassEphemeris, Error> {
     let value = |index: usize| values.value(index);
     let (week, tow) = toc.to_gps_week();
-    // C: the time of clock rounded to 15 minutes, as UTC (`src/rinex.c:1325-1327`).
+    // The time of clock rounded to 15 minutes, as UTC.
     let rounded = Time::from_gps_week(
         week,
         ((tow + GLONASS_HALF_STEP) / GLONASS_STEP).floor() * GLONASS_STEP,
     )
     .map_err(|_| values.error(F0, "time of clock is out of range"))?;
     let day_of_week = (tow / SECS_PER_DAY).floor();
-    // C: a time of the day (RINEX 2) or a time of the week (RINEX 3) of the frame
-    // (`src/rinex.c:1331`).
+    // A time of the day (RINEX 2) or a time of the week (RINEX 3) of the frame.
     let time_of_day = if version <= LAST_VERSION {
         value(FRAME_TIME)
     } else {
@@ -974,7 +909,7 @@ fn decode_geph(
         .adjust_day(rounded);
     let mut svh = values.health(GLONASS_HEALTH)?;
     let mut channel = values.int(CHANNEL)?;
-    // Some receivers write a negative channel with 256 added (`src/rinex.c:1359`).
+    // Some receivers write a negative channel with 256 added.
     if channel > CHANNEL_WRAP_LIMIT {
         channel -= CHANNEL_WRAP;
     }
@@ -984,7 +919,8 @@ fn decode_geph(
         let delay = value(DTAUN);
         dtaun = (delay != GLONASS_UNKNOWN_DELAY).then_some(delay);
         sva = Some(values.int(ACCURACY)?);
-        // C: `svh |= ((int)data[18]) << 1`; a negative value is an error here.
+        // The extended health is shifted by 1 bit into `svh`; a negative value is an error
+        // here.
         svh |= u32::try_from(values.int(EXTENDED_HEALTH)?)
             .map_err(|_| values.error(EXTENDED_HEALTH, "satellite health is negative"))?
             << 1;
@@ -1008,16 +944,15 @@ fn decode_geph(
     })
 }
 
-/// Makes the record of an SBAS satellite from its values. C: `decode_seph`,
-/// `src/rinex.c:1367`. The caller gives only an SBAS satellite (C returns 0 for another one,
-/// `src/rinex.c:1375-1378`).
+/// Makes the record of an SBAS satellite from its values. The caller gives only an SBAS
+/// satellite.
 fn decode_seph(
     satellite: Satellite,
     toc: Time,
     values: &RecordValues,
 ) -> Result<SbasEphemeris, Error> {
     let (week, _) = toc.to_gps_week();
-    // C: `adjweek(gpst2time(week,data[2]),toc)`, `src/rinex.c:1384-1385`.
+    // The time of week of the frame, moved to `toc` by the week adjustment.
     let tof = Time::from_gps_week(week, values.value(FRAME_TIME))
         .map_err(|_| values.error(FRAME_TIME, "time of the frame is out of range"))?
         .adjust_week(toc);

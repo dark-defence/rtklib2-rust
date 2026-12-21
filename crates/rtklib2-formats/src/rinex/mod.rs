@@ -2,9 +2,9 @@
 
 //! RINEX readers with byte helpers, and observation and navigation writers (text).
 //!
-//! Column positions are the ones of the RINEX 2.11 and RINEX 3 documents. All reader helpers work on bytes, because a RINEX line can
-//! hold bytes that are not UTF-8 (for example in a `COMMENT` line), and a column
-//! position can cut a multi-byte character.
+//! Column positions are the ones of the RINEX 2.11 and RINEX 3 documents. All reader
+//! helpers work on bytes, because a RINEX line can hold bytes that are not UTF-8 (for
+//! example in a `COMMENT` line), and a column position can cut a multi-byte character.
 
 mod nav;
 mod obs;
