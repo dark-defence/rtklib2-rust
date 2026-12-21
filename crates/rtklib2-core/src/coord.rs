@@ -358,9 +358,8 @@ pub(crate) fn norm(a: &[f64]) -> f64 {
 /// On the polar axis (horizontal distance squared at most `1E-12`) the longitude is 0
 /// and the latitude is `PI/2` for `z > 0` and `-PI/2` otherwise. So the point
 /// `(0, 0, 0)` gives `[-PI/2, 0, -RE_WGS84]`; the positioning engine starts from this
-/// point.
-/// Input that is not finite gives a result that is not finite; the function does not
-/// panic and always ends.
+/// point. Input that is not finite gives a result that is not finite; the function does
+/// not panic and always ends.
 ///
 /// Known difference K6: the loop of RTKLIB-EX has no limit on the number of rounds;
 /// this function stops after 100 rounds. The result can differ from RTKLIB-EX only for
