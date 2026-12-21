@@ -155,6 +155,9 @@ impl RxmSfrb {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    // Source of the expected values: the layout and the rules of RTKLIB-EX (source,
+    // read), worked by hand, unless a test names another source. A test of a known
+    // difference names its label.
     use super::super::Frame;
     use super::*;
     use rtklib2_core::sat::System;

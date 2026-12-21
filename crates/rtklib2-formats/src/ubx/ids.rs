@@ -222,8 +222,9 @@ mod tests {
         assert_eq!(sat(5, 255), None);
     }
 
-    /// Table 2 has rows that the PRN ranges of the library do not have: R28-R32 and
-    /// B51-B63. The satellite numbering rejects them, so this function does too.
+    /// Table 2 has rows that the PRN ranges of RTKLIB-EX do not have: R28-R32 and
+    /// B51-B63. The satellite numbering of RTKLIB-EX rejects them, so this function does
+    /// too.
     #[test]
     fn table_2_rows_outside_the_c_ranges() {
         for sv_id in 28..=32 {
