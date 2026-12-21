@@ -1011,9 +1011,10 @@ fn lli_digit_of_the_phase_field() {
 }
 
 /// Value of 0 is 14 blanks; a nonzero value that fits F14.3 is written as it is, also
-/// from 1e9 to 9999999999.999; a negative value keeps its sign. Blank phase keeps its
-/// LLI digit. Source: RINEX 2.11 Table A2, RINEX 3.05 section 6.7 (F14.3, 14 columns);
-/// texts by hand.
+/// from 1e9 to 9999999999.999, and a negative one keeps its sign; a phase below -1e9 is
+/// written as its remainder by 1e9 with bit 0 of the LLI set. Blank phase keeps its LLI
+/// digit. Source: RINEX 2.11 Table A2, RINEX 3.05 section 6.7 (F14.3, 14 columns; clip
+/// by 10**9, bit 0 of LLI); texts by hand.
 #[test]
 fn value_forms_of_a_field() {
     let types = ["L1C"];

@@ -474,9 +474,9 @@ and stream server (9); NTRIP (5); Programs (5).
 - C does: C writes each observation value as the remainder of the value by 1e9. A value
   of 1e9 or more in size loses whole multiples of 1e9 with no loss of lock mark, also a
   positive value up to 9999999999.999 that fits the F14.3 field. A reader sees a jump
-  of 1e9 cycles with no mark where the value crosses a multiple of 1e9, and a value
-  within 0.0005 of a nonzero multiple of 1e9 prints `0.000` or `-0.000` and reads back
-  as missing.
+  of 1e9 cycles with no mark where the value crosses a multiple of 1e9, and a value at
+  a nonzero multiple of 1e9, or less than 0.0005 past it away from zero, prints `0.000`
+  or `-0.000` and reads back as missing.
 - rtklib2 does: A value that fits F14.3 (from -999999999.999 to 9999999999.999) is
   written as it is; one unit past a bound is written as the bound. A carrier phase
   below -1e9 or from 1e10 is written as its remainder by 1e9, from 0.001 to

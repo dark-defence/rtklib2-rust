@@ -221,7 +221,7 @@ const FIELD_MAX: f64 = 9_999_999_999.999;
 /// doc); from it up to [`FIELD_MIN`] the value is printed as [`FIELD_MIN`].
 const CLIP_LOW: f64 = -1e9;
 
-/// A value of this size or more overflows the field by more than one unit (KD-O10 of the
+/// A value of this size or more overflows the field by one unit or more (KD-O10 of the
 /// module doc); below it and above [`FIELD_MAX`] the value is printed as [`FIELD_MAX`].
 const CLIP_HIGH: f64 = 1e10;
 
@@ -1264,8 +1264,8 @@ mod tests {
         }
     }
 
-    /// KD-O9: a remainder that rounds below the most negative F14.3 value prints as
-    /// that value, 14 columns. Source: RINEX 3.05 section 6.7 and Table A3 (F14.3, a
+    /// KD-O9: a value from -1e9 to -999999999.9995 prints as the most negative F14.3
+    /// value, 14 columns. Source: RINEX 3.05 section 6.7 and Table A3 (F14.3, a
     /// phase value that overflows the field is clipped into the valid interval; the
     /// standard also asks for the loss of lock bit, which KD-O9 does not set); texts by
     /// hand from the F14.3 format.
