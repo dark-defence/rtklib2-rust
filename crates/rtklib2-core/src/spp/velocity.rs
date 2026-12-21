@@ -7,24 +7,23 @@ use crate::coord::{EcefPosition, ecef_to_geodetic, enu_rotation, norm, sum_produ
 use crate::math;
 use alloc::vec::Vec;
 
-/// Standard deviation of the Doppler measurement (Hz). C: `opt->err[4]`, 1.0 in
-/// `src/rtkcmn.c:214`, read by `estvel` in `src/pntpos.c:603`. The option `stats-errdoppler`
-/// is not ported, so the branch `err<=0.0` (`src/pntpos.c:584`) cannot run.
+/// Standard deviation of the Doppler measurement (Hz). Default of RTKLIB-EX. The option
+/// `stats-errdoppler` is not supported, so this value is fixed.
 pub(super) const DOPPLER_ERROR_HZ: f64 = 1.0;
 
 /// The velocity iteration has converged when the norm of the update is below this value
-/// (m/s). C: `1E-6`, `src/pntpos.c:619`.
+/// (m/s). RTKLIB-EX value.
 const VELOCITY_CONVERGENCE_LIMIT: f64 = 1e-6;
 
-/// Number of states of the velocity estimate: the velocity and the clock drift. C: `x[4]`,
-/// `src/pntpos.c:602`; fewer rows than this end the estimate (`src/pntpos.c:611`).
+/// Number of states of the velocity estimate: the velocity and the clock drift. Fewer rows
+/// than this end the estimate.
 const VELOCITY_STATES: usize = 4;
 
 /// The rows of one iteration of the velocity estimate: the design row and the residual of
 /// each record that counts, both divided by the standard deviation of the range rate.
 ///
-/// C: `resdop`, `src/pntpos.c:549-596`. `position` is `rr`, `enu` the matrix `E` of
-/// `xyz2enu` at `rr` (rows east, north, up) and `x` the velocity and the clock drift (m/s).
+/// `position` is the receiver position, `enu` the rotation matrix to the local frame at it
+/// (rows east, north, up) and `x` the velocity and the clock drift (m/s).
 fn range_rate_rows(
     sats: &[SatData],
     used: &[UsedRecord],
@@ -37,19 +36,17 @@ fn range_rate_rows(
         let Some(sat) = sats.get(record.record) else {
             continue;
         };
-        // C: `freq=sat2freq(obs[i].sat,obs[i].code[0],nav)`, `src/pntpos.c:563`.
         let freq = sat
             .observation
             .and_then(|(code, _)| carrier_frequency(sat, code));
         let (Some(doppler), Some(freq), Some(state)) = (sat.doppler, freq, &sat.state) else {
             continue;
         };
-        // C: `obs[i].D[0]==0.0||...||norm(rs+3+i*6,3)<=0.0`, `src/pntpos.c:565-567`.
+        // a record with no Doppler or no satellite velocity does not count
         if doppler == 0.0 || norm(&state.velocity) <= 0.0 {
             continue;
         }
-        // line of sight in ECEF: `a` (`src/pntpos.c:569-572`), `E'*a` (`matmul("TN",...)`,
-        // `src/pntpos.c:573`)
+        // line of sight in the local frame, then in ECEF
         let (az, el) = record.azel;
         let cosel = math::cos(el);
         let a = [math::sin(az) * cosel, math::cos(az) * cosel, math::sin(el)];
@@ -57,19 +54,19 @@ fn range_rate_rows(
         for (i, out) in e.iter_mut().enumerate() {
             *out = sum_products(enu.iter().zip(&a).map(|(row, a)| row[i] * a));
         }
-        // satellite velocity relative to the receiver (`src/pntpos.c:576-578`)
+        // satellite velocity relative to the receiver
         let sv = &state.velocity;
         let vs = [sv[0] - x[0], sv[1] - x[1], sv[2] - x[2]];
-        // range rate with the Earth rotation correction (`src/pntpos.c:580-581`)
+        // range rate with the Earth rotation correction
         let sp = state.position.as_array();
         let rate = vs[0] * e[0]
             + vs[1] * e[1]
             + vs[2] * e[2]
             + OMGE / CLIGHT
                 * (sv[1] * position[0] + sp[1] * x[0] - sv[0] * position[1] - sp[0] * x[1]);
-        // `sig=(err<=0.0)?1.0:err*CLIGHT/freq`, `src/pntpos.c:584`
+        // standard deviation of the range rate (m/s)
         let sig = DOPPLER_ERROR_HZ * CLIGHT / freq;
-        // range rate residual (`src/pntpos.c:587`) and design row (`src/pntpos.c:590-592`)
+        // range rate residual and design row
         let v = (-doppler * CLIGHT / freq - (rate + x[3] - CLIGHT * state.clock_drift)) / sig;
         let h = e.iter().map(|e| -e / sig).chain([1.0 / sig]).collect();
         rows.push((h, v));
@@ -79,10 +76,9 @@ fn range_rate_rows(
 
 /// The receiver velocity and clock drift from the Doppler of the used records.
 ///
-/// C: `estvel`, `src/pntpos.c:598-630`. `position` is the position of the solution (C:
-/// `sol->rr`), `used` the used records of the solution with their look angles. `None` where C
-/// leaves the velocity unset: fewer than 4 rows (`src/pntpos.c:611`), a failed least squares
-/// (`src/pntpos.c:615`), no convergence in `MAX_ITERATIONS` iterations (`src/pntpos.c:608`).
+/// `position` is the position of the solution, `used` the used records of the solution with
+/// their look angles. `None` where RTKLIB-EX leaves the velocity unset: fewer than 4 rows, a
+/// failed least squares, no convergence in `MAX_ITERATIONS` iterations.
 pub(super) fn estimate_velocity(
     position: &EcefPosition,
     sats: &[SatData],
@@ -103,8 +99,6 @@ pub(super) fn estimate_velocity(
             let n = VELOCITY_STATES;
             return Some(Velocity {
                 ecef: [x[0], x[1], x[2]],
-                // C: `qv` from `Q[0]`, `Q[5]`, `Q[10]`, `Q[1]`, `Q[6]`, `Q[2]`,
-                // `src/pntpos.c:622-627`.
                 covariance: [
                     [q[0], q[n], q[2 * n]],
                     [q[n], q[n + 1], q[2 * n + 1]],

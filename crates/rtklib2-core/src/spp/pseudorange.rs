@@ -14,69 +14,62 @@ use crate::time::Time;
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// Standard deviation of the Saastamoinen model error (m). C: `ERR_SAAS`,
-/// `src/pntpos.c:43`.
+/// Standard deviation of the Saastamoinen model error (m). RTKLIB-EX value.
 const ERR_SAAS: f64 = 0.3;
 
-/// Error factor of the broadcast ionosphere model. C: `ERR_BRDCI`, `src/pntpos.c:44`.
+/// Error factor of the broadcast ionosphere model. RTKLIB-EX value.
 const ERR_BRDCI: f64 = 0.5;
 
-/// Standard deviation of the code bias (m). C: `ERR_CBIAS`, `src/pntpos.c:45`.
+/// Standard deviation of the code bias (m). RTKLIB-EX value.
 const ERR_CBIAS: f64 = 0.3;
 
-/// Relative humidity of the Saastamoinen model. C: `REL_HUMI`, `src/pntpos.c:46`.
+/// Relative humidity of the Saastamoinen model. RTKLIB-EX value.
 const REL_HUMI: f64 = 0.7;
 
-/// Offset in the denominator of the troposphere variance. C: `0.1`,
-/// `src/pntpos.c:263`.
+/// Offset in the denominator of the troposphere variance. RTKLIB-EX value.
 const TROP_VAR_SIN_OFFSET: f64 = 0.1;
 
-/// Smallest elevation for the measurement error: 5 degrees. C: `MIN_EL`,
-/// `src/pntpos.c:47`.
+/// Smallest elevation for the measurement error: 5 degrees. RTKLIB-EX value.
 const MIN_ELEVATION_DEG: f64 = 5.0;
 
 /// Largest variance of a broadcast ephemeris that is used (m2): 300 m squared.
-/// C: `MAX_VAR_EPH`, `src/rtkcmn.c:165`.
+/// RTKLIB-EX value.
 const MAX_VAR_EPH: f64 = 300.0 * 300.0;
 
-/// Constant term of the pseudorange error (m). C: `prcopt_default.err[1]`,
-/// `src/rtkcmn.c:215`.
+/// Constant term of the pseudorange error (m). Default of RTKLIB-EX.
 const ERR_BASE: f64 = 0.003;
 
-/// Elevation term of the pseudorange error (m). C: `prcopt_default.err[2]`,
-/// `src/rtkcmn.c:215`.
+/// Elevation term of the pseudorange error (m). Default of RTKLIB-EX.
 const ERR_ELEVATION: f64 = 0.003;
 
-/// Code error ratio. C: `prcopt_default.eratio[0]`, `src/rtkcmn.c:214`.
+/// Code error ratio. Default of RTKLIB-EX.
 const CODE_ERROR_RATIO: f64 = 300.0;
 
-/// Error factor of GPS. C: `EFACT_GPS`, `src/rtklib.h:121`.
+/// Error factor of GPS. RTKLIB-EX value.
 const ERROR_FACTOR_GPS: f64 = 1.0;
 
-/// Error factor of Galileo. C: `EFACT_GAL`, `src/rtklib.h:123`; the RTK `varerr` has the case
-/// (`src/rtkpos.c:421`). The SPP `varerr` has no Galileo case and takes `EFACT_GPS` in its
-/// default case (`src/pntpos.c:62`); the two values are equal (1.0).
+/// Error factor of Galileo. The single point variance of RTKLIB-EX has no Galileo case and
+/// takes the factor of GPS; the two values are equal (1.0). RTKLIB-EX value.
 const ERROR_FACTOR_GALILEO: f64 = 1.0;
 
-/// Error factor of GLONASS. C: `EFACT_GLO`, `src/rtklib.h:122`.
+/// Error factor of GLONASS. RTKLIB-EX value.
 const ERROR_FACTOR_GLONASS: f64 = 1.5;
 
-/// Error factor of SBAS. C: `EFACT_SBS`, `src/rtklib.h:127`.
+/// Error factor of SBAS. RTKLIB-EX value.
 const ERROR_FACTOR_SBAS: f64 = 3.0;
 
-/// Error factor of BeiDou. C: `EFACT_CMP`, `src/rtklib.h:125`.
+/// Error factor of BeiDou. RTKLIB-EX value.
 const ERROR_FACTOR_BEIDOU: f64 = 1.0;
 
-/// Error factor of QZSS. C: `EFACT_QZS`, `src/rtklib.h:124`.
+/// Error factor of QZSS. RTKLIB-EX value.
 const ERROR_FACTOR_QZSS: f64 = 1.0;
 
-/// Error factor of NavIC. C: `EFACT_IRN`, `src/rtklib.h:126`.
+/// Error factor of NavIC. RTKLIB-EX value.
 const ERROR_FACTOR_NAVIC: f64 = 1.5;
 
-/// The error factor of a system, the one table of the SPP and the RTK variance. C: the cases
-/// of `varerr`, `src/pntpos.c:55-63` and `src/rtkpos.c:418-427`, with the values of
-/// `src/rtklib.h:121-127`. C `pntpos` has no Galileo case and takes `EFACT_GPS`
-/// (`src/pntpos.c:62`); `EFACT_GAL` has the same value, so one table serves both.
+/// The error factor of a system, the one table of the SPP and the RTK variance. The single
+/// point variance of RTKLIB-EX has no Galileo case and takes the factor of GPS; both have
+/// the same value, so one table serves both.
 pub(crate) fn error_factor(system: System) -> f64 {
     match system {
         System::Gps => ERROR_FACTOR_GPS,
@@ -89,25 +82,22 @@ pub(crate) fn error_factor(system: System) -> f64 {
     }
 }
 
-/// The health bits of QZSS that are kept: `svh&=0xFE` masks bit 0 (the LEX health). C:
-/// `src/rtkcmn.c:542`.
+/// The health bits of QZSS that are kept: the mask drops bit 0 (the LEX health).
+/// RTKLIB-EX value.
 const QZSS_HEALTH_MASK: u32 = 0xFE;
 
-/// Health bits of GLONASS that make a satellite unhealthy at once. C: `svh & 9`,
-/// `src/rtkcmn.c:544`.
+/// Health bits of GLONASS that make a satellite unhealthy at once. RTKLIB-EX value.
 const GLONASS_UNHEALTHY_BITS: u32 = 9;
 
-/// Health bits of GLONASS that are compared with [`GLONASS_BAD_VALUE`]. C: `svh & 6`,
-/// `src/rtkcmn.c:544`.
+/// Health bits of GLONASS that are compared with [`GLONASS_BAD_VALUE`]. RTKLIB-EX value.
 const GLONASS_VALUE_BITS: u32 = 6;
 
-/// The value of [`GLONASS_VALUE_BITS`] that makes a GLONASS satellite unhealthy. C:
-/// `(svh & 6) == 4`, `src/rtkcmn.c:544`.
+/// The value of [`GLONASS_VALUE_BITS`] that makes a GLONASS satellite unhealthy.
+/// RTKLIB-EX value.
 const GLONASS_BAD_VALUE: u32 = 4;
 
 /// The clock group of a system: 0 for GPS and SBAS, 1 GLONASS, 2 Galileo, 3 BeiDou, 4 NavIC,
-/// 5 QZSS. C: the chain of `if` that writes `mask`, `src/pntpos.c:344-351`; the group of the
-/// last `else` is 0. The order is the one of [`OFFSET_SYSTEMS`] (one owner).
+/// 5 QZSS. The order is the one of [`OFFSET_SYSTEMS`] (one owner).
 fn clock_group(system: System) -> usize {
     OFFSET_SYSTEMS
         .iter()
@@ -117,10 +107,9 @@ fn clock_group(system: System) -> usize {
 
 /// Variance of the pseudorange error from the elevation (m2).
 ///
-/// C: `varerr`, `src/pntpos.c:51-76`, with the default options. An elevation
-/// below 5 degrees counts as 5 degrees. Note `/sin(el)`: C does not divide by the
-/// square of the sine (`src/pntpos.c:66`). The error factor depends on the system
-/// (`src/pntpos.c:55-63`, see [`error_factor`]); Galileo takes the default case, the factor of GPS.
+/// With the default options. An elevation below 5 degrees counts as 5 degrees. As in RTKLIB-EX,
+/// the elevation term is divided by the sine, not by the square of the sine. The error
+/// factor depends on the system, see [`error_factor`].
 pub(super) fn pseudorange_variance(elevation: f64, system: System) -> f64 {
     let fact = error_factor(system);
     let min_el = MIN_ELEVATION_DEG.to_radians();
@@ -135,13 +124,13 @@ pub(super) fn pseudorange_variance(elevation: f64, system: System) -> f64 {
 
 /// Tests if the satellite is excluded by its health or the variance of its ephemeris.
 ///
-/// C: `satexclude`, `src/rtkcmn.c:531`, without the system test (540) and without the lists
-/// of the options. The caller chooses the systems: SPP uses only the records of
+/// There is no system test and no list of excluded satellites. The caller chooses the
+/// systems: SPP uses only the records of
 /// [`SppOptions::systems`](crate::spp::SppOptions::systems); the RTK engine drops the
-/// records outside `RtkOptions::systems` before the residuals (C `src/postpos.c:457-460`).
-/// QZSS ignores the bit 0 of the health (542). GLONASS is unhealthy when
-/// `(svh & 9) != 0 || (svh & 6) == 4` (543-547); every other system when the health is not 0
-/// (548-551). A variance above 300^2 excludes (552).
+/// records outside `RtkOptions::systems` before the residuals. QZSS ignores the bit 0 of
+/// the health. GLONASS is unhealthy when bit 0 or bit 3 of the health is set, or bit 2 is
+/// set with bit 1 clear; every other system when the health is not 0. A variance above
+/// 300^2 excludes.
 pub(crate) fn is_excluded(system: System, state: &SatState) -> bool {
     let mut svh = state.health;
     if system == System::Qzss {
@@ -157,21 +146,19 @@ pub(crate) fn is_excluded(system: System, state: &SatState) -> bool {
 
 /// The first frequency pseudorange (m) with the group delay of the satellite.
 ///
-/// C: `prange` without the iono-free option, `src/pntpos.c:161-190`. `p1` is the
-/// pseudorange and `code` the code of the slot 0 (`code[0]`). A group delay of a variant
-/// that does not fit the system gives no correction.
+/// The iono-free option is not used. `p1` is the pseudorange and `code` the code of the
+/// first slot. A group delay of a variant that does not fit the system gives no correction.
 ///
-/// * GPS and QZSS: `P1-b1` with the TGD (164-166).
+/// * GPS and QZSS: `P1-b1` with the TGD.
 /// * GLONASS: `P1-b1/(gamma-1.0)` with `b1` the negative `dtaun` times the speed of light
-///   (the group delay of `gettgd`, 82-87) and `gamma` the square of `FREQ1_GLO/FREQ2_GLO`
-///   (168-171); no `dtaun` counts as 0 (the record has no value).
-/// * Galileo: `P1-b1` with the BGD E5b/E1 (173-176), because `rnx2rtkp` never selects
-///   F/NAV (`getseleph` is 0).
-/// * BeiDou: `P1-b1` with TGD1 for the code `L2I` (179). For another code C takes `tgd[2]`
-///   (`L1P`, 180) or `tgd[2]+tgd[4]` (181), which the navigation records of this crate do
-///   not have, so there is no correction (the codes `L2Q` and `L2X` of RINEX 3 get none).
-/// * NavIC: `P1-gamma*b1` with `gamma` the square of `FREQs/FREQL5` (184-187).
-/// * SBAS: `P1` (190).
+///   (the group delay) and `gamma` the square of `FREQ1_GLO/FREQ2_GLO`; no `dtaun` counts as
+///   0 (the record has no value).
+/// * Galileo: `P1-b1` with the BGD E5b/E1, because `rnx2rtkp` never selects F/NAV.
+/// * BeiDou: `P1-b1` with TGD1 for the code `L2I`. For another code RTKLIB-EX takes other
+///   group delays, which the navigation records of this crate do not have, so there is no
+///   correction (the codes `L2Q` and `L2X` of RINEX 3 get none).
+/// * NavIC: `P1-gamma*b1` with `gamma` the square of `FREQS/FREQL5`.
+/// * SBAS: `P1`.
 pub(super) fn corrected_pseudorange(
     system: System,
     code: Code,
@@ -221,18 +208,16 @@ pub(super) fn rescode(
 
 /// The rows of one iteration and the look angles of the used satellites.
 ///
-/// C: `rescode`, `src/pntpos.c:277-369`. `x` is the state (the position and the clock
-/// values in m, as `x` in C). `time` is the observation time. In the iteration 0 the
-/// atmosphere terms and their variances are 0 (C: `iter>0`, `src/pntpos.c:313`). The
-/// constraint rows of C (`src/pntpos.c:362-367`) are not built: they only fix the states
-/// of groups without a used satellite.
+/// `x` is the state (the position and the clock values in m). `time` is the observation
+/// time. In the iteration 0 the atmosphere terms and their variances are 0. The constraint
+/// rows of RTKLIB-EX are not built: they only fix the states of groups without a used
+/// satellite.
 ///
-/// It also gives the look angles of every record that reached `satazel` in this pass
-/// (C: `azel`, set at `src/pntpos.c:311`, also for a record below the mask and for one that
-/// a later test skips). `looks` has one place for each record, or is empty when the caller
-/// does not want them. C clears the entry of each record that its loop reaches
-/// (`src/pntpos.c:294`); here every place starts as `None` (C: 0), and the second record
-/// of a side-by-side pair of one satellite is not reached (`:300-305`) and stays `None`.
+/// It also gives the look angles of every record that reached the elevation step in this
+/// pass, also for a record below the mask and for one that a later test skips. `looks` has
+/// one place for each record, or is empty when the caller does not want them. Every place
+/// starts as `None`, and the second record of a side-by-side pair of one satellite is not
+/// reached and stays `None`.
 pub(super) fn rescode_with_looks(
     iteration: usize,
     sats: &[SatData],
@@ -252,7 +237,7 @@ pub(super) fn rescode_with_looks(
     while i < sats.len() {
         let sat = &sats[i];
         // Reject duplicated observation data: when the next record has the same
-        // satellite, both are skipped (C: `i++` and the loop `i++`, `src/pntpos.c:300`).
+        // satellite, both are skipped.
         if sats
             .get(i + 1)
             .is_some_and(|next| next.satellite == sat.satellite)
@@ -285,8 +270,8 @@ pub(super) fn rescode_with_looks(
         }
         let (mut dion, mut dtrp, mut vion, mut vtrp) = (0.0, 0.0, 0.0, 0.0);
         if iteration > 0 {
-            // ionospheric correction, `ionocorr` with the broadcast model of GPS for every
-            // system (`src/pntpos.c:231-234`), scaled to the frequency of the code
+            // ionospheric correction with the broadcast model of GPS for every system,
+            // scaled to the frequency of the code
             dion = klobuchar_delay(time, klobuchar, &pos, az, el);
             vion = sqr(dion * ERR_BRDCI);
             let Some(freq) = sat
@@ -297,11 +282,11 @@ pub(super) fn rescode_with_looks(
             };
             dion *= sqr(FREQL1 / freq);
             vion *= sqr(sqr(FREQL1 / freq));
-            // tropospheric correction, `tropcorr` (`src/pntpos.c:261-264`)
+            // tropospheric correction
             dtrp = saastamoinen_delay(&pos, el, REL_HUMI);
             vtrp = sqr(ERR_SAAS / (math::sin(el) + TROP_VAR_SIN_OFFSET));
         }
-        // pseudorange with the group delay (C: `prange`, `src/pntpos.c:110-191`)
+        // pseudorange with the group delay
         let Some((code, pr)) = sat.observation else {
             continue;
         };
@@ -314,7 +299,7 @@ pub(super) fn rescode_with_looks(
         }
         let vmeas = sqr(ERR_CBIAS);
         let mut v = p - (r + dtr - CLIGHT * state.clock_bias + dion + dtrp);
-        // design matrix and time system offset (C: `src/pntpos.c:340-350`)
+        // design matrix and time system offset
         let mut h = [0.0; NX];
         for (out, e) in h.iter_mut().zip(e.as_array()) {
             *out = -e;
