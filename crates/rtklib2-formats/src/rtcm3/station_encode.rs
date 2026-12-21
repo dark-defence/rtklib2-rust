@@ -433,8 +433,13 @@ mod tests {
         }
     }
 
-    /// Message 1230 = 0x4CE, id 0: 4C E0 00, then the flag, 3 zero bits and the mask 1111
-    /// in byte 3, then 4 times 16 bits.
+    /// Message 1230 = 0x4CE, id 0: 4C E0 00, then the flag, 3 zero bits and the mask
+    /// 1111 in byte 3, then 4 times 16 bits. The new encoder writes the flag 0 and the 4
+    /// biases 0: known difference KD-RW4 of the documentation of `Rtcm3Encoder`, where
+    /// RTKLIB-EX writes what the memory holds. The bias 1e300 is written as -32768
+    /// (bytes 0x80 0x00): known difference KD-RW3 of the same documentation, where the
+    /// cast of RTKLIB-EX is undefined. Expected values follow the rule of rtklib2 for
+    /// those two cases.
     #[test]
     fn message_1230_has_the_c_layout() {
         let mut encoder = Rtcm3Encoder::new();

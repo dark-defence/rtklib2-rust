@@ -301,9 +301,11 @@ mod tests {
 
     use super::*;
 
-    /// Bounded visibility keeps the CRC rewind and the unread tail separate. Source of
-    /// the expected values: the comment of `Rtcm3Reader::next_frame_through` (a function
-    /// of the crate, not of the public API).
+    /// Bounded visibility keeps the CRC rewind and the unread tail separate. The frame
+    /// that is found inside the frame with the bad CRC is the recovery of the known
+    /// difference KD-RC1 of the documentation of `Rtcm3Reader`. Source of the expected
+    /// values: the comment of `Rtcm3Reader::next_frame_through` (a function of the
+    /// crate, not of the public API).
     #[test]
     fn bounded_visibility_keeps_crc_rewind_and_unread_tail_separate() {
         let first = Rtcm3Frame::from_payload(&[0x3f, 0x50]).unwrap().to_bytes();
@@ -350,7 +352,8 @@ mod tests {
     }
 
     /// `from_payload` writes the length at bits 14 to 23: the second byte keeps the 6
-    /// reserved bits 0 and the 2 high bits of the length.
+    /// reserved bits 0 and the 2 high bits of the length. Source of the expected values:
+    /// the frame layout of RTCM 3, worked out by hand.
     #[test]
     fn from_payload_writes_header_and_number() {
         // 19 bytes: 0000 0000 | 0001 0011 in the 10 bits after the 6 reserved bits.
@@ -367,7 +370,9 @@ mod tests {
         assert_eq!(frame.buff()[..HEADER_LEN], [0xD3, 0x01, 0x02]);
     }
 
-    /// 0, 1 and 1024 bytes give an error with number 0; 2 bytes are the shortest payload.
+    /// 0, 1 and 1024 bytes give an error with number 0; 2 bytes are the shortest
+    /// payload. Source of the expected values: the documentation of
+    /// `Rtcm3Frame::from_payload`.
     #[test]
     fn from_payload_rejects_a_payload_of_wrong_size() {
         for payload in [vec![], vec![0x3E], payload_of(1024)] {
@@ -494,7 +499,11 @@ mod tests {
     }
 
     /// Skipped + returned + held bytes are the pushed bytes, and the split of the stream
-    /// does not change the frames.
+    /// does not change the frames. The keep-alive frame gives 1 short frame (known
+    /// difference KD-RC2 of the documentation of `Rtcm3Reader`), and the false start
+    /// `D3 00 13 01` gives 1 bad CRC while the good frame inside it is found (known
+    /// difference KD-RC1 of the same documentation); expected values follow rtklib2's
+    /// rule for those two cases.
     #[test]
     fn stats_add_up_and_split_does_not_matter() {
         let mut bytes = b"junk".to_vec();

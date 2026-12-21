@@ -379,7 +379,11 @@ mod tests {
         assert_eq!(code_flags([None; 2], false), [0, 0]);
     }
 
-    /// Strict bands and casts toward zero.
+    /// Strict bands and casts toward zero. An elapsed time above `i32::MAX` or below
+    /// `i32::MIN` gives `None` (a lock time that cannot be written, so the message is
+    /// an error): known difference KD-RW10 of the documentation of `Rtcm3Encoder`,
+    /// where the cast of RTKLIB-EX is undefined. Expected values follow the rule of
+    /// rtklib2 for those two cases only.
     #[test]
     fn lock_bands_fractional_truncation_and_cast_domain() {
         for (seconds, expected) in [
@@ -474,10 +478,11 @@ mod tests {
     }
 
     /// The GLO P0 guard does not require code; phases/difference do. CNR casts run
-    /// only for requested fields. A signal whose values are NaN or infinite is
-    /// missing (known difference KD-RW10 of the documentation of `Rtcm3Encoder`);
-    /// RTKLIB-EX casts such a value, with an undefined result. Expected values follow
-    /// the rule of rtklib2 for that part.
+    /// only for requested fields. Known difference KD-RW10 of the documentation of
+    /// `Rtcm3Encoder`, where the casts of RTKLIB-EX are undefined: the message 1002
+    /// with a signal to noise ratio of 1e10 (outside the 32-bit integer) is an error,
+    /// and a signal whose values are NaN or infinite is missing. Expected values
+    /// follow the rule of rtklib2 for those two cases only.
     #[test]
     fn missing_code_glonass_range_and_unused_fields() {
         let slot = Slot {

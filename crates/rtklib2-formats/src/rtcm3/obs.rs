@@ -301,6 +301,9 @@ mod tests {
     use super::*;
     use rtklib2_core::time::CalendarFields;
 
+    /// The channel getter of the byte decoder gives -7 to 24 (the 5-bit field less 7).
+    /// Source of the expected values: the documentation of
+    /// `Rtcm3Decoder::glonass_channel`.
     #[test]
     fn raw_channel_getter_keeps_the_legacy_field_range() {
         // Five bits less 7: -7 through 24.
@@ -349,7 +352,9 @@ mod tests {
         assert_eq!(decoder.obsindex(time(), all[0]), Some(0));
     }
 
-    /// A value of 0 is `None`, and a slot with no code is left out.
+    /// A value of 0 is `None`, and a slot with no code is left out. Source of the expected
+    /// values: the comment of `Rtcm3Decoder::obs_epoch` (a function of the crate, not of
+    /// the public API).
     #[test]
     fn epoch_leaves_out_zero_values_and_empty_slots() {
         let mut decoder = Rtcm3Decoder::new();
@@ -373,7 +378,8 @@ mod tests {
 
     /// The channel table keeps the first channel; it holds the channel + 8, so channel -7
     /// is 1 and 0 is "none". Slots 0 and 33 (outside the table), a channel below -7 and a
-    /// satellite that is not GLONASS give no value.
+    /// satellite that is not GLONASS give no value. Source of the expected values: the
+    /// documentation of `Rtcm3Decoder::glonass_channel`.
     #[test]
     fn glonass_channel_keeps_the_first_value() {
         let mut decoder = Rtcm3Decoder::new();
