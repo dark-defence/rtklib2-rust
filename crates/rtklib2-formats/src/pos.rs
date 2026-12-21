@@ -29,8 +29,8 @@
 //! # Values that C prints differently
 //!
 //! - A value that is NaN: the writer prints `NaN`; C prints it in lower case
-//!   (`nan`, or `-nan` on some systems). A standard deviation on the diagonal is never NaN: it is 0.0
-//!   for a NaN. The three signed roots and the other values can be NaN.
+//!   (`nan`, or `-nan` on some systems). A standard deviation on the diagonal is never
+//!   NaN: it is 0.0 for a NaN. The three signed roots and the other values can be NaN.
 //! - A value that is infinite: both print `inf` or `-inf`.
 //! - A value that is wider than its column: both print all digits and the line gets
 //!   longer; nothing is cut and no value is clamped. C writes into a buffer of fixed
