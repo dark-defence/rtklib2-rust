@@ -356,7 +356,8 @@ fn gps(prn: u8) -> Satellite {
 }
 
 /// `satellites()` gives the state `Ionosphere` of a satellite as `Some`; a state
-/// set to 0.0 with `set_zero` and a track without the state give `None`.
+/// set to 0.0 with `set_zero` and a track without the state give `None`. Source: RTKLIB-EX
+/// source, read.
 #[test]
 fn satellites_gives_the_ionosphere_state() {
     let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
@@ -373,10 +374,11 @@ fn satellites_gives_the_ionosphere_state() {
     assert_eq!(values, [Some(0.00390625), None, None]);
 }
 
-/// `satellites()`: the order of the satellites, the angles as `Some` only when known,
+/// `satellites()`: each field is the one that RTKLIB-EX prints in the `$SAT` line of its
+/// solution status: the order of the satellites, the angles as `Some` only when known,
 /// the slip bits `slip & (LLI_SLIP|LLI_HALFC)`, `None` for a zero SNR, a zero bias and a
 /// zero bias variance, and a bias of 0 (`set_zero`) that keeps its variance (`bias` `None`,
-/// `bias_variance` `Some`).
+/// `bias_variance` `Some`). Source: RTKLIB-EX source, read.
 #[test]
 fn satellites_maps_each_track_as_c_prints_it() {
     let mut rtk = Rtk::new(RtkOptions {
@@ -436,7 +438,7 @@ fn satellites_maps_each_track_as_c_prints_it() {
 
 /// With the ionosphere-free combination each satellite has one `FrequencyStatus`, the
 /// one of slot 0 with the bias state of slot 0 (in m); without it each satellite has
-/// one for every used frequency.
+/// one for every used frequency. Source: RTKLIB-EX source, read.
 #[test]
 fn satellites_has_one_frequency_with_the_ionosphere_free_combination() {
     for (ionosphere, count) in [(RtkIonosphere::IonoFree, 1), (RtkIonosphere::Off, 2)] {
@@ -509,7 +511,8 @@ fn states_view_keeps_raw_position_bits() {
 }
 
 /// The troposphere of a receiver is `Some([x0, x1, x2])` when its zenith wet delay
-/// state is held, and `None` otherwise; a gradient that is not held is 0.0.
+/// state is held, and `None` otherwise; a gradient that is not held is 0.0. Source:
+/// RTKLIB-EX source, read.
 #[test]
 fn states_view_gives_the_troposphere_states() {
     let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
