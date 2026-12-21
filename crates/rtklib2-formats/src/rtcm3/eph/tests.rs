@@ -85,8 +85,9 @@ fn fields_1019(prn: i64, iode: i64) -> Vec<(usize, i64)> {
 /// week 2000 with the time of the decoder. `week`, `toe` and `toc` follow the known
 /// difference KD-RE1 of the module documentation of `crate::rtcm3::eph`: the week is
 /// completed from the time of the decoder, where RTKLIB-EX takes the clock of the
-/// computer; with a clock of today RTKLIB-EX gives the same values. The other expected
-/// values are the raw integers times the scale constants of RTKLIB-EX (source, read).
+/// computer; with a computer clock from 2018-04-29 to 2037-12-12 RTKLIB-EX gives the
+/// same values. The other expected values are the raw integers times the scale constants
+/// of RTKLIB-EX (source, read).
 #[test]
 fn decodes_1019_with_the_c_scales() {
     let mut decoder = decoder();
@@ -217,7 +218,8 @@ fn short_frame_and_missing_time_are_errors() {
 /// of 1019 is completed from the time of the decoder, not from the clock of the
 /// computer. The week moves by one when `toe` is more than half a week from the time:
 /// the time of the decoder is just after the week start, `toe` is at the end of the week
-/// before it.
+/// before it. With a computer clock from 2018-04-29 to 2037-12-12 RTKLIB-EX gives the
+/// same values.
 #[test]
 fn week_of_1019_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -289,8 +291,8 @@ fn fields_1044(prn: i64, iode: i64, iodc: i64) -> Vec<(usize, i64)> {
 /// the fit of 4 h for the fit flag 1. `week`, `toe` and `toc` follow the known
 /// difference KD-RE3 of the module documentation of `crate::rtcm3::eph`: the week is
 /// completed from the time of the decoder, where RTKLIB-EX takes the clock of the
-/// computer; with a clock of today RTKLIB-EX gives the same values. The other expected
-/// values follow the field scales of RTKLIB-EX.
+/// computer; with a computer clock from 2018-04-29 to 2037-12-12 RTKLIB-EX gives the
+/// same values. The other expected values follow the field scales of RTKLIB-EX.
 #[test]
 fn decodes_1044_with_the_c_scales() {
     let mut decoder = decoder();
@@ -361,7 +363,8 @@ fn unchanged_1044_compares_iode_and_iodc() {
 /// of 1044 moves as the one of 1019, from the time of the decoder: the time of the
 /// decoder is GPS week 2000, 1000 s, and `toes` 37000 * 16 = 592000 s of week 2000 is
 /// half a week or more after it, so the week is 1999. `toc` is 37001 * 16 = 592016 s.
-/// Both 16-bit fields have the top bit set and no sign.
+/// Both 16-bit fields have the top bit set and no sign. With a computer clock from
+/// 2018-04-29 to 2037-12-12 RTKLIB-EX gives the same values.
 #[test]
 fn week_of_1044_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
@@ -616,8 +619,8 @@ fn fields_1042(prn: i64, iode_seed: i64, iodc: i64) -> Vec<(usize, i64)> {
 /// (the 5 bits of AODE are skipped, the IODC is the AODC). `week`, `toe` and `toc`
 /// follow the known difference KD-RE2 of the module documentation of
 /// `crate::rtcm3::eph`: the week is completed from the time of the decoder, where
-/// RTKLIB-EX takes the clock of the computer; with a clock of today RTKLIB-EX gives the
-/// same values.
+/// RTKLIB-EX takes the clock of the computer; with a computer clock before 2096-11-11
+/// RTKLIB-EX gives the same values.
 #[test]
 fn decodes_1042_with_the_c_scales() {
     let mut decoder = decoder();
@@ -760,7 +763,8 @@ fn changed_toe_of_1042_gives_a_new_record() {
 /// of the decoder is GPS week 2000, 1014 s, which is BeiDou week 644, 1000 s, and `toes`
 /// 70000 * 8 = 560000 s of BeiDou week 644 is half a week or more after it, so the week
 /// is 643 and `toe` is GPS week 1999, 560014 s. `toc` 70002 * 8 = 560016 s is GPS time
-/// of week 560030 s. Both 17-bit fields have the top bit set and no sign.
+/// of week 560030 s. Both 17-bit fields have the top bit set and no sign. With a
+/// computer clock before 2096-11-11 RTKLIB-EX gives the same values.
 #[test]
 fn week_of_1042_follows_the_time() {
     let mut decoder = Rtcm3Decoder::new();
