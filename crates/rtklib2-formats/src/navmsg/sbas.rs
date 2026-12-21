@@ -228,8 +228,8 @@ impl SbasNav {
     /// previous one. A message of week 0, of another type (the corrections are not decoded
     /// here) or of a PRN with no satellite gives `None`. A hand-built message with a time
     /// of week far outside a week: the sum `tow + t` saturates where RTKLIB-EX overflows
-    /// its `int`, and a time of week above 1E9 in size gives `None` here, where RTKLIB-EX
-    /// sets the time to 0 and keeps a record at the start of the week.
+    /// its 32-bit signed integer, and a time of week above 1E9 in size gives `None` here,
+    /// where RTKLIB-EX sets the time to 0 and keeps a record at the start of the week.
     pub fn push(&mut self, message: &SbasMessage) -> Option<SbasEphemeris> {
         if message.week == 0 || message.message_type() != TYPE_GEO_NAV {
             return None;

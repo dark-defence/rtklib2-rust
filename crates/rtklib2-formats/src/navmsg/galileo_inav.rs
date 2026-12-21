@@ -31,10 +31,10 @@
 //! buffer.
 //!
 //! The words of the buffer that no page replaced stay in it. This is the memory of earlier
-//! messages, and the decoder keeps it as RTKLIB-EX does: a record can take the word 6, and
-//! the words 1 to 4, from an older time and from the other signal. The test of the IODnav
-//! covers only the words 1 to 4. The word 6 is needed once: a record starts only when the
-//! type field of the slot of the word 6 is 6.
+//! messages, and the decoder keeps it: a record can take the word 6, and the words 1 to 4,
+//! from an older time and from the other signal. The test of the IODnav covers only the
+//! words 1 to 4. The word 6 is needed once: a record starts only when the type field of the
+//! slot of the word 6 is 6.
 //!
 //! # Sources of the layout
 //!
@@ -471,8 +471,8 @@ impl GalileoInav {
         {
             return None;
         }
-        // The CRC: both copies as RTKLIB-EX does them, the second one overwrites the bits 118
-        // to 123 of the first one.
+        // The CRC: both copies go into the buffer; the second one overwrites the bits 118 to
+        // 123 of the first one.
         let mut crc_buff = [0_u8; CRC_BUFFER_BYTES];
         for index in 0..CRC_EVEN_BYTES {
             let byte = get_bitu(&page, index * BYTE_BITS, BYTE_BITS)?;

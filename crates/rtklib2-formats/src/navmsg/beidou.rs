@@ -741,7 +741,7 @@ impl BeidouNav {
     ///   of the satellite.
     ///
     /// The rows that no subframe replaced stay in the buffer. This is the memory of earlier
-    /// messages, and the decoder keeps it as RTKLIB-EX does.
+    /// messages, and the decoder keeps it.
     pub fn push(
         &mut self,
         satellite: Satellite,

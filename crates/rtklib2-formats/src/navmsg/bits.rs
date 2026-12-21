@@ -13,8 +13,9 @@
 //! `BitWriter`.
 //!
 //! Known difference from RTKLIB-EX: its functions read and write outside the buffer when
-//! the position is too large and take `int` arguments; these functions give `None`
-//! when the field is not completely inside the buffer or is wider than 32 bits.
+//! the position is too large and take 32-bit signed integer arguments; these functions
+//! give `None` when the field is not completely inside the buffer or is wider than 32
+//! bits.
 
 /// Widest field in bits.
 pub(crate) const MAX_FIELD_BITS: usize = 32;
