@@ -1709,7 +1709,7 @@ fn phase_below_field_edge_is_clipped_and_later_fields_stay() {
                 3,
                 vec![signal(
                     Code::L1C,
-                    [21000000.123, -999_999_999.9996, -1234.567, 45.25],
+                    [21000000.123, -999999999.9996, -1234.567, 45.25],
                     1,
                 )],
             )],

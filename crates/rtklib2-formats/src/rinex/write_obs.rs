@@ -1224,7 +1224,7 @@ mod tests {
     /// hand from the F14.3 format.
     #[test]
     fn value_below_field_edge_prints_as_edge() {
-        for value in [-999_999_999.9995, -999_999_999.9999, -1_999_999_999.9996] {
+        for value in [-999999999.9995, -999999999.9999, -1999999999.9996] {
             let mut text = String::new();
             write_field(&mut text, Some(value), None).unwrap();
             assert_eq!(text, "-999999999.999  ", "value {value}");
@@ -1235,11 +1235,11 @@ mod tests {
     #[test]
     fn value_next_to_field_edge_keeps_text() {
         let rows = [
-            (-999_999_999.9994, "-999999999.999"),
+            (-999999999.9994, "-999999999.999"),
             (-999_999_999.999, "-999999999.999"),
             (-999_999_999.998, "-999999999.998"),
             (-1e9, "        -0.000"),
-            (999_999_999.9996, "1000000000.000"),
+            (999999999.9996, "1000000000.000"),
             (f64::NAN, "           NaN"),
         ];
         for (value, expected) in rows {
@@ -1253,7 +1253,7 @@ mod tests {
     #[test]
     fn clipped_value_keeps_flag_digit() {
         let mut text = String::new();
-        write_field(&mut text, Some(-999_999_999.9996), Some(1)).unwrap();
+        write_field(&mut text, Some(-999999999.9996), Some(1)).unwrap();
         assert_eq!(text, "-999999999.9991 ");
         assert_eq!(text.len(), 16);
     }
