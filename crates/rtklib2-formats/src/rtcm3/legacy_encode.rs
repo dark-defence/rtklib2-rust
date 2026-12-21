@@ -203,7 +203,10 @@ fn values(
             )?;
         }
         if message.extended {
-            fields.cnr[slot] = rounded(number, signal.snr / legacy::CNR_STEP)?;
+            // A value above the field is written as its largest value, one below zero
+            // as 0 (`KD-RW13` of `Rtcm3Encoder`).
+            fields.cnr[slot] =
+                rounded(number, signal.snr / legacy::CNR_STEP)?.clamp(0, legacy::CNR_MAX);
         }
     }
     if message.dual

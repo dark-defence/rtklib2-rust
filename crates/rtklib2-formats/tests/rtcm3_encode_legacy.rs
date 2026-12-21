@@ -845,7 +845,11 @@ fn exact_source_slots_ignore_selection_band_and_raw_fallback() {
     final_claim.satellites[0].signals[0].pseudorange = Some(0.001);
     control.set_observations(final_claim).unwrap();
     let fields = legacy_fields(&control.encode(1004, false).unwrap());
-    assert_eq!(fields.records[0].cnr, Some(0), "LS CNR low 8 bits wrap 256");
+    assert_eq!(
+        fields.records[0].cnr,
+        Some(255),
+        "LS CNR above the field is the largest value (KD-RW13)"
+    );
     // C fmod gives -1700 cycles. Rounded raw phase=-646998; setbits sets sign bit:
     // ((-646998 | 524288) & 1048575) - 1048576 = -122710 (rtkcmn.c:878-882).
     assert_eq!(
@@ -1306,4 +1310,66 @@ fn testglo_reencoding_has_only_explained_field_changes() {
     println!(
         "LT compared {compared} original satellite records; explained field changes {changes:?}"
     );
+}
+
+/// Signal strength field of 1002, 1004, 1010 and 1012 is 8 bit with a step of 0.25
+/// dB-Hz, as the decoders of this crate and RTKLIB-EX read it; 0 means not computed. The
+/// values are exact in `f32`; each expected field is worked out by hand: 63.875 / 0.25
+/// rounds to 255.5 -> 256, one above the largest field value.
+#[test]
+fn signal_strength_edges_write_field_limits() {
+    for (snr, expected) in [
+        (63.75, 255),
+        (63.875, 255),
+        (64.0, 255),
+        (64.25, 255),
+        (127.5, 255),
+        (-0.125, 0),
+        (-0.25, 0),
+        (42.125, 169),
+    ] {
+        for (system, number) in [(System::Gps, 1004), (System::Glonass, 1012)] {
+            let mut epoch = rule_epoch(1000.0);
+            let satellite = convbin::satellite(system, 1);
+            epoch.satellites[0].satellite = satellite;
+            for signal in &mut epoch.satellites[0].signals {
+                signal.snr = Some(snr);
+            }
+            let mut encoder = encoder(611);
+            if system == System::Glonass {
+                encoder.set_glonass_channel(satellite, 0).unwrap();
+            }
+            encoder.set_observations(epoch).unwrap();
+            let fields = legacy_fields(&encoder.encode(number, false).unwrap());
+            assert_eq!(
+                (
+                    fields.records[0].cnr,
+                    fields.records[0].l2.as_ref().unwrap().cnr
+                ),
+                (Some(expected), Some(expected)),
+                "LS CNR fields {number} for {snr} dB-Hz (KD-RW13)"
+            );
+        }
+    }
+}
+
+/// A strength of 64 dB-Hz is written as the largest value, so the decoder reads 63.75
+/// dB-Hz, not 0 (not computed).
+#[test]
+fn signal_strength_above_field_reads_back_as_largest_value() {
+    let mut epoch = rule_epoch(1000.0);
+    epoch.satellites[0].signals[0].snr = Some(64.0);
+    let mut encoder = encoder(611);
+    encoder.set_observations(epoch).unwrap();
+    let frame = encoder.encode(1004, false).unwrap();
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(Time::from_gps_week(2400, 1000.0).unwrap());
+    match decoder.decode_frame(&frame).unwrap() {
+        Rtcm3Output::Epoch(epoch) => assert_eq!(
+            epoch.satellites[0].signals[0].snr,
+            Some(63.75),
+            "LS readback of 64 dB-Hz"
+        ),
+        _ => panic!("LS expected an epoch"),
+    }
 }
