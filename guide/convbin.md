@@ -35,30 +35,33 @@ an error.
 
 ## Outputs
 
-The program writes up to nine files. If you name no output file, it uses the input name
-with these endings: `.obs`, `.nav`, `.gnav`, `.hnav`, `.qnav`, `.lnav`, `.cnav`, `.inav`
-and `.sbs`. A file with no record is removed at the end.
+The program writes up to nine files. With a RINEX 3 version (the default), the
+navigation records of all systems go to the `-n` file. The files `-g`, `-h`, `-q`, `-l`,
+`-b` and `-i` are RINEX 2 files. If you name no output file and give no `-c`, the
+program uses the input name with the endings `.obs`, `.nav` and `.sbs`, and for a RINEX
+2 version also `.gnav`, `.hnav`, `.qnav`, `.lnav`, `.cnav` and `.inav`. If you name an
+output file and give no `-c`, only the named files are written. A file with no record
+is removed at the end.
 
 | Option | Output |
 | --- | --- |
 | `-o file` | RINEX observation file |
-| `-n file` | RINEX navigation file |
-| `-g file` | RINEX GLONASS navigation file |
-| `-h file` | RINEX HNAV file |
-| `-q file` | RINEX QNAV file |
-| `-l file` | RINEX LNAV file |
-| `-b file` | RINEX CNAV file |
-| `-i file` | RINEX INAV file |
+| `-n file` | RINEX navigation file (GPS in RINEX 2, all systems in RINEX 3) |
+| `-g file` | RINEX 2 GLONASS navigation file |
+| `-h file` | RINEX 2 SBAS navigation file |
+| `-q file` | RINEX 2 QZSS navigation file |
+| `-l file` | RINEX 2 Galileo navigation file (from 2.12) |
+| `-b file` | RINEX 2 BeiDou navigation file |
+| `-i file` | RINEX 2 NavIC navigation file |
 | `-s file` | SBAS message file |
 
 Use `-d dir` for the output folder (the folder of the input by default). Use `-c staid`
 to name the files by the RINEX name convention with that station id.
 
 RINEX versions: use `-v` with 2.10, 2.11, 2.12, 3.00, 3.01, 3.02, 3.03, 3.04 or 3.05.
-The default is 3.04. Another number is an option error. What the writer produces depends
-on the constellation and the file kind: a RINEX 2 navigation file holds GPS, GLONASS and
-SBAS records, and Galileo records from 2.12, while its QZSS, BeiDou and NavIC navigation
-files stay empty.
+The default is 3.04. Another number is an option error. RINEX 2 has one
+navigation file for each system: GPS, GLONASS, SBAS, and Galileo from 2.12. Its QZSS,
+BeiDou and NavIC files stay empty.
 
 Other useful options:
 
@@ -76,8 +79,9 @@ Pass 1 scans the inputs and collects the values for the headers. Pass 2 writes t
 observation file, the navigation files, the SBAS message log and the time marks. For
 this reason the headers are written once, with the final values.
 
-- SBAS: the program writes SBAS type 9 broadcast messages. It decodes no SBAS correction
-  message.
+- SBAS: the SBAS message log gets every SBAS message that passes the time screen. Only
+  type 9 messages give SBAS records in the navigation file. No correction message is
+  decoded.
 - UBX time marks: a TIM-TM2 time mark becomes an event record in the observation file.
   With `-sortsats` the mark of the last TIM-TM2 message stays in the record.
 - `-halfc` applies the half-cycle correction. A signal that the receiver sent with no
@@ -113,8 +117,11 @@ the MSM7 rate. `-RT_INP` is refused.
 
 ## File rules
 
-- A wildcard keeps every match. Matches are sorted by bytes on every system. Entries
-  that are not regular files are skipped. A file name that is not UTF-8 is an error.
+- A wildcard keeps every match, and all matches are the inputs of one conversion with
+  one set of output files. The default output names come from the pattern with each `*`
+  replaced by `0`. Matching ignores ASCII case and skips names that start with a dot.
+  Matches are sorted by bytes on every system. Entries that are not regular files are
+  skipped. A file name that is not UTF-8 is an error.
 - Before any data is written, the program checks that no output is the same file as an
   input or as another output. The check also sees case and Unicode aliases on file
   systems that have them. A conflict ends the run with exit code 1, and no existing file
@@ -138,8 +145,9 @@ rtklib2 convbin -r ubx -y S -d out 'logs/*.ubx'
 ```
 
 The first line converts one log into `rover.obs`, `rover.nav` and the other files that
-hold records, with Doppler and SNR. The second names three outputs. The third converts
-all matching logs, excludes SBAS satellites and writes into the folder `out`.
+hold records, with Doppler and SNR. The second names three outputs. The third reads
+all matching logs as one input, excludes SBAS satellites and writes one set of files
+into the folder `out`: `out/0.obs`, `out/0.nav` and `out/0.sbs` when they hold records.
 
 ## Limits
 
