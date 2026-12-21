@@ -352,7 +352,7 @@ const C_UNIT_TEST_START: &str = "t_";
 const C_SOURCE_END: &str = ".c";
 
 /// Last letters of a C source file or header file.
-const C_FILE_LETTERS: [u8; 2] = [b'c', b'h'];
+const C_FILE_LETTERS: &[u8] = b"ch";
 
 /// Words that start a quoted C name (sub-pattern d).
 const C_WORDS: [&str; 3] = ["C", "RTKLIB", "RTKLIB-EX"];
@@ -472,8 +472,7 @@ fn c_path(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     (start..run_end)
         .filter(|&k| line[k] == b'.' && line.get(k + 1).is_some_and(|b| C_FILE_LETTERS.contains(b)))
         .map(|k| k + 2)
-        .filter(|&end| edge_after(line, end))
-        .last()
+        .rfind(|&end| edge_after(line, end))
 }
 
 /// Sub-pattern b: the name of a C file of the port map, or the header file, or the name
