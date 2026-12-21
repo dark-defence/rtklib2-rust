@@ -337,9 +337,9 @@ fn utest9_format() {
     assert_eq!(cal(ep2).format(7), "2006/02/28 23:59:59.9999995");
 }
 
-/// Difference from RTKLIB-EX, see the documentation of `Time::from_calendar`:
-/// RTKLIB-EX returns time 0 for these inputs; here they are an error. Expected values
-/// follow the rule of rtklib2.
+/// Known difference K18 of the module documentation of `rtklib2_core::time`: RTKLIB-EX
+/// returns time 0 for these inputs; here they are an error. Expected values follow the
+/// rule of rtklib2.
 #[test]
 fn calendar_out_of_range_is_error() {
     let bad =
@@ -364,9 +364,9 @@ fn calendar_out_of_range_is_error() {
     );
 }
 
-/// Difference from RTKLIB-EX, see the documentation of `Time::from_calendar`: a field
-/// that does not fit `i32` gives an error, not a clamped time (RTKLIB-EX casts every
-/// field to a 32-bit integer). Expected values follow the rule of rtklib2.
+/// Known difference K18 of the module documentation of `rtklib2_core::time`: a field that
+/// does not fit `i32` gives an error, not a clamped time (RTKLIB-EX casts every field to a
+/// 32-bit integer). Expected values follow the rule of rtklib2.
 #[test]
 fn calendar_field_beyond_int_is_error() {
     let two31 = 2_147_483_648.0;
@@ -472,9 +472,9 @@ fn calendar_output_can_fail_checked_construction() {
     assert!((epoch + f64::NAN).to_calendar().second().is_nan());
 }
 
-/// Difference from RTKLIB-EX, see the documentation of `Time::from_gps_week`: RTKLIB-EX
-/// sets the seconds to 0 for |tow| > 1E9; here it is an error. Expected values follow
-/// the rule of rtklib2.
+/// Known difference K18 of the module documentation of `rtklib2_core::time`: RTKLIB-EX
+/// sets the seconds to 0 for |tow| > 1E9; here it is an error. Expected values follow the
+/// rule of rtklib2.
 #[test]
 fn gps_week_tow_out_of_range_is_error() {
     assert_eq!(Time::from_gps_week(0, 2e9), Err(Error::InvalidTime));
@@ -1138,9 +1138,9 @@ fn bdt_to_gps_agrees_with_leap_table() {
     assert_eq!(bdt.gps_to_bdt().bdt_to_gps(), bdt);
 }
 
-/// Difference from RTKLIB-EX, see the documentation of `Time::from_bdt_week`: RTKLIB-EX
-/// sets the seconds to 0 for |sow| > 1E9; here it is an error. Expected values follow
-/// the rule of rtklib2.
+/// Known difference K18 of the module documentation of `rtklib2_core::time`: RTKLIB-EX
+/// sets the seconds to 0 for |sow| > 1E9; here it is an error. Expected values follow the
+/// rule of rtklib2.
 #[test]
 fn bdt_week_sow_out_of_range_is_error() {
     assert_eq!(Time::from_bdt_week(0, 2e9), Err(Error::InvalidTime));

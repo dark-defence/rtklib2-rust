@@ -165,6 +165,24 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: Only a time before the start of its time system differs. No receiver time lies
   there.
 
+### K18
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_core::time` (file `crates/rtklib2-core/src/time.rs`).
+- C place: `src/rtkcmn.c`: function `epoch2time`, lines 1624-1626, 1630-1632; function
+  `gpst2time`, lines 1676-1678; function `bdt2time`, lines 1736-1738.
+- C does: `epoch2time` gives time 0 for a year outside 1970-2099 or a month outside 1-12,
+  and casts the calendar fields to `int`. `gpst2time` and `bdt2time` set the time of
+  week to 0 when it is below -1E9 or above 1E9 and cast it to `int`. A value that does
+  not fit `int`, and a NaN, has no defined result in C. For a negative time of week with
+  a fraction C truncates the whole seconds and keeps a negative fraction.
+- rtklib2 does: `Time::from_calendar`, `Time::from_gps_week` and `Time::from_bdt_week`
+  return `Error::InvalidTime` for these inputs and never clamp. For a negative time of
+  week with a fraction they round the whole seconds down.
+- Effect: A valid input gives the same time. For a negative time of week with a fraction
+  the time is the same up to the rounding of the fraction. The case of an input outside
+  the ranges is not measured on real data.
+
 ## Navigation data
 
 ### K10
