@@ -550,7 +550,7 @@ mod tests {
     }
 
     /// The week of the largest `i32` rolls over without overflow (C overflows a 32-bit
-    /// integer there, which is undefined). Source: the module documentation of this
+    /// integer there, which is undefined; known difference K12). Source: the module documentation of this
     /// file; not a stored result.
     #[test]
     fn the_rollover_at_the_largest_week_does_not_overflow() {

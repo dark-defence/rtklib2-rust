@@ -41,7 +41,7 @@
 //!   it needs no time.
 //! * Every other frame is ignored.
 //!
-//! # Known differences from RTKLIB-EX
+//! # Known differences from C
 //!
 //! RTKLIB-EX syncs on the frame start, reads the frame and decodes it; [`FrameReader`]
 //! does this work on bytes, with rejected-frame search difference KD-UF1 of
@@ -367,6 +367,10 @@ mod tests {
     use crate::navmsg::gps_lnav::tests::sample_words;
     use rtklib2_core::signal::Code;
 
+    // Source of the expected values: the rules of RTKLIB-EX (read) and of the module
+    // documentation, unless a test names another source. A test of a known difference
+    // names its label and takes its values from the rule of this crate.
+
     /// iTOW of the made-up RXM-RAW messages: 345600500 ms.
     const RAW_ITOW_MS: u32 = 345_600_500;
     /// Week of the made-up RXM-RAW messages.
@@ -508,7 +512,8 @@ mod tests {
     }
 
     /// The choice of the code goes to the RXM-RAWX decoder: GPS `sigId` 3 is `2L` with
-    /// `Multicode` (the default) and `2X` with `Combined`.
+    /// `Multicode` (the default) and `2X` with `Combined`. Source: the `-MULTICODE` rule of
+    /// RTKLIB-EX, read (module documentation of `rawx`).
     #[test]
     fn code_choice_reaches_the_rawx_decoder() {
         let mut gps_l2l = meas(0, 5);
@@ -675,6 +680,7 @@ mod tests {
     }
 
     /// By hand: the SBAS time of week is the time plus 0.025 s, cut to whole seconds.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn a_set_time_decodes_an_early_sbas_message_at_once() {
         let frame = Frame::new(
@@ -694,6 +700,8 @@ mod tests {
     }
 
     /// A message that waits keeps the time of the first epoch, whatever `set_time` gives.
+    /// Known difference KD-UD1 of the module documentation: RTKLIB-EX decodes at once with
+    /// its own time; the expected values follow the waiting rule of this crate.
     #[test]
     fn a_set_time_leaves_waiting_messages_waiting() {
         let frame = Frame::new(
@@ -725,7 +733,9 @@ mod tests {
     }
 
     /// An SBAS RXM-SFRB frame whose CRC does not match, before the first epoch, waits as
-    /// well. At the first epoch it gives no event and counts in `bad_messages`.
+    /// well. At the first epoch it gives no event and counts in `bad_messages`. Known
+    /// difference KD-UD1 of the module documentation: the expected values follow the
+    /// waiting rule of this crate.
     #[test]
     fn waiting_sbas_rxm_sfrb_with_a_bad_crc_is_counted_at_the_epoch() {
         let mut bad = SBAS_FRAME_WORDS;
@@ -808,7 +818,8 @@ mod tests {
     }
 
     /// A valid NAV time ends the wait: the events equal those of a decoder that got the
-    /// same time from `set_time`.
+    /// same time from `set_time`. Known difference KD-UD1 of the module documentation:
+    /// the expected values follow the waiting rule of this crate.
     #[test]
     fn nav_time_ends_the_wait() {
         let time = Time::from_gps_week(1481, 107_964_999.0 * 1e-3).unwrap();
@@ -839,7 +850,8 @@ mod tests {
     }
 
     /// Flags without both validity bits set no time: the SBAS frame
-    /// still waits and comes out with the next epoch.
+    /// still waits and comes out with the next epoch. Known difference KD-UD1 of the module
+    /// documentation: the expected values follow the waiting rule of this crate.
     #[test]
     fn nav_time_not_valid_changes_nothing() {
         let mut decoder = UbxDecoder::new();
@@ -880,6 +892,7 @@ mod tests {
 
     /// A TIM-TM2 frame (flags 0x4C: new falling edge, time valid; week 1481, towMsF
     /// 107966000 ms) gives one time mark at once, before any epoch, and sets no time.
+    /// Source: RTKLIB-EX source, read (module documentation of `tim`).
     #[test]
     fn a_time_mark_comes_at_once_and_sets_no_time() {
         let mut bytes = vec![0_u8; 28];

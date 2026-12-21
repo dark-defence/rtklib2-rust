@@ -224,6 +224,8 @@ fn message_decoder_example_values_are_exact() {
 
 // ---- Length errors ----
 
+/// Source: the documented behaviour of this crate (the layout of 3.17.6 of UBX-22008968
+/// R01 gives the lengths).
 #[test]
 fn length_errors_are_ubx_errors() {
     let full = payload(&rawx(1, vec![meas(GPS, 1), meas(GPS, 2)]));
@@ -268,6 +270,7 @@ fn length_errors_are_ubx_errors() {
     assert!(Rawx::from_payload(&big).is_err());
 }
 
+/// Source: the documented behaviour of this crate: no payload makes the decoder panic.
 #[test]
 fn no_payload_panics() {
     // Every byte value at the numMeas place and every length up to 140 bytes.
@@ -415,21 +418,21 @@ fn glonass_channel_is_set_for_a_signal_that_is_dropped() {
 
 #[test]
 fn plain_measurement_gives_every_value() {
-    // Lines 444-446, 456-457 (valid), 534-541, GPS L1 C/A (sigId 0, version 1).
+    // A valid measurement of GPS L1 C/A (sigId 0, version 1).
     let s = one(1, meas(GPS, 4)).unwrap();
     assert_eq!(s.code, Code::L1C);
     assert_eq!(s.pseudorange, Some(21_000_000.5));
     assert_eq!(s.phase, Some(110_000_000.25));
     assert_eq!(s.doppler, Some(-1500.5));
     assert_eq!(s.snr, Some(42.0));
-    // lockt 5000 ms > 0, not below the old 0, halfc 0 = old 0, cpstd 2 < 15: no
-    // slip; half cycle valid: LLI 0.
+    // Lock time 5000 ms is above 0 and not below the old 0, the half-cycle bit equals the
+    // old 0 and the cpStdev index 2 is below 15: no slip; half cycle valid: LLI 0.
     assert_eq!(s.lli, 0);
 }
 
 #[test]
 fn pseudorange_is_invalid_when_pr_valid_is_clear() {
-    // Line 456: !(tstat&1) gives P=0.0.
+    // A measurement whose pseudorange valid bit is clear has no pseudorange.
     let mut m = meas(GPS, 1);
     m.pr_valid = false;
     let s = one(1, m).unwrap();
@@ -439,7 +442,8 @@ fn pseudorange_is_invalid_when_pr_valid_is_clear() {
 
 #[test]
 fn phase_is_invalid_for_each_of_the_three_reasons() {
-    // Line 457: !(tstat&2) || L==-0.5 || cpstd>cpstd_valid gives L=0.0.
+    // The phase is not there when the carrier phase valid bit is clear, when the phase is
+    // exactly -0.5 cycles, or when the cpStdev index is above the limit.
     let mut a = meas(GPS, 1);
     a.cp_valid = false;
     assert_eq!(one(1, a).unwrap().phase, None);
@@ -460,7 +464,7 @@ fn phase_is_invalid_for_each_of_the_three_reasons() {
 
 #[test]
 fn gen8_and_gen9_limits() {
-    // Lines 420-423 and 458. Gen 8 (the start): limit 5.
+    // Generation 8 (the start): the limit of the cpStdev index is 5.
     let mut d = RawxDecoder::new();
     for (std, valid) in [(4u8, true), (5, true), (6, false), (14, false)] {
         let mut m = meas(GPS, 1);
@@ -483,8 +487,8 @@ fn gen8_and_gen9_limits() {
 
 #[test]
 fn gen9_flag_is_set_by_a_dropped_measurement() {
-    // Line 458 is before the system check (460), so a measurement of an unknown
-    // system with sigId 2 sets the flag.
+    // The flag is set before the system is checked, so a measurement of an unknown
+    // system with sigId 2 sets it.
     let mut d = RawxDecoder::new();
     let mut m = meas(4, 1); // IMES, no system
     m.sig_id = 2;
@@ -492,7 +496,7 @@ fn gen9_flag_is_set_by_a_dropped_measurement() {
     let mut m = meas(GPS, 1);
     m.cp_std_index = 6;
     assert!(next(&mut d, m).phase.is_some());
-    // sigId 1 does not set it (the test is sigid>1).
+    // sigId 1 does not set it (only a sigId above 1 does).
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.sig_id = 1;
@@ -504,7 +508,8 @@ fn gen9_flag_is_set_by_a_dropped_measurement() {
 
 #[test]
 fn unknown_systems_and_satellites_are_dropped() {
-    // Lines 460-463 (ubx_sys gives 0 for gnssId 4 IMES, 8, 255) and 465-471.
+    // gnssId 4 (IMES), 8 and 255 have no system; a satellite outside the PRN range of its
+    // system is dropped too.
     let measurements = vec![
         meas(4, 1),
         meas(8, 1),
@@ -523,7 +528,7 @@ fn unknown_systems_and_satellites_are_dropped() {
 
 #[test]
 fn qzss_prn_is_sv_id_plus_192() {
-    // Line 464.
+    // The PRN of QZSS is svId + 192.
     let epoch = RawxDecoder::new()
         .decode(&rawx(1, vec![meas(QZSS, 1), meas(QZSS, 10)]))
         .unwrap();
@@ -539,7 +544,7 @@ fn qzss_prn_is_sv_id_plus_192() {
 
 #[test]
 fn glonass_channel_is_freq_id_minus_7_and_set_once() {
-    // Lines 472-474: set when 0 (not set), frqid-7+8.
+    // The channel is stored when the satellite has none yet.
     let mut d = RawxDecoder::new();
     let r8 = sat(System::Glonass, 8);
     let r9 = sat(System::Glonass, 9);
@@ -573,13 +578,13 @@ fn glonass_channel_is_freq_id_minus_7_and_set_once() {
 
 #[test]
 fn beidou_geo_phase_gets_half_a_cycle() {
-    // Lines 495-497: prn<=5 || prn>=59, and only for a valid phase (L!=0.0).
+    // PRN 5 or below, or 59 or above, and only for a valid phase (a phase that is there).
     for (prn, shifted) in [(1u8, true), (5, true), (6, false), (30, false), (50, false)] {
         let s = one(1, meas(BEIDOU, prn)).unwrap();
         let expected = 110_000_000.25 + if shifted { 0.5 } else { 0.0 };
         assert_eq!(s.phase, Some(expected), "C{prn}");
     }
-    // An invalid phase stays invalid (L!=0.0 is false).
+    // An invalid phase stays invalid.
     let mut m = meas(BEIDOU, 2);
     m.cp_valid = false;
     assert_eq!(one(1, m).unwrap().phase, None);
@@ -642,7 +647,7 @@ fn lock_time_state_is_kept_for_each_signal() {
 
 #[test]
 fn slip_on_half_cycle_subtracted_change() {
-    // Lines 504, 513-514 and 511. The old bit starts at 0.
+    // A change of the half-cycle subtracted bit is a slip. The old bit starts at 0.
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.half_cycle_subtracted = true; // 0 -> 1: change
@@ -686,7 +691,7 @@ fn slip_on_cp_std_of_15_and_carry_to_the_next_valid_phase() {
 
 #[test]
 fn cp_std_of_14_is_no_slip() {
-    // Line 505 uses >= 15.
+    // A cpStdev index of 15 or more is a slip; 14 is not.
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.sig_id = 3; // Gen 9 from the next message
@@ -701,7 +706,7 @@ fn cp_std_of_14_is_no_slip() {
 
 #[test]
 fn lli_halfc_when_the_half_cycle_is_not_valid() {
-    // Line 509: !halfv && L!=0.0.
+    // The half cycle is not valid and the phase is there.
     let mut m = meas(GPS, 1);
     m.half_cycle_valid = false;
     assert_eq!(one(1, m.clone()).unwrap().lli, LLI_HALFC);
@@ -722,7 +727,7 @@ fn lli_halfa_when_the_half_cycle_is_subtracted() {
 
 #[test]
 fn lli_halfa_is_set_even_when_the_phase_is_invalid() {
-    // Line 511 has no test of L.
+    // The half-cycle added flag does not depend on the phase.
     let mut m = meas(GPS, 1);
     m.half_cycle_subtracted = true;
     m.cp_valid = false;
@@ -732,7 +737,8 @@ fn lli_halfa_is_set_even_when_the_phase_is_invalid() {
 
 #[test]
 fn sbas_half_cycle_rule() {
-    // Lines 498-499: lockt>8000 gives valid; the bit trkStat&4 is not used.
+    // A lock time above 8000 ms makes the half cycle valid; the half-cycle bit of trkStat
+    // is not used.
     for (lock, bit, lli) in [
         (8000u16, true, LLI_HALFC),
         (8001, false, 0),
@@ -755,7 +761,7 @@ fn sbas_half_cycle_rule() {
 
 #[test]
 fn version_0_codes_ignore_the_sig_id() {
-    // Line 482: BeiDou 2I, Galileo 1X, every other system 1C.
+    // BeiDou 2I, Galileo 1X, every other system 1C.
     for (gnss, sv, code) in [
         (GPS, 1u8, Code::L1C),
         (GLONASS, 1, Code::L1C),
@@ -874,7 +880,7 @@ fn sig_idx_keeps_what_c_keeps_for_every_pair() {
 
 #[test]
 fn two_measurements_of_one_satellite_and_code_keep_the_last() {
-    // Lines 518-541: the second record writes the same slot again.
+    // The second record writes the same slot again.
     let mut a = meas(GPS, 3);
     a.pr_m = 2.0e7;
     let mut b = meas(GPS, 3);
@@ -887,7 +893,7 @@ fn two_measurements_of_one_satellite_and_code_keep_the_last() {
 
 #[test]
 fn satellites_and_signals_keep_the_message_order() {
-    // Lines 518-533: a new satellite is appended at the first measurement.
+    // A new satellite is appended at its first measurement.
     let mut g2_l5 = meas(GPS, 2);
     g2_l5.sig_id = 6;
     let measurements = vec![
@@ -911,7 +917,7 @@ fn satellites_and_signals_keep_the_message_order() {
 
 #[test]
 fn doppler_and_snr_of_zero_are_not_there() {
-    // Lines 538-539 write 0.0 for them; this decoder maps 0.0 to None.
+    // RTKLIB-EX writes 0.0 for them; this decoder maps 0.0 to None.
     let mut m = meas(GPS, 1);
     m.do_hz = 0.0;
     m.cno_dbhz = 0;
@@ -927,7 +933,7 @@ fn doppler_and_snr_of_zero_are_not_there() {
 
 #[test]
 fn a_message_with_no_usable_measurement_gives_an_empty_epoch() {
-    // Line 545: obs.n=0 and the return value is 1.
+    // The epoch has no satellite.
     let epoch = RawxDecoder::new()
         .decode(&rawx(1, vec![meas(4, 1)]))
         .unwrap();
