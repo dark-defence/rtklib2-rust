@@ -31,7 +31,7 @@ case happens in real data. A row says when a stored run of the tests reaches the
 <!-- areas -->
 Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (15);
 Solution and text formats (7); RINEX (2); RTCM 3 (13); UBX (10); Converter (9); Streams
-and stream server (8).
+and stream server (8); NTRIP (8).
 <!-- /areas -->
 
 ## Time and coordinates
@@ -966,3 +966,110 @@ and stream server (8).
   (`::S`) are not checked, as in C.
 - Effect: No input file is emptied and no two streams write one file. A path that names
   no regular file, or two file systems that show one file, are not found by the compare.
+
+## NTRIP
+
+### KD-N1
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
+- C place: `src/stream.c`: constant `NTRIP_MAXRSP`, line 111; function `recv_nb`, lines
+  1104-1116; function `readtcpcli`, lines 1524-1532; function `rspntrip_s`, line 1667;
+  function `rspntrip_c`, line 1724; function `waitntrip`, line 1755; function
+  `rsp_ntripc`, line 1962.
+- C does: C reads at most 32767 bytes of an answer (`NTRIP_MAXRSP-1`), so its test
+  `nb>=NTRIP_MAXRSP` never holds. C then asks for 0 bytes. When more bytes come or the
+  peer closes, `recv` gives 0, which C takes as a close; else C waits.
+- rtklib2 does: `client_answer` and `server_answer` give `Refusal::TooLong` at once when
+  32767 bytes came with no status. The caster limit is the same as in C: reject with no
+  answer at 32767 bytes.
+- Effect: No endless wait for an answer.
+
+### KD-N5
+
+- Kind: output that breaks the cited standard or the rule of the format.
+- Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
+- C place: `src/stream.c`: function `reqntrip_s`, lines 1598-1600; function
+  `reqntrip_c`, lines 1617-1618; function `openntrip`, line 1796.
+- C does: C writes the mountpoint, agent, proxy URL, server password and `STR` text into
+  the request with `sprintf`, so a CR or an LF makes extra header lines.
+- rtklib2 does: `client_request` and `server_request` give `Error::NtripRequest` when
+  such a text holds a CR, an LF or a 0 byte. User and password of a client go base64
+  coded and are not checked, as in C.
+- Effect: No header injection.
+
+### KD-NC7
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: variable `buffsize`, line 275; function `setsock`, lines
+  1032-1033; function `send_nb`, lines 1126-1147; function `strsetopt`, line 3120.
+- C does: `send_nb` does not wait: it sends what the socket takes now, maybe nothing or
+  a part, and the rest is lost. C sets the socket buffers to 32768 bytes.
+- rtklib2 does: `NtripClient::write_all` waits until the system has taken all bytes, at
+  most the `timeout` of `connect` for the whole call, else `Err` of kind `TimedOut`.
+  Each socket write gets at most 32768 bytes. The system buffer sizes stay.
+- Effect: No silent loss of the end of a write. `Ok` does not say that the caster has
+  read the bytes.
+
+### KD-NC9
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `recv_nb`, lines 1104-1116; function `waittcpcli`,
+  lines 1505-1510; function `readtcpcli`, lines 1524-1532; function `rspntrip_c`, lines
+  1724-1730; function `waitntrip`, lines 1745, 1755; function `openntrip`, line 1779.
+- C does: An answer of 32767 bytes with no status never reaches the text `response
+  overflow`: the buffer stays full and nothing clears it, so each connection ends as
+  `disconnected` or `timeout`, and no answer is judged again until the stream is opened
+  again (read from the code, not checked by a run).
+- rtklib2 does: `NtripClientStream` gets the text `response overflow` from
+  `Refusal::TooLong` (see KD-N1), drops the answer bytes and connects again after the
+  reconnect interval.
+- Effect: No byte of correct data differs.
+
+### KD-NC10
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `rspntrip_c`, line 1710.
+- C does: The reconnect interval after a source table answer (`tirecon*5/4`) is computed
+  in `int`, which overflows above 429496729 ms. That is undefined.
+- rtklib2 does: Computes the interval in exact integer milliseconds, up to `u64::MAX`.
+- Effect: No byte differs.
+
+### KD-NS3
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `send_nb`, lines 1126-1147; function `reqntrip_s`,
+  lines 1598-1607; function `writentrip`, lines 1840-1846.
+- C does: A non-waiting send can lose a suffix of a source request or of data without a
+  count.
+- rtklib2 does: Each source request or ready data write uses one bounded budget, at most
+  32768 bytes per native write. An incomplete transaction closes. Data returns its
+  accepted prefix and drops the rest, with no replay and no delivery acknowledgement. A
+  wait is limited to 10 s for `None` or 0.
+- Effect: The loss is counted. Inactivity follows the shared TCP rule.
+
+### KD-CAS3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `writentripc`, lines 2089, 2102; function
+  `strwrite`, lines 2984-2986.
+- C does: The write count that C returns is the count of the last client.
+- rtklib2 does: The write count is the largest accepted prefix across clients, counted
+  once per input block.
+- Effect: Healthy payload bytes stay unchanged.
+
+### KD-CAS5
+
+- Kind: output that breaks the cited standard or the rule of the format.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `send_srctbl`, lines 1938-1946.
+- C does: C interpolates the mountpoint and the table text into a reply, so a CR, an LF
+  or a NUL breaks the reply.
+- rtklib2 does: A CR, an LF or a NUL in the configured mountpoint or table text fails
+  before bind. The error names the field only.
+- Effect: No broken reply.

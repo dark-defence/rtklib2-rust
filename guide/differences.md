@@ -9,8 +9,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 <!-- areas -->
 Rows by label are listed after the sections below, in these areas: Time and coordinates
 (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX
-(12); RTCM 3 (13); UBX (10); Converter (7); Streams and stream server (57); Programs
-(8). The group "Kept as in C" follows them.
+(12); RTCM 3 (13); UBX (10); Converter (7); Streams and stream server (57); NTRIP (17);
+Programs (8). The group "Kept as in C" follows them.
 <!-- /areas -->
 
 ## Reference and what "match" means
@@ -122,7 +122,7 @@ changed branch has a stored comparison on real data.
 <!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10); Converter (7); Streams and stream server (57); Programs (8).
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10); Converter (7); Streams and stream server (57); NTRIP (17); Programs (8).
 
 ### Time and coordinates
 
@@ -1569,6 +1569,220 @@ Each row below is complete on its own, with the C place at the reference commit.
   bits. A port is 1 to 65535 (`Error::InvalidPort`). A serial value outside its list
   gives `Error::InvalidSerialSetting`.
 - Effect: A bad number is refused.
+
+### NTRIP
+
+#### KD-N2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
+- C place: `src/stream.c`: function `rsp_ntripc`, lines 1962, 1968-1973.
+- C does: C drops a client at once with no answer when its request lacks one of four
+  parts (`GET`, the line end after it, `User-Agent:`, the line end after it), also when
+  the rest of the request is still on its way.
+- rtklib2 does: `caster_decision` gives `CasterDecision::NeedMore`. A request that never
+  gets the parts waits until 32767 bytes (then `Reject` with no answer) or until the
+  caller closes.
+- Effect: A request in several reads is accepted. With all four parts in one read both
+  decide the same.
+
+#### KD-N3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
+- C place: `src/stream.c`: constant `MAXSTATMSG`, line 105; function `rspntrip_s`, lines
+  1657-1660; function `rspntrip_c`, lines 1714-1717.
+- C does: C refuses at once with the bytes it has: the server text is the first at most
+  32 bytes up to CR. The client text is from `HTTP/` up to CR, or up to byte 128 of the
+  buffer when no CR came.
+- rtklib2 does: `client_answer` and `server_answer` refuse with a text only when the
+  line end is there (CR, or a 0 byte). `server_answer` also refuses when 32 bytes came
+  (`MAXSTATMSG`).
+- Effect: With the whole status line in one read both give the same text.
+
+#### KD-N4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
+- C place: `src/stream.c`: constants `NTRIP_RSP_UNAUTH`, `NTRIP_RSP_ERR_PWD` and
+  `NTRIP_RSP_ERR_MNTP`, lines 119-121; function `rspntrip_s`, lines 1659-1660, 1668;
+  function `rspntrip_c`, lines 1704, 1716-1717, 1725.
+- C does: The refusal is a status text in `msg`. For a source table answer to a
+  mountpoint request the text is `no mountp. reconnect...`, and for an answer that is
+  too long it is `response overflow`.
+- rtklib2 does: A typed `Refusal` stands for the text. `Display` gives the peer text for
+  `Unauthorized`, `BadPassword`, `BadMountpoint`, `Http` and `Error`. `NoMountpoint`
+  gives `source table answer to a mountpoint request`, and `TooLong` gives `answer of
+  32767 bytes with no status`.
+- Effect: Only the text of two refusals differs.
+
+#### KD-N6
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
+- C place: `src/stream.c`: function `rspntrip_s`, lines 1659-1660; function
+  `rspntrip_c`, lines 1716-1717.
+- C does: C copies the bytes of the peer text into `msg` as they are.
+- rtklib2 does: `Display` of `Refusal::Http` and `Refusal::Error` shows each control
+  character as `\u{..}`. The value in the variant stays as received.
+- Effect: A peer text cannot move the cursor or change the colors of a terminal.
+
+#### KD-NC1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `rspntrip_c`, lines 1686-1731; function `waitntrip`,
+  lines 1736-1765.
+- C does: C sends the request and keeps trying in its stream loop; `msg` holds the text.
+  An answer `ERROR - Bad Password` is no client answer in C, so C waits for more bytes
+  and then connects again.
+- rtklib2 does: `NtripClient::connect` and `source_table` wait for the answer and give a
+  typed error: a refusal, a close before the answer, or no answer in `timeout`.
+- Effect: The caller sees why a connect failed.
+
+#### KD-NC2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: constant `NTRIP_AGENT`, line 108; function `reqntrip_s`, line
+  1599; function `reqntrip_c`, line 1618.
+- C does: The agent text is `RTKLIB/EX_2.5.1`.
+- rtklib2 does: The agent text is `rtklib2/<crate version>` in GET `User-Agent` and
+  SOURCE `Source-Agent`, after `NTRIP `.
+- Effect: A caster sees another agent name.
+
+#### KD-NC3
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `app/qtapp/srctblbrows_qt/browsmain.cpp`: function `getsrctbl`, lines 46-83.
+- C place: `app/qtapp/appcmn_qt/tcpoptdlg.cpp`: function `btnNtripClicked`, lines
+  196-226.
+- C does: C has no function for a source table. The table readers of the Qt programs
+  read it as stream data with an empty mountpoint, stop at the text `ENDSOURCETABLE`
+  anywhere, at 512000 bytes (`MAXSRCTBL`) or after 10 s, and use the part they have.
+- rtklib2 does: `source_table` asks with an empty mountpoint, stops at the line
+  `ENDSOURCETABLE`, and gives an error for a close before that line, for no end in
+  `timeout`, and when `MAX_SOURCE_TABLE` bytes came with no such line.
+- Effect: No silent short table.
+
+#### KD-NC4
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: variable `proxyaddr`, line 277; function `opentcpcli`, lines
+  1471, 1472-1476; function `openntrip`, lines 1789-1800; function `strsetproxy`, line
+  3167.
+- C does: C has one proxy for all streams (`proxyaddr`, set by `strsetproxy`).
+- rtklib2 does: The proxy is a field of each `NtripSettings` and of each `StreamOptions`
+  value. The text is read as a `tcpcli` text: `addr:port` with a port. A user, a
+  password or a mountpoint in it gives an error. A port is ASCII digits, 1 to 65535. The
+  GET URL is `http://<caster>:<port>`. A SOURCE request includes no proxy URL.
+- Effect: Streams can use different proxies.
+
+#### KD-NC5
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `gentcp`, lines 1159, 1170, 1201, 1211.
+- C does: C makes an IPv4 socket and takes the first address of `gethostbyname`.
+- rtklib2 does: The client tries each address of the host name in order, IPv4 and IPv6,
+  until one connects. `timeout` is for all of them together. The name lookup has no time
+  limit, as in C.
+- Effect: A caster with IPv6 addresses works.
+
+#### KD-NC6
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: variable `toinact`, line 272; function `waittcpcli`, lines
+  1504-1511.
+- C does: C closes a connection that read and sent no byte for `toinact` ms (default
+  10000) and connects again.
+- rtklib2 does: Has no inactivity timeout: `NtripClient::read` gives `Ok(0)` as long as
+  the connection is open. The caller decides.
+- Effect: A silent caster is not dropped by the single-connection client.
+
+#### KD-NC8
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `waitntrip`, line 1745; function `statentrip`, line
+  1851.
+- C does: After a connection loss the NTRIP state is 2 until the next `readntrip` or
+  `writentrip` call, where `waitntrip` sets it to 0.
+- rtklib2 does: The state is `StreamState::Waiting` as soon as the TCP connection is
+  lost.
+- Effect: Only the state differs, until that call.
+
+#### KD-NS1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `rspntrip_s`, lines 1657-1665; function
+  `statentrip`, line 1851.
+- C does: After a SOURCE refusal C resets the NTRIP and TCP state to 0.
+- rtklib2 does: A SOURCE refusal gives a recoverable `Error` until the next retry. Bad
+  Password and Bad Mountpoint stay recognizable. Other peer ERROR text is suppressed,
+  and the password is hidden in the status text.
+- Effect: The caller sees the refusal.
+
+#### KD-NS2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `waitntrip`, line 1745.
+- C does: `waitntrip` resets the state without clearing `nb`, so an incomplete answer
+  can stay after a disconnect.
+- rtklib2 does: An incomplete source answer is cleared on disconnect. Old answer bytes
+  cannot authorize a fresh connection. The case has no recording of a real caster.
+- Effect: A new connection starts clean.
+
+#### KD-NS4
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `writentrip`, line 1844.
+- C place: `src/streamsvr.c`: function `strsvrthread`, lines 529-531.
+- C does: A write does not probe the read side. An output reads only when its state is 2
+  or more.
+- rtklib2 does: A source read and write probe a visible end of the stream without
+  consuming return data. Waiting or `Error` source outputs also progress once per idle
+  server cycle. Application bytes before OK are dropped with no replay.
+- Effect: A closed caster is seen. Unread native data can hide an end of stream.
+
+#### KD-CAS1
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `rsp_ntripc`, lines 1968-1973.
+- C does: C closes a client with a request that lacks parts at once.
+- rtklib2 does: An incomplete GET request waits up to 5 s from accept, without a reset
+  for dripped bytes. The parser rules are those of KD-N2.
+- Effect: A slow client has a short time to finish its request.
+
+#### KD-CAS2
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `send_srctbl`, lines 1948-1949; function
+  `rsp_ntripc`, lines 2003, 2010-2012; function `writentripc`, lines 2089-2097.
+- C does: C sends replies once. A short ICY answer can authorize. A data write can
+  block.
+- rtklib2 does: Complete replies and data use one bounded write budget per client, also
+  for the first backpressure. A failure closes only that client.
+- Effect: One slow client does not block the others.
+
+#### KD-CAS4
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `wait_ntripc`, line 2023.
+- C place: `src/streamsvr.c`: function `strsvrthread`, line 530.
+- C does: C copies an earlier TCP state and gates return reads on it.
+- rtklib2 does: The status counts authorized clients at once. Idle outputs progress
+  requests and closure. Bytes before the join are not replayed.
+- Effect: The client count is right at once.
 
 ### Programs
 
