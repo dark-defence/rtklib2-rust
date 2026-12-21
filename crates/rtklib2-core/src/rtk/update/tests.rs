@@ -1084,6 +1084,8 @@ fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
 /// combination; the detector of the loss of lock sets slot 1 from the base record (true:
 /// no flag), and the loop then gives slot 0 false (a rover flag in slots 0 and 1).
 /// Without it the loop sets both slots to false.
+///
+/// Source: the RTKLIB-EX rule (source read); no known difference is checked here.
 #[test]
 fn update_biases_sets_the_half_cycle_flag_of_slot_0_only() {
     for (ionosphere, expected) in [
