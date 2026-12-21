@@ -825,8 +825,11 @@ fn glonass_record_of_3_05_has_5_lines_and_of_3_04_has_4() {
     assert!(matches!(parse(&wrong), Err(Error::Record { line: 7, .. })));
 }
 
-// RINEX 3.05 Table A10, pp. 73-74, footnote 3 defines unknown delay. Section 6.8,
-// p. 43 allows four exponent letters, one per file. Neighbor fields follow Table A10.
+// Known difference KD-GL1 of `rtklib2_formats::rinex::read_nav`: the unknown delay marker
+// gives `dtaun` None, where RTKLIB-EX reads it as seconds. RINEX 3.05 Table A10, pp. 73-74,
+// footnote 3 defines unknown delay; section 6.8, p. 43 allows four exponent letters, one
+// per file. The known neighbor fields equal RTKLIB-EX and follow Table A10. Expected
+// values for the marker follow the rule of rtklib2.
 #[test]
 fn glonass_unknown_delay_accepts_each_exponent_letter() {
     for (exponent, marker) in [
@@ -896,8 +899,10 @@ fn glonass_delay_keeps_zero_signed_and_distinct_high_values() {
     }
 }
 
-// Table A10 unknown maps to None. First stored record still supplies group delay (the rule
-// of RTKLIB-EX), even when selected orbit has opposite delay kind.
+// Known difference KD-GL1 of `rtklib2_formats::rinex::read_nav`: Table A10 unknown maps to
+// None, where RTKLIB-EX reads the marker as seconds. The first stored record still supplies
+// the group delay (the rule of RTKLIB-EX), even when the selected orbit has the opposite
+// delay kind. Expected values for the marker follow the rule of rtklib2.
 #[test]
 fn glonass_unknown_delay_reaches_first_record_group_delay() {
     let unknown = "  .999999999999E+09";

@@ -1205,10 +1205,11 @@ fn ubx_msm_readback_matches_c_tokens_and_sourced_resolution() {
     }
 }
 
-/// This is known difference KD-RW10 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: nonfinite
-/// observation values are missing, and a nonfinite epoch time gives an error with no
-/// change of history. RTKLIB-EX casts such values with an undefined result, so no C value
-/// exists. Expected values: by hand from the field widths, made-up data; they follow the
+/// Known difference KD-RW10 of `rtklib2_formats::rtcm3::Rtcm3Encoder` for the nonfinite
+/// observation values, which are missing; RTKLIB-EX casts them with an undefined result,
+/// so no C value exists. The error for a nonfinite epoch time, with no change of history,
+/// is a rule of rtklib2 with no label (RTKLIB-EX casts the time with an undefined result
+/// too). Expected values: by hand from the field widths, made-up data; they follow the
 /// rule of rtklib2.
 #[test]
 fn undefined_numeric_inputs_are_missing_without_history_or_output_leaks() {
