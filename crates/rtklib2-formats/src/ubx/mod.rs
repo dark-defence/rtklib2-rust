@@ -37,6 +37,20 @@
 //! decoder.set_all_ephemerides(true);
 //! ```
 //!
+//! Decode an actual ACK frame to its typed payload. Bytes follow UBX-22008968 R01
+//! sections 3.4 and 3.9.1: ACK-ACK for CFG-VALSET, with Fletcher checksum `98 C1`.
+//!
+//! ```
+//! use rtklib2_formats::ubx::{FrameReader, ack::AckAck};
+//! let mut reader = FrameReader::new();
+//! reader.push(&[0xb5, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x8a, 0x98, 0xc1]);
+//! let frame = reader.next_frame().ok_or("missing UBX frame")?;
+//! let ack = frame.decode::<AckAck>().ok_or("wrong message")??;
+//! assert_eq!((ack.class, ack.id), (0x06, 0x8a));
+//! assert!(reader.next_frame().is_none());
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
 //! - KD-UF1: after length above [`MAX_PAYLOAD`] or wrong checksum, [`FrameReader`]
 //!   searches one byte after rejected first sync byte. C discards six header bytes
 //!   after length failure, and whole candidate before checksum rejection

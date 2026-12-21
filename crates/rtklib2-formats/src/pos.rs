@@ -248,9 +248,9 @@ pub struct PosHeader {
     /// The input files, one line `% inp file  :` each, in this order and as given.
     /// C: `file[i]`, `src/postpos.c:156-158`.
     pub inputs: Vec<String>,
-    /// Time of the first observation epoch (line `% obs start :`).
+    /// Time of the first observation epoch in GPST (line `% obs start :`).
     pub first_epoch: Time,
-    /// Time of the last observation epoch (line `% obs end   :`).
+    /// Time of the last observation epoch in GPST (line `% obs end   :`).
     pub last_epoch: Time,
 }
 

@@ -148,7 +148,7 @@ impl CodeSelection {
 /// All observations of one epoch.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObsEpoch {
-    /// Receiver time of the epoch.
+    /// Receiver time of the epoch in GPST. No time-scale tag is stored.
     pub time: Time,
     /// Observations of each satellite.
     pub satellites: Vec<SatObs>,

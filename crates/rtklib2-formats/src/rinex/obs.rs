@@ -247,10 +247,10 @@ pub struct RinexObs {
 /// epochs; a `SYS / # / OBS TYPES` line changes the types of its system only), and the
 /// records of flag 5 (an external event) are skipped. The time of such an epoch line may
 /// be blank. Every other flag gives no epoch and its records are skipped. Epochs are
-/// sorted by time (stable). The satellites of an epoch are sorted by [`Satellite`];
-/// of two records of one satellite at one time the first of the file stays (C
-/// `sortobs`, `src/rtkcmn.c:3110`, drops one of them, and its `qsort` is not stable, so
-/// which one is not defined). An epoch with no satellite record is dropped.
+/// sorted by time (stable). Satellites of an epoch are sorted by
+/// [`Satellite`](rtklib2_core::sat::Satellite). Of duplicates at one time, first in file
+/// stays. C `sortobs` (`src/rtkcmn.c:3110`) drops one. Its `qsort` is not stable, so
+/// which one stays is not defined. Epochs with no satellite record are dropped.
 ///
 /// A record whose satellite id has no satellite is skipped, as in C (`satid2no`
 /// gives 0, `src/rinex.c:809-812`), and counted in [`RinexObs::skipped_records`]. This

@@ -194,7 +194,7 @@ pub enum NavFileKind {
 pub struct NavIonosphere {
     /// GPS Klobuchar values (`ion_gps`).
     pub gps: Option<Klobuchar>,
-    /// Galileo `ai0`, `ai1`, `ai2` (`ion_gal`).
+    /// Galileo `ai0`, `ai1`, `ai2` in sfu, sfu/degree, sfu/degree^2 (`ion_gal`).
     pub galileo: Option<[f64; 3]>,
     /// QZSS Klobuchar values (`ion_qzs`).
     pub qzss: Option<Klobuchar>,

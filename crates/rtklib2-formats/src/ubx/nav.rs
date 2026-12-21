@@ -634,8 +634,8 @@ impl Message for NavHpPosLlh {
     }
 }
 
-/// UBX-NAV-DOP (0x01 0x04, 3.15.3): dilution of precision. All values are
-/// dimensionless.
+/// UBX-NAV-DOP (0x01 0x04, 3.15.3) with dimensionless DOP values.
+/// Epoch fields carry milliseconds and seconds as named below.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NavDop {
     /// GPS time of week of the epoch in milliseconds (`iTOW`).

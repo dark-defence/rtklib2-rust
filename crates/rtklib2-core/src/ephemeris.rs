@@ -269,8 +269,19 @@ pub struct Ephemeris {
     /// Satellite health of the navigation message; 0 is healthy. The bits depend on the
     /// system; the value is the one of the message.
     pub svh: u32,
-    /// Week number of `toe` and `ttr`. GPS, QZSS, Galileo and NavIC: the GPS week.
-    /// BeiDou: the BeiDou week.
+    /// Week retained or resolved by the input source. GPS, QZSS, Galileo and NavIC use the
+    /// GPS week. BeiDou uses the BDT week, while all [`Time`] fields use GPST. RINEX
+    /// retains the record week and adjusts `toe` and `ttr` separately near the record
+    /// clock time (C `src/rinex.c:1228-1231`, `1248-1251`, `1272-1280`, `1291-1293`). GPS
+    /// and QZSS LNAV, Galileo I/NAV and BeiDou D1/D2 shift the week so `toe` is nearest
+    /// the message time, then use that same week for `toc`. Exactly half a week keeps the
+    /// message week. Their `ttr` keeps the original message week, so it can differ from
+    /// this field. BeiDou uses this nearest-week rule instead of the opposite C rule
+    /// (`src/rcvraw.c:614-618`, `802-806`, known difference KB1 of
+    /// `rtklib2_formats::navmsg::beidou`). RTCM 3 shifts the week for `toe` near the
+    /// decoder time and uses it for `toc` too. A `toe` exactly half a week ahead moves to
+    /// the earlier week, while one exactly half a week behind stays in that week (C
+    /// `src/rtcm3.c:868-870`).
     pub week: i32,
     /// GPS and QZSS: codes on the L2 channel. Galileo: the data sources (bit 0: I/NAV
     /// E1-B, bit 1: F/NAV E5a-I, bit 2: I/NAV E5b-I, bit 8: the clock is for E5a/E1,
@@ -296,7 +307,11 @@ pub struct Ephemeris {
     pub toe: Time,
     /// Time of clock (GPS time).
     pub toc: Time,
-    /// Transmission time of the message (GPS time).
+    /// Message time in GPST. Raw navigation messages use the transmission time from the
+    /// original message week. RINEX uses the record value adjusted near its clock time.
+    /// RTCM 3 uses the decoder time at the frame (C `src/rtcm3.c:873`, `1288`, `1366`,
+    /// `1447`, `1522`), which need not be the satellite's transmission time. Its week need
+    /// not equal [`Ephemeris::week`].
     pub ttr: Time,
     /// Semi-major axis (m).
     pub a: f64,

@@ -8,8 +8,9 @@
 //! the C `rtcm_t` and decodes a frame into an [`Rtcm3Output`]:
 //!
 //! - the station messages 1005, 1006, 1007, 1008, 1033 and 1230 into a [`StationInfo`];
-//! - the observation messages 1001 to 1004 and 1009 to 1012 into an
-//!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch);
+//! - observation messages 1002, 1004, 1010 and 1012 into an
+//!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch); 1001, 1003, 1009 and 1011 read headers
+//!   only and can complete an epoch without adding measurements;
 //! - the MSM observation messages 1074 to 1077, 1084 to 1087, 1094 to 1097, 1104 to 1107,
 //!   1114 to 1117, 1124 to 1127 and 1134 to 1137 into an
 //!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch); 1071 to 1073 and the same in the other
@@ -69,11 +70,14 @@
 //! let mut reader = Rtcm3Reader::new();
 //! let mut decoder = Rtcm3Decoder::new();
 //! reader.push(&bytes);
-//! while let Some(frame) = reader.next_frame() {
-//!     if let Ok(Rtcm3Output::Station(station)) = decoder.decode_frame(&frame) {
-//!         assert_eq!(station.station_id, Some(611));
-//!     }
-//! }
+//! let frame = reader.next_frame().ok_or("missing frame")?;
+//! let Rtcm3Output::Station(station) = decoder.decode_frame(&frame)? else {
+//!     return Err("expected station".into());
+//! };
+//! assert_eq!(station.station_id, Some(611));
+//! assert_eq!(station.itrf, 5);
+//! assert!(reader.next_frame().is_none());
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 mod convert;

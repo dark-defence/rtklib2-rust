@@ -22,7 +22,8 @@ pub enum LiveNavigationError {
     },
     /// Epoch time has a fraction outside `0..=1`, or a fraction that is not finite.
     InvalidTime,
-    /// Wrong system, fractional Kepler or GLONASS `toe`, or nonfinite record field.
+    /// Wrong system, fractional Kepler or GLONASS `toe`, invalid other time fraction,
+    /// nonfinite record field, or [`GroupDelay::Glonass`] in a Kepler record.
     InvalidRecord {
         /// Satellite of the rejected record.
         satellite: Satellite,
@@ -46,6 +47,7 @@ impl fmt::Display for LiveNavigationError {
 impl core::error::Error for LiveNavigationError {}
 
 /// Bounded, indexed navigation store for an ordered live run, with `no_std` and `alloc`.
+/// Rust retention policy wraps the C record selection rules of [`Navigation`].
 ///
 /// Call [`Self::set_epoch`] before each solve, with every satellite that may request a
 /// state. It checks lost history before changing the store. Retention uses the newest
@@ -155,6 +157,7 @@ impl LiveNavigation {
     }
 
     /// Retained records in their source order. No mutable view is exposed.
+    /// Check [`Self::stopped`] before using this view for a solve.
     pub fn navigation(&self) -> &Navigation {
         &self.navigation
     }
@@ -166,6 +169,15 @@ impl LiveNavigation {
 
     /// Check the epoch before solving. `satellites` lists all requested state lookups.
     /// A rollback is allowed only when its requested satellites need no lost history.
+    /// Time is GPST. Success can prune records against the newest observed epoch.
+    /// A successful rollback keeps that newest epoch unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`LiveNavigationError::InvalidTime`] for an invalid fraction, or
+    /// [`LiveNavigationError::MissingHistory`] when requested history is uncertain.
+    /// Failure leaves retained records unchanged and latches the error. A stopped
+    /// store returns its original error. Start [`Self::new`] to resume.
     pub fn set_epoch(
         &mut self,
         time: Time,
@@ -211,6 +223,16 @@ impl LiveNavigation {
     }
 
     /// Add one checked Kepler record with the order and keys of [`Navigation::insert`].
+    /// Success can keep the earlier duplicate or discard an expired incoming record.
+    /// The retained first record still supplies group delay. Times are GPST.
+    ///
+    /// # Errors
+    ///
+    /// [`LiveNavigationError::InvalidRecord`] for a wrong system, fractional `toe`,
+    /// invalid other time fraction, nonfinite orbit, clock or group delay, or a
+    /// [`GroupDelay::Glonass`] value. Other finite delay kinds pass this check.
+    /// [`LiveNavigationError::HistoryFull`] when another candidate exceeds the limit.
+    /// Every error stops the store. A stopped store returns its original error.
     pub fn insert(&mut self, record: Ephemeris) -> Result<(), LiveNavigationError> {
         self.check()?;
         let index = self
@@ -228,6 +250,15 @@ impl LiveNavigation {
     }
 
     /// Add one checked GLONASS record with the rules of [`Navigation::insert_glonass`].
+    /// Duplicate and expired-record outcomes follow [`Self::insert`]. The first record
+    /// supplies the channel and group delay. Times are GPST, position is PZ-90 ECEF in m.
+    ///
+    /// # Errors
+    ///
+    /// [`LiveNavigationError::InvalidRecord`] for a non-GLONASS satellite, fractional
+    /// `toe`, invalid `tof` fraction or nonfinite position, velocity, acceleration,
+    /// clock or known delay. [`LiveNavigationError::HistoryFull`] at the candidate limit.
+    /// Every error stops the store. A stopped store returns its original error.
     pub fn insert_glonass(&mut self, record: GlonassEphemeris) -> Result<(), LiveNavigationError> {
         self.check()?;
         let index = self
@@ -244,7 +275,13 @@ impl LiveNavigation {
         self.finish(result)
     }
 
-    /// Replace the Klobuchar values. Nonfinite coefficients stop the run.
+    /// Replace the Klobuchar values. Coefficient units follow [`Klobuchar`].
+    ///
+    /// # Errors
+    ///
+    /// [`LiveNavigationError::InvalidKlobuchar`] for a nonfinite coefficient, with the
+    /// old values retained. Every error stops the store. A stopped store returns its
+    /// original error.
     pub fn set_klobuchar(&mut self, values: Klobuchar) -> Result<(), LiveNavigationError> {
         self.check()?;
         if !values
@@ -262,6 +299,14 @@ impl LiveNavigation {
     /// Replace SBAS records in given order, without sorting or removing duplicates.
     /// Reject a third record per PRN. Copy no spare capacity from the input iterator.
     /// A rejected replacement leaves the old view intact and stops the run.
+    /// An empty input clears the SBAS list. Times are GPST. Position and derivatives
+    /// keep the broadcast ECEF frame and units of [`SbasEphemeris`].
+    ///
+    /// # Errors
+    ///
+    /// [`LiveNavigationError::InvalidRecord`] for a non-SBAS satellite, invalid time
+    /// fraction or nonfinite orbit or clock field. [`LiveNavigationError::HistoryFull`]
+    /// for a third record of one satellite. A stopped store returns its original error.
     pub fn replace_sbas(
         &mut self,
         records: impl IntoIterator<Item = SbasEphemeris>,

@@ -15,6 +15,67 @@
 //! GGA UTC before 1970 uses floor division (K4 of
 //! `rtklib2_core::time::Time::to_calendar`).
 //!
+//! # In-memory relay and a failed output
+//!
+//! Two outputs receive one byte source. One collects bytes. The other returns an I/O
+//! error. Poll input progress, then stop and join so queued writes finish in order.
+//! A deadline bounds the wait. Successful writes confirm local acceptance. Remote
+//! peer acknowledgement depends on the transport protocol.
+//!
+//! ```
+//! use std::io::{self, Cursor, Read, Write};
+//! use std::sync::{Arc, Mutex};
+//! use std::time::{Duration, Instant};
+//! use rtklib2_stream::path::StreamPath;
+//! use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
+//! use rtklib2_stream::stdio::{StdinStream, StdoutStream};
+//! use rtklib2_stream::stream::StreamState;
+//!
+//! struct Capture(Arc<Mutex<Vec<u8>>>);
+//! impl Write for Capture {
+//!     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+//!         self.0.lock().map_err(|_| io::Error::other("capture lock"))?
+//!             .extend_from_slice(bytes);
+//!         Ok(bytes.len())
+//!     }
+//!     fn flush(&mut self) -> io::Result<()> { Ok(()) }
+//! }
+//! struct ClosedSink;
+//! impl Write for ClosedSink {
+//!     fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+//!         Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed sink"))
+//!     }
+//!     fn flush(&mut self) -> io::Result<()> { Ok(()) }
+//! }
+//! let bytes = b"first\nsecond\n";
+//! let input = Cursor::new(b"first\n".to_vec()).chain(Cursor::new(b"second\n".to_vec()));
+//! let captured = Arc::new(Mutex::new(Vec::new()));
+//! let spec = || StreamSpec::new(StreamPath::Stdio);
+//! let config = ServerConfig::new(spec(), vec![spec(), spec()]);
+//! let server = StreamServer::start_streams(
+//!     config,
+//!     Box::new(StdinStream::from_reader(input)?),
+//!     vec![Box::new(StdoutStream::from_writer(Capture(Arc::clone(&captured)))),
+//!          Box::new(StdoutStream::from_writer(ClosedSink))],
+//!     vec![None, None, None],
+//! )?;
+//! let deadline = Instant::now() + Duration::from_secs(30);
+//! while server.status().streams[0].bytes_read < bytes.len() as u64
+//!     && Instant::now() < deadline {
+//!     std::thread::yield_now();
+//! }
+//! // Always stop, including when the bounded wait did not observe the input.
+//! let final_status = server.stop();
+//! assert_eq!(final_status.streams[0].bytes_read, bytes.len() as u64);
+//! assert_eq!(final_status.streams[1].bytes_written, bytes.len() as u64);
+//! assert_eq!(final_status.streams[1].dropped, 0);
+//! assert_eq!(final_status.streams[2].state, StreamState::Error);
+//! assert_eq!(final_status.streams[2].bytes_written, 0);
+//! assert_eq!(final_status.streams[2].dropped, bytes.len() as u64);
+//! assert_eq!(*captured.lock().map_err(|_| io::Error::other("capture lock"))?, bytes);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
 //! # Known differences from C
 //!
 //! - KD-SV1: the start checks the paths before it opens any stream, and two file paths

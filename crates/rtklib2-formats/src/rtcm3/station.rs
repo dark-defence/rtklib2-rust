@@ -364,7 +364,7 @@ pub enum DeltaType {
 pub struct StationInfo {
     /// Station id, C `name` as `%04d`. `None` before the first station message.
     pub station_id: Option<u16>,
-    /// ITRF realization year, C `itrf`.
+    /// Raw six-bit ITRF realization field, C `itrf`. No calendar-year conversion.
     pub itrf: u8,
     /// Position of the reference point, ECEF in m (0 = none).
     pub position: EcefPosition,

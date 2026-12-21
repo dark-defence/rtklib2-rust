@@ -136,9 +136,9 @@ const TROP_WET_TEMP_COEF: f64 = 1255.0;
 const TROP_WET_OFFSET: f64 = 0.05;
 
 /// Parameters of the Klobuchar ionosphere model, as broadcast in the GPS navigation
-/// message: `alpha` (s, s/semi-circle, ...) is the amplitude polynomial and `beta`
-/// (s, ...) is the period polynomial. C: `ion[0..4]` and `ion[4..8]` of `ionmodel`,
-/// `src/rtkcmn.c:3675`.
+/// message: `alpha` is the amplitude polynomial and `beta` is the period polynomial.
+/// Coefficient `j` of either array has units `s/(semi-circle)^j`, for `j` from 0 to 3.
+/// C: `ion[0..4]` and `ion[4..8]` of `ionmodel`, `src/rtkcmn.c:3675`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Klobuchar {
     /// Amplitude coefficients `a0..a3`.
