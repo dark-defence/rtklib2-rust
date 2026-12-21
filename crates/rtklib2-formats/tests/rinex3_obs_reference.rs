@@ -1165,7 +1165,7 @@ fn the_selection_of_a_rinex_2_file_depends_on_the_version() {
     assert_eq!(g02.pseudorange(0, Some(&selection)), None);
     assert_eq!(g02.transmission_pseudorange(Some(&selection)), None);
     assert_eq!(g02.pseudorange(0, None), Some((Code::L1W, 22000000.75)));
-    // The other systems have the list of `convcode` too: P1 is 1P for GLONASS (270-273).
+    // RTKLIB-EX converts the RINEX 2 names of the other systems too: P1 is 1P for GLONASS.
     assert_eq!(selection.code(System::Glonass, 0), Some(Code::L1C));
     assert_eq!(selection.code(System::Navic, 0), None);
     // 2.11 and 2.12 are on two sides of the version test of RTKLIB-EX (2.11 or lower, or

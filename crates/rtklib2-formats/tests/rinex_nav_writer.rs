@@ -388,7 +388,7 @@ fn local_round_trip(
             .ok_or("L2 ION lines")?
     } else {
         let mut ionosphere = NavIonosphere::default();
-        // Only the GPS file has ION lines (`outrnxgnavh` has no `out_iono`).
+        // Only the GPS file has ION lines (the GLONASS header writer of RTKLIB-EX has none).
         if kind == NavFileKind::Mixed
             && let text = convbin::read_nav_211(&path)
             && text.ion_alpha_lines > 0
@@ -1105,10 +1105,10 @@ fn glonass_text(header: &NavHeader, eph: &GlonassEphemeris) -> (bool, String) {
     (written, out)
 }
 
-// Text of the values of the GLONASS tests, from the formula of `outnavf_n`:
+// Text of the values of the GLONASS tests, from the number formula of the RTKLIB-EX navigation writer:
 // - 0.25 (-taun): e = 0, digits 2.5e11. 0.5 (gamn): digits 5e11.
 // - 108930 (frame time of the week, version 3): e = 6, digits 1.0893e11.
-// - 22530 (version 2, fmod(108930, 86400)): e = 5, digits 2.253e11.
+// - 22530 (version 2, 108930 modulo 86400): e = 5, digits 2.253e11.
 // - position 1e7 m / 1E3 = 1e4: e = 5, digits 1e11. -2e7 / 1E3 = -2e4: e = 5, digits
 //   2e11. 5e6 / 1E3 = 5e3: e = 4, digits 5e11.
 // - velocity 1000 / 1E3 = 1: e = 1, digits 1e11. -2000 / 1E3 = -2: e = 1, digits 2e11.

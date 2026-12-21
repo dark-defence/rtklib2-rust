@@ -663,7 +663,7 @@ fn klobuchar_none_for_str1_and_values_of_gpsa_and_gpsb() {
     let bad = only_alpha.replacen("1.1176E-08", "1.1176E-0x", 1);
     assert!(matches!(parse(&bad), Err(Error::Header { line: 2, .. })));
 
-    // A RINEX 2 GLONASS file (type G) keeps no ionosphere line (`decode_gnavh`).
+    // A RINEX 2 GLONASS file (type G) keeps no ionosphere line (the header reader of RTKLIB-EX reads none for it).
     let glonass = [
         version_line("2.01", "GLONASS NAV DATA"),
         header_line(

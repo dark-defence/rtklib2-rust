@@ -578,7 +578,7 @@ fn blank_lines_after_a_record_and_no_final_line_end() {
     // No line end after the last line.
     text.pop();
     let nav = parse(&text).unwrap();
-    // The two records are equal: `uniqeph` keeps one.
+    // The two records are equal: the duplicate removal of RTKLIB-EX keeps one.
     assert_eq!(nav.ephemerides().len(), 1);
 }
 

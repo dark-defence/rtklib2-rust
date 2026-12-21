@@ -1315,8 +1315,9 @@ fn check_status_run(
 /// rows of the first pass of epoch 0 (`grep -c 'P=900.000'` on `rtk_gps_iflc_trace.txt`).
 const START_VARIANCE_RUN: (&str, usize) = ("gps_iflc", 12);
 
-/// The C start variance of a bias of `gps_iflc`: `SQR(std[0])` with `stats-stdbias` 30 of its
-/// option file, printed `P=900.000`; in cycles squared by the unit of the option.
+/// The RTKLIB-EX start variance of a bias of `gps_iflc`: the square of the start standard
+/// deviation, with `stats-stdbias` 30 of its option file, printed `P=900.000`; in cycles
+/// squared by the unit of the option.
 const C_START_VARIANCE: f64 = 900.0;
 
 /// The speed of light (m/s) and the carrier frequencies of GPS L1 and L2 (Hz) of IS-GPS-200.

@@ -853,7 +853,7 @@ pub fn parse_point_error_message(message: &str) -> PointErrorMessage {
 /// `testdata/reference/commands.txt`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RaimTrialOutcome {
-    /// (r2): the `estpos` of the trial failed.
+    /// (r2): the least squares position of the trial failed.
     Failed,
     /// (r3): fewer than 5 used satellites; the number that C printed.
     TooFewSatellites { nvsat: usize },
