@@ -30,7 +30,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
-Solution and text formats (5); RINEX (6); RTCM 3 (14); UBX (11); Converter (5); Streams
+Solution and text formats (5); RINEX (6); RTCM 3 (15); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (5).
 
 ## Time and coordinates
@@ -524,6 +524,26 @@ and stream server (9); NTRIP (5); Programs (5).
   Another measured slot that maps to the same cell still supplies its phase.
 - Effect: No phase is encoded from a retained offset alone. A made-up test shows the
   case; no claim is made that real data holds it.
+
+### KD-RW12
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `encode_msm_rate`, lines
+  2406-2425.
+- C place: `src/rtcm3.c`: function `decode_msm5`, line 2480; function `decode_msm7`,
+  line 2605.
+- C does: C accepts a fine phase-range rate of MSM5 and MSM7 up to 1.6384 m/s in size
+  and rounds it to units of 0.0001 m/s. A rate that rounds to +16384 is written in the
+  15-bit field as bits 0x4000, and a rate that rounds to -16384 is written as -16384.
+  A decoder reads both as the invalid mark, so the Doppler of that signal is lost.
+- rtklib2 does: Writes such a rate as +16383 or -16383, the largest values of the field.
+  The error is at most 0.0001 m/s. A rate above 1.6384 m/s in size, or 0, is invalid
+  as in C.
+- Effect: Only a fine rate less than 0.00005 m/s inside +-1.6384 m/s changes. It needs
+  two signals of one satellite whose range rates differ by more than 1.1 m/s. Not
+  measured on real data: no stored frame of the tests holds such a value.
 
 ### KD-RC1
 
