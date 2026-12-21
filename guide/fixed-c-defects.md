@@ -30,7 +30,7 @@ case happens in real data. A row says when a stored run of the tests reaches the
 
 <!-- areas -->
 Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (15);
-Solution and text formats (7); RINEX (1); RTCM 3 (6); UBX (3); Converter (8); Streams
+Solution and text formats (7); RINEX (2); RTCM 3 (6); UBX (3); Converter (8); Streams
 and stream server (2).
 <!-- /areas -->
 
@@ -402,6 +402,27 @@ and stream server (2).
   zero stays different from unknown.
 - Effect: A reader that takes the marker as a real delay, including RTKLIB-EX 2.5.1, can
   spoil single-frequency positioning. Check the reader before you process such files.
+
+### K8
+
+- Kind: output that breaks the cited standard or the rule of the format.
+- Defined in: `rtklib2_formats::rinex::obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `set_index`, line 1001; function `readrnxobsb`, lines
+  1108-1113, 1120-1125; function `readrnxobs`, lines 1149-1153; function
+  `decode_obsepoch`, line 765.
+- C place: `src/rtklib.h`: constant `MAXOBS`, line 253.
+- C does: The RINEX observation reader of C reads a type name with an unknown first
+  letter as a pseudorange. It reads the records of flag 2 as observation data and the
+  event lines of flag 5 as epoch lines. It counts the continuation lines of a special
+  record wrongly, can drop the epoch after a flag 5 record, and keeps at most 96
+  satellites in an epoch.
+- rtklib2 does: Follows the RINEX 2.11 and 3.04 documents. An unknown type gives no data
+  and counts in `RinexObs::unread_values`. Special records are read as header lines or
+  skipped. An epoch has no satellite limit. Doppler and signal strength are `f64`.
+- Effect: A file with such records gives data that follows the documents. The two values
+  of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
+  read, as the positioning of C uses it.
 
 ## RTCM 3
 

@@ -8,8 +8,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 
 <!-- areas -->
 Rows by label are listed after the sections below, in these areas: Time and coordinates
-(2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6). The
-group "Kept as in C" follows them.
+(2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX
+(12). The group "Kept as in C" follows them.
 <!-- /areas -->
 
 ## Reference and what "match" means
@@ -121,7 +121,7 @@ changed branch has a stored comparison on real data.
 <!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6).
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12).
 
 ### Time and coordinates
 
@@ -306,6 +306,163 @@ Each row below is complete on its own, with the C place at the reference commit.
   minus 2^-47 s (about 7.1e-15 s).
 - Effect: A fraction within 7.1e-15 s below 0.995 carries here and not in C. Every carry
   of C is a carry here.
+
+### RINEX
+
+#### KD-O1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::header_text` (file
+  `crates/rtklib2-formats/src/rinex/header_text.rs`).
+- C place: `src/rinex.c`: function `outrnxobsh`, lines 2280-2290.
+- C does: A text field of a RINEX header (`%-20.20s`) is cut and padded by bytes.
+- rtklib2 does: Counts characters.
+- Effect: Equal to C for ASCII. A text with a non-ASCII character is cut at another
+  place.
+
+#### K7
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`).
+- C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
+- C place: `src/rinex.c`: function `decode_obsepoch`, lines 752, 756; function
+  `decode_eph`, line 1207; function `decode_geph`, lines 1317-1319; function
+  `readrnxnavb`, lines 1447-1449, 1479.
+- C does: C reads the longest prefix that `strtod` accepts and gives 0.0 when nothing
+  parses. C skips a bad epoch line, drops a record with a bad PRN or time of clock, and
+  drops a record when the file ends inside it. A value outside the range of `int` is
+  cast, which is undefined.
+- rtklib2 does: The reader gives an error with the line number: `Error::Record`, or
+  `Error::Header` in the header. It accepts finite decimal numbers only. A file without
+  `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
+  is an empty `Navigation`.
+- Effect: A valid file gives the same data. A damaged file is refused and does not give
+  data that C invents or reads from old buffer bytes.
+
+#### K3 (RINEX observation)
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/postpos.c`: function `inputobs`, line 257.
+- C place: `src/rtklib.h`: constant `DTTOL`, line 260.
+- C does: C `inputobs` groups the records that `sortobs` sorted and merges records that
+  are less than `DTTOL` (0.025 s) apart into one epoch.
+- rtklib2 does: Each epoch record of the file is one epoch, also when two records have
+  the same time. Merging needs a time per satellite.
+- Effect: Two records less than 0.025 s apart stay two epochs.
+
+#### KD-NW1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_nav` (file
+  `crates/rtklib2-formats/src/rinex/write_nav.rs`).
+- C place: `src/rinex.c`: function `outrnxnavh`, lines 2736-2745.
+- C does: The navigation writer writes any version number.
+- rtklib2 does: A version outside 2.10 to 2.12 and 3.00 to 3.05 gives
+  `Error::UnsupportedVersion`.
+- Effect: No file with a version that no reader knows.
+
+#### KD-NW2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_nav` (file
+  `crates/rtklib2-formats/src/rinex/write_nav.rs`).
+- C place: `src/rinex.c`: function `outrnxnavb`, lines 2812-2814; function
+  `outrnxhnavb`, line 3049.
+- C does: C writes a record into the open file whatever its system. For a GLONASS or
+  SBAS record in the wrong writer it returns 0.
+- rtklib2 does: A record whose system does not fit `NavFileKind` gives
+  `Error::NavFileKind`. Version 2 `Mixed` takes GPS only. Version 3 `Mixed` takes GPS,
+  Galileo, QZSS, BeiDou and NavIC. An `SbasEphemeris` goes into `NavFileKind::Sbas`, and
+  into `Mixed` from version 3.00.
+- Effect: No record in a file of the wrong kind.
+
+#### KD-NW3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_nav` (file
+  `crates/rtklib2-formats/src/rinex/write_nav.rs`).
+- C place: `src/rinex.c`: function `outrnxnavb`, lines 2794-2810.
+- C does: A value that is not finite is printed by the C library, with a text that
+  depends on the system.
+- rtklib2 does: Prints its own text and never panics.
+- Effect: The text of a non-finite value is not the C text. A time with a second that
+  prints as 60 goes to the next minute (see the row about second 60 in the page of fixed
+  defects).
+
+#### KD-O2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsh`, lines 2280-2290.
+- C does: The observation writer writes any version number.
+- rtklib2 does: A version outside 2.10 to 2.12 and 3.00 to 3.05 gives
+  `Error::UnsupportedVersion`.
+- Effect: No file with a version that no reader knows.
+
+#### KD-O3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outobstype_ver2`, lines 2099-2104; function
+  `obsindex`, lines 2407-2420; function `outrnxobsb`, lines 2553-2570.
+- C does: C writes one type list for version 2 and any text as a type. A name with the
+  second character A to D fits no signal before 2.12, so C writes its column blank. For
+  a kind letter other than C, P, L, D, S C writes no field, so the fields after it move.
+- rtklib2 does: Type lists that do not fit the version give `Error::ObsTypes`. A text
+  that is no observation type gives `Error::ObservationType` when it is parsed.
+- Effect: No shifted column and no blank column in the output.
+
+#### KD-O4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsb`, line 2550.
+- C place: `src/convrnx.c`: function `scan_file`, lines 851-853.
+- C does: C takes the phase shift of a type from `opt->shift`. `convbin` never sets it,
+  so the shift is 0.
+- rtklib2 does: The phase shift of every type is 0. The header has no field for it.
+- Effect: The same as `convbin` of C. A caller of the writer cannot give a phase shift.
+
+#### KD-O5
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsb`, lines 2557-2565.
+- C does: The signal strength digit (flag after a value) is written from the deviations
+  `Pstd` and `Lstd`.
+- rtklib2 does: `SignalObs` has no deviation field, so the digit is always blank.
+- Effect: The digit is blank in every file.
+
+#### KD-O7
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rtklib.h`: constant `MAXCOMMENT`, line 282.
+- C does: C keeps at most 100 comments (`MAXCOMMENT`) and cuts a comment before it is
+  cut to 60 characters.
+- rtklib2 does: Has no limit of comments and no cut before 60.
+- Effect: More comments than C can write.
+
+#### KD-O8
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnx_glo_bias`,
+  line 2219; function `outrnxobsb`, lines 2559, 2565, 2568.
+- C does: A value that is NaN is printed by the C library as `nan` or `-nan`, depending
+  on the system. A second that prints as 60 prints as 60.0000000.
+- rtklib2 does: Prints `NaN`, as the writer of the `.pos` file does. A second that
+  prints as 60 goes to the next minute (see the row about second 60 in the page of fixed
+  defects). An infinite observation value becomes NaN after the modulo, as in C.
+- Effect: The text of NaN is fixed on every system.
 
 ## Kept as in C
 
