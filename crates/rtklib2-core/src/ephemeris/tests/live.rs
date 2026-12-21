@@ -3,7 +3,7 @@
 
 use super::*;
 
-// C windows: src/rtklib.h:262-267, with src/ephemeris.c:442-446 margins.
+// Selection windows of each system with their margins (s).
 const WINDOWS: [(&str, f64); 6] = [
     ("G01", 7201.0),
     ("E01", 14400.0),
