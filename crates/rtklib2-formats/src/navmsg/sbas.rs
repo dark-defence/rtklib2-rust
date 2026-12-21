@@ -329,7 +329,8 @@ pub(crate) mod tests {
         assert_eq!(text, format!("1481 107965 129  2 : {C_LINE_HEX}\n"));
     }
 
-    /// Field widths by hand: week 4, time of week 6, PRN 3, type 2, then `%02X` bytes.
+    /// Field widths by hand: week 4, time of week 6, PRN 3, type 2, then the bytes as
+    /// `{byte:02X}`.
     #[test]
     fn log_line_widths_follow_the_c_format() {
         let m = SbasMessage {
