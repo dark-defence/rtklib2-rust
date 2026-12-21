@@ -426,10 +426,11 @@ and stream server (9); NTRIP (5); Programs (5).
   parses. C skips a bad epoch line, drops a record with a bad PRN or time of clock, and
   drops a record when the file ends inside it. A value outside the range of `int` is
   cast to `int` (for example `(int)data[3]`), which is undefined. A blank or very short
-  line between records is read as the first line of a record: `readrnxnavb` reads its
-  time of clock from bytes behind the end of the line, which the line did not set. These
-  are old bytes of the line buffer, or bytes that were never set when no line came
-  before, which has no defined result.
+  line between records is read as the first line of a record. Its time of clock does not
+  parse, and C goes on with the next line, unless the line is so short (0 or 1 columns
+  in RINEX 2, up to 2 in RINEX 3) that `readrnxnavb` reads the time of clock from bytes
+  behind its end, which the line did not set. These are old bytes of the line buffer, or
+  bytes that were never set when no line came before, which has no defined result.
 - rtklib2 does: The reader gives an error with the line number: `Error::Record`, or
   `Error::Header` in the header. It accepts finite decimal numbers only. A file without
   `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
