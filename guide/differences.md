@@ -9,7 +9,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 <!-- areas -->
 Rows by label are listed after the sections below, in these areas: Time and coordinates
 (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX
-(12). The group "Kept as in C" follows them.
+(12); RTCM 3 (13). The group "Kept as in C" follows them.
 <!-- /areas -->
 
 ## Reference and what "match" means
@@ -121,7 +121,7 @@ changed branch has a stored comparison on real data.
 <!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12).
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13).
 
 ### Time and coordinates
 
@@ -463,6 +463,176 @@ Each row below is complete on its own, with the C place at the reference commit.
   prints as 60 goes to the next minute (see the row about second 60 in the page of fixed
   defects). An infinite observation value becomes NaN after the modulo, as in C.
 - Effect: The text of NaN is fixed on every system.
+
+### RTCM 3
+
+#### KD-RC3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::station` (file
+  `crates/rtklib2-formats/src/rtcm3/station.rs`).
+- C place: `src/rtcm3.c`: function `decode_type1007`, lines 543-564; function
+  `decode_type1008`, lines 576-601.
+- C does: The station texts (antenna descriptor, serial, receiver type and version) keep
+  the bytes as they come.
+- rtklib2 does: A bad UTF-8 sequence of 1 to 3 text bytes becomes one U+FFFD.
+- Effect: Encoding again can change bytes (see KD-RW6). Chosen on purpose.
+
+#### KD-RC5
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::decoder` (file
+  `crates/rtklib2-formats/src/rtcm3/decoder.rs`).
+- C place: `src/rtcm3.c`: function `adjweek`, line 204; function `adjday_glot`, line
+  225; function `decode_type1020`, line 941; function `decode_type1045`, line 1308;
+  function `decode_type1046`, line 1387.
+- C does: A message that needs the time (observations 1001 to 1004 and 1009 to 1012, MSM
+  messages, ephemerides 1019, 1020, 1042, 1044, 1045, 1046) takes the clock of the
+  computer when the decoder has no time.
+- rtklib2 does: Gives `Error::Rtcm3` when `Rtcm3Decoder::time` is `None`.
+  `Rtcm3Converter` supplies GPST at the first time use. Messages 1045 with
+  `galileo_inav_only` and 1046 with `galileo_fnav_only` need no time.
+- Effect: The result never depends on the clock of the computer.
+
+#### KD-RC6
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::decoder` (file
+  `crates/rtklib2-formats/src/rtcm3/decoder.rs`).
+- C place: `src/rtcm3.c`: function `decode_rtcm3`, lines 2737-2740, 2876-2880; function
+  `save_msm_obs`, lines 2178-2210.
+- C does: The option `-RT_INP` sets the time from the input. C counts messages per
+  message number and keeps a signal text per system for its monitor windows.
+- rtklib2 does: The crate has no clock: the caller sets the time with
+  `Rtcm3Decoder::set_time`, and the option text refuses `-RT_INP`. The counts and the
+  signal texts are not kept.
+- Effect: The message statistics of `rtkrcv` and `rtknavi` have no source here.
+
+#### KD-RC7
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::options` (file
+  `crates/rtklib2-formats/src/rtcm3/options.rs`).
+- C place: `src/rtcm3.c`: function `test_staid`, line 283; function `decode_type1019`,
+  line 875.
+- C place: `src/rtkcmn.c`: function `getcodepri`, lines 834-837.
+- C place: `src/rtklib.h`: field `opt` of type `rtcm_t`, line 1003; field `rcvopt` of
+  type `rnxopt_t`, line 1172.
+- C does: C finds each option with `strstr` or `sscanf` anywhere in the text and ignores
+  the rest. It keeps the text in a buffer of 256 bytes and copies it with no length
+  check.
+- rtklib2 does: Reads the text word by word. A word that C ignores or reads in part
+  gives `Error::ReceiverOption` with the word. A text of any length is read.
+- Effect: Every shorter text that is accepted gives the result of C. A text of 256 bytes
+  or more has no defined result in C.
+
+#### KD-RE1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::eph` (file
+  `crates/rtklib2-formats/src/rtcm3/eph.rs`).
+- C place: `src/rtkcmn.c`: function `adjgpsweek`, lines 2029-2035.
+- C place: `src/rtcm3.c`: function `decode_type1019`, line 866; function
+  `decode_type1044`, line 1281.
+- C does: The 10-bit GPS week of messages 1019 and 1044 is completed from the clock of
+  the computer.
+- rtklib2 does: The week is completed from the time of the decoder, with the rule of C
+  `adjgpsweek`.
+- Effect: The result does not depend on the clock of the computer.
+
+#### KD-RE2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::eph` (file
+  `crates/rtklib2-formats/src/rtcm3/eph.rs`).
+- C place: `src/rtcm3.c`: function `adjbdtweek`, lines 211-217; function
+  `decode_type1042`, line 1514.
+- C does: The 13-bit BeiDou week of message 1042 is completed from the clock of the
+  computer.
+- rtklib2 does: The week is completed from the time of the decoder, with the rule of C
+  `adjbdtweek`.
+- Effect: The result does not depend on the clock of the computer.
+
+#### KD-RE3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::eph` (file
+  `crates/rtklib2-formats/src/rtcm3/eph.rs`).
+- C place: `src/rtcm3.c`: function `decode_type1044`, line 1281.
+- C does: The 10-bit week of message 1044 is completed from the clock of the computer.
+- rtklib2 does: The week is completed as for message 1019, from the time of the decoder.
+- Effect: The result does not depend on the clock of the computer.
+
+#### KD-RE5
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::eph` (file
+  `crates/rtklib2-formats/src/rtcm3/eph.rs`).
+- C place: `src/rtcm.c`: function `init_rtcm`, lines 128-129.
+- C does: C starts each GLONASS slot with `toe` 0 (1970-01-01 00:00:00) and health 0, so
+  it drops a first record with health 0 whose `toe` is less than 1 s from that time.
+- rtklib2 does: The table starts empty, so the first 1020 record of a slot is always
+  new.
+- Effect: Only a decoder time near 1970-01-01 gives such a `toe`.
+
+#### KD-RW1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: function `encode_type1005`, line 535.
+- C does: C writes the low 12 bits of the station id.
+- rtklib2 does: `Rtcm3Encoder::set_station_id` gives `Error::Rtcm3` for an id above
+  4095.
+- Effect: No silent cut of an id.
+
+#### KD-RW5
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: function `encode_rtcm3`, lines 2828-2832.
+- C place: `util/rnx2rtcm/rnx2rtcm.c`: function `conv_rtcm`, lines 281-287.
+- C does: C counts the messages per message number (`nmsg3`). The program `rnx2rtcm`
+  prints the counts.
+- rtklib2 does: Keeps no count per message number.
+- Effect: The count line of `rnx2rtcm` has no source here.
+
+#### KD-RW6
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3::encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: function `encode_type1007`, lines 594-596.
+- C does: C writes the text bytes as they were decoded, also for messages 1008 and 1033.
+- rtklib2 does: Writes the text as UTF-8. A U+FFFD from the decoder (KD-RC3) is written
+  as the 3 bytes EF BF BD, and a text that grows above 31 bytes loses its end.
+- Effect: Bytes differ from C for a text that was not UTF-8.
+
+#### KD-CV1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3` (file `crates/rtklib2-formats/src/rtcm3/mod.rs`).
+- C place: `src/streamsvr.c`: function `strconvnew`, lines 87-99.
+- C does: The conversion list (`strconvnew`) skips bad text, accepts partial scans and
+  stops after 32 entries.
+- rtklib2 does: A list needs 1 to 32 complete supported entries, finite periods, and
+  cyclic milliseconds that fit a signed 32-bit integer after truncation. A bad entry
+  gives a typed error with its one-based comma position.
+- Effect: A bad list is refused. Error texts hold fixed reasons, not the text of the
+  caller.
+
+#### KD-CV2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rtcm3` (file `crates/rtklib2-formats/src/rtcm3/mod.rs`).
+- C place: `src/streamsvr.c`: function `write_obs`, line 301; function `write_nav`, line
+  324; function `write_nav_cycle`, line 389; function `write_sta_cycle`, line 416.
+- C does: C skips a failed write with no message.
+- rtklib2 does: An encoding failure gives a typed error with the complete prefix that
+  was generated and scalar counters. A bad received frame is counted and decoding goes
+  on. An unavailable navigation record gives no frame.
+- Effect: A failure is seen by the caller.
 
 ## Kept as in C
 

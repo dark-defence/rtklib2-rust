@@ -30,7 +30,7 @@ case happens in real data. A row says when a stored run of the tests reaches the
 
 <!-- areas -->
 Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (15);
-Solution and text formats (7); RINEX (2); RTCM 3 (6); UBX (3); Converter (8); Streams
+Solution and text formats (7); RINEX (2); RTCM 3 (13); UBX (3); Converter (8); Streams
 and stream server (2).
 <!-- /areas -->
 
@@ -507,6 +507,97 @@ and stream server (2).
   Another measured slot that maps to the same cell still supplies its phase.
 - Effect: No phase is encoded from a retained offset alone. A made-up test shows the
   case; no claim is made that real data holds it.
+
+### KD-RC1
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::frame` (file
+  `crates/rtklib2-formats/src/rtcm3/frame.rs`).
+- C place: `src/rtcm.c`: function `input_rtcm3`, lines 296-302; function `input_rtcm3f`,
+  lines 343-347.
+- C does: After a frame with a wrong CRC the C stream reader drops the whole frame, so a
+  good frame inside the bytes of a false start is lost.
+- rtklib2 does: Searches again from the byte after the 0xD3.
+- Effect: No good frame is lost behind a false frame start. The file reader of C does
+  the same when its rewind succeeds inside the current input.
+
+### KD-RC2
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::rtcm3::frame` (file
+  `crates/rtklib2-formats/src/rtcm3/frame.rs`).
+- C place: `src/rtcm3.c`: function `decode_rtcm3`, line 2729; function
+  `decode_head1001`, line 307; function `decode_head1009`, line 613; function
+  `decode_msm_head`, line 2285.
+- C does: A frame with a good CRC and a payload under 2 bytes (for example the
+  keep-alive `D3 00 00 47 EA 4B`) gets its message number from bits that run into the
+  CRC. C decodes no data, but for an observation or MSM number it also clears a finished
+  epoch.
+- rtklib2 does: Drops such a frame and counts it in `short_frames` and its bytes in
+  `skipped_bytes`. The finished epoch stays until the next observation message clears
+  it.
+- Effect: The message number is never read from the CRC.
+
+### KD-RC4
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::rtcm3::station` (file
+  `crates/rtklib2-formats/src/rtcm3/station.rs`).
+- C place: `src/rtcm3.c`: function `decode_type1007`, lines 543-564; function
+  `decode_type1008`, lines 576-601.
+- C place: `src/rtklib.h`: field `antdes` of type `sta_t`, line 906; constant `MAXANT`,
+  line 291.
+- C does: A text count of 64 or more writes the end mark past the 64 bytes of the
+  station field `antdes`.
+- rtklib2 does: A count of 64 or more gives the same text as a count from 31 to 63.
+- Effect: No write past the field.
+
+### KD-RM1
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::rtcm3::msm` (file
+  `crates/rtklib2-formats/src/rtcm3/msm.rs`).
+- C place: `src/rtcm3.c`: function `save_msm_obs`, lines 2222, 2237-2238, 2244-2245.
+- C does: A GLONASS satellite id above 32 reads (and with extended information of 13 or
+  less writes) outside the channel table `glo_fcn`.
+- rtklib2 does: Ignores such an id.
+- Effect: No access outside the table. C uses no value of such a satellite, so no output
+  changes.
+
+### KD-RW2
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::rtcm3::encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: function `set38bits`, line 98.
+- C does: For messages 1005 and 1006 C converts `floor(value/64.0)` to `int`, which is
+  undefined for a coordinate that does not fit the 38-bit field.
+- rtklib2 does: A coordinate that is not finite or is outside the 38-bit field gives
+  `Error::Rtcm3`.
+- Effect: No undefined conversion.
+
+### KD-RW3
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::rtcm3::encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `encode_type1230`, line
+  2628.
+- C does: A GLONASS code-phase bias that is NaN, infinite or too large goes through
+  `ROUND`, which is undefined, so the value depends on compiler and CPU.
+- rtklib2 does: Writes -32768 (invalid).
+- Effect: The bytes are the same on every system.
+
+### KD-RW4
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::rtcm3::encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm.c`: function `init_rtcm`, lines 76-86.
+- C does: `init_rtcm` sets neither the GLONASS alignment flag nor the four biases, so a
+  1230 message before any station data writes what the memory holds.
+- rtklib2 does: A new encoder has the flag off and the four biases 0.
+- Effect: A defined message.
 
 ## UBX
 
