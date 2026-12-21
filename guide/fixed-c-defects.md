@@ -28,8 +28,8 @@ How to read a row: "Defined in" is the place of the label in the Rust documentat
 text of the row is complete on its own. Unless a row says so, it makes no claim that the
 case happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (14);
-Solution and text formats (7); RINEX (4); RTCM 3 (13); UBX (9); Converter (6); Streams
+Areas of this page, in order: Time and coordinates (2); Navigation data (4); RTK (14);
+Solution and text formats (6); RINEX (4); RTCM 3 (13); UBX (9); Converter (6); Streams
 and stream server (7); NTRIP (7); Programs (6).
 
 ## Time and coordinates
@@ -58,7 +58,8 @@ and stream server (7); NTRIP (7); Programs (6).
 - C does: C divides toward zero, so a time before 1970 gives a wrong date.
 - rtklib2 does: Uses floor division and gives the true date of the proleptic Gregorian
   calendar.
-- Effect: Dates before 1970 are right. No receiver time lies there.
+- Effect: Dates before 1970 are right. No receiver time lies there. The RINEX header
+  text and the RINEX writers use the same rule.
 
 ## Navigation data
 
@@ -101,6 +102,20 @@ and stream server (7); NTRIP (7); Programs (6).
 - rtklib2 does: The second record gives `None`, `false` and 0.0.
 - Effect: No read of memory that was never set. It needs two records of one satellite in
   an epoch.
+
+### KG4
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::navmsg::glonass` (file
+  `crates/rtklib2-formats/src/navmsg/glonass.rs`).
+- C place: `src/rcvraw.c`: function `decode_glostr_eph`, lines 961-970.
+- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1690-1691.
+- C does: C `time2gpst` divides toward zero (line 1691), and `decode_glostr_eph` takes
+  the week from it (line 961), so a time before 1980 gives a week toward zero. This is
+  the same C behavior as the row K4 (path keywords).
+- rtklib2 does: Follows the floor division of `Time::to_gps_week`, as the row K4 (path
+  keywords).
+- Effect: Only a time before 1980 differs.
 
 ## RTK
 
@@ -216,7 +231,7 @@ and stream server (7); NTRIP (7); Programs (6).
 
 ### KD-RK13
 
-- Kind: undefined behaviour, crash or hang.
+- Kind: a value computed from the wrong input.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkpos.c`: function `constbl`, lines 1132, 1146-1148.
 - C does: With the baseline length constraint and a rover position equal to the base
@@ -267,17 +282,17 @@ and stream server (7); NTRIP (7); Programs (6).
 
 ### D20
 
-- Kind: a printed value that cannot exist.
+- Kind: a value computed from the wrong input.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`, the section on
   non-finite values).
 - C place: `src/rtkpos.c`: function `udbias`, lines 906-916; function `relpos`, lines
   2124-2125.
 - C place: `src/rtkcmn.c`: function `filter`, lines 1479-1503.
 - C place: `src/pntpos.c`: function `estpos`, line 413.
-- C does: C tests no value for NaN. A NaN phase gives a NaN bias, the offset adds it to
-  every phase bias of the frequency, `filter` stores NaN states, C prints a solution
-  line with NaN, and the single point solution of the next epoch starts from that
-  position and fails.
+- C does: C tests no value for NaN. A NaN phase gives a NaN bias (`udbias`), the offset
+  adds it to every phase bias of the frequency, `filter` stores NaN states, and the
+  single point solution of the next epoch starts from that position (`estpos`) and
+  fails.
 - rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
   input or final state and restores the state from before the call.
 - Effect: A NaN does not spread into the filter state. On data where every value is
@@ -301,9 +316,11 @@ and stream server (7); NTRIP (7); Programs (6).
 
 - Kind: a printed value that cannot exist.
 - Defined in: `rtklib2::keywords` (file `crates/rtklib2-formats/src/keywords.rs`).
-- C place: `src/rtkcmn.c`: function `reppath`, line 3536.
-- C does: C prints `floor(ep[5])` for `%S`, so a time whose calendar second is 60.0
-  gives `%S` 60.
+- C place: `src/rtkcmn.c`: function `time2epoch`, line 1657; function `reppath`, line
+  3536.
+- C does: `time2epoch` sets `ep[5]` to a whole second (at most 59) plus the fraction,
+  and the sum can round to 60.0. C prints `floor(ep[5])` for `%S`, so such a time gives
+  `%S` 60.
 - rtklib2 does: Takes the next whole second for all keywords of such a time.
 - Effect: A file name never holds second 60.
 
@@ -334,19 +351,6 @@ and stream server (7); NTRIP (7); Programs (6).
 - rtklib2 does: Carries minutes that print as 60 into the degree and gives
   `4900.0000000`.
 - Effect: A GGA sentence never has minute 60.
-
-### K12
-
-- Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
-- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1687-1695.
-- C place: `src/postpos.c`: function `outheader`, lines 150-154.
-- C does: C casts the GPS week to `int`, which is implementation-defined for a week that
-  does not fit. With an empty program text C prints its own version line.
-- rtklib2 does: Stops the week at `i32::MIN` or `i32::MAX`. An empty program text is
-  printed as it is.
-- Effect: No undefined cast. `rnx2rtkp` always sets the program text, so the second case
-  does not occur in C runs.
 
 ### K4 (path keywords)
 
@@ -1043,16 +1047,13 @@ and stream server (7); NTRIP (7); Programs (6).
 
 - Kind: undefined behaviour, crash or hang.
 - Defined in: program `rtklib2 str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
-- C place: `src/rtkcmn.c`: function `sleepms`, line 2072.
-- C place: `app/consapp/str2str/str2str.c`: function `main`, line 293.
 - C place: `src/streamsvr.c`: function `strsvrstat`, lines 777-781.
+- C place: `app/consapp/str2str/str2str.c`: function `main`, line 293.
 - C place: `src/rtklib.h`: constant `MAXSTRMSG`, line 284.
-- C does: With `-d` under 5 ms C on Windows waits 1 ms between two status lines. Each
-  stream adds `sprintf(p,"(%d) %s ",i,s)` (line 779) to the status buffer
+- C does: Each stream adds `sprintf(p,"(%d) %s ",i,s)` (line 779) to the status buffer
   `strmsg[MAXSTRMSG]` of 1024 bytes with no bound check.
-- rtklib2 does: Waits `-d` ms. The message of a status line has no length limit. A
-  second that prints as 60 goes to the next minute (see the row about second 60 in the
-  page of fixed defects).
+- rtklib2 does: The message of a status line has no length limit. The wait between
+  status lines is the row KD-SV6, and a second that prints as 60 is the row KD-TX1.
 - Effect: No overflow of the status line buffer.
 
 ### KD-CB7

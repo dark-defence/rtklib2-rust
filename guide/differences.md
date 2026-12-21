@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (2);
-Navigation data (6); Positioning (3); RTK (7); Solution and text formats (6); RINEX
+Navigation data (5); Positioning (3); RTK (7); Solution and text formats (7); RINEX
 (13); RTCM 3 (13); UBX (11); Converter (7); Streams and stream server (58); NTRIP (18);
 Programs (5). The group "Kept as in C" follows them.
 
@@ -188,17 +188,6 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: C reads the UTC parameters of GLONASS string 5.
 - rtklib2 does: Does not read them: no type of the library holds them.
 - Effect: No GLONASS UTC parameters from UBX.
-
-### KG4
-
-- Kind: design choice.
-- Defined in: `rtklib2_formats::navmsg::glonass` (file
-  `crates/rtklib2-formats/src/navmsg/glonass.rs`).
-- C place: `src/rcvraw.c`: function `decode_glostr_eph`, lines 961-970.
-- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1690-1691.
-- C does: A time before 1980 is cut toward zero in the week computation.
-- rtklib2 does: Follows the floor division of `Time::to_gps_week`.
-- Effect: Only a time before 1980 differs.
 
 ### D11
 
@@ -413,6 +402,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A fraction within 7.1e-15 s below 0.995 carries here and not in C. Every carry
   of C is a carry here.
 
+### K12
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1687-1695.
+- C place: `src/postpos.c`: function `outheader`, lines 150-154.
+- C does: C casts the GPS week to `int`, and the result is implementation-defined for a
+  week that does not fit. With an empty program text C prints its own version line.
+- rtklib2 does: Stops the week at `i32::MIN` or `i32::MAX`. An empty program text is
+  printed as it is.
+- Effect: No undefined cast. `rnx2rtkp` always sets the program text, so the second case
+  does not occur in C runs.
+
 ## RINEX
 
 ### KD-O1
@@ -574,8 +576,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 ### D9
 
 - Kind: stricter input check.
-- Defined in: `rtklib2_formats::rinex::obs` (file
-  `crates/rtklib2-formats/src/rinex/obs.rs`; also `rinex/nav.rs`).
+- Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`;
+  the readers are in `rinex/obs.rs` and `rinex/nav.rs`).
 - C place: `src/rinex.c`: function `decode_obsepoch`, lines 743 and 771; function
   `readrnxnavb`, line 1421.
 - C does: C reads a RINEX 4 file, and a version above 2.99 and below 3.00 (for example
