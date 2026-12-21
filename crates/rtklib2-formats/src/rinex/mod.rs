@@ -287,9 +287,9 @@ mod tests {
     use super::*;
 
     // Source of the tests `number_t_time_c_utest1` and `time_t_time_c_utest2`: the RTKLIB-EX
-    // unit tests `utest1` (number reader) and `utest2` (time reader) of `t_time.c`. The value 0.0 of a
-    // blank field is `None` here, and a text that does not parse is an error. The cases
-    // with a negative start column have no Rust form: a column is a `usize`.
+    // unit tests `utest1` (number reader) and `utest2` (time reader) of `t_time.c`. The
+    // value 0.0 of a blank field is `None` here, and a text that does not parse is an error.
+    // The cases with a negative start column have no Rust form: a column is a `usize`.
 
     const S1: &[u8] = b"123456789012345678901234567890";
     const S2: &[u8] = b"....3D45......................";
