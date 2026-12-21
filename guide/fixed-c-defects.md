@@ -237,7 +237,10 @@ and stream server (9); NTRIP (5); Programs (6).
   single point solution of the next epoch starts from that position (`estpos`) and
   fails. In the single point solution a pseudorange or satellite clock that is not
   finite goes into the time of transmission (`satposs`), and `timeadd` converts its
-  floor to `int`: C has no defined result there.
+  floor to `int`: C has no defined result there. The velocity solution (`estvel`, lines
+  608-630) has no test of the Doppler: it stores a velocity only when the step is below
+  1E-6, so a NaN Doppler gives no velocity. The Doppler slip test (`detslp_dop`, lines
+  780 and 796) compares with `<` and `>`, so a NaN gives no slip.
 - rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
   input or final state and restores the state from before the call. The single point
   solution gives an error for such an epoch (a normal matrix that is not finite gives
