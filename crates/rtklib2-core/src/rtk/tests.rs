@@ -1,14 +1,13 @@
 use super::*;
 use core::f64::consts::PI;
 
-/// Every default is the C value, with the C line of `prcopt_default` at the
-/// reference commit.
+/// Every default is the RTKLIB-EX default. Source: RTKLIB-EX source, read.
 #[test]
 fn default_options_equal_the_c_defaults() {
     let o = RtkOptions::default();
-    assert_eq!(o.mode, RtkMode::Kinematic); // 205 PMODE_KINEMA
-    assert_eq!(o.frequencies, 2); // 206 nf
-    // 206 navsys GPS|GLO|GAL|CMP: the order has no meaning
+    assert_eq!(o.mode, RtkMode::Kinematic);
+    assert_eq!(o.frequencies, 2);
+    // GPS, GLONASS, Galileo, BeiDou: the order has no meaning
     assert_eq!(o.systems.len(), 4);
     for system in [
         System::Gps,
@@ -18,38 +17,38 @@ fn default_options_equal_the_c_defaults() {
     ] {
         assert!(o.systems.contains(&system));
     }
-    assert_eq!(o.elevation_mask, 15.0 * (PI / 180.0)); // 207 15.0*D2R
-    assert!(o.dynamics); // 210 dynamics 1
-    assert_eq!(o.ionosphere, RtkIonosphere::Off); // 210 ionoopt 1 (brdc)
-    assert_eq!(o.troposphere, RtkTroposphere::Model); // 210 tropopt 1 (saas)
-    assert!(!o.raim); // posopt[4] is not set
-    assert_eq!(o.max_outage, 20); // 209 maxout
-    assert_eq!(o.min_lock, 0); // 209 minlock
-    assert_eq!(o.max_age, 30.0); // 220 maxtdif
-    assert_eq!(o.slip_threshold_gf, Some(0.05)); // 219 thresslip
-    assert_eq!(o.slip_threshold_doppler, None); // 219 thresdop 0
-    assert_eq!(o.max_innovation_phase, 5.0); // 221 maxinno[0]
-    assert_eq!(o.max_innovation_code, 30.0); // 221 maxinno[1]
-    assert_eq!(o.iterations, 1); // 211 niter
-    assert!(!o.output_single); // outsingle is not set
-    assert!(!o.interpolate_base); // 211 intpref 0
-    assert_eq!(o.baseline, None); // 222 baseline 0
-    assert_eq!(o.error_ratio, [300.0; 4]); // 213 eratio
-    assert_eq!(o.phase_error, 0.003); // 214 err[1]
-    assert_eq!(o.phase_error_elevation, 0.003); // 214 err[2]
-    assert_eq!(o.phase_error_baseline, 0.0); // 214 err[3]
-    assert_eq!(o.snr_max, 52.0); // 214 err[5]
-    assert_eq!(o.snr_error, 0.0); // 214 err[6]
-    assert_eq!(o.clock_stability, 5e-12); // 217 sclkstab
-    assert_eq!(o.bias_std, 30.0); // 215 std[0]
-    assert_eq!(o.ionosphere_std, 0.03); // 215 std[1]
-    assert_eq!(o.troposphere_std, 0.3); // 215 std[2]
-    assert_eq!(o.bias_noise, 1e-4); // 216 prn[0]
-    assert_eq!(o.ionosphere_noise, 1e-3); // 216 prn[1]
-    assert_eq!(o.troposphere_noise, 1e-4); // 216 prn[2]
-    assert_eq!(o.acceleration_noise_horizontal, 1e-1); // 216 prn[3]
-    assert_eq!(o.acceleration_noise_vertical, 1e-2); // 216 prn[4]
-    assert_eq!(o.acceleration_variance_limit, 0.25); // 218 thresar[1]
+    assert_eq!(o.elevation_mask, 15.0 * (PI / 180.0));
+    assert!(o.dynamics);
+    assert_eq!(o.ionosphere, RtkIonosphere::Off);
+    assert_eq!(o.troposphere, RtkTroposphere::Model);
+    assert!(!o.raim);
+    assert_eq!(o.max_outage, 20);
+    assert_eq!(o.min_lock, 0);
+    assert_eq!(o.max_age, 30.0);
+    assert_eq!(o.slip_threshold_gf, Some(0.05));
+    assert_eq!(o.slip_threshold_doppler, None);
+    assert_eq!(o.max_innovation_phase, 5.0);
+    assert_eq!(o.max_innovation_code, 30.0);
+    assert_eq!(o.iterations, 1);
+    assert!(!o.output_single);
+    assert!(!o.interpolate_base);
+    assert_eq!(o.baseline, None);
+    assert_eq!(o.error_ratio, [300.0; 4]);
+    assert_eq!(o.phase_error, 0.003);
+    assert_eq!(o.phase_error_elevation, 0.003);
+    assert_eq!(o.phase_error_baseline, 0.0);
+    assert_eq!(o.snr_max, 52.0);
+    assert_eq!(o.snr_error, 0.0);
+    assert_eq!(o.clock_stability, 5e-12);
+    assert_eq!(o.bias_std, 30.0);
+    assert_eq!(o.ionosphere_std, 0.03);
+    assert_eq!(o.troposphere_std, 0.3);
+    assert_eq!(o.bias_noise, 1e-4);
+    assert_eq!(o.ionosphere_noise, 1e-3);
+    assert_eq!(o.troposphere_noise, 1e-4);
+    assert_eq!(o.acceleration_noise_horizontal, 1e-1);
+    assert_eq!(o.acceleration_noise_vertical, 1e-2);
+    assert_eq!(o.acceleration_variance_limit, 0.25);
 }
 
 /// The default is accepted.
@@ -302,8 +301,8 @@ fn new_accepts_the_baseline_constraint_and_the_base_interpolation() {
     assert_eq!(Rtk::new(invalid).unwrap_err(), Error::InvalidOptions);
 }
 
-/// `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3 frequencies (C
-/// `rtkinit` takes every `ionoopt`).
+/// `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3 frequencies
+/// (RTKLIB-EX takes every ionosphere option). Source: RTKLIB-EX source, read.
 #[test]
 fn new_accepts_the_ionosphere_free_combination() {
     for frequencies in 1..=3 {
@@ -316,8 +315,8 @@ fn new_accepts_the_ionosphere_free_combination() {
     }
 }
 
-/// `Rtk::new` takes both estimated troposphere options. C `rtkinit`
-/// (`src/rtkpos.c:2241-2273`) takes every `tropopt`.
+/// `Rtk::new` takes both estimated troposphere options, as RTKLIB-EX takes every
+/// troposphere option. Source: RTKLIB-EX source, read.
 #[test]
 fn new_accepts_the_estimated_troposphere() {
     for troposphere in [RtkTroposphere::Estimate, RtkTroposphere::EstimateGradient] {
@@ -329,8 +328,8 @@ fn new_accepts_the_estimated_troposphere() {
     }
 }
 
-/// `Rtk::new` takes the estimated ionosphere. C `rtkinit`
-/// (`src/rtkpos.c:2241-2273`) takes every `ionoopt`.
+/// `Rtk::new` takes the estimated ionosphere, as RTKLIB-EX takes every ionosphere
+/// option. Source: RTKLIB-EX source, read.
 #[test]
 fn new_accepts_the_estimated_ionosphere() {
     let options = RtkOptions {
@@ -356,8 +355,9 @@ fn gps(prn: u8) -> Satellite {
     Satellite::new(System::Gps, prn).unwrap()
 }
 
-/// C 282: `satellites()` gives the state `Ionosphere` of a satellite as `Some`; a state
-/// set to 0.0 with `set_zero` and a track without the state give `None`.
+/// `satellites()` gives the state `Ionosphere` of a satellite as `Some`; a state
+/// set to 0.0 with `set_zero` and a track without the state give `None`. Source: RTKLIB-EX
+/// source, read.
 #[test]
 fn satellites_gives_the_ionosphere_state() {
     let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
@@ -374,11 +374,11 @@ fn satellites_gives_the_ionosphere_state() {
     assert_eq!(values, [Some(0.00390625), None, None]);
 }
 
-/// `satellites()`: each field is the one that C `$SAT` prints (`src/rtkpos.c:306-317`): the
-/// order of the satellites, the angles as `Some` only when known, the slip bits
-/// `slip & (LLI_SLIP|LLI_HALFC)` (315), `None` for a zero SNR, a zero bias and a zero bias
-/// variance, and a bias of 0 (`set_zero`) that keeps its variance (`bias` `None`,
-/// `bias_variance` `Some`).
+/// `satellites()`: each field is the one that RTKLIB-EX prints in the `$SAT` line of its
+/// solution status: the order of the satellites, the angles as `Some` only when known,
+/// the slip bits `slip & (LLI_SLIP|LLI_HALFC)`, `None` for a zero SNR, a zero bias and a
+/// zero bias variance, and a bias of 0 (`set_zero`) that keeps its variance (`bias` `None`,
+/// `bias_variance` `Some`). Source: RTKLIB-EX source, read.
 #[test]
 fn satellites_maps_each_track_as_c_prints_it() {
     let mut rtk = Rtk::new(RtkOptions {
@@ -436,9 +436,9 @@ fn satellites_maps_each_track_as_c_prints_it() {
     );
 }
 
-/// C 225-229: with the ionosphere-free combination each satellite has one
-/// `FrequencyStatus`, the one of slot 0 with the bias state of slot 0 (in m); without it
-/// each satellite has one for every used frequency.
+/// With the ionosphere-free combination each satellite has one `FrequencyStatus`, the
+/// one of slot 0 with the bias state of slot 0 (in m); without it each satellite has
+/// one for every used frequency. Source: RTKLIB-EX source, read.
 #[test]
 fn satellites_has_one_frequency_with_the_ionosphere_free_combination() {
     for (ionosphere, count) in [(RtkIonosphere::IonoFree, 1), (RtkIonosphere::Off, 2)] {
@@ -510,9 +510,9 @@ fn states_view_keeps_raw_position_bits() {
     assert!(rtk.states().position.is_none());
 }
 
-/// The troposphere of a receiver is `Some([x0, x1, x2])` when its zenith wet delay state
-/// is held (C `$TROP`, `src/rtkpos.c:286-293`, the keys of `udtrop` 611-616), and `None`
-/// otherwise; a gradient that is not held is 0.0.
+/// The troposphere of a receiver is `Some([x0, x1, x2])` when its zenith wet delay
+/// state is held, and `None` otherwise; a gradient that is not held is 0.0. Source:
+/// RTKLIB-EX source, read.
 #[test]
 fn states_view_gives_the_troposphere_states() {
     let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
