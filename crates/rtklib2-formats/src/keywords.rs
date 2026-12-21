@@ -633,6 +633,9 @@ mod tests {
         assert_eq!(replace_keywords("%r", &values).unwrap(), "r05");
     }
 
+    /// Known difference KD-KW2 (module doc): a time keyword and no time is an error here;
+    /// C gives the status -1. The `has_time_keyword` asserts follow the rule of this
+    /// crate.
     #[test]
     fn time_keyword_without_time_is_error() {
         // a time keyword and no time: an error
