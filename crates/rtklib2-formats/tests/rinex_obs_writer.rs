@@ -631,14 +631,14 @@ fn interval_line() {
     }
 }
 
-/// By hand from the RTKLIB-EX source (read): first observation line: 2 blanks, year of 4
-/// digits, then month, day, hour and minute of 2 digits each (every one after 4 blanks),
-/// 3 blanks, seconds (10 chars with 7 decimals, zero filled), 5 blanks, system text
-/// (`GPS`) cut to 12 chars and left aligned. The calendar conversion of this line has no
-/// carry and no rounding to next second (unlike the one of epoch line): C prints second
-/// 59.99999996 as `60.0000000` and keeps minute. Here it goes to the next minute (KD-TX1
-/// of `rtklib2_core::time`). Expected value of that case: by hand, a second is below 60;
-/// no C result.
+/// By hand from the RTKLIB-EX source (read): first observation line: 2 blanks, year of
+/// 4 digits, then month, day, hour and minute of 2 digits each (every one after 4
+/// blanks), 3 blanks, seconds (10 chars with 7 decimals, zero filled), 5 blanks, system
+/// text (`GPS`) padded to 12 chars and left aligned. The calendar conversion of this
+/// line has no carry and no rounding to next second (unlike the one of epoch line): C
+/// prints second 59.99999996 as `60.0000000` and keeps minute. Here it goes to the next
+/// minute (KD-TX1 of `rtklib2_core::time`). Expected value of that case: by hand, a
+/// second is below 60; no C result.
 #[test]
 fn time_lines() {
     let text = header_text(&header(304, ObsTypes::new()));
@@ -928,8 +928,8 @@ fn blank_field() -> String {
 }
 
 /// Epoch line of version 3 with first time of made-up header and `count` satellites.
-/// Format: `>`, time fields as in the header, 2 blanks, flag `%d`, count `%3d` and a
-/// field of 21 chars.
+/// Format: `>`, time fields with one blank between them, 2 blanks, flag `%d`, count
+/// `%3d` and a field of 21 chars.
 fn epoch_line_3(count: usize) -> String {
     format!(
         "> 2008 05 26 05 59 24.9990000  0{count:3}{}\n",
@@ -1631,11 +1631,11 @@ fn write_then_read_version_3_gives_every_kind() {
     assert_read_equals_input(&write_then_read(&h, &e), &e);
 }
 
-/// Version 2.11 and 2.12 (names `CA`, `LB`, `D` of GLONASS, `P1`): the reader gives back
-/// every kind of every signal. Source: the documented behaviour of `write_obs_epoch` and
-/// `read_obs`. 2.11: `C1` is 1C, `P1` is 1W, `P2` is 2W, the other names
-/// take the first signal of their band. 2.12: `A` is 1C, `B` is 1X, `C` is 2X and `D` is
-/// 2C of GLONASS; the writer also fills `B` with 1S or 1L and `C` with 2S or 2L.
+/// Version 2.11 and 2.12 (names `CA`, `LB`, `D` of GLONASS, `P1`): the reader gives
+/// back every kind of every signal. The type mapping is by hand from the RTKLIB-EX
+/// source (read): 2.11: `C1` is 1C, `P1` is 1W, `P2` is 2W, the other names take the
+/// first signal of their band. 2.12: `A` is 1C, `B` is 1X, `C` is 2X and `D` is 2C of
+/// GLONASS; the writer also fills `B` with 1S or 1L and `C` with 2S or 2L.
 #[test]
 fn write_then_read_version_2_gives_every_kind() {
     let h = header(
