@@ -334,9 +334,10 @@ fn thirty_third_client_waits_for_a_free_slot() {
     });
 }
 
-// The accepted socket has TCP_NODELAY. The accepted socket is also in no-wait mode:
-// a read with no data gives `Ok(0)`, it does not block (the macOS accepted socket
-// keeps the listener mode, Linux does not).
+// The accepted socket has TCP_NODELAY, as RTKLIB-EX sets it (source, read). The
+// accepted socket is also in no-wait mode: a read with no data gives `Ok(0)`, it
+// does not block (the macOS accepted socket keeps the listener mode, Linux does
+// not).
 #[test]
 fn accepted_socket_has_nodelay_and_no_wait() {
     with_limit(|| {
@@ -673,8 +674,7 @@ fn send_nowait_maps_one_write() {
 }
 
 // Known difference KD-TC4 of the module documentation of `crate::tcp` for the error
-// kinds of a block; rtklib2 tries an interrupted write again, RTKLIB-EX returns the
-// error.
+// kinds of a block.
 #[test]
 fn send_block_errors() {
     // A reset is an error of that kind.
@@ -683,7 +683,7 @@ fn send_block_errors() {
     // A socket that takes 0 bytes.
     let (result, _) = block_run(vec![Ok(0)]);
     assert_eq!(kind_of(result), ErrorKind::WriteZero);
-    // An interrupted write is written again.
+    // rtklib2 tries an interrupted write again; RTKLIB-EX returns the error.
     let (result, socket) = block_run(vec![Err(ErrorKind::Interrupted.into())]);
     assert_eq!(result.expect("all"), 10);
     assert_eq!(socket.writes, [10, 10]);
@@ -731,9 +731,10 @@ fn send_block_gives_the_write_error_before_the_restore_error() {
 /// give back the asked 10 ms (seen in CI).
 const LONGEST_KERNEL_TICK: Duration = Duration::from_millis(10);
 
-// The client socket has TCP_NODELAY and the poll time as its read timeout, which
-// the kernel may round up by up to one tick. Connecting to a listener that never
-// accepts is enough: the connection waits in its queue.
+// The client socket has TCP_NODELAY, as RTKLIB-EX sets it (source, read), and the
+// poll time as its read timeout, which the kernel may round up by up to one tick.
+// Connecting to a listener that never accepts is enough: the connection waits in
+// its queue.
 #[test]
 fn client_socket_has_nodelay_and_the_poll_read_timeout() {
     with_limit(|| {

@@ -37,7 +37,8 @@ const MS_PER_SECOND: f64 = 1000.0;
 const SECONDS_PER_MS: f64 = 0.001;
 
 /// Reads the header of a time tag file from `reader`: at most 76 bytes, then the decode
-/// A header that is short or bad gives an error of kind `InvalidData` (KD-S11).
+/// of the header. A header that is short or bad gives an error of kind `InvalidData`
+/// (KD-S11).
 fn read_header(reader: &mut impl Read) -> io::Result<TagHeader> {
     let mut bytes = Vec::with_capacity(ENCODED_HEADER_LEN);
     reader
@@ -371,10 +372,10 @@ mod tests {
         assert_eq!(bytes, log()[111_995..113_016]);
     }
 
-    // The elapsed tick is 32 bits and wraps. The tick of the open is 300
-    // below the largest value, and 1000 ms later the elapsed time is 1000, as from tick
-    // 0. The wrap of the compare is held by `message_follows_the_c_format` and by the
-    //    tests at the target tick 2147483648. Source: RTKLIB-EX source, read.
+    // The elapsed tick is 32 bits and wraps. The tick of the open is 300 below the
+    // largest value, and 1000 ms later the elapsed time is 1000, as from tick 0. The
+    // wrap of the compare is held by `message_follows_the_c_format` and by the tests
+    // at the target tick 2147483648. Source: RTKLIB-EX source, read.
     #[test]
     fn elapsed_tick_wraps() {
         let clock = manual_clock(u32::MAX - 300);
@@ -406,9 +407,9 @@ mod tests {
 
     // 250 ms is 0.25 s, which the C print routine and Rust both round to even, `0.2`.
     // The start offset 3000000 s gives the target tick 3000000000, which a signed
-    // 32-bit cast makes -1294967296: the message is `T-1294967.3s`, no record is due (0
-    // - target is positive as a signed 32-bit value) and the clock stays at the start.
-    // Source: RTKLIB-EX source, read.
+    // 32-bit cast makes -1294967296: the message is `T-1294967.3s`, no record is due
+    // (0 minus target is positive as a signed 32-bit value) and the clock stays at the
+    // start. Source: RTKLIB-EX source, read.
     #[test]
     fn message_follows_the_c_format() {
         let clock = manual_clock(0);

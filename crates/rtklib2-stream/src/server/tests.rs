@@ -1622,6 +1622,8 @@ fn only_file_and_standard_input_wait_for_outputs() {
     }
 }
 
+// Checks known difference KD-SV6 of `rtklib2_stream::server`: a cycle under 1 ms is
+// raised to 1 ms. This is the rule of rtklib2; RTKLIB-EX takes any cycle.
 #[test]
 fn cycle_floor_is_one_millisecond() {
     let one = Duration::from_millis(1);

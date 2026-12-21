@@ -409,6 +409,9 @@ mod tests {
     #[cfg(target_vendor = "apple")]
     const DEFAULT_BLOCK_SIZE: usize = 32_768;
 
+    // Checks known difference KD-UDP1 of `rtklib2_stream::udp`: the send buffer
+    // is raised when it is smaller than needed and never lowered. This is the
+    // rule of rtklib2.
     #[cfg(target_vendor = "apple")]
     #[test]
     fn udp_apple_send_buffer_raises_only_when_needed() {

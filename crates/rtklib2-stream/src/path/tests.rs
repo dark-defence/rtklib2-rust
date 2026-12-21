@@ -99,7 +99,8 @@ fn format_names() {
     let (parsed, found) = ok("a#b.ubx#ubx", Direction::Input);
     assert_eq!(parsed, StreamPath::File(file("a#b.ubx")));
     assert_eq!(found, Some(StreamFormat::Ubx));
-    // `#cnav` is disabled in RTKLIB-EX: unknown here.
+    // Known difference KD-P2 of `crate::path`: `#cnav` is disabled in RTKLIB-EX,
+    // which keeps the name in the path; here it is an unknown format.
     assert_eq!(
         parse_stream("x#cnav", Direction::Input)
             .unwrap_err()

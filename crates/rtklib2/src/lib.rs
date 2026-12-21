@@ -5,6 +5,8 @@
 //! modules of `rtklib2-core` and `rtklib2-formats`, plus the whole `rtklib2-stream`
 //! crate as [`stream`].
 //!
+//! # Differences from RTKLIB-EX
+//!
 //! In this crate "C" and "RTKLIB-EX" mean RTKLIB-EX 2.5.1 (commit 62d4677), the C
 //! library that this library ports. A label such as `KD-RK12` (module documentation of
 //! [`rtk`]) marks a known difference. The pages [differences](

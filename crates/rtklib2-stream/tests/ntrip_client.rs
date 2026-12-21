@@ -292,6 +292,9 @@ fn ntrip_connect_refusals_are_typed() {
     c.finish();
 }
 
+// Checks known difference KD-NC1 of `rtklib2_stream::ntrip`: the text `ERROR - Bad
+// Password` is no answer, and when the caster closes, the call gives `Err` of kind
+// `UnexpectedEof`. This is the rule of rtklib2.
 #[test]
 fn ntrip_connect_bad_password_then_close_is_eof_error() {
     let c = caster(Box::new(|stream, _| {

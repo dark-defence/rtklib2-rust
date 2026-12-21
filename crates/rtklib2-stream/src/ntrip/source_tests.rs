@@ -234,6 +234,9 @@ fn ntrips_answer_fragments_tail_and_no_pre_ok_replay() {
     assert_eq!(s.writes[1], b"NEW");
 }
 
+// Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: a refusal gives the
+// state `Error` until the next retry. RTKLIB-EX resets the state to 0. Rule of
+// rtklib2.
 #[test]
 fn ntrips_refusal_retry_boundary_and_failed_connect_clear_error() {
     let (mut source, script) = core();
@@ -317,6 +320,8 @@ fn ntrips_close_in_read_and_write_and_before_ok() {
     }
 }
 
+// Checks known difference KD-NS2 of `rtklib2_stream::ntrip`: an incomplete answer
+// is cleared at a disconnect. RTKLIB-EX does not clear it. Rule of rtklib2.
 #[test]
 fn ntrips_new_connection_clears_answer_and_sends_fresh_request() {
     let (mut source, script) = core();
@@ -419,6 +424,8 @@ fn ntrips_saved_tail_bounded_through_write_only_reconnects() {
     assert_eq!(&bytes[..5], b"LATER");
 }
 
+// Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: the status text hides
+// the password and has no control character. Rule of rtklib2.
 #[test]
 fn ntrips_parser_boundaries_and_credentials_hidden() {
     let secret = ["hid", "den"].concat();

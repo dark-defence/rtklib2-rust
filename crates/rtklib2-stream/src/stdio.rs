@@ -350,6 +350,8 @@ mod tests {
     }
 
     // A failed read gives `Err` and the state `Error`.
+    // Checks known difference KD-S8 of `crate::stream`: RTKLIB-EX gives 0 bytes and the
+    // state 2 after a failed read; this is the rule of rtklib2.
     #[test]
     fn stdin_failed_read_is_an_error() {
         struct Broken;

@@ -138,6 +138,8 @@ fn udp_empty_datagrams_are_not_eof() {
     no_packet(&socket);
 }
 
+// Checks known difference KD-UDP4 of `rtklib2_stream::udp`: a read into an empty
+// buffer consumes no datagram. This is the rule of rtklib2.
 #[test]
 fn udp_empty_buffer_keeps_pending_datagram() {
     let mut input = server();
