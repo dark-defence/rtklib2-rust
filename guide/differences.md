@@ -150,7 +150,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_core::time` (file `crates/rtklib2-core/src/time.rs`).
 - C place: `src/rtkcmn.c`: function `time2epoch`, lines 1640 and 1651-1656; function
-  `time2gpst`, lines 1690-1691; function `time2bdt`, lines 1749-1750.
+  `time2gpst`, lines 1690-1691; function `time2bdt`, lines 1749-1751.
 - C does: C divides toward zero when it makes the calendar date, the GPS week and the
   BeiDou week. The source says that `time2epoch` is proper in 1970-2037 or 1970-2099. A
   time before 1970 gives a wrong date, and a time before the start of the GPS time
@@ -271,9 +271,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rcv/ublox.c`: function `decode_inav`, lines 981-982.
 - C does: C reads the GST-UTC values of word type 6 and keeps the ionosphere values of
   word type 5 in one value for the decoder.
-- rtklib2 does: Reads the GST-UTC values past: no type of the library holds them. A
-  record still needs a word of type 6 that was stored once, as in C. The ionosphere
-  values are kept in one value for the decoder, not as an event.
+- rtklib2 does: Skips the GST-UTC values: no type of the library holds them. A record
+  still needs a word of type 6 that was stored once, as in C. The ionosphere values are
+  kept in one value for the decoder, not as an event.
 - Effect: The GST-UTC values are not given to the caller.
 
 ### KE4
@@ -321,8 +321,11 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_formats::navmsg::gps_lnav` (file
   `crates/rtklib2-formats/src/navmsg/gps_lnav.rs`).
 - C place: `src/rcvraw.c`: function `decode_frame_eph`, line 1084.
-- C does: C makes the week of a QZSS record from the computer clock.
-- rtklib2 does: Makes the week with the `time` argument of the decoder, as for GPS.
+- C place: `src/rtkcmn.c`: function `adjgpsweek`, lines 2029-2034.
+- C does: C makes the week of a GPS or QZSS record from the computer clock
+  (`adjgpsweek`).
+- rtklib2 does: Makes the week with the `time` argument of the decoder, for GPS and QZSS
+  alike. The GPS case has no label of its own.
 - Effect: A log gives the same week on every run and on every computer.
 
 ### KG4
@@ -348,6 +351,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rtklib.h`: constant `MAXERRMSG`, line 290.
 - C does: The inverse of the measurement update (`matinv`) is used as it is: C has no
   test for a value that is not finite in it. Error texts are cut at `MAXERRMSG`.
+  `matinv` refuses only a zero pivot (`ludcmp`, line 1392), and the C lines do not show
+  when a finite matrix gives an inverse that is not finite. This row is the case of
+  finite inputs. A non-finite input value is the row D20 on the page of fixed defects.
 - rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse.
   Events have no length limit.
 - Effect: The epoch gives an error and the state stays.
@@ -366,7 +372,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 ### D6
 
-- Kind: wider counter.
+- Kind: design choice.
 - Defined in: `rtklib2_core::spp` (file `crates/rtklib2-core/src/spp.rs`).
 - C place: `src/pntpos.c`: function `rescode`, line 293; function `resdop`, line 561.
 - C does: C reads only the first 96 observations of an epoch (`MAXOBS`), also for the
@@ -474,9 +480,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkpos.c`: function `udion`, lines 588-596.
 - C does: The start variance of the ionosphere state follows the baseline length by the
-  model of the code (`SQR(std[1]*bl/1E4)`, lines 590 and 596). At a baseline length of 0
-  the variance is 0 and the filter leaves the state out, and when the length grows the
-  state gets only the noise of each epoch.
+  model of the code (`SQR(std[1]*bl/1E4)` at line 590; the noise of line 596 also scales
+  with the length). At a baseline length of 0 the variance is 0 and the filter leaves
+  the state out, and when the length grows the state gets only the noise of each epoch.
 - rtklib2 does: Starts no state until the baseline length is above 0, then starts it
   with the start variance.
 - Effect: The ionosphere state has its start variance after a zero baseline.
@@ -556,8 +562,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   `outinvalidtm`, line 380.
 - C does: C casts the GPS week to `int`, which is implementation-defined for a week that
   does not fit, and `week++` at the week rollover (line 380) overflows an `int` at the
-  largest week, which is undefined. No real time reaches either case. With an empty
-  program text C prints its own version line.
+  largest week: C has no defined result there. No real time reaches either case. With an
+  empty program text C prints its own version line.
 - rtklib2 does: Stops the week at `i32::MIN` or `i32::MAX`, and counts the rollover in
   64 bits. An empty program text is printed as it is.
 - Effect: No wrapped or undefined week. `rnx2rtkp` always sets the program text, so the
@@ -606,7 +612,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rinex.c`: function `outrnxnavb`, lines 2812-2814; function
   `outrnxhnavb`, line 3049.
 - C does: C writes a record into the open file whatever its system. For a GLONASS or
-  SBAS record in the wrong writer it returns 0.
+  SBAS record in the wrong writer it returns 0. Only a caller of the library functions
+  can give such a record.
 - rtklib2 does: A record whose system does not fit `NavFileKind` gives
   `Error::NavFileKind`. Version 2 `Mixed` takes GPS only. Version 3 `Mixed` takes GPS,
   Galileo, QZSS, BeiDou and NavIC. An `SbasEphemeris` goes into `NavFileKind::Sbas`, and
@@ -2032,9 +2039,12 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
 - C place: `src/stream.c`: function `send_nb`, lines 1126-1147; function `reqntrip_s`,
-  lines 1598-1607; function `writentrip`, lines 1840-1846.
-- C does: A non-waiting send can lose a suffix of a source request or of data without a
-  count.
+  lines 1598-1608; function `waitntrip`, lines 1745-1749; function `writentrip`, lines
+  1840-1846.
+- C does: A non-waiting send can send only a part. For a source request C sees the short
+  count (line 1603) and sends the whole request again on the same connection at the next
+  call, so the caster gets the part and then the whole request. For data the rest of the
+  block is dropped and only the sent bytes are counted.
 - rtklib2 does: Each source request or ready data write uses one bounded budget, at most
   32768 bytes per native write. An incomplete transaction closes. Data returns its
   accepted prefix and drops the rest, with no replay and no delivery acknowledgement. A
@@ -2083,15 +2093,16 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: C takes argument bytes as given. For an unknown option, an option with no
   value and a fifth `-out` it prints the help and exits 0. It ignores an argument
   without a starting `-`, exits 1 for a stream path with an unknown scheme, converts to
-  RTCM 3 or exits 1 for an unsupported output format, reads numbers with `atoi`, and
-  ignores a bad `-b` or log for a file stream.
+  RTCM 3 or exits 1 for an unsupported output format, reads numbers with `atoi` (lines
+  349-354), and ignores a bad `-b` or log for a file stream.
 - rtklib2 does: An option error stops with exit code 2 and a message: an argument that
   is not UTF-8 text, an unknown option, a missing value, a bad number, a bad stream
   path, an unsupported C option or output format, a bad conversion setting, a fifth
   `-out`, `-b` that names no output, a bad `-log`, or a command file that names an
   absent output.
-- Effect: A wrong command line is refused. `#rtcm2` is relayed without conversion in C
-  because its format number is 0.
+- Effect: A wrong command line is refused. A number that does not fit a C `int` has no
+  defined result in C (`atoi`, C11 7.22.1); it is a bad number here. `#rtcm2` is relayed
+  without conversion in C because its format number is 0.
 
 ### KD-CL2
 

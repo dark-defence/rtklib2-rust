@@ -24,9 +24,10 @@ A case is listed here when the C source shows one of these kinds of defect:
 Every other difference, and every limit, is in [limits and differences](differences.md).
 That page also names the behaviors of C that rtklib2 keeps on purpose.
 
-How to read a row: "Defined in" is the place of the label in the Rust documentation. The
-text of the row is complete on its own. Unless a row says so, it makes no claim that the
-case happens in real data. A row says when a stored run of the tests reaches the case.
+How to read a row: "Defined in" names the public item of the Rust documentation that
+holds the label, or the source file of a private module, or the program. The text of the
+row is complete on its own. Unless a row says so, it makes no claim that the case
+happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
 Solution and text formats (5); RINEX (5); RTCM 3 (14); UBX (11); Converter (5); Streams
@@ -233,7 +234,8 @@ and stream server (9); NTRIP (5); Programs (5).
 - rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
   input or final state and restores the state from before the call.
 - Effect: A NaN does not spread into the filter state. On data where every value is
-  finite this adds no difference.
+  finite this adds no difference. This page does not claim that real data holds a
+  non-finite value.
 
 ### D14
 
@@ -408,7 +410,8 @@ and stream server (9); NTRIP (5); Programs (5).
   `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
   is an empty `Navigation`.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
-  data that C invents or reads from old buffer bytes.
+  data that C invents or reads from old buffer bytes. The defect is the cast of a value
+  outside `int`; the other points are design choices.
 
 ## RTCM 3
 
@@ -593,11 +596,13 @@ and stream server (9); NTRIP (5); Programs (5).
   the rest. It copies the text into a buffer of 256 bytes with no length check:
   `convbin` with `strcpy` of the value of `-ro` into `rcvopt` (`convbin.c`, line 472)
   and of the receiver option into the RTCM option (`convrnx.c`, line 190), and `str2str`
-  with `sprintf(conv->rtcm.opt,"-EPHALL %s",opt)` (line 114).
+  with `sprintf(conv->rtcm.opt,"-EPHALL %s",opt)` (line 114). The other unbounded copies
+  of `convbin` are the row KD-CB1.
 - rtklib2 does: Reads the text word by word. A word that C ignores or reads in part
   gives `Error::ReceiverOption` with the word. A text of any length is read.
-- Effect: Every shorter text that is accepted gives the result of C. A text of 256 bytes
-  or more has no defined result in C.
+- Effect: A text of 256 bytes or more in `convbin`, and of 248 bytes or more in
+  `str2str` (after the prefix `-EPHALL `, `src/streamsvr.c` line 114), has no defined
+  result in C. Every shorter text that is accepted gives the result of C.
 
 ## UBX
 
@@ -691,6 +696,7 @@ and stream server (9); NTRIP (5); Programs (5).
 - Defined in: `rtklib2_formats::ubx::rawx` (file
   `crates/rtklib2-formats/src/ubx/rawx.rs`).
 - C place: `src/rtkcmn.c`: function `gpst2time`, lines 1676, 1677.
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, lines 407, 443.
 - C does: A time of week outside +-1E9 s becomes 0 and the loop runs and updates the
   state. A NaN passes the test and its cast to `int` is undefined.
 - rtklib2 does: A time of week that is not finite or is outside +-1E9 s gives no epoch
@@ -938,8 +944,8 @@ and stream server (9); NTRIP (5); Programs (5).
 - Kind: data loss or damage of a file.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
 - C place: `src/stream.c`: function `openfile_`, lines 660-662; function `statefile`,
-  line 788; function `readfile`, lines 854-861, 879; function `writefile`, lines 921,
-  927, 933-941, 945-953.
+  line 788; function `readfile`, lines 854-861, 879; function `writefile`, lines
+  919-941, 945-953.
 - C does: `writefile` writes the tag record (tick and position) after every `fwrite` of
   a block, whatever its result (lines 919-941), so after a failed or short write a tag
   record can name a block that is not in the file. C does not check the result of
@@ -970,7 +976,8 @@ and stream server (9); NTRIP (5); Programs (5).
   datagram). The server waits 100 ms after the input and each output, and once more at
   the end. The other stream kinds get only the wait.
 - Effect: The first read follows these waits, so a replay (`::T`) may take more records
-  in the first read. No access past the arrays.
+  in the first read. No access past the arrays. The defect is the access past the
+  arrays; the waits are as in C.
 
 ## NTRIP
 
@@ -997,8 +1004,11 @@ and stream server (9); NTRIP (5); Programs (5).
 - Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
 - C place: `src/stream.c`: function `reqntrip_s`, lines 1598-1600; function
   `reqntrip_c`, lines 1617-1618; function `openntrip`, line 1796.
+- C place: `app/consapp/str2str/str2str.c`: function `printhelp`, lines 73-74.
 - C does: C writes the mountpoint, agent, proxy URL, server password and `STR` text into
-  the request with `sprintf`, so a CR or an LF makes extra header lines.
+  the request with `sprintf`, so a CR or an LF makes extra header lines. A user of
+  `str2str` reaches it with a CR or LF in the mountpoint of an `ntrip://` path, or in
+  the mountpoint, password or `str` part of an `ntrips://` path (lines 73-74).
 - rtklib2 does: `client_request` and `server_request` give `Error::NtripRequest` when
   such a text holds a CR, an LF or a 0 byte. User and password of a client go base64
   coded and are not checked, as in C.
@@ -1025,8 +1035,10 @@ and stream server (9); NTRIP (5); Programs (5).
 - Kind: output that breaks the cited standard or the format rule.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
 - C place: `src/stream.c`: function `send_srctbl`, lines 1938-1946.
+- C place: `app/consapp/str2str/str2str.c`: function `printhelp`, line 75.
 - C does: C interpolates the mountpoint and the table text into a reply, so a CR, an LF
-  or a NUL breaks the reply.
+  or a NUL breaks the reply. A user of `str2str` reaches it with a CR, LF or NUL in the
+  mountpoint or `srctbl` part of an `ntripc://` path (line 75).
 - rtklib2 does: A CR, an LF or a NUL in the configured mountpoint or table text fails
   before bind. The error names the field only.
 - Effect: No broken reply.
@@ -1056,15 +1068,18 @@ and stream server (9); NTRIP (5); Programs (5).
 - Kind: undefined behaviour, crash or hang.
 - Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `app/consapp/convbin/convbin.c`: function `printhelp`, lines 178-183;
-  function `setglofcn`, lines 347-348; function `cmdopts`, lines 472-523, 562, 565-572,
-  581, 599, 601.
-- C place: `src/rtklib.h`: field `rcvopt` of type `rnxopt_t`, line 1172.
+  function `setglofcn`, lines 347-348, 365; function `cmdopts`, lines 481, 484, 487,
+  490-493, 497-500, 504-507, 511, 518, 562, 565-572, 581, 599, 601.
+- C place: `src/rtklib.h`: fields `marker`, `markerno`, `markertype`, `name`, `rec` and
+  `ant` of type `rnxopt_t`, lines 1162-1167.
 - C does: C reads numbers with `atof`, `atoi` or `sscanf` and takes the leading part or
   0. It accepts a version number of any value, ignores an unknown satellite of `-x` or
   system of `-y`, takes the last of several input files, and prints the help and exits 0
-  for an unknown option or an option with no value. The receiver option text is copied
-  with `strcpy` (line 472) into the buffer `rcvopt[256]` with no length check. C also
-  cuts `--glofcn` at 1023 bytes.
+  for an unknown option or an option with no value. C cuts `--glofcn` at 1023 bytes. The
+  defect: the texts of `-hm`, `-hn`, `-ht`, `-ho`, `-hr`, `-ha`, `-hp` and `-hd` are
+  copied with `strcpy` into fields of 32 or 64 bytes and into a buffer of 1024 bytes
+  with no length check, so a longer text overflows them. The copy of the receiver option
+  text (line 472) is the row KD-RC7.
 - rtklib2 does: An option error stops the program with exit code 2 and a message before
   any file is read or written. This holds for an unknown option, an option with no
   value, a value that is not a number, `-f 0`, a version other than 2.10 to 2.12 and
@@ -1072,8 +1087,9 @@ and stream server (9); NTRIP (5); Programs (5).
   a second input file, an unknown receiver option word, the C options that the program
   does not have (`-ot`, `-ol`, `-trace`), and a format other than `ubx` or `rtcm3`.
   Texts have no length limit.
-- Effect: A wrong command line is refused. A `--glofcn` number that does not fit a C
-  `int` is invalid here; C has no defined result for it.
+- Effect: A wrong command line is refused. A text of any length is read. A number that
+  does not fit a C `int` has no defined result in C (`sscanf` with `%d` in `--glofcn`,
+  line 365); it is invalid here.
 
 ### KD-CL4
 
@@ -1085,7 +1101,8 @@ and stream server (9); NTRIP (5); Programs (5).
 - C does: Each stream adds `sprintf(p,"(%d) %s ",i,s)` (line 779) to the status buffer
   `strmsg[MAXSTRMSG]` of 1024 bytes with no bound check.
 - rtklib2 does: The message of a status line has no length limit. The wait between
-  status lines is the row KD-SV6, and a second that prints as 60 is the row KD-TX1.
+  status lines is the row KD-SV6 (on the page of differences), and a second that prints
+  as 60 is the row KD-TX1.
 - Effect: No overflow of the status line buffer.
 
 ### KD-CB7
