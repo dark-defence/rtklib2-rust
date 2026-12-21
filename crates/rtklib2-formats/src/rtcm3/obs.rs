@@ -204,7 +204,8 @@ impl Rtcm3Decoder {
     }
 
     /// Stores the channel of a GLONASS satellite when none is stored. `channel` is the
-    /// channel number (the field minus 7).
+    /// channel number (the field minus 7). A `prn` outside 1 to 32 or a channel below -7
+    /// is ignored.
     pub(super) fn store_glonass_channel(&mut self, prn: u8, channel: i32) {
         let Some(entry) = usize::from(prn)
             .checked_sub(1)
@@ -383,7 +384,7 @@ mod tests {
     /// value. Source of the expected values: the RTKLIB-EX source (read) for the first
     /// value and the table (channel + 8); the documentation of
     /// `Rtcm3Decoder::glonass_channel` for the range of -7 to 24 and for a satellite that
-    /// is not GLONASS; the ignored stores are the rule of this crate, set in
+    /// is not GLONASS; the ignored stores are the documentation of
     /// `Rtcm3Decoder::store_glonass_channel` (for an id above 32 the known difference
     /// KD-RM1 of the module doc of the source file `rtcm3/msm.rs`, where RTKLIB-EX reads
     /// or writes outside its table).

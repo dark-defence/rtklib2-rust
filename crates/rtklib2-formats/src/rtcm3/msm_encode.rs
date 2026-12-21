@@ -271,8 +271,7 @@ fn cell_values(
             }
             l -= state.phase_offset;
             let cell = &mut values[cell];
-            // Alias collisions retain earlier nonzero fields, as the array assignments
-            // of RTKLIB-EX do.
+            // Alias collisions retain earlier nonzero fields, as in RTKLIB-EX.
             if p != 0.0 {
                 cell.pseudorange = p;
             }
@@ -445,8 +444,8 @@ fn write_cells(writer: &mut BitWriter, layout: &Layout, cells: &[CellValues]) {
                 round_c(cell.rate / msm::FINE_RATE_STEP)
                     .unwrap_or(msm::invalid_field(msm::FINE_RATE_BITS))
             };
-            // RTKLIB-EX uses unsigned low bits here, including positive endpoint
-            // +16384.
+            // Unsigned low bits here, as RTKLIB-EX writes them, including positive
+            // endpoint +16384.
             writer.unsigned(msm::FINE_RATE_BITS, rate as u32);
         }
     }

@@ -23,11 +23,11 @@
 //! Known differences from RTKLIB-EX:
 //!
 //! - Known difference KD-RE1: the 10-bit GPS week of 1019 is completed with the rule of
-//!   RTKLIB-EX (steps of 1024 weeks, at least week 1560) from the time of the decoder, not
-//!   from the clock of the computer.
+//!   RTKLIB-EX (steps of 1024 weeks; a reference week below 1560 counts as 1560) from the
+//!   time of the decoder, not from the clock of the computer.
 //! - Known difference KD-RE2: the 13-bit BeiDou week of 1042 is completed with the rule of
-//!   RTKLIB-EX (steps of 8192 weeks, at least week 1) from the time of the decoder, not
-//!   from the clock of the computer.
+//!   RTKLIB-EX (steps of 8192 weeks; a reference week below 1 counts as 1) from the time
+//!   of the decoder, not from the clock of the computer.
 //! - Known difference KD-RE3: the 10-bit week of 1044 is completed as for 1019 (RTKLIB-EX
 //!   takes the clock of the computer).
 //! - Known difference KD-RE5: the GLONASS table starts empty, so the first 1020 record of a

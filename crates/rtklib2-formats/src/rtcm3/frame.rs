@@ -503,7 +503,7 @@ mod tests {
     /// difference KD-RC2 of the documentation of `Rtcm3Reader`), and the false start
     /// `D3 00 13 01` gives 1 bad CRC while the good frame inside it is found (known
     /// difference KD-RC1 of the same documentation); expected values follow rtklib2's
-    /// rule for those two cases.
+    /// rule for those two cases. The sum rule is the documentation of `ReaderStats`.
     #[test]
     fn stats_add_up_and_split_does_not_matter() {
         let mut bytes = b"junk".to_vec();

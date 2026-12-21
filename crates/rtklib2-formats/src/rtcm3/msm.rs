@@ -246,10 +246,11 @@ struct MsmHead {
 }
 
 impl Rtcm3Decoder {
-    /// The header of an MSM message for `system`. A finished epoch is cleared first. The
-    /// time of the message moves the time of the decoder (the day is completed for GLONASS,
-    /// the week for the others, BeiDou 14 s later) before the station id is tested, as in
-    /// RTKLIB-EX, so a message of another station still moves the time.
+    /// The header of an MSM message for `system`. A finished epoch is cleared first, as
+    /// RTKLIB-EX does. The time of the message moves the time of the decoder (the day is
+    /// completed for GLONASS, the week for the others, BeiDou 14 s later) before the
+    /// station id is tested, as in RTKLIB-EX, so a message of another station still moves
+    /// the time.
     fn decode_msm_head(&mut self, frame: &Rtcm3Frame, system: System) -> Result<MsmHead, Error> {
         let number = frame.number();
         if self.obs_complete {

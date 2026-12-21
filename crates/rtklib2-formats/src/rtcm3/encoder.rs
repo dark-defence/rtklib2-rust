@@ -390,7 +390,8 @@ mod tests {
     }
 
     /// The rounding `floor(x + 0.5)`: halves go up. NaN gives `None`, where the cast of
-    /// RTKLIB-EX is undefined; the expected value follows the rule of rtklib2.
+    /// RTKLIB-EX is undefined; the expected value follows the rule of rtklib2 (see the
+    /// documentation of `floor_i64`).
     #[test]
     fn round_goes_up_on_halves() {
         assert_eq!(round_i64(2.5), Some(3));
