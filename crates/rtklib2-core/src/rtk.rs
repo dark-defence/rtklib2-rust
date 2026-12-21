@@ -140,8 +140,8 @@
 //!
 //! # Known differences from C
 //!
-//! K11: the inverse of the measurement update gives `None` (an error) for an inverse with a
-//! value that is not finite, where RTKLIB-EX goes on.
+//! K11: an inverse of the measurement update with a value that is not finite gives an error;
+//! RTKLIB-EX goes on with that inverse.
 //!
 //! D12: events have no length limit (C `MAXERRMSG`, `src/rtklib.h:290`).
 //!
@@ -192,8 +192,8 @@
 //! the interpolated phase. RTKLIB-EX reads only the flag of slot 0.
 //!
 //! KD-RK3: with the time interpolation, a slip flag clears only the phase; the code is still
-//! interpolated. RTKLIB-EX clears both. The flag belongs to the phase: the RINEX reader takes it
-//! only from a phase field.
+//! interpolated. RTKLIB-EX clears both. The flag belongs to the phase: the RINEX readers of
+//! both libraries take it only from a phase field.
 //!
 //! KD-RK4: with the time interpolation, when the base residuals are interpolated, a base
 //! satellite with no record in the epoch before has no residual in the current epoch.
@@ -531,11 +531,11 @@ impl Rtk {
     /// The satellites that the engine has seen, after the last call of [`Rtk::solve`].
     ///
     /// There is one entry for each satellite that a call wrote a value of, in the order of
-    /// [`Satellite`]. RTKLIB-EX prints only the entries with [`SatelliteStatus::spp_valid`];
-    /// this list has all of them. Each entry has one status for each frequency in use:
-    /// [`RtkOptions::frequencies`], or 1 with the ionosphere-free combination. The ionosphere
-    /// is the value of the state of the satellite, `None` when it is 0.0 or the state is not
-    /// held.
+    /// [`Satellite`]. RTKLIB-EX prints only the entries with [`SatelliteStatus::spp_valid`]
+    /// in its solution status; this list has all of them. Each entry has one status for each
+    /// frequency in use: [`RtkOptions::frequencies`], or 1 with the ionosphere-free
+    /// combination. The ionosphere is the value of the state of the satellite, `None` when it
+    /// is 0.0 or the state is not held.
     pub fn satellites(&self) -> Vec<SatelliteStatus> {
         let count = state_frequencies(&self.options);
         self.tracks
@@ -981,10 +981,10 @@ impl RtkOptions {
     }
 }
 
-/// A message of the RTK engine: one variant for each message of RTKLIB-EX (and two of its
-/// trace lines), and [`RtkEvent::NotFinite`], which RTKLIB-EX does not have. Frequency
-/// indexes start at 0; RTKLIB-EX prints them from 1 in most messages. The events of a call
-/// are in the order of the processing.
+/// A message of the RTK engine: one variant for each message of the RTK engine of RTKLIB-EX
+/// (and two of its trace lines), and [`RtkEvent::NotFinite`], which RTKLIB-EX does not have.
+/// Frequency indexes start at 0; RTKLIB-EX prints them from 1 in most messages. The events of
+/// a call are in the order of the processing.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RtkEvent {
