@@ -17,6 +17,9 @@ use rtklib2_core::ephemeris::SbasEphemeris;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
+// Sizes, bit positions and values of the constants below are RTKLIB-EX values, unless a
+// doc cites an interface document.
+
 /// Bytes of an SBAS message.
 pub const MESSAGE_BYTES: usize = 29;
 
@@ -522,8 +525,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The wrap of `t` at half a day, by hand with made-up messages: `(tow, field,
-    /// t0 - week start)`.
+    /// The wrap of `t` at half a day, by hand with made-up messages. The cases are
+    /// `(tow, field, t0 - week start)`.
     #[test]
     fn t_wraps_at_half_a_day() {
         for (tow, field, expected) in [

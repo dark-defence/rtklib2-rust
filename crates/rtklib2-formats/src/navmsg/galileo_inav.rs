@@ -113,6 +113,9 @@ use super::bits::{
 };
 use super::{GalileoIonosphere, NavEvent};
 
+// Sizes, bit positions and values of the constants below are RTKLIB-EX values, unless a
+// doc cites an interface document.
+
 /// Number of words of a page.
 pub const WORDS_PER_PAGE: usize = 8;
 
@@ -210,8 +213,8 @@ const CODE_SOURCE_E1: i32 = 1 << 0;
 /// The `iodc` of a record: 0 (KE6).
 const IODC_NOT_USED: i32 = 0;
 
-/// The health of an I/NAV record: `(e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) |
-/// e1b_dvs`. The RTCM 3 message 1046 has the same rule.
+/// The health of an I/NAV record: `(e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs`.
+/// The RTCM 3 message 1046 has the same rule.
 pub(crate) fn inav_health(e5b_hs: u32, e5b_dvs: u32, e1b_hs: u32, e1b_dvs: u32) -> u32 {
     (e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs
 }

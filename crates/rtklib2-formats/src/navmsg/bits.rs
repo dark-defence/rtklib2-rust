@@ -117,6 +117,9 @@ pub(crate) fn get_bitg(buff: &[u8], pos: usize, len: usize) -> Option<f64> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
+// Sizes, bit positions and values of the constants below are RTKLIB-EX values, unless a
+// doc cites an interface document.
+
 /// Width of the high part of a 38-bit field, in bits.
 pub(crate) const BITS_38_HIGH: usize = 32;
 
@@ -251,6 +254,7 @@ pub(crate) const P2P14: f64 = 16384.0;
 /// `65536.0`, exact.
 pub(crate) const P2P16: f64 = 65536.0;
 
+// RTKLIB-EX value.
 /// Half a week (s): 302400.0.
 const HALF_WEEK_S: f64 = 302400.0;
 
@@ -512,8 +516,8 @@ mod tests {
 
     /// The buffer of all tests. Its bits are written out, so that the expected values
     /// come from the patterns and not from the code under test. The rules of the field
-    /// readers and writers come from the RTKLIB-EX source (read), unless a test names
-    /// another source:
+    /// readers and writers come from the RTKLIB-EX source (read); the two CRC tests name
+    /// their own source in their names:
     ///
     /// ```text
     /// byte 0: 1000 0001   byte 1: 0111 1110   byte 2: 1111 1111   byte 3: 0000 0000

@@ -80,6 +80,9 @@ use rtklib2_core::time::Time;
 use super::NavEvent;
 use super::bits::{Cursor, P2_11, P2_20, P2_30, P2_40, get_bitu};
 
+// Sizes, bit positions and values of the constants below are RTKLIB-EX values, unless a
+// doc cites an interface document.
+
 /// Number of words of a string (4 words of 4 bytes).
 pub const WORDS_PER_STRING: usize = 4;
 

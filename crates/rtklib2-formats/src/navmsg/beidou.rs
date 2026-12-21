@@ -115,6 +115,9 @@ use super::bits::{
     P2P16, SC2RAD, get_bits_parts, get_bitu, get_bitu_parts, set_bitu, week_of_toe,
 };
 
+// Sizes, bit positions and values of the constants below are RTKLIB-EX values, unless a
+// doc cites an interface document.
+
 /// Number of words of a subframe.
 pub const WORDS_PER_SUBFRAME: usize = 10;
 
