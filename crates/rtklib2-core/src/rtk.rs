@@ -150,25 +150,24 @@
 //! build of the stored C output), it reads and writes past the end of its arrays, which has no
 //! defined result. The checks change nothing for options that pass them.
 //!
-//! D12: events have no length limit (C `MAXERRMSG`, `src/rtklib.h:290`).
+//! D12: events have no length limit (C cuts error and warning messages at 4096 bytes).
 //!
 //! D14: only the bits 0 and 1 of the LLI are read. C puts the bits 0x40 and 0x80 of a decoder
-//! into the saved rover LLI by the OR of line 719 (`src/rtkpos.c`), and only in a forward run
-//! (693, 698). RINEX input is equal, because the C reader keeps only the bits 0 and 1
-//! (`src/rinex.c:834`). The full text is in the source file `rtk/slip.rs`.
+//! into the saved rover LLI by an OR, and only in a forward run. RINEX input is equal,
+//! because the C reader keeps only the bits 0 and 1. The full text is in the source file
+//! `rtk/slip.rs`.
 //!
 //! D19: for a GLONASS satellite with no ephemeris record, C takes the channel from an observation
-//! header line `GLONASS SLOT / FRQ #` that lists the satellite (`src/rtkcmn.c:780-782`,
-//! `src/rinex.c:490-497`). The port keeps no such table, so a G1 or G2 code of that satellite has
-//! no frequency. With broadcast ephemeris the satellite has no position and no residual
-//! (`src/rtkpos.c:1053`). With an elevation mask of 0 or below it is still a common satellite (base
-//! elevation 0, lines 1996 and 475); then C adds a phase bias state for it (918-920), and from the
-//! next epoch on that state is part of the offset that `udbias` adds to every phase bias of the
-//! frequency (906-915). Without the ionosphere-free combination, in a double difference of two
-//! GLONASS satellites with different channels the offset does not cancel (1320), so the float
-//! position and the events (C 747, 851) can differ. With it the biases are in m and a common
-//! offset cancels in the double difference (1327): the float position is the same except in the
-//! last bits, but the bias values and the events (C 747, 851) can differ.
+//! header line `GLONASS SLOT / FRQ #` that lists the satellite. The port keeps no such table,
+//! so a G1 or G2 code of that satellite has no frequency. With broadcast ephemeris the
+//! satellite has no position and no residual. With an elevation mask of 0 or below it is still
+//! a common satellite (base elevation 0); then C adds a phase bias state for it, and from the
+//! next epoch on that state is part of the offset that the bias update adds to every phase
+//! bias of the frequency. Without the ionosphere-free combination, in a double difference of
+//! two GLONASS satellites with different channels the offset does not cancel, so the float
+//! position and the events can differ. With it the biases are in m and a common offset cancels
+//! in the double difference: the float position is the same except in the last bits, but the
+//! bias values and the events can differ.
 //!
 //! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase,
 //! Doppler or SNR of a record of the systems, a record time or a base position that is not
@@ -176,14 +175,14 @@
 //! finite in the states, their covariance, the satellite tracks, the solution or the time
 //! since the last epoch gives [`Error::NotFinite`] in place of its result, and the engine
 //! goes back to the state of before the call. C tests no value: a NaN phase gives a NaN bias
-//! in `udbias`, the offset of `src/rtkpos.c:906-916` adds it to every phase bias of the
-//! frequency, `filter` (`src/rtkcmn.c:1479-1503`) and the copy of `src/rtkpos.c:2124-2125`
-//! store NaN states, C prints a solution line with NaN values, and `pntpos` of the next epoch
-//! starts from that position (`src/pntpos.c:413`) and fails. On data where every value is
-//! finite this guard adds no difference. The other known differences below still apply.
-//! A refused value can also be one that C does not keep. For example, C `estvel` gives
-//! no velocity for a nonfinite Doppler (`src/pntpos.c:608-630`), and the Doppler slip
-//! test skips it (`src/rtkpos.c:780`, `796`). C can then write its usual solution line.
+//! in the bias update, the offset of the bias update adds it to every phase bias of the
+//! frequency, the filter and the copy of the states store NaN states, C prints a solution
+//! line with NaN values, and the single point solution of the next epoch starts from that
+//! position and fails. On data where every value is finite this guard adds no difference. The
+//! other known differences below still apply.
+//! A refused value can also be one that C does not keep. For example, the velocity solution
+//! of C gives no velocity for a nonfinite Doppler, and the Doppler slip test skips it. C can
+//! then write its usual solution line.
 //!
 //! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
 //! keeps the last two base epochs that it got and interpolates between the current one and the
@@ -370,8 +369,8 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
 ///
 /// A rover epoch without a record of the systems gives [`Error::NoObservations`] and changes
 /// no state of the engine (known difference D15): the satellites and the states stay; the
-/// events, the double differences and the baseline rows of the call are empty. C `procpos`
-/// skips such an epoch (`src/postpos.c:461`).
+/// events, the double differences and the baseline rows of the call are empty. C skips such an
+/// epoch.
 /// Of two records of one satellite in an epoch, RTKLIB-EX keeps one without a fixed rule;
 /// the engine keeps the first (known difference K19 of the module documentation of
 /// `rtklib2_formats::rinex::read_obs`).

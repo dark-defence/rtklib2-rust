@@ -574,9 +574,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkcmn.c`: function `sat2freq`, lines 780-782.
 - C place: `src/rinex.c`: function `decode_obsh`, lines 490-497.
-- C place: `src/rtkpos.c`: function `udbias`, lines 906-920; function `ddres`, lines
-  1320 and 1327; function `zdres`, line 1053; function `relpos`, line 1996; function
-  `selsat`, line 475.
+- C place: `src/rtkpos.c`: function `udbias`, lines 851, 906-920; function `ddres`,
+  lines 1320 and 1327; function `zdres`, line 1053; function `relpos`, line 1996;
+  function `selsat`, line 475; function `detslp_gf`, line 747.
 - C does: For a GLONASS satellite with no ephemeris record, C takes the channel from the
   observation header line `GLONASS SLOT / FRQ #`. With an elevation mask of 0 or below
   such a satellite stays a common satellite and gets a phase bias state, and the offset

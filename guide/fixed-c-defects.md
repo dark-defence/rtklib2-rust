@@ -226,10 +226,11 @@ and stream server (9); NTRIP (5); Programs (6).
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`, the section on
   non-finite values).
 - C place: `src/rtkpos.c`: function `udbias`, lines 906-916; function `relpos`, lines
-  2124-2125.
+  2124-2125; function `detslp_dop`, lines 780 and 796.
 - C place: `src/rtkcmn.c`: function `filter`, lines 1479-1503; function `timeadd`, line
   1766.
-- C place: `src/pntpos.c`: function `estpos`, line 413.
+- C place: `src/pntpos.c`: function `estpos`, line 413; function `estvel`, lines
+  608-630.
 - C place: `src/ephemeris.c`: function `satposs`, lines 797, 804 and 818-822.
 - C does: C tests no value for NaN. A NaN phase gives a NaN bias (`udbias`), the offset
   adds it to every phase bias of the frequency, `filter` stores NaN states, and the
