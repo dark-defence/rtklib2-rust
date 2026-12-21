@@ -44,8 +44,8 @@
 //!   case folded, leading dots skipped, sorted by bytes. RTKLIB-EX on Windows (read,
 //!   not run) keeps leading dots, takes the folder only up to a backslash,
 //!   and gives the pattern itself when nothing matches. Entries that are not
-//! regular files are skipped here; RTKLIB-EX on Linux and macOS keeps them and reads
-//! no data from them (on Windows it skips folders).
+//!   regular files are skipped here; RTKLIB-EX on Linux and macOS keeps them and reads
+//!   no data from them (on Windows it skips folders).
 //!   A matched file name that is not UTF-8 is an error. All matches are kept;
 //!   RTKLIB-EX drops matches above 1024 without a message. Without `-r`, first file in
 //!   byte order gives format; RTKLIB-EX takes the first file in system order.
@@ -80,11 +80,11 @@
 //!   a successful mtime conversion (source read only). Unusable sources give an error
 //!   requesting `-tr` before output preparation; no current-week fallback. Copied
 //!   archives with changed mtime can need explicit `-tr`.
-//! - KD-CB8: an input file name whose extension is a dot and at most one more
-//! character gives no format. For the RINEX year forms such as `.08o`, RTKLIB-EX tests
-//! the third byte after the dot; for an extension of one or two bytes it reads past
-//! the end of the text, in a buffer that it never clears, so the guessed format can
-//! depend on stale bytes.
+//! - KD-CB8: an input file name whose extension is a dot and at most one more character
+//!   gives no format. For the RINEX year forms such as `.08o`, RTKLIB-EX tests the third
+//!   byte after the dot; for an extension of one or two bytes it reads past the end of
+//!   the text, in a buffer that it never clears, so the guessed format can depend on
+//!   stale bytes.
 
 mod args;
 mod paths;

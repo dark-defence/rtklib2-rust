@@ -1222,8 +1222,7 @@ fn version_2_type_matching() {
         (211, "C1", Gps, Code::L1C, true),
         (211, "C1", Gps, Code::L1W, false), // digit alone: true
         (211, "C1", Sbas, Code::L1C, true),
-        // The system is not in the list of the `C1` rule, so the frequency digit rule
-        // applies.
+        // The system is not in the list of the `C1` rule, so the frequency digit rule applies.
         (211, "C1", Galileo, Code::L1X, true),
         (211, "P1", Gps, Code::L1W, true),
         (211, "P1", Gps, Code::L1C, false), // digit alone: true

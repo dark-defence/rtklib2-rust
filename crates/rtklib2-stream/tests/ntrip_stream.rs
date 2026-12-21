@@ -144,9 +144,9 @@ fn request_equals_c_str2str() {
     }
 }
 
-// Known difference KD-NC8 of `rtklib2_stream::ntrip`: the state `Waiting` right after
-// the open differs; RTKLIB-EX has the state 0 until the first read or write makes a
-// socket. Rule of rtklib2.
+// Known difference KD-NC8 of `rtklib2_stream::ntrip`: the state `Waiting` right after the
+// open differs; RTKLIB-EX has the state 0 until the first read or write makes a socket.
+// Rule of rtklib2.
 #[test]
 fn ok_answer_gives_bytes_after_answer_and_message() {
     let listener = listener();

@@ -178,10 +178,10 @@
 //!   RTKLIB-EX writes each block to every output and to the log before reading the next
 //!   one, so no block waits at its stop. RTKLIB-EX writes no input block that it reads
 //!   after stop, but still reads back from each output and writes those bytes at once
-//! (its stop check does not cover that part). RTKLIB-EX sends the stop commands while
-//! its thread still runs, so the thread may send one more periodic GGA request after a
-//! stop command; here none follows the stop commands (read, not run). RTKLIB-EX waits
-//! for its one thread with
+//!   (its stop check does not cover that part). RTKLIB-EX sends the stop commands while
+//!   its thread still runs, so the thread may send one more periodic GGA request after
+//!   a stop command; here none follows the stop commands (read, not run). RTKLIB-EX
+//!   waits for its one thread with
 //!   no limit; on Windows it waits at most 10 s and goes on. An in-flight UDP write
 //!   keeps its original packet deadline. A queued block started before write-out expiry
 //!   may use its full packet budget and end after that expiry; a block already expired
