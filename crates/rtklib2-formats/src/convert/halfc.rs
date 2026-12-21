@@ -18,7 +18,8 @@ use super::options::InputFormat;
 use crate::DTTOL;
 use crate::ubx::rawx::{LLI_HALFA, LLI_HALFC, LLI_HALFS, LLI_SLIP};
 
-/// The half cycle that a resolved span adds or subtracts (cycles; half a cycle by definition).
+/// The half cycle that a resolved span adds or subtracts (cycles; half a cycle by
+/// definition).
 const HALF_CYCLE: f64 = 0.5;
 
 /// The state of a span.
