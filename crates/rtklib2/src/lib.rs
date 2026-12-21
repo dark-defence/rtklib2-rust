@@ -23,7 +23,8 @@
 //! `rtklib2::`. Replace `rtklib2_stream::` with `rtklib2::stream::`. Use [`CoreError`]
 //! for `rtklib2_core::Error`, [`FormatsError`] for `rtklib2_formats::Error`, and
 //! [`StreamError`] or [`stream::Error`] for `rtklib2_stream::Error`. Other names and
-//! calls stay the same.
+//! calls stay the same. `use rtklib2::CoreError as Error;` keeps an existing local
+//! `Error` name. The same alias pattern applies to [`FormatsError`] and [`StreamError`].
 //!
 //! ```
 //! use rtklib2::rinex::read_obs;

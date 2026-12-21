@@ -409,14 +409,14 @@ pub struct ObsHeader {
     pub masked: Vec<(System, Code)>,
     /// Interval (s); written when above 0 (`tint`).
     pub interval: Option<f64>,
-    /// Time of first observation (`tstart`).
+    /// Time of first observation in GPST (`tstart`).
     pub first: Time,
-    /// Time of last observation (`tend`).
+    /// Time of last observation in GPST (`tend`).
     pub last: Time,
     /// GLONASS slots with their channel numbers (`prn`, `fcn` of `outrnx_glo_fcn`),
     /// written in order of slot number.
     pub glonass_slots: Vec<(u8, i32)>,
-    /// GLONASS code phase biases for C1C, C1P, C2C, C2P (`glo_cp_bias`).
+    /// GLONASS code phase biases in m for C1C, C1P, C2C, C2P (`glo_cp_bias`).
     pub glonass_biases: [f64; 4],
     /// Satellites that are not written (`exsats`).
     pub excluded: Vec<Satellite>,

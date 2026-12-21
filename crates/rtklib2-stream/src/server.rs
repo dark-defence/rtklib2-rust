@@ -23,7 +23,7 @@
 //! peer acknowledgement depends on the transport protocol.
 //!
 //! ```
-//! use std::io::{self, Cursor, Write};
+//! use std::io::{self, Cursor, Read, Write};
 //! use std::sync::{Arc, Mutex};
 //! use std::time::{Duration, Instant};
 //! use rtklib2_stream::path::StreamPath;
@@ -48,12 +48,13 @@
 //!     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 //! }
 //! let bytes = b"first\nsecond\n";
+//! let input = Cursor::new(b"first\n".to_vec()).chain(Cursor::new(b"second\n".to_vec()));
 //! let captured = Arc::new(Mutex::new(Vec::new()));
 //! let spec = || StreamSpec::new(StreamPath::Stdio);
 //! let config = ServerConfig::new(spec(), vec![spec(), spec()]);
 //! let server = StreamServer::start_streams(
 //!     config,
-//!     Box::new(StdinStream::from_reader(Cursor::new(bytes.to_vec()))?),
+//!     Box::new(StdinStream::from_reader(input)?),
 //!     vec![Box::new(StdoutStream::from_writer(Capture(Arc::clone(&captured)))),
 //!          Box::new(StdoutStream::from_writer(ClosedSink))],
 //!     vec![None, None, None],

@@ -194,9 +194,9 @@ pub struct ConvertOptions {
     /// (`convobs`, `src/convrnx.c:1078-1081`). A signal with no phase keeps no phase:
     /// known difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
     pub half_cycle: bool,
-    /// Start time (`ts`); `None` keeps all from the start of the input.
+    /// Start time in GPST (`ts`). `None` keeps all from the start of the input.
     pub start: Option<Time>,
-    /// End time (`te`); `None` keeps all up to the end of the input.
+    /// End time in GPST (`te`). `None` keeps all up to the end of the input.
     pub end: Option<Time>,
     /// RTCM 3 reference time in GPST (`trtcm`, `-tr`). It does not screen epochs.
     /// The library uses this, then `start`, then `end`; no file metadata or clock.
