@@ -164,10 +164,9 @@ pub struct Solution {
     /// converge in 10 iterations, which a Doppler that is not finite in a counted record
     /// causes. It is also `None` when the epoch has no Doppler at all.
     ///
-    /// Known difference D5: C prints a velocity 0 and the standard deviations of the `qv`
-    /// that C still holds: the one of the last epoch with a velocity (`src/rtkpos.c:2374`,
-    /// `src/pntpos.c:450`, `622-627`), or 0 after a kept RAIM trial (`src/pntpos.c:478`,
-    /// `531`). A user cannot tell that from a result.
+    /// Known difference D5: C prints a velocity 0 and the standard deviations of the
+    /// velocity covariance that C still holds: the one of the last epoch with a velocity, or
+    /// 0 after a kept RAIM trial. A user cannot tell that from a result.
     pub velocity: Option<Velocity>,
 }
 

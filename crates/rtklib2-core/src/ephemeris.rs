@@ -933,9 +933,8 @@ impl Navigation {
     /// record; they are added with [`Navigation::insert_glonass`] and
     /// [`Navigation::insert_sbas`].
     ///
-    /// Known difference D11 from C. C `uniqeph` sorts all records of all satellites in
-    /// one list and compares each record only with the last record that it kept
-    /// (`src/rtkcmn.c:2980-2993`). Two duplicates with any record between them in the
+    /// Known difference D11 from C. C sorts all records of all satellites in one list and
+    /// compares each record only with the last record that it kept. Two duplicates with any record between them in the
     /// sorted list that C kept (a record of another satellite, or of the same satellite
     /// with another `toe`, `iode` or set) both stay in C. This code removes the later
     /// one. So the list does not depend on the order in which records are added with
@@ -1006,8 +1005,8 @@ impl Navigation {
     /// same whole seconds of `toe` and the same `svh`; of the two, the one that sorts
     /// first stays (the one with the earlier `tof`), and for equal sort keys the one that
     /// was added first. This is known difference D11 of [`Navigation::new`] with the key
-    /// of C `uniqgeph`. C `uniqgeph` compares each record only with the last record that
-    /// it kept (`src/rtkcmn.c:3026-3031`); two duplicates with any record between them
+    /// of GLONASS records. C compares each record only with the last record that it kept;
+    /// two duplicates with any record between them
     /// that C kept both stay in C, and only the earlier one stays here. So the list does
     /// not depend on the order in which the records are added, with the exception of
     /// records that have equal sort keys: see [`Navigation::new`].
@@ -1036,9 +1035,8 @@ impl Navigation {
     /// A record is a duplicate of a held record when both have the same satellite and the
     /// same whole seconds of `t0`; of the two, the one that sorts first stays (the one with
     /// the earlier `tof`), and for equal sort keys the one that was added first. This is
-    /// known difference D11 of [`Navigation::new`] with the key of C `uniqseph`. C
-    /// `uniqseph` compares each record only with the last record that it kept
-    /// (`src/rtkcmn.c:3064-3069`); two duplicates with any record between them that C kept
+    /// known difference D11 of [`Navigation::new`] with the key of SBAS records. C compares
+    /// each record only with the last record that it kept; two duplicates with any record between them that C kept
     /// both stay in C, and only the earlier one stays here.
     ///
     /// [`Navigation::select_sbas`] reads the list in this order: of two records at the same

@@ -315,17 +315,16 @@ impl Spp {
     ///
     /// Differences from C, besides K10 and K11 (K13 is the last bullet; K14 is the one before):
     ///
-    /// * D6: C reads only the first 96 observations (`MAXOBS`, `src/pntpos.c:293`; the
-    ///   velocity estimate too, `resdop`, `src/pntpos.c:561`); this function has no limit.
+    /// * D6: C reads only the first 96 observations (also in the velocity estimate); this
+    ///   function has no limit.
     /// * The chi-square test only writes a warning in RTKLIB-EX and is not implemented.
     /// * The normal matrix is inverted as in RTKLIB-EX, but with the reduced system
     ///   of the states (K11); the last bits can differ there. A normal matrix or an inverse
     ///   with a value that is not finite gives [`Error::SingularMatrix`]; C goes on.
     /// * D5: [`Solution::velocity`] is `None` where C has no velocity result (fewer than 4
-    ///   rows, `src/pntpos.c:611`; a failed least squares, 615; no convergence, 608-630). C
-    ///   prints a velocity 0 and the standard deviations of the `qv` that C still holds: the
-    ///   one of the last epoch with a velocity, or 0 after a kept RAIM trial
-    ///   (`src/pntpos.c:450`, `478`, `531`, `622-627`).
+    ///   rows, a failed least squares, no convergence). C prints a velocity 0 and the
+    ///   standard deviations of the velocity covariance that C still holds: the one of the
+    ///   last epoch with a velocity, or 0 after a kept RAIM trial.
     /// * K14: the satellite velocity and clock drift are the difference of two states 1 ms
     ///   apart, as in C. A difference in the last bits of a satellite position is divided
     ///   by that 1 ms in the velocity, so the receiver velocity can differ from C by more
