@@ -419,10 +419,10 @@ enum Decoded {
 /// A valid file gives the same data as in RTKLIB-EX, except for KD-GL1, D9 (a valid RINEX
 /// 4 file is an error here, while RTKLIB-EX reads it with the RINEX 3 layout) and D11.
 ///
-/// A blank line between records is skipped. RTKLIB-EX reads the line as the start of a
-/// record whose time of clock does not parse, and goes on. For a very short line (0 or 1
-/// columns in RINEX 2, up to 2 in RINEX 3) the time of clock starts behind the end of the
-/// line, in a buffer that is not set, which is undefined.
+/// A blank line between records is skipped (known difference K7, above). RTKLIB-EX reads
+/// the line as the start of a record whose time of clock does not parse, and goes on. For
+/// a very short line (0 or 1 columns in RINEX 2, up to 2 in RINEX 3) the time of clock
+/// starts behind the end of the line, in a buffer that is not set, which is undefined.
 ///
 /// # Example
 ///
@@ -745,7 +745,7 @@ fn read_record<R: BufRead>(
 }
 
 /// The whole part of a value as `i32`. `None` when the value does not fit (RTKLIB-EX:
-/// undefined behavior).
+/// undefined behavior, known difference K7).
 fn int_value(value: f64) -> Option<i32> {
     let whole = value.trunc();
     if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&whole) {

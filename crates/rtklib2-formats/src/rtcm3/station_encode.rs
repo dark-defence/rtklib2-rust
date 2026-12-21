@@ -72,7 +72,7 @@ const REASON_POSITION: &str = "station position is not finite or is outside the 
 ///
 /// Gives `None` and writes nothing when the value is NaN or the high part does not fit 32
 /// bits (the value is below -2^37 or 2^37 and above), where the cast of RTKLIB-EX is
-/// undefined.
+/// undefined (known difference KD-RW2 of the documentation of `Rtcm3Encoder`).
 fn set_bits_38(writer: &mut BitWriter, value: f64) -> Option<()> {
     let high = i32::try_from(floor_i64(value / BITS_38_SCALE)?).ok()?;
     // The rest, a value in 0 to 64, is cast to an unsigned 32-bit integer: the cast cuts

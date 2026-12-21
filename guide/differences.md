@@ -43,6 +43,11 @@ version agrees on those targets.
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
   of UBX TRK-MEAS and TRK-D5.
+- The RTCM 3 decoder gives no data for the messages 1013, 1029 and 1041 and for the
+  correction messages 1057 to 1068, 1240 to 1270, 4073 and 4076, which RTKLIB-EX
+  decodes.
+- The decoder of GPS and QZSS navigation messages reads no UTC parameters of the
+  ionosphere page.
 - NavIC has no stored positioning comparison.
 - RINEX observation files that use BeiDou or NavIC time are refused. This is separate
   from BeiDou or NavIC satellite records inside a file with a supported time system.

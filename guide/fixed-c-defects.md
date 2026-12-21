@@ -420,16 +420,20 @@ and stream server (9); NTRIP (5); Programs (5).
 - C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
 - C place: `src/rinex.c`: function `decode_obsepoch`, lines 752, 756; function
   `decode_eph`, lines 1207 and 1226-1236; function `decode_geph`, lines 1317-1319 and
-  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1447-1449,
+  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1416-1450,
   1479.
 - C does: C reads the longest prefix that `strtod` accepts and gives 0.0 when nothing
   parses. C skips a bad epoch line, drops a record with a bad PRN or time of clock, and
   drops a record when the file ends inside it. A value outside the range of `int` is
-  cast to `int` (for example `(int)data[3]`), which is undefined.
+  cast to `int` (for example `(int)data[3]`), which is undefined. A blank or very short
+  line between records is read as the first line of a record: `readrnxnavb` reads its
+  time of clock from bytes behind the end of the line, which the line did not set. These
+  are old bytes of the line buffer, or bytes that were never set when no line came
+  before, which has no defined result.
 - rtklib2 does: The reader gives an error with the line number: `Error::Record`, or
   `Error::Header` in the header. It accepts finite decimal numbers only. A file without
   `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
-  is an empty `Navigation`.
+  is an empty `Navigation`. A blank line between records is skipped.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.
@@ -1117,9 +1121,11 @@ and stream server (9); NTRIP (5); Programs (5).
   a second input file, an unknown receiver option word, the C options that the program
   does not have (`-ot`, `-ol`, `-trace`), and a format other than `ubx` or `rtcm3`.
   Every option text is read whole: there is no fixed-size buffer. The text of `-hc` is
-  written as it is.
+  taken as plain text, not as a format.
 - Effect: A wrong command line is refused. A text of any length is read. A comment of
-  `-hc` with no `%` gives the header of C. A comment with `%` is written as typed, so
+  `-hc` with no `%` gives the comment lines of C, except a cut inside a character that
+  is not ASCII (row KD-CS3 on the page of differences) and too many comments (refused,
+  see above). A comment with `%` is written as typed, so
   `%%` stays two characters where C writes one. A number that does not fit a C `int` has
   no defined result in C (`atoi` of `-f` and `-trace`, lines 475 and 593, or `sscanf`
   with `%d` in `--glofcn`, line 365); it is invalid here.
