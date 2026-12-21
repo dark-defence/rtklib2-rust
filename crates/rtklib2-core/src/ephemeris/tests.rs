@@ -1287,8 +1287,8 @@ fn variance_table_depends_on_the_system() {
 
 /// Source: RTKLIB-EX source, read (the SISA index rule). Every edge of
 /// the four ranges: the value of the edge and the next value. A NaN gives 255, the rule of
-/// rtklib2 (known difference K16 of the documentation of `rtklib2_core::ephemeris::sisa_index`:
-/// RTKLIB-EX casts the rounded NaN to `int`).
+/// rtklib2 (known difference K16 of the documentation of
+/// `rtklib2_core::ephemeris::sisa_index`: RTKLIB-EX casts the rounded NaN to `int`).
 #[test]
 fn sisa_index_follows_the_c_ranges() {
     let cases = [

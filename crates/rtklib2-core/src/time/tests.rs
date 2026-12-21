@@ -364,9 +364,9 @@ fn calendar_out_of_range_is_error() {
     );
 }
 
-/// Known difference K18 of the module documentation of `rtklib2_core::time`: a field that
-/// does not fit `i32` gives an error, not a clamped time (RTKLIB-EX casts every field to a
-/// 32-bit integer). Expected values follow the rule of rtklib2.
+/// Known difference K18 of the module documentation of `rtklib2_core::time`: a field
+/// that does not fit `i32` gives an error, not a clamped time (RTKLIB-EX casts every
+/// field to a 32-bit integer). Expected values follow the rule of rtklib2.
 #[test]
 fn calendar_field_beyond_int_is_error() {
     let two31 = 2_147_483_648.0;
@@ -473,8 +473,8 @@ fn calendar_output_can_fail_checked_construction() {
 }
 
 /// Known difference K18 of the module documentation of `rtklib2_core::time`: RTKLIB-EX
-/// sets the seconds to 0 for |tow| > 1E9; here it is an error. Expected values follow the
-/// rule of rtklib2.
+/// sets the seconds to 0 for |tow| > 1E9; here it is an error. Expected values follow
+/// the rule of rtklib2.
 #[test]
 fn gps_week_tow_out_of_range_is_error() {
     assert_eq!(Time::from_gps_week(0, 2e9), Err(Error::InvalidTime));
@@ -1139,8 +1139,8 @@ fn bdt_to_gps_agrees_with_leap_table() {
 }
 
 /// Known difference K18 of the module documentation of `rtklib2_core::time`: RTKLIB-EX
-/// sets the seconds to 0 for |sow| > 1E9; here it is an error. Expected values follow the
-/// rule of rtklib2.
+/// sets the seconds to 0 for |sow| > 1E9; here it is an error. Expected values follow
+/// the rule of rtklib2.
 #[test]
 fn bdt_week_sow_out_of_range_is_error() {
     assert_eq!(Time::from_bdt_week(0, 2e9), Err(Error::InvalidTime));

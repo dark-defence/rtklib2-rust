@@ -52,8 +52,8 @@ pub enum Error {
     /// Fewer than 4 double differences, without the row of the baseline length constraint
     /// (known difference KD-RK12 of the module documentation of `rtklib2_core::rtk`).
     TooFewDoubleDifferences {
-        /// Number of double differences (RTKLIB-EX also counts the baseline length row, known
-        /// difference KD-RK12).
+        /// Number of double differences (RTKLIB-EX also counts the baseline length row,
+        /// known difference KD-RK12).
         count: usize,
     },
     /// A value of the input or of the result is not finite (NaN or infinity).

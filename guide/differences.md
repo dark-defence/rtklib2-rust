@@ -6,7 +6,7 @@ This guide is for version 0.1.0. The guide of each release stays on the branch
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
-The rows of this page are listed by area, in this order: Time and coordinates (3);
+The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (16); Positioning (3); RTK (9); Solution and text formats (7); RINEX
 (12); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
