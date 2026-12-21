@@ -411,7 +411,7 @@ pub fn convbin(data: &[u8]) -> usize {
 
 /// Request and answer parsing of the NTRIP caster and client. The input is a
 /// request or an answer. After its first 0 byte, where the caster text ends as in
-/// C, come the mountpoint, the user and the password of the caster, each ended by
+/// RTKLIB-EX, come the mountpoint, the user and the password of the caster, each ended by
 /// a 0 byte or by the end of the input; a missing one is empty. The source table
 /// parsers get the body as lossy UTF-8 text, as the client gives it. Gives 1 for
 /// an accepted request, plus the number of source table rows.
