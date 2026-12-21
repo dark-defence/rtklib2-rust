@@ -528,7 +528,7 @@ fn ntrips_constructor_fields_defaults_and_diagnostics() {
 
 #[test]
 fn ntrips_answer_size_and_nul_boundaries() {
-    // C read cap is 32767 (src/stream.c:1755); formats module owns earlier refusal.
+    // The read cap of RTKLIB-EX is 32767; formats module owns earlier refusal.
     let (mut source, script) = core();
     script
         .lock()

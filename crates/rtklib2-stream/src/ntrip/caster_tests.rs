@@ -12,7 +12,7 @@ const ICY: &[u8] = b"ICY 200 OK\r\n";
 const UNAUTHORIZED: &[u8] = b"HTTP/1.0 401 Unauthorized\r\n";
 /// Pending request policy: 5 s from accept, even while bytes arrive.
 const PENDING_REQUEST_AGE: Duration = Duration::from_secs(5);
-/// C rejects requests at NTRIP_MAXRSP-1 bytes (`src/stream.c:111`, 1962).
+/// RTKLIB-EX rejects requests at 32767 bytes (RTKLIB-EX value; source, read).
 const C_REQUEST_REFUSAL_BYTES: usize = 32_767;
 /// Finite loopback peer guard, independent of the pending request policy.
 const PEER_GUARD: Duration = Duration::from_secs(10);
@@ -320,7 +320,7 @@ fn ntripc_protocol_owner_boundaries() {
 
 #[test]
 fn ntripc_literal_table_date_and_authentication() {
-    // C source-read bytes: stream.c:1938-1946. Independent literal, no C-run claim.
+    // Bytes read from the RTKLIB-EX source. Independent literal, no C-run claim.
     let expected = b"SOURCETABLE 200 OK\r\nServer: RTKLIB EX 2.5.1\r\nDate: 2026/01/02 03:04:05 UTC\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 33\r\n\r\nSTR;MOUNT;RTCM3\r\nENDSOURCETABLE\r\n";
     let mut state = state();
     for request in [

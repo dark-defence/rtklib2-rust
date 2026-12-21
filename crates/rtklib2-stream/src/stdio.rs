@@ -1,9 +1,8 @@
 //! Standard input and output as byte streams.
 //!
-//! Port of the stdin and stdout use of C `openfile_` (an empty file path, `src/stream.c`
-//! lines 608-610), of `readfile` (lines 830-840) and of the plain write of `writefile`
-//! (line 921). Known differences KD-S3, KD-S8 and KD-S9 are in the
-//! [module documentation of `stream`](crate::stream).
+//! The stdin and stdout use of the file stream of RTKLIB-EX (an empty file path), with
+//! its plain read and its plain write. Known differences KD-S3, KD-S8 and KD-S9 are in
+//! the [module documentation of `stream`](crate::stream).
 //!
 //! A read of standard input blocks, so a reader thread does it and sends the blocks
 //! through a bounded channel. `read` waits for the channel for the poll time at most.
