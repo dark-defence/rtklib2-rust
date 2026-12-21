@@ -8,8 +8,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 
 <!-- areas -->
 Rows by label are listed after the sections below, in these areas: Time and coordinates
-(2); Navigation data (5); Positioning (1); RTK (2). The group "Kept as in C" follows
-them.
+(2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6). The
+group "Kept as in C" follows them.
 <!-- /areas -->
 
 ## Reference and what "match" means
@@ -121,7 +121,7 @@ changed branch has a stored comparison on real data.
 <!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2).
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6).
 
 ### Time and coordinates
 
@@ -240,6 +240,72 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The test counts only the double-difference rows.
 - Effect: With fewer than four double differences no solution is given, even with the
   constraint.
+
+### Solution and text formats
+
+#### KD-KW2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::keywords` (file
+  `crates/rtklib2-formats/src/keywords.rs`).
+- C place: `src/rtkcmn.c`: function `repstr`, lines 3466-3471.
+- C does: The keyword replace function returns a status: 1 keyword replaced, 0 none, -1
+  no time.
+- rtklib2 does: Returns the text, and the error `Error::PathKeyword` for the case -1.
+- Effect: No caller of the port reads the status 0 or 1.
+
+#### KD-R37-1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- C place: `src/geoid.c`: function `geoidh`, line 240.
+- C place: `src/solution.c`: function `outnmea_gga`, line 1350.
+- C does: C takes the geoid separation of the GGA sentence from its geoid model.
+- rtklib2 does: Has no geoid model: the caller gives the separation in
+  `GgaFix::geoid_separation`, and `None` means 0. The altitude is `height - separation`,
+  as in C.
+- Effect: With `None` the altitude is the ellipsoidal height and the separation field is
+  0.000.
+
+#### KD-R37-2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- C place: `src/solution.c`: function `outnmea_gga`, line 1350.
+- C does: The writer converts GPS time to UTC.
+- rtklib2 does: The caller gives UTC as `CalendarFields` in `GgaFix::utc`.
+- Effect: Use `Time::gps_to_utc` and `Time::to_calendar` of `rtklib2-core` first.
+
+#### KD-R37-3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- C place: `src/rtkcmn.c`: function `deg2dms`, lines 2088-2092.
+- C does: The unit of the last digit of the arc seconds is `pow(0.1, 7)`.
+- rtklib2 does: Uses the constant `1e-7`.
+- Effect: The two values can differ in the last bits. A printed digit changes only on a
+  rounding edge of the 7th decimal.
+
+#### KD-R37-4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- C place: `src/solution.c`: function `outnmea_gga`, line 1350.
+- C does: C has a fixed HDOP of 1.0 and prints 0 for the age of a single solution.
+- rtklib2 does: With `hdop: None` it prints 1.0 and with `age: None` it prints 0.0. A
+  value in the field prints that value.
+- Effect: Equal to C when the fields are `None`.
+
+#### KD-R37-5
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- C place: `src/solution.c`: function `outnmea_gga`, line 1365.
+- C does: C carries the second when the fraction is 0.995 or more.
+- rtklib2 does: The calendar second has lost low bits, so the carry test uses 0.995
+  minus 2^-47 s (about 7.1e-15 s).
+- Effect: A fraction within 7.1e-15 s below 0.995 carries here and not in C. Every carry
+  of C is a carry here.
 
 ## Kept as in C
 

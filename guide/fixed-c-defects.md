@@ -30,7 +30,7 @@ case happens in real data. A row says when a stored run of the tests reaches the
 
 <!-- areas -->
 Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (15);
-Solution and text formats (4); RINEX (1); RTCM 3 (6); UBX (3); Converter (8); Streams
+Solution and text formats (7); RINEX (1); RTCM 3 (6); UBX (3); Converter (8); Streams
 and stream server (2).
 <!-- /areas -->
 
@@ -348,6 +348,42 @@ and stream server (2).
 - rtklib2 does: Carries minutes that print as 60 into the degree and gives
   `4900.0000000`.
 - Effect: A GGA sentence never has minute 60.
+
+### K12
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1687-1695.
+- C place: `src/postpos.c`: function `outheader`, lines 150-154.
+- C does: C casts the GPS week to `int`, which is implementation-defined for a week that
+  does not fit. With an empty program text C prints its own version line.
+- rtklib2 does: Stops the week at `i32::MIN` or `i32::MAX`. An empty program text is
+  printed as it is.
+- Effect: No undefined cast. `rnx2rtkp` always sets the program text, so the second case
+  does not occur in C runs.
+
+### K4 (path keywords)
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::keywords` (file
+  `crates/rtklib2-formats/src/keywords.rs`).
+- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1687-1695.
+- C does: C `time2gpst` divides toward zero. For a time before 1980-01-06 `%W` and `%D`
+  give a week toward zero and a negative day of week.
+- rtklib2 does: Floors: a negative week and a day of week of 0 to 6. The solution file
+  header uses the same rule.
+- Effect: Only a time before the GPS start differs.
+
+### KD-KW1
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::keywords` (file
+  `crates/rtklib2-formats/src/keywords.rs`).
+- C place: `src/rtkcmn.c`: function `repstr`, lines 3466-3471.
+- C does: C builds the result in a buffer of 1024 bytes and overflows it for a long
+  path.
+- rtklib2 does: Has no such limit.
+- Effect: A long path is replaced without a crash.
 
 ## RINEX
 
