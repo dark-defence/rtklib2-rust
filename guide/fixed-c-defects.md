@@ -31,7 +31,7 @@ happens in real data. A row says when a stored run of the tests reaches the case
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
 Solution and text formats (5); RINEX (5); RTCM 3 (14); UBX (11); Converter (5); Streams
-and stream server (9); NTRIP (5); Programs (5).
+and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
 
@@ -1186,3 +1186,18 @@ and stream server (9); NTRIP (5); Programs (5).
 - rtklib2 does: Removes an output with no record by the name of the file that was
   written, and never removes the input.
 - Effect: No input log is deleted, and no empty file stays.
+
+### KD-CB8
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, lines 665-666 and
+  669-670 (the tests `strcmp(p+3, ...)`), with the buffer `path[1024]` of line 431.
+- C does: When no format is given, C takes the text from the last `.` of the input name
+  and tests its third byte for the RINEX year forms such as `.08o`. For an extension of
+  one or two bytes (a dot and at most one character) that byte lies after the end of
+  the text. C reads it from the buffer, which it never clears, so stale bytes can
+  decide the format. For a name that fills the buffer the read leaves the buffer.
+- rtklib2 does: An extension of one or two bytes gives no format.
+- Effect: The guessed format never depends on stale bytes. This page does not claim
+  that real use gives such names. Not measured.

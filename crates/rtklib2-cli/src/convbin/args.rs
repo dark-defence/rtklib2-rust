@@ -370,8 +370,9 @@ const RINEX_EXTENSIONS: [&str; 3] = [".obs", ".rnx", ".nav"];
 /// The format of the file `path` by the text from its last `.`.
 ///
 /// A RINEX extension of four characters (`.08o`, `.08N`) tests the last character.
-/// RTKLIB-EX reads past the end of a shorter text, so there is no result to follow;
-/// such a text gives no format.
+/// Known difference KD-CB8 of the module documentation of `convbin/mod.rs`: for an
+/// extension of one or two bytes RTKLIB-EX reads past the end of the text, so there is
+/// no result to follow; such a text gives no format here.
 pub(crate) fn format_of_path(path: &str) -> Result<Format, FormatError> {
     let Some(dot) = path.rfind('.') else {
         return Err(FormatError::Unknown);
