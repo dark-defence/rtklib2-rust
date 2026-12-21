@@ -49,27 +49,22 @@
 //! # Differences from C
 //!
 //! - KE1: a page with wrong even/odd bits, a page with a wrong CRC and a record whose SVID is
-//!   not the satellite of the message give `None` here. C returns -1, an error
-//!   (`src/rcv/ublox.c:948-951`, `957-960` and `975-978`). `convbin` skips such a message
-//!   too, so no record differs. (A word count below 8 is an error in both: see
-//!   [`SfrbxDecoder`](crate::ubx::sfrbx::SfrbxDecoder).)
+//!   not the satellite of the message give `None` here. C returns -1, an error. `convbin`
+//!   skips such a message too, so no record differs. (A word count below 8 is an error in
+//!   both: see [`SfrbxDecoder`](crate::ubx::sfrbx::SfrbxDecoder).)
 //! - KE2: F/NAV (E5a, `sigId` 3) is not decoded: `SfrbxDecoder` gives `Ok(None)` for it (C
-//!   `decode_fnav`, `src/rcv/ublox.c:996-1045`, called at `src/rcv/ublox.c:1225-1228`).
-//!   Effect on ionosphere: C also stores ai0 to ai2 and flags of F/NAV page type 1
-//!   (`decode_gal_fnav_ion`, `src/rcvraw.c:490-503`) in `raw->nav.ion_gal`
-//!   (`src/rcv/ublox.c:1032`), when page type 4 gives record of the satellite
-//!   (`src/rcv/ublox.c:1019-1027`). So with E5a pages C can hold later values than
+//!   decodes F/NAV messages). Effect on ionosphere: C also stores ai0 to ai2 and flags of
+//!   F/NAV page type 1 in its Galileo ionosphere value, when page type 4 gives record of the
+//!   satellite. So with E5a pages C can hold later values than [`GalileoInav::ionosphere`].
+//! - KE3: the GST-UTC values are read past: no type of the library holds them. The record
+//!   still needs a word of type 6 that was stored once, as in C. The ionosphere values ai0
+//!   to ai2 and the flags are kept as C keeps them, in one value for the decoder (the
+//!   Galileo ionosphere value of the C raw state), not as an event: see
 //!   [`GalileoInav::ionosphere`].
-//! - KE3: the GST-UTC values (`src/rcvraw.c:356-373`, `adj_utcweek` at `src/rcv/ublox.c:981`)
-//!   are read past: no type of the library holds them. The record still needs a word of
-//!   type 6 that was stored once, as in C. The ionosphere values ai0 to ai2 and the flags
-//!   (`src/rcvraw.c:341-354`) are kept as C keeps them, in one value for the decoder (C
-//!   `raw->nav.ion_gal`, `src/rcv/ublox.c:982`), not as an event: see
-//!   [`GalileoInav::ionosphere`].
-//! - KE4: Galileo selection options are not ported. C `-GALFNAV` skips I/NAV
-//!   (`src/rcv/ublox.c:928`); `-GALINAV` skips F/NAV (`src/rcv/ublox.c:998`).
+//! - KE4: Galileo selection options are not ported. C `-GALFNAV` skips I/NAV;
+//!   `-GALINAV` skips F/NAV.
 //! - KE6: `iodc` is 0, as the rustdoc of the core type says and as the RINEX reader gives
-//!   for Galileo. C sets it to IODnav (`src/rcvraw.c:327`).
+//!   for Galileo. C sets it to IODnav.
 //!
 //! Not a difference: `code` is 513 (the bits 0 and 9) also for a page of E5b-I, because the
 //! bit 0 is set for every I/NAV page, as RTKLIB-EX does; and the 12-bit GST week is not

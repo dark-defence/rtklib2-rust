@@ -12,9 +12,8 @@
 // caster cases are KD-NS1 to KD-NS4 and KD-CAS1 to KD-CAS5 of
 // `rtklib2_stream::ntrip`. The signals, the exit code 1 of a stream start error and
 // the lines `stream server start` and `stream server stop` are those of RTKLIB-EX
-// (source, read).
-// KD-UDP2 of `rtklib2_stream::udp`: an occupied UDP input port is an error here, with
-// no `SO_REUSEADDR`.
+// (source, read). KD-UDP2 of `rtklib2_stream::udp`: an occupied UDP input port is an
+// error here, with no `SO_REUSEADDR`.
 
 mod shared;
 

@@ -312,17 +312,17 @@ const POLAR_AXIS_R2: f64 = 1e-12;
 /// RTKLIB-EX has no limit; this is the known difference K6. It keeps every input from
 /// looping without end.
 ///
-/// Why 100 is enough from about 52 km outward (known difference K6): each round shrinks
-/// the step `z - zk` by a factor of at most `e2 * RE_WGS84 / |r|` (the slope of the map of
-/// `z`), and the first step is at most about 42.9 km (`v * e2` with `v` at most 6399594 m,
-/// the radius of curvature at the pole, gives 42.84 km). For `|r|` of 52.2 km or more
-/// the factor is at most 0.818 (`e2 * RE_WGS84` is 42697.7 m, divided by 52200 m),
-/// and 42.9 km * 0.818^99 is 0.0989 mm, below `HEIGHT_ITER_TOL` (0.1 mm), so the
-/// loop of RTKLIB-EX ends within 100 rounds (a derived, sufficient bound). At the
-/// surface the factor is about 0.0067 and 5 rounds are enough. Nearer to the centre of
-/// the Earth the loop of RTKLIB-EX can need many more rounds (about 1300 for
-/// `[43000, 0, 1]`) and the result of this function can differ from it (known difference
-/// K6).
+/// Why 100 is enough from about 52 km outward (known difference K6): each round
+/// shrinks the step `z - zk` by a factor of at most `e2 * RE_WGS84 / |r|` (the
+/// slope of the map of `z`), and the first step is at most about 42.9 km (`v * e2`
+/// with `v` at most 6399594 m, the radius of curvature at the pole, gives
+/// 42.84 km). For `|r|` of 52.2 km or more the factor is at most 0.818
+/// (`e2 * RE_WGS84` is 42697.7 m, divided by 52200 m), and 42.9 km * 0.818^99 is
+/// 0.0989 mm, below `HEIGHT_ITER_TOL` (0.1 mm), so the loop of RTKLIB-EX ends
+/// within 100 rounds (a derived, sufficient bound). At the surface the factor is
+/// about 0.0067 and 5 rounds are enough. Nearer to the centre of the Earth the loop
+/// of RTKLIB-EX can need many more rounds (about 1300 for `[43000, 0, 1]`) and the
+/// result of this function can differ from it (known difference K6).
 const MAX_HEIGHT_ITER: usize = 100;
 
 /// Eccentricity squared of the WGS84 ellipsoid.

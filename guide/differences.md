@@ -493,6 +493,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::spp` (file `crates/rtklib2-core/src/spp.rs`).
 - C place: `src/pntpos.c`: function `estvel`, lines 608-630; function `estpos`, line
   450; function `raim_fde`, lines 478 and 531.
+- C place: `src/rtkpos.c`: function `rtkpos`, line 2374.
 - C does: With fewer than 4 rows, a failed least squares or no convergence, C has no
   velocity result, but it prints a velocity 0 and the deviations `qv` that it still
   holds: those of the last epoch with a velocity, or 0 after a kept RAIM trial.
@@ -574,9 +575,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkcmn.c`: function `sat2freq`, lines 780-782.
 - C place: `src/rinex.c`: function `decode_obsh`, lines 490-497.
-- C place: `src/rtkpos.c`: function `udbias`, lines 906-920; function `ddres`, lines
-  1320 and 1327; function `zdres`, line 1053; function `relpos`, line 1996; function
-  `selsat`, line 475.
+- C place: `src/rtkpos.c`: function `udbias`, lines 849-851, 906-920; function `ddres`,
+  lines 1320 and 1327; function `zdres`, line 1053; function `relpos`, line 1996;
+  function `selsat`, line 475; function `detslp_gf`, line 747.
 - C does: For a GLONASS satellite with no ephemeris record, C takes the channel from the
   observation header line `GLONASS SLOT / FRQ #`. With an elevation mask of 0 or below
   such a satellite stays a common satellite and gets a phase bias state, and the offset
@@ -585,8 +586,11 @@ Each row below is complete on its own, with the C place at the reference commit.
   satellite has no frequency and the satellite has no position and no residual.
 - Effect: Without the ionosphere-free combination, in a double difference of two GLONASS
   satellites with different channels the offset does not cancel, so the float position
-  and the events can differ. With the combination the position differs only in the last
-  bits, and the bias values and events can differ.
+  and the events can differ. These events are the slip message of `detslp_gf` (line 747,
+  `RtkEvent::SlipGeometryFree` in rtklib2) and the trace line of `udbias` at the reset
+  of a phase bias after an outage (line 851, `RtkEvent::OutageReset` in rtklib2). With
+  the combination the position differs only in the last bits, and the bias values and
+  events can differ.
 
 ### KD-RK1
 
@@ -608,6 +612,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkpos.c`: function `udion`, lines 588-596.
+- C place: `src/rtkcmn.c`: function `filter`, line 1486.
 - C does: The start variance of the ionosphere state follows the baseline length by the
   model of the code (`SQR(std[1]*bl/1E4)` at line 590; the noise of line 596 also scales
   with the length). At a baseline length of 0 the variance is 0 and the filter leaves
@@ -689,6 +694,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rtkcmn.c`: function `time2gpst`, lines 1687-1695.
 - C place: `src/postpos.c`: function `outheader`, lines 150-154; function
   `outinvalidtm`, line 380.
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 115.
 - C does: C casts the GPS week to `int`, which is implementation-defined for a week that
   does not fit, and `week++` at the week rollover (line 380) overflows an `int` at the
   largest week: C has no defined result there. A week that does not fit `int` is a time
@@ -910,8 +916,14 @@ Each row below is complete on its own, with the C place at the reference commit.
   `crates/rtklib2-formats/src/rinex/write_obs.rs`).
 - C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnx_glo_bias`,
   line 2219; function `outrnxobsb`, lines 2559, 2565, 2568.
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, lines 444-446, 456-457.
+- C place: `src/convrnx.c`: function `convobs`, lines 1038-1098.
 - C does: A value that is NaN is printed by the C library as `nan` or `-nan`, depending
-  on the system. A second that prints as 60 prints as 60.0000000.
+  on the system. A second that prints as 60 prints as 60.0000000. C has no NaN test on
+  this path: `decode_rxmrawx` takes the pseudorange, carrier phase and Doppler as sent
+  (it sets the pseudorange to 0 only by the tracking status, and the carrier phase only
+  by the tracking status, the value -0.5 and its deviation), `convobs` passes them on
+  and `outrnxobsb` writes them.
 - rtklib2 does: Prints `NaN`, as the writer of the `.pos` file does. A second that
   prints as 60 goes to the next minute (see the row KD-TX1 on the page of fixed
   defects). An infinite observation value becomes NaN after the modulo, as in C.
@@ -956,8 +968,10 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: File `crates/rtklib2-formats/src/rtcm3/decoder.rs`.
 - C place: `src/rtcm3.c`: function `decode_rtcm3`, lines 2737-2740, 2876-2880; function
   `save_msm_obs`, lines 2178-2210.
+- C place: `app/consapp/rtkrcv/rtkrcv.c`: function `prstatus`, lines 773-783.
 - C does: The option `-RT_INP` sets the time from the input. C counts messages per
-  message number and keeps a signal text per system for its monitor windows.
+  message number (`rtkrcv` prints the counts, `prstatus`) and keeps a signal text per
+  system for its monitor windows.
 - rtklib2 does: The crate has no clock: the caller sets the time with
   `Rtcm3Decoder::set_time`, and the option text refuses `-RT_INP`. The counts and the
   signal texts are not kept.
@@ -1340,11 +1354,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_formats::convert::write` (file
   `crates/rtklib2-formats/src/convert/write.rs`).
 - C place: `src/convrnx.c`: function `convobs`, line 1087; function `convnav`, lines
-  1128-1168.
+  1128-1168; function `convsbs`, line 1226.
+- C place: `src/sbas.c`: function `sbsoutmsg`, lines 593-602.
 - C place: `app/consapp/convbin/convbin.c`: function `main`, line 701.
 - C does: C ignores the result of the observation and navigation writers (`convobs` and
   `convnav` call them and drop the result), so a failed write is not reported. The exit
-  code of the program does not depend on it.
+  code of the program does not depend on it. The SBAS log is the same: `convsbs` calls
+  `sbsoutmsg`, which ignores the results of `fprintf`.
 - rtklib2 does: A write error of an output stops the second pass with an error, and the
   program ends with exit code 1.
 - Effect: A full disk or a failed write is no longer hidden.
@@ -1391,10 +1407,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_stream::clock` (file `crates/rtklib2-stream/src/clock.rs`).
 - C place: `src/rtkcmn.c`: macro `_POSIX_C_SOURCE`, line 146; include of `time.h`, line
   152; function `tickget`, lines 2044, 2051-2052, 2059-2060.
+- C place: `src/rtklib.h`: macro `_DARWIN_C_SOURCE`, line 34.
 - C place: `src/stream.c`: function `readfile`, line 848.
 - C does: The start tick of a time tag file is the system clock in UTC ms on macOS, the
-  time since boot on Linux, and `timeGetTime` on Windows. On macOS a system clock before
-  1970 gives the negative milliseconds cut to 32 bits (read, not run).
+  time since boot on Linux, and `timeGetTime` on Windows. On macOS `_POSIX_C_SOURCE`
+  hides `CLOCK_MONOTONIC_RAW` in `time.h`, and `rtklib.h` sets `_DARWIN_C_SOURCE` only
+  after that include. On macOS a system clock before 1970 gives the negative
+  milliseconds cut to 32 bits (read, not run).
 - rtklib2 does: On Apple systems the same as C, but a system clock before 1970 gives the
   tick 0. Elsewhere it is the UTC milliseconds at the creation of the clock plus the
   monotonic time since then, cut to 32 bits. On Windows a sleep of the system counts as
@@ -2417,13 +2436,15 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rtklib.h`: constant `MAXEXFILE`, line 275.
 - C place: `src/rtkcmn.c`: function `expath`, lines 3342-3398 (Windows branch 3346-3365,
   folders skipped at line 3362; Unix branch 3366-3391; sort 3392-3398).
+- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, line 644.
 - C does: C keeps at most 1024 matches of a file pattern (`MAXEXFILE`) and drops the
   rest with no message. The first file for the format is taken in system order. On
   Linux and macOS it also keeps entries that are not regular files and reads no data
   from them. On Windows it keeps leading dots, takes the folder only up to a
   backslash, skips folders after the first match, and gives the pattern itself when
   nothing matches.
-- rtklib2 does: Keeps every match, sorted by bytes, on every system. The rules of C on
+- rtklib2 does: Keeps every match, sorted by bytes, on every system.
+  Without `-r` the format comes from the first file in byte order. The rules of C on
   Windows are not copied. Entries that are not regular files are skipped. A matched
   name that is not UTF-8 text is an error.
 - Effect: No input file is dropped silently.
