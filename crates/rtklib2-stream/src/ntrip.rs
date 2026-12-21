@@ -114,8 +114,8 @@
 //! [`rtklib2_formats::ntrip`], and shared TCP address/connect limits of [`crate::tcp`].
 //!
 //! - KD-CAS1: incomplete GET requests wait up to 5 s from accept, without resetting
-//!   for dripped bytes. RTKLIB-EX closes missing parts at once; parser rules remain
-//!   KD-N2 of [`rtklib2_formats::ntrip`].
+//!   for dripped bytes. RTKLIB-EX closes missing parts at once; parser rules
+//!   remain KD-N2 of [`rtklib2_formats::ntrip`].
 //! - KD-CAS2: complete replies and data use one bounded write budget per client,
 //!   including initial backpressure; failure closes only that client. RTKLIB-EX sends
 //!   replies once; short ICY can authorize, data may block. TCP buffer/chunk limits
