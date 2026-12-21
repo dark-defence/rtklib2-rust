@@ -874,9 +874,9 @@ mod tests {
     }
 
     // Source of the next tests: the slot rules of RTKLIB-EX, source read: the phase and
-    // `LLI` go to the slot of the type's index,
-    // `LLI` is the digit masked with 3, a type with the value 0.0 and `LLI` 0 is skipped,
-    // a type with `LLI` not 0 is kept. Values are inputs.
+    // `LLI` go to the slot of the type's index, `LLI` is the digit masked with 3, a type
+    // with the value 0.0 and `LLI` 0 is skipped, a type with `LLI` not 0 is kept. Values
+    // are inputs.
 
     /// With a selection: the phase of the selected code only.
     #[test]
