@@ -24,7 +24,8 @@ use std::path::Path;
 
 // Source of the constants down to `QZSS_EXTENSION_OFFSET`: the RINEX standard (file types,
 // header and record formats, record sizes, versions). RTKLIB-EX values: the extension file
-// types `J` and `L`, the SBAS PRN offset and the QZSS PRNs 93 to 97 with their offset.
+// types `J` and `L`, the SBAS PRN offset and the QZSS PRNs 93 to 97 with their offset. The
+// last version read is a limit of this reader.
 
 /// File type letters of the navigation files that the reader takes: `N` (RINEX 3, and GPS
 /// of RINEX 2), `G` (GLONASS of RINEX 2), `H` (SBAS of RINEX 2) and the extensions `J`

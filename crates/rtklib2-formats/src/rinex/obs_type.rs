@@ -214,9 +214,10 @@ impl fmt::Display for ObservationTypeV2 {
 mod tests {
     use super::*;
 
-    // Expected values come from the RTKLIB-EX source (read): the order of the kinds, the
-    // table of signal codes and the letters that its writer writes. RTKLIB-EX has no
-    // function that parses a type text.
+    // Source of `kind_letters_follow_c` and of `OBSCODES`: the RTKLIB-EX source (read): the
+    // order of the kinds, the table of signal codes and the letters that its writer writes.
+    // RTKLIB-EX has no function that parses a type text, so each other test names its own
+    // source.
 
     /// The 70 signal codes of the RTKLIB-EX code table.
     const OBSCODES: [&str; 70] = [
@@ -259,6 +260,8 @@ mod tests {
         }
     }
 
+    // Source: the documented behaviour of this crate (the text form of a type); the codes
+    // come from `OBSCODES`.
     #[test]
     fn observation_type_text_round_trip() {
         for kind in ObservationKind::ALL {
@@ -274,6 +277,7 @@ mod tests {
         }
     }
 
+    // Source: the documented behaviour of this crate (texts that are not a type).
     #[test]
     fn observation_type_texts_that_are_refused() {
         let texts = [
@@ -290,6 +294,7 @@ mod tests {
         assert_eq!(error.to_string(), "observation type 'Z1C' is not valid");
     }
 
+    // Source: the documented behaviour of this crate (the RINEX 2 type names).
     #[test]
     fn version_2_names_round_trip() {
         for first in ['C', 'P', 'L', 'D', 'S'] {
@@ -310,6 +315,7 @@ mod tests {
         }
     }
 
+    // Source: the documented behaviour of this crate (texts that are not a RINEX 2 name).
     #[test]
     fn version_2_names_that_are_refused() {
         let texts = [
@@ -323,7 +329,8 @@ mod tests {
         }
     }
 
-    /// A name is right-aligned in 6 columns when the width is 6.
+    /// A name is right-aligned in 6 columns when the width is 6. Source: the documented
+    /// behaviour of this crate.
     #[test]
     fn display_honours_width() {
         let name: ObservationTypeV2 = "C1".parse().unwrap();

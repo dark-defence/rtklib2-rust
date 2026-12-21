@@ -34,7 +34,8 @@ use std::io::BufRead;
 
 // Source of the constants down to `CENTURY_1900`: the RINEX standard (versions 2 and 3, the
 // column layout of header and epoch lines, the rule for a two-digit year of RINEX 2: 80 to
-// 99 is 19xx, 0 to 79 is 20xx).
+// 99 is 19xx, 0 to 79 is 20xx). The first and the last version that the readers accept
+// are limits of this crate.
 
 /// First RINEX version that the readers accept (RINEX 2).
 pub(crate) const FIRST_VERSION: f64 = 2.0;
@@ -285,8 +286,8 @@ impl<R: BufRead> Lines<R> {
 mod tests {
     use super::*;
 
-    // Source of the cases of `parse_number` and `parse_time`: the RTKLIB-EX unit tests
-    // `utest1` (number reader) and `utest2` (time reader) of `t_time.c`. The value 0.0 of a
+    // Source of the tests `number_t_time_c_utest1` and `time_t_time_c_utest2`: the RTKLIB-EX
+    // unit tests `utest1` (number reader) and `utest2` (time reader) of `t_time.c`. The value 0.0 of a
     // blank field is `None` here, and a text that does not parse is an error. The cases
     // with a negative start column have no Rust form: a column is a `usize`.
 
@@ -318,6 +319,8 @@ mod tests {
         assert_eq!(number(S3, 4, 8), Some(3456.78));
     }
 
+    // Source: the documented behaviour of this crate (a field after the end of the line is
+    // blank).
     #[test]
     fn number_start_after_the_end_of_the_line_is_blank() {
         assert_eq!(number(S1, 31, 4), None);
@@ -325,6 +328,8 @@ mod tests {
         assert_eq!(number(b"", 0, 10), None);
     }
 
+    // Source: the documented behaviour of this crate (a blank field has no value; the
+    // exponent letter may be lower case).
     #[test]
     fn number_blank_and_lower_case_exponent() {
         assert_eq!(number(b"      ", 0, 6), None);
@@ -335,7 +340,7 @@ mod tests {
 
     // Known difference K7: RTKLIB-EX reads a prefix and gives 0.0 for text that does not
     // parse: "12ab" gives 12.0, "abc" gives 0.0. Here both are errors. A value that is
-    // not finite is an error too.
+    // not finite is an error too. Expected values follow the rule of this reader.
     #[test]
     fn number_text_that_does_not_parse_is_an_error() {
         for text in [
@@ -395,12 +400,15 @@ mod tests {
 
     // Known difference K7: RTKLIB-EX reads `T3` from column 4, width 20, as 1980/10/30
     // 06:58:09, because it reads the prefix "9." of the token "9...". Here the sixth
-    // token "9..." does not parse and the result is an error.
+    // token "9..." does not parse and the result is an error. Expected values follow the
+    // rule of this reader.
     #[test]
     fn time_sixth_token_with_trailing_text_is_an_error() {
         assert!(time(T3, 4, 20).is_err());
     }
 
+    // Source: the RINEX 2 rule for a two-digit year (80 to 99 is 19xx, 0 to 79 is 20xx) and
+    // the documented behaviour of this crate for a time that does not parse.
     #[test]
     fn time_two_digit_year_pivot_and_bad_fields() {
         assert_eq!(
@@ -418,6 +426,7 @@ mod tests {
         assert!(time(b"2004 1 1 0 1 \xff", 0, 14).is_err());
     }
 
+    // Source: the documented behaviour of this crate.
     #[test]
     fn field_is_clamped_to_the_line() {
         assert_eq!(field(b"abcdef", 2, 3), b"cde");
@@ -427,6 +436,7 @@ mod tests {
         assert_eq!(field(b"abcdef", 2, usize::MAX), b"cdef");
     }
 
+    // Source: the RINEX standard (the label of a header line starts at column 60).
     #[test]
     fn label_starts_at_column_60() {
         let mut line = vec![b' '; 60];
@@ -441,6 +451,7 @@ mod tests {
         assert!(label_has(header_label(&line), "END OF HEADER"));
     }
 
+    // Source: the documented behaviour of this crate.
     #[test]
     fn label_has_an_empty_text_does_not_panic() {
         // Rule of the helper: the empty text is in every label.
@@ -448,6 +459,7 @@ mod tests {
         assert!(label_has(b"COMMENT", ""));
     }
 
+    // Source: the documented behaviour of this crate.
     #[test]
     fn lines_split_on_lf_and_crlf_and_count_from_one() {
         let mut lines = Lines::new(&b"one\r\ntwo\nthree\xff\n\nlast"[..]);
@@ -477,9 +489,9 @@ mod tests {
         }
     }
 
-    // Source: RTKLIB-EX source, read. The version is read from column 0, width 9, and the
-    // file type from column 20. The limits are the rule of `parse_version_line_up_to`:
-    // 2.00 to `last`, without the gap between 2.99 and 3.00 (D9).
+    // Source: the RINEX standard (the version is in column 0, width 9, and the file type in
+    // column 20) and the version limits of this crate: 2.00 to `last`, without the gap
+    // between 2.99 and 3.00 (D9).
     #[test]
     fn version_line_gives_the_version_for_the_expected_type() {
         let line = version_line("     2.10           N: GPS NAV DATA");
@@ -494,6 +506,7 @@ mod tests {
         );
     }
 
+    // Source: the documented behaviour of this crate (errors of the version line).
     #[test]
     fn version_line_errors() {
         let line = version_line("     2.10           N: GPS NAV DATA");
@@ -525,7 +538,8 @@ mod tests {
     }
 
     // The gap (D9): with `last` 3.05, 2.99 and 3.00 read and 2.995 is an error; the versions
-    // above `last` and below 2.00 are errors too.
+    // above `last` and below 2.00 are errors too. Known difference D9: RTKLIB-EX reads such
+    // versions; expected values follow the rule of this reader.
     #[test]
     fn version_line_gap_between_2_99_and_3_00_is_an_error() {
         let read = |text: &str| {
@@ -543,6 +557,8 @@ mod tests {
         }
     }
 
+    // Source: the RINEX standard (columns of the file type and the system letter) and the
+    // documented behaviour of this crate for a short line.
     #[test]
     fn letters_of_the_version_line_are_blank_for_a_short_line() {
         let line = version_line("     3.04           N: GNSS NAV DATA    M: MIXED");
@@ -552,6 +568,7 @@ mod tests {
         assert_eq!(system_letter(b"short"), b' ');
     }
 
+    // Source: the documented behaviour of the satellite id of this library.
     #[test]
     fn satellite_id_is_read_with_the_c_rules_of_the_core() {
         assert_eq!(

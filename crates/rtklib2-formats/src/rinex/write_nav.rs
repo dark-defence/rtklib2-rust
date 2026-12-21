@@ -316,6 +316,7 @@ fn nav_value(out: &mut impl Write, value: f64) -> core::fmt::Result {
 /// Writes ionosphere lines of one system. `tag` is empty for GPS up to 2.11. No line when
 /// the norm is 0.
 fn write_ion_system(out: &mut impl Write, tag: &str, values: &[f64]) -> core::fmt::Result {
+    // RINEX standard: the labels and the field layout of the ionosphere lines.
     const LABEL_ALPHA_BETA: [&str; 2] = ["ION ALPHA", "ION BETA"];
     const LABEL_CORRECTION: &str = "IONOSPHERIC CORR";
     const VALUES_PER_LINE: usize = 4;
@@ -490,6 +491,8 @@ fn write_record_start(
     satellite: rtklib2_core::sat::Satellite,
     time: Time,
 ) -> Result<&'static str, Error> {
+    // RINEX standard: the layout of the time of a record in the version 3 form and in the
+    // version 2 form (separator, two-digit year, decimals of the second).
     const SEPARATOR_V3: &str = "    ";
     const SEPARATOR_V2: &str = "   ";
     const YEAR_MODULUS: i64 = 100;

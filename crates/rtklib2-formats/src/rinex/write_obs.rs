@@ -63,7 +63,8 @@ use crate::raw::TimeMark;
 // Module `obs` is private to `rinex`; the converter reads the cap through this path.
 pub(crate) use super::obs::MAX_OBS_TYPES;
 
-// The system order, the satellite limit and the antenna type split are RTKLIB-EX values.
+// Source of the constants down to `MAXOBS`: the system order of the tables and the satellite
+// limit are RTKLIB-EX values.
 
 /// Number of systems of RINEX tables.
 pub(crate) const RNX_NUMSYS: usize = 7;
@@ -192,13 +193,13 @@ const FIELD_MODULUS: f64 = 1e9;
 /// resolved (0x02) and BOC tracking of an mBOC signal (0x04). RTKLIB-EX value.
 const LLI_PRINTED: u8 = 0x01 | 0x02 | 0x04;
 
-/// Longest antenna name in an IGS antenna type.
+/// Longest antenna name in an IGS antenna type (RTKLIB-EX value).
 const ANTENNA_NAME_WIDTH: usize = 15;
 
-/// Column where radome name starts in an IGS antenna type.
+/// Column where radome name starts in an IGS antenna type (RTKLIB-EX value).
 const RADOME_COLUMN: usize = 16;
 
-/// Width of an IGS antenna type.
+/// Width of an IGS antenna type (RTKLIB-EX value).
 const ANTENNA_TYPE_WIDTH: usize = 20;
 
 /// Number taken from PRN of SBAS satellite (RTKLIB-EX value).
@@ -223,14 +224,15 @@ const LABEL_PHASE_SHIFT: &str = "SYS / PHASE SHIFT";
 const LABEL_GLONASS_SLOTS: &str = "GLONASS SLOT / FRQ #";
 const LABEL_GLONASS_BIAS: &str = "GLONASS COD/PHS/BIS";
 
-/// File type text of version line.
+/// File type text of version line (RINEX standard).
 const FILE_TYPE: &str = "OBSERVATION DATA";
 
 /// Width of first text of `MARKER NUMBER`, `MARKER TYPE` and `OBSERVER / AGENCY` and of
-/// each text of receiver and antenna lines.
+/// each text of receiver and antenna lines (RINEX standard header format).
 const SHORT_FIELD_WIDTH: usize = 20;
 
-/// Width of second text of `MARKER NUMBER`, `MARKER TYPE` and `OBSERVER / AGENCY`.
+/// Width of second text of `MARKER NUMBER`, `MARKER TYPE` and `OBSERVER / AGENCY` (RINEX
+/// standard header format).
 const LONG_FIELD_WIDTH: usize = 40;
 
 /// Reference signals of phase shift table, per system in order of `RNX_SYSTEMS` (table
@@ -1172,9 +1174,10 @@ mod tests {
         }
     }
 
-    /// Rule KD-TX1 (module doc): a mark at 05:59:59.99999996 prints as 06:00:00 with the
-    /// second 0; RTKLIB-EX would print `05 59 60.0000000`. Source: RTKLIB-EX source, read.
-    /// The rest of the line has a blank padded second, `  5` and count 0.
+    /// Known difference KD-TX1 (module doc): a mark at 05:59:59.99999996 prints as 06:00:00
+    /// with the second 0; RTKLIB-EX would print `05 59 60.0000000`. Expected values follow
+    /// the rule of this crate. The rest of the line has a blank padded second, `  5` and
+    /// count 0.
     #[test]
     fn mark_second_that_prints_as_60_goes_to_the_next_minute() {
         let mark = Time::from_calendar(CalendarFields::from_raw([
