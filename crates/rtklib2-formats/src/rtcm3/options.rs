@@ -73,10 +73,12 @@ impl Rtcm3Options {
     /// blank after `-GL`, with one character (`-GL1`), with a code that the system does
     /// not have, a second code option for one band (also with the same code), and
     /// `-RT_INP` (KD-RC6 of `Rtcm3Decoder`). RTKLIB-EX finds each option anywhere in the
-    /// text and ignores the rest. It keeps the text in a buffer of 256 bytes and copies
-    /// it with no length check, so a text of 256 bytes or more has no defined result in
-    /// RTKLIB-EX; this function reads a text of any length. Every shorter text that this
-    /// function accepts gives the result of RTKLIB-EX.
+    /// text and ignores the rest. It keeps the text in a buffer of 256 bytes. `convbin`
+    /// copies the text as it is, so a text of 256 bytes or more has no defined result in
+    /// RTKLIB-EX. The stream server writes the prefix `-EPHALL ` (8 bytes) before the
+    /// text, so in `str2str` a text of 248 bytes or more has no defined result. This
+    /// function reads a text of any length. Every shorter text that this function
+    /// accepts gives the result of RTKLIB-EX.
     pub fn from_options(text: &str) -> Result<Rtcm3Options, Error> {
         let mut options = Rtcm3Options::default();
         for word in text.split_ascii_whitespace() {
@@ -205,6 +207,15 @@ mod tests {
         assert_eq!(options.codes, expected);
     }
 
+    /// Known difference KD-RC7 of the documentation of `Rtcm3Options::from_options`:
+    /// each text of the table is refused with the word named, where RTKLIB-EX ignores
+    /// the word or reads it in part: an unknown word (`-MULTICODE`, `-ephall`, `-XL1C`),
+    /// two options with no blank (`-EPHALL-INVPRR`), `-STA=` with no number, with text
+    /// after the number or with a number outside 0 to 4095, a second `-STA=`, a code
+    /// option with a blank after `-GL`, with one character, with a code that the system
+    /// does not have, and a second code option for one band. The case `-RT_INP` is the
+    /// known difference KD-RC6 of the documentation of `Rtcm3Decoder` (the caller sets
+    /// the time). Expected values follow the rule of rtklib2.
     #[test]
     fn refused_words_are_named() {
         let cases = [

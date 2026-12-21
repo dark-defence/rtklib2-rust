@@ -86,8 +86,8 @@ const SAME_TOE_S: f64 = 1.0;
 /// crate.
 const REASON_SATELLITE: &str = "satellite number error";
 
-/// The IODE and IODC of a slot that holds no record yet. No message has the IODE or IODC
-/// -1, so a first record is new. Own value of this crate, not from RTKLIB-EX.
+/// The IODE and IODC of a slot that holds no record yet. The value is the one of the empty
+/// slot of RTKLIB-EX. No message has the IODE or IODC -1, so a first record is new.
 const NO_IOD: i32 = -1;
 
 /// Bits of a 1019 body after the number: the smallest size.

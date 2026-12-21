@@ -82,8 +82,10 @@ fn fields_1019(prn: i64, iode: i64) -> Vec<(usize, i64)> {
 }
 
 /// 1019: every field at its bit position, scale and rule. The week 976 of the message is
-/// week 2000 with the time of the decoder; the expected values are the raw integers
-/// times the scale constants of RTKLIB-EX (source, read).
+/// week 2000 with the time of the decoder: `week`, `toe` and `toc` are the known
+/// difference KD-RE1 of the module documentation of `crate::rtcm3::eph`, where RTKLIB-EX
+/// differs. The other expected values are the raw integers times the scale constants of
+/// RTKLIB-EX (source, read).
 #[test]
 fn decodes_1019_with_the_c_scales() {
     let mut decoder = decoder();
@@ -283,7 +285,9 @@ fn fields_1044(prn: i64, iode: i64, iodc: i64) -> Vec<(usize, i64)> {
 }
 
 /// 1044: the same values as the 1019 test, in the order of 1044, the flag fixed to 1 and
-/// the fit of 4 h for the fit flag 1.
+/// the fit of 4 h for the fit flag 1. `week`, `toe` and `toc` are the known difference
+/// KD-RE3 of the module documentation of `crate::rtcm3::eph`, where RTKLIB-EX differs.
+/// The other expected values follow the field scales of RTKLIB-EX.
 #[test]
 fn decodes_1044_with_the_c_scales() {
     let mut decoder = decoder();
@@ -606,7 +610,9 @@ fn fields_1042(prn: i64, iode_seed: i64, iodc: i64) -> Vec<(usize, i64)> {
 /// 1042: the time of the decoder is BeiDou week 644, time of week 99986 s; `toe` 12500 *
 /// 8 s = 100000 s of the BeiDou week is GPS time of week 100014 s of week 2000. The IODE
 /// is `(toc/720)%240` with `toc` 12600 * 8 = 100800: 140, where `toes` would give 138
-/// (the 5 bits of AODE are skipped, the IODC is the AODC).
+/// (the 5 bits of AODE are skipped, the IODC is the AODC). `toe` and `toc` are the known
+/// difference KD-RE2 of the module documentation of `crate::rtcm3::eph`, where RTKLIB-EX
+/// differs. The other expected values follow the field scales of RTKLIB-EX.
 #[test]
 fn decodes_1042_with_the_c_scales() {
     let mut decoder = decoder();
@@ -773,7 +779,8 @@ fn health_0_of_1042_gives_0() {
 }
 
 /// The draft number 63 is decoded as a 1042: the payload of a 1042 gives the same
-/// record.
+/// record. The test compares two decodes of this crate and asserts no value of
+/// RTKLIB-EX.
 #[test]
 fn draft_number_63_decodes_as_1042() {
     let fields = fields_1042(3, 9, 17);

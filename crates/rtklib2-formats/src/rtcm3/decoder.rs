@@ -363,9 +363,10 @@ mod tests {
         );
     }
 
-    /// The byte adapter appends the station and counts malformed messages. Source of the
-    /// expected values: the documentation of `RawDecoder::push_bytes` for `Rtcm3Decoder`
-    /// and of `Rtcm3Stats`.
+    /// The byte adapter appends the station and counts malformed messages. The input holds
+    /// a frame with a wrong CRC: the recovery is the known difference KD-RC1 of the
+    /// documentation of `Rtcm3Reader`. Source of the expected values: the documentation of
+    /// `RawDecoder::push_bytes` for `Rtcm3Decoder` and of `Rtcm3Stats`.
     #[test]
     fn byte_adapter_appends_station_and_counts_malformed_messages() {
         // Station 611, then short 1005 gives a length error. Reader CRC faults recover at
@@ -392,9 +393,10 @@ mod tests {
         assert_eq!(decoder.stats().bad_messages, 1, "direct errors stay typed");
     }
 
-    /// A message that needs the time counts as malformed when the decoder has no time.
-    /// Source of the expected values: the documentation of `RawDecoder::push_bytes` for
-    /// `Rtcm3Decoder` (a missing time counts in `Rtcm3Stats::bad_messages`).
+    /// A message that needs the time counts as malformed when the decoder has no time:
+    /// known difference KD-RC5 of the documentation of `Rtcm3Decoder`. Source of the
+    /// expected values: the documentation of `RawDecoder::push_bytes` for `Rtcm3Decoder`
+    /// (a missing time counts in `Rtcm3Stats::bad_messages`).
     #[test]
     fn byte_adapter_counts_missing_time_without_clock_fallback() {
         let mut payload = [0; 8];
