@@ -4,8 +4,9 @@
 //! `(tick - tick of the open) * speed + start * 1000` in ms (compared as RTKLIB-EX
 //! does, with the wrap of 32 bits), and sets the clock to the time of that record. It
 //! sets no time at the end tick 4294967295: at the end of the time tag file and at a
-//! record with that tick. Known differences from RTKLIB-EX: KD-S9, KD-S10, KD-S11,
-//! KD-S13 and KD-S14 in the [module documentation of `stream`](crate::stream).
+//! record with that tick. Known differences from RTKLIB-EX:
+//! KD-S9, KD-S10, KD-S11, KD-S13 and KD-S14 in the [module documentation of
+//! `stream`](crate::stream).
 
 use std::fs::File;
 use std::io::{self, BufReader, ErrorKind, Read};
