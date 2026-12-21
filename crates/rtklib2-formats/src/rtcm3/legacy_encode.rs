@@ -197,10 +197,17 @@ fn values(
         if slots[0].p != 0.0 && signal.l != 0.0 && slots[0].code.is_some() && signal.code.is_some()
         {
             let lambda = CLIGHT / frequencies[slot];
-            fields.phase[slot] = rounded(
-                number,
-                cp_pr(signal.l, p0c / lambda) * lambda / legacy::PHASE_STEP,
-            )?;
+            let folded = cp_pr(signal.l, p0c / lambda);
+            let mut field = rounded(number, folded * lambda / legacy::PHASE_STEP)?;
+            if field <= legacy::PHASE_INVALID {
+                // The field would be the invalid mark or leave the 20-bit range. One
+                // more rollover brings it back (`KD-RW14` of `Rtcm3Encoder`).
+                field = rounded(
+                    number,
+                    (folded + PHASE_ROLLOVER) * lambda / legacy::PHASE_STEP,
+                )?;
+            }
+            fields.phase[slot] = field;
         }
         if message.extended {
             // A value above the field is written as its largest value, one below zero
@@ -333,6 +340,10 @@ mod tests {
     use rtklib2_core::sat::Satellite;
 
     fn generated(number: u16, slots: [Slot; 2]) -> Values {
+        generated_with_fcn(number, slots, 7)
+    }
+
+    fn generated_with_fcn(number: u16, slots: [Slot; 2], fcn: i64) -> Values {
         let record = SatObs {
             satellite: Satellite::new(System::Gps, 1).unwrap(),
             signals: Vec::new(),
@@ -342,7 +353,7 @@ mod tests {
             number,
             &record,
             slots,
-            7,
+            fcn,
             Time::from_gps_week(2400, 1000.0).unwrap(),
             &mut History::new(),
         )
@@ -435,6 +446,88 @@ mod tests {
         }
         for (input, expected) in [(-1.5, -1), (-0.5, 0), (0.5, 1), (1.5, 2)] {
             assert_eq!(rounded(1004, input).unwrap(), expected);
+        }
+    }
+
+    /// Phase field of one band for a phase minus range of `x` cycles. P0 = 0.001 m
+    /// rounds to 0, so the reconstructed range is 0 and the difference is the phase.
+    fn phase_field(number: u16, band: usize, x: f64, fcn: i64) -> i32 {
+        let (code0, code1) = if number >= 1009 {
+            (Code::L1C, Code::L2P)
+        } else {
+            (Code::L1C, Code::L2W)
+        };
+        let mut slots = [
+            Slot {
+                code: Some(code0),
+                p: 0.001,
+                ..Slot::default()
+            },
+            Slot {
+                code: Some(code1),
+                ..Slot::default()
+            },
+        ];
+        slots[band].l = x;
+        generated_with_fcn(number, slots, fcn).phase[band]
+    }
+
+    /// Hand values: field = floor(c * units + 0.5), units per cycle 380.58734559673
+    /// (GPS L1), 488.42042684914 (GPS L2), 374.27273158552 (GLONASS G1) and
+    /// 481.20779775281 (GLONASS G2, channel 0). `KD-RW14` of `Rtcm3Encoder`.
+    #[test]
+    fn phase_below_the_field_gets_one_rollover() {
+        for (number, band, x, expected) in [
+            (1004, 0, 750.0, -285_441),
+            (1004, 0, -750.0, -285_441),
+            (1004, 0, -1000.0, -380_587),
+            (1004, 0, -1377.574, -524_287),
+            (1004, 0, -1377.576, 46_593),
+            (1004, 0, -1700.0, -76_117),
+            (1004, 0, -2249.5, -285_250),
+            (1004, 0, -2251.0, -285_821),
+            (1004, 0, -100_000_000.25, -380_682),
+            (1004, 0, -100_000_750.25, -95_242),
+            (1004, 1, -1200.0, 146_526),
+            (1012, 1, -1200.0, 144_362),
+            (1012, 0, -1200.0, -449_127),
+        ] {
+            assert_eq!(phase_field(number, band, x, 7), expected, "{number} {x}");
+        }
+    }
+
+    /// Source 5 properties: the field always fits, equals the unchanged value when that
+    /// fits, and differs from the input by whole 1500-cycle steps within rounding.
+    #[test]
+    fn phase_field_fits_and_keeps_whole_rollovers() {
+        let inputs = (0..=16_200)
+            .map(|i| -3000.0 + f64::from(i) * 0.37)
+            .chain([-100_000_000.25, -100_000_750.25]);
+        let channels = [-7_i64, 0, 6];
+        for x in inputs {
+            for (number, band, fcn, lambda) in
+                [(1004, 0, 7, CLIGHT / FREQL1), (1004, 1, 7, CLIGHT / FREQL2)]
+                    .into_iter()
+                    .chain(channels.iter().flat_map(|&ch| {
+                        let fcn = ch + i64::from(legacy::FCN_OFFSET);
+                        let c = ch as f64;
+                        [
+                            (1012, 0, fcn, CLIGHT / (FREQ1_GLO + DFRQ1_GLO * c)),
+                            (1012, 1, fcn, CLIGHT / (FREQ2_GLO + DFRQ2_GLO * c)),
+                        ]
+                    }))
+            {
+                let field = phase_field(number, band, x, fcn);
+                let limit = -legacy::PHASE_INVALID;
+                assert!((-limit + 1..limit).contains(&field), "{x} {field}");
+                let folded = (x + 750.0) % 1500.0 - 750.0;
+                let unchanged = (folded * lambda / legacy::PHASE_STEP + 0.5).floor() as i32;
+                if unchanged > legacy::PHASE_INVALID {
+                    assert_eq!(field, unchanged, "{x} {band} {fcn}");
+                }
+                let shift = f64::from(field) * legacy::PHASE_STEP / lambda - x;
+                assert!((shift / 1500.0).round().mul_add(1500.0, -shift).abs() <= 0.0014);
+            }
         }
     }
 
