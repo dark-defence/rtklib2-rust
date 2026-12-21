@@ -30,17 +30,17 @@ const LABEL_COLUMN: usize = 60;
 /// Records of the file: GPS 185, GLONASS 450, Galileo 2230, BeiDou 458, QZSS 132, NavIC 12.
 const RECORDS: usize = 3467;
 
-/// The messages that C asks for a Kepler record: the list of `-typ` without 1020 (C
-/// `is_nav`, `util/rnx2rtcm/rnx2rtcm.c:33-36`, loop at `145-149`).
+/// The messages that the C program asks for a Kepler record: the list of `-typ` without
+/// 1020.
 const KEPLER_NUMBERS: [u16; 5] = [1019, 1042, 1044, 1045, 1046];
 
-/// The message that C asks for a GLONASS record (`is_gnav`, `38`, loop at `162-166`).
+/// The message that C asks for a GLONASS record.
 const GLONASS_NUMBER: u16 = 1020;
 
 /// The 1020 frames that C wrote.
 const GLONASS_FRAMES: usize = 450;
 
-/// The frames that C wrote, per message number: the count that C prints (`281-288`).
+/// The frames that C wrote, per message number: the count that C prints.
 const C_FRAMES: [(u16, usize); 6] = [
     (1019, 185),
     (1020, GLONASS_FRAMES),
@@ -50,16 +50,16 @@ const C_FRAMES: [(u16, usize); 6] = [
     (1046, 1164),
 ];
 
-/// Frames of the test that C does not write: before it writes, C drops 7 of the 3017 records
-/// of the other systems as duplicates (`uniqnav`, `util/rnx2rtcm/rnx2rtcm.c:362`). They are
-/// Galileo I/NAV records, so the 7 frames are of message 1046.
+/// Frames of the test that C does not write: before it writes, C drops 7 of the 3017
+/// records of the other systems as duplicates. They are Galileo I/NAV records, so the 7
+/// frames are of message 1046.
 const LEFT_OVER: usize = 7;
 
 /// The message of the left-over frames.
 const LEFT_OVER_NUMBER: u16 = 1046;
 
 /// Bit of a frame (header of 24 bits, then the message) that holds `ln` of 1020: the
-/// message bit 230 (RTCM 10403 field order, `src/rtcm3e.c:938-962`).
+/// message bit 230 (RTCM 10403 field order).
 const LN_FRAME_BIT: usize = 24 + 230;
 
 /// Bit of a frame that holds `Cn_a` of 1020: the message bit 24.
@@ -121,8 +121,8 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
     } else {
         let glonass = &nav.glonass_ephemerides()[0];
         // RINEX 3.04 has no status flags, accuracy or `dtaun`: C reads them only from 3.05
-        // on (`src/rinex.c:1352-1356`) and holds 0. The health bit 0 (`Bn`) and `age` are 0
-        // in every record of the file.
+        // on and holds 0. The health bit 0 (`Bn`) and `age` are 0 in every record of the
+        // file.
         assert!(
             glonass.flags.is_none() && glonass.sva.is_none() && glonass.dtaun.is_none(),
             "record {index}: RINEX 3.04 GLONASS record"
@@ -148,10 +148,10 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
 }
 
 /// The bytes that the compare uses. For 1020 they leave out the CRC (the CRC of the port
-/// frames is checked apart in `eph_frames_equal_c_rnx2rtcm`; the C CRC covers the C `ln`).
-/// For a C frame `ln` is set to the bit 3 of the health of the record that made it, which
-/// is 0 for every record of the file (KD-RW8 of `Rtcm3Encoder`); the port frame keeps the
-/// `ln` that the port wrote. Another frame is as it is.
+/// frames is checked apart in `eph_frames_equal_c_rnx2rtcm`; the C CRC covers the C field
+/// `ln`). For a C frame `ln` is set to the bit 3 of the health of the record that made it,
+/// which is 0 for every record of the file (KD-RW8 of `Rtcm3Encoder`); the port frame keeps
+/// the `ln` that the port wrote. Another frame is as it is.
 fn compared_bytes(number: u16, bytes: &[u8], from_c: bool) -> Vec<u8> {
     let mut bytes = bytes.to_vec();
     if number == GLONASS_NUMBER {
@@ -242,11 +242,13 @@ fn eph_frames_equal_c_rnx2rtcm() {
 }
 
 /// The 450 C frames of 1020 decode with `M` from its own field and `ln` from the bit 3 of
-/// the health. Expected values are read by hand from the frame bits: `NT` (message bits 268
-/// to 278) is the day number 1031 or 1032 in each frame, `M` (279 and 280) is 0 in each
-/// frame, and the frame has `Cn_a` at the message bit 24 and `ln` at the bit 230. C would
-/// read `M` from the top bits of `NT`: 1031 >> 9 = 1032 >> 9 = 2, so the flags bits 7 and 8
-/// would be 2 in each frame.
+/// the health. Expected values are read by hand from the frame bits: `NT` (message bits
+/// 268 to 278) is the day number 1031 or 1032 in each frame, `M` (279 and 280) is 0 in
+/// each frame, and the frame has `Cn_a` at the message bit 24 and `ln` at the bit 230. C
+/// would read `M` from the top bits of `NT`: 1031 >> 9 = 1032 >> 9 = 2, so the flags bits
+/// 7 and 8 would be 2 in each frame. This is known difference KD-RE6 of the documentation
+/// of `rtklib2_formats::rtcm3` for `M`; expected values follow the rule of rtklib2 for
+/// `M` only. The `ln` asserts equal RTKLIB-EX.
 #[test]
 fn c_glonass_frames_decode_with_their_own_m_and_ln() {
     let bytes = common::read_bytes("reference/rnx2rtcm_eph.rtcm3");

@@ -3,110 +3,102 @@
 //! Bytes in, bytes and decisions out. No socket, no clock, no thread. Only `core` and
 //! `alloc` items are used, so a program with its own TCP stack can drive it.
 //!
-//! C source: `src/stream.c` at the reference commit. Client request `reqntrip_c`
-//! (1611), server request `reqntrip_s` (1592), answers `rspntrip_c` (1679) and
-//! `rspntrip_s` (1640), caster `rsp_ntripc` (1952) and `send_srctbl` (1934), base64
-//! `encbase64` (1572).
-//!
 //! Standards: base64 is RFC 4648 (section 10 has the test vectors). The NTRIP 1.0
 //! document ("Networked Transport of RTCM via Internet Protocol (Ntrip)", version 1.0,
 //! BKG, 2004) was not at hand: what this module takes from it is unverified (see
 //! [`SourceTableEntry`]).
 //!
-//! The agent text is a caller value. The functions write `NTRIP <agent>`, as C writes
-//! `NTRIP %s` with `NTRIP_AGENT` (`src/stream.c:108`).
+//! The agent text is a caller value. The functions write `NTRIP <agent>`, as C does.
 //!
-//! A 0 byte ends the text, as in C: C ends its buffers with 0 and reads them with
-//! `strstr`, `strchr`, `sscanf`, `strncmp` and `%.*s` (`src/stream.c:1643`, 1682,
-//! 1759, 1959). Every text search of [`client_answer`], [`server_answer`] and
-//! [`caster_decision`] runs on the bytes before the first 0 byte. Size tests count all
-//! bytes (C `nb`).
+//! A 0 byte ends the text, as in C: C ends its buffers with 0 and reads them with C
+//! string functions. Every text search of [`client_answer`], [`server_answer`] and
+//! [`caster_decision`] runs on the bytes before the first 0 byte. Size tests count
+//! all bytes.
 //!
 //! # Known differences from C
 //!
 //! - KD-N1: [`client_answer`] and [`server_answer`] give [`Refusal::TooLong`] at once
-//!   when 32767 bytes came with no status. C reads at most 32767 bytes
-//!   (`NTRIP_MAXRSP-1`, `src/stream.c:111`, 1755), so its test `nb>=NTRIP_MAXRSP`
-//!   (1667, 1724) never holds. C then asks for 0 bytes: when more bytes come or the
-//!   peer closes, `recv` gives 0, which C takes as a close: text `disconnected`,
-//!   connection closed (1104-1116, 1524-1532). Else C waits. The caster limit is the
-//!   same in C and port: reject with no answer at 32767 bytes (1962).
+//!   when 32767 bytes came with no status. C reads at most 32767 bytes, so its own
+//!   size test of 32768 bytes never holds. C then asks for 0 bytes: when more bytes
+//!   come or the peer closes, the read gives 0, which C takes as a close: text
+//!   `disconnected`, connection closed. Else C waits. The caster limit is the same in
+//!   C and port: reject with no answer at 32767 bytes.
 //! - KD-N2: [`caster_decision`] gives [`CasterDecision::NeedMore`] for a request that
-//!   lacks one of four parts: `GET`, the line end (CR LF) after it, `User-Agent:` after
-//!   that line end, and the line end after `User-Agent:`. C drops the client at once
-//!   with no answer (`src/stream.c:1968-1973`), also when the rest of the request is
-//!   still on its way. With a request that has all four parts in one read, both decide
-//!   the same. A request that never gets them: C drops it at once, the port waits until
-//!   32767 bytes (then `Reject` with no answer, as C 1962) or until the caller closes.
+//!   lacks one of four parts: `GET`, the line end (CR LF) after it, `User-Agent:`
+//!   after that line end, and the line end after `User-Agent:`. C drops the client at
+//!   once with no answer, also when the rest of the request is still on its way. With
+//!   a request that has all four parts in one read, both decide the same. A request
+//!   that never gets them: C drops it at once, the port waits until 32767 bytes (then
+//!   `Reject` with no answer, as C) or until the caller closes.
 //! - KD-N3: [`client_answer`] and [`server_answer`] refuse with a text only when the
 //!   line end is there (CR, or a 0 byte); [`server_answer`] also when 32 bytes came
-//!   (`MAXSTATMSG`, 105). C refuses at once with the bytes it has: server text is the
-//!   first at most 32 bytes up to CR (1657-1660); client text is from `HTTP/` up to CR,
-//!   or up to byte 128 of the buffer when no CR came (1714-1717). With the whole status
-//!   line in one read, both give the same text.
-//! - KD-N4: a typed [`Refusal`] stands for the C status text in `msg`. `Display` gives
-//!   the peer text for `Unauthorized`, `BadPassword`, `BadMountpoint` (constants
-//!   `src/stream.c:119-121` without CR LF), `Http` and `Error` (the line, as C
-//!   `src/stream.c:1659-1660`, 1716-1717; control characters as `\u{..}`, KD-N6). Own
-//!   texts: `NoMountpoint` gives `source table answer to a mountpoint request` (C
-//!   `no mountp. reconnect...`, `src/stream.c:1704`, names a reconnect that this module
-//!   does not do); `TooLong` gives `answer of 32767 bytes with no status` (C text
-//!   `response overflow`, `src/stream.c:1668`, 1725, is never reached: KD-N1).
-//! - KD-N5: [`client_request`] and [`server_request`] give [`Error::NtripRequest`] when
-//!   a text that goes into the request as it is (mountpoint, agent, proxy URL, server
-//!   password, `STR` text) holds a CR, an LF or a 0 byte. C writes these texts with
-//!   `sprintf` (`src/stream.c:1598-1600`, 1617-1618, 1796), so a CR or an LF makes
-//!   extra header lines; a 0 byte cannot be in a C text. User and password of a client
-//!   go base64 coded and are not checked, as in C.
+//!   (the status text limit of C). C refuses at once with the bytes it has: server
+//!   text is the first at most 32 bytes up to CR; client text is from `HTTP/` up to
+//!   CR, or up to byte 128 of the buffer when no CR came. With the whole status line
+//!   in one read, both give the same text.
+//! - KD-N4: a typed [`Refusal`] stands for the C status text. `Display` gives the
+//!   peer text for `Unauthorized`, `BadPassword`, `BadMountpoint` (the status texts
+//!   of C without CR LF), `Http` and `Error` (the line, as C; control characters as
+//!   `\u{..}`, KD-N6). Own texts: `NoMountpoint` gives `source table answer to a
+//!   mountpoint request` (C text `no mountp. reconnect...` names a reconnect that
+//!   this module does not do); `TooLong` gives `answer of 32767 bytes with no status`
+//!   (C text `response overflow` is never reached: KD-N1).
+//! - KD-N5: [`client_request`] and [`server_request`] give [`Error::NtripRequest`]
+//!   when a text that goes into the request as it is (mountpoint, agent, proxy URL,
+//!   server password, `STR` text) holds a CR, an LF or a 0 byte. C writes these texts
+//!   into the request as they are, so a CR or an LF makes extra header lines; a 0
+//!   byte cannot be in a C text. User and password of a client go base64 coded and
+//!   are not checked, as in C.
 //! - KD-N6: `Display` of [`Refusal::Http`] and [`Refusal::Error`] shows each control
 //!   character of the peer text (`char::is_control`, for example ESC or LF) as
-//!   `\u{..}` (`char::escape_unicode`). C copies the bytes into `msg` as they are
-//!   (`src/stream.c:1659-1660`, 1716-1717). The value in the variant stays as received.
+//!   `\u{..}` (`char::escape_unicode`). C copies the bytes into its status text as
+//!   they are. The value in the variant stays as received.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::Error;
 
-/// Default port of an NTRIP client (`NTRIP_CLI_PORT`, `src/stream.c:109`).
+/// Default port of an NTRIP client (RTKLIB-EX value).
 pub const DEFAULT_CLIENT_PORT: u16 = 2101;
-/// Default port of an NTRIP server (`NTRIP_SVR_PORT`, `src/stream.c:110`).
+/// Default port of an NTRIP server (RTKLIB-EX value).
 pub const DEFAULT_SERVER_PORT: u16 = 80;
 
-/// Answer size limit in bytes. `NTRIP_MAXRSP` is 32768 (`src/stream.c:111`); C reads at
-/// most `NTRIP_MAXRSP-1` bytes (`src/stream.c:1755`, caster 2032, test 1962).
+/// Answer size limit in bytes (RTKLIB-EX value). The size limit of C is 32768; C
+/// reads at most 32767 bytes.
 pub const MAX_ANSWER: usize = 32767;
-/// Length of a status text (`MAXSTATMSG`, `src/stream.c:105`).
+/// Length of a status text (RTKLIB-EX value).
 const MAX_STATUS_MSG: usize = 32;
-/// Size of a `%255s` token of `sscanf` (`src/stream.c:1975`).
+/// Size of a token of the request line, 255 bytes (RTKLIB-EX value).
 const MAX_TOKEN: usize = 255;
-/// Vertical tab, a space byte of C `isspace` that `u8::is_ascii_whitespace` leaves out.
+/// Vertical tab, a space byte of C that `u8::is_ascii_whitespace` leaves out
+/// (RTKLIB-EX rule).
 const VERTICAL_TAB: u8 = 0x0b;
 /// Line end of the NTRIP texts.
 const CRLF: &[u8] = b"\r\n";
 
-/// `NTRIP_RSP_OK_CLI` (`src/stream.c:113`).
+/// Answer of a caster that starts the stream for a client (RTKLIB-EX value).
 const RSP_OK_CLIENT: &[u8] = b"ICY 200 OK\r\n";
-/// `NTRIP_RSP_OK_SVR` (`src/stream.c:114`).
+/// Answer of a caster that accepts a server (RTKLIB-EX value).
 const RSP_OK_SERVER: &[u8] = b"OK\r\n";
-/// `NTRIP_RSP_SRCTBL` (`src/stream.c:115`).
+/// Status line of a source table answer (RTKLIB-EX value).
 const RSP_SOURCE_TABLE: &[u8] = b"SOURCETABLE 200 OK\r\n";
-/// `NTRIP_RSP_TBLEND` (`src/stream.c:116`).
+/// Last line of a source table (RTKLIB-EX value).
 const RSP_TABLE_END: &str = "ENDSOURCETABLE";
-/// `NTRIP_RSP_HTTP` (`src/stream.c:117`).
+/// Start of an HTTP status line (RTKLIB-EX value).
 const RSP_HTTP: &[u8] = b"HTTP/";
-/// `NTRIP_RSP_ERROR` (`src/stream.c:118`).
+/// Start of an error answer (RTKLIB-EX value).
 const RSP_ERROR: &[u8] = b"ERROR";
-/// `NTRIP_RSP_UNAUTH` without CR LF (`src/stream.c:119`).
+/// Answer for a request with no valid authorization, without CR LF (RTKLIB-EX value).
 const RSP_UNAUTHORIZED: &str = "HTTP/1.0 401 Unauthorized";
-/// `NTRIP_RSP_ERR_PWD` without CR LF (`src/stream.c:120`).
+/// Answer for a bad password, without CR LF (RTKLIB-EX value).
 const RSP_BAD_PASSWORD: &str = "ERROR - Bad Password";
-/// `NTRIP_RSP_ERR_MNTP` without CR LF (`src/stream.c:121`).
+/// Answer for a bad mountpoint, without CR LF (RTKLIB-EX value).
 const RSP_BAD_MOUNTPOINT: &str = "ERROR - Bad Mountpoint";
 
 const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// Base64 text of `bytes`, with `=` padding (RFC 4648 section 4; C `encbase64`).
+/// Base64 text of `bytes`, with `=` padding (RFC 4648 section 4).
 pub fn base64_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -123,8 +115,8 @@ pub fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// The line `Authorization: Basic <base64 of user:password>` with its CR LF
-/// (`src/stream.c:1625-1628`, 1994-1998). `user` may be empty.
+/// The line `Authorization: Basic <base64 of user:password>` with its CR LF. `user`
+/// may be empty.
 fn basic_authorization(user: &str, password: &str) -> String {
     let credentials = alloc::format!("{user}:{password}");
     alloc::format!(
@@ -133,9 +125,9 @@ fn basic_authorization(user: &str, password: &str) -> String {
     )
 }
 
-/// URL of a caster for a request through an HTTP proxy: `http://<address>:<port>`
-/// (`openntrip`, `src/stream.c:1789-1792`, 1796). `port` of `None` or `Some("")` gives
-/// `default_port`: [`DEFAULT_CLIENT_PORT`] for a client.
+/// URL of a caster for a request through an HTTP proxy: `http://<address>:<port>`.
+/// `port` of `None` or `Some("")` gives `default_port`: [`DEFAULT_CLIENT_PORT`] for a
+/// client.
 pub fn proxy_url(address: &str, port: Option<&str>, default_port: u16) -> String {
     match port {
         Some(port) if !port.is_empty() => alloc::format!("http://{address}:{port}"),
@@ -143,7 +135,7 @@ pub fn proxy_url(address: &str, port: Option<&str>, default_port: u16) -> String
     }
 }
 
-/// Request of an NTRIP client (C `reqntrip_c`, `src/stream.c:1611`).
+/// Request of an NTRIP client.
 ///
 /// The first line is `GET <proxy_url>/<mountpoint> HTTP/1.0`; the proxy part is empty
 /// when `proxy_url` is `None`. An empty `user` gives `Accept` and `Connection` lines;
@@ -189,7 +181,7 @@ fn check_request_field(field: &'static str, text: &str) -> Result<(), Error> {
     }
 }
 
-/// Request of an NTRIP server (C `reqntrip_s`, `src/stream.c:1592`).
+/// Request of an NTRIP server.
 ///
 /// C writes the password before the mountpoint: `SOURCE <password> <mountpoint>`.
 /// `str_text` is the text of the `STR:` line. `agent` is the text after `NTRIP `.
@@ -248,8 +240,9 @@ pub enum Refusal {
     BadPassword,
     /// The answer was `ERROR - Bad Mountpoint`.
     BadMountpoint,
-    /// The caster sent the source table, but the client asked for a mountpoint
-    /// (C text "no mountp. reconnect...", `src/stream.c:1704`).
+    /// The caster sent the source table, but the client asked for a mountpoint (C
+    /// text "no mountp. reconnect..."; known difference KD-N4 of the module
+    /// documentation).
     NoMountpoint,
     /// Other `HTTP/` answer; the text is the line from `HTTP/` to the line end.
     Http(String),
@@ -260,8 +253,7 @@ pub enum Refusal {
     TooLong,
 }
 
-/// Texts of KD-N4 and KD-N6 (`src/stream.c:119-121`, 1659-1660, 1704, 1716-1717). A
-/// connection error type shows a refusal with it.
+/// Texts of KD-N4 and KD-N6. A connection error type shows a refusal with it.
 impl core::fmt::Display for Refusal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -298,19 +290,20 @@ fn c_text(received: &[u8]) -> &[u8] {
     received.split(|b| *b == 0).next().unwrap_or(received)
 }
 
-/// C `isspace`.
+/// The space test of C.
 fn is_c_space(byte: u8) -> bool {
     byte.is_ascii_whitespace() || byte == VERTICAL_TAB
 }
 
-/// Answer to a client request (C `rspntrip_c`, `src/stream.c:1679`).
+/// Answer to a client request.
 ///
 /// `received` is every byte since the request. `has_mountpoint` is true when the
-/// request named a mountpoint. Checks run in the order of C: `ICY 200 OK` anywhere
-/// gives [`Answer::Stream`]; `SOURCETABLE 200 OK` gives [`Answer::SourceTable`] or
-/// [`Refusal::NoMountpoint`]; `HTTP/` gives [`Refusal::Http`] (KD-N3); 32767 bytes
-/// give [`Refusal::TooLong`] (KD-N1). C has no `ERROR` branch here, so a text with only
-/// `ERROR` gives [`Answer::NeedMore`]. A 0 byte ends the text (module doc).
+/// request named a mountpoint. Checks run in the order of C: the text `ICY 200 OK`
+/// anywhere gives [`Answer::Stream`]; `SOURCETABLE 200 OK` gives
+/// [`Answer::SourceTable`] or [`Refusal::NoMountpoint`]; `HTTP/` gives
+/// [`Refusal::Http`] (KD-N3); 32767 bytes give [`Refusal::TooLong`] (KD-N1). C has no
+/// `ERROR` branch here, so a text with only `ERROR` gives [`Answer::NeedMore`]. A 0
+/// byte ends the text (module doc).
 pub fn client_answer(received: &[u8], has_mountpoint: bool) -> Answer {
     let text = c_text(received);
     if let Some(pos) = find(text, RSP_OK_CLIENT) {
@@ -341,7 +334,7 @@ pub fn client_answer(received: &[u8], has_mountpoint: bool) -> Answer {
     too_long_or_more(received)
 }
 
-/// Answer to a server request (C `rspntrip_s`, `src/stream.c:1640`).
+/// Answer to a server request.
 ///
 /// `OK` plus CR LF anywhere gives [`Answer::Stream`]. `ERROR` anywhere gives a
 /// [`Refusal`] (KD-N3): the first line, at most 32 bytes, is the text. 32767 bytes
@@ -381,12 +374,11 @@ fn too_long_or_more(received: &[u8]) -> Answer {
 
 /// One `STR` line of a source table, fields in the order after `STR`.
 ///
-/// The order is that of the 17 fields that the C GUIs write for the caster
-/// (`app/qtapp/appcmn_qt/mntpoptdlg.cpp:33-49`,
-/// `app/winapp/appcmn/mntpoptdlg.cpp:49-52`);
-/// `misc` is from NTRIP 1.0 only. The NTRIP 1.0 document was not at hand: `misc` and
-/// the meanings that the sources do not agree on are unverified. A number or a flag
-/// that is empty or bad is `None`. Text fields keep the text as it is.
+/// The order is that of the 17 fields that the Qt and Windows GUIs of RTKLIB-EX write
+/// for the caster; `misc` is from NTRIP 1.0 only. The NTRIP 1.0 document was not at
+/// hand: `misc` and the meanings that the sources do not agree on are unverified. A
+/// number or a flag that is empty or bad is `None`. Text fields keep the text as it
+/// is.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceTableEntry {
@@ -398,9 +390,8 @@ pub struct SourceTableEntry {
     pub format: String,
     /// Format details, for example the message numbers.
     pub format_details: String,
-    /// Carrier, raw. Qt GUI: 0 none, 1 L1, 2 L1 and L2
-    /// (`app/qtapp/appcmn_qt/mntpoptdlg.ui:68-78`); Windows GUI: 0 to 3
-    /// (`app/winapp/appcmn/mntpoptdlg.dfm:230-233`).
+    /// Carrier, raw. Qt GUI of RTKLIB-EX: 0 none, 1 L1, 2 L1 and L2; Windows GUI: 0
+    /// to 3.
     pub carrier: Option<u8>,
     /// Navigation systems text, for example `GPS+GLO`.
     pub systems: String,
@@ -412,25 +403,22 @@ pub struct SourceTableEntry {
     pub latitude: Option<f64>,
     /// Longitude in degrees.
     pub longitude: Option<f64>,
-    /// NMEA field, raw. Windows GUI writes 0 or 1 (`mntpoptdlg.dfm:244-245`); Qt GUI
-    /// writes the index 0 for "Supported" and 1 for "Unsupported"
-    /// (`mntpoptdlg.cpp:43`, `mntpoptdlg.ui:283-304`). NTRIP 1.0 (unverified): 1 means
-    /// that the client sends GGA. The sources do not agree, so no flag.
+    /// NMEA field, raw. Windows GUI of RTKLIB-EX writes 0 or 1; Qt GUI writes the
+    /// index 0 for "Supported" and 1 for "Unsupported". NTRIP 1.0 (unverified): 1
+    /// means that the client sends GGA. The sources do not agree, so no flag.
     pub nmea: Option<u8>,
-    /// Solution, raw: 0 single base, 1 network (Qt `mntpoptdlg.ui:194-199`; Windows
-    /// `mntpoptdlg.dfm:256-257`).
+    /// Solution, raw: 0 single base, 1 network (Qt and Windows GUIs of RTKLIB-EX).
     pub solution: Option<u8>,
     /// Generator text.
     pub generator: String,
     /// Compression or encryption text.
     pub compression: String,
-    /// Authentication text, raw. Windows GUI: `N`, `B`, `D` (`mntpoptdlg.dfm:275-277`);
-    /// Qt GUI: the index 0, 1, 2 for none, basic, digest (`mntpoptdlg.cpp:47`,
-    /// `mntpoptdlg.ui:346-356`).
+    /// Authentication text, raw. Windows GUI of RTKLIB-EX writes `N`, `B`, `D`; Qt
+    /// GUI writes the index 0, 1, 2 for none, basic, digest.
     pub authentication: String,
     /// True when the stream costs a fee: `Y` or `1` true, `N` or `0` false. Windows
-    /// GUI writes `N`, `Y` (`mntpoptdlg.dfm:288-289`); Qt GUI writes the index 0 "No
-    /// user fee", 1 "Usage is charged" (`mntpoptdlg.cpp:48`, `mntpoptdlg.ui:378`, 383).
+    /// GUI of RTKLIB-EX writes `N`, `Y`; Qt GUI writes the index 0 "No user fee", 1
+    /// "Usage is charged".
     pub fee: Option<bool>,
     /// Bit rate in bits per second.
     pub bitrate: Option<u32>,
@@ -557,9 +545,8 @@ pub fn source_table_body(after_status: &[u8]) -> &[u8] {
     after_status
 }
 
-/// True when a line of `body` is `ENDSOURCETABLE` (`NTRIP_RSP_TBLEND`,
-/// `src/stream.c:116`), the line that ends [`parse_source_table`]. A line ends with
-/// CR LF or LF.
+/// True when a line of `body` is `ENDSOURCETABLE`, the line that ends
+/// [`parse_source_table`]. A line ends with CR LF or LF.
 pub fn source_table_complete(body: &[u8]) -> bool {
     body.split(|byte| *byte == b'\n')
         .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == RSP_TABLE_END.as_bytes())
@@ -572,8 +559,8 @@ pub enum CasterDecision {
     /// The request is not complete (KD-N2). Give more bytes.
     NeedMore,
     /// Good request. Send `answer` (`ICY 200 OK`), then the stream. C drops all
-    /// request bytes, also bytes after the empty line of the same read
-    /// (`src/stream.c:2012-2013`, 2028, 2061). The caller drops all of `received`.
+    /// request bytes, also bytes after the empty line of the same read. The caller
+    /// drops all of `received`.
     Accept {
         /// Bytes to send.
         answer: Vec<u8>,
@@ -599,8 +586,7 @@ fn token(bytes: &[u8]) -> (&[u8], &[u8]) {
     bytes.split_at(len)
 }
 
-/// Decision of a caster for the bytes of a client request (C `rsp_ntripc`,
-/// `src/stream.c:1952`).
+/// Decision of a caster for the bytes of a client request.
 ///
 /// Order of C: 32767 bytes or more reject with no answer; the text needs `GET`, a
 /// line end, `User-Agent:` and a line end ([`CasterDecision::NeedMore`] when it lacks
@@ -663,12 +649,13 @@ pub fn caster_decision(
     }
 }
 
-/// Source table answer of a caster (C `send_srctbl`, `src/stream.c:1934`).
+/// Source table answer of a caster.
 ///
 /// Status line, `Server: <server>`, `Date: <date_utc> UTC`, `Connection: close`,
 /// `Content-Type: text/plain`, `Content-Length`, an empty line, then the body
-/// `STR;<mountpoint>;<table_text>` CR LF `ENDSOURCETABLE` CR LF. `server` and `date_utc`
-/// are caller texts (C: `RTKLIB EX 2.5.1` and the time as `time2str`).
+/// `STR;<mountpoint>;<table_text>` CR LF `ENDSOURCETABLE` CR LF. `server` and
+/// `date_utc` are caller texts (C uses the text `RTKLIB EX 2.5.1` and the time as
+/// text).
 pub fn source_table_answer(
     mountpoint: &str,
     table_text: &str,
@@ -724,7 +711,7 @@ mod tests {
 
     #[test]
     fn client_request_texts_follow_the_c_lines() {
-        // `src/stream.c:1617-1630`, typed from the C lines.
+        // Typed from the request text of RTKLIB-EX (source, read).
         assert_eq!(
             text(&client_request("MOUNT", "", "", AGENT, None).unwrap()),
             "GET /MOUNT HTTP/1.0\r\nUser-Agent: NTRIP RTKLIB/EX_2.5.1\r\n\
@@ -768,7 +755,8 @@ mod tests {
 
     #[test]
     fn server_request_text_follows_the_c_lines() {
-        // `src/stream.c:1598-1601`: the password comes first.
+        // Typed from the request text of RTKLIB-EX (source, read): the password comes
+        // first.
         assert_eq!(
             text(&server_request("MOUNT", PASSWORD, "MOUNT;id;RTCM 3.2", AGENT).unwrap()),
             "SOURCE pw MOUNT\r\nSource-Agent: NTRIP RTKLIB/EX_2.5.1\r\n\
@@ -788,6 +776,12 @@ mod tests {
         judge(&bytes[..ready])
     }
 
+    /// Known differences KD-N3 and KD-N4 (module doc): the refusal asserts (the
+    /// `HTTP/1.1 404` line fed byte by byte, `NoMountpoint`) differ from C, which
+    /// refuses at once with the bytes it has and gives a status text. The asserts for
+    /// `ICY 200 OK`, the source table, `Unauthorized`, the `HTTP/1.1 404` line with a
+    /// 0 byte in one read and the wait on `ERROR` are as in C. Expected values follow
+    /// the rule of this crate.
     #[test]
     fn client_answers_of_ntrip_1_0() {
         let ok = b"ICY 200 OK\r\n\xd3\x00\x13data";
@@ -833,6 +827,11 @@ mod tests {
         );
     }
 
+    /// Known difference KD-N1 (module doc): the assert on 32767 bytes with no status
+    /// (`TooLong`) differs from C. Here the answer is refused at once; C waits until
+    /// more bytes come or the peer closes, and then closes the connection (text
+    /// `disconnected`). The assert on 32766 bytes and the one on a status inside the
+    /// limit are as in C. Expected values follow the rule of this crate.
     #[test]
     fn client_answer_limit_is_32767_bytes() {
         let junk = alloc::vec![b'x'; MAX_ANSWER];
@@ -853,6 +852,9 @@ mod tests {
         );
     }
 
+    /// Known differences KD-N3 and KD-N1 (module doc): the byte by byte feed of the
+    /// `ERROR` line and the `TooLong` assert differ from C. The other asserts are as
+    /// in C. Expected values follow the rule of this crate.
     #[test]
     fn server_answers_of_ntrip_1_0() {
         let ok = b"OK\r\nrest";
@@ -879,7 +881,7 @@ mod tests {
             server_answer(b"ERROR - other\r\n"),
             Answer::Refused(Refusal::Error("ERROR - other".into()))
         );
-        // The text holds at most 32 bytes (`MAXSTATMSG`).
+        // The text holds at most 32 bytes.
         let long = b"ERROR 0123456789012345678901234567890123456789";
         assert_eq!(
             server_answer(long),
@@ -896,9 +898,11 @@ mod tests {
         assert_eq!(server_answer(&junk), Answer::Refused(Refusal::TooLong));
     }
 
+    /// Known difference KD-N4 (module doc): the two own texts at the end differ from
+    /// C; the status texts and the peer lines are as in C.
     #[test]
     fn refusal_display_texts() {
-        // Constants 119-121 of `src/stream.c` without CR LF.
+        // The status texts of RTKLIB-EX without CR LF.
         assert_eq!(
             Refusal::Unauthorized.to_string(),
             "HTTP/1.0 401 Unauthorized"
@@ -1078,6 +1082,11 @@ ENDSOURCETABLE\r\n";
         }
     }
 
+    /// Known difference KD-N2 (module doc): the `NeedMore` asserts and the request in
+    /// two reads differ from C, which drops such a request at once. The assert of an
+    /// empty request has no result of RTKLIB-EX: it decides nothing before the first
+    /// byte. The other asserts are as in C. Expected values follow the rule of this
+    /// crate.
     #[test]
     fn caster_decisions_of_ntrip_1_0() {
         let reject = CasterDecision::Reject { answer: Vec::new() };
@@ -1111,7 +1120,8 @@ ENDSOURCETABLE\r\n";
             ),
             CasterDecision::NeedMore
         );
-        // Request in two reads: wait, then accept (C rejects the first part).
+        // Known difference KD-N2 (module doc): request in two reads: wait, then
+        // accept (C drops the first part).
         let whole = request("GET /MOUNT HTTP/1.0", "");
         for end in [0, 3, 10, 21, 30] {
             assert_eq!(
@@ -1155,6 +1165,7 @@ ENDSOURCETABLE\r\n";
         );
     }
 
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn caster_authorization() {
         let unauthorized = CasterDecision::Reject {
@@ -1170,8 +1181,8 @@ ENDSOURCETABLE\r\n";
         assert_eq!(caster_decision(&bad, "MOUNT", USER, PASSWORD), unauthorized);
         let good = request(line, &good_auth());
         assert_eq!(caster_decision(&good, "MOUNT", USER, PASSWORD), accepted());
-        // Empty user with a password: the text is `:` and the password
-        // (`src/stream.c:1994`); the header of `user` does not match it.
+        // Empty user with a password: the text is `:` and the password; the header of
+        // `user` does not match it.
         let empty_user = request(line, &auth_line("", PASSWORD));
         assert_eq!(
             caster_decision(&empty_user, "MOUNT", "", PASSWORD),
@@ -1198,18 +1209,18 @@ ENDSOURCETABLE\r\n";
         );
     }
 
-    // C ends its buffer with 0 and reads it with C string functions
-    // (`src/stream.c:1643`, 1682, 1959, 1759).
+    // C ends its buffer with 0 and reads it with C string functions (RTKLIB-EX
+    // source, read).
     #[test]
     fn zero_byte_ends_the_text() {
-        // `strstr` sees an empty text (1682-1686).
+        // The text search sees an empty text.
         assert_eq!(client_answer(b"\0ICY 200 OK\r\n", true), Answer::NeedMore);
-        // `%.*s` stops at the 0 byte (1659).
+        // The status text stops at the 0 byte.
         assert_eq!(
             server_answer(b"ERROR - Bad Password\0\r\n"),
             Answer::Refused(Refusal::BadPassword)
         );
-        // `strstr` does not see the `Authorization:` line behind the 0 byte (1999).
+        // The search does not see the `Authorization:` line behind the 0 byte.
         let head = b"GET /M HTTP/1.0\r\nUser-Agent: NTRIP t\r\n";
         let tail = alloc::format!("{}\r\n", good_auth());
         let mut cut = head.to_vec();
@@ -1229,7 +1240,7 @@ ENDSOURCETABLE\r\n";
 
     #[test]
     fn source_table_answer_of_ntrip_1_0() {
-        // `src/stream.c:1938-1946`, typed from the C lines.
+        // Typed from the source table answer of RTKLIB-EX (source, read).
         let answer = source_table_answer(
             "MOUNT",
             "id;RTCM 3.2;;0;GPS;NET;DEU;0.00;0.00;0;0;gen;none;N;N;0;",

@@ -75,13 +75,12 @@ fn spec(text: &str, direction: Direction) -> StreamSpec {
     StreamSpec::new(path)
 }
 
-// C writes a header of 76 bytes (`src/stream.c` lines 656-662) and then records of a
-// tick of 4 bytes and a position of 4 bytes (`::P=4`, lines 932-942). The write of 0
-// bytes at the start of the C server (`src/streamsvr.c` lines 703-708) gives the first
+// C writes a header of 76 bytes and then records of a tick of 4 bytes and a position of
+// 4 bytes (`::P=4`). The write of 0 bytes at the start of the C server gives the first
 // record, at the position 0; positions never fall, and the last one is at most the size
-// of the data file. A replay names its outputs by the start time of the header
-// (`src/stream.c` lines 653 and 733) and gives all bytes of the data file after the end
-// of its time tag file (lines 852-861).
+// of the data file. A replay names its outputs by the start time of the header and
+// gives all bytes of the data file after the end of its time tag file (RTKLIB-EX
+// source, read).
 #[test]
 #[ignore = "local data"]
 fn local_replay_of_a_recorded_pair() {

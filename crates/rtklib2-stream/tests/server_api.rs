@@ -2,12 +2,11 @@
 //! and the fields are set by assignment, then the server relays a file input to file
 //! outputs and to TCP/UDP client outputs; UDP input also feeds file and log outputs.
 //! SOURCE/caster checks cover idle handshakes, retries, loss, return log and relay.
-//! Expected values: relayed bytes equal input bytes (C `strsvrthread` writes each
-//! block it reads to every output, `src/streamsvr.c` lines 507-515). Every wait ends
-//! at the first moment that the thing happens and fails after `TIMEOUT`. The test peer
-//! is a listener on `127.0.0.1` port 0. It also checks that the start refuses, before
-//! any open, a configuration in which two paths name one file (KD-SV1 of
-//! `rtklib2_stream::server`).
+//! Expected values: relayed bytes equal input bytes (RTKLIB-EX writes each block it
+//! reads to every output; source, read). Every wait ends at the first moment that the
+//! thing happens and fails after `TIMEOUT`. The test peer is a listener on `127.0.0.1`
+//! port 0. It also checks that the start refuses, before any open, a configuration in
+//! which two paths name one file (KD-SV1 of `rtklib2_stream::server`).
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -23,6 +22,8 @@ mod loopback;
 
 use loopback::{TIMEOUT, accept_before, gga_fields, read_request, read_until};
 
+// Checks known difference KD-NR1 of `rtklib2_stream::server`: the count of the GGA
+// request is a separate control count. This is the rule of rtklib2.
 #[test]
 fn nmea_request_reaches_ntrip_input() {
     // Synthetic waiting caster; payload comes from the public upstream UBX fixture.
@@ -71,6 +72,9 @@ fn nmea_request_reaches_ntrip_input() {
     });
 }
 
+// Known difference KD-NR1 of the module documentation of `rtklib2_stream::server`: the
+// separate control counts and the text `control bytes dropped:` are the rule of
+// rtklib2.
 #[test]
 fn nmea_config_default_and_external_build() {
     use rtklib2_stream::stream::{StreamOptions, open_stream};
@@ -101,6 +105,9 @@ fn nmea_config_default_and_external_build() {
     assert!(status.message_text().contains("control bytes dropped:"));
 }
 
+// Known difference KD-NR1 of the module documentation of `rtklib2_stream::server`: an
+// invalid active GGA setting is an error before any open; RTKLIB-EX accepts it. This is
+// the rule of rtklib2.
 #[test]
 fn nmea_invalid_active_settings_preserve_files_before_open() {
     let dir = TempDir::new("nmea-preopen");
@@ -212,10 +219,9 @@ fn config_built_with_new_relays_a_file() {
     assert_eq!(std::fs::read(dir.path("out.bin")).expect("output"), data);
 }
 
-/// 1 MiB to two files: equal bytes and equal counts (C `strread` and `strwrite` count
-/// the bytes taken, `src/stream.c` lines 2934 and 2984). The buffer is 4096 bytes, so
-/// the input is 256 blocks, four times the queue of an output: a file input waits for
-/// room, so no block is dropped.
+/// 1 MiB to two files: equal bytes and equal counts (RTKLIB-EX counts the bytes taken;
+/// source, read). The buffer is 4096 bytes, so the input is 256 blocks, four times the
+/// queue of an output: a file input waits for room, so no block is dropped.
 #[test]
 fn one_mib_goes_to_two_files() {
     let dir = TempDir::new("two");
@@ -243,13 +249,13 @@ fn one_mib_goes_to_two_files() {
     }
 }
 
-/// Least buffer of C, 4096 bytes (`src/stream.c` line 3120).
+/// Least buffer of RTKLIB-EX, 4096 bytes.
 const STOP_BLOCK: usize = 4096;
 
 /// A stop that comes while a 4 MiB file is relayed to two files: each output holds the
 /// start of the input, with every byte that the input read written, except a block
-/// that it read after the stop, if there is one (C `src/streamsvr.c` line 507 writes no
-/// block that it reads after the stop). The write-out time is 60 s, far above the time
+/// that it read after the stop, if there is one (RTKLIB-EX writes no block that it
+/// reads after the stop; source, read). The write-out time is 60 s, far above the time
 /// of the writes, so no block is left at its end.
 #[test]
 fn stop_writes_every_block_read_before_it() {
@@ -284,7 +290,7 @@ fn stop_writes_every_block_read_before_it() {
 
 /// A file to a `tcpcli` output: the test listener gets every byte in order. The input
 /// is 10 blocks of 4096 bytes, so less than the buffers of the sockets: a write without
-/// wait (C `send_nb`) takes each block whole, whatever the speed of the peer.
+/// wait (as RTKLIB-EX sends) takes each block whole, whatever the speed of the peer.
 #[test]
 fn file_goes_to_a_tcp_client_output() {
     const SIZE: usize = 10 * 4096;
@@ -354,6 +360,8 @@ fn input_spec(dir: &TempDir, name: &str) -> StreamSpec {
     spec(&dir.path(name), Direction::Input)
 }
 
+// Known difference KD-SV1 of the module documentation of `rtklib2_stream::server`: the
+// refusal follows the rule of rtklib2; RTKLIB-EX empties the input file here.
 #[test]
 fn output_naming_the_input_file_is_refused_before_any_open() {
     let dir = TempDir::new("same-out");
@@ -375,6 +383,8 @@ fn output_naming_the_input_file_is_refused_before_any_open() {
     assert_eq!(entries(&dir), 2);
 }
 
+// Checks known difference KD-SV1 of `rtklib2_stream::server`: RTKLIB-EX opens a log
+// with no check; the port refuses a log that names the input file. Rule of rtklib2.
 #[test]
 fn log_naming_the_input_file_is_refused_before_any_open() {
     let dir = TempDir::new("same-log");
@@ -424,6 +434,8 @@ fn assert_same_file(config: ServerConfig, dir: &TempDir, roles: (FileRole, FileR
     assert_eq!(entries(dir), before, "nothing is made");
 }
 
+// Checks known difference KD-SV1 of `rtklib2_stream::server`: RTKLIB-EX lets two
+// outputs or logs write one file; the port refuses it. Rule of rtklib2.
 #[test]
 fn two_writers_of_one_file_are_refused() {
     let dir = TempDir::new("two-writers");
@@ -477,6 +489,8 @@ fn two_writers_of_one_file_are_refused() {
 }
 
 // Unix only: links need no rights there.
+// Checks known difference KD-SV1 of `rtklib2_stream::server`: a link to the input file
+// names that file; RTKLIB-EX compares only the text. Rule of rtklib2.
 #[cfg(unix)]
 #[test]
 fn links_to_the_input_file_are_refused() {
@@ -503,6 +517,8 @@ fn links_to_the_input_file_are_refused() {
 // Unix only: links need no rights there. A link whose target does not exist at the
 // check names a file once an earlier open has made a folder on the way, so the check
 // follows the link by its target text.
+// Known difference KD-SV1 of the module documentation of `rtklib2_stream::server`: the
+// refusal follows the rule of rtklib2.
 #[cfg(unix)]
 #[test]
 fn link_whose_target_is_missing_is_followed() {
@@ -541,6 +557,8 @@ fn link_whose_target_is_missing_is_followed() {
 
 // Unix only: on Windows the temp folder and the working folder can be on two drives,
 // so no relative path exists.
+// Known difference KD-SV1 of the module documentation of `rtklib2_stream::server`: the
+// refusal follows the rule of rtklib2; RTKLIB-EX compares the texts only.
 #[cfg(unix)]
 #[test]
 fn relative_output_path_of_the_input_is_refused() {
@@ -565,6 +583,9 @@ fn relative_output_path_of_the_input_is_refused() {
 
 /// The oracle is the file system: when `case.bin` opens the file `Case.bin`, the two
 /// names are one file and the start refuses; else they are two files and it starts.
+/// Known difference KD-SV1 of the module documentation of `rtklib2_stream::server` for
+/// the case where the two names are one file; the case of two files gives the result of
+/// RTKLIB-EX.
 #[test]
 fn letter_case_follows_the_file_system() {
     let dir = TempDir::new("case");
@@ -611,7 +632,7 @@ fn udp_peer() -> std::net::UdpSocket {
 
 /// IPv4 UDP payload ceiling, RFC 8085 section 1.
 const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
-/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+/// Default stream block of `str2str` of RTKLIB-EX.
 const DEFAULT_UDP_BLOCK_SIZE: usize = 32_768;
 
 fn udp_bytes(length: usize) -> Vec<u8> {
@@ -637,7 +658,7 @@ fn udp_no_second_packet(socket: &std::net::UdpSocket) {
     );
 }
 
-// C streamsvr.c 703-708, stream.c 2956-2976 and 2279-2285: startup empty send.
+// Startup empty send, as in RTKLIB-EX (source, read).
 #[test]
 fn udp_output_start_writes_one_empty_datagram() {
     use std::io::Write;
@@ -736,6 +757,7 @@ fn udp_input_goes_to_file_and_input_log() {
     assert_eq!(std::fs::read(log).unwrap(), expected);
 }
 
+// The first empty datagram is the startup write of 0 bytes, as RTKLIB-EX makes it.
 #[test]
 fn udp_file_input_sends_one_positive_datagram() {
     let dir = TempDir::new("udp-output");
@@ -773,6 +795,9 @@ fn udp_file_input_sends_one_positive_datagram() {
     udp_no_second_packet(&socket);
 }
 
+// The empty startup datagram and the command packet are those of RTKLIB-EX. The
+// separate count of the command bytes is known difference KD-NR1 of
+// `rtklib2_stream::server`: rule of rtklib2.
 #[test]
 fn udp_configured_start_sends_existing_empty_then_command_packet() {
     use rtklib2_stream::command::parse_command_file;
@@ -816,6 +841,8 @@ fn ntrips_config(listener: &TcpListener, input: StreamSpec) -> ServerConfig {
     config
 }
 
+// The request is the stored request of RTKLIB-EX with the agent text `rtklib2/<crate
+// version>` (KD-NC2 of the module documentation of `rtklib2_stream::ntrip`).
 fn ntrips_request(listener: &TcpListener) -> std::net::TcpStream {
     let peer = loopback::try_accept_before(listener);
     let (peer, actual) = match peer {
@@ -840,6 +867,9 @@ fn ntrips_ready(server: &StreamServer) -> bool {
     )
 }
 
+// Known difference KD-NS4 of the module documentation of `rtklib2_stream::ntrip`: a
+// source output progresses once per idle server cycle, so the handshake and the
+// reconnect need no data. This is the rule of rtklib2.
 #[test]
 fn ntrips_idle_handshake_and_reconnect() {
     let dir = TempDir::new("source-idle");
@@ -865,6 +895,9 @@ fn ntrips_idle_handshake_and_reconnect() {
     assert!(status.streams[1].command_error.is_none());
 }
 
+// A block before the answer `OK` is dropped with no replay, as in RTKLIB-EX. The
+// output then reaches `OK` with no more data: known difference KD-NS4 of the module
+// documentation of `rtklib2_stream::ntrip`, rule of rtklib2.
 #[test]
 fn ntrips_final_pre_ok_block_stays_dropped() {
     let dir = TempDir::new("source-final-block");
@@ -891,6 +924,9 @@ fn ntrips_final_pre_ok_block_stays_dropped() {
     assert_eq!(status.streams[0].bytes_read, data.len() as u64);
 }
 
+// Known difference KD-NS4 of the module documentation of `rtklib2_stream::ntrip`: the
+// output reaches `OK` before any data. This is the rule of rtklib2. The tail of the
+// answer and the later return bytes go back to the input in order, as in RTKLIB-EX.
 #[test]
 fn ntrips_paced_input_return_log_and_relay() {
     let dir = TempDir::new("source-return");
@@ -941,6 +977,9 @@ fn ntrips_paced_input_return_log_and_relay() {
     assert_eq!(status.streams[1].command_bytes_written, 0);
 }
 
+// Checks known differences KD-NS1 (a refusal is recoverable until the next retry) and
+// KD-NS4 (the output reads each answer with no data) of `rtklib2_stream::ntrip`: rule
+// of rtklib2.
 #[test]
 fn ntrips_refusal_retries_without_worker_failure() {
     let dir = TempDir::new("source-refusal");
@@ -1015,6 +1054,8 @@ fn ntripc_peer(address: std::net::SocketAddr) -> std::net::TcpStream {
     peer
 }
 
+// Known difference KD-CAS4 of the module documentation of `rtklib2_stream::ntrip`: idle
+// outputs progress requests and closure. This is the rule of rtklib2.
 #[test]
 fn ntripc_idle_output_progress() {
     let dir = TempDir::new("caster-idle");
@@ -1045,6 +1086,9 @@ fn ntripc_idle_output_progress() {
     assert!(std::fs::read(dir.path("return.log")).unwrap().is_empty());
 }
 
+// A block before the client joins is not replayed, as in RTKLIB-EX. The output answers
+// a client that comes after the end of the input: known difference KD-CAS4 of the
+// module documentation of `rtklib2_stream::ntrip`, rule of rtklib2.
 #[test]
 fn ntripc_final_pre_join_block_stays_dropped() {
     let dir = TempDir::new("caster-final");
@@ -1066,6 +1110,10 @@ fn ntripc_final_pre_join_block_stays_dropped() {
     assert_eq!(std::fs::read(dir.path("direct.bin")).unwrap(), data);
 }
 
+// Known difference KD-CAS4 of the module documentation of `rtklib2_stream::ntrip`: the
+// output answers both clients before any data. This is the rule of rtklib2. The payload
+// to each client, the return bytes and the byte counts are those of RTKLIB-EX (source,
+// read).
 #[test]
 fn ntripc_server_payload_log_and_stop() {
     let dir = TempDir::new("caster-return");
@@ -1125,6 +1173,8 @@ fn conversion_config() -> rtklib2_formats::rtcm3::Rtcm3ConvertConfig {
     .unwrap()
 }
 
+// The converted bytes are the stored output of RTKLIB-EX; the fields of the public
+// configuration and the conversion counts are the rule of this crate.
 #[test]
 fn conversion_public_config_factory_and_caller_streams() {
     use rtklib2_stream::stream::{StreamOptions, open_stream};

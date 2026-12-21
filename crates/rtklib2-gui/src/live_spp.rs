@@ -65,8 +65,7 @@ impl SppRun {
 }
 
 /// The systems of the live SPP, in the order of `System`: the five systems of the option
-/// `-sys G,R,E,J,C` of `rnx2rtkp -p 0` (the letters are `case 'G'` to `case 'C'` at
-/// `app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`).
+/// `-sys G,R,E,J,C` of `rnx2rtkp -p 0`.
 const LIVE_SYSTEMS: [System; 5] = [
     System::Gps,
     System::Glonass,
@@ -77,16 +76,14 @@ const LIVE_SYSTEMS: [System; 5] = [
 
 /// The options of the live SPP: the defaults of the library with the five systems of
 /// `LIVE_SYSTEMS`. The list is fixed and has no user choice, because the live path is
-/// checked against C only with fixed lists (`-sys G,R,E` and `-sys G,R,E,J,C`). The
+/// checked against RTKLIB-EX only with fixed lists (`-sys G,R,E` and `-sys G,R,E,J,C`). The
 /// elevation mask of 15 degrees and RAIM off stay as the library gives them.
 ///
-/// A system without records does not block the others. In C the position of a satellite
-/// without a record stays 0 (`src/ephemeris.c:792-794`); `ephclk` finds no record, so
-/// there is no broadcast clock and `satposs` goes on (`:818-821`; `:825-829` is the other
-/// exit, a record exists and `satpos` fails). `rescode` skips the satellite
-/// (`src/pntpos.c:310`; `geodist` gives -1, `src/rtkcmn.c:3604`), and a clock group
-/// without a used satellite only gets a constraint row (`src/pntpos.c:361-367`). The
-/// library does the same; the test
+/// A system without records does not block the others. In RTKLIB-EX the position of a
+/// satellite without a record stays 0; the clock lookup finds no record, so there is no
+/// broadcast clock and the position step goes on. The residual step skips the satellite
+/// (its distance gives -1), and a clock group without a used satellite only gets a
+/// constraint row. The library does the same; the test
 /// `a_system_without_ephemerides_does_not_block_the_others` checks it.
 pub(crate) fn spp_options() -> SppOptions {
     let mut options = SppOptions::default();
@@ -297,7 +294,7 @@ struct OpenSolution {
 
 /// The seconds from the fix to the solution: the time of the solution minus the time of
 /// the fix. The fix has a time of week only, so its week is the one of the solution and
-/// then `adjust_week` (C `adjweek`) moves it by one week when that is nearer. `None` when
+/// then `adjust_week` moves it by one week when that is nearer. `None` when
 /// the time of week of the fix is not valid.
 fn fix_dt(solution_time: Time, itow_ms: u32) -> Option<f64> {
     let (week, _) = solution_time.to_gps_week();
@@ -1198,8 +1195,8 @@ pub(crate) mod tests {
         assert_eq!(PAIR_GAP, Duration::from_micros(12_500));
     }
 
-    // The options of the live SPP: the five systems of `-sys G,R,E,J,C` (letters at
-    // `rnx2rtkp.c:145-149`), 15 deg, RAIM off.
+    // The options of the live SPP: the five systems of `-sys G,R,E,J,C`, 15 deg, RAIM
+    // off.
     #[test]
     fn the_options_are_the_five_systems_with_the_library_defaults() {
         let options = spp_options();
@@ -1264,11 +1261,9 @@ pub(crate) mod tests {
     // A system without records does not block the others. Public data: the station STR1
     // (`testdata/rinex`). The expected result of the run with the five systems of the
     // GUI and a store of the subset S is the run with only the systems of S: a satellite
-    // without a record has position 0 (`src/ephemeris.c:792-794`) and no broadcast clock
-    // (`:818-821`), `rescode` skips it (`src/pntpos.c:310`, `geodist` gives -1 at
-    // `src/rtkcmn.c:3604`), and an empty clock group only gets a constraint row
-    // (`src/pntpos.c:361-367`). A system that is not listed is not read
-    // (`src/rtkcmn.c:540`). For S2 that run is the one that
+    // without a record has position 0 and no broadcast clock, the residual step skips
+    // it (its distance gives -1), and an empty clock group only gets a constraint row.
+    // A system that is not listed is not read. For S2 that run is the one that
     // `four_systems_without_gps_agree_with_the_c_program` checks against the C output
     // `testdata/reference/spp_nogps_str1.pos`.
     #[test]

@@ -3,22 +3,20 @@
 //! The message code (request texts, answers, source table, base64) is
 //! [`rtklib2_formats::ntrip`]; this module only runs it over TCP. [`NtripClient`] is
 //! the blocking client for one connection. [`NtripClientStream`] is the same client as
-//! a [`ByteStream`]: it connects and asks again after a close, as C `str2str` does.
-//! [`NtripServerStream`] uploads bytes with SOURCE, default port 80 (`NTRIP_SVR_PORT`,
-//! `src/stream.c:110`); request `reqntrip_s` (1592), answer `rspntrip_s` (1640).
+//! a [`ByteStream`]: it connects and asks again after a close, as `str2str` of RTKLIB-EX
+//! does. [`NtripServerStream`] uploads bytes with SOURCE, default port 80 (RTKLIB-EX
+//! value).
 //!
-//! C source: `src/stream.c` at the reference commit. `openntrip` (line 1767) reads the
-//! caster address, the default port and the proxy; it opens no connection
-//! (`opentcpcli`, 1462). `waitntrip` (1736) makes the TCP connection (`waittcpcli`,
-//! 1492), sends the request and waits for the answer; the answer test is `rspntrip_c`
-//! (1679). Default port 2101 is `NTRIP_CLI_PORT` (109).
+//! [`NtripClientStream`] reads the caster address, the default port (2101, RTKLIB-EX
+//! value) and the proxy; it opens no connection. Then it makes the TCP connection,
+//! sends the request, waits for the answer and tests it, as RTKLIB-EX does.
 //!
 //! # Read contract
 //!
 //! [`NtripClient::read`]: `Ok(n)` with `n > 0` is data; `Ok(0)` is no data within the
 //! read timeout, or an empty buffer; `Err` means the connection is gone. A close by
-//! the caster is `Err` of kind `UnexpectedEof` with the text `disconnected` (C
-//! `src/stream.c:1530`), never `Ok(0)`. The mapping is `read_result::map_read_result`.
+//! the caster is `Err` of kind `UnexpectedEof` with the text `disconnected` (RTKLIB-EX
+//! gives the same text), never `Ok(0)`. The mapping is `read_result::map_read_result`.
 //!
 //! # Passwords
 //!
@@ -28,81 +26,76 @@
 //!
 //! # Known differences from C
 //!
-//! - KD-NC1: [`NtripClient::connect`] and [`source_table`] wait for the answer and give
-//!   a typed error: a refusal, a close before the answer, or no answer in `timeout`. C
-//!   sends the request and keeps trying in its stream loop; `msg` holds the text
-//!   (`src/stream.c:1736-1765`). An answer `ERROR - Bad Password` is no client answer
-//!   in C (`rspntrip_c` has no `ERROR` branch, 1686-1731), so both wait for more bytes;
-//!   when the caster then closes, C connects again and this client gives `Err` of kind
-//!   `UnexpectedEof`.
+//! - KD-NC1: [`NtripClient::connect`] and [`source_table`] wait for the answer and
+//!   give a typed error: a refusal, a close before the answer, or no answer in
+//!   `timeout`. RTKLIB-EX sends the request and keeps trying in its stream loop; its
+//!   stream message holds the text. An answer `ERROR - Bad Password` is no client
+//!   answer in RTKLIB-EX (it has no `ERROR` branch), so both wait for more bytes; when
+//!   the caster then closes, RTKLIB-EX connects again and this client gives `Err` of
+//!   kind `UnexpectedEof`.
 //! - KD-NC2: agent text is `rtklib2/<crate version>` in GET `User-Agent` and SOURCE
-//!   `Source-Agent`, after `NTRIP `. C writes `RTKLIB/EX_2.5.1` (`NTRIP_AGENT`,
-//!   `src/stream.c:108`, requests 1599 and 1618).
-//! - KD-NC3: [`source_table`] has no C function. The C table readers (program
-//!   `srctblbrows` and the NTRIP button of the TCP option dialog,
-//!   `app/qtapp/srctblbrows_qt/browsmain.cpp:46-83`,
-//!   `app/qtapp/appcmn_qt/tcpoptdlg.cpp:196-226`) read the table as stream data with an
-//!   empty mountpoint. They stop at the text `ENDSOURCETABLE` anywhere in the bytes, at
-//!   512000 bytes (`MAXSRCTBL`) or after 10 s (`NTRIP_TIMEOUT`), and use the part they
-//!   have. [`source_table`] asks with an empty mountpoint also when
+//!   `Source-Agent`, after `NTRIP `. RTKLIB-EX writes `RTKLIB/EX_2.5.1`.
+//! - KD-NC3: [`source_table`] has no RTKLIB-EX function. The table readers of
+//!   RTKLIB-EX (the source table browser and the NTRIP button of the TCP option
+//!   dialog) read the table as stream data with an empty mountpoint. They stop at the
+//!   text `ENDSOURCETABLE` anywhere in the bytes, at 512000 bytes or after 10 s, and
+//!   use the part they have. [`source_table`] asks with an empty mountpoint also when
 //!   `settings.mountpoint` is not empty, stops at the line `ENDSOURCETABLE`, and gives
 //!   an error for a close before that line, for no end in `timeout`, and when
 //!   [`MAX_SOURCE_TABLE`] bytes came (answer line counted) with no such line; it then
 //!   reads no more (no silent short table). The scan for that line starts after the
 //!   answer line, so a header line `ENDSOURCETABLE` also ends the read, as the text
-//!   anywhere ends it in C; for such a broken caster the result is an error or the
-//!   entries that came.
+//!   anywhere ends it in RTKLIB-EX; for such a broken caster the result is an error or
+//!   the entries that came.
 //! - KD-NC4: the proxy is a field of each [`NtripSettings`] and of each
-//!   [`StreamOptions`] value; C has one proxy for all streams (`proxyaddr`,
-//!   `src/stream.c:277`, set by `strsetproxy`, 3167). The text is read as C
-//!   `opentcpcli` reads it (`decodetcppath`, 1471, 1797-1800), by the rules of a
-//!   `tcpcli` text of [`crate::path`]: `addr:port`, the first `:` splits, a port is
-//!   needed (C `port error`, 1472-1476). A user, a password or a mountpoint in the text
-//!   gives an error (C ignores them; KD-P8 of [`crate::path`]); a port is ASCII digits,
-//!   1 to 65535 (KD-P11 of [`crate::path`]). GET URL is `http://<caster>:<port>`
-//!   (1789-1796); [`NtripClientStream`] keeps typed port text (`02101` stays `02101`),
-//!   as C does (1792). SOURCE includes no proxy URL.
+//!   [`StreamOptions`] value; RTKLIB-EX has one proxy for all streams. The text is
+//!   read as RTKLIB-EX reads it, by the rules of a `tcpcli` text of [`crate::path`]:
+//!   `addr:port`, the first `:` splits, a port is needed (RTKLIB-EX gives a port
+//!   error). A user, a password or a mountpoint in the text gives an error (RTKLIB-EX
+//!   ignores them; KD-P8 of [`crate::path`]); a port is ASCII digits, 1 to 65535
+//!   (KD-P11 of [`crate::path`]). GET URL is `http://<caster>:<port>`;
+//!   [`NtripClientStream`] keeps typed port text (`02101` stays `02101`), as RTKLIB-EX
+//!   does. SOURCE includes no proxy URL.
 //! - KD-NC5: the client tries each address of the host name in order, IPv4 and IPv6,
-//!   until one connects; `timeout` is for all of them together. C makes an IPv4 socket
-//!   and takes the first address of `gethostbyname` (`src/stream.c` lines 1159, 1170,
-//!   1201, 1211). In both, the name lookup has no time limit.
-//! - KD-NC6: no inactivity timeout. C closes a connection that read and sent no byte for
-//!   `toinact` ms (default 10000, `src/stream.c:272`; `waittcpcli`, 1504-1511) and
-//!   connects again. Here [`NtripClient::read`] gives `Ok(0)` as long as the
-//!   connection is open; the caller decides.
+//!   until one connects; `timeout` is for all of them together. RTKLIB-EX makes an IPv4
+//!   socket and takes the first address of the name lookup. In both, the name lookup has
+//!   no time limit.
+//! - KD-NC6: no inactivity timeout. RTKLIB-EX closes a connection that read and sent
+//!   no byte for its inactivity timeout (default 10000 ms) and connects again. Here
+//!   [`NtripClient::read`] gives `Ok(0)` as long as the connection is open; the caller
+//!   decides.
 //! - KD-NC7: [`NtripClient::write_all`] waits until the system has taken all bytes for
 //!   sending, at most the `timeout` of [`NtripClient::connect`] for the whole call,
 //!   else `Err` of kind `TimedOut`. `Ok` does not say that the caster has read them.
 //!   Each socket write gets at most 32768 bytes, and the time is checked between the
-//!   writes. C `send_nb` does not wait (`select` with zero time,
-//!   `src/stream.c:1126-1147`): it sends what the socket takes now, maybe nothing or a
-//!   part, and the rest is lost. C sets the socket buffers to `buffsize`, 32768 bytes
-//!   by default (`src/stream.c:275`, 1032-1033; `strsetopt` changes it, 3120); the
+//!   writes. RTKLIB-EX does not wait there (it polls with zero time): it sends what
+//!   the socket takes now, maybe nothing or a part, and the rest is lost. RTKLIB-EX
+//!   sets the socket buffers to 32768 bytes by default (an option changes it); the
 //!   port keeps the sizes of the system. Automatic SOURCE progress uses KD-NS3.
 //! - KD-NC8: after a good answer, the state of either automatic NTRIP stream is
-//!   [`StreamState::Waiting`] as soon as its TCP connection is lost. C `statentrip`
-//!   gives the NTRIP state 2 (connect) until the next `readntrip` or `writentrip` call,
-//!   where `waitntrip` sets it to 0 (`src/stream.c:1745`, 1851). Only the state
-//!   differs, until that call.
+//!   [`StreamState::Waiting`] as soon as its TCP connection is lost. RTKLIB-EX gives
+//!   the NTRIP state 2 (connect) until the next read or write call, where it sets it
+//!   to 0. Only the state differs, until that call. Also right after the open of either
+//!   automatic NTRIP stream and of the caster stream the state is
+//!   [`StreamState::Waiting`]; RTKLIB-EX has the state 0 until its first call.
 //! - KD-NC9: an answer of 32767 bytes with no status ([`Refusal::TooLong`], KD-N1 of
-//!   [`rtklib2_formats::ntrip`]) gives [`NtripClientStream`] the C text
+//!   [`rtklib2_formats::ntrip`]) gives [`NtripClientStream`] the RTKLIB-EX text
 //!   `response overflow`; the stream drops the answer bytes and connects again after
-//!   the reconnect interval. C never reaches that text (`src/stream.c:1724-1730`,
-//!   1755): its buffer stays full, as nothing clears it (1745), so it asks for 0 bytes,
-//!   ends this connection and each later one as `disconnected` when the socket has a
-//!   byte or a close (1104-1116, 1524-1532), or as `timeout` (1505-1510), and judges no
-//!   answer again until the stream is opened again (1779; read from the code, not
+//!   the reconnect interval. RTKLIB-EX never reaches that text: its buffer stays full,
+//!   as nothing clears it, so it asks for 0 bytes, ends this connection and each later
+//!   one as `disconnected` when the socket has a byte or a close, or as `timeout`, and
+//!   judges no answer again until the stream is opened again (read from the code, not
 //!   checked by a run). No byte of correct data differs.
 //! - KD-NC10: the reconnect interval that grows after a source table answer to a
-//!   mountpoint request (`tirecon*5/4`, `src/stream.c:1710`) is exact integer
-//!   milliseconds here, up to `u64::MAX`. C computes it in `int`, which overflows above
-//!   429496729 ms (undefined behaviour in C). No byte differs.
+//!   mountpoint request (to 5/4 of its value) is exact integer milliseconds here, up
+//!   to `u64::MAX`. RTKLIB-EX computes it in a 32-bit integer, which overflows above
+//!   429496729 ms (undefined behaviour there). No byte differs.
 //! - KD-NS1: SOURCE refusal gives recoverable `Error` until the next retry attempt.
-//!   C resets NTRIP/TCP state to 0 (`src/stream.c:1657-1665`, 1851). Bad Password and
-//!   Bad Mountpoint remain recognizable; other peer ERROR text is suppressed. Dynamic
-//!   status text redacts the password before escaping control characters.
-//! - KD-NS2: incomplete source answers clear on disconnect. C `waitntrip` resets state
-//!   without clearing `nb` (`src/stream.c:1745`). Old answer bytes cannot authorize a
+//!   RTKLIB-EX resets NTRIP/TCP state to 0. Bad Password and Bad Mountpoint remain
+//!   recognizable; other peer ERROR text is suppressed. Dynamic status text redacts
+//!   the password before escaping control characters.
+//! - KD-NS2: incomplete source answers clear on disconnect. RTKLIB-EX resets state
+//!   without clearing its answer buffer. Old answer bytes cannot authorize a
 //!   fresh connection. This defensive case has no real caster recording. Completed
 //!   return data stays separate, bounded by `MAX_ANSWER`. With a saved tail, a new
 //!   handshake peeks its answer and consumes only through OK; new return bytes stay
@@ -110,38 +103,38 @@
 //! - KD-NS3: each source request or ready data write uses one bounded budget, at most
 //!   32768 bytes per native write; incomplete transactions close. Data returns its
 //!   accepted prefix and drops remainder, with no replay or delivery acknowledgement.
-//!   None/0 limits each wait to 10 s. C nonwaiting send can lose a suffix without count
-//!   (`src/stream.c:1126-1147`, 1598-1607, 1840-1846). Inactivity uses the shared TCP
-//!   rule; KD-NC6 applies only to the one-connection client.
+//!   None/0 limits each wait to 10 s. RTKLIB-EX nonwaiting send can lose a suffix
+//!   without count. Inactivity uses the shared TCP rule; KD-NC6 applies only to the
+//!   one-connection client.
 //! - KD-NS4: source read and write probe observable EOF without consuming return data.
-//!   Waiting/Error source outputs also progress once per idle server cycle. C write
-//!   does not probe the read side; output reads require state >=2 (`src/stream.c:1844`,
-//!   `src/streamsvr.c:529-531`). Pre-OK application bytes still drop without replay.
-//!   Unread native data can hide EOF. No universal shutdown/lookup time is claimed.
+//!   Waiting/Error source outputs also progress once per idle server cycle. RTKLIB-EX
+//!   write does not probe the read side; output reads require state >=2. Pre-OK
+//!   application bytes still drop without replay. Unread native data can hide EOF. No
+//!   universal shutdown/lookup time is claimed.
 //!
 //! Source message rules inherit KD-N1, KD-N3, KD-N5 and KD-N6 of
 //! [`rtklib2_formats::ntrip`], and shared TCP address/connect limits of [`crate::tcp`].
 //!
 //! - KD-CAS1: incomplete GET requests wait up to 5 s from accept, without resetting
-//!   for dripped bytes. C closes missing parts at once (`src/stream.c:1968-1973`);
-//!   parser rules remain KD-N2 of [`rtklib2_formats::ntrip`].
+//!   for dripped bytes. RTKLIB-EX closes missing parts at once; parser rules
+//!   remain KD-N2 of [`rtklib2_formats::ntrip`].
 //! - KD-CAS2: complete replies and data use one bounded write budget per client,
-//!   including initial backpressure; failure closes only that client. C sends replies
-//!   once; short ICY can authorize, data may block (`src/stream.c:1948-1949`,
-//!   2003, 2010-2012, 2089-2097). TCP buffer/chunk limits remain in [`crate::tcp`].
+//!   including initial backpressure; failure closes only that client. RTKLIB-EX sends
+//!   replies once; short ICY can authorize, data may block. TCP buffer/chunk limits
+//!   remain in [`crate::tcp`].
 //! - KD-CAS3: write count is largest accepted prefix across clients, including prefix
-//!   before failure, counted once per input block. C returns last client's count
-//!   (`src/stream.c:2089`, 2102, 2984-2986). Healthy payload bytes stay unchanged.
+//!   before failure, counted once per input block. RTKLIB-EX returns last client's
+//!   count. Healthy payload bytes stay unchanged.
 //! - KD-CAS4: status counts authorized clients immediately; idle outputs progress
-//!   requests and closure. C copies earlier TCP state and gates return reads on it
-//!   (`src/stream.c:2023`, `src/streamsvr.c:530`). Pre-join bytes have no replay.
+//!   requests and closure. RTKLIB-EX copies earlier TCP state and gates return reads on
+//!   it. Pre-join bytes have no replay.
 //! - KD-CAS5: CR, LF or NUL in configured mountpoint/table text fails before bind;
-//!   error names field only. C interpolates text (`src/stream.c:1938-1946`).
+//!   error names field only. RTKLIB-EX interpolates text.
 //!
 //! Caster URL bind address follows KD-P8 of [`crate::path`]: optional numeric IPv4,
 //! omitted host means all IPv4 interfaces. Use `127.0.0.1` for local clients only.
-//! C ignores caster host (`src/stream.c:1893`, 1905). No SOURCE ingestion, NTRIP 2.0,
-//! TLS, proxy service, multiple mountpoints, replay or delivery acknowledgement.
+//! RTKLIB-EX ignores caster host. No SOURCE ingestion, NTRIP 2.0, TLS, proxy service,
+//! multiple mountpoints, replay or delivery acknowledgement.
 
 use std::io::Read;
 use std::net::{SocketAddr, TcpStream};
@@ -168,13 +161,12 @@ use crate::tcp::{
 /// Default read timeout of [`NtripSettings::new`]: 50 ms (start value, untested).
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_millis(50);
 
-/// Text of the error when the caster closes the connection (C `disconnected`,
-/// `src/stream.c:1530`).
+/// Text of the error when the caster closes the connection (the text of RTKLIB-EX).
 const DISCONNECTED: &str = "disconnected";
 
 /// Most bytes that [`source_table`] reads: answer line, header and table. Own value
-/// (start value, untested). The C table readers stop at 512000 bytes (`MAXSRCTBL`,
-/// `app/qtapp/srctblbrows_qt/browsmain.cpp:31`) and use the part they have (KD-NC3).
+/// (start value, untested). The table readers of RTKLIB-EX stop at 512000 bytes and use
+/// the part they have (KD-NC3).
 pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 
 /// Size of one read of the answer and of the source table in [`NtripClient::connect`]
@@ -182,13 +174,13 @@ pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 const HANDSHAKE_READ_SIZE: usize = 4096;
 
 /// Status text when the caster sent the source table to a request with a mountpoint
-/// (`src/stream.c` line 1704).
+/// (the text of RTKLIB-EX).
 const NO_MOUNTPOINT_TEXT: &str = "no mountp. reconnect...";
-/// Status text when the answer is too long (`src/stream.c` line 1725; C never gets
+/// Status text when the answer is too long (the text of RTKLIB-EX; RTKLIB-EX never gets
 /// there, KD-NC9).
 const OVERFLOW_TEXT: &str = "response overflow";
-/// Status text of a source table answer to an empty mountpoint (`src/stream.c` line
-/// 1700).
+/// Status text of a source table answer to an empty mountpoint (the text of
+/// RTKLIB-EX).
 const SOURCE_TABLE_TEXT: &str = "source table received";
 
 /// Settings of one NTRIP 1.0 client connection.
@@ -220,7 +212,7 @@ pub struct NtripSettings {
 }
 
 impl NtripSettings {
-    /// Settings for `host` and `mountpoint`: port 2101 (C `NTRIP_CLI_PORT`), no user, no
+    /// Settings for `host` and `mountpoint`: port 2101 (RTKLIB-EX value), no user, no
     /// password, no proxy, agent `rtklib2/<crate version>`, read timeout
     /// [`DEFAULT_READ_TIMEOUT`].
     pub fn new(host: impl Into<String>, mountpoint: impl Into<String>) -> NtripSettings {
@@ -299,11 +291,11 @@ fn read_before<S: TimedRead>(
     map_read_result(buffer.len(), stream.read(buffer), DISCONNECTED)
 }
 
-/// Reads until the answer is decided, with one `deadline` for all reads (KD-NC1; C
-/// `waitntrip` reads the answer with no wait, `src/stream.c` lines 1753-1762 and
-/// `recv_nb` lines 1103-1104). Gives every byte since the request and the answer. A
-/// refusal is [`Error::NtripRefused`], a close before the answer is complete `Err` of
-/// kind `UnexpectedEof`, and no answer by `deadline` `Err` of kind `TimedOut`.
+/// Reads until the answer is decided, with one `deadline` for all reads (KD-NC1;
+/// RTKLIB-EX reads the answer with no wait). Gives every byte since the request and
+/// the answer. A refusal is [`Error::NtripRefused`], a close before the answer is
+/// complete `Err` of kind `UnexpectedEof`, and no answer by `deadline` `Err` of kind
+/// `TimedOut`.
 fn read_answer<S: TimedRead>(
     stream: &mut S,
     has_mountpoint: bool,
@@ -369,9 +361,9 @@ fn read_table<S: TimedRead>(
     }
 }
 
-/// Shared TCP target/request preparation for one-connection GET and both stream
-/// roles (C `openntrip`, `src/stream.c:1788-1800`). Proxy replaces TCP destination;
-/// only GET includes an absolute URL, keeping typed client port text (1792, 1796).
+/// Shared TCP target/request preparation for one-connection GET and both stream roles.
+/// Proxy replaces TCP destination; only GET includes an absolute URL, keeping typed
+/// client port text.
 fn target_and_request(
     settings: &NtripSettings,
     port_text: &str,
@@ -388,7 +380,7 @@ fn target_and_request(
         .transpose()?;
     let (target, url) = match proxy {
         Some(text) => {
-            // C reads the proxy text as a `tcpcli` text (KD-NC4).
+            // RTKLIB-EX reads the proxy text as a `tcpcli` text (KD-NC4).
             let target = plain_tcp(text, true).map_err(|error| {
                 if source.is_none() {
                     return error;
@@ -424,8 +416,8 @@ fn target_and_request(
     Ok((target, request))
 }
 
-/// Connect, send the request, read until the answer is decided (C `openntrip` and
-/// `waitntrip`). One function for every new connection.
+/// Connect, send the request, read until the answer is decided. One function for every
+/// new connection.
 fn handshake(
     settings: &NtripSettings,
     mountpoint: &str,
@@ -473,10 +465,9 @@ impl NtripClient {
     /// `timeout` limits the connect and the wait for the answer, and later each
     /// [`NtripClient::write_all`] (KD-NC7). After `ICY 200 OK` the client is ready;
     /// bytes of the same packet after the answer line are the first bytes of
-    /// [`NtripClient::read`] (C `src/stream.c:1686-1690`). With an empty
-    /// `settings.mountpoint` the caster sends the source table, and
-    /// [`NtripClient::read`] hands out the answer bytes from the first byte, as C (it
-    /// keeps the status line in its buffer, `src/stream.c:1697-1702`, 1822-1835).
+    /// [`NtripClient::read`]. With an empty `settings.mountpoint` the caster sends the
+    /// source table, and [`NtripClient::read`] hands out the answer bytes from the
+    /// first byte, as RTKLIB-EX does (it keeps the status line in its buffer).
     ///
     /// # Errors
     ///
@@ -499,7 +490,8 @@ impl NtripClient {
         } = handshake(settings, &settings.mountpoint, timeout)?;
         let skip = match answer {
             Answer::Stream { header_len } => header_len,
-            // Empty mountpoint: C keeps the status line in the buffer (see `connect`).
+            // Empty mountpoint: RTKLIB-EX keeps the status line in the buffer (see
+            // `connect`).
             _ => 0,
         };
         Ok(NtripClient {
@@ -573,20 +565,18 @@ pub fn source_table(
     parse_source_table(&text).map_err(Error::SourceTable)
 }
 
-/// Where the client is in the request and answer (C `ntrip->state`, 0 to 2).
+/// Where the client is in the request and answer (the states 0 to 2 of RTKLIB-EX).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
-    /// The request is not sent (C 0).
+    /// The request is not sent (state 0 of RTKLIB-EX).
     Request,
-    /// The request is sent, the answer is not decided (C 1).
+    /// The request is sent, the answer is not decided (state 1 of RTKLIB-EX).
     Answer,
-    /// The answer is good: bytes are stream data (C 2).
+    /// The answer is good: bytes are stream data (state 2 of RTKLIB-EX).
     Ready,
 }
 
-/// An NTRIP 1.0 client as a [`ByteStream`] (C `ntrip_t` of type client, `openntrip`,
-/// `waitntrip`, `readntrip`, `writentrip` and `statentrip`, `src/stream.c` lines 1767,
-/// 1736, 1816, 1840 and 1849).
+/// An NTRIP 1.0 client as a [`ByteStream`] (the NTRIP client stream of RTKLIB-EX).
 ///
 /// It is made on a [`TcpClientStream`]: that stream connects, waits the reconnect
 /// interval and gives the status text. At each `read` and `write` the client sends the
@@ -595,7 +585,7 @@ enum Phase {
 /// caster, a refusal and a source table answer to a request with a mountpoint end the
 /// connection; the next calls connect again after the reconnect interval and send the
 /// request again. After an answer `SOURCETABLE 200 OK` to a request with a mountpoint
-/// the interval grows as in C (`Reconnect::grow`).
+/// the interval grows as in RTKLIB-EX (`Reconnect::grow`).
 ///
 /// With a proxy in the options the TCP connection goes to the proxy and the request
 /// holds the full caster URL. The client makes no lookup and no connect of its own. The
@@ -1050,7 +1040,7 @@ impl ByteStream for NtripServerStream {
 
 /// Maximum pending request age. Independent of application write/inactivity options.
 const CASTER_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-/// Wire compatibility value from C `send_srctbl`, `src/stream.c:1941`, and rtklib.h.
+/// Wire compatibility value: the server text that RTKLIB-EX sends in the source table.
 const CASTER_SERVER: &str = "RTKLIB EX 2.5.1";
 
 enum CasterPhase {
@@ -1119,7 +1109,8 @@ impl CasterState {
         self.refresh(slots);
     }
 
-    /// One bounded request read per pending client. Request tail is dropped, as C.
+    /// One bounded request read per pending client. Request tail is dropped, as in
+    /// RTKLIB-EX.
     fn pending<S: ServerSocket>(&self, client: &mut Client<S, CasterPhase>) -> bool {
         let CasterPhase::Pending { since, request } = &mut client.phase else {
             return true;

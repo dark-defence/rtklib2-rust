@@ -22,8 +22,8 @@ fn epochs(bytes: &[u8], options: &str) -> Vec<ObsEpoch> {
         .collect()
 }
 
-// C code indicators: encode_type1004, encode_type1012 and to_code1/to_code2,
-// src/rtcm3e.c. Legacy output distinguishes code classes, not every MSM code.
+// Code indicators of the C legacy encoder for the messages 1004 and 1012. Legacy output
+// distinguishes code classes, not every MSM code.
 fn code_class(code: Code, index: usize) -> u8 {
     match (index, code) {
         (0, Code::L1P | Code::L1W | Code::L1Y | Code::L1N) => 1,

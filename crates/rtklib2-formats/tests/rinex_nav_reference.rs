@@ -5,9 +5,8 @@
 //!   reference commit (`testdata/reference/spp_gps_0759_trace.txt`);
 //! - the lines of the stored input files `testdata/rinex/07590920.05n` and
 //!   `testdata/rinex/07590920.05o`;
-//! - the C source of the reference commit (`src/rinex.c`), for the rules. The C chain
-//!   that stores the data is `readrnxnav` around `readrnxnavb` and `decode_eph`, then
-//!   `uniqnav` and `uniqeph`.
+//! - the RTKLIB-EX source (read), for the rules. RTKLIB-EX reads the records, decodes
+//!   each one and then removes the duplicate records.
 
 mod common;
 
@@ -92,9 +91,9 @@ fn parse_lines(lines: &[String]) -> Result<Navigation, Error> {
 }
 
 // Source: testdata/reference/spp_gps_0759_trace.txt, the line `4 uniqeph: n=162` (the
-// count after C `uniqnav`); the lines 8 and 9 of testdata/rinex/07590920.05n (`ION
-// ALPHA` and `ION BETA`; C `decode_navh` puts them in `ion_gps[0..4]` and
-// `ion_gps[4..8]`).
+// count after RTKLIB-EX removes the duplicate records); the lines 8 and 9 of
+// testdata/rinex/07590920.05n (`ION ALPHA` and `ION BETA`; RTKLIB-EX stores them as the
+// first four and the last four of eight ionosphere parameters).
 #[test]
 fn stored_file_has_162_records_and_the_ionosphere_lines() {
     let nav = stored_nav();
@@ -117,10 +116,10 @@ fn find(nav: &Navigation, prn: u8, toc: [f64; 6]) -> &Ephemeris {
 }
 
 // Source: lines 13 to 20 of testdata/rinex/07590920.05n (G01, toc 2005/04/02 02:00),
-// field by field. The mapping is `decode_eph` for GPS (`src/rinex.c:1197-1244`): the
-// values of the lines in order are f0 f1 f2 / iode crs deln M0 / cuc e cus sqrtA /
-// toes cic OMG0 cis / i0 crc omg OMGd / idot code week flag / ura svh tgd iodc /
-// ttr fit. The same record is in the test module of `rtklib2-core` (`to_ephemeris`).
+// field by field. The mapping is the one of RTKLIB-EX for GPS: the values of the lines
+// in order are f0 f1 f2 / iode crs deln M0 / cuc e cus sqrtA / toes cic OMG0 cis / i0
+// crc omg OMGd / idot code week flag / ura svh tgd iodc / ttr fit. The same record is
+// in the test module of `rtklib2-core` (`to_ephemeris`).
 #[test]
 fn record_of_lines_13_to_20_matches_field_by_field() {
     let nav = stored_nav();
@@ -167,7 +166,7 @@ fn record_of_lines_13_to_20_matches_field_by_field() {
 // Source: lines 29 to 36 of testdata/rinex/07590920.05n (G03, toc 2005/04/02 02:00).
 // G03 has an earlier record at lines 21 to 28 (iode 83, toc 00:00); this record is the
 // later one (iode 84). The value 28 (the fit interval) is missing in the file, so it is
-// 0.0 as in C (`str2num` of a blank field).
+// 0.0 (RTKLIB-EX reads a blank field as 0.0).
 #[test]
 fn later_record_of_one_satellite_matches_field_by_field() {
     let nav = stored_nav();
@@ -222,11 +221,12 @@ fn largest(slot: &mut f64, difference: f64) {
 
 // Source: testdata/reference/spp_gps_0759_trace.txt, the 948 lines `4 satposs: ...`
 // (`time`, `dt`, `pr`, `rs`, `dts`, `var`) of the 120 blocks `3 satposs : teph=...`,
-// made by C `satposs` (`src/ephemeris.c:781`, trace line at `:839`). The epochs come
-// from `read_obs_file` on testdata/rinex/07590920.05o, the navigation from
-// `read_nav_file`. The pseudorange of the trace is the first non-zero `P[]` of C; the
-// reader of the observations must give the same value (`transmission_pseudorange` with
-// the selection of the epoch), which is the path that single point positioning uses.
+// made by the satellite position step of RTKLIB-EX. The epochs come from
+// `read_obs_file` on testdata/rinex/07590920.05o, the navigation from `read_nav_file`.
+// The pseudorange of the trace is the first non-zero value of the pseudorange array of
+// RTKLIB-EX; the reader of the observations must give the same value
+// (`transmission_pseudorange` with the selection of the epoch), which is the path that
+// single point positioning uses.
 #[test]
 fn satellite_states_match_the_c_trace() {
     let trace = read_trace_extract();
@@ -300,10 +300,12 @@ fn satellite_states_match_the_c_trace() {
     assert_eq!(checked, 948);
 }
 
-// Source: the version range of the navigation reader: 2.00 to 2.99 and 3.00 to 3.05 are read
-// (tests/rinex3_nav_reference.rs); 3.06 is the first version above it (D9 of
-// `rtklib2_formats::rinex::read_nav`: C has no such check and no reader of RINEX 4
-// navigation records). C reads the version from column 0, width 9 (`src/rinex.c:673`).
+// Source: the version range of the navigation reader: 2.00 to 2.99 and 3.00 to 3.05 are
+// read (tests/rinex3_nav_reference.rs); 3.06 is the first version above it (D9 of
+// `rtklib2_formats::rinex::read_nav`: RTKLIB-EX has no such check and no reader of
+// RINEX 4 navigation records). RTKLIB-EX reads the version from column 0, width 9. A
+// version below 2.00 also gives the error here (D9); RTKLIB-EX reads it with the RINEX 2
+// layout.
 #[test]
 fn version_3_gives_unsupported_version() {
     let text = standard_header().replacen("     2.10", "     3.06", 1);
@@ -315,9 +317,9 @@ fn version_3_gives_unsupported_version() {
     assert!(matches!(parse(&old), Err(Error::UnsupportedVersion { .. })));
 }
 
-// Source: C reads the letters N, G, H, J and L as navigation files (`src/rinex.c:720-727`,
-// `:1667-1671`; tests/rinex3_nav_reference.rs); any other letter is not read. The file type
-// is column 20 (`src/rinex.c:693`).
+// Source: RTKLIB-EX reads the letters N, G, H, J and L as navigation files
+// (tests/rinex3_nav_reference.rs); any other letter is not read. The file type is
+// column 20.
 #[test]
 fn other_file_types_give_wrong_file_type() {
     for letter in ['O', 'M'] {
@@ -335,11 +337,9 @@ fn other_file_types_give_wrong_file_type() {
     ));
 }
 
-// Source: known difference K7 of `rtklib2_formats::rinex::read_nav`: C ignores a
-// file without `END OF HEADER` (`readrnxh` returns 0, `src/rinex.c:732`) or without
-// a version line (`readrnxfp` returns 0 for the blank type,
-// `src/rinex.c:1674-1675`), and reads a version that does not parse as 0.0
-// (`src/rinex.c:673`).
+// Source: known difference K7 of `rtklib2_formats::rinex::read_nav`: RTKLIB-EX ignores
+// a file without `END OF HEADER` or without a version line (a blank type), and reads a
+// version that does not parse as 0.0.
 #[test]
 fn header_errors() {
     // No END OF HEADER.
@@ -362,11 +362,10 @@ fn letter_in_an_ionosphere_value_gives_header_error() {
     assert!(matches!(parse(&text), Err(Error::Header { line: 2, .. })));
 }
 
-// Source: C `decode_navh` writes `ion_gps[0..4]` for `ION ALPHA` (`src/rinex.c:532`)
-// and `ion_gps[4..8]` for `ION BETA` (`src/rinex.c:537`). `nav` starts as a static,
-// zeroed variable (`navs={0}`, `src/postpos.c:61`), so a missing line leaves four 0.0
-// values. With eight zeros `ionmodel` uses its default parameters (`norm(ion,8)<=0.0`,
-// `src/rtkcmn.c:3686`), so both lines missing is `None` here (no parameters).
+// Source: RTKLIB-EX stores `ION ALPHA` as the first four and `ION BETA` as the last
+// four of eight ionosphere parameters. Its navigation data start as zeros, so a missing
+// line leaves four 0.0 values. With eight zeros RTKLIB-EX uses the default parameters
+// of its ionosphere model, so both lines missing is `None` here (no parameters).
 #[test]
 fn klobuchar_missing_lines() {
     // Both lines missing: None.
@@ -374,7 +373,7 @@ fn klobuchar_missing_lines() {
         .replacen("ION ALPHA", "COMMENT  ", 1)
         .replacen("ION BETA", "COMMENT  ", 1);
     assert_eq!(parse(&both).unwrap().klobuchar(), None);
-    // One line missing: that line is four 0.0 values (C: `ion_gps` stays 0.0).
+    // One line missing: that line is four 0.0 values (RTKLIB-EX: the parameters stay 0.0).
     let no_beta = standard_header().replacen("ION BETA", "COMMENT  ", 1);
     let nav = parse(&no_beta).unwrap();
     let klobuchar = nav.klobuchar().expect("ION ALPHA");
@@ -390,8 +389,8 @@ fn klobuchar_missing_lines() {
     assert_eq!(klobuchar.beta, [8.8060e4, 1.6380e4, -1.9660e5, -1.3110e5]);
 }
 
-// Source: known difference K7: C `readrnxnav` returns 0 for a file with no record
-// (`src/rinex.c:1556`); this reader gives an empty `Navigation`.
+// Source: known difference K7: RTKLIB-EX returns the failure code for a file with no
+// record; this reader gives an empty `Navigation`.
 #[test]
 fn header_only_file_is_an_empty_navigation() {
     let nav = parse(&standard_header()).unwrap();
@@ -426,6 +425,11 @@ fn letter_in_a_value_gives_record_with_its_line() {
     ));
 }
 
+/// Known difference K7 of `rtklib2_formats::rinex::read_nav`: a value that does not fit
+/// its type gives an error with the line number. RTKLIB-EX casts a week or an `iode`
+/// outside the range of `int` with an undefined result, stores the negative health as it
+/// is, and uses 0 s for a time of week above 1e9 s. Expected values follow the rule of
+/// rtklib2.
 #[test]
 fn values_that_do_not_fit_give_record_with_their_line() {
     let first = HEADER_LINES + 1;
@@ -454,7 +458,7 @@ fn values_that_do_not_fit_give_record_with_their_line() {
 
 #[test]
 fn integer_values_keep_their_whole_part_and_sign() {
-    // iode 83.9 -> 83 (the C cast truncates); code -1.9 -> -1.
+    // iode 83.9 -> 83 (the cast of RTKLIB-EX truncates); code -1.9 -> -1.
     let mut lines = g03_with_line(
         1,
         &G03_RECORD[1].replacen("8.300000000000D+01", "8.390000000000D+01", 1),
@@ -466,13 +470,13 @@ fn integer_values_keep_their_whole_part_and_sign() {
     assert_eq!(eph.code, -1);
 }
 
-// Source: the PRNs 93 to 97 are QZSS (`src/rinex.c:1441-1442`; tested in
-// tests/rinex3_nav_reference.rs). A PRN outside 1 to 32 and outside 93 to 97 gives `satno` 0
-// (`src/rtkcmn.c:400`, `:403`) and no record (`src/rinex.c:1207-1210`); the record is read
-// and dropped. Source of 161: the file has 162 records (12 + 162 x 8 lines; `4 uniqeph:
-// n=162` of testdata/reference/spp_gps_0759_trace.txt) and no two of them share satellite,
-// toe and IODE, so one dropped record leaves 161 by the C rules and by known difference D11
-// of `rtklib2_formats::rinex::read_nav` (the core removes later twins).
+// Source: the PRNs 93 to 97 are QZSS (tested in tests/rinex3_nav_reference.rs). A PRN
+// outside 1 to 32 and outside 93 to 97 gives the satellite number 0 and no record; the
+// record is read and dropped. Source of 161: the file has 162 records (12 + 162 x 8
+// lines; `4 uniqeph: n=162` of testdata/reference/spp_gps_0759_trace.txt) and no two of
+// them share satellite, toe and IODE, so one dropped record leaves 161 by the rules of
+// RTKLIB-EX and by known difference D11 of `rtklib2_formats::rinex::read_nav` (the core
+// removes later twins).
 #[test]
 fn prn_outside_gps_and_the_qzss_extension_skips_the_record() {
     for prn in [" 0", "33", "  ", "99"] {
@@ -497,8 +501,8 @@ fn prn_outside_gps_and_the_qzss_extension_skips_the_record() {
     }));
 }
 
-// Source: C `readrnxnavb` takes any line of 80 columns; a CR LF end only adds a byte
-// that the column rules never reach. The result must be the same as with LF.
+// Source: RTKLIB-EX takes any line of 80 columns; a CR LF end only adds a byte that the
+// column rules never reach. The result must be the same as with LF.
 #[test]
 fn crlf_gives_the_same_result_as_lf() {
     let lf = stored_text();
@@ -507,9 +511,9 @@ fn crlf_gives_the_same_result_as_lf() {
     assert_eq!(parse(&crlf).unwrap(), parse(&lf).unwrap());
 }
 
-// Known difference: the file ends inside a record. C drops the record silently
-// (`src/rinex.c:1479`, `:1544`); this reader gives `Error::Record` with the line of
-// the first line of the record. The test cuts the stored file after every line.
+// Known difference K7 of `rtklib2_formats::rinex::read_nav`: the file ends inside a
+// record. RTKLIB-EX drops the record silently; this reader gives `Error::Record` with the
+// line of the first line of the record. The test cuts the stored file after every line.
 #[test]
 fn stored_file_cut_after_every_line_never_panics() {
     let text = stored_text();
@@ -545,8 +549,7 @@ fn stored_file_cut_inside_lines_never_panics() {
 }
 
 // Source: the rule that bad input never panics. A byte that is not UTF-8 is not a
-// number; this is known difference K7 (C reads 0.0 or a prefix, `str2num`,
-// `src/rtkcmn.c:1576`).
+// number; this is known difference K7 (RTKLIB-EX reads 0.0 or a prefix).
 #[test]
 fn bytes_that_are_not_utf8_never_panic() {
     let mut bytes = standard_header().into_bytes();
@@ -561,19 +564,16 @@ fn bytes_that_are_not_utf8_never_panic() {
     ));
 }
 
-// Source: C reads the time of clock of a line that starts a record from `buff+3`
-// (`src/rinex.c:1447`). For a blank line of 2 or more columns `fgets` puts the line end
-// at column 2 or later, then the NUL. A line of 2 columns gives an empty text at `buff+3`,
-// a line of 3 columns gives the line end, a line of 4 or more columns gives blanks and
-// then the line end (`str2time` copies up to the NUL, `src/rtkcmn.c:1600`). In all
-// three cases `sscanf` finds fewer than 6 numbers and `str2time` fails; C skips the
-// line and goes on (`src/rinex.c:1447-1449`). Both blank lines here have 3 columns, so
-// C agrees. A line of fewer than 2 columns (0 or 1) is not tested: `buff` is a local
-// array of `readrnxnavb` (`src/rinex.c:1406`) with a new call for each record
-// (`src/rinex.c:1544`), and `buff+3` lies behind the NUL, so C reads a buffer that is
-// not set. A last line without a line end: C `fgets` gives the text
-// without `\n`, and the field of the value 28 starts at the NUL, so it reads 0.0
-// (`src/rtkcmn.c:1583-1591`).
+// Source: RTKLIB-EX reads the time of clock of a line that starts a record from column
+// 3. A blank line of 2 or more columns gives an empty text, the line end, or blanks and
+// then the line end there; in all three cases fewer than 6 numbers are found and the
+// time does not parse, and RTKLIB-EX skips the line and goes on. Both blank lines here
+// have 3 columns, so RTKLIB-EX agrees. A line of fewer than 2 columns (0 or 1) is not
+// tested: its buffer is local to the record reader and new for each record, and column
+// 3 lies behind the end of the text, so RTKLIB-EX reads a buffer that is not set (known
+// difference K7 of `rtklib2_formats::rinex::read_nav`). A last line without a line end:
+// RTKLIB-EX gives the text without the line end, and the field of the value 28 starts
+// at the end of the text, so it reads 0.0.
 #[test]
 fn blank_lines_after_a_record_and_no_final_line_end() {
     let mut text = standard_header();
@@ -583,12 +583,13 @@ fn blank_lines_after_a_record_and_no_final_line_end() {
     // No line end after the last line.
     text.pop();
     let nav = parse(&text).unwrap();
-    // The two records are equal: `uniqeph` keeps one.
+    // The two records are equal: the duplicate removal of RTKLIB-EX keeps one.
     assert_eq!(nav.ephemerides().len(), 1);
 }
 
-// Source: `Navigation::new` owns the rules (C `uniqeph`, `src/rtkcmn.c:2972`); this test
-// checks only that the reader passes the records on and does not sort or dedup itself.
+// Source: `Navigation::new` owns the rules (the duplicate removal of RTKLIB-EX); this
+// test checks only that the reader passes the records on and does not sort or dedup
+// itself.
 #[test]
 fn navigation_new_does_the_sorting_and_the_dedup() {
     // The same record twice and an earlier one: sorted by ttr, duplicate removed.
@@ -604,21 +605,20 @@ fn navigation_new_does_the_sorting_and_the_dedup() {
     assert!(ttrs.windows(2).all(|w| w[0] <= w[1]));
 }
 
-// Source: the rule that an error is a typed `Result`. C has no such case: `fopen`
-// fails and `readrnxfile` returns 0 (`src/rinex.c:1695-1697`).
+// Source: the rule that an error is a typed `Result`. RTKLIB-EX has no such case: when
+// the file does not open it returns the failure code.
 #[test]
 fn missing_file_gives_io_error() {
     let path = testdata("rinex").join("no_such_file.05n");
     assert!(matches!(read_nav_file(path), Err(Error::Io(_))));
 }
 
-// Source: C `adjweek` (`src/rinex.c:161`): `tt=toe-toc`; `tt < -302400` adds 604800 s,
-// `tt > 302400` subtracts 604800 s. `decode_eph` (`src/rinex.c:1225-1245`) applies it
-// to `toe` (value 11) and to `ttr` (value 27) with `toc` as the reference, after
-// `gpst2time(week, value)`. The week is value 21. The calendar dates below are
-// computed by hand: GPS week 1316 starts on Sunday 2005-03-27 00:00:00 (the stored
-// file: week 1316 and toes 525600 s is Saturday 2005-04-02 02:00:00, 6 days and 2 hours
-// after the start).
+// Source: the RTKLIB-EX source (read): the difference tt = toe - toc; tt < -302400 adds
+// 604800 s, tt > 302400 subtracts 604800 s. It is applied to `toe` (value 11) and to
+// `ttr` (value 27) with `toc` as the reference, after the time is built from the week
+// and the seconds. The week is value 21. The calendar dates below are computed by hand:
+// GPS week 1316 starts on Sunday 2005-03-27 00:00:00 (the stored file: week 1316 and
+// toes 525600 s is Saturday 2005-04-02 02:00:00, 6 days and 2 hours after the start).
 //
 // Case A: toc = 2005-03-27 00:00:00 (week 1316, 0 s). toes = 604000 s, ttr = 603000 s,
 // week 1316. toe - toc = 604000 > 302400, so toe = 604000 - 604800 = -800 s of week
@@ -663,12 +663,11 @@ fn week_handover_moves_toe_and_ttr_by_one_week() {
     assert_eq!(eph.ttr, calendar([2005.0, 4.0, 3.0, 0.0, 0.0, 50.0]));
 }
 
-// Source: C `str2num` reads a field of blanks as 0.0 (`strtod` of blanks, `src/rtkcmn.c:1576`;
-// `readrnxnavb` stores it, `src/rinex.c:1452-1459`). All blank fields here lie inside
-// their lines, so C agrees: f2 (value 2, line 1, columns 60 to 78), `crs` (value 4,
-// line 2, columns 22 to 40), the TGD (value 25, line 7, columns 41 to 59) and the whole
-// line 4 (columns 3 to 78: values 11 to 14, `toes`, `cic`, `omg0`, `cis`). The other
-// values stay as in the file lines 21 to 28.
+// Source: RTKLIB-EX reads a field of blanks as 0.0 and stores it. All blank fields here
+// lie inside their lines, so RTKLIB-EX agrees: f2 (value 2, line 1, columns 60 to 78),
+// `crs` (value 4, line 2, columns 22 to 40), the TGD (value 25, line 7, columns 41 to
+// 59) and the whole line 4 (columns 3 to 78: values 11 to 14, `toes`, `cic`, `omg0`,
+// `cis`). The other values stay as in the file lines 21 to 28.
 #[test]
 fn blank_values_inside_a_record_are_zero() {
     let blank = |line: &str, from: usize, to: usize| {
@@ -703,18 +702,17 @@ fn blank_values_inside_a_record_are_zero() {
 }
 
 // Known difference K7. A value that starts behind the end of its line: this reader
-// reads 0.0 (a blank value). C reads the bytes that an earlier line left in the buffer
-// of `readrnxnavb`, because `str2num(p,0,19)` with a start of 0 skips the length check
-// (`src/rinex.c:1458`, `src/rtkcmn.c:1583`); `fgets` writes only the text of the new
-// line and its NUL.
+// reads 0.0 (a blank value). RTKLIB-EX reads the bytes that an earlier line left in its
+// line buffer, because the record reader passes each field with a start of 0, which
+// skips the length check; the line read writes only the text of the new line and its NUL.
 //
-// The test line 4 is "   \n" (3 blanks). `fgets` puts `\n` at index 3 and NUL at index
-// 4 of the buffer; the bytes from index 5 on are those of line 3
+// The test line 4 is "   \n" (3 blanks). The line read puts `\n` at index 3 and NUL at
+// index 4 of the buffer; the bytes from index 5 on are those of line 3
 // ("    1.018866896630D-06 6.735791102980D-03 7.564201951030D-06 5.153730749130D+03").
-// C reads: value 11 (`toes`), start 3: the text "\n" gives 0.0. Value 12 (`cic`), start
-// 22: line 3 at columns 22 to 40, 6.735791102980D-03. Value 13 (`omg0`), start 41:
-// 7.564201951030D-06. Value 14 (`cis`), start 60: 5.153730749130D+03. This reader gives
-// 0.0 for all four.
+// RTKLIB-EX reads: value 11 (`toes`), start 3: the text "\n" gives 0.0. Value 12
+// (`cic`), start 22: line 3 at columns 22 to 40, 6.735791102980D-03. Value 13 (`omg0`),
+// start 41: 7.564201951030D-06. Value 14 (`cis`), start 60: 5.153730749130D+03. This
+// reader gives 0.0 for all four.
 #[test]
 fn k7_value_behind_the_end_of_a_line_is_zero() {
     let lines = g03_with_line(3, "   \n");
@@ -729,13 +727,14 @@ fn k7_value_behind_the_end_of_a_line_is_zero() {
     assert_eq!(eph.cuc, 1.018866896630E-06);
 }
 
-// Source: lines 21 to 28 and 29 to 36 of the stored file, and the C chain `readrnxnavb`
-// then `decode_eph` (`fit=data[28]`, `src/rinex.c:1240`). The last line of every one of
-// the 162 records has 22 characters, so the field of value 28 starts at column 22, which
-// is the line end. C reads `\n` there (`str2num` stops at the NUL, `strtod` of `\n` is
-// 0.0) and gets `fit` 0.0, as this reader; C agrees on the stored file. Here a record
-// with value 28 present (4.0) and a `f2` (value 2, 2.5e-20) that differs from it: a swap
-// of the two values would show.
+// Source: lines 21 to 28 and 29 to 36 of the stored file, and the RTKLIB-EX source
+// (read): the record reader, then the decoder, which takes `fit` from value 28. The
+// last line of every one of the 162 records has 22 characters, so the field of value 28
+// starts at column 22, which is the line end. RTKLIB-EX reads `\n` there (its number
+// reader stops at the end of the text and `\n` gives 0.0) and gets `fit` 0.0, as this
+// reader; RTKLIB-EX agrees on the stored file. Here a record with value 28 present
+// (4.0) and a `f2` (value 2, 2.5e-20) that differs from it: a swap of the two values
+// would show.
 #[test]
 fn fit_and_f2_are_read_from_their_own_values() {
     let mut lines: Vec<String> = G03_RECORD.iter().map(|l| l.to_string()).collect();
@@ -750,14 +749,14 @@ fn fit_and_f2_are_read_from_their_own_values() {
         eph.ttr,
         Time::from_gps_week(1316, 5.112180000000E+05).unwrap()
     );
-    // The stored records have no value 28: fit is 0.0 (C: the line end, see above).
+    // The stored records have no value 28: fit is 0.0 (RTKLIB-EX: the line end, see above).
     assert!(stored_nav().ephemerides().iter().all(|e| e.fit == 0.0));
 }
 
-// Source: the limit of `gpst2time` is `sec<-1E9||1E9<sec` (`src/rtkcmn.c:1676`): exactly
-// 1e9 s is kept by C. `Time::from_gps_week` has the same limit (`MAX_TOW`), so this
-// reader accepts exactly 1e9 s and rejects a larger value (known difference K7: C uses
-// 0 for it).
+// Source: the time conversion of RTKLIB-EX rejects a number of seconds below -1e9 or
+// above 1e9: exactly 1e9 s is kept. `Time::from_gps_week` has the same limit
+// (`MAX_TOW`), so this reader accepts exactly 1e9 s and rejects a larger value (known
+// difference K7: RTKLIB-EX uses 0 for it).
 #[test]
 fn time_of_week_of_exactly_1e9_is_accepted() {
     let toes = |value: &str| {
@@ -772,14 +771,14 @@ fn time_of_week_of_exactly_1e9_is_accepted() {
     assert!(toes("-1.00000000000D+09").is_ok());
 }
 
-// Source: C `adjweek` (`src/rinex.c:161`) and `decode_eph` (`src/rinex.c:1225-1245`):
-// `toe` and `ttr` are both adjusted against `toc`, not against each other.
-// Case C: toc = 2005-03-27 00:00:00 (week 1316, 0 s), toes = 200000 s, ttr = 400000 s.
-// toe - toc = 200000, within 302400: toe stays, 200000 s = 2 days (172800) + 27200 s =
-// 2005-03-29 07:33:20. ttr - toc = 400000 > 302400, so ttr = 400000 - 604800 = -204800 s
-// = 2005-03-27 00:00:00 minus 2 days (172800) and 32000 s = 2005-03-24 15:06:40. A reader
-// that adjusts `ttr` against the adjusted `toe` finds 400000 - 200000 = 200000, which
-// is within the limit, and keeps ttr = 400000 s = 2005-03-31 15:06:40.
+// Source: the RTKLIB-EX source (read): `toe` and `ttr` are both adjusted against `toc`,
+// not against each other. Case C: toc = 2005-03-27 00:00:00 (week 1316, 0 s), toes =
+// 200000 s, ttr = 400000 s. toe - toc = 200000, within 302400: toe stays, 200000 s = 2
+// days (172800) + 27200 s = 2005-03-29 07:33:20. ttr - toc = 400000 > 302400, so ttr =
+// 400000 - 604800 = -204800 s = 2005-03-27 00:00:00 minus 2 days (172800) and 32000 s =
+// 2005-03-24 15:06:40. A reader that adjusts `ttr` against the adjusted `toe` finds
+// 400000 - 200000 = 200000, which is within the limit, and keeps ttr = 400000 s =
+// 2005-03-31 15:06:40.
 #[test]
 fn week_handover_ttr_is_adjusted_against_toc() {
     let calendar = |ep: [f64; 6]| Time::from_calendar(CalendarFields::from_raw(ep)).unwrap();

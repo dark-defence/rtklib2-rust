@@ -1,18 +1,16 @@
 //! The stream server: one input, up to four outputs, logs and relay back.
 //!
-//! Port of the C stream server `strsvrinit`, `strsvrstart`, `strsvrthread`,
-//! `strsvrstop` and `strsvrstat` (`src/streamsvr.c` lines 569, 642, 489, 736 and 764).
 //! Server routes each positive input block to raw outputs or per-output converters,
 //! then queues complete generated frames. Input log keeps raw bytes. Bytes read back
 //! from outputs go unchanged to their logs and, for `relay_back`, to the input.
-//! Receiver command files use [`crate::command`]. [`NmeaRequest`] sends fixed-position
-//! GGA to the input after periodic commands. Per-output [`ServerConfig::conversions`]
-//! re-encode UBX or RTCM 3 to RTCM 3, before queue admission. Reverse bytes, logs and
-//! control bytes bypass conversion. Positive input reads alone run converter cycles.
-//! Requests use one captured phase tick, with the C initial bias of 1000 ms, and
-//! current UTC at send time. Blocked input or commands can postpone a request.
-//! Replay can move UTC through the shared clock without moving its tick.
-//! GGA UTC before 1970 uses floor division (K4 of
+//! Receiver command files use [`crate::command`]. [`NmeaRequest`] sends
+//! fixed-position GGA to the input after periodic commands. Per-output
+//! [`ServerConfig::conversions`] re-encode UBX or RTCM 3 to RTCM 3, before queue
+//! admission. Reverse bytes, logs and control bytes bypass conversion. Positive input
+//! reads alone run converter cycles. Requests use one captured phase tick, with the
+//! initial bias of 1000 ms of RTKLIB-EX, and current UTC at send time. Blocked input
+//! or commands can postpone a request. Replay can move UTC through the shared clock
+//! without moving its tick. GGA UTC before 1970 uses floor division (K4 of
 //! `rtklib2_core::time::Time::to_calendar`).
 //!
 //! # In-memory relay and a failed output
@@ -79,46 +77,42 @@
 //! # Known differences from C
 //!
 //! - KD-SV1: the start checks the paths before it opens any stream, and two file paths
-//!   clash when they name one file, whatever their text. C checks and opens stream by
-//!   stream (`strsvrstart`, `src/streamsvr.c` lines 675-696): it refuses only an
-//!   output whose path text, without the scheme and cut at the first `::`, is the
-//!   input text (lines 676-678), and it opens the logs with no check (lines 697-700).
-//!   So C empties the input file when an output or the log of an output names it by
-//!   another text (`./a`, a relative path, a link), lets two outputs or logs write one
-//!   file, and has emptied the earlier outputs when a later output fails its check.
-//!   The port refuses each of these before any open: [`Error::OutputPath`] for an
-//!   output that names the input, [`Error::SameFile`] for two other streams or logs.
-//!   A file path is compared by the name of its open: its time keywords take the
-//!   time of the start, and in the outputs and logs of an input with `::T` the
-//!   start time in the header of the time tag file of that input (C sets its time
-//!   to it at the input open: `src/stream.c` lines 613, 653 and 733). The file
-//!   `<name>.tag` is compared too: of an input with `::T`, which reads it, and of
-//!   an output or log, which makes it with `::T` and removes it without (lines
-//!   628-674). A removal clashes only with the files opened before it: a later
-//!   stream or log that names the removed file makes it again, as in C.
-//!   The port refuses such a clash on every system. Where the system lets a
-//!   program remove a file that is open (POSIX systems such as Linux and
-//!   macOS), C removes the file of the earlier stream or log at the open of the
-//!   later one (line 672) while the earlier stream still writes or reads it,
-//!   and the file is gone after the run. A removed `.tag` that is a link to a
-//!   file of the run is refused too, although C removes only the link.
-//!   The names of later swaps (`::S`) are not checked, as in C (`swapfile`,
-//!   `src/stream.c` lines 752-775). When the new name of a swap is another file
-//!   of the run, also the input, the swap empties that file and writes to it;
-//!   the same holds for `<new name>.tag` with `::T`, and without `::T` the swap
-//!   removes that file. The names of one start take one time: the clock read
-//!   once before the check, or for the outputs and logs of an input with `::T`
-//!   the start time in the time tag file of that input. C reads its clock at
-//!   each open (line 733), so when a new second, minute or hour of a time
-//!   keyword comes in the milliseconds between two opens, C names the later
-//!   file by the new one. The check needs every name before the first open.
-//!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
-//!   C and not here, and two serial texts that give the same port and settings (one
-//!   with the default rate, one with the rate written) clash here and not in C. Limits
-//!   of the file compare: a path that names no regular file (a folder, a device such
-//!   as `/dev/null`, a pipe), or that the system cannot look up, is left out, and its
-//!   open decides. An existing file is known on Unix by its device and inode number,
-//!   so every link is found; on other systems by its canonical path
+//!   clash when they name one file, whatever their text. RTKLIB-EX checks and opens
+//!   stream by stream: it refuses only an output whose path text, without the scheme
+//!   and cut at the first `::`, is the input text, and it opens the logs with no check.
+//!   So RTKLIB-EX empties the input file when an output or the log of an output names
+//!   it by another text (`./a`, a relative path, a link), lets two outputs or logs
+//!   write one file, and has emptied the earlier outputs when a later output fails its
+//!   check. The port refuses each of these before any open: [`Error::OutputPath`] for
+//!   an output that names the input, [`Error::SameFile`] for two other streams or
+//!   logs. A file path is compared by the name of its open: its time keywords take the
+//!   time of the start, and in the outputs and logs of an input with `::T` the start
+//!   time in the header of the time tag file of that input (RTKLIB-EX sets its time to
+//!   it at the input open). The file `<name>.tag` is compared too: of an input with
+//!   `::T`, which reads it, and of an output or log, which makes it with `::T` and
+//!   removes it without. A removal clashes only with the files opened before it: a
+//!   later stream or log that names the removed file makes it again, as in RTKLIB-EX.
+//!   The port refuses such a clash on every system. Where the system lets a program
+//!   remove a file that is open (POSIX systems such as Linux and macOS), RTKLIB-EX
+//!   removes the file of the earlier stream or log at the open of the later one while
+//!   the earlier stream still writes or reads it, and the file is gone after the run. A
+//!   removed `.tag` that is a link to a file of the run is refused too, although
+//!   RTKLIB-EX removes only the link. The names of later swaps (`::S`) are not checked,
+//!   as in RTKLIB-EX. When the new name of a swap is another file of the run, also the
+//!   input, the swap empties that file and writes to it; the same holds for `<new
+//!   name>.tag` with `::T`, and without `::T` the swap removes that file. The names of
+//!   one start take one time: the clock read once before the check, or for the outputs
+//!   and logs of an input with `::T` the start time in the time tag file of that input.
+//!   RTKLIB-EX reads its clock at each open, so when a new second, minute or hour of a
+//!   time keyword comes in the milliseconds between two opens, RTKLIB-EX names the
+//!   later file by the new one. The check needs every name before the first open. The
+//!   text compare of RTKLIB-EX stays, on typed paths: `serial://x` and `file://x` clash
+//!   in RTKLIB-EX and not here, and two serial texts that give the same port and
+//!   settings (one with the default rate, one with the rate written) clash here and
+//!   not in RTKLIB-EX. Limits of the file compare: a path that names no regular file (a
+//!   folder, a device such as `/dev/null`, a pipe), or that the system cannot look up,
+//!   is left out, and its open decides. An existing file is known on Unix by its device
+//!   and inode number, so every link is found; on other systems by its canonical path
 //!   (`std::fs::canonicalize`), so symbolic links and letter case are found, and hard
 //!   links and a file whose canonical path the system cannot give are not. One file
 //!   that two file systems show (for example a network share of a local folder) is not
@@ -131,34 +125,33 @@
 //!   the later one removes it. A file that another program makes, moves or links
 //!   between the check and the open is not seen.
 //! - KD-SV2: a log for a file stream or for standard input or output, a log path
-//!   that is not a file, and a log that cannot open are start errors. C opens no log
-//!   for a file stream (`src/streamsvr.c` line 699), opens any log text as a file
-//!   name and does not check that open (line 700).
+//!   that is not a file, and a log that cannot open are start errors. RTKLIB-EX opens
+//!   no log for a file stream, opens any log text as a file name and does not check
+//!   that open.
 //! - KD-SV3: each stream and each log has its own thread, and an output or a log gets
 //!   its blocks through a queue of 64 blocks. When the input is a file or standard
-//!   input (C opens both as a file, `src/stream.c` lines 608-610), the input thread
-//!   waits while the queue of an output is full, so no input block is dropped for a
-//!   full queue, as in C. For another input the thread does not wait: while the queue
-//!   of an output or a log is full, a new block is dropped for that stream only and
-//!   its length is added to `dropped`, so a stream that waits in `write` stops no
-//!   other output and not the reads of the input. Bytes read back from an output go
-//!   to its log and to the relay back through such a queue too: whatever the input, a
-//!   full queue drops them and adds their length to `dropped` of that log or of the
-//!   input. The input thread writes the relay back bytes itself, so a relay back write
-//!   that waits delays the reads of the input, as in C. C reads and writes all streams
-//!   in one thread (`src/streamsvr.c` lines 503-554), so a write that waits stops the
-//!   input and every output, whatever the input.
-//!   Command batches share the bounded output FIFO and complete before the input
-//!   phase advances. A slow command output can therefore hold the input, as in C;
-//!   ordinary data writes keep the isolation above. One input phase counter owns
-//!   periodic scheduling, starting at zero (`src/streamsvr.c` lines 503 and 542).
-//!   Queue-full protection does not prevent UDP send expiry: after dequeue, an
-//!   entire packet may expire and count once in `dropped`, also with file input
-//!   (KD-UDP3 of [`crate::udp`]). No block is requeued after its write.
+//!   input (RTKLIB-EX opens both as a file), the input thread waits while the queue of
+//!   an output is full, so no input block is dropped for a full queue, as in
+//!   RTKLIB-EX. For another input the thread does not wait: while the queue of an
+//!   output or a log is full, a new block is dropped for that stream only and its
+//!   length is added to `dropped`, so a stream that waits in `write` stops no other
+//!   output and not the reads of the input. Bytes read back from an output go to its
+//!   log and to the relay back through such a queue too: whatever the input, a full
+//!   queue drops them and adds their length to `dropped` of that log or of the input.
+//!   The input thread writes the relay back bytes itself, so a relay back write that
+//!   waits delays the reads of the input, as in RTKLIB-EX. RTKLIB-EX reads and writes
+//!   all streams in one thread, so a write that waits stops the input and every output,
+//!   whatever the input. Command batches share the bounded output FIFO and complete
+//!   before the input phase advances. A slow command output can therefore hold the
+//!   input, as in RTKLIB-EX; ordinary data writes keep the isolation above. One input
+//!   phase counter owns periodic scheduling, starting at zero. Queue-full protection
+//!   does not prevent UDP send expiry: after dequeue, an entire packet may expire and
+//!   count once in `dropped`, also with file input (KD-UDP3 of [`crate::udp`]). No
+//!   block is requeued after its write.
 //! - KD-SV4: at the stop, worker-owned stop commands run first. The input may take
 //!   ordinary live-input reads during output-command completion and one poll after its
-//!   own stop commands. A live input that opts in to serial stop reads and completes
-//!   a stop batch successfully with wire bytes takes its final reads after output stop
+//!   own stop commands. A live input that opts in to serial stop reads and completes a
+//!   stop batch successfully with wire bytes takes its final reads after output stop
 //!   batches. These reads end at the first no-data result or after one existing 10 ms
 //!   poll budget, clipped to the original stop deadline. Positive reads do not renew
 //!   the budget; a read already in flight may take one more short poll. File/stdin
@@ -182,61 +175,55 @@
 //!   than 3 s; a file and standard output have no limit. Outside command phase, a
 //!   block read after stop is not written: raw routes add its length to `dropped`,
 //!   conversion routes to `discarded_input_bytes`. No output is read back after stop.
-//!   C writes each block to every output and to the log before reading the next one
-//!   (`src/streamsvr.c` lines 507-519), so no block waits at its stop. C writes no
-//!   input block that it reads after stop (line 507), but still reads back from each
-//!   output and writes those bytes at once (lines 527-539 do not check the stop). C
-//!   waits for its one thread with no limit (`strsvrstop`, line 751); on Windows it
-//!   waits at most 10 s and goes on (line 748). An in-flight UDP write keeps its
-//!   original packet deadline. A queued block started before write-out expiry may use
-//!   its full packet budget and end after that expiry; a block already expired gets no
-//!   UDP write (KD-UDP3 of [`crate::udp`]).
-//! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
-//!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
-//!   `src/stream.c` lines 3088-3096).
+//!   RTKLIB-EX writes each block to every output and to the log before reading the
+//!   next one, so no block waits at its stop. RTKLIB-EX writes no input block that it
+//!   reads after stop, but still reads back from each output and writes those bytes at
+//!   once (its stop check does not cover that part). RTKLIB-EX sends the stop commands
+//!   while its thread still runs, so the thread may send one more periodic GGA request
+//!   after a stop command; here none follows the stop commands (read, not run).
+//!   RTKLIB-EX waits for its one thread with no limit; on Windows it waits at most 10
+//!   s and goes on. An in-flight UDP write keeps its original packet deadline. A
+//!   queued block started before write-out expiry may use its full packet budget and
+//!   end after that expiry; a block already expired gets no UDP write (KD-UDP3 of
+//!   [`crate::udp`]).
+//! - KD-SV5: byte counts and rates are `u64` and do not wrap. RTKLIB-EX keeps them in
+//!   32-bit unsigned integers and gives them as signed 32-bit numbers.
 //! - KD-SV6: a cycle under 1 ms is raised to 1 ms, so that no thread turns without a
-//!   wait. C takes any cycle (`strsvrstart`, `src/streamsvr.c` line 658) and waits the
-//!   rest of it with `sleepms` (line 553): on Windows 1 ms when the rest is under 5 ms
-//!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
-//!   less (line 2075).
+//!   wait. RTKLIB-EX takes any cycle and waits the rest of it: on Windows 1 ms when the
+//!   rest is under 5 ms, on other systems not at all when the rest is 0 ms or less.
 //! - KD-SV7: the time of a block of a replay at an output. An input file with `::T`
 //!   sets the clock to the time of the record that limits each read, except at the end
-//!   tick 4294967295 (`src/stream.c` lines 866-872), and an output with `::S` swaps by
-//!   the time of the clock at its write. C writes each block to the outputs right
-//!   after the read, in one thread (`src/streamsvr.c` lines 507-517). Here each output
-//!   writes in its own thread, a little later: when the input has read the next block
-//!   by then and so moved the clock, a block close to a swap time can go to the next
-//!   file, and its tag record gets a later tick. With a live input the clock is the
-//!   system clock, and the same holds.
+//!   tick 4294967295, and an output with `::S` swaps by the time of the clock at its
+//!   write. RTKLIB-EX writes each block to the outputs right after the read, in one
+//!   thread. Here each output writes in its own thread, a little later: when the input
+//!   has read the next block by then and so moved the clock, a block close to a swap
+//!   time can go to the next file, and its tag record gets a later tick. With a live
+//!   input the clock is the system clock, and the same holds.
 //! - KD-SV8: the start of the threads. Before the threads start, each output whose
-//!   path is a file or UDP client gets a write of 0 bytes, as in C (`src/streamsvr.c`
-//!   lines 703-708; `str2str` gives every stream a command text,
-//!   `app/consapp/str2str/str2str.c` lines 284 and 307, so C makes this write for each
-//!   stream). It is the first write of the file: the swap check of `::S` starts with
-//!   it, and a time tag file gets its first record, at position 0. UDP sends one empty
-//!   datagram, with zero byte and drop counts. It may wait its packet budget and
-//!   expire without failure (KD-UDP3 of [`crate::udp`]). After the input and after
-//!   each output the server waits 100 ms, as C (`src/streamsvr.c` line 706), and once
-//!   more at the end: `str2str` gives the C server one stream more than its outputs, a
-//!   stream of no kind (`str2str.c` line 416, `src/streamsvr.c` lines 585-587), and C
-//!   waits for it too; without `-out` the one output of `str2str` is the standard
-//!   output (`str2str.c` lines 375-378). First read follows these waits and startup
-//!   writes. A sleep or UDP startup write can delay it, so a replay (`::T`) may take
-//!   more records in that first read. C also writes 0 bytes to the input and outputs
-//!   of the remaining kinds, where the write at most starts a connection; here they
-//!   get only the wait when no start action is configured. A stream with start
-//!   actions gets one empty write, the same wait, then those actions; logs get no
-//!   command I/O. With 4 outputs the stream of no kind of C lies past the end of
-//!   the arrays of `str2str` (`str2str.c` lines 290-296): undefined; here it is only
-//!   the wait.
+//!   path is a file or UDP client gets a write of 0 bytes, as in RTKLIB-EX (`str2str`
+//!   gives every stream a command text, so RTKLIB-EX makes this write for each stream).
+//!   It is the first write of the file: the swap check of `::S` starts with it, and a
+//!   time tag file gets its first record, at position 0. UDP sends one empty datagram,
+//!   with zero byte and drop counts. It may wait its packet budget and expire without
+//!   failure (KD-UDP3 of [`crate::udp`]). After the input and after each output the
+//!   server waits 100 ms, as RTKLIB-EX, and once more at the end: `str2str` gives the
+//!   server of RTKLIB-EX one stream more than its outputs, a stream of no kind, and
+//!   RTKLIB-EX waits for it too; without `-out` the one output of `str2str` is the
+//!   standard output. First read follows these waits and startup writes. A sleep or UDP
+//!   startup write can delay it, so a replay (`::T`) may take more records in that
+//!   first read. RTKLIB-EX also writes 0 bytes to the input and outputs of the
+//!   remaining kinds, where the write at most starts a connection; here they get only
+//!   the wait when no start action is configured. A stream with start actions gets one
+//!   empty write, the same wait, then those actions; logs get no command I/O. With 4
+//!   outputs the stream of no kind of RTKLIB-EX lies past the end of the arrays of
+//!   `str2str`: undefined; here it is only the wait.
 //! - KD-NR1: active GGA requests require finite ECEF and geodetic positions and
-//!   whole millisecond cycles in the signed C range. The CLI requires an explicit
-//!   position for a positive cycle. C accepts unchecked values (`str2str.c` lines
-//!   332-353, `src/streamsvr.c` lines 660-662). Request and command bytes have
-//!   separate control counts; request short/zero writes count loss without failure.
-//!   Native control errors stay visible and the CLI exits 1 after clean shutdown.
-//!   C ignores the result (`src/stream.c` lines 3196-3197). Geoid-free GGA height
-//!   has KD-R37-1 of [`rtklib2_formats::nmea`].
+//!   whole millisecond cycles in the signed 32-bit range. The CLI requires an explicit
+//!   position for a positive cycle. RTKLIB-EX accepts unchecked values. Request and
+//!   command bytes have separate control counts; request short/zero writes count loss
+//!   without failure. Native control errors stay visible and the CLI exits 1 after
+//!   clean shutdown. RTKLIB-EX ignores the result. Geoid-free GGA height has KD-R37-1
+//!   of [`rtklib2_formats::nmea`].
 
 use crate::command::{self, Command, CommandFile, CommandReport};
 use rtklib2_core::coord::EcefPosition;
@@ -261,11 +248,10 @@ use crate::file_replay::read_tag_header;
 use crate::path::{Direction, StreamPath};
 use crate::stream::{ByteStream, POLL_TIME, StreamOptions, StreamState, open_stream_at};
 
-/// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
+/// Server cycle, 10 ms (value of `str2str` of RTKLIB-EX).
 pub(crate) const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
 
-/// The wait after each stream at the start of the threads (C `sleepms(100)`,
-/// `src/streamsvr.c` line 706; KD-SV8).
+/// The wait after each stream at the start of the threads (KD-SV8).
 pub(crate) const START_WAIT: Duration = Duration::from_millis(100);
 
 /// One stream of the server: its path and the path of its log.
@@ -289,7 +275,7 @@ impl StreamSpec {
     }
 }
 
-/// Fixed-position GGA requests to the input (C `src/streamsvr.c` lines 545-552).
+/// Fixed-position GGA requests to the input.
 ///
 /// Checked ECEF input stays typed through request setup:
 ///
@@ -360,7 +346,7 @@ impl NmeaRequest {
     }
 }
 
-/// Least positive request cycle (C `src/streamsvr.c` line 660).
+/// Least positive request cycle (RTKLIB-EX value).
 const NMEA_MIN_CYCLE: Duration = Duration::from_millis(1000);
 
 /// Fixed metadata and C tick state; only the input thread uses this value.
@@ -382,7 +368,7 @@ impl NmeaState {
     }
 
     fn start(&mut self) {
-        // C `tick_nmea=svr->tick-1000`, `src/streamsvr.c` line 501.
+        // The first request tick is the server tick minus 1000 ms, as in RTKLIB-EX.
         self.last_tick = self
             .clock
             .tick()
@@ -390,7 +376,7 @@ impl NmeaState {
     }
 
     fn sentence(&mut self, phase_tick: u32) -> Option<String> {
-        // C signed wrapping comparison and one attempt, lines 545 and 551.
+        // Signed wrapping comparison and one attempt, as in RTKLIB-EX.
         if (phase_tick.wrapping_sub(self.last_tick) as i32) < self.cycle_ms {
             return None;
         }
@@ -407,7 +393,7 @@ impl NmeaState {
     }
 }
 
-/// C request satellite count (`src/streamsvr.c` line 547).
+/// Satellite count of the request (RTKLIB-EX value).
 const NMEA_SATELLITES: usize = 10;
 
 /// The configuration of a [`StreamServer`].
@@ -459,8 +445,8 @@ pub struct ServerConfig {
 
 impl ServerConfig {
     /// A configuration with the default options, no relay back and the cycle of
-    /// `str2str`, 10 ms (C `strsvrinit` sets zero; `str2str` gives the values,
-    /// `app/consapp/str2str/str2str.c` line 295).
+    /// `str2str`, 10 ms (the server of RTKLIB-EX starts with zero; `str2str` gives the
+    /// values).
     #[must_use]
     pub fn new(input: StreamSpec, outputs: Vec<StreamSpec>) -> ServerConfig {
         ServerConfig {
@@ -495,16 +481,16 @@ pub struct ConversionStatus {
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct StreamStatus {
-    /// Native stream state (C `strstat`, `src/stream.c` line 3002), or `Error` after
-    /// a latched conversion failure even while valid prefix drains.
+    /// Native stream state, or `Error` after a latched conversion failure even while
+    /// valid prefix drains.
     pub state: StreamState,
-    /// Bytes read from the stream (C `inb`; KD-SV5).
+    /// Bytes read from the stream (KD-SV5).
     pub bytes_read: u64,
-    /// Data bytes taken in `write` (KD-SV5). C `outb` also includes control bytes;
+    /// Data bytes taken in `write` (KD-SV5). RTKLIB-EX also counts control bytes here;
     /// compare its total with `bytes_written + command_bytes_written`.
     pub bytes_written: u64,
     /// Bits per second: of the read bytes for the input, of the written bytes for an
-    /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778; KD-SV5).
+    /// output and a log (KD-SV5).
     pub rate_bps: u64,
     /// Data bytes this stream did not take. Converted outputs count serialized
     /// generated frames; unaccepted input stays in
@@ -514,8 +500,8 @@ pub struct StreamStatus {
     /// `Err`), each block after an `Err` or a panic of its thread, raw blocks read
     /// after stop, and blocks that still waited in its queue at the end of the
     /// write-out time of the stop (KD-SV4). For the input: the same for the bytes of
-    /// the relay back. A TCP server takes a block when one client takes it (C
-    /// `writetcpsvr` gives the largest count, `src/stream.c` lines 1385 and 1389).
+    /// the relay back. A TCP server takes a block when one client takes it
+    /// (RTKLIB-EX gives the largest count).
     pub dropped: u64,
     /// Command-file and generated control bytes taken, separate from data counts
     /// and rates. Includes GGA requests.
@@ -542,10 +528,10 @@ pub struct ServerStatus {
 }
 
 impl ServerStatus {
-    /// Native status texts use C `strsvrstat` numbering (`src/streamsvr.c` line 780):
-    /// `(<i>) <message> `, input 0, skipping empty messages. Also includes control
-    /// errors/loss, conversion input/generated/written/drop/damage totals and first
-    /// safe encoding error. Conversion failures remain visible after drain.
+    /// Native status texts use the numbering of RTKLIB-EX: `(<i>) <message> `, input
+    /// 0, skipping empty messages. Also includes control errors/loss, conversion
+    /// input/generated/written/drop/damage totals and first safe encoding error.
+    /// Conversion failures remain visible after drain.
     #[must_use]
     pub fn message_text(&self) -> String {
         let mut text = String::new();
@@ -609,8 +595,7 @@ impl fmt::Display for FileRole {
     }
 }
 
-/// Most outputs of the server (C `MAXSTR` 5 streams with the input,
-/// `app/consapp/str2str/str2str.c` lines 39 and 319).
+/// Most outputs of the server (RTKLIB-EX allows 5 streams with the input).
 const MAX_OUTPUTS: usize = 4;
 
 /// Nanoseconds per whole millisecond.
@@ -711,10 +696,9 @@ impl ServerConfig {
     }
 }
 
-/// True when `output` is the input path (C `strsvrstart`, `src/streamsvr.c` lines
-/// 674-684; KD-SV1). Standard input has an empty text, which C does not compare. Two
-/// files are compared by their `path` only (C cuts the text at the first `::`); other
-/// kinds by the whole typed path.
+/// True when `output` is the input path (KD-SV1). Standard input has an empty text,
+/// which RTKLIB-EX does not compare. Two files are compared by their `path` only
+/// (RTKLIB-EX cuts the text at the first `::`); other kinds by the whole typed path.
 fn output_is_input(input: &StreamPath, output: &StreamPath) -> bool {
     match (input, output) {
         (StreamPath::Stdio, _) => false,
@@ -724,11 +708,11 @@ fn output_is_input(input: &StreamPath, output: &StreamPath) -> bool {
 }
 
 /// The keyword time of the outputs and logs: the start time in the header of the time
-/// tag file of an input with `::T` (C `openfile_` sets its time to it, `src/stream.c`
-/// line 653, and the open of the outputs takes it, line 733); else `input_time`. The
-/// open of the input reads the header with the same function, `read_header`, so it
-/// fails for each header that gives `input_time` here, before any output or log opens
-/// (KD-S11 of [`stream`](crate::stream)). Reads only the header.
+/// tag file of an input with `::T` (RTKLIB-EX sets its time to it at the input open,
+/// and the open of the outputs takes it); else `input_time`. The open of the input
+/// reads the header with the same function, `read_header`, so it fails for each
+/// header that gives `input_time` here, before any output or log opens (KD-S11 of
+/// [`stream`](crate::stream)). Reads only the header.
 fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
     let StreamPath::File(file) = input else {
         return input_time;
@@ -740,16 +724,16 @@ fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
         .map_or(input_time, |header| header.start)
 }
 
-/// The file check of the start (KD-SV1): an output that is the input path by the typed
-/// compare of C, then every pair of files that the opens read, make, empty or remove. A
-/// file path gives the name of its open (`open_name` with the time of its role), then
-/// its `<name>.tag`: read for an input with `::T`, made for an output or log with
-/// `::T`, removed for one without. The entries go in the order of the opens (input,
-/// outputs, input log, output logs); the first entry that names a file of an earlier
-/// entry gives the error, and a removed `.tag` is not compared with the entries after
-/// it. The check reads, opens, makes and changes no file; the start reads only the
-/// header of the time tag file of an input with `::T` before it, for the time of the
-/// other names.
+/// The file check of the start (KD-SV1): an output that is the input path by the
+/// typed compare of RTKLIB-EX, then every pair of files that the opens read, make,
+/// empty or remove. A file path gives the name of its open (`open_name` with the time
+/// of its role), then its `<name>.tag`: read for an input with `::T`, made for an
+/// output or log with `::T`, removed for one without. The entries go in the order of
+/// the opens (input, outputs, input log, output logs); the first entry that names a
+/// file of an earlier entry gives the error, and a removed `.tag` is not compared
+/// with the entries after it. The check reads, opens, makes and changes no file; the
+/// start reads only the header of the time tag file of an input with `::T` before it,
+/// for the time of the other names.
 fn check_files(config: &ServerConfig, input_time: Time, output_time: Time) -> Result<(), Error> {
     for (index, spec) in config.outputs.iter().enumerate() {
         if output_is_input(&config.input.path, &spec.path) {
@@ -775,9 +759,8 @@ fn check_files(config: &ServerConfig, input_time: Time, output_time: Time) -> Re
         };
         let name = open_name(&file.path, time);
         // The time tag file: an input reads it only with `::T`; an output or log makes
-        // it with `::T` and removes it without (`src/stream.c` lines 628-674). A removed
-        // file is compared here and not kept: a later entry makes it again (C opens in
-        // this order).
+        // it with `::T` and removes it without. A removed file is compared here and not
+        // kept: a later entry makes it again (RTKLIB-EX opens in this order).
         let tag = match (role, file.time_tag) {
             (FileRole::Stream(0), false) => None,
             (role, time_tag) => Some((tag_role(role), tag_name(&name), time_tag)),
@@ -812,8 +795,7 @@ fn tag_role(role: FileRole) -> FileRole {
     }
 }
 
-/// Byte counts and rates of one stream (C `stream_t` fields `inb`, `inr`, `outb`, `outr`
-/// and their ticks; `strread` and `strwrite`, `src/stream.c` lines 2906-2997).
+/// Byte counts and rates of one stream.
 ///
 /// Each method takes the time as an argument, so a test needs no clock.
 #[derive(Debug)]
@@ -830,8 +812,8 @@ pub(crate) struct StreamCounter {
 }
 
 impl StreamCounter {
-    /// Starts the counts at `start`, the time the server takes the stream (C `stropen`
-    /// sets both ticks, `src/stream.c` lines 2812-2814). `window` is the rate window.
+    /// Starts the counts at `start`, the time the server takes the stream. `window` is
+    /// the rate window.
     pub(crate) fn new(start: Instant, window: Duration) -> StreamCounter {
         StreamCounter {
             window_ms: window.as_millis(),
@@ -847,8 +829,8 @@ impl StreamCounter {
     }
 
     /// Notes a `read` call at `now` that gave `count` bytes. The rate is updated when
-    /// the time since its last update is at least the window (C line 2939, on every
-    /// call, also for 0 bytes).
+    /// the time since its last update is at least the window (RTKLIB-EX checks this on
+    /// every call, also for 0 bytes).
     pub(crate) fn read(&mut self, count: usize, now: Instant) {
         self.read_bytes += count as u64;
         let elapsed = now.saturating_duration_since(self.read_tick).as_millis();
@@ -860,7 +842,7 @@ impl StreamCounter {
     }
 
     /// Notes a `write` call at `now` that took `count` bytes. The rate is updated when
-    /// the time since its last update is more than the window (C line 2989).
+    /// the time since its last update is more than the window.
     pub(crate) fn write(&mut self, count: usize, now: Instant) {
         self.write_bytes += count as u64;
         let elapsed = now.saturating_duration_since(self.write_tick).as_millis();
@@ -872,9 +854,9 @@ impl StreamCounter {
     }
 }
 
-/// Bits per second of `bytes` in `elapsed_ms`, cut to an integer (`src/stream.c` lines
-/// 2940-2941 and 2990-2991: the byte count times 8 as `double`, over `tt*0.001`, cast
-/// to `uint32_t`).
+/// Bits per second of `bytes` in `elapsed_ms`, cut to an integer: the byte count times
+/// 8 as a floating point number, over `elapsed_ms * 0.001`, cast to `u64` (KD-SV5:
+/// RTKLIB-EX keeps it in a 32-bit unsigned integer).
 fn rate(bytes: u64, elapsed_ms: u128) -> u64 {
     ((bytes * 8) as f64 / (elapsed_ms as f64 * 0.001)) as u64
 }
@@ -888,8 +870,7 @@ type SharedStatus = Arc<Mutex<StreamStatus>>;
 /// Blocks in the queue of an output or a log (KD-SV3). Start value, not tested.
 const QUEUE_BLOCKS: usize = 64;
 
-/// Size of the buffer for the bytes read back from an output (C `buff[1024]`,
-/// `src/streamsvr.c` line 495).
+/// Size of the buffer for the bytes read back from an output (RTKLIB-EX value).
 const READ_BACK_SIZE: usize = 1024;
 
 /// The message of a stream whose thread panicked.
@@ -1211,10 +1192,10 @@ impl Queue {
 /// Gives `bytes` to each queue when `stopped` is false. When `stopped` is true, gives
 /// nothing, adds byte length to every queue's `dropped`, and returns false. Raw
 /// output-return bytes use this path for logs and relay back. Forward input,
-/// including eligible command-phase reads, uses its per-output routing owner. C
-/// writes no input block that it reads after the stop (`src/streamsvr.c` line 507),
-/// but it writes the bytes that it reads back in that last pass (lines 527-539); the
-/// port does not (KD-SV4). Gives false when `stopped` is true.
+/// including eligible command-phase reads, uses its per-output routing owner.
+/// RTKLIB-EX writes no input block that it reads after the stop, but it writes the
+/// bytes that it reads back in that last pass; the port does not (KD-SV4). Gives false
+/// when `stopped` is true.
 fn hand_out<'a>(queues: impl IntoIterator<Item = &'a Queue>, bytes: &[u8], stopped: bool) -> bool {
     if stopped {
         for queue in queues {
@@ -1230,10 +1211,10 @@ fn hand_out<'a>(queues: impl IntoIterator<Item = &'a Queue>, bytes: &[u8], stopp
 }
 
 /// True when the input thread waits for room in the queue of an output: for a file or
-/// standard input (C opens both as a file, `src/stream.c` lines 608-610). Such an input
-/// loses nothing while it waits, and C writes each block to every output before it
-/// reads the next (`src/streamsvr.c` lines 507-519). Another kind is live: data that
-/// comes while its thread waits can be lost, so it never waits for an output.
+/// standard input (RTKLIB-EX opens both as a file). Such an input loses nothing while
+/// it waits, and RTKLIB-EX writes each block to every output before it reads the
+/// next. Another kind is live: data that comes while its thread waits can be lost, so
+/// it never waits for an output.
 fn waits_for_outputs(path: &StreamPath) -> bool {
     matches!(path, StreamPath::File(_) | StreamPath::Stdio)
 }
@@ -1403,8 +1384,7 @@ impl Worker {
         self.stop.is_set()
     }
 
-    /// True when the stream is open and not failed: state `Connected` or `Active` (C
-    /// `strstat(...)>=2`, `src/streamsvr.c` line 530).
+    /// True when the stream is open and not failed: state `Connected` or `Active`.
     fn connected(&self) -> bool {
         self.failed.is_none()
             && matches!(
@@ -1447,10 +1427,10 @@ impl Worker {
         self.publish();
     }
 
-    /// The write of 0 bytes before the threads start (KD-SV8; C `src/streamsvr.c` line
-    /// 705), for file and UDP client outputs. UDP uses its packet budget; expiry
-    /// loses zero payload bytes. A panic gives the state `Error` and the message
-    /// `thread panicked`, as in a thread.
+    /// The write of 0 bytes before the threads start (KD-SV8), for file and UDP
+    /// client outputs. UDP uses its packet budget; expiry loses zero payload bytes. A
+    /// panic gives the state `Error` and the message `thread panicked`, as in a
+    /// thread.
     fn start_write(&mut self) {
         if catch_unwind(AssertUnwindSafe(|| self.write(&[]))).is_err() {
             self.panicked();
@@ -1611,7 +1591,7 @@ fn write_out(worker: &mut Worker, queue: &Receiver<Work>) {
     }
 }
 
-/// Where the bytes read back from an output go (C `src/streamsvr.c` lines 527-539).
+/// Where the bytes read back from an output go.
 struct ReadBack {
     /// The log of the output.
     log: Option<Queue>,
@@ -1624,9 +1604,9 @@ struct ReadBack {
 /// already, at most [`QUEUE_BLOCKS`] in one pass; a block that is taken after the end
 /// of the write-out time of the stop is not written but counted as dropped (KD-SV4).
 /// For an output, one read back pass follows each write pass until the stop, also
-/// after a pass with no block (C `src/streamsvr.c` lines 507-539: every block is
-/// written before the read back). Waiting/refused SOURCE outputs get one nonwaiting
-/// progress read per cycle (KD-NS4 of [`crate::ntrip`]); stop disables this polling.
+/// after a pass with no block (RTKLIB-EX writes every block before the read back).
+/// Waiting/refused SOURCE outputs get one nonwaiting progress read per cycle (KD-NS4
+/// of [`crate::ntrip`]); stop disables this polling.
 fn sink_loop(worker: &mut Worker, queue: &Receiver<Work>, cycle: Duration, back: Option<ReadBack>) {
     let mut buffer = [0u8; READ_BACK_SIZE];
     while !worker.stop.draining() {
@@ -1670,12 +1650,11 @@ fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
     }
 }
 
-/// Input loop routes accepted positive blocks from ordinary reads to outputs and
-/// the raw input log (C `src/streamsvr.c:507-522`). It writes relay-back bytes
-/// (533-535), then waits for the rest of the cycle (553). Stop is checked after
-/// the read, as C does (507). Rejected blocks enter no queue. Raw outputs and the
-/// input log count rejected bytes in `dropped`. Converted outputs use
-/// `discarded_input_bytes` (KD-SV4). A check after routing prevents another read
+/// Input loop routes accepted positive blocks from ordinary reads to outputs and the
+/// raw input log. It writes relay-back bytes, then waits for the rest of the cycle.
+/// Stop is checked after the read, as RTKLIB-EX does. Rejected blocks enter no queue.
+/// Raw outputs and the input log count rejected bytes in `dropped`. Converted outputs
+/// use `discarded_input_bytes` (KD-SV4). A check after routing prevents another read
 /// when stop came during routing.
 fn input_loop(
     worker: &mut Worker,
@@ -1860,12 +1839,11 @@ impl StreamServer {
     ///    connects at its first read or write. A stream or a log that cannot open is an
     ///    error, and the streams opened before it are closed; a file of an output or log
     ///    opened before it, and its time tag file, is made or emptied already, and an
-    ///    old `.tag` file of such a file without `::T` is removed, as in C
-    ///    (`src/streamsvr.c` lines 691-695, `src/stream.c` lines 616-674).
+    ///    old `.tag` file of such a file without `::T` is removed, as in RTKLIB-EX.
     /// 4. Shared startup, also used by [`StreamServer::start_streams`]: first a write
-    ///    of 0 bytes to each file or UDP client output, then the waits
-    ///    of C: 100 ms after input, each output and once more (KD-SV8). UDP startup
-    ///    write may also wait its packet budget (KD-UDP3 of [`crate::udp`]).
+    ///    of 0 bytes to each file or UDP client output, then the waits of RTKLIB-EX:
+    ///    100 ms after input, each output and once more (KD-SV8). UDP startup write
+    ///    may also wait its packet budget (KD-UDP3 of [`crate::udp`]).
     ///
     /// # Errors
     ///

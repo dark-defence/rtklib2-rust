@@ -157,6 +157,11 @@ fn history_encoder() -> Rtcm3Encoder {
     encoder
 }
 
+/// This is known difference KD-RW9 of `rtklib2_formats::rtcm3::Rtcm3Encoder`: all 64
+/// cells keep their measurements; RTKLIB-EX skips cell 64. Expected values: the
+/// 63-cell frames of the stored runs for every field they hold ("MSM encoder reference
+/// runs" in `testdata/reference/commands.txt`); no stored result has 64 active cells,
+/// so the values of cell 64 follow the rule of rtklib2.
 #[test]
 fn sixty_four_active_cells_keep_all_measurements() {
     let epochs = rinex_epochs("reference/msm_cells64_history.rnx");
@@ -180,6 +185,9 @@ fn sixty_four_active_cells_keep_all_measurements() {
     }
 }
 
+/// KD-RW9: cell 64 keeps its metadata and its phase and lock history in the next epoch.
+/// Expected values as in the test above: the 63-cell frames of the stored runs, and the
+/// rule of rtklib2 for cell 64.
 #[test]
 fn cell_sixty_four_keeps_metadata_and_next_epoch_history() {
     let epochs = rinex_epochs("reference/msm_cells64_history.rnx");
@@ -211,6 +219,8 @@ fn cell_sixty_four_keeps_metadata_and_next_epoch_history() {
     }
 }
 
+/// KD-RW9: an MSM1 frame with 64 active cells updates the history that a later MSM7 frame
+/// uses. Expected values as in the test above.
 #[test]
 fn msm_one_cell_sixty_four_updates_later_msm_seven() {
     let epochs = rinex_epochs("reference/msm_cells64_history.rnx");
@@ -259,8 +269,8 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 
-/// Made-up field rules, C `src/rtcm3e.c:2051-2055,2093-2112`. Rough grid is 70 ms;
-/// P residual 100 m and phase residual 10 m are inside C bounds, away from zero.
+/// Made-up field rules, from the C MSM encoder. Rough grid is 70 ms; P residual 100 m
+/// and phase residual 10 m are inside C bounds, away from zero.
 fn rule_epoch() -> ObsEpoch {
     const RANGE_MS: f64 = 299_792.458;
     let rough = RANGE_MS * 70.0;
@@ -280,6 +290,10 @@ fn rule_epoch() -> ObsEpoch {
     }
 }
 
+/// Errors of the encoder interface for an epoch with a missing or invalid source
+/// slot. RTKLIB-EX has no source slots and reports a failed encoding by its return
+/// value, with no error kind; the typed errors are the rule of rtklib2 (no C
+/// value) for `Rtcm3Encoder::set_observations`.
 #[test]
 fn nonempty_epoch_without_source_slots_is_an_error() {
     let mut epoch = rule_epoch();
@@ -312,6 +326,10 @@ fn nonempty_epoch_without_source_slots_is_an_error() {
     );
 }
 
+/// The encoder built outside the crate, the empty epoch and the typed errors of the
+/// encoder interface. RTKLIB-EX reports a failed encoding by its return value, with no
+/// error kind; the typed errors are the rule of rtklib2 (no C value) for
+/// `Rtcm3Encoder`.
 #[test]
 fn external_construction_empty_epoch_and_typed_errors() {
     let mut encoder = Rtcm3Encoder::new();
@@ -385,11 +403,15 @@ fn positioning_choice_raw_records_and_final_claims_do_not_filter_input() {
     }
 }
 
+/// The refusals here (a sparse width above 64 in the low-level encode, more than 96
+/// source records in `encode_msm`) are the rule of rtklib2, with no label of a known
+/// difference: RTKLIB-EX gives no cell number above 64 and its caller stops at 96
+/// records, both with no message. The split cases equal RTKLIB-EX.
 #[test]
 fn epoch_split_keeps_cells_and_sync() {
     // Derived sparse 13-by-5 rectangle: 17 active cells. Source G01 last, so pieces
-    // have different masks. C splits by original code count, never active count
-    // (`src/streamsvr.c:242-272`). No receiver occurrence claim.
+    // have different masks. C splits by original code count, never active count. No
+    // receiver occurrence claim.
     let source = rinex_epochs("reference/msm_cells64_history.rnx").remove(0);
     let mut epoch = source.clone();
     epoch.satellites.truncate(13);
@@ -536,9 +558,10 @@ fn aliases_unmapped_codes_and_first_table_match_keep_c_split() {
 #[test]
 fn source_slots_keep_history() {
     // Made-up C rule: slot 0 starts with offset 0; extra slot 6 has explicit slip and
-    // phase residual 1000 m. C ROUND(1000/lambda_L2)*lambda_L2 is 1000.040823973607 m.
-    // Fine phase MSM7 is -292. Code replacement keeps that original slot offset;
-    // compact-index or code-keyed history gives a different phase.
+    // phase residual 1000 m. C round(1000 / lambda_L2) * lambda_L2 is
+    // 1000.040823973607 m. Fine phase MSM7 is -292. Code replacement keeps that
+    // original slot offset; compact-index or code-keyed history gives a different
+    // phase.
     let mut epoch = phase_offset_epoch();
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_observations(epoch.clone()).unwrap();
@@ -634,8 +657,8 @@ fn source_slots_keep_history() {
 }
 
 /// MV checks missing contributors and retained history. L2 offset is 4095 whole
-/// cycles, 1000.040823973607 m; phase unit is RANGE_MS times 2^-29 or 2^-31
-/// (`src/rtcm3e.c:2094-2108,2305-2347`). Signed missing fields have only sign bit set.
+/// cycles, 1000.040823973607 m; phase unit is RANGE_MS times 2^-29 or 2^-31. Signed
+/// missing fields have only sign bit set.
 fn phase_offset_epoch() -> ObsEpoch {
     let mut epoch = rule_epoch();
     let mut extra = epoch.satellites[0].signals[0].clone();
@@ -726,16 +749,22 @@ fn check_missing_phase_with_offset(kinds: &[u16]) {
     }
 }
 
+/// KD-RW11 of `rtklib2_formats::rtcm3::Rtcm3Encoder` for MSM2 to MSM5: a source slot with
+/// no usable carrier phase writes no fine phase. Expected values: by hand from the rule,
+/// made-up data; they follow the rule of rtklib2.
 #[test]
 fn missing_phase_with_offset_in_compact_msm() {
     check_missing_phase_with_offset(&[2, 3, 4, 5]);
 }
 
+/// KD-RW11 for MSM6 and MSM7. Expected values as in the test above.
 #[test]
 fn missing_phase_with_offset_in_extended_msm() {
     check_missing_phase_with_offset(&[6, 7]);
 }
 
+/// KD-RW11 for MSM1: the history still updates on a missing phase, so a later real phase
+/// resets the offset and the lock. Expected values follow the rule of rtklib2.
 #[test]
 fn missing_phase_in_msm_one_keeps_history_updates() {
     check_missing_phase_with_offset(&[1]);
@@ -760,6 +789,9 @@ fn missing_phase_in_msm_one_keeps_history_updates() {
     );
 }
 
+/// A measured carrier phase with a zero residual still subtracts the retained offset, and
+/// a zero final value still writes the invalid phase; both equal RTKLIB-EX. Only the
+/// missing-phase cases differ (KD-RW11).
 #[test]
 fn measured_zero_residual_keeps_retained_offset_and_final_zero_rule() {
     let mut epoch = phase_offset_epoch();
@@ -791,6 +823,9 @@ fn measured_zero_residual_keeps_retained_offset_and_final_zero_rule() {
     );
 }
 
+/// KD-RW11: a source slot with no phase, mapped to the same cell as a slot with a phase,
+/// does not replace the valid phase, in either source order. Expected values follow the
+/// rule of rtklib2.
 #[test]
 fn absent_alias_cannot_replace_valid_phase_contributor() {
     for missing_last in [true, false] {
@@ -829,6 +864,9 @@ fn absent_alias_cannot_replace_valid_phase_contributor() {
     }
 }
 
+/// KD-RW11: a source slot with no usable wavelength (GLONASS with no channel) contributes
+/// no fine phase, and the later real phase shows whether the offset was kept or reset.
+/// Expected values follow the rule of rtklib2.
 #[test]
 fn unavailable_carrier_keeps_missing_phase_and_reset_history() {
     for gap_slip in [false, true] {
@@ -887,8 +925,9 @@ fn c_float_boundaries_and_rough_zero_choose_later_slot() {
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_observations(epoch.clone()).unwrap();
     let actual = fields(&encoder.encode(1075, false).unwrap());
-    // C float D=-100000.125, rough=19029 (invalid 14-bit field), fine=3911.
-    // Without float conversion fine=3908. SNR float=31.5; floor(x+0.5)=32.
+    // C single-precision D=-100000.125, rough=19029 (invalid 14-bit field), fine=3911.
+    // Without the single-precision conversion fine=3908. SNR single-precision=31.5;
+    // floor(x+0.5)=32.
     assert_eq!(
         actual.satellites[&1][3],
         Some(-8192),
@@ -929,6 +968,11 @@ fn c_float_boundaries_and_rough_zero_choose_later_slot() {
     );
 }
 
+/// GLONASS channel table and fixed-carrier cases; the values equal RTKLIB-EX. The
+/// refusals of `Rtcm3Encoder::set_glonass_channel` (a satellite that is not GLONASS, a
+/// channel whose table offset overflows) are the rule of rtklib2: RTKLIB-EX has no
+/// such setter (its table holds the channel plus 8, filled by the decoder) and no
+/// refusal.
 #[test]
 fn glonass_ephemeris_table_unknown_and_fixed_carrier() {
     let mut epoch = rule_epoch();
@@ -1161,6 +1205,12 @@ fn ubx_msm_readback_matches_c_tokens_and_sourced_resolution() {
     }
 }
 
+/// Known difference KD-RW10 of `rtklib2_formats::rtcm3::Rtcm3Encoder` for the nonfinite
+/// observation values, which are missing; RTKLIB-EX casts them with an undefined result,
+/// so no C value exists. The error for a nonfinite epoch time, with no change of history,
+/// is a rule of rtklib2 with no label (RTKLIB-EX casts the time with an undefined result
+/// too). Expected values: by hand from the field widths, made-up data; they follow the
+/// rule of rtklib2.
 #[test]
 fn undefined_numeric_inputs_are_missing_without_history_or_output_leaks() {
     let mut epoch = rule_epoch();
@@ -1288,8 +1338,8 @@ fn original_msm_reencoding_has_named_field_differences() {
         }
         for (key, value) in &actual.cells {
             // C chooses nearest rough grid from first retained nonzero P, not original
-            // receiver rough field (`src/rtcm3e.c:2051-2053`). Any changed fine P must
-            // cancel rough-grid change exactly, in 2^-29 ms integer units.
+            // receiver rough field. Any changed fine P must cancel rough-grid change
+            // exactly, in 2^-29 ms integer units.
             let old = &original.cells[key];
             if value[0] != Some(-524288) && old[0] != Some(-524288) {
                 let a = &actual.satellites[&key.0];
@@ -1313,9 +1363,9 @@ fn original_msm_reencoding_has_named_field_differences() {
         compared += 1;
     }
     assert_eq!(compared, 1028, "MO all complete original MSM7 frames");
-    // Phase integer-cycle offsets and regenerated lock follow C history rules
-    // (`src/rtcm3e.c:2097-2112`). Header clock fields are reset (`2161-2165`).
-    // Rate fields cross C float D; this input has no changed rate integer.
+    // Phase integer-cycle offsets and regenerated lock follow C history rules. Header
+    // clock fields are reset. Rate fields cross C single-precision D; this input has
+    // no changed rate integer.
     let allowed = [
         "IODS",
         "reserved",
@@ -1342,8 +1392,9 @@ fn original_msm_reencoding_has_named_field_differences() {
 #[test]
 fn str1_caller_float_fields_equal_c() {
     // Same public source, final slots and C oracle. Keep caller's original RINEX f64
-    // D/SNR here: encoder owns cast to C float. Main RINEX adapter separately checks
-    // already-projected C obsd_t input. This gives real source values for float guard.
+    // D/SNR here: encoder owns cast to C single precision. Main RINEX adapter
+    // separately checks already-projected C observation input. This gives real source
+    // values for float guard.
     let mut epochs = rinex_epochs(STR1);
     let raw = rtklib2_formats::rinex::read_obs_file(common::testdata(STR1)).unwrap();
     let mut changed = 0;
@@ -1403,8 +1454,8 @@ fn str1_caller_float_fields_equal_c() {
 
 #[test]
 fn phase_offset_threshold_and_zero_residual_keep_c_rules() {
-    // C offset reset only above 1171 m (`src/rtcm3e.c:2099-2103`). Expected field
-    // integers from that rule and C P2_31 literal; no stored C claim for derivatives.
+    // C offset reset only above 1171 m. Expected field integers from that rule and the
+    // C literal for 2^-31; no stored C claim for derivatives.
     for (residual, expected) in [(1170.99999, 8388147), (1171.00001, -482)] {
         let mut epoch = rule_epoch();
         epoch.satellites[0].signals[0].phase =
@@ -1435,10 +1486,12 @@ fn phase_offset_threshold_and_zero_residual_keep_c_rules() {
     );
 }
 
+/// The error for a split that cannot be made is the rule of rtklib2, with no label of a
+/// known difference; RTKLIB-EX reports a failed encoding by its return value only.
 #[test]
 fn impossible_original_code_split_returns_no_partial_frames() {
     // Deliberate caller input: every known code in source slots, including unmapped
-    // codes. C caller refuses nsig > 64 (`src/streamsvr.c:247-252`).
+    // codes. C caller refuses more than 64 signals.
     let mut epoch = rule_epoch();
     let original = epoch.satellites[0].signals[0].clone();
     let codes: Vec<_> = ('1'..='9')

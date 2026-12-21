@@ -1,7 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The RTCM 3 encoder: the state of C `rtcm_t` for encoding and the dispatch of
-//! `encode_rtcm3`.
+//! The RTCM 3 encoder: its state and the dispatch of a message number to its encoder.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::eph::{
     EphemerisTables, FNAV_CODE, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
@@ -15,60 +17,56 @@ use crate::navmsg::bits::BitWriter;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris};
 use rtklib2_core::sat::{Satellite, System};
 
-/// Largest station id: the id has 12 bits (`setbitu(...,12,rtcm->staid)`,
-/// `src/rtcm3e.c:535`).
+/// Largest station id: the id has 12 bits.
 const MAX_STATION_ID: u16 = (1 << STATION_ID_BITS) - 1;
 
-/// The reason of the error of [`Rtcm3Encoder::set_station_id`].
+/// The reason of the error of [`Rtcm3Encoder::set_station_id`]. This text is of this
+/// crate.
 const REASON_STATION_ID: &str = "station id is above 4095";
 
-/// The reason of the error for a message number with no encoder: C `encode_rtcm3` gives 0
-/// (`src/rtcm3e.c:2704-2827`).
+/// The reason of the error for a message number with no encoder. This text is of this
+/// crate.
 const REASON_NUMBER: &str = "no encoder for this message number";
 
-/// The reason of the error of an ephemeris message with no record to write: C gives no frame
-/// when the last satellite is of another system or its table slot holds another satellite
-/// (`src/rtcm3e.c:826-828`, `897-899`).
+/// The reason of the error of an ephemeris message with no record to write: the last
+/// satellite is of another system or its table slot holds another satellite. This text is
+/// of this crate.
 pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite for this message";
 
-/// Encodes RTCM 3 messages. It holds the state that C keeps in one `rtcm_t` for encoding:
-/// the station id, the station data and the last ephemeris records. It writes a message
-/// as a [`Rtcm3Frame`].
+/// Encodes RTCM 3 messages. It holds one state for encoding: the station id, the station
+/// data and the last ephemeris records. It writes a message as a [`Rtcm3Frame`].
 ///
-/// A new encoder has the station id 0 and [`StationInfo::default`] (C `init_rtcm`,
-/// `src/rtcm.c:66-135`). The id of the encoder is the one that is written, as C
-/// writes `rtcm->staid` (`src/rtcm3e.c:535`); the field `station_id` of the station is not
-/// written. The fields `itrf`, `delta_type` and `delta` of the station are not written
-/// either.
+/// A new encoder has the station id 0 and [`StationInfo::default`]. The id of the encoder
+/// is the one that is written; the field `station_id` of the station is not written. The
+/// fields `itrf`, `delta_type` and `delta` of the station are not written either.
 ///
-/// Message 1230 writes the alignment flag, 3 reserved bits 0, the signal mask 15 and the four
-/// biases as `ROUND(bias / 0.02)` in 16 bits; a bias outside the field is written as -32768
-/// (`src/rtcm3e.c:2625-2641`).
+/// Message 1230 writes the alignment flag, 3 reserved bits 0, the signal mask 15 and the
+/// four biases as bias / 0.02, rounded half up, in 16 bits; a bias outside the field is
+/// written as -32768.
 ///
 /// Messages 1007, 1008 and 1033 write each text as a count and its bytes, up to the first 0
-/// byte and at most 31 (`src/rtcm3e.c:585`, `593-596`); a longer text is cut. The antenna
-/// setup id has 8 bits. Order in 1008: descriptor, setup id, serial number. Order in 1033:
-/// descriptor, setup id, antenna serial number, receiver type, version, serial number.
+/// byte and at most 31; a longer text is cut. The antenna setup id has 8 bits. Order in
+/// 1008: descriptor, setup id, serial number. Order in 1033: descriptor, setup id, antenna
+/// serial number, receiver type, version, serial number.
 ///
-/// Messages 1005 and 1006 write each coordinate as C does (`src/rtcm3e.c:96-102`, `541-546`):
-/// `p / 0.0001` is floored in 64-unit words, with no rounding, so a coordinate can come out
-/// one unit (0.0001 m) below the decimal value. The ITRF year is 0 and the indicators are
-/// GPS 1, GLONASS 1, Galileo 0, reference station 0 (`536-540`). Message 1006 adds the
-/// antenna height in units of 0.0001 m, rounded, when it is 0 to 6.5535 m, else 0
-/// (`558-563`).
+/// Messages 1005 and 1006 write each coordinate with `p / 0.0001` floored in 64-unit
+/// words, with no rounding, so a coordinate can come out one unit (0.0001 m) below the
+/// decimal value. The ITRF year is 0 and the indicators are GPS 1, GLONASS 1, Galileo 0,
+/// reference station 0. Message 1006 adds the antenna height in units of 0.0001 m,
+/// rounded, when it is 0 to 6.5535 m, else 0.
 ///
-/// Messages 1019 (GPS), 1020 (GLONASS), 1042 (BeiDou), 1044 (QZSS), 1045 (Galileo F/NAV) and
-/// 1046 (Galileo I/NAV) write the last record that
+/// Messages 1019 (GPS), 1020 (GLONASS), 1042 (BeiDou), 1044 (QZSS), 1045 (Galileo F/NAV)
+/// and 1046 (Galileo I/NAV) write the last record that
 /// [`set_ephemeris`](Rtcm3Encoder::set_ephemeris) or
-/// [`set_glonass_ephemeris`](Rtcm3Encoder::set_glonass_ephemeris) stored, as C writes
-/// `rtcm->nav.eph` and `rtcm->nav.geph` for `rtcm->ephsat`. They give [`Error::Rtcm3`] where C
-/// writes no frame: no record, or a satellite of another system.
+/// [`set_glonass_ephemeris`](Rtcm3Encoder::set_glonass_ephemeris) stored, for the satellite
+/// of the last stored record. They give [`Error::Rtcm3`] where RTKLIB-EX writes no frame:
+/// no record, or a satellite of another system.
 ///
-/// Legacy messages 1001 to 1004 encode GPS/SBAS; 1009 to 1012 encode GLONASS.
-/// They read exact source slots 0 and 1 and keep the first 31 eligible records in source
-/// order, without splitting (`src/rtcm3e.c:66,366-525,629-790`). Unknown GLONASS channels
-/// are skipped before count and history updates. Every kind updates both lock slots,
-/// including L1-only kinds; MSM phase offsets and IODS stay unchanged.
+/// Legacy messages 1001 to 1004 encode GPS/SBAS; 1009 to 1012 encode GLONASS. They read
+/// exact source slots 0 and 1 and keep the first 31 eligible records in source order,
+/// without splitting. Unknown GLONASS channels are skipped before count and history
+/// updates. Every kind updates both lock slots, including L1-only kinds; MSM phase offsets
+/// and IODS stay unchanged.
 ///
 /// MSM1 to MSM7 encode GPS, GLONASS, Galileo, QZSS and BeiDou observations. Call
 /// [`Self::set_observations`] with final source slots, then [`Self::encode`] for one
@@ -123,60 +121,57 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// # }
 /// ```
 ///
-/// Known differences from C:
+/// Known differences from RTKLIB-EX:
 ///
 /// - KD-RW1: [`set_station_id`](Rtcm3Encoder::set_station_id) gives [`Error::Rtcm3`] for an
-///   id above 4095. C writes the low 12 bits of `rtcm->staid` (`src/rtcm3e.c:535`).
-/// - KD-RW2: messages 1005 and 1006 give [`Error::Rtcm3`] when a coordinate is not finite or
-///   `coordinate / 0.0001` is outside the 38-bit field (below -2^37, or 2^37 and above). C
-///   converts `floor(value/64.0)` to `int` there, which is undefined (`src/rtcm3e.c:98`).
-/// - KD-RW3: a GLONASS code-phase bias that is NaN, infinite or so large that
-///   `floor(bias/0.02+0.5)` is outside `int` is written as -32768 (invalid). C `ROUND` of
-///   such a value is undefined (`src/rtcm3e.c:62`, `2628`), so the C value depends on
-///   compiler and CPU.
+///   id above 4095. RTKLIB-EX writes the low 12 bits of the id.
+/// - KD-RW2: messages 1005 and 1006 give [`Error::Rtcm3`] when a coordinate is not finite
+///   or `coordinate / 0.0001` is outside the 38-bit field (below -2^37, or 2^37 and above).
+///   RTKLIB-EX converts the 64-unit word value to a 32-bit integer there, which is
+///   undefined.
+/// - KD-RW3: a GLONASS code-phase bias that is NaN, infinite or so large that its rounded
+///   value is outside the 32-bit integer range is written as -32768 (invalid). RTKLIB-EX
+///   rounds such a value with an undefined cast, so its value depends on compiler and CPU.
 /// - KD-RW4: a new encoder has the GLONASS alignment flag off and the four biases 0
-///   ([`StationInfo::default`]). C `init_rtcm` sets neither (`src/rtcm.c:76-86`), so a 1230
-///   of C before any station data writes what the memory holds.
-/// - KD-RW5: no count per message number (`nmsg3`, `src/rtcm3e.c:2828-2832`). Of the C
-///   programs, `rnx2rtcm` prints it (`util/rnx2rtcm/rnx2rtcm.c:281-287`).
-/// - KD-RW6: a text is written as its UTF-8 bytes. Where `Rtcm3Decoder` read bytes that are not
-///   UTF-8, the text holds U+FFFD (KD-RC3 of `rtklib2_formats::rtcm3::StationInfo`): one mark
-///   for each bad sequence of 1 to 3 bytes. Each mark is written as the 3 bytes EF BF BD, so the
-///   bytes differ from C and the count can grow; a text that grows above 31 bytes loses its end.
-///   C writes the bytes as they were decoded (`src/rtcm3e.c:594-596`; 1008 and 1033 alike).
-/// - KD-RW7: an ephemeris value that is NaN or infinite, or whose rounded value does not fit
-///   the 32-bit integer of C (`int`, and `uint32_t` for `e` and the square root of `a`), gives
-///   [`Error::Rtcm3`] and no frame. C casts such a value (`ROUND` and `ROUND_U`,
-///   `src/rtcm3e.c:62-63`; `(int)floor` of `NT`, `912`); the result of that cast is
-///   undefined in C. A value that fits the integer but not its field is written as C writes
-///   it: the low bits of the field, and in a signed field the sign bit of the value
-///   (`setbits`, `src/rtkcmn.c:878-882`). A week or a GLONASS channel so near the `i32`
-///   limits that the `int` arithmetic of C overflows (undefined in C; `src/rtcm3e.c:900`,
-///   `1168`, `1238`) keeps the low bits of the exact result.
+///   ([`StationInfo::default`]). RTKLIB-EX sets neither, so its 1230 before any station
+///   data writes what the memory holds.
+/// - KD-RW5: no count per message number. Of the RTKLIB-EX programs, `rnx2rtcm` prints it.
+/// - KD-RW6: a text is written as its UTF-8 bytes. Where `Rtcm3Decoder` read bytes that are
+///   not UTF-8, the text holds U+FFFD (KD-RC3 of `rtklib2_formats::rtcm3::StationInfo`):
+///   one mark for each bad sequence of 1 to 3 bytes. Each mark is written as the 3 bytes EF
+///   BF BD, so the bytes differ from RTKLIB-EX and the count can grow; a text that grows
+///   above 31 bytes loses its end. RTKLIB-EX writes the bytes as they were decoded (1008
+///   and 1033 alike).
+/// - KD-RW7: an ephemeris value that is NaN or infinite, or whose rounded value does not
+///   fit the 32-bit integer of RTKLIB-EX (signed, and unsigned for `e` and the square root
+///   of `a`), gives [`Error::Rtcm3`] and no frame. RTKLIB-EX casts such a value; the
+///   result of that cast is undefined. A value that fits the integer but not its field is
+///   written as RTKLIB-EX writes it: the low bits of the field, and in a signed field the
+///   sign bit of the value. A week or a GLONASS channel so near the `i32` limits that the
+///   integer arithmetic of RTKLIB-EX overflows (undefined there) keeps the low bits of the
+///   exact result.
 /// - KD-RW8: message 1020 writes the bit `ln` (third string) from the bit 3 of the health
-///   `svh`, the bit where [`Rtcm3Decoder`](super::Rtcm3Decoder) puts it (`src/rtcm3.c:938`),
-///   so a decoded record is written back with its own `ln`. C writes `ln` from the bit 2
-///   (`src/rtcm3e.c:929-930`), the bit of `Cn_a`: a record with `Cn_a` 1 gives `ln` 1, and
-///   the `ln` of the record is lost.
+///   `svh`, the bit where [`Rtcm3Decoder`](super::Rtcm3Decoder) puts it, so a decoded
+///   record is written back with its own `ln`. RTKLIB-EX writes `ln` from the bit 2, the
+///   bit of `Cn_a`: a record with `Cn_a` 1 gives `ln` 1, and the `ln` of the record is
+///   lost.
 /// - KD-RW9: all valid active cells through 64 keep measurements, metadata and phase/lock
-///   history. C assigns one-based cell IDs (`src/rtcm3e.c:2024-2025`) but skips ID 64
-///   (`2089`): its values become invalid, metadata may be uninitialized, and later epochs
-///   miss its state update. Rust processes cell 64 with the same rules as cells 1–63.
-///   Rectangle width above 64 still requires split; sparse width 64 is distinct.
+///   history. RTKLIB-EX assigns one-based cell IDs but skips ID 64: its values become
+///   invalid, metadata may be uninitialized, and later epochs miss its state update. Rust
+///   processes cell 64 with the same rules as cells 1–63. Rectangle width above 64 still
+///   requires split; sparse width 64 is distinct.
 /// - KD-RW10: nonfinite observation values are missing. In MSM, a rounded value outside
-///   C `int` is missing too; C casts are undefined
-///   (`src/rtcm3e.c:62,2052-2055,2100,2389-2400`). Legacy casts outside C `int` give
-///   [`Error::Rtcm3`] with no frame or history change (`104-107,259-285,307-336`).
-///   In MSM, a phase-offset reset with zero wavelength keeps offset zero, resets lock and
-///   writes invalid fine phase; C divides zero by zero there (`2092,2099-2100`). GLONASS channel
+///   32-bit integer is missing too; the casts of RTKLIB-EX are undefined. Legacy casts
+///   outside the 32-bit integer give [`Error::Rtcm3`] with no frame or history change. In
+///   MSM, a phase-offset reset with zero wavelength keeps offset zero, resets lock and
+///   writes invalid fine phase; RTKLIB-EX divides zero by zero there. GLONASS channel
 ///   addition uses wide integers for defined low field bits, as KD-RW7 does.
-/// - KD-RW11: an MSM source slot with no usable carrier phase or wavelength contributes
-///   no fine phase. C subtracts retained offset from a zero residual even for missing
-///   phase (`src/rtcm3e.c:2094,2099-2108`, commit `62d4677`), which can write a phase
-///   without a source measurement. Other slots mapped to the same cell keep their valid
-///   contributions. Offset, slip, lock and half-cycle rules stay unchanged, including
-///   updates on missing input and MSM1. A measured zero residual still subtracts offset;
-///   a zero final value still writes invalid phase.
+/// - KD-RW11: an MSM source slot with no usable carrier phase or wavelength contributes no
+///   fine phase. RTKLIB-EX subtracts retained offset from a zero residual even for missing
+///   phase, which can write a phase without a source measurement. Other slots mapped to the
+///   same cell keep their valid contributions. Offset, slip, lock and half-cycle rules stay
+///   unchanged, including updates on missing input and MSM1. A measured zero residual still
+///   subtracts offset; a zero final value still writes invalid phase.
 /// - KD-RW12: a fine phase-range rate of MSM5 and MSM7 that rounds to +-16384 units of
 ///   0.0001 m/s is written as +-16383. RTKLIB-EX writes bits that read back as the invalid
 ///   mark, and the Doppler is lost. Error at most 0.0001 m/s. A rate above 1.6384 m/s in
@@ -197,25 +192,25 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   written bits are the mark. A result that fits the field is written as in RTKLIB-EX.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
-    /// C `rtcm->staid`: 0 to 4095.
+    /// The station id: 0 to 4095.
     pub(super) station_id: u16,
-    /// C `rtcm->sta`.
+    /// The station data.
     pub(super) station: StationInfo,
-    /// C `rtcm->nav.eph` and `rtcm->nav.geph`.
+    /// The last ephemeris of each satellite.
     pub(super) ephemerides: EphemerisTables,
-    /// C `rtcm->ephsat`: the satellite of the last stored ephemeris.
+    /// The satellite of the last stored ephemeris.
     pub(super) ephemeris_satellite: Option<Satellite>,
     /// Current observations and shared observation encoder state.
     pub(super) observations: super::obs_encode::ObservationEncoder,
 }
 
 impl Rtcm3Encoder {
-    /// Makes an encoder with station id 0 and an empty station (C `init_rtcm`).
+    /// Makes an encoder with station id 0 and an empty station.
     pub fn new() -> Rtcm3Encoder {
         Rtcm3Encoder::default()
     }
 
-    /// Sets the station id that the messages carry (C `rtcm->staid`).
+    /// Sets the station id that the messages carry.
     ///
     /// Gives [`Error::Rtcm3`] with number 0 when `id` is above 4095 (KD-RW1).
     pub fn set_station_id(&mut self, id: u16) -> Result<(), Error> {
@@ -234,7 +229,7 @@ impl Rtcm3Encoder {
         self.station_id
     }
 
-    /// Sets the station data (C `rtcm->sta`).
+    /// Sets the station data.
     pub fn set_station(&mut self, station: StationInfo) {
         self.station = station;
     }
@@ -244,16 +239,14 @@ impl Rtcm3Encoder {
         &self.station
     }
 
-    /// Stores a Kepler ephemeris and makes its satellite the one that the ephemeris messages
-    /// write (C `rtcm->nav.eph[sat-1]` and `rtcm->ephsat`, as `src/streamsvr.c:213-217`).
+    /// Stores a Kepler ephemeris and makes its satellite the one that the ephemeris
+    /// messages write.
     ///
-    /// A Galileo record whose `code` has the F/NAV bit (bit 1 or bit 8) goes to the table of
-    /// message 1045, any other to the table of message 1046 (C `set`,
-    /// `util/rnx2rtcm/rnx2rtcm.c:136`).
+    /// A Galileo record whose `code` has the F/NAV bit (bit 1 or bit 8) goes to the table
+    /// of message 1045, any other to the table of message 1046.
     ///
-    /// The record of the other Galileo message of that satellite stays, as the stream server
-    /// of C keeps it (`src/streamsvr.c:215`); C `rnx2rtcm` clears it
-    /// (`util/rnx2rtcm/rnx2rtcm.c:140-141`).
+    /// The record of the other Galileo message of that satellite stays, as the stream
+    /// server of RTKLIB-EX keeps it; the RTKLIB-EX program `rnx2rtcm` clears it.
     pub fn set_ephemeris(&mut self, ephemeris: Ephemeris) {
         let satellite = ephemeris.satellite;
         let fnav = satellite.system() == System::Galileo && ephemeris.code & FNAV_CODE != 0;
@@ -261,11 +254,11 @@ impl Rtcm3Encoder {
         self.ephemeris_satellite = Some(satellite);
     }
 
-    /// Stores a GLONASS ephemeris and makes its satellite the one that the ephemeris messages
-    /// write (C `rtcm->nav.geph[prn-1]` and `rtcm->ephsat`, as `src/streamsvr.c:209-211`).
+    /// Stores a GLONASS ephemeris and makes its satellite the one that the ephemeris
+    /// messages write.
     ///
-    /// A record of a satellite of another system is ignored and the encoder does not change,
-    /// as C skips it (`util/rnx2rtcm/rnx2rtcm.c:156`).
+    /// A record of a satellite of another system is ignored and the encoder does not
+    /// change, as the RTKLIB-EX program `rnx2rtcm` skips it.
     pub fn set_glonass_ephemeris(&mut self, ephemeris: GlonassEphemeris) {
         if ephemeris.satellite.system() != System::Glonass {
             return;
@@ -275,11 +268,10 @@ impl Rtcm3Encoder {
     }
 
     /// Encodes the message `number` from the state of the encoder and makes its frame
-    /// (C `encode_rtcm3` and `gen_rtcm3`, `src/rtcm.c:383-421`).
     ///
-    /// `sync` is the multiple message bit of observation messages (C `sync` of
-    /// `gen_rtcm3`): true means another requested observation message follows. Station
-    /// and ephemeris messages do not write it.
+    /// `sync` is the multiple message bit of observation messages: true means another
+    /// requested observation message follows. Station and ephemeris messages do not write
+    /// it.
     ///
     /// Gives [`Error::Rtcm3`] for a number with no encoder, for an ephemeris message with no
     /// record to write or with a value of KD-RW7, for a station position that messages 1005
@@ -293,8 +285,8 @@ impl Rtcm3Encoder {
         if super::msm_encode::message(number).is_some() {
             return self.encode_msm_single(number, sync);
         }
-        // C uses `sync` in the station and ephemeris encoders only for the trace
-        // (`src/rtcm3e.c:532`, `824`).
+        // The station and ephemeris encoders use `sync` only for a trace in RTKLIB-EX; here
+        // they ignore it.
         let mut writer = BitWriter::new();
         match number {
             TYPE_1005 => self.encode_1005(&mut writer)?,
@@ -320,15 +312,16 @@ impl Rtcm3Encoder {
     }
 }
 
-/// 2^63: `i64` values lie in `-2^63 <= x < 2^63`.
+/// 2^63: `i64` values lie in `-2^63 <= x < 2^63`. Own value of this crate, not from
+/// RTKLIB-EX.
 const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 
-/// C `floor(x)` followed by the cast to an integer, as `(int)floor(x)` does in `ROUND`
-/// (`src/rtcm3e.c:62`). `f64::floor` is not in `core`, so the cast, which cuts toward 0,
-/// is corrected for a negative value with a fraction. The result is exact.
+/// The floor of `x` as an integer. `f64::floor` is not in `core`, so the cast, which cuts
+/// toward 0, is corrected for a negative value with a fraction. The result is exact.
 ///
-/// Gives `None` for NaN and for a value outside the `i64` range, where the C cast is
-/// undefined.
+/// Gives `None` for NaN and for a value outside the `i64` range, where the cast of
+/// RTKLIB-EX is undefined (known differences KD-RW2, KD-RW3, KD-RW7 and KD-RW10 of the
+/// documentation of `Rtcm3Encoder`).
 pub(super) fn floor_i64(x: f64) -> Option<i64> {
     if !(-I64_LIMIT..I64_LIMIT).contains(&x) {
         return None;
@@ -337,16 +330,22 @@ pub(super) fn floor_i64(x: f64) -> Option<i64> {
     Some(if (cut as f64) > x { cut - 1 } else { cut })
 }
 
-/// C `ROUND(x)` before the cast to `int`: `floor(x+0.5)` (`src/rtcm3e.c:62`).
+/// The rounding of `x` before the cast to an integer: `floor(x + 0.5)`.
 pub(super) fn round_i64(x: f64) -> Option<i64> {
     floor_i64(x + 0.5)
 }
 
 #[cfg(test)]
 mod tests {
+    //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
+    //! another source.
+
     use super::*;
 
-    /// A new encoder has id 0 and the default station (C `init_rtcm`, `src/rtcm.c:66-135`).
+    /// A new encoder has id 0. Known difference KD-RW4 of the documentation of
+    /// `Rtcm3Encoder`: it has the default station (GLONASS flag off, biases 0), where
+    /// RTKLIB-EX sets neither; the id 0 is not part of the difference. Expected values
+    /// follow rtklib2's rule.
     #[test]
     fn new_encoder_has_the_default_state() {
         let encoder = Rtcm3Encoder::new();
@@ -354,7 +353,9 @@ mod tests {
         assert_eq!(*encoder.station(), StationInfo::default());
     }
 
-    /// KD-RW1: 4095 is the largest id (12 bits); 4096 is an error and keeps the old id.
+    /// Known difference KD-RW1 of the documentation of `Rtcm3Encoder`: 4095 is the largest
+    /// id (12 bits); 4096 is an error and keeps the old id, where RTKLIB-EX writes the low
+    /// 12 bits. Expected values follow rtklib2's rule.
     #[test]
     fn station_id_is_at_most_12_bits() {
         let mut encoder = Rtcm3Encoder::new();
@@ -372,7 +373,9 @@ mod tests {
         assert_eq!(encoder.station_id(), 0);
     }
 
-    /// Number 0 and 4073 have no encoder here (4073 is a stub in C, `src/rtcm3e.c:2646`).
+    /// Number 0 and 4073 have no encoder here. RTKLIB-EX gives no frame (its encoder
+    /// returns 0) for a number with no encoder, and 4073 is a stub there; this crate gives
+    /// `Error::Rtcm3`. Expected values follow rtklib2's rule.
     #[test]
     fn number_with_no_encoder_is_an_error() {
         let mut encoder = Rtcm3Encoder::new();
@@ -390,7 +393,10 @@ mod tests {
         }
     }
 
-    /// C `floor` then the integer cast, worked out by hand.
+    /// The floor and the integer cast, worked out by hand. NaN, infinity and 2^63 give
+    /// `None`, where the cast of RTKLIB-EX is undefined (known differences KD-RW2, KD-RW3,
+    /// KD-RW7 and KD-RW10 of the documentation of `Rtcm3Encoder`); expected values follow
+    /// the rule of rtklib2 for those cases.
     #[test]
     fn floor_is_exact_and_total() {
         for (x, floor) in [(2.5, 2), (-2.5, -3), (-0.0, 0), (-1e-300, -1), (3.0, 3)] {
@@ -403,7 +409,9 @@ mod tests {
         }
     }
 
-    /// C `ROUND` (`src/rtcm3e.c:62`): `floor(x+0.5)`, so halves go up.
+    /// The rounding `floor(x + 0.5)`: halves go up. NaN gives `None`, where the cast of
+    /// RTKLIB-EX is undefined (known differences KD-RW2, KD-RW3, KD-RW7 and KD-RW10 of
+    /// the documentation of `Rtcm3Encoder`); the expected value follows the rule of rtklib2.
     #[test]
     fn round_goes_up_on_halves() {
         assert_eq!(round_i64(2.5), Some(3));
@@ -411,7 +419,7 @@ mod tests {
         for (x, units) in [(0.5, 1), (-0.5, 0), (1.5, 2), (-1.5, -1), (-0.4, 0)] {
             assert_eq!(round_i64(x), Some(units), "{x}");
         }
-        // 0.49999999999999994 + 0.5 is exactly 1.0 in IEEE 754, so C gives 1.
+        // 0.49999999999999994 + 0.5 is exactly 1.0 in IEEE 754, so the result is 1.
         assert_eq!(round_i64(0.499_999_999_999_999_94), Some(1));
         assert_eq!(round_i64(f64::NAN), None);
     }

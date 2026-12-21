@@ -1,6 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The receiver options of the RTCM 3 decoder: C `rtcm->opt` (`src/rtcm.c:216-230`).
+//! The receiver options of the RTCM 3 decoder.
+//!
+//! The values of the constants of this module are RTKLIB-EX values, unless a doc says
+//! otherwise.
 
 use super::station::STATION_ID_BITS;
 use crate::Error;
@@ -8,52 +11,52 @@ use crate::error::{REASON_NOT_SUPPORTED, REASON_UNKNOWN_OPTION};
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::{Code, CodeOptions};
 
-/// The reason for a station id that is not a number from 0 to 4095.
+/// The reason for a station id that is not a number from 0 to 4095. This text is of this
+/// crate.
 const REASON_STATION: &str = "station id is not a number in 0 to 4095";
 
-/// The reason for a second `-STA=`.
+/// The reason for a second `-STA=`. This text is of this crate.
 const REASON_STATION_TWICE: &str = "station id given twice";
 
-/// The reason for a code option whose code the system has not.
+/// The reason for a code option whose code the system has not. This text is of this
+/// crate.
 const REASON_CODE: &str = "not a code of the system";
 
-/// The reason for a second code option of one band.
+/// The reason for a second code option of one band. This text is of this crate.
 const REASON_BAND_TWICE: &str = "band given twice";
 
 /// The highest station id: the id has `STATION_ID_BITS` bits in the RTCM 3 messages.
 const MAX_STATION_ID: i64 = (1 << STATION_ID_BITS) - 1;
 
-/// The options of the C decoder that C reads with `strstr` and `sscanf` in
-/// `src/rtcm3.c` and `getcodepri` (`src/rtkcmn.c:814-840`). `Default` gives the
-/// decoder of C with an empty option text.
+/// The options of the RTCM 3 decoder that RTKLIB-EX reads from the option text.
+/// `Default` gives the decoder with an empty option text.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rtcm3Options {
-    /// C `-EPHALL` (`src/rtcm3.c:875-877`, 953-956, 1218, 1291-1294, 1371-1373,
-    /// 1452-1454, 1524-1528): an ephemeris message gives a record also when it equals
-    /// the stored one, and replaces the stored one.
+    /// Option `-EPHALL`: an ephemeris message gives a record also when it equals the
+    /// stored one, and replaces the stored one.
     pub all_ephemerides: bool,
-    /// C `-GALINAV` (`src/rtcm3.c:1308`): message 1045 (F/NAV) gives no record and no
-    /// error, and the stored records stay.
+    /// Option `-GALINAV`: message 1045 (F/NAV) gives no record and no error, and the
+    /// stored records stay.
     pub galileo_inav_only: bool,
-    /// C `-GALFNAV` (`src/rtcm3.c:1387`): message 1046 (I/NAV) gives no record and no
-    /// error, and the stored records stay.
+    /// Option `-GALFNAV`: message 1046 (I/NAV) gives no record and no error, and the
+    /// stored records stay.
     pub galileo_fnav_only: bool,
-    /// C `-INVPRR` (`src/rtcm3.c:2582`, `2607`): the phase range rate of the MSM7
-    /// messages has the other sign. The MSM5 messages are not changed.
+    /// Option `-INVPRR`: the phase range rate of the MSM7 messages has the other sign.
+    /// The MSM5 messages are not changed.
     pub invert_phase_range_rate: bool,
-    /// C `-STA=<id>` (`src/rtcm3.c:283-285`): a message that has a station id (the
-    /// observation, station and 1230 messages) of another id is an error. The ephemeris
-    /// messages have no station id: the option does not change them.
+    /// Option `-STA=<id>`: a message that has a station id (the observation, station and
+    /// 1230 messages) of another id is an error. The ephemeris messages have no station
+    /// id: the option does not change them.
     pub station: Option<u16>,
-    /// C `-GLss`, `-RLss`, `-ELss`, `-JLss`, `-SLss`, `-CLss` and `-ILss`
-    /// (`src/rtkcmn.c:820-837`): the code of a band that takes the signal slot.
+    /// Options `-GLss`, `-RLss`, `-ELss`, `-JLss`, `-SLss`, `-CLss` and `-ILss`: the
+    /// code of a band that takes the signal slot.
     pub codes: CodeOptions,
 }
 
 impl Rtcm3Options {
-    /// Reads the option text of C, for example `-EPHALL -GL2X -STA=611`. The words are
-    /// separated by white space; an empty text gives the default options.
+    /// Reads the option text of RTKLIB-EX, for example `-EPHALL -GL2X -STA=611`. The
+    /// words are separated by white space; an empty text gives the default options.
     ///
     /// - `-EPHALL`, `-GALINAV`, `-GALFNAV`, `-INVPRR`: sets the flag of the same name;
     ///   a word may repeat.
@@ -66,16 +69,16 @@ impl Rtcm3Options {
     /// reads only in part is an error ([`Error::ReceiverOption`]) that names the word:
     /// an unknown word (also an option of another decoder, such as `-MULTICODE`), two
     /// options with no blank between them, `-STA=` with no number, with text after the
-    /// number or with a number outside 0 to 4095, a second `-STA=`, a code option with
-    /// a blank after `-GL`, with one character (`-GL1`), with a code that the system does
+    /// number or with a number outside 0 to 4095, a second `-STA=`, a code option with a
+    /// blank after `-GL`, with one character (`-GL1`), with a code that the system does
     /// not have, a second code option for one band (also with the same code), and
-    /// `-RT_INP` (KD-RC6 of `Rtcm3Decoder`). C finds each option with `strstr` or `sscanf`
-    /// anywhere in the text and ignores the rest (`src/rtcm3.c` 283, 875; `src/rtkcmn.c`
-    /// 834-837). C keeps the text in a buffer of 256 bytes (`src/rtklib.h:1003`, `1172`)
-    /// and copies it with no length check (`app/consapp/convbin/convbin.c:472`,
-    /// `src/convrnx.c:190`, `src/streamsvr.c:114`), so a text of 256 bytes or more has no
-    /// defined result in C; this function reads a text of any length. Every shorter text
-    /// that this function accepts gives the result of C.
+    /// `-RT_INP` (KD-RC6 of `Rtcm3Decoder`). RTKLIB-EX finds each option anywhere in the
+    /// text and ignores the rest. It keeps the text in a buffer of 256 bytes. `convbin`
+    /// copies the text as it is, so a text of 256 bytes or more has no defined result in
+    /// RTKLIB-EX. The stream server writes the prefix `-EPHALL ` (8 bytes) before the
+    /// text, so in `str2str` a text of 248 bytes or more has no defined result. This
+    /// function reads a text of any length. Every shorter text that this function
+    /// accepts gives the result of RTKLIB-EX.
     pub fn from_options(text: &str) -> Result<Rtcm3Options, Error> {
         let mut options = Rtcm3Options::default();
         for word in text.split_ascii_whitespace() {
@@ -119,7 +122,7 @@ impl Rtcm3Options {
 }
 
 /// The station id of the text after `-STA=`: an optional sign, then one or more ASCII
-/// digits (C `%d`), value 0 to 4095. `None` for any other text.
+/// digits, value 0 to 4095. `None` for any other text.
 fn parse_station(text: &str) -> Option<u16> {
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -131,9 +134,8 @@ fn parse_station(text: &str) -> Option<u16> {
         .filter(|id| i64::from(*id) <= MAX_STATION_ID)
 }
 
-/// Splits a code option word `-<X>L<cc>` into the system of the letter `X` and the
-/// text after `L`. C: the formats `-GL%2s` to `-IL%2s` of `getcodepri`
-/// (`src/rtkcmn.c:820-826`).
+/// Splits a code option word `-<X>L<cc>` into the system of the letter `X` and the text
+/// after `L`.
 fn code_option(word: &str) -> Option<(System, &str)> {
     let rest = word.strip_prefix('-')?;
     let mut chars = rest.chars();
@@ -155,9 +157,8 @@ fn code_option(word: &str) -> Option<(System, &str)> {
 mod tests {
     use super::*;
 
-    // Expected values: the option text rules of reference/RTKLIB-EX/src/rtcm3.c (283-285,
-    // 875, 1308, 1387, 2582) and src/rtkcmn.c:814-840, and the refusals of the known
-    // difference in the doc of `Rtcm3Options::from_options`.
+    // Expected values: the option text rules of RTKLIB-EX (source, read), and the
+    // refusals of the known difference in the doc of `Rtcm3Options::from_options`.
 
     fn chosen(list: &[(System, Code)]) -> CodeOptions {
         let mut codes = CodeOptions::default();
@@ -206,6 +207,15 @@ mod tests {
         assert_eq!(options.codes, expected);
     }
 
+    /// Known difference KD-RC7 of the documentation of `Rtcm3Options::from_options`:
+    /// each text of the table is refused with the word named, where RTKLIB-EX ignores
+    /// the word or reads it in part: an unknown word (`-MULTICODE`, `-ephall`, `-XL1C`),
+    /// two options with no blank (`-EPHALL-INVPRR`), `-STA=` with no number, with text
+    /// after the number or with a number outside 0 to 4095, a second `-STA=`, a code
+    /// option with a blank after `-GL`, with one character, with a code that the system
+    /// does not have, and a second code option for one band. The case `-RT_INP` is the
+    /// known difference KD-RC6 of the documentation of `Rtcm3Decoder` (the caller sets
+    /// the time). Expected values follow the rule of rtklib2.
     #[test]
     fn refused_words_are_named() {
         let cases = [

@@ -1,22 +1,21 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! One epoch of the RTK engine. C: `rtkpos` (`src/rtkpos.c:2346-2457`) and `relpos`
-//! (`src/rtkpos.c:1977-2234`), float solution only, forward run.
+//! One epoch of the RTK engine: float solution only, forward run.
 //!
-//! The functions here work on the private parts of [`Rtk`]. The order of the steps is the C
-//! order. The solution that C keeps in `rtk->sol` between the epochs is a private copy of
-//! the fields that the float engine writes ([`SolutionCopy`]): the single point position
-//! writes some of them, `relpos` writes the others, and a later epoch reads what an earlier
-//! one left (for example the start position of the single point position and the time
-//! difference `tt`).
+//! The functions here work on the private parts of [`Rtk`]. The order of the steps is the
+//! order of RTKLIB-EX. The solution that RTKLIB-EX keeps between the epochs is a private
+//! copy of the fields that the float engine writes ([`SolutionCopy`]): the single point
+//! position writes some of them, the relative positioning writes the others, and a later
+//! epoch reads what an earlier one left (for example the start position of the single point
+//! position and the time difference `tt`).
 //!
-//! The time interpolation of the base residuals (`intpres`, 2022-2024, module `interpolation`)
-//! is ported. The baseline length constraint (`constbl`) is a row of each pass of the double
+//! The time interpolation of the base residuals (module `interpolation`) is part of the
+//! engine. The baseline length constraint is a row of each pass of the double
 //! differences, and its post-fit test is in [`post_fit_test`].
 //!
-//! Not ported here: the static start (`src/rtkpos.c:2386-2394`) and the ambiguity resolution
-//! (2139-2191, the fields `nfix` and `fix` stay 0), the status output (`outsolstat`), the
-//! moving base and the single and PPP modes (`src/rtkpos.c:2397-2410` and `2417-2449`).
+//! Not part of this engine: the static start and the ambiguity resolution (the field
+//! `fix` of the tracks stays 0), the status output, the moving base and the single and PPP
+//! modes.
 
 use super::filter;
 use super::interpolation::{BaseInterpolation, interpolate_base};
@@ -42,69 +41,67 @@ use crate::time::Time;
 use alloc::vec::Vec;
 use core::array;
 
-/// The threshold of the post-fit residual test (`valpos`, called with 4.0). C:
-/// `src/rtkpos.c:2121`.
+/// The threshold of the post-fit residual test. RTKLIB-EX value.
 const POST_FIT_THRESHOLD: f64 = 4.0;
 /// The single point position is skipped when the variance of the first position state is
 /// not 0.0 and not above this value (a negative variance, or NaN, or between 0.0 and the
-/// value). C: `STD_PREC_VAR_THRESH`, `src/rtkpos.c:54`; the test is in 2373.
+/// value). RTKLIB-EX value.
 const STD_PREC_VAR_THRESH: f64 = 0.0;
-/// The least number of double differences of an iteration. C: `nv<4`, `src/rtkpos.c:2096`,
-/// where `nv` also counts the baseline length row (KD-RK12 of the module documentation of
-/// `rtklib2_core::rtk`).
+/// The least number of double differences of an iteration. The baseline length row does not
+/// count (KD-RK12 of the module documentation of `rtklib2_core::rtk`; RTKLIB-EX counts it).
+/// The least number is an RTKLIB-EX value.
 const MIN_DOUBLE_DIFFERENCES: usize = 4;
 /// The least number of satellites with a valid phase for a `Float` solution; below it the
-/// status is `Dgps`. C: `rtk->sol.ns<4`, `src/rtkpos.c:2135`.
+/// status is `Dgps`. RTKLIB-EX value.
 const MIN_VALID_SATELLITES: usize = 4;
-/// The index of the first velocity state: C `x[3..5]`, `src/rtkpos.c:2203`.
+/// The index of the first velocity state.
 const VELOCITY_STATE: usize = POSITION_STATES;
-/// The element `yz` of the position block: `P[1+2*nx]`, `src/rtkpos.c:2198`.
+/// The element `yz` of the position block.
 const POSITION_YZ: (usize, usize) = (1, 2);
-/// The element `yz` of the velocity block: `P[5+4*nx]`, `src/rtkpos.c:2207`.
+/// The element `yz` of the velocity block.
 const VELOCITY_YZ: (usize, usize) = (2, 1);
 
-/// Which code wrote `rr[3..5]` of the C solution last. C writes it in three places: `estpos`
-/// (zeros, `src/pntpos.c:450`), `estvel` (`src/pntpos.c:621`) and `relpos` (the filter
-/// velocity, `src/rtkpos.c:2203`).
+/// Which code wrote the velocity part of the solution last. It is written in three places:
+/// the single point position (zeros), the velocity estimate and the relative positioning
+/// (the filter velocity).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum VelocityWriter {
-    /// Nothing wrote it yet: C holds 0 from `rtkinit`; there is no velocity.
+    /// Nothing wrote it yet: it holds 0 from the start; there is no velocity.
     #[default]
     Nothing,
-    /// `estpos` wrote zeros: there is no velocity.
+    /// The single point position wrote zeros: there is no velocity.
     Zero,
-    /// `estvel` wrote this velocity.
+    /// The velocity estimate wrote this velocity.
     SinglePoint(Velocity),
-    /// `relpos` wrote the filter velocity and its covariance.
+    /// The relative positioning wrote the filter velocity and its covariance.
     Filter,
 }
 
-/// The fields of the C solution `rtk->sol` (`sol_t`, `src/rtklib.h:921-940`) that the float
-/// engine writes or reads. `None` for `time` is the C time 0 of `rtkinit`
-/// (`src/rtkpos.c:2241-2273`), and `None` for `status` is `SOLQ_NONE`. The covariances are
-/// `f64` (known difference K10 of `rtklib2_core::spp`); C stores `float`. The age is `f32` as in C
-/// (`src/rtklib.h:934`).
+/// The fields of the solution of the engine that the float engine writes or reads. `None` for
+/// `time` is the time 0 of the start, and `None` for `status` is no solution. The covariances
+/// are `f64` (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single
+/// precision. The age is `f32`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SolutionCopy {
-    /// C `time`.
+    /// The time.
     time: Option<Time>,
-    /// C `rr[0..5]`: the position and the velocity (ECEF).
+    /// The position and the velocity (ECEF).
     rr: [f64; 6],
-    /// C `qr`: the position covariance.
+    /// The position covariance.
     covariance: [[f64; 3]; 3],
-    /// C `qv`: the velocity covariance.
+    /// The velocity covariance.
     velocity_covariance: [[f64; 3]; 3],
-    /// Which code wrote `rr[3..5]` and `qv` last.
+    /// Which code wrote the velocity and its covariance last.
     writer: VelocityWriter,
-    /// C `dtr[0]`.
+    /// The receiver clock bias.
     clock_bias: f64,
-    /// C `dtr[1..5]`.
+    /// The clock offsets of the other systems.
     time_offsets: Vec<TimeOffset>,
-    /// C `ns`.
+    /// The number of satellites.
     ns: usize,
-    /// C `age`, a `float`.
+    /// The age of the solution (s), an `f32`.
     age: f32,
-    /// C `stat`.
+    /// The status.
     status: Option<SolutionStatus>,
     /// The satellite that RAIM left out in this epoch. `None` when RAIM did not run, when the
     /// single point position failed, and when it was skipped (a port-only field: C has no such
@@ -140,8 +137,8 @@ impl SolutionCopy {
             && self.age.is_finite()
     }
 
-    /// The solution that C prints: `Some` exactly when the status is not `SOLQ_NONE` (C
-    /// `outsols` writes nothing for it, `src/solution.c:1745`, `src/postpos.c:467-480`).
+    /// The solution of the epoch: `Some` exactly when there is a status (RTKLIB-EX prints a
+    /// line exactly then). The status is `None` only after a failed step.
     fn to_solution(&self) -> Option<Solution> {
         let status = self.status?;
         let time = self.time?;
@@ -171,11 +168,11 @@ impl SolutionCopy {
 }
 
 /// A copy of the epoch for the engine: the records of the systems of `systems` only, sorted
-/// by satellite, one record for each satellite. C: `procpos` drops the records of other
-/// systems (`src/postpos.c:457-460`) and `sortobs` sorts by time, receiver and satellite and
-/// drops a record that equals the one before in these three (`src/rtkcmn.c:3110-3136`).
-/// C `qsort` is not stable, so C keeps one of two records of a satellite without a fixed
-/// rule; the port keeps the first (the sort is stable).
+/// by satellite, one record for each satellite. RTKLIB-EX drops the records of other systems
+/// and sorts by time, receiver and satellite, and drops a record that equals the one before
+/// in these three. Its sort does not keep the order of equal records, so it keeps one of
+/// two records of a satellite without a fixed rule; the port keeps the first (known
+/// difference K19 of the module documentation of `rtklib2_formats::rinex::read_obs`).
 fn prepare(epoch: &ObsEpoch, systems: &[System]) -> ObsEpoch {
     let mut satellites: Vec<SatObs> = epoch
         .satellites
@@ -192,10 +189,9 @@ fn prepare(epoch: &ObsEpoch, systems: &[System]) -> ObsEpoch {
     }
 }
 
-/// The records of an epoch in the C slot layout (C `obsd_t`, `src/rtklib.h:588-603`). The
-/// decoder code comes from its source record, independently of pseudorange presence
-/// (`src/rcv/ublox.c:534-541`, `src/rtcm3.c:2248-2270`). RINEX/header and explicit best
-/// mode keep code-from-pseudorange semantics (`decode_obsdata`, `src/rinex.c:916-917`).
+/// The records of an epoch in the slot layout of RTKLIB-EX. The decoder code comes from its
+/// source record, independently of pseudorange presence. RINEX/header and explicit best mode
+/// keep code-from-pseudorange semantics.
 fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
     let selection = epoch.code_selection.as_ref();
     epoch
@@ -215,10 +211,9 @@ fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
         .collect()
 }
 
-/// The satellite states of the records of an epoch. C: `satposs`, `src/ephemeris.c:781`; the
-/// record of the ephemeris is chosen with `selection_time`, the time of the first rover
-/// observation (`src/ephemeris.c:818` and `825`), the transmission time comes from the first
-/// pseudorange of the record (797-804).
+/// The satellite states of the records of an epoch. The record of the ephemeris is chosen
+/// with `selection_time`, the time of the first rover observation, the transmission time
+/// comes from the first pseudorange of the record.
 pub(super) fn satellite_states(
     epoch: &ObsEpoch,
     selection_time: Time,
@@ -239,10 +234,10 @@ pub(super) fn satellite_states(
 
 // The record check reads every pseudorange slot below `MAX_FREQUENCIES`, and the transmission
 // pseudorange is one of the slots below `CodeSelection::FREQUENCY_INDEXES`, so the first must
-// not be smaller than the second (C has one `NFREQ` for both).
+// not be smaller than the second.
 const _: () = assert!(MAX_FREQUENCIES >= CodeSelection::FREQUENCY_INDEXES);
 
-/// One epoch. C: `rtkpos`, `src/rtkpos.c:2346-2457`. See [`Rtk::solve`] for the rules of the
+/// One epoch. See [`Rtk::solve`] for the rules of the
 /// result.
 pub(super) fn solve(
     rtk: &mut Rtk,
@@ -254,8 +249,7 @@ pub(super) fn solve(
     rtk.events.clear();
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
-    // `procpos` and `sortobs`; an epoch without records is skipped (known difference D15,
-    // `src/postpos.c:461`)
+    // an epoch without records is skipped (known difference D15)
     let rover = prepare(rover, &rtk.options.systems);
     if rover.satellites.is_empty() {
         return Err(Error::NoObservations);
@@ -294,7 +288,7 @@ fn engine_is_finite(rtk: &Rtk) -> bool {
         && rtk.tt.is_finite()
 }
 
-/// The steps of one epoch after the input test of [`solve`] (C `rtkpos` from line 2369).
+/// The steps of one epoch after the input test of [`solve`].
 fn solve_epoch(
     rtk: &mut Rtk,
     (rover, base): (&ObsEpoch, &ObsEpoch),
@@ -303,9 +297,9 @@ fn solve_epoch(
     base_position: &EcefPosition,
     nav: &Navigation,
 ) -> Result<Solution, Error> {
-    let previous = rtk.solution.time; // 2369
-    // 2373: the position is skipped when the variance of the first position state is neither
-    // 0.0 nor above the threshold (negative or NaN); the time is the observation time (2382).
+    let previous = rtk.solution.time;
+    // the position is skipped when the variance of the first position state is neither
+    // 0.0 nor above the threshold (negative or NaN); the time is the observation time.
     let variance = rtk.states.variance(StateKey::Position(0));
     let mut failure = if variance == 0.0 || variance > STD_PREC_VAR_THRESH {
         single_point(rtk, rover, base, &obs[..rover_count], nav)
@@ -317,21 +311,21 @@ fn solve_epoch(
     if let Some(error) = &failure {
         rtk.events.push(RtkEvent::PointPositionFailed {
             error: error.clone(),
-        }); // 2375
+        });
         if !rtk.options.dynamics {
-            return Err(error.clone()); // 2377-2380
+            return Err(error.clone());
         }
     }
     if let (Some(previous), Some(time)) = (previous, rtk.solution.time) {
-        rtk.tt = time - previous; // 2383
+        rtk.tt = time - previous;
     }
-    // The static start (2386-2394) is not ported. With `RtkMode::Static` the time update of
+    // The static start is not part of the engine. With `RtkMode::Static` the time update of
     // the position keeps the position (`update_position`).
     if !rtk.options.output_single {
-        rtk.solution.status = None; // 2402-2404
+        rtk.solution.status = None;
     }
     if base.satellites.is_empty() {
-        rtk.events.push(RtkEvent::NoBaseObservations); // 2413
+        rtk.events.push(RtkEvent::NoBaseObservations);
         failure = Some(Error::NoBaseObservations);
     } else {
         let result = relative_position(rtk, (rover, base), obs, rover_count, base_position, nav);
@@ -346,9 +340,9 @@ fn solve_epoch(
         }),
         "a held bias state has no track"
     );
-    // C prints a line exactly when the status is not `SOLQ_NONE` (`src/postpos.c:467-480`).
-    // The status is `None` only after a failed step: `relpos` sets it when it ends well, and
-    // the other paths that end without the call of `relpos` have an error.
+    // A solution is given exactly when there is a status; RTKLIB-EX prints a line exactly
+    // then. The status is `None` only after a failed step: `relative_position` sets it when
+    // it ends well, and the other paths that end without its call have an error.
     match (rtk.solution.to_solution(), failure) {
         (Some(solution), _) => Ok(solution),
         (None, Some(error)) => Err(error),
@@ -359,9 +353,8 @@ fn solve_epoch(
     }
 }
 
-/// The single point position of the rover (C `pntpos`, `src/rtkpos.c:2374`,
-/// `src/pntpos.c:646-715`), and the writes that C makes into `rtk->sol` and `rtk->ssat`.
-/// Gives the error of the position, `None` when it is valid.
+/// The single point position of the rover, and the writes into the solution and the satellite
+/// tracks. Gives the error of the position, `None` when it is valid.
 fn single_point(
     rtk: &mut Rtk,
     rover: &ObsEpoch,
@@ -378,10 +371,10 @@ fn single_point(
     } = rtk;
     let start = [solution.rr[0], solution.rr[1], solution.rr[2]];
     let result = spp.solve_for_rtk(start, rover, nav);
-    solution.status = None; // 657
-    solution.time = Some(result.time); // 663 and 441
+    solution.status = None;
+    solution.time = Some(result.time);
     if let Some(estimate) = &result.estimate {
-        // `estpos` at convergence, also when `valsol` rejects it (440-456)
+        // the position at convergence, also when the validation rejects it
         let [x, y, z] = estimate.position.into_array();
         solution.rr = [x, y, z, 0.0, 0.0, 0.0];
         solution.covariance = estimate.covariance;
@@ -394,10 +387,10 @@ fn single_point(
     let mut failure = None;
     match &result.result {
         Ok(single) => {
-            solution.status = Some(SolutionStatus::Single); // 459-460
+            solution.status = Some(SolutionStatus::Single);
             solution.raim_excluded = single.raim_excluded;
             if let Some(velocity) = single.velocity {
-                // `estvel`, 693-695
+                // the velocity estimate
                 solution.rr[VELOCITY_STATE..].copy_from_slice(&velocity.ecef);
                 solution.velocity_covariance = velocity.covariance;
                 solution.writer = VelocityWriter::SinglePoint(velocity);
@@ -413,38 +406,36 @@ fn single_point(
         track_for(tracks, sat.satellite, options);
     }
     for (_, track) in tracks.iter_mut() {
-        track.snr_rover[0] = 0.0; // 671-672
+        track.snr_rover[0] = 0.0;
         track.snr_base[0] = 0.0;
-        track.spp_valid = false; // 701-703
+        track.spp_valid = false;
         track.azel = None;
         track.code_residual[0] = None;
         track.phase_residual[0] = None;
     }
     for record in rover_records {
         let track = track_for(tracks, record.satellite, options);
-        track.snr_rover[0] = record.snr[0].unwrap_or(0.0); // 674-675
+        track.snr_rover[0] = record.snr[0].unwrap_or(0.0);
     }
     for record in &result.records {
         let track = track_for(tracks, record.satellite, options);
         if let Some((azimuth, elevation)) = record.azel {
-            track.azel = Some([azimuth, elevation]); // 706-707
+            track.azel = Some([azimuth, elevation]);
         }
         if record.used {
-            track.spp_valid = true; // 709
-            track.code_residual[0] = nonzero(record.residual); // 710
+            track.spp_valid = true;
+            track.code_residual[0] = nonzero(record.residual);
         }
     }
     failure
 }
 
-/// The 3 by 3 block of the covariance of the states `first` to `first + 2`, in the order of
-/// C `qr` and `qv`: the three variances, then the elements `xy`, `yz` and `zx`. `P(i, j)` is
-/// row `i`, column `j` (C `P[i+j*nx]`) and the matrix is not bit-symmetric, so each block
-/// names its elements. Position (`src/rtkpos.c:2195-2199`): `xy` is `P[1]` = `(1,0)`, `yz`
-/// is `P[1+2*nx]` = `(1,2)` (line 2198), `zx` is `P[2]` = `(2,0)`. Velocity (2204-2208):
-/// `xy` is `P[4+3*nx]` = `(4,3)`, `yz` is `P[5+4*nx]` = `(5,4)` (line 2207), `zx` is
-/// `P[5+3*nx]` = `(5,3)`. `yz` is the pair `(row, column)` in the block, `(1, 2)` for the
-/// position and `(2, 1)` for the velocity.
+/// The 3 by 3 block of the covariance of the states `first` to `first + 2`: the three
+/// variances, then the elements `xy`, `yz` and `zx`. `P(i, j)` is row `i`, column `j` and the
+/// matrix is not bit-symmetric, so each block names its elements. Position: `xy` is `(1,0)`,
+/// `yz` is `(1,2)`, `zx` is `(2,0)`. Velocity: `xy` is `(4,3)`, `yz` is `(5,4)`, `zx` is
+/// `(5,3)`. `yz` is the pair `(row, column)` in the block, `(1, 2)` for the position and
+/// `(2, 1)` for the velocity.
 fn covariance_block(states: &States, first: usize, yz: (usize, usize)) -> [[f64; 3]; 3] {
     let p = |a: usize, b: usize| {
         states.covariance(StateKey::Position(first + a), StateKey::Position(first + b))
@@ -453,16 +444,16 @@ fn covariance_block(states: &States, first: usize, yz: (usize, usize)) -> [[f64;
     [[p(0, 0), xy, zx], [xy, p(1, 1), yz], [zx, yz, p(2, 2)]]
 }
 
-/// The relative positioning of one epoch. C: `relpos`, `src/rtkpos.c:1977-2234`, float
-/// branch. Gives the error of the step that ended the epoch; the status of the solution is
-/// then not changed by the step (it stays as the single point position left it), except
-/// where C writes the float solution after a failed iteration (2192-2231).
+/// The relative positioning of one epoch, float branch. Gives the error of the step that
+/// ended the epoch; the status of the solution is then not changed by the step (it stays as
+/// the single point position left it), except where the float solution is written after a
+/// failed iteration.
 ///
-/// With [`RtkOptions::interpolate_base`] the residuals of the base change after their
-/// `zdres` and before the age test: see [`interpolate_base`] (C `intpres`, 2022-2024). The
-/// time difference `dt` is the value that `intpres` returns, else the plain difference of the
-/// two times (2025). It is the age of the solution (2030, with the test of 2031), and it is
-/// the time difference of the clock term of the variance (`varerr` of `ddres`, 1384-1391).
+/// With [`RtkOptions::interpolate_base`] the residuals of the base change after their zero
+/// differences and before the age test: see [`interpolate_base`]. The time difference `dt` is
+/// the value that the interpolation returns, else the plain difference of the two times. It
+/// is the age of the solution, and it is the time difference of the clock term of the
+/// variance of the double differences.
 fn relative_position(
     rtk: &mut Rtk,
     (rover, base): (&ObsEpoch, &ObsEpoch),
@@ -484,14 +475,14 @@ fn relative_position(
         ..
     } = rtk;
     let options: &RtkOptions = options;
-    let nf = state_frequencies(options); // C nf of relpos, 1986: NF(opt)
+    let nf = state_frequencies(options);
     let (rover_records, base_records) = obs.split_at(rover_count);
     for (_, track) in tracks.iter_mut() {
-        track.valid = [false; MAX_FREQUENCIES]; // 2003
-        track.snr_rover = [0.0; MAX_FREQUENCIES]; // 2004
-        track.snr_base = [0.0; MAX_FREQUENCIES]; // 2005
+        track.valid = [false; MAX_FREQUENCIES];
+        track.snr_rover = [0.0; MAX_FREQUENCIES];
+        track.snr_base = [0.0; MAX_FREQUENCIES];
     }
-    // 2009: both epochs select the ephemeris with the time of the first rover observation
+    // both epochs select the ephemeris with the time of the first rover observation
     let rover_states = satellite_states(rover, rover.time, nav);
     let base_states = satellite_states(base, rover.time, nav);
     let mut base_differences = match zero_difference(
@@ -504,12 +495,12 @@ fn relative_position(
     ) {
         Ok(differences) => differences,
         Err(error) => {
-            events.push(RtkEvent::BasePositionError); // 2016
+            events.push(RtkEvent::BasePositionError);
             return Err(error);
         }
     };
     let dt = if options.interpolate_base {
-        // 2022-2024: the base residuals change in place, before the age test and `selsat`
+        // the base residuals change in place, before the age test and the satellite selection
         interpolate_base(
             base_epochs,
             &BaseInterpolation {
@@ -523,12 +514,12 @@ fn relative_position(
             &mut base_differences,
         )
     } else {
-        rover.time - base.time // 2025
+        rover.time - base.time
     };
-    solution.age = dt as f32; // 2030
+    solution.age = dt as f32;
     if f64::from(solution.age).abs() > options.max_age {
         let age = f64::from(solution.age);
-        events.push(RtkEvent::AgeOfDifferential { age }); // 2032
+        events.push(RtkEvent::AgeOfDifferential { age });
         return Err(Error::AgeOfDifferential { age });
     }
     let pairs = common_satellites(
@@ -538,7 +529,7 @@ fn relative_position(
         options.elevation_mask,
     );
     if pairs.is_empty() {
-        events.push(RtkEvent::NoCommonSatellite); // 2039
+        events.push(RtkEvent::NoCommonSatellite);
         return Err(Error::NoCommonSatellites);
     }
     debug_assert!(
@@ -563,21 +554,20 @@ fn relative_position(
             options,
         },
         events,
-    ); // 2046
+    );
     for &(u, r) in &pairs {
         let track = track_for(tracks, rover_records[u].satellite, options);
         for f in 0..nf {
-            track.snr_rover[f] = rover_records[u].snr[f].unwrap_or(0.0); // 2052
-            track.snr_base[f] = base_records[r].snr[f].unwrap_or(0.0); // 2053
+            track.snr_rover[f] = rover_records[u].snr[f].unwrap_or(0.0);
+            track.snr_base[f] = base_records[r].snr[f].unwrap_or(0.0);
         }
     }
-    // C `rtk->sol.time`: `solve` sets it before this function in both branches (the single
-    // point position, `src/pntpos.c:441` and `663`, or the observation time,
-    // `src/rtkpos.c:2382`). The rover time is the fallback of an unset time; it cannot be
-    // reached.
+    // The solution time: `solve` sets it before this function in both branches (the single
+    // point position, or the observation time). The rover time is the fallback of an unset
+    // time; it cannot be reached.
     let solution_time = solution.time.unwrap_or(rover.time);
-    let mut xp = states.clone(); // 2057-2059
-    let mut stat = Some(SolutionStatus::Float); // 1985
+    let mut xp = states.clone();
+    let mut stat = Some(SolutionStatus::Float);
     let mut failure = None;
     for iteration in 0..options.iterations {
         let rover_differences = match zero_difference(
@@ -590,7 +580,7 @@ fn relative_position(
         ) {
             Ok(differences) => differences,
             Err(error) => {
-                events.push(RtkEvent::RoverPositionError); // 2080
+                events.push(RtkEvent::RoverPositionError);
                 failure = Some(error);
                 stat = None;
                 break;
@@ -623,7 +613,7 @@ fn relative_position(
             .len()
             .saturating_sub(usize::from(dd.baseline.is_some()));
         if count < MIN_DOUBLE_DIFFERENCES {
-            events.push(RtkEvent::TooFewDoubleDifferences { count }); // 2097
+            events.push(RtkEvent::TooFewDoubleDifferences { count });
             failure = Some(Error::TooFewDoubleDifferences { count });
             stat = None;
             break;
@@ -634,13 +624,13 @@ fn relative_position(
             &dd.satellite_variances,
         );
         if let Err(error) = filter::update(&mut xp, &dd.rows, &r) {
-            events.push(RtkEvent::FilterError); // 2107
+            events.push(RtkEvent::FilterError);
             failure = Some(error);
             stat = None;
             break;
         }
     }
-    // 2115: the zero differences again, with the updated position
+    // the zero differences again, with the updated position
     let post_fit = stat.and_then(|_| {
         zero_difference(
             Receiver::Rover,
@@ -670,80 +660,77 @@ fn relative_position(
             tracks,
             events,
             DoubleDifferencePass::PostFit,
-        ); // 2118
-        post_fit_test(&dd.trace, dd.baseline.as_ref(), events); // 2121
+        );
+        post_fit_test(&dd.trace, dd.baseline.as_ref(), events);
         trace.extend(dd.trace);
         baseline_residuals.extend(dd.baseline);
-        // `valpos` always gives 1, so the line 2137 (`stat=SOLQ_NONE`) can not be reached
-        *states = xp; // 2124-2125
-        solution.ns = 0; // 2128
+        // the post-fit test only adds events, so the status cannot become a failure here
+        *states = xp;
+        solution.ns = 0;
         for &(u, _) in &pairs {
             let track = track_for(tracks, rover_records[u].satellite, options);
             for f in 0..nf {
                 if !track.valid[f] {
-                    continue; // 2130
+                    continue;
                 }
-                track.outage[f] = 0; // 2131
+                track.outage[f] = 0;
                 if f == 0 {
-                    solution.ns += 1; // 2132
+                    solution.ns += 1;
                 }
             }
         }
         if solution.ns < MIN_VALID_SATELLITES {
-            stat = Some(SolutionStatus::Dgps); // 2135
+            stat = Some(SolutionStatus::Dgps);
         }
     }
-    // the float solution, also when `stat` is `None` (2192-2209)
-    solution.rr[..POSITION_STATES].copy_from_slice(&position(states)); // 2194
+    // the float solution, also when `stat` is `None`
+    solution.rr[..POSITION_STATES].copy_from_slice(&position(states));
     solution.covariance = covariance_block(states, 0, POSITION_YZ);
     if options.dynamics {
         for (i, out) in solution.rr[VELOCITY_STATE..].iter_mut().enumerate() {
-            *out = states.value(StateKey::Position(VELOCITY_STATE + i)); // 2203
+            *out = states.value(StateKey::Position(VELOCITY_STATE + i));
         }
         solution.velocity_covariance = covariance_block(states, VELOCITY_STATE, VELOCITY_YZ);
         solution.writer = VelocityWriter::Filter;
     }
-    // 2214-2218: save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
+    // save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
     save_phases(tracks, obs, options);
-    // 2219-2227
     for (_, track) in tracks.iter_mut() {
         for f in 0..nf {
             if track.slip[f] & LLI_SLIP != 0 {
-                track.slip_count[f] = track.slip_count[f].wrapping_add(1); // 2222
+                track.slip_count[f] = track.slip_count[f].wrapping_add(1);
             }
             if track.valid[f] && track.lock[f] < 0 {
-                track.lock[f] += 1; // 2224-2226, `nfix` is 0
+                track.lock[f] += 1; // with no fixed solution only a negative count grows
             }
         }
     }
     if let Some(stat) = stat {
-        solution.status = Some(stat); // 2231
+        solution.status = Some(stat);
     }
     failure.map_or(Ok(()), Err)
 }
 
-/// The post-fit residual test. C: `valpos`, `src/rtkpos.c:1948-1969`: for each row with
-/// `v*v > thres*thres * R[i+i*nv]`, the message "large residual". `R` on the diagonal is the
-/// variance of the first satellite plus the one of the second (`ddcov`, 1112). It always
-/// gives 1.
+/// The post-fit residual test: for each row whose squared residual is above the squared
+/// threshold times the variance, the message "large residual". The variance is the variance
+/// of the first satellite plus the one of the second. It never fails the epoch.
 ///
 /// The rows are the double differences of `trace` in order, then the baseline length row of
-/// `baseline` when there is one: it is the last row of C `v` (1431-1433). Its diagonal element
-/// is the variance of the reference (0.0) plus the variance of the row, and its event has no
-/// satellites, the kind [`ResidualKind::BaselineLength`] and the frequency 0 (C prints it as
-/// "sat= 0- 0 C1", 1960-1966).
+/// `baseline` when there is one: it is the last row. Its diagonal element is the variance of
+/// the reference (0.0) plus the variance of the row, and its event has no satellites, the
+/// kind [`ResidualKind::BaselineLength`] and the frequency 0.
 fn post_fit_test(
     trace: &[DoubleDifference],
     baseline: Option<&BaselineResidual>,
     events: &mut Vec<RtkEvent>,
 ) {
-    let fact = POST_FIT_THRESHOLD * POST_FIT_THRESHOLD; // 1951
+    let fact = POST_FIT_THRESHOLD * POST_FIT_THRESHOLD;
     for row in trace {
         let variance = row.reference_variance + row.satellite_variance;
         if row.residual * row.residual <= fact * variance {
-            continue; // 1959
+            continue;
         }
-        // `SQRT` of `src/rtkpos.c:61` is `<=0.0`; `sqrt_or_zero` is `<0.0` (`src/rtkcmn.c:3640`).
+        // The root of RTKLIB-EX tests `<=0.0`; `sqrt_or_zero` tests `<0.0`.
         // They differ only for -0.0 (sqrt gives -0.0, not 0.0). The variance is a sum of two
         // values of `measurement_variance`: squares times non-negative factors, so it is
         // never -0.0. A negative value and NaN give 0.0 in both rules.
@@ -753,14 +740,15 @@ fn post_fit_test(
             kind: row.kind,
             frequency: row.frequency,
             residual: row.residual,
-            sigma: sqrt_or_zero(variance), // 1965-1966
+            sigma: sqrt_or_zero(variance),
         });
     }
     if let Some(row) = baseline {
-        // `Ri` 0.0 (1150) and `Rj` the square of the sigma (1151): never -0.0, as above
-        let variance = BASELINE_REFERENCE_VARIANCE + row.variance; // 1112
+        // the reference variance is 0.0 and the row variance the square of the sigma: never
+        // -0.0, as above
+        let variance = BASELINE_REFERENCE_VARIANCE + row.variance;
         if row.residual * row.residual <= fact * variance {
-            return; // 1959, false for NaN
+            return; // false for NaN
         }
         events.push(RtkEvent::LargeResidual {
             reference: None,
@@ -768,7 +756,7 @@ fn post_fit_test(
             kind: ResidualKind::BaselineLength,
             frequency: 0,
             residual: row.residual,
-            sigma: sqrt_or_zero(variance), // 1965-1966
+            sigma: sqrt_or_zero(variance),
         });
     }
 }
@@ -778,6 +766,9 @@ mod tests {
     use super::*;
     use crate::obs::SignalObs;
     use crate::signal::Code;
+
+    // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
+    // exact binary numbers; a test of a known difference takes the rule of its label.
 
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()
@@ -825,9 +816,13 @@ mod tests {
         Navigation::new(Vec::new(), None)
     }
 
-    /// `procpos` drops the records of other systems (`src/postpos.c:457-460`), `sortobs`
-    /// sorts by satellite and drops the second of two records of a satellite (3118-3128).
-    /// The records of the epoch: G07, E05, G03 (twice, with different pseudoranges).
+    /// The engine drops the records of other systems and sorts by satellite and drops the
+    /// second of two records of a satellite. The records of the epoch: G07, E05, G03 (twice,
+    /// with different pseudoranges).
+    ///
+    /// Source: the documentation of `Rtk` in `rtklib2_core::rtk` for the pair (RTKLIB-EX
+    /// keeps one of the two records without a fixed rule; the engine keeps the first); the
+    /// rest follows the RTKLIB-EX rule.
     #[test]
     fn prepare_drops_other_systems_sorts_and_keeps_the_first_of_a_pair() {
         let epoch = epoch(
@@ -855,9 +850,12 @@ mod tests {
         assert_eq!(prepared.time, epoch.time);
     }
 
-    /// 461 (`procpos`): an epoch without a record of the systems is skipped. The rover epoch
+    /// An epoch without a record of the systems is skipped. The rover epoch
     /// has only a Galileo record and the systems are GPS: `Err(NoObservations)`, no event.
     /// A call before it left events: they are cleared (the clear is step 1).
+    ///
+    /// Source: known difference D15 of the documentation of `Rtk::solve` in
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_rover_epoch_without_records_of_the_systems_gives_no_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -885,6 +883,9 @@ mod tests {
 
     /// Known difference D15: a rover epoch with no record at all gives
     /// `Err(NoObservations)` and no event.
+    ///
+    /// Source: known difference D15 of the documentation of `solve` in `rtklib2_core::rtk`;
+    /// the expected values follow the rule of rtklib2.
     #[test]
     fn a_rover_epoch_without_any_record_gives_no_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -894,9 +895,9 @@ mod tests {
         assert!(rtk.events().is_empty());
     }
 
-    /// 2373-2380 and 2412-2416: with dynamics a failed single point position does not end the
-    /// call; a base epoch with no record of the systems gives the event and the error of
-    /// `nr==0`. The events are in the C order: "point pos error", then "no base station
+    /// With dynamics a failed single point position does not end the call; a base epoch with
+    /// no record of the systems gives the event and the error of an empty base epoch. The
+    /// events are in the order of RTKLIB-EX: "point pos error", then "no base station
     /// observation data for rtk".
     #[test]
     fn an_empty_base_epoch_gives_no_base_observations() {
@@ -911,11 +912,11 @@ mod tests {
         assert_eq!(events[1], RtkEvent::NoBaseObservations);
     }
 
-    /// `src/rtkpos.c:2194-2208`: each off-diagonal element of the position and velocity blocks
-    /// is read from the row and column of C (`P[i+j*nx]` is row i, column j). The matrix has
-    /// `P(i, j) = 100 + 10 * i + j`, so `P(i, j) != P(j, i)`. Expected values from the C index
-    /// rule, written by hand: position `xy` = P(1,0) = 110, `yz` = P(1,2) = 112, `zx` = P(2,0)
-    /// = 120; velocity `xy` = P(4,3) = 143, `yz` = P(5,4) = 154, `zx` = P(5,3) = 153.
+    /// Each off-diagonal element of the position and velocity blocks is read from the row and
+    /// column (`P[i+j*nx]` is row i, column j). The matrix has `P(i, j) = 100 + 10 * i + j`,
+    /// so `P(i, j) != P(j, i)`. Expected values from the index rule of RTKLIB-EX (source
+    /// read), written by hand: position `xy` = P(1,0) = 110, `yz` = P(1,2) = 112, `zx` =
+    /// P(2,0) = 120; velocity `xy` = P(4,3) = 143, `yz` = P(5,4) = 154, `zx` = P(5,3) = 153.
     #[test]
     fn the_covariance_blocks_read_the_elements_of_c() {
         let mut states = States::new();
@@ -947,8 +948,11 @@ mod tests {
         );
     }
 
-    /// The skip of the single point position (2373-2382) leaves no RAIM exclusion of an earlier
+    /// The skip of the single point position leaves no RAIM exclusion of an earlier
     /// epoch in the result: `raim_excluded` is `None`, as after a failed single point position.
+    ///
+    /// Source: the documentation of `Rtk::solve` in `rtklib2_core::rtk` (`raim_excluded` is
+    /// `None` when the single point position was skipped); RTKLIB-EX has no such field.
     #[test]
     fn a_skipped_single_point_position_clears_the_raim_exclusion() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -961,11 +965,13 @@ mod tests {
         assert_eq!(rtk.solution.raim_excluded, None);
     }
 
-    /// 2373 and 2382: the single point position is skipped when the variance of position
-    /// state 0 is negative; then there is no `PointPositionFailed` event and the solution
-    /// time is the rover time. The input is that of the test of the empty base epoch (with
-    /// "always" the event would be there). The NaN case of line 2373 cannot be held after a
-    /// call (known difference D20): see the test of the end check.
+    /// The single point position is skipped when the variance of position state 0 is
+    /// negative; then there is no `PointPositionFailed` event and the solution time is the
+    /// rover time. The input is that of the test of the empty base epoch (with "always" the
+    /// event would be there). The NaN case of the skip test cannot be held after a call (known
+    /// difference D20): see the test of the end check.
+    ///
+    /// Source: the RTKLIB-EX rule (source read).
     #[test]
     fn a_negative_position_variance_skips_the_single_point_position() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -978,7 +984,7 @@ mod tests {
         assert_eq!(rtk.solution.time, Some(rover.time));
     }
 
-    /// 2377-2380: without dynamics a failed single point position ends the call with its
+    /// Without dynamics a failed single point position ends the call with its
     /// error, before the test of the base records.
     #[test]
     fn without_dynamics_a_failed_single_point_position_ends_the_call() {
@@ -998,7 +1004,7 @@ mod tests {
         ));
     }
 
-    /// 2030-2031: C stores the age in a `float` and tests the stored value. The base epoch is
+    /// The age is stored as an `f32` and the stored value is tested. The base epoch is
     /// 0.005 s before the rover epoch; `max_age` is the `f64` value of the `f32` 0.005. The
     /// `f32` age equals it, so there is no age event (the call goes on and ends with "no
     /// common satellite"); the `f64` time difference is above it (the test asserts that, so
@@ -1042,8 +1048,12 @@ mod tests {
         assert_eq!(age, f64::from(0.005_f32));
     }
 
-    /// C 2377-2380: without dynamics a failed point position returns before `relpos`, so
+    /// Without dynamics a failed point position returns before the relative positioning, so
     /// the base epochs stay empty.
+    ///
+    /// Source: known difference KD-RK1 of the module documentation of `rtklib2_core::rtk` (a
+    /// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+    /// rule.
     #[test]
     fn a_skipped_relative_step_does_not_move_the_base_epochs() {
         let options = RtkOptions {
@@ -1060,9 +1070,12 @@ mod tests {
         assert!(rtk.base_epochs.previous.is_none());
     }
 
-    /// C 2412-2416 and 2014-2020: a call that ends before the interpolation (an empty base
-    /// epoch; a base position that gives no zero differences) keeps the base epochs as they
-    /// were: none, here.
+    /// A call that ends before the interpolation (an empty base epoch; a base position that
+    /// gives no zero differences) keeps the base epochs as they were: none, here.
+    ///
+    /// Source: known difference KD-RK1 of the module documentation of `rtklib2_core::rtk` (a
+    /// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+    /// rule.
     #[test]
     fn a_call_that_ends_before_the_interpolation_does_not_move_the_base_epochs() {
         let options = RtkOptions {
@@ -1087,14 +1100,18 @@ mod tests {
         assert!(rtk.base_epochs.previous.is_none());
     }
 
-    /// C 2022-2025 with `misc-timeinterp` off and on. One satellite, an empty navigation, a
-    /// valid base position, `max_age` 15. Call 1: rover at 0 s, base at +20 s, so `tt` is -20
-    /// (1453 or 2025) and the age test fails (2031-2032) in both modes. With the option the
-    /// first call saves the base epoch (1457-1461); without it nothing is saved. Call 2: rover
-    /// at +30 s, base at +50 s. Off: `dt` is -20 again (2025) and nothing is saved. On: `tt` is
-    /// -20, `ttb` is 10 (1466), 10 is not above 30 and not equal to -20 (1468), the result is
-    /// 10 (1502) and it is not above 15, so the call goes on to the common satellites and ends
-    /// with no common satellite (2039); the age of the solution is 10.
+    /// The base interpolation with `interpolate_base` off and on. One satellite, an empty
+    /// navigation, a valid base position, `max_age` 15. Call 1: rover at 0 s, base at +20 s,
+    /// so `tt` is -20 and the age test fails in both modes. With the option the
+    /// first call saves the base epoch; without it nothing is saved. Call 2: rover
+    /// at +30 s, base at +50 s. Off: `dt` is -20 again and nothing is saved. On: `tt` is
+    /// -20, `ttb` is 10, 10 is not above 30 and not equal to -20, the result is
+    /// 10 and it is not above 15, so the call goes on to the common satellites and ends
+    /// with no common satellite; the age of the solution is 10.
+    ///
+    /// Source: known difference KD-RK1 of the module documentation of `rtklib2_core::rtk` (a
+    /// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+    /// rule.
     #[test]
     fn the_option_decides_whether_the_base_epoch_is_kept_and_used() {
         for interpolate_base in [false, true] {
@@ -1158,11 +1175,11 @@ mod tests {
         }
     }
 
-    /// C 1958-1966: the baseline row is the last row of `v`. `R` on its diagonal is 0.0 + 0.25.
+    /// The baseline row is the last row of `v`. `R` on its diagonal is 0.0 + 0.25.
     /// With `v` 2.5: 6.25 > 16 * 0.25 = 4, so the event comes, after the event of the double
     /// difference (residual 3.0, variances 0.25 and 0.0: 9 > 4), with no satellites, the kind
     /// `BaselineLength`, the frequency 0 and `sigma` 0.5. With `v` 2.0: 4 == 4, no event (the
-    /// strict test of 1959); a negative residual of the same size is the same.
+    /// strict test); a negative residual of the same size is the same.
     #[test]
     fn the_baseline_row_is_the_last_row_of_the_post_fit_test() {
         let trace = [dd_row(3.0, 0.25, 0.0)];
@@ -1199,8 +1216,8 @@ mod tests {
         assert!(events.is_empty());
     }
 
-    /// C 1959 with NaN: `v*v<=fact*R` is false for a NaN residual or a NaN variance, so the
-    /// event comes, with `sigma` 0.0 for a NaN variance (`SQRT`, `src/rtkpos.c:61`). No panic.
+    /// With NaN: the test `residual^2 <= fact * variance` is false for a NaN residual or a
+    /// NaN variance, so the event comes, with `sigma` 0.0 for a NaN variance. No panic.
     #[test]
     fn a_nan_baseline_row_gives_the_event_as_c_does() {
         let mut events = Vec::new();
@@ -1248,6 +1265,9 @@ mod tests {
 
     /// Known difference D20: a value that is not finite in a record of the systems, or in the
     /// base position, is refused before any step, and the engine stays as it was.
+    ///
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_value_that_is_not_finite_is_refused_before_any_step() {
         type Change = fn(&mut ObsEpoch, &mut ObsEpoch, &mut [f64; 3]);
@@ -1281,7 +1301,10 @@ mod tests {
     }
 
     /// A value that is not finite in a record of a system that is not in the options is not
-    /// read: `procpos` drops that record first (`src/postpos.c:457-460`).
+    /// read: the engine drops that record first.
+    ///
+    /// Source: known difference D20 of the module documentation of `rtklib2_core::rtk` (a value
+    /// that it does not refuse); the expected values follow the RTKLIB-EX rule.
     #[test]
     fn a_value_of_a_system_that_is_not_used_is_not_read() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1306,7 +1329,7 @@ mod tests {
 
     /// E05 with the values of `full_record`, the L1C pseudorange `l1c` in place of its own,
     /// and an L8Q signal with only the pseudorange `l8q`. 8Q is Galileo band 8, frequency
-    /// index 4, which no record slot holds (C `NFREQ` is 4 in the reference build).
+    /// index 4, which no record slot holds (the reference build has 4 frequency slots).
     fn e05_with_band_8(l1c: Option<f64>, l8q: f64) -> SatObs {
         let mut obs = full_record(sat(System::Galileo, 5));
         obs.signals[0].pseudorange = l1c;
@@ -1322,11 +1345,14 @@ mod tests {
         obs
     }
 
-    /// C `satposs` reads only the slots below `NFREQ` (`src/ephemeris.c:797`), so the 8Q
+    /// The satellite states read only the slots below the slot count, so the 8Q
     /// pseudorange of E05 (frequency index 4), which no record slot holds, is never read:
     /// with no L1C pseudorange E05 has no satellite state, and a value that is not finite
     /// there is not refused, in the rover or in the base (with the interpolation of the base,
     /// whose kept base epochs keep it).
+    ///
+    /// Source: known difference D20 of the module documentation of `rtklib2_core::rtk` (a value
+    /// that it does not refuse); the expected values follow the RTKLIB-EX rule.
     #[test]
     fn a_pseudorange_of_frequency_index_4_is_not_read() {
         let options = RtkOptions {
@@ -1348,6 +1374,9 @@ mod tests {
 
     /// A pseudorange that no step reads is not checked: E05 has an L1C pseudorange, so its
     /// transmission time takes that one, and its 8Q pseudorange of NaN is not read.
+    ///
+    /// Source: known difference D20 of the module documentation of `rtklib2_core::rtk` (a value
+    /// that it does not refuse); the expected values follow the RTKLIB-EX rule.
     #[test]
     fn a_pseudorange_that_no_step_reads_is_not_refused() {
         let mut rtk = Rtk::new(gps_and_galileo()).unwrap();
@@ -1364,8 +1393,11 @@ mod tests {
     }
 
     /// Known difference D20, end check: a state that is NaN at the end of the call gives
-    /// `NotFinite`, and the engine is as before the call (without the refusal, line 2382
-    /// would set the solution time).
+    /// `NotFinite`, and the engine is as before the call (without the refusal, the
+    /// solution time would be set).
+    ///
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_call_that_ends_with_a_value_that_is_not_finite_is_refused() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1379,6 +1411,9 @@ mod tests {
     }
 
     /// Known difference D20: the check of the solution copy reads every value.
+    ///
+    /// Source: known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn the_solution_copy_check_reads_every_value() {
         let good = SolutionCopy::default();
@@ -1433,8 +1468,9 @@ mod tests {
         }
     }
 
-    // Source-derived: UBX/RTCM write code independently of P; RTK reads that code for
-    // phase frequency (ublox.c:534-541, rtcm3.c:2248-2270, rtkpos.c:990-1000).
+    // Source: RTKLIB-EX (source read): its UBX and RTCM 3 decoders set the code of a slot
+    // also when the slot has no pseudorange, and its RTK engine takes the phase frequency
+    // from that code.
     #[test]
     fn decoder_record_keeps_phase_only_code_and_blank_phase_lli() {
         let mut epoch = epoch(start(), alloc::vec![record(sat(System::Gps, 5), 21.0e6)]);

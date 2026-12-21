@@ -2,74 +2,62 @@
 
 //! UBX-RXM-RAW of u-blox 6 receivers: the raw measurements of one epoch.
 //!
-//! The message is not in UBX-22008968 R01. The layout is the one that C reads
-//! (`decode_rxmraw`, `src/rcv/ublox.c:302-376` at the reference commit). The id and the
-//! name come from C (`ID_RXMRAW`, `src/rcv/ublox.c:90`; comment `src/rcv/ublox.c:301`).
-//! [`RxmRaw`] holds the fields that C reads. [`RxmRaw::epoch`] makes an [`ObsEpoch`] from
-//! them. The state of C (`raw->time`, `raw->lockt`) is not kept here, see KD-U6-3.
+//! The message is not in UBX-22008968 R01. The layout is the one that RTKLIB-EX reads.
+//! The id and the name are those of RTKLIB-EX. [`RxmRaw`] holds the fields that RTKLIB-EX
+//! reads. [`RxmRaw::epoch`] makes an [`ObsEpoch`] from them. The state of RTKLIB-EX (its
+//! decoder time and lock times) is not kept here, see KD-U6-3.
 //!
-//! The options `-TADJ` (`src/rcv/ublox.c:316-318`, `333-337`) and `-INVCP`
-//! (`src/rcv/ublox.c:351-353`) of C are not ported.
+//! The options `-TADJ` and `-INVCP` of RTKLIB-EX are not ported.
 //!
-//! # Layout (C offsets, little-endian)
+//! # Layout (little-endian)
 //!
-//! Header: `iTOW` U4 in ms at 0 (C reads it as unsigned), `week` U2 at 4, `numSV` U1 at 6,
-//! one reserved byte at 7. Then `numSV` records of 24 bytes: `cpMes` R8 (phase, cycles) at
-//! 0, `prMes` R8 (pseudorange, m) at 8, `doMes` R4 (Doppler, Hz) at 16, `sv` U1 (PRN) at
-//! 20, `mesQI` U1 at 21 (C does not read it), `cno` I1 (SNR, dB-Hz) at 22, `lli` U1 at 23.
+//! Header: `iTOW` U4 in ms at 0 (read as unsigned), `week` U2 at 4, `numSV` U1 at 6, one
+//! reserved byte at 7. Then `numSV` records of 24 bytes: `cpMes` R8 (phase, cycles) at 0,
+//! `prMes` R8 (pseudorange, m) at 8, `doMes` R4 (Doppler, Hz) at 16, `sv` U1 (PRN) at 20,
+//! `mesQI` U1 at 21 (not read), `cno` I1 (SNR, dB-Hz) at 22, `lli` U1 at 23.
 //!
 //! Epochs use [`CodeSelection::decoder_slots`]; each emitted signal claims slot 0.
 //!
 //! # Rules of the epoch
 //!
-//! - The time is `Time::from_gps_week(week, iTOW * 0.001)` (`src/rcv/ublox.c:326`). Week 0
-//!   gives no epoch (`src/rcv/ublox.c:328-331`).
-//! - Every record has the code `L1C` (`src/rcv/ublox.c:348`), the LLI byte as the receiver
-//!   sends it (`src/rcv/ublox.c:347`) and the SNR of `cno` as an integer
-//!   (`src/rcv/ublox.c:346`).
-//! - PRN 120 and above is SBAS, else GPS (`MINPRNSBS`, `src/rtklib.h:244`;
-//!   `src/rcv/ublox.c:354`). A PRN with no satellite skips the record
-//!   (`src/rcv/ublox.c:354-357`).
+//! - The time is `Time::from_gps_week(week, iTOW * 0.001)`. Week 0 gives no epoch.
+//! - Every record has the code `L1C`, the LLI byte as the receiver sends it and the SNR
+//!   of `cno` as an integer.
+//! - PRN 120 and above is SBAS, else GPS. A PRN with no satellite skips the record.
 //! - A value of 0.0 is `None`, the same rule as [`RawxDecoder`](super::rawx::RawxDecoder)
-//!   (C writes 0.0 as blank, `src/rinex.c:2359-2360`). A pseudorange, phase or Doppler that
-//!   is not finite is `None` too (KD-U6-6).
+//!   (RTKLIB-EX writes 0.0 as blank in RINEX). A pseudorange, phase or Doppler that is
+//!   not finite is `None` too (KD-U6-6).
 //! - Two records of one PRN in one message give one satellite: the later record replaces
 //!   the earlier one, as for one code in RXM-RAWX (KD-U6-5).
 //!
 //! # Known differences from C
 //!
 //! - KD-U6-1. A payload below `8 + 24 * numSV` bytes is an error ([`Error::Ubx`]; the
-//!   decoder counts it in `bad_messages`). C tests `raw->len<12+24*nsat`
-//!   (`src/rcv/ublox.c:320`), where `raw->len` is the payload plus 8, so it accepts a
-//!   payload 4 bytes short and reads past it.
-//! - KD-U6-3. The lock time of RXM-RAW is not kept. C writes `raw->lockt` here
-//!   (`src/rcv/ublox.c:360-362`) and passes it to a later RXM-RAWX message of the same
-//!   satellite (`src/rcv/ublox.c:503`, `507`). The results are the same for a log with
-//!   only one of the two messages.
-//! - KD-U6-4. Every record of a message is read. C reads at most `MAXOBS` 96 records
-//!   (`i<nsat&&i<MAXOBS`, `src/rcv/ublox.c:340`; `src/rtklib.h:253`). Same as K2 of
-//!   [`rawx`](super::rawx). It differs for a message with more than 96 records and,
+//!   decoder counts it in `bad_messages`). C tests the length against 12 + 24 * numSV
+//!   bytes, where its length is the payload plus 8, so it accepts a payload 4 bytes short
+//!   and reads past it.
+//! - KD-U6-3. The lock time of RXM-RAW is not kept. C writes a lock time here and passes
+//!   it to a later RXM-RAWX message of the same satellite. The results are the same for a
+//!   log with only one of the two messages.
+//! - KD-U6-4. Every record of a message is read. C reads at most 96 records. Same as K2
+//!   of [`rawx`](super::rawx). It differs for a message with more than 96 records and,
 //!   with the half-cycle correction of the converter, at the other epochs of a span that
-//!   a record after the 96th changes here (`update_halfc`, `src/convrnx.c:667-705`).
-//!   Stream conversion can carry changed records into later encoder phase/lock history.
-//! - KD-U6-5. Two records of one PRN in one message give one satellite, with the values of
-//!   the later record. C keeps both records (`src/rcv/ublox.c:340-371`): `convbin` writes
-//!   the satellite twice in the epoch (`src/convrnx.c:1087`; `outrnxobsb`,
-//!   `src/rinex.c:2483-2504`); `rtksvr` keeps one through `sortobs` (`src/rtksvr.c:175`,
-//!   `src/rtkcmn.c:3118-3128`), and `qsort` decides which one. It differs for a
-//!   message that repeats a PRN and, with the half-cycle correction of the converter, at
-//!   the other epochs of a span that the earlier record changes in C (`update_halfc`,
-//!   `src/convrnx.c:667-705`).
-//!   Stream conversion can also carry changed slots into later encoder phase/lock history.
-//! - KD-U6-6. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is `None`.
-//!   C keeps the value (`src/rcv/ublox.c:342-344`), and `convbin` writes `nan` in the RINEX
-//!   field (`outrnxobsf`, `src/rinex.c:2363`). It differs for a message with such a
-//!   value and, with the half-cycle correction of the converter, at the other epochs of a
-//!   span that such a phase changes in C (`update_halfc` takes it as a phase,
-//!   `src/convrnx.c:672`).
-//!   Stream conversion can carry changed phase/LLI into later encoder phase/lock history
-//!   (`src/streamsvr.c:138-148`; `src/rtcm3e.c:2080-2112`). These later frames are also
-//!   within the three scopes above.
+//!   a record after the 96th changes here. Stream conversion can carry changed records
+//!   into later encoder phase/lock history.
+//! - KD-U6-5. Two records of one PRN in one message give one satellite, with the values
+//!   of the later record. C keeps both records: `convbin` writes the satellite twice in
+//!   the epoch; the real-time server of RTKLIB-EX keeps one after sorting the satellites,
+//!   and the sort decides which one. It differs for a message that repeats a PRN and,
+//!   with the half-cycle correction of the converter, at the other epochs of a span that
+//!   the earlier record changes in C. Stream conversion can also carry changed slots into
+//!   later encoder phase/lock history.
+//! - KD-U6-6. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is
+//!   `None`. C keeps the value, and `convbin` writes `nan` in the RINEX field. It differs
+//!   for a message with such a value and, with the half-cycle correction of the
+//!   converter, at the other epochs of a span that such a phase changes in C (the
+//!   half-cycle correction takes it as a phase). Stream conversion can carry changed
+//!   phase/LLI into later encoder phase/lock history. These later frames are also within
+//!   the three scopes above.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -98,22 +86,24 @@ use crate::Error;
 /// Class of UBX-RXM (3.17).
 const CLASS_RXM: u8 = 0x02;
 
-/// Id of UBX-RXM-RAW. C: `ID_RXMRAW 0x0210`, `src/rcv/ublox.c:90`.
+/// Id of UBX-RXM-RAW.
+/// RTKLIB-EX value.
 const ID_RXM_RAW: u8 = 0x10;
 
-/// Size of the part before the records: 8 bytes. C: `p+=8` (`src/rcv/ublox.c:340`). The
-/// length test of C counts only 4 of them (`src/rcv/ublox.c:320`, KD-U6-1).
+/// Size of the part before the records: 8 bytes. The length test of C counts only 4 of
+/// them (KD-U6-1). RTKLIB-EX value.
 const HEADER_LEN: usize = 8;
 
-/// Size of one record: 24 bytes (`p+=24`, `src/rcv/ublox.c:340`).
+/// Size of one record: 24 bytes.
+/// RTKLIB-EX value.
 const RECORD_LEN: usize = 24;
 
-// Offsets inside the header (`src/rcv/ublox.c:319`, `324-325`).
+// Offsets inside the header. RTKLIB-EX values.
 const ITOW_AT: usize = 0;
 const WEEK_AT: usize = 4;
 const NUM_SV_AT: usize = 6;
 
-// Offsets inside a record (`src/rcv/ublox.c:342-347`, relative to the record).
+// Offsets inside a record, relative to the record. RTKLIB-EX values.
 const CP_MES_AT: usize = 0;
 const PR_MES_AT: usize = 8;
 const DO_MES_AT: usize = 16;
@@ -121,16 +111,16 @@ const SV_AT: usize = 20;
 const CNO_AT: usize = 22;
 const LLI_AT: usize = 23;
 
-/// Seconds in one millisecond: C `tow*0.001` (`src/rcv/ublox.c:326`).
+/// Seconds in one millisecond.
+/// RTKLIB-EX value.
 const SECONDS_PER_MS: f64 = 0.001;
 
-/// The smallest PRN of an SBAS satellite. C: `MINPRNSBS`, `src/rtklib.h:244`.
+/// The smallest PRN of an SBAS satellite.
+/// RTKLIB-EX value.
 const MIN_PRN_SBAS: u8 = 120;
 
-/// The satellite of a PRN of RXM-RAW or RXM-SFRB: SBAS from PRN 120, else GPS. C:
-/// `satno(MINPRNSBS<=prn?SYS_SBS:SYS_GPS,prn)` (`src/rcv/ublox.c:354`); the same rule in
-/// `src/rcv/ublox.c:1291-1293`. `None` when `satno` gives 0 (a PRN outside the range of
-/// its system).
+/// The satellite of a PRN of RXM-RAW or RXM-SFRB: SBAS from PRN 120, else GPS. `None` for
+/// a PRN outside the range of its system.
 pub(crate) fn rxm_satellite(prn: u8) -> Option<Satellite> {
     let system = if prn >= MIN_PRN_SBAS {
         System::Sbas
@@ -140,7 +130,7 @@ pub(crate) fn rxm_satellite(prn: u8) -> Option<Satellite> {
     Satellite::new(system, prn).ok()
 }
 
-/// One record of UBX-RXM-RAW: the measurement of one satellite (the fields that C reads).
+/// One record of UBX-RXM-RAW: the measurement of one satellite (the fields that are read).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RxmRawRecord {
     /// `cpMes`: carrier phase (cycles).
@@ -151,7 +141,7 @@ pub struct RxmRawRecord {
     pub doppler_hz: f64,
     /// `sv`: the PRN as the receiver sends it.
     pub prn: u8,
-    /// `cno`: signal strength (dB-Hz). C reads it as I1 (`src/rcv/ublox.c:346`).
+    /// `cno`: signal strength (dB-Hz), read as I1.
     pub snr_dbhz: i8,
     /// `lli`: loss of lock indicator, as the receiver sends it.
     pub lli: u8,
@@ -187,7 +177,7 @@ impl Message for RxmRaw {
 
     /// Reads the message. A payload below `8 + 24 * numSV` bytes gives [`Error::Ubx`]
     /// (KD-U6-1). A longer payload is accepted; the bytes after the last record are
-    /// ignored, as C does.
+    /// ignored.
     fn from_payload(payload: &[u8]) -> Result<RxmRaw, Error> {
         let fields = Fields::new(CLASS_RXM, ID_RXM_RAW, payload);
         fields.expect_min_len(HEADER_LEN)?;
@@ -205,11 +195,11 @@ impl Message for RxmRaw {
 }
 
 impl RxmRaw {
-    /// The epoch of the message. C: `decode_rxmraw`, `src/rcv/ublox.c:302-376`.
+    /// The epoch of the message.
     ///
-    /// Returns `None` when the message gives no epoch: week 0 (`src/rcv/ublox.c:328-331`)
-    /// or a time that [`Time::from_gps_week`] rejects. A message with no usable record
-    /// gives an epoch with no satellite, as C gives `obs.n=0` (`src/rcv/ublox.c:374`).
+    /// Returns `None` when the message gives no epoch: week 0 or a time that
+    /// [`Time::from_gps_week`] rejects. A message with no usable record gives an epoch
+    /// with no satellite.
     pub fn epoch(&self) -> Option<ObsEpoch> {
         if self.week == 0 {
             return None;
@@ -222,11 +212,11 @@ impl RxmRaw {
         let mut satellites: Vec<SatObs> = Vec::new();
         for record in &self.records {
             let Some(satellite) = rxm_satellite(record.prn) else {
-                continue; // src/rcv/ublox.c:354-357
+                continue;
             };
             let signal = SignalObs {
                 source_slot: Some(0),
-                code: Code::L1C, // src/rcv/ublox.c:348
+                code: Code::L1C,
                 pseudorange: measured(record.pseudorange_m),
                 phase: measured(record.phase_cycles),
                 doppler: measured(record.doppler_hz),
@@ -249,20 +239,23 @@ impl RxmRaw {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    // Source of the expected values: the layout and the rules of RTKLIB-EX (source,
+    // read), worked by hand, unless a test names another source. A test of a known
+    // difference names its label.
     use super::super::Frame;
     use super::super::frame::PayloadWriter;
     use super::*;
 
-    // Sources of the expected values: the C lines of `decode_rxmraw` that each test names
-    // (`src/rcv/ublox.c:302-376` at the reference commit), worked by hand. Every payload
-    // is written byte by byte by `PayloadWriter` from the offsets of the module
-    // documentation. No expected value comes from the decoder.
+    // Sources of the expected values: the rules of the module documentation, read from
+    // the RTKLIB-EX source, worked by hand. Every payload is written byte by byte by
+    // `PayloadWriter` from the offsets of the module documentation. No expected value
+    // comes from the decoder.
 
     /// iTOW 345600500 ms (96 h 0 min 0.5 s of the week), week 1481.
     const ITOW_MS: u32 = 345_600_500;
     const WEEK: u16 = 1481;
 
-    /// One record as the receiver writes it: 24 bytes (`src/rcv/ublox.c:342-347`).
+    /// One record as the receiver writes it: 24 bytes.
     fn put_record(w: &mut PayloadWriter, record: &RxmRawRecord) {
         w.put_r8(record.phase_cycles)
             .put_r8(record.pseudorange_m)
@@ -273,7 +266,7 @@ pub(crate) mod tests {
             .put_u1(record.lli);
     }
 
-    /// The payload of a message: header (`src/rcv/ublox.c:319`, `324-325`), then records.
+    /// The payload of a message: header, then records.
     pub(crate) fn payload(itow_ms: u32, week: u16, records: &[RxmRawRecord]) -> Vec<u8> {
         let mut w = PayloadWriter::new();
         w.put_u4(itow_ms)
@@ -301,7 +294,7 @@ pub(crate) mod tests {
         RxmRaw::from_payload(&payload(ITOW_MS, WEEK, records)).unwrap()
     }
 
-    /// Every field has its C offset: the bytes are written one by one here, in the order
+    /// Every field is read at its offset: the bytes are written one by one here, in the order
     /// of the offsets of the module documentation (header 8 bytes, record 24 bytes).
     #[test]
     fn fields_are_read_at_the_c_offsets() {
@@ -349,9 +342,9 @@ pub(crate) mod tests {
         assert!(Frame::poll(0x02, 0x11).decode::<RxmRaw>().is_none());
     }
 
-    /// The time is `week` and `iTOW * 0.001` (`src/rcv/ublox.c:326`): 345600500 ms are
-    /// 345600.5 s, by hand from that line. K4: the week and the second come from
-    /// `Time::to_gps_week`.
+    /// The time is `week` and `iTOW * 0.001`: 345600500 ms are 345600.5 s, by hand. The
+    /// week and the second come from `Time::to_gps_week` (known difference K4 of that
+    /// function).
     #[test]
     fn epoch_time_and_values() {
         let epoch = message(&[rec(18)]).epoch().unwrap();
@@ -375,7 +368,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// The LLI byte is kept whole (`src/rcv/ublox.c:347`).
+    /// The LLI byte is kept whole.
     #[test]
     fn lli_byte_is_kept() {
         let mut record = rec(5);
@@ -384,7 +377,7 @@ pub(crate) mod tests {
         assert_eq!(epoch.satellites[0].signals[0].lli, 0xa5);
     }
 
-    /// A value of 0.0 is `None` (`src/rinex.c:2359-2360`: C writes it as blank).
+    /// A value of 0.0 is `None` (RTKLIB-EX writes it as blank in RINEX).
     #[test]
     fn zero_values_are_none() {
         let mut record = rec(5);
@@ -400,7 +393,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Week 0 gives no epoch (`src/rcv/ublox.c:328-331`).
+    /// Week 0 gives no epoch.
     #[test]
     fn week_zero_gives_no_epoch() {
         let message = RxmRaw::from_payload(&payload(ITOW_MS, 0, &[rec(5)])).unwrap();
@@ -408,8 +401,7 @@ pub(crate) mod tests {
     }
 
     /// PRN 120 and above is SBAS, else GPS; a PRN with no satellite skips the record
-    /// (`src/rcv/ublox.c:354-357`, `MINPRNSBS` 120, GPS PRN 1 to 32, SBAS PRN 120 to 158
-    /// of `src/rtklib.h:167-168`, `244-245`).
+    /// (GPS PRN 1 to 32, SBAS PRN 120 to 158).
     #[test]
     fn prn_rule() {
         let records: Vec<RxmRawRecord> = [0, 1, 32, 33, 119, 120, 129, 158, 159, 255]
@@ -491,9 +483,9 @@ pub(crate) mod tests {
         assert_eq!(good.doppler, Some(-242.5));
     }
 
-    /// KD-U6-4: no cap at 96 records (C `i<MAXOBS`, `src/rcv/ublox.c:340`). 97 records:
-    /// PRN 1 to 32 three times, then SBAS PRN 120 as record 97. All 97 are read and the
-    /// epoch holds 33 satellites; with the cap of C, PRN 120 is not in it.
+    /// KD-U6-4: no cap at 96 records (C reads at most 96). 97 records: PRN 1 to 32
+    /// three times, then SBAS PRN 120 as record 97. All 97 are read and the epoch holds
+    /// 33 satellites; with the cap of C, PRN 120 is not in it.
     #[test]
     fn more_than_96_records_are_read() {
         let mut records: Vec<RxmRawRecord> = (0..96u8).map(|n| rec(1 + n % 32)).collect();
@@ -504,8 +496,8 @@ pub(crate) mod tests {
     }
 
     /// The length rule: payload below `8 + 24 * numSV` is an error (KD-U6-1); a longer
-    /// payload is accepted. By hand from `src/rcv/ublox.c:320`: C accepts a payload that
-    /// is 4 bytes short (`raw->len` is the payload plus 8).
+    /// payload is accepted. By hand: C accepts a payload that is 4 bytes short (its
+    /// length test counts the payload plus 8).
     #[test]
     fn short_payload_is_an_error() {
         assert!(RxmRaw::from_payload(&[]).is_err());

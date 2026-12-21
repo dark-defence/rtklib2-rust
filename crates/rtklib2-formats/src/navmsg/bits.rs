@@ -4,23 +4,27 @@
 //!
 //! The functions are the owner of the bit access of all navigation message decoders (GPS and
 //! QZSS LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS) and of the RTCM 3 frame reader
-//! and station decoder (`rtcm3`). They port `getbitu` (`src/rtkcmn.c:848`), `getbits`
-//! (`src/rtkcmn.c:855`), `setbitu` (`src/rtkcmn.c:869`), the sign-magnitude reader `getbitg`
-//! (`src/rcvraw.c:110-114`) and the readers of a field that is split in parts, `getbitu2`,
-//! `getbitu3`, `getbits2` and `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and
-//! `get_bits_parts`, of the reference commit. It also owns the scale constants of C (the
-//! values of the C literals `P2_5` to `P2P16`), the moving reader `Cursor` that the
-//! decoders use for the index `i` of the C code, the CRC-24Q `crc24q`
-//! (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule `week_of_toe`, which
-//! more than one decoder needs. For the RTCM 3 encoder it ports `setbits`
-//! (`src/rtkcmn.c:878-882`) as `set_bits` and has the moving writer `BitWriter` for the
-//! index `i` of the C encoders.
+//! and station decoder (`rtcm3`). They read unsigned, two's complement and
+//! sign-magnitude fields and fields that are split in parts (`get_bitu_parts` and
+//! `get_bits_parts`). The module also owns the scale constants (the decimal literals of
+//! RTKLIB-EX, `P2_5` to `P2P16`), the moving reader `Cursor` that the decoders use, the
+//! CRC-24Q `crc24q`, the constant `SC2RAD` and the week rule `week_of_toe`, which more
+//! than one decoder needs. For the RTCM 3 encoder it has `set_bits` and the moving writer
+//! `BitWriter`.
 //!
-//! Known difference from C: the C functions read and write outside the buffer when
-//! the position is too large and take `int` arguments; these functions give `None`
-//! when the field is not completely inside the buffer or is wider than 32 bits.
+//! Known difference KD-BT1: the functions of RTKLIB-EX take 32-bit signed integer
+//! arguments, read and write outside the buffer when the position is too large (no defined
+//! result), give the low 32 bits of a field wider than 32 bits in a reader, shift by a
+//! count out of range in a writer for a field of 0 bits or wider than 32 bits (no defined
+//! result; in practice nothing is written) and give 0 for a field of 0 bits at any position
+//! in a reader. These functions give `None` when the field is not completely inside the
+//! buffer or is wider than 32 bits. A field of 0 bits gives 0 (or is written as nothing)
+//! when its position is inside the buffer or at its end, and `None` past the end. A
+//! sign-magnitude field of 0 bits gives a zero with the sign of the bit at its position in
+//! RTKLIB-EX; here it gives `None` at any position. A field of 1 to 32 bits inside the
+//! buffer gives the same value as in RTKLIB-EX, except a sign-magnitude field of 0 bits.
 
-/// Widest field in bits (`len<=32`, `src/rtkcmn.c:845`).
+/// Widest field in bits: 32, RTKLIB-EX value.
 pub(crate) const MAX_FIELD_BITS: usize = 32;
 
 /// Number of bits of a byte.
@@ -44,9 +48,8 @@ fn bit_at(buff: &[u8], index: usize) -> u32 {
 
 /// Reads `len` bits at the bit position `pos` as an unsigned number.
 ///
-/// C: `getbitu`, `src/rtkcmn.c:848`. Position 0 is the most significant bit of the
-/// first byte. A field of 0 bits is 0. Gives `None` when `len` is above 32 or the
-/// field is not inside `buff`.
+/// Position 0 is the most significant bit of the first byte. A field of 0 bits is 0.
+/// Gives `None` when `len` is above 32 or the field is not inside `buff`.
 pub(crate) fn get_bitu(buff: &[u8], pos: usize, len: usize) -> Option<u32> {
     if !in_range(buff.len(), pos, len) {
         return None;
@@ -60,8 +63,8 @@ pub(crate) fn get_bitu(buff: &[u8], pos: usize, len: usize) -> Option<u32> {
 
 /// Reads `len` bits at the bit position `pos` as a two's complement number.
 ///
-/// C: `getbits`, `src/rtkcmn.c:855`. A field of 0 bits is 0; a field of 32 bits is
-/// the `u32` value read as `i32`. Gives `None` as [`get_bitu`] does.
+/// A field of 0 bits is 0; a field of 32 bits is the `u32` value read as `i32`. Gives
+/// `None` as [`get_bitu`] does.
 pub(crate) fn get_bits(buff: &[u8], pos: usize, len: usize) -> Option<i32> {
     Some(sign_extend(get_bitu(buff, pos, len)?, len))
 }
@@ -72,7 +75,7 @@ fn sign_extend(bits: u32, len: usize) -> i32 {
     if len == 0 || len >= MAX_FIELD_BITS || bits & (1_u32 << (len - 1)) == 0 {
         return bits as i32;
     }
-    // Extend the sign (C: `bits|(~0u<<len)`).
+    // Extend the sign.
     (bits | (u32::MAX << len)) as i32
 }
 
@@ -87,10 +90,8 @@ fn parts_width(parts: &[(usize, usize)]) -> Option<usize> {
 /// Reads a field that is split in parts as an unsigned number. Each part is `(pos, len)`,
 /// the most significant part first; the bits of the parts are joined in this order.
 ///
-/// C: `getbitu2` (`src/rcvraw.c:73-76`) for two parts, `getbitu3` (`src/rcvraw.c:85-90`) for
-/// three, and `merge_two_u` (`src/rcvraw.c:101-104`) for the join of two values; the join is
-/// `(a<<n)+b` there, and here the same number as an OR after the shift. Gives `None` when
-/// the total width is above 32 bits or a part is not inside `buff`. No part gives 0.
+/// Gives `None` when the total width is above 32 bits or a part is not inside `buff`. No
+/// part gives 0.
 pub(crate) fn get_bitu_parts(buff: &[u8], parts: &[(usize, usize)]) -> Option<u32> {
     parts_width(parts)?;
     let mut joined = 0_u64;
@@ -103,9 +104,7 @@ pub(crate) fn get_bitu_parts(buff: &[u8], parts: &[(usize, usize)]) -> Option<u3
 /// Reads a field that is split in parts as a two's complement number of the total width.
 /// The first bit of the first part is the sign.
 ///
-/// C: `getbits2` (`src/rcvraw.c:77-83`), `getbits3` (`src/rcvraw.c:91-99`) and
-/// `merge_two_s` (`src/rcvraw.c:105-108`): C joins the sign-extended first part with the
-/// other parts, which is the two's complement number of the whole width. Gives `None` as
+/// The result is the two's complement number of the whole width. Gives `None` as
 /// [`get_bitu_parts`] does. No part gives 0.
 pub(crate) fn get_bits_parts(buff: &[u8], parts: &[(usize, usize)]) -> Option<i32> {
     let width = parts_width(parts)?;
@@ -115,9 +114,8 @@ pub(crate) fn get_bits_parts(buff: &[u8], parts: &[(usize, usize)]) -> Option<i3
 /// Reads `len` bits at the bit position `pos` as a sign-magnitude number: the first bit
 /// is the sign (1 is minus), the other `len - 1` bits are the size.
 ///
-/// C: `getbitg`, `src/rcvraw.c:110-114`. C returns a `double`, so the sign 1 with the
-/// size 0 gives -0.0, and so does this function. Gives `None` when `len` is 0, `len`
-/// is above 32 or the field is not inside `buff`.
+/// The sign 1 with the size 0 gives -0.0. Gives `None` when `len` is 0, `len` is above 32
+/// or the field is not inside `buff`.
 pub(crate) fn get_bitg(buff: &[u8], pos: usize, len: usize) -> Option<f64> {
     if len == 0 || len > MAX_FIELD_BITS {
         return None;
@@ -127,29 +125,31 @@ pub(crate) fn get_bitg(buff: &[u8], pos: usize, len: usize) -> Option<f64> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
-/// Width of the high part of a 38-bit field (`getbits(buff,pos,32)`, `src/rtcm3.c:457`).
+// Sizes, bit positions and values of the constants below are RTKLIB-EX values, unless a
+// doc cites an interface document.
+
+/// Width of the high part of a 38-bit field, in bits.
 pub(crate) const BITS_38_HIGH: usize = 32;
 
-/// Width of the low part of a 38-bit field (`getbitu(buff,pos+32,6)`, `src/rtcm3.c:457`).
+/// Width of the low part of a 38-bit field, in bits.
 pub(crate) const BITS_38_LOW: usize = 6;
 
-/// Weight of the high part of a 38-bit field: `64.0`, the size of the low part
-/// (`src/rtcm3.c:457`).
+/// Weight of the high part of a 38-bit field: `64.0`, the size of the low part.
 pub(crate) const BITS_38_SCALE: f64 = 64.0;
 
 /// Reads a 38-bit two's complement field as a `f64`: the 32 high bits as a signed number
 /// times 64, plus the 6 low bits.
 ///
-/// C: `getbits_38`, `src/rtcm3.c:455-458`. The result is an exact integer in `f64`. Gives
-/// `None` when the field is not inside `buff`.
+/// The result is an exact integer in `f64`. Gives `None` when the field is not inside
+/// `buff`.
 pub(crate) fn get_bits_38(buff: &[u8], pos: usize) -> Option<f64> {
     let high = f64::from(get_bits(buff, pos, BITS_38_HIGH)?);
     let low = get_bitu(buff, pos.checked_add(BITS_38_HIGH)?, BITS_38_LOW)?;
     Some(high * BITS_38_SCALE + f64::from(low))
 }
 
-/// A reader of bit fields that moves forward, as the index `i` of the C decoders. A field
-/// that is not inside the buffer gives `None`, as the functions above.
+/// A reader of bit fields that moves forward. A field that is not inside the buffer gives
+/// `None`, as the functions above.
 pub(crate) struct Cursor<'a> {
     buff: &'a [u8],
     pos: usize,
@@ -189,101 +189,93 @@ impl<'a> Cursor<'a> {
 }
 
 /// Number of semi-circles to radians: the value of pi of the GPS interface document
-/// (IS-GPS) and of the Galileo OS SIS ICD, issue 2.1, Table 66 (page 55). C: `SC2RAD`,
-/// `src/rtklib.h:90` (the same value, 3.1415926535898).
+/// (IS-GPS) and of the Galileo OS SIS ICD, issue 2.1, Table 66 (page 55): 3.1415926535898.
 #[allow(
     clippy::approx_constant,
-    reason = "the value is the pi of the interface documents that C SC2RAD uses \
-              (src/rtklib.h:90), not core::f64::consts::PI"
+    reason = "the value is the pi of the interface documents, not core::f64::consts::PI"
 )]
 pub(crate) const SC2RAD: f64 = 3.1415926535898;
 
-// The scale factors of C. Each constant is the value of the decimal literal of its C macro
-// (`P2_n` is 2^-n, `P2Pn` is 2^n), so a product or quotient with it has the bits of C. Most
-// literals are the exact power of two; `P2_32`, `P2_33`, `P2_34`, `P2_39`, `P2_40`, `P2_43`,
-// `P2_46`, `P2_55`, `P2_59` and both literals of 2^-66 are a few ulp from it.
-// C has two literals of 2^-66: the RTCM 3 decoder and encoder use `P2_66_RTCM3`, the BeiDou
-// navigation message decoder uses `P2_66_RCVRAW`. Each doc line gives the C text and its
-// file and line; the Rust text is the shortest text of the same `f64`.
+// The scale factors of RTKLIB-EX. Each constant is the value of the decimal literal that
+// RTKLIB-EX uses (`P2_n` is 2^-n, `P2Pn` is 2^n), so a product or quotient with it has the
+// same bits. Most literals are the exact power of two; `P2_32`, `P2_33`, `P2_34`, `P2_39`,
+// `P2_40`, `P2_43`, `P2_46`, `P2_55`, `P2_59` and both literals of 2^-66 are a few ulp from
+// it. RTKLIB-EX has two literals of 2^-66: the RTCM 3 decoder and encoder use
+// `P2_66_RTCM3`, the BeiDou navigation message decoder uses `P2_66_RCVRAW`. Each doc line
+// gives the decimal text of the literal; the Rust text is the shortest text of the same
+// `f64`.
 
-/// `0.03125` (`src/rtklib.h:534`), exact.
+/// `0.03125`, exact.
 pub(crate) const P2_5: f64 = 0.03125;
-/// `0.015625` (`src/rtklib.h:535`), exact.
+/// `0.015625`, exact.
 pub(crate) const P2_6: f64 = 0.015625;
-/// `0.00390625` (`src/rcvraw.c:54`), exact.
+/// `0.00390625`, exact.
 pub(crate) const P2_8: f64 = 0.00390625;
-/// `0.0009765625` (`src/rtcm3.c:59`, `src/rtcm3e.c:54`), exact.
+/// `0.0009765625`, exact.
 pub(crate) const P2_10: f64 = 0.0009765625;
-/// `4.882812500000000E-04` (`src/rtklib.h:536`), exact.
+/// `4.882812500000000E-04`, exact.
 pub(crate) const P2_11: f64 = 0.00048828125;
-/// `3.051757812500000E-05` (`src/rtklib.h:537`, `src/rcvraw.c:55`), exact.
+/// `3.051757812500000E-05`, exact.
 pub(crate) const P2_15: f64 = 3.0517578125E-5;
-/// `1.907348632812500E-06` (`src/rtklib.h:539`), exact.
+/// `1.907348632812500E-06`, exact.
 pub(crate) const P2_19: f64 = 1.9073486328125E-6;
-/// `9.536743164062500E-07` (`src/rtklib.h:540`), exact.
+/// `9.536743164062500E-07`, exact.
 pub(crate) const P2_20: f64 = 9.5367431640625E-7;
-/// `5.960464477539063E-08` (`src/rtklib.h:543`), exact.
+/// `5.960464477539063E-08`, exact.
 pub(crate) const P2_24: f64 = 5.960464477539063E-8;
-/// `7.450580596923828E-09` (`src/rtklib.h:544`), exact.
+/// `7.450580596923828E-09`, exact.
 pub(crate) const P2_27: f64 = 7.450580596923828E-9;
-/// `1.862645149230957E-09` (`src/rtklib.h:545`), exact.
+/// `1.862645149230957E-09`, exact.
 pub(crate) const P2_29: f64 = 1.862645149230957E-9;
-/// `9.313225746154785E-10` (`src/rtklib.h:546`), exact.
+/// `9.313225746154785E-10`, exact.
 pub(crate) const P2_30: f64 = 9.313225746154785E-10;
-/// `4.656612873077393E-10` (`src/rtklib.h:547`), exact.
+/// `4.656612873077393E-10`, exact.
 pub(crate) const P2_31: f64 = 4.656612873077393E-10;
-/// `2.328306436538696E-10` (`src/rtklib.h:548`), 1 ulp below 2^-32.
+/// `2.328306436538696E-10`, 1 ulp below 2^-32.
 pub(crate) const P2_32: f64 = 2.328306436538696E-10;
-/// `1.164153218269348E-10` (`src/rtklib.h:549`), 1 ulp below 2^-33.
+/// `1.164153218269348E-10`, 1 ulp below 2^-33.
 pub(crate) const P2_33: f64 = 1.164153218269348E-10;
-/// `5.820766091346740E-11` (`src/rtcm3.c:61`, `rtcm3e.c:56`, `rcvraw.c:57`), 1 ulp below 2^-34.
+/// `5.820766091346740E-11`, 1 ulp below 2^-34.
 pub(crate) const P2_34: f64 = 5.82076609134674E-11;
-/// `1.818989403545856E-12` (`src/rtklib.h:552`), 2 ulp below 2^-39.
+/// `1.818989403545856E-12`, 2 ulp below 2^-39.
 pub(crate) const P2_39: f64 = 1.818989403545856E-12;
-/// `9.094947017729280E-13` (`src/rtklib.h:553`), 2 ulp below 2^-40.
+/// `9.094947017729280E-13`, 2 ulp below 2^-40.
 pub(crate) const P2_40: f64 = 9.09494701772928E-13;
-/// `1.136868377216160E-13` (`src/rtklib.h:554`), 2 ulp below 2^-43.
+/// `1.136868377216160E-13`, 2 ulp below 2^-43.
 pub(crate) const P2_43: f64 = 1.13686837721616E-13;
-/// `1.421085471520200E-14` (`src/rtcm3.c:63`, `rtcm3e.c:58`, `rcvraw.c:59`), 2 ulp below 2^-46.
+/// `1.421085471520200E-14`, 2 ulp below 2^-46.
 pub(crate) const P2_46: f64 = 1.4210854715202E-14;
-/// `8.881784197001252E-16` (`src/rtklib.h:556`), exact.
+/// `8.881784197001252E-16`, exact.
 pub(crate) const P2_50: f64 = 8.881784197001252E-16;
-/// `2.775557561562891E-17` (`src/rtklib.h:557`), 1 ulp below 2^-55.
+/// `2.775557561562891E-17`, 1 ulp below 2^-55.
 pub(crate) const P2_55: f64 = 2.775557561562891E-17;
-/// `1.734723475976810E-18` (`src/rtcm3.c:64`, `rtcm3e.c:59`, `rcvraw.c:61`), 8 ulp above 2^-59.
+/// `1.734723475976810E-18`, 8 ulp above 2^-59.
 pub(crate) const P2_59: f64 = 1.73472347597681E-18;
-/// `1.355252715606880E-20` (`src/rtcm3.c:65`, `src/rtcm3e.c:60`), 4 ulp below 2^-66.
+/// `1.355252715606880E-20`, 4 ulp below 2^-66.
 pub(crate) const P2_66_RTCM3: f64 = 1.35525271560688E-20;
-/// `1.355252715606881E-20` (`src/rcvraw.c:62`), 2 ulp above 2^-66.
+/// `1.355252715606881E-20`, 2 ulp above 2^-66.
 pub(crate) const P2_66_RCVRAW: f64 = 1.355252715606881E-20;
-/// `2048.0` (`src/rcvraw.c:64`), exact.
+/// `2048.0`, exact.
 pub(crate) const P2P11: f64 = 2048.0;
-/// `16384.0` (`src/rcvraw.c:66`), exact.
+/// `16384.0`, exact.
 pub(crate) const P2P14: f64 = 16384.0;
-/// `65536.0` (`src/rcvraw.c:68`), exact.
+/// `65536.0`, exact.
 pub(crate) const P2P16: f64 = 65536.0;
 
-/// Half a week (s). C: `302400.0`, `src/rcvraw.c:1086-1087` (GPS), `src/rcvraw.c:331-332`
-/// (Galileo) and `src/rcvraw.c:615-616`, `803-804` (BeiDou).
+/// Half a week (s): 302400.0.
 const HALF_WEEK_S: f64 = 302400.0;
 
 /// The week of `toe` for a message that has the week `week` and the time of week `tow`
 /// (s): `week` plus 1 when `toes` is more than half a week before `tow`, `week` minus 1
 /// when it is more than half a week after, else `week`.
 ///
-/// C: `src/rcvraw.c:1086-1087` for GPS (`toes<tow-302400.0` gives `week++`, `toes>tow+302400.0`
-/// gives `week--`). Galileo has the same rule in another form (`src/rcvraw.c:330-332`): C
-/// takes `tt=timediff(gst2time(week,toes),ttr)` of two times of one week, and `tt>302400.0`
-/// gives `week--`, `tt<-302400.0` gives `week++`. Both `toes` (the raw value times 60) and
-/// `tow` (20 bits) are whole seconds, so `tt` is exact and `tt>302400.0` is
-/// `toes>tow+302400.0`: one rule serves both. The limits are not part of the change (`>` and
-/// `<`, as C).
+/// The limits themselves are not part of the change (the tests are `>` and `<`). One rule
+/// serves GPS, QZSS and Galileo.
 ///
-/// BeiDou D1 and D2 use this function too (KB1 of [`beidou`](super::beidou)). C has the
-/// opposite form there (`src/rcvraw.c:615-616`, `803-804`: `toes>sow1+302400.0` gives
-/// `week++` and `toes<sow1-302400.0` gives `week--`), which moves the week the wrong way
-/// when the toe and the transmission lie in two weeks. The rule is a property of the time, not
-/// of the system, so one function serves all four systems and the port corrects C.
+/// BeiDou D1 and D2 use this function too (KB1 of [`beidou`](super::beidou)). RTKLIB-EX
+/// has the opposite form there, which moves the week the wrong way when the toe and the
+/// transmission lie in two weeks. The rule is a property of the time, not of the system,
+/// so one function serves all four systems and rtklib2 corrects RTKLIB-EX.
 pub(crate) fn week_of_toe(week: i64, tow: f64, toes: f64) -> i64 {
     if toes < tow - HALF_WEEK_S {
         week + 1
@@ -294,10 +286,10 @@ pub(crate) fn week_of_toe(week: i64, tow: f64, toes: f64) -> i64 {
     }
 }
 
-/// The generator polynomial of the CRC-24Q with the bit of X^24: `0x1864CFB`. C:
-/// `POLYCRC24Q`, `src/rtkcmn.c:162`. It is G(X) = (1+X)P(X) of the Galileo OS SIS ICD,
-/// issue 2.1, section 5.1.9.4 (page 65), Eq. 24 and 25, with
-/// P(X) = X^23 + X^17 + X^13 + X^12 + X^11 + X^9 + X^8 + X^7 + X^5 + X^3 + 1.
+/// The generator polynomial of the CRC-24Q with the bit of X^24: `0x1864CFB`. It is
+/// G(X) = (1+X)P(X) of the Galileo OS SIS ICD, issue 2.1, section 5.1.9.4 (page 65),
+/// Eq. 24 and 25, with P(X) = X^23 + X^17 + X^13 + X^12 + X^11 + X^9 + X^8 + X^7 + X^5 +
+/// X^3 + 1.
 const POLY_CRC24Q: u32 = 0x186_4CFB;
 
 /// The 24 bits of a CRC-24Q.
@@ -310,7 +302,7 @@ const CRC24Q_BITS: u32 = 24;
 const CRC24Q_TABLE_SIZE: usize = 1 << BYTE_BITS;
 
 /// The table of the CRC-24Q made at compile time from [`POLY_CRC24Q`]. Entry `i` is the CRC
-/// of the one byte `i` (C: `tbl_CRC24Q`, `src/rtkcmn.c:316`, the same 256 values).
+/// of the one byte `i`.
 const CRC24Q_TABLE: [u32; CRC24Q_TABLE_SIZE] = {
     let mut table = [0_u32; CRC24Q_TABLE_SIZE];
     let mut index = 0;
@@ -333,7 +325,7 @@ const CRC24Q_TABLE: [u32; CRC24Q_TABLE_SIZE] = {
 /// The CRC-24Q of `data`: start value 0, the most significant bit first, no reflection, no
 /// final XOR.
 ///
-/// C: `rtk_crc24q`, `src/rtkcmn.c:912-921`. This is the CRC-24/LTE-A of the CRC catalogue
+/// This is the CRC-24/LTE-A of the CRC catalogue
 /// (https://reveng.sourceforge.io/crc-catalogue/17plus.htm#crc.cat.crc-24-lte-a): its check
 /// value for the text `123456789` is `0xCDE703`. Galileo I/NAV (ICD 5.1.9.4) and RTCM 3
 /// use it. Zero bytes before the data do not change the result, because the start value
@@ -349,10 +341,10 @@ pub(crate) fn crc24q(data: &[u8]) -> u32 {
 
 /// Writes the low `len` bits of `data` at the bit position `pos`.
 ///
-/// C: `setbitu`, `src/rtkcmn.c:869`. Other bits of the buffer stay as they are.
-/// Gives `None` and writes nothing when `len` is above 32 or the field is not inside
-/// `buff` (C returns without a write for `len>32` and writes outside the buffer for
-/// a large position). A field of 0 bits writes nothing and gives `Some(())`.
+/// Other bits of the buffer stay as they are. Gives `None` and writes nothing when `len`
+/// is above 32 or the field is not inside `buff` (known difference KD-BT1: RTKLIB-EX
+/// writes outside the buffer for a large position). A field of 0 bits writes nothing and
+/// gives `Some(())`.
 pub(crate) fn set_bitu(buff: &mut [u8], pos: usize, len: usize, data: u32) -> Option<()> {
     if !in_range(buff.len(), pos, len) {
         return None;
@@ -371,10 +363,10 @@ pub(crate) fn set_bitu(buff: &mut [u8], pos: usize, len: usize, data: u32) -> Op
 
 /// Writes the signed value `data` in `len` bits at the bit position `pos`.
 ///
-/// C: `setbits`, `src/rtkcmn.c:878-882`. The sign bit of the field is set for a negative
-/// value and cleared for the others, then the low `len` bits are written as by
-/// [`set_bitu`]. A field of 0 bits writes nothing and gives `Some(())`; a field wider than
-/// 32 bits or outside `buff` gives `None`.
+/// The sign bit of the field is set for a negative value and cleared for the others,
+/// then the low `len` bits are written as by [`set_bitu`]. A field of 0 bits writes
+/// nothing and gives `Some(())`; a field wider than 32 bits or outside `buff` gives
+/// `None`.
 pub(crate) fn set_bits(buff: &mut [u8], pos: usize, len: usize, data: i32) -> Option<()> {
     if len == 0 {
         return set_bitu(buff, pos, len, 0);
@@ -387,8 +379,8 @@ pub(crate) fn set_bits(buff: &mut [u8], pos: usize, len: usize, data: i32) -> Op
     set_bitu(buff, pos, len, data as u32)
 }
 
-/// A payload that grows while fields are written one after the other (the index `i` of the
-/// C encoders, `i+=len`). Bit 0 is the most significant bit of byte 0.
+/// A payload that grows while fields are written one after the other. Bit 0 is the most
+/// significant bit of byte 0.
 #[derive(Debug, Default)]
 pub(crate) struct BitWriter {
     buff: Vec<u8>,
@@ -407,7 +399,7 @@ impl BitWriter {
     }
 
     /// Writes the low `len` bits of `data` ([`set_bitu`]) and moves on by `len` bits. A
-    /// field wider than 32 bits writes nothing, as C `setbitu` (`src/rtkcmn.c:873`).
+    /// field wider than 32 bits writes nothing.
     pub(crate) fn unsigned(&mut self, len: usize, data: u32) {
         debug_assert!(len <= MAX_FIELD_BITS);
         self.grow(len);
@@ -437,25 +429,23 @@ impl BitWriter {
 
 /// Helpers of the unit tests of the decoders that make a record from chosen integers. They are
 /// not code of the decoders: the expected values of a test are an integer times the value of
-/// the C literal of its scale (from the C text), with the value of pi of the interface
+/// the decimal literal of its scale (from its text), with the value of pi of the interface
 /// documents.
 #[cfg(test)]
 pub(crate) mod test_support {
     use crate::navmsg::NavEvent;
     use rtklib2_core::ephemeris::Ephemeris;
 
-    /// The value of pi of the interface documents, `SC2RAD` of C (`src/rtklib.h:90`). It is
-    /// written again here so that a test does not use the constant of the decoder.
+    /// The value of pi of the interface documents. It is written again here so that a test
+    /// does not use the constant of the decoder.
     #[allow(
         clippy::approx_constant,
-        reason = "the value is the pi of the interface documents that C SC2RAD uses \
-                  (src/rtklib.h:90), not core::f64::consts::PI"
+        reason = "the value is the pi of the interface documents, not core::f64::consts::PI"
     )]
     pub(crate) const PI_IS: f64 = 3.1415926535898;
 
-    /// The C texts of the scale macros, `(n, text)` for 2^n: `P2_<-n>` and `P2P<n>`
-    /// (`src/rtklib.h:534-557`, `src/rcvraw.c:54-68`, `src/rtcm3.c:59-65`). 2^-66 has two
-    /// texts: `C_P2_66_RTCM3` and `C_P2_66_RCVRAW`.
+    /// The decimal texts of the scale literals of RTKLIB-EX, `(n, text)` for 2^n: `P2_<-n>`
+    /// and `P2P<n>`. 2^-66 has two texts: `C_P2_66_RTCM3` and `C_P2_66_RCVRAW`.
     pub(crate) const C_P2_TEXTS: [(i32, &str); 26] = [
         (-5, "0.03125"),
         (-6, "0.015625"),
@@ -484,13 +474,13 @@ pub(crate) mod test_support {
         (14, "16384.0"),
         (16, "65536.0"),
     ];
-    /// The C text of 2^-66 of the RTCM 3 decoder and encoder (`src/rtcm3.c:65`, `rtcm3e.c:60`).
+    /// The decimal text of 2^-66 of the RTCM 3 decoder and encoder.
     pub(crate) const C_P2_66_RTCM3: &str = "1.355252715606880E-20";
-    /// The C text of 2^-66 of the BeiDou navigation message decoder (`src/rcvraw.c:62`).
+    /// The decimal text of 2^-66 of the BeiDou navigation message decoder.
     pub(crate) const C_P2_66_RCVRAW: &str = "1.355252715606881E-20";
 
-    /// The value of the C literal of the scale 2^n, from its C text. Panics when the table has
-    /// no text for `n` (2^-66 has two texts).
+    /// The value of the literal of the scale 2^n, from its decimal text. Panics when the
+    /// table has no text for `n` (2^-66 has two texts).
     pub(crate) fn c_scale(n: i32) -> f64 {
         let (_, text) = C_P2_TEXTS
             .iter()
@@ -504,18 +494,17 @@ pub(crate) mod test_support {
         2.0_f64.powi(n)
     }
 
-    /// The integer `raw` times the value of the C text `text` (one rounding, as C).
+    /// The integer `raw` times the value of the decimal text `text` (one rounding).
     pub(crate) fn scaled_by(raw: i64, text: &str) -> f64 {
         raw as f64 * text.parse::<f64>().unwrap()
     }
 
-    /// The integer `raw` times the C literal of 2^n (one rounding, as C `raw*P2_n`).
+    /// The integer `raw` times the literal of 2^n (one rounding).
     pub(crate) fn scaled(raw: i64, n: i32) -> f64 {
         raw as f64 * c_scale(n)
     }
 
-    /// A semi-circle field: the scaled integer times pi, one rounding after each product, as
-    /// in C `getbits(...)*P2_n*SC2RAD` (`src/rcvraw.c:1044-1067`).
+    /// A semi-circle field: the scaled integer times pi, one rounding after each product.
     pub(crate) fn semicircles(raw: i64, n: i32) -> f64 {
         scaled(raw, n) * PI_IS
     }
@@ -532,6 +521,13 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The rules of the field readers and writers and of `week_of_toe` come from the
+    // RTKLIB-EX source (read). The CRC tests take their values from the CRC catalogue or
+    // from the Galileo OS SIS ICD, as each test says. An assert that expects `None` for a
+    // field that does not lie in the buffer, is wider than 32 bits, or is a sign-magnitude
+    // field of 0 bits follows the rule of this crate (known difference KD-BT1 of the module
+    // documentation); every other expected value follows the sources named above.
 
     /// The buffer of all tests. Its bits are written out, so that the expected values
     /// come from the patterns and not from the code under test:
@@ -713,6 +709,9 @@ mod tests {
         );
     }
 
+    /// Known difference KD-BT1 of the module documentation: RTKLIB-EX reads outside the
+    /// buffer and takes 32-bit signed integer arguments; for a field outside the buffer
+    /// or wider than 32 bits the expected value follows the rule of this crate: `None`.
     #[test]
     fn zero_width_and_bad_ranges() {
         assert_eq!(get_bitu(&BUFF, 0, 0), Some(0));
@@ -728,10 +727,10 @@ mod tests {
         assert_eq!(get_bitu(&[], 0, 1), None);
     }
 
-    /// Sign-magnitude fields (C `getbitg`, `src/rcvraw.c:110-114`): the sign bit 1 gives
-    /// the minus of the size. The patterns are those of `BUFF` and `BUFF12`, written out
-    /// above; the sign bits are bit 0 and bit 7 of `BUFF` (1 and 1) and bit 31 and bit
-    /// 63 of `BUFF12` (1 and 1); the other offsets have the sign 0.
+    /// Sign-magnitude fields: the sign bit 1 gives the minus of the size. The patterns
+    /// are those of `BUFF` and `BUFF12`, written out above; the sign bits are bit 0 and
+    /// bit 7 of `BUFF` (1 and 1) and bit 31 and bit 63 of `BUFF12` (1 and 1); the other
+    /// offsets have the sign 0.
     #[test]
     fn sign_magnitude_values() {
         // BUFF, offset 0: sign 1, size bits 1..8 = 000 0001 = 1
@@ -761,8 +760,8 @@ mod tests {
         );
     }
 
-    /// The sign 1 with the size 0 is -0.0 (C `double`), and the sign 0 with the size 0
-    /// is +0.0. A field of 1 bit is only the sign.
+    /// The sign 1 with the size 0 is -0.0, and the sign 0 with the size 0 is +0.0. A
+    /// field of 1 bit is only the sign.
     #[test]
     fn sign_magnitude_zero_keeps_the_sign() {
         let minus_zero = get_bitg(&BUFF, 0, 1).unwrap();
@@ -780,6 +779,12 @@ mod tests {
         assert!(get_bitg(&BUFF12, 7, 9).unwrap().is_sign_positive());
     }
 
+    /// Known difference KD-BT1 of the module documentation: RTKLIB-EX reads outside the
+    /// buffer and takes 32-bit signed integer arguments; for a field outside the buffer
+    /// or wider than 32 bits the expected value follows the rule of this crate: `None`.
+    ///
+    /// A sign-magnitude field of 0 bits gives `None` here; RTKLIB-EX gives a zero with the
+    /// sign of the bit at its position (known difference KD-BT1).
     #[test]
     fn sign_magnitude_bad_ranges() {
         assert_eq!(get_bitg(&BUFF, 0, 0), None);
@@ -814,10 +819,12 @@ mod tests {
         assert_eq!(Cursor::at(&BUFF, 0).sign_magnitude(0), None);
     }
 
-    /// Each scale constant has the bits of its C text (`test_support::C_P2_TEXTS`) and lies
-    /// `ulp` steps of `f64` from 2^n. The steps are worked out from the C texts (IEEE 754
+    /// Each scale constant has the bits of its decimal text (`test_support::C_P2_TEXTS`) and
+    /// lies `ulp` steps of `f64` from 2^n. The steps are worked out from the texts (IEEE 754
     /// parse of the text against 2^n): a test with the power of two in place of the literal
     /// fails for 2^-32, 2^-33, 2^-34, 2^-39, 2^-40, 2^-43, 2^-46, 2^-55, 2^-59 and 2^-66.
+    ///
+    /// Source: the decimal texts of RTKLIB-EX.
     #[test]
     fn scale_constants_are_the_c_text() {
         use super::test_support::{C_P2_66_RCVRAW, C_P2_66_RTCM3, c_scale, two};
@@ -906,16 +913,16 @@ mod tests {
         assert_eq!(get_bits_parts(&BUFF, &[(8, 8)]), Some(126));
     }
 
-    /// Two, three and four parts, by hand from the C formulas (`src/rcvraw.c:73-99`): the
-    /// parts are joined, the first one is the most significant. Patterns of `BUFF`: byte 0
-    /// is 1000 0001, byte 1 is 0111 1110, byte 2 is 1111 1111.
+    /// Two, three and four parts, worked out by hand: the parts are joined, the first one
+    /// is the most significant. Patterns of `BUFF`: byte 0 is 1000 0001, byte 1 is
+    /// 0111 1110, byte 2 is 1111 1111.
     #[test]
     fn parts_are_joined_most_significant_first() {
-        // getbitu2: (0b1000 << 4) + 0b1110 (bits 0 to 3, then bits 12 to 15)
+        // two parts: (0b1000 << 4) + 0b1110 (bits 0 to 3, then bits 12 to 15)
         assert_eq!(get_bitu_parts(&BUFF, &[(0, 4), (12, 4)]), Some(0x8E));
         // the other order gives the other number: (0b1110 << 4) + 0b1000
         assert_eq!(get_bitu_parts(&BUFF, &[(12, 4), (0, 4)]), Some(0xE8));
-        // getbitu3: bits 4 to 7 (0001), 8 to 11 (0111), 16 to 19 (1111)
+        // three parts: bits 4 to 7 (0001), 8 to 11 (0111), 16 to 19 (1111)
         assert_eq!(
             get_bitu_parts(&BUFF, &[(4, 4), (8, 4), (16, 4)]),
             Some(0b0001_0111_1111)
@@ -928,15 +935,15 @@ mod tests {
     }
 
     /// The sign is the first bit of the first part: the value is the two's complement
-    /// number of the total width. C: `getbits2` adds the unsigned rest to the sign extended
-    /// first part (`src/rcvraw.c:77-83`).
+    /// number of the total width: the unsigned rest is added to the sign extended first
+    /// part.
     #[test]
     fn signed_parts_use_the_sign_of_the_first_part() {
-        // first part 1, second part 011: 1011 of 4 bits = 11 - 16 = -5; C: (-1 << 3) + 3
+        // first part 1, second part 011: 1011 of 4 bits = 11 - 16 = -5, that is (-1 << 3) + 3
         assert_eq!(get_bits_parts(&BUFF, &[(0, 1), (8, 3)]), Some(-5));
         // first part 0, second part 011: 0011 = 3
         assert_eq!(get_bits_parts(&BUFF, &[(1, 1), (8, 3)]), Some(3));
-        // first part 10 (-2 of 2 bits), second part 1110 (14): C (-2 << 4) + 14 = -18
+        // first part 10 (-2 of 2 bits), second part 1110 (14): (-2 << 4) + 14 = -18
         assert_eq!(get_bits_parts(&BUFF, &[(0, 2), (12, 4)]), Some(-18));
         // four parts 1001 0111 of 8 bits: 151 - 256 = -105
         assert_eq!(
@@ -969,6 +976,10 @@ mod tests {
     }
 
     /// A part outside the buffer gives `None`; no part gives 0.
+    ///
+    /// Known difference KD-BT1 of the module documentation: RTKLIB-EX reads outside the
+    /// buffer; for a part outside the buffer the expected value follows the rule of this
+    /// crate: `None`.
     #[test]
     fn bad_parts_and_no_part() {
         // the end of the buffer is bit 80
@@ -1010,8 +1021,8 @@ mod tests {
         assert_ne!(crc24q(&framed), 0);
     }
 
-    /// Zero bytes before the data do not change the CRC (start value 0): the 4 pad bits of
-    /// C `decode_inav` (`src/rcv/ublox.c:954-956`) change nothing.
+    /// Zero bytes before the data do not change the CRC (start value 0): the 4 zero bits
+    /// at the start of the CRC buffer of the Galileo I/NAV decoder change nothing.
     #[test]
     fn crc24q_ignores_zero_bytes_before_the_data() {
         let mut padded = vec![0_u8; 3];
@@ -1067,9 +1078,8 @@ mod tests {
     /// Half a week in s, by hand: 3.5 days of 24 hours of 3600 s.
     const HALF_WEEK_BY_HAND: f64 = 84.0 * 3600.0;
 
-    /// The five cases below, on plain numbers. C uses `<` and `>`
-    /// (`src/rcvraw.c:1086-1087`, `src/rcvraw.c:330-332`), so the limits themselves do
-    /// not change the week.
+    /// The five cases below, on plain numbers. The tests are `<` and `>`, so the limits
+    /// themselves do not change the week.
     #[test]
     fn week_of_toe_changes_the_week_beyond_half_a_week() {
         let week = 7;
@@ -1089,7 +1099,7 @@ mod tests {
         assert_eq!(HALF_WEEK_S, HALF_WEEK_BY_HAND);
     }
 
-    /// The 38-bit field of C `getbits_38` (`src/rtcm3.c:455-458`), from written-out bits.
+    /// The 38-bit field, from written-out bits.
     #[test]
     fn get_bits_38_joins_the_signed_high_part_and_the_low_part() {
         // High part 0xFFFFFFF0 = -16 (32 bits), low part 000101 = 5: -16 * 64 + 5 = -1019.
@@ -1108,9 +1118,9 @@ mod tests {
         assert_eq!(get_bits_38(&buff, usize::MAX), None);
     }
 
-    /// `setbits` of C (`src/rtkcmn.c:878-882`): the 16-bit patterns are worked out by hand.
-    /// 40000 = 0x9C40 loses the sign bit 0x8000 and gives 0x1C40; -40000 = 0xFFFF63C0 keeps it
-    /// and gives the low 16 bits 0xE3C0.
+    /// The 16-bit patterns are worked out by hand. 40000 = 0x9C40 loses the sign bit
+    /// 0x8000 and gives 0x1C40; -40000 = 0xFFFF63C0 keeps it and gives the low 16 bits
+    /// 0xE3C0.
     #[test]
     fn set_bits_writes_the_sign_bit_and_the_low_bits() {
         for (value, field) in [
@@ -1135,7 +1145,7 @@ mod tests {
         assert_eq!(buff, [0xFF; 4]);
     }
 
-    /// The writer joins fields as the C index `i` does.
+    /// The writer joins fields one after the other.
     #[test]
     fn bit_writer_joins_fields() {
         // 1005 = 0x3ED in 12 bits, 611 = 0x263 in 12 bits: 3E D2 63.

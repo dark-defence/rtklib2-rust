@@ -45,6 +45,8 @@ fn writer(script: Vec<(u64, std::io::Result<usize>)>) -> ClockWriter {
     }
 }
 
+// Known difference KD-NS3 of the module documentation of `crate::ntrip`: one bounded
+// budget for each source write. This is the rule of rtklib2.
 #[test]
 fn ntrips_write_deadline_and_progress() {
     let mut writer = writer(vec![
@@ -64,6 +66,8 @@ fn ntrips_write_deadline_and_progress() {
     assert!(writer.script.is_empty());
 }
 
+// Known difference KD-NS3 of the module documentation of `crate::ntrip`: the accepted
+// prefix is returned with the error. This is the rule of rtklib2.
 #[test]
 fn ntrips_write_error_prefix_empty_and_late_success() {
     for kind in [
@@ -105,6 +109,8 @@ fn ntrips_write_error_prefix_empty_and_late_success() {
     }
 }
 
+// Known difference KD-NS3 of the module documentation of `crate::ntrip`: no limit or 0
+// gives a wait of 10 s. This is the rule of rtklib2.
 #[test]
 fn ntrips_none_and_zero_budget_is_ten_seconds() {
     for timeout in [None, Some(Duration::ZERO)] {

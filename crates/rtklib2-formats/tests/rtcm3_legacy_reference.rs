@@ -90,10 +90,10 @@ fn observations_equal_c_output() {
 }
 
 /// T1: only the 1012 frames go to the decoder, so each epoch time comes from the time of
-/// day of the message, completed with the time of the decoder (`adjday_glot`,
-/// `src/rtcm3.c:219-233`), never from a 1004 message. One epoch for each 1012 frame, and its
-/// time equals the time of the epoch of the stored C file (the GLONASS time of day is the
-/// time of the same epoch) within half a print step of the file.
+/// day of the message, completed with the time of the decoder, never from a 1004 message.
+/// One epoch for each 1012 frame, and its time equals the time of the epoch of the stored
+/// C file (the GLONASS time of day is the time of the same epoch) within half a print step
+/// of the file.
 #[test]
 fn glonass_time_of_day_equals_c_epoch_time() {
     let bytes = std::fs::read(common::testdata(RTCM_FILE)).expect("test file");

@@ -1,11 +1,13 @@
 //! Loopback tests of the NTRIP 1.0 client. The test caster is a thread with a
 //! `TcpListener` on `127.0.0.1` port 0. No test talks to another host.
 //!
-//! Expected texts: the request texts are written here by hand from C `reqntrip_c`
-//! (`src/stream.c:1611-1631`) for the case with no user. For the case with a user the
-//! expected bytes come from `rtklib2_formats::ntrip::client_request` (checked there),
-//! and the one line `Authorization: Basic` is checked by hand: base64 of the made-up
-//! credential `user:pw` is `dXNlcjpwdw==` (RFC 4648 encoding of the ASCII text).
+//! Expected texts: the request texts are written here by hand from the client
+//! request of RTKLIB-EX (source, read) for the case with no user, except the agent
+//! text `rtklib2/<crate version>` (KD-NC2 of `rtklib2_stream::ntrip`). For the case
+//! with a user the expected bytes come from `rtklib2_formats::ntrip::client_request`
+//! (checked there), and the one line `Authorization: Basic` is checked by hand:
+//! base64 of the made-up credential `user:pw` is `dXNlcjpwdw==` (RFC 4648 encoding
+//! of the ASCII text).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -139,6 +141,9 @@ fn ntrip_request_no_user(mountpoint: &str, proxy_url: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+// The agent text `rtklib2/<crate version>` is known difference KD-NC2 of the module
+// documentation of `rtklib2_stream::ntrip`: rule of rtklib2. The other request bytes
+// and the order of the data are those of RTKLIB-EX (source, read).
 #[test]
 fn ntrip_connect_request_without_user_and_data_order() {
     let caster = caster(Box::new(|stream, wait| {
@@ -161,6 +166,8 @@ fn ntrip_connect_request_without_user_and_data_order() {
     assert_eq!(caster.finish(), ntrip_request_no_user("MOUNT", ""));
 }
 
+// The agent text `rtklib2/<crate version>` is known difference KD-NC2 of the module
+// documentation of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrip_connect_request_with_user_and_write_all() {
     let (sent, received) = mpsc::channel();
@@ -233,6 +240,8 @@ fn ntrip_source_table_two_entries_and_empty_mountpoint_request() {
     assert!(request.starts_with("GET / HTTP/1.0\r\n"), "{request}");
 }
 
+// Known difference KD-NC3 of the module documentation of `rtklib2_stream::ntrip`: a
+// close before the line `ENDSOURCETABLE` is an error. This is the rule of rtklib2.
 #[test]
 fn ntrip_source_table_cut_by_close_is_an_error() {
     let caster = caster(Box::new(|stream, _| {
@@ -245,6 +254,8 @@ fn ntrip_source_table_cut_by_close_is_an_error() {
     caster.finish();
 }
 
+// Checks known difference KD-NC1 of `rtklib2_stream::ntrip`: a refusal is a typed
+// error. This is the rule of rtklib2.
 #[test]
 fn ntrip_connect_refusals_are_typed() {
     // HTTP 401.
@@ -285,6 +296,9 @@ fn ntrip_connect_refusals_are_typed() {
     c.finish();
 }
 
+// Checks known difference KD-NC1 of `rtklib2_stream::ntrip`: the text `ERROR - Bad
+// Password` is no answer, and when the caster closes, the call gives `Err` of kind
+// `UnexpectedEof`. This is the rule of rtklib2.
 #[test]
 fn ntrip_connect_bad_password_then_close_is_eof_error() {
     let c = caster(Box::new(|stream, _| {
@@ -296,6 +310,8 @@ fn ntrip_connect_bad_password_then_close_is_eof_error() {
     c.finish();
 }
 
+// Known difference KD-NC1 of the module documentation of `rtklib2_stream::ntrip`: the
+// error `TimedOut` is the rule of rtklib2.
 #[test]
 fn ntrip_connect_silent_caster_times_out() {
     let c = caster(Box::new(|_, wait| {
@@ -322,7 +338,8 @@ fn ntrip_connect_silent_caster_times_out() {
 
 // A zero `timeout` gives `TimedOut` before any connect (the time left is checked
 // first, `connect_first`). The caster gets no request, and its tolerant end gives
-// `None` and does not fail the test.
+// `None` and does not fail the test. Known difference KD-NC1 of the module
+// documentation of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrip_connect_zero_timeout_times_out_before_a_connection() {
     let c = caster(Box::new(|_, wait| {
@@ -350,6 +367,9 @@ fn ntrip_test_caster_keeps_its_port_after_its_thread_ended() {
     assert_eq!(c.finish_after_timeout(), None);
 }
 
+// The error of kind `UnexpectedEof` after a close is the read contract of
+// `rtklib2_stream::ntrip` for this one-connection client; RTKLIB-EX gives 0 bytes and
+// connects again.
 #[test]
 fn ntrip_read_no_data_is_ok_zero_and_close_is_eof_error() {
     let (go, wait_go) = mpsc::channel::<()>();
@@ -375,6 +395,9 @@ fn ntrip_read_no_data_is_ok_zero_and_close_is_eof_error() {
     c.finish();
 }
 
+// The request line holds the full URL of the caster, as RTKLIB-EX writes it for a
+// proxy. The agent text `rtklib2/<crate version>` is known difference KD-NC2 of
+// `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrip_proxy_gets_full_url_in_request_line() {
     for (caster_port, url) in [
@@ -398,7 +421,7 @@ fn ntrip_proxy_gets_full_url_in_request_line() {
 #[test]
 fn ntrip_proxy_without_valid_port_is_typed_error() {
     let mut settings = NtripSettings::new("caster.test", "MOUNT");
-    // No port: C "port error" (src/stream.c:1472-1476).
+    // No port: the "port error" of RTKLIB-EX (source, read).
     settings.proxy = Some("127.0.0.1".to_owned());
     let result = NtripClient::connect(&settings, TIMEOUT);
     assert!(
@@ -465,6 +488,9 @@ fn ntrip_no_password_in_debug_or_error_text() {
     c.finish();
 }
 
+// The default agent text `rtklib2/<crate version>` is known difference KD-NC2 of the
+// module documentation of `rtklib2_stream::ntrip`: rule of rtklib2. The other
+// defaults follow the documentation of `NtripSettings`.
 #[test]
 fn ntrip_settings_defaults() {
     let settings = NtripSettings::new("host", "MNT");
@@ -530,6 +556,8 @@ fn ntrip_read_hands_out_bytes_of_the_answer_packet_in_buffer_sized_parts() {
     caster.finish();
 }
 
+// Known differences KD-NC1 and KD-NC3 of the module documentation of
+// `rtklib2_stream::ntrip`: the error `TimedOut` is the rule of rtklib2.
 #[test]
 fn ntrip_source_table_silent_caster_times_out_with_a_long_read_timeout() {
     let caster = caster(Box::new(|stream, wait| {
@@ -611,6 +639,8 @@ fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
     panic!("every connect timed out: {stalls} runs in {took:?}");
 }
 
+// Known difference KD-N5 of the module documentation of `rtklib2_formats::ntrip`:
+// rule of rtklib2.
 #[test]
 fn ntrip_request_field_with_a_line_end_opens_no_connection() {
     // A port that nobody listens on: a connect would give an io error, not this one.

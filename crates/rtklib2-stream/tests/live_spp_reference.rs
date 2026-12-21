@@ -21,7 +21,7 @@
 //! `Navigation::new` of the Kepler records (`NavEvent::Ephemeris`) of the log with the last
 //! Klobuchar values and `Navigation::insert_glonass` of the GLONASS records, and `run_spp`
 //! with the same options, on the epochs with their satellites sorted by satellite number
-//! (C `sortobs`, `cmpobs`, `src/rtkcmn.c:3097-3104`), as the session sorts them. The oracle
+//! (the satellite order of RTKLIB-EX), as the session sorts them. The oracle
 //! is not the `.pos` file of `rnx2rtkp`: the
 //! 2.11 files round their values. The link to the C program is the tests `local_spp`,
 //! `local_spp_304_gre` and `local_spp_304_all` of `tests/ubx_reference.rs` of
@@ -309,7 +309,7 @@ fn long_live_navigation_keeps_every_solution_and_error_bit() {
 /// another way. Only a pair where both epochs give `Ok` counts, because after an epoch with
 /// an error the second `Spp` can still start at (0, 0, 0): an epoch that does not converge
 /// leaves the position of the engine as it was, and only an error after the convergence (a
-/// bad geometry) moves it (doc of `Spp::solve`, C `src/pntpos.c:450`).
+/// bad geometry) moves it (doc of `Spp::solve`).
 fn agreeing_pairs(epochs: &[ObsEpoch], nav: &Navigation, options: &SppOptions) -> usize {
     let mut pairs_ok = 0;
     for pair in epochs.windows(2) {
@@ -368,17 +368,17 @@ fn start_position_does_not_change_the_multi_system_result() {
 /// Rules SB0 to SB3: the SBAS records of the session for the public log
 /// `testdata/raw/ubx_20080526.ubx`. Source of the expected values: the navigation file
 /// that the C program `convbin` wrote for this log, run u1 of section 19 of
-/// `testdata/reference/commands.txt`. C `convsbs` writes a record each time
-/// `sbsupdatecorr` takes a new one (`src/convrnx.c:1230-1239`); the C server runs the
-/// same function on its store (`update_sbs`, `src/rtksvr.c:236`).
+/// `testdata/reference/commands.txt`. The converter of RTKLIB-EX writes a record each
+/// time its SBAS correction store takes a new one; its real-time server runs the same
+/// store update (RTKLIB-EX source, read).
 ///
 /// * SB0 the file has 4 SBAS records and at most 2 of each satellite, so the store of 2
 ///   records for each PRN holds all of them after the log;
 /// * SB1 the session gives one `Ephemeris` event for each, in the order of the file (the
-///   reader keeps the order of C `cmpseph`, which for this file is the order of its
-///   lines);
-/// * SB2 after the log the store holds them in the order of the C array: the current
-///   record of each PRN, by PRN, then the previous ones (`src/sbas.c:263-264`);
+///   reader keeps the order of the SBAS record compare of RTKLIB-EX, which for this
+///   file is the order of its lines);
+/// * SB2 after the log the store holds them in the order of the array of RTKLIB-EX: the
+///   current record of each PRN, by PRN, then the previous ones;
 /// * SB3 each record of the store writes the RINEX 3.04 text of its record of the file
 ///   (the file has 13 significant digits of each value).
 #[test]
@@ -416,8 +416,8 @@ fn sbas_records_of_the_public_log_follow_c() {
         "SB1 the SBAS events follow the file"
     );
 
-    // Slot `prn - 120` of the C array holds the current record, slot `prn - 120 + 39` the
-    // previous one (`src/sbas.c:259`, `263-264`).
+    // Slot `prn - 120` of the array of RTKLIB-EX holds the current record, slot
+    // `prn - 120 + 39` the previous one.
     let is_previous = |record: &SbasEphemeris| {
         c_records
             .iter()
@@ -453,8 +453,8 @@ struct LocalLog {
     bytes: Vec<u8>,
     log: UbxLog,
     /// The epochs of the oracle: the epochs of the log with the satellites of each epoch
-    /// sorted by satellite number, as C does (`cmpobs`, `src/rtkcmn.c:3097-3104`). The sort
-    /// is written here with `sort_by_key`, not with the function of the session.
+    /// sorted by satellite number, as RTKLIB-EX does. The sort is written here with
+    /// `sort_by_key`, not with the function of the session.
     epochs: Vec<ObsEpoch>,
     /// The store of the oracle: the Kepler records and the GLONASS records of the log, the
     /// last Klobuchar values.
@@ -657,7 +657,8 @@ fn check_live(set: &LocalSet, options: SppOptions, shown: &[System]) -> Checked 
         "L3 a waiting message was dropped",
     )?;
 
-    // L1
+    // L1: an event for every epoch, also without a solution (LD6 of
+    // `rtklib2_stream::session`).
     assert!(
         epochs.len() == local.epochs.len(),
         "L1A the number of epochs differs from the oracle"

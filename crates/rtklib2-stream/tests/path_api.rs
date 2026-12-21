@@ -4,7 +4,9 @@
 use rtklib2_stream::path::{Direction, StreamFormat, StreamPath, parse_stream};
 use rtklib2_stream::serial::{FlowControl, Parity, SerialSettings};
 
-// Numeric IPv4/default binding is a typed path value, not a socket open.
+// Numeric IPv4/default binding is a typed path value, not a socket open. Checks
+// known difference KD-P8 of `rtklib2_stream::path`: a numeric IPv4 bind host is
+// typed in the path. This is the rule of rtklib2.
 #[test]
 fn udp_bind_host_forms() {
     use std::net::Ipv4Addr;

@@ -1,6 +1,19 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! GPS time with the precision of the C type `gtime_t`.
+//! GPS time with the precision of the time type of RTKLIB-EX.
+//!
+//! The limits of the time of week and of the years, the BeiDou offset and the table of
+//! leap seconds are RTKLIB-EX values.
+//!
+//! Known difference K18: [`Time::from_calendar`], [`Time::from_gps_week`] and
+//! [`Time::from_bdt_week`] refuse input that RTKLIB-EX does not refuse. RTKLIB-EX gives
+//! time 0 for a year outside 1970..=2099 or a month outside 1..=12, and sets the time of
+//! week to 0 when it is below -1E9 or above 1E9. It also casts each calendar field and the
+//! whole seconds of the time of week to a 32-bit integer; a value that does not fit, or a
+//! NaN, has no defined result there. These functions return [`Error::InvalidTime`] in all
+//! these cases and never clamp. For a negative time of week with a fraction, RTKLIB-EX
+//! truncates the whole seconds and keeps a negative fraction; these functions round the
+//! whole seconds down. The time is the same up to the rounding of the fraction.
 
 use crate::Error;
 use crate::math;
@@ -10,47 +23,43 @@ use core::cmp::Ordering;
 use core::ops::{Add, RangeInclusive, Sub};
 
 /// Seconds from 1970-01-01 00:00:00 to the GPS time origin 1980-01-06 00:00:00.
-/// C: `epoch2time(gpst0)`, `gpst0` at `src/rtkcmn.c:167`.
 const GPS_EPOCH_SECS: i64 = 315_964_800;
 
-/// Seconds of a day. C: `86400`, `src/rtkcmn.c:1631`.
+/// Seconds of a day.
 pub(crate) const SECS_PER_DAY: i64 = 86_400;
 
-/// Seconds of an hour. C: `3600`, `src/rtkcmn.c:1631`.
+/// Seconds of an hour.
 const SECS_PER_HOUR: i64 = 3_600;
 
-/// Seconds of a minute. C: `60`, `src/rtkcmn.c:1631`.
+/// Seconds of a minute.
 const SECS_PER_MIN: i64 = 60;
 
-/// Days of a GPS week. C: `7` in `86400*7`, `src/rtkcmn.c:1691`.
+/// Days of a GPS week.
 const DAYS_PER_WEEK: i64 = 7;
 
-/// Seconds of a GPS week. C: `86400*7`, `src/rtkcmn.c:1691`.
+/// Seconds of a GPS week.
 const SECS_PER_WEEK: i64 = DAYS_PER_WEEK * SECS_PER_DAY;
 
-/// Half a GPS week (s). C: `302400.0` in `adjweek`, `src/rinex.c:164`.
+/// Half a GPS week (s).
 const HALF_WEEK: f64 = (SECS_PER_WEEK / 2) as f64;
 
-/// Largest absolute time of week that `gpst2time` accepts (s). C: `1E9`, `src/rtkcmn.c:1676`.
+/// Largest absolute time of week that `from_gps_week` accepts (s).
 const MAX_TOW: f64 = 1e9;
 
-/// Largest absolute time of week that `bdt2time` accepts (s). C: `1E9`, `src/rtkcmn.c:1736`.
+/// Largest absolute time of week that `from_bdt_week` accepts (s).
 const MAX_BDT_SOW: f64 = 1e9;
 
 /// Seconds from 1970-01-01 00:00:00 to the BeiDou time origin 2006-01-01 00:00:00.
-/// C: `epoch2time(bdt0)`, `bdt0` at `src/rtkcmn.c:169`.
 const BDT_EPOCH_SECS: i64 = 1_136_073_600;
 
-/// Weeks from the GPS time origin (1980-01-06) to the BeiDou time origin (2006-01-01):
-/// 1356. Both origins are a Sunday 00:00, so the time of week is the same. C: `gpst0` and
-/// `bdt0`, `src/rtkcmn.c:167`, `169`.
+/// Weeks from the GPS time origin (1980-01-06) to the BeiDou time origin (2006-01-01),
+/// 1356 in all. Both origins are a Sunday 00:00, so the time of week is the same.
 const BDT_WEEK_OFFSET: i32 = ((BDT_EPOCH_SECS - GPS_EPOCH_SECS) / SECS_PER_WEEK) as i32;
 
-/// BeiDou time is behind GPS time by this many seconds (s). C: `14.0` in `gpst2bdt` and
-/// `bdt2gpst`, `src/rtkcmn.c:1950` and `1960`.
+/// BeiDou time is behind GPS time by this many seconds (s).
 const GPST_MINUS_BDT: f64 = 14.0;
 
-/// Half a day (s). C: `43200.0` in `adjday`, `src/rinex.c:172-173`.
+/// Half a day (s).
 const HALF_DAY: f64 = (SECS_PER_DAY / 2) as f64;
 
 /// One row of the leap second table: the first day of the row as year, month and day
@@ -60,8 +69,8 @@ struct LeapRow {
     utc_minus_gpst: f64,
 }
 
-/// Leap seconds, newest first. C: `leaps`, `src/rtkcmn.c:171-191`: 18 rows
-/// from 2017-01-01 (-18 s) down to 1981-07-01 (-1 s); the C row `{0}` ends the table.
+/// Leap seconds, newest first: 18 rows from 2017-01-01 (-18 s) down to 1981-07-01
+/// (-1 s). The table of RTKLIB-EX; values of IERS Bulletin C.
 const LEAPS: [LeapRow; 18] = [
     LeapRow {
         date: [2017.0, 1.0, 1.0],
@@ -138,63 +147,60 @@ const LEAPS: [LeapRow; 18] = [
 ];
 
 impl LeapRow {
-    /// The first moment of the row as a time. C: `epoch2time(leaps[i])`. `None` only if
-    /// the date is not valid, which no row of the table is.
+    /// The first moment of the row as a time. `None` only if the date is not valid,
+    /// which no row of the table is.
     fn start(&self) -> Option<Time> {
         let [year, month, day] = self.date;
         Time::from_calendar(CalendarFields::from_raw([year, month, day, 0.0, 0.0, 0.0])).ok()
     }
 }
 
-/// First year of the calendar tables of `epoch2time` and `time2epoch`.
-/// C: `1970`, `src/rtkcmn.c:1626` and `1656`.
+/// First year of the calendar tables of `from_calendar` and `to_calendar`.
 const BASE_YEAR: i32 = 1970;
 
-/// Last year that `epoch2time` accepts. C: `2099`, `src/rtkcmn.c:1626`.
+/// Last year that `from_calendar` accepts.
 const LAST_YEAR: i32 = 2099;
 
-/// Years that `epoch2time` accepts. C: `src/rtkcmn.c:1626`.
+/// Years that `from_calendar` accepts.
 const YEAR_RANGE: RangeInclusive<i32> = BASE_YEAR..=LAST_YEAR;
 
-/// Months of a year. C: `12`, `src/rtkcmn.c:1626` and `1656`.
+/// Months of a year.
 const MONTHS_PER_YEAR: i32 = 12;
 
-/// First month and first day of a month have the number 1. C: `src/rtkcmn.c:1626`
-/// and `1656`.
+/// First month and first day of a month have the number 1.
 const FIRST_NUMBER: i32 = 1;
 
-/// Days of a common year. C: `365`, `src/rtkcmn.c:1629`.
+/// Days of a common year.
 const DAYS_PER_YEAR: i64 = 365;
 
-/// Years between two leap days. C: `4`, `src/rtkcmn.c:1629` and `1656`.
+/// Years between two leap days.
 const YEARS_PER_LEAP_CYCLE: i32 = 4;
 
-/// The year before `BASE_YEAR`, base of the leap days count. C: `1969`, `src/rtkcmn.c:1629`.
+/// The year before `BASE_YEAR`, base of the leap days count.
 const LEAP_COUNT_BASE_YEAR: i32 = BASE_YEAR - 1;
 
-/// First month after the leap day (March). C: `mon>=3`, `src/rtkcmn.c:1629`.
+/// First month after the leap day (March).
 const MARCH: i32 = 3;
 
-/// Correction of the day count: `doy` and the day of the month both start at 1.
-/// C: `-2`, `src/rtkcmn.c:1629`.
+/// Correction of the day count: `DOY` and the day of the month both start at 1.
 const DAY_COUNT_CORRECTION: i64 = 2;
 
-/// Days of four years including one leap year. C: `1461`, `src/rtkcmn.c:1653`.
+/// Days of four years including one leap year.
 const DAYS_PER_4_YEARS: i64 = DAYS_PER_YEAR * YEARS_PER_LEAP_CYCLE as i64 + 1;
 
-/// Largest number of decimals of `format`. C: `12`, `src/rtkcmn.c:2004`.
+/// Largest number of decimals of `format`. RTKLIB-EX value.
 const MAX_DECIMALS: usize = 12;
 
-/// Base of the decimals. C: `10.0` in `pow(10.0,n)`, `src/rtkcmn.c:2005`.
+/// Base of the decimals.
 const DECIMAL_BASE: f64 = 10.0;
 
-/// Half of the last printed decimal unit. C: `0.5` in `0.5/pow(10.0,n)`, `src/rtkcmn.c:2005`.
+/// Half of the last printed decimal unit.
 const HALF_UNIT: f64 = 0.5;
 
-/// Digits of the whole seconds in the text. C: `%02.0f` and `n<=0?2:n+3`, `src/rtkcmn.c:2007-2008`.
+/// Digits of the whole seconds in the text.
 const SEC_INT_DIGITS: usize = 2;
 
-/// Width of the decimal point in the text. C: the `3` of `n+3`, `src/rtkcmn.c:2008`.
+/// Width of the decimal point in the text.
 const POINT_WIDTH: usize = 1;
 
 /// Largest number of decimals that the check of `to_calendar_for_text` uses. With 14 or
@@ -204,18 +210,16 @@ const POINT_WIDTH: usize = 1;
 const MAX_SECOND_CHECK_DECIMALS: usize = 14;
 
 /// Day of year of the first day of each month in a common year.
-/// C: `doy` in `epoch2time`, `src/rtkcmn.c:1622`.
 const DOY: [i32; 12] = [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
 
 /// Days of each month over four years, starting with a common year after 1970.
-/// C: `mday` in `time2epoch`, `src/rtkcmn.c:1644`.
 const MDAY: [i64; 48] = [
     31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
     31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
 ];
 
-/// Converts a whole number of a calendar field to the C type `int`.
-/// An error when the value is not finite or does not fit (C casts with `(int)`).
+/// Converts a whole number of a calendar field to `i32`.
+/// An error when the value is not finite or does not fit.
 fn int_field(v: f64) -> Result<i32, Error> {
     if v.is_finite() && (i32::MIN as f64..=i32::MAX as f64).contains(&v) {
         Ok(v as i32)
@@ -224,8 +228,8 @@ fn int_field(v: f64) -> Result<i32, Error> {
     }
 }
 
-/// Days from 1970-01-01 to the given day. C: `days` in `epoch2time`,
-/// `src/rtkcmn.c:1629`. `year` is in 1970..=2099 and `mon` in 1..=12.
+/// Days from 1970-01-01 to the given day. `year` is in 1970..=2099 and `mon` in
+/// 1..=12.
 fn days_since_base(year: i32, mon: i32, day: i32) -> Option<i64> {
     i64::from(year - BASE_YEAR)
         .checked_mul(DAYS_PER_YEAR)?
@@ -362,8 +366,8 @@ impl TryFrom<[f64; 6]> for CalendarFields {
 
 /// A point in GPS time: whole seconds since 1970-01-01 00:00:00 and a fraction.
 ///
-/// This is the C type `gtime_t` (`src/rtklib.h`). The fraction is in `0.0..=1.0`, or
-/// NaN after adding a value that is not finite; as in C, rounding can give exactly
+/// This is the time type of RTKLIB-EX. The fraction is in `0.0..=1.0`, or NaN after
+/// adding a value that is not finite; as in RTKLIB-EX, rounding can give exactly
 /// `1.0`. The valid calendar range is the years 1970 to 2099.
 ///
 /// Comparison (`==`, `<`, ...) is exact: it compares the whole seconds, then the
@@ -374,11 +378,11 @@ impl TryFrom<[f64; 6]> for CalendarFields {
 /// unordered: it is not equal to any time, also not to itself. For this reason
 /// `Time` has no `Eq`, `Ord` or `Hash`.
 ///
-/// The difference `a - b` is C `timediff` with its rounding (`src/rtkcmn.c:1776`).
-/// Next to a whole second its sign can differ from the comparison: a time at second
-/// `s` with fraction `1.0` is less than a time at second `s + 1` with fraction
-/// `1e-17`, but the second time minus the first is `0.0`. Code that follows a C test
-/// of `timediff` against 0 or a tolerance uses the difference, not the comparison.
+/// The difference `a - b` is the time difference of RTKLIB-EX with its rounding. Next
+/// to a whole second its sign can differ from the comparison: a time at second `s` with
+/// fraction `1.0` is less than a time at second `s + 1` with fraction `1e-17`, but the
+/// second time minus the first is `0.0`. Code that follows a test of the time
+/// difference against 0 or a tolerance uses the difference, not the comparison.
 ///
 /// Representation stores no time-scale tag. Calendar and parts constructors retain the
 /// caller's scale. Convert UTC or BDT explicitly before a positioning call.
@@ -404,15 +408,16 @@ pub struct Time {
 impl Time {
     /// Converts calendar fields to a time in the same time scale.
     ///
-    /// Raw input keeps C truncation of year through minute, floor of seconds and
-    /// normalization of day and clock overflow. Use [`CalendarFields::try_new`] for
-    /// strict date and clock checks. No implicit array conversion.
+    /// Raw input keeps the truncation of year through minute, the floor of seconds and
+    /// the normalization of day and clock overflow of RTKLIB-EX. Use
+    /// [`CalendarFields::try_new`] for strict date and clock checks. No implicit array
+    /// conversion.
     ///
-    /// C: `epoch2time`, `src/rtkcmn.c:1620`. C returns time 0 for a year outside
-    /// 1970..=2099 or a month outside 1..=12; this function returns
-    /// [`Error::InvalidTime`] for these. It also returns the error for a value that
-    /// is not finite, for a field (the whole second counted) that does not fit the C
-    /// type `int`, and for a result that does not fit in `i64`; it never clamps.
+    /// Known difference K18 of the module documentation: RTKLIB-EX returns time 0 for a
+    /// year outside 1970..=2099 or a month outside 1..=12; this function returns
+    /// [`Error::InvalidTime`] for these. It also returns the error for a value that is not
+    /// finite, for a field (the whole second counted) that does not fit `i32`, and for a
+    /// result that does not fit in `i64`; it never clamps.
     ///
     /// Arrays need explicit checked or raw construction:
     ///
@@ -455,12 +460,12 @@ impl Time {
     /// Converts time to calendar fields in the same time scale, without validation.
     /// Output may lie outside checked ranges or have a second of 60 or NaN.
     ///
-    /// C: `time2epoch`, `src/rtkcmn.c:1642`. Correct for 1970 to 2099.
+    /// Correct for 1970 to 2099.
     ///
-    /// Known difference K4: C divides toward zero (`src/rtkcmn.c:1651-1656`), so a
-    /// time before 1970 gives a wrong date there. This function uses floor division
-    /// and gives the true date of the proleptic Gregorian calendar (the year is
-    /// right while the leap rule of 1901-2099 holds).
+    /// Known difference K4: RTKLIB-EX divides toward zero, so a time before 1970 gives
+    /// a wrong date there. This function uses floor division and gives the true date of
+    /// the proleptic Gregorian calendar (the year is right while the leap rule of
+    /// 1901-2099 holds).
     ///
     /// Array transfer is explicit, through [`CalendarFields::into_array`]:
     ///
@@ -500,11 +505,12 @@ impl Time {
 
     /// Converts a GPS week number and the time of week (s) to a time.
     ///
-    /// C: `gpst2time`, `src/rtkcmn.c:1672`. C sets the time of week to 0 when it is
-    /// below -1E9 or above 1E9; this function returns [`Error::InvalidTime`] for
-    /// that, and for a value that is not finite. For a negative time of week with a
-    /// fraction the whole seconds are rounded down (C truncates and keeps a negative
-    /// fraction); the result is the same time up to the rounding of the fraction.
+    /// Known difference K18 of the module documentation: RTKLIB-EX sets the time of week
+    /// to 0 when it is below -1E9 or above 1E9; this function returns
+    /// [`Error::InvalidTime`] for that, and for a value that is not finite. For a negative
+    /// time of week with a fraction the whole seconds are rounded down (RTKLIB-EX
+    /// truncates and keeps a negative fraction); the result is the same time up to the
+    /// rounding of the fraction.
     pub fn from_gps_week(week: i32, tow: f64) -> Result<Time, Error> {
         Time::from_week(GPS_EPOCH_SECS, MAX_TOW, week, tow)
     }
@@ -524,14 +530,15 @@ impl Time {
 
     /// Converts a BeiDou week number and the time of week (s) to a time.
     ///
-    /// Time scale: the input is in BeiDou time (BDT), and so is the result. C: `bdt2time`,
-    /// `src/rtkcmn.c:1732`. The week count starts at 2006-01-01 00:00:00 BDT (`bdt0`,
-    /// `src/rtkcmn.c:169`). C sets the time of week to 0 when it is below -1E9 or above
-    /// 1E9 (`src/rtkcmn.c:1736`); this function returns [`Error::InvalidTime`] for that,
-    /// and for a value that is not finite, as [`Time::from_gps_week`] does. For a negative
-    /// time of week with a fraction the whole seconds are rounded down (C truncates with
-    /// `(int)sec` and keeps a negative fraction, `src/rtkcmn.c:1737-1738`); the result is
-    /// the same time up to the rounding.
+    /// Time scale: the input is in BeiDou time (BDT), and so is the result. The week
+    /// count starts at 2006-01-01 00:00:00 BDT.
+    ///
+    /// Known difference K18 of the module documentation: RTKLIB-EX sets the time of week
+    /// to 0 when it is below -1E9 or above 1E9; this function returns
+    /// [`Error::InvalidTime`] for that, and for a value that is not finite, as
+    /// [`Time::from_gps_week`] does. For a negative time of week with a fraction the whole
+    /// seconds are rounded down (RTKLIB-EX truncates and keeps a negative fraction); the
+    /// result is the same time up to the rounding.
     ///
     /// Use [`Time::bdt_to_gps`] to get GPS time.
     ///
@@ -548,11 +555,9 @@ impl Time {
 
     /// Returns the GPS week number and the time of week (s).
     ///
-    /// C: `time2gpst`, `src/rtkcmn.c:1687`.
-    ///
-    /// Known difference K4: C divides toward zero (`src/rtkcmn.c:1690-1694`). Before the
-    /// GPS origin, except at the start of a week, C gives a week one higher and a time of
-    /// week 604800 s lower, which is negative: the week 0 in the week before the origin, a
+    /// Known difference K4: RTKLIB-EX divides toward zero. Before the GPS origin, except
+    /// at the start of a week, RTKLIB-EX gives a week one higher and a time of week
+    /// 604800 s lower, which is negative: the week 0 in the week before the origin, a
     /// negative week before that. This function uses floor division: the week is negative
     /// and the time of week is in `0..604800` (plus the fraction). The week saturates at
     /// the `i32` limits.
@@ -565,13 +570,11 @@ impl Time {
 
     /// Returns the BeiDou week number and the time of week (s) of a time in BeiDou time
     /// (BDT). The week 0 starts at 2006-01-01 00:00:00 BDT. A GPS time goes through
-    /// [`Time::gps_to_bdt`] first, as C calls `gpst2bdt` first.
+    /// [`Time::gps_to_bdt`] first, as RTKLIB-EX does.
     ///
-    /// C: `time2bdt`, `src/rtkcmn.c:1747-1755`.
-    ///
-    /// Known difference K4, as in [`Time::to_gps_week`]: C divides toward zero
-    /// (`src/rtkcmn.c:1751`). Before 2006-01-01, except at the start of a week, C gives a
-    /// week one higher and a time of week 604800 s lower, which is negative: the week 0 in
+    /// Known difference K4, as in [`Time::to_gps_week`]: RTKLIB-EX divides toward zero.
+    /// Before 2006-01-01, except at the start of a week, RTKLIB-EX gives a week one
+    /// higher and a time of week 604800 s lower, which is negative: the week 0 in
     /// the week before 2006-01-01, a negative week before that. This function uses floor
     /// division: the week is negative and the time of week is in `0..604800` (plus the
     /// fraction). The week saturates at the `i32` limits.
@@ -580,27 +583,26 @@ impl Time {
         (week.saturating_sub(BDT_WEEK_OFFSET), tow)
     }
 
-    /// Whole seconds since 1970-01-01 00:00:00 (`gtime_t.time`).
+    /// Whole seconds since 1970-01-01 00:00:00.
     pub fn secs(self) -> i64 {
         self.secs
     }
 
-    /// Fraction of a second (`gtime_t.sec`), in `0.0..=1.0`, or NaN after adding a value
-    /// that is not finite.
+    /// Fraction of a second, in `0.0..=1.0`, or NaN after adding a value that is not
+    /// finite.
     pub fn frac(self) -> f64 {
         self.frac
     }
 
-    /// Builds a time from the two fields of C `gtime_t` (`src/rtklib.h:583-586`):
-    /// whole seconds since 1970-01-01 00:00:00 (`time`) and fraction (`sec`).
+    /// Builds a time from its two fields: whole seconds since 1970-01-01 00:00:00 and
+    /// fraction.
     ///
     /// Inverse of [`Time::secs`] and [`Time::frac`]. Both values are kept bit for bit,
     /// no normalization. No time scale: the caller knows it (GPST, UTC, ...).
     ///
-    /// C has no such function and no check; it sets the struct fields by hand
-    /// (`src/stream.c:645-646`). This function returns [`Error::InvalidTime`] when
-    /// `frac` is not finite or not in `0.0..=1.0`. A fraction of `1.0` compares equal
-    /// to the next whole second with fraction 0.
+    /// RTKLIB-EX has no such function and no check. This function returns
+    /// [`Error::InvalidTime`] when `frac` is not finite or not in `0.0..=1.0`. A
+    /// fraction of `1.0` compares equal to the next whole second with fraction 0.
     pub fn from_parts(secs: i64, frac: f64) -> Result<Time, Error> {
         if !(0.0..=1.0).contains(&frac) {
             return Err(Error::InvalidTime);
@@ -610,7 +612,7 @@ impl Time {
 
     /// Moves the time by one week so that it is at most half a week from `reference`.
     ///
-    /// C: `adjweek`, `src/rinex.c:161`. It moves by one week only, as C does.
+    /// It moves by one week only, as RTKLIB-EX does.
     pub fn adjust_week(self, reference: Time) -> Time {
         let tt = self - reference;
         if tt < -HALF_WEEK {
@@ -624,10 +626,9 @@ impl Time {
 
     /// Converts UTC to GPS time, with the leap seconds of 1981-07-01 and later.
     ///
-    /// Time scale: the input is in UTC, the result is in GPS time. C: `utc2gpst`,
-    /// `src/rtkcmn.c:1931`. The first row of the leap second table (newest first) whose
-    /// start is not after the input gives the offset; before 1981-07-01 the time does
-    /// not change.
+    /// Time scale: the input is in UTC, the result is in GPS time. The first row of the
+    /// leap second table (newest first) whose start is not after the input gives the
+    /// offset; before 1981-07-01 the time does not change.
     ///
     /// ```
     /// use rtklib2_core::time::{CalendarFields, Time};
@@ -648,11 +649,10 @@ impl Time {
 
     /// Converts GPS time to UTC, with the leap seconds of 1981-07-01 and later.
     ///
-    /// Time scale: the input is in GPS time, the result is in UTC. C: `gpst2utc`,
-    /// `src/rtkcmn.c:1914`. The first row of the table (newest first) whose start is not
-    /// after the shifted time gives the result; before 1981-07-01 the time does not change.
-    /// UTC has no second 60: the GPS time of a leap second and the second before it give
-    /// the same UTC, as in C.
+    /// Time scale: the input is in GPS time, the result is in UTC. The first row of the
+    /// table (newest first) whose start is not after the shifted time gives the result;
+    /// before 1981-07-01 the time does not change. UTC has no second 60: the GPS time of
+    /// a leap second and the second before it give the same UTC, as in RTKLIB-EX.
     ///
     /// ```
     /// use rtklib2_core::time::{CalendarFields, Time};
@@ -673,27 +673,24 @@ impl Time {
 
     /// Converts BeiDou time to GPS time: adds 14 s.
     ///
-    /// Time scale: the input is in BDT, the result is in GPS time. C: `bdt2gpst`,
-    /// `src/rtkcmn.c:1958`.
+    /// Time scale: the input is in BDT, the result is in GPS time.
     pub fn bdt_to_gps(self) -> Time {
         self + GPST_MINUS_BDT
     }
 
     /// Converts GPS time to BeiDou time: subtracts 14 s.
     ///
-    /// Time scale: the input is in GPS time, the result is in BDT. C: `gpst2bdt`,
-    /// `src/rtkcmn.c:1948`.
+    /// Time scale: the input is in GPS time, the result is in BDT.
     pub fn gps_to_bdt(self) -> Time {
         self - GPST_MINUS_BDT
     }
 
     /// Moves the time by one day so that it is at most half a day from `reference`.
     ///
-    /// C: `adjday`, `src/rinex.c:169`. It moves by one day only, as C does: a time more
-    /// than half a day before `reference` gets one day more, a time more than half a
-    /// day after gets one day less. A GLONASS record has a time of the day; this
-    /// function puts it on the right day. Both times must be in the same time scale; the
-    /// result is in that scale.
+    /// It moves by one day only, as RTKLIB-EX does: a time more than half a day before
+    /// `reference` gets one day more, a time more than half a day after gets one day
+    /// less. A GLONASS record has a time of the day; this function puts it on the right
+    /// day. Both times must be in the same time scale; the result is in that scale.
     ///
     /// ```
     /// use rtklib2_core::time::{CalendarFields, Time};
@@ -719,10 +716,9 @@ impl Time {
     /// Day of the year as a number: 1.0 at the start of 1 January, with the fraction of
     /// the day.
     ///
-    /// C: `time2doy`, `src/rtkcmn.c:2016-2023`. The result is the time since the start
-    /// of the calendar year divided by one day, plus 1.0. For a time outside the valid
-    /// calendar range (1970 to 2099), C `epoch2time` gives time 0 for the start of the
-    /// year (`src/rtkcmn.c:1620`); this function does the same.
+    /// The result is the time since the start of the calendar year divided by one day,
+    /// plus 1.0. For a time outside the valid calendar range (1970 to 2099), the start
+    /// of the year is time 0, as in RTKLIB-EX.
     ///
     /// ```
     /// use rtklib2_core::time::{CalendarFields, Time};
@@ -746,20 +742,19 @@ impl Time {
     }
 
     /// Converts the time to a calendar time for a text that prints the second with
-    /// `decimals` decimals: [`Time::to_calendar`], but when that second prints as 60, the
-    /// calendar time of the next whole second (second 0 of the next minute).
+    /// `decimals` decimals: [`Time::to_calendar`], but when that second prints as 60,
+    /// the calendar time of the next whole second (second 0 of the next minute).
     ///
-    /// Known difference KD-TX1: C prints the second of `time2epoch` (`src/rtkcmn.c:1657`)
-    /// with `printf`, which rounds, so a second of 59.5 or more can print as `60` or
-    /// `60.0...`. `time2str` and `time2epoch_n` carry first, but only when
-    /// `1.0-t.sec<0.5/pow(10.0,n)` (`src/rtkcmn.c:2005`, `1663`); that test misses a
-    /// fraction that `printf` rounds up, for example 0.5 with 0 decimals. The time lines of
-    /// the RINEX observation header and the record time of the RINEX navigation file have no
-    /// carry (`src/rinex.c:2339-2345`, `2794-2810`, `2954-2964`); the time mark line of the
-    /// RINEX observation file has none either (`src/rinex.c:2449`). This function rounds
-    /// first and carries then, so a printed second is always below 60. A second that does
-    /// not print as 60 gives the calendar time of C. C time has no leap second: a day has
-    /// 86400 s (`src/rtkcmn.c:1651-1657`), so second 60 is never a leap second.
+    /// Known difference KD-TX1: RTKLIB-EX prints the second rounded to the decimals, so a
+    /// second of 59.5 or more can print as `60` or `60.0...`. Its time text function
+    /// carries first, but only when the fraction is within half a unit of the last
+    /// printed decimal below 1; that test misses a fraction that the printing rounds
+    /// up, for example 0.5 with 0 decimals. The time lines of the RINEX observation
+    /// header and the record time of the RINEX navigation file have no carry; the time
+    /// mark line of the RINEX observation file has none either. This function rounds
+    /// first and carries then, so a printed second is always below 60. A second that
+    /// does not print as 60 gives the calendar time of RTKLIB-EX. Its time has no leap
+    /// second: a day has 86400 s, so second 60 is never a leap second.
     ///
     /// A NaN fraction gives a NaN second and no carry.
     ///
@@ -800,10 +795,9 @@ impl Time {
 
     /// Formats the time as `yyyy/mm/dd hh:mm:ss.sss` with `decimals` decimals (at most 12).
     ///
-    /// C: `time2str`, `src/rtkcmn.c:2000`. When the fraction rounds up to the next
-    /// second, the second is increased first, as in C (`src/rtkcmn.c:2005`). A second that
-    /// still prints as 60 goes to the next minute ([`Time::to_calendar_for_text`], known
-    /// difference KD-TX1).
+    /// When the fraction rounds up to the next second, the second is increased first, as
+    /// in RTKLIB-EX. A second that still prints as 60 goes to the next minute
+    /// ([`Time::to_calendar_for_text`], known difference KD-TX1).
     pub fn format(self, decimals: usize) -> String {
         let n = decimals.min(MAX_DECIMALS);
         let mut t = self;
@@ -841,7 +835,7 @@ impl Time {
 impl Add<f64> for Time {
     type Output = Time;
 
-    /// Adds `dt` seconds. C: `timeadd`, `src/rtkcmn.c:1762`.
+    /// Adds `dt` seconds.
     ///
     /// The whole seconds saturate at the `i64` limits. A `dt` that is not finite
     /// gives a time with a NaN fraction.
@@ -867,7 +861,7 @@ impl Sub<f64> for Time {
 impl Sub<Time> for Time {
     type Output = f64;
 
-    /// Difference in seconds. C: `timediff`, `src/rtkcmn.c:1774`.
+    /// Difference in seconds.
     fn sub(self, other: Time) -> f64 {
         self.secs.saturating_sub(other.secs) as f64 + self.frac - other.frac
     }

@@ -2,9 +2,8 @@
 //! epoch, write a `.pos` file. Only `rtklib2::` paths are used.
 //!
 //! Sources: the stored C output `testdata/reference/spp_gps_0759.pos` (115 solution
-//! lines, line 8 is the legend line). The C call chain is `outsolheads` (`outsolhead`
-//! calls it) for the legend and `outsols` with `outpos` for the solution lines
-//! (`src/solution.c`), see `crates/rtklib2-formats/tests/pos_reference.rs`.
+//! lines, line 8 is the legend line), see
+//! `crates/rtklib2-formats/tests/pos_reference.rs`.
 
 use rtklib2::pos::{PosHeader, PosWriter};
 use rtklib2::rinex::{read_nav_file, read_obs_file};

@@ -1,34 +1,31 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! UBX-TIM-TM2 as C reads it: a time mark of the receiver (an external event).
+//! UBX-TIM-TM2 as RTKLIB-EX reads it: a time mark of the receiver (an external event).
 //!
 //! Class 0x0d, id 0x03, payload of 28 bytes: UBX-22008968 R01, 3.19.1; the u-blox 6 and
-//! u-blox M8 protocol descriptions have the same layout. C reads the same offsets
-//! (`decode_timtm2`, `src/rcv/ublox.c:1314-1364` at the reference commit; id
-//! `ID_TIMTM2`, `src/rcv/ublox.c:97`). [`TimTm2::time_mark`] gives the [`TimeMark`] that
-//! C keeps in `raw->obs`.
+//! u-blox M8 protocol descriptions have the same layout. RTKLIB-EX reads the same
+//! offsets. [`TimTm2::time_mark`] gives the [`TimeMark`] of the message.
 //!
 //! # Layout (little-endian)
 //!
-//! `ch` U1 at 0, `flags` X1 at 1, `count` U2 at 2, `wnR` U2 at 4, `wnF` U2 at 6,
-//! `towMsR` U4 at 8, `towSubMsR` U4 at 12, `towMsF` U4 at 16, `towSubMsF` U4 at 20 (ns),
-//! `accEst` U4 at 24. C uses `flags`, `wnF`, `towMsF` and `towSubMsF`; the rising edge,
+//! `ch` U1 at 0, `flags` X1 at 1, `count` U2 at 2, `wnR` U2 at 4, `wnF` U2 at 6, `towMsR`
+//! U4 at 8, `towSubMsR` U4 at 12, `towMsF` U4 at 16, `towSubMsF` U4 at 20 (ns), `accEst`
+//! U4 at 24. RTKLIB-EX uses `flags`, `wnF`, `towMsF` and `towSubMsF`; the rising edge,
 //! `ch` and `accEst` go only to its trace, `count` only to `rtkrcv`.
 //!
 //! # Rules
 //!
-//! - Bit 2 of `flags`, a new falling edge (`src/rcv/ublox.c:1341`): the mark time is
-//!   `gpst2time(wnF,towMsF*1E-3+towSubMsF*1E-9)` (`1348`); with the time base (bits 3
-//!   and 4, `1342`) 2, UTC, it goes to GPS time
-//!   ([`Time::utc_to_gps`](rtklib2_core::time::Time::utc_to_gps), C `utc2gpst`,
-//!   `1349-1350`). Bit 6 (`1343`) says that the time is valid.
-//! - Without bit 2 the message has no mark: C sets the event flag to 0 (`1357`).
+//! - Bit 2 of `flags`, a new falling edge: the mark time is the GPS week `wnF` and
+//!   `towMsF` * 1e-3 + `towSubMsF` * 1e-9 s; with the time base (bits 3 and 4) 2, UTC,
+//!   it goes to GPS time ([`Time::utc_to_gps`](rtklib2_core::time::Time::utc_to_gps)).
+//!   Bit 6 says that the time is valid.
+//! - Without bit 2 the message has no mark.
 //!
 //! # Known differences from C
 //!
 //! - KD-TM1. A payload below 28 bytes is an error ([`Error::Ubx`]; the decoder counts it
 //!   in `bad_messages`). C has no length test and reads the bytes of its buffer after
-//!   the payload (`src/rcv/ublox.c:1329-1338`). A longer payload is accepted.
+//!   the payload. A longer payload is accepted.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -54,44 +51,50 @@ use crate::raw::TimeMark;
 /// Class of UBX-TIM.
 const CLASS_TIM: u8 = 0x0d;
 
-/// Id of UBX-TIM-TM2. C: `ID_TIMTM2 0x0D03`, `src/rcv/ublox.c:97`.
+/// Id of UBX-TIM-TM2.
+/// RTKLIB-EX value.
 const ID_TIM_TM2: u8 = 0x03;
 
-/// Length of the payload: UBX-22008968 R01, 3.19.1.1; C reads all of it
-/// (`src/rcv/ublox.c:1329-1338`).
+/// Length of the payload: UBX-22008968 R01, 3.19.1.1.
 const PAYLOAD_LEN: usize = 28;
 
-/// Byte offset of `flags`: C `*(p+1)` (`src/rcv/ublox.c:1330`).
+/// Byte offset of `flags`.
+/// UBX-22008968 R01, 3.19.1.1.
 const FLAGS_AT: usize = 1;
 
-/// Byte offset of `wnF`, the week of the falling edge: C `U2(p+6)` (`1333`).
+/// Byte offset of `wnF`, the week of the falling edge.
+/// UBX-22008968 R01, 3.19.1.1.
 const WEEK_FALLING_AT: usize = 6;
 
-/// Byte offset of `towMsF`, the time of week of the falling edge (ms): C `U4(p+16)`
-/// (`src/rcv/ublox.c:1336`).
+/// Byte offset of `towMsF`, the time of week of the falling edge (ms).
+/// UBX-22008968 R01, 3.19.1.1.
 const TOW_MS_FALLING_AT: usize = 16;
 
-/// Byte offset of `towSubMsF`, the sub-millisecond part (ns): C `U4(p+20)` (`1337`).
+/// Byte offset of `towSubMsF`, the sub-millisecond part (ns).
+/// UBX-22008968 R01, 3.19.1.1.
 const TOW_SUB_MS_FALLING_AT: usize = 20;
 
-/// Bit of `flags`: a new falling edge. C `(flags >> 2) & 0x01`
-/// (`src/rcv/ublox.c:1341`).
+/// Bit of `flags`: a new falling edge.
+/// UBX-22008968 R01, 3.19.1.1.
 const FLAG_NEW_FALLING_EDGE: u8 = 0x04;
 
-/// Shift of the time base in `flags` (bits 3 and 4): C `(flags>>3)&0x03` (`1342`).
+/// Shift of the time base in `flags` (bits 3 and 4).
+/// UBX-22008968 R01, 3.19.1.1.
 const TIME_BASE_SHIFT: u32 = 3;
 
-/// Mask of the time base after the shift (`src/rcv/ublox.c:1342`).
+/// Mask of the time base after the shift.
+/// UBX-22008968 R01, 3.19.1.1.
 const TIME_BASE_MASK: u8 = 0x03;
 
-/// Time base 2, UTC: C converts it to GPS time (`src/rcv/ublox.c:1349-1350`).
+/// Time base 2, UTC: it is converted to GPS time.
+/// UBX-22008968 R01, 3.19.1.1.
 const TIME_BASE_UTC: u8 = 2;
 
-/// Bit of `flags`: the time is valid. C `(flags >> 6) & 0x01`
-/// (`src/rcv/ublox.c:1343`).
+/// Bit of `flags`: the time is valid.
+/// UBX-22008968 R01, 3.19.1.1.
 const FLAG_TIME_VALID: u8 = 0x40;
 
-/// UBX-TIM-TM2: the fields that C reads.
+/// UBX-TIM-TM2: the fields that are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TimTm2 {
@@ -125,7 +128,7 @@ impl Message for TimTm2 {
 
 impl TimTm2 {
     /// The time mark of the message: the GPS time of the falling edge when bit 2 of
-    /// `flags` is set, else none (`src/rcv/ublox.c:1341-1357`).
+    /// `flags` is set, else none.
     pub fn time_mark(&self) -> TimeMark {
         let falling_edge = if self.flags & FLAG_NEW_FALLING_EDGE != 0 {
             let time = gps_time(
@@ -151,9 +154,8 @@ mod tests {
     use super::*;
     use rtklib2_core::time::Time;
 
-    // Sources of the expected values: the C lines of `decode_timtm2` that each test
-    // names (`src/rcv/ublox.c:1314-1364` at the reference commit) and the layout of
-    // UBX-22008968 R01, 3.19.1.1.
+    // Sources of the expected values: the rules of the module documentation, read from
+    // the RTKLIB-EX source, and the layout of UBX-22008968 R01, 3.19.1.1.
 
     /// A payload of 28 bytes with these fields; the rising edge, `ch`, `count` and
     /// `accEst` are zero.
@@ -177,8 +179,7 @@ mod tests {
         Time::from_gps_week(1481, tow).unwrap()
     }
 
-    /// `newFallingEdge = ((flags >> 2) & 0x01)` (`src/rcv/ublox.c:1341`) and
-    /// `if (newFallingEdge)` (`1346`): without bit 2 there is no mark.
+    /// Without bit 2 of `flags` (a new falling edge) there is no mark.
     #[test]
     fn no_new_falling_edge_gives_no_mark() {
         for flags in [0x00, 0x40, 0xC8, 0xFB] {
@@ -187,8 +188,7 @@ mod tests {
         assert!(mark(0x04, 0).falling_edge.is_some());
     }
 
-    /// `if (timeBase==2)` and `utc2gpst` (`src/rcv/ublox.c:1349-1350`): the time base 2
-    /// goes to GPS time (a 14 s step in 2008).
+    /// The time base 2 goes to GPS time (a 14 s step in 2008).
     #[test]
     fn time_base_utc_goes_to_gps_time() {
         let time = time_of_week(107_966.0);
@@ -198,7 +198,7 @@ mod tests {
     }
 
     /// Time base 3 is not a value of the u-blox interface descriptions (0 receiver time,
-    /// 1 GNSS time, 2 UTC); C converts only 2 (src/rcv/ublox.c:1349).
+    /// 1 GNSS time, 2 UTC); RTKLIB-EX converts only 2.
     #[test]
     fn other_time_bases_keep_the_time() {
         let time = time_of_week(107_966.0);
@@ -212,8 +212,7 @@ mod tests {
         }
     }
 
-    /// `time = ((flags >> 6) & 0x01)` (`src/rcv/ublox.c:1343`), kept as `timevalid`
-    /// (`1355`).
+    /// Bit 6 of `flags` is kept as the validity of the time.
     #[test]
     fn bit_6_says_the_time_is_valid() {
         assert!(mark(0x44, 0).time_valid);
@@ -221,7 +220,7 @@ mod tests {
         assert!(mark(0x40, 0).time_valid);
     }
 
-    /// `towSubMsF*1E-9` (`src/rcv/ublox.c:1348`): 123456 ns add 0.000123456 s.
+    /// `towSubMsF` is in ns: 123456 ns add 0.000123456 s.
     #[test]
     fn sub_millisecond_part_adds_nanoseconds() {
         let expected = time_of_week(107_966.000_123_456);
@@ -229,7 +228,7 @@ mod tests {
         assert!((time - expected).abs() < 1e-9);
     }
 
-    /// KD-TM1: C has no length test; this reader needs the 28 bytes it reads.
+    /// KD-TM1: C has no length test; this reader needs the 28 bytes that it reads.
     #[test]
     fn short_payload_is_an_error() {
         let bytes = payload(0x4C, 1481, 107_966_000, 0);

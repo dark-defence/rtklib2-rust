@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::f64::consts::{FRAC_PI_2, TAU};
 
 /// Smallest horizontal length squared of the unit vector for which the azimuth is
-/// computed (otherwise the azimuth is 0). C: `1E-12`, `src/rtkcmn.c:3624`.
+/// computed (otherwise the azimuth is 0). RTKLIB-EX value.
 const MIN_HORIZONTAL_SQ: f64 = 1e-12;
 
 /// Number of columns of the matrix of `dops`: three directions and the clock.
@@ -22,11 +22,10 @@ const DOPS_STATES: usize = 4;
 /// (both ECEF, m) and the unit vector from the receiver to the satellite (ECEF).
 /// The distance includes the Sagnac correction `OMGE*(rs[0]*rr[1]-rs[1]*rr[0])/CLIGHT`.
 ///
-/// C: `geodist`, `src/rtkcmn.c:3599`. Returns `None` where C returns -1: when the
-/// norm of `rs` is below `RE_WGS84` (no satellite position), even when `rr` is not
-/// finite: this guard runs before any receiver component is used. When `rs` and `rr`
-/// are the same point the unit vector is not finite (0/0, as in C). After the guard,
-/// non-finite input gives `Some` with values that are not finite.
+/// Returns `None` when the norm of `rs` is below `RE_WGS84` (no satellite position),
+/// even when `rr` is not finite: this guard runs before any receiver component is
+/// used. When `rs` and `rr` are the same point the unit vector is not finite (0/0).
+/// After the guard, non-finite input gives `Some` with values that are not finite.
 pub fn geometric_distance(rs: &EcefPosition, rr: &EcefPosition) -> Option<(f64, EcefVector)> {
     let (rs, rr) = (rs.as_array(), rr.as_array());
     if norm(rs) < RE_WGS84 {
@@ -50,16 +49,16 @@ pub fn geometric_distance(rs: &EcefPosition, rr: &EcefPosition) -> Option<(f64, 
 /// elevation (rad, `-PI/2 <= el <= PI/2`) of the receiver-to-satellite unit vector
 /// `e` (ECEF) at the geodetic position `pos` (`[lat, lon, h]`).
 ///
-/// C: `satazel`, `src/rtkcmn.c:3618`. When the height is not above `-RE_WGS84`
-/// the result is `(0.0, PI/2)` for any `e`; the first iteration of the positioning
-/// from the origin depends on it. When the horizontal part of `e` is almost zero
-/// (squared length below `1E-12`) the azimuth is 0.
+/// When the height is not above `-RE_WGS84` the result is `(0.0, PI/2)` for any `e`;
+/// the first iteration of the positioning from the origin depends on it. When the
+/// horizontal part of `e` is almost zero (squared length below `1E-12`) the azimuth
+/// is 0.
 ///
 /// Input that is not finite: a height of NaN or `-inf` fails the test `height >
 /// -RE_WGS84`, so the result is `(0.0, PI/2)`; such a satellite passes any elevation
-/// mask (as in C). The height has no other use, so a height of `+inf` changes
-/// nothing. When the height guard passes, a latitude, longitude or vector `e` with a
-/// NaN or infinite element gives an elevation of NaN.
+/// mask. The height has no other use, so a height of `+inf` changes nothing. When the
+/// height guard passes, a latitude, longitude or vector `e` with a NaN or infinite
+/// element gives an elevation of NaN.
 pub fn azimuth_elevation(pos: &Geodetic, e: &EcefVector) -> (f64, f64) {
     let mut az = 0.0;
     let mut el = FRAC_PI_2;
@@ -94,7 +93,6 @@ pub struct Dops {
 }
 
 /// Square root that gives 0.0 for a negative number and for NaN.
-/// C: the macro `SQRT`, `src/rtkcmn.c:3640` (and `src/solution.c:63`).
 pub(crate) fn sqrt_or_zero(x: f64) -> f64 {
     if x < 0.0 || x.is_nan() {
         0.0
@@ -107,19 +105,18 @@ pub(crate) fn sqrt_or_zero(x: f64) -> f64 {
 /// `None` when it cannot be inverted or when `m` does not have `n * n` values. The
 /// inverse has the same layout.
 ///
-/// This is C `matinv`, `src/rtkcmn.c:1386-1400`, the build without LAPACK: the LU
-/// decomposition with scaled partial pivoting `ludcmp` (line 1336) and the
-/// back-substitution `lubksb` (line 1371), with the same order of every operation. Only
-/// `+ - * /` and the absolute value are used, so the bits are the same on every target.
-/// The work arrays are column-major as in C; the layout of `m` and of the result is by
-/// rows. `None` where C returns -1: a row without a value above 0 in absolute value
-/// (line 1344) or a zero pivot (line 1362). A value that is NaN or infinite in the
-/// input gives values that are not finite, or `None`; the caller tests them.
+/// This is the matrix inverse of RTKLIB-EX without LAPACK: the LU decomposition with
+/// scaled partial pivoting and the back-substitution, with the same order of every
+/// operation. Only `+ - * /` and the absolute value are used, so the bits are the same
+/// on every target. The work arrays are column-major; the layout of `m` and of the
+/// result is by rows. `None` for a row without a value above 0 in absolute value or a
+/// zero pivot. A value that is NaN or infinite in the input gives values that are not
+/// finite, or `None`; the caller tests them.
 pub(crate) fn invert(n: usize, m: &[f64]) -> Option<Vec<f64>> {
     if m.len() != n * n {
         return None;
     }
-    // `a[i + j * n]` is the value of row i and column j, as `A[i+j*n]` in C.
+    // `a[i + j * n]` is the value of row i and column j.
     let mut a = alloc::vec![0.0; n * n];
     for i in 0..n {
         for j in 0..n {
@@ -142,7 +139,7 @@ pub(crate) fn invert(n: usize, m: &[f64]) -> Option<Vec<f64>> {
 }
 
 /// LU decomposition in place of the column-major matrix `a` (`n` rows); gives the row
-/// exchanges. C: `ludcmp`, `src/rtkcmn.c:1336-1369`. The sign `d` of C has no reader here.
+/// exchanges.
 fn lu_decompose(a: &mut [f64], n: usize) -> Option<Vec<usize>> {
     let mut vv = alloc::vec![0.0; n];
     let mut indx = alloc::vec![0usize; n];
@@ -160,7 +157,7 @@ fn lu_decompose(a: &mut [f64], n: usize) -> Option<Vec<usize>> {
             return None;
         }
     }
-    // As in C, `imax` is not reset for a column.
+    // `imax` is not reset for a column.
     let mut imax = 0;
     for j in 0..n {
         for i in 0..j {
@@ -203,10 +200,9 @@ fn lu_decompose(a: &mut [f64], n: usize) -> Option<Vec<usize>> {
     Some(indx)
 }
 
-/// Back-substitution for the right-hand side `b`, in place. C: `lubksb`,
-/// `src/rtkcmn.c:1371-1384`.
+/// Back-substitution for the right-hand side `b`, in place.
 fn lu_back_substitute(a: &[f64], n: usize, indx: &[usize], b: &mut [f64]) {
-    // `first` is `ii` of C: the first row with a value that is not zero.
+    // `first` is the first row with a value that is not zero.
     let mut first: Option<usize> = None;
     for i in 0..n {
         let ip = indx[i];
@@ -232,9 +228,9 @@ fn lu_back_substitute(a: &[f64], n: usize, indx: &[usize], b: &mut [f64]) {
 
 /// [`invert`], and `None` also when a value of the inverse is not finite.
 ///
-/// This is the rule of known difference K11 of `rtklib2_core::rtk` for every caller: C
-/// `matinv` (`src/rtkcmn.c:1386`) does not test the values, and a NaN or infinity would
-/// spread through the later sums. Callers: the least squares of the single point position
+/// This is the rule of known difference K11 of `rtklib2_core::rtk` for every caller:
+/// RTKLIB-EX does not test the values, and a NaN or infinity would spread through the
+/// later sums. Callers: the least squares of the single point position
 /// (`spp`) and the measurement update of the RTK filter (`rtk::filter`).
 pub(crate) fn invert_finite(n: usize, m: &[f64]) -> Option<Vec<f64>> {
     invert(n, m).filter(|inverse| inverse.iter().all(|value| value.is_finite()))
@@ -243,13 +239,11 @@ pub(crate) fn invert_finite(n: usize, m: &[f64]) -> Option<Vec<f64>> {
 /// Returns the dilution of precision of the satellites with the look angles `azel`
 /// (`(azimuth, elevation)`, rad) that are not below `elevation_mask` (rad).
 ///
-/// C: `dops`, `src/rtkcmn.c:3642`. A satellite is used when its elevation is not
-/// below the mask and is above 0. Gives `None` where C gives four zeros: fewer than
-/// 4 used satellites, and a matrix that cannot be inverted. As in C, a value whose
-/// sum is negative or NaN is 0.0 (macro `SQRT`, `src/rtkcmn.c:3640`).
+/// A satellite is used when its elevation is not below the mask and is above 0. Gives
+/// `None` where RTKLIB-EX gives four zeros: fewer than 4 used satellites, and a matrix
+/// that cannot be inverted. A value whose sum is negative or NaN is 0.0.
 ///
-/// C stops after `MAXSAT` satellites; this function has no limit. The inverse is C
-/// `matinv`, see `invert`.
+/// RTKLIB-EX stops after its maximum number of satellites; this function has no limit.
 ///
 /// ```
 /// use rtklib2_core::geometry::dops;
@@ -273,7 +267,7 @@ pub fn dops(azel: &[(f64, f64)], elevation_mask: f64) -> Option<Dops> {
     if rows.len() < 4 {
         return None;
     }
-    // Q = H*H' with the sums in the order of C `matmul("NT",...)`.
+    // Q = H*H' with the sums in the order of the matrix product of RTKLIB-EX.
     let mut q = [0.0; DOPS_STATES * DOPS_STATES];
     for (index, out) in q.iter_mut().enumerate() {
         let (i, j) = (index / DOPS_STATES, index % DOPS_STATES);
@@ -294,13 +288,13 @@ mod tests {
     use crate::consts::{CLIGHT, OMGE, RE_WGS84};
     use core::f64::consts::{FRAC_PI_2, PI};
 
-    // No upstream test exists for `geodist` and `satazel`. The expected values are
-    // derived in each test; the end-to-end checks are the SPP reference tests of
-    // `rtklib2-formats`.
+    // No upstream test exists for `geometric_distance` and `azimuth_elevation`. The
+    // expected values are derived in each test, or the test names the RTKLIB-EX source
+    // (read); the end-to-end checks are the SPP reference tests of `rtklib2-formats`.
 
-    /// C (`src/rtkcmn.c:3604`): a satellite below the Earth radius gives `None`;
-    /// exactly the radius is still valid. The test uses the satellite norm, not the
-    /// receiver norm.
+    /// A satellite below the Earth radius gives `None`; exactly the radius is still
+    /// valid. The test uses the satellite norm, not the receiver norm.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn satellite_inside_earth_radius_gives_none() {
         let rr = EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]);
@@ -319,9 +313,8 @@ mod tests {
             ),
             None
         );
-        // C: `norm(rs,3)<RE_WGS84` returns -1 (`src/rtkcmn.c:3604`), so a norm of
-        // exactly `RE_WGS84` is valid (the square of 6378137 is exact in f64, so
-        // is its root) and `RE_WGS84 - 1e-6` (a smaller value) is not.
+        // A norm of exactly `RE_WGS84` is valid (the square of 6378137 is exact in
+        // f64, so is its root) and `RE_WGS84 - 1e-6` (a smaller value) is not.
         assert!(
             geometric_distance(
                 &EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]),
@@ -360,8 +353,8 @@ mod tests {
     }
 
     /// Derived: satellite on the x axis, receiver on the y axis. The distance is
-    /// `sqrt(x^2 + y^2)` plus `OMGE * x * y / CLIGHT` (C: `src/rtkcmn.c:3608`), a
-    /// positive term of about 40.5 m; the unit vector is `(x, -y, 0) / d0`.
+    /// `sqrt(x^2 + y^2)` plus `OMGE * x * y / CLIGHT`, a positive term of about 40.5 m;
+    /// the unit vector is `(x, -y, 0) / d0`.
     #[test]
     fn sagnac_term_has_the_c_sign() {
         let (x, y) = (26_000_000.0_f64, 6_400_000.0_f64);
@@ -386,8 +379,8 @@ mod tests {
         assert!((d2 - (d0 - sagnac)).abs() < 1e-6);
     }
 
-    /// C (`src/rtkcmn.c:3620-3622`): a height of exactly `-RE_WGS84` gives azimuth 0
-    /// and elevation PI/2 for any vector.
+    /// A height of exactly `-RE_WGS84` gives azimuth 0 and elevation PI/2 for any
+    /// vector. Source: RTKLIB-EX source, read.
     #[test]
     fn height_minus_earth_radius_gives_zenith() {
         assert_eq!(
@@ -427,15 +420,15 @@ mod tests {
             &EcefVector::from_raw([0.5, 3.0_f64.sqrt() / 2.0, 0.0]),
         );
         assert!((az - FRAC_PI_2).abs() < tol && (el - PI / 6.0).abs() < tol);
-        // straight up: the horizontal part is 0, so the azimuth is 0 (C: 3624)
+        // straight up: the horizontal part is 0, so the azimuth is 0
         assert_eq!(
             azimuth_elevation(&pos, &EcefVector::from_raw([1.0, 0.0, 0.0])),
             (0.0, FRAC_PI_2)
         );
     }
 
-    /// Bad input must not panic. A NaN or `-inf` height gives `(0.0, PI/2)` (C:
-    /// `src/rtkcmn.c:3622`), the height `+inf` is not used further.
+    /// Bad input must not panic. A NaN or `-inf` height gives `(0.0, PI/2)`, the height
+    /// `+inf` is not used further. Source: RTKLIB-EX source, read.
     #[test]
     fn not_finite_input_does_not_panic() {
         let e = EcefVector::from_raw([0.0, 1.0, 0.0]);
@@ -488,9 +481,9 @@ mod tests {
     }
 
     /// Five satellites of a good geometry, `(azimuth, elevation)` in degrees. The
-    /// expected DOPs are the matrix formulas of `dops` (`src/rtkcmn.c:3642-3663`)
-    /// computed outside the code under test: exact rational arithmetic in a Python
-    /// script, rounded to f64. C has no unit test of `dops`.
+    /// expected DOPs are the matrix formulas of `dops` computed outside the code under
+    /// test: exact rational arithmetic in a Python script, rounded to f64. RTKLIB-EX
+    /// has no unit test of `dops`.
     fn five_satellites() -> Vec<(f64, f64)> {
         [
             (0.0, 60.0),
@@ -537,9 +530,9 @@ mod tests {
         );
     }
 
-    /// C: `n<4` returns zeros (`src/rtkcmn.c:3657`): `None` for 3 satellites, and for 4
-    /// satellites of which one is below the mask. A satellite below the mask is
-    /// placed where its use would change the result.
+    /// `None` for 3 satellites, and for 4 satellites of which one is below the mask. A
+    /// satellite below the mask is placed where its use would change the result.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn dops_needs_four_satellites_above_the_mask() {
         let azel = five_satellites();
@@ -558,9 +551,8 @@ mod tests {
         assert!((dops(&six, 0.0).expect("six").gdop - 2.4525571520894798).abs() < 1e-9);
     }
 
-    /// C: `azel[1+i*2]<elmin||azel[1+i*2]<=0.0` (`src/rtkcmn.c:3649`). A satellite at
-    /// exactly the mask is used; a satellite with an elevation of 0 or below is not
-    /// used, also with a negative mask.
+    /// A satellite at exactly the mask is used; a satellite with an elevation of 0 or
+    /// below is not used, also with a negative mask. Source: RTKLIB-EX source, read.
     #[test]
     fn dops_mask_boundaries() {
         let azel = five_satellites();
@@ -583,7 +575,8 @@ mod tests {
         assert_eq!(dops(&azel, 0.0), None);
     }
 
-    /// C: macro `SQRT` (`src/rtkcmn.c:3640`): 0.0 for a negative number and for NaN.
+    /// The square root is 0.0 for a negative number and for NaN.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn sqrt_or_zero_follows_the_c_macro() {
         assert_eq!(sqrt_or_zero(4.0), 2.0);
@@ -650,9 +643,11 @@ mod tests {
         assert_eq!(inverse.iter().filter(|v| **v != 0.0).count(), 5);
     }
 
-    /// An inverse with a value that is not finite is refused: the inverse of the
+    /// Known difference K11 (see `invert_finite`): an inverse with a value that is not
+    /// finite is refused, where RTKLIB-EX does not test the values. The inverse of the
     /// smallest-normal-over-8 1x1 matrix overflows to infinity. A normal matrix gives the
-    /// inverse of `invert` (the 1/3 case of the test above).
+    /// inverse of `invert` (the 1/3 case of the test above). Expected values follow the
+    /// rule of rtklib2.
     #[test]
     fn invert_finite_refuses_an_inverse_that_is_not_finite() {
         assert!(invert(1, &[f64::MIN_POSITIVE / 8.0]).is_some_and(|v| v[0].is_infinite()));
@@ -687,9 +682,9 @@ mod tests {
         assert_eq!(inverse.capacity(), 1296);
     }
 
-    /// Upstream `utest4` of `test/utest/t_matrix.c:118-130`: invert `B`, compare with `invB`
-    /// within 1e-9; invert again, compare with `B`. The arrays of C are column-major; here
-    /// they are written by rows.
+    /// Upstream `utest4` of `t_matrix.c`: invert `B`, compare with `inv_b` within 1e-9;
+    /// invert again, compare with `B`. The upstream arrays are column-major; here they
+    /// are written by rows.
     #[test]
     fn invert_agrees_with_the_upstream_test_of_matinv() {
         let b = [
@@ -714,10 +709,11 @@ mod tests {
         }
     }
 
-    /// Pivot rule of `ludcmp`, `src/rtkcmn.c:1343-1361`. For the rows [2, 1000] and [1, 1]
+    /// Pivot rule of the LU decomposition. For the rows [2, 1000] and [1, 1]
     /// the scale values are vv = [1e-3, 1]. Column 0: 1e-3 * 2 = 2e-3 is below 1 * 1, so row 1
     /// is the pivot (plain partial pivoting would take row 0). The inverse is
     /// [[-1/998, 1 + 2/998], [1/998, -2/998]]; the bits are compared with `==`.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn invert_takes_the_pivot_of_the_scaled_rows() {
         let inverse = invert(2, &[2.0, 1000.0, 1.0, 1.0]).unwrap();

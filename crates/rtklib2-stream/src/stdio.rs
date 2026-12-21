@@ -1,9 +1,8 @@
 //! Standard input and output as byte streams.
 //!
-//! Port of the stdin and stdout use of C `openfile_` (an empty file path, `src/stream.c`
-//! lines 608-610), of `readfile` (lines 830-840) and of the plain write of `writefile`
-//! (line 921). Known differences KD-S3, KD-S8 and KD-S9 are in the
-//! [module documentation of `stream`](crate::stream).
+//! The stdin and stdout use of the file stream of RTKLIB-EX (an empty file path), with
+//! its plain read and its plain write. Known differences KD-S3, KD-S8 and KD-S9 are in
+//! the [module documentation of `stream`](crate::stream).
 //!
 //! A read of standard input blocks, so a reader thread does it and sends the blocks
 //! through a bounded channel. `read` waits for the channel for the poll time at most.
@@ -279,7 +278,9 @@ mod tests {
     /// for seconds, and a wait ends as soon as the thing comes.
     const DEADLINE: Duration = Duration::from_secs(10);
 
-    // A reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`.
+    // A reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`. The
+    // state `Closed` and the message `end of input` are known difference KD-S3 of the
+    // module documentation of `crate::stream`: rule of rtklib2.
     #[test]
     fn stdin_end_of_input_is_closed() {
         let data: Vec<u8> = (100..110).collect();
@@ -300,6 +301,9 @@ mod tests {
 
     // A pipe with no bytes and its writer open: `Ok(0)` and `Connected`; the read
     // gives the bytes that come later; the end shows when the writer closes.
+    // The state `Closed` and the message `end of input` at the end are known
+    // difference KD-S3 of the module documentation of `crate::stream`: rule of
+    // rtklib2. The other values are those of RTKLIB-EX.
     #[test]
     fn stdin_pipe_without_data_is_not_an_end() {
         let (reader, mut writer) = io::pipe().unwrap();
@@ -346,6 +350,8 @@ mod tests {
     }
 
     // A failed read gives `Err` and the state `Error`.
+    // Checks known difference KD-S8 of `crate::stream`: RTKLIB-EX gives 0 bytes and the
+    // state 2 after a failed read; this is the rule of rtklib2.
     #[test]
     fn stdin_failed_read_is_an_error() {
         struct Broken;

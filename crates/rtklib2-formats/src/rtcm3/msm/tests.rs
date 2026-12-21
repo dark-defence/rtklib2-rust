@@ -1,12 +1,14 @@
+//! Test frames are made by a bit writer of the tests. Expected values are written by hand
+//! from the field scales of the module documentation, and the rules follow the RTKLIB-EX
+//! source (read), unless a test names another source. The signal ids are the position in
+//! the signal tables of RTKLIB-EX plus 1.
+
 use super::super::options::Rtcm3Options;
 use super::*;
 use crate::navmsg::bits::set_bitu;
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::time::{CalendarFields, Time};
-
-// Source of the expected values: the tables `msm_sig_*` of
-// `reference/RTKLIB-EX/src/rtcm3.c:83-126`; the id is the position in the table plus 1.
 
 /// The GPS ids: 2 is L1 C, 3 is L1 P, 10 is L2 W, 23 is L5 Q, 32 is L1 X; ids 1, 5 and 25
 /// have an empty text and no code.
@@ -32,7 +34,7 @@ fn ids_out_of_range_have_no_code() {
     }
 }
 
-/// The other systems at some listed ids (C tables, lines 89-126).
+/// The other systems at some listed ids (RTKLIB-EX tables).
 #[test]
 fn other_systems_give_the_c_codes() {
     assert_eq!(signal_code(System::Glonass, 8), Some(Code::L2C));
@@ -54,8 +56,8 @@ fn codes(system: System, ids: &[u8]) -> Vec<Option<Code>> {
     ids.iter().map(|&id| signal_code(system, id)).collect()
 }
 
-/// One signal on each of three frequencies takes the slots 0, 1 and 2 (`src/rtcm3.c:2133`
-/// to `2150`; the frequency indexes of GPS L1, L2 and L5 are 0, 1 and 2).
+/// One signal on each of three frequencies takes the slots 0, 1 and 2 (the frequency
+/// indexes of GPS L1, L2 and L5 are 0, 1 and 2).
 #[test]
 fn one_signal_per_frequency_takes_its_index() {
     // ids 2 (1C), 10 (2W) and 23 (5Q)
@@ -69,8 +71,8 @@ fn one_signal_per_frequency_takes_its_index() {
 
 /// Two signals of one frequency: the one of the higher priority takes the index and the
 /// other takes the first extended slot. GPS L1 priority is "CPYWMNSLX", so C is better
-/// than P: 14 and 13 (`getcodepri`, `src/rtkcmn.c:839`). The order in the message does not
-/// change that: with P first, the later C replaces it (`src/rtcm3.c:2145-2147`).
+/// than P: 14 and 13. The order in the message does not change that: with P first, the
+/// later C replaces it.
 #[test]
 fn the_better_signal_of_a_frequency_takes_the_index() {
     // ids 2 (1C) and 3 (1P)
@@ -90,7 +92,7 @@ fn the_better_signal_of_a_frequency_takes_the_index() {
 
 /// Five signals of GPS L1 (ids 2, 3, 4, 30 and 31: C, P, W, S and L): C wins. The other
 /// four are extended in the order of the message; only `NEXOBS` = 3 fit, the fourth has
-/// no slot (`src/rtcm3.c:2154-2157`).
+/// no slot.
 #[test]
 fn extended_slots_run_out_after_three() {
     let slots = signal_index(
@@ -101,8 +103,8 @@ fn extended_slots_run_out_after_three() {
     assert_eq!(slots, [Some(0), Some(4), Some(5), Some(6), None]);
 }
 
-/// A frequency index from `NFREQ` on is extended at once (`src/rtcm3.c:2137-2140`):
-/// BeiDou ids 5 (1S, index 4) and 24 (5X, index 2). The 1S slot is the first extended one.
+/// A frequency index from `NFREQ` on is extended at once: BeiDou ids 5 (1S, index 4) and
+/// 24 (5X, index 2). The 1S slot is the first extended one.
 #[test]
 fn a_high_frequency_index_is_extended() {
     let slots = signal_index(
@@ -114,7 +116,7 @@ fn a_high_frequency_index_is_extended() {
     assert_eq!(slots, [Some(NFREQ), Some(2), Some(0)]);
 }
 
-/// An id with no code has no slot and takes no part (`src/rtcm3.c:2134`).
+/// An id with no code has no slot and takes no part.
 #[test]
 fn an_id_with_no_code_has_no_slot() {
     let slots = signal_index(
@@ -219,8 +221,8 @@ fn head_gives_the_masks_and_the_cells() {
     assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_221.0));
 }
 
-/// BeiDou adds 14 s to the time of week before the week is completed (`src/rtcm3.c:2300`):
-/// 515220000 ms is 515220 s, so the time is 515234 s.
+/// BeiDou adds 14 s to the time of week before the week is completed: 515220000 ms is
+/// 515220 s, so the time is 515234 s.
 #[test]
 fn beidou_time_is_14_seconds_later() {
     let mut payload = header(HEAD_SIZE, 1127, false, 515_220_000, 0);
@@ -233,7 +235,7 @@ fn beidou_time_is_14_seconds_later() {
 }
 
 /// The GLONASS time of day 7600000 ms is 7600 s of GLONASS time: with the decoder at GPS
-/// 2009-12-18 23:07:00 the time is GPS 23:06:55 (the hand values of `adjday_glot`).
+/// 2009-12-18 23:07:00 the time is GPS 23:06:55 (hand values).
 #[test]
 fn glonass_time_of_day_is_completed_from_the_decoder() {
     let mut payload = header(HEAD_SIZE, 1087, true, 7_600_000, 0);
@@ -254,10 +256,10 @@ fn glonass_time_of_day_is_completed_from_the_decoder() {
     );
 }
 
-/// The size check `i+157<=len*8` (`src/rtcm3.c:2290`) counts the 3 header bytes, so the
-/// header needs 36 + 157 = 193 bits, 22 payload bytes (21 give 192 bits). The check of
-/// the cell mask (`2335`) needs 9 more bits for 3 satellites and 3 signals: 202 bits, 23
-/// payload bytes. A finished epoch is cleared before both checks (`2285`).
+/// The size check counts the 3 header bytes, so the header needs 36 + 157 = 193 bits, 22
+/// payload bytes (21 give 192 bits). The check of the cell mask needs 9 more bits for 3
+/// satellites and 3 signals: 202 bits, 23 payload bytes. A finished epoch is cleared
+/// before both checks.
 #[test]
 fn short_message_is_a_length_error() {
     let mut decoder = gps_decoder();
@@ -284,8 +286,8 @@ fn short_message_is_a_length_error() {
     );
 }
 
-/// 9 satellites and 8 signals are 72 cells: more than 64 is an error (`src/rtcm3.c:2330`).
-/// 8 satellites and 8 signals are 64 cells and pass.
+/// 9 satellites and 8 signals are 72 cells: more than 64 is an error. 8 satellites and 8
+/// signals are 64 cells and pass.
 #[test]
 fn more_than_64_cells_is_an_error() {
     let sats: Vec<u8> = (1..=9).collect();
@@ -300,8 +302,8 @@ fn more_than_64_cells_is_an_error() {
     assert_eq!(head.unwrap().cell_count, 64);
 }
 
-/// A station id that differs from the stored one is an error (`src/rtcm3.c:2328`), but the
-/// time of the message has moved the time of the decoder before (`2305`).
+/// A station id that differs from the stored one is an error, but the time of the message
+/// has moved the time of the decoder before.
 #[test]
 fn other_station_is_an_error_after_the_time_moved() {
     let mut payload = header(HEAD_SIZE, 1077, false, 515_221_000, 0);
@@ -313,7 +315,9 @@ fn other_station_is_an_error_after_the_time_moved() {
     assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_221.0));
 }
 
-/// A decoder with no time gives an error for a message that needs it.
+/// Known difference KD-RC5 of the documentation of `Rtcm3Decoder`: a decoder with no time
+/// gives an error for a message that needs it, where RTKLIB-EX takes the clock of the
+/// computer. Expected values follow rtklib2's rule.
 #[test]
 fn no_time_is_an_error() {
     let mut payload = header(HEAD_SIZE, 1077, false, 515_221_000, 0);
@@ -444,9 +448,9 @@ fn epoch_of(decoder: &mut Rtcm3Decoder, payload: &Payload) -> ObsEpoch {
 /// MSM7 of GPS (1077), one satellite, one signal (id 2, L1 C). The values, by hand in
 /// double arithmetic (outside this code): pseudorange 21135368.289 + 146.3830361 =
 /// 21135514.672036 m; phase (21135368.289 + 585.5321445) * 1575.42e6 / 299792458 =
-/// 111070186.992187 cycles; Doppler -(100 + 0.5) * 1575.42e6 / 299792458 = -528.1310646 Hz,
-/// rounded to a float (C `D` is a float): -528.1310424804688. LLI: lock 100 is not below
-/// the stored 0, no slip, plus 2 for the half-cycle flag.
+/// 111070186.992187 cycles; Doppler -(100 + 0.5) * 1575.42e6 / 299792458 = -528.1310646
+/// Hz, rounded to a single precision value: -528.1310424804688. LLI: lock 100 is not
+/// below the stored 0, no slip, plus 2 for the half-cycle flag.
 #[test]
 fn msm7_gives_the_values_of_the_cell() {
     let payload = message(
@@ -525,10 +529,10 @@ fn the_four_layouts_give_the_same_values() {
     }
 }
 
-/// The invalid markers (`src/rtcm3.c:2390`, `2397-2415`): the rough range 255 gives range
-/// 0, so no pseudorange and no phase even when their fields are valid; the other markers
-/// of MSM7 are -524288 (pseudorange), -8388608 (phase) and -16384 (fine rate). A value
-/// that is not marked is kept: the phase here, with the pseudorange marked.
+/// The invalid markers: the rough range 255 gives range 0, so no pseudorange and no
+/// phase even when their fields are valid; the other markers of MSM7 are -524288
+/// (pseudorange), -8388608 (phase) and -16384 (fine rate). A value that is not marked is
+/// kept: the phase here, with the pseudorange marked.
 #[test]
 fn invalid_fields_give_no_value() {
     let no_range = SatFields { rough: 255, ..SAT5 };
@@ -611,8 +615,8 @@ fn prns(epoch: &ObsEpoch) -> Vec<u8> {
     epoch.satellites.iter().map(|s| s.satellite.prn()).collect()
 }
 
-/// The flag "more messages follow" 1 gives no data and keeps the records; the message with
-/// 0 gives the epoch with the satellites of both (`return sync?0:1`, `src/rtcm3.c:2418`).
+/// The flag "more messages follow" 1 gives no data and keeps the records; the message
+/// with 0 gives the epoch with the satellites of both.
 #[test]
 fn the_epoch_ends_with_the_message_that_has_flag_0() {
     let mut decoder = gps_decoder();
@@ -627,8 +631,8 @@ fn the_epoch_ends_with_the_message_that_has_flag_0() {
     assert!(decoder.obs_complete);
 }
 
-/// A message of another time starts a new epoch (`src/rtcm3.c:2223-2226`), and a finished
-/// epoch is cleared by the next header (`2285`).
+/// A message of another time starts a new epoch, and a finished epoch is cleared by the
+/// next header.
 #[test]
 fn a_new_time_or_a_finished_epoch_starts_a_new_epoch() {
     let mut decoder = gps_decoder();
@@ -644,8 +648,8 @@ fn a_new_time_or_a_finished_epoch_starts_a_new_epoch() {
 }
 
 /// BeiDou time is 14 s behind: the same raw time is a later time than GPS, so it does not
-/// join the GPS epoch and the epoch holds only BeiDou (the reason that C writes only the
-/// BeiDou records of a stream that sends GPS time in all messages).
+/// join the GPS epoch and the epoch holds only BeiDou (the reason that RTKLIB-EX writes
+/// only the BeiDou records of a stream that sends GPS time in all messages).
 #[test]
 fn beidou_does_not_join_a_gps_epoch_of_the_same_raw_time() {
     let mut decoder = gps_decoder();
@@ -669,11 +673,11 @@ fn beidou_does_not_join_a_gps_epoch_of_the_same_raw_time() {
     assert_eq!(epoch.time.to_gps_week(), (1562, 515_235.0));
 }
 
-/// The cell mask has holes: the cells run satellite by satellite over the signals that the
-/// mask keeps (`src/rtcm3.c:2248-2272`). Satellites 5 and 7 and signals 2 and 3 with the
-/// mask `1 0 0 1`: cell 0 is satellite 5 with 1C, cell 1 is satellite 7 with 1P (its
-/// pseudorange 2^17 * 2^-29 ms = 73.19151807 m, so 21135368.289 + 73.191518 =
-/// 21135441.480518 m). Satellite 40 has no GPS number and its cell is skipped.
+/// The cell mask has holes: the cells run satellite by satellite over the signals that
+/// the mask keeps. Satellites 5 and 7 and signals 2 and 3 with the mask `1 0 0 1`: cell 0
+/// is satellite 5 with 1C, cell 1 is satellite 7 with 1P (its pseudorange 2^17 * 2^-29 ms
+/// = 73.19151807 m, so 21135368.289 + 73.191518 = 21135441.480518 m). Satellite 40 has no
+/// GPS number and its cell is skipped.
 #[test]
 fn the_cells_follow_the_mask() {
     let second = CellFields {
@@ -733,8 +737,8 @@ fn signals_take_their_slots() {
     assert!((signals[1].pseudorange.unwrap() - 21_135_441.480_518).abs() < 1e-5);
 }
 
-/// A lock time that is smaller than the last one is a slip (`lossoflock`,
-/// `src/rtcm3.c:244-249`): 10 then 5 gives LLI 0 then 1; no half-cycle flag here.
+/// A lock time that is smaller than the last one is a slip: 10 then 5 gives LLI 0 then 1;
+/// no half-cycle flag here.
 #[test]
 fn a_smaller_lock_time_is_a_slip() {
     let mut decoder = gps_decoder();
@@ -809,11 +813,11 @@ fn first_signal(decoder: &mut Rtcm3Decoder, payload: &Payload) -> SignalObs {
     epoch_of(decoder, payload).satellites[0].signals[0].clone()
 }
 
-/// The extended information 10 is the channel 3 (10 - 7, `src/rtcm3.c:2236`): the G1
-/// frequency is 1602 MHz + 3 * 0.5625 MHz = 1603.6875 MHz, so the phase is
-/// (21135368.289 + 585.5321445) * 1603.6875e6 / 299792458 = 113063100.952148 cycles and
-/// the Doppler -(100 + 0.5) * 1603.6875e6 / 299792458 = -537.607238 Hz (a float). The
-/// channel is stored: a later message with 15 ("not known") and 14 take it.
+/// The extended information 10 is the channel 3 (10 - 7): the G1 frequency is 1602 MHz +
+/// 3 * 0.5625 MHz = 1603.6875 MHz, so the phase is (21135368.289 + 585.5321445) *
+/// 1603.6875e6 / 299792458 = 113063100.952148 cycles and the Doppler -(100 + 0.5) *
+/// 1603.6875e6 / 299792458 = -537.607238 Hz (a float). The channel is stored: a later
+/// message with 15 ("not known") and 14 take it.
 #[test]
 fn glonass_channel_comes_from_the_extended_information_and_is_kept() {
     let mut decoder = glonass_decoder();
@@ -828,8 +832,8 @@ fn glonass_channel_comes_from_the_extended_information_and_is_kept() {
     }
 }
 
-/// A satellite with no channel known has the frequency 0 (`fcn=-8`, `src/rtcm3.c:2234`,
-/// `2252`): the pseudorange is kept, the phase and the Doppler are 0, so `None`.
+/// A satellite with no channel known has the frequency 0: the pseudorange is kept, the
+/// phase and the Doppler are 0, so `None`.
 #[test]
 fn glonass_without_a_channel_has_no_phase() {
     let signal = first_signal(&mut glonass_decoder(), &glonass_msm5(3, 15));
@@ -846,11 +850,11 @@ fn glonass_ephemeris_1020(prn: u32) -> Payload {
     payload
 }
 
-/// The order of the channel sources (`src/rtcm3.c:2235-2246`): the extended information
-/// first, then the stored ephemeris, then the stored channel. Slot 5 has channel 5 in its
-/// ephemeris (frequency 1602 MHz + 5 * 0.5625 MHz: phase 113142415.649414 cycles). With
-/// the information 15 the ephemeris gives it, also when an earlier message stored channel
-/// 3 in the channel table; the information 10 wins over the ephemeris.
+/// The order of the channel sources: the extended information first, then the stored
+/// ephemeris, then the stored channel. Slot 5 has channel 5 in its ephemeris (frequency
+/// 1602 MHz + 5 * 0.5625 MHz: phase 113142415.649414 cycles). With the information 15 the
+/// ephemeris gives it, also when an earlier message stored channel 3 in the channel
+/// table; the information 10 wins over the ephemeris.
 #[test]
 fn glonass_channel_order_is_information_then_ephemeris_then_table() {
     let mut decoder = glonass_decoder();
@@ -867,8 +871,8 @@ fn glonass_channel_order_is_information_then_ephemeris_then_table() {
     assert_eq!(decoder.glonass_channel(satellite), Some(3));
 }
 
-/// MSM1 to MSM3 (1071 to 1073) read the header only (`decode_msm0`, `src/rtcm3.c:2358`):
-/// no record is added, and the flag ends the epoch that the earlier messages built.
+/// MSM1 to MSM3 (1071 to 1073) read the header only: no record is added, and the flag
+/// ends the epoch that the earlier messages built.
 #[test]
 fn msm1_to_msm3_end_the_epoch_without_records() {
     let mut decoder = gps_decoder();
@@ -888,10 +892,10 @@ fn msm1_to_msm3_end_the_epoch_without_records() {
 }
 
 /// A message that holds the header but not the data of its cells is no error: it adds no
-/// record and returns the flag (`src/rtcm3.c:2378-2384`). The payload of the MSM7 message
-/// of one cell has 12 + 157 + 1 = 170 bits up to the data and 36 + 80 = 116 bits of data
-/// (8 + 4 + 10 + 14 for the satellite, 20 + 24 + 10 + 1 + 10 + 15 for the cell): 286
-/// bits. 35 bytes hold 280 bits and 36 bytes hold 288 bits.
+/// record and returns the flag. The payload of the MSM7 message of one cell has
+/// 12 + 157 + 1 = 170 bits up to the data and 36 + 80 = 116 bits of data (8 + 4 + 10 + 14
+/// for the satellite, 20 + 24 + 10 + 1 + 10 + 15 for the cell): 286 bits. 35 bytes hold 280
+/// bits and 36 bytes hold 288 bits.
 #[test]
 fn a_message_with_missing_data_adds_nothing() {
     let full = gps_msm7(5, 515_221_000, 0);
@@ -909,8 +913,8 @@ fn a_message_with_missing_data_adds_nothing() {
 }
 
 /// The numbers: 1078 to 1080 and the other gaps of the groups have no decoder; 1137 is
-/// NavIC MSM7 (satellite 3, signal 2 is 1D, `src/rtcm3.c:2840`), 1117 QZSS (id 1 is PRN 193)
-/// and 1107 SBAS (id 1 is PRN 120, signal 2 is 1C).
+/// NavIC MSM7 (satellite 3, signal 2 is 1D), 1117 QZSS (id 1 is PRN 193) and 1107 SBAS
+/// (id 1 is PRN 120, signal 2 is 1C).
 #[test]
 fn the_numbers_of_the_systems() {
     let mut decoder = gps_decoder();
@@ -968,9 +972,8 @@ fn a_doppler_does_not_stay_in_the_next_epoch() {
 }
 
 /// A message 1004 of the time of week `ms` with the flag `sync` and the GPS satellites
-/// `prns`: the header of C `decode_head1001` (`src/rtcm3.c:301-316`: station 611,
-/// smoothing 0, interval 0) and per satellite the fields of `decode_type1004`
-/// (`404-415`), all 0. Such a satellite has a record with codes and no value.
+/// `prns`: the header (station 611, smoothing 0, interval 0) and per satellite the fields
+/// of 1004, all 0. Such a satellite has a record with codes and no value.
 fn gps_1004(ms: u32, sync: u32, prns: &[u8]) -> Payload {
     let mut payload = Payload::new(0, 1004);
     payload.put(12, 611);
@@ -988,9 +991,8 @@ fn gps_1004(ms: u32, sync: u32, prns: &[u8]) -> Payload {
     payload
 }
 
-/// A legacy message that ends the epoch gives the Doppler of the MSM records: C keeps
-/// `D` in the record (`src/rtcm3.c:2263-2266`); 1004 does not clear the unfinished
-/// epoch (`307`) and does not write `D` (`394-453`). Value as in
+/// A legacy message that ends the epoch gives the Doppler of the MSM records: the record
+/// keeps it; 1004 does not clear the unfinished epoch and does not write it. Value as in
 /// `msm7_gives_the_values_of_the_cell`.
 #[test]
 fn a_legacy_message_that_ends_the_epoch_keeps_the_msm_doppler() {
@@ -1004,9 +1006,9 @@ fn a_legacy_message_that_ends_the_epoch_keeps_the_msm_doppler() {
 }
 
 /// A record made after a legacy header cleared the epoch has no old Doppler: 1077 with
-/// flag 0 ends the epoch; 1004 of the same time with flag 1 clears it (`307`) and adds
-/// G07; 1077 of the same time with the fine rate marked invalid (-16384) adds G05 as a
-/// new record, `D` 0 (`270`), and writes no `D` (`2263`).
+/// flag 0 ends the epoch; 1004 of the same time with flag 1 clears it and adds G07; 1077
+/// of the same time with the fine rate marked invalid (-16384) adds G05 as a new record,
+/// Doppler 0, and writes no Doppler.
 #[test]
 fn a_new_record_after_a_legacy_clear_has_no_old_doppler() {
     let mut decoder = gps_decoder();
@@ -1038,9 +1040,9 @@ fn a_new_record_after_a_legacy_clear_has_no_old_doppler() {
 }
 
 /// A frame with a good CRC and a payload of 1 byte whose number, read from the bits that
-/// run into the CRC as C does (`src/rtcm3.c:2729`), is 1077: the payload byte is 0x43 and
-/// the CRC starts with the nibble 0x5, so the 12 bits are 0x435. The 6 reserved bits are
-/// 010001, which C does not read; with them the CRC is 0x5774D1 (CRC-24Q of
+/// run into the CRC as RTKLIB-EX does, is 1077: the payload byte is 0x43 and the CRC
+/// starts with the nibble 0x5, so the 12 bits are 0x435. The 6 reserved bits are 010001,
+/// which the reader does not read; with them the CRC is 0x5774D1 (CRC-24Q of
 /// `D3 44 01 43`, computed outside this code).
 const SHORT_1077: [u8; 7] = [0xD3, 0x44, 0x01, 0x43, 0x57, 0x74, 0xD1];
 
@@ -1056,10 +1058,12 @@ fn outputs(bytes: &[u8]) -> Vec<Rtcm3Output> {
     out
 }
 
-/// A short frame that C reads as 1077 clears a finished epoch before its length check
-/// (`src/rtcm3.c:2285`). The reader drops the frame, so the decoder keeps the finished
-/// epoch until the next MSM header, which clears it the same way: the outputs equal
-/// those of the stream without the short frame.
+/// Known difference KD-RC2 of the documentation of `Rtcm3Reader`: a short frame is
+/// dropped and counted. A short frame that RTKLIB-EX reads as 1077 clears a finished
+/// epoch before its length check. The reader drops the frame, so the decoder keeps the
+/// finished epoch until the next MSM header, which clears it the same way: the outputs
+/// equal those of the stream without the short frame. Expected values follow rtklib2's
+/// rule.
 #[test]
 fn short_frame_with_an_msm_number_changes_no_output() {
     let epoch1 = gps_msm7(5, 515_221_000, 0).frame();
@@ -1088,12 +1092,11 @@ fn slots_with(system: System, ids: &[u8], chosen: &[(System, Code)]) -> Vec<Opti
     signal_index(system, &codes(system, ids), &options)
 }
 
-/// Code options change the choice of `sigindex` (`src/rtcm3.c:2140`, `getcodepri`
-/// `src/rtkcmn.c:836`). GPS 2W (id 10) and 2X (id 17): by the table 2W wins (priority
-/// 11 against 5); with `L2X` chosen 2X has 15 and 2W has 0, so 2W is extended (slot
-/// `NFREQ`) and 2X takes slot 1. GPS 1C (id 2) and 1W (id 4): 1C wins by the table; with
-/// `L1W` chosen, 1W takes slot 0. GLONASS 1C (id 2) and 1P (id 3): with `L1P` chosen, 1P
-/// takes slot 0.
+/// Code options change the choice of the slot. GPS 2W (id 10) and 2X (id 17): by the
+/// table 2W wins (priority 11 against 5); with `L2X` chosen 2X has 15 and 2W has 0, so 2W
+/// is extended (slot `NFREQ`) and 2X takes slot 1. GPS 1C (id 2) and 1W (id 4): 1C wins
+/// by the table; with `L1W` chosen, 1W takes slot 0. GLONASS 1C (id 2) and 1P (id 3):
+/// with `L1P` chosen, 1P takes slot 0.
 #[test]
 fn code_options_choose_the_slot() {
     assert_eq!(
@@ -1150,26 +1153,26 @@ fn rate_message(kind: u8, rate: i32, fine: i32) -> Payload {
     )
 }
 
-/// `-INVPRR` negates the rate and the fine rate of MSM7 (`src/rtcm3.c:2582`, `2607`), so
-/// the Doppler of `msm7_gives_the_values_of_the_cell` (-(100 + 0.5) * f / c) has the
-/// other sign: 528.1310424804688 (the negation is exact).
+/// `-INVPRR` negates the rate and the fine rate of MSM7, so the Doppler of
+/// `msm7_gives_the_values_of_the_cell` (-(100 + 0.5) * f / c) has the other sign:
+/// 528.1310424804688 (the negation is exact).
 #[test]
 fn invprr_negates_the_msm7_doppler() {
     let signal = first_signal(&mut inverting_decoder(), &rate_message(7, 100, 5000));
     assert_eq!(signal.doppler, Some(528.131_042_480_468_8));
 }
 
-/// MSM5 has no such test (`src/rtcm3.c:2456-2481`): the Doppler stays.
+/// MSM5 has no such test: the Doppler stays.
 #[test]
 fn invprr_does_not_change_msm5() {
     let signal = first_signal(&mut inverting_decoder(), &rate_message(5, 100, 5000));
     assert_eq!(signal.doppler, Some(-528.131_042_480_468_8));
 }
 
-/// An invalid fine rate (-16384) gives no Doppler, with the option or without
-/// (`src/rtcm3.c:2263`). An invalid satellite rate (-8192) stays 0 and is not negated
-/// (`2580-2583`), so only the fine rate counts: without the option -(0 + 0.5) * f / c =
-/// -2.6275177001953125 (a float), with it the other sign.
+/// An invalid fine rate (-16384) gives no Doppler, with the option or without. An invalid
+/// satellite rate (-8192) stays 0 and is not negated, so only the fine rate counts:
+/// without the option -(0 + 0.5) * f / c = -2.6275177001953125 (a float), with it the
+/// other sign.
 #[test]
 fn invprr_keeps_the_invalid_values_of_msm7() {
     let invalid_fine = rate_message(7, 100, -16_384);
@@ -1188,8 +1191,8 @@ fn invprr_keeps_the_invalid_values_of_msm7() {
     assert_eq!(inverted.doppler, Some(2.627_517_700_195_312_5));
 }
 
-// Source-derived: sigindex considers all mask signals before cell presence, and
-// save_msm_obs writes only present cells (rtcm3.c:2126-2162,2214,2248-2270).
+// Source-derived (RTKLIB-EX source, read): the slot choice considers all mask signals
+// before cell presence, and only present cells are written.
 #[test]
 fn source_slots_preserve_missing_preferred_cells_and_priority_zero() {
     for kind in 4..=7 {

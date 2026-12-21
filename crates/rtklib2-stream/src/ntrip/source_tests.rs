@@ -2,6 +2,11 @@ use super::*;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+// Some tests check a rule of rtklib2 from the module documentation of
+// `crate::ntrip`: KD-NS1 (refusal and status text), KD-NS2 (answer cleared at a
+// disconnect), KD-NS3 (one write budget, the accepted prefix) and KD-NS4 (probe of
+// a close). A test of the answer size also uses KD-NC9.
+
 /// Scripted native boundary; time and I/O results are explicit policy inputs.
 pub(crate) struct Script {
     pub now: Instant,
@@ -227,6 +232,9 @@ fn ntrips_answer_fragments_tail_and_no_pre_ok_replay() {
     assert_eq!(s.writes[1], b"NEW");
 }
 
+// Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: a refusal gives the
+// state `Error` until the next retry. RTKLIB-EX resets the state to 0. Rule of
+// rtklib2.
 #[test]
 fn ntrips_refusal_retry_boundary_and_failed_connect_clear_error() {
     let (mut source, script) = core();
@@ -269,6 +277,12 @@ fn ntrips_refusal_retry_boundary_and_failed_connect_clear_error() {
     assert_eq!(s.writes[2], b"D");
 }
 
+// In the blocks with a ready answer, the state `Waiting` after the close is known
+// difference KD-NC8 of `rtklib2_stream::ntrip`, and a write that sees the close
+// first and sends nothing is known difference KD-NS4: RTKLIB-EX shows the state 2
+// until its next call and does not read the return side in a write after the
+// answer. Before the answer RTKLIB-EX reads the return side in a write too, and
+// gives the same values.
 #[test]
 fn ntrips_close_in_read_and_write_and_before_ok() {
     for ready in [false, true] {
@@ -310,6 +324,8 @@ fn ntrips_close_in_read_and_write_and_before_ok() {
     }
 }
 
+// Checks known difference KD-NS2 of `rtklib2_stream::ntrip`: an incomplete answer
+// is cleared at a disconnect. RTKLIB-EX does not clear it. Rule of rtklib2.
 #[test]
 fn ntrips_new_connection_clears_answer_and_sends_fresh_request() {
     let (mut source, script) = core();
@@ -337,6 +353,11 @@ fn ntrips_new_connection_clears_answer_and_sends_fresh_request() {
     assert_eq!(s.writes[2], b"D");
 }
 
+// Known difference KD-NS3 of `rtklib2_stream::ntrip`: a request or a data block
+// that the socket takes only in part closes the connection, and the stream connects
+// again with a new request. RTKLIB-EX keeps the connection: it sends the whole
+// request again on it, and it gives the accepted count of a data block with no
+// close. The accepted count of the data block is the same.
 #[test]
 fn ntrips_partial_request_and_data_close_without_replay() {
     let (mut source, script) = core();
@@ -371,6 +392,9 @@ fn ntrips_partial_request_and_data_close_without_replay() {
     assert_eq!(s.writes[4], b"NEW");
 }
 
+// Checks known difference KD-NS2 of `rtklib2_stream::ntrip`: with a saved tail, a
+// new handshake consumes only through OK, so write-only reconnects do not grow the
+// tail. This is the rule of rtklib2.
 #[test]
 fn ntrips_saved_tail_bounded_through_write_only_reconnects() {
     let (mut source, script) = core();
@@ -412,6 +436,11 @@ fn ntrips_saved_tail_bounded_through_write_only_reconnects() {
     assert_eq!(&bytes[..5], b"LATER");
 }
 
+// Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: the status text hides
+// the password and has no control character. Rule of rtklib2. The last block checks
+// KD-N3 of `rtklib2_formats::ntrip`: an `ERROR` answer with no line end waits for
+// more bytes, so a later `OK` line accepts the connection; RTKLIB-EX refuses at
+// once.
 #[test]
 fn ntrips_parser_boundaries_and_credentials_hidden() {
     let secret = ["hid", "den"].concat();
@@ -452,6 +481,11 @@ fn ntrips_parser_boundaries_and_credentials_hidden() {
     assert_eq!(source.buffer, b"tail");
 }
 
+// The blocks with a CR, an LF or a 0 byte in the password, the mountpoint or the
+// STR text check known difference KD-N5 of `rtklib2_formats::ntrip`: these give
+// `Error::NtripRequest`; RTKLIB-EX puts the text into the request as it is. Rule of
+// rtklib2. The proxy block checks KD-NC4 of `crate::ntrip`: a mountpoint in the
+// proxy text is an error; RTKLIB-EX ignores it.
 #[test]
 fn ntrips_constructor_fields_defaults_and_diagnostics() {
     use crate::path::{Direction, StreamPath, parse_stream};
@@ -528,7 +562,7 @@ fn ntrips_constructor_fields_defaults_and_diagnostics() {
 
 #[test]
 fn ntrips_answer_size_and_nul_boundaries() {
-    // C read cap is 32767 (src/stream.c:1755); formats module owns earlier refusal.
+    // The read cap of RTKLIB-EX is 32767; formats module owns earlier refusal.
     let (mut source, script) = core();
     script
         .lock()

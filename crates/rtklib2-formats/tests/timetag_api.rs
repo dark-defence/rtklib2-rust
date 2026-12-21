@@ -1,5 +1,6 @@
-//! Public API of `rtklib2_formats::timetag` as another crate uses it. Expected bytes come
-//! from the C layout of `openfile_` (`src/stream.c:656-662`).
+//! Public API of `rtklib2_formats::timetag` as another crate uses it. Expected bytes of
+//! the header come from the layout of a time tag file in the RTKLIB-EX stream source
+//! (read).
 
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::timetag::{
@@ -23,6 +24,8 @@ fn header_built_with_new_round_trips() -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+/// The error for a position that does not fit 4 bytes is known difference KD-T2 of
+/// `rtklib2_formats::timetag`: RTKLIB-EX cuts the position to 4 bytes.
 #[test]
 fn records_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let record = TagRecord {
@@ -36,10 +39,13 @@ fn records_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The errors of `decode_header` are known difference KD-T3 of
+/// `rtklib2_formats::timetag`: RTKLIB-EX does not test the text of the header, takes any
+/// fraction, and with fewer than 76 bytes sets the start tick to 0 and goes on.
 #[test]
 fn converter_file_time_and_replay_have_distinct_contracts() {
-    // get_filetime reads 68 bytes and seven prefix bytes, with no fraction
-    // (app/consapp/convbin/convbin.c:393-398). Replay reads all 76 bytes.
+    // The file time reader of `convbin` (RTKLIB-EX source, read) takes 68 bytes and seven
+    // prefix bytes, with no fraction. Replay reads all 76 bytes.
     let start = Time::from_calendar(CalendarFields::from_raw([
         2013.0, 1.0, 5.0, 23.0, 59.0, 59.75,
     ]))

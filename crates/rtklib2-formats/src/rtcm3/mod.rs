@@ -3,9 +3,9 @@
 //! RTCM 3: the frame reader and writer, the decoder and the encoder.
 //!
 //! [`Rtcm3Reader`] cuts RTCM 3 frames out of a byte stream and checks the CRC-24Q. A
-//! [`Rtcm3Frame`] keeps the 3 header bytes and the payload, as the C buffer `rtcm->buff`
-//! does, so a decoder reads with the C bit positions. [`Rtcm3Decoder`] holds the state of
-//! the C `rtcm_t` and decodes a frame into an [`Rtcm3Output`]:
+//! [`Rtcm3Frame`] keeps the 3 header bytes and the payload, so a decoder reads at the bit
+//! positions of the frame. [`Rtcm3Decoder`] holds the decoder state and decodes a frame
+//! into an [`Rtcm3Output`]:
 //!
 //! - the station messages 1005, 1006, 1007, 1008, 1033 and 1230 into a [`StationInfo`];
 //! - observation messages 1002, 1004, 1010 and 1012 into an
@@ -26,11 +26,11 @@
 //! The code takes byte slices and uses no file and no clock. It uses `core` and `alloc`
 //! only, except `f64::sqrt` of `std` in the ephemeris encoders.
 //!
-//! [`Rtcm3Encoder`] holds the state of the C `rtcm_t` for encoding and writes the station
-//! messages 1005, 1006, 1007, 1008, 1033 and 1230 and the ephemeris messages 1019, 1020,
-//! 1042, 1044, 1045 and 1046, legacy observations 1001 to 1004 and 1009 to 1012,
-//! plus MSM1 to MSM7 for GPS, GLONASS, Galileo, QZSS and BeiDou as frames;
-//! [`Rtcm3Frame::to_bytes`] gives its bytes with the CRC-24Q.
+//! [`Rtcm3Encoder`] holds the encoder state and writes the station messages 1005, 1006,
+//! 1007, 1008, 1033 and 1230 and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and
+//! 1046, legacy observations 1001 to 1004 and 1009 to 1012, plus MSM1 to MSM7 for GPS,
+//! GLONASS, Galileo, QZSS and BeiDou as frames; [`Rtcm3Frame::to_bytes`] gives its bytes
+//! with the CRC-24Q.
 //!
 //! [`Rtcm3ConvertConfig`] compiles an ordered output list. [`Rtcm3Converter`] converts
 //! UBX or RTCM 3 byte blocks with caller-supplied GPST and ticks, preserving independent
@@ -40,15 +40,15 @@
 //!
 //! - KD-CV1: conversion lists require 1 to 32 complete supported entries, finite periods,
 //!   and cyclic milliseconds that fit signed 32-bit integers after truncation. Invalid
-//!   entries give typed errors with original one-based comma position. C `strconvnew`
-//!   skips bad text, accepts partial scans and stops after 32 (`src/streamsvr.c:87-99`).
-//!   Receiver-option errors contain fixed reasons, never caller values.
+//!   entries give typed errors with original one-based comma position. RTKLIB-EX skips
+//!   bad text, accepts partial scans and stops after 32. Receiver-option errors contain
+//!   fixed reasons, never caller values.
 //! - KD-CV2: an encoding failure returns a typed error with a complete generated prefix
 //!   and scalar counters. Bad received frames/messages count and decoding continues;
-//!   unavailable navigation records produce no frame. C silently skips failed writes
-//!   (`src/streamsvr.c:301,324,389,416`).
+//!   unavailable navigation records produce no frame. RTKLIB-EX silently skips failed
+//!   writes.
 //!
-//! Known differences from C (each has its text in the rustdoc of the item):
+//! Known differences from RTKLIB-EX (each has its text in the rustdoc of the item):
 //!
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
 //! - KD-RC3, KD-RC4: [`StationInfo`].
