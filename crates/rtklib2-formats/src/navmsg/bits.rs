@@ -17,8 +17,10 @@
 //! defined result), give the low 32 bits of a field wider than 32 bits (a writer writes
 //! nothing there) and give 0 for a field of 0 bits at any position. These functions give
 //! `None` when the field is not completely inside the buffer or is wider than 32 bits. A
-//! sign-magnitude field of 0 bits gives a zero with the sign of the bit at its position
-//! in RTKLIB-EX; here it gives `None`.
+//! field of 0 bits gives 0 (or is written as nothing) when its position is inside the
+//! buffer or at its end, and `None` past the end. A sign-magnitude field of 0 bits gives
+//! a zero with the sign of the bit at its position in RTKLIB-EX; here it gives `None`
+//! at any position.
 
 /// Widest field in bits: 32, RTKLIB-EX value.
 pub(crate) const MAX_FIELD_BITS: usize = 32;

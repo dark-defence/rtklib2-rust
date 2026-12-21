@@ -43,9 +43,10 @@ version agrees on those targets.
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
   of UBX TRK-MEAS and TRK-D5.
-- The RTCM 3 decoder gives no data for the messages 1013, 1029 and 1041 and for the
-  correction messages 1057 to 1068, 1240 to 1270, 4073 and 4076, which RTKLIB-EX
-  decodes.
+- The RTCM 3 decoder reads no fields of the messages 1013, 1029 and 1041, of the
+  correction messages 1057 to 1068 and 1240 to 1270, and of message 4076. RTKLIB-EX
+  decodes them into its state. Message 4073 is read by neither: RTKLIB-EX reads only
+  its subtype and reports it as unsupported.
 - The decoder of GPS and QZSS navigation messages reads no UTC parameters of the
   ionosphere page.
 - NavIC has no stored positioning comparison.
@@ -432,8 +433,11 @@ Each row below is complete on its own, with the C place at the reference commit.
   bits gives 0, and `getbitg` gives a zero with the sign of the bit at its position.
 - rtklib2 does: The readers give `None` for a field that is not completely inside the
   buffer or is wider than 32 bits, and a sign-magnitude field of 0 bits gives `None`.
-  The writers write nothing and give `None` in the same cases. A field of 0 bits in the
-  other readers gives 0.
+  The writers write nothing and give `None` in the same cases. A field of 0 bits gives
+  0 (`get_bitu`, `get_bits`) or writes nothing and gives `Some` (`set_bitu`, `set_bits`)
+  when its position is inside the buffer or at its end, and `None` when the position is
+  past the end. The readers of split fields give 0 for no part and follow `get_bitu` for
+  each part.
 - Effect: A field inside the buffer and up to 32 bits gives the same bits as in C. A
   field outside the buffer gives no value here, where C reads other memory. This page
   does not claim that real data reaches such a field.
@@ -718,6 +722,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   prints as `inf` or `-inf` in both.
 - Effect: The text of NaN is fixed on every system and differs from the C text in its
   case. The column keeps its width. The same choice as in the rows KD-O8 and KD-NW3.
+  The C text is read from the sources and the rules of the C library, not from a run.
   This page does not claim that a solution of a program holds a NaN.
 
 ## RINEX
@@ -1183,9 +1188,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   gives a negative time.
 - rtklib2 does: `iTOW` stays an unsigned value.
 - Effect: No negative time. A UBX `iTOW` is a time of week, below 604800000 ms, so a
-  receiver that follows the UBX interface does not send such a value (u-blox F9 HPG 1.32
-  Interface Description, UBX-22008968 R01, 3.15.25, for NAV-TIMEGPS). NAV-SOL is not in
-  that document, and this page names no source for it.
+  receiver that follows the UBX interface does not send such a value.
 
 ### KS1
 

@@ -1125,10 +1125,10 @@ and stream server (9); NTRIP (5); Programs (5).
 - Effect: A wrong command line is refused. A text of any length is read. A comment of
   `-hc` with no `%` gives the comment lines of C, except a cut inside a character that
   is not ASCII (row KD-CS3 on the page of differences) and too many comments (refused,
-  see above). A comment with `%` is written as typed, so
-  `%%` stays two characters where C writes one. A number that does not fit a C `int` has
-  no defined result in C (`atoi` of `-f` and `-trace`, lines 475 and 593, or `sscanf`
-  with `%d` in `--glofcn`, line 365); it is invalid here.
+  see above). A comment with `%` is written as typed, so `%%` stays two characters where
+  C writes one. A number that does not fit a C `int` has no defined result in C (`atoi`
+  of `-f` and `-trace`, lines 475 and 593, or `sscanf` with `%d` in `--glofcn`, line
+  365); it is invalid here.
 
 ### KD-CL4
 
