@@ -5,6 +5,14 @@ use rtklib2_formats::timetag::ENCODED_HEADER_LEN;
 
 use super::*;
 
+// Expected values of the tests of the queues and of the count `dropped` follow the
+// rule of rtklib2 (KD-SV3 of the module documentation of `crate::server`), as do those
+// of the stop with a write-out time and of the serial stop reads (KD-SV4) and of the
+// separate control counts of a command batch and of a GGA request (KD-NR1). A test
+// that cites RTKLIB-EX source (source, read) checks a rule that the server keeps. Each
+// other test checks an error value of the API, a thread panic or a rule of this crate,
+// and takes its expected values from the documentation of that item.
+
 fn status(message: Option<&str>) -> StreamStatus {
     StreamStatus {
         state: StreamState::Connected,
@@ -55,6 +63,7 @@ fn conversion_data(receiver: &Receiver<Work>) -> Vec<Vec<u8>> {
 }
 
 const CONVERSION_INPUT: &[u8] = include_bytes!("../../../../testdata/raw/ubx_20080526.ubx");
+// Output of the RTKLIB-EX program `str2str` for the same input (stored file).
 const CONVERSION_EXPECTED: &[u8] =
     include_bytes!("../../../../testdata/reference/str2str_convert_ubx.rtcm3");
 
