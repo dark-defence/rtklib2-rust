@@ -136,6 +136,10 @@ rtklib2 str2str -in ntrip://127.0.0.1:2101/MOUNT -n 10000 -p 0 0 0 \
 
 ## File names
 
+At start, each file output and each log file is emptied when it exists, and the missing
+folders of its path are made. Without the option T, an old time tag file `<path>.tag`
+next to it is removed.
+
 At start, the program checks that the input, the outputs, the logs and the time tag side
 files do not name the same file. A conflict ends the run before any stream opens and
 before any file is truncated. The check does not cover the names that a file swap makes

@@ -20,8 +20,9 @@ rtklib2 convbin --help
 ```
 
 The synopsis is `rtklib2 convbin [option ...] file`. The program accepts one input name.
-The name can be a pattern with wildcards. Put a pattern in quotes, so that your shell
-does not expand it.
+The file name part of it can hold the wildcard `*`. Other signs, such as `?`, and a `*`
+in a folder name are plain text. Put a pattern in quotes, so that your shell does not
+expand it.
 
 ## Inputs
 
@@ -79,9 +80,10 @@ Pass 1 scans the inputs and collects the values for the headers. Pass 2 writes t
 observation file, the navigation files, the SBAS message log and the time marks. For
 this reason the headers are written once, with the final values.
 
-- SBAS: the SBAS message log gets every SBAS message that passes the time screen. Only
-  type 9 messages give SBAS records in the navigation file. No correction message is
-  decoded.
+- SBAS: the SBAS message log gets each SBAS message that passes the time screen and has
+  a valid satellite number, unless `-x` excludes that satellite. Only type 9 messages
+  give SBAS records in the navigation file, and only when `-y` does not exclude SBAS. No
+  correction message is decoded.
 - UBX time marks: a TIM-TM2 time mark becomes an event record in the observation file.
   With `-sortsats` the mark of the last TIM-TM2 message stays in the record.
 - `-halfc` applies the half-cycle correction. A signal that the receiver sent with no
