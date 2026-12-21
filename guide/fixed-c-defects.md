@@ -30,7 +30,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
-Solution and text formats (5); RINEX (5); RTCM 3 (14); UBX (11); Converter (5); Streams
+Solution and text formats (5); RINEX (6); RTCM 3 (14); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (5).
 
 ## Time and coordinates
@@ -422,6 +422,25 @@ and stream server (9); NTRIP (5); Programs (5).
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.
+
+### KD-NW4
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::rinex::write_nav` (file
+  `crates/rtklib2-formats/src/rinex/write_nav.rs`).
+- C place: `src/rinex.c`: function `outnavf_n`, lines 2596-2602; function `outnavf`,
+  lines 2603-2606; function `out_iono_sys`, line 2621.
+- C does: C prints a navigation value with 12 digits after the point (4 in the
+  ionosphere lines of the header). When these digits round up to the next power of
+  ten, C prints 13 digits (5) and keeps the old exponent. The field is one column too
+  wide: a reader of fixed fields gets a wrong value, and every later field of the line
+  starts one column late.
+- rtklib2 does: Prints such a value as `.100000000000` (`.1000`) with the next exponent.
+  The field keeps the D19.12 form of RINEX 3.05 Table A10 (D12.4 in the ionosphere
+  lines) and reads back as the rounded value.
+- Effect: Only values less than 5 parts in 10^13 (5 in 10^5 in the ionosphere lines)
+  below a power of ten change. Not measured on real data: no stored file of the tests
+  holds such a value.
 
 ## RTCM 3
 
