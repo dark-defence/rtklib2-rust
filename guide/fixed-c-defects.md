@@ -639,8 +639,9 @@ and stream server (9); NTRIP (5); Programs (5).
   the field (below -1377.57 cycles on GPS L1, -1073.43 on GPS L2, about -1401 on
   GLONASS G1 and -1090 on G2) wraps: a decoder reads the phase 262.144 m too high, up
   to whole steps of 1500 cycles (a step that is not a whole number of cycles), with no
-  invalid mark. A result that rounds to exactly -524288 units is the invalid mark, and
-  the phase is lost.
+  invalid mark. Below about -2147 cycles on GPS L2 and -2179 on G2 the step is
+  524.288 m. A result that rounds to exactly -524288 or -1048576 units is the invalid
+  mark, and the phase is lost.
 - rtklib2 does: Writes the C result when it fits the field. A result that would be the
   invalid mark or below the field gets 1500 cycles more before the rounding, so it
   lies above -750 cycles and below +427 cycles (+123 on GPS L1), inside the field, and
@@ -649,10 +650,10 @@ and stream server (9); NTRIP (5); Programs (5).
   Real data reach it: read from the C and Rust sources and a model of the C fold (the C
   program was not run). The model counts the GPS L1 and L2 phase fields of records with
   a C1 range (event records skipped) whose field by the C fold lies at or below the
-  edge of the field, the invalid mark included.
-  The stored public RINEX files `testdata/rinex/07590920.05o` and `30400920.05o` (GSI
-  stations, 2005, from the RTKLIB test data; phase not aligned to the range) give 1268
-  of 1868 and 1461 of 2075 such fields. No stored frame of the tests holds such a value.
+  edge of the field, the invalid mark included. The stored public RINEX files
+  `testdata/rinex/07590920.05o` and `30400920.05o` (GSI stations, 2005, from the RTKLIB
+  test data; phase not aligned to the range) give 1268 of 1868 and 1461 of 2075 such
+  fields. No stored frame of the tests holds such a value.
 
 ### KD-RC1
 

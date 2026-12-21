@@ -191,9 +191,10 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// - KD-RW14: in 1001 to 1004 and 1009 to 1012, the phase minus the L1 pseudorange is
 ///   folded into 1500 cycles as in RTKLIB-EX. A result that would round to the invalid
 ///   mark or below the 20-bit field gets 1500 cycles more. RTKLIB-EX writes the low bits
-///   of such a value, so a decoder reads the phase 262.144 m too high (up to whole steps
-///   of 1500 cycles), which is not a whole number of cycles, or reads no phase at the
-///   mark. A result that fits the field is written as in RTKLIB-EX.
+///   of such a value, so a decoder reads the phase 262.144 m too high, or 524.288 m for a
+///   result below about -2147 cycles on GPS L2 or -2179 on GLONASS G2 (up to whole steps
+///   of 1500 cycles), which is not a whole number of cycles, or reads no phase where the
+///   written bits are the mark. A result that fits the field is written as in RTKLIB-EX.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
