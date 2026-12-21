@@ -873,11 +873,14 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rinex.c`: function `readrnxh`, line 673 (the version is read with no
   check); function `decode_obsh`, line 460; function `decode_obsepoch`, lines 743 and
   771; function `readrnxnavb`, line 1421.
-- C does: C reads a RINEX 4 file, and a version above 2.99 and below 3.00 (for example
-  2.995), with the RINEX 3 layout (`ver>2.99`, `ver>=3.0`). A version below 2.00 (RINEX
-  1) is read with the RINEX 2 layout (`ver<=2.99`, line 743 for observations; line 1421
-  for navigation takes the RINEX 2 layout below 3.0 for GPS). Known from the sources;
-  the C program was not run on such a file.
+- C does: C reads the version with no check. The observation reader takes the RINEX 2
+  layout up to 2.99 (`ver<=2.99`, line 743) and the RINEX 3 layout above it. The
+  navigation reader takes the RINEX 3 layout from 3.0 (`ver>=3.0`, line 1421) and the
+  RINEX 2 layout below it for a GPS or GLONASS file. So C reads a RINEX 4 file with the
+  RINEX 3 layout; a version above 2.99 and below 3.00 (for example 2.995) with the
+  RINEX 3 layout for observations and the RINEX 2 layout for GPS and GLONASS
+  navigation; and a version below 2.00 (RINEX 1) with the RINEX 2 layout. Known from
+  the sources; the C program was not run on such a file.
 - rtklib2 does: Such a file gives `Error::UnsupportedVersion`. No claim is made on real
   files of RINEX 1.
 - Effect: A valid RINEX 4 file is refused, because its layout is not the RINEX 3 layout.
@@ -1565,8 +1568,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: When an output file has no time tag (no `::T`), C opens `<name>.tag` for
   reading and, if that works, removes it. A file that C cannot open for reading stays.
   An empty folder of that name opens for reading and is removed (read, not run).
-- rtklib2 does: Removes an old `<name>.tag` file also when it cannot be read. A folder of
-  that name stays. This holds at the open and at each swap of the output file.
+- rtklib2 does: Removes an old `<name>.tag` file also when it cannot be read. A folder
+  of that name stays. This holds at the open and at each swap of the output file.
 - Effect: An old tag file that C cannot read is removed here and stays in C. An empty
   folder of that name is removed in C and stays here. Not measured.
 
@@ -1682,7 +1685,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   `TcpClientStream` (also under the NTRIP client and server streams), the NTRIP caster
   stream and `NtripClient::write_all`. A client of `TcpServerStream` whose socket takes
   0 bytes of a block gets `WriteZero` and is closed; the other clients go on.
-  `TcpClientStream` keeps the connection after 0 bytes, as C.
+  `TcpClientStream` keeps the connection after 0 bytes, as C. The NTRIP server stream
+  closes a write that is not complete (row KD-NS3).
 - Effect: No change of data on a working connection. A signal during a write does not
   drop a client here. Not measured.
 
@@ -1859,7 +1863,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
-- C place: `src/rtksvr.c`: function `update_eph`, lines 188-199.
+- C place: `src/rtksvr.c`: function `update_eph`, lines 188-199; function
+  `rtksvrthread`, lines 713-728.
 - C does: The store keeps a current and a previous record per satellite. The server
   makes no time check of an epoch.
 - rtklib2 does: Keeps up to 64 candidates and one expired record sorted first per
@@ -1969,8 +1974,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: C on Unix sets 7 data bits for 7 and 8 for every other value, takes every
   parity letter except `O` and `E` as none, and every stop bit value except 2 as 1. On
   Windows C passes data bits, parity and stop bits to `BuildCommDCB`. Only the flow
-  control text `rts` turns flow control on; any other text, also `rts:extra`, turns it
-  off.
+  control text `rts` turns flow control on. Another text, also `rts:extra`, does not
+  turn it on; on Unix C then keeps the flow control that the device had.
 - rtklib2 does: Takes 5 to 8 data bits, `N`, `O` and `E` (either case) and 1 or 2 stop
   bits. Other values are errors, also a flow control text other than `rts`.
 - Effect: A wrong serial setting is refused.
@@ -2200,7 +2205,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
 - C place: `src/stream.c`: function `waitntrip`, line 1745; function `openntrip`, line
-  1767; function `statentrip`, lines 1849-1852; function `openntripc`, line 1875;
+  1767; function `statentrip`, lines 1849-1852; function `openntripc`, line 1885;
   function `statentripc`, lines 2105-2108.
 - C does: After a connection loss the NTRIP state is 2 until the next `readntrip` or
   `writentrip` call, where `waitntrip` sets it to 0. Right after the open the state is

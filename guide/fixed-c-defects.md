@@ -291,20 +291,25 @@ and stream server (9); NTRIP (5); Programs (6).
 - Kind: undefined behaviour, crash or hang.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkpos.c`: function `rtkinit`, lines 2241-2273; macros `NF` to `NX`,
-  lines 79-86; function `detslp_ll`, lines 682-720; function `ddres`, lines 1263 and
-  1361-1362.
+  lines 79-86; function `detslp_ll`, lines 682-720; function `udbias`, lines 828-829;
+  function `udstate`, line 957; function `ddres`, lines 1263 and 1361-1362; function
+  `relpos`, lines 2046 and 2096; function `rtkpos`, line 2452.
 - C place: `src/rtklib.h`: field `slip` of type `ssat_t`, line 1203.
 - C place: `src/options.c`: function `buff2sysopts`, lines 455-458.
-- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 140.
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, lines 110 and 140.
 - C does: `rtkinit` copies the options and sizes the filter from them. It does not check
-  any value. `rtkpos` uses the options as they are. The option `-f` of `rnx2rtkp` is read
-  with `atoi` into the number of frequencies and no later code cuts it. With more
-  frequencies than C is built for (`NFREQ`, 4 in the build of the stored C output), C
-  reads and writes past the end of the arrays of each frequency in the satellite state
-  (`detslp_ll` loops to the number of frequencies and writes `slip[f]` and `half[f]`;
-  `ddres` reads and writes `icbias[frq]`, `resp[frq]`, `resc[frq]`): C has no defined
-  result there. The options file reader of C cuts the number to `NFREQ` with a message;
-  the option `-f` of `rnx2rtkp` does not. This was read in the C source, not run.
+  any value. `rtkpos` uses the options as they are. The option `-f` of `rnx2rtkp` is
+  read with `atoi` into the number of frequencies and no later code cuts it. The default
+  mode of the program is kinematic, so `rtkpos` runs the relative solution (`relpos`,
+  `udstate`, `udbias`, `detslp_ll`, then `ddres`). With more frequencies than C is built
+  for (`NFREQ`, 4 in the build of the stored C output), C reads and writes past the end
+  of the arrays of each frequency in the satellite state: `detslp_ll` loops to the
+  number of frequencies and writes `slip[f]` and `half[f]`; `ddres` reads `slip[frq]`
+  (line 1263) and writes `resp[frq]` and `resc[frq]` (lines 1361-1362) with no guard on
+  `frq`. C has no defined result there. `ddres` reads `icbias[frq]` only behind the
+  guards `frq<NFREQGLO` and `frq<NFREQ` (lines 1344 and 1353) and does not write it.
+  The options file reader of C cuts the number to `NFREQ` with a message; the option
+  `-f` of `rnx2rtkp` does not. This was read in the C source, not run.
 - rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies
   is not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
   deviation, noise, ratio, limit or threshold is below 0.
@@ -444,9 +449,10 @@ and stream server (9); NTRIP (5); Programs (6).
 - Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`).
 - C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
 - C place: `src/rinex.c`: function `decode_obsh`, lines 409-424 and 452-472; function
-  `decode_obsepoch`, lines 752, 756; function `decode_eph`, lines 1207 and 1226-1236;
-  function `decode_geph`, lines 1317-1319 and 1348-1356; function `decode_seph`, line
-  1394; function `readrnxnavb`, lines 1416-1450, 1479.
+  `readrnxh`, lines 728-732; function `decode_obsepoch`, lines 752, 756; function
+  `decode_eph`, lines 1207 and 1226-1236; function `decode_geph`, lines 1317-1319 and
+  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1416-1450,
+  1479.
 - C does: C reads the longest prefix that `strtod` accepts and gives 0.0 when nothing
   parses. C skips a bad epoch line, drops a record with a bad PRN or time of clock, and
   drops a record when the file ends inside it. A value outside the range of `int` is
@@ -456,9 +462,10 @@ and stream server (9); NTRIP (5); Programs (6).
   in RINEX 2, up to 2 in RINEX 3) that `readrnxnavb` reads the time of clock from bytes
   behind its end, which the line did not set. These are old bytes of the line buffer, or
   bytes that were never set when no line came before, which has no defined result. For
-  a header with no observation type list, a type count of 0 or below, or a type count
-  so large that the file ends in the header, C reads on with no observation types (read,
-  not run).
+  a header with no observation type list or a type count of 0 or below, C reads on with
+  no observation types. For a type count so large that the file ends in the header, C
+  reads the later lines as type lines up to the end of the file, the header reader
+  returns 0 and no data comes from the file (read, not run).
 - rtklib2 does: The reader gives an error with the line number: `Error::Record`, or
   `Error::Header` in the header. It accepts finite decimal numbers only. A file without
   `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
@@ -1225,10 +1232,11 @@ and stream server (9); NTRIP (5); Programs (6).
 - C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, lines 665-666 and
   669-670 (the tests `strcmp(p+3, ...)`), with the buffer `path[1024]` of line 431.
 - C does: When no format is given, C takes the text from the last `.` of the input name
-  and tests its third byte for the RINEX year forms such as `.08o`. For an extension of
-  one or two bytes (a dot and at most one character) that byte lies after the end of
-  the text. C reads it from the buffer, which it never clears, so stale bytes can
-  decide the format. For a name that fills the buffer the read leaves the buffer.
+  and compares the text from the third byte after the dot for the RINEX year forms such
+  as `.08o`. For an extension of one or two bytes (a dot and at most one character)
+  that byte lies after the end of the text. C reads it from the buffer, which it never
+  clears, so bytes that no name set can decide the format. For a name that fills the
+  buffer the read leaves the buffer.
 - rtklib2 does: An extension of one or two bytes gives no format.
-- Effect: The guessed format never depends on stale bytes. This page does not claim
-  that real use gives such names. Not measured.
+- Effect: The guessed format never depends on bytes that no name set. This page does
+  not claim that real use gives such names. Not measured.

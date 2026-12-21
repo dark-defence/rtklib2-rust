@@ -275,8 +275,9 @@ pub struct RinexObs {
 /// - D7: in a mixed RINEX 2 file, a special record (flag 4) with `# / TYPES OF OBSERV`
 ///   changes the types of every system. RTKLIB-EX ends the new list only for GPS, so the
 ///   other systems keep the tail of their old list.
-/// - D9: a RINEX 4 file, and a version above 2.99 and below 3.00 (for example 2.995),
-///   give [`Error::UnsupportedVersion`]; RTKLIB-EX reads them with the RINEX 3 rules.
+/// - D9: a RINEX 4 file, a version above 2.99 and below 3.00 (for example 2.995) and a
+///   version below 2.00 give [`Error::UnsupportedVersion`]; RTKLIB-EX reads the first
+///   two with the RINEX 3 rules and a version below 2.00 with the RINEX 2 rules.
 /// - K3: records that are less than 0.025 s apart are not merged into one epoch. Each
 ///   epoch record of the file is one epoch, also when two records have the same time
 ///   (RTKLIB-EX merges them when it groups the sorted records). Merging would need a time
@@ -287,8 +288,9 @@ pub struct RinexObs {
 ///   RTKLIB-EX skips the line or reads the field as 0.0. A valid file gives the same
 ///   data. A blank count of satellites, or a count of 0 or less, skips the line. A header
 ///   with no observation type list, a RINEX 2 type count of 0 or less, or a type count so
-///   large that the file ends inside the header gives [`Error::Header`]; RTKLIB-EX reads
-///   on with no observation types.
+///   large that the file ends inside the header gives [`Error::Header`]. RTKLIB-EX reads
+///   on with no observation types in the first two cases; in the third it reads the later
+///   lines as types and gives no data.
 /// - K19: two records of one satellite in one epoch record: the first in the file stays,
 ///   and the later one is dropped. The RINEX reader of RTKLIB-EX keeps both; its
 ///   programs sort all records by time, receiver and satellite after reading and keep one

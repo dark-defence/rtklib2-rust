@@ -43,8 +43,9 @@
 //!   `BuildCommDCB`). RTKLIB-EX on Unix reads parity `O` and `E` and takes every other
 //!   letter as none, and stop bits 2 or else 1. This parser takes `N`, `O` and `E`
 //!   (either case), and 1 or 2; other values are errors. In RTKLIB-EX only the flow
-//!   control text `rts` turns RTS and CTS on; any other text, also `rts:extra`, turns
-//!   it off. This parser gives an error for another text.
+//!   control text `rts` turns flow control on; another text, also `rts:extra`, does
+//!   not, and on Unix the flow control of the device stays as it was. This parser
+//!   gives an error for another text.
 //! - KD-P6: RTKLIB-EX cuts the user, password and mountpoint to 255 bytes, the string
 //!   to 255 bytes, and the port and the address to 255 bytes. This parser
 //!   keeps the whole text.

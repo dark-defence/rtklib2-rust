@@ -84,7 +84,7 @@
 //!   character gives no format. For the RINEX year forms such as `.08o`, RTKLIB-EX
 //!   tests the third byte after the dot; for an extension of one or two bytes it
 //!   reads past the end of the text, in a buffer that it never clears, so the guessed
-//!   format can depend on stale bytes.
+//!   format can depend on bytes that no name set.
 
 mod args;
 mod paths;

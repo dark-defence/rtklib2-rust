@@ -278,11 +278,12 @@ fn client_write_makes_the_state_active() {
     });
 }
 
-/// No listener gives `Ok(0)`, state `Waiting` and a message that starts with `connect
-/// error (`. A call takes at least the poll time (a sleep is never shorter; the
-/// measure starts before the call). No time of the connect is asserted (on Windows a
-/// refused connect may take long). Known difference KD-TC8 of `rtklib2_stream::tcp`:
-/// the state `Waiting` after the failed connect differs; RTKLIB-EX has the state 0.
+/// No listener gives `Ok(0)`, state `Waiting` and a message that starts with
+/// `connect error (`. A call takes at least the poll time (a sleep is never shorter;
+/// the measure starts before the call). No time of the connect is asserted (on
+/// Windows a refused connect may take long). Known difference KD-TC8 of
+/// `rtklib2_stream::tcp`: the state `Waiting` after the failed connect differs;
+/// RTKLIB-EX has the state 0.
 #[test]
 fn client_without_listener_waits_and_says_why() {
     const POLL: Duration = Duration::from_millis(10);

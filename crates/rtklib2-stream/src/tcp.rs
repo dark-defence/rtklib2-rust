@@ -61,7 +61,8 @@
 //!   server too). A client of [`TcpServerStream`] whose socket takes 0 bytes of a
 //!   block gets `WriteZero` and is closed; the other clients go on. RTKLIB-EX keeps a
 //!   client of a TCP server whose send gives 0 bytes. `TcpClientStream` keeps the
-//!   connection after 0 bytes, as RTKLIB-EX does.
+//!   connection after 0 bytes, as RTKLIB-EX does. The NTRIP server stream closes a
+//!   write that is not complete (KD-NS3 of `rtklib2_stream::ntrip`).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
