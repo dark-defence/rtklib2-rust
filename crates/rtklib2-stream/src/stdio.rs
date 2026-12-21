@@ -279,6 +279,8 @@ mod tests {
     const DEADLINE: Duration = Duration::from_secs(10);
 
     // A reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`.
+    // The state `Closed` and the message `end of input` are known difference KD-S3 of the
+    // module documentation of `crate::stream`: rule of rtklib2.
     #[test]
     fn stdin_end_of_input_is_closed() {
         let data: Vec<u8> = (100..110).collect();
@@ -299,6 +301,9 @@ mod tests {
 
     // A pipe with no bytes and its writer open: `Ok(0)` and `Connected`; the read
     // gives the bytes that come later; the end shows when the writer closes.
+    // The message `end of input` at the end is known difference KD-S3 of the module
+    // documentation of `crate::stream`: rule of rtklib2. The other values are those of
+    // RTKLIB-EX.
     #[test]
     fn stdin_pipe_without_data_is_not_an_end() {
         let (reader, mut writer) = io::pipe().unwrap();

@@ -1007,6 +1007,8 @@ mod tests {
         assert_eq!(device_name("COM3"), "COM3");
     }
 
+    // Known difference KD-P8 of the module documentation of `crate::path`: an omitted host
+    // means all IPv4 interfaces and a host name is an error. This is the rule of rtklib2.
     #[test]
     fn ntripc_default_and_selected_ipv4_address() {
         for (text, host, port) in [

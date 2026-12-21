@@ -426,6 +426,8 @@ mod tests {
         }
     }
 
+    // A failed buffer setup stops the open: known difference KD-UDP4 of the module
+    // documentation of `crate::udp`, the rule of rtklib2.
     #[cfg(target_vendor = "apple")]
     #[test]
     fn udp_apple_buffer_size_overflow_is_open_error() {
@@ -528,6 +530,8 @@ mod tests {
     }
 
     // Expected rule: one complete packet may recover within one fixed budget.
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: the wait of one
+    // budget per packet is the rule of rtklib2.
     #[test]
     fn udp_output_recovers_before_deadline() {
         for payload in [b"whole packet".as_slice(), b""] {
@@ -547,6 +551,8 @@ mod tests {
         }
     }
 
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: expiry gives 0,
+    // the message `write timeout` and no `Error` state. This is the rule of rtklib2.
     #[test]
     fn udp_output_deadline_boundary() {
         for offset in [Duration::ZERO, Duration::from_nanos(1)] {
@@ -593,6 +599,9 @@ mod tests {
         assert_eq!(script.attempts.borrow().len(), 1);
     }
 
+    // A packet that the socket accepts is never sent again (KD-UDP3 of the module
+    // documentation of `crate::udp`); a short send is a typed error with the state `Error`
+    // (KD-UDP4). Both are the rule of rtklib2.
     #[test]
     fn udp_output_success_is_final() {
         for payload in [b"one packet".as_slice(), b""] {
@@ -616,6 +625,8 @@ mod tests {
         assert_eq!(status.state(), StreamState::Error);
     }
 
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: the rule of
+    // rtklib2.
     #[test]
     fn udp_output_expiry_keeps_next_packet_usable() {
         for first in [b"lost packet".as_slice(), b""] {
@@ -638,6 +649,8 @@ mod tests {
         }
     }
 
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: the retry on
+    // Apple `ENOBUFS` is the rule of rtklib2.
     #[cfg(target_vendor = "apple")]
     #[test]
     fn udp_apple_enobufs_is_only_output_transient() {
@@ -650,6 +663,8 @@ mod tests {
         assert!(!output_can_retry(&io::Error::other("fatal UDP send")));
     }
 
+    // Known difference KD-UDP4 of the module documentation of `crate::udp`: a nontransient
+    // error is typed and sticky. This is the rule of rtklib2.
     #[test]
     fn udp_fatal_errors_keep_first_failure_without_more_io() {
         for kind in [io::ErrorKind::BrokenPipe, io::ErrorKind::PermissionDenied] {
@@ -733,6 +748,8 @@ mod tests {
         ));
     }
 
+    // Known difference KD-UDP3 of the module documentation of `crate::udp`: the wait limit
+    // is the rule of rtklib2.
     #[test]
     fn udp_output_wait_limit_uses_stream_options() {
         let mut options = StreamOptions::default();

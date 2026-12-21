@@ -57,6 +57,8 @@ pub(crate) fn map_datagram_result(result: std::io::Result<usize>) -> Result<usiz
 mod tests {
     use super::*;
 
+    // An empty datagram gives 0 bytes: known difference KD-UDP4 of the module documentation
+    // of `crate::udp`, the rule of rtklib2.
     #[test]
     fn udp_datagram_result_keeps_zero() {
         assert_eq!(map_datagram_result(Ok(0)).unwrap(), 0);
