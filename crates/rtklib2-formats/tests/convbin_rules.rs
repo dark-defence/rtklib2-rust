@@ -1561,10 +1561,10 @@ fn parse_nav_211_reads_ion_lines_and_records() {
     }
 }
 
-/// Source: the record script of the local data set (N06): `lines_left` is the number of body
-/// lines modulo 8. 9 body lines are 1 record and 1 line left; the extra line is not read.
-/// A header with no ION line (C writes none when all 8 values are 0)
-/// and no record gives no value and no record.
+/// Source: the record script of the local data set (N06): `lines_left` is the number of
+/// body lines modulo 8. 9 body lines are 1 record and 1 line left; the extra line is not
+/// read. A header with no ION line (C writes none when all 8 values are 0) and no record
+/// gives no value and no record.
 #[test]
 fn parse_nav_211_counts_the_lines_that_are_left() {
     let mut lines = made_up_nav_lines();
@@ -2028,10 +2028,9 @@ fn e_exponent(value: f64) -> i32 {
     if value.abs() < 1.0 { 0 } else { 1 }
 }
 
-/// Source: template (h). The letters of the records in file
-/// order, the 2 Galileo records with their PRN, 6 time fields and 29 values with their
-/// printed exponents (one negative value; one of 13 digits, which the parser reads as
-/// written).
+/// Source: template (h). The letters of the records in file order, the 2 Galileo records
+/// with their PRN, 6 time fields and 29 values with their printed exponents (one negative
+/// value; one of 13 digits, which the parser reads as written).
 #[test]
 fn parse_nav_304_reads_the_letters_and_the_galileo_records() {
     let parsed = parse_nav_304(&nav_text(&made_up_nav304_lines())).expect("a made-up file");
@@ -2205,8 +2204,8 @@ fn parse_nav_304_error_text_holds_no_text_of_the_line() {
     assert!(error.starts_with("F8 line 17: "));
 }
 
-/// Source: RTKLIB-EX source, read, worked by hand: index 0 to 49 is index * 0.01 m, 50 to 74 is
-/// 0.5 + (index - 50) * 0.02, 75 to 99 is 1 + (index - 75) * 0.04, 100 to 125 is
+/// Source: RTKLIB-EX source, read, worked by hand: index 0 to 49 is index * 0.01 m, 50 to
+/// 74 is 0.5 + (index - 50) * 0.02, 75 to 99 is 1 + (index - 75) * 0.04, 100 to 125 is
 /// 2 + (index - 100) * 0.16; the others are -1.0.
 #[test]
 fn sisa_value_follows_the_ranges_of_c() {
@@ -2269,9 +2268,9 @@ fn sfrbx_frame(gnss_id: u8, sig_id: u8) -> Vec<u8> {
         .to_bytes()
 }
 
-/// `sfrbx_premises` counts the Galileo SFRBX frames with `sigId` 3 and the TRK-SFRBX frames
-/// (class 0x03, id 0x0F) and no other frame: a Galileo frame of
-/// `sigId` 1, a GPS frame of `sigId` 3 and a frame of another message do not count.
+/// `sfrbx_premises` counts the Galileo SFRBX frames with `sigId` 3 and the TRK-SFRBX
+/// frames (class 0x03, id 0x0F) and no other frame: a Galileo frame of `sigId` 1, a GPS
+/// frame of `sigId` 3 and a frame of another message do not count.
 #[test]
 fn sfrbx_premises_counts_fnav_pages_and_trk_sfrbx_frames() {
     let mut bytes = Vec::new();
@@ -2394,9 +2393,9 @@ fn made_up_nav304_cj_lines() -> Vec<String> {
     lines
 }
 
-/// Source: template (h). The letters of the records in file order,
-/// the 2 BeiDou records and the 1 QZSS record with their PRN (the number of the code), 6 time
-/// fields and 29 values with their printed exponents; the Galileo record is still parsed.
+/// Source: template (h). The letters of the records in file order, the 2 BeiDou records
+/// and the 1 QZSS record with their PRN (the number of the code), 6 time fields and 29
+/// values with their printed exponents; the Galileo record is still parsed.
 #[test]
 fn parse_nav_304_reads_the_beidou_and_qzss_records() {
     let parsed = parse_nav_304(&nav_text(&made_up_nav304_cj_lines())).expect("a made-up file");
@@ -2628,18 +2627,17 @@ fn made_up_ephemeris() -> Ephemeris {
 }
 
 /// The values. Source: RTKLIB-EX source, read (the printing of a value with n = 12), by
-/// hand.
-/// `k + 0.123456789098765` for k = 1 to 9 has the exponent 1: the digits are the value
-/// times 1e11, `k12345678909.8765`, which prints as `k12345678910`, so the value read back
-/// is `k.1234567891`. For k = 10 to 18 the exponent is 2: the digits are the value times
-/// 1e10, `kk1234567890.98765`, which prints as `kk1234567891`, so the value read back is
-/// `kk.1234567891`. No case is an exact half. `a` is the square of the 12-digit square
-/// root of `a`: the square root of 7 is 2.6457513110645..., the exponent is 1, the digits
-/// are the value times 1e11, `264575131106.45...`, which prints as `264575131106`, so the
-/// root read back is 2.64575131106. The TGD 1.23456789098765e-8 has the exponent -7: the
-/// digits are the value times 1e19, `123456789098.765`, which prints as `123456789099`.
-/// `toc` has 1 decimal: the seconds 10.26 print as 10.3. `ttr` 20.5 prints as
-/// `.205000000000D+02` and reads back as 20.5. The whole numbers stay.
+/// hand. `k + 0.123456789098765` for k = 1 to 9 has the exponent 1: the digits are the
+/// value times 1e11, `k12345678909.8765`, which prints as `k12345678910`, so the value
+/// read back is `k.1234567891`. For k = 10 to 18 the exponent is 2: the digits are the
+/// value times 1e10, `kk1234567890.98765`, which prints as `kk1234567891`, so the value
+/// read back is `kk.1234567891`. No case is an exact half. `a` is the square of the
+/// 12-digit square root of `a`: the square root of 7 is 2.6457513110645..., the exponent
+/// is 1, the digits are the value times 1e11, `264575131106.45...`, which prints as
+/// `264575131106`, so the root read back is 2.64575131106. The TGD 1.23456789098765e-8
+/// has the exponent -7: the digits are the value times 1e19, `123456789098.765`, which
+/// prints as `123456789099`. `toc` has 1 decimal: the seconds 10.26 print as 10.3. `ttr`
+/// 20.5 prints as `.205000000000D+02` and reads back as 20.5. The whole numbers stay.
 #[test]
 fn round_ephemeris_rounds_every_value_to_twelve_digits() {
     let eph = made_up_ephemeris();
@@ -2742,12 +2740,11 @@ fn round_ephemeris_needs_a_gps_group_delay() {
 }
 
 /// Source: RTKLIB-EX source, read, with n = 4, by hand: the digits are the value divided
-/// by 10^(e-4) with e = floor(log10(|v|) + 1).
-/// 0.12345678: e 0, 1234.5678 prints 1235, so 0.1235. -7.654321e-8: e -7, 7654.321
-/// prints 7654, so -7.654e-8. 5.5555555e-7: e -6, 5555.5555 prints 5556, so 5.556e-7.
-/// 0 stays 0. 98765.4321: e 5, 9876.54321 prints 9877, so 98770. -131072.9: e 6,
-/// 1310.729 prints 1311, so -131100. 65536: e 5, 6553.6 prints 6554, so 65540.
-/// -0.00123456: e -2, 1234.56 prints 1235, so -1.235e-3.
+/// by 10^(e-4) with e = floor(log10(|v|) + 1). 0.12345678: e 0, 1234.5678 prints 1235, so
+/// 0.1235. -7.654321e-8: e -7, 7654.321 prints 7654, so -7.654e-8. 5.5555555e-7: e -6,
+/// 5555.5555 prints 5556, so 5.556e-7. 0 stays 0. 98765.4321: e 5, 9876.54321 prints
+/// 9877, so 98770. -131072.9: e 6, 1310.729 prints 1311, so -131100. 65536: e 5, 6553.6
+/// prints 6554, so 65540. -0.00123456: e -2, 1234.56 prints 1235, so -1.235e-3.
 #[test]
 fn round_klobuchar_keeps_four_digits() {
     let made_up = Klobuchar {
