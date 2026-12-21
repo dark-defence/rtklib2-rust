@@ -844,8 +844,9 @@ fn a_later_satellite_with_equal_elevation_becomes_the_reference() {
 /// are free (RTKLIB-EX keeps G01); d) a saved base LLI bit (0x10, bits 5-4) is no slip;
 /// d2) the half-cycle bit 0x02 is no slip; e) all three slipped: the highest; f) a tie
 /// of elevation: the later satellite, free or all slipped. Known difference KD-RK8 of
-/// the module documentation of `rtklib2_core::rtk`: case c: RTKLIB-EX keeps the slipped
-/// G01 as the reference; expected values follow the rule of rtklib2.
+/// the module documentation of `rtklib2_core::rtk`: in cases b, c, e and the tie of f with
+/// all satellites slipped, RTKLIB-EX keeps the first valid satellite G01 as the
+/// reference; expected values follow the rule of rtklib2.
 #[test]
 fn a_slipped_satellite_is_the_reference_only_when_all_have_a_slip() {
     let reference = |list: &[(Satellite, f64)], slipped: &[(Satellite, u8)]| {
@@ -1784,7 +1785,8 @@ fn iono_free_case(extra: f64) -> Case {
 /// `(a*a+b*b)/((a-b)*(a-b))`, 8.8700 at 4 decimals. Phase rows: G01 and the reference
 /// G02 have `2*0.5^2` = 0.5 plain, so 0.5 times the factor (each); code rows have
 /// 45000 plain, so 45000 times the factor. A satellite without a second frequency gives
-/// no row.
+/// no row. Known difference KD-RK11 of the module documentation of `rtklib2_core::rtk`:
+/// RTKLIB-EX multiplies by 9; expected values follow the rule of rtklib2.
 #[test]
 fn an_ionosphere_free_row_has_the_factor_of_its_satellite() {
     let (a, b) = (FREQL1 * FREQL1, FREQL2 * FREQL2);
