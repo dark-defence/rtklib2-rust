@@ -362,7 +362,8 @@ const PROGRAM_NAMES: [&str; 10] = [
     "rtkconv", "rtkplot",
 ];
 
-/// Start of the C line number form `C line 12` and `C lines 12` (sub-pattern c).
+/// Start of the words that name a line of a C file: the letter C, the word `line` (or
+/// `lines`) and a number (sub-pattern c).
 const C_LINE_WORD: &str = "C line";
 
 /// Backtick and colon: a line number after a code span start (sub-pattern c).
@@ -491,7 +492,8 @@ fn c_name(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     })
 }
 
-/// Sub-pattern c: `C line 12`, `C lines 12`, or a code span start with a colon and a digit.
+/// Sub-pattern c: the words `C line` (or `C lines`) and a number, or a code span start
+/// with a colon and a digit.
 fn c_line(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     let rest = &line[i..];
     if rest.starts_with(SPAN_LINE.as_bytes()) && digit_at(line, i + SPAN_LINE.len()) {
@@ -1218,4 +1220,176 @@ fn url_without_password_is_no_hit() {
         assert!(check.hits.is_empty(), "{text}");
         assert_eq!(check.made_up_passwords, 0, "{text}");
     }
+}
+
+/// Marker inside a made-up line of rule G13. It breaks the text so that this file holds no
+/// hit of its own; `made_up` removes it.
+const BREAK: char = '~';
+
+/// A made-up line of rule G13 as it is meant to be read.
+fn made_up(line: &str) -> String {
+    line.replace(BREAK, "")
+}
+
+/// Letters of the sub-patterns of rule G13 that match somewhere in `line`.
+fn parts_of(line: &str) -> String {
+    let (bytes, low) = (line.as_bytes(), line.to_ascii_lowercase());
+    G13_PARTS
+        .iter()
+        .filter(|(_, matcher)| {
+            (0..bytes.len()).any(|i| matcher(bytes, low.as_bytes(), i).is_some())
+        })
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+/// True when the whole walk of rule G13 reports `line` as a hit in a library source.
+fn g13_hit(line: &str) -> bool {
+    scan_text("crates/x/src/a.rs", line)
+        .iter()
+        .any(|h| h.rule == "G13")
+}
+
+/// Lines that must hit, with the letters of the sub-patterns that match.
+const G13_HITS: [(&str, &str); 17] = [
+    ("// C~: `sr~c/rtkcmn.c:3678-3681`", "ad"),
+    ("/// (`ap~p/consapp/str2str/str2str.c` lines 76-77).", "a"),
+    ("// The other direction, rtkcm~n.c:1950; round trip.", "b"),
+    ("/// C~ line 3118: x", "c"),
+    ("/// C~ lines 3118-3120: x", "c"),
+    ("/// is `str-~>tstart` (`~:1357`), the", "ce"),
+    ("/// C~ `decode_msm4`: full pseudorange", "d"),
+    ("/// C~: `tgd[0]`.", "d"),
+    ("/// The base position (C~ `rtk-~>rb`).", "de"),
+    ("/// From RTKLIB~ `satno2id`.", "d"),
+    ("/// From RTKLIB-EX~: `_name`.", "d"),
+    ("/// (te~st/utest/t_time.c:17)", "a"),
+    ("/// t_~atmos.c:9-58 utest1", "b"),
+    ("// SYS_GPS, `sr~c/rtklib.h:130`", "a"),
+    ("/// see `rtkli~b.h`", "b"),
+    ("        let x = y; // sr~c/sbas.c:916-918", "a"),
+    ("/// a~[1]-~>b and a~_b-~>_c", "e"),
+];
+
+/// Lines that must not hit.
+const G13_MISSES: [&str; 20] = [
+    "/// `net/core/sock.c` lines 453-454 of Linux 6.12",
+    "/// C/N0 40 dB-Hz",
+    "/// the whole stored C `.pos` text",
+    "/// C `-GALFNAV` skips I/NAV",
+    "/// C `convbin` writes the file",
+    r#"    println!("C 1020 frames with ln 1: {c_ln}");"#,
+    "/// `fn read(&mut self) -> Result<usize>`",
+    "/// a -> b",
+    "/// see `src/lib.rs` and `crate::rinex`",
+    "/// RTKLIB-EX 2.5.1 at commit 62d4677",
+    "// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.",
+    "/// `obs.rs`, `lib.rs`",
+    "/// The C program `rnx2rtkp` of RTKLIB-EX",
+    "/// header line 8 of the `.pos` file",
+    "/// Expected: RTKLIB-EX unit test `utest1` of `t_atmos.c`.",
+    "// Source: test/utest/t_atmos.c, utest3.",
+    "/// rows of `t_coord.c`",
+    "/// the C library `crates/x/src/a.rs` and `x-y`",
+    "/// a-b, a->, ->b and a - >b",
+    "/// ABC `x`, Cx `y`, RTKLIB-E `z`",
+];
+
+#[test]
+fn g13_hits_each_made_up_place() {
+    for (line, parts) in G13_HITS {
+        let text = made_up(line);
+        assert_eq!(parts_of(&text), parts, "G13 sub-patterns of {text:?}");
+        assert!(g13_hit(&text), "G13 hit of {text:?}");
+    }
+}
+
+#[test]
+fn g13_ignores_plain_text() {
+    for line in G13_MISSES {
+        assert!(parts_of(line).is_empty(), "G13 parts of {line:?}");
+        assert!(!g13_hit(line), "G13 hit of {line:?}");
+    }
+}
+
+#[test]
+fn g13_reads_only_rust_sources_of_the_crates() {
+    let text = made_up("// C~: `sr~c/rtkcmn.c:1`");
+    for (path, hit) in [
+        ("crates/x/src/a.rs", true),
+        ("crates/rtklib2/tests/a/b.rs", true),
+        ("crates/x/Cargo.toml", false),
+        ("crates/x/src/a.rs.txt", false),
+        ("guide/a.rs", false),
+        ("testdata/port-map/port-map.tsv", false),
+        ("README.md", false),
+    ] {
+        let found = scan_text(path, &text).iter().any(|h| h.rule == "G13");
+        assert_eq!(found, hit, "{path}");
+    }
+}
+
+#[test]
+fn g13_hit_prints_file_line_and_rule() {
+    let text = format!("ok\n{}\n", made_up("// C~ line 7"));
+    let hits = scan_text("crates/x/src/a.rs", &text);
+    let lines = report(hits, &[]);
+    let expected = format!("crates/x/src/a.rs:2: G13 {}", made_up("C~ line 7"));
+    assert_eq!(lines, [expected]);
+}
+
+#[test]
+fn g13_names_come_from_the_port_map_file() {
+    let names = c_file_names();
+    for wanted in ["rtkcm~n.c", "ublox~.c", "str2~str.c"] {
+        let wanted = made_up(wanted);
+        assert!(names.contains(&wanted), "{wanted}");
+    }
+    assert!(names.iter().any(|n| *n == header_name()));
+    assert!(names.iter().all(|n| !n.contains('/') && !n.is_empty()));
+}
+
+#[test]
+fn g13_names_need_the_column_and_a_row() {
+    let ok = "a\tc_file\nx\tsrc/dir/a.c\ny\tb.c\nz\tsrc/dir/a.c\n";
+    assert_eq!(
+        parse_c_file_names(ok),
+        Ok(vec!["a.c".to_string(), "b.c".to_string()])
+    );
+    assert!(parse_c_file_names("").is_err());
+    assert!(parse_c_file_names("a\tb\nx\ty\n").is_err());
+    assert!(parse_c_file_names("a\tc_file\n").is_err());
+    assert!(parse_c_file_names("a\tc_file\nx\n").is_err());
+}
+
+#[test]
+fn g13_edges_of_a_path_and_a_name() {
+    let miss = [
+        "x.src/a.c",
+        "my-src/a.c",
+        "/src/a.c",
+        "see src/a.rs",
+        "src/a.cc",
+        "src/a.c_",
+        "xt_a.c:1",
+        "see rtkcmn~.cc",
+        "see xrtkcmn~.c",
+    ];
+    for line in miss {
+        assert!(!g13_hit(&made_up(line)), "{line}");
+    }
+    for line in ["(sr~c/a.c)", "sr~c/a.h.", "sr~c/dir-a/b.c:5", "t_~a1.c:1"] {
+        assert!(g13_hit(&made_up(line)), "{line}");
+    }
+}
+
+#[test]
+fn this_file_holds_no_place_in_the_c_source() {
+    let text = fs::read_to_string(root().join(GUARD_FILE)).expect("read this file");
+    let lines: Vec<String> = scan_text("crates/rtklib2/tests/public_text.rs", &text)
+        .iter()
+        .filter(|h| h.rule == "G13")
+        .map(|h| format!("{}: {}", h.line, h.text))
+        .collect();
+    assert!(lines.is_empty(), "{}", lines.join("\n"));
 }
