@@ -316,7 +316,7 @@ mod tests {
 
     use super::*;
 
-    /// A new encoder has id 0 and the default station
+    /// A new encoder has id 0 and the default station.
     #[test]
     fn new_encoder_has_the_default_state() {
         let encoder = Rtcm3Encoder::new();

@@ -440,7 +440,7 @@ mod tests {
     }
 
     /// The quantized pseudorange is .02 for P0=.01. With phase 1 cycle,
-    /// ROUND((lambda-.02)/.0005)=341, not 361 from unquantized P0. Rule values, not
+    /// round((lambda - .02) / .0005) = 341, not 361 from unquantized P0. Rule values, not
     /// output of a C run.
     #[test]
     fn reconstructed_range_and_inclusive_difference_threshold() {
@@ -520,6 +520,7 @@ mod tests {
         assert_eq!(actual.cnr, [0; 2]);
     }
 
+    /// Encoding keeps the full observation store and the selection. Source of the expected values: the documented behaviour of this crate.
     #[test]
     fn encoding_preserves_full_observation_store_and_selection() {
         let signal = SignalObs {

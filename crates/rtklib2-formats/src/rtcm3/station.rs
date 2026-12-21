@@ -61,7 +61,7 @@ pub(super) const SETUP_BITS: usize = 8;
 /// Width of a text character.
 pub(super) const CHAR_BITS: usize = 8;
 
-/// Most characters that the decoder reads into a text.
+/// Most characters that the decoder reads into a text: 31.
 pub(super) const MAX_TEXT: usize = 31;
 
 /// Number of texts of 1033 and size of the arrays of counts and texts: the antenna

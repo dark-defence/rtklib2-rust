@@ -298,6 +298,7 @@ mod tests {
 
     use super::*;
 
+    /// Bounded visibility keeps the CRC rewind and the unread tail separate. Source of the expected values: the documented behaviour of this crate.
     #[test]
     fn bounded_visibility_keeps_crc_rewind_and_unread_tail_separate() {
         let first = Rtcm3Frame::from_payload(&[0x3f, 0x50]).unwrap().to_bytes();

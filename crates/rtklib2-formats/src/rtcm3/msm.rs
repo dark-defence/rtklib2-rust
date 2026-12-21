@@ -579,6 +579,7 @@ pub(super) struct Layout {
     invertible_rates: bool,
 }
 
+// Cell field widths of MSM4 to MSM7: RTCM 10403.3 tables 3.5-78 to 3.5-84.
 /// MSM4.
 pub(super) const MSM4: Layout = Layout {
     pseudorange_bits: 15,
@@ -609,7 +610,6 @@ pub(super) const MSM3: Layout = Layout {
     ..MSM4
 };
 
-// Values of RTKLIB-EX, unless a doc names a standard.
 /// MSM5.
 pub(super) const MSM5: Layout = Layout {
     rates: true,

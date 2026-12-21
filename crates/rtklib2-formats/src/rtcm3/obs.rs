@@ -164,7 +164,7 @@ impl Rtcm3Decoder {
     }
 
     /// The index of the record of `satellite` in the epoch under construction. A new record
-    /// is added with all values 0; `None` when the epoch holds `MAXOBS` records already.
+    /// is added with all values 0; `None` when the epoch holds 96 records already.
     pub(super) fn obsindex(&mut self, time: Time, satellite: Satellite) -> Option<usize> {
         let records = &mut self.obs.records;
         if let Some(index) = records.iter().position(|r| r.satellite == satellite) {

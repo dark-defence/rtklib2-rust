@@ -666,7 +666,7 @@ mod tests {
         assert!(encoder_with(beidou).encode(TYPE_1042, false).is_ok());
     }
 
-    /// A GLONASS frame time in 2100 gives the day number of RTKLIB-EX: it gives the time 0
+    /// A GLONASS frame time in 2100 gives the day number of RTKLIB-EX, which has the time 0
     /// for the year 2100, so `NT` counts from 1970-01-01. By hand: the GPS time 4102434018 s
     /// minus 18 s leap seconds plus 10800 s is 2100-01-01 00:00:00, 4102444800 s after 1970;
     /// 4102444800 / 86400 + 1 = 47483, whose low 11 bits are 379.
@@ -751,11 +751,11 @@ mod tests {
     }
 
     /// Values that the C run never varies, for the Galileo and BeiDou messages. Galileo week
-    /// 2100 - 1024 = 1076; `toc` 532800 / 60 = 8880 and `toes` 590400 / 60 =
-    /// 9840. The `svh` 40 has E5a health (40 >> 4) & 3 = 2 and validity (40 >> 3) & 1 = 1.
-    ///   The `svh` 322 has E5b health (322 >> 7) & 3 = 2, validity (322 >> 6) & 1 = 1, E1
-    ///   health (322 >> 1) & 3 = 1 and validity 322 & 1 = 0. BeiDou: the `toc` 532814 GPS is
-    ///   532800 BDT, / 8 = 66600; `toes` / 8 = 73800; `f2` = 2^-60 / `P2_66` = 64.
+    /// 2100 - 1024 = 1076; `toc` 532800 / 60 = 8880 and `toes` 590400 / 60 = 9840. The `svh`
+    /// 40 has E5a health (40 >> 4) & 3 = 2 and validity (40 >> 3) & 1 = 1. The `svh` 322 has
+    /// E5b health (322 >> 7) & 3 = 2, validity (322 >> 6) & 1 = 1, E1 health (322 >> 1) & 3
+    /// = 1 and validity 322 & 1 = 0. BeiDou: the `toc` 532814 GPS is 532800 BDT, / 8 =
+    /// 66600; `toes` / 8 = 73800; `f2` = 2^-60 / `P2_66` = 64.
     #[test]
     fn fields_that_the_c_run_never_varies_galileo_and_beidou() {
         let mut fnav = varied_record(System::Galileo, 7, 2100, 532_800.0);
@@ -892,7 +892,7 @@ mod tests {
         .collect()
     }
 
-    /// An encoder with no record gives no frame.
+    /// An encoder with no record gives an error and no frame.
     #[test]
     fn no_record_gives_an_error() {
         let mut encoder = Rtcm3Encoder::new();

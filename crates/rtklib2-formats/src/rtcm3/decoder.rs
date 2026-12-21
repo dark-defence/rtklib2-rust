@@ -358,6 +358,8 @@ mod tests {
         );
     }
 
+    /// The byte adapter appends the station and counts malformed messages. Source of the
+    /// expected values: the documented behaviour of this crate.
     #[test]
     fn byte_adapter_appends_station_and_counts_malformed_messages() {
         // Station 611, then short 1005 gives a length error. Reader CRC faults recover at
@@ -384,6 +386,8 @@ mod tests {
         assert_eq!(decoder.stats().bad_messages, 1, "direct errors stay typed");
     }
 
+    /// A message that needs the time counts as malformed when the decoder has no time.
+    /// Source of the expected values: the documented behaviour of this crate.
     #[test]
     fn byte_adapter_counts_missing_time_without_clock_fallback() {
         let mut payload = [0; 8];
@@ -404,6 +408,8 @@ mod tests {
         assert!(decoder.time().is_none());
     }
 
+    /// The time fallback of the conversion is scoped, and an explicit time wins. Source of
+    /// the expected values: the documented behaviour of this crate.
     #[test]
     fn conversion_time_fallback_is_scoped_and_explicit_time_wins() {
         let early = Time::from_gps_week(2400, 1000.0).unwrap();

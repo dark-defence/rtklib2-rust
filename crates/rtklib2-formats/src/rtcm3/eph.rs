@@ -100,7 +100,7 @@ const SBAS_PRN_OFFSET_1019: u32 = 80;
 /// Bits of a 1044 body after the number.
 pub(super) const BODY_1044_BITS: usize = 473;
 
-/// Number that is added to the 4-bit PRN of 1044.
+/// Number that is added to the 4-bit PRN of 1044: 192.
 pub(super) const QZSS_PRN_OFFSET: u32 = 192;
 
 /// Bits of a 1045 body after the number.
