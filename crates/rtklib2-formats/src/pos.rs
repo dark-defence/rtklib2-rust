@@ -432,8 +432,7 @@ mod tests {
         text.split_inclusive('\n').next_back().unwrap()
     }
 
-    /// Source: the printf rule (C11 7.21.6.1) and the header of the stored RTKLIB-EX
-    /// `.pos` files. The first and the
+    /// Source: the printf rule (C11 7.21.6.1) and the RTKLIB-EX source, read. The first and the
     /// last epoch differ, so a swap shows. The date of week 1317 second 3600.5 is
     /// 2005/04/03 01:00:00.5 (week 1316 starts 2005/03/27, the stored file has week
     /// 1316 second 518400 at 2005/04/02).
@@ -455,7 +454,7 @@ mod tests {
         assert_eq!(text, expected);
     }
 
-    /// Source: the stored RTKLIB-EX `.pos` files: the order of the six values is north,
+    /// Source: RTKLIB-EX source, read: the order of the six values is north,
     /// east, up, north-east, east-up and up-north. The input has a different
     /// value for each column: north 3, east 2, up 4, north-east 0.5, east-up -1.5,
     /// up-north 2.5.
@@ -475,7 +474,7 @@ mod tests {
         );
     }
 
-    /// Source: the stored RTKLIB-EX `.pos` files: latitude first, then longitude. The
+    /// Source: RTKLIB-EX source, read: latitude first, then longitude. The
     /// position has latitude 30 and longitude 60 degrees, 100 m height.
     #[test]
     fn latitude_comes_before_longitude() {
@@ -490,7 +489,7 @@ mod tests {
         assert_eq!(&fields[2..5], ["30.000000000", "60.000000000", "100.0000"]);
     }
 
-    /// Source: the stored RTKLIB-EX `.pos` files for the order Q, ns, age, ratio and
+    /// Source: RTKLIB-EX source, read, for the order Q, ns, age, ratio and
     /// their widths. Q 2, ns 12, age 1.25, ratio 6.5.
     #[test]
     fn status_satellites_age_and_ratio_are_in_their_columns() {
@@ -505,7 +504,7 @@ mod tests {
         assert!(line.ends_with("   2.5000   1.25    6.5\r\n"), "{line:?}");
     }
 
-    /// Source: the stored RTKLIB-EX `.pos` files: a single point solution has the value 0
+    /// Source: RTKLIB-EX source, read: a single point solution has the value 0
     /// with 2 decimals for the age and 1 decimal for the ratio.
     #[test]
     fn missing_age_and_ratio_print_as_zero() {
@@ -513,7 +512,7 @@ mod tests {
         assert!(last_line(&text).ends_with("   2.5000   0.00    0.0\r\n"));
     }
 
-    /// Source: the stored RTKLIB-EX `.pos` files: a time of week less than 0.0005 s below
+    /// Source: RTKLIB-EX source, read: a time of week less than 0.0005 s below
     /// the week end gives week + 1 and time of week 0. The
     /// time of week 604799.9996 is 0.0004 s below the end of the week (below 0.0005); the
     /// time of week 604799.9994 is 0.0006 s below, so it stays: `%10.3f` gives 604799.999.

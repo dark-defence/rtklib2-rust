@@ -28,7 +28,7 @@
 //!   converter of C checks 7 bytes and reads 68. Also `time.sec` not finite or not in
 //!   `0.0..=1.0` is an error (`Time::from_parts`). C takes any value.
 //!
-//! `time.time` is written as `u32`, cut to 32 bits, as RTKLIB-EX does.
+//! `time.time` is written as `u32`, cut to 32 bits.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -213,7 +213,7 @@ pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
 /// Converter file reference time from first 68 bytes of a tag file.
 ///
 /// Checks only seven bytes `TIMETAG`, then reads little-endian
-/// `u32` at 64..68 as GPST whole seconds, as the converter of RTKLIB-EX does.
+/// `u32` at 64..68 as GPST whole seconds.
 /// Bytes after 68, including fraction, are ignored. Zero is structurally valid;
 /// caller decides whether it supplies a usable seed. Strict replay uses
 /// [`decode_header`] instead.
