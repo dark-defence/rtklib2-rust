@@ -2,10 +2,11 @@ use super::super::Frame;
 use super::super::frame::PayloadWriter;
 use super::*;
 
-// Sources of the expected values: the field table of 3.17.6 of UBX-22008968 R01
-// (every payload is written byte by byte by `PayloadWriter` from it) and the C
-// function `decode_rxmrawx` at the reference commit, worked by hand. Each test
-// names the C lines of its rule. No expected value comes from this decoder.
+// Sources of the expected values: the field table of 3.17.6 of UBX-22008968 R01 (every
+// payload is written byte by byte by `PayloadWriter` from it) and the RTKLIB-EX source
+// (read), worked by hand, unless a test names another source. No expected value comes
+// from this decoder. Labels K1 to K5 are the known differences of the module
+// documentation of `rawx`.
 
 const GPS: u8 = 0;
 const SBAS: u8 = 1;
@@ -222,13 +223,15 @@ fn message_decoder_example_values_are_exact() {
     assert_eq!(d.measurements[0].do_hz, -1234.5);
 }
 
-// ---- Length errors (C: src/rcv/ublox.c:390 and 399) ----
+// ---- Length errors ----
 
+/// Source: the length checks of RTKLIB-EX (source, read) and the layout of 3.17.6 of
+/// UBX-22008968 R01.
 #[test]
 fn length_errors_are_ubx_errors() {
     let full = payload(&rawx(1, vec![meas(GPS, 1), meas(GPS, 2)]));
     assert_eq!(full.len(), 16 + 64);
-    // Shorter than 16 (C: len < 24, line 390).
+    // Shorter than 16.
     for len in 0..16 {
         let mut bytes = full[..len].to_vec();
         if len > 11 {
@@ -246,18 +249,18 @@ fn length_errors_are_ubx_errors() {
             "length {len}"
         );
     }
-    // 16 bytes and numMeas 0 is a message (C: len = 24 passes both checks).
+    // 16 bytes and numMeas 0 is a message.
     let mut empty = full[..16].to_vec();
     empty[11] = 0;
     assert!(Rawx::from_payload(&empty).unwrap().measurements.is_empty());
-    // numMeas 2 and fewer bytes than 16 + 32 * 2 (C: line 399).
+    // numMeas 2 and fewer bytes than 16 + 32 * 2.
     for len in 16..full.len() {
         assert!(
             matches!(Rawx::from_payload(&full[..len]), Err(Error::Ubx { .. })),
             "length {len}"
         );
     }
-    // Exact length and a longer payload (C accepts it, line 399).
+    // Exact length and a longer payload (accepted).
     assert_eq!(Rawx::from_payload(&full).unwrap().measurements.len(), 2);
     let mut longer = full.clone();
     longer.extend([0xaa; 7]);
@@ -268,6 +271,7 @@ fn length_errors_are_ubx_errors() {
     assert!(Rawx::from_payload(&big).is_err());
 }
 
+/// Source: the documented behaviour of this crate: no payload makes the decoder panic.
 #[test]
 fn no_payload_panics() {
     // Every byte value at the numMeas place and every length up to 140 bytes.
@@ -285,12 +289,12 @@ fn no_payload_panics() {
     }
 }
 
-// ---- Tests of decode_rxmrawx ----
+// ---- Tests of the decoder ----
 
 #[test]
 fn week_zero_gives_no_epoch_and_no_state() {
-    // C line 403: week 0 returns before the loop, so the Gen 9 flag (line 458)
-    // is not set by it.
+    // Week 0 returns before the measurements are read, so the Gen 9 flag is not set
+    // by it.
     let mut decoder = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.sig_id = 3;
@@ -305,10 +309,10 @@ fn week_zero_gives_no_epoch_and_no_state() {
 
 #[test]
 fn time_is_gpst2time_of_week_and_tow() {
-    // C line 407: gpst2time(week,tow) = GPS origin + week * 604800 + tow. By hand:
-    // the origin 1980-01-06 is 315964800 s after 1970-01-01; 2000 weeks are
-    // 1209600000 s; the time of week adds 345600 s; the sum is 1525910400 s, and
-    // the fraction is .25.
+    // The time is the GPS origin + week * 604800 + tow. By hand: the origin
+    // 1980-01-06 is 315964800 s after 1970-01-01; 2000 weeks are 1209600000 s;
+    // the time of week adds 345600 s; the sum is 1525910400 s, and the fraction
+    // is .25.
     let mut r = rawx(1, vec![]);
     r.week = 2000;
     r.rcv_tow_s = 345_600.25;
@@ -361,17 +365,17 @@ fn bad_time_of_week_gives_no_epoch() {
 
 #[test]
 fn bad_time_of_week_changes_no_state() {
-    // K3. C uses tow 0 for a value outside +-1E9 (`src/rtkcmn.c:1676`) and runs the
-    // loop; for NaN the test is false and the `(int)` conversion is undefined. This
-    // decoder returns before the loop, and the test proves that no state changes.
-    // First a good epoch: GPS 1 L1 C/A with lock time 5000 ms.
+    // K3. C uses tow 0 for a value outside +-1E9 and runs the loop; for NaN the
+    // test is false and its conversion to an integer is undefined. This decoder
+    // returns before the loop, and the test proves that no state changes. First a
+    // good epoch: GPS 1 L1 C/A with lock time 5000 ms.
     let mut d = RawxDecoder::new();
     let mut good = meas(GPS, 1);
     good.locktime_ms = 5000;
     assert_eq!(next(&mut d, good.clone()).lli, 0);
-    // A message with a bad time, sigId 3 (above 1, line 458, would set the Gen 9
-    // flag) and a lock time of 9000 ms for the same signal (line 507 would store
-    // it), and a GLONASS channel (line 473).
+    // A message with a bad time, sigId 3 (above 1, would set the Gen 9 flag) and a
+    // lock time of 9000 ms for the same signal (would be stored), and a GLONASS
+    // channel.
     let mut bad_sig = meas(GPS, 1);
     bad_sig.sig_id = 3;
     let mut bad_lock = meas(GPS, 1);
@@ -383,16 +387,16 @@ fn bad_time_of_week_changes_no_state() {
     assert!(d.decode(&r).is_none());
     assert_eq!(d.glonass_channel(sat(System::Glonass, 8)), None);
     // Lock time 5000 again with cpStdev 6: the phase is still invalid (Gen 8 limit
-    // 5, lines 421-423; a Gen 9 flag would make it valid). This epoch alone does
-    // not show the lock time: a stored 9000 would only set the pending slip
-    // (lines 503 and 506), and the phase is invalid, so line 516 does not report it.
+    // 5; a Gen 9 flag would make it valid). This epoch alone does not show the
+    // lock time: a stored 9000 would only set the pending slip, and the phase is
+    // invalid, so the slip is not reported.
     let mut again = good.clone();
     again.cp_std_index = 6;
     let s = next(&mut d, again);
     assert_eq!((s.phase, s.lli), (None, 0));
     // Lock time 6000 with a valid phase: no fall from the kept 5000, nothing
-    // pending, LLI 0. With 9000 stored by the bad message, line 503 gives a slip at
-    // the epoch before, and line 516 reports it here.
+    // pending, LLI 0. With 9000 stored by the bad message, the epoch before gives a
+    // slip, and it is reported here.
     let mut last = good;
     last.locktime_ms = 6000;
     let s = next(&mut d, last);
@@ -401,9 +405,9 @@ fn bad_time_of_week_changes_no_state() {
 
 #[test]
 fn glonass_channel_is_set_for_a_signal_that_is_dropped() {
-    // C line 473 sets the channel before `sig_idx` (line 485) drops the signal.
-    // `ubx_sig` (lines 187-190) has GLONASS sigId 0 and 2 only, so sigId 1 gives
-    // CODE_NONE, which has no frequency index: `sig_idx` returns -1.
+    // The channel is set before `sig_idx` drops the signal. The signal table has
+    // GLONASS sigId 0 and 2 only, so sigId 1 gives no code, which has no frequency
+    // index.
     let mut d = RawxDecoder::new();
     let mut m = meas(GLONASS, 8);
     m.sig_id = 1;
@@ -415,21 +419,22 @@ fn glonass_channel_is_set_for_a_signal_that_is_dropped() {
 
 #[test]
 fn plain_measurement_gives_every_value() {
-    // Lines 444-446, 456-457 (valid), 534-541, GPS L1 C/A (sigId 0, version 1).
+    // A valid measurement of GPS L1 C/A (sigId 0, version 1).
     let s = one(1, meas(GPS, 4)).unwrap();
     assert_eq!(s.code, Code::L1C);
     assert_eq!(s.pseudorange, Some(21_000_000.5));
     assert_eq!(s.phase, Some(110_000_000.25));
     assert_eq!(s.doppler, Some(-1500.5));
     assert_eq!(s.snr, Some(42.0));
-    // lockt 5000 ms > 0, not below the old 0, halfc 0 = old 0, cpstd 2 < 15: no
-    // slip; half cycle valid: LLI 0.
+    // Lock time 5000 ms is above 0 and not below the old 0, the half-cycle bit
+    // equals the old 0 and the cpStdev index 2 is below 15: no slip; half cycle
+    // valid: LLI 0.
     assert_eq!(s.lli, 0);
 }
 
 #[test]
 fn pseudorange_is_invalid_when_pr_valid_is_clear() {
-    // Line 456: !(tstat&1) gives P=0.0.
+    // A measurement whose pseudorange valid bit is clear has no pseudorange.
     let mut m = meas(GPS, 1);
     m.pr_valid = false;
     let s = one(1, m).unwrap();
@@ -439,7 +444,8 @@ fn pseudorange_is_invalid_when_pr_valid_is_clear() {
 
 #[test]
 fn phase_is_invalid_for_each_of_the_three_reasons() {
-    // Line 457: !(tstat&2) || L==-0.5 || cpstd>cpstd_valid gives L=0.0.
+    // The phase is not there when the carrier phase valid bit is clear, when the
+    // phase is exactly -0.5 cycles, or when the cpStdev index is above the limit.
     let mut a = meas(GPS, 1);
     a.cp_valid = false;
     assert_eq!(one(1, a).unwrap().phase, None);
@@ -452,7 +458,7 @@ fn phase_is_invalid_for_each_of_the_three_reasons() {
     let mut c = meas(GPS, 1);
     c.cp_std_index = 6; // Gen 8 limit is 5
     assert_eq!(one(1, c).unwrap().phase, None);
-    // A phase of exactly 0.0 is "not there" in C and here.
+    // A phase of exactly 0.0 is "not there".
     let mut d = meas(GPS, 1);
     d.cp_cycles = 0.0;
     assert_eq!(one(1, d).unwrap().phase, None);
@@ -460,7 +466,7 @@ fn phase_is_invalid_for_each_of_the_three_reasons() {
 
 #[test]
 fn gen8_and_gen9_limits() {
-    // Lines 420-423 and 458. Gen 8 (the start): limit 5.
+    // Generation 8 (the start): the limit of the cpStdev index is 5.
     let mut d = RawxDecoder::new();
     for (std, valid) in [(4u8, true), (5, true), (6, false), (14, false)] {
         let mut m = meas(GPS, 1);
@@ -468,7 +474,7 @@ fn gen8_and_gen9_limits() {
         assert_eq!(next(&mut d, m).phase.is_some(), valid, "gen8 {std}");
     }
     // A message with sigId 3: the limit of THIS message is still 5 (it was chosen
-    // before the loop), line 421-423 before line 458.
+    // before the measurements are read), before the Gen 9 flag is set.
     let mut m = meas(GPS, 1);
     m.sig_id = 3;
     m.cp_std_index = 6;
@@ -483,8 +489,8 @@ fn gen8_and_gen9_limits() {
 
 #[test]
 fn gen9_flag_is_set_by_a_dropped_measurement() {
-    // Line 458 is before the system check (460), so a measurement of an unknown
-    // system with sigId 2 sets the flag.
+    // The flag is set before the system is checked, so a measurement of an unknown
+    // system with sigId 2 sets it.
     let mut d = RawxDecoder::new();
     let mut m = meas(4, 1); // IMES, no system
     m.sig_id = 2;
@@ -492,7 +498,7 @@ fn gen9_flag_is_set_by_a_dropped_measurement() {
     let mut m = meas(GPS, 1);
     m.cp_std_index = 6;
     assert!(next(&mut d, m).phase.is_some());
-    // sigId 1 does not set it (the test is sigid>1).
+    // sigId 1 does not set it (only a sigId above 1 does).
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.sig_id = 1;
@@ -504,14 +510,15 @@ fn gen9_flag_is_set_by_a_dropped_measurement() {
 
 #[test]
 fn unknown_systems_and_satellites_are_dropped() {
-    // Lines 460-463 (ubx_sys gives 0 for gnssId 4 IMES, 8, 255) and 465-471.
+    // gnssId 4 (IMES), 8 and 255 have no system; a satellite outside the PRN range
+    // of its system is dropped too.
     let measurements = vec![
         meas(4, 1),
         meas(8, 1),
         meas(255, 1),
-        meas(GLONASS, 255), // line 466, no warning in C
-        meas(GLONASS, 28),  // outside the C PRN range (src/rtklib.h:174)
-        meas(BEIDOU, 51),   // outside the C PRN range (src/rtklib.h:211)
+        meas(GLONASS, 255), // no satellite, no warning
+        meas(GLONASS, 28),  // outside the PRN range
+        meas(BEIDOU, 51),   // outside the PRN range
         meas(GPS, 0),
         meas(GPS, 33),
         meas(GPS, 9), // the only one that stays
@@ -523,7 +530,7 @@ fn unknown_systems_and_satellites_are_dropped() {
 
 #[test]
 fn qzss_prn_is_sv_id_plus_192() {
-    // Line 464.
+    // The PRN of QZSS is svId + 192.
     let epoch = RawxDecoder::new()
         .decode(&rawx(1, vec![meas(QZSS, 1), meas(QZSS, 10)]))
         .unwrap();
@@ -539,7 +546,7 @@ fn qzss_prn_is_sv_id_plus_192() {
 
 #[test]
 fn glonass_channel_is_freq_id_minus_7_and_set_once() {
-    // Lines 472-474: set when 0 (not set), frqid-7+8.
+    // The channel is stored when the satellite has none yet.
     let mut d = RawxDecoder::new();
     let r8 = sat(System::Glonass, 8);
     let r9 = sat(System::Glonass, 9);
@@ -573,13 +580,14 @@ fn glonass_channel_is_freq_id_minus_7_and_set_once() {
 
 #[test]
 fn beidou_geo_phase_gets_half_a_cycle() {
-    // Lines 495-497: prn<=5 || prn>=59, and only for a valid phase (L!=0.0).
+    // PRN 5 or below, or 59 or above, and only for a valid phase (a phase that is
+    // there).
     for (prn, shifted) in [(1u8, true), (5, true), (6, false), (30, false), (50, false)] {
         let s = one(1, meas(BEIDOU, prn)).unwrap();
         let expected = 110_000_000.25 + if shifted { 0.5 } else { 0.0 };
         assert_eq!(s.phase, Some(expected), "C{prn}");
     }
-    // An invalid phase stays invalid (L!=0.0 is false).
+    // An invalid phase stays invalid.
     let mut m = meas(BEIDOU, 2);
     m.cp_valid = false;
     assert_eq!(one(1, m).unwrap().phase, None);
@@ -589,12 +597,12 @@ fn beidou_geo_phase_gets_half_a_cycle() {
 
 #[test]
 fn slip_on_lock_time_zero() {
-    // Line 503: lockt==0. Then line 506 keeps the flag until a valid phase.
+    // A lock time of 0 is a slip. The flag stays until a valid phase.
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.locktime_ms = 0;
     assert_eq!(next(&mut d, m).lli, LLI_SLIP);
-    // Next epoch, lock time grows, phase valid: the flag was cleared at line 542.
+    // Next epoch, lock time grows, phase valid: the flag was cleared.
     let mut m = meas(GPS, 1);
     m.locktime_ms = 1000;
     assert_eq!(next(&mut d, m).lli, 0);
@@ -602,7 +610,7 @@ fn slip_on_lock_time_zero() {
 
 #[test]
 fn slip_on_falling_lock_time() {
-    // Line 503: lockt*1E-3 < raw->lockt. Equal is no slip.
+    // A lock time below the last one is a slip. Equal is no slip.
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.locktime_ms = 5000;
@@ -642,7 +650,7 @@ fn lock_time_state_is_kept_for_each_signal() {
 
 #[test]
 fn slip_on_half_cycle_subtracted_change() {
-    // Lines 504, 513-514 and 511. The old bit starts at 0.
+    // A change of the half-cycle subtracted bit is a slip. The old bit starts at 0.
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.half_cycle_subtracted = true; // 0 -> 1: change
@@ -658,9 +666,9 @@ fn slip_on_half_cycle_subtracted_change() {
 
 #[test]
 fn slip_on_cp_std_of_15_and_carry_to_the_next_valid_phase() {
-    // Line 505: cpstd>=15 is a slip. The phase of this epoch is invalid (15 is above
-    // both limits), so line 516 does not report it; line 506 stores the flag and
-    // line 542 clears it only after a valid phase.
+    // A cpStdev index of 15 or more is a slip. The phase of this epoch is invalid
+    // (15 is above both limits), so the slip is not reported; the flag is stored
+    // and cleared only after a valid phase.
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     assert_eq!(next(&mut d, m.clone()).lli, 0);
@@ -686,7 +694,7 @@ fn slip_on_cp_std_of_15_and_carry_to_the_next_valid_phase() {
 
 #[test]
 fn cp_std_of_14_is_no_slip() {
-    // Line 505 uses >= 15.
+    // A cpStdev index of 15 or more is a slip; 14 is not.
     let mut d = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.sig_id = 3; // Gen 9 from the next message
@@ -701,7 +709,7 @@ fn cp_std_of_14_is_no_slip() {
 
 #[test]
 fn lli_halfc_when_the_half_cycle_is_not_valid() {
-    // Line 509: !halfv && L!=0.0.
+    // `LLI_HALFC` is set when the half cycle is not valid and the phase is there.
     let mut m = meas(GPS, 1);
     m.half_cycle_valid = false;
     assert_eq!(one(1, m.clone()).unwrap().lli, LLI_HALFC);
@@ -712,7 +720,8 @@ fn lli_halfc_when_the_half_cycle_is_not_valid() {
 
 #[test]
 fn lli_halfa_when_the_half_cycle_is_subtracted() {
-    // Line 511 together with line 513 (first epoch: change from 0 to 1).
+    // The half-cycle subtracted flag comes with a slip (first epoch: change from 0
+    // to 1).
     let mut m = meas(GPS, 1);
     m.half_cycle_subtracted = true;
     m.half_cycle_valid = false;
@@ -721,7 +730,7 @@ fn lli_halfa_when_the_half_cycle_is_subtracted() {
 
 #[test]
 fn lli_halfa_is_set_even_when_the_phase_is_invalid() {
-    // Line 511 has no test of L.
+    // The half-cycle added flag does not depend on the phase.
     let mut m = meas(GPS, 1);
     m.half_cycle_subtracted = true;
     m.cp_valid = false;
@@ -731,7 +740,8 @@ fn lli_halfa_is_set_even_when_the_phase_is_invalid() {
 
 #[test]
 fn sbas_half_cycle_rule() {
-    // Lines 498-499: lockt>8000 gives valid; the bit trkStat&4 is not used.
+    // A lock time above 8000 ms makes the half cycle valid; the half-cycle bit of
+    // trkStat is not used.
     for (lock, bit, lli) in [
         (8000u16, true, LLI_HALFC),
         (8001, false, 0),
@@ -754,7 +764,7 @@ fn sbas_half_cycle_rule() {
 
 #[test]
 fn version_0_codes_ignore_the_sig_id() {
-    // Line 482: BeiDou 2I, Galileo 1X, every other system 1C.
+    // BeiDou 2I, Galileo 1X, every other system 1C.
     for (gnss, sv, code) in [
         (GPS, 1u8, Code::L1C),
         (GLONASS, 1, Code::L1C),
@@ -774,9 +784,9 @@ fn version_0_codes_ignore_the_sig_id() {
 
 #[test]
 fn version_1_codes_follow_the_c_table_row_by_row() {
-    // Every row of `ubx_sig` (src/rcv/ublox.c:178-229) as (gnssId, sigId, RINEX code).
-    // A code that C drops with NFREQ=4, NEXOBS=3 has None. Written from the C lines,
-    // not from `ids::signal`.
+    // Every row of the signal table of RTKLIB-EX as (gnssId, sigId, RINEX code). A
+    // code that RTKLIB-EX drops with 4 ordinary and 3 extra frequency slots has
+    // None. Written from the RTKLIB-EX source (read), not from `ids::signal`.
     let rows: [(u8, u8, &str); 36] = [
         (GPS, 0, "1C"),
         (GPS, 3, "2L"),
@@ -831,10 +841,10 @@ fn version_1_codes_follow_the_c_table_row_by_row() {
 
 #[test]
 fn sig_idx_keeps_what_c_keeps_for_every_pair() {
-    // Independent oracle for lines 284-300 with NFREQ=4, NEXOBS=3: the slot of a
-    // code is the frequency index of the first character of its RINEX code
-    // (src/rtkcmn.c:611-706), and the special cases keep their codes. A pair is
-    // kept when `ubx_sig` has a code for it and the slot is below 4 or special.
+    // Independent oracle for 4 ordinary and 3 extra frequency slots: the slot of a
+    // code is the frequency index of the first character of its RINEX code, and the
+    // special cases keep their codes. A pair is kept when the signal table has a
+    // code for it and the slot is below 4 or special.
     fn index(gnss: u8, first: char) -> Option<usize> {
         match (gnss, first) {
             (GPS | QZSS, '1') | (GLONASS | SBAS, '1') | (GALILEO, '1') => Some(0),
@@ -873,7 +883,7 @@ fn sig_idx_keeps_what_c_keeps_for_every_pair() {
 
 #[test]
 fn two_measurements_of_one_satellite_and_code_keep_the_last() {
-    // Lines 518-541: the second record writes the same slot again.
+    // The second record writes the same slot again.
     let mut a = meas(GPS, 3);
     a.pr_m = 2.0e7;
     let mut b = meas(GPS, 3);
@@ -886,7 +896,7 @@ fn two_measurements_of_one_satellite_and_code_keep_the_last() {
 
 #[test]
 fn satellites_and_signals_keep_the_message_order() {
-    // Lines 518-533: a new satellite is appended at the first measurement.
+    // A new satellite is appended at its first measurement.
     let mut g2_l5 = meas(GPS, 2);
     g2_l5.sig_id = 6;
     let measurements = vec![
@@ -910,7 +920,7 @@ fn satellites_and_signals_keep_the_message_order() {
 
 #[test]
 fn doppler_and_snr_of_zero_are_not_there() {
-    // Lines 538-539 write 0.0 for them; this decoder maps 0.0 to None.
+    // RTKLIB-EX writes 0.0 for them; this decoder maps 0.0 to None.
     let mut m = meas(GPS, 1);
     m.do_hz = 0.0;
     m.cno_dbhz = 0;
@@ -926,7 +936,7 @@ fn doppler_and_snr_of_zero_are_not_there() {
 
 #[test]
 fn a_message_with_no_usable_measurement_gives_an_empty_epoch() {
-    // Line 545: obs.n=0 and the return value is 1.
+    // The epoch has no satellite.
     let epoch = RawxDecoder::new()
         .decode(&rawx(1, vec![meas(4, 1)]))
         .unwrap();
@@ -942,35 +952,35 @@ fn message_has_its_class_and_id() {
 
 #[test]
 fn sig_idx_gives_the_slot_of_c_for_each_listed_case() {
-    // `sig_idx` with NFREQ=4 and NEXOBS=3: the extra slots are 4 and 5
-    // (src/rcv/ublox.c:289-297); every other code has its frequency index of
-    // src/rtkcmn.c:611-706 when it is below 4 (src/rcv/ublox.c:299). The expected
-    // slot is written as a literal from these C lines, not from `frequency_index`.
+    // `sig_idx` with 4 ordinary and 3 extra frequency slots: the extra slots are 4
+    // and 5; every other code has its frequency index when it is below 4. The
+    // expected slot is written as a literal from the RTKLIB-EX source (read), not
+    // from `frequency_index`.
     let cases: [(System, Code, Option<usize>); 24] = [
-        (System::Gps, Code::L1C, Some(0)),     // src/rtkcmn.c:616
-        (System::Gps, Code::L2L, Some(1)),     // src/rtkcmn.c:617
-        (System::Gps, Code::L2S, Some(4)),     // src/rcv/ublox.c:289
-        (System::Gps, Code::L5Q, Some(2)),     // src/rtkcmn.c:618
-        (System::Gps, Code::L7Q, None),        // no GPS band 7, src/rtkcmn.c:620
-        (System::Glonass, Code::L2C, Some(1)), // src/rtkcmn.c:632-635
-        (System::Galileo, Code::L1B, Some(4)), // src/rcv/ublox.c:292
-        (System::Galileo, Code::L7I, Some(5)), // src/rcv/ublox.c:293
-        (System::Galileo, Code::L7Q, Some(1)), // src/rtkcmn.c:649
-        (System::Galileo, Code::L6A, Some(3)), // src/rtkcmn.c:651
-        (System::Qzss, Code::L1C, Some(0)),    // src/rtkcmn.c:662
-        (System::Qzss, Code::L2S, Some(4)),    // src/rcv/ublox.c:296
-        (System::Qzss, Code::L1Z, Some(5)),    // src/rcv/ublox.c:297
-        (System::Qzss, Code::L5I, Some(2)),    // src/rtkcmn.c:664
-        (System::BeiDou, Code::L2I, Some(0)),  // src/rtkcmn.c:686
-        (System::BeiDou, Code::L7I, Some(1)),  // src/rtkcmn.c:687
-        (System::BeiDou, Code::L5P, Some(2)),  // src/rtkcmn.c:688
-        (System::BeiDou, Code::L5D, Some(2)),  // src/rtkcmn.c:688
-        (System::BeiDou, Code::L6I, Some(3)),  // src/rtkcmn.c:689
-        (System::BeiDou, Code::L1P, None),     // index 4: src/rtkcmn.c:690, src/rcv/ublox.c:299
-        (System::BeiDou, Code::L1D, None),     // index 4: src/rtkcmn.c:690, src/rcv/ublox.c:299
-        (System::Navic, Code::L5A, Some(0)),   // src/rtkcmn.c:701
-        (System::Navic, Code::L1C, Some(2)),   // src/rtkcmn.c:703
-        (System::Sbas, Code::L1C, Some(0)),    // src/rtkcmn.c:675
+        (System::Gps, Code::L1C, Some(0)),
+        (System::Gps, Code::L2L, Some(1)),
+        (System::Gps, Code::L2S, Some(4)),
+        (System::Gps, Code::L5Q, Some(2)),
+        (System::Gps, Code::L7Q, None),
+        (System::Glonass, Code::L2C, Some(1)),
+        (System::Galileo, Code::L1B, Some(4)),
+        (System::Galileo, Code::L7I, Some(5)),
+        (System::Galileo, Code::L7Q, Some(1)),
+        (System::Galileo, Code::L6A, Some(3)),
+        (System::Qzss, Code::L1C, Some(0)),
+        (System::Qzss, Code::L2S, Some(4)),
+        (System::Qzss, Code::L1Z, Some(5)),
+        (System::Qzss, Code::L5I, Some(2)),
+        (System::BeiDou, Code::L2I, Some(0)),
+        (System::BeiDou, Code::L7I, Some(1)),
+        (System::BeiDou, Code::L5P, Some(2)),
+        (System::BeiDou, Code::L5D, Some(2)),
+        (System::BeiDou, Code::L6I, Some(3)),
+        (System::BeiDou, Code::L1P, None),
+        (System::BeiDou, Code::L1D, None),
+        (System::Navic, Code::L5A, Some(0)),
+        (System::Navic, Code::L1C, Some(2)),
+        (System::Sbas, Code::L1C, Some(0)),
     ];
     for (system, code, expected) in cases {
         assert_eq!(
@@ -982,7 +992,7 @@ fn sig_idx_gives_the_slot_of_c_for_each_listed_case() {
     }
 }
 
-// ---- The choice of the code (C: `-MULTICODE`, src/rcv/ublox.c:433, 475-483) ----
+// ---- The choice of the code (`-MULTICODE`) ----
 
 /// The signal of one measurement that a decoder with the choice gives.
 fn one_with(choice: CodeChoice, version: u8, m: RawxMeasurement) -> Option<SignalObs> {
@@ -999,7 +1009,7 @@ fn one_with(choice: CodeChoice, version: u8, m: RawxMeasurement) -> Option<Signa
 
 #[test]
 fn the_choice_follows_the_text_of_the_receiver_options() {
-    // `strstr(raw->opt,"-MULTICODE")` (line 433): the text anywhere, in this case.
+    // The option text anywhere, in this case.
     assert_eq!(CodeChoice::from_options(""), CodeChoice::Combined);
     assert_eq!(CodeChoice::from_options("-TADJ=1"), CodeChoice::Combined);
     assert_eq!(
@@ -1016,8 +1026,8 @@ fn the_choice_follows_the_text_of_the_receiver_options() {
 
 #[test]
 fn combined_choice_gives_the_combined_code_of_a_version_1_signal() {
-    // Rows of `ubx_sig_combined` (src/rcv/ublox.c:231-282) as (gnssId, sigId, combined
-    // code, code of `ubx_sig` at the same row: src/rcv/ublox.c:178-229).
+    // Rows of the combined signal table as (gnssId, sigId, combined code, code of the
+    // signal table at the same row).
     let rows = [
         (GPS, 0, "1C", "1C"),
         (GPS, 3, "2X", "2L"),
@@ -1057,9 +1067,9 @@ fn combined_choice_gives_the_combined_code_of_a_version_1_signal() {
 
 #[test]
 fn combined_choice_runs_sig_idx_on_the_combined_code() {
-    // `sig_idx` gets chosen code (line 485); state uses satellite and actual slot
-    // (lines 503-516). GPS 2L and 2S have one combined code and slot, so their
-    // later measurement replaces the earlier one.
+    // `sig_idx` gets the chosen code; state uses satellite and actual slot. GPS 2L
+    // and 2S have one combined code and slot, so their later measurement replaces
+    // the earlier one.
     let mut l2l = meas(GPS, 1);
     l2l.sig_id = 3;
     let mut l2s = meas(GPS, 1);
@@ -1071,7 +1081,7 @@ fn combined_choice_runs_sig_idx_on_the_combined_code() {
         .unwrap();
     let codes: Vec<Code> = epoch.satellites[0].signals.iter().map(|s| s.code).collect();
     assert_eq!(codes, [Code::L2X]);
-    // The later measurement of the same code replaces the earlier one (line 534-541).
+    // The later measurement of the same code replaces the earlier one.
     assert_eq!(
         epoch.satellites[0].signals[0].pseudorange,
         Some(22_000_000.5)
@@ -1084,8 +1094,8 @@ fn combined_choice_runs_sig_idx_on_the_combined_code() {
 
 #[test]
 fn version_0_has_one_fixed_code_with_both_choices() {
-    // Line 482 sits outside the `if (multicode)`: the fixed code is not combined.
-    // Galileo `1X` has no `ubx_sig_combined` row, so a combined map would drop it.
+    // The fixed code is not chosen by the code choice, so it is not combined.
+    // Galileo `1X` has no combined-table row, so a combined map would drop it.
     for choice in [CodeChoice::Multicode, CodeChoice::Combined] {
         for (gnss, sv, code) in [
             (GPS, 1u8, Code::L1C),
@@ -1101,10 +1111,8 @@ fn version_0_has_one_fixed_code_with_both_choices() {
 
 #[test]
 fn the_slot_rule_keeps_the_last_signal_of_each_slot_in_slot_order() {
-    // Expected values by hand from `sig_idx` and `ubx_sig` (`src/rcv/ublox.c:181-185`,
-    // `192-193`, `284-300`), the phase rule (`src/rcv/ublox.c:456-457`) and the one
-    // record of each satellite (`src/rcv/ublox.c:518-541`); C reads the slots in order
-    // (`src/convrnx.c:788`).
+    // Expected values by hand from the slot rule of RTKLIB-EX, the phase rule and
+    // the one record of each satellite; the slots are read in order.
     let with = |gnss, sv, sig_id| RawxMeasurement {
         sig_id,
         ..meas(gnss, sv)
@@ -1152,10 +1160,12 @@ fn the_slot_rule_keeps_the_last_signal_of_each_slot_in_slot_order() {
 
 #[test]
 fn the_slot_rule_keeps_one_lock_state_for_each_slot() {
-    // GPS L5 I (sigId 6) and L5 Q (sigId 7) share slot 2 (`src/rcv/ublox.c:299`). C
-    // reads and writes one `lockt` for the slot (`503-516`); the kept signal is the
-    // later one (`534-541`). Epoch 1: 1000 ms, then 500 ms: 500 < 1000 is a slip.
-    // Epoch 2: 2000 ms, then 1500 ms: 1500 < 2000 is a slip again.
+    // GPS L5 I (sigId 6) and L5 Q (sigId 7) share slot 2. C reads and writes one lock
+    // time for the slot; the kept signal is the later one. Epoch 1: 1000 ms, then 500
+    // ms: 500 < 1000 is a slip. Epoch 2: 2000 ms, then 1500 ms: 1500 < 2000 is a slip
+    // again. The default decoder part is known difference K1 of the module
+    // documentation of `rawx`: both codes stay; those values follow the rule of
+    // rtklib2; the slot-rule decoder follows RTKLIB-EX.
     let at = |sig_id, locktime_ms| RawxMeasurement {
         sig_id,
         locktime_ms,
@@ -1182,7 +1192,7 @@ fn the_slot_rule_keeps_one_lock_state_for_each_slot() {
 }
 
 /// K5: a pseudorange, phase or Doppler that is not finite is not there; the other
-/// values stay (C `L=0.0` and `P=0.0` path, lines 456-457).
+/// values stay (C sets the value to 0.0 when the validity bit is not set).
 #[test]
 fn values_that_are_not_finite_are_not_there() {
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -1205,8 +1215,7 @@ fn values_that_are_not_finite_are_not_there() {
 }
 
 /// K5: a phase that is not finite follows the rules of a missing phase: no
-/// `LLI_HALFC` (line 509), and the pending slip waits for the next valid phase
-/// (503-506, 516, 542).
+/// `LLI_HALFC`, and the pending slip waits for the next valid phase.
 #[test]
 fn a_phase_that_is_not_finite_follows_the_rules_of_a_missing_phase() {
     let mut m = meas(GPS, 1);
@@ -1227,8 +1236,8 @@ fn a_phase_that_is_not_finite_follows_the_rules_of_a_missing_phase() {
     assert_eq!((s.phase.is_some(), s.lli), (true, LLI_SLIP));
 }
 
-// Source-derived: mapping precedes sig_idx, then each accepted write claims its slot
-// (ublox.c:475-488,534-541). Both raw modes share these slot and lock rules.
+// Source-derived: mapping precedes sig_idx, then each accepted write claims its slot.
+// Both raw modes share these slot and lock rules.
 #[test]
 fn source_slots_follow_special_combined_and_version_zero_mapping() {
     for (gnss, sig, slot, combined_slot) in [
@@ -1263,6 +1272,10 @@ fn source_slots_follow_special_combined_and_version_zero_mapping() {
 
 #[test]
 fn source_slot_follows_a_b_a_arrival_order() {
+    // Known difference K1 of the module documentation of `rawx`, in the default mode
+    // (`slot_rule` false): two signals of one slot stay where RTKLIB-EX keeps the last
+    // write of the slot. Expected values follow the rule of rtklib2; the mode with
+    // `slot_rule` true follows RTKLIB-EX.
     let a = RawxMeasurement {
         sig_id: 6,
         ..meas(GPS, 5)
@@ -1300,7 +1313,7 @@ fn source_slot_follows_a_b_a_arrival_order() {
 
 #[test]
 fn shared_slot_carries_slip_until_first_valid_phase() {
-    // lockflag is per slot and valid L consumes it (ublox.c:505-516,542).
+    // The slip flag is per slot and a valid phase consumes it.
     for slot_rule in [false, true] {
         let mut decoder = RawxDecoder {
             slot_rule,

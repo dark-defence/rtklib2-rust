@@ -1,36 +1,31 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! UBX-NAV-SOL and UBX-NAV-TIMEGPS as C reads them: the GPS time of the receiver.
+//! UBX-NAV-SOL and UBX-NAV-TIMEGPS as RTKLIB-EX reads them: the GPS time of the receiver.
 //!
-//! C reads only the first 12 bytes of each message (`decode_navsol`,
-//! `src/rcv/ublox.c:549-566`; `decode_navtime`, `src/rcv/ublox.c:568-585` at the
-//! reference commit). The ids and the names come from C (`ID_NAVSOL`, `ID_NAVTIME`,
-//! `src/rcv/ublox.c:88-89`; comments `src/rcv/ublox.c:548`, `567`). The decoder of a
-//! log, [`UbxDecoder`](super::decoder::UbxDecoder), takes the time of a message as the
-//! time of the later messages, as C sets `raw->time`.
+//! RTKLIB-EX reads only the first 12 bytes of each message. The ids and the names are
+//! those of RTKLIB-EX. NAV-SOL is not in the interface description; NAV-TIMEGPS is
+//! (3.15.25). The decoder of a log, [`UbxDecoder`](super::decoder::UbxDecoder), takes
+//! the time of a message as the time of the later messages.
 //!
-//! # Layout (C offsets, little-endian)
+//! # Layout (little-endian)
 //!
 //! `iTOW` U4 at 0 (ms), `fTOW` I4 at 4 (ns), `week` U2 at 8, byte 11: `flags` of
-//! NAV-SOL, `valid` of NAV-TIMEGPS. C does not read byte 10 and the bytes after 11.
+//! NAV-SOL, `valid` of NAV-TIMEGPS. Byte 10 and the bytes after 11 are not read.
 //!
 //! # Rules
 //!
-//! - NAV-SOL gives a time when both bits of the mask 0x0C of `flags` are set
-//!   (`src/rcv/ublox.c:562`), NAV-TIMEGPS when both bits of the mask 0x03 of `valid`
-//!   are set (`src/rcv/ublox.c:581`).
-//! - The time is `gpst2time(week,itow*1E-3+ftow*1E-9)` (`src/rcv/ublox.c:563`, `582`):
-//!   [`Time::from_gps_week`] with `week` and `iTOW` * 1e-3 + `fTOW` * 1e-9 s.
+//! - NAV-SOL gives a time when both bits of the mask 0x0C of `flags` are set,
+//!   NAV-TIMEGPS when both bits of the mask 0x03 of `valid` are set.
+//! - The time is [`Time::from_gps_week`] with `week` and `iTOW` * 1e-3 + `fTOW` * 1e-9 s.
 //!
 //! # Known differences from C
 //!
-//! - KD-NT1. A payload below 12 bytes is an error ([`Error::Ubx`]; the decoder counts it
-//!   in `bad_messages`). C has no length test and reads the bytes of its buffer after
-//!   the payload (`src/rcv/ublox.c:559-562`, `578-581`). A longer payload is accepted;
-//!   the bytes after byte 11 are ignored.
-//! - KD-NT2. `iTOW` stays an unsigned value. C keeps it in an `int`
-//!   (`src/rcv/ublox.c:552`, `570`), so a value of 2^31 ms or more, far above one week,
-//!   gives a negative time in C.
+//! - KD-NT1. A payload below 12 bytes is an error ([`Error::Ubx`]; the decoder counts
+//!   it in `bad_messages`). C has no length test and reads the bytes of its buffer
+//!   after the payload. A longer payload is accepted; the bytes after byte 11 are
+//!   ignored.
+//! - KD-NT2. `iTOW` stays an unsigned value. C keeps it in a signed 32-bit integer, so
+//!   a value of 2^31 ms or more, far above one week, gives a negative time in C.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -55,51 +50,59 @@ use rtklib2_core::time::Time;
 /// Class of UBX-NAV.
 const CLASS_NAV: u8 = 0x01;
 
-/// Id of UBX-NAV-SOL. C: `ID_NAVSOL 0x0106`, `src/rcv/ublox.c:88`.
+/// Id of UBX-NAV-SOL.
+/// RTKLIB-EX value.
 const ID_NAV_SOL: u8 = 0x06;
 
-/// Id of UBX-NAV-TIMEGPS. C: `ID_NAVTIME 0x0120`, `src/rcv/ublox.c:89`.
+/// Id of UBX-NAV-TIMEGPS: UBX-22008968 R01, 3.15.25.
 const ID_NAV_TIMEGPS: u8 = 0x20;
 
-/// Bytes that C reads: `itow`, `ftow`, `week`, `flags` (`src/rcv/ublox.c:559-562`).
+/// Bytes that are read: `itow`, `ftow`, `week`, `flags`.
+/// RTKLIB-EX value.
 const PAYLOAD_LEN: usize = 12;
 
-/// Byte offset of `iTOW` (ms): C `U4(p)` (`src/rcv/ublox.c:559`).
+/// Byte offset of `iTOW` (ms).
+/// RTKLIB-EX value.
 const ITOW_AT: usize = 0;
 
-/// Byte offset of `fTOW` (ns): C `I4(p+4)` (`src/rcv/ublox.c:560`).
+/// Byte offset of `fTOW` (ns).
+/// RTKLIB-EX value.
 const FTOW_AT: usize = 4;
 
-/// Byte offset of `week`: C `U2(p+8)` (`src/rcv/ublox.c:561`).
+/// Byte offset of `week`.
+/// RTKLIB-EX value.
 const WEEK_AT: usize = 8;
 
-/// Byte offset of `flags` or `valid`: C `U1(p+11)` (`src/rcv/ublox.c:562`, `581`).
+/// Byte offset of `flags` or `valid`.
+/// RTKLIB-EX value.
 const FLAGS_AT: usize = 11;
 
-/// Bits of `flags` of NAV-SOL that C tests: `(U1(p+11)&0x0C)==0x0C` (`src/rcv/ublox.c:562`).
+/// Bits of `flags` of NAV-SOL that must both be set for a valid time.
+/// RTKLIB-EX value.
 const SOL_TIME_MASK: u8 = 0x0C;
 
-/// Bits of `valid` of NAV-TIMEGPS that C tests: `(U1(p+11)&0x03)==0x03`
-/// (`src/rcv/ublox.c:581`).
+/// Bits of `valid` of NAV-TIMEGPS that must both be set for a valid time.
+/// RTKLIB-EX value.
 const TIMEGPS_TIME_MASK: u8 = 0x03;
 
-/// Scale of `iTOW`: C `itow*1E-3` (`src/rcv/ublox.c:563`, `582`, `1348`).
+/// Scale of `iTOW`: ms to s.
+/// RTKLIB-EX value.
 const MS_TO_S: f64 = 1e-3;
 
-/// Scale of `fTOW`: C `ftow*1E-9` (`src/rcv/ublox.c:563`, `582`, `1348`).
+/// Scale of `fTOW`: ns to s.
+/// RTKLIB-EX value.
 const NS_TO_S: f64 = 1e-9;
 
-/// The time of the fields: C `gpst2time(week,itow*1E-3+ftow*1E-9)`
-/// (`src/rcv/ublox.c:563`, `582`) and `gpst2time(wnF,towMsF*1E-3+towSubMsF*1E-9)`
-/// (`1348`); `ns` is the signed `fTOW` or the unsigned `towSubMsF`. It cannot fail for
-/// these fields: the time of week is at most 4294967.295 + 4.295 s, and
-/// `Time::from_gps_week` fails only above 1e9 s or for a value that is not finite.
+/// The time of the fields: week and `ms` * 1e-3 + `ns` * 1e-9 s; `ns` is the signed
+/// `fTOW` or the unsigned `towSubMsF`. It cannot fail for these fields: the time of
+/// week is at most 4294967.295 + 4.295 s, and `Time::from_gps_week` fails only above
+/// 1e9 s or for a value that is not finite.
 pub(super) fn gps_time(week: u16, ms: u32, ns: f64) -> Option<Time> {
     let tow = f64::from(ms) * MS_TO_S + ns * NS_TO_S;
     Time::from_gps_week(i32::from(week), tow).ok()
 }
 
-/// UBX-NAV-SOL: the fields that C reads.
+/// UBX-NAV-SOL: the fields that are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NavSol {
@@ -132,8 +135,8 @@ impl Message for NavSol {
 }
 
 impl NavSol {
-    /// The GPS time of the message, when both bits of the mask 0x0C of `flags` are set
-    /// (`src/rcv/ublox.c:562-563`), else `None` (C keeps `raw->time`).
+    /// The GPS time of the message, when both bits of the mask 0x0C of `flags` are set,
+    /// else `None`.
     pub fn time(&self) -> Option<Time> {
         if self.flags & SOL_TIME_MASK != SOL_TIME_MASK {
             return None;
@@ -142,7 +145,7 @@ impl NavSol {
     }
 }
 
-/// UBX-NAV-TIMEGPS: the fields that C reads.
+/// UBX-NAV-TIMEGPS: the fields that are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NavTimeGps {
@@ -175,8 +178,8 @@ impl Message for NavTimeGps {
 }
 
 impl NavTimeGps {
-    /// The GPS time of the message, when both bits of the mask 0x03 of `valid` are set
-    /// (`src/rcv/ublox.c:581-582`), else `None` (C keeps `raw->time`).
+    /// The GPS time of the message, when both bits of the mask 0x03 of `valid` are set,
+    /// else `None`.
     pub fn time(&self) -> Option<Time> {
         if self.valid & TIMEGPS_TIME_MASK != TIMEGPS_TIME_MASK {
             return None;
@@ -189,10 +192,10 @@ impl NavTimeGps {
 pub(crate) mod tests {
     use super::*;
 
-    // Sources of the expected values: the C lines of `decode_navsol` and `decode_navtime`
-    // that each test names (`src/rcv/ublox.c:549-585` at the reference commit).
+    // Sources of the expected values: the rules of the module documentation, read from
+    // the RTKLIB-EX source.
 
-    /// The 12 bytes that C reads, byte 10 zero, then zeros up to `len` bytes in all.
+    /// The 12 bytes that are read, byte 10 zero, then zeros up to `len` bytes in all.
     pub(crate) fn payload(itow: u32, ftow: i32, week: u16, flags: u8, len: usize) -> Vec<u8> {
         let mut bytes = Vec::from(itow.to_le_bytes());
         bytes.extend(ftow.to_le_bytes());
@@ -210,7 +213,7 @@ pub(crate) mod tests {
         NavTimeGps::from_payload(&payload(107_966_000, 0, 1481, valid, 16)).unwrap()
     }
 
-    /// `(U1(p+11)&0x0C)==0x0C` (`src/rcv/ublox.c:562`).
+    /// Both bits of the mask 0x0C of `flags` are needed.
     #[test]
     fn nav_sol_time_needs_both_bits() {
         for flags in [0x0C, 0x0D, 0xFF] {
@@ -221,7 +224,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// `(U1(p+11)&0x03)==0x03` (`src/rcv/ublox.c:581`).
+    /// Both bits of the mask 0x03 of `valid` are needed.
     #[test]
     fn nav_timegps_time_needs_both_bits() {
         for valid in [0x03, 0x07] {
@@ -232,8 +235,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// `gpst2time(week,itow*1E-3+ftow*1E-9)` (`src/rcv/ublox.c:563`, `582`): 107966000 ms
-    /// less 400000 ns is 107965.9996 s.
+    /// 107966000 ms less 400000 ns is 107965.9996 s.
     #[test]
     fn time_of_the_fields() {
         let bytes = payload(107_966_000, -400_000, 1481, 0x0C, 52);
@@ -245,7 +247,7 @@ pub(crate) mod tests {
         assert!((time - expected).abs() < 1e-9);
     }
 
-    /// KD-NT1: C has no length test; this reader needs the 12 bytes it reads.
+    /// KD-NT1: C has no length test; this reader needs the 12 bytes that it reads.
     #[test]
     fn short_payload_is_an_error() {
         let bytes = payload(1, 2, 3, 0x0C, 12);

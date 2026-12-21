@@ -2,19 +2,17 @@
 
 //! Time-tag file (`<file>.tag`) of RTKLIB: header and records as bytes.
 //!
-//! C writes header at open (`openfile_`, `src/stream.c:591`, lines 656-662), one record
-//! per block (`writefile`, `src/stream.c:888`, lines 931-941). Reads them in `openfile_`
-//! (lines 641-646) and `readfile` (`src/stream.c:817`, lines 854-864). `get_filetime`
-//! (`app/consapp/convbin/convbin.c:379`, lines 391-398) reads start time.
+//! RTKLIB-EX writes the header when the log file is opened and one record for each block,
+//! and reads them again when it replays the log. The converter reads only the start time.
 //!
 //! File layout (all numbers little endian):
 //!
 //! | bytes | content |
 //! | --- | --- |
 //! | 0..60 | text `TIMETAG RTKLIB <program>`, zero filled |
-//! | 60..64 | `tick_f`, start tick (`u32`) |
-//! | 64..68 | start time `time.time` (`u32`) |
-//! | 68..76 | start time `time.sec` (`f64`) |
+//! | 60..64 | start tick (`u32`) |
+//! | 64..68 | start time, whole seconds since 1970 (`u32`) |
+//! | 68..76 | start time, fraction of a second (`f64`) |
 //! | 76.. | records: tick (`u32`), file position (`u32` or `u64`) |
 //!
 //! Takes and gives byte slices. Only `core` and `alloc`; no clock, no file.
@@ -24,15 +22,14 @@
 //! - KD-T1: numbers always little endian. C writes the byte order of the computer. Tag
 //!   file of a big-endian computer is not read.
 //! - KD-T2: `position` that does not fit 4 bytes with [`PositionSize::Four`] is an error.
-//!   C cuts it to 4 bytes (`src/stream.c:935`).
+//!   C cuts it to 4 bytes.
 //! - KD-T3: [`decode_header`] needs 76 bytes and the 14 bytes `TIMETAG RTKLIB`; else
-//!   error. C `openfile_` on a failed read sets `tick_f` 0 and goes on
-//!   (`src/stream.c:641-651`). `get_filetime` checks 7 bytes and reads 68
-//!   (`app/consapp/convbin/convbin.c:393-394`). Also `time.sec` not finite or not in
-//!   `0.0..=1.0` is an error (`Time::from_parts`). C takes any value (`src/stream.c:646`).
+//!   error. C on a failed read of the header sets the start tick 0 and goes on. The
+//!   converter of C checks 7 bytes and reads 68. Also a start time fraction that is
+//!   not finite or not in `0.0..=1.0` is an error (`Time::from_parts`). C takes any
+//!   value.
 //!
-//! `time.time` is written as `u32`, cut to 32 bits: same as C cast `(uint32_t)`
-//! (`src/stream.c:658`).
+//! The whole seconds of the start time are written as `u32`, cut to 32 bits.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -41,55 +38,61 @@ use rtklib2_core::time::Time;
 
 use crate::Error;
 
-/// Header length in bytes, C `TIMETAGH_LEN` (`src/stream.c:103`).
+/// Header length in bytes.
+/// RTKLIB-EX value.
 pub const HEADER_LEN: usize = 64;
 
-/// Bytes of the start time after the header block: `time.time` (4) and `time.sec` (8).
+/// Bytes of the start time after the header block: the whole seconds (4) and the
+/// fraction (8).
 const START_TIME_LEN: usize = 12;
 
 /// Length of the encoded header: header block and start time.
 pub const ENCODED_HEADER_LEN: usize = HEADER_LEN + START_TIME_LEN;
 
-/// Prefix read by C `get_filetime`: header block and whole seconds only
-/// (`app/consapp/convbin/convbin.c:393-396`).
+/// Prefix read by the converter of RTKLIB-EX: header block and whole seconds only.
 pub const FILE_TIME_HEADER_LEN: usize = HEADER_LEN + TIME_TIME_LEN;
 
-/// Bytes of `tick_f` at the end of the header block (`src/stream.c:657`).
+/// Bytes of the start tick at the end of the header block.
+/// RTKLIB-EX value.
 const TICK_LEN: usize = 4;
 
-/// Bytes of `time.time` in the start time (`src/stream.c:658`, `661`).
+/// Bytes of the whole seconds in the start time.
+/// RTKLIB-EX value.
 const TIME_TIME_LEN: usize = 4;
 
-/// Text bytes of the header: the bytes before `tick_f` (`src/stream.c:664`, `HEADER(60)`).
+/// Text bytes of the header: the bytes before the start tick.
+/// RTKLIB-EX value.
 const TEXT_LEN: usize = HEADER_LEN - TICK_LEN;
 
-/// Start of the text of every tag file (`src/stream.c:656`).
+/// Start of the text of every tag file.
+/// RTKLIB-EX value.
 const TEXT_PREFIX: &str = "TIMETAG RTKLIB";
 
-/// Bytes of a record position with [`PositionSize::Four`] (`src/stream.c:936`).
+/// Bytes of a record position with [`PositionSize::Four`].
+/// RTKLIB-EX value.
 const POSITION_LEN_FOUR: usize = 4;
 
-/// Bytes of a record position with [`PositionSize::Eight`] (`src/stream.c:940`).
+/// Bytes of a record position with [`PositionSize::Eight`].
+/// RTKLIB-EX value.
 const POSITION_LEN_EIGHT: usize = 8;
 
-/// Bytes of the tick of a record (`src/stream.c:933`).
+/// Bytes of the tick of a record.
+/// RTKLIB-EX value.
 const RECORD_TICK_LEN: usize = 4;
 
 /// Header of a tag file.
 ///
-/// Text is `TIMETAG RTKLIB <program>`. C writes `EX` as program (`VER_RTKLIB`,
-/// `src/rtklib.h:79`). Text is at most 59 bytes: longer program is cut at a character
-/// boundary. Zero byte in program ends the text. Build with [`TagHeader::new`].
+/// Text is `TIMETAG RTKLIB <program>`. RTKLIB-EX writes `EX` as program. Text is at
+/// most 59 bytes: longer program is cut at a character boundary. Zero byte in program
+/// ends the text. Build with [`TagHeader::new`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TagHeader {
     /// Text after `TIMETAG RTKLIB ` (the blank after the prefix is not part of it).
     pub program: String,
-    /// Start tick of log in ms, C `tick_f` (`src/stream.c:157`;
-    /// ms: `src/stream.c:870-872`).
+    /// Start tick of log in ms.
     pub start_tick: u32,
-    /// Start time of the log, C `file->time`: GPST in `gtime_t` form (C writes
-    /// `utc2gpst(timeget())`, `src/stream.c:602`).
+    /// Start time of the log: GPST.
     pub start: Time,
 }
 
@@ -106,12 +109,11 @@ impl TagHeader {
 
 /// Size of the file position in a record.
 ///
-/// C reads `::P=<n>` with `%d` and takes every value other than 4 as 8 bytes
-/// (`src/stream.c:710`, `855`, `934-941`). This type has the two sizes; the mapping of
-/// other numbers belongs to the path parser.
+/// C reads `::P=<n>` as a number and takes every value other than 4 as 8 bytes. This
+/// type has the two sizes; the mapping of other numbers belongs to the path parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionSize {
-    /// 4 byte position (`u32`), the C default.
+    /// 4 byte position (`u32`), the default of RTKLIB-EX.
     Four,
     /// 8 byte position (`u64`).
     Eight,
@@ -135,10 +137,9 @@ impl PositionSize {
 /// One record of a tag file: tick and file position after one block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TagRecord {
-    /// Tick in ms, relative to the start tick (`src/stream.c:932-933`).
+    /// Tick in ms, relative to the start tick.
     pub tick: u32,
-    /// File position after the block: C `ftell` after `fwrite` (`src/stream.c:921-922`).
-    /// Reader reads the log up to it (`src/stream.c:874`).
+    /// File position after the block. RTKLIB-EX reads the log up to it.
     pub position: u64,
 }
 
@@ -153,10 +154,10 @@ fn cut_text(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// Encodes the header: 76 bytes (`src/stream.c:656-662`).
+/// Encodes the header: 76 bytes.
 ///
 /// Text is `TIMETAG RTKLIB <program>`, cut to 59 bytes, zero filled up to byte 59.
-/// `time.time` is cut to 32 bits as C does.
+/// The whole seconds of the start time are cut to 32 bits.
 pub fn encode_header(header: &TagHeader) -> [u8; ENCODED_HEADER_LEN] {
     let mut text = String::from(TEXT_PREFIX);
     text.push(' ');
@@ -165,7 +166,7 @@ pub fn encode_header(header: &TagHeader) -> [u8; ENCODED_HEADER_LEN] {
     let mut out = [0u8; ENCODED_HEADER_LEN];
     out[..text.len()].copy_from_slice(text.as_bytes());
     out[TEXT_LEN..HEADER_LEN].copy_from_slice(&header.start_tick.to_le_bytes());
-    // Same as C: `(uint32_t)` cast of `time.time` (`src/stream.c:658`).
+    // The whole seconds are cut to 32 bits.
     let time_time = header.start.secs() as u32;
     let time_end = HEADER_LEN + TIME_TIME_LEN;
     out[HEADER_LEN..time_end].copy_from_slice(&time_time.to_le_bytes());
@@ -190,10 +191,10 @@ fn decode_start_time(bytes: &[u8], fraction: f64) -> Result<Time, Error> {
 
 /// Decodes the header from the first 76 bytes of a tag file.
 ///
-/// Errors (KD-T3): fewer than 76 bytes; text not starting with `TIMETAG RTKLIB`;
-/// `time.sec` not finite or not in `0.0..=1.0`. C goes on after a failed read of the
-/// header (`src/stream.c:641-651`). Bytes after the first zero byte of the text and
-/// bytes after byte 76 are ignored. Invalid UTF-8 in the program text is replaced.
+/// Errors (KD-T3): fewer than 76 bytes; text not starting with `TIMETAG RTKLIB`; a
+/// start time fraction that is not finite or not in `0.0..=1.0`. C goes on after a
+/// failed read of the header. Bytes after the first zero byte of the text and bytes
+/// after byte 76 are ignored. Invalid UTF-8 in the program text is replaced.
 pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
     if bytes.len() < ENCODED_HEADER_LEN {
         return Err(Error::TimeTag {
@@ -222,11 +223,10 @@ pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
 
 /// Converter file reference time from first 68 bytes of a tag file.
 ///
-/// C `get_filetime` checks only seven bytes `TIMETAG`, then reads little-endian
-/// `u32` at 64..68 as GPST whole seconds (`app/consapp/convbin/convbin.c:393-398`).
-/// Bytes after 68, including fraction, are ignored. Zero is structurally valid;
-/// caller decides whether it supplies a usable seed. Strict replay uses
-/// [`decode_header`] instead.
+/// Checks only seven bytes `TIMETAG`, then reads little-endian `u32` at 64..68 as GPST
+/// whole seconds. Bytes after 68, including fraction, are ignored. Zero is
+/// structurally valid; caller decides whether it supplies a usable seed. Strict replay
+/// uses [`decode_header`] instead.
 ///
 /// # Errors
 ///
@@ -245,7 +245,7 @@ pub fn decode_file_time(bytes: &[u8]) -> Result<Time, Error> {
     decode_start_time(bytes, 0.0)
 }
 
-/// Appends one record to `out`: tick and position, little endian (`src/stream.c:933-941`).
+/// Appends one record to `out`: tick and position, little endian.
 ///
 /// Error (KD-T2): `position` does not fit 4 bytes and `size` is [`PositionSize::Four`];
 /// nothing is appended then.
@@ -270,7 +270,7 @@ pub fn encode_record(
     Ok(())
 }
 
-/// Decodes the record at the start of `bytes` (`src/stream.c:854-856`, `864`).
+/// Decodes the record at the start of `bytes`.
 ///
 /// Error: `bytes` is shorter than [`PositionSize::record_len`]. Later bytes are ignored.
 pub fn decode_record(bytes: &[u8], size: PositionSize) -> Result<TagRecord, Error> {
@@ -289,6 +289,8 @@ pub fn decode_record(bytes: &[u8], size: PositionSize) -> Result<TagRecord, Erro
 
 #[cfg(test)]
 mod tests {
+    // Source of the expected values: the layout table of the module documentation, with
+    // the bytes written by hand. A test of a known difference says so in its own doc.
     use super::*;
     use rtklib2_core::time::CalendarFields;
 
@@ -305,16 +307,16 @@ mod tests {
         .unwrap()
     }
 
-    /// Bytes that C lines 656-662 write for program `EX`, tick 0x01020304, time
-    /// 1700000000 and sec 0.5. Layout from the C code: text, zero fill to byte 59,
-    /// `tick_f` at 60..64, `uint32 time` at 64..68, `double sec` at 68..76, little
-    /// endian. The values were written by hand, not by the code under test.
+    /// Bytes that RTKLIB-EX writes for program `EX`, tick 0x01020304, time 1700000000
+    /// and sec 0.5. Layout: text, zero fill to byte 59, start tick at 60..64, `u32`
+    /// time at 64..68, `f64` sec at 68..76, little endian. The values were written by
+    /// hand, not by the code under test.
     fn c_header_bytes() -> Vec<u8> {
         let mut v = Vec::new();
         v.extend_from_slice(b"TIMETAG RTKLIB EX"); // 0..17
         v.extend_from_slice(&[0u8; 43]); // 17..60
-        v.extend_from_slice(&[0x04, 0x03, 0x02, 0x01]); // tick_f
-        v.extend_from_slice(&[0x00, 0xF1, 0x53, 0x65]); // time.time 0x6553F100
+        v.extend_from_slice(&[0x04, 0x03, 0x02, 0x01]); // start tick
+        v.extend_from_slice(&[0x00, 0xF1, 0x53, 0x65]); // whole seconds 0x6553F100
         v.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xE0, 0x3F]); // 0.5 = 0x3FE0000000000000
         v
     }
@@ -370,6 +372,9 @@ mod tests {
         assert_eq!(decode_header(&bytes).unwrap().program, "a".repeat(43));
     }
 
+    /// Known difference KD-T3 of the module documentation: RTKLIB-EX goes on after a
+    /// failed header read; this crate gives an error for fewer than 76 bytes. Expected
+    /// values follow the rule of rtklib2.
     #[test]
     fn short_header_is_error() {
         let bytes = c_header_bytes();
@@ -377,6 +382,9 @@ mod tests {
         assert!(decode_header(&[]).is_err());
     }
 
+    /// Known difference KD-T3 of the module documentation: RTKLIB-EX does not check the
+    /// whole text `TIMETAG RTKLIB`; this crate gives an error for a text that does not
+    /// start with it. Expected values follow the rule of rtklib2.
     #[test]
     fn wrong_text_is_error() {
         let mut bytes = c_header_bytes();
@@ -389,7 +397,7 @@ mod tests {
 
     #[test]
     fn time_top_bit_is_kept() {
-        // `time.time` is `uint32_t` (`src/stream.c:595`): bytes 64..68 = 0x80000000.
+        // The whole seconds are a `u32`: bytes 64..68 = 0x80000000.
         let mut bytes = c_header_bytes();
         bytes[64..68].copy_from_slice(&[0x00, 0x00, 0x00, 0x80]);
         let header = decode_header(&bytes).unwrap();
@@ -406,6 +414,9 @@ mod tests {
         assert_eq!(decode_header(&bytes).unwrap().program, "ab");
     }
 
+    /// Known difference KD-T3 of the module documentation: RTKLIB-EX takes any start
+    /// time fraction; this crate gives an error for a fraction that is not finite or
+    /// not in `0.0..=1.0`. Expected values follow the rule of rtklib2.
     #[test]
     fn bad_fraction_is_error() {
         let mut bytes = c_header_bytes();
@@ -417,7 +428,7 @@ mod tests {
 
     #[test]
     fn record_four_equals_c_layout() {
-        // `writefile` lines 933-936: tick `uint32`, position `uint32`, little endian.
+        // Tick `u32`, position `u32`, little endian.
         let mut out = Vec::new();
         let record = TagRecord {
             tick: 0x0A0B_0C0D,
@@ -430,7 +441,7 @@ mod tests {
 
     #[test]
     fn record_eight_equals_c_layout() {
-        // `writefile` lines 933 and 939-940: position `uint64`.
+        // A record of 8 bytes holds the position as a `u64`.
         let mut out = Vec::new();
         let record = TagRecord {
             tick: 1,
@@ -441,6 +452,9 @@ mod tests {
         assert_eq!(decode_record(&out, PositionSize::Eight).unwrap(), record);
     }
 
+    /// Known difference KD-T2 of the module documentation: RTKLIB-EX cuts a position
+    /// that does not fit 4 bytes; this crate gives an error and writes nothing.
+    /// Expected values follow the rule of rtklib2.
     #[test]
     fn position_over_four_bytes_is_error() {
         let mut out = Vec::new();
