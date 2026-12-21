@@ -9,7 +9,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 <!-- areas -->
 Rows by label are listed after the sections below, in these areas: Time and coordinates
 (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX
-(12); RTCM 3 (13); UBX (10); Converter (7). The group "Kept as in C" follows them.
+(12); RTCM 3 (13); UBX (10); Converter (7); Programs (8). The group "Kept as in C"
+follows them.
 <!-- /areas -->
 
 ## Reference and what "match" means
@@ -121,7 +122,7 @@ changed branch has a stored comparison on real data.
 <!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10); Converter (7).
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10); Converter (7); Programs (8).
 
 ### Time and coordinates
 
@@ -890,6 +891,142 @@ Each row below is complete on its own, with the C place at the reference commit.
   end, with the data read so far, and C goes on with the next input.
 - rtklib2 does: Gives `Error::Io` when an input cannot be opened or read.
 - Effect: No silent skip of an input.
+
+### Programs
+
+#### KD-CB1
+
+- Kind: design choice.
+- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `app/consapp/convbin/convbin.c`: function `printhelp`, lines 178-183;
+  function `setglofcn`, lines 347-348; function `cmdopts`, lines 472-523, 562, 565-572,
+  581, 599, 601.
+- C does: C reads numbers with `atof`, `atoi` or `sscanf` and takes the leading part or
+  0. It accepts a version number of any value, ignores an unknown satellite of `-x` or
+  system of `-y`, takes the last of several input files, and prints the help and exits 0
+  for an unknown option or an option with no value. It copies texts into fixed buffers
+  with no length check and cuts `--glofcn` at 1023 bytes.
+- rtklib2 does: An option error stops the program with exit code 2 and a message before
+  any file is read or written. This holds for an unknown option, an option with no
+  value, a value that is not a number, `-f 0`, a version other than 2.10 to 2.12 and
+  3.00 to 3.05, an unknown satellite or system, a bad `-mask` token, too many comments,
+  a second input file, an unknown receiver option word, the C options that the program
+  does not have (`-ot`, `-ol`, `-trace`), and a format other than `ubx` or `rtcm3`.
+  Texts have no length limit.
+- Effect: A wrong command line is refused. A `--glofcn` number that does not fit a C
+  `int` is invalid here; C has no defined result for it.
+
+#### KD-CB2
+
+- Kind: design choice.
+- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, line 596; function
+  `main`, line 692.
+- C does: `--version` prints `convbin RTKLIB EX 2.5.1`. The header line `PGM / RUN BY /
+  DATE` holds `CONVBIN EX 2.5.1`.
+- rtklib2 does: `--version` prints `rtklib2 <version>`, and the program text of the
+  header line is `rtklib2 <version>`. The help names only the options and formats of
+  this program.
+- Effect: The program name and version differ in these two places.
+
+#### KD-CB3
+
+- Kind: design choice.
+- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `src/convrnx.c`: function `scan_file`, lines 817-824; function `convrnx_s`,
+  lines 1407, 1415.
+- C does: C prints `scanning:` lines and status lines while it reads the inputs. The
+  last status line has an `E=` count of decoder errors (`n[NOUTFILE]`).
+- rtklib2 does: Prints no `scanning:` lines and no status lines while inputs are read.
+  The last status line has no `E=` count. It prints messages that C does not have:
+  `input format not supported`, `input file name is not UTF-8 text`, `output names an
+  input file`, `two outputs name one file`, file identity, cleanup, write and remove
+  errors, library errors, and the option errors of KD-CB1.
+- Effect: The text on the screen differs. The files are not affected.
+
+#### KD-CB7
+
+- Kind: design choice.
+- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- C place: `app/consapp/convbin/convbin.c`: function `get_filetime`, lines 388, 407-418;
+  function `cmdopts`, lines 614-618.
+- C does: The reference time of an RTCM input is taken from the first expanded file. C
+  accepts a zero tag time and may use the CPU time. The file-time expansion keeps one
+  directory match before sorting. The MSVC condition `gmtime_s != 0` skips a successful
+  conversion of the modification time (source read, not run).
+- rtklib2 does: The reference time is `-tr`, `-ts`, `-te`, a usable tag time, then the
+  UTC modification time of the first input in byte order, on every platform. A zero tag
+  time falls through. When no source is usable the program stops with an error that asks
+  for `-tr`, before any output is prepared. There is no fallback to the current week.
+- Effect: A copied archive with a changed modification time can need `-tr`.
+
+#### KD-CL1
+
+- Kind: design choice.
+- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
+- C place: `app/consapp/str2str/str2str.c`: function `printhelp`, line 140; function
+  `decodepath`, lines 200-202; function `main`, lines 313, 319, 320, 373, 382-395.
+- C place: `src/rtklib.h`: constant `STRFMT_RTCM2`, line 485.
+- C place: `src/streamsvr.c`: function `strsvrthread`, line 533; function `strsvrstart`,
+  line 699.
+- C does: C takes argument bytes as given. For an unknown option, an option with no
+  value and a fifth `-out` it prints the help and exits 0. It ignores an argument
+  without a starting `-`, exits 1 for a stream path with an unknown scheme, converts to
+  RTCM 3 or exits 1 for an unsupported output format, reads numbers with `atoi`, and
+  ignores a bad `-b` or log for a file stream.
+- rtklib2 does: An option error stops with exit code 2 and a message: an argument that
+  is not UTF-8 text, an unknown option, a missing value, a bad number, a bad stream
+  path, an unsupported C option or output format, a bad conversion setting, a fifth
+  `-out`, `-b` that names no output, a bad `-log`, or a command file that names an
+  absent output.
+- Effect: A wrong command line is refused. `#rtcm2` is relayed without conversion in C
+  because its format number is 0.
+
+#### KD-CL2
+
+- Kind: design choice.
+- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
+- C place: `app/consapp/str2str/str2str.c`: help text array `help`, lines 48-133;
+  function `main`, line 370.
+- C does: `--version` prints `str2str RTKLIB EX 2.5.1`. The help line of the file path
+  says `::xseppd`.
+- rtklib2 does: `--version` prints `rtklib2 <version>`. The help names only the options
+  of this program, also `-d`, which the C help does not name. The file path line says
+  `::xspeed`.
+- Effect: The text of the help and the version differ.
+
+#### KD-CL3
+
+- Kind: design choice.
+- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
+- C place: `app/consapp/str2str/str2str.c`: function `readcmd`, lines 208-213; function
+  `main`, lines 411-413, 437, 450, 452-456.
+- C place: `src/rtkcmn.c`: function `sleepms`, lines 2072, 2078.
+- C does: C looks for the stop once per status line, after a sleep of `-d` ms. On Linux
+  and macOS a signal ends the sleep. On Windows the sleep goes on, so C stops up to `-d`
+  ms after. A second Ctrl-C can end C at once on Windows. C does not check the result of
+  `signal`, and it ignores a missing command file silently.
+- rtklib2 does: Stops on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C. Looks for
+  the stop every 100 ms. Each Ctrl-C asks for the stop. At the stop the server writes
+  the blocks that wait in its queues for at most the `-s` time (10 s when it is 0, 1 s
+  when it is under 1000); blocks left after that are not written. A failure to set the
+  handlers stops the program with exit code 1. A command-file error stops the program
+  with exit code 1 after a clean shutdown.
+- Effect: A stop can take as long as the `-s` time with an output that takes no data.
+
+#### KD-CL4
+
+- Kind: design choice.
+- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
+- C place: `src/rtkcmn.c`: function `sleepms`, line 2072.
+- C place: `app/consapp/str2str/str2str.c`: function `main`, line 293.
+- C place: `src/streamsvr.c`: function `strsvrstat`, line 780.
+- C does: With `-d` under 5 ms C on Windows waits 1 ms between two status lines. A
+  status line is written into a buffer of 1024 bytes with no bound check.
+- rtklib2 does: Waits `-d` ms. The message of a status line has no length limit. A
+  second that prints as 60 goes to the next minute (see the row about second 60 in the
+  page of fixed defects).
+- Effect: No overflow of the status line buffer.
 
 ## Kept as in C
 
