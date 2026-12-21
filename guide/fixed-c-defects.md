@@ -30,7 +30,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
-Solution and text formats (5); RINEX (7); RTCM 3 (16); UBX (11); Converter (5); Streams
+Solution and text formats (5); RINEX (7); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (5).
 
 ## Time and coordinates
@@ -592,6 +592,40 @@ and stream server (9); NTRIP (5); Programs (5).
   rounding does not fit a 32-bit integer stays as in row KD-RW10.
 - Effect: Only a signal strength of 63.5 dB-Hz or more, or one that rounds below zero,
   changes. Not measured on real data: no stored frame of the tests holds such a value.
+
+### KD-RW14
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
+  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `cp_pr`, lines 239-242;
+  function `gen_obs_gps`, lines 265-268, 275-278; function `gen_obs_glo`, lines
+  313-316, 323-327; functions `encode_type1001`, line 396, `encode_type1002`, line 433,
+  `encode_type1003`, lines 472, 476, `encode_type1004`, lines 513, 519,
+  `encode_type1009`, line 658, `encode_type1010`, line 696, `encode_type1011`, lines
+  736, 740, `encode_type1012`, lines 778, 784.
+- C place: `src/rtkcmn.c`: function `setbits`, lines 878-882.
+- C place: `src/rtcm3.c`: function `adjcp`, lines 235-242; functions
+  `decode_type1002`, lines 375-378, `decode_type1004`, lines 432-435, 443-446,
+  `decode_type1010`, lines 679-683, `decode_type1012`, lines 734-738, 746-750.
+- C does: In messages 1001 to 1004 and 1009 to 1012, C folds the phase minus the L1
+  pseudorange into 1500 cycles with a remainder that keeps the sign, so a difference
+  below -750 cycles gives a result from -2250 to -750 cycles. It rounds the result to
+  units of 0.0005 m and writes the low 20 bits with the sign bit set. A result below
+  the field (below -1377.57 cycles on GPS L1, -1073.43 on GPS L2, about -1401 on
+  GLONASS G1 and -1090 on G2) wraps: a decoder reads the phase 262.144 m too high, a
+  step that is not a whole number of cycles, with no invalid mark. A result that rounds
+  to exactly -524288 units is the invalid mark, and the phase is lost.
+- rtklib2 does: Writes the C result when it fits the field. A result that would be the
+  invalid mark or below the field gets 1500 cycles more before the rounding, so it
+  lies from -750 to +123 cycles and decoders give the phase back up to whole steps of
+  1500 cycles, as for any rollover.
+- Effect: Only a phase whose fold result lies at or below the field edge changes.
+  Real data reach it: read from the C and Rust sources and a model of the C fold (the C
+  program was not run). By that model, the stored public RINEX files
+  `testdata/rinex/07590920.05o` and `30400920.05o` (GSI stations, 2005, from the
+  RTKLIB test data; phase not aligned to the range) give 1266 of 1866 and 1461 of 2075
+  GPS phase fields beyond the edge. No stored frame of the tests holds such a value.
 
 ### KD-RC1
 
