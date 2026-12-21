@@ -1407,10 +1407,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_stream::clock` (file `crates/rtklib2-stream/src/clock.rs`).
 - C place: `src/rtkcmn.c`: macro `_POSIX_C_SOURCE`, line 146; include of `time.h`, line
   152; function `tickget`, lines 2044, 2051-2052, 2059-2060.
+- C place: `src/rtklib.h`: macro `_DARWIN_C_SOURCE`, line 34.
 - C place: `src/stream.c`: function `readfile`, line 848.
 - C does: The start tick of a time tag file is the system clock in UTC ms on macOS, the
-  time since boot on Linux, and `timeGetTime` on Windows. On macOS a system clock before
-  1970 gives the negative milliseconds cut to 32 bits (read, not run).
+  time since boot on Linux, and `timeGetTime` on Windows. On macOS `_POSIX_C_SOURCE`
+  hides `CLOCK_MONOTONIC_RAW` in `time.h`, and `rtklib.h` sets `_DARWIN_C_SOURCE` only
+  after that include. On macOS a system clock before 1970 gives the negative
+  milliseconds cut to 32 bits (read, not run).
 - rtklib2 does: On Apple systems the same as C, but a system clock before 1970 gives the
   tick 0. Elsewhere it is the UTC milliseconds at the creation of the clock plus the
   monotonic time since then, cut to 32 bits. On Windows a sleep of the system counts as
@@ -2440,7 +2443,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   from them. On Windows it keeps leading dots, takes the folder only up to a
   backslash, skips folders after the first match, and gives the pattern itself when
   nothing matches.
-- rtklib2 does: Keeps every match, sorted by bytes, on every system. The rules of C on
+- rtklib2 does: Keeps every match, sorted by bytes, on every system.
+  Without `-r` the format comes from the first file in byte order. The rules of C on
   Windows are not copied. Entries that are not regular files are skipped. A matched
   name that is not UTF-8 text is an error.
 - Effect: No input file is dropped silently.

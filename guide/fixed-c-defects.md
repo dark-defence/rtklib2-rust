@@ -118,8 +118,8 @@ and stream server (9); NTRIP (5); Programs (6).
 - C place: `src/rtkcmn.c`: function `seliflc`, line 3768.
 - C does: The slip tests (code change, loss of lock, geometry-free, Doppler) and the
   clearing of the slip flags cover only the used frequencies. With one frequency the
-  second slot of the combination is never tested: with one frequency it is slot 2, or
-  slot 1 for GLONASS (`seliflc`).
+  second slot of the combination is never tested: it is slot 2, or slot 1 for GLONASS
+  (`seliflc`).
 - rtklib2 does: With the ionosphere-free combination the tests and the clearing also
   cover the second slot.
 - Effect: A slip on the second slot is found.
@@ -415,7 +415,7 @@ and stream server (9); NTRIP (5); Programs (6).
   1108-1113, 1120-1125; function `readrnxobs`, lines 1149-1153; function
   `decode_obsepoch`, line 765.
 - C place: `src/rinex.c`: function `decode_obsepoch`, lines 752-756; function
-  `decode_obsdata`, lines 858-926; function `convcode`, line 266; function
+  `decode_obsdata`, lines 834, 858-926; function `convcode`, line 266; function
   `decode_obsh`, lines 409-424, 452-472; function `set_index`, line 999.
 - C place: `src/rtklib.h`: constant `MAXOBS`, line 253; macros `NFREQ` and `NEXOBS`,
   lines 159, 164; fields `P`, `D` and `SNR` of `obsd_t`, lines 595-597.
@@ -434,7 +434,10 @@ and stream server (9); NTRIP (5); Programs (6).
   LLI bits writes 0.0 over the first value (lines 834, 914, 916).
 - rtklib2 does: Follows the RINEX 2.11 and 3.04 documents. An unknown type gives no data
   and counts in `RinexObs::unread_values`. Special records are read as header lines or
-  skipped. An epoch has no satellite limit. Doppler and signal strength are `f64`.
+  skipped. An epoch has no satellite limit. Doppler and signal strength are `f64`. Of
+  two types of one code it keeps the first value, also outside the slots 0 to 2 and
+  when the second has a blank value with LLI bits. A type list label of the other main
+  version is ignored, and a blank type name does not end the list.
 - Effect: A file with such records gives data that follows the documents. The two values
   of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
   read, as the positioning of C uses it.
@@ -525,7 +528,10 @@ and stream server (9); NTRIP (5); Programs (6).
   fits the integer but not its field is written as its low bits, and in a signed field
   the sign bit of the value (`setbits`). A week or a GLONASS channel so near the `int`
   limits that the integer arithmetic overflows is undefined in C too.
-- rtklib2 does: Returns an error and writes no frame.
+- rtklib2 does: A value that is NaN or infinite, or too large for the 32-bit integer,
+  gives an error and no frame. A value that fits the integer but not its field is
+  written as C writes it. A week or a GLONASS channel near the `int` limits keeps the
+  low bits of the exact result.
 - Effect: No frame with a made-up value is written.
 
 ### KD-RW8
@@ -1202,14 +1208,18 @@ and stream server (9); NTRIP (5); Programs (6).
 - Kind: undefined behaviour, crash or hang.
 - Defined in: program `rtklib2 str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
 - C place: `src/streamsvr.c`: function `strsvrstat`, lines 777-781.
-- C place: `app/consapp/str2str/str2str.c`: function `main`, line 293.
+- C place: `app/consapp/str2str/str2str.c`: function `main`, lines 293 and 450.
+- C place: `src/rtkcmn.c`: function `sleepms`, line 2072.
 - C place: `src/rtklib.h`: constant `MAXSTRMSG`, line 284.
 - C does: Each stream adds `sprintf(p,"(%d) %s ",i,s)` (line 779) to the status buffer
-  `strmsg[MAXSTRMSG]` of 1024 bytes with no bound check.
-- rtklib2 does: The message of a status line has no length limit. The wait between
-  status lines is the row KD-SV6 (on the page of differences), and a second that prints
-  as 60 is the row KD-TX1.
-- Effect: No overflow of the status line buffer.
+  `strmsg[MAXSTRMSG]` of 1024 bytes with no bound check. Between two status lines `main`
+  waits `-d` ms with `sleepms` (line 450); on Windows a wait under 5 ms is 1 ms (line
+  2072).
+- rtklib2 does: The message of a status line has no length limit. Between two status
+  lines the program waits `-d` ms on every system, also under 5 ms. A second that
+  prints as 60 is the row KD-TX1.
+- Effect: No overflow of the status line buffer. The status lines have the same pace
+  on every system.
 
 ### KD-CB7
 
