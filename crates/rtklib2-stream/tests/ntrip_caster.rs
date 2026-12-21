@@ -250,9 +250,8 @@ fn ntripc_refusal_and_source_table() {
     }
 }
 
-// Known difference KD-CAS1 of the module documentation of `rtklib2_stream::ntrip` (an
-// incomplete request waits 5 s): rule of rtklib2. The full slot case follows the rule
-// of this crate.
+// The 33rd client waits outside the 32 slots; in a freed slot its request with no end
+// gets no answer and is closed. No assert here times the wait before that close.
 #[test]
 fn ntripc_request_timeout_and_full_slots() {
     let mut caster = caster();

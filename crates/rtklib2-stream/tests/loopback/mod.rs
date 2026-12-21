@@ -64,8 +64,9 @@ pub fn read_request(stream: &mut TcpStream) -> Vec<u8> {
 }
 
 /// Checks a complete equator GGA test frame independently of the product writer.
-/// Metadata follows the solution output of RTKLIB-EX (source, read). No stored sender
-/// or timing result is claimed.
+/// Metadata follows the solution output of RTKLIB-EX and the values of its GGA request
+/// (single solution, 10 satellites) (source, read). No stored sender or timing result
+/// is claimed.
 #[allow(dead_code, reason = "TCP-only peers need no GGA frame check")]
 pub fn gga_fields(line: &[u8]) -> Vec<String> {
     assert!(line.starts_with(b"$GPGGA,") && line.ends_with(b"\r\n"));

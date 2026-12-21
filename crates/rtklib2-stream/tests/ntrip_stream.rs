@@ -141,6 +141,9 @@ fn request_equals_c_str2str() {
     }
 }
 
+// The state `Waiting` right after the open is known difference KD-TC8 of the module documentation of
+// `rtklib2_stream::tcp`: RTKLIB-EX has the state 0 until a later call makes a socket.
+// Rule of rtklib2.
 #[test]
 fn ok_answer_gives_bytes_after_answer_and_message() {
     let listener = listener();
@@ -209,6 +212,9 @@ fn source_table_request_gives_whole_answer() {
     assert_eq!(client.message().as_deref(), Some("source table received"));
 }
 
+// The state `Waiting` after the answer line is known difference KD-TC8 of the module documentation of
+// `rtklib2_stream::tcp`: RTKLIB-EX has the state 0 until a later call makes a socket.
+// Rule of rtklib2.
 #[test]
 fn http_answer_gives_status_line() {
     for line in ["HTTP/1.1 401 Unauthorized", "HTTP/1.0 404 Not Found"] {
@@ -226,6 +232,9 @@ fn http_answer_gives_status_line() {
     }
 }
 
+// The state `Waiting` after the disconnect is known difference KD-TC8 of the module documentation of
+// `rtklib2_stream::tcp`: RTKLIB-EX has the state 0 until a later call makes a socket.
+// Rule of rtklib2.
 #[test]
 fn answer_overflow_disconnects() {
     let listener = listener();
@@ -240,6 +249,9 @@ fn answer_overflow_disconnects() {
     assert_eq!(client.state(), StreamState::Waiting);
 }
 
+// The state `Waiting` after the answer is known difference KD-TC8 of the module documentation of
+// `rtklib2_stream::tcp`: RTKLIB-EX has the state 0 until a later call makes a socket.
+// Rule of rtklib2.
 #[test]
 fn source_table_with_mountpoint_reconnects() {
     let listener = listener();
@@ -258,6 +270,9 @@ fn source_table_with_mountpoint_reconnects() {
     assert_eq!(again, request);
 }
 
+// The state `Waiting` after the disconnect is known difference KD-NC8 of the module
+// documentation of `rtklib2_stream::ntrip`: RTKLIB-EX keeps the state 2 until the next
+// read or write call, where it sets 0. Rule of rtklib2.
 #[test]
 fn closed_connection_sends_request_again() {
     let listener = listener();

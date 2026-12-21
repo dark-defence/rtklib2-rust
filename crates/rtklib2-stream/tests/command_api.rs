@@ -171,8 +171,8 @@ fn command_sender_matches_same_c_artifacts() {
     }
 }
 
-// Known difference KD-SV4 of the module documentation of `rtklib2_stream::server`:
-// stop commands run once at the stop or at the drop. This is the rule of rtklib2.
+// Stop commands run once: at the drop, or from a valid override; an invalid override
+// sends none and gives an error.
 #[test]
 fn command_default_drop_and_fresh_override_send_once() {
     for mode in ["drop", "override", "invalid"] {
@@ -205,6 +205,10 @@ fn command_default_drop_and_fresh_override_send_once() {
     }
 }
 
+// Known difference KD-NR1 of the module documentation of `rtklib2_stream::server`:
+// command bytes count in `command_bytes_written`, apart from `bytes_written`;
+// RTKLIB-EX counts them with the data. Rule of rtklib2. The periodic command is sent
+// at phase 0, as in RTKLIB-EX (source, read).
 #[test]
 fn command_periodic_through_public_caller_opened_streams() {
     let mut plan = CommandFile::default();

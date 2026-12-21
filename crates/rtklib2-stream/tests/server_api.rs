@@ -757,8 +757,7 @@ fn udp_input_goes_to_file_and_input_log() {
     assert_eq!(std::fs::read(log).unwrap(), expected);
 }
 
-// The first empty datagram is the startup write of RTKLIB-EX (KD-SV8 of
-// `rtklib2_stream::server`, equal to RTKLIB-EX).
+// The first empty datagram is the startup write of 0 bytes, as RTKLIB-EX makes it.
 #[test]
 fn udp_file_input_sends_one_positive_datagram() {
     let dir = TempDir::new("udp-output");
@@ -796,9 +795,9 @@ fn udp_file_input_sends_one_positive_datagram() {
     udp_no_second_packet(&socket);
 }
 
-// The empty startup datagram is equal to RTKLIB-EX (KD-SV8 of
-// `rtklib2_stream::server`). The separate count of the command bytes is KD-NR1 of the
-// same module documentation: rule of rtklib2.
+// The empty startup datagram and the command packet are those of RTKLIB-EX. The
+// separate count of the command bytes is known difference KD-NR1 of
+// `rtklib2_stream::server`: rule of rtklib2.
 #[test]
 fn udp_configured_start_sends_existing_empty_then_command_packet() {
     use rtklib2_stream::command::parse_command_file;
@@ -894,8 +893,9 @@ fn ntrips_idle_handshake_and_reconnect() {
     assert!(status.streams[1].command_error.is_none());
 }
 
-// Known difference KD-NS4 of the module documentation of `rtklib2_stream::ntrip`: a
-// block before the answer `OK` is dropped with no replay. This is the rule of rtklib2.
+// A block before the answer `OK` is dropped with no replay, as in RTKLIB-EX. The
+// output then reaches `OK` with no more data: known difference KD-NS4 of the module
+// documentation of `rtklib2_stream::ntrip`, rule of rtklib2.
 #[test]
 fn ntrips_final_pre_ok_block_stays_dropped() {
     let dir = TempDir::new("source-final-block");
@@ -922,9 +922,9 @@ fn ntrips_final_pre_ok_block_stays_dropped() {
     assert_eq!(status.streams[0].bytes_read, data.len() as u64);
 }
 
-// Known differences KD-NS2 and KD-NS4 of the module documentation of
-// `rtklib2_stream::ntrip`: the return data stays separate and the counts follow the
-// rule of rtklib2.
+// Known difference KD-NS4 of the module documentation of `rtklib2_stream::ntrip`: the
+// output reaches `OK` before any data. This is the rule of rtklib2. The tail of the
+// answer and the later return bytes go back to the input in order, as in RTKLIB-EX.
 #[test]
 fn ntrips_paced_input_return_log_and_relay() {
     let dir = TempDir::new("source-return");
@@ -975,8 +975,9 @@ fn ntrips_paced_input_return_log_and_relay() {
     assert_eq!(status.streams[1].command_bytes_written, 0);
 }
 
-// Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: a refusal is recoverable
-// until the next retry. This is the rule of rtklib2.
+// Checks known differences KD-NS1 (a refusal is recoverable until the next retry) and
+// KD-NS4 (the output reads each answer with no data) of `rtklib2_stream::ntrip`: rule
+// of rtklib2.
 #[test]
 fn ntrips_refusal_retries_without_worker_failure() {
     let dir = TempDir::new("source-refusal");
@@ -1083,8 +1084,9 @@ fn ntripc_idle_output_progress() {
     assert!(std::fs::read(dir.path("return.log")).unwrap().is_empty());
 }
 
-// Known difference KD-CAS4 of the module documentation of `rtklib2_stream::ntrip`: a
-// block before the client joins is not replayed. This is the rule of rtklib2.
+// A block before the client joins is not replayed, as in RTKLIB-EX. The output answers
+// a client that comes after the end of the input: known difference KD-CAS4 of the
+// module documentation of `rtklib2_stream::ntrip`, rule of rtklib2.
 #[test]
 fn ntripc_final_pre_join_block_stays_dropped() {
     let dir = TempDir::new("caster-final");
@@ -1106,9 +1108,10 @@ fn ntripc_final_pre_join_block_stays_dropped() {
     assert_eq!(std::fs::read(dir.path("direct.bin")).unwrap(), data);
 }
 
-// The count of a write is known difference KD-CAS3 of the module documentation of
-// `rtklib2_stream::ntrip`: rule of rtklib2. The payload to each client and the return
-// bytes are those of RTKLIB-EX (source, read).
+// Known difference KD-CAS4 of the module documentation of `rtklib2_stream::ntrip`: the
+// output answers both clients before any data. This is the rule of rtklib2. The payload
+// to each client, the return bytes and the byte counts are those of RTKLIB-EX (source,
+// read).
 #[test]
 fn ntripc_server_payload_log_and_stop() {
     let dir = TempDir::new("caster-return");

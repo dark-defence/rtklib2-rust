@@ -2,8 +2,9 @@
 //! `TcpListener` on `127.0.0.1` port 0. No test talks to another host.
 //!
 //! Expected texts: the request texts are written here by hand from the client
-//! request of RTKLIB-EX (source, read) for the case with no user. For the case with
-//! a user the expected bytes come from `rtklib2_formats::ntrip::client_request`
+//! request of RTKLIB-EX (source, read) for the case with no user, except the agent
+//! text `rtklib2/<crate version>` (KD-NC2 of `rtklib2_stream::ntrip`). For the case
+//! with a user the expected bytes come from `rtklib2_formats::ntrip::client_request`
 //! (checked there), and the one line `Authorization: Basic` is checked by hand:
 //! base64 of the made-up credential `user:pw` is `dXNlcjpwdw==` (RFC 4648 encoding
 //! of the ASCII text).
@@ -140,6 +141,9 @@ fn ntrip_request_no_user(mountpoint: &str, proxy_url: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+// The agent text `rtklib2/<crate version>` is known difference KD-NC2 of the module
+// documentation of `rtklib2_stream::ntrip`: rule of rtklib2. The other request bytes
+// and the order of the data are those of RTKLIB-EX (source, read).
 #[test]
 fn ntrip_connect_request_without_user_and_data_order() {
     let caster = caster(Box::new(|stream, wait| {
@@ -236,8 +240,8 @@ fn ntrip_source_table_two_entries_and_empty_mountpoint_request() {
     assert!(request.starts_with("GET / HTTP/1.0\r\n"), "{request}");
 }
 
-// Known differences KD-NC1 and KD-NC3 of the module documentation of
-// `rtklib2_stream::ntrip`: the error follows the rule of rtklib2.
+// Known difference KD-NC3 of the module documentation of `rtklib2_stream::ntrip`: a
+// close before the line `ENDSOURCETABLE` is an error. This is the rule of rtklib2.
 #[test]
 fn ntrip_source_table_cut_by_close_is_an_error() {
     let caster = caster(Box::new(|stream, _| {
@@ -363,8 +367,9 @@ fn ntrip_test_caster_keeps_its_port_after_its_thread_ended() {
     assert_eq!(c.finish_after_timeout(), None);
 }
 
-// The error of kind `UnexpectedEof` after a close is known difference KD-NC1 of
-// `rtklib2_stream::ntrip`: rule of rtklib2.
+// The error of kind `UnexpectedEof` after a close is the read contract of
+// `rtklib2_stream::ntrip` for this one-connection client; RTKLIB-EX gives 0 bytes and
+// connects again.
 #[test]
 fn ntrip_read_no_data_is_ok_zero_and_close_is_eof_error() {
     let (go, wait_go) = mpsc::channel::<()>();
@@ -390,8 +395,9 @@ fn ntrip_read_no_data_is_ok_zero_and_close_is_eof_error() {
     c.finish();
 }
 
-// Checks known difference KD-NC4 of `rtklib2_stream::ntrip`: the proxy field of the
-// settings. The request line holds the full URL.
+// The request line holds the full URL of the caster, as RTKLIB-EX writes it for a
+// proxy. The agent text `rtklib2/<crate version>` is known difference KD-NC2 of
+// `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrip_proxy_gets_full_url_in_request_line() {
     for (caster_port, url) in [

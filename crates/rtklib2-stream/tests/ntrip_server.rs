@@ -96,8 +96,9 @@ fn ntrips_request_equals_c() {
     }
 }
 
-// Checks known differences KD-NS2 and KD-NS4 of `rtklib2_stream::ntrip`: rule of
-// rtklib2.
+// Bytes written before `OK` are lost; the tail of the answer after `OK` and later
+// return bytes reach `read` in order, also after writes. The values are those of
+// RTKLIB-EX (source, read).
 #[test]
 fn ntrips_answer_tail_payload_and_write_side_probe_preserves_return_data() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -136,7 +137,8 @@ fn ntrips_answer_tail_payload_and_write_side_probe_preserves_return_data() {
     ));
 }
 
-// Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: rule of rtklib2.
+// Checks known differences KD-NS1 (a refusal) and KD-NS4 (a write of 0 bytes sees the
+// close of the caster) of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrips_refusal_and_native_close_reconnect() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
