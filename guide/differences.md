@@ -427,15 +427,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`; also
   `rtk/slip.rs` and `obs.rs`).
-- C place: `src/rtkpos.c`: function `detslp_ll`, lines 684, 693, 696, 698, 700, 705,
-  711, 719.
+- C place: `src/rtkpos.c`: function `detslp_ll`, lines 689-690, 698, 705, 715-716, 719;
+  function `udbias`, line 815.
 - C place: `src/rtkcmn.c`: function `setbitu`, lines 869-876.
 - C place: `src/rinex.c`: function `decode_obsdata`, line 834.
 - C place: `src/rtklib.h`: macros `LLI_BOCTRK`, `LLI_HALFA` and `LLI_HALFS`, lines
   530-532.
 - C does: C uses the whole LLI byte of a decoder record, which can hold the bits 0x04,
-  0x40 and 0x80. The bits 0x40 and 0x80 enter the saved rover LLI by the OR of line 719,
-  and only in a forward run.
+  0x40 and 0x80. In a forward run the slip value is that whole byte (line 698). C stores
+  the LLI of the epoch in the two top bits of the slip byte for the rover and in the
+  next two bits for the base (`setbitu`, lines 715-716; read back at lines 689-690).
+  Line 719 then ORs the whole slip value into the same byte, so the bits 0x40 and 0x80
+  land in the stored rover LLI. The clearing at line 815 (`&=0xFC`) clears only the bits
+  0 and 1 and leaves them.
 - rtklib2 does: Reads only the bits 0 and 1 of the LLI.
 - Effect: RINEX input is equal, because the C RINEX reader keeps only the bits 0 and 1.
   A decoder record with the bits 0x40 or 0x80 can give other slip flags.

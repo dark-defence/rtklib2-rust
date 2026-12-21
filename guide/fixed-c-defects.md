@@ -586,11 +586,13 @@ and stream server (9); NTRIP (4); Programs (5).
 - C place: `src/rtkcmn.c`: function `getcodepri`, lines 834-837.
 - C place: `src/rtklib.h`: field `opt` of type `rtcm_t`, line 1003; field `rcvopt` of
   type `rnxopt_t`, line 1172.
+- C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, line 472.
 - C place: `src/convrnx.c`: function `gen_strfile`, line 190.
 - C place: `src/streamsvr.c`: function `strconvnew`, line 114.
 - C does: C finds each option with `strstr` or `sscanf` anywhere in the text and ignores
   the rest. It copies the text into a buffer of 256 bytes with no length check:
-  `convbin` with `strcpy` (the row KD-CB1 holds the option of `convbin`), and `str2str`
+  `convbin` with `strcpy` of the value of `-ro` into `rcvopt` (`convbin.c`, line 472)
+  and of the receiver option into the RTCM option (`convrnx.c`, line 190), and `str2str`
   with `sprintf(conv->rtcm.opt,"-EPHALL %s",opt)` (line 114).
 - rtklib2 does: Reads the text word by word. A word that C ignores or reads in part
   gives `Error::ReceiverOption` with the word. A text of any length is read.
