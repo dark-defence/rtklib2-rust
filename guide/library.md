@@ -32,7 +32,7 @@ cargo add rtklib2@0.1.0
 ```
 
 Always give the version in the command. If the version is not listed, the command fails
-with an error and changes nothing. The same rule holds for the four other packages.
+with an error and changes nothing. The same rule holds for the three other library packages.
 
 Without the registry, use a path dependency to a source checkout, or a git dependency on
 the repository. A git dependency in `Cargo.toml` looks like this.
@@ -95,9 +95,9 @@ RINEX files:
 
 - Read RINEX 2.00 to 2.99 and 3.00 to 3.05 observation and navigation files.
 - Write observation and navigation files for versions 2.10 to 2.12 and 3.00 to 3.05.
-  This depends on the constellation and the file kind. A RINEX 2 navigation file holds
-  GPS, GLONASS and SBAS records, and Galileo records from version 2.12. Its QZSS, BeiDou
-  and NavIC navigation files stay empty.
+  This depends on the constellation and the file kind. RINEX 2 has one navigation file
+  for each system: GPS, GLONASS, SBAS, and Galileo from 2.12; its QZSS, BeiDou and NavIC
+  files stay empty. RINEX 3 has a mixed file and one file for each system.
 
 Positioning:
 
@@ -112,8 +112,10 @@ Positioning:
 
 Receiver data:
 
-- UBX input covers RXM-RAWX, RXM-RAW, RXM-SFRBX, RXM-SFRB, NAV-SOL, NAV-TIMEGPS and
-  TIM-TM2. Navigation messages cover GPS and QZSS LNAV, GLONASS, Galileo I/NAV, BeiDou
+- Observation and navigation input from UBX covers RXM-RAWX, RXM-RAW, RXM-SFRBX,
+  RXM-SFRB, NAV-SOL, NAV-TIMEGPS and TIM-TM2. The module `rtklib2::ubx` also decodes
+  other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, MON-VER,
+  MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS LNAV, GLONASS, Galileo I/NAV, BeiDou
   D1 and D2, and SBAS type 9. Galileo F/NAV comes through RTCM 1045, not through UBX.
 - RTCM 3 decoding and encoding cover different message sets.
 

@@ -42,9 +42,9 @@ Read this section before you choose **Connect**.
   above. If you leave it on, the next connection requests them again. Keep it off if you
   do not want this change, also when both boxes in the left panel are clear.
 
-These requests can fail. The status bar shows the outcome of each message request: sent,
-acknowledged by the receiver, rejected by the receiver, no answer within the time limit,
-or not sent with a reason. The poll for MON-VER has no status text of its own. The
+These requests can fail. The status bar shows the outcome of the latest request: acknowledged by the
+receiver, rejected by the receiver, no answer within the time limit, or not sent with a
+reason. A later status text replaces it. The poll for MON-VER has no status text of its own. The
 program does not undo message settings by itself. The receiver keeps them until it
 restarts or loses power. These automatic message requests write only to the RAM layer.
 They do not write to the BBR layer or to Flash.
