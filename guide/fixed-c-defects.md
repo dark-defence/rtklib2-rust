@@ -590,8 +590,8 @@ and stream server (9); NTRIP (5); Programs (5).
 - rtklib2 does: Writes a value above the field as its largest value (63, 63.9375 or
   63.75 dB-Hz) and a value that rounds below zero as 0 (not computed). A value whose
   rounding does not fit a 32-bit integer stays as in row KD-RW10.
-- Effect: Only a signal strength of 63.5 dB-Hz or more, or one that rounds below zero, changes. Not
-  measured on real data: no stored frame of the tests holds such a value.
+- Effect: Only a signal strength of 63.5 dB-Hz or more, or one that rounds below zero,
+  changes. Not measured on real data: no stored frame of the tests holds such a value.
 
 ### KD-RC1
 
