@@ -13,6 +13,8 @@
 //!   each such value says "By hand from <C lines>". These tests check branches that the
 //!   stored files do not reach; they are no check against C output.
 //! - RINEX 3.05 Table A10, pp. 73-74, footnote 3, and section 6.8, p. 43.
+//! - RINEX 3.05, navigation data records (format `4X,4D19.12`) and navigation header line
+//!   `IONOSPHERIC CORR` (format `4D12.4`).
 //!
 //! Header values of round trip are written here from the C header text. Records are
 //! paired by key (satellite and time of clock, first 23 chars of line 1 for version 3, 22
@@ -1523,8 +1525,9 @@ fn header_is_built_with_new_and_set_by_assignment() {
 }
 
 // KD-NW4 of `rtklib2_formats::rinex::write_nav`. Made-up value: 9.9999999999996e-06 is
-// 4e-13 of its size below 1e-05, so its 12 digits round up to 10^12. D19.12 (RINEX 3.05
-// Table A10) fixes the field width at 19 and the value is 0.1 * 10^-4 = 1e-05. Expected
+// 4e-13 of its size below 1e-05, so its 12 digits round up to 10^12. D19.12 of the RINEX
+// 3.05 navigation data records fixes the field width at 19; the value is 0.1 * 10^-4 =
+// 1e-05. Expected
 // text and values are written here by hand.
 #[test]
 fn nav_value_that_rounds_up_to_a_power_of_ten_keeps_its_field() {
@@ -1546,21 +1549,25 @@ fn nav_value_that_rounds_up_to_a_power_of_ten_keeps_its_field() {
         assert_eq!(&body[2][lead..lead + 19], ROUNDED_UP, "{version}");
         let file = header_text(&h).1 + &text;
         let nav = read_nav(file.as_bytes()).expect("the file reads");
-        let mut expected = nav.ephemerides()[0].clone();
-        assert_eq!(expected.cuc, 1e-5, "{version}");
-        // Every other field equals the one of the file written without the value.
+        assert_eq!(nav.ephemerides()[0].cuc, 1e-5, "{version}");
+        // The record with the rounded value 1e-05 has the same text and the same fields.
         let mut plain = eph.clone();
         plain.cuc = 1e-5;
         let (_, plain_text) = record_text(&h, &plain);
+        assert_eq!(text, plain_text, "{version}");
         let plain_file = header_text(&h).1 + &plain_text;
         let plain_nav = read_nav(plain_file.as_bytes()).expect("the plain file reads");
-        expected.cuc = plain_nav.ephemerides()[0].cuc;
-        assert_eq!(&expected, &plain_nav.ephemerides()[0], "{version}");
+        assert_eq!(
+            nav.ephemerides()[0],
+            plain_nav.ephemerides()[0],
+            "{version}"
+        );
     }
 }
 
 // KD-NW4, ionosphere line: 9.9997e-09 has 4 digits 9999.7, which round up to 10^4; the
-// field is D12.4 and reads back as 1e-08 with the three next values unchanged.
+// field is D12.4 (RINEX 3.05 navigation header, `IONOSPHERIC CORR`) and reads back as
+// 1e-08 with the three next values unchanged.
 #[test]
 fn ionosphere_value_that_rounds_up_keeps_its_field() {
     let mut h = header(304, NavFileKind::Mixed, &[System::Gps]);

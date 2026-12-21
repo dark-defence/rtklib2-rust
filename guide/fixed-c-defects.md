@@ -436,9 +436,9 @@ and stream server (9); NTRIP (5); Programs (5).
   wide: a reader of fixed fields gets a wrong value, and every later field of the line
   starts one column late.
 - rtklib2 does: Prints such a value as `.100000000000` (`.1000`) with the next exponent.
-  The field keeps the D19.12 form of RINEX 3.05 Table A10 (D12.4 in the ionosphere
-  lines) and reads back as the rounded value.
-- Effect: Only values less than 5 parts in 10^13 (5 in 10^5 in the ionosphere lines)
+  The field keeps the D19.12 form of the RINEX 3.05 data records (below 1E99; D12.4 in
+  the ionosphere lines) and reads back as the rounded value.
+- Effect: Only values at most 5 parts in 10^13 (5 in 10^5 in the ionosphere lines)
   below a power of ten change. Not measured on real data: no stored file of the tests
   holds such a value.
 

@@ -47,7 +47,7 @@
 //!   the ionosphere lines), RTKLIB-EX prints one digit more with the old exponent, so the
 //!   field is one column too wide and reads back wrong; rtklib2 prints `.100000000000`
 //!   (`.1000`) with the next exponent. The text reads back as the rounded value. Only
-//!   values less than 5 parts in 10^13 (5 in 10^5) below a power of ten change.
+//!   values at most 5 parts in 10^13 (5 in 10^5) below a power of ten change.
 //! * Time text: a record time whose second prints as 60 (`%02.0f` in version 3 form,
 //!   `%04.1f` in version 2 form) goes to the next minute; C prints `60` or `60.0`
 //!   (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
@@ -113,6 +113,10 @@ const TEXT_MIXED: &str = "M: Mixed";
 
 /// Significant digits of a record value. C: `outnavf`, `src/rinex.c:2605`.
 const NAV_DIGITS: u8 = 12;
+
+/// Half a unit of the last printed digit: the print rounds half to even, so a quotient at
+/// or above 10^digits minus this prints as 10^digits.
+const HALF_UNIT: f64 = 0.5;
 
 /// Significant digits of an ionosphere value. C: `src/rinex.c:2621`.
 const ION_DIGITS: u8 = 4;
@@ -301,9 +305,10 @@ fn header_is_written(kind: NavFileKind, version: u16) -> bool {
 /// Writes number as `outnavf_n`: blank, sign, point, `digits` digits, `D`, exponent. C:
 /// `src/rinex.c:2596-2602`.
 ///
-/// Digits are `|value| / 10^(e-digits)` with 0 decimals (`%0*.0f`). When they round up to
-/// 10^digits the text takes the next exponent and the digits `1` then zeros (KD-NW4 of
-/// the module doc). Uses std `log10` and `powf` (exception in the module doc).
+/// Digits are `|value| / 10^(e-digits)` rounded to a whole number, half to even. When
+/// they round up to 10^digits the text takes the next exponent and the digits `1` then
+/// zeros (KD-NW4 of the module doc). Uses std `log10` and `powf` (exception in the module
+/// doc).
 fn nav_number(out: &mut impl Write, value: f64, digits: u8) -> core::fmt::Result {
     let size = value.abs();
     let exponent = if size < NAV_ZERO_BELOW {
@@ -315,7 +320,7 @@ fn nav_number(out: &mut impl Write, value: f64, digits: u8) -> core::fmt::Result
     let sign = if value < 0.0 { "-" } else { " " };
     let width = usize::from(digits);
     // The print rounds half to even: a tie at 10^digits - 0.5 gives 10^digits.
-    if scaled >= 10f64.powi(i32::from(digits)) - 0.5 {
+    if scaled >= 10f64.powi(i32::from(digits)) - HALF_UNIT {
         return write!(
             out,
             " {sign}.{:0<width$}{NAV_EXPONENT_LETTER}{:+03.0}",
@@ -820,7 +825,8 @@ mod tests {
     }
 
     // Digits that round up to 10^n take the next exponent (KD-NW4). Expected text by hand
-    // from the field definition: a mantissa of n digits from 0.1 up to below 1 times 10^e,
+    // from the field definition (RINEX 3.05, navigation data records D19.12 and header
+    // `IONOSPHERIC CORR` D12.4): a mantissa of n digits from 0.1 up to below 1 times 10^e,
     // so 10^e is `.1` and zeros with exponent e + 1. Ties round half to even.
     #[test]
     fn mantissa_that_rounds_up_takes_next_exponent() {
@@ -842,7 +848,7 @@ mod tests {
 
     // Every value near a power of ten gives a field of the fixed width, a first digit from
     // 1 to 9, and reads back within half a unit of the last digit (at most 5 parts in 10^n
-    // times 10 of the value, as the mantissa is 0.1 or more).
+    // of the value, as the mantissa is 0.1 or more).
     #[test]
     fn values_near_a_power_of_ten_keep_width_and_value() {
         let cases: [(u8, usize, f64, [f64; 8]); 2] = [
