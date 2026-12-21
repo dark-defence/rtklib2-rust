@@ -1,7 +1,7 @@
 //! NMEA 0183 text: the GGA sentence.
 //!
-//! The writer of the GGA sentence of RTKLIB-EX, with the arc minutes of the angles. Many
-//! NTRIP casters need a GGA sentence of the rover position, for example for virtual
+//! Writes the GGA sentence as RTKLIB-EX does, with the angles in degrees and arc minutes.
+//! Many NTRIP casters need a GGA sentence of the rover position, for example for virtual
 //! reference stations.
 //!
 //! The module uses only `core` and `alloc` items and reads no clock.
@@ -12,13 +12,13 @@
 //!   geoid model: the caller gives the separation in [`GgaFix::geoid_separation`], and
 //!   `None` means 0. The altitude of the sentence is `height - separation`, so with `None`
 //!   it is the ellipsoidal height and the separation field is `0.000`.
-//! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer. Here the
-//!   caller gives UTC as [`CalendarFields`] ([`GgaFix::utc`]). With `rtklib2-core` use
+//! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer. Here the caller
+//!   gives UTC as [`CalendarFields`] ([`GgaFix::utc`]). With `rtklib2-core` use
 //!   `Time::gps_to_utc` and `Time::to_calendar`.
 //! - KD-R37-3, unit of the arc seconds. C computes the unit of the last digit as a power
-//!   of 0.1; here it is the constant `1e-7`. The two values can differ in the
-//!   last bits of the `f64`. This can change a printed digit only when a value lies on a
-//!   rounding edge of the 7th decimal.
+//!   of 0.1; here it is the constant `1e-7`. The two values can differ in the last bits
+//!   of the `f64`. This can change a printed digit only when a value lies on a rounding
+//!   edge of the 7th decimal.
 //! - KD-R37-4, `None` for hdop and age. C has a fixed HDOP of 1.0 and prints 0 for the age
 //!   of a single solution. Here `hdop: None` prints 1.0 and `age: None` prints 0.0; a value
 //!   in the field prints that value.
@@ -55,6 +55,7 @@ const HOURS_PER_DAY: u64 = 24;
 
 /// A second fraction of this size or more goes to the next whole second. The time prints
 /// with 2 decimals, so a fraction of 0.995 or more would print as 60.00 seconds.
+/// RTKLIB-EX value.
 const SECOND_CARRY: f64 = 0.995;
 
 /// Margin of the carry test (s): 2^-47. C tests the fraction of its time type; the port
@@ -153,8 +154,9 @@ impl GgaFix {
 
 /// The GPS quality indicator of the sentence for a solution status.
 ///
-/// `Single` 1, `Dgps` 2, `Ppp` 3, `Fix` 4, `Float` 5. `Sbas` gives 0, and so does a status
-/// that this version does not know.
+/// The indicator of RTKLIB-EX: `Single` 1, `Dgps` 2, `Ppp` 3, `Fix` 4, `Float` 5. RTKLIB-EX
+/// has no indicator for `Sbas`, so `Sbas` gives 0, and so does a status that this version
+/// does not know.
 pub fn gga_quality(status: SolutionStatus) -> u8 {
     match status {
         SolutionStatus::Single => 1,
@@ -170,10 +172,10 @@ pub fn gga_quality(status: SolutionStatus) -> u8 {
 
 /// Splits a non-negative angle (deg) into whole degrees and arc minutes with 7 decimals.
 ///
-/// The arc seconds are rounded to 7 decimals of the arc minute. A rounding of the arc
-/// seconds to 60 goes to the minutes, and 60 minutes go to the degrees. The truncation to
-/// whole numbers is the floor of a non-negative value. Minutes that print as 60 with 7
-/// decimals go to the degree (known difference KD-R37-6).
+/// The arc seconds are rounded to 7 decimals (a unit of 1e-7 arc second). A rounding of the arc
+/// seconds to 60 goes to the minutes, and 60 minutes go to the degrees. The truncation to whole
+/// numbers is the floor of a non-negative value. Minutes that print as 60 with 7 decimals go to
+/// the degree (known difference KD-R37-6).
 fn degrees_minutes(angle: f64) -> (f64, f64) {
     let mut degrees = (angle as u64) as f64;
     let rest = (angle - degrees) * ARC_STEP;
@@ -279,6 +281,9 @@ pub fn gga_empty() -> String {
 
 #[cfg(test)]
 mod tests {
+    // Source of the expected values: the GGA writer of RTKLIB-EX (source, read), worked
+    // by hand, unless a test names another source. A test of a known difference names its
+    // label and takes its values from the rule of rtklib2.
     use super::*;
 
     fn fix(utc_second: f64) -> GgaFix {
@@ -306,10 +311,12 @@ mod tests {
         assert_eq!(gga_empty(), "$GPGGA,,,,,,,,,,,,,,*56\r\n");
     }
 
-    /// Made by hand: the second carries before the calendar time is made, and the time
-    /// prints as hour and minute with 2 digits and the second with 2 decimals. Source: by
-    /// hand; the rule agrees with RTKLIB-EX for these cases. The band of KD-R37-5 (a
-    /// fraction within 7.1e-15 s below 0.995) is not used here.
+    /// The second carries before the calendar time is made, and the time prints as hour
+    /// and minute with 2 digits and the second with 2 decimals. Source: by hand from the
+    /// carry rule and the time format of RTKLIB-EX. The case 59.995 has an `f64` fraction
+    /// about 2.6e-15 s below 0.995: it lies in the band of known difference KD-R37-5 of
+    /// the module documentation and carries by the margin. The other cases lie outside
+    /// the band and equal RTKLIB-EX.
     #[test]
     fn second_carry_rule() {
         let below = gga(&fix(59.994));
@@ -337,7 +344,9 @@ mod tests {
 
     /// Southern and western angles print as absolute values with the letters `S` and `W`.
     /// By hand: 35.5 deg is 35 deg 30 min, 139.25 deg is 139 deg 15 min. Check sum by the
-    /// XOR rule, written out here with an independent fold.
+    /// XOR rule, written out here with an independent fold. The separation field 0.000
+    /// is known difference KD-R37-1 of the module documentation (no geoid model, the
+    /// separation is 0); those values follow the rule of rtklib2.
     #[test]
     fn southern_and_western_values() {
         let mut south_west = fix(0.0);
@@ -434,8 +443,9 @@ mod tests {
 
     /// Altitude is height minus separation; the separation field is the separation;
     /// `hdop`, `age` and `station` print as set. Made by hand. The separation comes from
-    /// the caller, known difference KD-R37-1 of the module documentation; expected values
-    /// follow the rule of rtklib2.
+    /// the caller (known difference KD-R37-1) and `hdop` and `age` print as set (known
+    /// difference KD-R37-4) of the module documentation; expected values follow the rule
+    /// of rtklib2.
     #[test]
     fn optional_fields_print() {
         let mut full = fix(0.0);
@@ -451,7 +461,8 @@ mod tests {
         );
     }
 
-    /// The quality indicator for each solution status, made by hand.
+    /// The quality indicator for each solution status, as the rows of RTKLIB-EX; `Sbas`
+    /// has no row and gives 0.
     #[test]
     fn quality_rows_of_nmea_solq() {
         assert_eq!(gga_quality(SolutionStatus::Single), 1);

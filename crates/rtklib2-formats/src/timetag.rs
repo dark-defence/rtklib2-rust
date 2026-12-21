@@ -2,8 +2,8 @@
 
 //! Time-tag file (`<file>.tag`) of RTKLIB: header and records as bytes.
 //!
-//! RTKLIB-EX writes the header when the log file is opened and one record for each block.
-//! The converter reads only the start time.
+//! RTKLIB-EX writes the header when the log file is opened and one record for each block,
+//! and reads them again when it replays the log. The converter reads only the start time.
 //!
 //! File layout (all numbers little endian):
 //!
@@ -382,8 +382,9 @@ mod tests {
         assert!(decode_header(&[]).is_err());
     }
 
-    /// Source: the documented behaviour of this crate: [`decode_header`] gives an error
-    /// for a text that does not start with `TIMETAG RTKLIB`.
+    /// Known difference KD-T3 of the module documentation: RTKLIB-EX does not check the
+    /// whole text `TIMETAG RTKLIB`; this crate gives an error for a text that does not
+    /// start with it. Expected values follow the rule of rtklib2.
     #[test]
     fn wrong_text_is_error() {
         let mut bytes = c_header_bytes();

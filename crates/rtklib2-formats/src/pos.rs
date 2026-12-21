@@ -28,31 +28,32 @@
 //!
 //! # Values that C prints differently
 //!
-//! - A value that is NaN: the writer prints `NaN`; C prints it in lower case
-//!   (`nan`, or `-nan` on some systems). A standard deviation on the diagonal is never
-//!   NaN: it is 0.0 for a NaN. The three signed roots and the other values can be NaN.
+//! - A value that is NaN: the writer prints `NaN`; C prints it in lower case (`nan`,
+//!   or `-nan` on some systems). A standard deviation on the diagonal is never NaN: it
+//!   is 0.0 for a NaN. The three signed roots and the other values can be NaN.
 //! - A value that is infinite: both print `inf` or `-inf`.
 //! - A value that is wider than its column: both print all digits and the line gets
 //!   longer; nothing is cut and no value is clamped. C writes into a buffer of 32768
 //!   bytes and the writer builds a `String`, so the writer has no limit of the line
 //!   length.
 //! - A time before the GPS start: the writer prints the week of [`Time::to_gps_week`],
-//!   which uses floor division (a negative week and a time of week in `0..604800`,
-//!   known difference K4). C divides toward zero: for a time less than one week before
-//!   the GPS start it prints week 0 with a negative time of week (the whole seconds
-//!   are negative and the fraction of the second, below 1, is added after them, so the sum
-//!   stays below 0), for an earlier time a negative week with a time of week from
-//!   -604800 (not included) to below 1.
+//!   which uses floor division (a negative week and a time of week in `0..604800`, known
+//!   difference K4). C divides toward zero: for a time less than one week before the GPS
+//!   start it prints week 0 with a negative time of week (the whole seconds are negative
+//!   and the fraction of the second, below 1, is added after them, so the sum stays below
+//!   0), for an earlier time a negative week with a time of week from -604800 (not
+//!   included) to below 1.
 //! - A time whose week does not fit `i32` (known difference K12): [`Time::to_gps_week`]
 //!   stops the week at `i32::MIN` or `i32::MAX`, and the time of week still comes from
-//!   the whole number of seconds, so the pair is not a valid week and time of week.
-//!   The writer prints these two numbers. C casts the week to a 32-bit integer,
-//!   which is implementation-defined for such a value (C11 6.3.1.3 paragraph 3).
+//!   the whole number of seconds, so the pair is not a valid week and time of week. The
+//!   writer prints these two numbers. C casts the week to a 32-bit integer, which is
+//!   implementation-defined for such a value (C11 6.3.1.3 paragraph 3).
 //! - An empty program text (known difference K12): the writer prints it as it is, the
 //!   line `% program   : `. C prints `RTKLIB ver.<version> <patch level>` then;
 //!   `rnx2rtkp` always sets the text, so this case does not occur in C runs.
-//! - The week rollover (see below) at the largest `i32` week prints the week as a
-//!   number one above it; C overflows a 32-bit integer there, which is undefined.
+//! - The week rollover (see below) at the largest `i32` week (known difference K12)
+//!   prints the week as a number one above it; C overflows a 32-bit integer there, which
+//!   is undefined.
 //! - The date and time text of the lines `obs start` and `obs end`: where C prints
 //!   second `60.0`, the writer prints second `00.0` of the next minute. Known
 //!   difference KD-TX1 of [`Time::to_calendar_for_text`].
@@ -208,6 +209,7 @@ const HEIGHT_DECIMALS: usize = 4;
 const COUNT_WIDTH: usize = 3;
 
 /// Width and decimals of a standard deviation.
+/// RTKLIB-EX value.
 const DEVIATION_WIDTH: usize = 8;
 const DEVIATION_DECIMALS: usize = 4;
 
@@ -537,7 +539,7 @@ mod tests {
     /// Source: RTKLIB-EX source, read: a time of week less than 0.0005 s below the
     /// week end gives week + 1 and time of week 0. The time of week 604799.9996 is
     /// 0.0004 s below the end of the week (below 0.0005); the time of week 604799.9994
-    /// is 0.0006 s below, so it stays: `%10.3f` gives 604799.999.
+    /// is 0.0006 s below, so it stays: printed with 3 decimals it gives 604799.999.
     #[test]
     fn the_week_rolls_over_when_the_time_rounds_to_the_next_week() {
         let mut solution = equator_solution(DISTINCT);
@@ -617,11 +619,11 @@ mod tests {
         assert!(text.ends_with("\r\n"));
     }
 
-    /// Worked by hand: week 1316 starts 2005-03-27, so its end is 2005-04-03 00:00:00.
-    /// A time of week of 604799.96 prints 604800.0 with 1 decimal, so it is
-    /// week 1317 and 0.0; 604799.94 prints 604799.9, no carry. Known difference KD-PS1
-    /// of the module documentation: RTKLIB-EX prints 604800.0 with the old week; expected
-    /// values follow the rule of rtklib2.
+    /// Worked by hand: week 1316 starts 2005-03-27, so its end is 2005-04-03 00:00:00. A
+    /// time of week of 604799.96 prints 604800.0 with 1 decimal, so it is week 1317 and
+    /// 0.0; 604799.94 prints 604799.9, no carry. Known difference KD-PS1 of the module
+    /// documentation: RTKLIB-EX prints 604800.0 with the old week; expected values follow
+    /// the rule of rtklib2.
     #[test]
     fn header_time_of_week_at_the_week_end_goes_to_the_next_week() {
         let mut head = header();
