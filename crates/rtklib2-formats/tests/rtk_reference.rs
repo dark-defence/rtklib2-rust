@@ -1858,11 +1858,12 @@ fn nodyn_after_epoch_0(run: &RtkRun) -> Rtk {
     rtk
 }
 
-/// Property, with no C result (C goes on with the value): a call that the engine refuses
-/// leaves it as a run without that call. `first` has solved epoch 0; `refused` gets the
-/// epochs `rover` and `base` in place of epoch 1, `skipped` does not get epoch 1. Both then
-/// solve an epoch without records (which changes no state but clears the lists and events)
-/// and epoch 2: results, events and the `Debug` text of the engines are equal.
+/// Property of known difference D20 of `rtklib2_core::rtk`, with no C result (C goes on
+/// with the value): a call that the engine refuses leaves it as a run without that call.
+/// `first` has solved epoch 0; `refused` gets the epochs `rover` and `base` in place of
+/// epoch 1, `skipped` does not get epoch 1. Both then solve an epoch without records
+/// (which changes no state but clears the lists and events) and epoch 2: results, events
+/// and the `Debug` text of the engines are equal.
 fn assert_refused_call_changes_nothing(
     run: &RtkRun,
     first: &Rtk,
@@ -2185,7 +2186,8 @@ fn rtk_a_constraint_row_does_not_count_as_a_double_difference() {
             Some(&RtkEvent::TooFewDoubleDifferences { count: 3 })
         );
         assert_eq!(rtk.double_differences().len(), 3);
-        // 1 row with the constraint (C counts it, the port does not), 0 without
+        // Known difference KD-RK12 of `rtklib2_core::rtk`: 1 row with the constraint (C
+        // counts it, the port does not), 0 without
         assert_eq!(rtk.baseline_residuals().len(), rows);
     }
 }

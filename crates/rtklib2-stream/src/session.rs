@@ -100,7 +100,6 @@
 //!   only when the status is not "none", and a null solution at most once a second when
 //!   there is none.
 //! * LD7 The session does not set the computer clock.
-//! * LD8 (removed) The session sorts the satellites as C does.
 //! * LD9 An epoch uses only the navigation data of the frames before it. C decodes all
 //!   bytes of one read first and then solves the epochs of that read, so it also uses
 //!   navigation data that came after the epoch in the same read.
@@ -108,8 +107,9 @@
 //! Same as the real-time server of RTKLIB-EX, different from `rnx2rtkp`: the inputs
 //! are not rounded.
 //!
-//! An earlier epoch (a receiver reset) is solved when its requested states need no lost
-//! record. Otherwise the session stops. C has no time check.
+//! Known difference LD3: an earlier epoch (a receiver reset) is solved when its requested
+//! states need no lost record. Otherwise the session stops. C has no time check of an
+//! epoch.
 //!
 //! # Example
 //!

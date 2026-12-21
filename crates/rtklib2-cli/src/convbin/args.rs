@@ -212,7 +212,8 @@ pub(crate) fn real(name: &str, text: &str) -> Result<f64, OptionError> {
 }
 
 /// The integer at the start of `text`: blanks, a sign and digits; the rest of the
-/// text is ignored. A number that does not fit an `i32` has no defined result in
+/// text is ignored. Known difference KD-CB1 of the module documentation of
+/// `convbin/mod.rs`: a number that does not fit an `i32` has no defined result in
 /// RTKLIB-EX and is not a number here.
 fn c_int(text: &str) -> Option<i32> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
@@ -370,8 +371,9 @@ const RINEX_EXTENSIONS: [&str; 3] = [".obs", ".rnx", ".nav"];
 /// The format of the file `path` by the text from its last `.`.
 ///
 /// A RINEX extension of four characters (`.08o`, `.08N`) tests the last character.
-/// RTKLIB-EX reads past the end of a shorter text, so there is no result to follow;
-/// such a text gives no format.
+/// Known difference KD-CB8 of the module documentation of `convbin/mod.rs`: for an
+/// extension of one or two bytes RTKLIB-EX reads past the end of the text, so there
+/// is no result to follow; such a text gives no format here.
 pub(crate) fn format_of_path(path: &str) -> Result<Format, FormatError> {
     let Some(dot) = path.rfind('.') else {
         return Err(FormatError::Unknown);

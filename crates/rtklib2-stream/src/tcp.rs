@@ -7,7 +7,9 @@
 //! # Known differences from C
 //!
 //! - KD-TC1: no `SO_RCVBUF` and no `SO_SNDBUF`. RTKLIB-EX sets both to the buffer
-//!   size; std has no setter. The system sizes stay.
+//!   size; std has no setter. The system sizes stay. A failed `TCP_NODELAY` gives no
+//!   message here and the socket stays; RTKLIB-EX writes a message and keeps the socket
+//!   too.
 //! - KD-TC2: `TcpClientStream` connects with a wait of at most the timeout
 //!   (`TcpStream::connect_timeout`), in the worker thread of the stream. RTKLIB-EX
 //!   connects without wait and shows `connecting...`. The name lookup has no time
@@ -31,11 +33,15 @@
 //! - KD-TC7: a failed `accept` that is not "no client waiting": from then on `read`
 //!   and `write` give `Err`, the state is [`StreamState::Error`] and `message()` is
 //!   `accept error (<error text>)`. RTKLIB-EX closes the listener, sets the state 0 and
-//!   the message `accept error (<n>)`, and reads and writes nothing more.
+//!   the message `accept error (<n>)`, and reads and writes nothing more. The NTRIP
+//!   caster stream has the same rule for its state and message and gives `Err` also for
+//!   the clients that were connected before; RTKLIB-EX keeps reading and writing those
+//!   clients (read, not run).
 //! - KD-TC8: the state of `TcpClientStream` is [`StreamState::Waiting`] from a
-//!   disconnect or a failed name lookup until it is connected. RTKLIB-EX has 0 after a
-//!   disconnect until the next call makes a socket, and keeps 0 while the name lookup
-//!   fails.
+//!   disconnect or a failed name lookup until it is connected, and right after the
+//!   open and after a failed connect. RTKLIB-EX has 0 after a disconnect until the next
+//!   call makes a socket, and keeps 0 while the name lookup fails, right after the open
+//!   and after a failed connect.
 //! - KD-TC9: `TcpClientStream` looks the host name up right before each connect try,
 //!   and after a disconnect or a failed lookup that try waits the reconnect interval.
 //!   RTKLIB-EX looks the name up each time it makes a socket: at the first call after a
@@ -46,6 +52,17 @@
 //!   that works (read from the code, not checked by a run). The bytes are the same. A
 //!   lookup at each call would ask the name server up to 100 times a second (one call
 //!   each poll time of 10 ms).
+//! - KD-TC10: a write that a signal interrupts is tried again. This holds for the
+//!   writes of [`TcpServerStream`], [`TcpClientStream`] (also under the NTRIP client
+//!   and server streams) and the NTRIP caster stream, and for
+//!   `NtripClient::write_all`. RTKLIB-EX does not try again: its readiness check or
+//!   send that a signal interrupts gives -1, and it then closes that client of a TCP
+//!   server or of an NTRIP caster, or disconnects a TCP client (its NTRIP client and
+//!   server too). A client of [`TcpServerStream`] whose socket takes 0 bytes of a
+//!   block gets `WriteZero` and is closed; the other clients go on. RTKLIB-EX keeps a
+//!   client of a TCP server whose send gives 0 bytes. `TcpClientStream` keeps the
+//!   connection after 0 bytes, as RTKLIB-EX does. The NTRIP server stream closes a
+//!   write that is not complete (KD-NS3 of `rtklib2_stream::ntrip`).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -822,7 +839,9 @@ impl TcpClientStream {
         let connected = deadline_after(self.connect_timeout)
             .and_then(|deadline| connect_first(&addresses, deadline))
             .and_then(|socket| {
-                // RTKLIB-EX only writes a message for a failed option.
+                // Known difference KD-TC1 of the module documentation: a failed
+                // `TCP_NODELAY` gives no message here; RTKLIB-EX writes one and keeps
+                // the socket.
                 let _ = set_socket_options(&socket);
                 socket.set_read_timeout(Some(POLL_TIME))?;
                 Ok(socket)

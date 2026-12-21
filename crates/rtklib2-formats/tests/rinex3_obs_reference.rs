@@ -787,8 +787,9 @@ fn a_field_after_the_end_of_a_short_line_is_blank() {
 // Source: the RTKLIB-EX source (read): the LLI of a field is its digit with only the low
 // two bits kept, and a field with the value 0.0 and that LLI 0 is skipped. A field with
 // a blank value and an LLI digit whose low two bits are 0 (4) is empty; digits 1, 3 and
-// 5 are not. The reader stores the whole digit (the rule of `SignalObs::lli`: a file
-// reader gives the digit of the file; RTKLIB-EX keeps only the low two bits).
+// 5 are not. The reader stores the whole digit (known difference K20 of
+// `rtklib2_formats::rinex::read_obs`: a file reader gives the digit of the file;
+// RTKLIB-EX keeps only the low two bits).
 #[test]
 fn lli_low_two_bits_decide_whether_a_field_is_empty() {
     let types = [('G', &["L1C", "L2W"][..])];
@@ -832,7 +833,8 @@ fn lli_low_two_bits_decide_whether_a_field_is_empty() {
 
 // Source: the RTKLIB-EX source (read): a record with the same satellite and time as the
 // last kept one is dropped. Which one RTKLIB-EX keeps is not defined (its sort is not
-// stable); the reader keeps the first of the file. The two G05 records differ in the
+// stable); the reader keeps the first of the file (known difference K19 of
+// `rtklib2_formats::rinex::read_obs`). The two G05 records differ in the
 // value, and a record of another satellite stands between them.
 #[test]
 fn two_records_of_one_satellite_in_an_epoch_keep_the_first() {
@@ -1415,7 +1417,7 @@ fn epoch_lines_that_do_not_parse_give_record_errors() {
 // line number (K7); a blank or zero count gives an empty list (RTKLIB-EX reads no name
 // then). A system letter that is not one of G, R, E, J, S, C and I ignores the line. A
 // file with no type list at all gives a header error here, where RTKLIB-EX reads on and
-// finds no data.
+// finds no data: known difference K7 of `rtklib2_formats::rinex::read_obs`.
 #[test]
 fn system_types_lines_that_are_not_usual() {
     let version = version_line("3.04", 'M');
@@ -1520,9 +1522,10 @@ fn every_byte_value_in_every_column_of_a_rinex_3_line_never_panics() {
     }
 }
 
-// A huge count of types ends the file inside the header, which is an error here; a huge
-// count of records drops the incomplete last epoch, as RTKLIB-EX does. Both cases are the
-// rule of rtklib2 that a count never makes the reader hang or panic.
+// A huge count of types ends the file inside the header, which is an error here (known
+// difference K7 of `rtklib2_formats::rinex::read_obs`); a huge count of records drops
+// the incomplete last epoch, as RTKLIB-EX does. Both cases are the rule of rtklib2 that
+// a count never makes the reader hang or panic.
 #[test]
 fn counts_that_are_huge_in_a_rinex_3_file_do_not_hang_or_panic() {
     let version = version_line("3.04", 'M');

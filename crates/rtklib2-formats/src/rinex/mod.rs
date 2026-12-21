@@ -151,7 +151,8 @@ pub(crate) fn parse_number(field: &[u8]) -> Result<Option<f64>, BadNumber> {
 /// The numbers are separated by blanks. A year below 100 gets 2000 when it is below 80
 /// and 1900 otherwise. The text after the sixth number is not read. The error is a
 /// reason text for a `Header` or `Record` error. Known difference K7: RTKLIB-EX reads a
-/// prefix of a token and gives the time 0 for a month or a year out of range.
+/// prefix of a token. Known difference K18 of `rtklib2_core::time`: RTKLIB-EX gives the
+/// time 0 for a month or a year out of range.
 pub(crate) fn parse_time(field: &[u8]) -> Result<Time, &'static str> {
     let mut values = [0.0; CALENDAR_FIELDS];
     let mut tokens = field.split(|&b| is_space(b)).filter(|t| !t.is_empty());
@@ -211,7 +212,9 @@ pub(crate) fn parse_satellite(id: &[u8]) -> Option<Satellite> {
 /// does not parse is [`Error::Header`]; a version outside 2.00 to `last`, and a version
 /// above [`LAST_VERSION`] and below [`FIRST_VERSION_3`] (the gap, D9), is
 /// [`Error::UnsupportedVersion`]. RTKLIB-EX has no such limits: it reads any number and
-/// keeps going with the layout that the version selects.
+/// keeps going with the layout that the version selects. For a version below 2.00
+/// (RINEX 1) that is the RINEX 2 layout: such a file is refused here (known difference
+/// D9); no claim is made on real files of that age.
 pub(crate) fn parse_version_line_up_to(
     line: &Line,
     file_type: u8,

@@ -209,14 +209,14 @@ fn events_equal_the_oracle_for_every_piece_size() {
 /// The time that the SFRBX decoder gets. Early messages (before the first epoch) are
 /// decoded with the time of the first epoch, later ones with the time of the last epoch.
 /// The log: an ephemeris of G05 (IODE 49), an epoch of week 2000, an epoch of week 3100,
-/// an ephemeris of G05 (IODE 50). The week bits of the ephemeris are 976. Expected weeks
-/// come from the week rule of C, `week + (w - week + 1) / 1024 * 1024`, with the epoch
-/// time in place of the computer clock (`full_week` in `src/navmsg/gps_lnav.rs`). By
-/// hand, as in the doc of `decode_ubx_log_decodes_gps_subframes_before_the_first_epoch`
-/// (`convbin_rules.rs`): 976 with w = 2000 gives 976 + (2000 - 976 + 1) / 1024 * 1024 =
-/// 2000; 976 with w = 3100 gives 976 + (3100 - 976 + 1) / 1024 * 1024 = 3024. So the
-/// early message gives 2000 (the time of the first epoch, not 3024 of the last) and the
-/// later one 3024.
+/// an ephemeris of G05 (IODE 50). The week bits of the ephemeris are 976. Known
+/// difference KQ3 of `rtklib2_formats::navmsg::gps_lnav`: expected weeks come from the
+/// week rule of C, `week + (w - week + 1) / 1024 * 1024`, with the epoch time in place of
+/// the computer clock (`full_week` in `src/navmsg/gps_lnav.rs`). By hand, as in the doc
+/// of `decode_ubx_log_decodes_gps_subframes_before_the_first_epoch` (`convbin_rules.rs`):
+/// 976 with w = 2000 gives 976 + (2000 - 976 + 1) / 1024 * 1024 = 2000; 976 with w = 3100
+/// gives 976 + (3100 - 976 + 1) / 1024 * 1024 = 3024. So the early message gives 2000
+/// (the time of the first epoch, not 3024 of the last) and the later one 3024.
 ///
 /// Known difference KD-UD1 of `rtklib2_formats::ubx::decoder`: an early message waits for
 /// the first time and is decoded with it; RTKLIB-EX decodes it at once with the time of

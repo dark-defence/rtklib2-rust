@@ -46,10 +46,10 @@ use crate::rtcm3::StationInfo;
 /// (RTKLIB-EX value).
 const SYSTEMS_GRS: [System; 3] = [System::Gps, System::Glonass, System::Sbas];
 
-/// The rows of the rule of RTKLIB-EX (RTKLIB-EX value) that limits the systems by the
-/// version: the last version of the row and the systems that the row adds to
-/// [`SYSTEMS_GRS`]. The first row with a last version at or above the version holds. A
-/// version above the last row keeps every system.
+/// The RTKLIB-EX value that limits the systems by the version, in rows: the last version
+/// of the row and the systems that the row adds to [`SYSTEMS_GRS`]. The first row with a
+/// last version at or above the version holds. A version above the last row keeps every
+/// system.
 const SYSTEMS_BY_VERSION: [(u16, &[System]); 6] = [
     (210, &[]),
     (211, &[System::Galileo]),

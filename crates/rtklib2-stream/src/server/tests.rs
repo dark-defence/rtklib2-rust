@@ -1771,6 +1771,9 @@ fn bytes_that_a_stream_does_not_take_are_dropped() {
     }
 }
 
+// Known difference KD-S7 of `crate::stream`: after `Err` the worker makes no more
+// calls to the stream (a test stream stands for a failed serial port); RTKLIB-EX
+// uses the serial device again in each cycle.
 #[test]
 fn failed_stream_is_not_called_again() {
     let (input, input_probe) = test_stream();

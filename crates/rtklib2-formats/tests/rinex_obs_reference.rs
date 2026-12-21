@@ -236,9 +236,8 @@ fn expect_header_error(text: &str, expected_line: usize) {
 
 // Known difference D9 of `rtklib2_formats::rinex::read_obs`: this reader reads the
 // versions 2.00 to 2.99 and 3.00 to 3.05, so the first unsupported version is 3.06;
-// RTKLIB-EX has no such limit. Version 1.00 gives the error too, a rule of rtklib2
-// (RTKLIB-EX reads any version). No C value exists; expected values follow the rule of
-// rtklib2.
+// RTKLIB-EX has no such limit. Version 1.00 gives the error too; RTKLIB-EX reads it with
+// the RINEX 2 layout. No C value exists; expected values follow the rule of rtklib2.
 #[test]
 fn version_3_gives_unsupported_version() {
     let text = [
@@ -280,9 +279,9 @@ fn other_file_type_gives_wrong_file_type() {
 
 // Source: the rule that no `END OF HEADER` gives `Header`; a missing
 // `# / TYPES OF OBSERV` or `RINEX VERSION / TYPE` gives `Header`. The line numbers are
-// the lines of the texts built here. A count that is not a number is known difference
-// K7 of `rtklib2_formats::rinex::read_obs`; a count of 0 or below gives an error too, a
-// rule of rtklib2 (RTKLIB-EX reads no type then).
+// the lines of the texts built here. Known difference K7 of
+// `rtklib2_formats::rinex::read_obs`: a count that is not a number, a count of 0 or
+// below and a missing type list give an error (RTKLIB-EX reads on with no type).
 #[test]
 fn header_that_is_not_complete_gives_header_errors() {
     let version = header(
@@ -304,7 +303,7 @@ fn header_that_is_not_complete_gives_header_errors() {
         let bad = header(&format!("{count}    L1"), "# / TYPES OF OBSERV");
         expect_header_error(&[version.clone(), bad, end.clone()].concat(), 2);
     }
-    // The version does not parse.
+    // The version does not parse (K7: RTKLIB-EX reads the version 0.0).
     let bad_version = header(
         "     x.10           OBSERVATION DATA    G (GPS)",
         "RINEX VERSION / TYPE",
@@ -365,7 +364,7 @@ fn k7_fields_that_do_not_parse_give_record_errors() {
     // Header lines 1 to 4; the epoch line is line 5, the data line is line 6.
     let data = DATA;
 
-    // A letter in the value (RTKLIB-EX reads the prefix of "5592b622.160" and gives
+    // A letter in the value (K7: RTKLIB-EX reads the prefix of "5592b622.160" and gives
     // 5592.0).
     let line = data.replacen("55923622.160", "5592b622.160", 1);
     expect_record_error(
@@ -379,7 +378,7 @@ fn k7_fields_that_do_not_parse_give_record_errors() {
         &ok_epoch(&format!("{}  0  1G 3\n{line}\n", epoch_time("0.0000000"))),
         6,
     );
-    // A letter in the count (RTKLIB-EX gives 0.0 and the line is skipped).
+    // A letter in the count (K7: RTKLIB-EX gives 0.0 and the line is skipped).
     expect_record_error(
         &ok_epoch(&format!("{}  0  x\n", epoch_time("0.0000000"))),
         5,
@@ -389,8 +388,9 @@ fn k7_fields_that_do_not_parse_give_record_errors() {
         &ok_epoch(&format!("{}  x  1G 3\n{data}\n", epoch_time("0.0000000"))),
         5,
     );
-    // A time that does not parse (RTKLIB-EX skips the line) and a month 13 (RTKLIB-EX:
-    // time 0).
+    // A time that does not parse (known difference K7 of
+    // `rtklib2_formats::rinex::read_obs`: RTKLIB-EX skips the line) and a month 13 (known
+    // difference K18 of `rtklib2_core::time`: RTKLIB-EX gives time 0).
     expect_record_error(
         &ok_epoch(&format!(" 05  4  x  0  0  0.0000000  0  1G 3\n{data}\n")),
         5,
@@ -513,7 +513,7 @@ fn satellite_id_forms_and_unknown_ids() {
 #[test]
 fn blank_and_short_data_lines_have_no_signals() {
     // A short line is blank (every missing column is blank); the satellite record
-    // stays (the stored trace counts it in the satellite count of its epoch).
+    // stays (RTKLIB-EX keeps it too and counts it in the satellite count of the epoch).
     let text = format!(
         "{}{}  0  2G 3G 7\n\n{}\n",
         standard_header(),

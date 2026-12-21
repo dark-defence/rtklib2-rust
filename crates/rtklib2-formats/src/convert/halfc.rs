@@ -396,8 +396,9 @@ mod tests {
     fn a_signal_without_phase_keeps_no_phase() {
         let added = resolved(5, LLI_HALFA);
         // Known difference KD-CW4 (module doc of `crate::convert::write`): C adds 0.5 to
-        // a phase of 0.0 here, so the phase assert differs from C; the bit is cleared as
-        // in C. Expected values follow the rule of this crate.
+        // a phase of 0.0 here, so the assert of the phase and LLI pair differs from C in
+        // the phase; the bit is cleared as in C. Expected values follow the rule of this
+        // crate.
         assert_eq!(corrected(&added, 102.0, None, LLI_HALFC), (None, 0));
     }
 

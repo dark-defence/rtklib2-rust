@@ -183,7 +183,10 @@ pub struct ConvertOptions {
     /// End time in GPST. `None` keeps all up to the end of the input.
     pub end: Option<Time>,
     /// RTCM 3 reference time in GPST (`-tr`). It does not screen epochs. The library uses
-    /// this, then `start`, then `end`; no file metadata or clock.
+    /// this, then `start`, then `end`; no file metadata or clock. With none of them the
+    /// library gives an error: known difference KD-RC5 of
+    /// `rtklib2_formats::rtcm3::Rtcm3Decoder`, where RTKLIB-EX takes the clock of the
+    /// computer for a message that needs the time.
     pub rtcm_time: Option<Time>,
     /// Interval of the epochs to write (s); `None` or 0 keeps all.
     pub interval: Option<f64>,
@@ -282,9 +285,9 @@ const CONTINUATION_INDENT: usize = 2;
 /// * The list holds at most 100 comments. When the text needs a place beyond that, the
 ///   function returns `false` and the rest of the text is lost.
 ///
-/// RTKLIB-EX uses the text as a format string, and its `-hc` option passes the comment
-/// text so: a `%` other than `%%` has no defined result there, and `%%` writes one `%`.
-/// Here the text is taken as it is.
+/// Known difference KD-CB1 of the program `rtklib2 convbin`: RTKLIB-EX uses the text of
+/// its `-hc` option as a format string, so a `%` other than `%%` has no defined result
+/// there, and `%%` writes one `%`. Here the text is taken as it is.
 ///
 /// KD-CS3: a cut that would split a character moves back to the start of that character,
 /// so the line is shorter than C writes it (C cuts the bytes, which a `String` cannot

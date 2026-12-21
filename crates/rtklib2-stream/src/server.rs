@@ -150,8 +150,8 @@
 //!   block is requeued after its write.
 //! - KD-SV4: at the stop, worker-owned stop commands run first. The input may take
 //!   ordinary live-input reads during output-command completion and one poll after its
-//!   own stop commands. A live input that opts in to serial stop reads and completes
-//!   a stop batch successfully with wire bytes takes its final reads after output stop
+//!   own stop commands. A live input that opts in to serial stop reads and completes a
+//!   stop batch successfully with wire bytes takes its final reads after output stop
 //!   batches. These reads end at the first no-data result or after one existing 10 ms
 //!   poll budget, clipped to the original stop deadline. Positive reads do not renew
 //!   the budget; a read already in flight may take one more short poll. File/stdin
@@ -175,14 +175,17 @@
 //!   than 3 s; a file and standard output have no limit. Outside command phase, a
 //!   block read after stop is not written: raw routes add its length to `dropped`,
 //!   conversion routes to `discarded_input_bytes`. No output is read back after stop.
-//!   RTKLIB-EX writes each block to every output and to the log before reading the next
-//!   one, so no block waits at its stop. RTKLIB-EX writes no input block that it reads
-//!   after stop, but still reads back from each output and writes those bytes at once
-//!   (its stop check does not cover that part). RTKLIB-EX waits for its one thread with
-//!   no limit; on Windows it waits at most 10 s and goes on. An in-flight UDP write
-//!   keeps its original packet deadline. A queued block started before write-out expiry
-//!   may use its full packet budget and end after that expiry; a block already expired
-//!   gets no UDP write (KD-UDP3 of [`crate::udp`]).
+//!   RTKLIB-EX writes each block to every output and to the log before reading the
+//!   next one, so no block waits at its stop. RTKLIB-EX writes no input block that it
+//!   reads after stop, but still reads back from each output and writes those bytes at
+//!   once (its stop check does not cover that part). RTKLIB-EX sends the stop commands
+//!   while its thread still runs, so the thread may send one more periodic GGA request
+//!   after a stop command; here none follows the stop commands (read, not run).
+//!   RTKLIB-EX waits for its one thread with no limit; on Windows it waits at most 10
+//!   s and goes on. An in-flight UDP write keeps its original packet deadline. A
+//!   queued block started before write-out expiry may use its full packet budget and
+//!   end after that expiry; a block already expired gets no UDP write (KD-UDP3 of
+//!   [`crate::udp`]).
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. RTKLIB-EX keeps them in
 //!   32-bit unsigned integers and gives them as signed 32-bit numbers.
 //! - KD-SV6: a cycle under 1 ms is raised to 1 ms, so that no thread turns without a

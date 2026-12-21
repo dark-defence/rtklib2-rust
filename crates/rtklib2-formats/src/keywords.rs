@@ -1,7 +1,7 @@
 //! Keywords in file paths: date, time, rover and base station names.
 //!
-//! The stream server (file swap) and the converter (output names) use it. Only `core`
-//! and `alloc`: no clock, no file access.
+//! The stream server (file swap) and the converter (output names) use this module. It
+//! needs only `core` and `alloc`: no clock, no file access.
 //!
 //! Keywords. Time is GPS time.
 //!
@@ -295,7 +295,7 @@ mod tests {
 
     // Expected strings come from the upstream test `t_misc.c` (`utest2`, `utest3`) or
     // are worked out by hand from the RTKLIB-EX source (read). None comes from this
-    // code. A test of a known difference says so and follows the rule of this crate.
+    // code. A test of a known difference says so and follows the rule of the library.
 
     fn time(ep: [f64; 6]) -> Time {
         Time::from_calendar(CalendarFields::from_raw(ep)).expect("valid calendar time")
@@ -526,7 +526,7 @@ mod tests {
         // Known difference KD-KW3 (module doc): fraction 1.0 at 23:59:59 is calendar
         // second 60.0 (the precondition assert, as C); C prints "60" for `%S`, so the
         // assert of the text `20110101000000_001_16166` differs from C. Expected: by hand,
-        // by the rule of this crate. Fraction 0.5 keeps 59, as C. The assert of `16160`
+        // by the rule of this library. Fraction 0.5 keeps 59, as C. The assert of `16160`
         // differs from C too (see the week end below).
         //
         // Week end: 2010-12-25 23:59:59 plus 1.0 is 2010-12-26, day 0 of GPS week 1616.
@@ -637,8 +637,8 @@ mod tests {
     }
 
     /// Known difference KD-KW2 (module doc): a time keyword and no time is an error here;
-    /// C gives the status -1. The `has_time_keyword` asserts follow the rule of this
-    /// crate.
+    /// C gives the status -1. The `has_time_keyword` asserts have no result of RTKLIB-EX:
+    /// C has no such function.
     #[test]
     fn time_keyword_without_time_is_error() {
         // a time keyword and no time: an error

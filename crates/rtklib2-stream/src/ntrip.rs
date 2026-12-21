@@ -75,7 +75,9 @@
 //! - KD-NC8: after a good answer, the state of either automatic NTRIP stream is
 //!   [`StreamState::Waiting`] as soon as its TCP connection is lost. RTKLIB-EX gives
 //!   the NTRIP state 2 (connect) until the next read or write call, where it sets it
-//!   to 0. Only the state differs, until that call.
+//!   to 0. Only the state differs, until that call. Also right after the open of either
+//!   automatic NTRIP stream and of the caster stream the state is
+//!   [`StreamState::Waiting`]; RTKLIB-EX has the state 0 until its first call.
 //! - KD-NC9: an answer of 32767 bytes with no status ([`Refusal::TooLong`], KD-N1 of
 //!   [`rtklib2_formats::ntrip`]) gives [`NtripClientStream`] the RTKLIB-EX text
 //!   `response overflow`; the stream drops the answer bytes and connects again after

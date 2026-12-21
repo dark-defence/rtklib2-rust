@@ -738,16 +738,17 @@ fn decode_ubx_log_keeps_the_epochs_in_log_order() {
 /// the time of the first epoch for them, not the time of a later epoch, and not drop
 /// them.
 ///
-/// Note 2: RTKLIB-EX sets the week of an ephemeris with the clock of the computer, and
-/// the Rust decoder uses the time of the epoch. The same formula, week + (w - week + 1) /
-/// 1024 * 1024 with integer division, gives the full week; the two agree only when the
-/// clock and the epoch are in the same window of 1024 weeks (section 10 of
-/// `testdata/reference/commands.txt`, "GPS week", gives the window). Without a clock
-/// the test asserts what the formula gives for the time of the epoch: the week bits 976
-/// with `w` = 2000 give 976 + (2000 - 976 + 1) / 1024 * 1024 = 976 + 1024 = 2000, and with
-/// `w` = 3100 they give 976 + (3100 - 976 + 1) / 1024 * 1024 = 976 + 2048 = 3024. So the
-/// first group of frames (before the first epoch, week 2000) must give week 2000, and the
-/// second group (after the epoch of week 3100) week 3024.
+/// Note 2: known difference KQ3 of `rtklib2_formats::navmsg::gps_lnav`: RTKLIB-EX sets
+/// the week of an ephemeris with the clock of the computer, and the Rust decoder uses the
+/// time of the epoch. The same formula, week + (w - week + 1) / 1024 * 1024 with integer
+/// division, gives the full week; the two agree only when the clock and the epoch are in
+/// the same window of 1024 weeks (section 10 of `testdata/reference/commands.txt`, "GPS
+/// week", gives the window). Without a clock the test asserts what the formula gives for
+/// the time of the epoch: the week bits 976 with `w` = 2000 give 976 + (2000 - 976 + 1) /
+/// 1024 * 1024 = 976 + 1024 = 2000, and with `w` = 3100 they give 976 + (3100 - 976 + 1)
+/// / 1024 * 1024 = 976 + 2048 = 3024. So the first group of frames (before the first
+/// epoch, week 2000) must give week 2000, and the second group (after the epoch of week
+/// 3100) week 3024.
 ///
 /// The events: group 1 has IODE 49 and IODC 0x131 (305: the high bits 1, low byte 49)
 /// for G05 and an ionosphere page; group 2 has IODE 50 and IODC 50. `ttr` is the time of

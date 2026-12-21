@@ -2,7 +2,7 @@
 
 //! Converter input: one reader and decoder over ordered sources.
 //!
-//! This is the stream file of the converter for UBX and RTCM 3. The decoder and the frame
+//! This is the input of the converter for UBX and RTCM 3. The decoder and the frame
 //! reader live from the first input to the last, as the raw data of C do, so the state of
 //! the decoder passes from one input to the next. Byte framing across files differs:
 //! KD-CI2 of [`crate::convert`].

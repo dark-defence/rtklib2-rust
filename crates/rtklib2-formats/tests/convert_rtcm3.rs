@@ -544,11 +544,11 @@ fn slot_provenance_reaches_rinex_and_slips() {
     }
 }
 
-/// Check against RTKLIB-EX: each row of kind `rule` of `rtcm3_input_call_cases.tsv`
-/// (section 30 of `commands.txt`): first stream time, observation body and the inputs
-/// opened in pass 2. The row `cross_file_bad_crc` (kind `information`) is skipped: its CRC
-/// recovery spans two files, where known difference KD-RC1 of
-/// `rtklib2_formats::rtcm3::Rtcm3Reader` makes no claim to equal RTKLIB-EX.
+/// Check against RTKLIB-EX of each row of kind `rule` of `rtcm3_input_call_cases.tsv`
+/// (section 30 of `commands.txt`). A row gives the first stream time, the observation
+/// body and the inputs opened in pass 2. The row `cross_file_bad_crc` (kind
+/// `information`) is skipped: its CRC recovery spans two files, where known difference
+/// KD-RC1 of `rtklib2_formats::rtcm3::Rtcm3Reader` makes no claim to equal RTKLIB-EX.
 #[test]
 fn input_call_boundaries_equal_c() {
     for row in convbin::rtcm_case_rows("rtcm3_input_call_cases.tsv") {
@@ -607,10 +607,12 @@ fn input_call_boundaries_equal_c() {
 }
 
 /// Known difference KD-CS1 of `rtklib2_formats::convert::scan`: RTKLIB-EX skips an input
-/// that it cannot open; the library gives `Error::Io`. The error with no reference, start
-/// or end time follows the documented rule of `ConvertOptions::rtcm_time`: the library
-/// reads no file time, so the scan stops before it opens an input. Expected values follow
-/// the rule of rtklib2; they have no result of RTKLIB-EX.
+/// that it cannot open; the library gives `Error::Io`. Known difference KD-RC5 of
+/// `rtklib2_formats::rtcm3::Rtcm3Decoder`: with no reference, start or end time,
+/// RTKLIB-EX takes the clock of the computer for a message that needs the time. The
+/// library follows the documented rule of `ConvertOptions::rtcm_time`: it reads no file
+/// time or clock, so the scan stops before it opens an input. Expected values follow the
+/// rule of rtklib2; they have no result of RTKLIB-EX.
 #[test]
 fn missing_reference_is_rejected_before_input_open() {
     use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions};
