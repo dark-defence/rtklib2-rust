@@ -154,6 +154,8 @@ fn conversion_queue_drops_preserve_decoder_and_history() {
     );
 }
 
+// Checks known difference KD-SV3 of `rtklib2_stream::server`: the part that a
+// stream does not take is added to `dropped`. This is the rule of rtklib2.
 #[test]
 fn conversion_worker_short_zero_error_and_panic_accounting() {
     for outcome in 0..4 {
@@ -1655,7 +1657,10 @@ fn stop_signal_ends_the_write_out_at_its_time() {
 }
 
 // The write-out time of the stop is the timeout of the checked options: 10 s for
-// `None` and 0, at least 1 s otherwise (RTKLIB-EX rule, source read).
+// `None` and 0, at least 1 s otherwise (RTKLIB-EX rule, source read). The
+// write-out time itself is the rule of rtklib2 (KD-SV4 of the module documentation
+// of `rtklib2_stream::server`); its values come from the stream timeout of
+// RTKLIB-EX.
 #[test]
 fn write_out_time_is_the_timeout_of_the_options() {
     let second = Duration::from_secs(1);
@@ -2739,11 +2744,13 @@ fn scripted_udp(expire: impl IntoIterator<Item = bool>) -> (ScriptedUdp, Arc<Udp
 }
 
 // Packet expiry loses one whole block, including with a file-input queue.
+// Checks known difference KD-UDP3 of `rtklib2_stream::udp`: rule of rtklib2.
 #[test]
 fn udp_timeout_worker_counts_once_and_continues() {
     check_udp_timeout_worker(|| std::io::ErrorKind::WouldBlock.into());
 }
 
+// Checks known difference KD-UDP3 of `rtklib2_stream::udp`: rule of rtklib2.
 #[cfg(target_vendor = "apple")]
 #[test]
 fn udp_apple_enobufs_worker_counts_once_and_continues() {
@@ -3968,6 +3975,7 @@ fn ntrips_worker_counts_once_through_start_streams() {
     assert_eq!(s.writes[4], b"DD");
 }
 
+// Checks known difference KD-NS4 of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrips_idle_one_poll_per_cycle_and_no_getter_io() {
     let (mut output, probe) = test_stream();

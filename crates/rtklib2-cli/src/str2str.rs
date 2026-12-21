@@ -927,6 +927,8 @@ mod tests {
         assert_eq!(error_of(&["-n", "1"]), "positive -n needs -p or -px");
     }
 
+    // Checks known difference KD-CL1 of the module documentation of `str2str.rs`: an
+    // invalid value of `-n` is an error with a message. This is the rule of rtklib2.
     #[test]
     fn nmea_invalid_values_hide_position_and_help_names_units() {
         for args in [
@@ -974,6 +976,7 @@ mod tests {
         }
     }
 
+    // Checks known difference KD-NR1 of `rtklib2_stream::server`: rule of rtklib2.
     #[test]
     fn nmea_final_control_status_distinguishes_loss_from_error() {
         use rtklib2_stream::stream::ByteStream;

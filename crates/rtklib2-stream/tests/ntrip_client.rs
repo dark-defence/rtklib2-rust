@@ -250,6 +250,8 @@ fn ntrip_source_table_cut_by_close_is_an_error() {
     caster.finish();
 }
 
+// Checks known difference KD-NC1 of `rtklib2_stream::ntrip`: a refusal is a typed
+// error. This is the rule of rtklib2.
 #[test]
 fn ntrip_connect_refusals_are_typed() {
     // HTTP 401.
@@ -358,6 +360,8 @@ fn ntrip_test_caster_keeps_its_port_after_its_thread_ended() {
     assert_eq!(c.finish_after_timeout(), None);
 }
 
+// The error of kind `UnexpectedEof` after a close is known difference KD-NC1 of
+// `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrip_read_no_data_is_ok_zero_and_close_is_eof_error() {
     let (go, wait_go) = mpsc::channel::<()>();
@@ -383,6 +387,8 @@ fn ntrip_read_no_data_is_ok_zero_and_close_is_eof_error() {
     c.finish();
 }
 
+// Checks known difference KD-NC4 of `rtklib2_stream::ntrip`: the proxy field of the
+// settings. The request line holds the full URL.
 #[test]
 fn ntrip_proxy_gets_full_url_in_request_line() {
     for (caster_port, url) in [

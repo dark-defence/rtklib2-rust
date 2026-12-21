@@ -22,6 +22,8 @@ mod loopback;
 
 use loopback::{TIMEOUT, accept_before, gga_fields, read_request, read_until};
 
+// Checks known difference KD-NR1 of `rtklib2_stream::server`: the count of the GGA
+// request is a separate control count. This is the rule of rtklib2.
 #[test]
 fn nmea_request_reaches_ntrip_input() {
     // Synthetic waiting caster; payload comes from the public upstream UBX fixture.
@@ -967,6 +969,8 @@ fn ntrips_paced_input_return_log_and_relay() {
     assert_eq!(status.streams[1].command_bytes_written, 0);
 }
 
+// Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: a refusal is recoverable
+// until the next retry. This is the rule of rtklib2.
 #[test]
 fn ntrips_refusal_retries_without_worker_failure() {
     let dir = TempDir::new("source-refusal");

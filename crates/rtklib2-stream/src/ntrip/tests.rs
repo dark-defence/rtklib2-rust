@@ -275,6 +275,7 @@ fn read_before_maps_read_results() {
 // Parts of an answer that never completes come at 30, 60 and 90 ms. Each read waits
 // the time left, and the call ends at the deadline. A fresh wait of the whole call
 // time for each read would end at 190 ms.
+// Checks known difference KD-NC1 of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn answer_wait_has_one_deadline_for_all_reads() {
     let start = Instant::now();
@@ -296,6 +297,7 @@ fn answer_wait_has_one_deadline_for_all_reads() {
 // One deadline for the answer and the whole table (doc of `source_table`): the
 // answer took 40 ms of the call. Table lines come at 60 and 80 ms, and the line
 // `ENDSOURCETABLE` never comes.
+// Checks known difference KD-NC3 of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn table_read_keeps_the_deadline_of_the_call() {
     let start = Instant::now();

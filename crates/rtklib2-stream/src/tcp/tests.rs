@@ -112,6 +112,8 @@ fn reconnect_waits_interval_after_disconnect_and_name_error() {
     }
 }
 
+// The compare is strict and only bytes that moved renew the time, as in RTKLIB-EX
+// (source, read).
 #[test]
 fn reconnect_inactivity_is_strict_and_counts_moved_bytes() {
     let ms = Duration::from_millis;
@@ -135,6 +137,7 @@ fn reconnect_inactivity_is_strict_and_counts_moved_bytes() {
     assert!(none.inactive(t + ms(301)));
 }
 
+// No timeout means no inactivity limit, as in RTKLIB-EX (source, read).
 #[test]
 fn reconnect_without_timeout_is_never_inactive() {
     let options = StreamOptions {
@@ -507,7 +510,7 @@ fn write_before_maps_write_errors() {
         (result, socket.writes.len())
     };
     let error = |kind| Err(std::io::Error::from(kind));
-    // An interrupted write is tried again.
+    // rtklib2 tries an interrupted write again; RTKLIB-EX returns the error.
     let (result, writes) = run(vec![error(ErrorKind::Interrupted)]);
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(writes, 2);
@@ -643,9 +646,8 @@ fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
     assert!(slots[0].is_some());
 }
 
-// One write of `send_nowait`. An interrupted call is written again: rule of
-// rtklib2, as RTKLIB-EX gives the error of that call as for any other error
-// (source, read). The other cases are those of RTKLIB-EX.
+// One write of `send_nowait`. rtklib2 tries an interrupted write again; RTKLIB-EX
+// returns the error (source, read). The other cases are those of RTKLIB-EX.
 #[test]
 fn send_nowait_maps_one_write() {
     let run = |script: Vec<std::io::Result<usize>>| {
@@ -671,8 +673,8 @@ fn send_nowait_maps_one_write() {
 }
 
 // Known difference KD-TC4 of the module documentation of `crate::tcp` for the error
-// kinds of a block; the written-again case after an interrupted call follows the
-// rule of rtklib2.
+// kinds of a block; rtklib2 tries an interrupted write again, RTKLIB-EX returns the
+// error.
 #[test]
 fn send_block_errors() {
     // A reset is an error of that kind.

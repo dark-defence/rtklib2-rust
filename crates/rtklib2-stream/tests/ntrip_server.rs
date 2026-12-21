@@ -96,6 +96,8 @@ fn ntrips_request_equals_c() {
     }
 }
 
+// Checks known differences KD-NS2 and KD-NS4 of `rtklib2_stream::ntrip`: rule of
+// rtklib2.
 #[test]
 fn ntrips_answer_tail_payload_and_write_side_probe_preserves_return_data() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -134,6 +136,7 @@ fn ntrips_answer_tail_payload_and_write_side_probe_preserves_return_data() {
     ));
 }
 
+// Checks known difference KD-NS1 of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrips_refusal_and_native_close_reconnect() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
