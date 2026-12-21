@@ -35,16 +35,15 @@ use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputForma
 use rtklib2_formats::convert::scan::{ScanResult, scan};
 use rtklib2_formats::rinex::{ObsHeader, write_obs_header};
 
-/// Systems that C keeps for version 2.11: `sys_GRS|SYS_GAL` is GPS, GLONASS, SBAS and
-/// Galileo (`src/convrnx.c:1470`, `1480`). The scan limits the systems by the version
-/// (`src/convrnx.c:1479-1484`); this list is for the call of `select_obs_types` on a
-/// reversed order of the codes. Above 3.02 there is no limit.
+/// Systems that RTKLIB-EX keeps for version 2.11: GPS, GLONASS, SBAS and Galileo. The
+/// scan limits the systems by the version; this list is for the call of
+/// `select_obs_types` on a reversed order of the codes. Above 3.02 there is no limit.
 const SYSTEMS_2_11: [System; 4] = [System::Gps, System::Glonass, System::Galileo, System::Sbas];
 
 /// RINEX version number 2.11 (run 1).
 const VERSION_2_11: u16 = 211;
 
-/// Value of `-f` of `convbin` that is the default (`nf=6`, `convbin.c:430`).
+/// Default value of `-f` of `convbin`.
 const DEFAULT_FREQUENCIES: u8 = 6;
 
 /// Column (0-based) of the label of a header line.
@@ -56,11 +55,10 @@ const LABEL_TYPES_2: &str = "# / TYPES OF OBSERV";
 /// Label of the type lines of version 3.
 const LABEL_TYPES_3: &str = "SYS / # / OBS TYPES";
 
-/// Width of the count in a first type line of version 2 (`%6d`, `src/rinex.c:2099`).
+/// Width of the count in a first type line of version 2 (field of the RINEX standard).
 const COUNT_WIDTH_2: usize = 6;
 
-/// Columns of the count in a first type line of version 3 (`%c  %3d`,
-/// `src/rinex.c:2124`).
+/// Columns of the count in a first type line of version 3 (field of the RINEX standard).
 const COUNT_COLUMNS_3: std::ops::Range<usize> = 3..6;
 
 /// The scan of the log with the options of a run: RINEX version, receiver options, and
@@ -204,7 +202,7 @@ fn check_convert_obstypes(set: &LocalSet) -> Checked {
     let run_2 = scan_log(&log, 304, "-MULTICODE");
     let run_9 = scan_log(&log, 304, "");
     premise(!run_2.seen_codes().is_empty(), "T1 the log has codes")?;
-    // Scan order is data order. C sorts the codes of each system (`sort_obstype`). For
+    // Scan order is data order. RTKLIB-EX sorts the codes of each system. For
     // distinct keys (frequency index, priority) the sorted order does not depend on the
     // input order, so the reverse scan order must give the C lines too: it makes the sort
     // do work. Premise: no two codes of one system share a key. Equal keys can change
@@ -261,12 +259,15 @@ fn check_convert_obstypes(set: &LocalSet) -> Checked {
     Ok(())
 }
 
-/// The public API reports the three known differences with the C names of the values.
+/// The public API gives an error for each of the three known differences. Known
+/// differences KD-OT1, KD-OT2 and KD-OT3 of the module documentation of
+/// `rtklib2_formats::convert::obstypes`: RTKLIB-EX skips a token of the mask that it
+/// cannot read, takes -f 0 as no frequency and checks RINEX 4 codes against a table of
+/// codes; rtklib2 gives an error in each of the three asserts. The expected values follow
+/// the rule of rtklib2, they have no result of RTKLIB-EX.
 #[test]
 fn public_api_errors_of_the_known_differences() {
-    // KD-OT1, KD-OT2 and KD-OT3 of `rtklib2_formats::convert::obstypes`, no C result: C
-    // skips the token, takes -f 0 as no frequency and checks RINEX 4 codes against
-    // `ver4code`.
+    // KD-OT1 (bad token), KD-OT2 (`-f` 0) and KD-OT3 (version 400).
     let result = SignalMask::only("GL1C,bad");
     assert!(matches!(&result, Err(Error::SignalMask { token }) if token == "bad"));
     let message = result.map(|_| ()).expect_err("must fail").to_string();

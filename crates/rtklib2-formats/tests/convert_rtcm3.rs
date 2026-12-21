@@ -181,7 +181,8 @@ fn direct_station_comparison_rejects_printed_steps() {
                     .is_some_and(|label| label.starts_with(convbin::APPROX_POSITION_LABEL))
             })
             .unwrap();
-        // C files from the public 1005 input; `%14.4f` at src/rinex.c:2324.
+        // Stored C files from the public 1005 input; the position has 4 decimals in 14
+        // columns.
         let fields = [" -3869297.5138", "  3436571.3345", "  3717369.3757"];
         assert!(position.starts_with(&fields.concat()));
         let start = stored.find(position).unwrap();
@@ -238,7 +239,8 @@ fn direct_station_comparison_rejects_printed_steps() {
 #[test]
 fn retained_zero_positions_compare_exactly() {
     type Compare = fn(&str, &str) -> Option<(usize, &'static str)>;
-    // C keeps this triplet after failed SPP; `%14.4f` at src/rinex.c:2324.
+    // RTKLIB-EX keeps this triplet after a failed single point solution; the position
+    // has 4 decimals in 14 columns.
     let fields = ["        0.0000"; 3];
     let mut admitted = Vec::new();
     for reference in [
@@ -291,7 +293,7 @@ fn retained_zero_positions_compare_exactly() {
 
 #[test]
 fn public_rtcm_spp_comparison_keeps_bound() {
-    // One printed unit of `%14.4f` at src/rinex.c:2324.
+    // One printed unit of the position field (4 decimals).
     const PRINT_STEP: f64 = 0.0001;
     let fixture = "GMSD7_20121014_bdt";
     let stored = convbin::stored_text(&format!("{fixture}_304.obs"));
