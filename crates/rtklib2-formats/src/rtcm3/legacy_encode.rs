@@ -474,7 +474,8 @@ mod tests {
 
     /// Hand values: field = floor(c * units + 0.5), units per cycle 380.58734559673
     /// (GPS L1), 488.42042684914 (GPS L2), 374.27273158552 (GLONASS G1) and
-    /// 481.20779775281 (GLONASS G2, channel 0). `KD-RW14` of `Rtcm3Encoder`.
+    /// 481.20779775281 (GLONASS G2, channel 0). Here c is the fold, plus 1500 when the
+    /// field would be at or below the invalid mark. `KD-RW14` of `Rtcm3Encoder`.
     #[test]
     fn phase_below_the_field_gets_one_rollover() {
         for (number, band, x, expected) in [
@@ -496,7 +497,7 @@ mod tests {
         }
     }
 
-    /// Source 5 properties: the field always fits, equals the unchanged value when that
+    /// Properties: the field always fits, equals the unchanged value when that
     /// fits, and differs from the input by whole 1500-cycle steps within rounding.
     #[test]
     fn phase_field_fits_and_keeps_whole_rollovers() {

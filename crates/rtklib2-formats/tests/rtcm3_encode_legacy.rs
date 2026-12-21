@@ -744,11 +744,10 @@ fn glonass_channel_lookup_filters_before_cap_and_history() {
         "LG legacy affine wavelength accepts positive channel above 6"
     );
     // Channel 7: frequencies 1605937500/1249062500 Hz, about 373.35507515 units per
-    // cycle on the first band. The fold gives about -1725.1808 cycles, so the first
-    // phase word is floor(-1725.1808 * 373.35507515 + 0.5) = -644105, below the field.
-    // One rollover more gives about -225.1808 cycles and floor(-225.1808 * 373.35507515
-    // + 0.5) = -84072 (`KD-RW14` of `Rtcm3Encoder`). The second word -418661 fits and
-    // stays. Derived rule values.
+    // cycle on the first band. The first fold is about -1725.1795 cycles, below the
+    // field, so it gets one rollover: floor((-1725.1795 + 1500) * 373.35507515 + 0.5)
+    // = -84072 (`KD-RW14` of `Rtcm3Encoder`). The second word -418661 fits and stays.
+    // Derived rule values.
     assert_eq!(
         (
             fields.records[0].phase,
@@ -1376,12 +1375,12 @@ fn signal_strength_above_field_reads_back_as_largest_value() {
     }
 }
 
-/// A made-up epoch with the values of satellite G03 of a public GSI station file
-/// (2005-04-02 00:00:00, phase not aligned to the range). The L2 phase minus the
-/// L1 range folds to -1147.1193 cycles, which is below the 20-bit field of the
-/// message (`KD-RW14` of `Rtcm3Encoder`). Hand values: P0 ambiguity 82, L2 difference
-/// -78, L1 phase field -360881, L2 phase field floor(-1147.1193 * 488.42042684914 +
-/// 1500 * 488.42042684914 + 0.5) = 172354.
+/// A made-up epoch with the values of satellite G03 in the public GSI station file
+/// `testdata/rinex/07590920.05o` (2005-04-02 00:00:00, phase not aligned to the range).
+/// The L2 phase minus the L1 range folds to -1147.1193 cycles, which is below the
+/// 20-bit field of the message (`KD-RW14` of `Rtcm3Encoder`). Hand values: P0
+/// ambiguity 82, L2 difference -78, L1 phase field -360881, L2 phase field
+/// floor(-1147.1193 * 488.42042684914 + 1500 * 488.42042684914 + 0.5) = 172354.
 #[test]
 fn phase_beyond_the_field_reads_back_in_whole_rollovers() {
     let signal = |code, slot, pseudorange, phase| SignalObs {

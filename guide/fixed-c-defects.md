@@ -637,17 +637,19 @@ and stream server (9); NTRIP (5); Programs (5).
   below -750 cycles gives a result from -2250 to -750 cycles. It rounds the result to
   units of 0.0005 m and writes the low 20 bits with the sign bit set. A result below
   the field (below -1377.57 cycles on GPS L1, -1073.43 on GPS L2, about -1401 on
-  GLONASS G1 and -1090 on G2) wraps: a decoder reads the phase 262.144 m too high, a
-  step that is not a whole number of cycles, with no invalid mark. A result that rounds
-  to exactly -524288 units is the invalid mark, and the phase is lost.
+  GLONASS G1 and -1090 on G2) wraps: a decoder reads the phase 262.144 m too high, up
+  to whole steps of 1500 cycles (a step that is not a whole number of cycles), with no
+  invalid mark. A result that rounds to exactly -524288 units is the invalid mark, and
+  the phase is lost.
 - rtklib2 does: Writes the C result when it fits the field. A result that would be the
   invalid mark or below the field gets 1500 cycles more before the rounding, so it
-  lies from -750 to +123 cycles and decoders give the phase back up to whole steps of
-  1500 cycles, as for any rollover.
+  lies above -750 cycles and below +427 cycles (+123 on GPS L1), inside the field, and
+  decoders give the phase back up to whole steps of 1500 cycles, as for any rollover.
 - Effect: Only a phase whose fold result lies at or below the field edge changes.
   Real data reach it: read from the C and Rust sources and a model of the C fold (the C
-  program was not run). The model counts the GPS L1 and L2 phase fields of a file that
-  have a C1 range and whose field by the C fold lies at or below the edge of the field.
+  program was not run). The model counts the GPS L1 and L2 phase fields of records with
+  a C1 range (event records skipped) whose field by the C fold lies at or below the
+  edge of the field, the invalid mark included.
   The stored public RINEX files `testdata/rinex/07590920.05o` and `30400920.05o` (GSI
   stations, 2005, from the RTKLIB test data; phase not aligned to the range) give 1268
   of 1868 and 1461 of 2075 such fields. No stored frame of the tests holds such a value.
