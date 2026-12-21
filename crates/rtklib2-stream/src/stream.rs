@@ -2,121 +2,111 @@
 //! serial port, TCP server, TCP client, NTRIP client/source/caster and UDP.
 //!
 //! [`ByteStream`] is the one interface of every stream kind: read bytes, write bytes,
-//! state. [`open_stream`] opens a parsed [`StreamPath`]. It is the port of the C
-//! functions `stropen`, `strread`, `strwrite`, `strstat` and `strsetopt`
-//! (`src/stream.c` lines 2805, 2906, 2956, 3004 and 3112).
+//! state. [`open_stream`] opens a parsed [`StreamPath`].
 //!
 //! # Known differences from C
 //!
-//! - KD-S1: a serial read error. C gives 0 bytes and the state stays 2
-//!   (`readserial` line 532, `stateserial` line 570). The port gives `Err` from
-//!   `read`, the state `Error` and the error text in `message()`.
-//! - KD-S2: a serial write. C writes what the device takes, and a failure sets the
-//!   state -1 (`writeserial` lines 555-561, `stateserial` line 570). The port writes
-//!   all bytes or gives `Err` (at once on a device error, else after the 3 s timeout
-//!   of [`SerialPort::write_all`](crate::serial::SerialPort::write_all)), and the state
+//! - KD-S1: a serial read error. RTKLIB-EX gives 0 bytes and the state stays 2. The
+//!   port gives `Err` from `read`, the state `Error` and the error text in `message()`.
+//! - KD-S2: a serial write. RTKLIB-EX writes what the device takes, and a failure sets
+//!   the state -1. The port writes all bytes or gives `Err` (at once on a device error,
+//!   else after the 3 s timeout of
+//!   [`SerialPort::write_all`](crate::serial::SerialPort::write_all)), and the state
 //!   is `Error`.
-//! - KD-S3: standard input. C on Windows reads nothing (`readfile` lines 837-838). The
-//!   port reads it on every platform. At the end of input the port state is `Closed`
-//!   and `message()` is `end of input`; C keeps the state 2 (`statefile` line 788) and
-//!   reads 0 bytes.
-//! - KD-S4: the end of a plain file. C sets the message `end` (`readfile` line 882);
-//!   the port message is `end of file`. C sets it in the read that gives the last
-//!   bytes when they are fewer than asked; the port sets it in the first read that
-//!   gives 0 bytes. In both the message stays and no byte that is added to the file
-//!   later is read. C reads with `fread` (line 879) and never clears the end-of-file
-//!   indicator: no `clearerr`, no new open; the `fseek` of lines 859-861 runs only with
-//!   a time tag file. By the C standard (C11 7.21.7.1, 7.21.8.1) and the macOS page
-//!   `getc(3)` a read with the indicator set gives no byte. Not checked by a run of C:
-//!   a C library that does not keep the indicator reads the added bytes.
-//! - KD-S5: the length of the message. C cuts it at 1023 bytes (`MAXSTRMSG` 1024,
-//!   `rtklib.h` line 284; `strstat` line 3012). The port keeps the whole text.
-//! - KD-S6: a long serial port text. C copies the text before the first `:` into
-//!   `port[128]` with no length check (`openserial` lines 387, 390) and on Unix opens
-//!   `/dev/` and at most 122 bytes of it (line 460). The port opens `/dev/` and the
-//!   whole text.
+//! - KD-S3: standard input. RTKLIB-EX on Windows reads nothing. The port reads it on
+//!   every platform. At the end of input the port state is `Closed` and `message()` is
+//!   `end of input`; RTKLIB-EX keeps the state 2 and reads 0 bytes.
+//! - KD-S4: the end of a plain file. RTKLIB-EX sets the message `end`; the port
+//!   message is `end of file`. RTKLIB-EX sets it in the read that gives the last bytes
+//!   when they are fewer than asked; the port sets it in the first read that gives 0
+//!   bytes. In both the message stays and no byte that is added to the file later is
+//!   read. RTKLIB-EX reads with the buffered read of the C library and never clears the
+//!   end-of-file indicator: no clearing call, no new open; the seek that it makes runs
+//!   only with a time tag file. By the C standard (C11 7.21.7.1, 7.21.8.1) and the
+//!   macOS page `getc(3)` a read with the indicator set gives no byte. Not checked by a
+//!   run of C: a C library that does not keep the indicator reads the added bytes.
+//! - KD-S5: the length of the message. RTKLIB-EX cuts it at 1023 bytes. The port keeps
+//!   the whole text.
+//! - KD-S6: a long serial port text. RTKLIB-EX copies the text before the first `:`
+//!   into a buffer of 128 bytes with no length check and on Unix opens `/dev/` and at
+//!   most 122 bytes of it. The port opens `/dev/` and the whole text.
 //! - KD-S7: after a failure of a serial port each later `read` and `write` gives `Err`
 //!   of the same kind and text and does not use the device; the state stays `Error`
-//!   and `message()` is the error text. C keeps the state -1 after a write failure
-//!   (`writeserial` line 561, `stateserial` line 570) but uses the device again in each
-//!   call; after a read failure its state stays 2 (line 532). The C message stays the
-//!   device name (line 486; Windows line 458).
-//! - KD-S8: a failed read of standard input. C gives 0 bytes and the state stays 2
-//!   (`readfile` line 835, `statefile` line 788). The port gives `Err`, the state
-//!   `Error` and the error text in `message()`, and each later `read` gives `Err`
-//!   again.
-//! - KD-S9: a failed read or write of a file, or a failed write of standard output. C
-//!   gives the count of `fread` or `fwrite`, maybe 0 or a part, and the state stays 2
-//!   (`readfile` line 879, `writefile` line 921, `statefile` line 788). The port gives
-//!   `Err`, the state `Error` and the error text in `message()`; each later `read` and
-//!   `write` gives `Err` of the same kind and text. A part of the bytes may be written
-//!   before the `Err`. C does not check its writes to a time tag file (lines 660-662,
-//!   933-941) or, in the margin of a swap, to the old file and its time tag file (lines
-//!   927 and 945-953), and adds the record of a short write. The port gives `Err` when
+//!   and `message()` is the error text. RTKLIB-EX keeps the state -1 after a write
+//!   failure but uses the device again in each call; after a read failure its state
+//!   stays 2. The message of RTKLIB-EX stays the device name.
+//! - KD-S8: a failed read of standard input. RTKLIB-EX gives 0 bytes and the state
+//!   stays 2. The port gives `Err`, the state `Error` and the error text in
+//!   `message()`, and each later `read` gives `Err` again.
+//! - KD-S9: a failed read or write of a file, or a failed write of standard output.
+//!   RTKLIB-EX gives the count of its read or write call, maybe 0 or a part, and the
+//!   state stays 2. The port gives `Err`, the state `Error` and the error text in
+//!   `message()`; each later `read` and `write` gives `Err` of the same kind and text.
+//!   A part of the bytes may be written before the `Err`. RTKLIB-EX does not check its
+//!   writes to a time tag file or, in the margin of a swap, to the old file and its
+//!   time tag file, and adds the record of a short write. The port gives `Err` when
 //!   such a write fails, also after the data were written, and a failed write of the
-//!   tag header is an open error with the name of the tag file. In a replay (`::T`) C
-//!   takes a failed read of the time tag file as its end (lines 854-857) and does not
-//!   check the size of the data file that it then takes (lines 858-861); the port gives
-//!   `Err` for both, as for a failed read.
-//! - KD-S10: the limits of a replay (`::T`). C casts the target tick, `(tick - tick of
-//!   the open) * speed + start * 1000`, from `double` to `uint32_t` (`src/stream.c`
-//!   line 848): undefined for a value of -1 or less, as with a negative speed `::x`,
-//!   and for a value of 4294967296 or more (C11 6.3.1.4). The port cuts it to 0 or to
-//!   4294967295, as the conversion instruction of ARM64 does (read, not run). For a
-//!   record position before the read position C reads no byte, but it converts that
-//!   difference from `long` to `int` (lines 874-875): more than 2 GiB before the read
-//!   position the result depends on the compiler, and for a position of 8 bytes of 2^63
-//!   or a little more, negative in C (KD-S13), the difference can overflow, which is
-//!   undefined. The port reads no byte for every such position.
+//!   tag header is an open error with the name of the tag file. In a replay (`::T`)
+//!   RTKLIB-EX takes a failed read of the time tag file as its end and does not check
+//!   the size of the data file that it then takes; the port gives `Err` for both, as
+//!   for a failed read.
+//! - KD-S10: the limits of a replay (`::T`). RTKLIB-EX casts the target tick, (tick -
+//!   tick of the open) * speed + start * 1000, from a floating point number to a 32-bit
+//!   unsigned integer: undefined for a value of -1 or less, as with a negative speed
+//!   `::x`, and for a value of 4294967296 or more (C11 6.3.1.4). The port cuts it to 0
+//!   or to 4294967295, as the conversion instruction of ARM64 does (read, not run). For
+//!   a record position before the read position RTKLIB-EX reads no byte, but it
+//!   narrows that difference from a 64-bit to a 32-bit integer: more than 2 GiB before
+//!   the read position the result depends on the compiler, and for a position of 8
+//!   bytes of 2^63 or a little more, negative in RTKLIB-EX (KD-S13), the difference can
+//!   overflow, which is undefined. The port reads no byte for every such position.
 //! - KD-S11: a bad time tag file of a replay (`::T`): a header that cannot be read,
 //!   that is shorter than 76 bytes, that does not start with `TIMETAG RTKLIB`, or whose
 //!   fraction of a second is not finite or not in 0 to 1 (KD-T3 of
 //!   `rtklib2_formats::timetag`). The open gives [`Error::Open`] with the name of the
-//!   time tag file. C reads such a header and goes on (`src/stream.c` lines 641-651);
-//!   after a short header or a failed read it keeps the time of the clock and gives all
-//!   bytes of the data file at once.
+//!   time tag file. RTKLIB-EX reads such a header and goes on; after a short header or
+//!   a failed read it keeps the time of the clock and gives all bytes of the data file
+//!   at once.
 //! - KD-S12: a failed open at a swap of an output file (`::S`): its data file, its time
-//!   tag file or its folder cannot be made. When the data file cannot be made, C writes
-//!   nothing at that write and at each later write (`src/stream.c` line 919) until a
-//!   write after the margin of the old file gives a swap name other than the failed one
-//!   (lines 760-768 and 911-917). With `::T` the old time tag file stays the current
-//!   one after that failed open (line 624 returns before line 632) and closes with the
-//!   old file after the margin (line 782); the later swap takes it as its old file
-//!   (line 771) and closes it a second time in the same write (lines 915-916):
-//!   undefined. When the time tag file cannot be made, C closes the new data file but
-//!   keeps its pointer (line 635), and the writes from then on use it (undefined). The
-//!   port gives `Err` at that write, the state `Error` and the error text in
-//!   `message()`, and each later `write` gives `Err`, as for KD-S9.
-//! - KD-S13: file positions past 2 GiB. C keeps the position of a file in a `long`
-//!   (`ftell`, `src/stream.c` line 922). Where `long` has 32 bits (Windows, 32-bit
-//!   Linux, 32-bit Android) `ftell` fails past 2 GiB: each later tag record gets the
-//!   position -1, all bits set in its 4 or 8 bytes (lines 934-941), and a replay reads
-//!   no byte past 2 GiB (lines 864 and 874). On 32-bit Linux a C build without large
-//!   file support cannot write the data file past 2 GiB at all, and the C makefile of
-//!   `str2str` asks for none (it sets no `_FILE_OFFSET_BITS=64`). On every system the
-//!   port writes and reads data past 2 GiB, with the positions that C has where `long`
-//!   has 64 bits: the true position, cut to its low 32 bits in a record of 4 bytes
-//!   (line 935). A replay takes the position of a record as such a `long` (line 864): a
-//!   position of 8 bytes of 2^63 or more is negative, as the position -1 of 8 bytes
-//!   that C writes where `long` has 32 bits, and its record gives no byte (lines
-//!   874-878); a position of 4 bytes stays positive, so -1 of 4 bytes is the limit
-//!   4294967295, and the replay reads up to the end of the data file. In a data file of
-//!   more than 4 GiB it stops at the position 4294967295 until a later record or the
-//!   end of the time tag file gives a new limit, as C does where `long` has 64 bits.
+//!   tag file or its folder cannot be made. When the data file cannot be made,
+//!   RTKLIB-EX writes nothing at that write and at each later write until a write after
+//!   the margin of the old file gives a swap name other than the failed one. With `::T`
+//!   the old time tag file stays the current one after that failed open and closes with
+//!   the old file after the margin; the later swap takes it as its old file and closes
+//!   it a second time in the same write: undefined. When the time tag file cannot be
+//!   made, RTKLIB-EX closes the new data file but keeps its pointer, and the writes
+//!   from then on use it (undefined). The port gives `Err` at that write, the state
+//!   `Error` and the error text in `message()`, and each later `write` gives `Err`, as
+//!   for KD-S9.
+//! - KD-S13: file positions past 2 GiB. RTKLIB-EX keeps the position of a file in the
+//!   integer type `long` of C. Where `long` has 32 bits (Windows, 32-bit Linux, 32-bit
+//!   Android) the position call fails past 2 GiB: each later tag record gets the
+//!   position -1, all bits set in its 4 or 8 bytes, and a replay reads no byte past
+//!   2 GiB. On 32-bit Linux a C build without large file support cannot write the data
+//!   file past 2 GiB at all, and the makefile of `str2str` of RTKLIB-EX asks for none
+//!   (it sets no large file option). On every system the port writes and reads data
+//!   past 2 GiB, with the positions that RTKLIB-EX has where `long` has 64 bits: the
+//!   true position, cut to its low 32 bits in a record of 4 bytes. A replay takes the
+//!   position of a record as such a `long`: a position of 8 bytes of 2^63 or more is
+//!   negative, as the position -1 of 8 bytes that RTKLIB-EX writes where `long` has 32
+//!   bits, and its record gives no byte; a position of 4 bytes stays positive, so -1 of
+//!   4 bytes is the limit 4294967295, and the replay reads up to the end of the data
+//!   file. In a data file of more than 4 GiB it stops at the position 4294967295 until
+//!   a later record or the end of the time tag file gives a new limit, as RTKLIB-EX
+//!   does where `long` has 64 bits.
 //! - KD-S14: the end of a replay (`::T`). After the end of its time tag file a replay
-//!   reads no record that is added to that file later. The end tick is 4294967295
-//!   (`src/stream.c` line 857), and the compare of line 852 holds for it while the
-//!   target tick is below 2147483648 or is 4294967295: at such a read the replay takes
-//!   the size of the data file again as its limit, so it reads the bytes that are added
-//!   to the data file (lines 857-861); at a target tick from 2147483648 to 4294967294
-//!   it keeps its limit. A read of the data file that ends before the position of its
-//!   record gives the bytes up to that end and the message `end of file`, and no more
-//!   byte is read until the end of the time tag file (lines 879-883). C reads both
-//!   files with `fread` and keeps their end-of-file indicators: by the C standard (C11
-//!   7.21.7.1, 7.21.8.1) a read with the indicator set gives no byte, and only the
-//!   `fseek` of lines 859-861 clears it for the data file (7.21.9.2). Not checked by a
-//!   run of C: a C library that does not keep the indicator reads the added records and
-//!   bytes.
+//!   reads no record that is added to that file later. The end tick is 4294967295, and
+//!   the compare of the target tick with the limit holds for it while the target tick
+//!   is below 2147483648 or is 4294967295: at such a read the replay takes the size of
+//!   the data file again as its limit, so it reads the bytes that are added to the data
+//!   file; at a target tick from 2147483648 to 4294967294 it keeps its limit. A read of
+//!   the data file that ends before the position of its record gives the bytes up to
+//!   that end and the message `end of file`, and no more byte is read until the end of
+//!   the time tag file. RTKLIB-EX reads both files with the buffered read of the C
+//!   library and keeps their end-of-file indicators: by the C standard (C11 7.21.7.1,
+//!   7.21.8.1) a read with the indicator set gives no byte, and only the seek of the
+//!   data file clears it for that file (7.21.9.2). Not checked by a run of C: a C
+//!   library that does not keep the indicator reads the added records and bytes.
 //!
 
 use std::io;
@@ -135,41 +125,38 @@ use crate::stdio::{StdinStream, StdoutStream};
 use crate::tcp::{TcpClientStream, TcpServerStream, server_address};
 use crate::udp::{UdpClientStream, UdpServerStream};
 
-/// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
+/// A stream is active this long after data moved (RTKLIB-EX value).
 const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
 
 /// How long a `read` waits for data at most. Start value, not tested on a receiver: the
-/// C cycle of `str2str` is 10 ms (`opts[4]`, `str2str.c` line 295, `streamsvr.c` line
-/// 658).
+/// cycle of `str2str` of RTKLIB-EX is 10 ms.
 pub(crate) const POLL_TIME: Duration = Duration::from_millis(10);
 
-/// Default timeout, 10 s (`opts[0]`, `str2str.c` line 295; `streamsvr.c` line 655).
+/// Default timeout, 10 s (value of `str2str` of RTKLIB-EX).
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_millis(10_000);
-/// Default reconnect interval, 10 s (`opts[1]`, `str2str.c` line 295).
+/// Default reconnect interval, 10 s (value of `str2str` of RTKLIB-EX).
 const DEFAULT_RECONNECT: Duration = Duration::from_millis(10_000);
-/// Default window of the data rate, 2 s (`opts[2]`, `str2str.c` line 295).
+/// Default window of the data rate, 2 s (value of `str2str` of RTKLIB-EX).
 const DEFAULT_RATE_WINDOW: Duration = Duration::from_millis(2_000);
-/// Default buffer size, 32768 bytes (`opts[3]`, `str2str.c` line 295).
+/// Default buffer size, 32768 bytes (value of `str2str` of RTKLIB-EX).
 const DEFAULT_BUFFER_SIZE: usize = 32_768;
-/// Default file swap margin, 30 s (`opts[6]`, `str2str.c` line 295; it goes to
-/// `stropt[4]` at `streamsvr.c` line 656).
+/// Default file swap margin, 30 s (value of `str2str` of RTKLIB-EX).
 const DEFAULT_SWAP_MARGIN: Duration = Duration::from_secs(30);
 
-/// Least timeout above 0 (`strsetopt`, `src/stream.c` line 3117).
+/// Least timeout above 0 (RTKLIB-EX value).
 const MIN_TIMEOUT: Duration = Duration::from_millis(1_000);
-/// Least reconnect interval (`strsetopt`, `src/stream.c` line 3118).
+/// Least reconnect interval (RTKLIB-EX value).
 const MIN_RECONNECT: Duration = Duration::from_millis(1_000);
-/// Least window of the data rate (`strsetopt`, `src/stream.c` line 3119).
+/// Least window of the data rate (RTKLIB-EX value).
 const MIN_RATE_WINDOW: Duration = Duration::from_millis(100);
-/// Least buffer size (`strsetopt`, `src/stream.c` line 3120).
+/// Least buffer size (RTKLIB-EX value).
 const MIN_BUFFER_SIZE: usize = 4_096;
 
-/// Unix device folder of a serial port (`openserial`, `src/stream.c` line 460:
-/// `sprintf(dev,"/dev/%.*s",...)`).
+/// Unix device folder of a serial port.
 #[cfg(unix)]
 const DEVICE_PREFIX: &str = "/dev/";
 
-/// State of a stream (`strstat`, `src/stream.c` lines 3002-3037).
+/// State of a stream.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamState {
@@ -195,7 +182,7 @@ pub enum StreamState {
 /// - An end of stream never shows only as `Ok(0)`: the kind changes [`state`] and
 ///   [`message`] in the same call, or `read` gives `Err`. A timeout and an end of
 ///   stream never look the same.
-/// - Exception, as C `readfile` (`src/stream.c` lines 817-886): a plain file at its
+/// - Exception: a plain file at its
 ///   end gives `Ok(0)` and stays [`StreamState::Connected`] (`Active` within 200 ms of
 ///   data); [`message`] is `end of file` from then on, and bytes that are added to the
 ///   file later are not read (KD-S4).
@@ -203,11 +190,10 @@ pub enum StreamState {
 ///   change. Each read takes at most one packet; see [`udp`](crate::udp).
 ///
 /// A stream opened for output gives `Ok(0)` from `read`, and a stream opened for input
-/// gives `Ok(0)` from `write`, with no change of the state (C `strread` line 2914 and
-/// `strwrite` line 2964). Standard input and output are such streams: C opens them as a
-/// file with an empty path (`src/stream.c` lines 608-610). A serial port and the
-/// TCP kinds work both ways, whatever the direction: C `strsvrstart` opens every kind
-/// but a file for read and write (`src/streamsvr.c` lines 685-690).
+/// gives `Ok(0)` from `write`, with no change of the state. Standard input and output
+/// are such streams: RTKLIB-EX opens them as a file with an empty path. A serial port
+/// and the TCP kinds work both ways, whatever the direction: the stream server of
+/// RTKLIB-EX opens every kind but a file for read and write.
 ///
 /// [`state`]: ByteStream::state
 /// [`message`]: ByteStream::message
@@ -267,7 +253,7 @@ pub trait ByteStream: Send {
     }
 }
 
-/// Options of the streams (C `strsetopt`, `src/stream.c` lines 3099-3122).
+/// Options of the streams.
 ///
 /// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
 /// that is under its limit. The file kinds use `clock` and `swap_margin`; the TCP kinds
@@ -297,9 +283,8 @@ pub struct StreamOptions {
     pub buffer_size: usize,
     /// File swap margin: an output file with `::S` opens its next file this long before
     /// the time of the swap and closes the old one this long after it, and each write
-    /// in between goes to both files (C `fswapmargin`, `src/stream.c` line 279;
-    /// `writefile`, lines 904-930). C keeps one value in whole seconds for all streams
-    /// (`strsetopt`, line 3121); each options value here has its own, and a part of a
+    /// in between goes to both files. RTKLIB-EX keeps one value in whole seconds for
+    /// all streams; each options value here has its own, and a part of a
     /// second counts.
     pub swap_margin: Duration,
     /// Clock of the streams that share this value: clones share it. File streams take
@@ -309,8 +294,7 @@ pub struct StreamOptions {
     /// only when they share one clock.
     pub clock: Clock,
     /// TCP proxy for NTRIP client/source as `addr:port`; `None` or empty text: no
-    /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
-    /// every stream (`proxyaddr`, `strsetproxy`, lines 3163-3168); here each options
+    /// proxy. RTKLIB-EX has one value for every stream; here each options
     /// value has its own (KD-NC4 of [`ntrip`](crate::ntrip)). The text is read as a TCP
     /// client text of [`path`](crate::path): no user, no password. The `Debug` text
     /// shows only the part after the last `@`. GET includes the caster URL; SOURCE
@@ -335,8 +319,8 @@ impl std::fmt::Debug for StreamOptions {
 }
 
 impl Default for StreamOptions {
-    /// The values that `str2str` gives to `strsetopt`: timeout 10 s, reconnect 10 s,
-    /// rate window 2 s, buffer 32768 bytes, swap margin 30 s (`str2str.c` line 295).
+    /// The values that `str2str` of RTKLIB-EX gives to the stream options: timeout 10 s,
+    /// reconnect 10 s, rate window 2 s, buffer 32768 bytes, swap margin 30 s.
     fn default() -> Self {
         StreamOptions {
             timeout: Some(DEFAULT_TIMEOUT),
@@ -351,16 +335,15 @@ impl Default for StreamOptions {
 }
 
 impl StreamOptions {
-    /// Raises each value that is under its limit, as C `strsetopt` does
-    /// (`src/stream.c` lines 3117-3121).
+    /// Raises each value that is under its limit, as RTKLIB-EX does.
     ///
     /// - `timeout`: `Some(0)` becomes `None` (C 0: no timeout); a value above 0 and
     ///   under 1 s becomes 1 s.
     /// - `reconnect`: at least 1 s.
     /// - `rate_window`: at least 100 ms.
     /// - `buffer_size`: at least 4096 bytes.
-    /// - `swap_margin`: no limit (C raises a negative value to 0; a `Duration` has
-    ///   none).
+    /// - `swap_margin`: no limit (RTKLIB-EX raises a negative value to 0; a `Duration`
+    ///   has none).
     #[must_use]
     pub fn checked(mut self) -> Self {
         self.timeout = self
@@ -372,9 +355,9 @@ impl StreamOptions {
         self
     }
 
-    /// The timeout with the C rule for 0: `Some(0)` gives `None`, no timeout (C
-    /// `toinact>0`, `src/stream.c` lines 1505 and 3117). [`checked`](Self::checked)
-    /// and the TCP kinds read the timeout through it.
+    /// The timeout with the rule of RTKLIB-EX for 0: `Some(0)` gives `None`, no
+    /// timeout. [`checked`](Self::checked) and the TCP kinds read the timeout through
+    /// it.
     pub(crate) fn nonzero_timeout(&self) -> Option<Duration> {
         self.timeout.filter(|timeout| !timeout.is_zero())
     }
@@ -410,8 +393,7 @@ impl StreamOptions {
 /// offset `::+` and at the speed `::x`, and it sets `options.clock` to the start time
 /// of the time tag file at the open and to the time of the record that limits each
 /// read. It sets no time at the end tick 4294967295: at the end of the time tag file
-/// and at a record with that tick (C `readfile` and `timeset`, `src/stream.c` lines 653
-/// and 841-883). The serial kind uses no option.
+/// and at a record with that tick. The serial kind uses no option.
 /// [`StreamPath::UdpServer`] binds its typed IPv4 input address; omitted URL host
 /// means every IPv4 interface (KD-P8 of [`path`](crate::path)).
 /// [`StreamPath::UdpClient`] resolves an IPv4 output now and sends one datagram per
@@ -427,7 +409,8 @@ impl StreamOptions {
 ///   of `options` is too large for a TCP or UDP stream.
 /// - [`Error::DirectionNotAllowed`]: UDP server output, UDP client input or SOURCE
 ///   input, or caster input.
-/// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
+/// - [`Error::InvalidSerialSetting`]: a serial setting is outside the values of
+///   RTKLIB-EX.
 /// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
 ///   NTRIP client/source has a bad proxy text or a bad text in its request.
 /// - [`Error::InvalidPathPart`]: invalid caster host, mountpoint or table text.
@@ -451,8 +434,8 @@ pub fn open_stream(
     direction: Direction,
     options: &StreamOptions,
 ) -> Result<Box<dyn ByteStream>, Error> {
-    // C replaces the time keywords of a file path with the time of the open (`reppath`,
-    // `src/stream.c` lines 613 and 733), in GPS time.
+    // RTKLIB-EX replaces the time keywords of a file path with the time of the open, in
+    // GPS time.
     open_stream_at(path, direction, options, options.clock.now().utc_to_gps())
 }
 
@@ -529,11 +512,11 @@ fn caster_address(path: &crate::path::NtripPath) -> Result<SocketAddrV4, Error> 
     ))
 }
 
-/// The state of a stream that is open, with the rule of C `strstat` (`src/stream.c`
-/// line 3035): `Connected` is `Active` when data moved at most 200 ms before `now`.
+/// The state of a stream that is open: `Connected` is `Active` when data moved at most
+/// 200 ms before `now`.
 ///
-/// `last_data` is when a read gave bytes or a write took bytes (C lines 2934-2936 and
-/// 2984-2986). Another state stays as it is.
+/// `last_data` is when a read gave bytes or a write took bytes. Another state stays as
+/// it is.
 pub(crate) fn active_state(
     state: StreamState,
     last_data: Option<Instant>,
@@ -571,8 +554,8 @@ impl Activity {
     }
 }
 
-/// The device name of a serial port text. Unix: `/dev/` and the port text (C line 460).
-/// Windows: the port text as it is, because `serial2` adds the `\\.\` of C line 406.
+/// The device name of a serial port text. Unix: `/dev/` and the port text. Windows: the
+/// port text as it is, because `serial2` adds the prefix `\\.\`.
 fn device_name(port: &str) -> String {
     #[cfg(unix)]
     {
@@ -640,15 +623,13 @@ impl SerialStream {
     /// Opens the serial port named `port` (for example `ttyACM0`, as in the C stream
     /// text; on Unix the device is `/dev/` and the text, on Windows `COM3`). The read
     /// timeout of `settings` is replaced by the poll time of 10 ms.
-    /// C reads without a wait (`O_NONBLOCK`, `src/stream.c` line 466; Windows line 358),
-    /// and its server loop waits its cycle of 10 ms (`src/streamsvr.c` line 658).
+    /// RTKLIB-EX reads without a wait, and its server loop waits its cycle of 10 ms.
     /// [`SerialPort::open`] keeps the read timeout of `settings`.
     ///
     /// Discards the bytes that the port has received and not read yet and the bytes
-    /// not sent yet (C `tcflush` with `TCIOFLUSH`, `src/stream.c` line 485; Windows
-    /// `PurgeComm`, line 438); as in C, a failed discard is no error.
-    /// [`SerialPort::open`] discards nothing. `message()` is the device name (C lines
-    /// 486 and 458) until a failure.
+    /// not sent yet; as in RTKLIB-EX, a failed discard is no error.
+    /// [`SerialPort::open`] discards nothing. `message()` is the device name until a
+    /// failure.
     ///
     /// # Errors
     ///
@@ -668,7 +649,7 @@ impl SerialStream {
             }
             Err(other) => return Err(other),
         };
-        // C ignores the result of `tcflush` and `PurgeComm`.
+        // RTKLIB-EX ignores the result of the discard.
         let _ = port.discard_buffers();
         Ok(SerialStream {
             port,
@@ -744,10 +725,10 @@ pub(crate) mod test_support {
         assert_active_after(state, before.elapsed());
     }
 
-    /// Asserts `state` of a stream whose last data moved at most `took` ago. Up to
-    /// 200 ms it is surely `Active` (C `strstat`, `src/stream.c` line 3035), and that is
-    /// asserted. Later, on a runner that stalled, `Active` and `Connected` are both
-    /// right. The rule itself is held by `active_state_rule` with set times.
+    /// Asserts `state` of a stream whose last data moved at most `took` ago. Up to 200
+    /// ms it is surely `Active`, and that is asserted. Later, on a runner that
+    /// stalled, `Active` and `Connected` are both right. The rule itself is held by
+    /// `active_state_rule` with set times.
     pub(crate) fn assert_active_after(state: StreamState, took: Duration) {
         if took <= ACTIVE_WINDOW {
             assert_eq!(state, StreamState::Active, "after {took:?}");
@@ -822,8 +803,8 @@ mod tests {
     use super::*;
     use rtklib2_core::time::CalendarFields;
 
-    // Expected values: the limits and defaults printed from `src/stream.c` lines
-    // 3117-3121 and `str2str.c` line 295 (hand values from the C source).
+    // Expected values: the limits and defaults of RTKLIB-EX (hand values from its
+    // source, read).
     #[test]
     fn debug_text_shows_only_the_proxy_after_its_user_part() {
         // A made-up secret, put together so that no whole secret stands in the source.
@@ -865,7 +846,7 @@ mod tests {
         Duration::from_millis(value)
     }
 
-    // C line 3117: `0<opt[0]&&opt[0]<1000?1000:opt[0]`.
+    // A timeout above 0 and under 1000 ms becomes 1000 ms.
     #[test]
     fn checked_timeout() {
         let make = |timeout| StreamOptions {
@@ -885,7 +866,7 @@ mod tests {
         assert_eq!(checked.buffer_size, 32_768);
     }
 
-    // C line 3118: `opt[1]<1000?1000:opt[1]`.
+    // A reconnect interval under 1000 ms becomes 1000 ms.
     #[test]
     fn checked_reconnect() {
         let make = |reconnect| StreamOptions {
@@ -902,7 +883,7 @@ mod tests {
         );
     }
 
-    // C line 3119: `opt[2]<100 ?100 :opt[2]`.
+    // A rate window under 100 ms becomes 100 ms.
     #[test]
     fn checked_rate_window() {
         let make = |rate_window| StreamOptions {
@@ -919,7 +900,7 @@ mod tests {
         );
     }
 
-    // C line 3120: `opt[3]<4096?4096:opt[3]`.
+    // A buffer size under 4096 bytes becomes 4096 bytes.
     #[test]
     fn checked_buffer_size() {
         let make = |buffer_size| StreamOptions {
@@ -936,7 +917,8 @@ mod tests {
         );
     }
 
-    // C line 3121: `opt[4]<0?0:opt[4]`. A `Duration` is never negative: no change.
+    // RTKLIB-EX raises a negative swap margin to 0. A `Duration` is never negative: no
+    // change.
     #[test]
     fn checked_keeps_swap_margin() {
         for margin in [Duration::ZERO, ms(1), Duration::from_secs(30)] {
@@ -948,7 +930,7 @@ mod tests {
         }
     }
 
-    // C line 3035: `state==2&&(int)(tickget()-stream->tact)<=TINTACT` gives 3.
+    // An open stream with data at most 200 ms ago is `Active`.
     #[test]
     fn active_state_rule() {
         let start = Instant::now();
@@ -976,7 +958,7 @@ mod tests {
         }
     }
 
-    // C lines 2934-2936: only n > 0 counts as data.
+    // Only a count above 0 counts as data.
     #[test]
     fn activity_counts_only_bytes() {
         let mut activity = Activity::default();
@@ -990,8 +972,8 @@ mod tests {
         test_support::assert_active_since(activity.state(StreamState::Connected), before);
     }
 
-    // The test helper asserts `Active` while it is sure (at most 200 ms after the data,
-    // C line 3035) and takes both open states later, no other state.
+    // The test helper asserts `Active` while it is sure (at most 200 ms after the data)
+    // and takes both open states later, no other state.
     #[test]
     #[should_panic(expected = "after 0ns")]
     fn assert_active_after_wants_active_at_once() {
@@ -1016,7 +998,7 @@ mod tests {
         test_support::assert_active_after(StreamState::Waiting, ms(201));
     }
 
-    // C line 460 (unix) and line 406 (Windows, `serial2` adds the prefix).
+    // Unix: `/dev/` and the text. Windows: the text, `serial2` adds the prefix.
     #[test]
     fn device_name_rule() {
         #[cfg(unix)]
@@ -1055,12 +1037,11 @@ mod tests {
         }
     }
 
-    // The file options of an output through `open_stream` (C `openfile_`,
-    // `src/stream.c` lines 628-674; `writefile` lines 921-942): with `::T` a write of 0
+    // The file options of an output through `open_stream`: with `::T` a write of 0
     // bytes adds the record (tick 0, position 0) to a tag file of 76 + 8 bytes; with
     // `::T::P=8` a write of 2 bytes adds a record of 12 bytes with the position 2.
-    // `::+` and `::x` act only in the replay of an input (lines 841 and 848): such an
-    // output is a plain file.
+    // `::+` and `::x` act only in the replay of an input: such an output is a plain
+    // file.
     #[test]
     fn file_options_of_an_output_open() {
         use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, PositionSize, decode_record};
@@ -1109,9 +1090,8 @@ mod tests {
         }
     }
 
-    // `::+`, `::x` and `::P` of an input act only with its time tag file (C `readfile`,
-    // `src/stream.c` lines 841, 848 and 855): without `::T` the file reads as a plain
-    // file. C uses `::S` only in `writefile` (line 904).
+    // `::+`, `::x` and `::P` of an input act only with its time tag file: without `::T`
+    // the file reads as a plain file. RTKLIB-EX uses `::S` only when it writes.
     #[test]
     fn file_options_of_an_input_without_tag_open() {
         use test_support::Temp;
@@ -1130,9 +1110,9 @@ mod tests {
         }
     }
 
-    // KD-S12 (C lines 919 and 621-624): the swap at the third second needs the file
-    // `k_0004.ubx`, but a folder has that name. The write gives `Error::Open`, the state
-    // is `Error`, each later write gives `Err`, and the old file keeps its bytes.
+    // KD-S12: the swap at the third second needs the file `k_0004.ubx`, but a folder
+    // has that name. The write gives `Error::Open`, the state is `Error`, each later
+    // write gives `Err`, and the old file keeps its bytes.
     #[test]
     fn failed_swap_open_fails_the_stream() {
         use test_support::Temp;
@@ -1194,9 +1174,8 @@ mod tests {
         assert_eq!(other.text(), Some("stream not supported yet: x"));
     }
 
-    // A time keyword in a file path takes the time of the clock at the open (C
-    // `reppath`, `src/stream.c` line 613; the open time is GPS time, line 733). `%r` is
-    // no time keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521). Expected
+    // A time keyword in a file path takes the time of the clock at the open; the open
+    // time is GPS time. `%r` is no time keyword: RTKLIB-EX leaves it as it is. Expected
     // name: the GPS time 2008/05/26 05:59:24 written out by hand.
     #[test]
     fn file_path_with_time_keyword_opens() {
@@ -1253,8 +1232,7 @@ mod tests {
         }
     }
 
-    // A serial port that does not exist: `Error::Open` with the device name (C line
-    // 467 `<device> open error`).
+    // A serial port that does not exist: `Error::Open` with the device name.
     #[cfg(unix)]
     #[test]
     fn missing_serial_port_gives_open_error_with_device() {
@@ -1331,16 +1309,15 @@ mod tests {
             assert_eq!(received, sent);
         }
 
-        // C sets the message to the device name at open (`src/stream.c` line 486) and
-        // nothing clears it.
+        // RTKLIB-EX sets the message to the device name at open and nothing clears it.
         #[test]
         fn serial_message_is_the_device_name() {
             let (_a, _b, ours, device) = open_pair();
             assert_eq!(ours.message(), Some(device));
         }
 
-        // C discards the received bytes at open (`tcflush` with `TCIOFLUSH`,
-        // `src/stream.c` line 485). Bytes written before the open are gone.
+        // RTKLIB-EX discards the received bytes at open. Bytes written before the open
+        // are gone.
         #[test]
         fn serial_open_discards_old_bytes() {
             let (a, b, device) = pty_pair();
