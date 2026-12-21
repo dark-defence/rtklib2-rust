@@ -2,24 +2,22 @@
 
 //! Single point positioning (SPP) with the pseudoranges of all satellite systems.
 //!
-//! The engine follows the C functions `pntpos`, `estpos`, `rescode`, `valsol`, `raim_fde`,
-//! `estvel` and `resdop` (`src/pntpos.c`) for the default options of `rnx2rtkp`: the first
-//! frequency pseudorange, the broadcast ionosphere model, the Saastamoinen troposphere model
-//! and the broadcast ephemeris. Which systems are used is the option [`SppOptions::systems`].
-//! The SNR mask and code bias files are not ported.
+//! The engine follows the single point positioning of RTKLIB-EX for the default options of
+//! `rnx2rtkp`: the first frequency pseudorange, the broadcast ionosphere model, the
+//! Saastamoinen troposphere model and the broadcast ephemeris. Which systems are used is the
+//! option [`SppOptions::systems`]. The SNR mask and code bias files are not supported.
 //! Explicit SBAS selection uses type 9 satellite positions, without SBAS corrections.
 //!
-//! The states are the receiver position and clock values in m. C estimates nine states: the
-//! position, the clock of GPS and SBAS, and one clock offset for each of GLONASS, Galileo,
-//! BeiDou, NavIC and QZSS (`src/pntpos.c:34-36`). A group of systems that has no used
-//! satellite is tied by a constraint row that touches no other state (`src/pntpos.c:361-367`).
-//! This engine solves only the position and the clock values of the groups that have a used
+//! The states are the receiver position and clock values in m. RTKLIB-EX estimates nine
+//! states: the position, the clock of GPS and SBAS, and one clock offset for each of GLONASS,
+//! Galileo, BeiDou, NavIC and QZSS. A group of systems that has no used satellite is tied by
+//! a constraint row that touches no other state. This engine solves only the position and the clock values of the groups that have a used
 //! satellite: the same least squares problem without the constraint rows. The clock of a
 //! system other than GPS and SBAS is the clock of GPS plus the time offset of the system
 //! ([`Solution::time_offsets`]).
 //!
 //! The group delay of a satellite is the one of the first record of the satellite in
-//! the navigation data, as in C; an SBAS satellite has none (see
+//! the navigation data, as in RTKLIB-EX; an SBAS satellite has none (see
 //! [`SatState::group_delay`](crate::ephemeris::SatState::group_delay)).
 //!
 //! The pseudorange of a satellite is the one of the code selection of the epoch
@@ -31,18 +29,18 @@
 //!
 //! Known differences from C: K10 (the covariances of the position and of the velocity are
 //! kept as `f64`, see [`Solution::covariance`] and [`Velocity::covariance`]), K11 (the
-//! reduced system in place of the nine states, and the four states of the velocity; the
-//! inverse is C `matinv`, and a value of it that is not finite is an error, where C goes
-//! on; the last bits can differ there), K13 (two records of one satellite side by side in a
+//! reduced system in place of the nine states, and the four states of the velocity; a value
+//! of the inverse that is not finite is an error, where C goes on; the last bits can differ
+//! there), K13 (two records of one satellite side by side in a
 //! RAIM trial, also for the velocity, see [`Spp::solve`]), K14 (the satellite velocity is a
 //! difference over 1 ms, see [`Spp::solve`]) and D5 (no velocity where C prints 0, see
 //! [`Solution::velocity`]).
 //! The other differences are named at the items: [`Spp::solve`] and [`dops`].
 //! A successful Single and Float walkthrough is in [`crate::rtk`].
 //!
-//! NavIC follows the rules of the C functions `prange`, `varerr` and `satexclude`. The
-//! checks against the output of the C program have no NavIC satellite: the stored runs leave
-//! NavIC out.
+//! NavIC follows the rules of RTKLIB-EX for the group delay, the variance and the exclusion
+//! of a satellite. The checks against the output of the C program have no NavIC satellite:
+//! the stored runs leave NavIC out.
 //!
 //! [`dops`]: crate::geometry::dops
 //!
@@ -87,21 +85,18 @@ pub use options::SppOptions;
 pub(crate) use pseudorange::{error_factor, is_excluded};
 pub use solution::{EnuDeviations, Solution, SolutionStatus, TimeOffset, Velocity};
 
-/// Number of states of the C least squares problem: the position, the clock of GPS and SBAS
-/// and five clock offsets of other systems. C: `NX` is `4+5` with `QZSDT`,
-/// `src/pntpos.c:34-36`. The state array has this layout (as `x` in C): 0 to 2 position, 3
-/// the clock of group 0, `3 + g` the clock of group `g`.
+/// Number of states of the RTKLIB-EX least squares problem: the position, the clock of GPS
+/// and SBAS and five clock offsets of other systems. The state array has this layout: 0 to 2
+/// position, 3 the clock of group 0, `3 + g` the clock of group `g`.
 const NX: usize = 9;
 
-/// Number of clock groups: GPS with SBAS, GLONASS, Galileo, BeiDou, NavIC and QZSS. C:
-/// `NX-3`, the size of `mask`, `src/pntpos.c:285`.
+/// Number of clock groups: GPS with SBAS, GLONASS, Galileo, BeiDou, NavIC and QZSS.
 const CLOCK_GROUPS: usize = NX - 3;
 
 /// Number of position states.
 const POSITION_STATES: usize = 3;
 
-/// The systems of the clock groups 1 to 5, in the order of C `dtr[1]` to `dtr[5]`
-/// (`src/pntpos.c:443-448`): GLONASS, Galileo, BeiDou, NavIC, QZSS.
+/// The systems of the clock groups 1 to 5: GLONASS, Galileo, BeiDou, NavIC, QZSS.
 const OFFSET_SYSTEMS: [System; CLOCK_GROUPS - 1] = [
     System::Glonass,
     System::Galileo,
@@ -110,11 +105,11 @@ const OFFSET_SYSTEMS: [System; CLOCK_GROUPS - 1] = [
     System::Qzss,
 ];
 
-/// Maximum number of iterations. C: `MAXITR`, `src/pntpos.c:40`.
+/// Maximum number of iterations.
 const MAX_ITERATIONS: usize = 10;
 
 /// A single point positioning engine. It keeps the position of the last converged
-/// epoch, which is the start of the next epoch (C: `sol->rr`, `src/pntpos.c:413`).
+/// epoch, which is the start of the next epoch.
 ///
 /// Use one value for one run over the epochs in time order. The value holds no
 /// global state; two values can run in two threads.
@@ -131,17 +126,16 @@ pub struct Spp {
     position: [f64; 3],
 }
 
-/// One record of an epoch, with the data that `satposs` and `prange` give.
+/// One record of an epoch, with the satellite state and the first frequency observation.
 struct SatData {
     satellite: Satellite,
-    /// `None`: no pseudorange or no ephemeris (C: `rs` is 0, the satellite is skipped
-    /// by `geodist`).
+    /// `None`: no pseudorange or no ephemeris; the satellite is skipped.
     state: Option<SatState>,
-    /// Code and pseudorange of the first frequency (C: `code[0]` and `P[0]`).
+    /// Code and pseudorange of the first frequency.
     observation: Option<(Code, f64)>,
-    /// The channel of a GLONASS satellite (C: `sat2freq`, `src/rtkcmn.c:772-779`).
+    /// The channel of a GLONASS satellite.
     channel: Option<i32>,
-    /// The Doppler (Hz) of the first frequency, as stored (C: `D[0]`, `src/pntpos.c:565`),
+    /// The Doppler (Hz) of the first frequency, as stored,
     /// from [`SatObs::doppler`](crate::obs::SatObs::doppler).
     doppler: Option<f64>,
 }
@@ -152,54 +146,52 @@ struct SatData {
 struct Row {
     /// Residual (m).
     v: f64,
-    /// Design matrix row with the columns of C (`H` in `rescode`): the column 3 is 1.0
-    /// for every row (`src/pntpos.c:340-342`); the column of the group of the row is 1.0
-    /// too, when the group is not GPS and SBAS.
+    /// Design matrix row with the columns of the state array: the column 3 is 1.0 for every
+    /// row; the column of the group of the row is 1.0 too, when the group is not GPS and
+    /// SBAS.
     h: [f64; NX],
     /// Variance of the residual (m2).
     var: f64,
     /// The clock group of the satellite, see [`clock_group`](pseudorange::clock_group).
     group: usize,
-    /// The index of the record in the list of the records (C: `i` in `rescode`).
+    /// The index of the record in the list of the records.
     record: usize,
 }
 
 /// A used record of the last iteration: its index in the list of the records and its look
-/// angles (azimuth, elevation, rad). C: `vsat[i]` and `azel[i*2]`, `azel[1+i*2]`
-/// (`src/pntpos.c:294`, `353`).
+/// angles (azimuth, elevation, rad).
 #[derive(Clone, Copy)]
 struct UsedRecord {
     record: usize,
     azel: (f64, f64),
 }
 
-/// What C keeps in `sol`, `azel`, `vsat` and `resp` after an estimate, also a failed one.
+/// What RTKLIB-EX keeps after an estimate, also a failed one: the solution, the look angles,
+/// the used flags and the residuals.
 #[derive(Default)]
 struct Kept {
-    /// The solution that C writes at convergence, before `valsol` (`src/pntpos.c:440-456`).
+    /// The solution that is written at convergence, before the validation.
     estimate: Option<Solution>,
-    /// The look angles of the last `rescode` pass, one for each record.
+    /// The look angles of the last residual pass, one for each record.
     looks: Vec<Option<(f64, f64)>>,
-    /// The used records of the last `rescode` pass with their residuals.
+    /// The used records of the last residual pass with their residuals.
     rows: Vec<(usize, f64)>,
 }
 
-/// What the RTK engine reads from the SPP of its rover (C: `pntpos` with `sol`, `azel_`,
-/// `vsat` and `resp`, `src/pntpos.c:646-715`). The start of the C code is `sol->rr`.
+/// What the RTK engine reads from the SPP of its rover: the solution, the look angles, the
+/// used flags and the residuals.
 pub(crate) struct SppForRtk {
     /// What [`Spp::solve`] returns for the same epoch and start.
     pub result: Result<Solution, Error>,
-    /// C `sol->time` after `pntpos`: the observation time (`src/pntpos.c:663`), or the time
-    /// of the converged estimate that C keeps (`src/pntpos.c:441`). For an epoch without
-    /// records C returns before line 663 (`src/pntpos.c:659-662`) and keeps the old time;
-    /// here it is `epoch.time` (known difference D15 of `rtklib2_core::rtk`, the empty
-    /// rover epoch).
+    /// The time that RTKLIB-EX leaves in its solution: the observation time, or the time of
+    /// the converged estimate that it keeps. For an epoch without records RTKLIB-EX returns
+    /// early and keeps the old time; here it is `epoch.time` (known difference D15 of
+    /// `rtklib2_core::rtk`, the empty rover epoch).
     pub time: Time,
-    /// The converged estimate that C keeps in `sol`, also when its validation failed (C
-    /// writes before `valsol`, `src/pntpos.c:440-459`): the first estimate or a kept RAIM
-    /// trial. `None` when none converged. The status is `Single` and the velocity `None`.
-    /// `raim_excluded` is `None` here also after a kept RAIM trial (C `sol_e` has no such
-    /// field); `result` has it.
+    /// The converged estimate that RTKLIB-EX keeps, also when its validation failed: the
+    /// first estimate or a kept RAIM trial. `None` when none converged. The status is
+    /// `Single` and the velocity `None`. `raim_excluded` is `None` here also after a kept
+    /// RAIM trial; `result` has it.
     pub estimate: Option<Solution>,
     /// One entry for each record of the systems of the options, in the input order.
     pub records: Vec<RecordForRtk>,
@@ -208,41 +200,39 @@ pub(crate) struct SppForRtk {
 /// The look angles, the use and the residual of one record, see [`SppForRtk`].
 ///
 /// Known difference K13: when a kept RAIM trial has two records of one satellite side by
-/// side, `rescode` never writes the slot of the second one (`src/pntpos.c:300-305`; `:294`
-/// clears only the record that the loop reaches), and C still copies that slot
-/// (`src/pntpos.c:523-528`): the angles hold 0 (`azel_e=zeros`, `:486`) or the value of an
-/// earlier trial; `vsat` and `resp` hold the value of an earlier trial or memory that was
-/// never set (`:487`). Here that record gives `None`, `false` and 0.0, and so does
-/// the second record of such a pair when no trial is kept.
+/// side, RTKLIB-EX never writes the slot of the second one in the residual pass, and still
+/// copies that slot: the angles hold 0 or the value of an earlier trial; the used flag and
+/// the residual hold the value of an earlier trial or memory that was never set. Here that
+/// record gives `None`, `false` and 0.0, and so does the second record of such a pair when
+/// no trial is kept.
 pub(crate) struct RecordForRtk {
     pub satellite: Satellite,
-    /// C `azel_`: set when the record reached `satazel` in the last iteration of the
-    /// estimate that C keeps (also below the mask); `None` is C 0. After a kept RAIM trial
-    /// the record that the trial drops keeps the value it had before that trial: the one of
-    /// the first estimate, or of an earlier kept trial (`src/pntpos.c:523-528`: a later kept
-    /// trial replaces the earlier one, `:520`).
+    /// The look angles: set when the record reached the elevation step in the last
+    /// iteration of the estimate that RTKLIB-EX keeps (also below the mask); `None` is 0 in
+    /// RTKLIB-EX. After a kept RAIM trial the record that the trial drops keeps the value it
+    /// had before that trial: the one of the first estimate, or of an earlier kept trial (a
+    /// later kept trial replaces the earlier one).
     pub azel: Option<(f64, f64)>,
-    /// C `vsat`.
+    /// The record is used in the last iteration.
     pub used: bool,
-    /// C `resp` of a used record, else 0.0.
+    /// The residual of a used record, else 0.0.
     pub residual: f64,
 }
 
-/// Square. C: `SQR`, `src/pntpos.c:31`.
+/// Square.
 fn sqr(x: f64) -> f64 {
     x * x
 }
 
-/// The carrier frequency (Hz) of the code of a record. C: `sat2freq`,
-/// `src/rtkcmn.c:766-785`: a GLONASS satellite takes the channel of its first record
-/// (see [`SatData::channel`]); `None` replaces the C result 0.0. The rule is
+/// The carrier frequency (Hz) of the code of a record: a GLONASS satellite takes the channel
+/// of its first record (see [`SatData::channel`]); `None` means no frequency. The rule is
 /// [`Code::carrier_frequency`].
 fn carrier_frequency(sat: &SatData, code: Code) -> Option<f64> {
     code.carrier_frequency(sat.satellite.system(), sat.channel)
 }
 
 impl Spp {
-    /// Makes an engine. The start position is (0, 0, 0), as in C.
+    /// Makes an engine. The start position is (0, 0, 0).
     pub fn new(options: SppOptions) -> Spp {
         Spp {
             options,
@@ -253,19 +243,16 @@ impl Spp {
     /// Computes the position of one epoch from the first frequency pseudoranges of the
     /// satellites of [`SppOptions::systems`].
     ///
-    /// C: `pntpos`, `src/pntpos.c:646`, with `estpos` (line 401), `rescode` and
-    /// `valsol` (371). Records of other systems are dropped first (C: `postpos`,
-    /// `src/postpos.c:457-461`), also before the rule for duplicated records. The satellite
-    /// states come from [`Navigation::satellite_state`] at the observation time with the
-    /// transmission pseudorange (C: `satposs`, `src/ephemeris.c:781`).
+    /// Records of other systems are dropped first, also before the rule for duplicated
+    /// records. The satellite states come from [`Navigation::satellite_state`] at the
+    /// observation time with the transmission pseudorange.
     ///
     /// The pseudorange of a satellite and its code are those of the slot 0, and the
     /// transmission time uses the first slot that has a value: with a code selection of the
     /// epoch ([`ObsEpoch::code_selection`], decoder slots or a RINEX header) the
     /// selected code of the first frequency ([`SatObs::pseudorange`]) and
     /// [`SatObs::transmission_pseudorange`]; a satellite whose selected code has no value is
-    /// not used, even when another code of the frequency has one (C: `prange`,
-    /// `src/pntpos.c:123`). Without a selection (older RINEX files or explicit caller
+    /// not used, even when another code of the frequency has one. Without a selection (older RINEX files or explicit caller
     /// choice) the best code of the first frequency is used (see [`CodeSelection`]).
     ///
     /// The first solve of the epoch starts at the engine position (0 at the start; the
@@ -273,71 +260,62 @@ impl Spp {
     /// accepted RAIM trial). The clock values start at 0 in each call and are kept over the
     /// iterations. It ends with the update below 1e-4 m, after at most 10 iterations. At
     /// convergence the engine position is set before the geometry is checked, so a solution
-    /// with a bad geometry still moves the start of the next epoch (C: `src/pntpos.c:450`).
+    /// with a bad geometry still moves the start of the next epoch.
     ///
-    /// RAIM ([`SppOptions::raim`], C: `raim_fde`, `src/pntpos.c:471-547`) runs only when the
-    /// first solve fails with any error and the epoch has 6 or more records of the systems of
-    /// the options (C: `src/pntpos.c:689`). The records without a satellite state count; the
-    /// number 6 changes no result, because a trial has one record less and needs 5 used
-    /// satellites (C: `src/pntpos.c:511`). Trial `i` solves again without the record `i`
+    /// RAIM ([`SppOptions::raim`]) runs only when the first solve fails with any error and
+    /// the epoch has 6 or more records of the systems of the options. The records without a
+    /// satellite state count; the number 6 changes no result, because a trial has one record
+    /// less and needs 5 used satellites. Trial `i` solves again without the record `i`
     /// (one record, not one satellite), in the order of the records, with the same satellite
     /// states and clock values 0. The first trial starts at (0, 0, 0), and each later trial
     /// at the position of the last trial that converged, also one that was then rejected for
-    /// its geometry or its number of satellites (C: `sol_e` is zero once per call,
-    /// `src/pntpos.c:478`). A trial that fails with an error is skipped. A trial with fewer
+    /// its geometry or its number of satellites. A trial that fails with an error is skipped. A trial with fewer
     /// than 5 used satellites is skipped. Of the other trials, the one with the smallest rms
     /// of the residuals is kept: the rms is the root of the mean of the squares of the
     /// residuals after the clock values, without weights, of the used records of the last
     /// iteration of the trial, and it must not be above the best so far (100 m at the start),
-    /// so an equal rms of a later trial wins (C: `src/pntpos.c:506-520`; for two records of
-    /// one satellite side by side see K13 below). A trial with as many
-    /// used satellites as states has residuals of about 0 and wins over every other trial (C
-    /// does the same). The solution of the kept trial is returned with
+    /// so an equal rms of a later trial wins (for two records of one satellite side by side
+    /// see K13 below). A trial with as many used satellites as states has residuals of about
+    /// 0 and wins over every other trial. The solution of the kept trial is returned with
     /// [`Solution::raim_excluded`] set, and the engine position is the position of that
     /// trial. When no trial is kept, the error of the first solve is returned and the engine
-    /// position stays as the first solve left it (C: `msg` keeps the message of the first
-    /// `estpos`, `src/pntpos.c:535`, which `rtkpos` writes, `src/rtkpos.c:2374-2375`). A
-    /// solve that succeeds at first does not run RAIM, so with a valid first solution RAIM
+    /// position stays as the first solve left it. A solve that succeeds at first does not run RAIM, so with a valid first solution RAIM
     /// changes nothing, also when the residuals are large.
     ///
     /// The velocity ([`Solution::velocity`]) is estimated after a valid position, also after a
-    /// kept RAIM trial, from the Doppler of the used records of that solution (C: `estvel`,
-    /// `src/pntpos.c:598-630`, called at 693-695): four states, the velocity and the clock
+    /// kept RAIM trial, from the Doppler of the used records of that solution: four states, the velocity and the clock
     /// drift, by least squares with the standard deviation of 1 Hz for each Doppler. The
     /// Doppler of a record is [`SatObs::doppler`] of the first frequency index, and its
     /// frequency is the one of the code of the pseudorange. After a kept trial the records and
-    /// look angles are those of the trial, mapped back to the list of the records (C:
-    /// `src/pntpos.c:523-528`).
+    /// look angles are those of the trial, mapped back to the list of the records.
     ///
     /// Each iteration estimates the position, the clock of GPS and SBAS when a satellite of
     /// one of them is used, and the clock value of each other group that has a used
     /// satellite. The residual of a satellite takes the clock of GPS and SBAS and the value of
-    /// its group (C: `src/pntpos.c:335` and `344-350`). When no GPS or SBAS satellite is
+    /// its group. When no GPS or SBAS satellite is
     /// used in any iteration, the clock of GPS is not estimated: `clock_bias` is 0.0, the
     /// time of the solution is the observation time, and each value of
     /// [`Solution::time_offsets`] is the whole receiver clock bias of its system.
     ///
     /// Errors: [`Error::NoObservations`] when no record of the epoch belongs to a system of
-    /// the options (C: `n<=0`, `src/pntpos.c:659`); [`Error::TooFewSatellites`] when an
-    /// iteration has fewer used satellites than 3 plus the number of groups with a used
-    /// satellite (C: `nv<NX`, `src/pntpos.c:421`, where the constraint rows count);
-    /// [`Error::SingularMatrix`] (C: `lsq error`, line 432); [`Error::NotConverged`]
-    /// (C: line 466); [`Error::BadGeometry`] when the GDOP of the used satellites is
-    /// not above 0 or is above 30 (C: `valsol`, `src/pntpos.c:393-397`).
+    /// the options; [`Error::TooFewSatellites`] when an iteration has fewer used satellites
+    /// than 3 plus the number of groups with a used satellite (in RTKLIB-EX the constraint
+    /// rows count); [`Error::SingularMatrix`]; [`Error::NotConverged`];
+    /// [`Error::BadGeometry`] when the GDOP of the used satellites is not above 0 or is above
+    /// 30.
     ///
     /// The group delay of a satellite is the one of `SatState::group_delay` (the first
-    /// record, C `gettgd`); see the module text for the rules of each system. The
-    /// ionosphere model is the one of GPS for every system, scaled by the frequency of the
-    /// code (the GLONASS channel is the one of the first record, C `sat2freq`). NavIC is
+    /// record); see the module text for the rules of each system. The ionosphere model is
+    /// the one of GPS for every system, scaled by the frequency of the code (the GLONASS
+    /// channel is the one of the first record). NavIC is
     /// not checked against the output of the C program.
     ///
     /// Differences from C, besides K10 and K11 (K13 is the last bullet; K14 is the one before):
     ///
     /// * D6: C reads only the first 96 observations (`MAXOBS`, `src/pntpos.c:293`; the
     ///   velocity estimate too, `resdop`, `src/pntpos.c:561`); this function has no limit.
-    /// * The chi-square test of `valsol` (`src/pntpos.c:382-385`) only writes a warning
-    ///   in C and is not ported.
-    /// * The normal matrix is inverted as in C `matinv`, but with the reduced system
+    /// * The chi-square test only writes a warning in RTKLIB-EX and is not implemented.
+    /// * The normal matrix is inverted as in RTKLIB-EX, but with the reduced system
     ///   of the states (K11); the last bits can differ there. A normal matrix or an inverse
     ///   with a value that is not finite gives [`Error::SingularMatrix`]; C goes on.
     /// * D5: [`Solution::velocity`] is `None` where C has no velocity result (fewer than 4
@@ -346,29 +324,27 @@ impl Spp {
     ///   one of the last epoch with a velocity, or 0 after a kept RAIM trial
     ///   (`src/pntpos.c:450`, `478`, `531`, `622-627`).
     /// * K14: the satellite velocity and clock drift are the difference of two states 1 ms
-    ///   apart, as in C (`src/ephemeris.c:554`, `588`, `589`). A difference in the last bits
+    ///   apart, as in C. A difference in the last bits
     ///   of a satellite position is divided by that 1 ms in the velocity, so the receiver
     ///   velocity can differ from C by more than the last bits. The reference test compares
     ///   it within one print step of the `.pos` file.
-    /// * K13: in a RAIM trial with two records of one satellite side by side, C also reads
-    ///   the slot of the second record for `nvsat`, the rms, the GDOP and the velocity
-    ///   (`estvel` takes `vsat` and `azel` of the kept trial, `src/pntpos.c:523-528`).
-    ///   `rescode` does not write that slot (`src/pntpos.c:300-305`), so `vsat_e` and `resp_e`
-    ///   hold the values of an earlier trial or were never set (`src/pntpos.c:487`,
-    ///   `506-510`), and `azel_e` holds zero or the values of an earlier trial (`src/pntpos.c:486`,
-    ///   `387-393`). This function uses only the rows of the trial.
+    /// * K13: in a RAIM trial with two records of one satellite side by side, RTKLIB-EX also
+    ///   reads the slot of the second record for the number of used satellites, the rms, the
+    ///   GDOP and the velocity. The residual pass does not write that slot, so the used flag
+    ///   and the residual hold the values of an earlier trial or were never set, and the look
+    ///   angles hold zero or the values of an earlier trial. This function uses only the rows
+    ///   of the trial.
     ///
-    /// The satellites are taken in the order of `epoch.satellites`. C sorts the
-    /// observations by time and satellite and removes duplicates before `pntpos`
-    /// (`sortobs`, `src/rtkcmn.c:3110`, called by `readobsnav` in `src/postpos.c:782`); the
+    /// The satellites are taken in the order of `epoch.satellites`. RTKLIB-EX sorts the
+    /// observations by time and satellite and removes duplicates before the solution; the
     /// RINEX reader of `rtklib2-formats` gives epochs in that order. The duplicate rule
-    /// of `rescode` only sees records that stand side by side.
+    /// of the solution only sees records that stand side by side.
     ///
     /// Input that is not finite (NaN or infinity in a pseudorange or an ephemeris value)
     /// never panics and never gives a value that is not finite: the epoch gives an error, or
     /// with [`SppOptions::raim`] the solution of a trial without that record
-    /// ([`Solution::raim_excluded`]). The start of the next epoch moves only at convergence
-    /// (`src/pntpos.c:450`), which needs a finite step. A Doppler that is not finite does not
+    /// ([`Solution::raim_excluded`]). The start of the next epoch moves only at convergence,
+    /// which needs a finite step. A Doppler that is not finite does not
     /// change the position. In a record that the velocity uses (see [`Solution::velocity`])
     /// it gives `velocity` `None`.
     ///
@@ -413,8 +389,8 @@ impl Spp {
             .map(move |obs| (obs, obs.transmission_pseudorange(selection)))
     }
 
-    /// The records of the systems of the options with the data that `satposs` and `prange`
-    /// give, in the order of the epoch.
+    /// The records of the systems of the options with the satellite state and the first
+    /// frequency observation, in the order of the epoch.
     fn records(&self, epoch: &ObsEpoch, nav: &Navigation) -> Vec<SatData> {
         let selection = epoch.code_selection.as_ref();
         let mut sats = Vec::new();
@@ -431,9 +407,8 @@ impl Spp {
         sats
     }
 
-    /// [`Spp::solve`] for the RTK engine: it sets the start position (C: `sol->rr`), runs the
-    /// same solve and also gives what C keeps in `sol`, `azel_`, `vsat` and `resp` (see
-    /// [`SppForRtk`]). An epoch without records of the systems gives
+    /// [`Spp::solve`] for the RTK engine: it sets the start position, runs the same solve
+    /// and also gives what RTKLIB-EX keeps for the solution (see [`SppForRtk`]). An epoch without records of the systems gives
     /// [`Error::NoObservations`] and no records.
     pub(crate) fn solve_for_rtk(
         &mut self,
@@ -454,7 +429,7 @@ impl Spp {
         self.solve_detail(epoch.time, sats, nav.klobuchar())
     }
 
-    /// [`Spp::solve_kept`] with the data that C keeps, for [`Spp::solve_for_rtk`] (see
+    /// [`Spp::solve_kept`] with the data that RTKLIB-EX keeps, for [`Spp::solve_for_rtk`] (see
     /// [`SppForRtk`]).
     fn solve_detail(
         &mut self,
@@ -470,8 +445,6 @@ impl Spp {
     /// The first solve of an epoch and, when it fails and [`SppOptions::raim`] is set, the
     /// RAIM trials; see [`Spp::solve`]. `sats` are the records of the epoch in the order of
     /// the observations.
-    ///
-    /// C: `pntpos`, `src/pntpos.c:686-691`: `estpos`, then `raim_fde` when `estpos` failed.
     fn solve_records(
         &mut self,
         time: Time,
