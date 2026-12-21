@@ -289,9 +289,10 @@ fn serial_forms_and_defaults() {
 
 // Known differences KD-P5, KD-P9 and KD-P11 of the module documentation of
 // `crate::path`: data bits, parity and stop bits outside their lists, a text that is
-// not digits, a flow control text other than `rts` and a field after an empty one
-// are errors here; RTKLIB-EX takes a default or the digits before the first other
-// byte. A baud rate outside the list is an error in both.
+// not digits and a field after an empty one are errors here; RTKLIB-EX takes a
+// default or the digits before the first other byte. A flow control text other than
+// `rts` is an error here too; RTKLIB-EX turns flow control off for it. A baud rate
+// outside the list is an error in both.
 #[test]
 fn serial_errors() {
     let setting = |text: &str, name: &str, value: &str| match parse_stream(text, Direction::Input) {

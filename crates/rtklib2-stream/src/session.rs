@@ -83,11 +83,11 @@
 //!
 //! * LD1 The GPS week of a subframe comes from the receiver time. RTKLIB-EX gets it
 //!   from the computer clock.
-//! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its `rtksvr` case). For SBAS this reaches the
-//!   solution: a message of type 9 that waits for the first time gives a record here; C
-//!   decodes it with time 0 and gets no record that its selection step takes, so with
-//!   SBAS in the systems an epoch here can use that satellite before the next message of
-//!   type 9 of its PRN, and C cannot.
+//! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its case of the real-time server). For SBAS
+//!   this reaches the solution: a message of type 9 that waits for the first time gives
+//!   a record here; C decodes it with time 0 and gets no record that its selection step
+//!   takes, so with SBAS in the systems an epoch here can use that satellite before the
+//!   next message of type 9 of its PRN, and C cannot.
 //! * LD3 The store keeps up to 64 candidates and one expired sorted first per satellite.
 //!   C keeps a current and a previous record. Selection can use older records that C
 //!   dropped; missing history or full storage stops this session.
