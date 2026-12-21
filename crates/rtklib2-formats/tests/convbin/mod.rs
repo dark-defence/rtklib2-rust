@@ -45,10 +45,10 @@
 //! * the phase shift of a signal: convbin never sets the phase shift, so every shift is 0;
 //! * `-sortsats` and `-halfc`: both are off, and run 1 does not give them;
 //! * the station event and its slips: the local station number of the conversion pass
-//! starts at -1, so the test of the station number is true at the first epoch, where it
-//! only sets the number to 0 (for receiver data). C writes no event and sets no slip
-//! there only because the event needs a number of 0 or more, and the number is still -1
-//! at that test. Later the number stays 0, so it never changes.
+//!   starts at -1, so the test of the station number is true at the first epoch, where
+//!   it only sets the number to 0 (for receiver data). C writes no event and sets no slip
+//!   there only because the event needs a number of 0 or more, and the number is still
+//!   -1 at that test. Later the number stays 0, so it never changes.
 //!
 //! The time mark records need an event flag of 5, which only a UBX-TIM-TM2 frame gives.
 //! They are no epoch: `parse_obs_211` and `parse_obs_304` check their form (rules V8 and
@@ -1452,8 +1452,8 @@ pub fn nav_value_matches(x: f64, p: &NavValue, digits: i32) -> bool {
 }
 
 /// Whether the run is a release build on the host of the stored output: the written text
-/// must equal the C text byte for byte. Off that host or in a debug build the exception for the last bits of
-/// the math library holds: values within one print step.
+/// must equal the C text byte for byte. Off that host or in a debug build the exception
+/// for the last bits of the math library holds: values within one print step.
 pub const EXACT: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
 /// Text of a line with each navigation value replaced by `N`, and the values. Split at
@@ -4465,10 +4465,10 @@ fn obs_file_difference_with_position(
 /// The first difference of a written navigation file from the C text: the number of the
 /// line and a fixed text, or `None` when they are equal. The run date is left out. Each
 /// header line and each record line matches by [`line_matches`] (equal text in `EXACT`
-/// mode, else equal layout and values within one print step; ION lines have 4 digits,
-/// the others 12; this is the exception for the last bits of the math library off the
-/// host of the stored output or in a debug build), and the number of lines is equal. The result holds no
-/// text and no value of either file.
+/// mode, else equal layout and values within one print step; ION lines have 4 digits, the
+/// others 12; this is the exception for the last bits of the math library off the host of
+/// the stored output or in a debug build), and the number of lines is equal. The result
+/// holds no text and no value of either file.
 pub fn nav_file_difference(written: &str, c_text: &str) -> Option<(usize, &'static str)> {
     let left = without_run_date(written);
     let right = without_run_date(c_text);
