@@ -216,7 +216,9 @@ mod tests {
 
     /// Source: RTKLIB-EX source, read: the state has the health of the record and the
     /// variance of its URA index (15 gives 6144^2); a record with no velocity and no clock
-    /// keeps its position. An SBAS satellite has no group delay.
+    /// keeps its position. An SBAS satellite has no group delay. The record has no clock,
+    /// so its clock bias is exactly 0.0: the variance follows the rule of rtklib2 for
+    /// known difference K2 (see the documentation of `Navigation::satellite_state`).
     #[test]
     fn state_has_the_values_of_the_record() {
         let t0 = at(100_000.0);

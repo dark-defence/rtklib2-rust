@@ -625,8 +625,8 @@ fn health_rule_depends_on_the_system() {
     assert!(used(System::Glonass, 2) && !used(System::Gps, 2));
 }
 
-/// A variance above 300^2 excludes a satellite of
-/// every system, and exactly 300^2 does not.
+/// A variance above 300^2 excludes a satellite of every system, and exactly 300^2 does
+/// not.
 #[test]
 fn large_variance_excludes_in_every_system() {
     let rr = receiver();
@@ -1859,7 +1859,8 @@ fn t4_a_satellite_with_zero_velocity_is_not_used() {
 }
 
 /// T5: 4 records with Dopplers give a velocity; with one Doppler `None` there are 3 rows
-/// and no velocity, while the position is valid.
+/// and no velocity, while the position is valid. Expected values follow the rule of
+/// rtklib2 for known difference D5 (see the documentation of `Solution::velocity`).
 #[test]
 fn t5_fewer_than_four_rows_give_no_velocity() {
     let sats = velocity_sats(&GPS_PLAN_4);
@@ -1879,6 +1880,8 @@ fn t5_fewer_than_four_rows_give_no_velocity() {
 }
 
 /// An epoch without any Doppler gives a valid position and no velocity.
+/// Expected values follow the rule of rtklib2 for known difference D5 (see the documentation
+/// of `Solution::velocity`).
 #[test]
 fn an_epoch_without_dopplers_has_no_velocity() {
     let mut sats = velocity_sats(&GPS_PLAN_6);
@@ -1961,7 +1964,9 @@ fn t7_a_pair_in_the_kept_trial_is_not_used_for_the_velocity() {
 
 /// T8: a Doppler that is not finite in a used record gives no velocity and no panic, and
 /// the position is valid (the iteration does not converge). The same Doppler in a record
-/// that the velocity does not use (below the mask) changes nothing.
+/// that the velocity does not use (below the mask) changes nothing. Expected values
+/// follow the rule of rtklib2 for known difference D5 (see the documentation of
+/// `Solution::velocity`).
 #[test]
 fn t8_a_doppler_that_is_not_finite_gives_no_velocity() {
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -2022,7 +2027,9 @@ fn near(angles: Option<(f64, f64)>, want: (f64, f64)) {
 }
 
 /// The start is the given position, the result is the one of `solve`, and a record
-/// without a state has no angles.
+/// without a state has no angles. For the epoch without records the time is `epoch.time`,
+/// the rule of rtklib2 for known difference D15 (see the documentation of
+/// `SppForRtk::time`).
 #[test]
 fn solve_for_rtk_gives_the_result_of_solve() {
     let nav = Navigation::new(Vec::new(), None);
@@ -2124,10 +2131,10 @@ fn a_failed_geometry_still_gives_the_converged_estimate() {
     assert!(out.records.iter().all(|r| r.used && r.azel.is_some()));
 }
 
-/// After a kept RAIM trial the records have the angles and the use of the
-/// trial, and the dropped record has the angles of the first estimate, which fails at the
-/// start (the antipode, where the record has another elevation) and is not used. The
-/// estimate is the one of the trial.
+/// After a kept RAIM trial the records have the angles and the use of the trial, and the
+/// dropped record has the angles of the first estimate, which fails at the start (the
+/// antipode, where the record has another elevation) and is not used. The estimate is the
+/// one of the trial.
 #[test]
 fn a_kept_raim_trial_gives_its_records_and_the_dropped_record_keeps_its_angles() {
     let mut sats = synthetic(&RAIM_PLAN);

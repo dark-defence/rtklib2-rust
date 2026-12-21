@@ -907,12 +907,12 @@ fn select_on_a_tie_picks_the_later_record() {
     }
 }
 
-/// Selection with real records where the nearest record is not the first record of
-/// the satellite in the file: G03 of `07590920.05n` has `toe` 518400 (file lines
-/// 21 to 28) and 525600 (lines 29 to 36). At tow 523800 the distances are 5400 s
-/// and 1800 s, so the second record wins. The expected value comes from the rule that the
-/// smallest `|toe - time|` wins, worked out by hand; the stored trace ends at 00:59:30 and
-/// has no such case.
+/// Selection with real records where the nearest record is not the first record of the
+/// satellite in the file: G03 of `07590920.05n` has `toe` 518400 (file lines 21 to 28)
+/// and 525600 (lines 29 to 36). At tow 523800 the distances are 5400 s and 1800 s, so
+/// the second record wins. Source: RTKLIB-EX source, read: the record with the
+/// smallest `|toe - time|` wins; the expected value is worked out by hand; the stored
+/// trace ends at 00:59:30 and has no such case.
 #[test]
 fn select_picks_a_later_record_of_the_file() {
     let nav = trace_navigation();
@@ -946,8 +946,8 @@ fn k9_sort_is_stable_and_exact() {
     assert_eq!(ids(&nav), vec![4, 3]);
 }
 
-/// Source: RTKLIB-EX source, read, worked out by hand. The record has toc = T,
-/// toe = T + 100 s, e = 0, f0 = 0, f1 = 0.5, f2 = 0.
+/// Source: RTKLIB-EX source, read, worked out by hand. The record has toc = T, toe = T + 100 s, e = 0, f0 = 0, f1 = 0.5,
+/// f2 = 0.
 ///
 /// `clock_bias(T + 10)`: ts = 10 (from `toc`). Round 1: t = 10 - 0.5 * 10 = 5.
 /// Round 2: t = 10 - 0.5 * 5 = 7.5. Result 0.5 * 7.5 = 3.75. One round would give
@@ -984,7 +984,9 @@ fn systems_without_a_kepler_orbit_give_none() {
     }
 }
 
-/// Source: RTKLIB-EX source, read: `a <= 0.0` stops the function.
+/// Source: RTKLIB-EX source, read: `a <= 0.0` stops the function. Expected values follow
+/// the rule of rtklib2: `None` (for `satellite_state` known difference K2, see the
+/// documentation of `Navigation::satellite_state`).
 #[test]
 fn position_is_none_for_a_not_above_zero() {
     let time = week_time(100_000.0);
@@ -1284,7 +1286,8 @@ fn variance_table_depends_on_the_system() {
 }
 
 /// Source: RTKLIB-EX source, read (the SISA index rule). Every edge of
-/// the four ranges: the value of the edge and the next value.
+/// the four ranges: the value of the edge and the next value. A NaN gives 255, the rule of
+/// rtklib2 (RTKLIB-EX casts the rounded NaN to `int`).
 #[test]
 fn sisa_index_follows_the_c_ranges() {
     let cases = [
@@ -1925,7 +1928,7 @@ const STR1_NAV_VERSION: f64 = 3.04;
 /// - `taun` is minus value 0, `gamn` is value 1, position, velocity and acceleration in km
 ///   to m, `svh`, channel and age;
 /// - a version of 3.05 or later sets `flags`, `dtaun`, `sva` and the high health bit; an
-///   older version leaves `None`;
+///   older version leaves `None` (RTKLIB-EX leaves 0 there);
 /// - a channel above 128 loses 256.
 fn glonass_of(satellite: Satellite, toc: Time, version: f64, d: &[f64]) -> GlonassEphemeris {
     let (week, tow) = toc.to_gps_week();
@@ -2472,7 +2475,7 @@ fn glonass_sort_is_by_tof_toe_and_satellite() {
 /// before B, for the input B, A. The same holds for two records with an equal `tof`
 /// and a `toe` 4000 weeks apart. Records with equal sort keys and another `svh` keep
 /// the order of the input. Expected values follow the rule of rtklib2 for known
-/// difference K9 (see the documentation of `Navigation::new`).
+/// difference K9 (see the documentation of `Navigation::insert_glonass`).
 #[test]
 fn glonass_k9_sort_is_stable_and_exact() {
     let far = Time::from_gps_week(1316 + 4000, 0.0).unwrap();

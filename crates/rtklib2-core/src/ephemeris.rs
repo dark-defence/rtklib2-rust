@@ -531,8 +531,8 @@ pub fn ura_variance(sva: u8) -> f64 {
     value * value
 }
 
-/// Rounds half away from zero. The difference
-/// `a - floor(a)` is exact for the values of this module.
+/// Rounds half away from zero. The difference `a - floor(a)` is exact for the values of
+/// this module.
 fn round_half_away(x: f64) -> f64 {
     let a = x.abs();
     let whole = math::floor(a);
@@ -1012,8 +1012,8 @@ impl Navigation {
     ///
     /// Known difference K9 from C. C casts the difference of the seconds of `tof` (and of
     /// `toe`) to `int`, which wraps for a difference of 2^31 s or more, and the sort of C is
-    /// not stable. This code compares the seconds exactly and keeps the
-    /// order of the input for equal sort keys.
+    /// not stable. This code compares the seconds exactly and keeps the order of the input
+    /// for equal sort keys.
     ///
     /// A record is a duplicate of a held record when both have the same satellite, the
     /// same whole seconds of `toe` and the same `svh`; of the two, the one that sorts
@@ -1043,8 +1043,8 @@ impl Navigation {
     ///
     /// Known difference K9 from C. C casts the difference of the seconds of `tof` (and of
     /// `t0`) to `int`, which wraps for a difference of 2^31 s or more, and the sort of C is
-    /// not stable. This code compares the seconds exactly and keeps the
-    /// order of the input for equal sort keys.
+    /// not stable. This code compares the seconds exactly and keeps the order of the input
+    /// for equal sort keys.
     ///
     /// A record is a duplicate of a held record when both have the same satellite and the
     /// same whole seconds of `t0`; of the two, the one that sorts first stays (the one
