@@ -1859,8 +1859,8 @@ fn t4_a_satellite_with_zero_velocity_is_not_used() {
 }
 
 /// T5: 4 records with Dopplers give a velocity; with one Doppler `None` there are 3 rows
-/// and no velocity, while the position is valid. Expected values follow the rule of
-/// rtklib2 for known difference D5 (see the documentation of `Solution::velocity`).
+/// and no velocity, while the position is valid. The `None` follows the rule of rtklib2 for
+/// known difference D5 (see the documentation of `Solution::velocity`).
 #[test]
 fn t5_fewer_than_four_rows_give_no_velocity() {
     let sats = velocity_sats(&GPS_PLAN_4);
@@ -1964,8 +1964,8 @@ fn t7_a_pair_in_the_kept_trial_is_not_used_for_the_velocity() {
 
 /// T8: a Doppler that is not finite in a used record gives no velocity and no panic, and
 /// the position is valid (the iteration does not converge). The same Doppler in a record
-/// that the velocity does not use (below the mask) changes nothing. Expected values
-/// follow the rule of rtklib2 for known difference D5 (see the documentation of
+/// that the velocity does not use (below the mask) changes nothing. The `None` follows
+/// the rule of rtklib2 for known difference D5 (see the documentation of
 /// `Solution::velocity`).
 #[test]
 fn t8_a_doppler_that_is_not_finite_gives_no_velocity() {

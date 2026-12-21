@@ -946,8 +946,8 @@ fn k9_sort_is_stable_and_exact() {
     assert_eq!(ids(&nav), vec![4, 3]);
 }
 
-/// Source: RTKLIB-EX source, read, worked out by hand. The record
-/// has toc = T, toe = T + 100 s, e = 0, f0 = 0, f1 = 0.5, f2 = 0.
+/// Source: RTKLIB-EX source, read, worked out by hand. The record has toc = T, toe =
+/// T + 100 s, e = 0, f0 = 0, f1 = 0.5, f2 = 0.
 ///
 /// `clock_bias(T + 10)`: ts = 10 (from `toc`). Round 1: t = 10 - 0.5 * 10 = 5.
 /// Round 2: t = 10 - 0.5 * 5 = 7.5. Result 0.5 * 7.5 = 3.75. One round would give
@@ -1675,7 +1675,9 @@ fn insert_and_merge_give_the_list_of_new() {
 /// Two records with equal sort keys and equal duplicate keys but another `f0`: the
 /// one that is given first stays, for `insert`, `merge` and `Navigation::new`. The
 /// rustdoc of `Navigation::new` states this rule. The two records differ in a field
-/// that is not part of a key, so the test sees which one stays.
+/// that is not part of a key, so the test sees which one stays. The rule is the stable
+/// sort of known difference K9 (see the documentation of `Navigation::new`); the sort of
+/// RTKLIB-EX is not stable, so there the record that stays is not defined.
 #[test]
 fn equal_keys_keep_the_record_that_was_given_first() {
     let toe = week_time(5000.0);
@@ -2616,8 +2618,10 @@ fn glonass_equal_keys_keep_the_record_that_was_given_first() {
 /// For a mix of real records (the records of `GLONASS_CASES` and a Kepler record for
 /// the other list) and made-up duplicates: chains of `insert_glonass` in the input
 /// order, in the reverse order and in an interleaved order, and `merge` of two parts
-/// in both directions give the same list, and this list is the one that the rules give
-/// by hand (the expected ids below). `merge` keeps the Kepler records of both sides.
+/// in both directions give the same list, and this list is the one that the rules of
+/// rtklib2 give by hand (the expected ids below): id 2 is a twin of id 1 with id 3 between
+/// them and goes, known difference D11 (see the documentation of
+/// `Navigation::insert_glonass`). `merge` keeps the Kepler records of both sides.
 #[test]
 fn glonass_insert_and_merge_give_one_list() {
     let toe = week_time(5000.0);
