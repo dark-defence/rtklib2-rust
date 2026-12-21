@@ -2,75 +2,71 @@
 
 //! Navigation systems and satellites.
 //!
-//! The C library packs system and PRN into one satellite number (`satno`,
-//! `src/rtkcmn.c:398`). Here a [`Satellite`] holds the [`System`] and the PRN, and the
-//! derived order of `Satellite` is the order of the C satellite numbers.
+//! RTKLIB-EX packs system and PRN into one satellite number. Here a [`Satellite`] holds
+//! the [`System`] and the PRN, and the derived order of `Satellite` is the order of the
+//! RTKLIB-EX satellite numbers.
 
 use crate::Error;
 use core::fmt;
 use core::ops::RangeInclusive;
 use core::str::FromStr;
 
-/// PRN range of GPS. C: `MINPRNGPS`, `MAXPRNGPS`, `src/rtklib.h:167-168`.
+/// PRN range of GPS.
 const GPS_PRNS: RangeInclusive<u8> = 1..=32;
 
-/// PRN range of GLONASS (slot numbers). C: `MINPRNGLO`, `MAXPRNGLO`, `src/rtklib.h:173-174`.
+/// PRN range of GLONASS (slot numbers).
 const GLONASS_PRNS: RangeInclusive<u8> = 1..=27;
 
-/// PRN range of Galileo. C: `MINPRNGAL`, `MAXPRNGAL`, `src/rtklib.h:184-185`.
+/// PRN range of Galileo.
 const GALILEO_PRNS: RangeInclusive<u8> = 1..=36;
 
-/// PRN range of QZSS. C: `MINPRNQZS`, `MAXPRNQZS`, `src/rtklib.h:195-196`.
+/// PRN range of QZSS.
 const QZSS_PRNS: RangeInclusive<u8> = 193..=202;
 
-/// PRN range of BeiDou. C: `MINPRNCMP`, `MAXPRNCMP`, `src/rtklib.h:210-211`.
+/// PRN range of BeiDou.
 const BEIDOU_PRNS: RangeInclusive<u8> = 1..=50;
 
-/// Largest PRN of a BeiDou GEO satellite at the low end. C: `prn<=5`,
-/// `src/ephemeris.c:265`.
+/// Largest PRN of a BeiDou GEO satellite at the low end.
 const BEIDOU_GEO_LAST_LOW_PRN: u8 = 5;
 
-/// Smallest PRN of a BeiDou GEO satellite at the high end. C: `prn>=59`,
-/// `src/ephemeris.c:265`.
+/// Smallest PRN of a BeiDou GEO satellite at the high end.
 const BEIDOU_GEO_FIRST_HIGH_PRN: u8 = 59;
 
-/// PRN range of NavIC (IRNSS). C: `MINPRNIRN`, `MAXPRNIRN`, `src/rtklib.h:221-222`.
+/// PRN range of NavIC (IRNSS).
 const NAVIC_PRNS: RangeInclusive<u8> = 1..=14;
 
-/// PRN range of SBAS. C: `MINPRNSBS`, `MAXPRNSBS`, `src/rtklib.h:244-245`.
+/// PRN range of SBAS.
 const SBAS_PRNS: RangeInclusive<u8> = 120..=158;
 
 /// Number added to the number of a text id `Snn` to get the SBAS PRN.
-/// C: `prn+=100`, `satid2no`, `src/rtkcmn.c:497`.
 const SBAS_ID_OFFSET: u32 = 100;
 
-/// A satellite navigation system. The order is the order of the C satellite numbers
-/// (`satno`, `src/rtkcmn.c:398`).
+/// A satellite navigation system. The order is the order of the RTKLIB-EX satellite
+/// numbers.
 ///
 /// The enum is `non_exhaustive`: a later version can add a system, so a `match` on a
 /// system outside this crate needs a `_` arm.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum System {
-    /// GPS. C: `SYS_GPS`, `src/rtklib.h:130`.
+    /// GPS.
     Gps,
-    /// GLONASS. C: `SYS_GLO`.
+    /// GLONASS.
     Glonass,
-    /// Galileo. C: `SYS_GAL`.
+    /// Galileo.
     Galileo,
-    /// QZSS. C: `SYS_QZS`.
+    /// QZSS.
     Qzss,
-    /// BeiDou. C: `SYS_CMP`.
+    /// BeiDou.
     BeiDou,
-    /// NavIC (IRNSS). C: `SYS_IRN`.
+    /// NavIC (IRNSS).
     Navic,
-    /// SBAS. C: `SYS_SBS`, `src/rtklib.h:131`.
+    /// SBAS.
     Sbas,
 }
 
 impl System {
-    /// The system letter of a satellite id: `G R E J C I S`. C: `satid2no`,
-    /// `src/rtkcmn.c:475`, and `satno2id`, `src/rtkcmn.c:508`.
+    /// The system letter of a satellite id: `G R E J C I S`.
     pub fn letter(self) -> char {
         match self {
             System::Gps => 'G',
@@ -83,9 +79,8 @@ impl System {
         }
     }
 
-    /// The system of a system letter, or `None` for any other character. The C
-    /// letter `L` (LEO) is not supported and gives `None`. C: `satid2no`,
-    /// `src/rtkcmn.c:475`.
+    /// The system of a system letter, or `None` for any other character. The
+    /// letter `L` (LEO) of RTKLIB-EX is not supported and gives `None`.
     pub fn from_letter(c: char) -> Option<System> {
         match c {
             'G' => Some(System::Gps),
@@ -99,7 +94,7 @@ impl System {
         }
     }
 
-    /// The valid PRN numbers of the system, as the C library numbers them.
+    /// The valid PRN numbers of the system, as RTKLIB-EX numbers them.
     fn prns(self) -> RangeInclusive<u8> {
         match self {
             System::Gps => GPS_PRNS,
@@ -113,7 +108,6 @@ impl System {
     }
 
     /// Number that is added to the number of a text id `Xnn` to get the PRN.
-    /// C: `prn+=MINPRN???-1` and `prn+=100`, `satid2no`, `src/rtkcmn.c:490-497`.
     fn id_offset(self) -> u32 {
         match self {
             System::Sbas => SBAS_ID_OFFSET,
@@ -124,12 +118,12 @@ impl System {
 
 /// A satellite: a system and a PRN number.
 ///
-/// `prn` is the number of the C library: for QZSS 193 to 202 and for SBAS 120 to 158.
-/// The derived order is the order of the C satellite numbers (`satno`,
-/// `src/rtkcmn.c:398`): GPS, GLONASS, Galileo, QZSS, BeiDou, NavIC, SBAS.
+/// `prn` is the number of RTKLIB-EX: for QZSS 193 to 202 and for SBAS 120 to 158.
+/// The derived order is the order of the RTKLIB-EX satellite numbers: GPS, GLONASS,
+/// Galileo, QZSS, BeiDou, NavIC, SBAS.
 ///
-/// The text form is the C satellite id: `satno2id` (`src/rtkcmn.c:508`) for
-/// [`Display`](fmt::Display) and `satid2no` (`src/rtkcmn.c:475`) for [`FromStr`].
+/// The text form is the RTKLIB-EX satellite id, written by [`Display`](fmt::Display) and
+/// read by [`FromStr`].
 ///
 /// ```
 /// use rtklib2_core::sat::{Satellite, System};
@@ -147,9 +141,9 @@ pub struct Satellite {
 }
 
 impl Satellite {
-    /// Makes a satellite. C: `satno`, `src/rtkcmn.c:398`.
+    /// Makes a satellite.
     ///
-    /// `prn` is the C PRN (QZSS 193 to 202, SBAS 120 to 158).
+    /// `prn` is the RTKLIB-EX PRN (QZSS 193 to 202, SBAS 120 to 158).
     /// Returns [`Error::InvalidSatellite`] when `prn` is outside the range of the system.
     pub fn new(system: System, prn: u8) -> Result<Satellite, Error> {
         if system.prns().contains(&prn) {
@@ -164,17 +158,15 @@ impl Satellite {
         self.system
     }
 
-    /// The PRN of the satellite, as the C library numbers it: QZSS 193 to 202 and
+    /// The PRN of the satellite, as RTKLIB-EX numbers it: QZSS 193 to 202 and
     /// SBAS 120 to 158.
     pub fn prn(self) -> u8 {
         self.prn
     }
 
-    /// Whether the satellite is a BeiDou GEO satellite, by the rule of C: BeiDou with the
-    /// PRN 1 to 5 or 59 and above (`src/ephemeris.c:265`; the same rule in
-    /// `src/rcv/ublox.c:495`, and the other satellites in `src/rcv/ublox.c:1068`). A
-    /// satellite of another system gives `false`. [`Satellite::new`] makes BeiDou PRNs up
-    /// to 50 only (C `MAXPRNCMP`, `src/rtklib.h:211`), so the PRNs from 59 on are not
+    /// Whether the satellite is a BeiDou GEO satellite, by the rule of RTKLIB-EX: BeiDou
+    /// with the PRN 1 to 5 or 59 and above. A satellite of another system gives `false`.
+    /// [`Satellite::new`] makes BeiDou PRNs up to 50 only, so the PRNs from 59 on are not
     /// reached.
     pub fn is_beidou_geo(self) -> bool {
         self.system == System::BeiDou
@@ -183,9 +175,9 @@ impl Satellite {
 }
 
 impl fmt::Display for Satellite {
-    /// The C satellite id of `satno2id` (`src/rtkcmn.c:508`): `G%02d`, `R%02d`,
-    /// `E%02d`, `J%02d` (PRN - 192), `C%02d`, `I%02d`, and for SBAS the PRN with
-    /// `%03d` and no letter.
+    /// The RTKLIB-EX satellite id: the system letter and a two digit number (`G05`,
+    /// `R01`; for QZSS the PRN minus 192), and for SBAS the PRN with three digits and
+    /// no letter.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.system == System::Sbas {
             write!(f, "{:03}", self.prn)
@@ -199,32 +191,29 @@ impl fmt::Display for Satellite {
 impl FromStr for Satellite {
     type Err = Error;
 
-    /// Reads a satellite id. C: `satid2no`, `src/rtkcmn.c:475-501`.
+    /// Reads a satellite id.
     ///
     /// A text that starts with a digit is a PRN number of GPS (1 to 32), SBAS (120 to
     /// 158) or QZSS (193 to 202). Any other text is a system letter and a number
-    /// (`G05`, `G 5`, `J01`, `S20`). Blanks (the ASCII whitespace of C `isspace`:
+    /// (`G05`, `G 5`, `J01`, `S20`). Blanks (the ASCII whitespace of the "C" locale:
     /// space, `\t`, `\n`, `\v`, `\f`, `\r`) are skipped before the id, between the
     /// letter and the number and after the id. Other Unicode whitespace is not a
     /// blank.
     ///
-    /// Known difference K5 from C `satid2no`. It is on purpose.
+    /// Known difference K5 from RTKLIB-EX. It is on purpose.
     ///
-    /// Stricter than C. This function returns [`Error::InvalidSatellite`] for:
-    /// - text after the number (`"5x"`, `"G05x"`, `"G5 5"`): C `sscanf` ignores it
-    ///   (`src/rtkcmn.c:480` and `487`);
-    /// - a sign (`"G+5"`, `"+5"`): the C `%d` accepts it (`src/rtkcmn.c:480` and
-    ///   `487`);
-    /// - a number that does not fit: the C `%d` has undefined behavior;
+    /// Stricter than RTKLIB-EX. This function returns [`Error::InvalidSatellite`] for:
+    /// - text after the number (`"5x"`, `"G05x"`, `"G5 5"`): RTKLIB-EX ignores it;
+    /// - a sign (`"G+5"`, `"+5"`): RTKLIB-EX accepts it;
+    /// - a number that does not fit: RTKLIB-EX has undefined behavior;
     ///
-    /// Wider than C: blanks before the system letter are skipped (`"  G05"`). C gives
-    /// an error, because `%c` reads the first blank (`src/rtkcmn.c:487`).
+    /// Wider than RTKLIB-EX: blanks before the system letter are skipped (`"  G05"`).
+    /// RTKLIB-EX gives an error there.
     ///
     /// The empty text, a text of blanks, an unknown letter, a PRN outside the range of
     /// the system and the letter `L` (LEO, not supported) also give
-    /// [`Error::InvalidSatellite`], as in C. The reference build has no `ENALEO`, so
-    /// `MINPRNLEO` and `MAXPRNLEO` are 0 (`src/rtklib.h:237-238`) and `satno` rejects
-    /// every LEO number (`src/rtkcmn.c:400` and `421`).
+    /// [`Error::InvalidSatellite`], as in RTKLIB-EX. Its reference build has no LEO
+    /// satellite numbers.
     fn from_str(s: &str) -> Result<Satellite, Error> {
         let s = s.trim_matches(is_c_space);
         let first = s.chars().next().ok_or(Error::InvalidSatellite)?;
@@ -247,7 +236,7 @@ impl FromStr for Satellite {
     }
 }
 
-/// True for the characters that C `isspace` accepts in the "C" locale: space, `\t`,
+/// True for the characters that the "C" locale counts as white space: space, `\t`,
 /// `\n`, `\v`, `\f` and `\r` (the codes 9 to 13). Rust `char::is_whitespace` is wider
 /// and `char::is_ascii_whitespace` lacks `\v`.
 fn is_c_space(c: char) -> bool {
@@ -271,7 +260,7 @@ mod tests {
         Satellite::new(system, prn).unwrap()
     }
 
-    /// C `src/ephemeris.c:265`: a BeiDou GEO satellite has `prn<=5||prn>=59`. Of the
+    /// A BeiDou GEO satellite has PRN 1 to 5 or 59 and above (RTKLIB-EX rule). Of the
     /// BeiDou PRNs that a satellite can have (1 to 50), exactly 1 to 5 are GEO. A
     /// satellite of another system is never GEO by this rule.
     #[test]
@@ -295,10 +284,10 @@ mod tests {
         }
     }
 
-    // Source of all expected values: reference/RTKLIB-EX/src/rtkcmn.c:398-530
-    // (satno, satid2no, satno2id) and src/rtklib.h:167-245 (PRN ranges).
+    // Source of all expected values: RTKLIB-EX source, read (satellite numbers, ids and
+    // PRN ranges).
 
-    /// rtklib.h:167-245: first and last PRN of each system.
+    /// First and last PRN of each system.
     const RANGES: [(System, u8, u8); 7] = [
         (System::Gps, 1, 32),
         (System::Glonass, 1, 27),
@@ -309,7 +298,7 @@ mod tests {
         (System::Sbas, 120, 158),
     ];
 
-    /// rtkcmn.c:398-425 satno: first and last PRN are valid, the numbers just outside are not.
+    /// First and last PRN are valid, the numbers just outside are not.
     #[test]
     fn new_checks_the_prn_range() {
         for (system, first, last) in RANGES {
@@ -326,7 +315,7 @@ mod tests {
                 "{system:?} above"
             );
         }
-        // rtkcmn.c:400 `prn<=0` is an error.
+        // PRN 0 is an error.
         assert_eq!(Satellite::new(System::Gps, 0), Err(Error::InvalidSatellite));
         assert_eq!(
             Satellite::new(System::Sbas, u8::MAX),
@@ -334,7 +323,7 @@ mod tests {
         );
     }
 
-    /// rtkcmn.c:475-501 satid2no (Rust and C agree).
+    /// Ids that RTKLIB-EX and this crate both accept.
     #[test]
     fn parse_accepted_ids() {
         let gps5 = sat(System::Gps, 5);
@@ -359,8 +348,8 @@ mod tests {
         assert_eq!("202".parse(), Ok(sat(System::Qzss, 202)));
     }
 
-    /// rtkcmn.c:475-501 satid2no (Rust and C agree): `L01` is LEO (not enabled in the reference build, rtklib.h:237-238, so `satno` returns 0, rtkcmn.c:421), `X01` is no system,
-    /// "" does not scan, `G33` is outside the GPS range.
+    /// Ids that RTKLIB-EX and this crate both reject: `L01` is LEO (not enabled in the
+    /// reference build), `X01` is no system, "" has no id, `G33` is outside the GPS range.
     #[test]
     fn parse_rejected_ids() {
         for id in [
@@ -388,13 +377,8 @@ mod tests {
             "G-1",
             "g05",
             "é",
-            // C `isspace` in the "C" locale does not know U+00A0 and U+2003, so they
-            // are not blanks. Rust and C both reject:
-            // - "\u{a0}G05": the first `%d` stops at the byte 0xC2; `%c` reads 0xC2
-            //   and `%d` fails on the next byte 0xA0.
-            // - "\u{2003}5": the same with the first byte 0xE2 (next byte 0x80).
-            // - "G\u{a0}5": the first `%d` stops at 'G'; `%c` reads 'G' and `%d`
-            //   fails on the byte 0xC2.
+            // The "C" locale does not know U+00A0 and U+2003 as blanks. RTKLIB-EX and
+            // this crate both reject these ids.
             "\u{a0}G05",
             "\u{2003}5",
             "G\u{a0}5",
@@ -407,31 +391,24 @@ mod tests {
         }
     }
 
-    /// Known difference K5: `FromStr` is stricter than C `satid2no` on purpose, and
-    /// wider in one case. Source of the C results: `satid2no`, rtkcmn.c:475-501,
-    /// read as `sscanf(id,"%d",&prn)==1` first (rtkcmn.c:480), then
-    /// `sscanf(id,"%c%d",&code,&prn)<2` (rtkcmn.c:487). `%d` skips blanks and takes
-    /// a sign; `%c` takes the next byte as it is.
+    /// Known difference K5: `FromStr` is stricter than RTKLIB-EX on purpose, and wider
+    /// in one case. Source of the RTKLIB-EX results: RTKLIB-EX source, read.
     #[test]
     fn parse_differences_from_c() {
-        // C: GPS 5. `%c` reads 'G', `%d` reads "+5" (a sign is allowed).
-        // Rust: error, K5 (no sign).
+        // RTKLIB-EX: GPS 5 (a sign is allowed). Rust: error, K5 (no sign).
         assert_eq!("G+5".parse::<Satellite>(), Err(Error::InvalidSatellite));
-        // C: GPS 5. The first `%d` reads "+5". Rust: error, K5 (no sign).
+        // RTKLIB-EX: GPS 5. Rust: error, K5 (no sign).
         assert_eq!("+5".parse::<Satellite>(), Err(Error::InvalidSatellite));
-        // C: GPS 5. The first `%d` reads "5" and ignores "x". Rust: error, K5
-        // (no trailing text).
+        // RTKLIB-EX: GPS 5, it ignores "x". Rust: error, K5 (no trailing text).
         assert_eq!("5x".parse::<Satellite>(), Err(Error::InvalidSatellite));
-        // C: GPS 5. The first `%d` fails, `%c` reads 'G', `%d` reads "05" and
-        // ignores "x". Rust: error, K5 (no trailing text).
+        // RTKLIB-EX: GPS 5, it ignores "x". Rust: error, K5 (no trailing text).
         assert_eq!("G05x".parse::<Satellite>(), Err(Error::InvalidSatellite));
-        // C: GPS 5. `%c` reads 'G', `%d` reads "5" and ignores " 5". Rust: error,
-        // K5 (no trailing text).
+        // RTKLIB-EX: GPS 5, it ignores " 5". Rust: error, K5 (no trailing text).
         assert_eq!("G5 5".parse::<Satellite>(), Err(Error::InvalidSatellite));
-        // C: GPS 1. The first `%d` reads "1" and ignores " 2". Rust: error, K5.
+        // RTKLIB-EX: GPS 1, it ignores " 2". Rust: error, K5.
         assert_eq!("1 2".parse::<Satellite>(), Err(Error::InvalidSatellite));
-        // C: undefined behavior (`%d` overflows). Rust: error, K5 (a number that
-        // does not fit is an error).
+        // RTKLIB-EX: undefined behavior. Rust: error, K5 (a number that does not fit
+        // is an error).
         for id in ["99999999999999999999", "G99999999999999999999"] {
             assert_eq!(
                 id.parse::<Satellite>(),
@@ -439,43 +416,38 @@ mod tests {
                 "{id:?}"
             );
         }
-        // C: error, because the first `%d` fails on 'G' and then `%c` reads the
-        // first blank and `%d` fails on 'G' (`sscanf` returns 1, not 2).
-        // Rust: GPS 5, K5 (blanks before the system letter are skipped).
+        // RTKLIB-EX: error. Rust: GPS 5, K5 (blanks before the system letter are
+        // skipped).
         for id in [
             "  G05", " G05", "\tG05", "\nG05", "\u{b}G05", "\u{c}G05", "\rG05",
         ] {
             assert_eq!(id.parse::<Satellite>(), Ok(sat(System::Gps, 5)), "{id:?}");
         }
-        // C: GPS 5. The first `%d` fails on 'G'; `%c` reads 'G', `%d` reads "05" and
-        // ignores the two bytes 0xC2 0xA0 (U+00A0). Rust: error, K5 (no trailing
-        // text; U+00A0 is not a blank for Rust either).
+        // RTKLIB-EX: GPS 5, it ignores the two bytes of U+00A0. Rust: error, K5 (no
+        // trailing text; U+00A0 is not a blank for Rust either).
         assert_eq!(
             "G05\u{a0}".parse::<Satellite>(),
             Err(Error::InvalidSatellite)
         );
-        // C: GPS 5. The first `%d` reads "5" and ignores the bytes 0xC2 0x85
-        // (U+0085). Rust: error, K5 (no trailing text).
+        // RTKLIB-EX: GPS 5, it ignores the bytes of U+0085. Rust: error, K5 (no
+        // trailing text).
         assert_eq!("5\u{85}".parse::<Satellite>(), Err(Error::InvalidSatellite));
     }
 
-    /// Blanks are the ASCII whitespace of C `isspace` in the "C" locale: space,
-    /// `\t`, `\n`, `\v`, `\f`, `\r`. Other Unicode whitespace is not a blank. Only
-    /// cases where Rust and C agree are here; the others are in
-    /// `parse_differences_from_c`.
+    /// Blanks are the ASCII whitespace of the "C" locale: space, `\t`, `\n`, `\v`, `\f`,
+    /// `\r`. Other Unicode whitespace is not a blank. Only cases where Rust and
+    /// RTKLIB-EX agree are here; the others are in `parse_differences_from_c`.
     #[test]
     fn parse_skips_only_c_whitespace() {
-        // C: GPS 5. The first `%d` skips the blanks, reads "5" and ignores the rest.
+        // RTKLIB-EX: GPS 5. It skips the blanks and ignores the rest.
         for id in ["\t5\n", "\u{b}5\u{c}", "\r5 "] {
             assert_eq!(id.parse::<Satellite>(), Ok(sat(System::Gps, 5)), "{id:?}");
         }
-        // C: GPS 5. `%c` reads 'G', `%d` skips the blanks and reads "05"; the blanks
-        // after the number are ignored.
+        // RTKLIB-EX: GPS 5. It skips the blanks after the letter and ignores the blanks
+        // after the number.
         assert_eq!("G \t\u{b}\u{c}05 \r\n".parse(), Ok(sat(System::Gps, 5)));
-        // C: error. U+2003 (bytes 0xE2 0x80 0x83) is no blank for `isspace`, so the
-        // first `%d` fails at 0xE2 and `%d` after `%c` fails at 0x80; for "G\u{2003}5"
-        // `%d` fails at 0xE2 after `%c` has read 'G'.
-        // U+3000 (bytes 0xE3 0x80 0x80) is the same. Rust: error.
+        // RTKLIB-EX: error. U+2003 and U+3000 are no blanks in the "C" locale.
+        // Rust: error.
         for id in ["G\u{2003}5", "\u{3000}5"] {
             assert_eq!(
                 id.parse::<Satellite>(),
@@ -485,7 +457,7 @@ mod tests {
         }
     }
 
-    /// rtkcmn.c:508-521 satno2id.
+    /// The text of a satellite.
     #[test]
     fn display_gives_the_c_id() {
         assert_eq!(sat(System::Gps, 5).to_string(), "G05");
@@ -508,8 +480,8 @@ mod tests {
         }
     }
 
-    /// rtkcmn.c:398-425 satno: the satellite number grows in the order GPS, GLONASS,
-    /// Galileo, QZSS, BeiDou, NavIC, SBAS.
+    /// The satellite number grows in the order GPS, GLONASS, Galileo, QZSS, BeiDou,
+    /// NavIC, SBAS.
     #[test]
     fn order_is_the_order_of_satno() {
         let ordered = [
@@ -531,7 +503,7 @@ mod tests {
         assert!(sat(System::Gps, 4) < sat(System::Gps, 5));
     }
 
-    /// rtkcmn.c:489-499 and 508-521: the letters.
+    /// The system letters.
     #[test]
     fn letters_round_trip() {
         for (system, _, _) in RANGES {

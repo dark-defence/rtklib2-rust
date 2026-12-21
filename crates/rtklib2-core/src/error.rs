@@ -31,33 +31,27 @@ pub enum Error {
     },
     /// An option of the RTK engine is not valid: for example the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, or a number is not finite or is negative
-    /// where it must not be. There is no C message: C does not check these options.
+    /// where it must not be. RTKLIB-EX does not check these options.
     InvalidOptions,
-    /// The base station has no observation for the epoch. C: "no base station observation
-    /// data for rtk", `src/rtkpos.c:2413`.
+    /// The base station has no observation for the epoch.
     NoBaseObservations,
-    /// The base station position is not known. C: "initial base station position error",
-    /// `src/rtkpos.c:2016`.
+    /// The base station position is not known.
     BasePositionUnknown,
-    /// The rover position is not known. C: "rover initial position error",
-    /// `src/rtkpos.c:2080`.
+    /// The rover position is not known.
     RoverPositionUnknown,
-    /// The base observations are too old or too new. C: "age of differential error",
-    /// `src/rtkpos.c:2032`. `age` is the time difference in s.
+    /// The base observations are too old or too new. `age` is the time difference in s.
     AgeOfDifferential {
         /// Time difference between the rover and the base epoch (s). With the option
         /// [`interpolate_base`](crate::rtk::RtkOptions::interpolate_base) it is the value
         /// of the interpolation.
         age: f64,
     },
-    /// Rover and base have no satellite in common. C: "no common satellite",
-    /// `src/rtkpos.c:2039`.
+    /// Rover and base have no satellite in common.
     NoCommonSatellites,
     /// Fewer than 4 double differences, without the row of the baseline length constraint
-    /// (known difference KD-RK12 of the module documentation of `rtklib2_core::rtk`). C:
-    /// "not enough double-differenced residual", `src/rtkpos.c:2097`.
+    /// (known difference KD-RK12 of the module documentation of `rtklib2_core::rtk`).
     TooFewDoubleDifferences {
-        /// Number of double differences (C `nv` also counts the baseline length row).
+        /// Number of double differences (RTKLIB-EX also counts the baseline length row).
         count: usize,
     },
     /// A value of the input or of the result is not finite (NaN or infinity).

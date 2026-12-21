@@ -41,6 +41,14 @@
 //! for this target. Nothing runs there: "builds for" does not say that the code
 //! runs on a device or that the results are right there.
 
+//! # Differences from RTKLIB-EX
+//!
+//! In this crate "C" and "RTKLIB-EX" mean RTKLIB-EX 2.5.1 (commit 62d4677), the C
+//! library that this crate ports. A label such as `KD-RK12` marks a known difference.
+//! The pages [differences](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/differences.md)
+//! and [fixed C defects](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/fixed-c-defects.md)
+//! list each label with its place in the C source.
+//!
 //! # Start here
 //!
 //! Use [`time`] and [`coord`] for time scales and coordinate values, [`sat`], [`signal`]
