@@ -380,6 +380,9 @@ mod tests {
         assert_eq!(system_tick(true, 5, Duration::from_secs(9), None), 0);
     }
 
+    // Checks known difference KD-CK3 of the module documentation of
+    // `rtklib2_stream::clock`: clones share one offset and a new clock has its own.
+    // This is the rule of rtklib2.
     #[test]
     fn clones_share_one_clock() {
         let clock = Clock::manual(t0(), 0);

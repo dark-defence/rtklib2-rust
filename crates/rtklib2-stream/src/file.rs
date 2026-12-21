@@ -1230,6 +1230,9 @@ mod tests {
         assert!(std::fs::read(dir.0.join("moved")).unwrap().is_empty());
     }
 
+    // Checks the reservation rule of known difference KD-CB5 of the module
+    // documentation of `convbin/mod.rs` of `rtklib2-cli`: no output is truncated until
+    // the checks pass. RTKLIB-EX has no such check.
     #[test]
     fn existing_identity_change_stops_before_output_truncation() {
         let dir = Temp::new("prepared-existing-replaced");
@@ -1253,6 +1256,8 @@ mod tests {
         assert_eq!(std::fs::read(&old).unwrap(), b"changed");
     }
 
+    // Rule of known difference KD-SV1 of `rtklib2_stream::server`: two paths clash
+    // when they name one file; RTKLIB-EX compares the text. Rule of rtklib2.
     #[test]
     fn same_file_compares_the_file_itself() {
         let dir = Temp::new("same-file");

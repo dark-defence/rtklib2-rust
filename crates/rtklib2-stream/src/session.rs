@@ -853,6 +853,8 @@ mod tests {
         );
     }
 
+    // Checks known difference LD3 of `rtklib2_stream::session`: a full store stops this
+    // session, whatever the cut of the input. This is the rule of rtklib2.
     #[test]
     fn terminal_capacity_has_identical_byte_frame_and_chunk_boundaries() {
         let (mut frames, record) = capacity_prefix();
@@ -868,6 +870,8 @@ mod tests {
         );
     }
 
+    // Checks known difference LD3 of `rtklib2_stream::session`: a full store stops this
+    // session. This is the rule of rtklib2.
     #[test]
     fn nav_time_without_observations_keeps_uploads_until_capacity() {
         // Full payload lengths of the `rtklib2_formats::ubx::nav_time` protocol tests.
@@ -1149,6 +1153,8 @@ mod tests {
         (session, events)
     }
 
+    // Checks known difference LD3 of `rtklib2_stream::session`: full storage stops this
+    // session; C keeps a current and a previous record. This is the rule of rtklib2.
     #[test]
     fn full_daily_preload_stops_and_never_resumes_automatically() {
         let obs = read_obs_file(testdata("STR100AUS_R_20263000000_01H_30S_MO.rnx")).unwrap();

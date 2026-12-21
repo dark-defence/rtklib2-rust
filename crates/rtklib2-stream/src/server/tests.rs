@@ -633,6 +633,8 @@ fn check_gives_each_variant() {
     assert!(matches!(not_file.check(), Err(Error::LogPath(0))));
 }
 
+// Checks known difference KD-SV1 of `rtklib2_stream::server`: two file paths clash
+// when they name one file, whatever the `::` options. This is the rule of rtklib2.
 #[test]
 fn output_path_check_follows_the_input_kind() {
     // Two files clash on the path alone, whatever the `::` options.
@@ -675,6 +677,8 @@ fn check_makes_no_file() {
     assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
 }
 
+// Checks known difference KD-SV1 of `rtklib2_stream::server`: the clash is an error
+// before any open. This is the rule of rtklib2.
 #[test]
 fn output_that_is_the_input_is_an_error_before_its_open() {
     let dir = Temp::new("same");

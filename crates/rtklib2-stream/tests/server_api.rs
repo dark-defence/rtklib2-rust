@@ -383,6 +383,8 @@ fn output_naming_the_input_file_is_refused_before_any_open() {
     assert_eq!(entries(&dir), 2);
 }
 
+// Checks known difference KD-SV1 of `rtklib2_stream::server`: RTKLIB-EX opens a log
+// with no check; the port refuses a log that names the input file. Rule of rtklib2.
 #[test]
 fn log_naming_the_input_file_is_refused_before_any_open() {
     let dir = TempDir::new("same-log");
@@ -432,6 +434,8 @@ fn assert_same_file(config: ServerConfig, dir: &TempDir, roles: (FileRole, FileR
     assert_eq!(entries(dir), before, "nothing is made");
 }
 
+// Checks known difference KD-SV1 of `rtklib2_stream::server`: RTKLIB-EX lets two
+// outputs or logs write one file; the port refuses it. Rule of rtklib2.
 #[test]
 fn two_writers_of_one_file_are_refused() {
     let dir = TempDir::new("two-writers");
@@ -485,6 +489,8 @@ fn two_writers_of_one_file_are_refused() {
 }
 
 // Unix only: links need no rights there.
+// Checks known difference KD-SV1 of `rtklib2_stream::server`: a link to the input file
+// names that file; RTKLIB-EX compares only the text. Rule of rtklib2.
 #[cfg(unix)]
 #[test]
 fn links_to_the_input_file_are_refused() {

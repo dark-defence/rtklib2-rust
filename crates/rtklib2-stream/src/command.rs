@@ -518,6 +518,9 @@ mod tests {
         assert!(parse_command_file("@\n@\nP# 2147483648").is_err());
     }
 
+    // Checks known difference KD-CM1 of `rtklib2_stream::command`: an unsupported
+    // escape or a malformed number is an error before any send. RTKLIB-EX ignores
+    // unknown escapes and accepts numeric prefixes. This is the rule of rtklib2.
     #[test]
     fn command_invalid_escapes_tokens_and_numbers_hide_payload() {
         for text in [
