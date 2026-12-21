@@ -239,23 +239,24 @@ pub struct Ephemeris {
     /// Week retained or resolved by the input source. GPS, QZSS, Galileo and NavIC use the
     /// GPS week. BeiDou uses the BDT week, while all [`Time`] fields use GPST. RINEX
     /// retains the record week and adjusts `toe` and `ttr` separately near the record
-    /// clock time. GPS and QZSS LNAV, Galileo I/NAV and BeiDou D1/D2 shift the week so `toe` is nearest
-    /// the message time, then use that same week for `toc`. Exactly half a week keeps the
-    /// message week. Their `ttr` keeps the original message week, so it can differ from
-    /// this field. BeiDou uses this nearest-week rule instead of the opposite C rule (known
-    /// difference KB1 of `rtklib2_formats::navmsg::beidou`). RTCM 3 shifts the week for
-    /// `toe` near the decoder time and uses it for `toc` too. A `toe` exactly half a week
-    /// ahead moves to the earlier week, while one exactly half a week behind stays in that
-    /// week.
+    /// clock time. GPS and QZSS LNAV, Galileo I/NAV and BeiDou D1/D2 shift the week so
+    /// `toe` is nearest the message time, then use that same week for `toc`. Exactly half
+    /// a week keeps the message week. Their `ttr` keeps the original message week, so it
+    /// can differ from this field. BeiDou uses this nearest-week rule instead of the
+    /// opposite C rule (known difference KB1 of `rtklib2_formats::navmsg::beidou`). RTCM 3
+    /// shifts the week for `toe` near the decoder time and uses it for `toc` too. A `toe`
+    /// exactly half a week ahead moves to the earlier week, while one exactly half a week
+    /// behind stays in that week.
     pub week: i32,
     /// GPS and QZSS: codes on the L2 channel. Galileo: the data sources (bit 0: I/NAV
-    /// E1-B, bit 1: F/NAV E5a-I, bit 2: I/NAV E5b-I, bit 8: the clock is for E5a/E1,
-    /// bit 9: the clock is for E5b/E1). A Galileo record decoded from the I/NAV pages of
-    /// a u-blox receiver has bits 0 and 9. A record decoded from RTCM 3 has bits 1 and 8 for
-    /// message 1045 (F/NAV, E5a) and bits 0, 2 and 9 for message 1046 (I/NAV, E1 and E5b). A
-    /// GPS (1019) or QZSS (1044) record of RTCM 3 has the 2 bits of the message. BeiDou: the data source (0: unknown, 1: B1I, 2: B1Q, 3: B2I, 4: B2Q, 5:
-    /// B3I, 6: B3Q); a record read from a RINEX file or decoded from the subframes of the D1
-    /// or D2 message has 0. NavIC: no meaning.
+    /// E1-B, bit 1: F/NAV E5a-I, bit 2: I/NAV E5b-I, bit 8: the clock is for E5a/E1, bit
+    /// 9: the clock is for E5b/E1). A Galileo record decoded from the I/NAV pages of a
+    /// u-blox receiver has bits 0 and 9. A record decoded from RTCM 3 has bits 1 and 8 for
+    /// message 1045 (F/NAV, E5a) and bits 0, 2 and 9 for message 1046 (I/NAV, E1 and E5b).
+    /// A GPS (1019) or QZSS (1044) record of RTCM 3 has the 2 bits of the message. BeiDou:
+    /// the data source (0: unknown, 1: B1I, 2: B1Q, 3: B2I, 4: B2Q, 5: B3I, 6: B3Q); a
+    /// record read from a RINEX file or decoded from the subframes of the D1 or D2 message
+    /// has 0. NavIC: no meaning.
     pub code: i32,
     /// L2 P data flag (GPS and QZSS). BeiDou: 0 from a RINEX file (the RINEX reader of
     /// RTKLIB-EX sets it only for GPS and QZSS), 1 for a record decoded from the subframes of
@@ -376,8 +377,8 @@ impl Ephemeris {
     /// without the group delay. `time` is the time by the satellite clock (GPS time).
     ///
     /// The order of the operations is the one of RTKLIB-EX. The function uses the same
-    /// formula for a record of any system. A value that is not finite in `time` or in the clock terms gives a result
-    /// that is not finite; the function does not panic.
+    /// formula for a record of any system. A value that is not finite in `time` or in the
+    /// clock terms gives a result that is not finite; the function does not panic.
     pub fn clock_bias(&self, time: Time) -> f64 {
         let ts = time - self.toc;
         let mut t = ts;
@@ -581,24 +582,22 @@ pub fn sisa_variance(index: u8) -> f64 {
 
 /// Navigation data: the broadcast ephemeris records and the ionosphere parameters.
 ///
-/// [`Navigation::new`] sorts the records and removes duplicates (see there for the
-/// known difference D11 from C); [`Navigation::insert`] and
-/// [`Navigation::merge`] add records with the same rules.
-/// [`Navigation::replace_ephemerides`] keeps a decoder snapshot in its given order;
-/// the next [`Navigation::insert`] or merge restores the sorted, unique list.
-/// [`Navigation::select`] chooses the record for a satellite and a time as RTKLIB-EX
+/// [`Navigation::new`] sorts the records and removes duplicates (see there for the known
+/// difference D11 from C); [`Navigation::insert`] and [`Navigation::merge`] add records
+/// with the same rules. [`Navigation::replace_ephemerides`] keeps a decoder snapshot in
+/// its given order; the next [`Navigation::insert`] or merge restores the sorted, unique
+/// list. [`Navigation::select`] chooses the record for a satellite and a time as RTKLIB-EX
 /// does, and [`Navigation::satellite_state`] gives the satellite position and clock at the
 /// signal transmission time as RTKLIB-EX does.
 ///
 /// GLONASS records are a second list, [`GlonassEphemeris`], with the same kind of rules:
-/// [`Navigation::insert_glonass`],
-/// [`Navigation::glonass_ephemerides`], [`Navigation::select_glonass`] and
-/// [`Navigation::glonass_channel`].
+/// [`Navigation::insert_glonass`], [`Navigation::glonass_ephemerides`],
+/// [`Navigation::select_glonass`] and [`Navigation::glonass_channel`].
 ///
-/// SBAS records are a third list, [`SbasEphemeris`], with the order and the duplicate key of
-/// RTKLIB-EX: [`Navigation::insert_sbas`] and
-/// [`Navigation::sbas_ephemerides`]. [`Navigation::select_sbas`] chooses an SBAS record for a
-/// time. A store that a decoder fills takes its SBAS list in the order of the decoder with
+/// SBAS records are a third list, [`SbasEphemeris`], with the order and the duplicate key
+/// of RTKLIB-EX: [`Navigation::insert_sbas`] and [`Navigation::sbas_ephemerides`].
+/// [`Navigation::select_sbas`] chooses an SBAS record for a time. A store that a decoder
+/// fills takes its SBAS list in the order of the decoder with
 /// [`Navigation::replace_sbas`].
 ///
 /// The example builds the record of GPS satellite 3 from the navigation file
@@ -759,8 +758,9 @@ pub struct SatState {
     pub health: u32,
     /// Group delay of the first record of the satellite in the order of the store
     /// (earliest `ttr` in sorted mode; given order for a decoder snapshot; for GLONASS
-    /// earliest `tof`), as RTKLIB-EX takes it. It is not the group delay of the record that [`Navigation::select`] (for GLONASS
-    /// [`Navigation::select_glonass`]) chose for the time.
+    /// earliest `tof`), as RTKLIB-EX takes it. It is not the group delay of the record
+    /// that [`Navigation::select`] (for GLONASS [`Navigation::select_glonass`]) chose for
+    /// the time.
     ///
     /// For a store that grows during a live session (see [`Navigation::insert`]) it is
     /// the earliest record that the store holds at the time of the call.
@@ -922,12 +922,12 @@ fn select_nearest<'a, T>(
 impl Navigation {
     /// Makes the container from the records and the ionosphere parameters.
     ///
-    /// The records are sorted (stable sort) by the whole seconds of `ttr`, then of `toe`, then by satellite,
-    /// then, for Galileo, by the set (a `code` with bit 1 or bit 8 set is the F/NAV set 1,
-    /// else the I/NAV set 0). A record is a duplicate of another when both have the
-    /// same satellite, the same whole seconds of `toe`, the same `iode` and, for
-    /// Galileo, the same set. Of two duplicates the one that sorts first stays: the one
-    /// with the earlier `ttr`.
+    /// The records are sorted (stable sort) by the whole seconds of `ttr`, then of `toe`,
+    /// then by satellite, then, for Galileo, by the set (a `code` with bit 1 or bit 8 set
+    /// is the F/NAV set 1, else the I/NAV set 0). A record is a duplicate of another when
+    /// both have the same satellite, the same whole seconds of `toe`, the same `iode` and,
+    /// for Galileo, the same set. Of two duplicates the one that sorts first stays: the
+    /// one with the earlier `ttr`.
     ///
     /// An empty list is allowed. The container made here holds no GLONASS and no SBAS
     /// record; they are added with [`Navigation::insert_glonass`] and
@@ -993,9 +993,9 @@ impl Navigation {
     }
 
     /// Adds one GLONASS record. It goes to its place in the order of RTKLIB-EX: whole
-    /// seconds of `tof`, then of `toe`, then the satellite; the order is stable and the seconds are compared exactly (known
-    /// difference K9, as in [`Navigation::new`]). A record goes after the records with an
-    /// equal sort key.
+    /// seconds of `tof`, then of `toe`, then the satellite; the order is stable and the
+    /// seconds are compared exactly (known difference K9, as in [`Navigation::new`]). A
+    /// record goes after the records with an equal sort key.
     ///
     /// Known difference K9 from C. C casts the difference of the seconds of `tof` (and of
     /// `toe`) to `int`, which wraps for a difference of 2^31 s or more, and C sorts with
@@ -1166,8 +1166,9 @@ impl Navigation {
     /// A record is a candidate when `|t0 - time|` is at most 360 s (no margin). The
     /// candidate with the smallest difference wins; on a tie the later record of the list
     /// wins, so the order of the list decides a tie: the sorted order for
-    /// [`Navigation::insert_sbas`], the given order for [`Navigation::replace_sbas`]. Gives `None` when there is no candidate, when `time`
-    /// is NaN, and for a satellite that is not an SBAS satellite.
+    /// [`Navigation::insert_sbas`], the given order for [`Navigation::replace_sbas`].
+    /// Gives `None` when there is no candidate, when `time` is NaN, and for a satellite
+    /// that is not an SBAS satellite.
     pub fn select_sbas(&self, satellite: Satellite, time: Time) -> Option<&SbasEphemeris> {
         if satellite.system() != System::Sbas {
             return None;
@@ -1187,11 +1188,11 @@ impl Navigation {
     /// removal of duplicates.
     ///
     /// For the store of a decoder that keeps the SBAS records as RTKLIB-EX keeps them: the
-    /// current record of each PRN 120 to 158, then the previous ones. The selection takes the
-    /// later record of the array on a tie (see [`Navigation::select_sbas`]);
+    /// current record of each PRN 120 to 158, then the previous ones. The selection takes
+    /// the later record of the array on a tie (see [`Navigation::select_sbas`]);
     /// [`Navigation::insert_sbas`] sorts the records and can give the other record on a
-    /// tie. [`Navigation::merge`] with a store that has SBAS
-    /// records sorts the list again; a merge with a store that has none keeps it.
+    /// tie. [`Navigation::merge`] with a store that has SBAS records sorts the list again;
+    /// a merge with a store that has none keeps it.
     pub fn replace_sbas(&mut self, records: Vec<SbasEphemeris>) {
         self.index = None;
         self.sbas = records;
@@ -1201,10 +1202,9 @@ impl Navigation {
     ///
     /// A decoder snapshot follows the order of RTKLIB-EX: primary records in satellite
     /// order, then Galileo F/NAV records. A tie in [`Navigation::select`] uses the later
-    /// record; first-record group delay uses the first.
-    /// [`Navigation::insert`] normalizes this list once before adding a record;
-    /// [`Navigation::merge`] also restores the sorted, unique contract of `new`.
-    /// Cloning keeps the given order and mode.
+    /// record; first-record group delay uses the first. [`Navigation::insert`] normalizes
+    /// this list once before adding a record; [`Navigation::merge`] also restores the
+    /// sorted, unique contract of `new`. Cloning keeps the given order and mode.
     pub fn replace_ephemerides(&mut self, records: Vec<Ephemeris>) {
         self.index = None;
         self.ephemerides = records;
@@ -1245,9 +1245,10 @@ impl Navigation {
     ///
     /// A GLONASS satellite uses [`Navigation::select_glonass`], the clock
     /// [`GlonassEphemeris::clock_bias`] for the transmission time and
-    /// [`GlonassEphemeris::position`] for the position; its `variance` is 25 m^2. A GLONASS
-    /// record whose absolute `taun` is above 1 gives no state. The GLONASS list is searched for a GLONASS satellite only; a [`GlonassEphemeris`] that holds
-    /// another satellite is never used, and the Kepler list is not searched for GLONASS.
+    /// [`GlonassEphemeris::position`] for the position; its `variance` is 25 m^2. A
+    /// GLONASS record whose absolute `taun` is above 1 gives no state. The GLONASS list is
+    /// searched for a GLONASS satellite only; a [`GlonassEphemeris`] that holds another
+    /// satellite is never used, and the Kepler list is not searched for GLONASS.
     ///
     /// An SBAS satellite uses [`Navigation::select_sbas`], the clock
     /// [`SbasEphemeris::clock_bias`] for the transmission time and [`SbasEphemeris::position`]
@@ -1267,15 +1268,15 @@ impl Navigation {
     /// [`SatObs::transmission_pseudorange`](crate::obs::SatObs::transmission_pseudorange),
     /// the rule of RTKLIB-EX) and skips a satellite that has none.
     ///
-    /// Known difference K2 from C: C recomputes the clock with the broadcast clock
-    /// when the clock bias from the position step is exactly 0.0, and then writes the
-    /// variance `STD_BRDCCLK^2` to the first element `var[0]` instead of the element
-    /// of the satellite. That branch is not ported. For a
-    /// record with `a <= 0` C gives a zero position and takes the same branch; this
-    /// function gives `None`. A GLONASS record takes the same branch in C when its clock bias
-    /// `-taun + gamn * t` is exactly 0.0; it is not ported either. An SBAS record takes the
-    /// same branch in C when its clock bias `af0 + af1 * t` is exactly 0.0 (for example a
-    /// record with `af0` and `af1` both 0); it is not ported either.
+    /// Known difference K2 from C: C recomputes the clock with the broadcast clock when
+    /// the clock bias from the position step is exactly 0.0, and then writes the variance
+    /// `STD_BRDCCLK^2` to the first element `var[0]` instead of the element of the
+    /// satellite. That branch is not ported. For a record with `a <= 0` C gives a zero
+    /// position and takes the same branch; this function gives `None`. A GLONASS record
+    /// takes the same branch in C when its clock bias `-taun + gamn * t` is exactly 0.0;
+    /// it is not ported either. An SBAS record takes the same branch in C when its clock
+    /// bias `af0 + af1 * t` is exactly 0.0 (for example a record with `af0` and `af1` both
+    /// 0); it is not ported either.
     pub fn satellite_state(
         &self,
         satellite: Satellite,
@@ -1290,10 +1291,10 @@ impl Navigation {
     ///
     /// RTKLIB-EX selects the record with a selection time and takes the transmission time
     /// from each observation. `selection_time` is that selection time; `time` and
-    /// `pseudorange` give the transmission time as in [`Navigation::satellite_state`].
-    /// For the rover and the base of the RTK solution, `selection_time` is the time of the
-    /// first rover observation. The rules, the known differences
-    /// and the `None` cases are those of [`Navigation::satellite_state`].
+    /// `pseudorange` give the transmission time as in [`Navigation::satellite_state`]. For
+    /// the rover and the base of the RTK solution, `selection_time` is the time of the
+    /// first rover observation. The rules, the known differences and the `None` cases are
+    /// those of [`Navigation::satellite_state`].
     pub fn satellite_state_at(
         &self,
         satellite: Satellite,

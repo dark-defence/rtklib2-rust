@@ -7,10 +7,9 @@ use crate::sat::{Satellite, System};
 use crate::time::Time;
 use alloc::vec::Vec;
 
-/// The status of a solution.
-/// [`Spp`](crate::spp::Spp) produces `Single`. [`Rtk`](crate::rtk::Rtk) produces
-/// `Float`, `Dgps` or, with its fallback option, `Single`. Other codes can be stored
-/// by callers. Engine support stays limited to the cases above.
+/// The status of a solution. [`Spp`](crate::spp::Spp) produces `Single`.
+/// [`Rtk`](crate::rtk::Rtk) produces `Float`, `Dgps` or, with its fallback option, `Single`.
+/// Other codes can be stored by callers. Engine support stays limited to the cases above.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SolutionStatus {
@@ -52,9 +51,8 @@ pub struct TimeOffset {
     pub system: System,
     /// The value (s). The residual of a satellite of this system takes
     /// [`Solution::clock_bias`] plus this value, so the value is the offset of the system
-    /// from GPS. When no GPS or SBAS satellite is used in any
-    /// iteration, `clock_bias` is 0.0 and this value is the whole receiver clock bias of the
-    /// system.
+    /// from GPS. When no GPS or SBAS satellite is used in any iteration, `clock_bias` is 0.0
+    /// and this value is the whole receiver clock bias of the system.
     pub offset: f64,
 }
 
@@ -107,46 +105,45 @@ pub struct Solution {
     ///
     /// Known difference K10 from C: C stores the covariance as `float`; this field is `f64`.
     ///
-    /// The RTK engine gives the covariance of its filter when its
-    /// relative step reached the float solution. Else it is the covariance that the single
-    /// point position of this call left, or, when that step failed or was skipped, the one
-    /// that an earlier call left (which can be the filter's).
+    /// The RTK engine gives the covariance of its filter when its relative step reached the
+    /// float solution. Else it is the covariance that the single point position of this call
+    /// left, or, when that step failed or was skipped, the one that an earlier call left
+    /// (which can be the filter's).
     pub covariance: [[f64; 3]; 3],
     /// Receiver clock bias (s): the clock of GPS and SBAS. It is 0.0 when no GPS or SBAS
-    /// satellite was used in any iteration: then the clock of GPS is not estimated and the whole receiver clock bias
-    /// of each other system is in [`Solution::time_offsets`].
+    /// satellite was used in any iteration: then the clock of GPS is not estimated and the
+    /// whole receiver clock bias of each other system is in [`Solution::time_offsets`].
     pub clock_bias: f64,
     /// Clock values of the systems other than GPS and SBAS that have a used satellite at
     /// convergence, in the order GLONASS, Galileo, BeiDou, NavIC, QZSS. RTKLIB-EX also gives
     /// the value of a system without a satellite, which is not meaningful and is not listed
-    /// here. With a used GPS or SBAS
-    /// satellite each value is the offset from `clock_bias`; without one in any iteration,
-    /// `clock_bias` is 0.0 and each value is the whole receiver clock bias of its system (see
-    /// [`TimeOffset`]).
+    /// here. With a used GPS or SBAS satellite each value is the offset from `clock_bias`;
+    /// without one in any iteration, `clock_bias` is 0.0 and each value is the whole
+    /// receiver clock bias of its system (see [`TimeOffset`]).
     pub time_offsets: Vec<TimeOffset>,
     /// The status of the solution.
     pub status: SolutionStatus,
     /// Number of satellites that the solution used.
     pub satellites: usize,
-    /// Age of the differential correction (s); `None` for single point positioning
-    /// (C prints 0). The RTK engine ([`Rtk`](crate::rtk::Rtk)) gives `Some`: the rover time
-    /// minus the base time (with [`interpolate_base`](crate::rtk::RtkOptions::interpolate_base)
-    /// the value that the interpolation gives), stored as a 32-bit value as RTKLIB-EX does and
-    /// widened to `f64`. It is also `Some` for a `Single` solution of
-    /// the RTK engine. After an end of the engine before its age test (no base record, base
-    /// position error) it is 0.0 or the value of an earlier epoch.
+    /// Age of the differential correction (s); `None` for single point positioning (C prints
+    /// 0). The RTK engine ([`Rtk`](crate::rtk::Rtk)) gives `Some`: the rover time minus the
+    /// base time (with [`interpolate_base`](crate::rtk::RtkOptions::interpolate_base) the
+    /// value that the interpolation gives), stored as a 32-bit value as RTKLIB-EX does and
+    /// widened to `f64`. It is also `Some` for a `Single` solution of the RTK engine. After
+    /// an end of the engine before its age test (no base record, base position error) it is
+    /// 0.0 or the value of an earlier epoch.
     pub age: Option<f64>,
     /// Ambiguity ratio; `None` for single point positioning (C prints 0) and for a float RTK
     /// solution, which has no ambiguity resolution.
     pub ratio: Option<f64>,
     /// The satellite of the record that RAIM left out, `None` when RAIM did not run.
     ///
-    /// The accepted trial drops one record, not one satellite: the satellite can have another record in
-    /// the used list (a duplicated pair is dropped by `rescode` only when both stand side
-    /// by side), and the dropped record can be one that the first solve did not use (no
-    /// satellite state, below the elevation mask). The other values of the solution are
-    /// those of the accepted trial: `time`, `position`, `covariance`, `clock_bias`,
-    /// `time_offsets`, `satellites` and `velocity`.
+    /// The accepted trial drops one record, not one satellite: the satellite can have
+    /// another record in the used list (a duplicated pair is dropped by `rescode` only when
+    /// both stand side by side), and the dropped record can be one that the first solve did
+    /// not use (no satellite state, below the elevation mask). The other values of the
+    /// solution are those of the accepted trial: `time`, `position`, `covariance`,
+    /// `clock_bias`, `time_offsets`, `satellites` and `velocity`.
     pub raim_excluded: Option<Satellite>,
     /// The receiver velocity and clock drift from the Doppler measurements, or `None` when
     /// there is no estimate.
@@ -157,15 +154,15 @@ pub struct Solution {
     /// earlier end of the step it is the single point velocity or the last one written. The
     /// rest of this text is about the single point velocity.
     ///
-    /// The estimate runs after a valid position, also after a kept RAIM trial. It uses the records that the position of this solution used (for a
-    /// kept RAIM trial the records of that trial) with their look angles of the last
-    /// iteration. A record counts when it has a Doppler that is not 0.0 (see
-    /// [`SatObs::doppler`](crate::obs::SatObs::doppler)), a carrier frequency for the code of
-    /// its pseudorange, and a satellite velocity that is not 0.
-    /// The value is `None` when fewer than 4 records count, when the normal matrix cannot be
-    /// inverted or its inverse is not finite, or when the iteration does not converge in 10
-    /// iterations, which a Doppler that is not finite in a counted record causes. It is also
-    /// `None` when the epoch has no Doppler at all.
+    /// The estimate runs after a valid position, also after a kept RAIM trial. It uses the
+    /// records that the position of this solution used (for a kept RAIM trial the records of
+    /// that trial) with their look angles of the last iteration. A record counts when it has
+    /// a Doppler that is not 0.0 (see [`SatObs::doppler`](crate::obs::SatObs::doppler)), a
+    /// carrier frequency for the code of its pseudorange, and a satellite velocity that is
+    /// not 0. The value is `None` when fewer than 4 records count, when the normal matrix
+    /// cannot be inverted or its inverse is not finite, or when the iteration does not
+    /// converge in 10 iterations, which a Doppler that is not finite in a counted record
+    /// causes. It is also `None` when the epoch has no Doppler at all.
     ///
     /// Known difference D5: C prints a velocity 0 and the standard deviations of the `qv`
     /// that C still holds: the one of the last epoch with a velocity (`src/rtkpos.c:2374`,

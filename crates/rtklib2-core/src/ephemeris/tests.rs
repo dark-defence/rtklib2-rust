@@ -30,11 +30,12 @@ impl RinexRecord {
 }
 
 /// Makes an `Ephemeris` from the values of a navigation record in the order of the
-/// file (at least `data[0]` to `data[28]`; `decode` passes 31 values), as RTKLIB-EX does
-/// for the system of the satellite. `toc` is the time of clock of the file. The BeiDou
-/// times are BDT in the file and GPS time in the record: `toe` comes from `data[11]` and
-/// `ttr` from `data[27]`, both converted to GPS time. `toe` and `ttr` are then moved to the
-/// week of `toc` of the file. The file reader is `rinex::read_nav` of `rtklib2-formats`.
+/// file (at least `data[0]` to `data[28]`; `decode` passes 31 values), as RTKLIB-EX
+/// does for the system of the satellite. `toc` is the time of clock of the file. The
+/// BeiDou times are BDT in the file and GPS time in the record: `toe` comes from
+/// `data[11]` and `ttr` from `data[27]`, both converted to GPS time. `toe` and `ttr`
+/// are then moved to the week of `toc` of the file. The file reader is
+/// `rinex::read_nav` of `rtklib2-formats`.
 fn ephemeris_of(satellite: Satellite, toc: Time, d: &[f64]) -> Ephemeris {
     let week = d[21] as i32;
     let gps_week_time = |tow: f64| Time::from_gps_week(week, tow).unwrap().adjust_week(toc);
@@ -758,7 +759,8 @@ fn ids(nav: &Navigation) -> Vec<i32> {
     nav.ephemerides().iter().map(|e| e.iode).collect()
 }
 
-/// Source: RTKLIB-EX source, read: the first index whose value is not below the URA, 15 when none.
+/// Source: RTKLIB-EX source, read: the first index whose value is not below the URA,
+/// 15 when none.
 #[test]
 fn ura_index_follows_the_table() {
     let cases = [
@@ -805,8 +807,9 @@ fn new_sorts_by_ttr_toe_and_satellite() {
     assert_eq!(ids(&nav), vec![4, 5, 3, 2, 1]);
 }
 
-/// Source: RTKLIB-EX source, read: the sort compares whole seconds only. The fractions of `ttr` are ignored: record 1 has the larger `toe` and
-/// the smaller fraction, and still comes second.
+/// Source: RTKLIB-EX source, read: the sort compares whole seconds only. The fractions
+/// of `ttr` are ignored: record 1 has the larger `toe` and the smaller fraction, and
+/// still comes second.
 #[test]
 fn new_sorts_by_whole_seconds_only() {
     let nav = Navigation::new(
@@ -819,11 +822,11 @@ fn new_sorts_by_whole_seconds_only() {
     assert_eq!(ids(&nav), vec![2, 1]);
 }
 
-/// Known difference D11, source: RTKLIB-EX source, read: C removes a record when it equals
-/// satellite, whole seconds of `toe` and `iode` of the record that it kept before it. This
-/// code removes a record when any held record has the same key,
-/// so the third and fourth record below (the same key as the first) both go; C
-/// keeps the third one, because the kept record before it is the second one.
+/// Known difference D11, source: RTKLIB-EX source, read: C removes a record when it
+/// equals satellite, whole seconds of `toe` and `iode` of the record that it kept
+/// before it. This code removes a record when any held record has the same key, so the
+/// third and fourth record below (the same key as the first) both go; C keeps the
+/// third one, because the kept record before it is the second one.
 #[test]
 fn new_removes_the_later_record_of_a_key() {
     let toe = week_time(1000.0);
@@ -846,8 +849,8 @@ fn new_removes_the_later_record_of_a_key() {
     assert_eq!(ttrs, vec![base + 10, base + 20, base + 50]);
 }
 
-/// Source: RTKLIB-EX source, read: candidates have `|toe - time|` of at most 7201 s (the GPS
-/// limit of 7200 s plus 1 s).
+/// Source: RTKLIB-EX source, read: candidates have `|toe - time|` of at most 7201 s
+/// (the GPS limit of 7200 s plus 1 s).
 #[test]
 fn select_limit_is_7201_seconds() {
     let time = week_time(100_000.0);
@@ -916,13 +919,13 @@ fn select_picks_a_later_record_of_the_file() {
     assert_eq!(eph.toe.to_gps_week().1, 518_400.0);
 }
 
-/// Known difference K9, source: RTKLIB-EX source, read: C casts the difference of the whole
-/// seconds of `ttr` to `int`. Record B has `ttr` 4000 weeks after the `ttr` of record A: the
-/// difference is 4000 * 604800 = 2_419_200_000 s. C casts it to `int` and gets
-/// 2_419_200_000 - 2^32 = -1_875_767_296, so C sorts B before A. This code compares exactly
-/// and sorts A before B. Records C and D have the same `ttr`, `toe` and satellite and
-/// another `iode`; C may swap them in its `qsort` (not stable), this code keeps the input
-/// order (D, then C).
+/// Known difference K9, source: RTKLIB-EX source, read: C casts the difference of the
+/// whole seconds of `ttr` to `int`. Record B has `ttr` 4000 weeks after the `ttr` of
+/// record A: the difference is 4000 * 604800 = 2_419_200_000 s. C casts it to `int`
+/// and gets 2_419_200_000 - 2^32 = -1_875_767_296, so C sorts B before A. This code
+/// compares exactly and sorts A before B. Records C and D have the same `ttr`, `toe`
+/// and satellite and another `iode`; C may swap them in its `qsort` (not stable), this
+/// code keeps the input order (D, then C).
 #[test]
 fn k9_sort_is_stable_and_exact() {
     let toe = week_time(100.0);
@@ -1161,11 +1164,11 @@ fn satellite_state_matches_the_c_trace_for_the_new_systems() {
     }
 }
 
-/// The satellites E13, E23 and E14 have an I/NAV record and an F/NAV record at the
-/// toe that C chose (the trace shows the F/NAV clock: the later `ttr` wins the tie
-/// of the selection). With both records the state is the one of
-/// the trace; with the I/NAV records alone the clock differs by more than the bound
-/// (the two records have another `af0`).
+/// The satellites E13, E23 and E14 have an I/NAV record and an F/NAV record at the toe
+/// that C chose (the trace shows the F/NAV clock: the later `ttr` wins the tie of the
+/// selection). With both records the state is the one of the trace; with the I/NAV
+/// records alone the clock differs by more than the bound (the two records have
+/// another `af0`).
 #[test]
 fn galileo_inav_and_fnav_records_follow_the_c_choice() {
     for id in ["E13", "E23", "E14"] {
@@ -1187,11 +1190,11 @@ fn galileo_inav_and_fnav_records_follow_the_c_choice() {
     }
 }
 
-/// C01 is a BeiDou GEO satellite (PRN 5 or less): the trace matches the GEO branch. The
-/// same record under the satellite C06 (a satellite
-/// that is not GEO) uses the other branch and is far from the trace (more than 1 m).
-/// The record of the IGSO satellite C07 under C05 (GEO) is far from its trace too,
-/// and under C06 it gives the same position (the PRN 6 limit).
+/// C01 is a BeiDou GEO satellite (PRN 5 or less): the trace matches the GEO branch.
+/// The same record under the satellite C06 (a satellite that is not GEO) uses the
+/// other branch and is far from the trace (more than 1 m). The record of the IGSO
+/// satellite C07 under C05 (GEO) is far from its trace too, and under C06 it gives the
+/// same position (the PRN 6 limit).
 #[test]
 fn beidou_geo_branch_is_used_for_geo_satellites_only() {
     let far = |got: &[f64; 3], want: &[f64; 3]| {
@@ -1226,9 +1229,9 @@ fn beidou_geo_branch_is_used_for_geo_satellites_only() {
     }
 }
 
-/// NavIC and QZSS use the GPS constants; Galileo and BeiDou use their own. The same record under the five satellites, 7200 s after `toe`:
-/// GPS, QZSS and NavIC give the same position; Galileo and BeiDou differ by more
-/// than 0.1 m from it.
+/// NavIC and QZSS use the GPS constants; Galileo and BeiDou use their own. The same
+/// record under the five satellites, 7200 s after `toe`: GPS, QZSS and NavIC give the
+/// same position; Galileo and BeiDou differ by more than 0.1 m from it.
 #[test]
 fn navic_and_qzss_use_the_gps_constants() {
     let toe = week_time(100_000.0);
@@ -1406,9 +1409,10 @@ fn galileo_record_at_the_time_is_skipped() {
     assert!(nav.select(gps(5), time).is_some());
 }
 
-/// Source: RTKLIB-EX source, read: the largest `|toe - time|` of a candidate is Galileo 14400 s, BeiDou 21601 s, QZSS
-/// and NavIC 7201 s. Each limit is tested at the limit and 1 s above; the three limits
-/// differ, so a wrong table gives another result.
+/// Source: RTKLIB-EX source, read: the largest `|toe - time|` of a candidate is
+/// Galileo 14400 s, BeiDou 21601 s, QZSS and NavIC 7201 s. Each limit is tested at the
+/// limit and 1 s above; the three limits differ, so a wrong table gives another
+/// result.
 #[test]
 fn select_limit_of_each_system() {
     let time = week_time(300_000.0);
@@ -1438,11 +1442,10 @@ fn select_limit_of_each_system() {
     }
 }
 
-/// Source: RTKLIB-EX source, read: on equal distances the later
-/// record of the sorted list wins. BeiDou: two `toe` at equal distance on both
-/// sides. Galileo: two records with the same `toe`, one I/NAV and one F/NAV with the
-/// same `ttr` and `iode`: the F/NAV record sorts later and wins, for both orders of the
-/// input.
+/// Source: RTKLIB-EX source, read: on equal distances the later record of the sorted
+/// list wins. BeiDou: two `toe` at equal distance on both sides. Galileo: two records
+/// with the same `toe`, one I/NAV and one F/NAV with the same `ttr` and `iode`: the
+/// F/NAV record sorts later and wins, for both orders of the input.
 #[test]
 fn select_on_a_tie_picks_the_later_record_of_the_other_systems() {
     let time = week_time(300_000.0);
@@ -1462,10 +1465,10 @@ fn select_on_a_tie_picks_the_later_record_of_the_other_systems() {
     }
 }
 
-/// Source: RTKLIB-EX source, read: two Galileo records with the same `toe` and `iode`, one I/NAV and one F/NAV, are
-/// both kept. They sort by `ttr`, so the earlier `ttr` comes first (the F/NAV record
-/// first when it has the earlier `ttr`); on equal `ttr` the I/NAV record comes first.
-/// The input order does not change the result.
+/// Source: RTKLIB-EX source, read: two Galileo records with the same `toe` and `iode`,
+/// one I/NAV and one F/NAV, are both kept. They sort by `ttr`, so the earlier `ttr`
+/// comes first (the F/NAV record first when it has the earlier `ttr`); on equal `ttr`
+/// the I/NAV record comes first. The input order does not change the result.
 #[test]
 fn galileo_inav_and_fnav_are_both_kept_in_order() {
     let toe = week_time(5000.0);
@@ -1482,8 +1485,8 @@ fn galileo_inav_and_fnav_are_both_kept_in_order() {
     }
 }
 
-/// Decoder array order differs from the sorted order: I/NAV comes before F/NAV even when its
-/// transmission time is later. Source: RTKLIB-EX source, read.
+/// Decoder array order differs from the sorted order: I/NAV comes before F/NAV even
+/// when its transmission time is later. Source: RTKLIB-EX source, read.
 #[test]
 fn decoder_snapshot_preserves_tie_and_first_delay_until_insert_or_merge() {
     let time = week_time(300_000.0);
@@ -1551,11 +1554,11 @@ fn gps_duplicate_keeps_the_earlier_ttr() {
     }
 }
 
-/// Known difference D11. The records A (satellite 5, `ttr` 100), B (satellite 6,
-/// `ttr` 100) and A2 (satellite 5, `ttr` 101) sort as A, B, A2. C compares A2 with the last
-/// kept record B, so it keeps all three; this code removes A2. A record with another `iode`
-/// stays (it is not a duplicate). `insert` of the earlier twin after the later one
-/// leaves the earlier one; `insert` of the later one changes nothing.
+/// Known difference D11. The records A (satellite 5, `ttr` 100), B (satellite 6, `ttr`
+/// 100) and A2 (satellite 5, `ttr` 101) sort as A, B, A2. C compares A2 with the last
+/// kept record B, so it keeps all three; this code removes A2. A record with another
+/// `iode` stays (it is not a duplicate). `insert` of the earlier twin after the later
+/// one leaves the earlier one; `insert` of the later one changes nothing.
 #[test]
 fn d11_removes_a_twin_that_is_not_next_to_its_pair() {
     let toe = week_time(5000.0);
@@ -1681,8 +1684,8 @@ fn equal_keys_keep_the_record_that_was_given_first() {
     }
 }
 
-/// Source: RTKLIB-EX source, read: the files are read in order and the parameters of a later
-/// header overwrite the earlier ones; a file without parameters leaves them. So
+/// Source: RTKLIB-EX source, read: the files are read in order and the parameters of a
+/// later header overwrite the earlier ones; a file without parameters leaves them. So
 /// `other` replaces the parameters of `self` when it has some, and `self` keeps its
 /// own when `other` has none.
 #[test]
@@ -1748,10 +1751,9 @@ fn group_delay_comes_from_the_first_record_of_the_satellite() {
 }
 
 /// The records are copied from the navigation file; `svh` is the value of the file
-/// (`data[24]`). E14:
-/// line 829 (I/NAV) has 130, line 877 (F/NAV) has 16; J04 has 16, J09 has 55, J02
-/// has 1 (file lines 117, 101, 77); G15 has 63 (line 19493). The health is the
-/// value of the selected record, no rule is applied to it.
+/// (`data[24]`). E14: line 829 (I/NAV) has 130, line 877 (F/NAV) has 16; J04 has 16,
+/// J09 has 55, J02 has 1 (file lines 117, 101, 77); G15 has 63 (line 19493). The
+/// health is the value of the selected record, no rule is applied to it.
 #[test]
 fn health_is_the_value_of_the_file() {
     let state_of = |records: &[&Record], id: &str| {
@@ -1775,15 +1777,15 @@ fn health_is_the_value_of_the_file() {
     );
 }
 
-/// Source: RTKLIB-EX source, read: the velocity and the
-/// clock drift are the differences of the values at the transmission time and 1 ms
-/// later, divided by 1 ms. A GPS record with a circular orbit in the equator plane
-/// (`e = 0`, `i0 = 0`, no corrections, `omg = m0 = omg0 = toes = 0`) and `toe` at
-/// the transmission time moves on a circle in ECEF with the angular rate
-/// `n - OMGE`, `n = sqrt(MU_GPS / a^3)`, from the x axis in the +y direction. The
-/// velocity is `a * (n - OMGE)` along +y, worked out by hand; the 1 ms difference
-/// adds at most `0.5 * a * (n - OMGE)^2 * 1e-3` = 7e-5 m/s. The clock has `f0` and
-/// `f1` only, so the drift is `f1` (`e = 0`, so the relativity term is 0).
+/// Source: RTKLIB-EX source, read: the velocity and the clock drift are the
+/// differences of the values at the transmission time and 1 ms later, divided by 1 ms.
+/// A GPS record with a circular orbit in the equator plane (`e = 0`, `i0 = 0`, no
+/// corrections, `omg = m0 = omg0 = toes = 0`) and `toe` at the transmission time moves
+/// on a circle in ECEF with the angular rate `n - OMGE`, `n = sqrt(MU_GPS / a^3)`,
+/// from the x axis in the +y direction. The velocity is `a * (n - OMGE)` along +y,
+/// worked out by hand; the 1 ms difference adds at most
+/// `0.5 * a * (n - OMGE)^2 * 1e-3` = 7e-5 m/s. The clock has `f0` and `f1` only, so
+/// the drift is `f1` (`e = 0`, so the relativity term is 0).
 #[test]
 fn velocity_and_clock_drift_are_one_millisecond_differences() {
     let toe = week_time(100_000.0);
@@ -1850,8 +1852,8 @@ fn satellite_state_at_selects_with_the_selection_time() {
     );
 }
 
-/// The same for GLONASS (limit 1800 s): the time that
-/// selects is at the record, the time of the transmission is 2000 s later.
+/// The same for GLONASS (limit 1800 s): the time that selects is at the record, the
+/// time of the transmission is 2000 s later.
 #[test]
 fn satellite_state_at_selects_a_glonass_record_with_the_selection_time() {
     let toe = week_time(300_000.0);
@@ -1900,10 +1902,10 @@ fn satellite_state_at_with_equal_times_is_satellite_state() {
 /// Version of the stored navigation file (RINEX 3.04, header line `RINEX VERSION / TYPE`).
 const STR1_NAV_VERSION: f64 = 3.04;
 
-/// Makes a `GlonassEphemeris` from the values of a navigation record, as RTKLIB-EX does.
-/// This is the one owner of the map in the tests. `toc` is the time of clock as the file
-/// writes it (UTC, read as a time of GPS scale) and `d` holds `data[0]` to `data[14]` (and to
-/// `data[18]` for a version of 3.05 or later). The steps:
+/// Makes a `GlonassEphemeris` from the values of a navigation record, as RTKLIB-EX
+/// does. This is the one owner of the map in the tests. `toc` is the time of clock as
+/// the file writes it (UTC, read as a time of GPS scale) and `d` holds `data[0]` to
+/// `data[14]` (and to `data[18]` for a version of 3.05 or later). The steps:
 /// - `toc` is rounded to 15 minutes in its GPS week;
 /// - `tof` is `data[2]` (RINEX 2) or `data[2]` modulo one day (RINEX 3) on the day of
 ///   the unrounded `toc`, moved to the day of the rounded `toc`;
@@ -1997,12 +1999,12 @@ fn glonass_ids(nav: &Navigation) -> Vec<i32> {
 }
 
 /// The map of `glonass_of` on the first record of the stored file, worked out by hand
-/// from the RTKLIB-EX rules. R15, file lines 133 to 136: time of clock 00:15:00, `data[2]` =
-/// 172800 (Tuesday 00:00:00 of the week, so `tof` is the day start), the week
-/// time of `toc` is 173700 s. `toe` is 00:15:00 and `tof` 00:00:00 plus the 18 leap
-/// seconds of 2026; `iode` is (173700 + 10800) mod 86400 / 900 = 13 (11700 / 900);
-/// `taun` is minus the first value; km become m; the channel is `data[10]` = 0 (R15,
-/// line 135); R14 (lines 149 to 152) has -7 and R17 (lines 137 to 140) has 4.
+/// from the RTKLIB-EX rules. R15, file lines 133 to 136: time of clock 00:15:00,
+/// `data[2]` = 172800 (Tuesday 00:00:00 of the week, so `tof` is the day start), the
+/// week time of `toc` is 173700 s. `toe` is 00:15:00 and `tof` 00:00:00 plus the 18
+/// leap seconds of 2026; `iode` is (173700 + 10800) mod 86400 / 900 = 13 (11700 /
+/// 900); `taun` is minus the first value; km become m; the channel is `data[10]` = 0
+/// (R15, line 135); R14 (lines 149 to 152) has -7 and R17 (lines 137 to 140) has 4.
 #[test]
 fn glonass_record_fields_follow_decode_geph() {
     let r15 = decode_glonass(&L133);
@@ -2056,8 +2058,9 @@ fn glonass_record_fields_follow_decode_geph() {
     assert_eq!(glonass_of(glo(5), toc, 3.04, &data).svh, 0);
 }
 
-/// The GLONASS orbit of RTKLIB-EX written once more in the test from the C source, with
-/// the step `step` in place of the step of 60 s. It uses `sqrt`, `+`, `-`, `*` and `/` only.
+/// The GLONASS orbit of RTKLIB-EX written once more in the test from the C source,
+/// with the step `step` in place of the step of 60 s. It uses `sqrt`, `+`, `-`, `*`
+/// and `/` only.
 fn c_orbit(eph: &GlonassEphemeris, time: Time, step: f64) -> [f64; 3] {
     fn deq(x: &[f64; 6], acc: &[f64; 3]) -> [f64; 6] {
         let r2 = x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
@@ -2319,10 +2322,10 @@ fn glonass_select_limit_is_1800_seconds() {
     assert!(nav.select_glonass(glo(7), time).is_none());
 }
 
-/// Source: RTKLIB-EX source, read: the nearest `toe` wins, and on
-/// a tie the later record of the sorted list wins. The sort is by `tof`, so the later
-/// record is the one with the larger `tof`, and the test gives the larger `tof` to
-/// each of the two records in turn.
+/// Source: RTKLIB-EX source, read: the nearest `toe` wins, and on a tie the later
+/// record of the sorted list wins. The sort is by `tof`, so the later record is the
+/// one with the larger `tof`, and the test gives the larger `tof` to each of the two
+/// records in turn.
 #[test]
 fn glonass_select_picks_the_nearest_and_on_a_tie_the_later_record() {
     let time = week_time(300_000.0);
@@ -2342,9 +2345,10 @@ fn glonass_select_picks_the_nearest_and_on_a_tie_the_later_record() {
     assert!(nav.select_glonass(glo(5), time + f64::NAN).is_none());
 }
 
-/// Source: RTKLIB-EX source, read: a record with `|taun|` above 1 gives no clock, so no
-/// state; `|taun|` = 1 gives a state. Both signs. The record that the GLONASS selection
-/// rule picks is the one that is tested: a second record of the same satellite with a good `taun` is farther away.
+/// Source: RTKLIB-EX source, read: a record with `|taun|` above 1 gives no clock, so
+/// no state; `|taun|` = 1 gives a state. Both signs. The record that the GLONASS
+/// selection rule picks is the one that is tested: a second record of the same
+/// satellite with a good `taun` is farther away.
 #[test]
 fn glonass_clock_check_rejects_taun_above_one() {
     let time = week_time(300_000.0);
@@ -2389,15 +2393,15 @@ fn sbas_ids(nav: &Navigation) -> Vec<f64> {
     nav.sbas_ephemerides().iter().map(|e| e.af0).collect()
 }
 
-/// Source: RTKLIB-EX source, read: the sort is by whole
-/// seconds of `tof`, then of `t0`, then the satellite; a record with the satellite and the
-/// whole seconds of `t0` of a record before it is a duplicate. Record 1 has the smaller
-/// `t0` and the larger `tof` than record 2. Records 3 and 4 have an equal `tof` and `t0`.
-/// Record 7 has the `tof` of records 3 and 4, a smaller `t0` and a larger satellite, so
-/// only `t0` puts it before them. Record 5 is a duplicate of 3 (`t0` 0.5 s later) with a
-/// later `tof`; record 6 is a duplicate of 2 with an earlier `tof`. Each order of the
-/// input and a merge of two parts give the same list. Expected values by hand from the
-/// RTKLIB-EX source.
+/// Source: RTKLIB-EX source, read: the sort is by whole seconds of `tof`, then of
+/// `t0`, then the satellite; a record with the satellite and the whole seconds of `t0`
+/// of a record before it is a duplicate. Record 1 has the smaller `t0` and the larger
+/// `tof` than record 2. Records 3 and 4 have an equal `tof` and `t0`. Record 7 has the
+/// `tof` of records 3 and 4, a smaller `t0` and a larger satellite, so only `t0` puts
+/// it before them. Record 5 is a duplicate of 3 (`t0` 0.5 s later) with a later `tof`;
+/// record 6 is a duplicate of 2 with an earlier `tof`. Each order of the input and a
+/// merge of two parts give the same list. Expected values by hand from the RTKLIB-EX
+/// source.
 #[test]
 fn sbas_sort_and_duplicates_follow_cmpseph_and_uniqseph() {
     let records = [
@@ -2427,11 +2431,11 @@ fn sbas_sort_and_duplicates_follow_cmpseph_and_uniqseph() {
     assert_eq!(sbas_ids(&joined), expected);
 }
 
-/// Source: RTKLIB-EX source, read: the sort is by whole
-/// seconds of `tof` first, then `toe`, then the satellite. Record 1 has the smaller `toe`
-/// and the larger `tof` than record 2, so the order by `toe` would be 1, 2 and the order
-/// of C is 2, 1. Among equal `tof` the smaller `toe` comes first, and among equal `tof`
-/// and `toe` the smaller satellite. The fractions are ignored.
+/// Source: RTKLIB-EX source, read: the sort is by whole seconds of `tof` first, then
+/// `toe`, then the satellite. Record 1 has the smaller `toe` and the larger `tof` than
+/// record 2, so the order by `toe` would be 1, 2 and the order of C is 2, 1. Among
+/// equal `tof` the smaller `toe` comes first, and among equal `tof` and `toe` the
+/// smaller satellite. The fractions are ignored.
 #[test]
 fn glonass_sort_is_by_tof_toe_and_satellite() {
     let mut nav = Navigation::new(Vec::new(), None);
@@ -2449,13 +2453,14 @@ fn glonass_sort_is_by_tof_toe_and_satellite() {
     assert_eq!(glonass_ids(&nav), vec![2, 3, 5, 4, 1, 7, 6]);
 }
 
-/// Known difference K9 for GLONASS, source: RTKLIB-EX source, read: C casts the difference
-/// of the seconds of `tof` and of `toe` to `int`, which wraps for a difference of 2^31 s or
-/// more, and sorts with `qsort`, which is not stable. Records A and B have a `tof` that is
-/// 4000 weeks apart (4000 * 604800 = 2_419_200_000 s); C would cast the difference to -1_875_767_296 and sort B
-/// before A. This code sorts A before B, for the input B, A. The same holds for two
-/// records with an equal `tof` and a `toe` 4000 weeks apart. Records with equal sort keys
-/// and another `svh` keep the order of the input.
+/// Known difference K9 for GLONASS, source: RTKLIB-EX source, read: C casts the
+/// difference of the seconds of `tof` and of `toe` to `int`, which wraps for a
+/// difference of 2^31 s or more, and sorts with `qsort`, which is not stable. Records
+/// A and B have a `tof` that is 4000 weeks apart (4000 * 604800 = 2_419_200_000 s); C
+/// would cast the difference to -1_875_767_296 and sort B before A. This code sorts A
+/// before B, for the input B, A. The same holds for two records with an equal `tof`
+/// and a `toe` 4000 weeks apart. Records with equal sort keys and another `svh` keep
+/// the order of the input.
 #[test]
 fn glonass_k9_sort_is_stable_and_exact() {
     let far = Time::from_gps_week(1316 + 4000, 0.0).unwrap();
@@ -2489,9 +2494,10 @@ fn glonass_k9_sort_is_stable_and_exact() {
 }
 
 /// A `GlonassEphemeris` that holds a satellite of another system is never used:
-/// `glonass_channel` and `select_glonass` give `None` for it, and `satellite_state` of that satellite takes the Kepler list
-/// only, with the group delay of the first Kepler record, not of the record in the
-/// GLONASS list. A GLONASS satellite that has no such record gives no state.
+/// `glonass_channel` and `select_glonass` give `None` for it, and `satellite_state` of
+/// that satellite takes the Kepler list only, with the group delay of the first Kepler
+/// record, not of the record in the GLONASS list. A GLONASS satellite that has no such
+/// record gives no state.
 #[test]
 fn glonass_record_with_another_system_is_not_used() {
     let toe = week_time(100_000.0);
@@ -2536,20 +2542,19 @@ fn glonass_duplicates_follow_the_key_of_uniqgeph() {
         for eph in order {
             nav.insert_glonass(eph.clone());
         }
-        // `c` and `e` have the key of `a` (same satellite, whole second of `toe`, `svh`),
-        // so this code removes them (known difference D11). C keeps all 5 records: it
-        // compares each record only with the last kept record, and `b` or `d` is between
-        // them. The expected list follows known difference D11,
-        // not the C result.
+        // `c` and `e` have the key of `a` (same satellite, whole second of `toe`,
+        // `svh`), so this code removes them (known difference D11). C keeps all 5
+        // records: it compares each record only with the last kept record, and `b` or
+        // `d` is between them. The expected list follows known difference D11, not the
+        // C result.
         assert_eq!(glonass_ids(&nav), vec![1, 2, 4]);
     }
 }
 
-/// Known difference D11: the records A
-/// (satellite 5, `tof` 100), B (satellite 6, `tof` 100) and A2 (satellite 5,
-/// `tof` 101) sort as A, B, A2. C compares A2 with the last kept record B and so
-/// keeps all three; this code removes A2. `insert_glonass` of the earlier twin after
-/// the later one leaves the earlier one.
+/// Known difference D11: the records A (satellite 5, `tof` 100), B (satellite 6, `tof`
+/// 100) and A2 (satellite 5, `tof` 101) sort as A, B, A2. C compares A2 with the last
+/// kept record B and so keeps all three; this code removes A2. `insert_glonass` of the
+/// earlier twin after the later one leaves the earlier one.
 #[test]
 fn glonass_d11_removes_a_twin_that_is_not_next_to_its_pair() {
     let toe = week_time(5000.0);
@@ -2653,13 +2658,13 @@ fn glonass_insert_and_merge_give_one_list() {
     assert_eq!(b.glonass_ephemerides(), expected.glonass_ephemerides());
 }
 
-/// Source: RTKLIB-EX source, read: the group delay and the channel are the ones of the first GLONASS record of the
-/// satellite in the order of the store (the earliest `tof`), not of the record that
-/// the selection chose. R05 has two records: the earlier `tof` with `dtaun` 1e-9 and
-/// channel 1, the later with 2e-9 and channel 2; at the `toe` of the later one it is
-/// chosen, and the state has the values of the earlier one. A record of R06 with an
-/// even earlier `tof` has other values and is not taken. A record that is added later
-/// with an earlier `tof` becomes the first one.
+/// Source: RTKLIB-EX source, read: the group delay and the channel are the ones of the
+/// first GLONASS record of the satellite in the order of the store (the earliest
+/// `tof`), not of the record that the selection chose. R05 has two records: the
+/// earlier `tof` with `dtaun` 1e-9 and channel 1, the later with 2e-9 and channel 2;
+/// at the `toe` of the later one it is chosen, and the state has the values of the
+/// earlier one. A record of R06 with an even earlier `tof` has other values and is not
+/// taken. A record that is added later with an earlier `tof` becomes the first one.
 #[test]
 fn glonass_group_delay_and_channel_come_from_the_first_record() {
     let toe_a = week_time(100_000.0);

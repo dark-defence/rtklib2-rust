@@ -219,8 +219,7 @@ fn mask_uses_the_elevation_of_the_current_position() {
     assert_eq!(run(1.5, &[0.0; NX]), 1);
 }
 
-/// Health not 0, or a variance above
-/// 300^2. A variance of exactly 300^2 is used.
+/// Health not 0, or a variance above 300^2. A variance of exactly 300^2 is used.
 #[test]
 fn unhealthy_and_inaccurate_satellites_are_excluded() {
     let rr = receiver();
@@ -246,9 +245,8 @@ fn unhealthy_and_inaccurate_satellites_are_excluded() {
     assert_eq!(count(s), 0);
 }
 
-/// The pseudorange is `P1 - TGD*CLIGHT`; the
-/// group delay is not part of the satellite clock term. A TGD of 1e-8 s changes the
-/// residual by -2.99792458 m.
+/// The pseudorange is `P1 - TGD*CLIGHT`; the group delay is not part of the satellite
+/// clock term. A TGD of 1e-8 s changes the residual by -2.99792458 m.
 #[test]
 fn group_delay_reduces_the_pseudorange() {
     let rr = receiver();
@@ -262,9 +260,8 @@ fn group_delay_reduces_the_pseudorange() {
     assert!((diff + 2.99792458).abs() < 1e-6, "{diff}");
 }
 
-/// A pseudorange of 0 and a
-/// corrected pseudorange of 0 skip the satellite; so does a satellite without a
-/// state or without an observation.
+/// A pseudorange of 0 and a corrected pseudorange of 0 skip the satellite; so does a
+/// satellite without a state or without an observation.
 #[test]
 fn missing_or_zero_pseudorange_skips_the_satellite() {
     let rr = receiver();
@@ -284,9 +281,9 @@ fn missing_or_zero_pseudorange_skips_the_satellite() {
     assert_eq!(count(sat_data(3, Some(s), Some(0.0))), 0);
 }
 
-/// In the iterations after 0 a code without a
-/// frequency (here `L7Q`, which has none for GPS) skips the satellite; in
-/// iteration 0 it is used because the frequency is not read there.
+/// In the iterations after 0 a code without a frequency (here `L7Q`, which has none for
+/// GPS) skips the satellite; in iteration 0 it is used because the frequency is not read
+/// there.
 #[test]
 fn code_without_frequency_is_skipped_after_iteration_zero() {
     let rr = receiver();
@@ -302,9 +299,8 @@ fn code_without_frequency_is_skipped_after_iteration_zero() {
     assert_eq!(one_row(1, make(), rr, 0.0, epoch_time()).len(), 0);
 }
 
-/// When the next record has the same
-/// satellite, both records are skipped; two equal records that do not stand
-/// side by side are both used.
+/// When the next record has the same satellite, both records are skipped; two equal
+/// records that do not stand side by side are both used.
 #[test]
 fn adjacent_duplicate_records_are_both_skipped() {
     let rr = receiver();
@@ -347,8 +343,8 @@ fn galileo_only_epoch() -> ObsEpoch {
 /// with the option `[Gps]` a Galileo-only epoch has no observation. With the default
 /// systems the Galileo record stays; the navigation data has no record for it, so the
 /// satellite state fails, the geometric distance rejects it and the number of rows is 6
-/// (the constraint rows), below the 9 states: no satellite is used. An empty epoch has no observation for
-/// any options.
+/// (the constraint rows), below the 9 states: no satellite is used. An empty epoch has no
+/// observation for any options.
 #[test]
 fn epoch_without_records_of_the_systems_has_no_observations() {
     let nav = Navigation::new(Vec::new(), None);
@@ -482,8 +478,9 @@ fn enu_deviations_follow_outpos() {
 }
 
 /// A negative diagonal element gives 0.0 and the other elements are not changed; the
-/// signed root keeps the sign of an element. A NaN in the covariance gives 0.0 for the three standard
-/// deviations (the product with the rotation matrix spreads it to all elements).
+/// signed root keeps the sign of an element. A NaN in the covariance gives 0.0 for the
+/// three standard deviations (the product with the rotation matrix spreads it to all
+/// elements).
 #[test]
 fn enu_deviations_of_bad_variances() {
     let cov = [[-9.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 1.0]];
@@ -540,11 +537,11 @@ const ALL_SYSTEMS: [System; 7] = [
 /// last bits, and the elevation goes through trigonometric functions.
 const SUM_BOUND: f64 = 1e-12;
 
-/// Source: RTKLIB-EX source, read: the factor is GPS 1.0,
-/// GLONASS 1.5, SBAS 3.0, BeiDou 1.0, QZSS 1.0, NavIC 1.5; Galileo has no case and takes
-/// the default, the factor of GPS (1.0). `SQR(fact)*varr` with `varr` 2.43 at 30 degrees
-/// (see `variance_divides_by_the_sine_not_its_square`): 2.43 for the factor 1.0, 2.25 *
-/// 2.43 = 5.4675 for 1.5 and 9 * 2.43 = 21.87 for 3.0.
+/// Source: RTKLIB-EX source, read: the factor is GPS 1.0, GLONASS 1.5, SBAS 3.0, BeiDou
+/// 1.0, QZSS 1.0, NavIC 1.5; Galileo has no case and takes the default, the factor of GPS
+/// (1.0). `SQR(fact)*varr` with `varr` 2.43 at 30 degrees (see
+/// `variance_divides_by_the_sine_not_its_square`): 2.43 for the factor 1.0, 2.25 * 2.43 =
+/// 5.4675 for 1.5 and 9 * 2.43 = 21.87 for 3.0.
 #[test]
 fn error_factor_depends_on_the_system() {
     let el = 30f64.to_radians();
@@ -578,12 +575,12 @@ fn error_factor_depends_on_the_system() {
     assert!(var(System::Glonass) > gps + 0.1);
 }
 
-/// Source: RTKLIB-EX source, read: GLONASS is unhealthy when `(svh & 9) != 0
-/// || (svh & 6) == 4`: 1 (bit 0), 8 (bit 3) and 4 are excluded; 2 and 6 are not. QZSS
-/// masks bit 0: 1 is used, 2 is excluded. Every other system is
-/// excluded by any `svh`: GPS 1 and 2, Galileo 16 and 130 (the values of
-/// E14 and E18 in the STR1 file) and also Galileo 1, which QZSS would mask. The same
-/// value gives a different result in two systems.
+/// Source: RTKLIB-EX source, read: GLONASS is unhealthy when
+/// `(svh & 9) != 0 || (svh & 6) == 4`: 1 (bit 0), 8 (bit 3) and 4 are excluded; 2 and 6
+/// are not. QZSS masks bit 0: 1 is used, 2 is excluded. Every other system is excluded by
+/// any `svh`: GPS 1 and 2, Galileo 16 and 130 (the values of E14 and E18 in the STR1
+/// file) and also Galileo 1, which QZSS would mask. The same value gives a different
+/// result in two systems.
 #[test]
 fn health_rule_depends_on_the_system() {
     let rr = receiver();
@@ -645,8 +642,8 @@ fn large_variance_excludes_in_every_system() {
 }
 
 /// The row of a satellite of a group other than GPS and SBAS subtracts the state of its
-/// group and has 1.0 in its column; column 3 is 1.0 in every row. The five states have five different
-/// values, so a row that takes the state of another group differs.
+/// group and has 1.0 in its column; column 3 is 1.0 in every row. The five states have
+/// five different values, so a row that takes the state of another group differs.
 #[test]
 fn a_row_takes_the_clock_value_of_its_group() {
     let rr = receiver();
@@ -692,10 +689,10 @@ fn a_row_takes_the_clock_value_of_its_group() {
     }
 }
 
-/// The single frequency group delay. The numbers are worked out
-/// from the RTKLIB-EX rules with `CLIGHT` 299792458 and a delay of 1e-8 s, which is 2.99792458 m.
-/// Every pair of inputs that the code could mix has two different values: `tgd1` 1e-8
-/// and `tgd2` 3e-8, `e1_e5a` 1e-8 and `e1_e5b` 3e-8.
+/// The single frequency group delay. The numbers are worked out from the RTKLIB-EX rules
+/// with `CLIGHT` 299792458 and a delay of 1e-8 s, which is 2.99792458 m. Every pair of
+/// inputs that the code could mix has two different values: `tgd1` 1e-8 and `tgd2` 3e-8,
+/// `e1_e5a` 1e-8 and `e1_e5b` 3e-8.
 ///
 /// * GPS and QZSS: `P1-b1`, 2.99792458 m less.
 /// * GLONASS: `b1=-dtaun*c` is -2.99792458; `gamma=(1.602/1.246)^2`, that is
@@ -939,8 +936,9 @@ fn without_gps_the_clock_bias_stays_zero() {
 }
 
 /// The least number of used satellites is 3 plus the number of groups with a used
-/// satellite (RTKLIB-EX counts the constraint rows: `used + (6 - groups) >= 9`). One group: 4 give a solution, 3 do not. Two
-/// groups: 5 give a solution, 4 do not (also without GPS). Three groups: 6 and 5.
+/// satellite (RTKLIB-EX counts the constraint rows: `used + (6 - groups) >= 9`). One
+/// group: 4 give a solution, 3 do not. Two groups: 5 give a solution, 4 do not (also
+/// without GPS). Three groups: 6 and 5.
 #[test]
 fn the_least_number_of_satellites_is_three_plus_the_groups() {
     use System::{Galileo, Glonass, Gps};
@@ -981,9 +979,9 @@ fn the_least_number_of_satellites_is_three_plus_the_groups() {
     );
 }
 
-/// A geometry with a GDOP above 30 gives `BadGeometry`. Four satellites within 2 degrees of each other; the
-/// matrix is not singular but the GDOP is far above 30. With a good geometry of the
-/// same number of satellites the same code gives a solution.
+/// A geometry with a GDOP above 30 gives `BadGeometry`. Four satellites within 2 degrees
+/// of each other; the matrix is not singular but the GDOP is far above 30. With a good
+/// geometry of the same number of satellites the same code gives a solution.
 #[test]
 fn a_large_gdop_is_a_bad_geometry() {
     let rr = receiver();
@@ -1020,14 +1018,15 @@ fn below_the_horizon(number: u8, clock: f64) -> SatData {
     )
 }
 
-/// A group that has a row in the iteration 0 and none at convergence. The iteration starts
-/// at the origin (0, 0, 0), where every satellite has the elevation PI/2, so the GLONASS satellite that is below the horizon of the
-/// receiver is used in the iteration 0. From the iteration 1 on the elevation is that of
-/// the position found, below the mask (the test result shows it):
-/// the elevation mask skips it, so its group stays unused and RTKLIB-EX ties its state with
-/// a constraint row. By hand, in the last iteration: 5 GPS rows and 5 constraint rows give
-/// 10 rows, not below the 9 states; the count of used satellites is 5. The group is not in the offsets, and `satellites` is the 5 rows of the last
-/// iteration, not the 6 of the first.
+/// A group that has a row in the iteration 0 and none at convergence. The iteration
+/// starts at the origin (0, 0, 0), where every satellite has the elevation PI/2, so the
+/// GLONASS satellite that is below the horizon of the receiver is used in the iteration
+/// 0. From the iteration 1 on the elevation is that of the position found, below the mask
+/// (the test result shows it): the elevation mask skips it, so its group stays unused and
+/// RTKLIB-EX ties its state with a constraint row. By hand, in the last iteration: 5 GPS
+/// rows and 5 constraint rows give 10 rows, not below the 9 states; the count of used
+/// satellites is 5. The group is not in the offsets, and `satellites` is the 5 rows of
+/// the last iteration, not the 6 of the first.
 #[test]
 fn a_group_that_loses_its_only_row_is_not_listed() {
     use System::Gps;
@@ -1056,12 +1055,12 @@ fn a_group_that_loses_its_only_row_is_not_listed() {
     assert!((solution.clock_bias * CLIGHT - 300.0).abs() < 60.0);
 }
 
-/// The same loss makes the rows too few in the iteration 1. Three GPS rows and one GLONASS
-/// row above the mask, plus the GLONASS satellite below the horizon: the iteration 0 has
-/// 5 rows and 2 groups, so 5 + 4 = 9 rows, not below the 9 states. In the iteration 1 the
-/// satellite below the horizon is skipped: 4 rows and 2 groups give 4 + 4 = 8 < 9,
-/// "lack of valid sats ns=8" in RTKLIB-EX.
-/// The count of this port is the number of used satellites of the current iteration, 4.
+/// The same loss makes the rows too few in the iteration 1. Three GPS rows and one
+/// GLONASS row above the mask, plus the GLONASS satellite below the horizon: the
+/// iteration 0 has 5 rows and 2 groups, so 5 + 4 = 9 rows, not below the 9 states. In the
+/// iteration 1 the satellite below the horizon is skipped: 4 rows and 2 groups give 4 + 4
+/// = 8 < 9, "lack of valid sats ns=8" in RTKLIB-EX. The count of this port is the number
+/// of used satellites of the current iteration, 4.
 #[test]
 fn the_rows_of_the_current_iteration_decide() {
     use System::{Glonass, Gps};
@@ -1086,10 +1085,10 @@ fn the_rows_of_the_current_iteration_decide() {
     );
 }
 
-// RAIM tests.
-// The records are made from `synthetic` with the atmosphere of the model added (see
-// `with_model_atmosphere`), so a trial without the faulty record is consistent and finds
-// the receiver; the expected position is the one that the records are made from.
+// RAIM tests. The records are made from `synthetic` with the atmosphere of the model
+// added (see `with_model_atmosphere`), so a trial without the faulty record is consistent
+// and finds the receiver; the expected position is the one that the records are made
+// from.
 
 /// An rms that counts as about 0 in the RAIM tests (m).
 const ABOUT_ZERO_RMS: f64 = 1e-3;
@@ -1106,10 +1105,9 @@ const RAIM_PLAN: [(System, usize, f64); 6] = [
     (System::Gps, 5, 300.0),
 ];
 
-/// Adds to each pseudorange the ionosphere and troposphere terms that the engine models at
-/// the position of the receiver (iteration 1): the term is the
-/// distance plus the clock value minus the pseudorange plus the residual. A record
-/// without a state gets nothing.
+/// Adds to each pseudorange the ionosphere and troposphere terms that the engine models
+/// at the position of the receiver (iteration 1): the term is the distance plus the clock
+/// value minus the pseudorange plus the residual. A record without a state gets nothing.
 fn with_model_atmosphere(sats: &mut [SatData]) {
     let rr = receiver();
     let x = [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -1184,11 +1182,10 @@ fn raim_trials(mut sats: Vec<SatData>) -> Vec<Option<(f64, usize)>> {
     out
 }
 
-/// The first solve fails, 6 records, one with a blunder of
-/// 3000 m. The engine starts at the antipode, so every start that the trials could take
-/// from the engine position fails; they start at (0, 0, 0) and find the receiver. Without
-/// RAIM the error of the first solve stays. The engine position is the position of the
-/// accepted trial.
+/// The first solve fails, 6 records, one with a blunder of 3000 m. The engine starts at
+/// the antipode, so every start that the trials could take from the engine position
+/// fails; they start at (0, 0, 0) and find the receiver. Without RAIM the error of the
+/// first solve stays. The engine position is the position of the accepted trial.
 #[test]
 fn raim_trials_start_at_the_origin() {
     let build = || {
@@ -1209,11 +1206,11 @@ fn raim_trials_start_at_the_origin() {
     assert_eq!(spp.position, solution.position.into_array());
 }
 
-/// A trial with fewer than 5 used satellites is skipped. 5 good
-/// records, one of them with a small error of 4 m, and the second record without a state.
-/// The trial that drops the record without a state has 5 used satellites and an rms
-/// between 0 and 100 m. A trial that drops a good record has 4 used satellites and
-/// residuals of about 0, which would win without the rule.
+/// A trial with fewer than 5 used satellites is skipped. 5 good records, one of them with
+/// a small error of 4 m, and the second record without a state. The trial that drops the
+/// record without a state has 5 used satellites and an rms between 0 and 100 m. A trial
+/// that drops a good record has 4 used satellites and residuals of about 0, which would
+/// win without the rule.
 #[test]
 fn raim_trial_needs_five_used_satellites() {
     let sats = synthetic_with_error_and_gap();
@@ -1252,10 +1249,9 @@ fn synthetic_with_error_and_gap() -> Vec<SatData> {
     sats
 }
 
-/// Two blunders (5000 m and -8000 m). The premise:
-/// every trial with 5 or more used satellites has an rms above 100 m, and one exists. Then
-/// no trial is kept, the error of the first solve is the result and the engine position
-/// stays at the start.
+/// Two blunders (5000 m and -8000 m). The premise: every trial with 5 or more used
+/// satellites has an rms above 100 m, and one exists. Then no trial is kept, the error of
+/// the first solve is the result and the engine position stays at the start.
 #[test]
 fn raim_without_an_accepted_trial_returns_the_first_error() {
     let two_blunders = || {
@@ -1285,12 +1281,12 @@ fn raim_without_an_accepted_trial_returns_the_first_error() {
     assert_eq!(spp.position, antipode());
 }
 
-/// A trial drops one record, not one satellite.
-/// 4 good records, then the good record D and a record D' of the same satellite with a
-/// blunder of 2500 m, side by side. The trial without D' has 5 used satellites and finds
-/// the receiver. The trial without D has the blunder. A trial without a good record keeps
-/// D and D' side by side: the residual pass skips both (3 used, too few). A trial that dropped a
-/// whole satellite would have 4 rows.
+/// A trial drops one record, not one satellite. 4 good records, then the good record D
+/// and a record D' of the same satellite with a blunder of 2500 m, side by side. The
+/// trial without D' has 5 used satellites and finds the receiver. The trial without D has
+/// the blunder. A trial without a good record keeps D and D' side by side: the residual
+/// pass skips both (3 used, too few). A trial that dropped a whole satellite would have 4
+/// rows.
 #[test]
 fn raim_drops_one_record_of_a_duplicated_pair() {
     let sats = pair_records();
@@ -1330,11 +1326,11 @@ fn pair_records() -> Vec<SatData> {
     sats
 }
 
-/// A trial with 5 used satellites in two clock groups has as many
-/// satellites as states and residuals of about 0. 4 GPS records, 1 Galileo record and 1
-/// record without a state (the Galileo clock value is 900 m, the GPS value 300 m). The
-/// trial without the record with no state is the only one with 5 used satellites; the
-/// others have 4 used or too few rows for two groups.
+/// A trial with 5 used satellites in two clock groups has as many satellites as states
+/// and residuals of about 0. 4 GPS records, 1 Galileo record and 1 record without a state
+/// (the Galileo clock value is 900 m, the GPS value 300 m). The trial without the record
+/// with no state is the only one with 5 used satellites; the others have 4 used or too
+/// few rows for two groups.
 #[test]
 fn raim_accepts_as_many_satellites_as_states() {
     let plan = [
@@ -1368,9 +1364,9 @@ fn raim_accepts_as_many_satellites_as_states() {
     assert_eq!(solution.time_offsets[0].system, System::Galileo);
 }
 
-/// The first solve is valid, with a blunder of 40 m
-/// absorbed by the solution (6 records, start at the origin). RAIM does not run: the
-/// solutions with and without RAIM are equal and nothing is excluded.
+/// The first solve is valid, with a blunder of 40 m absorbed by the solution (6 records,
+/// start at the origin). RAIM does not run: the solutions with and without RAIM are equal
+/// and nothing is excluded.
 #[test]
 fn raim_does_not_run_after_a_valid_first_solve() {
     let build = || {
@@ -1398,9 +1394,9 @@ fn raim_does_not_run_after_a_valid_first_solve() {
     assert_eq!(on.raim_excluded, None);
 }
 
-/// An equal rms is accepted, so
-/// the later trial wins. 100.0 against the start value is accepted, the next value above
-/// 100.0 is not. A NaN is not above anything and is accepted.
+/// An equal rms is accepted, so the later trial wins. 100.0 against the start value is
+/// accepted, the next value above 100.0 is not. A NaN is not above anything and is
+/// accepted.
 #[test]
 fn raim_comparison_follows_c() {
     assert!(is_not_worse(1.25, 1.25));
@@ -1506,19 +1502,20 @@ fn chain_records() -> Vec<SatData> {
 }
 
 /// The trial position is zero once per RAIM call, and the engine writes the position at
-/// convergence, before the validation, also for a trial that is not accepted. Records L, g1, g2, g3, g4, g5, Y (see `chain_records`).
-/// Trial 0 (without L) starts at (0, 0, 0), converges with the blunder of g1 and an rms
-/// above 100 m, is not accepted, and moves the chain. Trial 1 (without g1) starts there,
-/// where L is below the mask from the first iteration; its 5 good satellites give an rms
-/// of about 0: accepted. A chain that is reset for each trial, or that moves only on an
-/// accepted trial, starts trial 1 at (0, 0, 0), where L is used and breaks the trial.
+/// convergence, before the validation, also for a trial that is not accepted. Records L,
+/// g1, g2, g3, g4, g5, Y (see `chain_records`). Trial 0 (without L) starts at (0, 0, 0),
+/// converges with the blunder of g1 and an rms above 100 m, is not accepted, and moves
+/// the chain. Trial 1 (without g1) starts there, where L is below the mask from the first
+/// iteration; its 5 good satellites give an rms of about 0: accepted. A chain that is
+/// reset for each trial, or that moves only on an accepted trial, starts trial 1 at (0,
+/// 0, 0), where L is used and breaks the trial.
 #[test]
 fn raim_chain_moves_with_every_converged_trial() {
     let sats = chain_records();
     assert_eq!(sats.len(), 7);
     let rr = receiver();
-    // (p1) the first solve fails: at the
-    // antipode only L is above the horizon, so one satellite is used.
+    // (p1) the first solve fails: at the antipode only L is above the horizon, so one
+    // satellite is used.
     let first = raim_engine(false, antipode()).solve_records(epoch_time(), chain_records(), None);
     assert_eq!(first, Err(Error::TooFewSatellites { used: 1 }));
     // (p4) L is below the elevation mask at the receiver.
@@ -1536,10 +1533,10 @@ fn raim_chain_moves_with_every_converged_trial() {
         "{:?}",
         from_origin.map(|r| r.0.satellites)
     );
-    // (p3) trial 0 (without L) from (0, 0, 0) converges with 5 or more used satellites and
-    // an rms above 100 m; it is not accepted. Trial 1 (without g1) is
-    // the last accepted trial: about 0 rms with 5 used satellites; each of the trials 2
-    // to 6 fails or has a larger rms (the later trials keep g1).
+    // (p3) trial 0 (without L) from (0, 0, 0) converges with 5 or more used satellites
+    // and an rms above 100 m; it is not accepted. Trial 1 (without g1) is the last
+    // accepted trial: about 0 rms with 5 used satellites; each of the trials 2 to 6 fails
+    // or has a larger rms (the later trials keep g1).
     let trials = raim_trials(chain_records());
     assert_eq!(trials.len(), 7);
     let (rms, used) = trials[0].unwrap();
@@ -1585,8 +1582,7 @@ use crate::consts::DFRQ1_GLO;
 
 /// The receiver velocity of the velocity tests in ECEF (m/s): three non-zero values that
 /// differ. It is large (a vehicle) so that the Earth rotation term of the satellite
-/// position with the receiver velocity is
-/// above 10 times `VELOCITY_RULE_BOUND`.
+/// position with the receiver velocity is above 10 times `VELOCITY_RULE_BOUND`.
 const RECEIVER_VELOCITY: [f64; 3] = [12.5, -19.0, 4.5];
 
 /// The receiver clock drift of the velocity tests (s/s).
@@ -1900,9 +1896,9 @@ fn t6_sats() -> Vec<SatData> {
     sats
 }
 
-/// T6 (RAIM): the velocity of a kept trial uses the used records of that trial, mapped back
-/// to the list. The record of the blunder
-/// stands in the middle of the list, so a record after it moves by one place in the trial.
+/// T6 (RAIM): the velocity of a kept trial uses the used records of that trial, mapped
+/// back to the list. The record of the blunder stands in the middle of the list, so a
+/// record after it moves by one place in the trial.
 #[test]
 fn t6_the_velocity_after_raim_uses_the_records_of_the_kept_trial() {
     let sats = t6_sats();
@@ -1958,9 +1954,8 @@ fn t7_a_pair_in_the_kept_trial_is_not_used_for_the_velocity() {
 }
 
 /// T8: a Doppler that is not finite in a used record gives no velocity and no panic, and
-/// the position is valid (the iteration does not converge). The
-/// same Doppler in a record that the velocity does not use (below the mask) changes
-/// nothing.
+/// the position is valid (the iteration does not converge). The same Doppler in a record
+/// that the velocity does not use (below the mask) changes nothing.
 #[test]
 fn t8_a_doppler_that_is_not_finite_gives_no_velocity() {
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -1982,11 +1977,11 @@ fn t8_a_doppler_that_is_not_finite_gives_no_velocity() {
     }
 }
 
-/// At latitude 0 and longitude 0 the local
-/// axes are east = y, north = z, up = x. The velocity `[1, 2, 3]` in ECEF is east 2, north
-/// 3, up 1. With the covariance xx = 9, yy = 4, zz = 1, xy = 0.5, yz = 0.25, zx = 0.125 the
-/// values are as those of `enu_deviations_follow_outpos`: up 3, east 2, north 1 and the
-/// signed roots of `Q[1]` (north-east, zy), `Q[2]` (up-east, xy) and `Q[5]` (up-north, xz).
+/// At latitude 0 and longitude 0 the local axes are east = y, north = z, up = x. The
+/// velocity `[1, 2, 3]` in ECEF is east 2, north 3, up 1. With the covariance xx = 9, yy
+/// = 4, zz = 1, xy = 0.5, yz = 0.25, zx = 0.125 the values are as those of
+/// `enu_deviations_follow_outpos`: up 3, east 2, north 1 and the signed roots of `Q[1]`
+/// (north-east, zy), `Q[2]` (up-east, xy) and `Q[5]` (up-north, xz).
 #[test]
 fn velocity_enu_and_its_deviations_follow_outpos() {
     let position = [crate::consts::RE_WGS84, 0.0, 0.0];
@@ -2057,8 +2052,7 @@ fn solve_for_rtk_gives_the_result_of_solve() {
 }
 
 /// Records below the mask have angles and are not used; an unhealthy record and a record
-/// without a state have none. The residual of an
-/// unused record is 0.
+/// without a state have none. The residual of an unused record is 0.
 #[test]
 fn angles_are_set_for_every_record_that_reaches_satazel() {
     let mut sats = synthetic(&RAIM_PLAN);
@@ -2167,7 +2161,8 @@ fn a_side_by_side_pair_is_not_reached() {
 
 /// A kept RAIM trial that drops one record of the pair, in both orders (D' with the
 /// blunder last, then first): the dropped record is not used and keeps the angles of the
-/// first estimate, which is none because the pair is skipped there; the other record of the pair is used and has its angles.
+/// first estimate, which is none because the pair is skipped there; the other record of
+/// the pair is used and has its angles.
 #[test]
 fn a_kept_trial_drops_one_record_of_the_pair() {
     for blunder_first in [false, true] {

@@ -9,11 +9,12 @@
 //! Explicit SBAS selection uses type 9 satellite positions, without SBAS corrections.
 //!
 //! The states are the receiver position and clock values in m. RTKLIB-EX estimates nine
-//! states: the position, the clock of GPS and SBAS, and one clock offset for each of GLONASS,
-//! Galileo, BeiDou, NavIC and QZSS. A group of systems that has no used satellite is tied by
-//! a constraint row that touches no other state. This engine solves only the position and the clock values of the groups that have a used
-//! satellite: the same least squares problem without the constraint rows. The clock of a
-//! system other than GPS and SBAS is the clock of GPS plus the time offset of the system
+//! states: the position, the clock of GPS and SBAS, and one clock offset for each of
+//! GLONASS, Galileo, BeiDou, NavIC and QZSS. A group of systems that has no used satellite
+//! is tied by a constraint row that touches no other state. This engine solves only the
+//! position and the clock values of the groups that have a used satellite: the same least
+//! squares problem without the constraint rows. The clock of a system other than GPS and
+//! SBAS is the clock of GPS plus the time offset of the system
 //! ([`Solution::time_offsets`]).
 //!
 //! The group delay of a satellite is the one of the first record of the satellite in
@@ -31,12 +32,11 @@
 //! kept as `f64`, see [`Solution::covariance`] and [`Velocity::covariance`]), K11 (the
 //! reduced system in place of the nine states, and the four states of the velocity; a value
 //! of the inverse that is not finite is an error, where C goes on; the last bits can differ
-//! there), K13 (two records of one satellite side by side in a
-//! RAIM trial, also for the velocity, see [`Spp::solve`]), K14 (the satellite velocity is a
-//! difference over 1 ms, see [`Spp::solve`]) and D5 (no velocity where C prints 0, see
-//! [`Solution::velocity`]).
-//! The other differences are named at the items: [`Spp::solve`] and [`dops`].
-//! A successful Single and Float walkthrough is in [`crate::rtk`].
+//! there), K13 (two records of one satellite side by side in a RAIM trial, also for the
+//! velocity, see [`Spp::solve`]), K14 (the satellite velocity is a difference over 1 ms,
+//! see [`Spp::solve`]) and D5 (no velocity where C prints 0, see [`Solution::velocity`]).
+//! The other differences are named at the items: [`Spp::solve`] and [`dops`]. A successful
+//! Single and Float walkthrough is in [`crate::rtk`].
 //!
 //! NavIC follows the rules of RTKLIB-EX for the group delay, the variance and the exclusion
 //! of a satellite. The checks against the output of the C program have no NavIC satellite:
@@ -249,11 +249,12 @@ impl Spp {
     ///
     /// The pseudorange of a satellite and its code are those of the slot 0, and the
     /// transmission time uses the first slot that has a value: with a code selection of the
-    /// epoch ([`ObsEpoch::code_selection`], decoder slots or a RINEX header) the
-    /// selected code of the first frequency ([`SatObs::pseudorange`]) and
-    /// [`SatObs::transmission_pseudorange`]; a satellite whose selected code has no value is
-    /// not used, even when another code of the frequency has one. Without a selection (older RINEX files or explicit caller
-    /// choice) the best code of the first frequency is used (see [`CodeSelection`]).
+    /// epoch ([`ObsEpoch::code_selection`], decoder slots or a RINEX header) the selected
+    /// code of the first frequency ([`SatObs::pseudorange`]) and
+    /// [`SatObs::transmission_pseudorange`]; a satellite whose selected code has no value
+    /// is not used, even when another code of the frequency has one. Without a selection
+    /// (older RINEX files or explicit caller choice) the best code of the first frequency
+    /// is used (see [`CodeSelection`]).
     ///
     /// The first solve of the epoch starts at the engine position (0 at the start; the
     /// position of the last converged solve, also of one with a bad geometry, or of the last
@@ -264,38 +265,40 @@ impl Spp {
     ///
     /// RAIM ([`SppOptions::raim`]) runs only when the first solve fails with any error and
     /// the epoch has 6 or more records of the systems of the options. The records without a
-    /// satellite state count; the number 6 changes no result, because a trial has one record
-    /// less and needs 5 used satellites. Trial `i` solves again without the record `i`
-    /// (one record, not one satellite), in the order of the records, with the same satellite
-    /// states and clock values 0. The first trial starts at (0, 0, 0), and each later trial
-    /// at the position of the last trial that converged, also one that was then rejected for
-    /// its geometry or its number of satellites. A trial that fails with an error is skipped. A trial with fewer
-    /// than 5 used satellites is skipped. Of the other trials, the one with the smallest rms
-    /// of the residuals is kept: the rms is the root of the mean of the squares of the
-    /// residuals after the clock values, without weights, of the used records of the last
-    /// iteration of the trial, and it must not be above the best so far (100 m at the start),
-    /// so an equal rms of a later trial wins (for two records of one satellite side by side
-    /// see K13 below). A trial with as many used satellites as states has residuals of about
-    /// 0 and wins over every other trial. The solution of the kept trial is returned with
-    /// [`Solution::raim_excluded`] set, and the engine position is the position of that
-    /// trial. When no trial is kept, the error of the first solve is returned and the engine
-    /// position stays as the first solve left it. A solve that succeeds at first does not run RAIM, so with a valid first solution RAIM
-    /// changes nothing, also when the residuals are large.
+    /// satellite state count; the number 6 changes no result, because a trial has one
+    /// record less and needs 5 used satellites. Trial `i` solves again without the record
+    /// `i` (one record, not one satellite), in the order of the records, with the same
+    /// satellite states and clock values 0. The first trial starts at (0, 0, 0), and each
+    /// later trial at the position of the last trial that converged, also one that was then
+    /// rejected for its geometry or its number of satellites. A trial that fails with an
+    /// error is skipped. A trial with fewer than 5 used satellites is skipped. Of the other
+    /// trials, the one with the smallest rms of the residuals is kept: the rms is the root
+    /// of the mean of the squares of the residuals after the clock values, without weights,
+    /// of the used records of the last iteration of the trial, and it must not be above the
+    /// best so far (100 m at the start), so an equal rms of a later trial wins (for two
+    /// records of one satellite side by side see K13 below). A trial with as many used
+    /// satellites as states has residuals of about 0 and wins over every other trial. The
+    /// solution of the kept trial is returned with [`Solution::raim_excluded`] set, and the
+    /// engine position is the position of that trial. When no trial is kept, the error of
+    /// the first solve is returned and the engine position stays as the first solve left
+    /// it. A solve that succeeds at first does not run RAIM, so with a valid first solution
+    /// RAIM changes nothing, also when the residuals are large.
     ///
-    /// The velocity ([`Solution::velocity`]) is estimated after a valid position, also after a
-    /// kept RAIM trial, from the Doppler of the used records of that solution: four states, the velocity and the clock
-    /// drift, by least squares with the standard deviation of 1 Hz for each Doppler. The
-    /// Doppler of a record is [`SatObs::doppler`] of the first frequency index, and its
-    /// frequency is the one of the code of the pseudorange. After a kept trial the records and
-    /// look angles are those of the trial, mapped back to the list of the records.
+    /// The velocity ([`Solution::velocity`]) is estimated after a valid position, also
+    /// after a kept RAIM trial, from the Doppler of the used records of that solution: four
+    /// states, the velocity and the clock drift, by least squares with the standard
+    /// deviation of 1 Hz for each Doppler. The Doppler of a record is [`SatObs::doppler`]
+    /// of the first frequency index, and its frequency is the one of the code of the
+    /// pseudorange. After a kept trial the records and look angles are those of the trial,
+    /// mapped back to the list of the records.
     ///
     /// Each iteration estimates the position, the clock of GPS and SBAS when a satellite of
     /// one of them is used, and the clock value of each other group that has a used
-    /// satellite. The residual of a satellite takes the clock of GPS and SBAS and the value of
-    /// its group. When no GPS or SBAS satellite is
-    /// used in any iteration, the clock of GPS is not estimated: `clock_bias` is 0.0, the
-    /// time of the solution is the observation time, and each value of
-    /// [`Solution::time_offsets`] is the whole receiver clock bias of its system.
+    /// satellite. The residual of a satellite takes the clock of GPS and SBAS and the value
+    /// of its group. When no GPS or SBAS satellite is used in any iteration, the clock of
+    /// GPS is not estimated: `clock_bias` is 0.0, the time of the solution is the
+    /// observation time, and each value of [`Solution::time_offsets`] is the whole receiver
+    /// clock bias of its system.
     ///
     /// Errors: [`Error::NoObservations`] when no record of the epoch belongs to a system of
     /// the options; [`Error::TooFewSatellites`] when an iteration has fewer used satellites
@@ -307,8 +310,8 @@ impl Spp {
     /// The group delay of a satellite is the one of `SatState::group_delay` (the first
     /// record); see the module text for the rules of each system. The ionosphere model is
     /// the one of GPS for every system, scaled by the frequency of the code (the GLONASS
-    /// channel is the one of the first record). NavIC is
-    /// not checked against the output of the C program.
+    /// channel is the one of the first record). NavIC is not checked against the output of
+    /// the C program.
     ///
     /// Differences from C, besides K10 and K11 (K13 is the last bullet; K14 is the one before):
     ///
@@ -324,10 +327,10 @@ impl Spp {
     ///   one of the last epoch with a velocity, or 0 after a kept RAIM trial
     ///   (`src/pntpos.c:450`, `478`, `531`, `622-627`).
     /// * K14: the satellite velocity and clock drift are the difference of two states 1 ms
-    ///   apart, as in C. A difference in the last bits
-    ///   of a satellite position is divided by that 1 ms in the velocity, so the receiver
-    ///   velocity can differ from C by more than the last bits. The reference test compares
-    ///   it within one print step of the `.pos` file.
+    ///   apart, as in C. A difference in the last bits of a satellite position is divided
+    ///   by that 1 ms in the velocity, so the receiver velocity can differ from C by more
+    ///   than the last bits. The reference test compares it within one print step of the
+    ///   `.pos` file.
     /// * K13: in a RAIM trial with two records of one satellite side by side, RTKLIB-EX also
     ///   reads the slot of the second record for the number of used satellites, the rms, the
     ///   GDOP and the velocity. The residual pass does not write that slot, so the used flag
@@ -341,12 +344,12 @@ impl Spp {
     /// of the solution only sees records that stand side by side.
     ///
     /// Input that is not finite (NaN or infinity in a pseudorange or an ephemeris value)
-    /// never panics and never gives a value that is not finite: the epoch gives an error, or
-    /// with [`SppOptions::raim`] the solution of a trial without that record
-    /// ([`Solution::raim_excluded`]). The start of the next epoch moves only at convergence,
-    /// which needs a finite step. A Doppler that is not finite does not
-    /// change the position. In a record that the velocity uses (see [`Solution::velocity`])
-    /// it gives `velocity` `None`.
+    /// never panics and never gives a value that is not finite: the epoch gives an error,
+    /// or with [`SppOptions::raim`] the solution of a trial without that record
+    /// ([`Solution::raim_excluded`]). The start of the next epoch moves only at
+    /// convergence, which needs a finite step. A Doppler that is not finite does not change
+    /// the position. In a record that the velocity uses (see [`Solution::velocity`]) it
+    /// gives `velocity` `None`.
     ///
     /// [`ObsEpoch::code_selection`]: crate::obs::ObsEpoch::code_selection
     /// [`SatObs::pseudorange`]: crate::obs::SatObs::pseudorange
@@ -408,8 +411,8 @@ impl Spp {
     }
 
     /// [`Spp::solve`] for the RTK engine: it sets the start position, runs the same solve
-    /// and also gives what RTKLIB-EX keeps for the solution (see [`SppForRtk`]). An epoch without records of the systems gives
-    /// [`Error::NoObservations`] and no records.
+    /// and also gives what RTKLIB-EX keeps for the solution (see [`SppForRtk`]). An epoch
+    /// without records of the systems gives [`Error::NoObservations`] and no records.
     pub(crate) fn solve_for_rtk(
         &mut self,
         start: [f64; 3],

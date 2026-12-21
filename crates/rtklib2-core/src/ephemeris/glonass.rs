@@ -40,15 +40,15 @@ const CLOCK_ITERATIONS: usize = 2;
 
 /// A GLONASS broadcast ephemeris record.
 ///
-/// Times are GPS time. Position is in m, velocity in m/s and acceleration in m/s^2, in the
-/// frame of the broadcast message (PZ-90). The fields have the values that RTKLIB-EX gives
-/// them when it reads a RINEX message: `toe` is the time
-/// of clock of the message rounded to 15 minutes and converted from UTC to GPS time,
-/// `tof` is the time of the message frame converted the same way, and `iode` is the
-/// index of the 15 minute interval (Tb) of the day in UTC+3 h. A field that
-/// only a message of RINEX 3.05 or later has is `None` for an older file; C then leaves
-/// 0 in the field. Unknown L1/L2 delay in RINEX 3.05 also gives `None` (Table A10,
-/// pp. 73-74, footnote 3), where C keeps the reserved number as seconds.
+/// Times are GPS time. Position is in m, velocity in m/s and acceleration in m/s^2, in
+/// the frame of the broadcast message (PZ-90). The fields have the values that RTKLIB-EX
+/// gives them when it reads a RINEX message: `toe` is the time of clock of the message
+/// rounded to 15 minutes and converted from UTC to GPS time, `tof` is the time of the
+/// message frame converted the same way, and `iode` is the index of the 15 minute
+/// interval (Tb) of the day in UTC+3 h. A field that only a message of RINEX 3.05 or
+/// later has is `None` for an older file; C then leaves 0 in the field. Unknown L1/L2
+/// delay in RINEX 3.05 also gives `None` (Table A10, pp. 73-74, footnote 3), where C
+/// keeps the reserved number as seconds.
 ///
 /// An ECEF vector cannot replace the broadcast position.
 ///
@@ -120,7 +120,8 @@ fn deq(x: &[f64; 6], acc: &[f64; 3]) -> [f64; 6] {
     ]
 }
 
-/// The state `x` moved by `k * t / divisor`. A divisor of 1.0 leaves the value of `k * t` as it is.
+/// The state `x` moved by `k * t / divisor`. A divisor of 1.0 leaves the value of
+/// `k * t` as it is.
 fn moved(x: &[f64; 6], k: &[f64; 6], t: f64, divisor: f64) -> [f64; 6] {
     let mut w = *x;
     for (wi, ki) in w.iter_mut().zip(k) {
@@ -160,21 +161,21 @@ impl GlonassEphemeris {
 
     /// Satellite position, clock bias and variance at `time` (GPS time).
     ///
-    /// The position is found by numerical integration of the orbit from `toe` to `time` with
-    /// the fourth order Runge-Kutta method. The step is 60 s, and the last step is the rest of the
-    /// time; the integration goes back in time when `time` is before `toe`. The clock
-    /// bias is `-taun + gamn * (time - toe)`, not the value of
+    /// The position is found by numerical integration of the orbit from `toe` to `time`
+    /// with the fourth order Runge-Kutta method. The step is 60 s, and the last step is
+    /// the rest of the time; the integration goes back in time when `time` is before
+    /// `toe`. The clock bias is `-taun + gamn * (time - toe)`, not the value of
     /// [`GlonassEphemeris::clock_bias`]. The variance is the square of 5 m.
     ///
     /// The orbit uses only `+`, `-`, `*`, `/` and `sqrt`.
     ///
-    /// Difference from C, on purpose: C integrates until the time left is 1E-9 s or less,
-    /// with no limit, so a time far from `toe` takes C very long
-    /// and a time that is NaN gives the position of `toe` back. This function gives a
-    /// position with NaN values when `time - toe` is not finite or needs more than 100 000
-    /// steps (about 69 days), and it never panics. A position of the record that is
-    /// NaN gives NaN values. A record with the position (0, 0, 0) keeps the state (the
-    /// derivative is zero).
+    /// Difference from C, on purpose: C integrates until the time left is 1E-9 s or
+    /// less, with no limit, so a time far from `toe` takes C very long and a time that
+    /// is NaN gives the position of `toe` back. This function gives a position with NaN
+    /// values when `time - toe` is not finite or needs more than 100 000 steps (about 69
+    /// days), and it never panics. A position of the record that is NaN gives NaN
+    /// values. A record with the position (0, 0, 0) keeps the state (the derivative is
+    /// zero).
     pub fn position(&self, time: Time) -> SatPosition {
         let mut t = time - self.toe;
         let clock_bias = -self.taun + self.gamn * t;
