@@ -58,7 +58,7 @@ const DRY_HUMIDITY: f64 = 0.0;
 /// The antenna correction: 0 without antenna data (the real correction is not
 /// implemented).
 const NO_ANTENNA_CORRECTION: f64 = 0.0;
-/// The frequency that is written for the ionosphere-free combination.
+/// The frequency that is written for the ionosphere-free combination. RTKLIB-EX value.
 const IONO_FREE_FREQUENCY: f64 = 1.0;
 /// The variance factor of a satellite without the ionosphere-free combination (not read).
 const UNIT_VARIANCE_FACTOR: f64 = 1.0;
@@ -67,20 +67,20 @@ const IONO_FREE_BIAS_COEFFICIENT: f64 = 1.0;
 /// Number of system groups of the double differences: GPS with SBAS, GLONASS, Galileo,
 /// BeiDou, QZSS, NavIC.
 const SYSTEM_GROUPS: usize = 6;
-/// Variance (m^2) added for a half-cycle flag.
+/// Variance (m^2) added for a half-cycle flag. RTKLIB-EX value.
 const HALF_CYCLE_VARIANCE: f64 = 0.01;
-/// Factor of the outlier limit when a phase bias was just set.
+/// Factor of the outlier limit when a phase bias was just set. RTKLIB-EX value.
 const NEW_BIAS_LIMIT_FACTOR: f64 = 10.0;
 /// Factor of the outlier limit otherwise.
 const NORMAL_LIMIT_FACTOR: f64 = 1.0;
 /// Variance factor of a difference of two receivers.
 const DIFFERENCE_FACTOR: f64 = 2.0;
 /// Baseline length unit of the baseline term (m); the start and noise terms of the
-/// ionosphere state use the same unit.
+/// ionosphere state use the same unit. RTKLIB-EX value.
 pub(super) const BASELINE_UNIT: f64 = 1e4;
-/// Base of the SNR term.
+/// Base of the SNR term (decibel definition, as in RTKLIB-EX).
 const SNR_BASE: f64 = 10.0;
-/// Exponent factor of the SNR term (per dB).
+/// Exponent factor of the SNR term (per dB; decibel definition, as in RTKLIB-EX).
 const SNR_EXPONENT: f64 = 0.1;
 
 /// The look angles of a satellite from a receiver.
@@ -138,14 +138,14 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// error. `nav` gives the GLONASS channel for the carrier frequency.
 ///
 /// Gives [`Error::RoverPositionUnknown`] or [`Error::BasePositionUnknown`] when the norm of
-/// `position` is not above half the earth radius. For each record, the function skips in
-/// this order, and the record keeps no residual: no state or the geometric distance is not
-/// above 0 (no look angles either); the elevation is below the mask (look angles are set);
-/// the satellite is excluded ([`is_excluded`], look angles are set). The range is
-/// `r - CLIGHT*dts + mapfh*zhd` with the Saastamoinen delay of the zenith and the dry Niell
-/// mapping. Without the ionosphere-free combination, for each slot below `frequencies` with
-/// a carrier frequency, the phase residual is `L*CLIGHT/freq-r-dant` and the code residual
-/// `P-r-dant`, with the operations in this order.
+/// `position` is not above half the earth radius. For each record, the function skips in this
+/// order, and the record keeps no residual: no state or the geometric distance is not above 0
+/// (no look angles either); the elevation is below the mask (look angles are set); the
+/// satellite is excluded ([`is_excluded`], look angles are set). The range is
+/// `distance - CLIGHT*clock_bias + mapfh*zhd` with the Saastamoinen delay of the zenith and
+/// the dry Niell mapping. Without the ionosphere-free combination, for each slot below
+/// `frequencies` with a carrier frequency, the phase residual is `L*CLIGHT/freq-r-dant` and
+/// the code residual `P-r-dant`, with the operations in this order.
 ///
 /// The system test is not made here: the caller drops the records of systems that are not
 /// used before it calls this function, as `rnx2rtkp` does; the engine does it. The test of

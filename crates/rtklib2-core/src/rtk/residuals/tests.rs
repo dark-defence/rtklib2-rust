@@ -1,6 +1,7 @@
 //! Source of the expected rules: the RTKLIB-EX source (read), unless a test names
-//! another source. In the test docs, `var_i` and `var_j` are the variances of the reference
-//! satellite i and of the other satellite j of a row.
+//! another source; a test of a known difference names its label and the contrast. In the
+//! test docs, `var_i` and `var_j` are the two variance entries of a row
+//! (`reference_variances`, `satellite_variances`).
 
 use super::*;
 use crate::atmos::ionospheric_mapping;
@@ -1072,7 +1073,9 @@ fn the_half_cycle_flag_of_the_second_slot_adds_its_variance() {
 /// 0.01` differs in the last bit from `0.18 + 0.02`. G02 is the reference i, G01 the
 /// other satellite j; the code row stays. The base list has the other order of the rover
 /// list (pairs `(0, 1)` and `(1, 0)`), so a read of the base record by the rover index
-/// reads the flag of the other satellite.
+/// reads the flag of the other satellite. Known difference KD-RK10 of the module
+/// documentation of `rtklib2_core::rtk`: RTKLIB-EX reads only the rover record; expected
+/// values follow the rule of rtklib2.
 #[test]
 fn the_half_cycle_flag_of_the_base_adds_its_variance() {
     let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
@@ -1703,9 +1706,10 @@ fn the_post_fit_pass_has_the_ionosphere_term_in_the_residual() {
 /// With the estimated ionosphere and the estimated troposphere both held (values that
 /// are not 0.0) each row, phase and code, has `v = ((v_off - iono) - trop)` in this
 /// order, with `v_off` the `v` of the same zero differences with the model troposphere
-/// and without the estimated ionosphere, `iono=didx_i*x_i - didx_j*x_j` and
-/// `trop` the rover delay difference minus the base one. The row `h` has the ionosphere and
-/// the troposphere coefficients. A swap of the two blocks changes the last bits of `v`.
+/// and without the estimated ionosphere, `iono=didx_i*x_i - didx_j*x_j` (`x` the
+/// ionosphere state) and `trop` the rover delay difference minus the base one. The row
+/// `h` has the ionosphere and the troposphere coefficients. A swap of the two blocks
+/// changes the last bits of `v`.
 #[test]
 fn the_ionosphere_term_comes_before_the_troposphere_term() {
     let mut off = ionosphere_case(RtkIonosphere::Off);
@@ -1804,7 +1808,9 @@ fn an_ionosphere_free_row_has_the_factor_of_its_satellite() {
 /// `b=f2*f2` the factor of a pair is `(a*a+b*b)/((a-b)*(a-b))`: F12 for L1 and L2, F15 for
 /// L1 and L5. Plain variances: G02 phase `2*0.5^2` = 0.5, code `2*(300*0.5)^2` = 45000;
 /// SBAS phase `2*(3*0.5)^2` = 4.5, code 405000. So the reference has 0.5*F12 (phase) and
-/// 45000*F12 (code), the SBAS satellite 4.5*F15 and 405000*F15.
+/// 45000*F12 (code), the SBAS satellite 4.5*F15 and 405000*F15. Known difference KD-RK11
+/// of the module documentation of `rtklib2_core::rtk`: RTKLIB-EX multiplies by 9 for
+/// every pair; expected values follow the rule of rtklib2.
 #[test]
 fn the_two_satellites_of_a_row_have_the_factors_of_their_own_frequencies() {
     let factor = |f1: f64, f2: f64| {
@@ -1831,7 +1837,7 @@ fn the_two_satellites_of_a_row_have_the_factors_of_their_own_frequencies() {
 }
 
 /// The phase row has `v` of the double difference of the residuals minus `x_i - x_j`
-/// (the two bias states) (m), the coefficients 1.0 and -1.0 of the two biases (reference
+/// (the two bias states, m), the coefficients 1.0 and -1.0 of the two biases (reference
 /// first); the code row has no bias key; the variance of each bias state is exactly the
 /// start variance of its satellite (`new_bias_variance`), so the limit of the test is 10
 /// times the limit 5.0 and a `v` of 7.75 stays; with another variance it is rejected.
@@ -1927,7 +1933,9 @@ fn the_ionosphere_free_post_fit_pass_has_the_bias_term() {
 /// in slot 0 or in the second slot (slot 1 with 2 frequencies), as the bias reset
 /// does. G02 has the highest elevation: a slip in either slot gives the
 /// reference to G01; a slip in an unrelated slot 2 keeps G02. Without the combination
-/// the slot 1 slip does not count for slot 0 rows.
+/// the slot 1 slip does not count for slot 0 rows. Known difference KD-RK7 of the module
+/// documentation of `rtklib2_core::rtk`: RTKLIB-EX reads only slot 0 for the reference;
+/// expected values follow the rule of rtklib2.
 #[test]
 fn the_ionosphere_free_reference_skips_a_slip_of_the_second_slot() {
     let reference = |slot: usize, iono_free: bool| {
