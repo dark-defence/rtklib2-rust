@@ -478,10 +478,9 @@ mod tests {
         assert_eq!(text, expected);
     }
 
-    /// Source: RTKLIB-EX source, read: the order of the six values is north, east,
-    /// up, north-east, east-up and up-north. The input has a different value for
-    /// each column: north 3, east 2, up 4, north-east 0.5, east-up -1.5, up-north
-    /// 2.5.
+    /// Source: RTKLIB-EX source, read: the order of the six values is north, east, up,
+    /// north-east, east-up and up-north. The input has a different value for each
+    /// column: north 3, east 2, up 4, north-east 0.5, east-up -1.5, up-north 2.5.
     #[test]
     fn the_six_deviations_are_in_the_order_of_c() {
         let text = text_of(&equator_solution(DISTINCT));
@@ -498,8 +497,8 @@ mod tests {
         );
     }
 
-    /// Source: RTKLIB-EX source, read: latitude first, then longitude. The
-    /// position has latitude 30 and longitude 60 degrees, 100 m height.
+    /// Source: RTKLIB-EX source, read: latitude first, then longitude. The position has
+    /// latitude 30 and longitude 60 degrees, 100 m height.
     #[test]
     fn latitude_comes_before_longitude() {
         let mut solution = equator_solution(DISTINCT);
@@ -513,8 +512,8 @@ mod tests {
         assert_eq!(&fields[2..5], ["30.000000000", "60.000000000", "100.0000"]);
     }
 
-    /// Source: RTKLIB-EX source, read, for the order Q, ns, age, ratio and
-    /// their widths. Q 2, ns 12, age 1.25, ratio 6.5.
+    /// Source: RTKLIB-EX source, read, for the order Q, ns, age, ratio and their
+    /// widths. Q 2, ns 12, age 1.25, ratio 6.5.
     #[test]
     fn status_satellites_age_and_ratio_are_in_their_columns() {
         let mut solution = equator_solution(DISTINCT);

@@ -5,7 +5,8 @@ use super::*;
 // Sources of the expected values: the field table of 3.17.6 of UBX-22008968 R01 (every
 // payload is written byte by byte by `PayloadWriter` from it) and the RTKLIB-EX source
 // (read), worked by hand, unless a test names another source. No expected value comes
-// from this decoder.
+// from this decoder. Labels K1 to K5 are the known differences of the module
+// documentation of `rawx`.
 
 const GPS: u8 = 0;
 const SBAS: u8 = 1;
@@ -224,8 +225,8 @@ fn message_decoder_example_values_are_exact() {
 
 // ---- Length errors ----
 
-/// Source: the documented behaviour of this crate (the layout of 3.17.6 of
-/// UBX-22008968 R01 gives the lengths).
+/// Source: the length checks of RTKLIB-EX (source, read) and the layout of 3.17.6 of
+/// UBX-22008968 R01.
 #[test]
 fn length_errors_are_ubx_errors() {
     let full = payload(&rawx(1, vec![meas(GPS, 1), meas(GPS, 2)]));
@@ -292,8 +293,8 @@ fn no_payload_panics() {
 
 #[test]
 fn week_zero_gives_no_epoch_and_no_state() {
-    // Week 0 returns before the measurements are read, so the Gen 9 flag is
-    // not set by it.
+    // Week 0 returns before the measurements are read, so the Gen 9 flag is not set
+    // by it.
     let mut decoder = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.sig_id = 3;
@@ -372,9 +373,9 @@ fn bad_time_of_week_changes_no_state() {
     let mut good = meas(GPS, 1);
     good.locktime_ms = 5000;
     assert_eq!(next(&mut d, good.clone()).lli, 0);
-    // A message with a bad time, sigId 3 (above 1, would set the Gen 9 flag)
-    // and a lock time of 9000 ms for the same signal (would be stored), and a
-    // GLONASS channel.
+    // A message with a bad time, sigId 3 (above 1, would set the Gen 9 flag) and a
+    // lock time of 9000 ms for the same signal (would be stored), and a GLONASS
+    // channel.
     let mut bad_sig = meas(GPS, 1);
     bad_sig.sig_id = 3;
     let mut bad_lock = meas(GPS, 1);

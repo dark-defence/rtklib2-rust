@@ -339,8 +339,9 @@ pub(crate) mod tests {
         assert!(Frame::poll(0x02, 0x11).decode::<RxmRaw>().is_none());
     }
 
-    /// The time is `week` and `iTOW * 0.001`: 345600500 ms are 345600.5 s, by hand. K4:
-    /// the week and the second come from `Time::to_gps_week`.
+    /// The time is `week` and `iTOW * 0.001`: 345600500 ms are 345600.5 s, by hand. The
+    /// week and the second come from `Time::to_gps_week` (known difference K4 of that
+    /// function).
     #[test]
     fn epoch_time_and_values() {
         let epoch = message(&[rec(18)]).epoch().unwrap();

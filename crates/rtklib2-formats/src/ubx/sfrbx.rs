@@ -136,9 +136,9 @@ const SNAV_TIME_OFFSET_S: f64 = 1.0;
 
 /// UBX-RXM-SFRBX (0x02 0x13, 3.17.9): one subframe of broadcast navigation data.
 ///
-/// The fields are the raw values of the payload. `freq_id` is the GLONASS frequency
-/// slot plus 7 and has no meaning for other systems. `version` is 0x02 for the
-/// document that this module follows; it is not checked.
+/// The fields are the raw values of the payload. `freq_id` is the GLONASS frequency slot
+/// plus 7 and has no meaning for other systems. `version` is 0x02 for the document that
+/// this module follows; it is not checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sfrbx {
     /// GNSS identifier (`gnssId`, see [`ids::system`]).

@@ -75,8 +75,8 @@ pub trait Message: Sized {
     /// Message id (3.2).
     const ID: u8;
     /// The name of the message in UBX-22008968 R01 without the prefix `UBX-`, for example
-    /// `NAV-PVT`. RXM-RAW, RXM-SFRB, NAV-SOL and NAV-TIMEGPS are not in the document: the
-    /// names are those of RTKLIB-EX.
+    /// `NAV-PVT`. RXM-RAW, RXM-SFRB and NAV-SOL are not in the document: the names are
+    /// those of RTKLIB-EX.
     const NAME: &'static str;
     /// Reads the message from the payload of a frame of this class and id.
     ///
@@ -542,8 +542,8 @@ mod tests {
         assert_eq!(long.len(), 0x0102 + FRAME_OVERHEAD);
     }
 
-    // Source: 3.2 frame layout and the limit `MAX_PAYLOAD` (the 16384 bytes of the
-    // frame limit minus 8).
+    // Source: 3.2 frame layout and the limit `MAX_PAYLOAD` (the frame limit of RTKLIB-EX,
+    // 16384 bytes, minus 8).
     #[test]
     fn new_checks_the_payload_size() {
         assert!(Frame::new(1, 2, vec![0; MAX_PAYLOAD]).is_ok());
@@ -555,7 +555,7 @@ mod tests {
         );
     }
 
-    // Source: the frame limit of 16384 bytes minus the 8 frame bytes of 3.2.
+    // Source: the frame limit of RTKLIB-EX, 16384 bytes, minus the 8 frame bytes of 3.2.
     #[test]
     fn max_payload_is_the_c_limit_minus_the_frame() {
         assert_eq!(MAX_PAYLOAD, 16384 - 8);
@@ -720,7 +720,8 @@ mod tests {
         );
     }
 
-    // Source: the rustdoc of `FrameReader` (`too_long`, search again after the 0xb5).
+    // Source: the rustdoc of `FrameReader` (`too_long`, search again after the 0xb5) and
+    // the reader of RTKLIB-EX (source, read), which also drops the six header bytes here.
     #[test]
     fn false_start_with_a_length_above_the_limit() {
         let good = Frame::new(0x01, 0x07, vec![9]).unwrap();

@@ -3,9 +3,9 @@
 //! UBX-NAV-SOL and UBX-NAV-TIMEGPS as RTKLIB-EX reads them: the GPS time of the receiver.
 //!
 //! RTKLIB-EX reads only the first 12 bytes of each message. The ids and the names are
-//! those of RTKLIB-EX; the two messages are not in the interface description. The
-//! decoder of a log, [`UbxDecoder`](super::decoder::UbxDecoder), takes the time of a
-//! message as the time of the later messages.
+//! those of RTKLIB-EX. NAV-SOL is not in the interface description; NAV-TIMEGPS is
+//! (3.15.25). The decoder of a log, [`UbxDecoder`](super::decoder::UbxDecoder), takes
+//! the time of a message as the time of the later messages.
 //!
 //! # Layout (little-endian)
 //!
@@ -54,8 +54,7 @@ const CLASS_NAV: u8 = 0x01;
 /// RTKLIB-EX value.
 const ID_NAV_SOL: u8 = 0x06;
 
-/// Id of UBX-NAV-TIMEGPS.
-/// RTKLIB-EX value.
+/// Id of UBX-NAV-TIMEGPS: UBX-22008968 R01, 3.15.25.
 const ID_NAV_TIMEGPS: u8 = 0x20;
 
 /// Bytes that are read: `itow`, `ftow`, `week`, `flags`.

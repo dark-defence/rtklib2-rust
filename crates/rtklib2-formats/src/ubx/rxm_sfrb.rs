@@ -82,8 +82,8 @@ const PAYLOAD_LEN: usize = WORDS_AT + WORD_COUNT * WORD_LEN;
 /// RTKLIB-EX value.
 const WORD_DATA_BITS: u32 = 24;
 
-/// Parity bits at the low end of a word of RXM-SFRBX, which `GpsLnav::push` drops
-/// (the words of an RXM-SFRB message have none).
+/// Parity bits at the low end of a word of RXM-SFRBX, which `GpsLnav::push` drops (the
+/// words of an RXM-SFRB message have none).
 ///
 /// RTKLIB-EX value.
 const WORD_PARITY_BITS: u32 = 6;
@@ -290,8 +290,8 @@ pub(crate) mod tests {
         assert_eq!(found(159), None);
     }
 
-    /// KD-U6-2: below 42 bytes is an error; longer is accepted. By hand: C accepts
-    /// a payload from 34 bytes (its length test counts the payload plus 8).
+    /// KD-U6-2: below 42 bytes is an error; longer is accepted. By hand: C accepts a
+    /// payload from 34 bytes (its length test counts the payload plus 8).
     #[test]
     fn short_payload_is_an_error() {
         let full = payload(0, 5, WORDS);
