@@ -12,12 +12,13 @@
 //! than one decoder needs. For the RTCM 3 encoder it has `set_bits` and the moving writer
 //! `BitWriter`.
 //!
-//! Known difference from RTKLIB-EX: its functions take 32-bit signed integer arguments,
-//! read and write outside the buffer when the position is too large, give the low 32 bits
-//! of a field wider than 32 bits (a writer writes nothing there) and give 0 for a field of
-//! 0 bits at any position. These functions give `None` when the field is not completely
-//! inside the buffer or is wider than 32 bits. A sign-magnitude field of 0 bits gives a
-//! zero with the sign of the bit at its position in RTKLIB-EX; here it gives `None`.
+//! Known difference KD-BT1: the functions of RTKLIB-EX take 32-bit signed integer
+//! arguments, read and write outside the buffer when the position is too large (no
+//! defined result), give the low 32 bits of a field wider than 32 bits (a writer writes
+//! nothing there) and give 0 for a field of 0 bits at any position. These functions give
+//! `None` when the field is not completely inside the buffer or is wider than 32 bits. A
+//! sign-magnitude field of 0 bits gives a zero with the sign of the bit at its position
+//! in RTKLIB-EX; here it gives `None`.
 
 /// Widest field in bits: 32, RTKLIB-EX value.
 pub(crate) const MAX_FIELD_BITS: usize = 32;
@@ -337,8 +338,9 @@ pub(crate) fn crc24q(data: &[u8]) -> u32 {
 /// Writes the low `len` bits of `data` at the bit position `pos`.
 ///
 /// Other bits of the buffer stay as they are. Gives `None` and writes nothing when `len`
-/// is above 32 or the field is not inside `buff` (RTKLIB-EX writes outside the buffer for
-/// a large position). A field of 0 bits writes nothing and gives `Some(())`.
+/// is above 32 or the field is not inside `buff` (known difference KD-BT1: RTKLIB-EX
+/// writes outside the buffer for a large position). A field of 0 bits writes nothing and
+/// gives `Some(())`.
 pub(crate) fn set_bitu(buff: &mut [u8], pos: usize, len: usize, data: u32) -> Option<()> {
     if !in_range(buff.len(), pos, len) {
         return None;
@@ -520,8 +522,8 @@ mod tests {
     // RTKLIB-EX source (read). The CRC tests take their values from the CRC catalogue or
     // from the Galileo OS SIS ICD, as each test says. An assert that expects `None` for a
     // field that does not lie in the buffer, is wider than 32 bits, or is a sign-magnitude
-    // field of 0 bits follows the rule of this crate (a difference from RTKLIB-EX, see the
-    // module documentation); every other expected value follows the sources named above.
+    // field of 0 bits follows the rule of this crate (known difference KD-BT1 of the module
+    // documentation); every other expected value follows the sources named above.
 
     /// The buffer of all tests. Its bits are written out, so that the expected values
     /// come from the patterns and not from the code under test:
@@ -703,9 +705,9 @@ mod tests {
         );
     }
 
-    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer and
-    /// takes 32-bit signed integer arguments; for a field outside the buffer or wider than
-    /// 32 bits the expected value follows the rule of this crate: `None`.
+    /// Known difference KD-BT1 of the module documentation: RTKLIB-EX reads outside the
+    /// buffer and takes 32-bit signed integer arguments; for a field outside the buffer
+    /// or wider than 32 bits the expected value follows the rule of this crate: `None`.
     #[test]
     fn zero_width_and_bad_ranges() {
         assert_eq!(get_bitu(&BUFF, 0, 0), Some(0));
@@ -773,12 +775,12 @@ mod tests {
         assert!(get_bitg(&BUFF12, 7, 9).unwrap().is_sign_positive());
     }
 
-    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer and
-    /// takes 32-bit signed integer arguments; for a field outside the buffer or wider than
-    /// 32 bits the expected value follows the rule of this crate: `None`.
+    /// Known difference KD-BT1 of the module documentation: RTKLIB-EX reads outside the
+    /// buffer and takes 32-bit signed integer arguments; for a field outside the buffer
+    /// or wider than 32 bits the expected value follows the rule of this crate: `None`.
     ///
     /// A sign-magnitude field of 0 bits gives `None` here; RTKLIB-EX gives a zero with the
-    /// sign of the bit at its position (a difference, see the module documentation).
+    /// sign of the bit at its position (known difference KD-BT1).
     #[test]
     fn sign_magnitude_bad_ranges() {
         assert_eq!(get_bitg(&BUFF, 0, 0), None);
@@ -971,9 +973,9 @@ mod tests {
 
     /// A part outside the buffer gives `None`; no part gives 0.
     ///
-    /// Known difference of the module documentation: RTKLIB-EX reads outside the buffer;
-    /// for a part outside the buffer the expected value follows the rule of this crate:
-    /// `None`.
+    /// Known difference KD-BT1 of the module documentation: RTKLIB-EX reads outside the
+    /// buffer; for a part outside the buffer the expected value follows the rule of this
+    /// crate: `None`.
     #[test]
     fn bad_parts_and_no_part() {
         // the end of the buffer is bit 80

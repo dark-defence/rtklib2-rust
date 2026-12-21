@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (16); Positioning (3); RTK (9); Solution and text formats (7); RINEX
+Navigation data (18); Positioning (3); RTK (9); Solution and text formats (7); RINEX
 (14); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -162,17 +162,23 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::time` (file `crates/rtklib2-core/src/time.rs`).
 - C place: `src/rtkcmn.c`: function `time2epoch`, lines 1640 and 1651-1656; function
   `time2gpst`, lines 1690-1691; function `time2bdt`, lines 1749-1751.
+- C place: `src/sbas.c`: function `sbsdecodemsg`, lines 912-914; function
+  `sbsupdatecorr`, line 432.
 - C does: C divides toward zero when it makes the calendar date, the GPS week and the
   BeiDou week. The source says that `time2epoch` is proper in 1970-2037 or 1970-2099. A
   time before 1970 gives a wrong date, and a time before the start of the GPS time
   (1980-01-06) or of the BeiDou time (2006) gives a week toward zero and a negative day
-  of week.
+  of week. `sbsdecodemsg` takes the week of an SBAS message from `time2gpst`, so a
+  message of the week before the GPS origin gets week 0, and `sbsupdatecorr` drops every
+  message of week 0.
 - rtklib2 does: Uses floor division: the true date of the proleptic Gregorian calendar,
   a negative week and a day of week of 0 to 6. The same rule holds in the path keywords
   `%W` and `%D` (`rtklib2_formats::keywords`), in the header of the solution file, in
   the RINEX navigation writers (the week of the transmission time, the frame time of
   GLONASS, the message time of SBAS, the BeiDou week). The GLONASS decoder follows it
-  too (row KG4).
+  too (row KG4). A message of the week before the GPS origin has the week -1 in the
+  decoder of SBAS messages (`rtklib2_formats::navmsg::sbas`), and `SbasNav::push` takes
+  it, so a type 9 message of that week gives a record.
 - Effect: Only a time before the start of its time system differs. No receiver time lies
   there.
 
@@ -405,6 +411,44 @@ Each row below is complete on its own, with the C place at the reference commit.
   function never panics.
 - Effect: Within the limit the integration is the same. A time beyond the limit gives
   NaN values here. This page does not claim that real data holds such a time.
+
+### KD-BT1
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::navmsg::bits` (file
+  `crates/rtklib2-formats/src/navmsg/bits.rs`).
+- C place: `src/rtkcmn.c`: function `getbitu`, lines 848-854; function `getbits`,
+  lines 855-860; function `setbitu`, lines 869-876; function `setbits`, lines 878-881.
+- C place: `src/rcvraw.c`: function `getbitg`, lines 110-114.
+- C does: The functions take the position and the length as `int` and do not check the
+  buffer. A field that is not inside the buffer reads or writes memory that the buffer
+  does not hold, and C has no defined result for that. A field wider than 32 bits gives
+  its low 32 bits in `getbitu` and `getbits`, and `setbitu` writes nothing. A field of 0
+  bits gives 0, and `getbitg` gives a zero with the sign of the bit at its position.
+- rtklib2 does: The readers give `None` for a field that is not completely inside the
+  buffer or is wider than 32 bits, and a sign-magnitude field of 0 bits gives `None`.
+  The writers write nothing and give `None` in the same cases. A field of 0 bits in the
+  other readers gives 0.
+- Effect: A field inside the buffer and up to 32 bits gives the same bits as in C. A
+  field outside the buffer gives no value here, where C reads other memory. This page
+  does not claim that real data reaches such a field.
+
+### KD-SB1
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::navmsg::sbas` (file
+  `crates/rtklib2-formats/src/navmsg/sbas.rs`; function `SbasNav::push`).
+- C place: `src/sbas.c`: function `decode_sbstype9`, lines 237-242.
+- C place: `src/rtkcmn.c`: function `gpst2time`, line 1676.
+- C does: The time of the record is `gpst2time(week, tow + t)`. The sum is an `int` sum,
+  and it has no defined result when it overflows. `gpst2time` sets a time of week
+  below -1E9 or above 1E9 to 0, so the record gets the start of the week.
+- rtklib2 does: The sum saturates, and `Time::from_gps_week` (row K18) gives an error
+  for a time of week beyond 1E9 s, so `SbasNav::push` gives no record.
+- Effect: A message that `SbasMessage::from_words` makes has a time of week inside one
+  week and gives the same record as C (a message of the week before the GPS origin
+  differs by the row K4 (time)). Only a hand-built message reaches the case. This page
+  does not claim that real data holds one.
 
 ## Positioning
 
