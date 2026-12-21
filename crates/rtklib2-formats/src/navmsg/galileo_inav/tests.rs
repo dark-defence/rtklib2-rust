@@ -32,9 +32,10 @@ use crate::navmsg::bits::test_support::{PI_IS, c_scale, two};
 // a record are the chosen integers times the scale of the tables as its decimal literal
 // in RTKLIB-EX gives it (a few ulp from the power for 2^-32, 2^-33, 2^-34, 2^-43, 2^-46
 // and 2^-59) and, for a semi-circle, times the pi of Table 66, in the order of
-// RTKLIB-EX; no constant of the decoder is used. The rules of the checks and of the stores of the decoder (what a page
-// must hold to be stored, when a record is new), the packing of `svh` and the week rule
-// of `toe` come from the RTKLIB-EX source (read), unless a test names another source.
+// RTKLIB-EX; no constant of the decoder is used. The rules of the checks and of the
+// stores of the decoder (what a page must hold to be stored, when a record is new), the
+// packing of `svh` and the week rule of `toe` come from the RTKLIB-EX source (read),
+// unless a test names another source.
 
 // ----- The layout of the encoder (ICD Tables 35, 36 and 40 to 45) -----
 
