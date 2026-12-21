@@ -13,7 +13,7 @@ fn gps(prn: u8) -> Satellite {
 }
 
 /// One navigation record of the RINEX 2 file, as the 29 numbers of the record in the order
-/// of the file (`data[0]` to `data[28]`) and the time of clock `toc`. The conversion
+/// of the file (value 0 to value 28) and the time of clock `toc`. The conversion
 /// mirrors the GPS part of the RTKLIB-EX navigation decoder. The file reader is
 /// `rinex::read_nav` of `rtklib2-formats`.
 struct RinexRecord {
@@ -30,10 +30,10 @@ impl RinexRecord {
 }
 
 /// Makes an `Ephemeris` from the values of a navigation record in the order of the
-/// file (at least `data[0]` to `data[28]`; `decode` passes 31 values), as RTKLIB-EX
+/// file (at least value 0 to value 28; `decode` passes 31 values), as RTKLIB-EX
 /// does for the system of the satellite. `toc` is the time of clock of the file. The
 /// BeiDou times are BDT in the file and GPS time in the record: `toe` comes from
-/// `data[11]` and `ttr` from `data[27]`, both converted to GPS time. `toe` and `ttr`
+/// value 11 and `ttr` from value 27, both converted to GPS time. `toe` and `ttr`
 /// are then moved to the week of `toc` of the file. The file reader is
 /// `rinex::read_nav` of `rtklib2-formats`.
 fn ephemeris_of(satellite: Satellite, toc: Time, d: &[f64]) -> Ephemeris {
@@ -127,7 +127,8 @@ fn ephemeris_of(satellite: Satellite, toc: Time, d: &[f64]) -> Ephemeris {
 }
 
 /// A `4 satposs` line of `testdata/reference/spp_gps_0759_trace.txt` and the
-/// time `teph` of its `3 satposs` line (field names as in `commands.txt`).
+/// time `teph` of its `3 satposs` line (field names as in `commands.txt`). The two tags
+/// are the literal text that starts these lines in the stored file.
 struct TraceCase {
     epoch: [f64; 6],
     prn: u8,
@@ -543,11 +544,11 @@ const RECORDS: [RinexRecord; 11] = [
 
 /// The trace lines that are checked. Source of every number: the named line of
 /// `testdata/reference/spp_gps_0759_trace.txt` (the output of the C program built
-/// from the reference commit). Three epochs: the first (`3 satposs` line 3), one
+/// from the reference commit). Three epochs: the first (line 3), one
 /// in the middle (line 537) and the last (line 1065). `epoch` is the `teph` of
 /// the block, `pr` and the other fields are the ones of the `4 satposs` line.
 const CASES: [TraceCase; 8] = [
-    // Trace line 4, `3 satposs` line 3.
+    // Trace line 4 (epoch line 3).
     TraceCase {
         epoch: [2005.0, 4.0, 2.0, 0.0, 0.0, 0.0],
         prn: 3,
@@ -558,7 +559,7 @@ const CASES: [TraceCase; 8] = [
         dts: 96721.355,
         var: 5.760,
     },
-    // Trace line 9, `3 satposs` line 3.
+    // Trace line 9 (epoch line 3).
     TraceCase {
         epoch: [2005.0, 4.0, 2.0, 0.0, 0.0, 0.0],
         prn: 20,
@@ -569,7 +570,7 @@ const CASES: [TraceCase; 8] = [
         dts: -75357.307,
         var: 5.760,
     },
-    // Trace line 11, `3 satposs` line 3.
+    // Trace line 11 (epoch line 3).
     TraceCase {
         epoch: [2005.0, 4.0, 2.0, 0.0, 0.0, 0.0],
         prn: 28,
@@ -580,7 +581,7 @@ const CASES: [TraceCase; 8] = [
         dts: 46887.234,
         var: 5.760,
     },
-    // Trace line 538, `3 satposs` line 537.
+    // Trace line 538 (epoch line 537).
     TraceCase {
         epoch: [2005.0, 4.0, 2.0, 0.0, 30.0, 0.002],
         prn: 1,
@@ -591,7 +592,7 @@ const CASES: [TraceCase; 8] = [
         dts: 396638.539,
         var: 5.760,
     },
-    // Trace line 541, `3 satposs` line 537.
+    // Trace line 541 (epoch line 537).
     TraceCase {
         epoch: [2005.0, 4.0, 2.0, 0.0, 30.0, 0.002],
         prn: 11,
@@ -602,7 +603,7 @@ const CASES: [TraceCase; 8] = [
         dts: 210133.737,
         var: 5.760,
     },
-    // Trace line 1066, `3 satposs` line 1065.
+    // Trace line 1066 (epoch line 1065).
     TraceCase {
         epoch: [2005.0, 4.0, 2.0, 0.0, 59.0, 30.005],
         prn: 1,
@@ -613,7 +614,7 @@ const CASES: [TraceCase; 8] = [
         dts: 396643.667,
         var: 5.760,
     },
-    // Trace line 1067, `3 satposs` line 1065.
+    // Trace line 1067 (epoch line 1065).
     TraceCase {
         epoch: [2005.0, 4.0, 2.0, 0.0, 59.0, 30.005],
         prn: 4,
@@ -624,7 +625,7 @@ const CASES: [TraceCase; 8] = [
         dts: 306915.862,
         var: 5.760,
     },
-    // Trace line 1072, `3 satposs` line 1065.
+    // Trace line 1072 (epoch line 1065).
     TraceCase {
         epoch: [2005.0, 4.0, 2.0, 0.0, 59.0, 30.005],
         prn: 23,
@@ -924,7 +925,7 @@ fn select_picks_a_later_record_of_the_file() {
 /// record A: the difference is 4000 * 604800 = 2_419_200_000 s. C casts it to `int`
 /// and gets 2_419_200_000 - 2^32 = -1_875_767_296, so C sorts B before A. This code
 /// compares exactly and sorts A before B. Records C and D have the same `ttr`, `toe`
-/// and satellite and another `iode`; C may swap them in its `qsort` (not stable), this
+/// and satellite and another `iode`; C may swap them in its sort (not stable), this
 /// code keeps the input order (D, then C).
 #[test]
 fn k9_sort_is_stable_and_exact() {
@@ -1074,7 +1075,7 @@ fn field(line: &str, from: usize, to: usize) -> f64 {
 }
 
 /// The satellite, the time of clock (the calendar time of the first line as it
-/// stands in the file) and the values `data[0]` to `data[30]` of the lines of a RINEX 3
+/// stands in the file) and the values 0 to 30 of the lines of a RINEX 3
 /// record, in the order of the file: three values in the first line after the time,
 /// then four in each following line.
 fn record_values(lines: &[&str]) -> (Satellite, Time, Vec<f64>) {
@@ -1099,7 +1100,7 @@ fn record_values(lines: &[&str]) -> (Satellite, Time, Vec<f64>) {
 }
 
 /// Makes an `Ephemeris` from the 8 lines of a RINEX 3 record: it reads the satellite,
-/// the time of clock and the values `data[0]` to `data[30]` in the order of the file
+/// the time of clock and the values 0 to 30 in the order of the file
 /// and calls [`ephemeris_of`].
 fn decode(record: &Record) -> Ephemeris {
     let (satellite, toc, data) = record_values(&record.lines);
@@ -1751,7 +1752,7 @@ fn group_delay_comes_from_the_first_record_of_the_satellite() {
 }
 
 /// The records are copied from the navigation file; `svh` is the value of the file
-/// (`data[24]`). E14: line 829 (I/NAV) has 130, line 877 (F/NAV) has 16; J04 has 16,
+/// (value 24). E14: line 829 (I/NAV) has 130, line 877 (F/NAV) has 16; J04 has 16,
 /// J09 has 55, J02 has 1 (file lines 117, 101, 77); G15 has 63 (line 19493). The
 /// health is the value of the selected record, no rule is applied to it.
 #[test]
@@ -1904,14 +1905,14 @@ const STR1_NAV_VERSION: f64 = 3.04;
 
 /// Makes a `GlonassEphemeris` from the values of a navigation record, as RTKLIB-EX
 /// does. This is the one owner of the map in the tests. `toc` is the time of clock as
-/// the file writes it (UTC, read as a time of GPS scale) and `d` holds `data[0]` to
-/// `data[14]` (and to `data[18]` for a version of 3.05 or later). The steps:
+/// the file writes it (UTC, read as a time of GPS scale) and `d` holds values 0 to
+/// 14 (and to 18 for a version of 3.05 or later). The steps:
 /// - `toc` is rounded to 15 minutes in its GPS week;
-/// - `tof` is `data[2]` (RINEX 2) or `data[2]` modulo one day (RINEX 3) on the day of
+/// - `tof` is value 2 (RINEX 2) or value 2 modulo one day (RINEX 3) on the day of
 ///   the unrounded `toc`, moved to the day of the rounded `toc`;
 /// - `toe` and `tof` go from UTC to GPS time;
 /// - `iode` comes from the time of the week before the rounding;
-/// - `taun = -data[0]`, `gamn = data[1]`, position, velocity and acceleration in km
+/// - `taun` is minus value 0, `gamn` is value 1, position, velocity and acceleration in km
 ///   to m, `svh`, channel and age;
 /// - a version of 3.05 or later sets `flags`, `dtaun`, `sva` and the high health bit; an
 ///   older version leaves `None`;
@@ -2000,10 +2001,10 @@ fn glonass_ids(nav: &Navigation) -> Vec<i32> {
 
 /// The map of `glonass_of` on the first record of the stored file, worked out by hand
 /// from the RTKLIB-EX rules. R15, file lines 133 to 136: time of clock 00:15:00,
-/// `data[2]` = 172800 (Tuesday 00:00:00 of the week, so `tof` is the day start), the
+/// value 2 is 172800 (Tuesday 00:00:00 of the week, so `tof` is the day start), the
 /// week time of `toc` is 173700 s. `toe` is 00:15:00 and `tof` 00:00:00 plus the 18
 /// leap seconds of 2026; `iode` is (173700 + 10800) mod 86400 / 900 = 13 (11700 /
-/// 900); `taun` is minus the first value; km become m; the channel is `data[10]` = 0
+/// 900); `taun` is minus the first value; km become m; the channel is value 10, 0
 /// (R15, line 135); R14 (lines 149 to 152) has -7 and R17 (lines 137 to 140) has 4.
 #[test]
 fn glonass_record_fields_follow_decode_geph() {
@@ -2036,7 +2037,7 @@ fn glonass_record_fields_follow_decode_geph() {
     assert_eq!((r15.sva, r15.flags, r15.dtaun), (None, None, None));
     assert_eq!(decode_glonass(&L149).channel, -7);
     assert_eq!(decode_glonass(&L137).channel, 4);
-    // the record of the next toc: 00:45:00, `data[2]` = 174600 is 00:30:00 of the day
+    // the record of the next toc: 00:45:00, value 2, 174600, is 00:30:00 of the day
     // (174600 - 2 * 86400 = 1800)
     let next = decode_glonass(&L569);
     assert_eq!(next.toe - r15.toe, 1800.0);
@@ -2455,7 +2456,7 @@ fn glonass_sort_is_by_tof_toe_and_satellite() {
 
 /// Known difference K9 for GLONASS, source: RTKLIB-EX source, read: C casts the
 /// difference of the seconds of `tof` and of `toe` to `int`, which wraps for a
-/// difference of 2^31 s or more, and sorts with `qsort`, which is not stable. Records
+/// difference of 2^31 s or more, and sorts with a sort that is not stable. Records
 /// A and B have a `tof` that is 4000 weeks apart (4000 * 604800 = 2_419_200_000 s); C
 /// would cast the difference to -1_875_767_296 and sort B before A. This code sorts A
 /// before B, for the input B, A. The same holds for two records with an equal `tof`

@@ -124,7 +124,7 @@ const MAXDTOE_SBS: f64 = 360.0;
 /// gives no state.
 const MAX_GLONASS_TAUN: f64 = 1.0;
 
-/// The part of the limit that `seleph` adds for every system but Galileo (s).
+/// The part of the limit that the selection adds for every system but Galileo (s).
 const MAXDTOE_MARGIN: f64 = 1.0;
 
 /// Relative tolerance of the Kepler iteration.
@@ -946,7 +946,7 @@ impl Navigation {
     ///
     /// Known difference K9 from C. C casts the difference of the seconds to `int`, which
     /// wraps for a difference of 2^31 s or more (about 68 years); this code compares the
-    /// seconds exactly. C sorts with `qsort`, which is not stable; this sort is, so records
+    /// seconds exactly. The sort of C is not stable; this sort is, so records
     /// with equal sort keys keep the order of the input. The Galileo set is part of the
     /// key.
     ///
@@ -997,8 +997,8 @@ impl Navigation {
     /// record goes after the records with an equal sort key.
     ///
     /// Known difference K9 from C. C casts the difference of the seconds of `tof` (and of
-    /// `toe`) to `int`, which wraps for a difference of 2^31 s or more, and C sorts with
-    /// `qsort`, which is not stable. This code compares the seconds exactly and keeps the
+    /// `toe`) to `int`, which wraps for a difference of 2^31 s or more, and the sort of C is
+    /// not stable. This code compares the seconds exactly and keeps the
     /// order of the input for equal sort keys.
     ///
     /// A record is a duplicate of a held record when both have the same satellite, the
@@ -1028,8 +1028,8 @@ impl Navigation {
     /// equal sort key.
     ///
     /// Known difference K9 from C. C casts the difference of the seconds of `tof` (and of
-    /// `t0`) to `int`, which wraps for a difference of 2^31 s or more, and C sorts with
-    /// `qsort`, which is not stable. This code compares the seconds exactly and keeps the
+    /// `t0`) to `int`, which wraps for a difference of 2^31 s or more, and the sort of C is
+    /// not stable. This code compares the seconds exactly and keeps the
     /// order of the input for equal sort keys.
     ///
     /// A record is a duplicate of a held record when both have the same satellite and the
@@ -1268,9 +1268,9 @@ impl Navigation {
     /// the rule of RTKLIB-EX) and skips a satellite that has none.
     ///
     /// Known difference K2 from C: C recomputes the clock with the broadcast clock when
-    /// the clock bias from the position step is exactly 0.0, and then writes the variance
-    /// `STD_BRDCCLK^2` to the first element `var[0]` instead of the element of the
-    /// satellite. That branch is not ported. For a record with `a <= 0` C gives a zero
+    /// the clock bias from the position step is exactly 0.0, and then writes the variance of
+    /// the broadcast clock to the first satellite of the epoch instead of the satellite
+    /// itself. That branch is not ported. For a record with `a <= 0` C gives a zero
     /// position and takes the same branch; this function gives `None`. A GLONASS record
     /// takes the same branch in C when its clock bias `-taun + gamn * t` is exactly 0.0;
     /// it is not ported either. An SBAS record takes the same branch in C when its clock
