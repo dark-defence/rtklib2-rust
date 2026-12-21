@@ -1,5 +1,5 @@
-//! Public API of `rtklib2_formats::timetag` as another crate uses it. Expected bytes come
-//! from the layout of the header of a time tag file in the RTKLIB-EX stream source
+//! Public API of `rtklib2_formats::timetag` as another crate uses it. Expected bytes of
+//! the header come from the layout of a time tag file in the RTKLIB-EX stream source
 //! (read).
 
 use rtklib2_core::time::{CalendarFields, Time};
@@ -24,6 +24,8 @@ fn header_built_with_new_round_trips() -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+/// The error for a position that does not fit 4 bytes is known difference KD-T2 of
+/// `rtklib2_formats::timetag`: RTKLIB-EX cuts the position to 4 bytes.
 #[test]
 fn records_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let record = TagRecord {
@@ -37,6 +39,9 @@ fn records_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The errors of `decode_header` are known difference KD-T3 of `rtklib2_formats::timetag`:
+/// RTKLIB-EX does not test the text of the header, takes any fraction, and with fewer than
+/// 76 bytes sets the start tick to 0 and goes on.
 #[test]
 fn converter_file_time_and_replay_have_distinct_contracts() {
     // The file time reader of `convbin` (RTKLIB-EX source, read) takes 68 bytes and seven

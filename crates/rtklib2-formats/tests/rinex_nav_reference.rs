@@ -425,8 +425,10 @@ fn letter_in_a_value_gives_record_with_its_line() {
 }
 
 /// Known difference K7 of `rtklib2_formats::rinex::read_nav`: a value that does not fit
-/// its type gives an error with the line number; RTKLIB-EX casts it with an undefined
-/// result. Expected values follow the rule of rtklib2.
+/// its type gives an error with the line number. RTKLIB-EX casts a week or an `iode`
+/// outside the range of `int` with an undefined result, stores the negative health as it
+/// is, and uses 0 s for a time of week above 1e9 s. Expected values follow the rule of
+/// rtklib2.
 #[test]
 fn values_that_do_not_fit_give_record_with_their_line() {
     let first = HEADER_LINES + 1;
@@ -566,8 +568,8 @@ fn bytes_that_are_not_utf8_never_panic() {
 // then the line end there; in all three cases fewer than 6 numbers are found and the
 // time does not parse, and RTKLIB-EX skips the line and goes on. Both blank lines here
 // have 3 columns, so RTKLIB-EX agrees. A line of fewer than 2 columns (0 or 1) is not
-// tested: its buffer is local to the record reader and new for each record, so
-// RTKLIB-EX reads a buffer that is not set. A last line without a line end: RTKLIB-EX
+// tested: its buffer is local to the record reader and new for each record, and column 3
+// lies behind the end of the text, so RTKLIB-EX reads a buffer that is not set. A last line without a line end: RTKLIB-EX
 // gives the text without the line end, and the field of the value 28 starts at the end
 // of the text, so it reads 0.0.
 #[test]
@@ -699,8 +701,8 @@ fn blank_values_inside_a_record_are_zero() {
 
 // Known difference K7. A value that starts behind the end of its line: this reader
 // reads 0.0 (a blank value). RTKLIB-EX reads the bytes that an earlier line left in its
-// line buffer, because its number reader skips the length check for a field that starts
-// at 0; the line read writes only the text of the new line and its NUL.
+// line buffer, because the record reader passes each field with a start of 0, which
+// skips the length check; the line read writes only the text of the new line and its NUL.
 //
 // The test line 4 is "   \n" (3 blanks). The line read puts `\n` at index 3 and NUL at
 // index 4 of the buffer; the bytes from index 5 on are those of line 3

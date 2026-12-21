@@ -211,8 +211,8 @@ fn empty_base_list_gives_no_pair() {
     assert_eq!(pair_base_epochs(&rover, &[], true), vec![None, None]);
 }
 
-/// Rule. Source: with time interpolation the first base epoch that is not more than 0.025 s
-/// before the rover epoch is taken (C rule, tolerance 0.025 s). A base epoch 0.02 s before the
+/// Rule. Source: with time interpolation the first base epoch that is less than 0.025 s
+/// before the rover epoch, or later than it, is taken (C rule, tolerance 0.025 s). A base epoch 0.02 s before the
 /// rover is taken; one 0.03 s before is not (no base epoch is left).
 #[test]
 fn interpolation_takes_the_first_base_epoch_after_rover_minus_tolerance() {
@@ -1585,9 +1585,9 @@ fn rtk_with_a_zero_base_position_gives_base_position_unknown() {
 }
 
 /// Case: a rover epoch without pseudoranges. The single point position fails (the error of the
-/// engine's `Spp` on the same epoch), the dynamics let the call go on, the states come from the
-/// zero solution of the state init (C uses the solution position), and `RoverPositionUnknown`
-/// comes before the first double difference step.
+/// engine's `Spp` on the same epoch), the dynamics let the call go on, the states start from the
+/// solution position, which is still zero after the engine was made (as in RTKLIB-EX), and
+/// `RoverPositionUnknown` comes before the first double difference step.
 #[test]
 fn rtk_without_rover_pseudoranges_gives_rover_position_unknown() {
     let (run, options) = kinematic_options();

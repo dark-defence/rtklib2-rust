@@ -321,8 +321,8 @@ fn assert_optional(
 }
 
 /// The systems of the clock values 1 to 5 that `$CLK` prints, in this order: the time offsets
-/// GLONASS, Galileo, BeiDou, NavIC and QZSS from GPS (the QZSS value exists only when C is
-/// built with its QZSS time option).
+/// GLONASS, Galileo, BeiDou, NavIC and QZSS from GPS (the QZSS value exists only with the QZSS
+/// time option of RTKLIB-EX, which its source turns on).
 const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
     System::Glonass,
     System::Galileo,
@@ -353,7 +353,7 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 ///   combination.
 /// * b. `states.position` equals `solution.position` for every solution except
 ///   `SolutionStatus::Single`: after the age error C returns before the state update, and
-///   with a failed base C keeps the single point solution. `$POS` is compared with
+///   with no base record C keeps the single point solution. `$POS` is compared with
 ///   `states.position` in every case (C prints the state).
 /// * c. `$VELACC` without dynamics: the velocity of the solution in east, north and up, at
 ///   the position of the solution, against the C velocity (`None` pairs with 0.0 exactly);

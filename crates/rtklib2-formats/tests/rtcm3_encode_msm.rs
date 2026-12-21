@@ -292,8 +292,8 @@ fn rule_epoch() -> ObsEpoch {
 
 /// Errors of the encoder interface for an epoch with a missing or invalid source
 /// slot. RTKLIB-EX has no source slots and reports a failed encoding by its return
-/// value, with no error kind; the typed errors are the rule of rtklib2. Source: the
-/// documented behaviour of `Rtcm3Encoder::set_observations`.
+/// value, with no error kind; the typed errors are the rule of rtklib2 (no C
+/// value) for `Rtcm3Encoder::set_observations`.
 #[test]
 fn nonempty_epoch_without_source_slots_is_an_error() {
     let mut epoch = rule_epoch();
@@ -328,8 +328,8 @@ fn nonempty_epoch_without_source_slots_is_an_error() {
 
 /// The encoder built outside the crate, the empty epoch and the typed errors of the
 /// encoder interface. RTKLIB-EX reports a failed encoding by its return value, with
-/// no error kind; the typed errors are the rule of rtklib2. Source: the documented
-/// behaviour of `Rtcm3Encoder`.
+/// no error kind; the typed errors are the rule of rtklib2 (no C
+/// value) for `Rtcm3Encoder`.
 #[test]
 fn external_construction_empty_epoch_and_typed_errors() {
     let mut encoder = Rtcm3Encoder::new();

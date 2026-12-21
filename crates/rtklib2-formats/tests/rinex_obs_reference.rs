@@ -235,9 +235,10 @@ fn expect_header_error(text: &str, expected_line: usize) {
 }
 
 // Known difference D9 of `rtklib2_formats::rinex::read_obs`: this reader reads the
-// versions 2.00 to 2.99 and 3.00 to 3.05, so the first unsupported version is 3.06, and
-// 1.00 is unsupported too. RTKLIB-EX has no such limit, so no C value exists. Expected
-// values follow the rule of rtklib2.
+// versions 2.00 to 2.99 and 3.00 to 3.05, so the first unsupported version is 3.06;
+// RTKLIB-EX has no such limit. Version 1.00 gives the error too, a rule of rtklib2
+// (RTKLIB-EX reads any version). No C value exists; expected values follow the rule of
+// rtklib2.
 #[test]
 fn version_3_gives_unsupported_version() {
     let text = [
@@ -279,8 +280,9 @@ fn other_file_type_gives_wrong_file_type() {
 
 // Source: the rule that no `END OF HEADER` gives `Header`; a missing
 // `# / TYPES OF OBSERV` or `RINEX VERSION / TYPE` gives `Header`. The line numbers are
-// the lines of the texts built here. A count that is not a number or is below 1 is the
-// known difference K7 of `rtklib2_formats::rinex::read_obs`.
+// the lines of the texts built here. A count that is not a number is known difference
+// K7 of `rtklib2_formats::rinex::read_obs`; a count of 0 or below gives an error too, a
+// rule of rtklib2 (RTKLIB-EX reads no type then).
 #[test]
 fn header_that_is_not_complete_gives_header_errors() {
     let version = header(
@@ -511,7 +513,7 @@ fn satellite_id_forms_and_unknown_ids() {
 #[test]
 fn blank_and_short_data_lines_have_no_signals() {
     // A short line is blank (every missing column is blank); the satellite record
-    // stays (the trace counts it).
+    // stays (the stored trace counts it in the satellite count of its epoch).
     let text = format!(
         "{}{}  0  2G 3G 7\n\n{}\n",
         standard_header(),
@@ -868,7 +870,7 @@ fn counts_that_are_huge_do_not_hang_or_panic() {
 // Known difference K7 of `rtklib2_formats::rinex::read_obs` for the value field of a data
 // line, the cut character and the time of an epoch line: a field that does not parse gives
 // an error with the line number, where RTKLIB-EX reads 0.0 or skips the line. Expected
-// values for these cases follow the rule of rtklib2; the comment line is read as before.
+// values for these cases follow the rule of rtklib2; the comment line is read, as in RTKLIB-EX.
 #[test]
 fn bytes_that_are_not_utf8() {
     let data = standard_data("1.000", "2.000", "3.000", "4.000");

@@ -705,8 +705,8 @@ fn health_in_text() -> BTreeMap<String, BTreeMap<i64, usize>> {
 }
 
 // Source: commands.txt section 9 (b), "Health": the values of `svh` of the file by system
-// (Kepler records: value 24; GLONASS records: value 6; the version is 3.04, so the extension
-// of the first line is not used): G 0 in 184 and 63 in 1; E 0 in 2087, 16 in 68, 130 in 75;
+// (Kepler records: value 24; GLONASS records: value 6; the version is 3.04, so the extended
+// health of version 3.05 (value 18) is not used): G 0 in 184 and 63 in 1; E 0 in 2087, 16 in 68, 130 in 75;
 // J 1 in 72, 16 in 48, 55 in 12; C 0 in 458; I 0 in 12; R 0 in 431, 2 in 8, 4 in 11. The 11
 // records with `svh` 4 are of R27, the 8 with 2 are of R22. Here the counts are taken from
 // the text of the file (before the reader), and the reader must give the values E14 16 and
@@ -773,7 +773,8 @@ fn health_values_come_from_the_file() {
 
 // The 5 line record of RINEX 3.05 and the 4 line record of 3.04. The two record errors at
 // the end (a record of the other version) are known difference K7 of
-// `rtklib2_formats::rinex::read_nav`: RTKLIB-EX skips the line that does not parse. Source:
+// `rtklib2_formats::rinex::read_nav`: RTKLIB-EX drops the 3.04 record that ends the 3.05
+// file, and skips the fifth line of the 3.05 record in the 3.04 file, which does not parse. Source:
 // the RTKLIB-EX source (read): a GLONASS record has 19 values from version 3.05 and 15
 // before; `flags` is value 15, `dtaun` value 16, `sva` value 17, and value 18 shifted left
 // by one is or-ed into `svh`. The versions 3.04 and 3.05 are the two sides of the test.
@@ -817,8 +818,8 @@ fn glonass_record_of_3_05_has_5_lines_and_of_3_04_has_4() {
     assert_eq!((geph.flags, geph.dtaun, geph.sva), (None, None, None));
 
     // The other side: the 4 lines of a 3.04 record in a 3.05 file are the first 4 lines of
-    // a 5 line record, so the next record is taken as its fifth line. Its first line does
-    // not parse as values (the time of the record is not a number): an error with the line.
+    // a 5 line record, so the file ends inside the record: an error with the line of its
+    // first line (RTKLIB-EX drops the record).
     let wrong = [header3("3.05"), record3("R03", toc, &values304)].concat();
     assert!(matches!(parse(&wrong), Err(Error::Record { line: 3, .. })));
     // The same 3.05 text in a 3.04 file: the fifth line is read as a record and does not

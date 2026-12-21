@@ -84,7 +84,7 @@ fn rule_epoch(seconds: f64) -> ObsEpoch {
 
 /// Errors and sync of the legacy encoder interface. RTKLIB-EX reports a failed
 /// encoding by its return value, with no error kind; the typed errors are the rule
-/// of rtklib2. Source: the documented behaviour of `Rtcm3Encoder::encode`.
+/// of rtklib2 (no C value) for `Rtcm3Encoder::encode`.
 #[test]
 fn public_encoder_builds_legacy_messages() {
     let mut encoder = Rtcm3Encoder::default();
@@ -754,7 +754,7 @@ fn glonass_channel_lookup_filters_before_cap_and_history() {
         "LG legacy affine wavelength accepts positive channel above 6"
     );
     // C GLONASS observation generator at channel 7: frequencies
-    // 1605937500/1249062500 Hz. ROUND phase words -644105/-418661; C keeps the
+    // 1605937500/1249062500 Hz. Rounded phase words -644105/-418661; C keeps the
     // signed low 20 bits. C signed field: ((-644105 | 524288) & 1048575) - 1048576
     // = -119817. Derived rule values.
     assert_eq!(

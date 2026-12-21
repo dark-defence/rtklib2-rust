@@ -135,8 +135,8 @@ fn check_observations(set: &LocalSet) -> Checked {
     let (written, shared) = convbin::written_epochs(&log.epochs, &obs.types);
 
     // O0 premises. K2 of `rtklib2_formats::ubx::rawx`: C reads measurements only while its
-    // record count is below 96, and the count grows with each signal read, so an epoch with
-    // exactly 96 satellites already loses the later signals. The premise is fewer than 96
+    // record count is below 96, and the count grows with each new satellite, so an epoch
+    // with exactly 96 satellites already loses the later signals. The premise is fewer than 96
     // satellites.
     premise(
         log.epochs

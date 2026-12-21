@@ -1547,8 +1547,7 @@ fn z1c_next_to_c1c_is_refused() {
 }
 
 /// Version 3.04 and 3.02 (BeiDou band 2 is printed as 1): the reader gives back every
-/// kind of every signal. Source: the documented behaviour of `write_obs_epoch` and
-/// `read_obs`.
+/// kind of every signal.
 #[test]
 fn write_then_read_version_3_gives_every_kind() {
     let mut h = header(
