@@ -321,8 +321,8 @@ mod tests {
     }
 
     // Source: the documented behaviour of this crate (texts that are not a RINEX 2 name).
-    // Known difference KD-O3: RTKLIB-EX writes any type text; expected values follow the rule
-    // of this crate.
+    // Known difference KD-O3: RTKLIB-EX writes any type text; expected values follow the
+    // rule of this crate.
     #[test]
     fn version_2_names_that_are_refused() {
         let texts = [
