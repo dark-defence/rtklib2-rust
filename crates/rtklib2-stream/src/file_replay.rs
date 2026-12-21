@@ -387,8 +387,9 @@ mod tests {
     }
 
     // A negative speed gives a target below 0: the port cuts it to 0 (KD-S10), so the
-    // replay stays at the start.
-    // Source: RTKLIB-EX source, read.
+    // replay stays at the start. RTKLIB-EX has no defined result for such a target.
+    // Expected values follow the rule of rtklib2 (KD-S10 of the module documentation of
+    // `crate::stream`).
     #[test]
     fn negative_speed_stays_at_the_start() {
         let clock = manual_clock(0);
@@ -571,8 +572,9 @@ mod tests {
 
     // A missing data file or time tag file is an open error with its own name; with
     // both missing the data file is named, as RTKLIB-EX opens it first. A time tag file
-    // of 60 bytes, or with a changed first byte, is a bad header (KD-S11). Source:
-    // RTKLIB-EX source, read.
+    // of 60 bytes, or with a changed first byte, is a bad header: known difference
+    // KD-S11 of the module documentation of `crate::stream`, expected values follow the
+    // rule of rtklib2 (RTKLIB-EX goes on). The missing-file cases equal RTKLIB-EX.
     #[test]
     fn bad_or_missing_tag_file_is_an_open_error() {
         let dir = Temp::new("replay-open");

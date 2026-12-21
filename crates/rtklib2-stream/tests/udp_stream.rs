@@ -112,7 +112,9 @@ fn udp_read_without_datagram_is_zero_connected() {
     assert_eq!(input.message(), None);
 }
 
-// RFC 8085 section 5: zero-length payload valid, no UDP EOF.
+// RFC 8085 section 5: zero-length payload valid, no UDP EOF. Known difference
+// KD-UDP4 of the module documentation of `rtklib2_stream::udp`: an empty packet
+// gives 0 here; RTKLIB-EX maps it to -1.
 #[test]
 fn udp_empty_datagrams_are_not_eof() {
     let mut input = server();
@@ -232,6 +234,8 @@ fn udp_unused_directions_and_factory_guards() {
     }
 }
 
+// Known difference KD-UDP4 of the module documentation of `rtklib2_stream::udp`: the
+// sticky typed error and the state `Error` follow the rule of rtklib2.
 #[test]
 fn udp_oversize_write_fails_without_sending() {
     let socket = peer();

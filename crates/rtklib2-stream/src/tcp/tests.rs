@@ -463,6 +463,8 @@ fn write_before_hands_at_most_one_chunk_per_write() {
 
 // One deadline for the whole call: a loop with no deadline check, or a fresh
 // timeout for each write, would write all 20 chunks and give `Ok`.
+// Known difference KD-TC4 of the module documentation of `crate::tcp`: the deadline
+// follows the rule of rtklib2; RTKLIB-EX waits with no limit.
 #[test]
 fn write_before_checks_the_deadline_between_writes() {
     const LIMIT: Duration = Duration::from_millis(100);
@@ -488,6 +490,8 @@ fn write_before_checks_the_deadline_between_writes() {
     assert!(elapsed < LIMIT + WAIT_LIMIT, "{elapsed:?}");
 }
 
+// Known difference KD-TC4 of the module documentation of `crate::tcp`: the timeout
+// error and its text are the rule of rtklib2; RTKLIB-EX has no such error.
 #[test]
 fn write_before_maps_write_errors() {
     let run = |script: Vec<std::io::Result<usize>>| {
@@ -561,6 +565,9 @@ fn block_run(script: Vec<std::io::Result<usize>>) -> (Result<usize, Error>, Fake
     (result, socket)
 }
 
+// Every case here gives the result of RTKLIB-EX (a block taken whole, or nothing
+// taken); KD-TC4 of the module documentation of `crate::tcp` applies only when a
+// part is taken.
 #[test]
 fn send_block_all_taken_or_nothing_taken() {
     // All taken, one write, no mode change.
@@ -582,6 +589,8 @@ fn send_block_all_taken_or_nothing_taken() {
     assert!(socket.writes.is_empty());
 }
 
+// Known difference KD-TC4 of the module documentation of `crate::tcp`: writing the
+// rest with a wait follows the rule of rtklib2; RTKLIB-EX does not write the rest.
 #[test]
 fn send_block_part_taken_writes_the_rest_with_wait() {
     // 3 bytes taken, then the rest: writes [10, 7], waiting mode only inside.
@@ -653,6 +662,9 @@ fn send_nowait_maps_one_write() {
     assert_eq!(socket.modes, [true, false]);
 }
 
+// Known difference KD-TC4 of the module documentation of `crate::tcp` for the error
+// kinds of a block; the written-again case after an interrupted call follows the
+// rule of rtklib2.
 #[test]
 fn send_block_errors() {
     // A reset is an error of that kind.
@@ -678,7 +690,8 @@ fn send_block_too_large_timeout_keeps_no_wait_mode() {
     assert_eq!(socket.writes, [10]);
 }
 
-// The write error is given back even when the restore of the mode fails too.
+// The write error is given back even when the restore of the mode fails too. Known
+// difference KD-TC4 of the module documentation of `crate::tcp`: rule of rtklib2.
 #[test]
 fn send_block_gives_the_write_error_before_the_restore_error() {
     let mut socket = FakeSocket::new(

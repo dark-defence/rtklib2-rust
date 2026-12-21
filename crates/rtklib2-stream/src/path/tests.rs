@@ -189,6 +189,9 @@ fn file_options() {
     );
 }
 
+// Known differences KD-P7 and KD-P10 of the module documentation of `crate::path`: an
+// unknown, bad or empty-path option is an error here; RTKLIB-EX ignores it or uses
+// standard input or output.
 #[test]
 fn file_option_errors() {
     for text in [
@@ -283,6 +286,10 @@ fn serial_forms_and_defaults() {
     }
 }
 
+// Known differences KD-P4, KD-P5, KD-P9 and KD-P11 of the module documentation of
+// `crate::path`: the cases of a value outside its list, a text that is not digits
+// and a field after an empty one follow the rule of this parser; RTKLIB-EX takes
+// a default.
 #[test]
 fn serial_errors() {
     let setting = |text: &str, name: &str, value: &str| match parse_stream(text, Direction::Input) {
@@ -426,6 +433,9 @@ fn udp_bind_host_forms() {
     }
 }
 
+// Known differences KD-P8 and KD-P11 of the module documentation of
+// `crate::path`: the host, port, user, password and mountpoint cases are errors
+// here; RTKLIB-EX ignores them.
 #[test]
 fn udp_bind_host_errors() {
     for text in [
@@ -563,6 +573,8 @@ fn ntrip_password_presence_and_public_values() {
     }
 }
 
+// Known difference KD-P8 of the module documentation of `crate::path`: user and
+// password fields of a plain socket text are errors here; RTKLIB-EX ignores them.
 #[test]
 fn tcp_and_proxy_empty_password_fields() {
     for text in ["host:2101", "@host:2101", ":@host:2101"] {
@@ -731,6 +743,8 @@ fn ntrip_port_text_is_kept_as_typed() {
     }
 }
 
+// Known differences KD-P8 and KD-P11 of the module documentation of
+// `crate::path`: the port and part errors follow the rule of this parser.
 #[test]
 fn ntrip_errors() {
     for text in [
@@ -779,6 +793,8 @@ fn unknown_schemes() {
     }
 }
 
+// Known difference KD-P2 of the module documentation of `crate::path`: a name of
+// ASCII letters and digits that is no format name is an error here.
 #[test]
 fn unknown_formats() {
     for text in [

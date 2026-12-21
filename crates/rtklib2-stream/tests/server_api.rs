@@ -352,6 +352,8 @@ fn input_spec(dir: &TempDir, name: &str) -> StreamSpec {
     spec(&dir.path(name), Direction::Input)
 }
 
+// Known difference KD-SV1 of the module documentation of `rtklib2_stream::server`: the
+// refusal follows the rule of rtklib2; RTKLIB-EX empties the input file here.
 #[test]
 fn output_naming_the_input_file_is_refused_before_any_open() {
     let dir = TempDir::new("same-out");
@@ -501,6 +503,8 @@ fn links_to_the_input_file_are_refused() {
 // Unix only: links need no rights there. A link whose target does not exist at the
 // check names a file once an earlier open has made a folder on the way, so the check
 // follows the link by its target text.
+// Known difference KD-SV1 of the module documentation of `rtklib2_stream::server`: the
+// refusal follows the rule of rtklib2.
 #[cfg(unix)]
 #[test]
 fn link_whose_target_is_missing_is_followed() {
@@ -539,6 +543,8 @@ fn link_whose_target_is_missing_is_followed() {
 
 // Unix only: on Windows the temp folder and the working folder can be on two drives,
 // so no relative path exists.
+// Known difference KD-SV1 of the module documentation of `rtklib2_stream::server`: the
+// refusal follows the rule of rtklib2; RTKLIB-EX compares the texts only.
 #[cfg(unix)]
 #[test]
 fn relative_output_path_of_the_input_is_refused() {
@@ -563,6 +569,9 @@ fn relative_output_path_of_the_input_is_refused() {
 
 /// The oracle is the file system: when `case.bin` opens the file `Case.bin`, the two
 /// names are one file and the start refuses; else they are two files and it starts.
+/// Known difference KD-SV1 of the module documentation of `rtklib2_stream::server` for
+/// the case where the two names are one file; the case of two files gives the result of
+/// RTKLIB-EX.
 #[test]
 fn letter_case_follows_the_file_system() {
     let dir = TempDir::new("case");

@@ -588,6 +588,10 @@ fn nmea_config_cycle_and_finite_rules() {
     }
 }
 
+// Known difference KD-SV2 of the module documentation of `crate::server` for the
+// log cases (`LogNotAllowed`, `LogPath`): RTKLIB-EX gives no error there, so those
+// expected values follow the rule of rtklib2. The other cases follow the
+// documentation of `check`.
 #[test]
 fn check_gives_each_variant() {
     let tcp = "tcpcli://127.0.0.1:2101";
@@ -644,6 +648,9 @@ fn start_error(config: ServerConfig) -> Error {
     }
 }
 
+// Known difference KD-SV2 of the module documentation of `crate::server`: the
+// error for a log that is no file follows the rule of rtklib2; RTKLIB-EX gives
+// none.
 #[test]
 fn check_makes_no_file() {
     let dir = Temp::new("check");
@@ -700,6 +707,8 @@ fn missing_input_is_an_open_error_before_any_output_open() {
     assert!(!dir.0.join("out").exists());
 }
 
+// Known difference KD-SV2 of the module documentation of `crate::server`: a log that
+// cannot open is a start error here; RTKLIB-EX does not check that open.
 #[test]
 fn log_that_cannot_open_is_an_open_error() {
     let dir = Temp::new("log");
@@ -1706,6 +1715,8 @@ fn start_plain(config: ServerConfig, input: TestStream, outputs: Vec<TestStream>
     StreamServer::start_streams(config, boxed(input), outputs, logs).expect("start")
 }
 
+// Known difference KD-SV3 of the module documentation of `crate::server`: the
+// queue and the count `dropped` are the rule of rtklib2; RTKLIB-EX has no queue.
 #[test]
 fn bytes_that_a_stream_does_not_take_are_dropped() {
     // Three blocks of 1000 bytes. A stream that takes none drops 3000; one that
@@ -1751,6 +1762,8 @@ fn failed_stream_is_not_called_again() {
 
 // With empty queues `stop` does not wait for the write-out time. The bound is a
 // third of that time: wide for a loaded runner, and a stop that waits fails it.
+// Known difference KD-SV4 of the module documentation of `crate::server`: the stop
+// with a write-out time is the rule of rtklib2.
 #[test]
 fn stop_returns_and_drops_every_stream() {
     let (input, input_probe) = test_stream();

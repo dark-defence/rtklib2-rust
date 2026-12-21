@@ -1072,7 +1072,8 @@ mod tests {
     }
 
     // Expected values: made-up folders, files and links, so which names open one file
-    // is known by construction (no C result: the file check is a known difference).
+    // is known by construction. RTKLIB-EX has no such check: known difference KD-SV1 of
+    // the module documentation of `crate::server`, so there is no C result.
     fn id_of(path: &Path) -> Option<FileId> {
         file_id(path.to_str().expect("path text"))
     }

@@ -234,6 +234,8 @@ fn ntrip_source_table_two_entries_and_empty_mountpoint_request() {
     assert!(request.starts_with("GET / HTTP/1.0\r\n"), "{request}");
 }
 
+// Known differences KD-NC1 and KD-NC3 of the module documentation of
+// `rtklib2_stream::ntrip`: the error follows the rule of rtklib2.
 #[test]
 fn ntrip_source_table_cut_by_close_is_an_error() {
     let caster = caster(Box::new(|stream, _| {
@@ -297,6 +299,8 @@ fn ntrip_connect_bad_password_then_close_is_eof_error() {
     c.finish();
 }
 
+// Known difference KD-NC1 of the module documentation of `rtklib2_stream::ntrip`: the
+// error `TimedOut` is the rule of rtklib2.
 #[test]
 fn ntrip_connect_silent_caster_times_out() {
     let c = caster(Box::new(|_, wait| {
@@ -323,7 +327,8 @@ fn ntrip_connect_silent_caster_times_out() {
 
 // A zero `timeout` gives `TimedOut` before any connect (the time left is checked
 // first, `connect_first`). The caster gets no request, and its tolerant end gives
-// `None` and does not fail the test.
+// `None` and does not fail the test. Known difference KD-NC1 of the module
+// documentation of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrip_connect_zero_timeout_times_out_before_a_connection() {
     let c = caster(Box::new(|_, wait| {
@@ -612,6 +617,8 @@ fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
     panic!("every connect timed out: {stalls} runs in {took:?}");
 }
 
+// Known difference KD-N5 of the module documentation of `rtklib2_formats::ntrip`:
+// rule of rtklib2.
 #[test]
 fn ntrip_request_field_with_a_line_end_opens_no_connection() {
     // A port that nobody listens on: a connect would give an io error, not this one.
