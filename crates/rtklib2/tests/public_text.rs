@@ -22,10 +22,10 @@
 //! never the value. No rule reads the text of the fuzzer inputs under `testdata/fuzz`.
 //! The folders where the fuzz tool writes its output are not in Git and are skipped.
 //!
-//! Rule G13 reads only the Rust sources below `crates` (in the first test) and forbids a
-//! place in the C source of RTKLIB-EX in them: a path of the C tree, the name of a C file,
-//! a line number of C, a quoted C name or a C pointer access. These places live in the two
-//! guide pages and in the port map data file, which this rule does not read.
+//! Rule G13 reads only the Rust sources below `crates`. It forbids a place in the C source
+//! of RTKLIB-EX: a path of the C tree, the name of a C file, a line number of C, a quoted
+//! C name or a C pointer access. These places live in the two guide pages and in the port
+//! map data file, which this rule does not read.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -342,8 +342,9 @@ const PORT_MAP_SEPARATOR: char = '\t';
 /// Folders of the C source tree (rule G13, sub-pattern a).
 const C_TREE_DIRS: [&str; 4] = ["src/", "app/", "test/", "lib/"];
 
-/// Folder of the unit tests of the C package. A file `t_<name>.c` there is named by tests
-/// as the source of their expected values, so it is no hit unless a line number follows.
+/// Folder of the unit tests of the C package. A file `t_<name>.c` there is named by
+/// tests as the source of their expected values, so it is no hit unless a line number
+/// follows.
 const C_UNIT_TEST_DIR: &str = "test/utest/";
 
 /// Start and end of the name of a C unit test file.
@@ -356,7 +357,8 @@ const C_FILE_LETTERS: [u8; 2] = [b'c', b'h'];
 /// Words that start a quoted C name (sub-pattern d).
 const C_WORDS: [&str; 3] = ["C", "RTKLIB", "RTKLIB-EX"];
 
-/// Programs of the package. A code span with one of these names is no hit (sub-pattern d).
+/// Programs of the package. A code span with one of these names is no hit (sub-pattern
+/// d).
 const PROGRAM_NAMES: [&str; 10] = [
     "convbin", "str2str", "rnx2rtkp", "rtkrcv", "pos2kml", "rtkpost", "rtknavi", "strsvr",
     "rtkconv", "rtkplot",
@@ -444,8 +446,8 @@ fn unit_test_end(line: &[u8], i: usize) -> Option<usize> {
         .then_some(dot + C_SOURCE_END.len())
 }
 
-/// Sub-pattern a: a path of the C tree (`src/`, `app/`, `test/` or `lib/` and a path that
-/// ends with `.c` or `.h`), unless it is a unit test file with no line number.
+/// Sub-pattern a: a path of the C tree (`src/`, `app/`, `test/` or `lib/` and a path
+/// that ends with `.c` or `.h`), unless it is a unit test file with no line number.
 fn c_path(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     if !path_edge_before(line, i) {
         return None;
@@ -474,8 +476,8 @@ fn c_path(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
         .last()
 }
 
-/// Sub-pattern b: the name of a C file of the port map, or the header file, or the name of
-/// a C unit test file with a line number (`t_<name>.c:12`).
+/// Sub-pattern b: the name of a C file of the port map, or the header file, or the name
+/// of a C unit test file with a line number (`t_<name>.c:12`).
 fn c_name(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     if !path_edge_before(line, i) {
         return None;
@@ -509,8 +511,9 @@ fn c_line(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     (line.get(at) == Some(&b' ') && digit_at(line, at + 1)).then_some(at + 2)
 }
 
-/// Sub-pattern d: `C`, `RTKLIB` or `RTKLIB-EX`, an optional colon, a blank, a backtick and a
-/// name that starts with a letter or `_`, unless the span is the name of a program.
+/// Sub-pattern d: `C`, `RTKLIB` or `RTKLIB-EX`, an optional colon, a blank, a backtick
+/// and a name that starts with a letter or `_`, unless the span is the name of a
+/// program.
 fn c_code_span(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     if !edge_before(line, i) {
         return None;
@@ -1222,8 +1225,8 @@ fn url_without_password_is_no_hit() {
     }
 }
 
-/// Marker inside a made-up line of rule G13. It breaks the text so that this file holds no
-/// hit of its own; `made_up` removes it.
+/// Marker inside a made-up line of rule G13. It breaks the text so that this file holds
+/// no hit of its own; `made_up` removes it.
 const BREAK: char = '~';
 
 /// A made-up line of rule G13 as it is meant to be read.
