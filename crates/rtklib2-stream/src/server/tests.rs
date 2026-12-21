@@ -10,7 +10,7 @@ use super::*;
 // those of the stop with a write-out time and of the serial stop reads (KD-SV4)
 // and of the separate control counts of a command batch and of a GGA request
 // (KD-NR1). A test that cites RTKLIB-EX source (source, read) checks a rule that
-// the server keeps.
+// the server keeps, unless its doc names a known difference.
 
 fn status(message: Option<&str>) -> StreamStatus {
     StreamStatus {
@@ -152,8 +152,8 @@ fn conversion_queue_drops_preserve_decoder_and_history() {
     );
 }
 
-// Checks known difference KD-SV3 of `rtklib2_stream::server`: the part that a
-// stream does not take is added to `dropped`. This is the rule of rtklib2.
+// The part that a stream does not take is added to `dropped` (the doc of
+// `StreamStatus::dropped`); RTKLIB-EX has no such count.
 #[test]
 fn conversion_worker_short_zero_error_and_panic_accounting() {
     for outcome in 0..4 {
@@ -483,7 +483,8 @@ fn conversion_expired_drain_counts_generated_size_once() {
 
 #[test]
 fn message_text_numbers_streams_from_zero_and_skips_empty() {
-    // RTKLIB-EX prints "(<count>) <text> " for a non-empty message (source, read).
+    // RTKLIB-EX prints "(<index>) <text> " for each stream with a non-empty message,
+    // the index counted from 0 (source, read).
     let text = server_status(&[Some("a"), None, Some("b")]).message_text();
     assert_eq!(text, "(0) a (2) b ");
     let text = server_status(&[Some(""), Some("x")]).message_text();
@@ -539,6 +540,10 @@ fn config(input: &str, outputs: &[&str]) -> ServerConfig {
     ServerConfig::new(spec(input), outputs.iter().map(|o| spec(o)).collect())
 }
 
+// Known difference KD-NR1 of the module documentation of `crate::server`: a cycle that
+// is not whole milliseconds or is above the signed 32-bit range, and a position that
+// is not finite, are errors; RTKLIB-EX takes such values unchecked. A cycle above 0
+// and under 1 s becomes 1000 ms, as in RTKLIB-EX (source, read).
 #[test]
 fn nmea_config_cycle_and_finite_rules() {
     let mut config = config("tcpcli://127.0.0.1:2101", &["file://a"]);
@@ -772,7 +777,10 @@ fn assert_same_file(error: Error, roles: (FileRole, FileRole), name: Option<&str
 }
 
 // RTKLIB-EX replaces the time keywords of each name at its open (source, read). The
-// names come out equal here: `%Y` is 2008 at GPS 2008-05-26 06:30.
+// names come out equal here: `%Y` is 2008 at GPS 2008-05-26 06:30. The refusals of
+// two outputs that name one file and of an output that names the input file by
+// another text are known difference KD-SV1 of the module documentation of
+// `crate::server`: RTKLIB-EX opens them. Rule of rtklib2.
 #[test]
 fn keyword_names_that_meet_are_refused() {
     let gps = Time::from_calendar(CalendarFields::from_raw([
@@ -800,7 +808,8 @@ fn keyword_names_that_meet_are_refused() {
 // outputs (source, read): the header of the stored file starts at GPST
 // 2008/05/26 05:59:24.599 (`testdata/reference/commands.txt`, section 21: the header
 // start, and run f2, whose first output is `swap_055924.ubx`). The clock time gives
-// other names.
+// other names. The refusal of two outputs that name one file is known difference
+// KD-SV1 of `crate::server`: RTKLIB-EX opens both. Rule of rtklib2.
 #[test]
 fn replay_header_time_names_the_outputs() {
     let utc = Time::from_calendar(CalendarFields::from_raw([
@@ -821,7 +830,9 @@ fn replay_header_time_names_the_outputs() {
 }
 
 // RTKLIB-EX makes `<name>.tag` of an output or log with `::T` and removes it without
-// (source, read).
+// (source, read). The refusal of a stream or log whose file or `.tag` file is the
+// file of another is known difference KD-SV1 of `crate::server`: RTKLIB-EX opens
+// them. Rule of rtklib2.
 #[test]
 fn tag_file_names_are_checked() {
     let dir = fresh("tag-names");
@@ -865,7 +876,9 @@ fn tag_file_names_are_checked() {
 }
 
 // The old `.tag` file of an output without `::T` is removed at its open, so it
-// clashes only with files opened before it (RTKLIB-EX source, read).
+// clashes only with files opened before it (RTKLIB-EX source, read). The two refusals
+// are known difference KD-SV1 of `crate::server`: RTKLIB-EX opens the later output and
+// removes the file of the earlier stream. Rule of rtklib2.
 #[test]
 fn removal_clashes_only_with_files_opened_before() {
     let dir = fresh("removal");
@@ -893,9 +906,12 @@ fn removal_clashes_only_with_files_opened_before() {
     assert!(!dir.0.join("c.ubx").exists());
 }
 
-// The input takes the clock time for its own name (RTKLIB-EX source, read), also
-// with `::T`; a log takes the header time of an input with `::T` as the outputs
-// do. Names as in the replay test above.
+// Known difference KD-SV1 of the module documentation of `crate::server`: an output
+// that names the input file by another text, and an output and a log that name one
+// file, are refused before any open, and no file changes; RTKLIB-EX opens them. Rule
+// of rtklib2. The input takes the clock time for its own name (RTKLIB-EX source,
+// read), also with `::T`; a log takes the header time of an input with `::T` as the
+// outputs do. Names as in the replay test above.
 #[test]
 fn each_role_takes_its_time() {
     let utc = Time::from_calendar(CalendarFields::from_raw([
@@ -1657,10 +1673,10 @@ fn stop_signal_ends_the_write_out_at_its_time() {
 }
 
 // The write-out time of the stop is the timeout of the checked options: 10 s for
-// `None` and 0, at least 1 s otherwise (RTKLIB-EX rule, source read). The
-// write-out time itself is the rule of rtklib2 (KD-SV4 of the module documentation
-// of `rtklib2_stream::server`); its values come from the stream timeout of
-// RTKLIB-EX.
+// `None` and 0, at least 1 s otherwise. The floor of 1 s is the timeout rule of
+// RTKLIB-EX (source, read); RTKLIB-EX has no timeout for 0. The write-out time
+// itself is the rule of rtklib2 (KD-SV4 of the module documentation of
+// `rtklib2_stream::server`).
 #[test]
 fn write_out_time_is_the_timeout_of_the_options() {
     let second = Duration::from_secs(1);
@@ -1730,8 +1746,8 @@ fn start_plain(config: ServerConfig, input: TestStream, outputs: Vec<TestStream>
     StreamServer::start_streams(config, boxed(input), outputs, logs).expect("start")
 }
 
-// Known difference KD-SV3 of the module documentation of `crate::server`: the
-// queue and the count `dropped` are the rule of rtklib2; RTKLIB-EX has no queue.
+// The part that a stream does not take is added to `dropped` (the doc of
+// `StreamStatus::dropped`); RTKLIB-EX has no such count.
 #[test]
 fn bytes_that_a_stream_does_not_take_are_dropped() {
     // Three blocks of 1000 bytes. A stream that takes none drops 3000; one that
@@ -1777,8 +1793,6 @@ fn failed_stream_is_not_called_again() {
 
 // With empty queues `stop` does not wait for the write-out time. The bound is a
 // third of that time: wide for a loaded runner, and a stop that waits fails it.
-// Known difference KD-SV4 of the module documentation of `crate::server`: the stop
-// with a write-out time is the rule of rtklib2.
 #[test]
 fn stop_returns_and_drops_every_stream() {
     let (input, input_probe) = test_stream();
@@ -2537,7 +2551,9 @@ fn replay_start_names_the_output_by_the_header_time() {
 // The file replay of RTKLIB-EX through the server (source, read): the first read of
 // the replay at the tick 0 gives the 992 bytes up to the first record. The wait
 // of the start does not move a manual tick. After 250 s the replay is at the end
-// of its time tag file and has given the whole log.
+// of its time tag file and has given the whole log. The message `end of file` is
+// known difference KD-S4 of the module documentation of `crate::stream`: RTKLIB-EX
+// sets `end`.
 #[test]
 fn replay_run_relays_the_log() {
     let dir = fresh("replay-run");

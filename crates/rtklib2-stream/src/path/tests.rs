@@ -287,10 +287,11 @@ fn serial_forms_and_defaults() {
     }
 }
 
-// Known differences KD-P4, KD-P5, KD-P9 and KD-P11 of the module documentation of
-// `crate::path`: the cases of a value outside its list, a text that is not digits
-// and a field after an empty one follow the rule of this parser; RTKLIB-EX takes
-// a default.
+// Known differences KD-P5, KD-P9 and KD-P11 of the module documentation of
+// `crate::path`: data bits, parity and stop bits outside their lists, a text that is
+// not digits, a flow control text other than `rts` and a field after an empty one
+// are errors here; RTKLIB-EX takes a default or the digits before the first other
+// byte. A baud rate outside the list is an error in both.
 #[test]
 fn serial_errors() {
     let setting = |text: &str, name: &str, value: &str| match parse_stream(text, Direction::Input) {
@@ -434,9 +435,12 @@ fn udp_bind_host_forms() {
     }
 }
 
-// Known differences KD-P8 and KD-P11 of the module documentation of
-// `crate::path`: the host, port, user, password and mountpoint cases are errors
-// here; RTKLIB-EX ignores them.
+// Known differences KD-P1, KD-P8 and KD-P11 of the module documentation of
+// `crate::path`: a host that is not a numeric IPv4 address, a user, a password and a
+// mountpoint are errors here, where RTKLIB-EX ignores them; a port of 0 or above
+// 65535 is an error here, where RTKLIB-EX gives it to the socket call; `udpsvr` as
+// output and `udpcli` as input are errors here, where RTKLIB-EX does not check the
+// direction. A missing port or a port that is not digits is an error in both.
 #[test]
 fn udp_bind_host_errors() {
     for text in [

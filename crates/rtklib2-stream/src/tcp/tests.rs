@@ -211,7 +211,8 @@ fn zero_timeout_is_no_timeout() {
     assert!(!reconnect.inactive(t + Duration::from_secs(3_600)));
 }
 
-// Source: RTKLIB-EX binds every address, `0.0.0.0:<port>` (source, read).
+// Source: RTKLIB-EX binds every address, `0.0.0.0:<port>`, when the stream text has
+// no host (source, read).
 #[test]
 fn server_address_is_any_address() {
     assert_eq!(server_address(5000).to_string(), "0.0.0.0:5000");
@@ -460,8 +461,9 @@ fn kind_of<T: std::fmt::Debug>(result: Result<T, Error>) -> ErrorKind {
     }
 }
 
-// Rule of the `write_before` doc; no RTKLIB-EX value (RTKLIB-EX does not wait):
-// known difference KD-TC4 of the module documentation of `crate::tcp`.
+// Rule of the `write_before` doc: each write gets at most `WRITE_CHUNK` bytes. No
+// RTKLIB-EX value: RTKLIB-EX hands a block to the socket in one call. Known
+// difference KD-NC7 of the module documentation of `crate::ntrip`.
 #[test]
 fn write_before_hands_at_most_one_chunk_per_write() {
     let mut socket = FakeSocket::new(Vec::new(), Duration::ZERO);
@@ -528,8 +530,8 @@ fn write_before_maps_write_errors() {
 }
 
 // Hand-made cases of the rules of `connect_first`; no RTKLIB-EX value (RTKLIB-EX
-// takes one address): known difference KD-TC6 of the module documentation of
-// `crate::tcp`.
+// takes one address and connects without wait): known differences KD-TC6 and KD-TC2
+// of the module documentation of `crate::tcp`.
 #[test]
 fn connect_first_with_no_address_or_no_time() {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -564,8 +566,9 @@ fn lookup_and_connect_first_reach_a_listener() {
     });
 }
 
-// No RTKLIB-EX value: RTKLIB-EX does not wait there; the rest-with-wait rule is
-// KD-TC4 of the module documentation of `crate::tcp`.
+// No RTKLIB-EX value: RTKLIB-EX writes a block to a server client in one blocking
+// send with no limit; the rest-with-wait rule is KD-TC4 of the module documentation
+// of `crate::tcp`.
 const BLOCK: [u8; 10] = [0; 10];
 const TIMEOUT_10_S: Duration = Duration::from_secs(10);
 
@@ -599,8 +602,9 @@ fn send_block_all_taken_or_nothing_taken() {
     assert!(socket.writes.is_empty());
 }
 
-// Known difference KD-TC4 of the module documentation of `crate::tcp`: writing the
-// rest with a wait follows the rule of rtklib2; RTKLIB-EX does not write the rest.
+// Known difference KD-TC4 of the module documentation of `crate::tcp`: the rest goes
+// out with a wait of at most the timeout, then a timeout error; RTKLIB-EX waits in
+// its blocking send with no limit.
 #[test]
 fn send_block_part_taken_writes_the_rest_with_wait() {
     // 3 bytes taken, then the rest: writes [10, 7], waiting mode only inside.
@@ -617,7 +621,7 @@ fn send_block_part_taken_writes_the_rest_with_wait() {
 }
 
 // The slot loop of `TcpServerStream::write`. A client with a full socket stays and
-// nothing is closed for it: source RTKLIB-EX source, read. Known difference KD-TC4
+// nothing is closed for it (RTKLIB-EX source, read). Known difference KD-TC4
 // of the module documentation of `crate::tcp`: the client that took a part of the
 // block and then waits past the timeout is closed here; RTKLIB-EX waits for it.
 #[test]
