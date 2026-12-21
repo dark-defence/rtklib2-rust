@@ -42,6 +42,12 @@
 //!   `trkStat`, `cpMes` -0.5 and `cpStdev` (`src/rcv/ublox.c:456-457`); `convobs` passes
 //!   them on (`src/convrnx.c:1038-1098`); `outrnxobsb` writes them (`src/rinex.c:2559`,
 //!   `src/rinex.c:2565`, `src/rinex.c:2568`).
+//! * KD-O9: a value whose remainder by 1e9 lies from -1e9 to -999999999.9995 prints as
+//!   `-1000000000.000` in RTKLIB-EX: 15 columns, so its flag digits and every later field
+//!   of the line start one column late. rtklib2 prints `-999999999.999`, the most
+//!   negative F14.3 value (RINEX 3.05 section 6.7: values that overflow F14.3 are
+//!   clipped into the valid interval). The text reads back within 0.001 of the value;
+//!   the flags stay.
 //! * Time text: a second that prints as 60 goes to the next minute, in the epoch line, in
 //!   the time mark line and in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`; C
 //!   prints `60.0000000` (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
@@ -194,6 +200,10 @@ const FIELD_WIDTH: usize = 14;
 /// Value of this size or more is written modulo it. C: `fmod(obs,1e9)`,
 /// `src/rinex.c:2363`.
 const FIELD_MODULUS: f64 = 1e9;
+
+/// Most negative value of the field: 14 columns, 3 decimals (RINEX 3.05 section 6.7). A
+/// remainder below it is printed as it (KD-O9 of the module doc).
+const FIELD_MIN: f64 = -999_999_999.999;
 
 /// Bits of loss of lock indicator that writer prints. C: `LLI_SLIP|LLI_HALFC|LLI_BOCTRK`
 /// = 0x01, 0x02, 0x04 (`src/rtklib.h:528-530`), `src/rinex.c:2365`.
@@ -796,7 +806,7 @@ fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), 
 /// Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too): [`Error::UnsupportedVersion`].
 /// Type lists that do not fit version: [`Error::ObsTypes`]. Both write nothing.
 /// [`Error::TextWrite`]: sink failed; text before failure stays in `out`. Known
-/// differences: module doc (KD-O1 to KD-O8).
+/// differences: module doc (KD-O1 to KD-O9).
 ///
 /// Known difference K4: [`Time::to_calendar`] floors, C divides toward zero; differ only
 /// before 1970 (two time lines).
@@ -908,11 +918,21 @@ fn obs_index<'a>(
 
 /// One observation field: value, LLI digit, strength digit (always blank, KD-O5). C:
 /// `outrnxobsf`, `src/rinex.c:2357-2372`. `lli` is `None` for type that has no LLI (C
-/// passes -1).
+/// passes -1). A remainder below [`FIELD_MIN`] prints as [`FIELD_MIN`] (KD-O9 of the
+/// module doc); NaN stays NaN.
 fn write_field(out: &mut impl Write, value: Option<f64>, lli: Option<u8>) -> Result<(), Error> {
     match value.filter(|&value| value != 0.0) {
         None => write!(out, "{:FIELD_WIDTH$}", "")?,
-        Some(value) => write!(out, "{:FIELD_WIDTH$.3}", value % FIELD_MODULUS)?,
+        Some(value) => {
+            let remainder = value % FIELD_MODULUS;
+            // Explicit compare: NaN is not below the bound, so it stays NaN.
+            let printed = if remainder < FIELD_MIN {
+                FIELD_MIN
+            } else {
+                remainder
+            };
+            write!(out, "{printed:FIELD_WIDTH$.3}")?;
+        }
     }
     let digit = lli.map_or(0, |lli| lli & LLI_PRINTED);
     if digit == 0 {
@@ -1196,6 +1216,46 @@ mod tests {
             write_field(&mut text, Some(value), Some(0)).unwrap();
             assert_eq!(text, "           NaN  ");
         }
+    }
+
+    /// KD-O9: a remainder that rounds below the most negative F14.3 value prints as
+    /// that value, 14 columns. Source: RINEX 3.05 section 6.7 and Table A3 (F14.3, a
+    /// value that overflows the field is clipped into the valid interval); texts by
+    /// hand from the F14.3 format.
+    #[test]
+    fn value_below_field_edge_prints_as_edge() {
+        for value in [-999_999_999.9995, -999_999_999.9999, -1_999_999_999.9996] {
+            let mut text = String::new();
+            write_field(&mut text, Some(value), None).unwrap();
+            assert_eq!(text, "-999999999.999  ", "value {value}");
+        }
+    }
+
+    /// KD-O9: values next to the window keep their text.
+    #[test]
+    fn value_next_to_field_edge_keeps_text() {
+        let rows = [
+            (-999_999_999.9994, "-999999999.999"),
+            (-999_999_999.999, "-999999999.999"),
+            (-999_999_999.998, "-999999999.998"),
+            (-1e9, "        -0.000"),
+            (999_999_999.9996, "1000000000.000"),
+            (f64::NAN, "           NaN"),
+        ];
+        for (value, expected) in rows {
+            let mut text = String::new();
+            write_field(&mut text, Some(value), None).unwrap();
+            assert_eq!(text, format!("{expected}  "), "value {value}");
+        }
+    }
+
+    /// KD-O9: the loss of lock digit stays as given; the field has 16 columns.
+    #[test]
+    fn clipped_value_keeps_flag_digit() {
+        let mut text = String::new();
+        write_field(&mut text, Some(-999_999_999.9996), Some(1)).unwrap();
+        assert_eq!(text, "-999999999.9991 ");
+        assert_eq!(text.len(), 16);
     }
 
     /// Rule KD-TX1 (module doc): a mark at 05:59:59.99999996 prints as 06:00:00 with the

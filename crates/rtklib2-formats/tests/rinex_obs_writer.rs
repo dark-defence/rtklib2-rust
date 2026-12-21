@@ -1683,3 +1683,57 @@ fn write_then_read_version_2_gives_every_kind() {
     );
     assert_read_equals_input(&write_then_read(&h, &e), &e);
 }
+
+/// A carrier phase that lies 0.0004 below the most negative F14.3 value is written as
+/// that value (14 columns), so the flag digit and every later field stay in place. The
+/// reader gives back the phase within 1e-6 of -999999999.999, the flag 1 and the other
+/// values as written. Source: RINEX 3.05 section 6.7 and Table A3, RINEX 2.11 Table A2
+/// (F14.3, 14 columns); the read-back is the property.
+#[test]
+fn phase_below_field_edge_is_clipped_and_later_fields_stay() {
+    let cases: [(u16, [&str; 4], usize); 2] = [
+        (304, ["C1C", "L1C", "D1C", "S1C"], 3 + FIELD_TEXT_WIDTH),
+        (211, ["C1", "L1", "D1", "S1"], FIELD_TEXT_WIDTH),
+    ];
+    for (version, names, phase_at) in cases {
+        let types = if version == 304 {
+            types3(&[(System::Gps, &names)])
+        } else {
+            types2(&names)
+        };
+        let h = header(version, types);
+        let e = epoch(
+            FIRST,
+            vec![convbin::sat_obs(
+                System::Gps,
+                3,
+                vec![signal(
+                    Code::L1C,
+                    [21000000.123, -999_999_999.9996, -1234.567, 45.25],
+                    1,
+                )],
+            )],
+        );
+        let text = epoch_text(&h, &e);
+        let line = text
+            .lines()
+            .find(|line| line.contains("-999999999.999"))
+            .expect("a line with the phase");
+        assert_eq!(
+            &line[phase_at..phase_at + 14],
+            "-999999999.999",
+            "{version}"
+        );
+        let read = write_then_read(&h, &e);
+        let signal = &read.epochs[0].satellites[0].signals[0];
+        assert!(
+            (signal.phase.unwrap() + 999_999_999.999).abs() < 1e-6,
+            "{version}: phase {:?}",
+            signal.phase
+        );
+        assert_eq!(signal.lli, 1, "{version}");
+        assert_eq!(signal.pseudorange, Some(21000000.123), "{version}");
+        assert_eq!(signal.doppler, Some(-1234.567), "{version}");
+        assert_eq!(signal.snr, Some(45.25), "{version}");
+    }
+}
