@@ -18,8 +18,10 @@
 //! * KD-OT2: `-f` outside 1 to 7 gives [`Error::ObsTypes`]. C takes 0 as no frequency
 //!   and a value above 7 as 7.
 //! * KD-OT3: version 400 or above (RINEX 4) gives [`Error::UnsupportedVersion`]. C
-//!   checks the codes against its table of RINEX 4 codes; the RINEX writers of this
-//!   crate take only versions 2.10 to 2.12 and 3.00 to 3.05.
+//!   checks the codes against its table of RINEX 4 codes. C takes every version up to
+//!   2.99 as version 2 and 3.00 to 3.99 as version 3; the type selection here does the
+//!   same, but the RINEX writers of this crate take only versions 2.10 to 2.12 and 3.00
+//!   to 3.05.
 
 use alloc::collections::BTreeSet;
 
@@ -43,10 +45,10 @@ const FREQUENCY_OPTION_MAX: u8 = 7;
 const FREQUENCY_BITS: u8 = 6;
 
 /// Minimum length of a mask token: system letter, `L` and a two-character code
-/// (RTKLIB-EX rule).
+/// (RTKLIB-EX value).
 const MASK_TOKEN_MIN_LEN: usize = 4;
 
-/// Index of the byte of a mask token that must be `L` (RTKLIB-EX rule).
+/// Index of the byte of a mask token that must be `L` (RTKLIB-EX value).
 const MASK_TOKEN_L_INDEX: usize = 1;
 
 /// Version 3 table of the codes that each version has, one row per system in the order
@@ -313,7 +315,8 @@ fn sort_obstype(system: System, entries: &mut [(Code, ObsKinds)]) {
 /// The observation types of the header, for each system.
 ///
 /// * `version`: RINEX version number, 210 to 212 or 300 to 305 (C takes every number up
-///   to 299 as version 2).
+///   to 299 as version 2; known difference KD-OT3 of the module documentation: the
+///   writers take only these versions).
 /// * `seen`: for each system and code seen in the data, the kinds seen, one entry for
 ///   each pair, in the order that C collects them.
 /// * `systems`: systems of the file; other systems get no type.
@@ -629,7 +632,7 @@ mod tests {
         assert!(mask.allows(System::Gps, Code::L1C));
     }
 
-    /// Property (source 5, no C result): the order of the tokens does not change the
+    /// Property with no C result: the order of the tokens does not change the
     /// mask. Equal signals give equal masks, for `only` and for `remove`.
     #[test]
     fn mask_equality_ignores_token_order() {

@@ -1285,10 +1285,12 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_formats::convert::obstypes` (file
   `crates/rtklib2-formats/src/convert/obstypes.rs`).
-- C place: `src/convrnx.c`: function `setopt_obstype`, lines 415-421.
-- C does: For version 400 or above C checks the codes against table `ver4code`.
+- C place: `src/convrnx.c`: function `setopt_obstype`, lines 415-421, 422 and 438.
+- C does: For version 400 or above C checks the codes against table `ver4code`. C takes
+  every version up to 2.99 as version 2 and 3.00 to 3.99 as version 3.
 - rtklib2 does: A version 400 or above (RINEX 4) gives `Error::UnsupportedVersion`. The
-  writers take only versions 2.10 to 2.12 and 3.00 to 3.05.
+  type selection takes versions up to 2.99 as version 2 and 3.00 to 3.99 as version 3,
+  as C. The writers take only versions 2.10 to 2.12 and 3.00 to 3.05.
 - Effect: No RINEX 4 output.
 
 ### KD-CS4

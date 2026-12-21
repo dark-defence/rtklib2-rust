@@ -9,9 +9,9 @@
 //!   final GLONASS channels can shorten header and leave stale header bytes before
 //!   observations. This writer keeps one clean header and the full observation body.
 //! - KD-CW5: generic SBAS `Ephemeris` events from RTCM 1019 are skipped by navigation
-//!   writing and approximate-position storage. C initializes its SBAS record array NULL
-//!   with zero records, then dereferences it when it writes navigation records. This
-//!   source-read undefined C path has no output oracle. UBX SBAS-message decoding keeps
+//!   writing and approximate-position storage. C starts its SBAS record array empty
+//!   (a null pointer, zero records), then dereferences it when it writes navigation
+//!   records. This source-read undefined C path has no output oracle. UBX SBAS-message decoding keeps
 //!   its existing path.
 //! - KD-CW2. A write error of an output, also of the SBAS log, stops pass 2 with
 //!   [`crate::Error::Io`]. C ignores the write errors and goes on.
@@ -254,8 +254,9 @@ fn convert_epoch(
 }
 
 /// Writes the headers of the outputs. The headers have their final values from pass 1, so
-/// no header is written again at the end (C rewinds the file for that). A navigation
-/// header that the writer leaves out (`Ok(false)`) writes nothing.
+/// no header is written again at the end (C rewinds the file for that: known difference
+/// KD-C1 of the module documentation). A navigation header that the writer leaves out
+/// (`Ok(false)`) writes nothing.
 fn write_headers(
     scan: &ScanResult,
     observation: Option<&mut (dyn io::Write + '_)>,
