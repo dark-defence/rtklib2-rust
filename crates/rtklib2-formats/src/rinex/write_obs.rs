@@ -86,8 +86,8 @@ const RNX_SYS_GPS: usize = 0;
 /// Most satellites of epoch that writer takes.
 const MAXOBS: usize = 96;
 
-// Source of the constants down to `PHASE_SHIFT_VALUE_BLANK`: the RINEX standard (versions that
-// add a header line, formats of the type, slot, bias and phase shift lines).
+// Source of the constants down to `PHASE_SHIFT_VALUE_BLANK`: the RINEX standard (versions
+// that add a header line, formats of the type, slot, bias and phase shift lines).
 
 /// First version with `SYS / PHASE SHIFT`.
 const VERSION_PHASE_SHIFT: u16 = 301;
@@ -139,9 +139,9 @@ const PHASE_SHIFT_NONE: f64 = 0.0;
 /// RTKLIB-EX value: a position or delta of this size or more is written as 0.
 const COORDINATE_LIMIT: f64 = 1e8;
 
-// Source of the constants down to `FIELD_WIDTH`: the RINEX standard (formats of the epoch line,
-// the time mark line and the observation field), except the time system text, the time mark
-// limit and the time mark text (RTKLIB-EX values).
+// Source of the constants down to `FIELD_WIDTH`: the RINEX standard (formats of the epoch
+// line, the time mark line and the observation field), except the time system text, the
+// time mark limit and the time mark text (RTKLIB-EX values).
 
 /// System text of time lines.
 const TIME_SYSTEM: &str = "GPS";

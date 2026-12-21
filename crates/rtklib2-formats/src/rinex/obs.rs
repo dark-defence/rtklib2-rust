@@ -19,9 +19,9 @@ use std::cmp::Ordering;
 use std::io::BufRead;
 use std::path::Path;
 
-// Versions and file type letter down to `OBSERVATION_FILE_TYPE`: the RINEX standard (2.12 type
-// names, 3.02 BeiDou band names, file type `O`). The last version read and the tolerance are
-// RTKLIB-EX values.
+// Versions and file type letter down to `OBSERVATION_FILE_TYPE`: the RINEX standard (2.12
+// type names, 3.02 BeiDou band names, file type `O`). The last version read and the
+// tolerance are RTKLIB-EX values.
 
 /// First version with the RINEX 2.12 type names.
 const VERSION_2_12: f64 = 2.12;
@@ -232,8 +232,8 @@ pub struct RinexObs {
 /// [`RinexObs::skipped_records`]. This is the case for `C56` (the BeiDou numbers are 1 to
 /// 50), `C57` or `R28`. The next record is read as usual. A record of a system without a
 /// type list in the header stays and has no signal. NavIC records are kept: the choice
-/// of systems belongs to the user of the data, who makes it after the reader. A file that ends inside an epoch gives the epochs before it; the
-/// last, incomplete epoch is dropped.
+/// of systems belongs to the user of the data, who makes it after the reader. A file that ends inside an epoch gives the epochs before
+/// it; the last, incomplete epoch is dropped.
 ///
 /// A type that the reader does not know gives no error and moves no column: its values
 /// are not read and are counted in [`RinexObs::unread_values`].

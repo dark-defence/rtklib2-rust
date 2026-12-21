@@ -100,8 +100,9 @@ const TEXT_NAVIC: &str = "I: IRNSS";
 const TEXT_SBAS: &str = "S: SBAS Payload";
 const TEXT_MIXED: &str = "M: Mixed";
 
-// Source of the constants down to `NAV_EXPONENT_LETTER`: the RINEX standard (`D19.12` values,
-// `D12.4` ionosphere values, exponent letter `D`). The zero limit is an RTKLIB-EX value.
+// Source of the constants down to `NAV_EXPONENT_LETTER`: the RINEX standard (record values
+// of 12 digits, ionosphere values of 4 digits, exponent letter `D`). The zero limit is an
+// RTKLIB-EX value.
 
 /// Significant digits of a record value.
 const NAV_DIGITS: u8 = 12;
@@ -121,7 +122,8 @@ const WEEK_SECONDS: f64 = 604_800.0;
 /// Seconds of a day.
 const DAY_SECONDS: f64 = 86_400.0;
 
-// Source of the constants down to `QZSS_FIT_LIMIT`: RTKLIB-EX values, except `KILO` (km to m).
+// Source of the constants down to `QZSS_FIT_LIMIT`: RTKLIB-EX values, except `KILO` (km to
+// m).
 
 /// URA nominal values (m).
 const URA_NOMINAL: [f64; 16] = [
