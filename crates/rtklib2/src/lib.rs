@@ -5,6 +5,19 @@
 //! modules of `rtklib2-core` and `rtklib2-formats`, plus the whole `rtklib2-stream`
 //! crate as [`stream`].
 //!
+//! # Start here
+//!
+//! [`rinex::read_obs`] shows in-memory input. [`rtk`] demonstrates successful Single
+//! and Float solves from public constructors. [`ubx`] and [`rtcm3`] decode typed events.
+//! [`convert`] scans and writes repeatable input. [`stream::server`] demonstrates byte
+//! flow, drain and stop. The file-based examples below need caller-supplied files.
+//! This facade requires `std`. For `no_std` with `alloc`, use `rtklib2-core` directly
+//! with `--no-default-features --features libm`.
+//!
+//! Use this crate's root item list to browse every re-export. Rustdoc's generated
+//! All Items link inside [`stream`] may lack a nested page. Use the root list.
+//! For complete local links, build core, formats, stream, then facade documentation.
+//!
 //! # What it can do now
 //!
 //! - Read RINEX 2 and RINEX 3 observation and navigation files
@@ -158,6 +171,7 @@
 //! }
 //! ```
 
+#![doc(html_root_url = "https://docs.rs/rtklib2/0.1.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:

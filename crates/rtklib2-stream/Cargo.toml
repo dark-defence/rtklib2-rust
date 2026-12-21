@@ -24,3 +24,7 @@ serial2 = { version = "0.2.39", features = ["unix"] }
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+default-target = "x86_64-unknown-linux-gnu"
+targets = []

@@ -21,6 +21,16 @@
 //! [`rtcm3::Rtcm3Converter`] converts UBX or RTCM 3 byte blocks to ordered RTCM frames
 //! with caller-supplied GPST and ticks, without I/O.
 
+//! # Start here
+//!
+//! Read in-memory RINEX with [`rinex::read_obs`] and [`rinex::read_nav`]. Decode bytes
+//! with [`ubx`] or [`rtcm3`]. [`convert`] demonstrates a repeatable two-pass conversion
+//! to RINEX and reads the result back. [`pos`] writes solutions from `rtklib2-core`.
+//! Modules above form the public map. Each lists accepted formats, units and errors.
+//! This crate requires `std`. Byte codecs take slices. File helpers do I/O.
+//! For local cross-crate navigation, build core docs before this crate's docs.
+//!
+#![doc(html_root_url = "https://docs.rs/rtklib2-formats/0.1.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:

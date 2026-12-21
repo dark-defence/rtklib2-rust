@@ -41,6 +41,16 @@
 //! for this target. Nothing runs there: "builds for" does not say that the code
 //! runs on a device or that the results are right there.
 
+//! # Start here
+//!
+//! Use [`time`] and [`coord`] for time scales and coordinate values, [`sat`], [`signal`]
+//! and [`obs`] for measurements, then [`ephemeris::Navigation`] for broadcast records.
+//! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
+//! [`atmos`] supplies atmosphere models. [`geometry`] gives range, look angles and DOP.
+//! [`consts`] defines physical constants. [`Error`] describes failed inputs and solves.
+//! Values retain their source frame and epoch. Caller must supply compatible data.
+//!
+#![doc(html_root_url = "https://docs.rs/rtklib2-core/0.1.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
