@@ -2,10 +2,7 @@
 
 //! The estimated troposphere and ionosphere of the RTK engine: the time update of their
 //! states, the delay of a satellite with the coefficients of the states, and the terms of the
-//! double differences. C: `udtrop` (`src/rtkpos.c:601-628`), `prectrop` (`1158-1181`), the
-//! troposphere terms of `ddres` (`1245-1248` and `1304-1312`), `udion` (`571-599`), the
-//! mapping function `ionmapf` and the ionosphere terms of `ddres` (`1241-1244` and
-//! `1294-1303`).
+//! double differences.
 //!
 //! The ionosphere has one state for each satellite, the vertical delay at the frequency L1,
 //! as the double differences see it: a difference between rover and base
@@ -15,8 +12,8 @@
 //!
 //! The states of a receiver are the zenith wet delay (key index 0) and, with
 //! [`RtkTroposphere::EstimateGradient`], the north and east gradients (1 and 2). With
-//! [`RtkTroposphere::Estimate`] there are no gradient states, as C has `NT` 2 then
-//! (`src/rtkpos.c:82`); the value of a gradient that is not held is 0.0, as in C.
+//! [`RtkTroposphere::Estimate`] there are no gradient states; the value of a gradient that
+//! is not held is 0.0.
 
 use super::residuals::{BASELINE_UNIT, DoubleDifferenceInput};
 use super::slip::state_frequencies;
@@ -30,54 +27,49 @@ use crate::sat::Satellite;
 use crate::time::Time;
 use alloc::vec::Vec;
 
-/// Initial zenith wet delay (m). C: `INIT_ZWD`, `src/rtkpos.c:71`.
+/// Initial zenith wet delay (m).
 const INIT_ZWD: f64 = 0.15;
-/// Initial variance of a gradient (no unit: the gradients have none, `src/rtkpos.c:1170-1174`;
-/// the C comment says m^2). C: `VAR_GRA`, `SQR(0.001)`, `src/rtkpos.c:70`.
+/// Initial variance of a gradient (no unit: the gradients have none).
 const VAR_GRA: f64 = 0.001 * 0.001;
-/// Initial value of a gradient. C: `initx(rtk,1E-6,VAR_GRA,++j)`, `src/rtkpos.c:615`.
+/// Initial value of a gradient.
 const INITIAL_GRADIENT: f64 = 1E-6;
-/// Factor of the process noise of a gradient to that of the zenith wet delay. C: `0.3` in
-/// `SQR(rtk->opt.prn[2]*0.3)`, `src/rtkpos.c:623`.
+/// Factor of the process noise of a gradient to that of the zenith wet delay.
 const GRADIENT_NOISE_FACTOR: f64 = 0.3;
-/// An ionosphere state is reset when the outage counters are above this value. C:
-/// `GAP_RESION`, `src/rtkpos.c:73`.
+/// An ionosphere state is reset when the outage counters are above this value.
 const GAP_RESION: u32 = 120;
-/// Initial value of an ionosphere state (m). C: `initx(rtk,1E-6,...)`, `src/rtkpos.c:590`.
+/// Initial value of an ionosphere state (m).
 const INITIAL_IONOSPHERE: f64 = 1E-6;
-/// The number of receivers whose mapping factors are averaged. C: the `/2.0` of
-/// `src/rtkpos.c:1243`.
+/// The number of receivers whose mapping factors are averaged.
 const MAPPING_MEAN_COUNT: f64 = 2.0;
 /// The key indices of the two gradients (north, east) of a receiver.
 const GRADIENT_INDICES: [usize; 2] = [1, 2];
-/// The receivers in the C order: rover, base (`i=0,1`, `src/rtkpos.c:608`).
+/// The receivers in the order rover, base.
 const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 
-/// The time update of the ionosphere states. C: `udion`, `src/rtkpos.c:571-599` (called from
-/// `udstate`, 943-945). `tt` is the time since the last epoch (s), `baseline` the baseline
-/// length (m) and `satellites` the common satellites.
+/// The time update of the ionosphere states. `tt` is the time since the last epoch (s),
+/// `baseline` the baseline length (m) and `satellites` the common satellites.
 ///
 /// First, a held state whose satellite has the outage counter above 120 on slot 0 and, with 2
-/// or more state frequencies, on slot 1 too gets the value 0.0 and keeps its variance
-/// (579-584). Known difference KD-RK14 of the module documentation of `rtklib2_core::rtk`: C
+/// or more state frequencies, on slot 1 too gets the value 0.0 and keeps its variance.
+/// Known difference KD-RK14 of the module documentation of `rtklib2_core::rtk`: C
 /// reads both counters also with 1 frequency, where the second stays 0, so it never resets.
 /// Then for each common satellite: a state with the value 0.0 is started with 1E-6 and the
-/// variance `(std*bl/1E4)^2` (588-590), else the process noise `(prn*bl/1E4*cos(el))^2*|tt|`
-/// is added to its variance (592-596). Known difference KD-RK15 of the module documentation
+/// variance `(std*bl/1E4)^2`, else the process noise `(prn*bl/1E4*cos(el))^2*|tt|`
+/// is added to its variance. Known difference KD-RK15 of the module documentation
 /// of `rtklib2_core::rtk`: with a baseline length of 0.0 no state is started. `el` is the
-/// elevation of the single point position of the satellite (the rover one, as in C: the base
+/// elevation of the single point position of the satellite (the rover one: the base
 /// elevation differs by at most about the baseline length over the earth radius plus the
 /// baseline length over the satellite range, 6.9e-4 rad at 3.3 km, which changes the factor
-/// by less than 2e-4 of its value at 15 degrees), 0.0 when it has none (594).
+/// by less than 2e-4 of its value at 15 degrees), 0.0 when it has none.
 ///
-/// A state value of exactly 0.0 is the mark of a state that is not held, as in C (the filter
-/// leaves out such a state, `src/rtkcmn.c:1486`); a filter result of exactly 0.0 does not
+/// A state value of exactly 0.0 is the mark of a state that is not held (the filter
+/// leaves out such a state); a filter result of exactly 0.0 does not
 /// occur on real data, and the state then starts again, a defined result. The loop is over the
-/// held states, not over all satellites as in C (579-584), with the same result: a satellite
-/// without a state is skipped by C too, as its value is 0.0 (581); and each held state has a
+/// held states, not over all satellites as in RTKLIB-EX, with the same result: a satellite
+/// without a state is skipped there too, as its value is 0.0; and each held state has a
 /// track, as a state starts only for a common satellite, whose track exists from that call on
 /// (`single_point` makes it before the time update when it is missing, or `update_biases`
-/// after it when the single point step is skipped, C 2373) and is never removed.
+/// after it when the single point step is skipped) and is never removed.
 pub(super) fn update_ionosphere(
     states: &mut States,
     tracks: &Tracks,
@@ -101,7 +93,7 @@ pub(super) fn update_ionosphere(
             .get(satellite)
             .is_some_and(|t| t.outage[0] > GAP_RESION && (!both_slots || t.outage[1] > GAP_RESION));
         if states.value(key) != 0.0 && long_outage {
-            states.set_zero(key); // 583
+            states.set_zero(key);
         }
     }
     for &satellite in satellites {
@@ -110,40 +102,35 @@ pub(super) fn update_ionosphere(
             if baseline == 0.0 {
                 continue; // KD-RK15
             }
-            // 590: SQR(std[1]*bl/1E4)
             let std = options.ionosphere_std * baseline / BASELINE_UNIT;
             states.init(key, INITIAL_IONOSPHERE, std * std);
         } else {
             let el = tracks
                 .get(satellite)
                 .and_then(|t| t.azel)
-                .map_or(0.0, |azel| azel[1]); // 594
-            // 596: SQR(prn[1]*bl/1E4*fact)*fabs(tt), `fact=cos(el)`
+                .map_or(0.0, |azel| azel[1]);
             let noise = options.ionosphere_noise * baseline / BASELINE_UNIT * math::cos(el);
             states.add_variance(key, (noise * noise) * tt.abs());
         }
     }
 }
 
-/// The delay of one satellite at one receiver and the coefficients of the states. C: the
-/// return value and `dtdx` of `prectrop`.
+/// The delay of one satellite at one receiver and the coefficients of the states.
 type Delay = (f64, [f64; 3]);
 
-/// The time update of the troposphere states of both receivers. C: `udtrop`,
-/// `src/rtkpos.c:601-628` (called from `udstate`, 947-949). `tt` is the time since the last
+/// The time update of the troposphere states of both receivers. `tt` is the time since the last
 /// epoch (s).
 ///
-/// A zenith wet delay with the value 0.0 (not held, or set to 0.0) is started (611-612), with
-/// the two gradients when they are estimated (614-616). Otherwise the process noise is added
-/// to its variance (619) and, with [`RtkTroposphere::EstimateGradient`], to the variance of
-/// each gradient (621-625), even when the gradient is not held.
+/// A zenith wet delay with the value 0.0 (not held, or set to 0.0) is started, with
+/// the two gradients when they are estimated. Otherwise the process noise is added
+/// to its variance and, with [`RtkTroposphere::EstimateGradient`], to the variance of
+/// each gradient, even when the gradient is not held.
 pub(super) fn update_troposphere(states: &mut States, tt: f64, options: &RtkOptions) {
     let gradients = options.troposphere == RtkTroposphere::EstimateGradient;
     let prn = options.troposphere_noise;
     for receiver in RECEIVERS {
         let zenith = StateKey::Troposphere(receiver, 0);
         if states.value(zenith) == 0.0 {
-            // 611-612: SQR(std[2])
             states.init(
                 zenith,
                 INIT_ZWD,
@@ -155,15 +142,13 @@ pub(super) fn update_troposphere(states: &mut States, tt: f64, options: &RtkOpti
                         StateKey::Troposphere(receiver, k),
                         INITIAL_GRADIENT,
                         VAR_GRA,
-                    ); // 615
+                    );
                 }
             }
         } else {
-            // 619: SQR(prn[2])*fabs(tt)
             states.add_variance(zenith, (prn * prn) * tt.abs());
             if gradients {
                 for k in GRADIENT_INDICES {
-                    // 623: SQR(prn[2]*0.3)*fabs(tt)
                     let noise = prn * GRADIENT_NOISE_FACTOR;
                     states.add_variance(
                         StateKey::Troposphere(receiver, k),
@@ -176,13 +161,13 @@ pub(super) fn update_troposphere(states: &mut States, tt: f64, options: &RtkOpti
 }
 
 /// The wet troposphere delay of a satellite at a receiver and the coefficients of the
-/// states of the receiver. C: `prectrop`, `src/rtkpos.c:1158-1181`.
+/// states of the receiver.
 ///
 /// `geodetic` is the receiver position (lat, lon, height), `azel` the azimuth and elevation
-/// of the satellite (rad). The delay is the wet mapping function times the zenith wet delay
-/// (1180); with [`RtkTroposphere::EstimateGradient`] and an elevation above 0 the mapping
-/// gets the gradient terms (1168-1176). The coefficients are `[d/d zenith, d/d north, d/d
-/// east]` (1175-1179). A state that is not held has the value 0.0.
+/// of the satellite (rad). The delay is the wet mapping function times the zenith wet delay;
+/// with [`RtkTroposphere::EstimateGradient`] and an elevation above 0 the mapping
+/// gets the gradient terms. The coefficients are `[d/d zenith, d/d north, d/d
+/// east]`. A state that is not held has the value 0.0.
 pub(super) fn troposphere_delay(
     time: Time,
     geodetic: &Geodetic,
@@ -191,39 +176,38 @@ pub(super) fn troposphere_delay(
     options: &RtkOptions,
     states: &States,
 ) -> Delay {
-    // 1166: the wet mapping function
+    // the wet mapping function
     let (_, mut m_w) = niell_mapping(time, geodetic, azel[1]);
     let value = |k: usize| states.value(StateKey::Troposphere(receiver, k));
     let mut dtdx = [0.0; 3];
     if options.troposphere == RtkTroposphere::EstimateGradient && azel[1] > 0.0 {
-        // 1171-1176, C order of the operations
+        // the order of the operations keeps the results equal to RTKLIB-EX
         let cotz = 1.0 / math::tan(azel[1]);
         let grad_n = m_w * cotz * math::cos(azel[0]);
         let grad_e = m_w * cotz * math::sin(azel[0]);
         m_w += grad_n * value(1) + grad_e * value(2);
         dtdx[1] = grad_n * value(0);
         dtdx[2] = grad_e * value(0);
-    } // else 1178: the gradient coefficients are 0.0
-    dtdx[0] = m_w; // 1179
-    (m_w * value(0), dtdx) // 1180
+    } // else the gradient coefficients stay 0.0
+    dtdx[0] = m_w;
+    (m_w * value(0), dtdx)
 }
 
-/// The delays of one common satellite at the rover and at the base (C `tropu[i]`,
-/// `dtdxu+i*3`, `tropr[i]`, `dtdxr+i*3`).
+/// The delays of one common satellite at the rover and at the base.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TroposphereFactors {
     rover: Delay,
     base: Delay,
 }
 
-/// The factors of every common satellite (pair) of a call of `double_differences`. C:
-/// `ddres`, `src/rtkpos.c:1245-1248`. `(rover_geodetic, base_geodetic)` are the two positions
-/// that `double_differences` makes once per call (1229): the rover position is the one of the
-/// states of the pass. The time is the solution time (`rtk->sol.time`). A record without look
-/// angles has the azimuth and elevation 0.0 (the C array `azel` starts with zeros).
+/// The factors of every common satellite (pair) of a call of `double_differences`.
+/// `(rover_geodetic, base_geodetic)` are the two positions
+/// that `double_differences` makes once per call: the rover position is the one of the
+/// states of the pass. The time is the solution time. A record without look
+/// angles has the azimuth and elevation 0.0.
 ///
-/// The list is empty with [`RtkTroposphere::Model`]: C makes the factors only with an
-/// estimated troposphere (1245).
+/// The list is empty with [`RtkTroposphere::Model`]: the factors are made only with an
+/// estimated troposphere.
 pub(super) fn troposphere_factors(
     input: &DoubleDifferenceInput,
     (rover_geodetic, base_geodetic): (&Geodetic, &Geodetic),
@@ -238,7 +222,6 @@ pub(super) fn troposphere_factors(
         .pairs
         .iter()
         .map(|&(iu, ir)| TroposphereFactors {
-            // 1246
             rover: troposphere_delay(
                 input.time,
                 rover_geodetic,
@@ -247,7 +230,6 @@ pub(super) fn troposphere_factors(
                 input.options,
                 input.states,
             ),
-            // 1247
             base: troposphere_delay(
                 input.time,
                 base_geodetic,
@@ -261,14 +243,12 @@ pub(super) fn troposphere_factors(
 }
 
 /// The ionosphere mapping factor `im` of every common satellite (pair) of a call of
-/// `double_differences`: the mean of the factors at the rover and at the base. C: `ddres`,
-/// `src/rtkpos.c:1241-1244`. `(rover_geodetic, base_geodetic)` are the two positions that
-/// `double_differences` makes once per call (1229): the rover position is the one of the
-/// states of the pass. A record without look angles has the elevation 0.0 (the C array
-/// `azel` starts with zeros).
+/// `double_differences`: the mean of the factors at the rover and at the base.
+/// `(rover_geodetic, base_geodetic)` are the two positions that
+/// `double_differences` makes once per call: the rover position is the one of the
+/// states of the pass. A record without look angles has the elevation 0.0.
 ///
-/// The list is empty unless the ionosphere is estimated: C makes the factors only then
-/// (1242).
+/// The list is empty unless the ionosphere is estimated: the factors are made only then.
 pub(super) fn ionosphere_factors(
     input: &DoubleDifferenceInput,
     (rover_geodetic, base_geodetic): (&Geodetic, &Geodetic),
@@ -289,16 +269,16 @@ pub(super) fn ionosphere_factors(
                 base_geodetic,
                 elevation(input.base.get(ir).and_then(|zd| zd.look)),
             );
-            (rover + base) / MAPPING_MEAN_COUNT // 1243
+            (rover + base) / MAPPING_MEAN_COUNT
         })
         .collect()
 }
 
-/// The ionosphere terms of one double difference of the satellites `i` and `j`. C: `ddres`,
-/// `src/rtkpos.c:1294-1303`. `im` are the mapping factors and `freq` the frequencies of the
-/// rover slot of the row. The sign is -1.0 for a code row and 1.0 for a phase row (1296,
-/// 1297). The residual `v` is reduced by the double difference of the delays (1298); the row
-/// `h` gets the coefficients of the two ionosphere states (1300, 1301).
+/// The ionosphere terms of one double difference of the satellites `i` and `j`. `im` are the
+/// mapping factors and `freq` the frequencies of the
+/// rover slot of the row. The sign is -1.0 for a code row and 1.0 for a phase row.
+/// The residual `v` is reduced by the double difference of the delays; the row
+/// `h` gets the coefficients of the two ionosphere states.
 pub(super) fn add_ionosphere_terms(
     (v, h): (&mut f64, &mut Vec<(StateKey, f64)>),
     states: &States,
@@ -308,26 +288,24 @@ pub(super) fn add_ionosphere_terms(
     code: bool,
 ) {
     let sign = if code { -1.0 } else { 1.0 };
-    let didx_i = sign * im_i * ((FREQL1 / freq_i) * (FREQL1 / freq_i)); // 1296
-    let didx_j = sign * im_j * ((FREQL1 / freq_j) * (FREQL1 / freq_j)); // 1297
+    let didx_i = sign * im_i * ((FREQL1 / freq_i) * (FREQL1 / freq_i));
+    let didx_j = sign * im_j * ((FREQL1 / freq_j) * (FREQL1 / freq_j));
     *v -= didx_i * states.value(StateKey::Ionosphere(sat_i))
-        - didx_j * states.value(StateKey::Ionosphere(sat_j)); // 1298
-    h.push((StateKey::Ionosphere(sat_i), didx_i)); // 1300
-    h.push((StateKey::Ionosphere(sat_j), -didx_j)); // 1301
+        - didx_j * states.value(StateKey::Ionosphere(sat_j));
+    h.push((StateKey::Ionosphere(sat_i), didx_i));
+    h.push((StateKey::Ionosphere(sat_j), -didx_j));
 }
 
-/// The troposphere terms of one double difference of the satellites `i` and `j`. C: `ddres`,
-/// `src/rtkpos.c:1304-1312`. The residual `v` is reduced by the double difference of the
-/// delays (1306); the row `h` gets the coefficients of the zenith wet delay and, with
-/// gradients, of the two gradients, rover then base (1307-1311).
+/// The troposphere terms of one double difference of the satellites `i` and `j`. The
+/// residual `v` is reduced by the double difference of the
+/// delays; the row `h` gets the coefficients of the zenith wet delay and, with
+/// gradients, of the two gradients, rover then base.
 pub(super) fn add_troposphere_terms(
     (v, h): (&mut f64, &mut Vec<(StateKey, f64)>),
     options: &RtkOptions,
     (i, j): (&TroposphereFactors, &TroposphereFactors),
 ) {
-    // 1306
     *v -= (i.rover.0 - j.rover.0) - (i.base.0 - j.base.0);
-    // 1307: k < (tropopt<ESTG?1:3)
     let count = if options.troposphere == RtkTroposphere::EstimateGradient {
         GRADIENT_INDICES.len() + 1
     } else {
@@ -335,11 +313,11 @@ pub(super) fn add_troposphere_terms(
     };
     let rover = i.rover.1.iter().zip(&j.rover.1).take(count).enumerate();
     for (k, (di, dj)) in rover {
-        h.push((StateKey::Troposphere(Receiver::Rover, k), di - dj)); // 1309
+        h.push((StateKey::Troposphere(Receiver::Rover, k), di - dj));
     }
     let base = i.base.1.iter().zip(&j.base.1).take(count).enumerate();
     for (k, (di, dj)) in base {
-        h.push((StateKey::Troposphere(Receiver::Base, k), -(di - dj))); // 1310
+        h.push((StateKey::Troposphere(Receiver::Base, k), -(di - dj)));
     }
 }
 
@@ -349,10 +327,10 @@ pub(super) mod tests {
     use crate::sat::System;
     use core::f64::consts::PI;
 
-    // Expected values are worked out from the C lines of `src/rtkpos.c` at the reference
-    // commit (named at each test), in the C order of the operations, with exact binary
-    // numbers for the inputs. The wet mapping function is `atmos::niell_mapping` (checked
-    // against `test/utest/t_atmos.c`).
+    // Expected values are worked out from the formulas of RTKLIB-EX (source read), in the
+    // same order of the operations, with exact binary numbers for the inputs. The wet mapping
+    // function is `atmos::niell_mapping` (checked against the RTKLIB-EX unit test file
+    // `t_atmos.c`).
 
     fn options(troposphere: RtkTroposphere) -> RtkOptions {
         RtkOptions {
@@ -373,8 +351,9 @@ pub(super) mod tests {
         StateKey::Troposphere(receiver, k)
     }
 
-    /// C 608-612: the first call with `Estimate` starts the zenith wet delay of both
-    /// receivers with 0.15 and `SQR(std[2])` (0.3 is the default `std[2]`), and no gradient.
+    /// The first call with `Estimate` starts the zenith wet delay of both
+    /// receivers with 0.15 and the square of the start deviation (0.3 is the default), and
+    /// no gradient.
     #[test]
     fn udtrop_starts_the_zenith_wet_delay_of_both_receivers() {
         let mut states = States::new();
@@ -390,8 +369,8 @@ pub(super) mod tests {
         assert_eq!(states.keys().len(), 2);
     }
 
-    /// C 614-616: only `EstimateGradient` starts the two gradients, with 1E-6 and
-    /// `SQR(0.001)`; `initx` clears the covariance, so it is 0.0.
+    /// Only `EstimateGradient` starts the two gradients, with 1E-6 and
+    /// 0.001 squared; the start clears the covariance, so it is 0.0.
     #[test]
     fn udtrop_starts_the_gradients_only_with_estimate_gradient() {
         let mut states = States::new();
@@ -413,9 +392,10 @@ pub(super) mod tests {
         assert_eq!(states.keys().len(), 6);
     }
 
-    /// C 619-625: the second call adds the noise with `fabs(tt)`: `SQR(prn[2])*fabs(tt)` to
-    /// the zenith wet delay and `SQR(prn[2]*0.3)*fabs(tt)` to each gradient (`prn[2]` is
-    /// 1e-4 by default); the values stay. With `Estimate` no gradient gets a variance.
+    /// The second call adds the noise with the absolute time difference: the square of the
+    /// noise of the zenith wet delay times `|tt|` to the zenith wet delay and the square of
+    /// 0.3 times that noise times `|tt|` to each gradient (the noise is 1e-4 by default); the
+    /// values stay. With `Estimate` no gradient gets a variance.
     #[test]
     fn udtrop_adds_the_noise_with_the_absolute_time_difference() {
         let mut states = States::new();
@@ -450,7 +430,7 @@ pub(super) mod tests {
         }
     }
 
-    /// C 621-625: C adds the gradient noise to the diagonal of a gradient that is not
+    /// The gradient noise is added to the diagonal of a gradient that is not
     /// held; the store keeps that variance.
     #[test]
     fn udtrop_adds_the_gradient_noise_also_when_a_gradient_is_not_held() {
@@ -478,7 +458,7 @@ pub(super) mod tests {
         }
     }
 
-    /// C 611-612: a zenith wet delay with the value 0.0 (here made with `init` and then
+    /// A zenith wet delay with the value 0.0 (here made with `init` and then
     /// `set_zero`, which keeps the variance) is started again.
     #[test]
     fn udtrop_starts_a_zenith_wet_delay_with_the_value_zero_again() {
@@ -497,9 +477,10 @@ pub(super) mod tests {
         }
     }
 
-    /// The C lines 1166-1180 (`prectrop`) worked out in C order, from the wet mapping of
-    /// `niell_mapping`: the delay and `dtdx` with or without the gradient terms. It is the one
-    /// owner of this rule in the test code and does not call `troposphere_delay`.
+    /// The wet delay and `dtdx` of a satellite worked out in the order of the operations of
+    /// RTKLIB-EX, from the wet mapping of `niell_mapping`: with or without the gradient terms.
+    /// It is the one owner of this rule in the test code and does not call
+    /// `troposphere_delay`.
     pub(crate) fn c_prectrop(
         time: Time,
         geodetic: &Geodetic,
@@ -507,19 +488,18 @@ pub(super) mod tests {
         x: [f64; 3],
         gradients: bool,
     ) -> Delay {
-        let (_, mut m_w) = niell_mapping(time, geodetic, el); // 1166
+        let (_, mut m_w) = niell_mapping(time, geodetic, el);
         let mut dtdx = [0.0; 3];
         if gradients && el > 0.0 {
-            // 1168
-            let cotz = 1.0 / math::tan(el); // 1171
-            let grad_n = m_w * cotz * math::cos(az); // 1172
-            let grad_e = m_w * cotz * math::sin(az); // 1173
-            m_w += grad_n * x[1] + grad_e * x[2]; // 1174
-            dtdx[1] = grad_n * x[0]; // 1175
-            dtdx[2] = grad_e * x[0]; // 1176
-        } // else 1178: dtdx[1] and dtdx[2] stay 0.0
-        dtdx[0] = m_w; // 1179
-        (m_w * x[0], dtdx) // 1180
+            let cotz = 1.0 / math::tan(el);
+            let grad_n = m_w * cotz * math::cos(az);
+            let grad_e = m_w * cotz * math::sin(az);
+            m_w += grad_n * x[1] + grad_e * x[2];
+            dtdx[1] = grad_n * x[0];
+            dtdx[2] = grad_e * x[0];
+        } // else dtdx[1] and dtdx[2] stay 0.0
+        dtdx[0] = m_w;
+        (m_w * x[0], dtdx)
     }
 
     fn with_zenith(x0: f64, gradients: Option<(f64, f64)>) -> States {
@@ -532,7 +512,7 @@ pub(super) mod tests {
         states
     }
 
-    /// C 1166 and 1178-1180: without gradients the delay is `m_w*x[i]`, the coefficients are
+    /// Without gradients the delay is `m_w*x[i]`, the coefficients are
     /// `m_w, 0, 0`. A gradient state in the store is not read.
     #[test]
     fn prectrop_without_gradients_has_no_gradient_coefficients() {
@@ -550,9 +530,10 @@ pub(super) mod tests {
         assert_eq!(dtdx, [m_w, 0.0, 0.0]);
     }
 
-    /// C 1166-1180 in C order (the helper `c_prectrop`): `cotz=1.0/tan(el)`,
-    /// `grad_n=m_w*cotz*cos(az)`, `grad_e=m_w*cotz*sin(az)`, `m_w+=grad_n*x[i+1]+grad_e*x[i+2]`,
-    /// `dtdx[1]=grad_n*x[i]`, `dtdx[2]=grad_e*x[i]`, `dtdx[0]=m_w`, result `m_w*x[i]`.
+    /// With gradients the mapping is `m_w` plus the gradient terms `m_w*cot(el)*cos(az)` and
+    /// `m_w*cot(el)*sin(az)` times the north and east gradients; the coefficients are that
+    /// mapping and the two gradient terms times the zenith delay; the delay is the mapping
+    /// times the zenith delay.
     #[test]
     fn prectrop_with_gradients_adds_the_gradient_terms() {
         let (az, el) = (1.25, 0.75);
@@ -576,8 +557,8 @@ pub(super) mod tests {
         assert!(dtdx[1] != 0.0 && dtdx[2] != 0.0);
     }
 
-    /// C 1168 and `nmf` (`src/rtkcmn.c:3836-3839`): at and below the horizon the wet
-    /// mapping is 0.0, and the gradient terms are not made (the elevation is not above 0).
+    /// At and below the horizon the wet mapping is 0.0, and the gradient terms are not made
+    /// (the elevation is not above 0).
     #[test]
     fn prectrop_is_zero_at_and_below_the_horizon() {
         let states = with_zenith(0.125, Some((0.0625, -0.03125)));
@@ -595,7 +576,7 @@ pub(super) mod tests {
         }
     }
 
-    /// `tropmapf` (`src/rtkcmn.c:3881-3884`): above 20000 m the wet mapping is 0.0.
+    /// Above 20000 m the wet mapping is 0.0.
     #[test]
     fn prectrop_is_zero_above_the_height_limit() {
         let states = with_zenith(0.125, Some((0.0625, -0.03125)));
@@ -618,9 +599,9 @@ pub(super) mod tests {
     /// The baseline of the tests (m): 0.03 * 2.5e4 / 1E4 is the start standard deviation.
     const BASELINE: f64 = 2.5e4;
 
-    /// The start variance of an ionosphere state worked out from the C line 590,
-    /// `initx(rtk,1E-6,SQR(rtk->opt.std[1]*bl/1E4),j)`: the one owner of this rule in the test
-    /// code. It does not call `update_ionosphere`.
+    /// The start variance of an ionosphere state: the start value 1E-6 with the square of
+    /// `std*bl/1E4`. It is the one owner of this rule in the test code. It does not call
+    /// `update_ionosphere`.
     pub(crate) fn c_start_variance(std: f64, bl: f64) -> f64 {
         (std * bl / 1E4) * (std * bl / 1E4)
     }
@@ -633,8 +614,8 @@ pub(super) mod tests {
         StateKey::Ionosphere(satellite)
     }
 
-    /// C 585-590: two common satellites without a state start with 1E-6 and
-    /// `SQR(std[1]*bl/1E4)` (`std[1]` is 0.03 by default); a held satellite that is not
+    /// Two common satellites without a state start with 1E-6 and
+    /// the square of `std*bl/1E4` (`std` is 0.03 by default); a held satellite that is not
     /// in the list keeps its value and variance (no noise).
     #[test]
     fn udion_starts_the_state_of_each_common_satellite() {
@@ -659,7 +640,7 @@ pub(super) mod tests {
         assert_eq!(states.variance(ion(g(9))), 0.25);
     }
 
-    /// C 592-596: a held state gets `SQR(prn[1]*bl/1E4*cos(el))*fabs(tt)` (`prn[1]` is 1e-3
+    /// A held state gets the square of `prn*bl/1E4*cos(el)` times `|tt|` (`prn` is 1e-3
     /// by default) with `el` of the single point position of the satellite, 0.0 without one;
     /// the values stay.
     #[test]
@@ -687,7 +668,7 @@ pub(super) mod tests {
         assert_eq!(states.variance(ion(g(2))), 0.25 + (n2 * n2) * 30.0);
     }
 
-    /// C 579-584 and 590: with 2 frequencies (the default) a held state is set to 0.0 (the
+    /// With 2 frequencies (the default) a held state is set to 0.0 (the
     /// variance stays) only when both outage counters are above 120; with the satellite
     /// common it starts again in the same call.
     #[test]
@@ -727,8 +708,8 @@ pub(super) mod tests {
     }
 
     /// With 1 frequency only the counter of slot 0 decides (KD-RK14): a held state with the
-    /// counter above 120 on slot 0 and 0 on slot 1 starts again (C 590: 1E-6 and the start
-    /// variance); with 120 on slot 0 it stays. C would keep the state of 0.5.
+    /// counter above 120 on slot 0 and 0 on slot 1 starts again (1E-6 and the start
+    /// variance); with 120 on slot 0 it stays. RTKLIB-EX would keep the state of 0.5.
     #[test]
     fn udion_with_one_frequency_resets_after_the_outage_of_slot_0() {
         let one = RtkOptions {
@@ -752,7 +733,7 @@ pub(super) mod tests {
     }
 
     /// With a baseline length of 0.0 no state starts (KD-RK15); the next call with a length
-    /// above 0 starts it with 1E-6 and `SQR(std[1]*bl/1E4)` (C 590): here 0.03 with 1e4 m.
+    /// above 0 starts it with 1E-6 and the square of `std*bl/1E4`: here 0.03 with 1e4 m.
     #[test]
     fn udion_with_a_baseline_of_length_zero_starts_no_state() {
         let mut states = States::new();
@@ -767,7 +748,7 @@ pub(super) mod tests {
     }
 
     /// Only the length decides (KD-RK15): with the start deviation 0.0 and a length above 0
-    /// the state starts, as C 590 does, with 1E-6 and the variance 0.0.
+    /// the state starts, as above, with 1E-6 and the variance 0.0.
     #[test]
     fn udion_with_a_start_deviation_of_zero_still_starts_the_state() {
         let options = RtkOptions {
