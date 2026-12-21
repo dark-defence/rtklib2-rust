@@ -4,11 +4,11 @@
 //!
 //! RTKLIB-EX holds fixed arrays per frequency slot. Here a satellite has a list of
 //! signals, each with its code, and a value that is not in the file is `None`, not
-//! `0.0`. A reader keeps every
-//! signal. [`CodeSelection`] chooses exact retained decoder slots or RINEX header
-//! codes for positioning. [`SatObs::source_signal`] exposes any actual decoder slot,
-//! including extra slots. [`SatObs::best_pseudorange`] and an epoch selection of `None`
-//! choose best available values per satellite and frequency index.
+//! `0.0`. A reader keeps every signal. [`CodeSelection`] chooses exact retained decoder
+//! slots or RINEX header codes for positioning. [`SatObs::source_signal`] exposes any
+//! actual decoder slot, including extra slots. [`SatObs::best_pseudorange`] and an
+//! epoch selection of `None` choose best available values per satellite and frequency
+//! index.
 
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
@@ -151,7 +151,8 @@ pub struct ObsEpoch {
     /// decoders emit `Some(CodeSelection::decoder_slots())`: exact retained primary
     /// records, with no fallback for missing fields. RINEX versions above 2.11 emit
     /// header-code selection; older versions emit `None`.
-    /// `Some(CodeSelection::default())` selects nothing. Selection changes never remove raw values or source-slot provenance.
+    /// `Some(CodeSelection::default())` selects nothing. Selection changes never remove
+    /// raw values or source-slot provenance.
     pub code_selection: Option<CodeSelection>,
 }
 
@@ -182,11 +183,11 @@ pub struct SignalObs {
     pub doppler: Option<f64>,
     /// Signal strength (dB-Hz).
     pub snr: Option<f64>,
-    /// Loss of lock indicator with the bits of RTKLIB: 0x01
-    /// cycle slip, 0x02 half-cycle not resolved, 0x04 BOC tracking, 0x40 half-cycle
-    /// added, 0x80 half-cycle subtracted. A file reader gives the digit of the file (0
-    /// when blank). A decoder of receiver data sets the bits as RTKLIB-EX does:
-    /// UBX-RXM-RAWX sets 0x01, 0x02 and 0x40.
+    /// Loss of lock indicator with the bits of RTKLIB: 0x01 cycle slip, 0x02 half-cycle
+    /// not resolved, 0x04 BOC tracking, 0x40 half-cycle added, 0x80 half-cycle
+    /// subtracted. A file reader gives the digit of the file (0 when blank). A decoder
+    /// of receiver data sets the bits as RTKLIB-EX does: UBX-RXM-RAWX sets 0x01, 0x02
+    /// and 0x40.
     pub lli: u8,
 }
 
@@ -314,14 +315,14 @@ impl SatObs {
     /// fallback. Header mode: Doppler of code selected for this frequency index
     /// ([`CodeSelection::code`]).
     ///
-    /// With header selection: the Doppler of the code that the selection gives for the index
-    /// ([`CodeSelection::code`]); `None` when no code is selected or that code has no
-    /// Doppler, even when another code of the index has one (the slot of the index
-    /// holds only the types of the selected code). With `None`: the Doppler of the
-    /// signal of the index with the highest [`Code::priority`] among the signals that
-    /// have a Doppler (RTKLIB-EX for RINEX 2.11 and earlier: every type of the index goes
-    /// to the slot). The value is returned as stored,
-    /// also 0.0 and values that are not finite.
+    /// With header selection: the Doppler of the code that the selection gives for the
+    /// index ([`CodeSelection::code`]); `None` when no code is selected or that code
+    /// has no Doppler, even when another code of the index has one (the slot of the
+    /// index holds only the types of the selected code). With `None`: the Doppler of
+    /// the signal of the index with the highest [`Code::priority`] among the signals
+    /// that have a Doppler (RTKLIB-EX for RINEX 2.11 and earlier: every type of the
+    /// index goes to the slot). The value is returned as stored, also 0.0 and values
+    /// that are not finite.
     ///
     /// ```
     /// use rtklib2_core::obs::{SatObs, SignalObs};

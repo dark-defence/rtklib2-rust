@@ -248,10 +248,10 @@ impl Code {
     /// The carrier frequency (Hz) of a GLONASS code for a satellite with the given
     /// channel number.
     ///
-    /// Bands 1 and 2 give `FREQ1_GLO + DFRQ1_GLO * channel` and
-    /// `FREQ2_GLO + DFRQ2_GLO * channel`, and need a channel from -7 to 6; another
-    /// channel gives `None` (the frequency of RTKLIB-EX stays `0.0`). Bands 3, 4 and 6 do not use the channel, so any
-    /// value gives the same frequency. Other bands give `None`.
+    /// Bands 1 and 2 give `FREQ1_GLO + DFRQ1_GLO * channel` and `FREQ2_GLO + DFRQ2_GLO
+    /// * channel`, and need a channel from -7 to 6; another channel gives `None` (the
+    /// frequency of RTKLIB-EX stays `0.0`). Bands 3, 4 and 6 do not use the channel, so
+    /// any value gives the same frequency. Other bands give `None`.
     ///
     /// ```
     /// use rtklib2_core::signal::Code;
@@ -328,8 +328,8 @@ impl Code {
 }
 
 /// Code options of RTKLIB-EX (`-GL1C`): at most one chosen code for each system and
-/// band. A band with a chosen code gives that code
-/// the priority 15 and every other code of the band the priority 0.
+/// band. A band with a chosen code gives that code the priority 15 and every other code
+/// of the band the priority 0.
 ///
 /// ```
 /// use rtklib2_core::sat::System;
@@ -596,11 +596,12 @@ mod tests {
         assert_eq!(Code::L5Q.frequency_index(System::Navic), Some(0));
     }
 
-    /// GLONASS bands 1 and 2 for channels -7..=6, `None` for 7 and -8. Expected values do not use the code's expression: they are the GLONASS ICD formula
-    /// G1 = 1602 MHz + k * 0.5625 MHz and G2 = 1246 MHz + k * 0.4375 MHz, written as
-    /// literals in Hz and as integer arithmetic in Hz (1_602_000_000 + k * 562_500 and
-    /// 1_246_000_000 + k * 437_500). The integer value is below 2^53, so the conversion
-    /// to `f64` is exact, and the code's `f64` sum is exact for the same reason.
+    /// GLONASS bands 1 and 2 for channels -7..=6, `None` for 7 and -8. Expected values
+    /// do not use the code's expression: they are the GLONASS ICD formula G1 = 1602 MHz
+    /// + k * 0.5625 MHz and G2 = 1246 MHz + k * 0.4375 MHz, written as literals in Hz
+    /// and as integer arithmetic in Hz (1_602_000_000 + k * 562_500 and 1_246_000_000 +
+    /// k * 437_500). The integer value is below 2^53, so the conversion to `f64` is
+    /// exact, and the code's `f64` sum is exact for the same reason.
     #[test]
     fn glonass_frequency_by_channel() {
         for (code, base, step) in [

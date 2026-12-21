@@ -716,11 +716,11 @@ fn extreme_times_do_not_panic() {
     ]));
 }
 
-/// Known difference K4: `to_calendar` and `to_gps_week` use floor division.
-/// RTKLIB-EX divides toward zero, which is wrong before 1970 and before the GPS
-/// origin. The expected values for the times
-/// before 1970 come from the POSIX definition of the time: 86400 s per day,
-/// proleptic Gregorian calendar, second 0 is 1970-01-01 00:00:00.
+/// Known difference K4: `to_calendar` and `to_gps_week` use floor division. RTKLIB-EX
+/// divides toward zero, which is wrong before 1970 and before the GPS origin. The
+/// expected values for the times before 1970 come from the POSIX definition of the
+/// time: 86400 s per day, proleptic Gregorian calendar, second 0 is 1970-01-01
+/// 00:00:00.
 #[test]
 fn k4_times_before_1970_and_before_gps_origin() {
     let epoch = cal([1970.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
@@ -863,12 +863,11 @@ fn c_time_text(t: Time, n: usize) -> String {
     )
 }
 
-/// `format` never prints second 60, for fractions around the edges of the rounding.
-/// By hand; no result of RTKLIB-EX for the carried texts. A text whose second in
-/// RTKLIB-EX is below 60 equals its text. Others equal its text of the next whole
-/// second. The time of the text
-/// is at most half a unit of the last decimal from the time (two `f64` roundings near
-/// 60 add 1e-14).
+/// `format` never prints second 60, for fractions around the edges of the rounding. By
+/// hand; no result of RTKLIB-EX for the carried texts. A text whose second in RTKLIB-EX
+/// is below 60 equals its text. Others equal its text of the next whole second. The
+/// time of the text is at most half a unit of the last decimal from the time (two `f64`
+/// roundings near 60 add 1e-14).
 #[test]
 fn format_sweep_never_prints_60() {
     let year_end = cal([2026.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
@@ -991,8 +990,9 @@ fn utc_to_gps_at_every_leap_row() {
     assert_eq!(early.utc_to_gps(), early);
 }
 
-/// The same rows for the conversion to UTC: at GPST = start + leap the UTC is the start; two
-/// seconds before that the older offset applies (the second before the start).
+/// The same rows for the conversion to UTC: at GPST = start + leap the UTC is the
+/// start; two seconds before that the older offset applies (the second before the
+/// start).
 #[test]
 fn gps_to_utc_at_every_leap_row() {
     for (y, m, d, leap, _older) in LEAP_ROWS {

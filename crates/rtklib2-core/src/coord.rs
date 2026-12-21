@@ -354,9 +354,9 @@ pub(crate) fn norm(a: &[f64]) -> f64 {
 /// longitude (rad), ellipsoidal height (m)]` on the WGS84 ellipsoid.
 /// No datum conversion. Caller supplies compatible datum and epoch.
 ///
-/// On the polar axis (horizontal distance squared at most `1E-12`) the longitude is 0 and the latitude is `PI/2` for
-/// `z > 0` and `-PI/2` otherwise. So the point `(0, 0, 0)` gives
-/// `[-PI/2, 0, -RE_WGS84]`; the positioning engine starts from this point.
+/// On the polar axis (horizontal distance squared at most `1E-12`) the longitude is 0
+/// and the latitude is `PI/2` for `z > 0` and `-PI/2` otherwise. So the point `(0, 0,
+/// 0)` gives `[-PI/2, 0, -RE_WGS84]`; the positioning engine starts from this point.
 /// Input that is not finite gives a result that is not finite; the function does not
 /// panic and always ends.
 ///
@@ -888,7 +888,8 @@ mod tests {
     }
 
     /// The covariance to ECEF is the inverse of the covariance to ENU because `E` is
-    /// orthonormal: three made-up symmetric matrices at three positions, relative error below 1e-12.
+    /// orthonormal: three made-up symmetric matrices at three positions, relative error
+    /// below 1e-12.
     #[test]
     fn covariance_to_ecef_inverts_covariance_to_enu() {
         let matrices: [[[f64; 3]; 3]; 3] = [
@@ -919,10 +920,10 @@ mod tests {
         }
     }
 
-    /// The covariance to ECEF at latitude 0 and longitude 0: `E` has the rows (y, z, x),
-    /// so `P[i][j] = sum E[a][i]*Q[a][b]*E[b][j]`
-    /// gives `P[1][1] = Q[0][0]`, `P[1][2] = Q[0][1]`, `P[2][0] = Q[1][2]` and so on.
-    /// Worked out by hand for a matrix that is not symmetric.
+    /// The covariance to ECEF at latitude 0 and longitude 0: `E` has the rows (y, z,
+    /// x), so `P[i][j] = sum E[a][i]*Q[a][b]*E[b][j]` gives `P[1][1] = Q[0][0]`,
+    /// `P[1][2] = Q[0][1]`, `P[2][0] = Q[1][2]` and so on. Worked out by hand for a
+    /// matrix that is not symmetric.
     #[test]
     fn covariance_to_ecef_at_origin_is_a_permutation() {
         let q = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];

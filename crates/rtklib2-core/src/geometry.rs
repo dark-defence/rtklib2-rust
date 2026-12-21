@@ -56,9 +56,9 @@ pub fn geometric_distance(rs: &EcefPosition, rr: &EcefPosition) -> Option<(f64, 
 ///
 /// Input that is not finite: a height of NaN or `-inf` fails the test `height >
 /// -RE_WGS84`, so the result is `(0.0, PI/2)`; such a satellite passes any elevation
-/// mask. The height has no other use, so a height of `+inf` changes
-/// nothing. When the height guard passes, a latitude, longitude or vector `e` with a
-/// NaN or infinite element gives an elevation of NaN.
+/// mask. The height has no other use, so a height of `+inf` changes nothing. When the
+/// height guard passes, a latitude, longitude or vector `e` with a NaN or infinite
+/// element gives an elevation of NaN.
 pub fn azimuth_elevation(pos: &Geodetic, e: &EcefVector) -> (f64, f64) {
     let mut az = 0.0;
     let mut el = FRAC_PI_2;
@@ -292,9 +292,8 @@ mod tests {
     // derived in each test; the end-to-end checks are the SPP reference tests of
     // `rtklib2-formats`.
 
-    /// A satellite below the Earth radius gives `None`;
-    /// exactly the radius is still valid. The test uses the satellite norm, not the
-    /// receiver norm.
+    /// A satellite below the Earth radius gives `None`; exactly the radius is still
+    /// valid. The test uses the satellite norm, not the receiver norm.
     #[test]
     fn satellite_inside_earth_radius_gives_none() {
         let rr = EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]);
@@ -353,8 +352,8 @@ mod tests {
     }
 
     /// Derived: satellite on the x axis, receiver on the y axis. The distance is
-    /// `sqrt(x^2 + y^2)` plus `OMGE * x * y / CLIGHT`, a
-    /// positive term of about 40.5 m; the unit vector is `(x, -y, 0) / d0`.
+    /// `sqrt(x^2 + y^2)` plus `OMGE * x * y / CLIGHT`, a positive term of about 40.5 m;
+    /// the unit vector is `(x, -y, 0) / d0`.
     #[test]
     fn sagnac_term_has_the_c_sign() {
         let (x, y) = (26_000_000.0_f64, 6_400_000.0_f64);
@@ -530,8 +529,8 @@ mod tests {
         );
     }
 
-    /// `None` for 3 satellites, and for 4 satellites of which one is below the mask. A satellite below the mask is
-    /// placed where its use would change the result.
+    /// `None` for 3 satellites, and for 4 satellites of which one is below the mask. A
+    /// satellite below the mask is placed where its use would change the result.
     #[test]
     fn dops_needs_four_satellites_above_the_mask() {
         let azel = five_satellites();
@@ -550,8 +549,8 @@ mod tests {
         assert!((dops(&six, 0.0).expect("six").gdop - 2.4525571520894798).abs() < 1e-9);
     }
 
-    /// A satellite at exactly the mask is used; a satellite with an elevation of 0 or below is not
-    /// used, also with a negative mask.
+    /// A satellite at exactly the mask is used; a satellite with an elevation of 0 or
+    /// below is not used, also with a negative mask.
     #[test]
     fn dops_mask_boundaries() {
         let azel = five_satellites();

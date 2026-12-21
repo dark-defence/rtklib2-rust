@@ -449,10 +449,10 @@ impl Time {
     ///
     /// Correct for 1970 to 2099.
     ///
-    /// Known difference K4: RTKLIB-EX divides toward zero, so a time before 1970 gives a
-    /// wrong date there. This function uses floor division
-    /// and gives the true date of the proleptic Gregorian calendar (the year is
-    /// right while the leap rule of 1901-2099 holds).
+    /// Known difference K4: RTKLIB-EX divides toward zero, so a time before 1970 gives
+    /// a wrong date there. This function uses floor division and gives the true date of
+    /// the proleptic Gregorian calendar (the year is right while the leap rule of
+    /// 1901-2099 holds).
     ///
     /// Array transfer is explicit, through [`CalendarFields::into_array`]:
     ///
@@ -585,8 +585,8 @@ impl Time {
     /// no normalization. No time scale: the caller knows it (GPST, UTC, ...).
     ///
     /// RTKLIB-EX has no such function and no check. This function returns
-    /// [`Error::InvalidTime`] when `frac` is not finite or not in `0.0..=1.0`. A fraction of `1.0` compares equal
-    /// to the next whole second with fraction 0.
+    /// [`Error::InvalidTime`] when `frac` is not finite or not in `0.0..=1.0`. A
+    /// fraction of `1.0` compares equal to the next whole second with fraction 0.
     pub fn from_parts(secs: i64, frac: f64) -> Result<Time, Error> {
         if !(0.0..=1.0).contains(&frac) {
             return Err(Error::InvalidTime);
@@ -610,9 +610,9 @@ impl Time {
 
     /// Converts UTC to GPS time, with the leap seconds of 1981-07-01 and later.
     ///
-    /// Time scale: the input is in UTC, the result is in GPS time. The first row of the leap second table (newest first) whose
-    /// start is not after the input gives the offset; before 1981-07-01 the time does
-    /// not change.
+    /// Time scale: the input is in UTC, the result is in GPS time. The first row of the
+    /// leap second table (newest first) whose start is not after the input gives the
+    /// offset; before 1981-07-01 the time does not change.
     ///
     /// ```
     /// use rtklib2_core::time::{CalendarFields, Time};
@@ -671,10 +671,10 @@ impl Time {
 
     /// Moves the time by one day so that it is at most half a day from `reference`.
     ///
-    /// It moves by one day only, as RTKLIB-EX does: a time more than half a day before `reference` gets one day more, a time more than half a
-    /// day after gets one day less. A GLONASS record has a time of the day; this
-    /// function puts it on the right day. Both times must be in the same time scale; the
-    /// result is in that scale.
+    /// It moves by one day only, as RTKLIB-EX does: a time more than half a day before
+    /// `reference` gets one day more, a time more than half a day after gets one day
+    /// less. A GLONASS record has a time of the day; this function puts it on the right
+    /// day. Both times must be in the same time scale; the result is in that scale.
     ///
     /// ```
     /// use rtklib2_core::time::{CalendarFields, Time};
