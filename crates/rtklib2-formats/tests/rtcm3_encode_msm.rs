@@ -327,9 +327,9 @@ fn nonempty_epoch_without_source_slots_is_an_error() {
 }
 
 /// The encoder built outside the crate, the empty epoch and the typed errors of the
-/// encoder interface. RTKLIB-EX reports a failed encoding by its return value, with
-/// no error kind; the typed errors are the rule of rtklib2 (no C
-/// value) for `Rtcm3Encoder`.
+/// encoder interface. RTKLIB-EX reports a failed encoding by its return value, with no
+/// error kind; the typed errors are the rule of rtklib2 (no C value) for
+/// `Rtcm3Encoder`.
 #[test]
 fn external_construction_empty_epoch_and_typed_errors() {
     let mut encoder = Rtcm3Encoder::new();
