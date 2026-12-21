@@ -188,9 +188,9 @@ impl UbxDecoder {
     /// equal last record of that satellite. Supports GPS/QZSS LNAV, Galileo I/NAV, BeiDou
     /// D1/D2 and GLONASS.
     ///
-    /// Changes only suppression flag. Keeps buffers, stored records, time, counters
-    /// and waiting messages. Waiting messages use flag when decoded. Turning false
-    /// compares next record against most recent decoded record, including enabled mode.
+    /// Changes only suppression flag. Keeps buffers, stored records, time, counters and
+    /// waiting messages. Waiting messages use flag when decoded. Turning false compares
+    /// next record against most recent decoded record, including enabled mode.
     pub fn set_all_ephemerides(&mut self, enabled: bool) {
         self.sfrbx.set_all_ephemerides(enabled);
     }

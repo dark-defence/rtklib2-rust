@@ -12,8 +12,8 @@
 //!   geoid model: the caller gives the separation in [`GgaFix::geoid_separation`], and
 //!   `None` means 0. The altitude of the sentence is `height - separation`, so with `None`
 //!   it is the ellipsoidal height and the separation field is `0.000`.
-//! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer. Here the caller
-//!   gives UTC as [`CalendarFields`] ([`GgaFix::utc`]). With `rtklib2-core` use
+//! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer. Here the caller gives
+//!   UTC as [`CalendarFields`] ([`GgaFix::utc`]). With `rtklib2-core` use
 //!   `Time::gps_to_utc` and `Time::to_calendar`.
 //! - KD-R37-3, unit of the arc seconds. C computes the unit of the last digit as a power
 //!   of 0.1; here it is the constant `1e-7`. The two values can differ in the last bits
@@ -154,9 +154,9 @@ impl GgaFix {
 
 /// The GPS quality indicator of the sentence for a solution status.
 ///
-/// The indicator of RTKLIB-EX: `Single` 1, `Dgps` 2, `Ppp` 3, `Fix` 4, `Float` 5. RTKLIB-EX
-/// has no indicator for `Sbas`, so `Sbas` gives 0, and so does a status that this version
-/// does not know.
+/// The indicator of RTKLIB-EX is `Single` 1, `Dgps` 2, `Ppp` 3, `Fix` 4, `Float` 5.
+/// RTKLIB-EX has no indicator for `Sbas`, so `Sbas` gives 0, and so does a status that
+/// this version does not know.
 pub fn gga_quality(status: SolutionStatus) -> u8 {
     match status {
         SolutionStatus::Single => 1,
@@ -172,10 +172,10 @@ pub fn gga_quality(status: SolutionStatus) -> u8 {
 
 /// Splits a non-negative angle (deg) into whole degrees and arc minutes with 7 decimals.
 ///
-/// The arc seconds are rounded to 7 decimals (a unit of 1e-7 arc second). A rounding of the arc
-/// seconds to 60 goes to the minutes, and 60 minutes go to the degrees. The truncation to whole
-/// numbers is the floor of a non-negative value. Minutes that print as 60 with 7 decimals go to
-/// the degree (known difference KD-R37-6).
+/// The arc seconds are rounded to 7 decimals (a unit of 1e-7 arc second). A rounding of
+/// the arc seconds to 60 goes to the minutes, and 60 minutes go to the degrees. The
+/// truncation to whole numbers is the floor of a non-negative value. Minutes that print
+/// as 60 with 7 decimals go to the degree (known difference KD-R37-6).
 fn degrees_minutes(angle: f64) -> (f64, f64) {
     let mut degrees = (angle as u64) as f64;
     let rest = (angle - degrees) * ARC_STEP;

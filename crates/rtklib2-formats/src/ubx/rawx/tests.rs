@@ -292,8 +292,8 @@ fn no_payload_panics() {
 
 #[test]
 fn week_zero_gives_no_epoch_and_no_state() {
-    // Week 0 returns before the measurements are read, so the Gen 9 flag
-    // is not set by it.
+    // Week 0 returns before the measurements are read, so the Gen 9 flag is
+    // not set by it.
     let mut decoder = RawxDecoder::new();
     let mut m = meas(GPS, 1);
     m.sig_id = 3;
