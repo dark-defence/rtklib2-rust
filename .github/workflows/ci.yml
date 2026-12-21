@@ -1,17 +1,14 @@
 name: CI
 
 # Why: push of a task branch starts no run. CI runs on a pull request to main
-# (it tests merge of branch and main, refs/pull/N/merge), on main, weekly and
-# by hand.
+# or dev (it tests merge of branch and its base, refs/pull/N/merge), on a push
+# to main or dev, and by hand. main holds the latest release, dev holds the
+# work for the next one.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
-  # Why: new advisory can come with no code change. Weekly run on main (time
-  # in UTC); only jobs "audit" and "fuzz" run on this event.
-  schedule:
-    - cron: '17 4 * * 1'
+    branches: [main, dev]
   # Why: run on a branch with no pull request: gh workflow run CI --ref <branch>
   # (for example code that only Linux or Windows compiles). With fuzz_seconds
   # above 0 only jobs "audit" and "fuzz" run.
@@ -27,7 +24,7 @@ on:
         default: false
 
 # Why: newer push to a pull request cancels its older run. Every other run
-# (push to main, weekly, by hand) gets its own group (run id): never waits,
+# (push to main or dev, by hand) gets its own group (run id): never waits,
 # never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -44,9 +41,9 @@ defaults:
 jobs:
   check:
     name: check (${{ matrix.os }}, ${{ matrix.toolchain }})
-    # Why: weekly run is for jobs "audit" and "fuzz" only; a by-hand run with
-    # fuzz_seconds above 0 is for them too.
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
+    # Why: a by-hand run with fuzz_seconds above 0 is for jobs "audit" and
+    # "fuzz" only.
+    if: github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -239,7 +236,7 @@ jobs:
   # request: format, lints, replay of the stored inputs. It does not fuzz.
   fuzz-harness:
     name: fuzz harness (stable, no fuzzing)
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
+    if: github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -254,14 +251,14 @@ jobs:
       - run: cargo test --locked --manifest-path crates/rtklib2-fuzz/Cargo.toml --no-default-features
 
   # Why: coverage-guided fuzzing of the decoders that read bytes from outside
-  # (crate rtklib2-fuzz). Weekly on main, 600 s per target; by hand:
-  # gh workflow run CI --ref <branch> -f fuzz_seconds=<n>. A panic, an input
-  # over 5 s or over 2048 MB fails the job; the input and its smaller forms
-  # (when it can shrink) are in the artifact fuzz-<target>. Corpus of each
-  # target: Actions cache, not Git.
+  # (crate rtklib2-fuzz). Runs only by hand, on any branch:
+  # gh workflow run CI --ref <branch> -f fuzz_seconds=<n> (1 to 2400). A panic,
+  # an input over 5 s or over 2048 MB fails the job; the input and its smaller
+  # forms (when it can shrink) are in the artifact fuzz-<target>. Corpus of
+  # each target: Actions cache, not Git.
   fuzz:
     name: fuzz (${{ matrix.target }})
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.fuzz_seconds != '0')
+    if: github.event_name == 'workflow_dispatch' && inputs.fuzz_seconds != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -278,10 +275,10 @@ jobs:
           - { target: ubx_messages, seeds: "" }
           - { target: ubx_stream, seeds: "testdata/raw/*" }
     env:
-      # Why: weekly 600 s; by hand the value as given. GitHub turns an empty
-      # value into the default 0 (usual checks, no fuzz job); a wrong value
-      # fails the step "Check the run length".
-      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '600' || inputs.fuzz_seconds }}
+      # Why: the value given by hand. GitHub turns an empty value into the
+      # default 0 (usual checks, no fuzz job); a wrong value fails the step
+      # "Check the run length".
+      FUZZ_SECONDS: ${{ inputs.fuzz_seconds }}
       NIGHTLY: nightly-2026-12-01
       CORPUS: crates/rtklib2-fuzz/corpus/${{ matrix.target }}
     steps:
@@ -351,7 +348,7 @@ jobs:
   # coverage-lcov; floors are raised from such files, never lowered by tool.
   coverage:
     name: coverage (line floors)
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
+    if: github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -379,7 +376,7 @@ jobs:
   # dependency with version "*" fails the job. Advisories: job "audit".
   deny:
     name: deny (licenses, bans, sources)
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
+    if: github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

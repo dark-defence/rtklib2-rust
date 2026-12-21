@@ -44,9 +44,8 @@
 //!     -p rtklib2-core -p rtklib2-formats
 //! ```
 //!
-//! The CI job `fuzz` runs every target on a nightly compiler: weekly on `main`,
-//! 600 seconds per target. To run it by hand on a branch, with `<n>` seconds
-//! per target (1 to 2400):
+//! The CI job `fuzz` runs every target on a nightly compiler, only when
+//! started by hand, on any branch, with `<n>` seconds per target (1 to 2400):
 //!
 //! ```text
 //! gh workflow run CI --ref <branch> -f fuzz_seconds=<n>
