@@ -528,6 +528,7 @@ mod tests {
         // assert of the text `20110101000000_001_16166` differs from C. Expected: by hand,
         // by the rule of this crate. Fraction 0.5 keeps 59, as C. The assert of `16160`
         // differs from C too (see the week end below).
+        //
         // Week end: 2010-12-25 23:59:59 plus 1.0 is 2010-12-26, day 0 of GPS week 1616.
         // Without the carry the text would be `16157` (time of week 604800.0).
         let base = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
