@@ -128,7 +128,7 @@ fn write_all(header: &ObsHeader, epochs: &[ObsEpoch]) -> String {
 /// (`-hc -hm -hn -ht -ho -hr -ha -hp -hd`, `-ti 2`, `-x G05`, `-sortsats`), u4 is 3.03
 /// without SBAS (`-y S`).
 ///
-/// No platform effect. Values: `%14.3f` of the value modulo 1e9, `%14.4f`, `%9.2f`,
+/// No platform effect. Values: `%14.3f` of the value (size below 1e9), `%14.4f`, `%9.2f`,
 /// calendar fields of the floor of the time. The rounding threshold of the epoch time is
 /// 0.5 / 10^7: RTKLIB-EX and the port (`powi`) give exact 1e7 for the power of 10, so
 /// threshold has same bits. No platform math function on path.
