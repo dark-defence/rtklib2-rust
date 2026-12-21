@@ -267,10 +267,10 @@ pub struct RinexObs {
 ///   other systems keep the tail of their old list.
 /// - D9: a RINEX 4 file, and a version above 2.99 and below 3.00 (for example 2.995),
 ///   give [`Error::UnsupportedVersion`]; RTKLIB-EX reads them with the RINEX 3 rules.
-/// - K3: records that are less than 0.025 s apart are not merged into one epoch, as the
-///   RTKLIB-EX input of observations does. Each epoch record of the file is one epoch,
-///   also when two records have the same time (RTKLIB-EX merges them when it groups the
-///   sorted records). Merging would need a time per satellite.
+/// - K3: records that are less than 0.025 s apart are not merged into one epoch. Each
+///   epoch record of the file is one epoch, also when two records have the same time
+///   (RTKLIB-EX merges them when it groups the sorted records). Merging would need a time
+///   per satellite.
 /// - K7: an epoch line (also a RINEX 3 one that does not start with `>`) or a number
 ///   field that does not parse gives [`Error::Record`] (or [`Error::Header`] in the
 ///   header, also for the count of a `SYS / # / OBS TYPES` line) with the line number.

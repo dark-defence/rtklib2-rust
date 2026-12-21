@@ -250,7 +250,7 @@ enum Decoded {
 /// [`Navigation::insert_sbas`], which sort them and remove duplicates by their own rule; this
 /// is the known difference D11 from the duplicate removal of RTKLIB-EX. The reader itself
 /// does neither. For several files read them one after the other and join the results with
-/// [`Navigation::merge`] in the order of the files, as RTKLIB-EX reads them (the example
+/// [`Navigation::merge`] in the order of the files (the example
 /// below).
 ///
 /// # Header
@@ -280,24 +280,23 @@ enum Decoded {
 /// is `None`: in RTKLIB-EX the eight values stay 0.0, and its ionosphere model then uses
 /// its default parameters. The reader never puts the default into the result. When only
 /// one of the alpha and the beta lines is present, the result is `Some` and the four
-/// values of the missing line are 0.0, as in RTKLIB-EX.
+/// values of the missing line are 0.0.
 ///
 /// # Records
 ///
 /// A RINEX 2 record starts with the PRN (columns 0 and 1) and the time of clock `toc`
 /// (columns 3 to 21). A RINEX 3 record starts with the satellite id of 3 characters (for
 /// example `E14`) and `toc` in the columns 4 to 22. A RINEX 2 file of type `J` or `L`,
-/// and a RINEX 2 `N` file with the system letter `E` or `J`, has the id too, as
-/// RTKLIB-EX reads it. Then follow 3 values of 19 columns, and lines of 4 values of 19
-/// columns from the column of `toc` (the exponent letter may be `D`). A Kepler record
-/// (GPS, Galileo, BeiDou, QZSS, NavIC) has 7 lines of 4 values after the first line (31
-/// values), a GLONASS record 3 lines (15 values) and, for RINEX 3.05, 4 lines (19
-/// values), an SBAS record 3 lines. A value that is blank, or that starts at or after the
-/// end of its line, is 0.0 (RINEX leaves spare fields and the last values blank, so a
-/// missing fit interval is 0.0). RTKLIB-EX agrees for a blank value inside the line and
-/// for a value that starts exactly at the end of the line; it differs for a value that
-/// starts behind the end of the line (known difference K7, below). Lines that are blank
-/// between records are skipped.
+/// and a RINEX 2 `N` file with the system letter `E` or `J`, has the id too. Then follow 3
+/// values of 19 columns, and lines of 4 values of 19 columns from the column of `toc` (the
+/// exponent letter may be `D`). A Kepler record (GPS, Galileo, BeiDou, QZSS, NavIC) has 7
+/// lines of 4 values after the first line (31 values), a GLONASS record 3 lines (15
+/// values) and, for RINEX 3.05, 4 lines (19 values), an SBAS record 3 lines. A value that is blank, or that
+/// starts at or after the end of its line, is 0.0 (RINEX leaves spare fields and the last
+/// values blank, so a missing fit interval is 0.0). RTKLIB-EX agrees for a blank value
+/// inside the line and for a value that starts exactly at the end of the line; it differs
+/// for a value that starts behind the end of the line (known difference K7, below). Lines
+/// that are blank between records are skipped.
 ///
 /// The system of a record is the one of its satellite (RINEX 3), or the one of the file
 /// (RINEX 2). In a RINEX 3 file a record whose satellite is not known is read over with
@@ -309,9 +308,9 @@ enum Decoded {
 /// QZSS satellites with the PRN 193 to 197, which are `J01` to `J05`.
 ///
 /// SBAS records (RINEX 3 `S` satellites, RINEX 2 `H` files and RINEX 2 `N` files with the
-/// system letter `S`) are kept, as RTKLIB-EX keeps them. In a RINEX 2 file the SBAS PRN is
+/// system letter `S`) are kept. In a RINEX 2 file the SBAS PRN is
 /// the PRN of the record plus 100; a record whose PRN gives no SBAS satellite (120 to 158)
-/// is read over, as RTKLIB-EX drops it.
+/// is read over.
 ///
 /// The values become the fields of [`Ephemeris`] as the RTKLIB-EX decoder makes them. The
 /// same value has a different meaning for each system:
@@ -331,7 +330,7 @@ enum Decoded {
 ///   `flag` and `fit` are 0. `toc`, `toe` and `ttr` are BeiDou time in the file and 14 s
 ///   later in the record, which holds GPS time ([`Time::from_bdt_week`] and
 ///   [`Time::bdt_to_gps`]). `toe` and `ttr` are moved by the week adjustment (by one week
-///   at most) towards `toc` of the file, which is still in BeiDou time, as in RTKLIB-EX.
+///   at most) towards `toc` of the file, which is still in BeiDou time.
 /// - NavIC: as GPS without `iodc`, `code`, `flag` and `fit` (all 0).
 ///
 /// A GLONASS record becomes a [`GlonassEphemeris`] as the RTKLIB-EX decoder makes it: the
@@ -344,8 +343,8 @@ enum Decoded {
 /// 18 shifted by 1 bit, `flags`, `dtaun` and `sva` are values 15, 16 and 17 (they are
 /// `None` for an older file). Unknown `dtaun` is also `None` (KD-GL1 below). Known zero
 /// stays `Some(0.0)`. A channel above 128 is reduced by 256 (some receivers write a
-/// negative channel as 256 more); a channel outside -7 to 13 stays in the record, as in
-/// RTKLIB-EX, which only writes a trace line.
+/// negative channel as 256 more); a channel outside -7 to 13 stays in the record
+/// (RTKLIB-EX only writes a trace line).
 ///
 /// An SBAS record becomes an [`SbasEphemeris`] as the RTKLIB-EX decoder makes it: `t0` is
 /// the time of clock (GPS time, as in the file); `tof` is the time of week of value 2 in
@@ -389,7 +388,7 @@ enum Decoded {
 ///     `code` and `flag` of a Kepler record, the channel, the age and the integer values
 ///     of a GLONASS record outside the range of `i32`, a negative or too large `svh`, and
 ///     a time (of week or of day) of more than 1e9 s in absolute value (exactly 1e9 s is
-///     accepted, as in RTKLIB-EX). RTKLIB-EX casts a double that is out of range to a
+///     accepted). RTKLIB-EX casts a double that is out of range to a
 ///     32-bit integer, which is undefined behavior, stores a negative `svh` as it is, and
 ///     replaces such a time by 0.0. This reader does not clamp or wrap a value of the file.
 ///     Only the values that a system uses are checked: for Galileo value 26 is a group
@@ -413,10 +412,10 @@ enum Decoded {
 /// A valid file gives the same data as in RTKLIB-EX, except for KD-GL1, D9 (a valid RINEX
 /// 4 file is an error here, while RTKLIB-EX reads it with the RINEX 3 layout) and D11.
 ///
-/// A blank line between records is skipped, as in RTKLIB-EX: it reads the line as the
-/// start of a record whose time of clock does not parse, and goes on. For a very short
-/// line (0 or 1 columns in RINEX 2, up to 2 in RINEX 3) the time of clock starts behind
-/// the end of the line, in a buffer that is not set, which is undefined.
+/// A blank line between records is skipped. RTKLIB-EX reads the line as the start of a
+/// record whose time of clock does not parse, and goes on. For a very short line (0 or 1
+/// columns in RINEX 2, up to 2 in RINEX 3) the time of clock starts behind the end of the
+/// line, in a buffer that is not set, which is undefined.
 ///
 /// # Example
 ///
