@@ -710,8 +710,8 @@ fn relative_position(
     failure.map_or(Ok(()), Err)
 }
 
-/// The post-fit residual test: for each row with `v*v > threshold*threshold * variance`, the
-/// message "large residual". The variance is the variance of the first satellite plus the one
+/// The post-fit residual test: for each row whose squared residual is above the squared
+/// threshold times the variance, the message "large residual". The variance is the variance of the first satellite plus the one
 /// of the second. It never fails the epoch.
 ///
 /// The rows are the double differences of `trace` in order, then the baseline length row of
@@ -1215,7 +1215,7 @@ mod tests {
         assert!(events.is_empty());
     }
 
-    /// With NaN: `v*v<=fact*R` is false for a NaN residual or a NaN variance, so the
+    /// With NaN: the test `residual^2 <= fact * variance` is false for a NaN residual or a NaN variance, so the
     /// event comes, with `sigma` 0.0 for a NaN variance. No panic.
     #[test]
     fn a_nan_baseline_row_gives_the_event_as_c_does() {
