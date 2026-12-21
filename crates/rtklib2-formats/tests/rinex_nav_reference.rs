@@ -303,7 +303,8 @@ fn satellite_states_match_the_c_trace() {
 // Source: the version range of the navigation reader: 2.00 to 2.99 and 3.00 to 3.05 are
 // read (tests/rinex3_nav_reference.rs); 3.06 is the first version above it (D9 of
 // `rtklib2_formats::rinex::read_nav`: RTKLIB-EX has no such check and no reader of
-// RINEX 4 navigation records). RTKLIB-EX reads the version from column 0, width 9.
+// RINEX 4 navigation records). RTKLIB-EX reads the version from column 0, width 9. A
+// version below 2.00 also gives the error here, where RTKLIB-EX reads any version.
 #[test]
 fn version_3_gives_unsupported_version() {
     let text = standard_header().replacen("     2.10", "     3.06", 1);

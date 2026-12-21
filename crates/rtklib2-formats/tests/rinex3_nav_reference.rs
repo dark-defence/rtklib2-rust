@@ -771,7 +771,9 @@ fn health_values_come_from_the_file() {
     println!("E14 {e14:?}, J09 55, J02 1, R27 4, R22 [0, 2]");
 }
 
-// The 5 line record of RINEX 3.05 and the 4 line record of 3.04. Source: the RTKLIB-EX
+// The 5 line record of RINEX 3.05 and the 4 line record of 3.04. The two record errors
+// at the end (a record of the other version) are known difference K7 of
+// `rtklib2_formats::rinex::read_nav`: RTKLIB-EX skips the line that does not parse. Source: the RTKLIB-EX
 // source (read): a GLONASS record has 19 values from version 3.05 and 15 before; `flags` is
 // value 15, `dtaun` value 16, `sva` value 17, and value 18 shifted left by one is or-ed into
 // `svh`. The versions 3.04 and 3.05 are the two sides of the test. Health 4 and the
@@ -1031,7 +1033,9 @@ fn g13_record(id: &str) -> String {
 // over and the next one is read (and not the next line). The BeiDou numbers of C are 1 to 50
 // and the GLONASS ones 1 to 27. The id `S59` is read over the same way: RTKLIB-EX gives SBAS
 // 159 (PRN plus 100), which is not a satellite (SBAS 120 to 158), so the letter `S` gives 15
-// values and its SBAS decoder drops the record. A LEO letter too.
+// values and its SBAS decoder drops the record. A LEO letter too. The cut-off record at the
+// end gives an error with its line: known difference K7 of
+// `rtklib2_formats::rinex::read_nav` (RTKLIB-EX drops it silently).
 #[test]
 fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
     let glonass = glonass_values(172800.0, 0.0, 1.0);
@@ -1594,8 +1598,8 @@ fn stored_record_of_gps2() -> String {
         .collect()
 }
 
-// File types of RTKLIB-EX: the letters N, G, H, J and L are read; any other letter is
-// `WrongFileType`. The letter `L` (Galileo extension) and `J` (QZSS extension) of RINEX 2
+// File types of RTKLIB-EX: the letters N, G, H, J and L are read; for any other letter
+// this reader gives `WrongFileType` (rule of rtklib2: RTKLIB-EX reads no record). The letter `L` (Galileo extension) and `J` (QZSS extension) of RINEX 2
 // have a satellite id in the record. The letter `M` in the system column of an `N` file of
 // RINEX 2 reads every record and keeps none (its system mask is 0).
 #[test]

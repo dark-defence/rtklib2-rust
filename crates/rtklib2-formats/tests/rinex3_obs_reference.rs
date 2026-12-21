@@ -1260,9 +1260,10 @@ fn the_reader_keeps_all_codes_and_the_selection_decides() {
     assert_eq!(g02.pseudorange(0, None), Some((Code::L1W, 2002.0)));
 }
 
-// Source: the RTKLIB-EX source (read): value, LLI and the strength digit of every field;
-// the Doppler is a single-precision number in RTKLIB-EX (K8 point 7: `f64` here). The
-// value of S1C is the signal strength.
+// Known difference K8, point 7, of `rtklib2_formats::rinex::read_obs`: the Doppler assert
+// (-1234.567) is exact in `f64` here, where RTKLIB-EX stores a single-precision number.
+// The value, the LLI and the strength digit of every field equal RTKLIB-EX. The value of
+// S1C is the signal strength.
 #[test]
 fn value_lli_doppler_and_strength_of_a_field() {
     let types = [('G', &["C1C", "L1C", "D1C", "S1C"][..])];
@@ -1412,7 +1413,9 @@ fn epoch_lines_that_do_not_parse_give_record_errors() {
 
 // The count of the type line: a text that is not a number gives a header error with the
 // line number (K7); a blank or zero count gives an empty list (RTKLIB-EX reads no name
-// then). A system letter that is not one of G, R, E, J, S, C and I ignores the line.
+// then). A system letter that is not one of G, R, E, J, S, C and I ignores the line. A
+// file with no type list at all gives a header error here, where RTKLIB-EX reads on and
+// finds no data.
 #[test]
 fn system_types_lines_that_are_not_usual() {
     let version = version_line("3.04", 'M');
