@@ -374,16 +374,18 @@ const ID_TRK_SFRBX: u8 = 0x0F;
 /// from C (the premises E0B and E0C of the local test `local_galileo_records`, B0B and B0C of
 /// `local_beidou_records`, J0B of `local_qzss_records`).
 pub struct SfrbxPremises {
-    /// The UBX-RXM-SFRBX frames of Galileo with `sigId` 3 (F/NAV pages): C decodes them
-    /// with its F/NAV decoder, the library gives `Ok(None)`.
+    /// The UBX-RXM-SFRBX frames of Galileo with signal id 3 (F/NAV pages): C decodes them
+    /// with its F/NAV decoder, the library gives `Ok(None)` (known difference KE2 of
+    /// `rtklib2_formats::navmsg::galileo_inav`).
     pub fnav_pages: usize,
     /// The UBX-TRK-SFRBX frames: C decodes GPS, QZSS, Galileo, BeiDou, GLONASS and SBAS
     /// data from them, the library has no decoder for the message.
     pub trk_sfrbx_frames: usize,
     /// The UBX-RXM-SFRBX frames of a BeiDou GEO satellite with the subframe 5 and the page
-    /// 102 (the UTC page), on a signal that C decodes (not `sigId` 6 and 8), with at least
-    /// 10 words: C writes them 38 bytes after the end of its row of the satellite, into
-    /// the row of the next satellite number, which the library does not.
+    /// 102 (the UTC page), on a signal that C decodes (not signal id 6 and 8), with at
+    /// least 10 words: C writes them 38 bytes after the end of its row of the satellite,
+    /// into the row of the next satellite number, which the library does not (known
+    /// difference KB3 of `rtklib2_formats::navmsg::beidou`).
     pub beidou_geo_utc_pages: usize,
 }
 
