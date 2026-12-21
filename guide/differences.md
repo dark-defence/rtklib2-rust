@@ -7,8 +7,8 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (2);
-Navigation data (5); Positioning (1); RTK (3); Solution and text formats (6); RINEX
-(12); RTCM 3 (13); UBX (11); Converter (7); Streams and stream server (58); NTRIP (18);
+Navigation data (6); Positioning (3); RTK (7); Solution and text formats (6); RINEX
+(13); RTCM 3 (13); UBX (11); Converter (7); Streams and stream server (58); NTRIP (18);
 Programs (5). The group "Kept as in C" follows them.
 
 ## Reference and what "match" means
@@ -199,6 +199,21 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Follows the floor division of `Time::to_gps_week`.
 - Effect: Only a time before 1980 differs.
 
+### D11
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::ephemeris` (file `crates/rtklib2-core/src/ephemeris.rs`).
+- C place: `src/rtkcmn.c`: function `uniqeph`, lines 2980-2993; function `uniqgeph`,
+  lines 3026-3031.
+- C does: C sorts the records of all satellites in one list and compares each record
+  only with the last record that it kept. Two duplicates with another kept record
+  between them both stay.
+- rtklib2 does: Removes the later duplicate by one key rule for each kind of record, so
+  the list does not depend on the order of `Navigation::insert` and `Navigation::merge`.
+- Effect: On the mixed RINEX 3.04 navigation file of one day that is stored with the
+  tests, C keeps 3010 Kepler records and rtklib2 keeps 3002. The 8 removed records are
+  later twins of Galileo I/NAV pairs and do not change the satellite state.
+
 ## Positioning
 
 ### K11
@@ -212,6 +227,28 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse.
   Events have no length limit.
 - Effect: The epoch gives an error and the state stays.
+
+### D5
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::spp` (file `crates/rtklib2-core/src/spp.rs`).
+- C place: `src/pntpos.c`: function `estvel`, lines 608-630; function `estpos`, lines
+  450, 478, 531.
+- C does: With fewer than 4 rows, a failed least squares or no convergence, C has no
+  velocity result, but it prints a velocity 0 and the deviations `qv` that it still
+  holds: those of the last epoch with a velocity, or 0 after a kept RAIM trial.
+- rtklib2 does: `Solution::velocity` is `None` where C has no velocity result.
+- Effect: A user cannot tell the old values of C from a result.
+
+### D6
+
+- Kind: wider counter.
+- Defined in: `rtklib2_core::spp` (file `crates/rtklib2-core/src/spp.rs`).
+- C place: `src/pntpos.c`: function `rescode`, line 293; function `resdop`, line 561.
+- C does: C reads only the first 96 observations of an epoch (`MAXOBS`), also for the
+  velocity estimate.
+- rtklib2 does: Has no limit.
+- Effect: An epoch with more than 96 observations is used whole.
 
 ## RTK
 
@@ -251,6 +288,62 @@ Each row below is complete on its own, with the C place at the reference commit.
   G1/G2).
 - Effect: Positions and deviations of a run with the combination change. A stored run
   (`gps_iflc`) reaches this case.
+
+### D12
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtklib.h`: constant `MAXERRMSG`, line 290.
+- C does: Error and warning messages are limited to `MAXERRMSG` (4096) bytes.
+- rtklib2 does: Events have no length limit.
+- Effect: A long event text is whole.
+
+### D14
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`; also
+  `rtk/slip.rs` and `obs.rs`).
+- C place: `src/rtkpos.c`: function `detslp_ll`, lines 684, 696, 698, 711, 719.
+- C place: `src/rinex.c`: function `decode_obsdata`, line 834.
+- C place: `src/rtklib.h`: macros `LLI_BOCTRK`, `LLI_HALFA` and `LLI_HALFS`, lines
+  530-532.
+- C does: C uses the whole LLI byte of a decoder record, which can hold the bits 0x04,
+  0x40 and 0x80. The bits 0x40 and 0x80 enter the saved rover LLI by the OR of line 719,
+  and only in a forward run.
+- rtklib2 does: Reads only the bits 0 and 1 of the LLI.
+- Effect: RINEX input is equal, because the C RINEX reader keeps only the bits 0 and 1.
+  A decoder record with the bits 0x40 or 0x80 can give other slip flags.
+
+### D15
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/postpos.c`: function `procpos`, line 461.
+- C does: C skips a rover epoch that has no record.
+- rtklib2 does: A rover epoch with no record of the systems gives
+  `Error::NoObservations`. The engine keeps its states, and the events, double
+  differences and baseline rows of the call are empty.
+- Effect: The caller sees the empty epoch.
+
+### D19
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkcmn.c`: function `sat2freq`, lines 780-782.
+- C place: `src/rinex.c`: function `decode_obsh`, lines 490-497.
+- C place: `src/rtkpos.c`: function `udbias`, lines 906-920; function `ddres`, lines
+  1320 and 1327; function `zdres`, line 1053; function `relpos`, line 1996; function
+  `selsat`, line 475.
+- C does: For a GLONASS satellite with no ephemeris record, C takes the channel from the
+  observation header line `GLONASS SLOT / FRQ #`. With an elevation mask of 0 or below
+  such a satellite stays a common satellite and gets a phase bias state, and the offset
+  of `udbias` adds that state to every phase bias of the frequency.
+- rtklib2 does: Keeps no table of header channels, so a G1 or G2 code of such a
+  satellite has no frequency and the satellite has no position and no residual.
+- Effect: Without the ionosphere-free combination, in a double difference of two GLONASS
+  satellites with different channels the offset does not cancel, so the float position
+  and the events can differ. With the combination the position differs only in the last
+  bits, and the bias values and events can differ.
 
 ## Solution and text formats
 
@@ -475,6 +568,18 @@ Each row below is complete on its own, with the C place at the reference commit.
   prints as 60 goes to the next minute (see the row about second 60 in the page of fixed
   defects). An infinite observation value becomes NaN after the modulo, as in C.
 - Effect: The text of NaN is fixed on every system.
+
+### D9
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::rinex::obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`; also `rinex/nav.rs`).
+- C place: `src/rinex.c`: function `decode_obsepoch`, lines 743 and 771; function
+  `readrnxnavb`, line 1421.
+- C does: C reads a RINEX 4 file, and a version above 2.99 and below 3.00 (for example
+  2.995), with the RINEX 3 layout (`ver>2.99`, `ver>=3.0`).
+- rtklib2 does: Such a file gives `Error::UnsupportedVersion`.
+- Effect: A valid RINEX 4 file is refused, because its layout is not the RINEX 3 layout.
 
 ## RTCM 3
 

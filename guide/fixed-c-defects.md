@@ -29,7 +29,7 @@ text of the row is complete on its own. Unless a row says so, it makes no claim 
 case happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (14);
-Solution and text formats (7); RINEX (2); RTCM 3 (13); UBX (9); Converter (6); Streams
+Solution and text formats (7); RINEX (4); RTCM 3 (13); UBX (9); Converter (6); Streams
 and stream server (7); NTRIP (7); Programs (6).
 
 ## Time and coordinates
@@ -408,6 +408,30 @@ and stream server (7); NTRIP (7); Programs (6).
 - Effect: A file with such records gives data that follows the documents. The two values
   of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
   read, as the positioning of C uses it.
+
+### D4
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::rinex::obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1166-1169.
+- C does: The reader converts the epoch time to GPS time only when the time system is
+  UTC (GLONASS). A time in BeiDou time or NavIC time stays unconverted, so a file in
+  BeiDou time is read about 14 s off.
+- rtklib2 does: A time system of BeiDou or NavIC gives `Error::Header`.
+- Effect: No wrong time. A file in BeiDou time or NavIC time is refused.
+
+### D7
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::rinex::obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `decode_obsh`, lines 465-472.
+- C does: In a mixed RINEX 2 file a special record (flag 4) with `# / TYPES OF OBSERV`
+  gives a new list of types. C ends the new list only for GPS (`*tobs[0][nt]=0`), so the
+  other systems keep the tail of their old list.
+- rtklib2 does: The new list changes the types of every system.
+- Effect: No old type stays behind in a system other than GPS.
 
 ## RTCM 3
 
