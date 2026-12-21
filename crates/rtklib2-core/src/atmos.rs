@@ -234,7 +234,7 @@ pub fn klobuchar_delay(
         }
 }
 
-// The NMF constants below, up to `NMF_HEIGHT_COEF`, are RTKLIB-EX values.
+// The NMF constants below, down to and including `NMF_HEIGHT_COEF`, are RTKLIB-EX values.
 
 /// Lowest height for the NMF mapping (m).
 const NMF_MIN_HEIGHT: f64 = -1000.0;
@@ -486,7 +486,8 @@ mod tests {
     const D2R: f64 = PI / 180.0;
 
     // Source of the expected values: RTKLIB-EX unit test `t_atmos.c` for the `utest`
-    // tests; the other tests take their rules from the RTKLIB-EX source (read).
+    // tests; the other tests take their rules from the RTKLIB-EX source (read), unless
+    // their doc names another source (derived by hand, or a rule of this crate).
 
     /// Time of a valid calendar date and time.
     fn cal(ep: [f64; 6]) -> Time {
@@ -593,7 +594,7 @@ mod tests {
     }
 
     /// `None` and all-zero parameters both select the default set, and the default set is
-    /// the one of RTKLIB-EX.
+    /// the one of RTKLIB-EX. Source: RTKLIB-EX source, read.
     #[test]
     fn klobuchar_default_parameters() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -623,7 +624,7 @@ mod tests {
 
     /// Derived: with negative alpha the amplitude is clamped to 0, so the delay is the
     /// night value `CLIGHT * 5E-9` times the slant factor `1 + 16 * (0.53 - el/PI)^3`. At
-    /// 90 degrees the factor is `1 + 16 * 0.03^3`.
+    /// 90 degrees the factor is `1 + 16 * 0.03^3`. Source: derived by hand.
     #[test]
     fn klobuchar_negative_amplitude_is_clamped() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -637,7 +638,7 @@ mod tests {
         assert!((d - want).abs() < 1e-12, "{d} vs {want}");
     }
 
-    /// Bad input must not panic.
+    /// Bad input must not panic. Source: the documented behaviour of this crate.
     #[test]
     fn not_finite_input_does_not_panic() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -849,7 +850,8 @@ mod tests {
         }
     }
 
-    /// At the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is 1.0.
+    /// At the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is 1.0. Source:
+    /// derived by hand.
     #[test]
     fn ionospheric_mapping_is_one_at_the_zenith() {
         for height in [0.0, 100.0] {
@@ -860,7 +862,7 @@ mod tests {
 
     /// The formula in a second form: `sin(PI/2-el) = cos(el)` and
     /// `cos(asin(s)) = sqrt(1-s^2)` give `1.0 / sqrt(1.0 - (r * cos(el))^2)` with
-    /// `r = (RE_WGS84 + h) / (RE_WGS84 + HION)`. This proves the formula, not the bits.
+    /// `r = (RE_WGS84 + h) / (RE_WGS84 + HION)`. This proves the formula, not the bits. Source: derived by hand.
     #[test]
     fn ionospheric_mapping_follows_the_single_layer_formula() {
         for (height, elevation) in [

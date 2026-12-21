@@ -1,6 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! GPS time with the precision of the time type of RTKLIB-EX.
+//!
+//! The limits of the time of week and of the years, the BeiDou offset and the table of
+//! leap seconds are RTKLIB-EX values.
 
 use crate::Error;
 use crate::math;

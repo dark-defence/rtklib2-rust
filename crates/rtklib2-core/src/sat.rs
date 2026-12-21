@@ -5,6 +5,8 @@
 //! RTKLIB-EX packs system and PRN into one satellite number. Here a [`Satellite`] holds
 //! the [`System`] and the PRN, and the derived order of `Satellite` is the order of the
 //! RTKLIB-EX satellite numbers.
+//!
+//! The PRN ranges and the other value constants of this module are RTKLIB-EX values.
 
 use crate::Error;
 use core::fmt;
@@ -284,8 +286,9 @@ mod tests {
         }
     }
 
-    // Source of all expected values: RTKLIB-EX source, read (satellite numbers, ids and
-    // PRN ranges).
+    // Source of the expected values: RTKLIB-EX source, read (satellite numbers, ids and
+    // PRN ranges), except the tests of properties of this crate (round trips, accessors)
+    // and the test of known difference K5, which name their own source.
 
     /// First and last PRN of each system.
     const RANGES: [(System, u8, u8); 7] = [
@@ -469,7 +472,8 @@ mod tests {
         assert_eq!(sat(System::Navic, 14).to_string(), "I14");
     }
 
-    /// Display and parse agree for every valid satellite.
+    /// Display and parse agree for every valid satellite. Source: a property of this
+    /// crate.
     #[test]
     fn display_parse_round_trip() {
         for (system, first, last) in RANGES {
@@ -503,7 +507,7 @@ mod tests {
         assert!(sat(System::Gps, 4) < sat(System::Gps, 5));
     }
 
-    /// The system letters.
+    /// The system letters. Source: a property of this crate (round trip).
     #[test]
     fn letters_round_trip() {
         for (system, _, _) in RANGES {
@@ -515,6 +519,7 @@ mod tests {
         assert_eq!(System::from_letter('g'), None);
     }
 
+    /// The accessors give back the system and the PRN. Source: a property of this crate.
     #[test]
     fn accessors() {
         let s = sat(System::Qzss, 200);

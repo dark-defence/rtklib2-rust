@@ -557,7 +557,7 @@ mod tests {
 
     /// The rules hold for every system, with the table of that system: the Galileo string
     /// of band 1 is "CABXZ", so C=14, A=13, X=11 and P is not listed. The GPS string
-    /// "CPYWMNSLX" would rank P above X.
+    /// "CPYWMNSLX" would rank P above X. Source: RTKLIB-EX source, read.
     #[test]
     fn best_pseudorange_uses_the_table_of_the_system() {
         let galileo = |signals| SatObs {
@@ -694,6 +694,7 @@ mod tests {
         assert_eq!(s.code(System::Galileo, 0), None);
     }
 
+    /// Every system has its own row of the selection. Source: a property of this crate.
     #[test]
     fn every_system_has_a_row_of_the_selection() {
         let systems = [
@@ -712,6 +713,8 @@ mod tests {
         assert_eq!(rows.len(), systems.len());
     }
 
+    /// A selection holds only the indexes 0 to 3. Source: the documented behaviour of
+    /// this crate.
     #[test]
     fn select_of_index_4_or_more_is_none() {
         // BeiDou band 1 (C1P) is index 4: not covered by the four frequency indexes.
@@ -729,7 +732,7 @@ mod tests {
         assert_eq!(sat.transmission_pseudorange(None), None);
     }
 
-    /// RTKLIB-EX searches only the slots below 4 for the transmission time. Galileo band
+    /// The satellite position search of RTKLIB-EX reads only the slots below 4. Galileo band
     /// 8 is index 4, BeiDou band 1 is 4 and band 8 is 5. RTKLIB-EX keeps a Galileo 8X
     /// code of a RINEX 2.11 file in slot 4 (it makes no BeiDou code of band 1 or 8) and
     /// such a code of an RTCM 3 message in an extra slot (dropped when the extra slots
@@ -870,7 +873,8 @@ mod tests {
         }
     }
 
-    // Slot rules of RTKLIB-EX: the phase and `LLI` go to the slot of the type's index,
+    // Source of the next tests: the slot rules of RTKLIB-EX, source read: the phase and
+    // `LLI` go to the slot of the type's index,
     // `LLI` is the digit masked with 3, a type with the value 0.0 and `LLI` 0 is skipped,
     // a type with `LLI` not 0 is kept. Values are inputs.
 
@@ -1020,6 +1024,7 @@ mod tests {
         assert_eq!(sat.signals[0].source_slot, Some(4));
     }
 
+    /// Source: the documented behaviour of the decoder slots of this crate.
     #[test]
     fn decoder_slots_keep_blank_phase_lli_code_and_holes() {
         let mut blank = signal(Code::L2W, None);
@@ -1047,6 +1052,7 @@ mod tests {
         assert_eq!(untagged.transmission_pseudorange(Some(&selection)), None);
     }
 
+    /// Source: the documented behaviour of the decoder slots of this crate.
     #[test]
     fn decoder_slots_use_actual_index_and_last_duplicate_claim() {
         let mut a = signal(Code::L2W, Some(20.0e6));

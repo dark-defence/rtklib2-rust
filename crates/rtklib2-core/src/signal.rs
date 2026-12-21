@@ -1,6 +1,8 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! Observation signal codes (RINEX 3.04 observation codes).
+//!
+//! The priorities and the channel limits of this module are RTKLIB-EX values.
 
 use crate::consts::{
     DFRQ1_GLO, DFRQ2_GLO, FREQ1_CMP, FREQ1_GLO, FREQ1A_GLO, FREQ2_CMP, FREQ2_GLO, FREQ2A_GLO,
@@ -392,7 +394,7 @@ mod tests {
 
     // Source of all expected values: RTKLIB-EX source, read (the table of codes, the
     // table of priorities and the frequency functions), and the RINEX 3.04
-    // observation codes.
+    // observation codes, except the tests whose doc names the rule of this crate.
 
     /// The table of codes of RTKLIB-EX, entries 1 to 70 (entry 0 is the empty text).
     const OBSCODES: [&str; 70] = [
@@ -420,7 +422,7 @@ mod tests {
         assert_eq!(Code::ALL[69], Code::L6P);
     }
 
-    /// An unknown text gives no code.
+    /// An unknown text gives no code. Source: the documented behaviour of this crate.
     #[test]
     fn from_rinex_rejects_unknown_text() {
         assert_eq!(Code::from_rinex("1Q"), Some(Code::L1Q));
@@ -816,7 +818,8 @@ mod tests {
         );
     }
 
-    /// `choose` refuses a second code of a band and a band the system lacks.
+    /// `choose` refuses a second code of a band and a band the system lacks. Source: the
+    /// documented behaviour of this crate.
     #[test]
     fn choose_refuses_and_changes_nothing() {
         let mut options = CodeOptions::default();
