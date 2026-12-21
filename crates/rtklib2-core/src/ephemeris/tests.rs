@@ -827,7 +827,9 @@ fn new_sorts_by_whole_seconds_only() {
 /// equals satellite, whole seconds of `toe` and `iode` of the record that it kept
 /// before it. This code removes a record when any held record has the same key, so the
 /// third and fourth record below (the same key as the first) both go; C keeps the
-/// third one, because the kept record before it is the second one.
+/// third one, because the kept record before it is the second one. Expected values
+/// follow the rule of rtklib2 for known difference D11 (see the documentation of
+/// `Navigation::new`).
 #[test]
 fn new_removes_the_later_record_of_a_key() {
     let toe = week_time(1000.0);
@@ -926,7 +928,8 @@ fn select_picks_a_later_record_of_the_file() {
 /// and gets 2_419_200_000 - 2^32 = -1_875_767_296, so C sorts B before A. This code
 /// compares exactly and sorts A before B. Records C and D have the same `ttr`, `toe`
 /// and satellite and another `iode`; C may swap them in its sort (not stable), this
-/// code keeps the input order (D, then C).
+/// code keeps the input order (D, then C). Expected values follow the rule of rtklib2
+/// for known difference K9 (see the documentation of `Navigation::new`).
 #[test]
 fn k9_sort_is_stable_and_exact() {
     let toe = week_time(100.0);
@@ -965,8 +968,8 @@ fn clock_uses_toc_and_two_iterations() {
     assert_eq!(eph.position(t + 10.0).unwrap().clock_bias, 5.0);
 }
 
-/// GLONASS and SBAS have no Kepler orbit: the functions give `None` (RTKLIB-EX keeps their
-/// records in other lists).
+/// Source: RTKLIB-EX source, read. GLONASS and SBAS have no Kepler orbit: the functions
+/// give `None` (RTKLIB-EX keeps their records in other lists).
 #[test]
 fn systems_without_a_kepler_orbit_give_none() {
     let time = week_time(100_000.0);
@@ -1333,7 +1336,7 @@ fn sisa_variance_follows_the_c_ranges() {
 
 /// Outcome of `sisa_value`, by hand from the RTKLIB-EX source: 0.01 times the index,
 /// 0.5 + 0.02 (index - 50), 1.0 + 0.04 (index - 75), 2.0 + 0.16 (index - 100); above 125
-/// the value is `None` (RTKLIB-EX gives -1.0).
+/// the value is `None` (RTKLIB-EX gives -1.0); the `None` is the rule of rtklib2.
 #[test]
 fn sisa_value_follows_the_c_ranges() {
     let cases = [
@@ -1562,7 +1565,8 @@ fn gps_duplicate_keeps_the_earlier_ttr() {
 /// `ttr` 101) sort as A, B, A2. C compares A2 with the last kept record B, so it keeps
 /// all three; this code removes A2. A record with another `iode` stays (it is not a
 /// duplicate). `insert` of the earlier twin after the later one leaves the earlier
-/// one; `insert` of the later one changes nothing.
+/// one; `insert` of the later one changes nothing. Expected values follow the rule of
+/// rtklib2 for known difference D11 (see the documentation of `Navigation::new`).
 #[test]
 fn d11_removes_a_twin_that_is_not_next_to_its_pair() {
     let toe = week_time(5000.0);
@@ -1591,7 +1595,8 @@ fn d11_removes_a_twin_that_is_not_next_to_its_pair() {
 /// `toe` 00:30:00 (GPS time 1800 s of the day) with IODnav 37, file lines 689 and 713,
 /// 1 s apart in `ttr` (`testdata/reference/commands.txt`, section 9 (b)). C keeps
 /// both, because records of other satellites sort between them; this code keeps the
-/// one of line 689, which has the earlier `ttr`.
+/// one of line 689, which has the earlier `ttr`. Expected values follow the rule of
+/// rtklib2 for known difference D11 (see the documentation of `Navigation::new`).
 #[test]
 fn d11_on_the_twins_of_the_navigation_file() {
     let case = STR1_CASES.iter().find(|c| c.satellite == "E23").unwrap();
@@ -1754,10 +1759,12 @@ fn group_delay_comes_from_the_first_record_of_the_satellite() {
     assert_eq!(state.group_delay, delay(1e-9, 2e-9));
 }
 
-/// The records are copied from the navigation file; `svh` is the value of the file
-/// (value 24). E14: line 829 (I/NAV) has 130, line 877 (F/NAV) has 16; J04 has 16,
-/// J09 has 55, J02 has 1 (file lines 117, 101, 77); G15 has 63 (line 19493). The
-/// health is the value of the selected record, no rule is applied to it.
+/// Source: the stored navigation file
+/// `testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx`. The records are copied from
+/// it; `svh` is the value of the file (value 24). E14: line 829 (I/NAV) has 130, line
+/// 877 (F/NAV) has 16; J04 has 16, J09 has 55, J02 has 1 (file lines 117, 101, 77);
+/// G15 has 63 (line 19493). The health is the value of the selected record, no rule is
+/// applied to it.
 #[test]
 fn health_is_the_value_of_the_file() {
     let state_of = |records: &[&Record], id: &str| {
@@ -1822,12 +1829,12 @@ fn velocity_and_clock_drift_are_one_millisecond_differences() {
     );
 }
 
-/// RTKLIB-EX selects the record with a selection time and takes the
-/// transmission time from the observation time. Two GPS records of one satellite with
-/// `toe` 2 h apart and different mean anomalies: the selection time at the first and
-/// the time at the second gives the state of the first record, which is the state that
-/// a store with the first record only gives for that time; the second record would
-/// give another state.
+/// Source: RTKLIB-EX source, read: it selects the record with a selection time and
+/// takes the transmission time from the observation time. Two GPS records of one
+/// satellite with `toe` 2 h apart and different mean anomalies: the selection time at
+/// the first and the time at the second gives the state of the first record, which is
+/// the state that a store with the first record only gives for that time; the second
+/// record would give another state.
 #[test]
 fn satellite_state_at_selects_with_the_selection_time() {
     let toe_a = week_time(100_000.0);
@@ -1856,8 +1863,8 @@ fn satellite_state_at_selects_with_the_selection_time() {
     );
 }
 
-/// The same for GLONASS (limit 1800 s): the time that selects is at the record, the
-/// time of the transmission is 2000 s later.
+/// Source: RTKLIB-EX source, read. The same for GLONASS (limit 1800 s): the time that
+/// selects is at the record, the time of the transmission is 2000 s later.
 #[test]
 fn satellite_state_at_selects_a_glonass_record_with_the_selection_time() {
     let toe = week_time(300_000.0);
@@ -2459,12 +2466,13 @@ fn glonass_sort_is_by_tof_toe_and_satellite() {
 
 /// Known difference K9 for GLONASS, source: RTKLIB-EX source, read: C casts the
 /// difference of the seconds of `tof` and of `toe` to `int`, which wraps for a
-/// difference of 2^31 s or more, and sorts with a sort that is not stable. Records
-/// A and B have a `tof` that is 4000 weeks apart (4000 * 604800 = 2_419_200_000 s); C
+/// difference of 2^31 s or more, and sorts with a sort that is not stable. Records A
+/// and B have a `tof` that is 4000 weeks apart (4000 * 604800 = 2_419_200_000 s); C
 /// would cast the difference to -1_875_767_296 and sort B before A. This code sorts A
 /// before B, for the input B, A. The same holds for two records with an equal `tof`
 /// and a `toe` 4000 weeks apart. Records with equal sort keys and another `svh` keep
-/// the order of the input.
+/// the order of the input. Expected values follow the rule of rtklib2 for known
+/// difference K9 (see the documentation of `Navigation::new`).
 #[test]
 fn glonass_k9_sort_is_stable_and_exact() {
     let far = Time::from_gps_week(1316 + 4000, 0.0).unwrap();
@@ -2523,11 +2531,13 @@ fn glonass_record_with_another_system_is_not_used() {
     assert_eq!(nav.glonass_channel(gps(5)), None);
 }
 
-/// Source: RTKLIB-EX source, read: the duplicate key of GLONASS records, with known
-/// difference D11: the same satellite and `toe` with another `svh` are two records,
-/// both kept in the order of `tof`; with an equal `svh` one is kept, the one with the
-/// earlier `tof`, for both orders of the input. A `toe` that differs by a whole second
-/// is another record; one that differs by a fraction only is the same.
+/// Known difference D11 (the C behaviour: RTKLIB-EX source, read): the duplicate key
+/// of GLONASS records. The same satellite and `toe` with another `svh` are two
+/// records, both kept in the order of `tof`; with an equal `svh` one is kept, the one
+/// with the earlier `tof`, for both orders of the input. A `toe` that differs by a
+/// whole second is another record; one that differs by a fraction only is the same.
+/// Expected values follow the rule of rtklib2 for known difference D11 (see the
+/// documentation of `Navigation::insert_glonass`).
 #[test]
 fn glonass_duplicates_follow_the_key_of_uniqgeph() {
     let toe = week_time(5000.0);
@@ -2559,7 +2569,8 @@ fn glonass_duplicates_follow_the_key_of_uniqgeph() {
 /// `tof` 100), B (satellite 6, `tof` 100) and A2 (satellite 5, `tof` 101) sort as A,
 /// B, A2. C compares A2 with the last kept record B and so keeps all three; this code
 /// removes A2. `insert_glonass` of the earlier twin after the later one leaves the
-/// earlier one.
+/// earlier one. Expected values follow the rule of rtklib2 for known difference D11
+/// (see the documentation of `Navigation::insert_glonass`).
 #[test]
 fn glonass_d11_removes_a_twin_that_is_not_next_to_its_pair() {
     let toe = week_time(5000.0);
@@ -2710,11 +2721,12 @@ fn glonass_group_delay_and_channel_come_from_the_first_record() {
     assert_eq!(nav.glonass_channel(glo(5)), Some(-4));
 }
 
-/// The health of a GLONASS state is the `svh` of the selected record, with no rule
-/// applied (the exclusion rule is part of the positioning, not of the container).
-/// The state also has the velocity and clock drift of the 1 ms difference: `taun` and
-/// `gamn` make the clock bias `-taun + gamn * t`, so the drift is `gamn`, and the velocity
-/// is the 1 ms difference of the orbit of the test transcription `c_orbit`.
+/// Source: RTKLIB-EX source, read; the orbit by the test transcription `c_orbit`. The
+/// health of a GLONASS state is the `svh` of the selected record, with no rule applied
+/// (the exclusion rule is part of the positioning, not of the container). The state
+/// also has the velocity and clock drift of the 1 ms difference: `taun` and `gamn`
+/// make the clock bias `-taun + gamn * t`, so the drift is `gamn`, and the velocity is
+/// the 1 ms difference of the orbit of the test transcription `c_orbit`.
 #[test]
 fn glonass_state_has_health_clock_and_velocity() {
     let toe = week_time(100_000.0);
@@ -2744,10 +2756,11 @@ fn glonass_state_has_health_clock_and_velocity() {
     assert_eq!(state.position.into_array(), now);
 }
 
-/// Bad input: no panic and no endless loop. A time far from `toe`, a NaN or infinite
-/// time, NaN fields, the position (0, 0, 0) (the divide in the orbit derivative), an empty
-/// store, and a satellite of another system. A far time gives a NaN position: C would
-/// integrate for a very long time.
+/// Source: the documented behaviour of this crate. Bad input: no panic and no endless
+/// loop. A time far from `toe`, a NaN or infinite time, NaN fields, the position (0,
+/// 0, 0) (the divide in the orbit derivative), an empty store, and a satellite of
+/// another system. A far time gives a NaN position: C would integrate for a very long
+/// time.
 #[test]
 fn glonass_bad_input_does_not_panic() {
     let toe = week_time(100_000.0);

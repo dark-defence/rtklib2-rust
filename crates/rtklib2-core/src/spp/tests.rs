@@ -1442,7 +1442,8 @@ fn pair_and_record_after() -> Vec<SatData> {
 ///
 /// This port counts only the real rows of a trial: the trial without F has 4 used
 /// satellites and is skipped (fewer than 5). The trial without D' has 6 used satellites
-/// and an rms of about 0 and is kept.
+/// and an rms of about 0 and is kept. Expected values follow the rule of rtklib2 for
+/// known difference K13 (see the module documentation of `spp`).
 #[test]
 fn raim_counts_only_the_rows_of_a_trial_with_a_pair() {
     let sats = pair_and_record_after();
@@ -1936,7 +1937,8 @@ fn t7_sats() -> Vec<SatData> {
 
 /// T7 (K13): the kept trial has the pair side by side. C reads the slot of the second
 /// record of the pair, which the residual pass never writes; this port uses only the used
-/// records, and the pair is not used.
+/// records, and the pair is not used. Expected values follow the rule of rtklib2 for
+/// known difference K13 (see the module documentation of `spp`).
 #[test]
 fn t7_a_pair_in_the_kept_trial_is_not_used_for_the_velocity() {
     let sats = t7_sats();
@@ -2192,7 +2194,8 @@ fn a_kept_trial_drops_one_record_of_the_pair() {
 
 /// K13: the kept trial of `t7_sats` has the pair side by side. C copies the slot that the
 /// residual pass never wrote; here both records of the pair give `None`, `false` and 0.0,
-/// and the record B that the trial drops is not used.
+/// and the record B that the trial drops is not used. Expected values follow the rule of
+/// rtklib2 for known difference K13 (see the module documentation of `spp`).
 #[test]
 fn k13_the_pair_in_the_kept_trial_has_no_data() {
     let out = raim_engine(true, antipode()).solve_detail(epoch_time(), t7_sats(), None);

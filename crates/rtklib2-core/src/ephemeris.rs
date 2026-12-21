@@ -144,7 +144,7 @@ const MAXDTOE_MARGIN: f64 = 1.0;
 const RTOL_KEPLER: f64 = 1E-13;
 
 /// Largest number of Kepler iterations. When the limit is reached, the last value is used,
-/// as in RTKLIB-EX.
+/// as in RTKLIB-EX. RTKLIB-EX value.
 const MAX_ITER_KEPLER: usize = 30;
 
 /// Number of iterations of the clock polynomial. RTKLIB-EX value.
