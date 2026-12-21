@@ -20,11 +20,13 @@
 //! - a record whose `iode` equals the `iode` of the last record of the satellite is not
 //!   new (RTKLIB-EX without the receiver option `-EPHALL`).
 //!
-//! The GLONASS interface control document, edition 5.1 (2008), Table 4.5 (scale factors),
-//! Table 4.6 (the bits of the strings) and Table 4.13 (the Hamming code), describes every
-//! field; the layout of the test encoder was compared with the pages of the PDF (see the
-//! test module). The u-blox document UBX-22008968 R01 (3.17.9.1) does not describe the
-//! layout of the words or the frame id: the RTKLIB-EX source is the only source for them.
+//! The bit positions, scale factors and time rules are those of the RTKLIB-EX source. The
+//! GLONASS interface control document, edition 5.1 (2008), Table 4.5 (scale factors),
+//! Table 4.6 (the bits of the strings) and Table 4.13 (the Hamming code), agrees with it
+//! for every field; the layout of the test encoder was compared with the pages of the PDF
+//! (see the test module). The u-blox document UBX-22008968 R01 (3.17.9.1) does not
+//! describe the layout of the words or the frame id: the RTKLIB-EX source is the only
+//! source for them.
 //!
 //! # Bit positions
 //!
@@ -42,8 +44,8 @@
 //!   string numbers 1 to 4 are not all there, the slot is not a GLONASS satellite or not
 //!   the satellite of the message, an `iode` that is not new) are no difference:
 //!   RTKLIB-EX returns no error there, and this decoder gives `None`.
-//! - KG3: the UTC parameters of the string 5 are not read: no type of the library holds
-//!   them.
+//! - KG3: RTKLIB-EX reads the UTC parameters of the string 5; this decoder does not read
+//!   them: no type of the library holds them. Effect: no GLONASS UTC parameters from UBX.
 //! - KG4: a time before 1980 follows the floor division of `Time::to_gps_week` of
 //!   `rtklib2-core`. RTKLIB-EX truncates toward zero there.
 //!
@@ -89,8 +91,7 @@ pub const WORDS_PER_STRING: usize = 4;
 /// Number of bytes of a word.
 const WORD_BYTES: usize = 4;
 
-/// Size of the buffer of one string in bytes, of which the 16 bytes of the four words are
-/// used.
+/// Size of the buffer of one string in bytes: the 16 bytes of the four words.
 const STRING_BYTES: usize = WORDS_PER_STRING * WORD_BYTES;
 
 /// Number of bytes of a string that are stored.
@@ -436,9 +437,8 @@ pub(crate) mod tests {
     // control document, edition 5.1 (2008). The index lists and the bit ranges below were
     // first written down from memory, then compared one by one with the document (the
     // PDF, read as page images), and every entry is equal: Table 4.5 on pages 33 and 34
-    // of the PDF, Table 4.6 on page 35, Table 4.13 on pages 42 and 43. The rules of the
-    // decoder (frame id, string numbers, which strings are stored, when a record is new)
-    // come from the RTKLIB-EX source (read), unless a test names another source:
+    // of the PDF, Table 4.6 on page 35, Table 4.13 on pages 42 and 43. The encoder does not
+    // use the bit positions or the mask table of the decoder:
     //
     // - Table 4.6 gives the bits of each field of the strings 1 to 4 (bit 85 is the
     //   first bit of a string, bit 1 the last one);
@@ -452,6 +452,10 @@ pub(crate) mod tests {
     // The encoder keeps the string as 85 bits indexed by the bit number of the
     // document and makes the 16-byte buffer only at the end: the bit number k goes
     // to the position 85 - k (the bit 85 is the first bit of the buffer).
+    //
+    // The other rules of the decoder (frame id, string numbers, which strings are stored,
+    // when a record is new, the slot number, the flags, which Hamming sums pass, the
+    // times) come from the RTKLIB-EX source (read), unless a test names another source.
 
     /// Sign-magnitude value: the sign (true is minus) and the size.
     type Sm = (bool, u32);
@@ -914,8 +918,8 @@ pub(crate) mod tests {
 
     #[test]
     fn sign_one_with_size_zero_is_minus_zero() {
-        // The sign 1 with the size 0 is -0.0, and the product with a positive scale stays
-        // -0.0.
+        // The sign 1 with the size 0 is -0.0 (RTKLIB-EX source, read), and the product
+        // with a positive scale stays -0.0.
         let raw = Raw {
             vel: [(true, 0), (false, 0), (false, 1)],
             acc: [(true, 0), (false, 0), (false, 1)],
@@ -1031,6 +1035,9 @@ pub(crate) mod tests {
     }
 
     /// Only beta8 wrong: one sum (all bits) is 1, so n is 1 and the string is rejected.
+    ///
+    /// Known difference KG2 of the module documentation of `glonass`: RTKLIB-EX returns
+    /// an error here; the expected values follow the rule of rtklib2: `None`.
     #[test]
     fn hamming_rejects_a_wrong_beta8() {
         assert!(!gives_event(&run_with(1, |s| s.flip(8))));
@@ -1038,6 +1045,9 @@ pub(crate) mod tests {
 
     /// A wrong data bit 9 to 85 sets three or more sums, so the string is rejected and the
     /// record is not made.
+    ///
+    /// Known difference KG2 of the module documentation of `glonass`: RTKLIB-EX returns
+    /// an error here; the expected values follow the rule of rtklib2: `None`.
     #[test]
     fn hamming_rejects_each_wrong_data_bit() {
         for bit in 9..=85 {
@@ -1046,6 +1056,9 @@ pub(crate) mod tests {
     }
 
     /// Two wrong bits leave the sum of all bits at 0, so the string is rejected.
+    ///
+    /// Known difference KG2 of the module documentation of `glonass`: RTKLIB-EX returns
+    /// an error here; the expected values follow the rule of rtklib2: `None`.
     #[test]
     fn hamming_rejects_two_wrong_bits() {
         for (a, b) in [(1, 2), (6, 7), (1, 8), (3, 40), (9, 10), (30, 85), (7, 50)] {
@@ -1087,6 +1100,8 @@ pub(crate) mod tests {
 
     /// ICD builders above supply valid strings. The flag for all ephemerides bypasses IODE
     /// suppression only.
+    ///
+    /// Source: the documented behaviour of this crate (the flag for all ephemerides).
     #[test]
     fn all_ephemerides_glonass() {
         use crate::raw::RawEvent;
@@ -1365,6 +1380,9 @@ pub(crate) mod tests {
 
     /// The string number 0 gives `None` and stores nothing: a string that has the content
     /// of the string 1 of another record and the number 0 does not replace the string 1.
+    ///
+    /// Known difference KG2 of the module documentation of `glonass`: RTKLIB-EX returns
+    /// an error here; the expected values follow the rule of rtklib2: `None`.
     #[test]
     fn string_number_zero_stores_nothing() {
         let all = strings(&raw_b());

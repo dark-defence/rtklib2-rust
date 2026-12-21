@@ -25,16 +25,16 @@ use crate::navmsg::bits::test_support::{PI_IS, c_scale, two};
 // - section 5.1.9.4 (page 65), Eq. 24 and 25: the CRC. The encoder divides by G(X) bit by
 //   bit, over the 196 bits that the CRC covers (no pad bits and not `crc24q`).
 //
-// Only the packing of the page into the 8 words of UBX-RXM-SFRBX (the even part at the bit
+// Of the layout, only the packing of the page into the 8 words of UBX-RXM-SFRBX (the even part at the bit
 // 0 and the odd part at the bit 128, most significant bit first, 8 pad bits after each
 // part) comes from the RTKLIB-EX source (read), because UBX-22008968 R01 (3.17.9) does
 // not describe the Galileo words. The expected values of a record are the chosen integers
 // times the scale of the tables as its decimal literal in RTKLIB-EX gives it (a few ulp
 // from the power for 2^-32, 2^-33, 2^-34, 2^-43, 2^-46 and 2^-59) and, for a
-// semi-circle, times the pi of Table 66, in the same order; no constant of the decoder
-// is used. The rules of the checks and of the stores of the decoder (what a page must
-// hold to be stored, when a record is new) come from the RTKLIB-EX source (read), unless a
-// test names another source.
+// semi-circle, times the pi of Table 66, in the order of RTKLIB-EX; no constant of the
+// decoder is used. The rules of the checks and of the stores of the decoder (what a page
+// must hold to be stored, when a record is new), the packing of `svh` and the week rule
+// of `toe` come from the RTKLIB-EX source (read), unless a test names another source.
 
 // ----- The layout of the encoder (ICD Tables 35, 36 and 40 to 45) -----
 
@@ -493,8 +493,9 @@ fn every_field_is_decoded() {
 
 // ----- The health -----
 
-/// `svh` is `(e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs`, one field at a
-/// time (ICD Tables 78, 81 and 82), worked by hand.
+/// `svh` is `(e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs`, the packing of
+/// RTKLIB-EX; the fields are those of ICD Tables 78, 81 and 82. One field at a time,
+/// worked by hand.
 #[test]
 fn health_bits_are_placed_by_the_c_formula() {
     // (e5b_hs, e1b_hs, e5b_dvs, e1b_dvs, svh)
@@ -684,6 +685,8 @@ fn a_record_is_new_by_toc_toe_or_iodnav() {
 
 /// ICD builders above supply valid pages. The flag for all ephemerides keeps validation,
 /// type-5 trigger and ionosphere store.
+///
+/// Source: the documented behaviour of this crate (the flag for all ephemerides).
 #[test]
 fn all_ephemerides_galileo() {
     use crate::raw::RawEvent;
@@ -921,6 +924,9 @@ fn with_flip(mut bits: Vec<bool>, position: usize) -> [u32; WORDS_PER_PAGE] {
 
 /// The even/odd bits: a 1 in the even part and a 0 in the odd part, each with a correct
 /// CRC. The control page is stored.
+///
+/// Known difference KE1 of the module documentation of `galileo_inav`: RTKLIB-EX returns
+/// an error here; the expected values follow the rule of rtklib2: `None`.
 #[test]
 fn wrong_even_odd_bits_are_rejected() {
     let word = word4_new_toc();
@@ -967,6 +973,9 @@ fn alert_pages_are_rejected() {
 /// where the word 4 allows it (the bits before 24 are the type, the IODnav and the SVID,
 /// and a flip there changes the word); the word 6, whose fields are read past, gives the
 /// bits from 8.
+///
+/// Known difference KE1 of the module documentation of `galileo_inav`: RTKLIB-EX returns
+/// an error here; the expected values follow the rule of rtklib2: `None`.
 #[test]
 fn a_flipped_covered_bit_is_rejected() {
     let word4 = page_bits(&word4_new_toc(), Variant::default());
@@ -1012,6 +1021,9 @@ fn a_flipped_uncovered_bit_is_accepted() {
 /// An SVID that is no Galileo satellite (0, 37 and 63; ICD Table 75: 1 to 36 are
 /// defined) gives nothing. An SVID of another satellite gives nothing and does not change
 /// the state: the pages with the right SVID then give the event.
+///
+/// Known difference KE1 of the module documentation of `galileo_inav`: RTKLIB-EX returns
+/// an error here; the expected values follow the rule of rtklib2: `None`.
 #[test]
 fn the_svid_must_be_the_satellite_of_the_message() {
     for svid in [0, 37, 63] {

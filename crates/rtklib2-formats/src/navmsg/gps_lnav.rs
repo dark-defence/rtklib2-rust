@@ -22,9 +22,10 @@
 //!
 //! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
-//! The interface document IS-GPS-200 (section 20.3.3, tables 20-I to 20-III, table 20-X
-//! for the ionosphere page) describes the fields. It was not available when the code was
-//! written: these section numbers are only pointers.
+//! The bit positions and scale factors are those of the RTKLIB-EX source. The interface
+//! document IS-GPS-200 (section 20.3.3, tables 20-I to 20-III, table 20-X for the
+//! ionosphere page) describes the fields. It was not available when the code was written:
+//! these section numbers are only pointers.
 //!
 //! # Differences from C
 //!
@@ -491,14 +492,15 @@ pub(crate) mod tests {
     use crate::navmsg::bits::test_support::{c_scale, ephemeris, scaled, semicircles};
     use rtklib2_core::time::CalendarFields;
 
-    // The test vectors are made by an encoder that is written here, with the bit
-    // positions given as word number and bit number inside the word, both counted from 1
-    // (the six parity bits of each word are not part of the 24 bits). It does not use
-    // the constants of the decoder. The expected values are the chosen integers times
-    // the scale literal 2^-n of RTKLIB-EX (from its decimal text); semi-circle fields are
-    // also times pi = 3.1415926535898. Source of the expected rules (what a subframe must
-    // hold, when a record is new): the RTKLIB-EX source (read), unless a test names another
-    // source.
+    // The test vectors are made by an encoder that is written here from the bit
+    // positions of the RTKLIB-EX source (read), as word number and bit number inside the
+    // word, both counted from 1 (the six parity bits of each word are not part of the 24
+    // bits). It does not use the constants of the decoder. The expected values are the
+    // chosen integers times the scale literal 2^-n of RTKLIB-EX (from its decimal text);
+    // semi-circle fields are also times pi = 3.1415926535898. Source of the expected rules
+    // and values (what a subframe must hold, when a record is new, the slots, `TGD`,
+    // `fit`, the weeks): the RTKLIB-EX source (read), with `time` in the place of the
+    // computer clock (see the module documentation), unless a test names another source.
 
     /// Junk that is put in the six parity bits of every word. The decoder must drop it.
     const PARITY_JUNK: u32 = 0b10_1101;
@@ -901,6 +903,10 @@ pub(crate) mod tests {
 
     /// The id must be 1 to 5. Ids 0 and 6 give nothing and change no slot (the page below
     /// would give an ephemeris).
+    ///
+    /// Known difference of the module documentation (a subframe id outside 1 to 5):
+    /// RTKLIB-EX returns an error; the expected values follow the rule of rtklib2:
+    /// `None`.
     #[test]
     fn subframe_id_zero_and_six_are_rejected() {
         let p = params();
@@ -940,6 +946,8 @@ pub(crate) mod tests {
 
     /// The flag for all ephemerides bypasses the four-field equality only. Builders above
     /// supply LNAV data, not RF evidence.
+    ///
+    /// Source: the documented behaviour of this crate (the flag for all ephemerides).
     #[test]
     fn all_ephemerides_gps_qzss() {
         use crate::raw::RawEvent;
@@ -1181,6 +1189,9 @@ pub(crate) mod tests {
     ///   in 2007 (the rule picks the window w - 1022 .. w + 1);
     /// - bits 0: (2447 - 0 + 1) = 2448, 2448 / 1024 = 2: 0 + 2048 = 2048, which is the
     ///   week of 2019/04/07 (not of 2026: week 0 mod 1024 is not a week of 2026).
+    ///
+    /// Known difference of the module documentation (the week from the `time` argument,
+    /// not from the computer clock): the expected values follow the rule of rtklib2.
     #[test]
     fn week_number_is_resolved_with_the_given_time() {
         for (bits, week) in [
@@ -1206,6 +1217,9 @@ pub(crate) mod tests {
     /// - bits 537: 537 + (1560 - 537 + 1) / 1024 * 1024 = 537 + 1 * 1024 = 1561;
     /// - bits 538: 538 + (1560 - 538 + 1) / 1024 * 1024 = 538 + 0 = 538 (1023 / 1024
     ///   is 0).
+    ///
+    /// Known difference of the module documentation (the week from the `time` argument,
+    /// not from the computer clock): the expected values follow the rule of rtklib2.
     #[test]
     fn week_resolution_uses_week_1560_for_an_early_time() {
         let early =

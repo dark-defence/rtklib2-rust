@@ -40,7 +40,7 @@
 //!
 //! The Galileo OS SIS ICD, issue 2.1 (November 2023,
 //! <https://www.gsc-europa.eu/sites/default/files/sites/all/files/Galileo_OS_SIS_ICD_v2.1.pdf>),
-//! describes the layout. The test encoder was written from the tables of that
+//! agrees with the layout of this decoder. The test encoder was written from the tables of that
 //! document (see the test module for the tables and pages that were read). The u-blox document
 //! UBX-22008968 R01 (3.17.9) does not describe the layout of the words of a Galileo page: for
 //! the packing of the eight words (even part at bit 0, odd part at bit 128) the RTKLIB-EX
@@ -412,10 +412,10 @@ impl GalileoInav {
 
     /// The last ionosphere values that a word of type 5 gave, of any satellite.
     ///
-    /// RTKLIB-EX keeps one set for the decoder and stores it each time the words 1 to 6 of
-    /// a satellite make a record whose SVID is the satellite of the message, before the
-    /// test for a record equal to the last one. So it changes also when `push` gives `None`
-    /// for an old record. The RINEX header takes `ai` only.
+    /// The decoder keeps one set, as RTKLIB-EX does, and stores it each time the words 1
+    /// to 6 of a satellite make a record whose SVID is the satellite of the message,
+    /// before the test for a record equal to the last one. So it changes also when `push`
+    /// gives `None` for an old record. The RINEX header takes `ai` only.
     ///
     /// I/NAV only (KE2): RTKLIB-EX also stores F/NAV values here.
     pub fn ionosphere(&self) -> Option<GalileoIonosphere> {
