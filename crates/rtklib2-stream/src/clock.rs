@@ -7,24 +7,24 @@
 //! clock; its clones share it.
 //!
 //! Known difference KD-CK2: the source of [`Clock::tick`]. RTKLIB-EX on macOS reads
-//! the tick from the system time of day, because of the order of its feature defines
-//! the monotonic clock name is not visible there. The tick is the whole UTC
-//! milliseconds since 1970 of the system clock, cut to 32 bits. The tick here is the
-//! same on Apple systems, except for a system clock before 1970: the tick here is 0,
-//! where RTKLIB-EX gives the negative milliseconds cut to 32 bits (read, not run).
-//! Elsewhere RTKLIB-EX reads the monotonic clock, the time
-//! since boot (Linux), or `timeGetTime`, the time since the start of the system
-//! (Windows). There the tick here is the whole UTC milliseconds since 1970 at the
-//! creation of the clock plus the monotonic time of the Rust standard library since
-//! then, cut to 32 bits, so the start tick in the header of a written time tag file
-//! has another value. The ticks of the records are differences of ticks, as in
-//! RTKLIB-EX: on Linux both clocks skip a suspend of the system (the monotonic clock
-//! of the Rust standard library is `CLOCK_MONOTONIC` on Linux in the Rust versions
-//! 1.89 to 1.100; the standard library does not promise it for later versions); on
-//! Windows the clock here counts a sleep of the system, and Microsoft does not say
-//! whether `timeGetTime` counts it. A replay of a file with a time tag file paces
-//! its reads by differences of this tick, so on Windows a sleep of the system counts
-//! as replay time here.
+//! the tick from the system time of day, because of the order of its feature
+//! defines the monotonic clock name is not visible there. The tick is the whole UTC
+//! milliseconds since 1970 of the system clock, cut to 32 bits. The tick here is
+//! the same on Apple systems, except for a system clock before 1970: the tick here
+//! is 0, where RTKLIB-EX gives the negative milliseconds cut to 32 bits (read, not
+//! run). Elsewhere RTKLIB-EX reads the monotonic clock, the time since boot
+//! (Linux), or `timeGetTime`, the time since the start of the system (Windows).
+//! There the tick here is the whole UTC milliseconds since 1970 at the creation of
+//! the clock plus the monotonic time of the Rust standard library since then, cut
+//! to 32 bits, so the start tick in the header of a written time tag file has
+//! another value. The ticks of the records are differences of ticks, as in
+//! RTKLIB-EX: on Linux both clocks skip a suspend of the system (the monotonic
+//! clock of the Rust standard library is `CLOCK_MONOTONIC` on Linux in the Rust
+//! versions 1.89 to 1.100; the standard library does not promise it for later
+//! versions); on Windows the clock here counts a sleep of the system, and Microsoft
+//! does not say whether `timeGetTime` counts it. A replay of a file with a time tag
+//! file paces its reads by differences of this tick, so on Windows a sleep of the
+//! system counts as replay time here.
 //!
 //! Known difference KD-CK3: RTKLIB-EX has one time offset for the whole program, and
 //! the close of each file stream resets it (the close of an old swap file does not).
@@ -96,8 +96,8 @@ impl Clock {
     /// Moves the time of this clock to `time`: the offset grows by `time - now()`.
     /// When two threads set the clock at the same time, it ends at the time of one
     /// of them; RTKLIB-EX keeps the offset in one global value with no lock (known
-    /// difference KD-CK3 of the module documentation), and its `str2str` never sets it
-    /// from two threads at once.
+    /// difference KD-CK3 of the module documentation), and its `str2str` never sets
+    /// it from two threads at once.
     pub fn set(&self, time: Time) {
         let mut bits = self.inner.offset_bits.load(Ordering::Relaxed);
         loop {

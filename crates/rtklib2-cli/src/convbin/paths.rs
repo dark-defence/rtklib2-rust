@@ -296,8 +296,8 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        // Known difference KD-CB4 of the module documentation of `convbin/mod.rs`: one
-        // above the 1024 matches that RTKLIB-EX keeps; no cap here.
+        // Known difference KD-CB4 of the module documentation of `convbin/mod.rs`:
+        // one above the 1024 matches that RTKLIB-EX keeps; no cap here.
         const FILE_COUNT: usize = 1025;
         for index in 0..FILE_COUNT {
             std::fs::write(folder.join(format!("{index:04}.part")), []).unwrap();

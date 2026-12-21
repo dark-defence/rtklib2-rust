@@ -515,8 +515,8 @@ fn write_before_maps_write_errors() {
         (result, socket.writes.len())
     };
     let error = |kind| Err(std::io::Error::from(kind));
-    // Known difference KD-TC10 of the module documentation of `crate::tcp`: rtklib2 tries
-    // an interrupted write again; RTKLIB-EX returns the error.
+    // Known difference KD-TC10 of the module documentation of `crate::tcp`: rtklib2
+    // tries an interrupted write again; RTKLIB-EX returns the error.
     let (result, writes) = run(vec![error(ErrorKind::Interrupted)]);
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(writes, 2);
@@ -654,9 +654,9 @@ fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
     assert!(slots[0].is_some());
 }
 
-// One write of `send_nowait`. Known difference KD-TC10 of the module documentation of
-// `crate::tcp`: rtklib2 tries an interrupted write again; RTKLIB-EX returns the error
-// (source, read). The other cases are those of RTKLIB-EX.
+// One write of `send_nowait`. Known difference KD-TC10 of the module documentation
+// of `crate::tcp`: rtklib2 tries an interrupted write again; RTKLIB-EX returns the
+// error (source, read). The other cases are those of RTKLIB-EX.
 #[test]
 fn send_nowait_maps_one_write() {
     let run = |script: Vec<std::io::Result<usize>>| {
@@ -682,10 +682,10 @@ fn send_nowait_maps_one_write() {
 }
 
 // The error kinds of a block write. A reset is an error of that kind, as in
-// RTKLIB-EX. Known difference KD-TC10 of the module documentation of `crate::tcp`: a
-// socket that takes 0 bytes gives `WriteZero` and the client is closed; RTKLIB-EX returns
-// 0 and keeps the client. rtklib2 tries an interrupted write again; RTKLIB-EX returns
-// the error.
+// RTKLIB-EX. Known difference KD-TC10 of the module documentation of `crate::tcp`:
+// a socket that takes 0 bytes gives `WriteZero` and the client is closed; RTKLIB-EX
+// returns 0 and keeps the client. rtklib2 tries an interrupted write again;
+// RTKLIB-EX returns the error.
 #[test]
 fn send_block_errors() {
     // A reset is an error of that kind.

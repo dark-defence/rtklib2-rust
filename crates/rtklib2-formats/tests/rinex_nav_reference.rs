@@ -571,9 +571,9 @@ fn bytes_that_are_not_utf8_never_panic() {
 // have 3 columns, so RTKLIB-EX agrees. A line of fewer than 2 columns (0 or 1) is not
 // tested: its buffer is local to the record reader and new for each record, and column
 // 3 lies behind the end of the text, so RTKLIB-EX reads a buffer that is not set (known
-// difference K7 of `rtklib2_formats::rinex::read_nav`). A
-// last line without a line end: RTKLIB-EX gives the text without the line end, and the
-// field of the value 28 starts at the end of the text, so it reads 0.0.
+// difference K7 of `rtklib2_formats::rinex::read_nav`). A last line without a line end:
+// RTKLIB-EX gives the text without the line end, and the field of the value 28 starts
+// at the end of the text, so it reads 0.0.
 #[test]
 fn blank_lines_after_a_record_and_no_final_line_end() {
     let mut text = standard_header();

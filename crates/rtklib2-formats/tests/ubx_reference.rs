@@ -503,10 +503,11 @@ fn same_galileo_value(x: f64, p: &NavValue) {
 /// new ephemeris, in log order, and the 3.04 file holds all systems in one file.
 ///
 /// E0 are the premises of the pairing. E0B and E0C: C decodes Galileo pages from the F/NAV
-/// frames (`sigId` 3; known difference KE2 of `rtklib2_formats::navmsg::galileo_inav`)
-/// and from UBX-TRK-SFRBX, and the library does not, so the log must hold none of them. E1B to E1D check the parser and the file against the record script (both
-/// count the same body lines); only E1E (the events equal the parsed `E` records) and E2
-/// check the decoder. E2 the satellite, the time of clock and the 29 values of template (h).
+/// frames (`sigId` 3; known difference KE2 of `rtklib2_formats::navmsg::galileo_inav`) and
+/// from UBX-TRK-SFRBX, and the library does not, so the log must hold none of them. E1B to
+/// E1D check the parser and the file against the record script (both count the same body
+/// lines); only E1E (the events equal the parsed `E` records) and E2 check the decoder. E2
+/// the satellite, the time of clock and the 29 values of template (h).
 #[test]
 #[ignore = "local data"]
 fn local_galileo_records() {

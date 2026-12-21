@@ -1603,10 +1603,9 @@ fn stored_record_of_gps2() -> String {
 
 // File types of RTKLIB-EX: the letters N, G, H, J and L are read; for any other letter this
 // reader gives `WrongFileType` (form only: RTKLIB-EX reads no navigation record from such a
-// file and returns the failure code). The
-// letter `L` (Galileo extension) and `J` (QZSS extension) of RINEX 2 have a satellite id in
-// the record. The letter `M` in the system column of an `N` file of RINEX 2 reads every
-// record and keeps none (its system mask is 0).
+// file and returns the failure code). The letter `L` (Galileo extension) and `J` (QZSS
+// extension) of RINEX 2 have a satellite id in the record. The letter `M` in the system
+// column of an `N` file of RINEX 2 reads every record and keeps none (its system mask is 0).
 #[test]
 fn file_types_and_the_system_letter() {
     let header = |version: &str, kind: &str| {
