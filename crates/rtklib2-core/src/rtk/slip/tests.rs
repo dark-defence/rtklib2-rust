@@ -319,6 +319,7 @@ fn gf_records(rover_l: [f64; 2], base_l: [f64; 2]) -> (ObsRecord, ObsRecord) {
 
 /// The geometry-free value for the single differences `l1`, `l2` of GPS L1 and L2.
 fn gf_value(l1: f64, l2: f64) -> f64 {
+    // carrier frequencies of IS-GPS-200 (L1 1575.42 MHz, L2 1227.60 MHz)
     const FREQ1: f64 = 1.57542E9;
     const FREQ2: f64 = 1.2276E9;
     l1 * CLIGHT / FREQ1 - l2 * CLIGHT / FREQ2

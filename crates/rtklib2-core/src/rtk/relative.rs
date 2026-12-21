@@ -876,8 +876,8 @@ mod tests {
     /// Known difference D15: a rover epoch with no record at all gives
     /// `Err(NoObservations)` and no event.
     ///
-    /// Source: known difference D15 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: known difference D15 of the documentation of `solve` in `rtklib2_core::rtk`;
+    /// the expected values follow the rule of rtklib2.
     #[test]
     fn a_rover_epoch_without_any_record_gives_no_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -960,8 +960,7 @@ mod tests {
     /// event would be there). The NaN case of the skip test cannot be held after a call (known
     /// difference D20): see the test of the end check.
     ///
-    /// Source: known difference D20 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: the RTKLIB-EX rule (source read).
     #[test]
     fn a_negative_position_variance_skips_the_single_point_position() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1290,8 +1289,8 @@ mod tests {
     /// A value that is not finite in a record of a system that is not in the options is not
     /// read: the engine drops that record first.
     ///
-    /// Source: known difference D20 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: known difference D20 of the module documentation of `rtklib2_core::rtk` (a value
+    /// that it does not refuse); the expected values follow the RTKLIB-EX rule.
     #[test]
     fn a_value_of_a_system_that_is_not_used_is_not_read() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -1338,8 +1337,8 @@ mod tests {
     /// there is not refused, in the rover or in the base (with the interpolation of the base,
     /// whose kept base epochs keep it).
     ///
-    /// Source: known difference D20 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: known difference D20 of the module documentation of `rtklib2_core::rtk` (a value
+    /// that it does not refuse); the expected values follow the RTKLIB-EX rule.
     #[test]
     fn a_pseudorange_of_frequency_index_4_is_not_read() {
         let options = RtkOptions {
@@ -1362,8 +1361,8 @@ mod tests {
     /// A pseudorange that no step reads is not checked: E05 has an L1C pseudorange, so its
     /// transmission time takes that one, and its 8Q pseudorange of NaN is not read.
     ///
-    /// Source: known difference D20 of the module documentation of
-    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
+    /// Source: known difference D20 of the module documentation of `rtklib2_core::rtk` (a value
+    /// that it does not refuse); the expected values follow the RTKLIB-EX rule.
     #[test]
     fn a_pseudorange_that_no_step_reads_is_not_refused() {
         let mut rtk = Rtk::new(gps_and_galileo()).unwrap();
