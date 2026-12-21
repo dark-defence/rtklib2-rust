@@ -6,12 +6,10 @@ This guide is for version 0.1.0. The guide of each release stays on the branch
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
-<!-- areas -->
-Rows by label are listed after the sections below, in these areas: Time and coordinates
-(2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX
-(12); RTCM 3 (13); UBX (10); Converter (7); Streams and stream server (57); NTRIP (17);
-Programs (8). The group "Kept as in C" follows them.
-<!-- /areas -->
+The rows of this page are listed by area, in this order: Time and coordinates (2);
+Navigation data (5); Positioning (1); RTK (3); Solution and text formats (6); RINEX
+(12); RTCM 3 (13); UBX (11); Converter (7); Streams and stream server (58); NTRIP (18);
+Programs (5). The group "Kept as in C" follows them.
 
 ## Reference and what "match" means
 
@@ -109,7 +107,7 @@ changed branch has a stored comparison on real data.
   outputs that it affects. A raw relay has no conversion suffix.
 - Outputs and logs use bounded queues, and the stop writes them out for a limited time.
   See [str2str](str2str.md).
-- Time tag files: the default four-byte records keep only the low 32 bits of a position
+- Time tag files: the stream writer keeps only the low 32 bits of a position
   above 4 GiB, as in C. The tick source and the timing of threaded replay and swap can
   differ from C.
 - Live single point positioning uses navigation data from frames before each epoch. The
@@ -119,14 +117,13 @@ changed branch has a stored comparison on real data.
   earlier record can replace. C uses the current record of the server. These choices can
   change live results.
 
-<!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10); Converter (7); Streams and stream server (57); NTRIP (17); Programs (8).
+Each row below is complete on its own, with the C place at the reference commit.
 
-### Time and coordinates
+## Time and coordinates
 
-#### K5
+### K5 (satellite id)
 
 - Kind: design choice.
 - Defined in: `rtklib2_core::sat` (file `crates/rtklib2-core/src/sat.rs`).
@@ -138,7 +135,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A valid id gives the same satellite. Only a malformed id differs. Chosen on
   purpose.
 
-#### K6
+### K6
 
 - Kind: design choice.
 - Defined in: `rtklib2_core::coord` (file `crates/rtklib2-core/src/coord.rs`).
@@ -148,9 +145,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The result can differ only for points nearer than about 52 km to the centre of
   the Earth, where no receiver is.
 
-### Navigation data
+## Navigation data
 
-#### K10
+### K10
 
 - Kind: design choice.
 - Defined in: `rtklib2_core::spp::solution` (file
@@ -160,7 +157,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Stores it as `f64`.
 - Effect: More digits. Printed values can differ in the last digit.
 
-#### KB4
+### KB4
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::navmsg::beidou` (file
@@ -170,7 +167,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Gives `None` (`Ok(None)` in `SfrbxDecoder`).
 - Effect: `convbin` skips both, so its output is equal.
 
-#### KG2
+### KG2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::navmsg::glonass` (file
@@ -182,7 +179,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   reasons give `None` too, as C gives no record.
 - Effect: No record in both cases. Only the error value differs.
 
-#### KG3
+### KG3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::navmsg::glonass` (file
@@ -192,7 +189,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Does not read them: no type of the library holds them.
 - Effect: No GLONASS UTC parameters from UBX.
 
-#### KG4
+### KG4
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::navmsg::glonass` (file
@@ -202,9 +199,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Follows the floor division of `Time::to_gps_week`.
 - Effect: Only a time before 1980 differs.
 
-### Positioning
+## Positioning
 
-#### K11
+### K11
 
 - Kind: design choice.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
@@ -216,9 +213,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   Events have no length limit.
 - Effect: The epoch gives an error and the state stays.
 
-### RTK
+## RTK
 
-#### KD-RK3
+### KD-RK3
 
 - Kind: design choice.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
@@ -230,7 +227,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   the flag belongs to the phase: the C RINEX reader takes it only from a phase field.
 - Effect: The interpolated base code is kept when the phase is cleared.
 
-#### KD-RK12
+### KD-RK12
 
 - Kind: design choice.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
@@ -242,20 +239,33 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: With fewer than four double differences no solution is given, even with the
   constraint.
 
-### Solution and text formats
+### KD-RK11
 
-#### KD-KW2
+- Kind: design choice.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `varerr`, line 445.
+- C does: With the ionosphere-free combination C multiplies the variance by the factor 9
+  for every frequency pair (`SQR(3.0)`).
+- rtklib2 does: Multiplies by the sum of the squared coefficients of the two frequencies
+  of each satellite (8.870 for GPS L1/L2, 6.699 for L1/L5 and E1/E5a, 8.752 for GLONASS
+  G1/G2).
+- Effect: Positions and deviations of a run with the combination change. A stored run
+  (`gps_iflc`) reaches this case.
+
+## Solution and text formats
+
+### KD-KW2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::keywords` (file
   `crates/rtklib2-formats/src/keywords.rs`).
-- C place: `src/rtkcmn.c`: function `repstr`, lines 3466-3471.
-- C does: The keyword replace function returns a status: 1 keyword replaced, 0 none, -1
-  no time.
+- C place: `src/rtkcmn.c`: function `reppath`, lines 3510-3550.
+- C does: The path keyword function `reppath` returns a status: 1 keywords replaced, 0
+  no valid keyword in the path, -1 no valid time.
 - rtklib2 does: Returns the text, and the error `Error::PathKeyword` for the case -1.
 - Effect: No caller of the port reads the status 0 or 1.
 
-#### KD-R37-1
+### KD-R37-1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
@@ -268,7 +278,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: With `None` the altitude is the ellipsoidal height and the separation field is
   0.000.
 
-#### KD-R37-2
+### KD-R37-2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
@@ -277,7 +287,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The caller gives UTC as `CalendarFields` in `GgaFix::utc`.
 - Effect: Use `Time::gps_to_utc` and `Time::to_calendar` of `rtklib2-core` first.
 
-#### KD-R37-3
+### KD-R37-3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
@@ -287,7 +297,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The two values can differ in the last bits. A printed digit changes only on a
   rounding edge of the 7th decimal.
 
-#### KD-R37-4
+### KD-R37-4
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
@@ -297,7 +307,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   value in the field prints that value.
 - Effect: Equal to C when the fields are `None`.
 
-#### KD-R37-5
+### KD-R37-5
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
@@ -308,9 +318,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A fraction within 7.1e-15 s below 0.995 carries here and not in C. Every carry
   of C is a carry here.
 
-### RINEX
+## RINEX
 
-#### KD-O1
+### KD-O1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::header_text` (file
@@ -321,7 +331,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: Equal to C for ASCII. A text with a non-ASCII character is cut at another
   place.
 
-#### K7
+### K7
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`).
@@ -340,7 +350,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes.
 
-#### K3 (RINEX observation)
+### K3 (RINEX observation)
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::obs` (file
@@ -353,7 +363,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   the same time. Merging needs a time per satellite.
 - Effect: Two records less than 0.025 s apart stay two epochs.
 
-#### KD-NW1
+### KD-NW1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_nav` (file
@@ -364,7 +374,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `Error::UnsupportedVersion`.
 - Effect: No file with a version that no reader knows.
 
-#### KD-NW2
+### KD-NW2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_nav` (file
@@ -379,7 +389,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   into `Mixed` from version 3.00.
 - Effect: No record in a file of the wrong kind.
 
-#### KD-NW3
+### KD-NW3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_nav` (file
@@ -392,7 +402,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   prints as 60 goes to the next minute (see the row about second 60 in the page of fixed
   defects).
 
-#### KD-O2
+### KD-O2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_obs` (file
@@ -403,7 +413,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `Error::UnsupportedVersion`.
 - Effect: No file with a version that no reader knows.
 
-#### KD-O3
+### KD-O3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_obs` (file
@@ -417,7 +427,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   that is no observation type gives `Error::ObservationType` when it is parsed.
 - Effect: No shifted column and no blank column in the output.
 
-#### KD-O4
+### KD-O4
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_obs` (file
@@ -429,7 +439,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The phase shift of every type is 0. The header has no field for it.
 - Effect: The same as `convbin` of C. A caller of the writer cannot give a phase shift.
 
-#### KD-O5
+### KD-O5
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_obs` (file
@@ -440,18 +450,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: `SignalObs` has no deviation field, so the digit is always blank.
 - Effect: The digit is blank in every file.
 
-#### KD-O7
+### KD-O7
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_obs` (file
   `crates/rtklib2-formats/src/rinex/write_obs.rs`).
-- C place: `src/rtklib.h`: constant `MAXCOMMENT`, line 282.
-- C does: C keeps at most 100 comments (`MAXCOMMENT`) and cuts a comment before it is
-  cut to 60 characters.
-- rtklib2 does: Has no limit of comments and no cut before 60.
+- C place: `src/rtklib.h`: constant `MAXCOMMENT`, line 282; field `comment` of type
+  `rnxopt_t`, line 1171.
+- C does: C keeps at most 100 comments (`MAXCOMMENT`) of 64 characters each
+  (`comment[MAXCOMMENT][64]`), and writes each comment cut to 60 characters.
+- rtklib2 does: Has no limit of comments and no limit of 64 characters for a comment.
 - Effect: More comments than C can write.
 
-#### KD-O8
+### KD-O8
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_obs` (file
@@ -465,9 +476,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   defects). An infinite observation value becomes NaN after the modulo, as in C.
 - Effect: The text of NaN is fixed on every system.
 
-### RTCM 3
+## RTCM 3
 
-#### KD-RC3
+### KD-RC3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::station` (file
@@ -479,7 +490,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: A bad UTF-8 sequence of 1 to 3 text bytes becomes one U+FFFD.
 - Effect: Encoding again can change bytes (see KD-RW6). Chosen on purpose.
 
-#### KD-RC5
+### KD-RC5
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::decoder` (file
@@ -495,7 +506,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `galileo_inav_only` and 1046 with `galileo_fnav_only` need no time.
 - Effect: The result never depends on the clock of the computer.
 
-#### KD-RC6
+### KD-RC6
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::decoder` (file
@@ -509,7 +520,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   signal texts are not kept.
 - Effect: The message statistics of `rtkrcv` and `rtknavi` have no source here.
 
-#### KD-RC7
+### KD-RC7
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::options` (file
@@ -527,7 +538,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: Every shorter text that is accepted gives the result of C. A text of 256 bytes
   or more has no defined result in C.
 
-#### KD-RE1
+### KD-RE1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::eph` (file
@@ -541,7 +552,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `adjgpsweek`.
 - Effect: The result does not depend on the clock of the computer.
 
-#### KD-RE2
+### KD-RE2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::eph` (file
@@ -554,7 +565,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `adjbdtweek`.
 - Effect: The result does not depend on the clock of the computer.
 
-#### KD-RE3
+### KD-RE3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::eph` (file
@@ -564,7 +575,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The week is completed as for message 1019, from the time of the decoder.
 - Effect: The result does not depend on the clock of the computer.
 
-#### KD-RE5
+### KD-RE5
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::eph` (file
@@ -576,7 +587,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   new.
 - Effect: Only a decoder time near 1970-01-01 gives such a `toe`.
 
-#### KD-RW1
+### KD-RW1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::encoder` (file
@@ -587,7 +598,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   4095.
 - Effect: No silent cut of an id.
 
-#### KD-RW5
+### KD-RW5
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::encoder` (file
@@ -599,7 +610,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Keeps no count per message number.
 - Effect: The count line of `rnx2rtcm` has no source here.
 
-#### KD-RW6
+### KD-RW6
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3::encoder` (file
@@ -610,7 +621,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   as the 3 bytes EF BF BD, and a text that grows above 31 bytes loses its end.
 - Effect: Bytes differ from C for a text that was not UTF-8.
 
-#### KD-CV1
+### KD-CV1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3` (file `crates/rtklib2-formats/src/rtcm3/mod.rs`).
@@ -623,7 +634,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A bad list is refused. Error texts hold fixed reasons, not the text of the
   caller.
 
-#### KD-CV2
+### KD-CV2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rtcm3` (file `crates/rtklib2-formats/src/rtcm3/mod.rs`).
@@ -635,9 +646,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   on. An unavailable navigation record gives no frame.
 - Effect: A failure is seen by the caller.
 
-### UBX
+## UBX
 
-#### KD-UD1
+### KD-UD1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::decoder` (file
@@ -662,7 +673,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   C in a live session and after a TRK frame, by 1 s for the SBAS time. The time of C
   comes from the stream of the converter.
 
-#### KD-UD2
+### KD-UD2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::decoder` (file
@@ -673,7 +684,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   the oldest message is dropped and counted in `DecoderStats::dropped_subframes`.
 - Effect: Only a very long wait for the first time drops messages.
 
-#### K1 (UBX RXM-RAWX)
+### K1 (UBX RXM-RAWX)
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::rawx` (file
@@ -685,7 +696,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: It differs only when a receiver sends two codes of one satellite that share
   one slot in an epoch. No source says that a receiver does this.
 
-#### K2 (UBX RXM-RAWX)
+### K2 (UBX RXM-RAWX)
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::rawx` (file
@@ -696,7 +707,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Has no limit.
 - Effect: An epoch with more than 96 records is read whole.
 
-#### K4 (UBX RXM-RAWX)
+### K4 (UBX RXM-RAWX)
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::rawx` (file
@@ -707,7 +718,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   valid `freqId` is 0 to 13.
 - Effect: A `freqId` outside 0 to 13 gives no channel.
 
-#### K5 (UBX RXM-RAWX)
+### K5 (UBX RXM-RAWX)
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::rawx` (file
@@ -725,7 +736,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   next valid phase of that slot and, with the half-cycle correction, at other epochs of
   a span.
 
-#### KD-U6-3
+### KD-U6-3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::rxm_raw` (file
@@ -737,7 +748,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Does not keep the lock time of RXM-RAW.
 - Effect: Equal for a log with only one of the two messages.
 
-#### KD-U6-4
+### KD-U6-4
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::rxm_raw` (file
@@ -750,7 +761,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: Differs for a message with more than 96 records and, with the half-cycle
   correction, at other epochs of a span that a record after the 96th changes.
 
-#### KD-U6-5
+### KD-U6-5
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::rxm_raw` (file
@@ -768,7 +779,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   record.
 - Effect: Differs only for a message that repeats a PRN.
 
-#### KD-U6-6
+### KD-U6-6
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ubx::rxm_raw` (file
@@ -785,9 +796,21 @@ Each row below is complete on its own, with the C place at the reference commit.
   at other epochs of a span. Stream conversion can carry the changed phase into the
   encoder history that follows.
 
-### Converter
+### KD-NT2
 
-#### KD-CI1
+- Kind: wider counter.
+- Defined in: `rtklib2_formats::ubx::nav_time` (file
+  `crates/rtklib2-formats/src/ubx/nav_time.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_navsol`, line 552; function
+  `decode_navtime`, line 570.
+- C does: C keeps `iTOW` in an `int`, so a value of 2^31 ms or more (far above one week)
+  gives a negative time.
+- rtklib2 does: `iTOW` stays an unsigned value.
+- Effect: No negative time. A receiver does not send such a value.
+
+## Converter
+
+### KD-CI1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::convert::input` (file
@@ -810,7 +833,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   differs, which changes the time keywords of the output paths. With `-ts` the stream
   starts at `ts` - 1 s on both sides.
 
-#### KD-OT1
+### KD-OT1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::convert::obstypes` (file
@@ -822,7 +845,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   skipped, as in C.
 - Effect: A bad mask is refused.
 
-#### KD-OT2
+### KD-OT2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::convert::obstypes` (file
@@ -832,7 +855,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: `-f` outside 1 to 7 gives `Error::ObsTypes`.
 - Effect: A bad count is refused.
 
-#### KD-OT3
+### KD-OT3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::convert::obstypes` (file
@@ -843,7 +866,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   writers take only versions 2.10 to 2.12 and 3.00 to 3.05.
 - Effect: No RINEX 4 output.
 
-#### KD-CS4
+### KD-CS4
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::convert::options` (file
@@ -858,17 +881,17 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/convrnx.c`: function `gen_strfile`, line 202; function `convrnx_s`, line
   1378.
 - C does: C finds each UBX receiver option with `strstr` anywhere in the text and
-  ignores the rest. It keeps the text in a buffer of 256 bytes and copies it with no
-  length check.
+  ignores the rest. The text is kept in a buffer of 256 bytes (the copy with no length
+  check is the row KD-CB1 on the page of fixed defects).
 - rtklib2 does: Reads the text word by word. Only `-MULTICODE` is accepted. The other
   words of the C UBX decoder (`-TADJ=`, `-INVCP`, `-MAX_STD_CP=`, `-STD_SLIP=`,
   `-RCVSTDS`, `-TRKM_ADJ=`, `-EPHALL`, `-GALFNAV`, `-GALINAV`) give
   `Error::ReceiverOption` with the reason `not supported`. Any other word gives `unknown
   option`. A text of any length is read.
-- Effect: Every shorter text that is accepted gives the result of C. A text of 256 bytes
-  or more has no defined result in C.
+- Effect: Every accepted text gives the result of C. A text that C cannot hold is the
+  case of the row KD-CB1 on the page of fixed defects.
 
-#### KD-CS3
+### KD-CS3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::convert::options` (file
@@ -880,7 +903,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The line is shorter than C writes it for non-ASCII text. For ASCII text the
   lines are those of C.
 
-#### KD-CS1
+### KD-CS1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::convert::scan` (file
@@ -892,9 +915,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Gives `Error::Io` when an input cannot be opened or read.
 - Effect: No silent skip of an input.
 
-### Streams and stream server
+## Streams and stream server
 
-#### KD-T1
+### KD-T1
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::timetag` (file `crates/rtklib2-formats/src/timetag.rs`).
@@ -904,16 +927,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Numbers are always little endian.
 - Effect: A tag file of a big-endian computer is not read.
 
-#### KD-T2
+### KD-T2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::timetag` (file `crates/rtklib2-formats/src/timetag.rs`).
 - C place: `src/stream.c`: function `writefile`, line 935.
 - C does: A position that does not fit 4 bytes is cut to 4 bytes.
 - rtklib2 does: With `PositionSize::Four` such a position is an error.
-- Effect: No silent cut of a file position.
+- Effect: A position that does not fit 4 bytes is refused by the format function
+  `rtklib2_formats::timetag::encode_record`. The stream writer of `rtklib2-stream` cuts
+  the position to its low 32 bits before it calls the function, as C, so a written time
+  tag file with 4-byte records holds only the low 32 bits.
 
-#### KD-T3
+### KD-T3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::timetag` (file `crates/rtklib2-formats/src/timetag.rs`).
@@ -925,7 +951,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   gives an error. A second that is not finite or not in 0.0 to 1.0 is an error.
 - Effect: A damaged tag file is refused.
 
-#### KD-CK2
+### KD-CK2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::clock` (file `crates/rtklib2-stream/src/clock.rs`).
@@ -940,7 +966,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The start tick in the header of a written time tag file has another value.
   Ticks of records are differences, as in C.
 
-#### KD-CK3
+### KD-CK3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::clock` (file `crates/rtklib2-stream/src/clock.rs`).
@@ -952,7 +978,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   resets it.
 - Effect: A close of one stream does not move the time of another.
 
-#### KD-CM1
+### KD-CM1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::command` (file `crates/rtklib2-stream/src/command.rs`).
@@ -965,7 +991,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   before a selected section is sent. `WAIT 0` takes no time.
 - Effect: A bad command text is refused.
 
-#### KD-CM2
+### KD-CM2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::command` (file `crates/rtklib2-stream/src/command.rs`).
@@ -976,7 +1002,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   lines separate sections too. LF, CRLF and CR CR LF work.
 - Effect: A command file with CR-only lines is read in the way a user expects.
 
-#### KD-CM3
+### KD-CM3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::command` (file `crates/rtklib2-stream/src/command.rs`).
@@ -986,7 +1012,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   no buffer discard.
 - Effect: No data lost at a baud change.
 
-#### KD-S1
+### KD-S1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -997,7 +1023,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   text.
 - Effect: The error is seen by the caller.
 
-#### KD-S2
+### KD-S2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1008,7 +1034,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   the 3 s timeout of `SerialPort::write_all`). The state is `Error`.
 - Effect: No silent partial write.
 
-#### KD-S3
+### KD-S3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1020,7 +1046,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   and `message()` is `end of input`.
 - Effect: The same input works on every system.
 
-#### KD-S4
+### KD-S4
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1032,7 +1058,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The message text and the read where it appears differ. A C library that does
   not keep the end-of-file indicator would read added bytes (not checked by a run of C).
 
-#### KD-S5
+### KD-S5
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1042,7 +1068,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Keeps the whole text.
 - Effect: A long message is whole.
 
-#### KD-S7
+### KD-S7
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1055,7 +1081,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `message()` is the error text.
 - Effect: A failed port is not used again.
 
-#### KD-S8
+### KD-S8
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1066,7 +1092,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   following `read` gives `Err` again.
 - Effect: The error is seen by the caller.
 
-#### KD-S9
+### KD-S9
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1082,7 +1108,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   error with the name of the tag file.
 - Effect: A write error is seen by the caller.
 
-#### KD-S11
+### KD-S11
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1095,7 +1121,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `Error::Open` with the name of the time tag file.
 - Effect: A damaged time tag file is refused.
 
-#### KD-S14
+### KD-S14
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
@@ -1108,7 +1134,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A replay ends when its time tag file ends. A C library that does not keep the
   end-of-file indicator would read added data (not checked by a run of C).
 
-#### KD-TC1
+### KD-TC1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
@@ -1117,7 +1143,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Does not set them: std has no setter. The system sizes stay.
 - Effect: Socket buffer sizes are the defaults of the system.
 
-#### KD-TC2
+### KD-TC2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
@@ -1128,7 +1154,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   worker thread. The name lookup has no time limit, as in C.
 - Effect: A connect that does not finish is stopped after the timeout.
 
-#### KD-TC3
+### KD-TC3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
@@ -1137,7 +1163,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: std sets the length.
 - Effect: The queue length is the one of the system.
 
-#### KD-TC5
+### KD-TC5
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
@@ -1146,7 +1172,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The error text holds the text of the std error.
 - Effect: Only the text differs.
 
-#### KD-TC6
+### KD-TC6
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
@@ -1156,7 +1182,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   IPv6, until one connects.
 - Effect: A host with IPv6 addresses works.
 
-#### KD-TC7
+### KD-TC7
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
@@ -1168,7 +1194,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `StreamState::Error` and `message()` is `accept error (<error text>)`.
 - Effect: The failure is seen by the caller.
 
-#### KD-TC8
+### KD-TC8
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
@@ -1180,7 +1206,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   lookup until it is connected.
 - Effect: The state shows that the client waits to connect.
 
-#### KD-TC9
+### KD-TC9
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
@@ -1195,7 +1221,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The bytes are the same. A lookup at each poll would ask the name server up to
   100 times a second.
 
-#### KD-UDP1
+### KD-UDP1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
@@ -1206,7 +1232,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   the default sizes.
 - Effect: Buffer sizes can differ from C.
 
-#### KD-UDP2
+### KD-UDP2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
@@ -1216,7 +1242,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   its address.
 - Effect: Two programs cannot listen on one address through this library.
 
-#### KD-UDP3
+### KD-UDP3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
@@ -1229,13 +1255,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A blocked send does not stop the stream. No timing bound under kernel pressure
   is claimed.
 
-#### KD-UDP4
+### KD-UDP4
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
 - C place: `src/stream.c`: function `genudp`, lines 2144, 2154-2157, 2177-2182; function
   `readudpsvr`, lines 2231-2232; function `stateudpsvr`, lines 2235-2237; function
-  `writeudpcli`, lines 2279-2290.
+  `writeudpcli`, lines 2279-2286.
 - C does: C maps an empty receive to -1, returns the native failure and keeps the state
   2, and goes on after a failed buffer or broadcast option.
 - rtklib2 does: An empty packet read gives 0. A non-transient I/O error and an oversized
@@ -1243,7 +1269,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   option stops the open.
 - Effect: Errors are seen by the caller.
 
-#### KD-SV2
+### KD-SV2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
@@ -1254,7 +1280,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   is not a file, and a log that cannot open are start errors.
 - Effect: A wrong log setting is refused.
 
-#### KD-SV3
+### KD-SV3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
@@ -1269,7 +1295,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   written by the input thread, as in C.
 - Effect: A slow output does not stop the other outputs and the reads of a live input.
 
-#### KD-SV4
+### KD-SV4
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
@@ -1288,7 +1314,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A stop never waits for ever, and queued data is written when the outputs take
   it.
 
-#### KD-SV5
+### KD-SV5
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
@@ -1298,7 +1324,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Byte counts and rates are `u64` and do not wrap.
 - Effect: Counts stay right after 4 GiB.
 
-#### KD-SV6
+### KD-SV6
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
@@ -1312,7 +1338,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   wait.
 - Effect: No busy loop.
 
-#### KD-SV7
+### KD-SV7
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
@@ -1324,7 +1350,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   time (`::S`) can go to the next file, and its tag record gets a higher tick.
 - Effect: A block next to a swap time can land in the next file.
 
-#### KD-SV8
+### KD-SV8
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
@@ -1343,7 +1369,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The first read follows these waits, so a replay (`::T`) may take more records
   in the first read. No access past the arrays.
 
-#### KD-NR1
+### KD-NR1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
@@ -1358,7 +1384,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   program exits 1 after a clean shutdown.
 - Effect: A bad request setting is refused.
 
-#### LD1
+### LD1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
@@ -1367,7 +1393,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The GPS week comes from the receiver time.
 - Effect: The week does not depend on the clock of the computer.
 
-#### LD2
+### LD2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
@@ -1380,7 +1406,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: With SBAS in the systems an epoch can use that satellite before the next
   message of type 9 of its PRN, and C cannot.
 
-#### LD3
+### LD3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
@@ -1391,7 +1417,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A selection can use older records that C dropped. Missing history or full
   storage stops the session.
 
-#### LD4
+### LD4
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
@@ -1403,7 +1429,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   late earlier record can replace it. GLONASS is the same as C.
 - Effect: A late record can change the group delay of a satellite.
 
-#### LD5
+### LD5
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
@@ -1412,7 +1438,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Has no limit.
 - Effect: More observations than C can be used.
 
-#### LD6
+### LD6
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
@@ -1422,7 +1448,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: There is an event for every epoch, also without a solution.
 - Effect: A caller sees epochs without a solution.
 
-#### LD7
+### LD7
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
@@ -1431,7 +1457,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The session does not set the clock of the computer.
 - Effect: No change of the system time.
 
-#### LD9
+### LD9
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::session` (file `crates/rtklib2-stream/src/session.rs`).
@@ -1442,7 +1468,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: Results can differ from C for an epoch in a read that holds navigation data
   after the epoch.
 
-#### KD-P1
+### KD-P1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1452,7 +1478,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   as input and for `udpsvr` as output.
 - Effect: A wrong direction is refused.
 
-#### KD-P2
+### KD-P2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1463,7 +1489,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   format name gives `Error::UnknownFormat`.
 - Effect: A `#` inside a password is kept.
 
-#### KD-P3
+### KD-P3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1473,7 +1499,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Compares the whole scheme before `://`.
 - Effect: A wrong scheme is refused.
 
-#### KD-P4
+### KD-P4
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1484,7 +1510,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   A rate that the system refuses fails at open.
 - Effect: One list on every system.
 
-#### KD-P5
+### KD-P5
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1495,7 +1521,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   bits. Other values are errors.
 - Effect: A wrong serial setting is refused.
 
-#### KD-P6
+### KD-P6
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1506,7 +1532,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Keeps the whole text.
 - Effect: A long text is whole.
 
-#### KD-P7
+### KD-P7
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1516,7 +1542,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Gives `Error::InvalidPathPart`. `::P=` takes only 4 or 8.
 - Effect: A wrong option is refused.
 
-#### KD-P8
+### KD-P8
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1533,7 +1559,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `InvalidPathPart`. A port is required and an empty port gives `Error::InvalidPort`.
 - Effect: A wrong path is refused.
 
-#### KD-P9
+### KD-P9
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1543,7 +1569,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Takes the default for that field only and reads the next ones.
 - Effect: The fields after it are used.
 
-#### KD-P10
+### KD-P10
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1555,7 +1581,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   (`file://`) is `StreamPath::Stdio`, as in C.
 - Effect: A wrong path is refused.
 
-#### KD-P11
+### KD-P11
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::path` (file `crates/rtklib2-stream/src/path.rs`).
@@ -1570,9 +1596,21 @@ Each row below is complete on its own, with the C place at the reference commit.
   gives `Error::InvalidSerialSetting`.
 - Effect: A bad number is refused.
 
-### NTRIP
+### KD-CK1
 
-#### KD-N2
+- Kind: design choice.
+- Defined in: `rtklib2_stream::clock` (file `crates/rtklib2-stream/src/clock.rs`).
+- C place: `src/rtkcmn.c`: function `epoch2time`, line 1626; function `timeget`, lines
+  1793, 1804.
+- C does: C gives the time 0 for a year after 2099 and reads the clock in microseconds
+  (on Windows in milliseconds).
+- rtklib2 does: `Clock` gives each time that `Time` can take, with the resolution of the
+  system clock.
+- Effect: No time 0 for a late year.
+
+## NTRIP
+
+### KD-N2
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
@@ -1586,7 +1624,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A request in several reads is accepted. With all four parts in one read both
   decide the same.
 
-#### KD-N3
+### KD-N3
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
@@ -1600,7 +1638,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   (`MAXSTATMSG`).
 - Effect: With the whole status line in one read both give the same text.
 
-#### KD-N4
+### KD-N4
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
@@ -1616,7 +1654,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   32767 bytes with no status`.
 - Effect: Only the text of two refusals differs.
 
-#### KD-N6
+### KD-N6
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
@@ -1627,7 +1665,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   character as `\u{..}`. The value in the variant stays as received.
 - Effect: A peer text cannot move the cursor or change the colors of a terminal.
 
-#### KD-NC1
+### KD-NC1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1640,7 +1678,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   typed error: a refusal, a close before the answer, or no answer in `timeout`.
 - Effect: The caller sees why a connect failed.
 
-#### KD-NC2
+### KD-NC2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1651,7 +1689,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   SOURCE `Source-Agent`, after `NTRIP `.
 - Effect: A caster sees another agent name.
 
-#### KD-NC3
+### KD-NC3
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1666,7 +1704,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `timeout`, and when `MAX_SOURCE_TABLE` bytes came with no such line.
 - Effect: No silent short table.
 
-#### KD-NC4
+### KD-NC4
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1680,7 +1718,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   GET URL is `http://<caster>:<port>`. A SOURCE request includes no proxy URL.
 - Effect: Streams can use different proxies.
 
-#### KD-NC5
+### KD-NC5
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1691,7 +1729,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   limit, as in C.
 - Effect: A caster with IPv6 addresses works.
 
-#### KD-NC6
+### KD-NC6
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1703,7 +1741,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   the connection is open. The caller decides.
 - Effect: A silent caster is not dropped by the single-connection client.
 
-#### KD-NC8
+### KD-NC8
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1715,7 +1753,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   lost.
 - Effect: Only the state differs, until that call.
 
-#### KD-NS1
+### KD-NS1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1727,7 +1765,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   and the password is hidden in the status text.
 - Effect: The caller sees the refusal.
 
-#### KD-NS2
+### KD-NS2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1738,7 +1776,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   cannot authorize a fresh connection. The case has no recording of a real caster.
 - Effect: A new connection starts clean.
 
-#### KD-NS4
+### KD-NS4
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1751,7 +1789,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   server cycle. Application bytes before OK are dropped with no replay.
 - Effect: A closed caster is seen. Unread native data can hide an end of stream.
 
-#### KD-CAS1
+### KD-CAS1
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1761,7 +1799,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   for dripped bytes. The parser rules are those of KD-N2.
 - Effect: A slow client has a short time to finish its request.
 
-#### KD-CAS2
+### KD-CAS2
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1773,7 +1811,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   for the first backpressure. A failure closes only that client.
 - Effect: One slow client does not block the others.
 
-#### KD-CAS4
+### KD-CAS4
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
@@ -1784,31 +1822,20 @@ Each row below is complete on its own, with the C place at the reference commit.
   requests and closure. Bytes before the join are not replayed.
 - Effect: The client count is right at once.
 
-### Programs
-
-#### KD-CB1
+### KD-CAS3
 
 - Kind: design choice.
-- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
-- C place: `app/consapp/convbin/convbin.c`: function `printhelp`, lines 178-183;
-  function `setglofcn`, lines 347-348; function `cmdopts`, lines 472-523, 562, 565-572,
-  581, 599, 601.
-- C does: C reads numbers with `atof`, `atoi` or `sscanf` and takes the leading part or
-  0. It accepts a version number of any value, ignores an unknown satellite of `-x` or
-  system of `-y`, takes the last of several input files, and prints the help and exits 0
-  for an unknown option or an option with no value. It copies texts into fixed buffers
-  with no length check and cuts `--glofcn` at 1023 bytes.
-- rtklib2 does: An option error stops the program with exit code 2 and a message before
-  any file is read or written. This holds for an unknown option, an option with no
-  value, a value that is not a number, `-f 0`, a version other than 2.10 to 2.12 and
-  3.00 to 3.05, an unknown satellite or system, a bad `-mask` token, too many comments,
-  a second input file, an unknown receiver option word, the C options that the program
-  does not have (`-ot`, `-ol`, `-trace`), and a format other than `ubx` or `rtcm3`.
-  Texts have no length limit.
-- Effect: A wrong command line is refused. A `--glofcn` number that does not fit a C
-  `int` is invalid here; C has no defined result for it.
+- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
+- C place: `src/stream.c`: function `writentripc`, lines 2089, 2102; function
+  `strwrite`, lines 2984-2986.
+- C does: The write count that C returns is the count of the last client.
+- rtklib2 does: The write count is the largest accepted prefix across clients, counted
+  once per input block.
+- Effect: Healthy payload bytes stay unchanged.
 
-#### KD-CB2
+## Programs
+
+### KD-CB2
 
 - Kind: design choice.
 - Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
@@ -1821,7 +1848,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   this program.
 - Effect: The program name and version differ in these two places.
 
-#### KD-CB3
+### KD-CB3
 
 - Kind: design choice.
 - Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
@@ -1836,23 +1863,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   errors, library errors, and the option errors of KD-CB1.
 - Effect: The text on the screen differs. The files are not affected.
 
-#### KD-CB7
-
-- Kind: design choice.
-- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
-- C place: `app/consapp/convbin/convbin.c`: function `get_filetime`, lines 388, 407-418;
-  function `cmdopts`, lines 614-618.
-- C does: The reference time of an RTCM input is taken from the first expanded file. C
-  accepts a zero tag time and may use the CPU time. The file-time expansion keeps one
-  directory match before sorting. The MSVC condition `gmtime_s != 0` skips a successful
-  conversion of the modification time (source read, not run).
-- rtklib2 does: The reference time is `-tr`, `-ts`, `-te`, a usable tag time, then the
-  UTC modification time of the first input in byte order, on every platform. A zero tag
-  time falls through. When no source is usable the program stops with an error that asks
-  for `-tr`, before any output is prepared. There is no fallback to the current week.
-- Effect: A copied archive with a changed modification time can need `-tr`.
-
-#### KD-CL1
+### KD-CL1
 
 - Kind: design choice.
 - Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
@@ -1874,7 +1885,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A wrong command line is refused. `#rtcm2` is relayed without conversion in C
   because its format number is 0.
 
-#### KD-CL2
+### KD-CL2
 
 - Kind: design choice.
 - Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
@@ -1887,7 +1898,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   `::xspeed`.
 - Effect: The text of the help and the version differ.
 
-#### KD-CL3
+### KD-CL3
 
 - Kind: design choice.
 - Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
@@ -1906,27 +1917,11 @@ Each row below is complete on its own, with the C place at the reference commit.
   with exit code 1 after a clean shutdown.
 - Effect: A stop can take as long as the `-s` time with an output that takes no data.
 
-#### KD-CL4
-
-- Kind: design choice.
-- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
-- C place: `src/rtkcmn.c`: function `sleepms`, line 2072.
-- C place: `app/consapp/str2str/str2str.c`: function `main`, line 293.
-- C place: `src/streamsvr.c`: function `strsvrstat`, line 780.
-- C does: With `-d` under 5 ms C on Windows waits 1 ms between two status lines. A
-  status line is written into a buffer of 1024 bytes with no bound check.
-- rtklib2 does: Waits `-d` ms. The message of a status line has no length limit. A
-  second that prints as 60 goes to the next minute (see the row about second 60 in the
-  page of fixed defects).
-- Effect: No overflow of the status line buffer.
-
 ## Kept as in C
 
 These behaviors of the C code are kept on purpose.
 
-### Navigation data
-
-#### K14
+### K14
 
 - Kind: kept as in C.
 - Defined in: `rtklib2_core::spp` (file `crates/rtklib2-core/src/spp.rs`).
@@ -1936,4 +1931,3 @@ These behaviors of the C code are kept on purpose.
 - rtklib2 does: Does the same.
 - Effect: The receiver velocity can differ from C by more than the last bits. The
   reference test compares it within one print step of the `.pos` file.
-<!-- rows:end -->
