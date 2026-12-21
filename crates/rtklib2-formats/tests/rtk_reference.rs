@@ -776,10 +776,10 @@ fn rtk_gps_outage_agrees_with_the_c_program() {
 }
 
 /// The run `gps_reject` (kinematic, no dynamics, `pos2-rejphase` 0.02, `pos2-rejcode` 2): 115
-/// `Ok` epochs (37 Q2 and 78 Q4) and 5 `Err` epochs of C. The rules and the
-/// information are those of [`check_pair_run`]; the bound of the deviations is `DEVIATION_BOUND`.
-/// Source: the stored `rtk_gps_reject.pos` (115 lines), its trace extract (1751 "outlier
-/// rejected" and 160 "large residual" messages) and its option file (`commands.txt`, section 14).
+/// `Ok` epochs (37 Q2 and 78 Q4) and 5 `Err` epochs of C. The rules and the information are
+/// those of [`check_pair_run`]; the bound of the deviations is `DEVIATION_BOUND`. Source: the
+/// stored `rtk_gps_reject.pos` (115 lines), its trace extract (1751 "outlier rejected" and 160
+/// "large residual" messages) and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_reject_agrees_with_the_c_program() {
     check_pair_run("gps_reject", DEVIATION_BOUND);
@@ -1221,14 +1221,16 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// nineteen runs, except the fields of `STATUS_INFORMATION`. The test checks every run (helper
 /// `check_status_run`), prints the largest difference of each field with its epoch (information;
 /// for a run that fails, only up to its first failure), and then fails once with the list of the
-/// runs that failed; the message of each failure is printed before that list. For `multi_dop` the
-/// fields "$SAT resp" and "$SAT resc" are information (`STATUS_INFORMATION`): they are residuals
-/// against the reference satellite, and known difference KD-RK8 of the module documentation of
-/// `rtklib2_core::rtk` changes that satellite; the other fields stay rules. For `gps_iflc` the
+/// runs that failed; the message of each failure is printed before that list. For `gps_iflc` the
 /// fields "$POS", "$SAT resp", "$SAT resc", "$SAT bias" and "$SAT variance" are information
 /// (`STATUS_INFORMATION`): they depend on the weights and the bias variances, which known
-/// differences KD-RK11 and KD-RK16 of the module documentation of `rtklib2_core::rtk` change; the
-/// other fields stay rules.
+/// differences KD-RK11 and KD-RK16 of the module documentation of `rtklib2_core::rtk` change;
+/// the other fields stay rules.
+///
+/// Known difference KD-RK8 of the module documentation of `rtklib2_core::rtk` changes the
+/// reference satellite of `multi_dop`. So its fields "$SAT resp" and "$SAT resc", which are
+/// residuals against that satellite, are information (`STATUS_INFORMATION`); its other fields
+/// stay rules.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
