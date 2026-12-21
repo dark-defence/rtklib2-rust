@@ -8,12 +8,11 @@ use crate::sat::System;
 use crate::signal::Code;
 use crate::time::Time;
 
-// Expected values are worked out from the C formulas of `src/rtkpos.c` at the reference
-// commit (the lines are named at each test) with exact binary numbers, or with a dense
-// matrix product that has the loops of the C `matmul`.
+// Expected values are worked out from the formulas of RTKLIB-EX (source read) with exact
+// binary numbers, or with a dense matrix product that has the loops of its matrix product.
 
-const GPS_L1: f64 = 1.57542E9; // `Code::L1C` of GPS
-const GPS_L2: f64 = 1.2276E9; // `Code::L2W` of GPS
+const GPS_L1: f64 = 1.57542E9; // `Code::L1C` of GPS (IS-GPS-200)
+const GPS_L2: f64 = 1.2276E9; // `Code::L2W` of GPS (IS-GPS-200)
 
 fn gps(prn: u8) -> Satellite {
     Satellite::new(System::Gps, prn).unwrap()
@@ -28,7 +27,7 @@ const START: [f64; 6] = [4.0e6, 3.0e6, 2.0e6, 1.0, 2.0, 3.0];
 /// A base position that is not `START` and not the origin (m).
 const BASE: [f64; 3] = [4.0e6 + 100.0, 3.0e6 - 200.0, 2.0e6 + 50.0];
 
-/// The value and variance of the state `i` after the first set (497-503): the position
+/// The value and variance of the state `i` after the first set: the position
 /// with `VAR_POS`, the velocity with `VAR_VEL`, the acceleration 1E-6 with `VAR_ACC`.
 fn initial_state(solution: &[f64; 6], i: usize) -> (f64, f64) {
     match i {
@@ -38,7 +37,8 @@ fn initial_state(solution: &[f64; 6], i: usize) -> (f64, f64) {
     }
 }
 
-/// Sets the 9 states as `udpos` does at its first call, with the given position.
+/// Sets the 9 states as the position update does at its first call, with the given
+/// position.
 fn nine_states(position: [f64; 3]) -> States {
     let mut states = States::new();
     let solution = [position[0], position[1], position[2], 1.0, 2.0, 3.0];
@@ -55,7 +55,7 @@ fn no_noise() -> RtkOptions {
     }
 }
 
-/// 496-503: the first call sets the position (3 values, `VAR_POS`), with dynamics the
+/// The first call sets the position (3 values, `VAR_POS`), with dynamics the
 /// velocity (`VAR_VEL`) and the acceleration 1E-6 (`VAR_ACC`); with `tt=0` the transition
 /// that follows does not change them (`F` is the identity, `Q` is 0).
 #[test]
@@ -80,7 +80,7 @@ fn the_first_call_sets_nine_states_with_the_c_variances() {
     assert!(events.is_empty());
 }
 
-/// 508-511: kinematic without dynamics has 3 states and sets them again at every call.
+/// Kinematic without dynamics has 3 states and sets them again at every call.
 #[test]
 fn without_dynamics_the_position_is_set_at_every_call() {
     let options = RtkOptions {
@@ -101,12 +101,12 @@ fn without_dynamics_the_position_is_set_at_every_call() {
             (*value, 900.0)
         );
     }
-    // `initx` clears the row and the column
+    // the start clears the row and the column
     assert_eq!(states.covariance(pos(0), pos(1)), 0.0);
     assert!(events.is_empty());
 }
 
-/// 505: static mode sets the states at the first call and returns; later calls change
+/// Static mode sets the states at the first call and returns; later calls change
 /// nothing, also not by the transition (the velocity would move the position).
 #[test]
 fn static_mode_returns_after_the_first_set() {
@@ -143,7 +143,7 @@ fn states_with_variance(variance: f64) -> States {
     states
 }
 
-/// 513-523: the mean variance 900.0 (`VAR_POS`) does not reset (`var>VAR_POS`); the next
+/// The mean variance 900.0 (`VAR_POS`) does not reset (`var>VAR_POS`); the next
 /// value up does, gives one `PositionReset` with `var`, and sets the 9 states from the
 /// solution without a transition.
 #[test]
@@ -156,7 +156,7 @@ fn a_mean_variance_above_the_limit_resets_the_position() {
     update_position(&mut states, 30.0, &other, &options, &mut events);
     assert!(events.is_empty());
     assert_eq!(states.value(pos(0)), 4.0e6 + 30.0 * 1.0);
-    // the next value up (the same sum and division as C)
+    // the next value up (the same sum and division as the engine)
     let above = 900.0_f64.next_up();
     let var = ((0.0 + above) + above + above) / 3.0;
     assert!(var > 900.0);
@@ -171,7 +171,7 @@ fn a_mean_variance_above_the_limit_resets_the_position() {
     }
 }
 
-/// 537-541, 550: with `var<thresar[1]` the acceleration term `a=SQR(tt)/2` is used;
+/// With `var` below the limit the acceleration term `a=tt*tt/2` is used;
 /// `x'=((1*x)+tt*v)+a*acc`. Position 4e6, velocity 1, acceleration 0.5 and `tt=30` give
 /// 4000000+30+450*0.5 = 4000255; with `var` equal to the limit (0.25) the term is not
 /// used (`<`): 4000030; with `tt=-30` the term is -450 and `F[i,i+3]` is -30:
@@ -221,8 +221,8 @@ fn dense_states() -> (States, Vec<StateKey>) {
     (states, keys)
 }
 
-/// `A*B` with the loops of the C `matmul("NN")`: the sum starts at 0.0 and runs over all
-/// `k` in order, also over the terms that are 0.
+/// `A*B` with the loops of the matrix product of RTKLIB-EX: the sum starts at 0.0 and runs
+/// over all `k` in order, also over the terms that are 0.
 fn matmul_nn(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
     a.iter()
         .map(|row| {
@@ -233,7 +233,7 @@ fn matmul_nn(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// `A*B'` with the loops of the C `matmul("NT")`.
+/// `A*B'` with the loops of the matrix product of RTKLIB-EX.
 fn matmul_nt(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
     a.iter()
         .map(|row| {
@@ -244,8 +244,8 @@ fn matmul_nt(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// The dense matrix `F` of 10 states: `eye`, `F[i,i+3]=tt` for `i<6`, `F[i,i+6]=a` for
-/// `i<3` when `a` is given (533-541).
+/// The dense matrix `F` of 10 states: the identity matrix, `F[i,i+3]=tt` for `i<6`,
+/// `F[i,i+6]=a` for `i<3` when `a` is given.
 fn dense_f(tt: f64, a: Option<f64>) -> Vec<Vec<f64>> {
     let mut f: Vec<Vec<f64>> = (0..10)
         .map(|i| (0..10).map(|j| f64::from(u8::from(i == j))).collect())
@@ -261,10 +261,10 @@ fn dense_f(tt: f64, a: Option<f64>) -> Vec<Vec<f64>> {
     f
 }
 
-/// 550-552: `x=F*x`, `P=F*P*F'` with the order of the C terms, for 9 states and a held
+/// `x=F*x`, `P=F*P*F'` with the order of the terms of RTKLIB-EX, for 9 states and a held
 /// bias (value 7.0, which is not changed but has covariance with the position). The
-/// reference is the dense product (`matmul NN`, then `NT`) of the whole `F`; the result
-/// must be equal bit by bit, with and without the acceleration term (537).
+/// reference is the dense product (`matmul_nn`, then `matmul_nt`) of the whole `F`; the
+/// result must be equal bit by bit, with and without the acceleration term.
 #[test]
 fn the_transition_equals_f_p_f_transposed_in_the_c_order() {
     for (limit, tt, a) in [
@@ -308,7 +308,7 @@ fn the_transition_equals_f_p_f_transposed_in_the_c_order() {
     }
 }
 
-/// 526-529: a held bias with the value 0.0 (a reset bias that keeps its variance) is
+/// A held bias with the value 0.0 (a reset bias that keeps its variance) is
 /// not in the transition: its value, variance and covariance do not change.
 #[test]
 fn a_bias_with_the_value_zero_is_not_transformed() {
@@ -316,7 +316,7 @@ fn a_bias_with_the_value_zero_is_not_transformed() {
     let key = StateKey::Bias(0, gps(5));
     states.init(key, 0.0, 4.0);
     // covariance with the position and the velocity, in both directions; inside the
-    // transition P[pos0,key] would be (1*2)+30*3 = 92 (550-552)
+    // transition P[pos0,key] would be (1*2)+30*3 = 92
     for (other, value) in [(pos(0), 2.0), (pos(3), 3.0)] {
         states.set_covariance(key, other, value);
         states.set_covariance(other, key, value);
@@ -339,10 +339,11 @@ fn a_bias_with_the_value_zero_is_not_transformed() {
     assert_eq!(states.value(pos(0)), 4.0e6 + 30.0);
 }
 
-/// 561-567: the noise `Q=diag(prn3^2*|tt|, prn3^2*|tt|, prn4^2*|tt|)` (east, north, up)
-/// is transformed by `covecef` at the position after the transition (563 reads `x` after
-/// the write-back of 554-559) and added to the acceleration block. The rover moves along
-/// the y axis with 1000 m/s and `tt=-30`: the position after the transition is
+/// The noise `Q=diag(h^2*|tt|, h^2*|tt|, v^2*|tt|)` (east, north, up), with `h` and `v`
+/// the options `acceleration_noise_horizontal` and `acceleration_noise_vertical`, is
+/// transformed by `covariance_to_ecef` at the position after the transition (read after
+/// the write-back of the transition) and added to the acceleration block. The rover moves
+/// along the y axis with 1000 m/s and `tt=-30`: the position after the transition is
 /// (RE+1000, 0+(-30)*1000, 0) = (RE+1000, -30000, 0), by hand. All 9 entries of the block
 /// are compared with `covariance_to_ecef` at that position; at the old position the
 /// result differs. The compare is exact on the `std` and the `libm` path: the test and
@@ -395,14 +396,13 @@ fn the_acceleration_noise_is_added_in_ecef() {
     assert!(events.is_empty());
 }
 
-/// 496-503, 513-514, 550-552: a first call with dynamics and `tt=30` sets the 9 states
-/// and goes on into the transition (the block of 496 does not return). Position
-/// variance 900, velocity variance 100: `var=900` is not above `VAR_POS` and not below
-/// 0.25, so there is no acceleration term. By hand: `x'=x+30*v` (4000030, 3000060,
-/// 2000090), `v'=v+30*acc` (row 3 of `F` has `tt` in the column 6),
-/// `P[0,0]=900+30*(30*100)=90900`, `P[0,3]=30*100=3000`,
-/// `P[3,3]=100+30*(30*100)=90100`; the acceleration states keep 1E-6 and 100 (the noise
-/// is 0 here).
+/// A first call with dynamics and `tt=30` sets the 9 states and goes on into the
+/// transition (the first-call block does not return). Position variance 900, velocity
+/// variance 100: `var=900` is not above `VAR_POS` and not below 0.25, so there is no
+/// acceleration term. By hand: `x'=x+30*v` (4000030, 3000060, 2000090), `v'=v+30*acc`
+/// (row 3 of `F` has `tt` in the column 6), `P[0,0]=900+30*(30*100)=90900`,
+/// `P[0,3]=30*100=3000`, `P[3,3]=100+30*(30*100)=90100`; the acceleration states keep
+/// 1E-6 and 100 (the noise is 0 here).
 #[test]
 fn a_first_call_with_dynamics_goes_on_into_the_transition() {
     let mut states = States::new();
@@ -463,7 +463,7 @@ fn pair(prn: u8) -> (ObsRecord, ObsRecord) {
     (make(Receiver::Rover, 0.0), make(Receiver::Base, 3.0))
 }
 
-/// The expected bias of a phase and code difference (889).
+/// The expected bias of a phase and code difference.
 fn bias_of(rover: &ObsRecord, base: &ObsRecord, k: usize, freq: f64) -> f64 {
     let cp = rover.phase[k].unwrap() - base.phase[k].unwrap();
     let pr = rover.pseudorange[k].unwrap() - base.pseudorange[k].unwrap();
@@ -519,10 +519,10 @@ impl Setup {
     }
 }
 
-/// 879-925: the first call starts a bias per satellite and frequency with
-/// `bias=cp-pr*freqi/CLIGHT` (cycles) and the variance `SQR(std[0])`; `lock` becomes
-/// `-minlock`. A missing phase or pseudorange on either side, or a slot without a
-/// code, gives no bias.
+/// The first call starts a bias per satellite and frequency with `cp - pr*freqi/CLIGHT`
+/// (cycles; `cp` and `pr` are the single differences of phase and pseudorange) and the
+/// variance `bias_std` squared; `lock` becomes `-min_lock`. A missing phase or
+/// pseudorange on either side, or a slot without a code, gives no bias.
 #[test]
 fn a_new_bias_has_the_estimate_and_the_start_variance() {
     let mut s = Setup::new();
@@ -555,13 +555,14 @@ fn a_new_bias_has_the_estimate_and_the_start_variance() {
     );
     assert_eq!(s.track(1).lock, [-7, -7, 0, 0]);
     assert_eq!(s.track(2).lock, [-7, 0, 0, 0]);
-    // the call counter grew by 1 (the end of `udbias`)
+    // the call counter grew by 1 (the end of the bias update)
     assert_eq!(s.tracks.calls(), 1);
 }
 
-/// 813-816, 862: only the bits 0-1 of `slip` are cleared for `k<nf` and the satellites
-/// of the epoch; the noise `prn[0]^2*|tt|` is added also to a key without a value (here
-/// no bias can be estimated); a slot above `nf` and a satellite that is not common stay.
+/// Only the bits 0-1 of `slip` are cleared, in the slots of the used frequencies and for
+/// the satellites of the epoch; the noise `bias_noise^2*|tt|` is added also to a key
+/// without a value (here no bias can be estimated); a slot above them and a satellite
+/// that is not common stay.
 #[test]
 fn the_slip_bits_are_cleared_and_the_noise_is_added_to_a_key_without_value() {
     let mut s = Setup::new();
@@ -582,7 +583,7 @@ fn the_slip_bits_are_cleared_and_the_noise_is_added_to_a_key_without_value() {
     assert_eq!(s.states.value(s.key(0, 1)), 0.0);
     assert!(!s.states.contains(s.key(0, 1)));
     // the next call (no phase and no pseudorange again, so no bias starts) adds the noise
-    // to the kept variance (862): the sum is exact
+    // to the kept variance: the sum is exact
     let (mut r1, mut b1) = pair(1);
     for r in [&mut r1, &mut b1] {
         r.phase = [None; 4];
@@ -593,9 +594,9 @@ fn the_slip_bits_are_cleared_and_the_noise_is_added_to_a_key_without_value() {
     assert!(!s.states.contains(s.key(0, 1)));
 }
 
-/// 842-858: a satellite that is not common for `max_outage+1` calls loses its bias: the
+/// A satellite that is not common for `max_outage+1` calls loses its bias: the
 /// state is removed, one `OutageReset` with the count `max_outage+1` is pushed for each
-/// frequency, the counter is 0 and `lock` is `-minlock`. Before that the bias stays.
+/// frequency, the counter is 0 and `lock` is `-min_lock`. Before that the bias stays.
 #[test]
 fn an_outage_removes_a_held_bias() {
     let mut s = Setup::new();
@@ -603,9 +604,9 @@ fn an_outage_removes_a_held_bias() {
     s.options.min_lock = 5;
     s.call(30.0, &[pair(1)]);
     assert!(s.states.contains(s.key(0, 1)) && s.states.contains(s.key(1, 1)));
-    // the engine sets `outc=0` for a satellite that was used (`relpos`)
+    // the engine sets the outage counter to 0 for a satellite that was used
     s.track(1).outage = [0; 4];
-    // a lock count that only the reset (855-857) can change to `-minlock`
+    // a lock count that only the reset can change to `-min_lock`
     s.track(1).lock = [11; 4];
     s.call(30.0, &[]);
     s.call(30.0, &[]);
@@ -625,8 +626,8 @@ fn an_outage_removes_a_held_bias() {
     assert_eq!(s.events, [reset(0), reset(1)]);
 }
 
-/// 842-858: a satellite that has no track is made as C has it: after `N` calls its
-/// counter is `N` before the call (`N+1` after it), and `lock` is `-minlock` when the
+/// A satellite that has no track is made as RTKLIB-EX has it: after `N` calls its
+/// counter is `N` before the call (`N+1` after it), and `lock` is `-min_lock` when the
 /// counter is above `max_outage`.
 #[test]
 fn a_satellite_first_seen_after_n_calls_has_the_counter_n() {
@@ -641,7 +642,7 @@ fn a_satellite_first_seen_after_n_calls_has_the_counter_n() {
     assert_eq!(s.track(9).outage[..2], [5, 5]);
     assert_eq!(s.track(9).lock[..2], [-5, -5]);
     // and a bias is started: it is not removed (the counter is above the limit, but the
-    // bias did not exist when the counter was checked, 849)
+    // bias did not exist when the counter was checked)
     assert!(s.states.contains(s.key(0, 9)));
     let mut s = Setup::new();
     for _ in 0..2 {
@@ -652,9 +653,9 @@ fn a_satellite_first_seen_after_n_calls_has_the_counter_n() {
     assert_eq!(s.track(9).lock[..2], [0, 0]);
 }
 
-/// 862-876: after a slip the value is 0.0 and the variance stays (old variance plus the
-/// noise); `rejc` is 0 and `lock` is `-minlock`. A bias is not started again without a
-/// pseudorange. With `rejc=2` the reset is the same, with `rejc=1` there is none.
+/// After a slip the value is 0.0 and the variance stays (old variance plus the
+/// noise); the reject count is 0 and `lock` is `-min_lock`. A bias is not started again
+/// without a pseudorange. With 2 rejects the reset is the same, with 1 there is none.
 #[test]
 fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
     let noise = (1e-4 * 1e-4) * 30.0;
@@ -672,7 +673,7 @@ fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
     assert_eq!(s.track(1).reject_count[0], 0);
     assert_eq!(s.track(1).lock[0], -3);
     // the next call without a slip and without a pseudorange: the noise is added to the
-    // kept variance (862); no bias starts (880-890) and the value stays 0.0
+    // kept variance; no bias starts and the value stays 0.0
     let (mut r1, b1) = pair(1);
     r1.pseudorange = [None; 4];
     s.call(30.0, &[(r1, b1)]);
@@ -694,8 +695,8 @@ fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
     }
 }
 
-/// 918-925: after a slip with a valid pseudorange the bias is started again with the
-/// new estimate and the variance `SQR(std[0])` (the old variance is cleared by `initx`).
+/// After a slip with a valid pseudorange the bias is started again with the new estimate
+/// and the variance `bias_std` squared (the old variance is cleared by the start).
 #[test]
 fn a_bias_is_started_again_after_a_slip_with_a_valid_code() {
     let mut s = Setup::new();
@@ -703,13 +704,13 @@ fn a_bias_is_started_again_after_a_slip_with_a_valid_code() {
     let (mut r1, b1) = pair(1);
     r1.lli[0] = 1;
     s.call(30.0, &[(r1.clone(), b1.clone())]);
-    // the offset correction (906-916) does not apply: the held bias was reset first
+    // the offset correction does not apply: the held bias was reset first
     assert_eq!(s.states.value(s.key(0, 1)), bias_of(&r1, &b1, 0, GPS_L1));
     assert_eq!(s.states.variance(s.key(0, 1)), 900.0);
     assert_eq!(s.track(1).lock[0], 0);
 }
 
-/// 906-916: `offset=sum(bias-x)` over the common held biases and `j` their number; every
+/// `offset=sum(bias-x)` over the common held biases and `j` their number; every
 /// held bias of the frequency moves by `offset/j`, also one of a satellite that is not
 /// common now. A held key with the value 0.0 is not counted and not moved.
 #[test]
@@ -728,7 +729,7 @@ fn the_offset_correction_moves_every_held_bias_of_the_frequency() {
     let e2 = bias_of(&r2, &b2, 0, GPS_L1);
     let e3 = bias_of(&r3, &b3, 0, GPS_L1);
     s.call(30.0, &[(r1, b1), (r2, b2), (r3, b3)]);
-    // C order: offset += bias-x for the satellites 1 and 2, j=2
+    // offset += bias-x for the satellites 1 and 2, j=2
     let mut offset = 0.0;
     offset += e1 - 100.0;
     offset += e2 - 200.0;
@@ -745,8 +746,8 @@ fn the_offset_correction_moves_every_held_bias_of_the_frequency() {
     assert_eq!(s.states.variance(s.key(0, 1)), 4.0 + (1e-4 * 1e-4) * 30.0);
 }
 
-/// 930-959: `update_states` runs `udpos`, then `udbias`; with the model troposphere and
-/// without an ionosphere option no other state is made.
+/// `update_states` runs the position update, then the bias update; with the model
+/// troposphere and without an ionosphere option no other state is made.
 #[test]
 fn update_states_sets_the_position_and_the_biases_only() {
     let mut s = Setup::new();
@@ -773,9 +774,10 @@ fn update_states_sets_the_position_and_the_biases_only() {
     assert!(s.events.is_empty());
 }
 
-/// C 941-950: with an estimated troposphere `update_states` runs `udpos`, then `udtrop`
-/// (both zenith wet delays start with `INIT_ZWD` 0.15, with `SQR(std[2])`; the gradients
-/// with `EstimateGradient`), then `udbias`; with `Model` no troposphere key is held.
+/// With an estimated troposphere `update_states` runs the position update, then the
+/// troposphere update (both zenith wet delays start with `INIT_ZWD` 0.15, with the square
+/// of the start deviation; the gradients with `EstimateGradient`), then the bias update;
+/// with `Model` no troposphere key is held.
 #[test]
 fn update_states_starts_the_troposphere_only_with_an_estimate() {
     let (r1, b1) = pair(1);
@@ -824,11 +826,11 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
     assert!(states.contains(StateKey::Bias(1, r1.satellite)));
 }
 
-/// C 938-945: with `Estimate` the first call of `update_states` runs `udpos`, then
-/// `udion`: the common satellite gets the value 1E-6 and the variance
-/// `SQR(std[1]*bl/1E4)`, `bl` being the norm of the position after `udpos` minus the
-/// base position (942); then `udbias`. The keys are in the C index order. With `Off` no
-/// ionosphere key is held.
+/// With `Estimate` the first call of `update_states` runs the position update, then the
+/// ionosphere update: the common satellite gets the value 1E-6 and the variance is the
+/// square of `ionosphere_std*bl/1E4`, `bl` being the norm of the position after the
+/// position update minus the base position; then the bias update. The keys are in the
+/// index order. With `Off` no ionosphere key is held.
 #[test]
 fn update_states_starts_the_ionosphere_only_with_an_estimate() {
     let (r1, b1) = pair(1);
@@ -859,7 +861,8 @@ fn update_states_starts_the_ionosphere_only_with_an_estimate() {
         StateKey::Bias(1, r1.satellite),
     ]);
     assert_eq!(states.keys(), expected);
-    // 942: `baseline` of the position after `udpos` (the single point solution) and `rb`
+    // the baseline of the position after the position update (the single point solution)
+    // and the base position
     let diff: [f64; 3] = core::array::from_fn(|k| START[k] - BASE[k]);
     let bl = norm(&diff);
     assert_eq!(states.value(ionosphere), 1e-6);
@@ -875,7 +878,7 @@ fn update_states_starts_the_ionosphere_only_with_an_estimate() {
 
 // ---- the ionosphere-free combination ----
 
-const GPS_L5: f64 = 1.17645E9; // `Code::L5Q` of GPS
+const GPS_L5: f64 = 1.17645E9; // `Code::L5Q` of GPS (IS-GPS-705)
 
 fn iono_free_setup(frequencies: usize) -> Setup {
     let mut s = Setup::new();
@@ -895,8 +898,8 @@ fn pair_with_l5(prn: u8) -> (ObsRecord, ObsRecord) {
     (rover, base)
 }
 
-/// The expected bias in m of two slots (904): the single differences of the phases and
-/// the pseudoranges through the C formulas of `c_iono_free`.
+/// The expected bias in m of two slots: the single differences of the phases and
+/// the pseudoranges through the formulas of `c_iono_free`.
 fn iono_free_bias(rover: &ObsRecord, base: &ObsRecord, (slot, freq2): (usize, f64)) -> f64 {
     let diff = |a: Option<f64>, b: Option<f64>| a.unwrap() - b.unwrap();
     let cp = (
@@ -918,10 +921,13 @@ fn close_to_start_variance(got: f64, freq2: f64) -> bool {
     (got - std * std).abs() <= 1e-12 * got
 }
 
-/// C 891-905 and 918-925: with the ionosphere-free combination one call starts one bias
-/// per satellite, in slot 0, with the bias in m of both slots and the variance
-/// `SQR(std[0])` with `std[0]` in m (30 cycles times the length of one cycle); only the
-/// outage counter of slot 0 grows.
+/// With the ionosphere-free combination one call starts one bias per satellite, in slot
+/// 0, with the bias in m of both slots and the variance `(bias_std * length)^2` with
+/// `bias_std` 30 cycles and the length of one cycle; only the outage counter of slot 0
+/// grows.
+///
+/// Source: known difference KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
     let mut s = iono_free_setup(2);
@@ -937,7 +943,7 @@ fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
         assert!(close_to_start_variance(s.states.variance(key), GPS_L2));
     }
     assert_eq!(s.track(1).outage, [1, 0, 0, 0]);
-    // with 3 frequencies the second slot is 2 (`seliflc`)
+    // with 3 frequencies the second slot is 2
     let mut s = iono_free_setup(3);
     let (rover, base) = pair_with_l5(1);
     s.call(30.0, &[(rover.clone(), base.clone())]);
@@ -953,7 +959,11 @@ fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
 
 /// Without the combination the options are used as they are, also for a record whose slots
 /// 0 and 1 would make one (2 frequencies): the start variance is 900 (30 squared) and the
-/// noise of a held bias is `1e-4 * 1e-4 * abs(tt)`, the C numbers.
+/// noise of a held bias is `1e-4 * 1e-4 * abs(tt)`, the numbers of RTKLIB-EX.
+///
+/// Source: known difference KD-RK16 of the module documentation of `rtklib2_core::rtk` (a
+/// case where it gives the result of RTKLIB-EX); the expected values follow the RTKLIB-EX
+/// rule.
 #[test]
 fn update_biases_without_the_combination_keeps_the_option_values() {
     let mut s = Setup::new();
@@ -965,13 +975,16 @@ fn update_biases_without_the_combination_keeps_the_option_values() {
     assert_eq!(s.states.variance(key), 900.0 + (1e-4 * 1e-4) * 30.0);
 }
 
-/// C 862 with known difference KD-RK16 of the module documentation of
-/// `rtklib2_core::rtk`: in a call where the rover record of a satellite has no combination
-/// (slot 1 without a code and a pseudorange, as the C RINEX reader gives a slot without a
-/// pseudorange, `src/rinex.c:916-917`), the noise of its held bias uses the length of the
-/// combination of its last record with one: `(1e-4 * length)^2 * 30` on the variance 4.0,
-/// with the closed form of the length for GPS L1/L2. A satellite that has had no
-/// combination holds no bias, and its variance gets the C noise `1e-4 * 1e-4 * 30`.
+/// This is known difference KD-RK16 of the module documentation of `rtklib2_core::rtk`:
+/// in a call where the rover record of a satellite has no combination (slot 1 without a
+/// code and a pseudorange, as the RINEX reader of RTKLIB-EX gives a slot without a
+/// pseudorange), the noise of its held bias uses the length of the combination of its
+/// last record with one: `(1e-4 * length)^2 * 30` on the variance 4.0, with the closed
+/// form of the length for GPS L1/L2. A satellite that has had no combination holds no
+/// bias, and its variance gets the noise `1e-4 * 1e-4 * 30` of RTKLIB-EX.
+///
+/// Source: known difference KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn update_biases_keeps_the_cycle_length_for_a_record_without_the_combination() {
     let mut s = iono_free_setup(2);
@@ -993,13 +1006,17 @@ fn update_biases_keeps_the_cycle_length_for_a_record_without_the_combination() {
     assert_eq!(s.states.variance(s.key(0, 2)), (1e-4 * 1e-4) * 30.0);
 }
 
-/// C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies (slot
-/// 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset and a
-/// slip in slot 2 does. A reset bias starts again with the start variance (30 cycles times
-/// the length of one cycle, squared); a bias that is not reset keeps its variance plus the
-/// noise. Call 3, without a slip after the variance is set to 4.0 again, never resets: the
-/// clear of the slip bits (815, `rtk->opt.nf` slots, also with the combination, where `NF`
-/// is 1) removed the bit of the slot of call 2, so that bit does not stay for call 3.
+/// A slip of the second slot resets the bias with 2 frequencies (slot 1); with 3
+/// frequencies the second slot is 2, so a slip in slot 1 does not reset and a slip in
+/// slot 2 does. A reset bias starts again with the start variance (30 cycles times the
+/// length of one cycle, squared); a bias that is not reset keeps its variance plus the
+/// noise. Call 3, without a slip after the variance is set to 4.0 again, never resets:
+/// the clear of the slip bits (the used slots, also with the combination, where the
+/// number of state frequencies is 1) removed the bit of the slot of call 2, so that bit
+/// does not stay for call 3.
+///
+/// Source: known difference KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot() {
     // the bias noise of one call in m2: (1e-4 cycles * length)^2 * 30 s
@@ -1042,11 +1059,14 @@ fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot
     assert!(close(s.states.variance(key), 4.0 + noise(GPS_L2)));
 }
 
-/// C 815 and 865-868 with one frequency and the combination: the second slot of GPS is
-/// slot 2. An LLI flag on it resets the bias (the start variance: the square of 30 cycles
-/// times the length of one cycle of the combination). The slip of call 2 is cleared before
-/// call 3, which has no flag: the bias keeps its variance 4.0 plus the noise. C reads no
-/// flag on slot 2 with one frequency.
+/// With one frequency and the combination: the second slot of GPS is slot 2. An LLI flag
+/// on it resets the bias (the start variance: `(30 * length)^2` with `bias_std` 30 cycles
+/// and the length of one cycle of the combination). The slip of call 2 is cleared before
+/// call 3, which has no flag: the bias keeps its variance 4.0 plus the noise. RTKLIB-EX
+/// reads no flag on slot 2 with one frequency.
+///
+/// Source: known differences KD-RK5 and KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
 #[test]
 fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
     let std = 1e-4 * c_cycle_length(GPS_L1, GPS_L5);
@@ -1067,10 +1087,12 @@ fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
     assert_eq!(s.track(1).slip[2] & LLI_SLIP, 0);
 }
 
-/// C 835-838 (`NF`): the half-cycle flag is set for slot 0 only with the ionosphere-free
+/// The half-cycle flag is set for slot 0 only with the ionosphere-free
 /// combination; the detector of the loss of lock sets slot 1 from the base record (true:
-/// no flag), and the loop of 835 then gives slot 0 false (a rover flag in slots 0 and 1).
+/// no flag), and the loop then gives slot 0 false (a rover flag in slots 0 and 1).
 /// Without it the loop sets both slots to false.
+///
+/// Source: the RTKLIB-EX rule (source read); no known difference is checked here.
 #[test]
 fn update_biases_sets_the_half_cycle_flag_of_slot_0_only() {
     for (ionosphere, expected) in [
@@ -1087,7 +1109,7 @@ fn update_biases_sets_the_half_cycle_flag_of_slot_0_only() {
     }
 }
 
-/// C 899: with a phase or a pseudorange of one of the two slots missing, or no code
+/// With a phase or a pseudorange of one of the two slots missing, or no code
 /// in slot 1 (no frequency), no bias starts.
 #[test]
 fn the_ionosphere_free_bias_needs_both_slots() {
@@ -1111,11 +1133,10 @@ fn the_ionosphere_free_bias_needs_both_slots() {
     assert!(s.states.contains(s.key(0, 1)));
 }
 
-/// C 451-453: the vector is the position states minus the base position, and the length is
+/// The vector is the position states minus the base position, and the length is
 /// its norm, bit for bit. The expected vector is (-100, 200, -50) m, worked out by hand
-/// from `START` and `BASE`; the expected length is the C `norm` loop (the sum of the
-/// squares from the last axis to the first, `src/rtkcmn.c:1061` in `dot`, which `norm`
-/// calls at 1071-1074, then the square root).
+/// from `START` and `BASE`; the expected length is the norm loop of RTKLIB-EX (the sum of
+/// the squares from the last axis to the first, then the square root).
 #[test]
 fn the_baseline_length_is_the_norm_of_the_baseline_vector() {
     let states = nine_states([START[0], START[1], START[2]]);

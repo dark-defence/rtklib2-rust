@@ -1,24 +1,22 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The Kalman filter measurement update of the RTK engine. C: `filter` and `filter_`,
-//! `src/rtkcmn.c:1459-1503`.
+//! The Kalman filter measurement update of the RTK engine.
 //!
 //! The update is `K = P H (H' P H + R)^-1`, `x' = x + K v`, `P' = (I - K H') P`. It is not
-//! the Joseph form. C compresses the states to those with a value that is not 0.0 and a
-//! variance above 0.0 (`src/rtkcmn.c:1486`); here these are [`States::filter_keys`], in
-//! the same order.
+//! the Joseph form. The states are compressed to those with a value that is not 0.0 and a
+//! variance above 0.0; here these are [`States::filter_keys`], in the same order.
 //!
-//! Every sum has the loop order of the C functions `matmul`, `matmulp` and `matmulm`
-//! (`src/rtkcmn.c:1203-1334`): the sum starts at 0.0, the inner index runs up, and the
-//! result is then stored, added to or subtracted from the target (`coord::sum_products`).
-//! A term whose factor is exactly 0.0 is skipped: for a finite other factor it is 0.0 and
-//! does not change a sum that starts at 0.0. Difference from C: when the other factor is
-//! infinite or NaN, C gets NaN (`0*inf`, `0*NaN`) and the port does not; this needs a `P`,
-//! `H` or `v` that is not finite, or a product that overflows to infinity.
+//! Every sum has the loop order of RTKLIB-EX: the sum starts at 0.0, the inner index runs
+//! up, and the result is then stored, added to or subtracted from the target
+//! (`coord::sum_products`). A term whose factor is exactly 0.0 is skipped: for a finite
+//! other factor it is 0.0 and does not change a sum that starts at 0.0. Difference from C:
+//! when the other factor is infinite or NaN, C gets NaN (`0*inf`, `0*NaN`) and the port
+//! does not; this needs a `P`, `H` or `v` that is not finite, or a product that overflows
+//! to infinity.
 //!
-//! Known difference K11: the inverse of `H' P H + R` is C `matinv`
-//! (`geometry::invert_finite`); it gives `None` for an inverse with a value that is not
-//! finite, where C goes on.
+//! Known difference K11: the inverse of `H' P H + R` is the matrix inverse of the single
+//! point position (`geometry::invert_finite`); it gives `None` for an inverse with a value
+//! that is not finite, where C goes on.
 
 use super::state::{StateKey, States};
 use crate::coord::sum_products;
@@ -27,20 +25,17 @@ use crate::geometry::invert_finite;
 use alloc::vec::Vec;
 
 /// One row of the measurement: the innovation and the coefficients of the states.
-/// C: one element of `v` and one column of `H` (`H[i+j*n]`, the coefficient of the state
-/// `i` in the measurement `j`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Measurement {
-    /// The innovation (measured minus modelled, m). C: `v[j]`.
+    /// The innovation (measured minus modelled, m).
     pub(crate) v: f64,
     /// The coefficients of the states. A key that is not in `States::filter_keys` is not
-    /// used (C compresses `H` the same way, `src/rtkcmn.c:1492`). A key that is given
-    /// twice counts once, with the last value, as a C array element does.
+    /// used. A key that is given twice counts once, with the last value.
     pub(crate) h: Vec<(StateKey, f64)>,
 }
 
-/// A matrix of `rows` rows with the elements one column after the other, as the C arrays
-/// (`mat`, `src/rtkcmn.c`): the element `(i, j)` is at `i + j * rows`.
+/// A matrix of `rows` rows with the elements one column after the other: the element
+/// `(i, j)` is at `i + j * rows`.
 struct Matrix {
     rows: usize,
     data: Vec<f64>,
@@ -64,7 +59,7 @@ impl Matrix {
     }
 }
 
-/// The inner loop of `matmul`, `matmulp` and `matmulm`: the sum of `a(x)*b(x)` for `x` up
+/// The inner loop of the matrix products: the sum of `a(x)*b(x)` for `x` up
 /// from 0 (owner: `coord::sum_products`). A term with a factor that is exactly 0.0 is left
 /// out.
 fn dot(len: usize, a: impl Fn(usize) -> f64, b: impl Fn(usize) -> f64) -> f64 {
@@ -74,18 +69,18 @@ fn dot(len: usize, a: impl Fn(usize) -> f64, b: impl Fn(usize) -> f64) -> f64 {
     }))
 }
 
-/// The measurement update of the states. C: `filter`, `src/rtkcmn.c:1479-1502`.
+/// The measurement update of the states.
 ///
 /// `rows` are the `m` measurements. `r` is the `m x m` covariance of the measurements with
-/// the elements one column after the other (the element `(i, j)` is `r[i + j * m]`, as C
-/// `R`). Only the states in [`States::filter_keys`] change, and the covariances among them.
+/// the elements one column after the other (the element `(i, j)` is `r[i + j * m]`).
+/// Only the states in [`States::filter_keys`] change, and the covariances among them.
 ///
 /// Gives [`Error::SingularMatrix`], and changes nothing, when `H' P H + R` cannot be
 /// inverted, or when its inverse has a value that is not finite (known difference K11, as
 /// the single point position words it: C does not test the values, see
-/// `geometry::invert_finite`). C `relpos` takes the same way: it keeps neither `x` nor `P`
-/// of a failed update (`src/rtkpos.c:2106-2110`). Gives [`Error::SingularMatrix`] also when
-/// `r` does not have `m * m` values. With no measurement it does nothing.
+/// `geometry::invert_finite`). The RTK engine takes the same way: it keeps neither `x` nor
+/// `P` of a failed update. Gives [`Error::SingularMatrix`] also when `r` does not have
+/// `m * m` values. With no measurement it does nothing.
 ///
 /// Memory: the matrices that are alive at the same time are counted in the module doc of
 /// `rtk`; a buffer is dropped when its last reader is done, which changes no float
@@ -102,7 +97,7 @@ pub(crate) fn update(states: &mut States, rows: &[Measurement], r: &[f64]) -> Re
     let n = keys.len();
     let x = Matrix::from_fn(n, 1, |i, _| states.value(keys[i]));
     let p = Matrix::from_fn(n, n, |i, j| states.covariance(keys[i], keys[j]));
-    // C `H_[i+j*k]=H[ix[i]+j*n]`: the coefficients of the used states
+    // the coefficients of the used states
     let h = Matrix::from_fn(n, m, |i, j| {
         rows[j]
             .h
@@ -111,40 +106,40 @@ pub(crate) fn update(states: &mut States, rows: &[Measurement], r: &[f64]) -> Re
             .find(|(key, _)| *key == keys[i])
             .map_or(0.0, |(_, coefficient)| *coefficient)
     });
-    // F=P*H, `matmul("NN",n,m,n,P,H,F)`, line 1468
+    // F = P H
     let f = Matrix::from_fn(n, m, |i, j| dot(n, |t| p.get(i, t), |t| h.get(t, j)));
-    // Q=R, then Q+=H'*F, `matmulp("TN",m,m,n,H,F,Q)`, lines 1466 and 1469. Q is made row
-    // after row: the layout that `invert_finite` takes, with the element (i, j) at i*m+j.
-    // The builder puts the call `(j, i)` at `j + i * m` and calls it with `i` outer.
+    // Q = R + H' F. Q is made row after row: the layout that `invert_finite` takes, with the
+    // element (i, j) at i*m+j. The builder puts the call `(j, i)` at `j + i * m` and calls it
+    // with `i` outer.
     let q = Matrix::from_fn(m, m, |j, i| {
         r[i + j * m] + dot(n, |t| h.get(t, i), |t| f.get(t, j))
     });
-    // `matinv(Q,m)`, line 1470; the inverse has the layout of its input
+    // the inverse has the layout of its input
     let inverse = invert_finite(m, &q.data).ok_or(Error::SingularMatrix)?;
     drop(q);
-    // K=F*Q, `matmul("NN",n,m,m,F,Q,K)`, line 1471
+    // K = F Q^-1
     let k = Matrix::from_fn(n, m, |i, j| dot(m, |t| f.get(i, t), |t| inverse[t * m + j]));
     drop(f);
     drop(inverse);
-    // xp=x+K*v, `matmulp("NN",n,1,m,K,v,xp)`, lines 1467 and 1472
+    // x' = x + K v
     let x_new = Matrix::from_fn(n, 1, |i, _| {
         x.get(i, 0) + dot(m, |t| k.get(i, t), |t| rows[t].v)
     });
     drop(x);
-    // I=I-K*H', `matmulm("NT",n,n,m,K,H,I)`, line 1473
+    // I - K H'
     let identity_minus = Matrix::from_fn(n, n, |i, j| {
         let one = if i == j { 1.0 } else { 0.0 };
         one - dot(m, |t| k.get(i, t), |t| h.get(j, t))
     });
     drop(h);
     drop(k);
-    // Pp=I*P, `matmul("NN",n,n,n,I,P,Pp)`, line 1474
+    // P' = (I - K H') P
     let p_new = Matrix::from_fn(n, n, |i, j| {
         dot(n, |t| identity_minus.get(i, t), |t| p.get(t, j))
     });
     drop(identity_minus);
     drop(p);
-    // copy back, lines 1497-1500
+    // copy back
     for (key, value) in keys.iter().zip(&x_new.data) {
         states.set_value(*key, *value);
     }
@@ -162,6 +157,11 @@ mod tests {
     use super::*;
     use crate::sat::{Satellite, System};
 
+    // Expected values are worked out by hand from the rules of RTKLIB-EX (source read),
+    // with exact binary numbers; a test of a known difference takes the rule of its label,
+    // and a test of a rule that only this crate has (memory, keys, input length) takes the
+    // rule of its documentation.
+
     fn key(i: usize) -> StateKey {
         StateKey::Position(i)
     }
@@ -171,8 +171,8 @@ mod tests {
     }
 
     /// One state and one measurement. P=4, R=4, H=1, v=2, x=1. `Q = R + H'PH = 8`,
-    /// `K = P*H/Q = 0.5`, `x' = 1 + 0.5*2 = 2`, `P' = (1 - 0.5*1)*4 = 2` (C `filter_`,
-    /// 1466-1474). All values are exact in binary.
+    /// `K = P*H/Q = 0.5`, `x' = 1 + 0.5*2 = 2`, `P' = (1 - 0.5*1)*4 = 2`.
+    /// All values are exact in binary.
     #[test]
     fn one_state_and_one_measurement() {
         let mut s = States::new();
@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(t.variance(key(1)), 2.0);
     }
 
-    /// C 1486: a state with the value 0.0 keeps its value and variance, and a coefficient
+    /// A state with the value 0.0 keeps its value and variance, and a coefficient
     /// on it is not used; a state with the variance 0.0 is also left out. The held state
     /// is updated as in the one-state case.
     #[test]
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(s, before);
     }
 
-    /// C `R[i+j*m]` is the element in row `i` and column `j`. One state P=1, x=1, two
+    /// `R[i+j*m]` is the element in row `i` and column `j`. One state P=1, x=1, two
     /// measurements: H=(1 on the first, 0 on the second), v=(2,4), R=[[1,2],[0,1]] (so the
     /// array is [1,0,2,1]). `F=(1,0)`, `Q=R+H'F=[[2,2],[0,1]]`, `Q^-1=[[0.5,-1],[0,1]]`,
     /// `K=F*Q^-1=(0.5,-1)`, `x'=1+0.5*2-1*4=-2`, `P'=(1-0.5*1)*1=0.5`. With the transposed
@@ -268,7 +268,7 @@ mod tests {
     }
 
     /// Without a measurement or without a used state nothing changes; an update with no
-    /// used state still needs `R` to be invertible (C `filter_` inverts `Q=R`).
+    /// used state still needs `R` to be invertible.
     #[test]
     fn the_edge_cases_do_not_change_the_states() {
         let mut s = States::new();
@@ -288,6 +288,9 @@ mod tests {
     /// K11: an inverse that is not finite is an error, and nothing changes. Two cases: no
     /// state is used and `R = 2.8e-309` (a subnormal), whose inverse overflows to infinity;
     /// and a used state with `Q = 1e-320` (a subnormal), whose inverse overflows too.
+    ///
+    /// Source: known difference K11 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn an_inverse_that_is_not_finite_leaves_the_states_unchanged() {
         let mut s = States::new();

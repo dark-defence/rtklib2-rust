@@ -1,25 +1,25 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The time interpolation of the base residuals. C: `intpres`, `src/rtkpos.c:1450-1503`, called
-//! by `relpos` when the option `misc-timeinterp` is on (2022-2024).
+//! The time interpolation of the base residuals, used by the RTK engine when
+//! [`RtkOptions::interpolate_base`] is `true`.
 //!
 //! The caller pairs the epochs: the base epoch is the first one with a time after the rover
-//! time minus 0.025 s (C `inputobs`, `src/postpos.c:276-283`), so it is less than 0.025 s
-//! before the rover epoch, or after it. [`interpolate_base`] keeps the base epochs of earlier
-//! calls and mixes the residuals of the two base epochs linearly to the rover time.
+//! time minus 0.025 s, so it is less than 0.025 s before the rover epoch, or after it.
+//! [`interpolate_base`] keeps the base epochs of earlier calls and mixes the residuals of the
+//! two base epochs linearly to the rover time.
 //!
 //! Kept from C:
 //!
 //! * The test of the age and the test of equal time differences are strict and exact
-//!   (`fabs(ttb)>maxtdiff*2.0` and `ttb==tt`, 1468). The exact compare is true only for the
+//!   (`|ttb| > 2 * max age` and `ttb == tt`). The exact compare is true only for the
 //!   same base epoch, and it guards the division by `ttb - tt`.
 //! * The satellite states of the saved records come from the ephemeris that is selected with
-//!   the rover time (1473), as for every base record (2009), so one double difference uses
+//!   the rover time, as for every base record, so one double difference uses
 //!   one ephemeris set.
-//! * A missing value on either side gives no value (1494).
+//! * A missing value on either side gives no value.
 //! * When the function goes on to the interpolation, the value that it gives is the time
 //!   difference of the saved epoch when its absolute value is smaller, else the one of the
-//!   current epoch (also on a tie, 1502). It is the distance to the nearer base epoch, where
+//!   current epoch (also on a tie). It is the distance to the nearer base epoch, where
 //!   the error of a linear interpolation is 0 (it is largest midway). Where the function
 //!   returns earlier, it gives the one of the current epoch.
 //!
@@ -35,11 +35,11 @@
 //! # Not a number
 //!
 //! A residual that is NaN is not "no value": it goes into the formula and gives NaN, as in C
-//! (`*p==0.0` is false for NaN). The two time differences are finite when the times are. A
-//! NaN time gives a NaN time difference: the tests of 1457 and 1468 are false for NaN, so
-//! the function goes on as C does. A NaN base position gives NaN residuals for the saved
-//! records that have a satellite state ([`zero_difference`] does not test for it), and
-//! interpolated NaN residuals are NaN. No function here panics.
+//! (a compare with 0.0 is false for NaN). The two time differences are finite when the times
+//! are. A NaN time gives a NaN time difference: the tests of the time difference and of the
+//! age are false for NaN, so the function goes on as C does. A NaN base position gives NaN
+//! residuals for the saved records that have a satellite state ([`zero_difference`] does not
+//! test for it), and interpolated NaN residuals are NaN. No function here panics.
 
 use super::residuals::{ZeroDifference, nonzero, zero_difference};
 use super::slip::{DTTOL, LLI_SLIP, slot_flag, state_frequencies};
@@ -52,18 +52,16 @@ use crate::time::Time;
 use alloc::vec::Vec;
 
 /// The factor of the maximum age: the saved base epoch is not used when its time difference
-/// to the rover is above this many times [`RtkOptions::max_age`]. C: `opt->maxtdiff * 2.0`,
-/// `src/rtkpos.c:1468`.
+/// to the rover is above this many times [`RtkOptions::max_age`]. RTKLIB-EX value.
 const BASE_AGE_FACTOR: f64 = 2.0;
 
-/// A base epoch that [`interpolate_base`] keeps between the calls. C: `rtk->intpres_obsb` and
-/// `rtk->intpres_nb` (`src/rtklib.h:1243-1245`).
+/// A base epoch that [`interpolate_base`] keeps between the calls.
 #[derive(Clone, Debug)]
 pub(super) struct SavedBase {
-    /// The epoch of the saved records: the time (C `intpres_obsb[0].time`) and the records in
+    /// The epoch of the saved records: the time and the records in
     /// the form that the satellite states read.
     pub(super) epoch: ObsEpoch,
-    /// The saved records (C `intpres_obsb`).
+    /// The saved records.
     pub(super) records: Vec<ObsRecord>,
 }
 
@@ -77,54 +75,53 @@ pub(super) struct BaseEpochs {
     pub(super) previous: Option<SavedBase>,
 }
 
-/// The inputs of [`interpolate_base`] that it only reads. C: the arguments of `intpres` and
-/// the fields of `rtk` that it reads.
+/// The inputs of [`interpolate_base`] that it only reads.
 pub(super) struct BaseInterpolation<'a> {
-    /// The time of the first rover record (C `time`, `src/rtkpos.c:1981`).
+    /// The time of the first rover record.
     pub(super) rover_time: Time,
-    /// The current base epoch (C `obs`, with `obs[0].time`).
+    /// The current base epoch.
     pub(super) base: &'a ObsEpoch,
     /// The records of the current base epoch.
     pub(super) base_records: &'a [ObsRecord],
-    /// The base position (C `rtk->rb`).
+    /// The base position.
     pub(super) base_position: &'a EcefPosition,
-    /// The options (C `rtk->opt`): the maximum age, the frequencies, the models.
+    /// The options: the maximum age, the frequencies, the models.
     pub(super) options: &'a RtkOptions,
     /// The navigation data.
     pub(super) nav: &'a Navigation,
 }
 
-/// Interpolates the base residuals to the rover time. C: `intpres`, `src/rtkpos.c:1450-1503`.
+/// Interpolates the base residuals to the rover time.
 ///
-/// `base_differences` are the zero differences of the current base records (C `y` of the base);
-/// they change in place. `bases` are the base epochs of the earlier calls (C `intpres_obsb`).
-/// The steps are in the C order:
+/// `base_differences` are the zero differences of the current base records;
+/// they change in place. `bases` are the base epochs of the earlier calls.
+/// The steps are:
 ///
-/// 1. `tt` is the rover time minus the base time (1453).
+/// 1. `tt` is the rover time minus the base time.
 /// 2. The current base epoch becomes the latest one; a new latest epoch (another time) moves
 ///    the old one to the previous one (KD-RK1; C saves the epoch in step 3 only).
 /// 3. When there is no previous epoch, or `|tt|` is below 0.025 s, nothing else changes, and
-///    `tt` is the result (1457-1461).
-/// 4. `ttb` is the rover time minus the time of the previous epoch (1466). When `|ttb|` is
+///    `tt` is the result.
+/// 4. `ttb` is the rover time minus the time of the previous epoch. When `|ttb|` is
 ///    above twice the maximum age, or `ttb` equals `tt`, the result is `tt` and nothing
-///    changes (1468).
-/// 5. The satellite states of the previous records are taken with the rover time (1473), and
-///    their residuals with the base position (1477-1480). When the residuals fail (a base
+///    changes.
+/// 5. The satellite states of the previous records are taken with the rover time, and
+///    their residuals with the base position. When the residuals fail (a base
 ///    position that is not valid), the result is `tt` and nothing changes.
 /// 6. For each current record, each slot of the phase and of the code becomes `(ttb*current -
 ///    tt*previous)/(ttb - tt)`, or no value when either residual is missing, or (phase only)
-///    a slip flag is set in either record (1482-1501, see [`combine`]).
-/// 7. The result is `ttb` when `|ttb| < |tt|`, else `tt` (1502).
+///    a slip flag is set in either record (see [`combine`]).
+/// 7. The result is `ttb` when `|ttb| < |tt|`, else `tt`.
 ///
-/// The result is the time difference that the caller uses as the age of the solution and in the
-/// clock term of the variance (2030, 1384-1391). A NaN residual is not "no value" (see the
-/// module doc); the other arguments cannot make the function panic.
+/// The result is the time difference that the caller uses as the age of the solution and in
+/// the clock term of the variance. A NaN residual is not "no value" (see the module doc); the
+/// other arguments cannot make the function panic.
 pub(super) fn interpolate_base(
     bases: &mut BaseEpochs,
     input: &BaseInterpolation,
     base_differences: &mut [ZeroDifference],
 ) -> f64 {
-    let tt = input.rover_time - input.base.time; // 1453
+    let tt = input.rover_time - input.base.time;
     let is_new = bases
         .latest
         .as_ref()
@@ -137,14 +134,14 @@ pub(super) fn interpolate_base(
         });
     }
     let Some(previous) = bases.previous.as_ref() else {
-        return tt; // 1457, 1461
+        return tt;
     };
     if tt.abs() < DTTOL {
-        return tt; // 1457, 1461
+        return tt;
     }
-    let ttb = input.rover_time - previous.epoch.time; // 1466
+    let ttb = input.rover_time - previous.epoch.time;
     if ttb.abs() > input.options.max_age * BASE_AGE_FACTOR || ttb == tt {
-        return tt; // 1468
+        return tt;
     }
     let states = super::relative::satellite_states(&previous.epoch, input.rover_time, input.nav);
     let Ok(saved_differences) = zero_difference(
@@ -155,26 +152,26 @@ pub(super) fn interpolate_base(
         input.options,
         input.nav,
     ) else {
-        return tt; // 1477-1480
+        return tt;
     };
     combine(
         input.base_records,
         base_differences,
         (&previous.records, &saved_differences),
-        state_frequencies(input.options), // 1482
+        state_frequencies(input.options),
         (tt, ttb),
         input.options,
     );
-    if ttb.abs() < tt.abs() { ttb } else { tt } // 1502
+    if ttb.abs() < tt.abs() { ttb } else { tt }
 }
 
-/// The loops of C 1483-1501: the current residuals take the interpolated values.
+/// The loops that make the current residuals take the interpolated values.
 ///
 /// `records` and `current` are the current base records and their zero differences;
 /// `saved_records` and `saved` are the same for the saved epoch. `slots` is the number of
-/// slots of the phase and of the code (C `nf`). For each current record, for each slot `f`
+/// slots of the phase and of the code. For each current record, for each slot `f`
 /// below `slots`: the phase gets the value of [`interpolate`], or no value when one of the two
-/// is missing or the slip bit is set in either record ([`slipped`], 1494-1495). The code gets
+/// is missing or the slip bit is set in either record ([`slipped`]). The code gets
 /// the same value, or no value when one of the two is missing; a slip bit does not clear it
 /// (KD-RK3). A record without a saved record of its satellite gets no value in each slot
 /// below `slots` (KD-RK4). The slots from `slots` on do not change. `times` is `(tt, ttb)`:
@@ -219,16 +216,16 @@ fn combine(
     }
 }
 
-/// The slip flag of a state slot of one record. C: `obs[i].LLI[k%nf] & LLI_SLIP`,
-/// `src/rtkpos.c:1494-1495`, which reads slot 0 only with the ionosphere-free combination
-/// (`nf` is 1). Here the flag of the second slot of the combination counts too (KD-RK2).
+/// The slip flag of a state slot of one record. RTKLIB-EX reads slot 0 only with the
+/// ionosphere-free combination. Here the flag of the second slot of the combination counts
+/// too (KD-RK2).
 fn slipped(record: &ObsRecord, slot: usize, options: &RtkOptions) -> bool {
     slot_flag(options, record.satellite.system(), slot, LLI_SLIP, |slot| {
         record.lli[slot]
     })
 }
 
-/// One residual of C 1494-1499: no value when either value is missing or `slip` is set, else
+/// One residual: no value when either value is missing or `slip` is set, else
 /// the interpolated value; a result of exactly 0.0 is no value, as everywhere in the engine
 /// ([`nonzero`]).
 fn merge(current: Option<f64>, saved: Option<f64>, slip: bool, times: (f64, f64)) -> Option<f64> {
@@ -238,10 +235,10 @@ fn merge(current: Option<f64>, saved: Option<f64>, slip: bool, times: (f64, f64)
     }
 }
 
-/// The interpolated residual. C: `(ttb*(*p) - tt*(*q)) / (ttb - tt)`, `src/rtkpos.c:1499`, with
-/// `*p` the current and `*q` the saved residual, `times` = `(tt, ttb)`. The operations are in
-/// the C order. NaN in any argument gives NaN; `ttb == tt` gives NaN or an infinity (the
-/// caller does not get here with equal values).
+/// The interpolated residual: `(ttb*p - tt*q) / (ttb - tt)`, with `p` the current and `q` the
+/// saved residual, `times` = `(tt, ttb)`. The operations are in the order of RTKLIB-EX. NaN
+/// in any argument gives NaN; `ttb == tt` gives NaN or an infinity (the caller does not get
+/// here with equal values).
 fn interpolate(current: f64, saved: f64, (tt, ttb): (f64, f64)) -> f64 {
     (ttb * current - tt * saved) / (ttb - tt)
 }
@@ -252,6 +249,9 @@ mod tests {
     use super::*;
     use crate::sat::{Satellite, System};
     use crate::signal::Code;
+
+    // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
+    // exact binary numbers; a test of a known difference takes the rule of its label.
 
     fn g(prn: u8) -> Satellite {
         Satellite::new(System::Gps, prn).unwrap()
@@ -302,8 +302,9 @@ mod tests {
     /// `at(base)` (so `tt` is `-base`) and a saved epoch at `at(saved)` (so `ttb` is
     /// `-saved`), or none. The navigation is empty, so the satellite states of the saved
     /// records are `None` and every residual of the saved records is missing: a call that
-    /// goes on to the interpolation sets the residuals of the base in the slots below `NF` of
-    /// the options to `None`, and a call that returns before it does not.
+    /// goes on to the interpolation sets the residuals of the base in the slots below the
+    /// number of state frequencies of the options to `None`, and a call that returns before
+    /// it does not.
     struct Call {
         base: f64,
         saved: Option<f64>,
@@ -385,7 +386,7 @@ mod tests {
         ZeroDifference::default()
     }
 
-    /// C 1457-1461: with nothing saved the current epoch is saved, the result is `tt` and the
+    /// With nothing saved the current epoch is saved, the result is `tt` and the
     /// residuals do not change. The base is 30 s after the rover: `tt` is -30.
     #[test]
     fn the_first_call_saves_the_epoch_and_returns_tt() {
@@ -398,9 +399,9 @@ mod tests {
         assert_eq!(out.residuals, unchanged());
     }
 
-    /// C 1457: `fabs(tt) < DTTOL` stops with `tt`: 0.02 stops, 0.025 (equal to `DTTOL`) goes
-    /// on, so the residuals become missing (the saved residuals are). The current epoch is
-    /// the latest one in both cases, the epoch before it is the previous one.
+    /// `|tt| < 0.025` stops with `tt`: 0.02 stops, 0.025 goes on, so the residuals become
+    /// missing (the saved residuals are). The current epoch is the latest one in both cases,
+    /// the epoch before it is the previous one.
     #[test]
     fn a_base_within_the_tolerance_is_used_as_it_is() {
         let near = Call::new(0.02, Some(-20.0)).run();
@@ -418,9 +419,13 @@ mod tests {
     /// The epochs of the rover grid 0, 30, 60, 90 s with the base epochs that the caller pairs
     /// (the first base epoch after the rover time minus 0.025 s): 15, 75, 75, 135 s. At the
     /// last call the epoch before the current one is the one at 75 s, `ttb` is 15 and `tt` is
-    /// -45, so the result is 15. C keeps the epoch at 15 s (no base epoch is within 0.025 s of
-    /// a rover epoch) and gives `ttb` 75 and `tt` -45: the result -45. All numbers are exact
-    /// in `f64`. The residuals show that the repeated base epoch of call 3 moves nothing.
+    /// -45, so the result is 15. RTKLIB-EX keeps the epoch at 15 s (no base epoch is within
+    /// 0.025 s of a rover epoch) and gives `ttb` 75 and `tt` -45: the result -45. All numbers
+    /// are exact in `f64`. The residuals show that the repeated base epoch of call 3 moves
+    /// nothing.
+    ///
+    /// Source: known difference KD-RK1 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn base_epochs_off_the_rover_grid_use_the_epoch_before() {
         let nav = Navigation::new(Vec::new(), None);
@@ -462,7 +467,7 @@ mod tests {
         assert_eq!(bases.latest.expect("latest").epoch.time, at(135.0));
     }
 
-    /// C 1468: a saved epoch with `|ttb|` above twice the maximum age (30 s) gives `tt` and
+    /// A saved epoch with `|ttb|` above twice the maximum age (30 s) gives `tt` and
     /// no change; with `|ttb|` equal to 60 s the function goes on (the strict `>`).
     #[test]
     fn a_saved_epoch_that_is_too_old_is_not_used() {
@@ -475,7 +480,7 @@ mod tests {
         assert_eq!(edge.result, -30.0);
     }
 
-    /// C 1468: `ttb == tt` gives `tt` and no change. A saved epoch at the time of the
+    /// `ttb == tt` gives `tt` and no change. A saved epoch at the time of the
     /// current one has the same time difference. The engine never keeps an epoch before the
     /// current one at the same time (a repeated base epoch moves nothing), so the call builds
     /// that state to test the guard of the division.
@@ -491,7 +496,7 @@ mod tests {
         assert_eq!(near.result, -30.0);
     }
 
-    /// C 1477-1480: when the residuals of the saved records fail (the base position is the
+    /// When the residuals of the saved records fail (the base position is the
     /// origin) the result is `tt` and nothing changes; the same call with a valid base
     /// position goes on, and its result is `ttb` (20 against 30).
     #[test]
@@ -508,7 +513,7 @@ mod tests {
         assert_eq!(valid.residuals, missing());
     }
 
-    /// C 1502: the result is `ttb` when `|ttb| < |tt|` (`tt` -40, `ttb` 20 gives 20); `tt`
+    /// The result is `ttb` when `|ttb| < |tt|` (`tt` -40, `ttb` 20 gives 20); `tt`
     /// when `|ttb|` is larger (`tt` -20, `ttb` 40 gives -20); `tt` on a tie (`tt` -30, `ttb`
     /// 30 gives -30). The previous epoch is kept in all three.
     #[test]
@@ -520,10 +525,10 @@ mod tests {
         assert_eq!(tie.bases.previous.expect("previous").epoch.time, at(-30.0));
     }
 
-    /// C 1482 and the loop `k<nf*2` of 1493: the number of slots is `NF(opt)`, so with 3
-    /// frequencies the slots 0 to 2 of the phase and of the code become missing (the saved
-    /// residuals are missing), and slot 3 stays. The result is `ttb` (20 against 30). With the
-    /// ionosphere-free combination `NF` is 1: only slot 0 changes, slot 1 keeps its value.
+    /// The number of slots is the number of state frequencies, so with 3 frequencies the
+    /// slots 0 to 2 of the phase and of the code become missing (the saved residuals are
+    /// missing), and slot 3 stays. The result is `ttb` (20 against 30). With the
+    /// ionosphere-free combination it is 1: only slot 0 changes, slot 1 keeps its value.
     #[test]
     fn the_number_of_slots_comes_from_the_options() {
         let three = Call {
@@ -553,6 +558,8 @@ mod tests {
     /// A NaN base position does not panic. `zero_difference` does not test for NaN, and here
     /// no satellite state exists, so the saved residuals are missing and the call goes on as
     /// one with a valid position.
+    ///
+    /// Source: the documented behaviour of this crate (no panic on a NaN input).
     #[test]
     fn a_nan_base_position_does_not_panic() {
         let call = Call {
@@ -563,10 +570,12 @@ mod tests {
         assert!(out.result.is_finite());
     }
 
-    /// A NaN time of the base epoch gives a NaN `tt`. The tests of C 1457 and 1468 are false
-    /// for NaN, so the call goes on as C does; it does not panic, and the result is NaN
-    /// (`fabs(ttb)<fabs(tt)` is false, so it is `tt`). The saved residuals are missing (no
-    /// satellite state), so the residuals of the base become missing.
+    /// A NaN time of the base epoch gives a NaN `tt`. The tests of the time difference and of
+    /// the age are false for NaN, so the call goes on as C does; it does not panic, and the
+    /// result is NaN (`|ttb| < |tt|` is false, so it is `tt`). The saved residuals are missing
+    /// (no satellite state), so the residuals of the base become missing.
+    ///
+    /// Source: the documented behaviour of this crate (no panic on a NaN input).
     #[test]
     fn a_nan_base_time_does_not_panic() {
         let out = Call::new(f64::NAN, Some(-20.0)).run();
@@ -620,7 +629,7 @@ mod tests {
         current.remove(0)
     }
 
-    /// C 1499: `(ttb*p - tt*q)/(ttb - tt)`. With `tt` -30, `ttb` 30, `p` 1, `q` 3 the value is
+    /// `(ttb*p - tt*q)/(ttb - tt)`. With `tt` -30, `ttb` 30, `p` 1, `q` 3 the value is
     /// (30 + 90)/60 = 2; with `tt` -10, `ttb` 20, `p` 4, `q` 1 it is (80 + 10)/30 = 3. All
     /// numbers are exact in `f64`. Both slots and both kinds are interpolated.
     #[test]
@@ -634,10 +643,13 @@ mod tests {
         assert_eq!(out.code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// C 1494-1495: a slip bit in `lli[1]` of the current record gives no phase in slot 1;
+    /// A slip bit in `lli[1]` of the current record gives no phase in slot 1;
     /// slot 0 is interpolated. The code of slot 1 is interpolated too (the flag belongs to the
     /// phase, KD-RK3). The half-cycle bit (2) is not a slip. The values are exact: slot 1 code
     /// is (30*20 + 30*40)/60 = 30.
+    ///
+    /// Source: known difference KD-RK3 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_slip_of_the_current_record_clears_the_phase_only() {
         let out = combined([0, LLI_SLIP, 0, 0], [0; 4], 2);
@@ -648,8 +660,11 @@ mod tests {
         assert_eq!(half_cycle.code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// C 1495: the same for a slip bit of the saved record in slot 0: no phase, the code is
+    /// The same for a slip bit of the saved record in slot 0: no phase, the code is
     /// (30*2 + 30*4)/60 = 3.
+    ///
+    /// Source: known difference KD-RK3 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_slip_of_the_saved_record_clears_the_phase_only() {
         let out = combined([0; 4], [LLI_SLIP, 0, 0, 0], 2);
@@ -657,10 +672,13 @@ mod tests {
         assert_eq!(out.code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// C 1482 and 1494-1495 with the ionosphere-free combination (one slot, GPS, 2
-    /// frequencies, so the second slot is 1): a slip bit in slot 1 of the saved record clears
-    /// the phase of slot 0 (KD-RK2); the code of slot 0 is interpolated; a flag in slot 2 is
-    /// not read; with no flag both are interpolated.
+    /// With the ionosphere-free combination (one slot, GPS, 2 frequencies, so the second slot
+    /// is 1): a slip bit in slot 1 of the saved record clears the phase of slot 0 (KD-RK2);
+    /// the code of slot 0 is interpolated; a flag in slot 2 is not read; with no flag both
+    /// are interpolated.
+    ///
+    /// Source: known difference KD-RK2 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn with_the_combination_the_flags_of_both_slots_count() {
         let options = RtkOptions {
@@ -682,10 +700,13 @@ mod tests {
         assert_eq!(no_flag.code, [Some(3.0), Some(20.0), None, None]);
     }
 
-    /// The second slot of the combination comes from the system of the record (C `seliflc`,
-    /// `src/rtkcmn.c:3768`). With 3 frequencies it is slot 2 for GPS and slot 1 for GLONASS.
-    /// A slip bit in `lli[1]` of the saved record: GPS keeps the phase of slot 0, which is
-    /// (30*1 + 30*3)/60 = 2; GLONASS has no phase.
+    /// The second slot of the combination comes from the system of the record. With 3
+    /// frequencies it is slot 2 for GPS and slot 1 for GLONASS. A slip bit in `lli[1]` of the
+    /// saved record: GPS keeps the phase of slot 0, which is (30*1 + 30*3)/60 = 2; GLONASS
+    /// has no phase.
+    ///
+    /// Source: known difference KD-RK2 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn the_second_slot_of_the_combination_comes_from_the_system() {
         let options = RtkOptions {
@@ -708,7 +729,7 @@ mod tests {
         }
     }
 
-    /// C 1494: a missing value on either side gives no value, for each kind (the current phase,
+    /// A missing value on either side gives no value, for each kind (the current phase,
     /// the saved code, the saved phase and the current code), each in a slot of its own.
     #[test]
     fn a_missing_value_on_either_side_gives_none() {
@@ -738,7 +759,7 @@ mod tests {
         assert_eq!(current[0].code, [Some(3.0), None, None, None]);
     }
 
-    /// C 1499 and `validobs`: a result of exactly 0.0 is no value. With `tt` -1, `ttb` 1, `p`
+    /// A result of exactly 0.0 is no value. With `tt` -1, `ttb` 1, `p`
     /// 1 and `q` -1 the value is (1 - 1)/2 = 0.
     #[test]
     fn a_zero_result_is_none() {
@@ -747,9 +768,12 @@ mod tests {
     }
 
     /// A current record without a saved record of its satellite has no residual in the slots
-    /// below the slot count, the slots that C has (`k<nf*2`, 1493; KD-RK4); the slots from the
-    /// count on keep their values. The saved record is found by its satellite, not by its
-    /// place. The current records are G01 and G02, the saved ones G02 and G03.
+    /// below the slot count (KD-RK4); the slots from the count on keep their values. The
+    /// saved record is found by its satellite, not by its place. The current records are G01
+    /// and G02, the saved ones G02 and G03.
+    ///
+    /// Source: known difference KD-RK4 of the module documentation of
+    /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
     #[test]
     fn a_satellite_without_a_saved_record_has_no_residual() {
         let records = records_of(&[1, 2], [0; 4]);
@@ -781,8 +805,10 @@ mod tests {
         assert_eq!(current[1].code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// C 1494 and 1499: a NaN residual is not "no value". A NaN current or saved residual
+    /// A NaN residual is not "no value". A NaN current or saved residual
     /// gives NaN, a NaN time difference gives NaN, and none of them panics.
+    ///
+    /// Source: the documented behaviour of this crate (no panic on a NaN input).
     #[test]
     fn a_nan_residual_gives_nan() {
         let nan = f64::NAN;
@@ -810,7 +836,7 @@ mod tests {
         assert!(merge(Some(1.0), Some(3.0), false, (nan, nan)).is_some_and(f64::is_nan));
     }
 
-    /// C 1482-1493: the slots from `slots` on do not change, also when the saved values and
+    /// The slots from `slots` on do not change, also when the saved values and
     /// the flags would change them. With 2 slots of 4 the slots 2 and 3 keep their values.
     #[test]
     fn the_slots_from_the_slot_count_on_do_not_change() {
