@@ -106,9 +106,9 @@ fn coordinate(buff: &[u8], pos: usize, number: u16) -> Result<f64, Error> {
     get_bits_38(buff, pos).ok_or_else(|| length_error(number))
 }
 
-/// Reads the text of `count` characters at the bit position `*pos` and moves `*pos`. Only
-/// `min(count, 31)` characters are read and the position moves for them only. The text
-/// ends at the first 0 byte.
+/// Reads the text of `count` characters at the bit position `*pos` and moves `*pos`.
+/// Only `min(count, 31)` characters are read and the position moves for them only, as in
+/// RTKLIB-EX. The text ends at the first 0 byte.
 fn read_text(buff: &[u8], pos: &mut usize, count: usize, number: u16) -> Result<String, Error> {
     let mut bytes = Vec::new();
     for _ in 0..count.min(MAX_TEXT) {

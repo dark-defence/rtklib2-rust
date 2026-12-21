@@ -474,7 +474,10 @@ mod tests {
     }
 
     /// The GLO P0 guard does not require code; phases/difference do. CNR casts run
-    /// only for requested fields.
+    /// only for requested fields. A signal whose values are NaN or infinite is
+    /// missing (known difference KD-RW10 of the documentation of `Rtcm3Encoder`);
+    /// RTKLIB-EX casts such a value, with an undefined result. Expected values follow
+    /// the rule of rtklib2 for that part.
     #[test]
     fn missing_code_glonass_range_and_unused_fields() {
         let slot = Slot {

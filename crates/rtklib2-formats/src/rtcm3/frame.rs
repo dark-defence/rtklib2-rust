@@ -179,7 +179,7 @@ pub struct ReaderStats {
 ///
 /// A frame starts at 0xD3. The length is the 10 bits at bit 14. The 6 reserved bits are
 /// not read. A false start with a length holds the reader until that many bytes have
-/// come.
+/// come, as in RTKLIB-EX.
 ///
 /// Known differences from RTKLIB-EX:
 ///

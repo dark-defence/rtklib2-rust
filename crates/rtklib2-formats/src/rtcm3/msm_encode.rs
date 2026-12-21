@@ -271,7 +271,8 @@ fn cell_values(
             }
             l -= state.phase_offset;
             let cell = &mut values[cell];
-            // Alias collisions retain earlier nonzero fields.
+            // Alias collisions retain earlier nonzero fields, as the array assignments
+            // of RTKLIB-EX do.
             if p != 0.0 {
                 cell.pseudorange = p;
             }
@@ -444,7 +445,8 @@ fn write_cells(writer: &mut BitWriter, layout: &Layout, cells: &[CellValues]) {
                 round_c(cell.rate / msm::FINE_RATE_STEP)
                     .unwrap_or(msm::invalid_field(msm::FINE_RATE_BITS))
             };
-            // Unsigned low bits here, including positive endpoint +16384.
+            // RTKLIB-EX uses unsigned low bits here, including positive endpoint
+            // +16384.
             writer.unsigned(msm::FINE_RATE_BITS, rate as u32);
         }
     }
@@ -628,7 +630,10 @@ mod tests {
     }
 
     /// Sentinel and guard endpoints. Negative halves use floor(x+0.5).
-    /// Integer-domain/nonfinite guards apply before casts.
+    /// Integer-domain/nonfinite guards apply before casts. A NaN value and a rounded
+    /// value outside the 32-bit integer are missing: known difference KD-RW10 of the
+    /// documentation of `Rtcm3Encoder`, where the casts of RTKLIB-EX are undefined.
+    /// Expected values follow the rule of rtklib2 for those cases.
     #[test]
     fn fine_fields_keep_c_zero_endpoints_and_negative_half() {
         for (bits, step, bound) in [

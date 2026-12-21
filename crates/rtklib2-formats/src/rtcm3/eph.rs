@@ -3,17 +3,18 @@
 //! The broadcast ephemerides of RTCM 3: the types 1019 (GPS), 1020 (GLONASS), 1042
 //! (BeiDou), 1044 (QZSS), 1045 (Galileo F/NAV) and 1046 (Galileo I/NAV).
 //!
-//! A decoded record is a [`NavEvent`] in [`Rtcm3Output::Navigation`]. The decoder keeps the
-//! last record of each satellite (the Galileo F/NAV records in their own table). A record
-//! that equals the stored one in the compared fields gives [`Rtcm3Output::NoData`]. The
-//! receiver options of [`Rtcm3Options`](super::Rtcm3Options) change this: `all_ephemerides`
-//! (option `-EPHALL`) skips the test, so every frame gives a record that replaces the
-//! stored one; `galileo_inav_only` (`-GALINAV`) makes 1045 give no data and
-//! `galileo_fnav_only` (`-GALFNAV`) makes 1046 give no data, before any other check.
+//! A decoded record is a [`NavEvent`] in [`Rtcm3Output::Navigation`]. The decoder keeps
+//! the last record of each satellite, as RTKLIB-EX does (the Galileo F/NAV records in
+//! their own table). A record that equals the stored one in the compared fields gives
+//! [`Rtcm3Output::NoData`]. The receiver options of [`Rtcm3Options`](super::Rtcm3Options)
+//! change this: `all_ephemerides` (option `-EPHALL`) skips the test, so every frame gives
+//! a record that replaces the stored one; `galileo_inav_only` (`-GALINAV`) makes 1045 give
+//! no data and `galileo_fnav_only` (`-GALFNAV`) makes 1046 give no data, before any other
+//! check.
 //!
 //! Two fields of a frame do not reach the record. In 1020 the day number `NT` is skipped:
-//! the record has no field for it (KD-RE6). In 1042 the field AODE is read over, and `iode`
-//! is made from the time of clock.
+//! the record has no field for it (KD-RE6). In 1042 the field AODE is read over, and
+//! `iode` is made from the time of clock, as in RTKLIB-EX.
 //!
 //! The field `ttr` of a record is the time of the decoder at the frame. These decoders only
 //! read that time. RTKLIB-EX writes it here only from the clock of the computer, when it
@@ -43,7 +44,8 @@
 //! - A message that needs the time gives [`Error::Rtcm3`] when the decoder has none (see
 //!   [`Rtcm3Decoder`]).
 //!
-//! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80).
+//! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80), as in
+//! RTKLIB-EX.
 //!
 //! The code uses `core` and `alloc` only. The decoders multiply integers by constants, so
 //! `libm` has no effect.

@@ -303,8 +303,8 @@ impl Rtcm3Decoder {
         }
     }
 
-    /// The header. A finished epoch is cleared first. The size is checked before the
-    /// station id; the time is completed last.
+    /// The header. A finished epoch is cleared first, as RTKLIB-EX does. The size is
+    /// checked before the station id; the time is completed last.
     fn decode_head(&mut self, frame: &Rtcm3Frame, layout: &Layout) -> Result<Head, Error> {
         let number = frame.number();
         if self.obs_complete {
@@ -1176,10 +1176,10 @@ mod tests {
     }
 
     /// A frame with a good CRC and a payload of 1 byte whose number, read from the bits
-    /// that run into the CRC, is 1004. The payload byte is 0x3E and the CRC starts with
-    /// the nibble 0xC, so the 12 bits are 0x3EC = 1004. The 6 reserved bits are 001101,
-    /// which the reader does not read; with them the CRC is 0xC8AF49 (CRC-24Q of
-    /// `D3 34 01 3E`, computed outside this code).
+    /// that run into the CRC as RTKLIB-EX does, is 1004. The payload byte is 0x3E and the
+    /// CRC starts with the nibble 0xC, so the 12 bits are 0x3EC = 1004. The 6 reserved
+    /// bits are 001101, which the reader does not read; with them the CRC is 0xC8AF49
+    /// (CRC-24Q of `D3 34 01 3E`, computed outside this code).
     const SHORT_1004: [u8; 7] = [0xD3, 0x34, 0x01, 0x3E, 0xC8, 0xAF, 0x49];
 
     /// The decoder output of a byte stream.

@@ -22,9 +22,9 @@
 //! band that takes the slot of the band.
 //!
 //! BeiDou time is BDT: the decoder adds 14 s to the time of week and then completes it as
-//! GPS time. A record of another time than the earlier ones of the epoch starts a new epoch,
-//! so messages of two systems that carry different times, for example GPS time and BDT time,
-//! do not make one epoch.
+//! GPS time, as RTKLIB-EX does. A record of another time than the earlier ones of the epoch
+//! starts a new epoch, so messages of two systems that carry different times, for example
+//! GPS time and BDT time, do not make one epoch.
 //!
 //! Known differences from RTKLIB-EX:
 //!
@@ -135,14 +135,15 @@ pub(crate) fn signal_code(system: System, id: u8) -> Option<Code> {
 /// of the signal ids of the message ([`signal_code`]); the result has one entry per signal,
 /// `None` for no slot.
 ///
-/// The signal of the highest priority of each frequency index takes the slot of the index (0
-/// to `NFREQ-1`). Every other signal, and every signal of an index from `NFREQ` on, takes
-/// the next extended slot (`NFREQ` and up) in the order of the message; with no extended
-/// slot left it has no slot. A signal with no code has no slot. A code that is not in the
-/// priority table has priority 0, so such a code never wins. A code with no frequency index
-/// has no slot; the signal tables hold no such code. The priority takes the code options
-/// `options` of the decoder ([`Code::priority_with`]): a chosen code of a band wins it, and
-/// the other codes of the band have the priority 0.
+/// The signal of the highest priority of each frequency index takes the slot of the index
+/// (0 to `NFREQ-1`). Every other signal, and every signal of an index from `NFREQ` on,
+/// takes the next extended slot (`NFREQ` and up) in the order of the message; with no
+/// extended slot left it has no slot. A signal with no code has no slot. A code that is not
+/// in the priority table has priority 0, so such a code never wins. A code with no
+/// frequency index (RTKLIB-EX reads outside its table there) has no slot; the signal tables
+/// hold no such code. The priority takes the code options `options` of the decoder
+/// ([`Code::priority_with`]): a chosen code of a band wins it, and the other codes of the
+/// band have the priority 0.
 pub(crate) fn signal_index(
     system: System,
     codes: &[Option<Code>],
@@ -247,8 +248,8 @@ struct MsmHead {
 impl Rtcm3Decoder {
     /// The header of an MSM message for `system`. A finished epoch is cleared first. The
     /// time of the message moves the time of the decoder (the day is completed for GLONASS,
-    /// the week for the others, BeiDou 14 s later) before the station id is tested, so a
-    /// message of another station still moves the time.
+    /// the week for the others, BeiDou 14 s later) before the station id is tested, as in
+    /// RTKLIB-EX, so a message of another station still moves the time.
     fn decode_msm_head(&mut self, frame: &Rtcm3Frame, system: System) -> Result<MsmHead, Error> {
         let number = frame.number();
         if self.obs_complete {

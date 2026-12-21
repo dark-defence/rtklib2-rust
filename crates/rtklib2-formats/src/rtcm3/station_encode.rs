@@ -64,7 +64,8 @@ const BIAS_MAX: i64 = 32767;
 const REASON_POSITION: &str = "station position is not finite or is outside the 38-bit field";
 
 /// Writes a 38-bit field: the value divided by 64 and floored as a 32-bit signed number,
-/// then the rest in 6 bits. The caller gives `p/0.0001` and no rounding.
+/// then the rest in 6 bits. The caller gives `p/0.0001` and no rounding, as RTKLIB-EX
+/// does.
 ///
 /// For a small negative value the rest is 64, which the 6 bits write as 0, so the field
 /// holds -64 units: the result of RTKLIB-EX, kept.
@@ -167,8 +168,9 @@ impl Rtcm3Encoder {
     }
 }
 
-/// Writes a text: the count, then the bytes of the text up to the first 0 byte, at most 31.
-/// A longer text is cut, in the middle of a multi-byte character too.
+/// Writes a text as RTKLIB-EX does: the count, then the bytes of the text up to the
+/// first 0 byte, at most 31. A longer text is cut, in the middle of a multi-byte
+/// character too.
 fn write_text(writer: &mut BitWriter, text: &str) {
     let bytes = text.as_bytes();
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
@@ -217,7 +219,10 @@ mod tests {
         get_bits_38(&writer.into_bytes(), 0)
     }
 
-    /// The limits of the field are +-2^37 = 137438953472 units, worked out by hand.
+    /// The limits of the field are +-2^37 = 137438953472 units, worked out by hand. A
+    /// value outside them, and NaN or infinity, give `None`: known difference KD-RW2 of
+    /// the documentation of `Rtcm3Encoder`, where RTKLIB-EX converts with an undefined
+    /// cast. Expected values follow the rule of rtklib2 for those cases.
     #[test]
     fn coordinate_field_has_38_bits() {
         assert_eq!(field_of(13743895.3471), Some(137_438_953_471.0));

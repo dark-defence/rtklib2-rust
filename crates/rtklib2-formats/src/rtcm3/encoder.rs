@@ -227,8 +227,9 @@ impl Rtcm3Encoder {
     /// A Galileo record whose `code` has the F/NAV bit (bit 1 or bit 8) goes to the table
     /// of message 1045, any other to the table of message 1046.
     ///
-    /// The record of the other Galileo message of that satellite stays. The stream server
-    /// of RTKLIB-EX keeps it too; the program `rnx2rtcm` clears it.
+    /// The record of the other Galileo message of that satellite stays, as the stream
+    /// server of RTKLIB-EX keeps it. The stream server of RTKLIB-EX keeps it too; the
+    /// program `rnx2rtcm` clears it.
     pub fn set_ephemeris(&mut self, ephemeris: Ephemeris) {
         let satellite = ephemeris.satellite;
         let fnav = satellite.system() == System::Galileo && ephemeris.code & FNAV_CODE != 0;
@@ -240,7 +241,7 @@ impl Rtcm3Encoder {
     /// messages write.
     ///
     /// A record of a satellite of another system is ignored and the encoder does not
-    /// change.
+    /// change, as the RTKLIB-EX program `rnx2rtcm` skips it.
     pub fn set_glonass_ephemeris(&mut self, ephemeris: GlonassEphemeris) {
         if ephemeris.satellite.system() != System::Glonass {
             return;
@@ -374,7 +375,9 @@ mod tests {
         }
     }
 
-    /// The floor and the integer cast, worked out by hand.
+    /// The floor and the integer cast, worked out by hand. NaN, infinity and 2^63 give
+    /// `None`, where the cast of RTKLIB-EX is undefined (see the documentation of
+    /// `floor_i64`); expected values follow the rule of rtklib2 for those cases.
     #[test]
     fn floor_is_exact_and_total() {
         for (x, floor) in [(2.5, 2), (-2.5, -3), (-0.0, 0), (-1e-300, -1), (3.0, 3)] {
@@ -387,7 +390,8 @@ mod tests {
         }
     }
 
-    /// The rounding `floor(x + 0.5)`: halves go up.
+    /// The rounding `floor(x + 0.5)`: halves go up. NaN gives `None`, where the cast of
+    /// RTKLIB-EX is undefined; the expected value follows the rule of rtklib2.
     #[test]
     fn round_goes_up_on_halves() {
         assert_eq!(round_i64(2.5), Some(3));

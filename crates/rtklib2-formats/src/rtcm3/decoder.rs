@@ -137,8 +137,9 @@ impl Rtcm3Decoder {
     }
 
     /// Sets the time. A message that has only a part of its time completes it from this
-    /// time. The week of an ephemeris (1019, 1042, 1044) is completed from this time too;
-    /// RTKLIB-EX takes the clock of the computer there.
+    /// time, as RTKLIB-EX does with the time of its decoder. The week of an ephemeris
+    /// (1019, 1042, 1044) is completed from this time too; RTKLIB-EX takes the clock of
+    /// the computer there.
     pub fn set_time(&mut self, time: Time) {
         self.time = Some(time);
     }
