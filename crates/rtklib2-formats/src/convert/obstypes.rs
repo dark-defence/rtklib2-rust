@@ -39,13 +39,14 @@ const VERSION_4_FIRST: u16 = 400;
 /// Greatest value of `-f` (RTKLIB-EX value); 7 gives all 6 frequency bits, as 6 does.
 const FREQUENCY_OPTION_MAX: u8 = 7;
 
-/// Number of frequency bits of the choice of frequencies (L1 to L6).
+/// Number of frequency bits of the choice of frequencies, L1 to L6 (RTKLIB-EX value).
 const FREQUENCY_BITS: u8 = 6;
 
-/// Minimum length of a mask token (system letter, `L` and a two-character code).
+/// Minimum length of a mask token: system letter, `L` and a two-character code
+/// (RTKLIB-EX rule).
 const MASK_TOKEN_MIN_LEN: usize = 4;
 
-/// Index of the byte of a mask token that must be `L`.
+/// Index of the byte of a mask token that must be `L` (RTKLIB-EX rule).
 const MASK_TOKEN_L_INDEX: usize = 1;
 
 /// Version 3 table of the codes that each version has, one row per system in the order

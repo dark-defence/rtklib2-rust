@@ -35,11 +35,11 @@ pub enum InputFormat {
     Rtcm3,
 }
 
-/// The UBX receiver options of C that are words of their own.
+/// The UBX receiver options of RTKLIB-EX that are words of their own.
 const UBX_WORDS_NOT_SUPPORTED: [&str; 5] =
     ["-INVCP", "-RCVSTDS", "-EPHALL", "-GALFNAV", "-GALINAV"];
 
-/// The UBX receiver options of C that start a word and take a value.
+/// The UBX receiver options of RTKLIB-EX that start a word and take a value.
 const UBX_PREFIXES_NOT_SUPPORTED: [&str; 4] =
     ["-TADJ=", "-MAX_STD_CP=", "-STD_SLIP=", "-TRKM_ADJ="];
 

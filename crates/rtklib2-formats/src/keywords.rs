@@ -90,32 +90,32 @@ pub struct KeywordValues {
     pub base: String,
 }
 
-/// Seconds of one day.
+/// Seconds of one day (24 times 3600).
 const SECS_PER_DAY: i64 = 86_400;
-/// Hours of a 3 hour step of `%ha`.
+/// Hours of a 3 hour step of `%ha` (RTKLIB-EX value).
 const STEP_HA: u32 = 3;
-/// Hours of a 6 hour step of `%hb`.
+/// Hours of a 6 hour step of `%hb` (RTKLIB-EX value).
 const STEP_HB: u32 = 6;
-/// Hours of a 12 hour step of `%hc`.
+/// Hours of a 12 hour step of `%hc` (RTKLIB-EX value).
 const STEP_HC: u32 = 12;
-/// Minutes of a step of `%t`.
+/// Minutes of a step of `%t` (RTKLIB-EX value).
 const STEP_T_MIN: u32 = 15;
-/// Years of the two digit year `%y`: the year modulo 100.
+/// Years of the two digit year `%y`: the year modulo 100 (RTKLIB-EX value).
 const YEAR_MOD: i64 = 100;
 /// Step (s) of the span list when the path has `%S`, `%M` or `%t` (RTKLIB-EX value).
 const STEP_SPAN_FINE: i64 = 900;
 /// Step (s) of the span list when the path has `%h` or `%H` (RTKLIB-EX value).
 const STEP_SPAN_HOUR: i64 = 3600;
-/// Default step (s) of the span list, one day.
+/// Default step (s) of the span list, one day (RTKLIB-EX value).
 const STEP_SPAN_DAY: i64 = SECS_PER_DAY;
 /// Calendar second whose whole part is 60 (KD-KW3, module doc).
 const SECOND_SIXTY: f64 = 60.0;
-/// Keywords that need a time, in the order of C.
+/// Keywords that need a time, in the order of RTKLIB-EX.
 const TIME_KEYWORDS: [&str; 15] = [
     "%ha", "%hb", "%hc", "%Y", "%y", "%m", "%d", "%h", "%M", "%S", "%n", "%W", "%D", "%H", "%t",
 ];
 
-/// Error text when a time keyword has no time.
+/// Error text when a time keyword has no time (text of this crate).
 const REASON_NO_TIME: &str = "time keyword and no time";
 /// Error text when a time is out of the range of the GPS week.
 const REASON_TIME_RANGE: &str = "time out of range";

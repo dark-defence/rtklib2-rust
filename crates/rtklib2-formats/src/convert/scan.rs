@@ -61,7 +61,7 @@ const SYSTEMS_BY_VERSION: [(u16, &[System]); 6] = [
 /// Last version that has only two frequencies (RTKLIB-EX value).
 const VERSION_TWO_FREQUENCIES: u16 = 210;
 
-/// Number of frequencies of that version.
+/// Number of frequencies of that version (RTKLIB-EX value).
 const FREQUENCIES_TWO: u8 = 2;
 
 /// The systems that the converter keeps for a RINEX version: the given systems that the
@@ -93,7 +93,8 @@ const MAX_CODES_PER_SYSTEM: usize = 32;
 /// Number of GLONASS slots (RTKLIB-EX value).
 const GLONASS_SLOTS: usize = 27;
 
-/// Offset of a GLONASS channel in the table of C, where 0 means no channel.
+/// Offset of a GLONASS channel in the table of RTKLIB-EX, where 0 means no channel
+/// (RTKLIB-EX value).
 const GLONASS_CHANNEL_OFFSET: i32 = 8;
 
 /// The Klobuchar values of the systems that have them, as the last navigation messages

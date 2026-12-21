@@ -71,7 +71,8 @@ pub const MAX_ANSWER: usize = 32767;
 const MAX_STATUS_MSG: usize = 32;
 /// Size of a token of the request line, 255 bytes (RTKLIB-EX value).
 const MAX_TOKEN: usize = 255;
-/// Vertical tab, a space byte of C that `u8::is_ascii_whitespace` leaves out.
+/// Vertical tab, a space byte of C that `u8::is_ascii_whitespace` leaves out (RTKLIB-EX
+/// rule).
 const VERTICAL_TAB: u8 = 0x0b;
 /// Line end of the NTRIP texts.
 const CRLF: &[u8] = b"\r\n";
