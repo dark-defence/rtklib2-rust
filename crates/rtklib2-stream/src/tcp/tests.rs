@@ -673,8 +673,10 @@ fn send_nowait_maps_one_write() {
     assert_eq!(socket.modes, [true, false]);
 }
 
-// The error kinds of a block write. The case of an interrupted write below differs
-// from RTKLIB-EX; the other cases are those of RTKLIB-EX.
+// The error kinds of a block write. A reset is an error of that kind, as in
+// RTKLIB-EX. A socket that takes 0 bytes gives `WriteZero` and the client is
+// closed; RTKLIB-EX returns 0 and keeps the client. rtklib2 tries an interrupted
+// write again; RTKLIB-EX returns the error.
 #[test]
 fn send_block_errors() {
     // A reset is an error of that kind.

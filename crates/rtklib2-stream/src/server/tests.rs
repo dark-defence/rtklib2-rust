@@ -5,7 +5,7 @@ use rtklib2_formats::timetag::ENCODED_HEADER_LEN;
 
 use super::*;
 
-// Expected values of the tests of the queues and of the count `dropped` follow the
+// Some tests check a rule of rtklib2: the queues and the count `dropped` follow the
 // rule of rtklib2 (KD-SV3 of the module documentation of `crate::server`), as do
 // those of the stop with a write-out time and of the serial stop reads (KD-SV4)
 // and of the separate control counts of a command batch and of a GGA request

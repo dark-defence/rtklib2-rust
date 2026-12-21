@@ -2,7 +2,7 @@ use super::*;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-// Expected values follow the rule of rtklib2 in the module documentation of
+// Some tests check a rule of rtklib2 from the module documentation of
 // `crate::ntrip`: KD-NS1 (refusal and status text), KD-NS2 (answer cleared at a
 // disconnect), KD-NS3 (one write budget, no replay) and KD-NS4 (probe of a close).
 // A test of the answer size also uses KD-NC9.
@@ -467,6 +467,10 @@ fn ntrips_parser_boundaries_and_credentials_hidden() {
     assert_eq!(source.buffer, b"tail");
 }
 
+// The blocks with a CR, an LF or a 0 byte in the password, the mountpoint or the
+// STR text check known difference KD-N5 of `rtklib2_formats::ntrip`: these give
+// `Error::NtripRequest`; RTKLIB-EX puts the text into the request as it is. Rule of
+// rtklib2.
 #[test]
 fn ntrips_constructor_fields_defaults_and_diagnostics() {
     use crate::path::{Direction, StreamPath, parse_stream};

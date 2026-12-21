@@ -7,12 +7,10 @@ use std::collections::VecDeque;
 use std::io::{ErrorKind, Write};
 use std::sync::{Arc, Mutex};
 
-// Expected values follow the rule of rtklib2 in the module documentation of
+// Some tests check a rule of rtklib2 from the module documentation of
 // `crate::ntrip`: KD-CAS1 (wait for an incomplete request), KD-CAS2 (one write
 // budget per client), KD-CAS3 (count of a write) and KD-CAS4 (status and idle
-// progress). A test that names none of them, or that cites RTKLIB-EX source, keeps
-// the behavior of RTKLIB-EX or checks a rule of this crate (a close on drop, hidden
-// credentials).
+// progress).
 
 const REQUEST: &[u8] = include_bytes!("../../../../testdata/reference/str2str_ntrip_request_a.txt");
 const ICY: &[u8] = b"ICY 200 OK\r\n";
@@ -226,6 +224,9 @@ pub(crate) fn scripted_caster() -> (Box<dyn ByteStream>, Arc<Mutex<Harness>>) {
     (Box::new(HarnessStream(Arc::clone(&harness))), harness)
 }
 
+// The first block checks known difference KD-CAS1 of `rtklib2_stream::ntrip`: an
+// incomplete request waits and nothing is written; RTKLIB-EX closes it at once.
+// Rule of rtklib2.
 #[test]
 fn ntripc_protocol_owner_boundaries() {
     let mut state = state();
@@ -378,6 +379,8 @@ fn ntripc_literal_table_date_and_authentication() {
     assert!(slots[0].as_ref().unwrap().phase.ready());
 }
 
+// Checks known difference KD-CAS1 of `rtklib2_stream::ntrip`: an incomplete request
+// waits up to 5 s from accept; RTKLIB-EX closes it at once. Rule of rtklib2.
 #[test]
 fn ntripc_request_timeout_and_slots() {
     for reason in 0..5 {
@@ -629,6 +632,9 @@ fn ntripc_complete_refusal_table_budget_and_restored_mode() {
     assert!(script.lock().unwrap().modes.is_empty());
 }
 
+// The last block checks known difference KD-CAS1 of `rtklib2_stream::ntrip`: a
+// request just under the refusal size with no end waits and keeps its slot;
+// RTKLIB-EX closes missing parts at once. Rule of rtklib2.
 #[test]
 fn ntripc_protocol_first_authorization_nul_and_absolute_url() {
     let mut state = state();
