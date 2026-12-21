@@ -2,8 +2,7 @@
 
 //! RINEX readers with byte helpers, and observation and navigation writers (text).
 //!
-//! Column positions are the ones of the RINEX 2.11 and RINEX 3 documents and of the C reader
-//! (`src/rinex.c` of RTKLIB-EX). All reader helpers work on bytes, because a RINEX line can
+//! Column positions are the ones of the RINEX 2.11 and RINEX 3 documents. All reader helpers work on bytes, because a RINEX line can
 //! hold bytes that are not UTF-8 (for example in a `COMMENT` line), and a column
 //! position can cut a multi-byte character.
 
@@ -36,56 +35,48 @@ use std::io::BufRead;
 /// First RINEX version that the readers accept (RINEX 2).
 pub(crate) const FIRST_VERSION: f64 = 2.0;
 
-/// Last RINEX 2 version. The readers accept a larger limit of their own (RINEX 3). C:
-/// `ver<=2.99` selects the RINEX 2 layout of the observation reader (`src/rinex.c:460`,
-/// `:743`) and the time of the day of a GLONASS record (`src/rinex.c:1331`), and
-/// `ver>=3.0` the RINEX 3 layout of the navigation reader (`src/rinex.c:1421`).
+/// Last RINEX 2 version. The readers accept a larger limit of their own (RINEX 3). A
+/// version up to this one selects the RINEX 2 layout.
 pub(crate) const LAST_VERSION: f64 = 2.99;
 
-/// Column and width of the version. C: `str2num(buff,0,9)`, `src/rinex.c:673`.
+/// Column and width of the version.
 const VERSION_COLUMN: usize = 0;
 const VERSION_WIDTH: usize = 9;
 
-/// First RINEX 3 version. C: `ver<=2.99` selects the RINEX 2 layout and any larger number
-/// the RINEX 3 layout in the observation reader (`src/rinex.c:743`, `:771`); the navigation
-/// reader takes the RINEX 3 layout for `ver>=3.0` (`src/rinex.c:1421`, `:1425`). A version
-/// between [`LAST_VERSION`] and this one is not a version of the standard: the readers give
-/// [`Error::UnsupportedVersion`] for it (known difference D9).
+/// First RINEX 3 version. RTKLIB-EX takes the RINEX 3 layout for any version above 2.99. A
+/// version between [`LAST_VERSION`] and this one is not a version of the standard: the
+/// readers give [`Error::UnsupportedVersion`] for it (known difference D9).
 pub(crate) const FIRST_VERSION_3: f64 = 3.0;
 
 /// Marker `.999999999999E+09` for unknown GLONASS L1/L2 delay (s), RINEX 3.05 Table A10,
 /// pp. 73-74, footnote 3. Shared by navigation reader and writer.
 const GLONASS_UNKNOWN_DELAY: f64 = 999_999_999.999;
 
-/// Column of the file type letter. C: `*type=buff[20]`, `src/rinex.c:693`.
+/// Column of the file type letter.
 const FILE_TYPE_COLUMN: usize = 20;
 
-/// Column of the satellite system letter. C: `sc = buff[40];`, `src/rinex.c:694`.
+/// Column of the satellite system letter.
 const SYSTEM_COLUMN: usize = 40;
 
-/// Column of the header label. C: `label=buff+60`, `src/rinex.c:660` and `:358`.
+/// Column of the header label.
 const LABEL_COLUMN: usize = 60;
 
 /// Width of the text of the six calendar numbers of an epoch line (the epoch time).
-/// C: `str2time(buff,0,26,time)`, `src/rinex.c:756`.
 pub(crate) const EPOCH_TIME_WIDTH: usize = 26;
 
-/// Number of calendar numbers that `str2time` reads (year, month, day, hour, minute,
-/// second). C: `str2time`, `src/rtkcmn.c:1600`.
+/// Number of calendar numbers of an epoch time (year, month, day, hour, minute, second).
 const CALENDAR_FIELDS: usize = 6;
 
 /// A two-digit year below this limit is a year after 2000, otherwise one after 1900.
-/// C: `ep[0]<80.0`, `str2time`, `src/rtkcmn.c:1610`.
 const YEAR_PIVOT: f64 = 80.0;
 
-/// A year below this limit is a two-digit year. C: `ep[0]<100.0`, `str2time`,
-/// `src/rtkcmn.c:1610`.
+/// A year below this limit is a two-digit year.
 const TWO_DIGIT_YEAR_LIMIT: f64 = 100.0;
 
-/// Added to a two-digit year below [`YEAR_PIVOT`]. C: `str2time`, `src/rtkcmn.c:1610`.
+/// Added to a two-digit year below [`YEAR_PIVOT`].
 const CENTURY_2000: f64 = 2000.0;
 
-/// Added to a two-digit year from [`YEAR_PIVOT`] on. C: `str2time`, `src/rtkcmn.c:1610`.
+/// Added to a two-digit year from [`YEAR_PIVOT`] on.
 const CENTURY_1900: f64 = 1900.0;
 
 /// Reason text of a time that does not parse.
@@ -106,7 +97,7 @@ pub(crate) fn field(line: &[u8], start: usize, width: usize) -> &[u8] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BadNumber;
 
-/// True for the bytes that C `isspace` accepts in the "C" locale.
+/// True for the blank bytes: space, tab, line feed, vertical tab, form feed, carriage return.
 fn is_space(byte: u8) -> bool {
     byte == b' ' || (b'\t'..=b'\r').contains(&byte)
 }
@@ -124,16 +115,16 @@ fn trim(bytes: &[u8]) -> &[u8] {
     bytes.get(start..end).unwrap_or_default()
 }
 
-/// True when the bytes are empty or only blanks (C `isspace`).
+/// True when the bytes are empty or only blanks.
 pub(crate) fn is_blank(bytes: &[u8]) -> bool {
     trim(bytes).is_empty()
 }
 
-/// Reads a number field. C: `str2num`, `src/rtkcmn.c:1576`.
+/// Reads a number field.
 ///
 /// A field of blanks (or an empty one) is `Ok(None)`. The letters `d` and `D` are an
-/// exponent mark, as in C. Text that is not a finite number is an error. Known
-/// difference K7: C reads a prefix (`strtod`) and gives 0.0 when nothing parses.
+/// exponent mark. Text that is not a finite number is an error. Known difference K7:
+/// RTKLIB-EX reads a prefix of the text and gives 0.0 when nothing parses.
 pub(crate) fn parse_number(field: &[u8]) -> Result<Option<f64>, BadNumber> {
     let field = trim(field);
     if field.is_empty() {
@@ -147,14 +138,12 @@ pub(crate) fn parse_number(field: &[u8]) -> Result<Option<f64>, BadNumber> {
     }
 }
 
-/// Reads the six calendar numbers of an epoch time. C: `str2time`,
-/// `src/rtkcmn.c:1600`.
+/// Reads the six calendar numbers of an epoch time.
 ///
 /// The numbers are separated by blanks. A year below 100 gets 2000 when it is below 80
-/// and 1900 otherwise. The text after the sixth number is not read, as in C. The
-/// error is a reason text for a `Header` or `Record` error. Known difference K7: C
-/// reads a prefix of a token (`sscanf`) and gives the time 0 for a month or a year
-/// out of range (`epoch2time`).
+/// and 1900 otherwise. The text after the sixth number is not read. The error is a
+/// reason text for a `Header` or `Record` error. Known difference K7: RTKLIB-EX reads a
+/// prefix of a token and gives the time 0 for a month or a year out of range.
 pub(crate) fn parse_time(field: &[u8]) -> Result<Time, &'static str> {
     let mut values = [0.0; CALENDAR_FIELDS];
     let mut tokens = field.split(|&b| is_space(b)).filter(|t| !t.is_empty());
@@ -179,7 +168,7 @@ pub(crate) fn header_label(line: &[u8]) -> &[u8] {
     line.get(LABEL_COLUMN..).unwrap_or_default()
 }
 
-/// True when the label holds the text. C: `strstr(label,"...")`.
+/// True when the label holds the text anywhere.
 pub(crate) fn label_has(label: &[u8], text: &str) -> bool {
     let text = text.as_bytes();
     if text.is_empty() {
@@ -189,33 +178,32 @@ pub(crate) fn label_has(label: &[u8], text: &str) -> bool {
 }
 
 /// The file type letter of the line `RINEX VERSION / TYPE` (column 20): a blank for a
-/// short line. C: `src/rinex.c:693`.
+/// short line.
 pub(crate) fn file_type_letter(line: &[u8]) -> u8 {
     line.get(FILE_TYPE_COLUMN).copied().unwrap_or(b' ')
 }
 
 /// The satellite system letter of the line `RINEX VERSION / TYPE` (column 40): a blank for
-/// a short line. C: `src/rinex.c:694`. Each reader keeps its own map of the letter.
+/// a short line. Each reader keeps its own map of the letter.
 pub(crate) fn system_letter(line: &[u8]) -> u8 {
     line.get(SYSTEM_COLUMN).copied().unwrap_or(b' ')
 }
 
-/// Reads a satellite id of 3 columns. An id that is not valid gives `None`, and C
-/// drops the record (`satid2no`, `src/rtkcmn.c:475`).
+/// Reads a satellite id of 3 columns. An id that is not valid gives `None`, and the
+/// reader drops the record.
 pub(crate) fn parse_satellite(id: &[u8]) -> Option<Satellite> {
     std::str::from_utf8(id).ok()?.parse().ok()
 }
 
 /// Reads the line `RINEX VERSION / TYPE` for a reader of one file type and gives the
-/// version. C: `readrnxh`, `src/rinex.c:672-712`; the file type decides the header
-/// decoder (`src/rinex.c:720-727`).
+/// version. The file type decides the header decoder.
 ///
 /// A file type other than `file_type` is [`Error::WrongFileType`]. This is checked
 /// first, as the reader needs the type before it reads the version. A version that
 /// does not parse is [`Error::Header`]; a version outside 2.00 to `last`, and a version
 /// above [`LAST_VERSION`] and below [`FIRST_VERSION_3`] (the gap, D9), is
-/// [`Error::UnsupportedVersion`]. C has no such limits in `readrnxh`: it reads any
-/// number and keeps going with the layout that the version selects.
+/// [`Error::UnsupportedVersion`]. RTKLIB-EX has no such limits: it reads any number and
+/// keeps going with the layout that the version selects.
 pub(crate) fn parse_version_line_up_to(
     line: &Line,
     file_type: u8,
@@ -293,12 +281,10 @@ impl<R: BufRead> Lines<R> {
 mod tests {
     use super::*;
 
-    // Source of the cases of `parse_number` and `parse_time`: the C unit tests
-    // reference/RTKLIB-EX/test/utest/t_time.c, utest1 (line 12, `str2num`) and utest2
-    // (line 31, `str2time`). The C value 0.0 of a blank field is `None` here, and a
-    // text that does not parse is an error. The C cases with a negative start column
-    // (`str2num(s1,-1,10)`, `str2time(s1,-1,10)`) have no Rust form: a column is a
-    // `usize`.
+    // Source of the cases of `parse_number` and `parse_time`: the RTKLIB-EX unit tests
+    // `utest1` (number reader) and `utest2` (time reader) of `t_time.c`. The value 0.0 of a
+    // blank field is `None` here, and a text that does not parse is an error. The cases
+    // with a negative start column have no Rust form: a column is a `usize`.
 
     const S1: &[u8] = b"123456789012345678901234567890";
     const S2: &[u8] = b"....3D45......................";
@@ -310,21 +296,21 @@ mod tests {
 
     #[test]
     fn number_t_time_c_utest1() {
-        // t_time.c:17 str2num(s1,0,0): width 0.
+        // Width 0.
         assert_eq!(number(S1, 0, 0), None);
-        // t_time.c:18 str2num(s1,30,10): start at the end of the line.
+        // Start at the end of the line.
         assert_eq!(number(S1, 30, 10), None);
-        // t_time.c:19 str2num(s1,10,0).
+        // Start 10, width 0.
         assert_eq!(number(S1, 10, 0), None);
-        // t_time.c:21 str2num(s1,0,3).
+        // Start 0, width 3.
         assert_eq!(number(S1, 0, 3), Some(123.0));
-        // t_time.c:22 str2num(s1,10,6).
+        // Start 10, width 6.
         assert_eq!(number(S1, 10, 6), Some(123456.0));
-        // t_time.c:23 str2num(s1,28,10): the field is cut at the end of the line.
+        // Start 28, width 10: the field is cut at the end of the line.
         assert_eq!(number(S1, 28, 10), Some(90.0));
-        // t_time.c:24 str2num(s2,4,4): the exponent letter D.
+        // Start 4, width 4: the exponent letter D.
         assert_eq!(number(S2, 4, 4), Some(3e45));
-        // t_time.c:25 str2num(s3,4,8): blanks around the number.
+        // Start 4, width 8: blanks around the number.
         assert_eq!(number(S3, 4, 8), Some(3456.78));
     }
 
@@ -343,9 +329,9 @@ mod tests {
         assert_eq!(number(b"-1.5e2", 0, 6), Some(-150.0));
     }
 
-    // Known difference K7: C `str2num` reads a prefix and gives 0.0 for text that
-    // does not parse (`strtod`, `src/rtkcmn.c:1576`): "12ab" gives 12.0, "abc" gives
-    // 0.0. Here both are errors. A value that is not finite is an error too.
+    // Known difference K7: RTKLIB-EX reads a prefix and gives 0.0 for text that does not
+    // parse: "12ab" gives 12.0, "abc" gives 0.0. Here both are errors. A value that is
+    // not finite is an error too.
     #[test]
     fn number_text_that_does_not_parse_is_an_error() {
         for text in [
@@ -377,35 +363,35 @@ mod tests {
 
     #[test]
     fn time_t_time_c_utest2() {
-        // t_time.c:41-43: width 0, start at the end of the line: error (C: s<0).
+        // Width 0, start at the end of the line: error.
         assert!(time(T1, 0, 0).is_err());
         assert!(time(T1, 30, 10).is_err());
         assert!(time(T1, 10, 0).is_err());
-        // t_time.c:45 str2time(s1,4,17): the second is 2.34 (the field ends there).
+        // Start 4, width 17: the second is 2.34 (the field ends there).
         let ep = time(T1, 4, 17).unwrap();
         assert_eq!(ep[..5], [2004.0, 1.0, 1.0, 0.0, 1.0]);
         assert!((ep[5] - 2.34).abs() < 1e-14);
-        // t_time.c:47 str2time(s2,4,21): the year 00 is 2000.
+        // Start 4, width 21: the year 00 is 2000.
         let ep = time(T2, 4, 21).unwrap();
         assert_eq!(ep[..5], [2000.0, 2.0, 3.0, 23.0, 59.0]);
         assert!((ep[5] - 59.999).abs() < 1e-13);
-        // t_time.c:49 str2time(s3,4,20) cut to the 17 columns that hold the numbers:
-        // the year 80 is 1980. (The C field has 3 more dots: see the K7 test below.)
+        // Start 4, width 20 of `T3` cut to the 17 columns that hold the numbers: the year
+        // 80 is 1980. (The field has 3 more dots: see the K7 test below.)
         assert_eq!(
             time(T3, 4, 17).unwrap(),
             [1980.0, 10.0, 30.0, 6.0, 58.0, 9.0]
         );
-        // t_time.c:51 str2time(s4,4,20): the year 37 is 2037; the text after the
-        // sixth number ("...") is not read.
+        // Start 4, width 20: the year 37 is 2037; the text after the sixth number ("...")
+        // is not read.
         assert_eq!(
             time(T4, 4, 20).unwrap(),
             [2037.0, 12.0, 31.0, 1.0, 2.0, 3.0]
         );
     }
 
-    // Known difference K7: t_time.c:49 reads `str2time(s3,4,20)` as 1980/10/30
-    // 06:58:09, because C `sscanf` reads the prefix "9." of the token "9...". Here the
-    // sixth token "9..." does not parse and the result is an error.
+    // Known difference K7: RTKLIB-EX reads `T3` from column 4, width 20, as 1980/10/30
+    // 06:58:09, because it reads the prefix "9." of the token "9...". Here the sixth
+    // token "9..." does not parse and the result is an error.
     #[test]
     fn time_sixth_token_with_trailing_text_is_an_error() {
         assert!(time(T3, 4, 20).is_err());
@@ -446,7 +432,7 @@ mod tests {
         // A short line has no label.
         assert!(header_label(b"short").is_empty());
         assert!(!label_has(header_label(&line[..60]), "END OF HEADER"));
-        // C `strstr` finds the label text anywhere after column 60.
+        // The label text is found anywhere after column 60.
         line.splice(60..60, *b"  ");
         assert!(label_has(header_label(&line), "END OF HEADER"));
     }
@@ -487,9 +473,9 @@ mod tests {
         }
     }
 
-    // Source: `readrnxh`, `src/rinex.c:673` (version from column 0, width 9) and `:693`
-    // (file type from column 20). The limits are the rule of `parse_version_line_up_to`: 2.00 to
-    // `last`, without the gap between 2.99 and 3.00 (D9).
+    // The version is read from column 0, width 9, and the file type from column 20. The
+    // limits are the rule of `parse_version_line_up_to`: 2.00 to `last`, without the gap
+    // between 2.99 and 3.00 (D9).
     #[test]
     fn version_line_gives_the_version_for_the_expected_type() {
         let line = version_line("     2.10           N: GPS NAV DATA");
