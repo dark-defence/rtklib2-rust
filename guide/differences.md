@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (3);
-Navigation data (14); Positioning (3); RTK (9); Solution and text formats (7); RINEX
+Navigation data (16); Positioning (3); RTK (9); Solution and text formats (7); RINEX
 (12); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -363,6 +363,36 @@ Each row below is complete on its own, with the C place at the reference commit.
   behavior as in the row K4 (time).
 - rtklib2 does: Follows the floor division of `Time::to_gps_week`, as the row K4 (time).
 - Effect: Only a time before 1980 differs.
+
+### K16
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_core::ephemeris::sisa_index` (file
+  `crates/rtklib2-core/src/ephemeris.rs`).
+- C place: `src/rinex.c`: function `sisa_index`, lines 236-240.
+- C does: A SISA value below 0 or above 6.0 gives index 255. A NaN passes these tests and
+  the later ones, and the last line casts the rounded NaN to `int`. This cast has no
+  defined result in C.
+- rtklib2 does: A NaN gives index 255.
+- Effect: A finite value gives the same index. A RINEX file does not give a NaN here,
+  because the reader accepts finite numbers only (row K7 on the page of fixed defects).
+  Only a caller of the library can pass a NaN.
+
+### K17
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::ephemeris::GlonassEphemeris::position` (file
+  `crates/rtklib2-core/src/ephemeris/glonass.rs`).
+- C place: `src/ephemeris.c`: function `geph2pos`, lines 376-379.
+- C does: C integrates the GLONASS orbit in steps of 60 s until the time left is 1E-9 s
+  or less. It has no limit on the number of steps, so a time far from `toe` takes very
+  long. For a time that is NaN the test `fabs(t)>1E-9` is false at once and C gives the
+  position of `toe`.
+- rtklib2 does: Takes at most 100 000 steps (6 000 000 s, about 69 days). A time farther
+  from `toe`, or a time that is not finite, gives a position with NaN values. The
+  function never panics.
+- Effect: Within the limit the integration is the same. A time beyond the limit gives NaN
+  values here. This page does not claim that real data holds such a time.
 
 ## Positioning
 

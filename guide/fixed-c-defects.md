@@ -65,7 +65,9 @@ and stream server (9); NTRIP (5); Programs (5).
 - rtklib2 does: Has no such branch, for any system.
 - Effect: The variance of the first satellite of an epoch is not overwritten. The case
   needs a clock bias of exactly 0.0, for example an SBAS record with `af0` and `af1`
-  both 0.
+  both 0. A Kepler record with `a <= 0` also reaches the branch: C `eph2pos` writes a
+  zero position and a zero clock for it (`src/ephemeris.c`, lines 232-235). rtklib2 gives
+  no position for that record.
 
 ### K13
 

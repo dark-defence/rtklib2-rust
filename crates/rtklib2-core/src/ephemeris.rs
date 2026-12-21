@@ -411,8 +411,9 @@ impl Ephemeris {
     /// variance is [`sisa_variance`] of `sva` for Galileo and [`ura_variance`] of
     /// `sva` for the other systems.
     ///
-    /// Gives `None` when `a <= 0` (RTKLIB-EX writes zeros to the outputs) and for a record
-    /// of GLONASS or SBAS (these have no Kepler orbit). When `a` is NaN, the function goes
+    /// Gives `None` when `a <= 0` (RTKLIB-EX writes zeros to the outputs; see known
+    /// difference K2 of [`Navigation::satellite_state`]) and for a record of GLONASS or
+    /// SBAS (these have no Kepler orbit). When `a` is NaN, the function goes
     /// on and the result holds NaN. When the Kepler iteration does not converge in
     /// `MAX_ITER_KEPLER` (30) steps, the function goes on with the last value. A NaN or
     /// infinite input gives a result with NaN or infinite values; the function never
@@ -548,7 +549,9 @@ fn round_half_away(x: f64) -> f64 {
 /// prediction) for a value below 0 or above 6.0 and for NaN, else the index of the range
 /// that holds the value, rounded to the nearest index.
 ///
-/// A NaN gives 255 here; C casts the rounded NaN to `int`, which is not defined.
+/// Known difference K16: a NaN gives 255 here. RTKLIB-EX does not stop a NaN at its range
+/// tests and casts the rounded NaN to `int`, which has no defined result. A RINEX file never
+/// gives a NaN here, because the reader of `rtklib2_formats` accepts finite numbers only.
 pub fn sisa_index(sisa: f64) -> u8 {
     // The range test is false for NaN, so NaN gives the unknown index.
     if !(0.0..=SISA_MAX_VALUE).contains(&sisa) {
@@ -1232,7 +1235,8 @@ impl Navigation {
     /// Gives `None` for a satellite of another system, also when a record with that
     /// satellite was inserted: it has no channel. Gives `None` for a GLONASS satellite that
     /// has no record. RTKLIB-EX then uses the channel of the header line `GLONASS SLOT /
-    /// FRQ #`; the container does not hold it.
+    /// FRQ #`; the container does not hold it (known difference D19 of the module
+    /// documentation of `rtklib2_core::rtk`).
     pub fn glonass_channel(&self, satellite: Satellite) -> Option<i32> {
         if satellite.system() != System::Glonass {
             return None;

@@ -31,8 +31,9 @@ const TSTEP: f64 = 60.0;
 const TIME_LEFT_END: f64 = 1E-9;
 
 /// Largest number of integration steps that [`GlonassEphemeris::position`] takes. This
-/// is a guard of this code: RTKLIB-EX has no limit, and a time far from `toe` keeps it
-/// busy for a very long time. 100 000 steps are 6 000 000 s, about 69 days.
+/// is a guard of this code (known difference K17 of [`GlonassEphemeris::position`]):
+/// RTKLIB-EX has no limit, and a time far from `toe` keeps it busy for a very long time.
+/// 100 000 steps are 6 000 000 s, about 69 days.
 const MAX_STEPS: f64 = 100_000.0;
 
 /// Number of iterations of the clock polynomial. RTKLIB-EX value.
@@ -47,8 +48,9 @@ const CLOCK_ITERATIONS: usize = 2;
 /// message frame converted the same way, and `iode` is the index of the 15 minute
 /// interval (Tb) of the day in UTC+3 h. A field that only a message of RINEX 3.05 or
 /// later has is `None` for an older file; C then leaves 0 in the field. Unknown L1/L2
-/// delay in RINEX 3.05 also gives `None` (Table A10, pp. 73-74, footnote 3), where C
-/// keeps the reserved number as seconds.
+/// delay in RINEX 3.05 also gives `None` (Table A10, pp. 73-74, footnote 3; known
+/// difference KD-GL1 of `rtklib2_formats::rinex::read_nav`), where C keeps the reserved
+/// number as seconds.
 ///
 /// An ECEF vector cannot replace the broadcast position.
 ///
@@ -170,11 +172,11 @@ impl GlonassEphemeris {
     ///
     /// The orbit uses only `+`, `-`, `*`, `/` and `sqrt`.
     ///
-    /// Difference from C, on purpose: C integrates until the time left is 1E-9 s or
-    /// less, with no limit, so a time far from `toe` takes C very long and a time that
-    /// is NaN gives the position of `toe` back. This function gives a position with NaN
-    /// values when `time - toe` is not finite or needs more than 100 000 steps (about 69
-    /// days), and it never panics. A position of the record that is NaN gives NaN
+    /// Known difference K17: RTKLIB-EX integrates until the time left is 1E-9 s or less,
+    /// with no limit, so a time far from `toe` takes it very long and a time that is NaN
+    /// gives the position of `toe` back. This function gives a position with NaN values
+    /// when `time - toe` is not finite or needs more than 100 000 steps (about 69 days),
+    /// and it never panics. A position of the record that is NaN gives NaN
     /// values. A record with the position (0, 0, 0) keeps the state (the derivative is
     /// zero).
     pub fn position(&self, time: Time) -> SatPosition {

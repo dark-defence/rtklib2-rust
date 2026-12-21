@@ -840,7 +840,7 @@ fn new_removes_the_later_record_of_a_key() {
         vec![
             plain(5, 5, toe, week_time(10.0)), // kept
             plain(5, 6, toe, week_time(20.0)), // other iode: kept
-            plain(5, 5, toe, week_time(30.0)), // key of the first: removed (C keeps it)
+            plain(5, 5, toe, week_time(30.0)), // key of the first: removed (C keeps it, D11)
             plain(5, 5, toe, week_time(40.0)), // key of the first: removed
             other_toe,                         // other toe: kept
             same_second,                       // same toe second and iode: removed
@@ -1287,7 +1287,8 @@ fn variance_table_depends_on_the_system() {
 
 /// Source: RTKLIB-EX source, read (the SISA index rule). Every edge of
 /// the four ranges: the value of the edge and the next value. A NaN gives 255, the rule of
-/// rtklib2 (RTKLIB-EX casts the rounded NaN to `int`).
+/// rtklib2 (known difference K16 of the documentation of `rtklib2_core::ephemeris::sisa_index`:
+/// RTKLIB-EX casts the rounded NaN to `int`).
 #[test]
 fn sisa_index_follows_the_c_ranges() {
     let cases = [
@@ -2769,8 +2770,9 @@ fn glonass_state_has_health_clock_and_velocity() {
 /// Source: the documented behaviour of this crate. Bad input: no panic and no endless
 /// loop. A time far from `toe`, a NaN or infinite time, NaN fields, the position (0,
 /// 0, 0) (the divide in the orbit derivative), an empty store, and a satellite of
-/// another system. A far time gives a NaN position: C would integrate for a very long
-/// time.
+/// another system. A far time gives a NaN position (known difference K17 of the
+/// documentation of `rtklib2_core::ephemeris::GlonassEphemeris::position`: RTKLIB-EX would
+/// integrate for a very long time).
 #[test]
 fn glonass_bad_input_does_not_panic() {
     let toe = week_time(100_000.0);
