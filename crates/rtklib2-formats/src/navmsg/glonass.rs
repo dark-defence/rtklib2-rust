@@ -1395,13 +1395,12 @@ pub(crate) mod tests {
     }
 
     /// The numbers 5 to 15 are accepted: they give `None`, they check the frame id, and
-    /// they do not clear the strings 1 to 4 of the same frame.
-    /// (a) The strings 1 to 3, a string 15 of another frame, then the string 4 of the first
-    /// frame: the accepted string 15 cleared the strings and the string 4 gives `None`.
-    /// With the largest number 14 the string 15 would be dropped before the check and the
-    /// string 4 would give the event.
-    /// (b) The strings 1 to 3, the strings 5 to 15 of the same frame, then the string 4:
-    /// the event.
+    /// they do not clear the strings 1 to 4 of the same frame. (a) The strings 1 to 3, a
+    /// string 15 of another frame, then the string 4 of the first frame: the accepted
+    /// string 15 cleared the strings and the string 4 gives `None`. With the largest
+    /// number 14 the string 15 would be dropped before the check and the string 4 would
+    /// give the event. (b) The strings 1 to 3, the strings 5 to 15 of the same frame,
+    /// then the string 4: the event.
     #[test]
     fn string_numbers_5_to_15_are_accepted() {
         let all = strings(&raw_b());
