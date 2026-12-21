@@ -370,7 +370,7 @@ fn single_point(
     let start = [solution.rr[0], solution.rr[1], solution.rr[2]];
     let result = spp.solve_for_rtk(start, rover, nav);
     solution.status = None;
-    solution.time = Some(result.time); // 663 and 441
+    solution.time = Some(result.time);
     if let Some(estimate) = &result.estimate {
         // the position at convergence, also when the validation rejects it
         let [x, y, z] = estimate.position.into_array();
