@@ -137,7 +137,7 @@ impl PositionSize {
 pub struct TagRecord {
     /// Tick in ms, relative to the start tick.
     pub tick: u32,
-    /// File position after the block. Reader reads the log up to it.
+    /// File position after the block. RTKLIB-EX reads the log up to it.
     pub position: u64,
 }
 

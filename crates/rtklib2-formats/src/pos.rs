@@ -22,7 +22,7 @@
 //!
 //! # Known difference K10
 //!
-//! C stores the covariance of a solution as `float`. The writer prints
+//! C stores the covariance of a solution in single precision. The writer prints
 //! [`Solution::enu_deviations`], which is `f64`, so a standard deviation can differ
 //! from the C file in its last digit (one print step, 0.0001 m).
 //!
@@ -46,13 +46,13 @@
 //! - A time whose week does not fit `i32` (known difference K12): [`Time::to_gps_week`]
 //!   stops the week at `i32::MIN` or `i32::MAX`, and the time of week still comes from
 //!   the whole number of seconds, so the pair is not a valid week and time of week.
-//!   The writer prints these two numbers. C casts the week to `int`,
+//!   The writer prints these two numbers. C casts the week to a 32-bit integer,
 //!   which is implementation-defined for such a value (C11 6.3.1.3 paragraph 3).
 //! - An empty program text (known difference K12): the writer prints it as it is, the
 //!   line `% program   : `. C prints `RTKLIB ver.<version> <patch level>` then;
 //!   `rnx2rtkp` always sets the text, so this case does not occur in C runs.
 //! - The week rollover (see below) at the largest `i32` week prints the week as a
-//!   number one above it; C overflows an `int` there, which is undefined.
+//!   number one above it; C overflows a 32-bit integer there, which is undefined.
 //! - The date and time text of the lines `obs start` and `obs end`: where C prints
 //!   second `60.0`, the writer prints second `00.0` of the next minute. Known
 //!   difference KD-TX1 of [`Time::to_calendar_for_text`].
@@ -526,8 +526,8 @@ mod tests {
         assert!(line.ends_with("   2.5000   1.25    6.5\r\n"), "{line:?}");
     }
 
-    /// Source: RTKLIB-EX source, read: a single point solution has the value 0
-    /// with 2 decimals for the age and 1 decimal for the ratio.
+    /// Source: RTKLIB-EX source, read: it prints the value 0 of a single point
+    /// solution with 2 decimals for the age and 1 decimal for the ratio.
     #[test]
     fn missing_age_and_ratio_print_as_zero() {
         let text = text_of(&equator_solution(DISTINCT));
@@ -550,7 +550,7 @@ mod tests {
     }
 
     /// The week of the largest `i32` rolls over without overflow (C
-    /// overflows an `int` there, which is undefined). Source: the module documentation of
+    /// overflows a 32-bit integer there, which is undefined). Source: the module documentation of
     /// this file; not a stored result.
     #[test]
     fn the_rollover_at_the_largest_week_does_not_overflow() {

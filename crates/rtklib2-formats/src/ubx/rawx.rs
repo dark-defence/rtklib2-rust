@@ -559,7 +559,7 @@ impl RawxDecoder {
                 Some(version_0_code(system))
             };
             let Some(code) = code else {
-                continue; // a code with no combined code has no slot
+                continue; // no code for the signal
             };
             let Some(slot) = sig_idx(system, code) else {
                 continue;
