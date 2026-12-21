@@ -28,16 +28,16 @@ How to read a row: "Defined in" is the place of the label in the Rust documentat
 text of the row is complete on its own. Unless a row says so, it makes no claim that the
 case happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (2); Navigation data (4); RTK (14);
-Solution and text formats (6); RINEX (4); RTCM 3 (13); UBX (9); Converter (6); Streams
-and stream server (7); NTRIP (7); Programs (6).
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (12);
+Solution and text formats (5); RINEX (7); RTCM 3 (14); UBX (11); Converter (5); Streams
+and stream server (9); NTRIP (4); Programs (5).
 
 ## Time and coordinates
 
 ### KD-TX1
 
 - Kind: a printed value that cannot exist.
-- Defined in: `rtklib2::time::Time::to_calendar_for_text` (file
+- Defined in: `rtklib2_core::time::Time::to_calendar_for_text` (file
   `crates/rtklib2-core/src/time.rs`).
 - C place: `src/rtkcmn.c`: function `time2epoch`, lines 1651-1657; function `time2str`,
   line 2005; function `time2epoch_n`, line 1663.
@@ -50,23 +50,12 @@ and stream server (7); NTRIP (7); Programs (6).
 - rtklib2 does: Rounds first and carries then, so a printed second is always below 60.
 - Effect: A printed time never has second 60.
 
-### K4 (time)
-
-- Kind: a value computed from the wrong input.
-- Defined in: `rtklib2_core::time` (file `crates/rtklib2-core/src/time.rs`).
-- C place: `src/rtkcmn.c`: function `time2epoch`, lines 1651-1656.
-- C does: C divides toward zero, so a time before 1970 gives a wrong date.
-- rtklib2 does: Uses floor division and gives the true date of the proleptic Gregorian
-  calendar.
-- Effect: Dates before 1970 are right. No receiver time lies there. The RINEX header
-  text and the RINEX writers use the same rule.
-
 ## Navigation data
 
 ### K2 (ephemeris)
 
 - Kind: a field read from or written to the wrong place.
-- Defined in: `rtklib2::ephemeris::Navigation::satellite_state` (file
+- Defined in: `rtklib2_core::ephemeris::Navigation::satellite_state` (file
   `crates/rtklib2-core/src/ephemeris.rs`).
 - C place: `src/ephemeris.c`: function `satposs`, lines 833-837.
 - C does: When the satellite clock bias from the position step is exactly 0.0, C
@@ -76,18 +65,6 @@ and stream server (7); NTRIP (7); Programs (6).
 - Effect: The variance of the first satellite of an epoch is not overwritten. The case
   needs a clock bias of exactly 0.0, for example an SBAS record with `af0` and `af1`
   both 0.
-
-### K9
-
-- Kind: a value computed from the wrong input.
-- Defined in: `rtklib2_core::ephemeris` (file `crates/rtklib2-core/src/ephemeris.rs`).
-- C place: `src/rtkcmn.c`: function `cmpeph`, lines 2961-2962, 2964-2968; function
-  `uniqeph`, line 2978.
-- C does: C `cmpeph` casts a difference of seconds to `int`, which wraps for 2^31 s or
-  more (about 68 years). `uniqeph` sorts with `qsort`, which is not stable.
-- rtklib2 does: Compares the seconds exactly and sorts with a stable sort, so records
-  with equal keys keep the order of the input.
-- Effect: No wrapped comparison and a repeatable order of records.
 
 ### K13
 
@@ -103,35 +80,7 @@ and stream server (7); NTRIP (7); Programs (6).
 - Effect: No read of memory that was never set. It needs two records of one satellite in
   an epoch.
 
-### KG4
-
-- Kind: a value computed from the wrong input.
-- Defined in: `rtklib2_formats::navmsg::glonass` (file
-  `crates/rtklib2-formats/src/navmsg/glonass.rs`).
-- C place: `src/rcvraw.c`: function `decode_glostr_eph`, lines 961-970.
-- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1690-1691.
-- C does: C `time2gpst` divides toward zero (line 1691), and `decode_glostr_eph` takes
-  the week from it (line 961), so a time before 1980 gives a week toward zero. This is
-  the same C behavior as the row K4 (path keywords).
-- rtklib2 does: Follows the floor division of `Time::to_gps_week`, as the row K4 (path
-  keywords).
-- Effect: Only a time before 1980 differs.
-
 ## RTK
-
-### KD-RK1
-
-- Kind: a value computed from the wrong input.
-- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
-- C place: `src/rtkpos.c`: function `intpres`, lines 1457-1468.
-- C does: With the time interpolation of the base, C replaces its saved base epoch only
-  when a base epoch is less than 0.025 s from a rover epoch. With base epochs off the
-  rover time grid it interpolates against an ever older epoch.
-- rtklib2 does: Keeps the last two base epochs that it got and interpolates between the
-  current one and the one before it.
-- Effect: Results equal C when every base epoch is paired once with a rover epoch less
-  than 0.025 s away. A missing base epoch, or an early end before the relative step, can
-  give other results.
 
 ### KD-RK2
 
@@ -253,18 +202,6 @@ and stream server (7); NTRIP (7); Programs (6).
   than 120 epochs on slot 0.
 - Effect: A satellite that comes back after a long outage gets a new ionosphere state.
 
-### KD-RK15
-
-- Kind: a value computed from the wrong input.
-- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
-- C place: `src/rtkpos.c`: function `udion`, lines 588-596.
-- C does: At a baseline length of 0, C starts the ionosphere state with variance 0 and
-  no noise. The filter leaves out a state with variance 0, and when the length grows the
-  state gets only the noise of each epoch, never the start variance.
-- rtklib2 does: Starts no state until the baseline length is above 0, then starts it
-  with the start variance.
-- Effect: The ionosphere state has its start variance after a zero baseline.
-
 ### KD-RK16
 
 - Kind: a value computed from the wrong input.
@@ -303,7 +240,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-PS1
 
 - Kind: a printed value that cannot exist.
-- Defined in: `rtklib2::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
 - C place: `src/postpos.c`: function `outheader`, lines 174-177.
 - C place: `src/solution.c`: function `outsols`, lines 1757-1760.
 - C does: C prints the time of week of the lines `obs start` and `obs end` of the `.pos`
@@ -315,7 +252,8 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-KW3
 
 - Kind: a printed value that cannot exist.
-- Defined in: `rtklib2::keywords` (file `crates/rtklib2-formats/src/keywords.rs`).
+- Defined in: `rtklib2_formats::keywords` (file
+  `crates/rtklib2-formats/src/keywords.rs`).
 - C place: `src/rtkcmn.c`: function `time2epoch`, line 1657; function `reppath`, line
   3536.
 - C does: `time2epoch` sets `ep[5]` to a whole second (at most 59) plus the fraction,
@@ -327,7 +265,8 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-KW4
 
 - Kind: a printed value that cannot exist.
-- Defined in: `rtklib2::keywords` (file `crates/rtklib2-formats/src/keywords.rs`).
+- Defined in: `rtklib2_formats::keywords` (file
+  `crates/rtklib2-formats/src/keywords.rs`).
 - C place: `src/rtkcmn.c`: function `reppath`, lines 3525, 3526; function `reppaths`,
   lines 3580-3581.
 - C does: C takes `%D` and `%n` from floating point sums. A fraction so near 1 that the
@@ -342,7 +281,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-R37-6
 
 - Kind: a printed value that cannot exist.
-- Defined in: `rtklib2::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
 - C place: `src/rtkcmn.c`: function `deg2dms`, lines 2094-2102.
 - C place: `src/solution.c`: function `outnmea_gga`, lines 1371-1374.
 - C does: C rounds the arc seconds and carries only arc seconds that round to 60. The
@@ -351,18 +290,6 @@ and stream server (7); NTRIP (7); Programs (6).
 - rtklib2 does: Carries minutes that print as 60 into the degree and gives
   `4900.0000000`.
 - Effect: A GGA sentence never has minute 60.
-
-### K4 (path keywords)
-
-- Kind: a value computed from the wrong input.
-- Defined in: `rtklib2_formats::keywords` (file
-  `crates/rtklib2-formats/src/keywords.rs`).
-- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1687-1695.
-- C does: C `time2gpst` divides toward zero. For a time before 1980-01-06 `%W` and `%D`
-  give a week toward zero and a negative day of week.
-- rtklib2 does: Floors: a negative week and a day of week of 0 to 6. The solution file
-  header uses the same rule.
-- Effect: Only a time before the GPS start differs.
 
 ### KD-KW1
 
@@ -380,7 +307,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-GL1
 
 - Kind: output that breaks the cited standard or the format rule.
-- Defined in: `rtklib2::rinex::read_nav` (file
+- Defined in: `rtklib2_formats::rinex::read_nav` (file
   `crates/rtklib2-formats/src/rinex/nav.rs`).
 - C place: `src/rinex.c`: function `decode_geph`, lines 1352-1357.
 - C place: `src/pntpos.c`: function `gettgd`, lines 82-86; function `prange`, lines
@@ -396,8 +323,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### K8
 
 - Kind: output that breaks the cited standard or the format rule.
-- Defined in: `rtklib2_formats::rinex::obs` (file
-  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rinex/obs.rs`.
 - C place: `src/rinex.c`: function `set_index`, line 1001; function `readrnxobsb`, lines
   1108-1113, 1120-1125; function `readrnxobs`, lines 1149-1153; function
   `decode_obsepoch`, line 765.
@@ -417,8 +343,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### D4
 
 - Kind: a value computed from the wrong input.
-- Defined in: `rtklib2_formats::rinex::obs` (file
-  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rinex/obs.rs`.
 - C place: `src/rinex.c`: function `readrnxobs`, lines 1166-1169.
 - C does: The reader converts the epoch time to GPS time only when the time system is
   UTC (GLONASS). A time in BeiDou time or NavIC time stays unconverted, so a file in
@@ -429,8 +354,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### D7
 
 - Kind: a value computed from the wrong input.
-- Defined in: `rtklib2_formats::rinex::obs` (file
-  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rinex/obs.rs`.
 - C place: `src/rinex.c`: function `decode_obsh`, lines 465-472.
 - C does: In a mixed RINEX 2 file a special record (flag 4) with `# / TYPES OF OBSERV`
   gives a new list of types. C ends the new list only for GPS (`*tobs[0][nt]=0`), so the
@@ -438,13 +362,60 @@ and stream server (7); NTRIP (7); Programs (6).
 - rtklib2 does: The new list changes the types of every system.
 - Effect: No old type stays behind in a system other than GPS.
 
+### KD-NW3
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::rinex::write_nav` (file
+  `crates/rtklib2-formats/src/rinex/write_nav.rs`).
+- C place: `src/rinex.c`: function `outrnxnavb`, lines 2794-2810.
+- C does: A value that is not finite is printed by the C library, with a text that
+  depends on the system.
+- rtklib2 does: Prints its own text and never panics.
+- Effect: The text of a non-finite value is not the C text. A time with a second that
+  prints as 60 goes to the next minute (see the row KD-TX1). This page does not claim
+  that real data holds a non-finite value.
+
+### KD-O8
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnx_glo_bias`,
+  line 2219; function `outrnxobsb`, lines 2559, 2565, 2568.
+- C does: A value that is NaN is printed by the C library as `nan` or `-nan`, depending
+  on the system. A second that prints as 60 prints as 60.0000000.
+- rtklib2 does: Prints `NaN`, as the writer of the `.pos` file does. A second that
+  prints as 60 goes to the next minute (see the row KD-TX1). An infinite observation
+  value becomes NaN after the modulo, as in C.
+- Effect: The text of NaN is fixed on every system. This page does not claim that real
+  data holds a non-finite value.
+
+### K7
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`).
+- C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
+- C place: `src/rinex.c`: function `decode_obsepoch`, lines 752, 756; function
+  `decode_eph`, lines 1207 and 1226-1236; function `decode_geph`, lines 1317-1319 and
+  1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1447-1449,
+  1479.
+- C does: C reads the longest prefix that `strtod` accepts and gives 0.0 when nothing
+  parses. C skips a bad epoch line, drops a record with a bad PRN or time of clock, and
+  drops a record when the file ends inside it. A value outside the range of `int` is
+  cast to `int` (for example `(int)data[3]`), which is undefined.
+- rtklib2 does: The reader gives an error with the line number: `Error::Record`, or
+  `Error::Header` in the header. It accepts finite decimal numbers only. A file without
+  `END OF HEADER` or without `RINEX VERSION / TYPE` is an error. A file with no record
+  is an empty `Navigation`.
+- Effect: A valid file gives the same data. A damaged file is refused and does not give
+  data that C invents or reads from old buffer bytes.
+
 ## RTCM 3
 
 ### KD-RE6
 
 - Kind: a field read from or written to the wrong place.
-- Defined in: `rtcm3::eph` in `rtklib2::rtcm3` (file
-  `crates/rtklib2-formats/src/rtcm3/eph.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rtcm3/eph.rs`.
 - C place: `src/rtcm3.c`: function `decode_type1020`, lines 922-924.
 - C place: `src/rtcm3e.c`: function `encode_type1020`, lines 967-969.
 - C does: C reads the 2 bits `M` of message 1020 right after `FT`, which are the top
@@ -457,7 +428,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RW7
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
   `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
 - C place: `src/rtcm3e.c`: macros `ROUND` and `ROUND_U`, lines 62-63; function
   `encode_type1020`, line 912.
@@ -469,7 +440,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RW8
 
 - Kind: a field read from or written to the wrong place.
-- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
   `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
 - C place: `src/rtcm3e.c`: function `encode_type1020`, lines 929-930.
 - C place: `src/rtcm3.c`: function `decode_type1020`, line 938.
@@ -482,7 +453,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RW9
 
 - Kind: data loss or damage of a file.
-- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
   `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
 - C place: `src/rtcm3e.c`: function `gen_msm_index`, lines 2024-2025; function
   `gen_msm_sig`, line 2089.
@@ -495,7 +466,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RW10
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
   `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
 - C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `gen_msm_sat`, lines
   2052-2055; function `gen_msm_sig`, lines 2092, 2099-2100; function `encode_msm_cnr`,
@@ -511,7 +482,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RW11
 
 - Kind: a value computed from the wrong input.
-- Defined in: `rtklib2::rtcm3::Rtcm3Encoder` (file
+- Defined in: `rtklib2_formats::rtcm3::Rtcm3Encoder` (file
   `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
 - C place: `src/rtcm3e.c`: function `gen_msm_sig`, lines 2094, 2099-2108.
 - C does: C subtracts a retained phase offset from a zero residual also for a source
@@ -525,8 +496,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RC1
 
 - Kind: data loss or damage of a file.
-- Defined in: `rtklib2_formats::rtcm3::frame` (file
-  `crates/rtklib2-formats/src/rtcm3/frame.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rtcm3/frame.rs`.
 - C place: `src/rtcm.c`: function `input_rtcm3`, lines 296-302; function `input_rtcm3f`,
   lines 343-347.
 - C does: After a frame with a wrong CRC the C stream reader drops the whole frame, so a
@@ -538,8 +508,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RC2
 
 - Kind: a field read from or written to the wrong place.
-- Defined in: `rtklib2_formats::rtcm3::frame` (file
-  `crates/rtklib2-formats/src/rtcm3/frame.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rtcm3/frame.rs`.
 - C place: `src/rtcm3.c`: function `decode_rtcm3`, line 2729; function
   `decode_head1001`, line 307; function `decode_head1009`, line 613; function
   `decode_msm_head`, line 2285.
@@ -555,8 +524,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RC4
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_formats::rtcm3::station` (file
-  `crates/rtklib2-formats/src/rtcm3/station.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rtcm3/station.rs`.
 - C place: `src/rtcm3.c`: function `decode_type1007`, lines 543-564; function
   `decode_type1008`, lines 576-601.
 - C place: `src/rtklib.h`: field `antdes` of type `sta_t`, line 906; constant `MAXANT`,
@@ -580,8 +548,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RW2
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_formats::rtcm3::encoder` (file
-  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rtcm3/encoder.rs`.
 - C place: `src/rtcm3e.c`: function `set38bits`, line 98.
 - C does: For messages 1005 and 1006 C converts `floor(value/64.0)` to `int`, which is
   undefined for a coordinate that does not fit the 38-bit field.
@@ -592,8 +559,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RW3
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_formats::rtcm3::encoder` (file
-  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rtcm3/encoder.rs`.
 - C place: `src/rtcm3e.c`: macro `ROUND`, line 62; function `encode_type1230`, line
   2628.
 - C does: A GLONASS code-phase bias that is NaN, infinite or too large goes through
@@ -604,20 +570,39 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RW4
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_formats::rtcm3::encoder` (file
-  `crates/rtklib2-formats/src/rtcm3/encoder.rs`).
+- Defined in: File `crates/rtklib2-formats/src/rtcm3/encoder.rs`.
 - C place: `src/rtcm.c`: function `init_rtcm`, lines 76-86.
 - C does: `init_rtcm` sets neither the GLONASS alignment flag nor the four biases, so a
   1230 message before any station data writes what the memory holds.
 - rtklib2 does: A new encoder has the flag off and the four biases 0.
 - Effect: A defined message.
 
+### KD-RC7
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: File `crates/rtklib2-formats/src/rtcm3/options.rs`.
+- C place: `src/rtcm3.c`: function `test_staid`, line 283; function `decode_type1019`,
+  line 875.
+- C place: `src/rtkcmn.c`: function `getcodepri`, lines 834-837.
+- C place: `src/rtklib.h`: field `opt` of type `rtcm_t`, line 1003; field `rcvopt` of
+  type `rnxopt_t`, line 1172.
+- C place: `src/convrnx.c`: function `gen_strfile`, line 190.
+- C place: `src/streamsvr.c`: function `strconvnew`, line 114.
+- C does: C finds each option with `strstr` or `sscanf` anywhere in the text and ignores
+  the rest. It copies the text into a buffer of 256 bytes with no length check:
+  `convbin` with `strcpy` (the row KD-CB1 holds the option of `convbin`), and `str2str`
+  with `sprintf(conv->rtcm.opt,"-EPHALL %s",opt)` (line 114).
+- rtklib2 does: Reads the text word by word. A word that C ignores or reads in part
+  gives `Error::ReceiverOption` with the word. A text of any length is read.
+- Effect: Every shorter text that is accepted gives the result of C. A text of 256 bytes
+  or more has no defined result in C.
+
 ## UBX
 
 ### KB1
 
 - Kind: a value computed from the wrong input.
-- Defined in: `rtklib2::navmsg::beidou` (file
+- Defined in: `rtklib2_formats::navmsg::beidou` (file
   `crates/rtklib2-formats/src/navmsg/beidou.rs`).
 - C place: `src/rcvraw.c`: function `decode_bds_d1_eph`, lines 614-616; function
   `decode_bds_d2_eph`, lines 802-806; function `decode_frame_eph`, lines 1086-1087.
@@ -631,12 +616,13 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KB2
 
 - Kind: a field read from or written to the wrong place.
-- Defined in: `rtklib2::navmsg::beidou` (file
+- Defined in: `rtklib2_formats::navmsg::beidou` (file
   `crates/rtklib2-formats/src/navmsg/beidou.rs`).
 - C place: `src/rcvraw.c`: function `decode_bds_d2_eph`, lines 736, 796; function
   `decode_bds_d1_eph`, line 578.
-- C does: C reads the high part of the BeiDou D2 eccentricity as a signed number, while
-  D1 reads it unsigned.
+- C does: C reads the high part of the BeiDou D2 eccentricity with the sign
+  (`merge_two_s`), while D1 reads it unsigned. The bits are the right ones; the sign is
+  wrong.
 - rtklib2 does: Reads the D2 eccentricity as an unsigned number.
 - Effect: The two differ only for an eccentricity of 0.25 or more, which no satellite
   has. This case is not seen in real data.
@@ -644,7 +630,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KB3
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2::navmsg::beidou` (file
+- Defined in: `rtklib2_formats::navmsg::beidou` (file
   `crates/rtklib2-formats/src/navmsg/beidou.rs`).
 - C place: `src/rcv/ublox.c`: function `decode_cnav`, lines 1069, 1075, 1093.
 - C place: `src/rcvraw.c`: function `decode_bds_d1_eph`, line 600; function
@@ -734,12 +720,48 @@ and stream server (7); NTRIP (7); Programs (6).
   ignored.
 - Effect: No read past the payload.
 
+### K5 (UBX RXM-RAWX)
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::ubx::rawx` (file
+  `crates/rtklib2-formats/src/ubx/rawx.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, lines 457, 495-497, 509, 516,
+  542.
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363.
+- C place: `src/convrnx.c`: function `update_halfc`, lines 672, 679-703.
+- C does: A pseudorange, phase or Doppler that is NaN or infinite is kept. A NaN phase
+  passes the tests, gets `LLI_HALFC` when the half cycle is not valid, takes a waiting
+  slip flag, and `convbin` writes `nan` in the RINEX field.
+- rtklib2 does: Such a value is not there (`None`), and the BeiDou GEO shift and the LLI
+  rules see it as a phase of 0.0.
+- Effect: Differs only for a message with such a value: through the slip flag of the
+  next valid phase of that slot and, with the half-cycle correction, at other epochs of
+  a span. This page does not claim that real data holds a non-finite value.
+
+### KD-U6-6
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::ubx::rxm_raw` (file
+  `crates/rtklib2-formats/src/ubx/rxm_raw.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmraw`, lines 342-344.
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363.
+- C place: `src/convrnx.c`: function `update_halfc`, line 672.
+- C place: `src/streamsvr.c`: function `raw2rtcm`, lines 138-148.
+- C place: `src/rtcm3e.c`: function `gen_msm_sig`, lines 2080-2112.
+- C does: A pseudorange, phase or Doppler that is NaN or infinite is kept, and `convbin`
+  writes `nan` in the RINEX field.
+- rtklib2 does: Such a value is `None`.
+- Effect: Differs for a message with such a value and, with the half-cycle correction,
+  at other epochs of a span. Stream conversion can carry the changed phase into the
+  encoder history that follows. This page does not claim that real data holds a
+  non-finite value.
+
 ## Converter
 
 ### KD-C1
 
 - Kind: data loss or damage of a file.
-- Defined in: `rtklib2::convert::write` (file
+- Defined in: `rtklib2_formats::convert::write` (file
   `crates/rtklib2-formats/src/convert/write.rs`).
 - C place: `src/convrnx.c`: function `closefile`, lines 917-933.
 - C place: `src/rinex.c`: function `outrnx_glo_fcn`, lines 2183-2206.
@@ -748,25 +770,10 @@ and stream server (7); NTRIP (7); Programs (6).
 - rtklib2 does: Writes each header once with its final values.
 - Effect: No stale header bytes stay in a RINEX file.
 
-### KD-CW2
-
-- Kind: data loss or damage of a file.
-- Defined in: `rtklib2::convert::write` (file
-  `crates/rtklib2-formats/src/convert/write.rs`).
-- C place: `src/convrnx.c`: function `convobs`, line 1087; function `convnav`, lines
-  1128-1168.
-- C place: `app/consapp/convbin/convbin.c`: function `main`, line 701.
-- C does: C ignores the result of the observation and navigation writers (`convobs` and
-  `convnav` call them and drop the result), so a failed write is not reported. The exit
-  code of the program does not depend on it.
-- rtklib2 does: A write error of an output stops the second pass with an error, and the
-  program ends with exit code 1.
-- Effect: A full disk or a failed write is no longer hidden.
-
 ### KD-CW3
 
 - Kind: a value computed from the wrong input.
-- Defined in: `rtklib2::convert::write` (file
+- Defined in: `rtklib2_formats::convert::write` (file
   `crates/rtklib2-formats/src/convert/write.rs`).
 - C place: `src/rcv/ublox.c`: function `decode_timtm2`, lines 1351-1355.
 - C place: `src/convrnx.c`: function `convobs`, lines 1083-1085.
@@ -779,7 +786,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-CW4
 
 - Kind: output that breaks the cited standard or the format rule.
-- Defined in: `rtklib2::convert::write` (file
+- Defined in: `rtklib2_formats::convert::write` (file
   `crates/rtklib2-formats/src/convert/write.rs`).
 - C place: `src/convrnx.c`: function `resolve_halfc`, lines 743-748.
 - C does: With `-halfc` C adds or subtracts half a cycle also for a signal that the
@@ -792,7 +799,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-CW5
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2::convert::write` (file
+- Defined in: `rtklib2_formats::convert::write` (file
   `crates/rtklib2-formats/src/convert/write.rs`).
 - C place: `src/rtcm.c`: function `init_rtcm`, lines 108, 118.
 - C place: `src/convrnx.c`: function `convnav`, lines 1142-1148.
@@ -822,13 +829,16 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-TC4
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2::stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
 - C place: `src/stream.c`: function `setsock`, lines 1019-1026; function `send_nb`, line
   1140.
 - C place: `src/streamsvr.c`: function `strsvrthread`, lines 503-554; function
   `strsvrstop`, line 751.
-- C does: C writes to a TCP client socket with a blocking `send` and no timeout. A
-  client that stops reading makes the whole stream server wait, also at its stop.
+- C does: C writes to a TCP client socket with a blocking `send` and no send timeout.
+  `send_nb` first asks `select`: a client whose socket is full gets nothing of the block
+  and stays. When `select` reports room and the block does not fit, C waits in `send`
+  until that client reads, and the whole stream server waits with it, also at its stop
+  (source read; the case of a socket with a little room is not checked by a run).
 - rtklib2 does: Waits for such a client at most the timeout of the options (10 s by
   default), then closes that client. Other clients and streams go on.
 - Effect: A stuck client no longer blocks the server.
@@ -836,7 +846,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-S13
 
 - Kind: data loss or damage of a file.
-- Defined in: `rtklib2::stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
 - C place: `src/stream.c`: function `writefile`, line 922; function `readfile`, lines
   864, 874; function `writefile`, lines 934-941.
 - C does: C keeps a file position in a `long`. Where `long` has 32 bits (Windows, 32-bit
@@ -921,6 +931,45 @@ and stream server (7); NTRIP (7); Programs (6).
 - Effect: No input file is emptied and no two streams write one file. A path that names
   no regular file, or two file systems that show one file, are not found by the compare.
 
+### KD-S9
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `openfile_`, lines 660-662; function `statefile`,
+  line 788; function `readfile`, lines 854-861, 879; function `writefile`, lines 921,
+  927, 933-941, 945-953.
+- C does: `writefile` writes the tag record (tick and position) after every `fwrite` of
+  a block, whatever its result (lines 919-941), so after a failed or short write a tag
+  record can name a block that is not in the file. C does not check the result of
+  `fread` and `fwrite` of a file or of standard output either: the count is returned,
+  maybe 0, and the state stays 2. A failed read of the time tag file in a replay is
+  taken as its end.
+- rtklib2 does: Gives `Err`, the state `Error` and the error text in `message()`. Each
+  following `read` and `write` gives `Err` of the same kind and text. A part of the
+  bytes may be written before the `Err`. A failed write of the tag header is an open
+  error with the name of the tag file.
+- Effect: A write error is seen by the caller, and no tag record is written for a block
+  that failed.
+
+### KD-SV8
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
+- C place: `src/streamsvr.c`: function `strsvrinit`, lines 585-587; function
+  `strsvrstart`, lines 703-708.
+- C place: `app/consapp/str2str/str2str.c`: constant `MAXSTR`, line 39; function `main`,
+  lines 284, 290-296, 307, 375-378, 416.
+- C does: Before the threads start C writes 0 bytes to every stream and waits 100 ms
+  after the input and each output, and once more for a stream of no kind. With 4 outputs
+  the stream of no kind lies past the end of the arrays of `str2str`, which is
+  undefined.
+- rtklib2 does: Each output whose path is a file or a UDP client gets the write of 0
+  bytes (the first write of a file, a first time tag record at position 0, one empty UDP
+  datagram). The server waits 100 ms after the input and each output, and once more at
+  the end. The other stream kinds get only the wait.
+- Effect: The first read follows these waits, so a replay (`::T`) may take more records
+  in the first read. No access past the arrays.
+
 ## NTRIP
 
 ### KD-N1
@@ -933,11 +982,12 @@ and stream server (7); NTRIP (7); Programs (6).
   `rsp_ntripc`, line 1962.
 - C does: C reads at most 32767 bytes of an answer (`NTRIP_MAXRSP-1`), so its test
   `nb>=NTRIP_MAXRSP` never holds. C then asks for 0 bytes. When more bytes come or the
-  peer closes, `recv` gives 0, which C takes as a close; else C waits.
+  peer closes, `recv` gives 0, which C takes as a close; else C waits for the inactivity
+  timeout (`toinact`, default 10000 ms; it never ends when that timeout is 0).
 - rtklib2 does: `client_answer` and `server_answer` give `Refusal::TooLong` at once when
   32767 bytes came with no status. The caster limit is the same as in C: reject with no
   answer at 32767 bytes.
-- Effect: No endless wait for an answer.
+- Effect: The wait for an answer ends at once when 32767 bytes came with no status.
 
 ### KD-N5
 
@@ -951,20 +1001,6 @@ and stream server (7); NTRIP (7); Programs (6).
   such a text holds a CR, an LF or a 0 byte. User and password of a client go base64
   coded and are not checked, as in C.
 - Effect: No header injection.
-
-### KD-NC7
-
-- Kind: data loss or damage of a file.
-- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
-- C place: `src/stream.c`: variable `buffsize`, line 275; function `setsock`, lines
-  1032-1033; function `send_nb`, lines 1126-1147; function `strsetopt`, line 3120.
-- C does: `send_nb` does not wait: it sends what the socket takes now, maybe nothing or
-  a part, and the rest is lost. C sets the socket buffers to 32768 bytes.
-- rtklib2 does: `NtripClient::write_all` waits until the system has taken all bytes, at
-  most the `timeout` of `connect` for the whole call, else `Err` of kind `TimedOut`.
-  Each socket write gets at most 32768 bytes. The system buffer sizes stay.
-- Effect: No silent loss of the end of a write. `Ok` does not say that the caster has
-  read the bytes.
 
 ### KD-NC9
 
@@ -981,30 +1017,6 @@ and stream server (7); NTRIP (7); Programs (6).
   `Refusal::TooLong` (see KD-N1), drops the answer bytes and connects again after the
   reconnect interval.
 - Effect: No byte of correct data differs.
-
-### KD-NC10
-
-- Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
-- C place: `src/stream.c`: function `rspntrip_c`, line 1710.
-- C does: The reconnect interval after a source table answer (`tirecon*5/4`) is computed
-  in `int`, which overflows above 429496729 ms. That is undefined.
-- rtklib2 does: Computes the interval in exact integer milliseconds, up to `u64::MAX`.
-- Effect: No byte differs.
-
-### KD-NS3
-
-- Kind: data loss or damage of a file.
-- Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
-- C place: `src/stream.c`: function `send_nb`, lines 1126-1147; function `reqntrip_s`,
-  lines 1598-1607; function `writentrip`, lines 1840-1846.
-- C does: A non-waiting send can lose a suffix of a source request or of data without a
-  count.
-- rtklib2 does: Each source request or ready data write uses one bounded budget, at most
-  32768 bytes per native write. An incomplete transaction closes. Data returns its
-  accepted prefix and drops the rest, with no replay and no delivery acknowledgement. A
-  wait is limited to 10 s for `None` or 0.
-- Effect: The loss is counted. Inactivity follows the shared TCP rule.
 
 ### KD-CAS5
 
@@ -1071,25 +1083,13 @@ and stream server (7); NTRIP (7); Programs (6).
   UTC modification time of the first input in byte order, on every platform. A zero tag
   time falls through. When no source is usable the program stops with an error that asks
   for `-tr`, before any output is prepared. There is no fallback to the current week.
-- Effect: A copied archive with a changed modification time can need `-tr`.
-
-### KD-CB4
-
-- Kind: data loss or damage of a file.
-- Defined in: `convbin/mod.rs` of the crate `rtklib2-cli` (file
-  `crates/rtklib2-cli/src/convbin/mod.rs`).
-- C place: `src/rtklib.h`: constant `MAXEXFILE`, line 275.
-- C place: `src/rtkcmn.c`: function `expath`, lines 3366-3401.
-- C does: C keeps at most 1024 matches of a file pattern (`MAXEXFILE`) and drops the
-  rest with no message. The first file for the format is taken in system order.
-- rtklib2 does: Keeps every match, sorted by bytes, on every system.
-- Effect: No input file is dropped silently.
+- Effect: No read of an unset `tm` with MSVC. A copied archive with a changed
+  modification time can need `-tr`.
 
 ### KD-CB5
 
 - Kind: data loss or damage of a file.
-- Defined in: `convbin/mod.rs` of the crate `rtklib2-cli` (file
-  `crates/rtklib2-cli/src/convbin/mod.rs`).
+- Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `src/convrnx.c`: function `openfile`, line 901.
 - C does: C compares output and input names as text only, so an output that names an
   input by another text empties the input, and two outputs can share one file.
@@ -1101,8 +1101,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-CB6
 
 - Kind: data loss or damage of a file.
-- Defined in: `convbin/mod.rs` of the crate `rtklib2-cli` (file
-  `crates/rtklib2-cli/src/convbin/mod.rs`).
+- Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `src/convrnx.c`: function `convrnx_s`, lines 1429-1431.
 - C does: C removes an output with no record by the name before the keywords and before
   the added `_`. It leaves empty files whose names have keywords, and removes the input
