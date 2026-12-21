@@ -30,7 +30,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (13);
-Solution and text formats (5); RINEX (6); RTCM 3 (15); UBX (11); Converter (5); Streams
+Solution and text formats (5); RINEX (7); RTCM 3 (15); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (5).
 
 ## Time and coordinates
@@ -441,6 +441,26 @@ and stream server (9); NTRIP (5); Programs (5).
 - Effect: Only values at most 5 parts in 10^13 (5 in 10^5 in the ionosphere lines)
   below a power of ten change. Not measured on real data: no stored file of the tests
   holds such a value.
+
+### KD-O9
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::rinex::write_obs` (file
+  `crates/rtklib2-formats/src/rinex/write_obs.rs`).
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363; function `outrnxobsb`,
+  lines 2559, 2565, 2568, 2569.
+- C does: C prints each observation value as `%14.3f` of its remainder by 1e9. A
+  remainder from -1e9 to -999999999.9995 rounds to `-1000000000.000`, 15 columns. The
+  flag digits and every later field of the line start one column late: a reader of
+  fixed columns takes the loss of lock flag from a digit of the value and cuts one
+  digit from each later value.
+- rtklib2 does: Prints such a remainder as `-999999999.999`, the most negative value of
+  the F14.3 field (RINEX 3.05 section 6.7 and Table A3; RINEX 2.11 Table A2). The field
+  keeps 14 columns and reads back within 0.001 of the value. The flags stay as given:
+  the text moves the value by less than one cycle.
+- Effect: Only a remainder in a window 0.0005 wide above -1e9 changes; in practice a
+  carrier phase in cycles. Not measured on real data: no stored file of the tests holds
+  such a value.
 
 ## RTCM 3
 
