@@ -4,15 +4,16 @@ This guide is for version 0.1.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [str2str](str2str.md), [GUI](gui.md),
-[limits and differences from RTKLIB-EX](differences.md).
+[limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
-`rtklib2 convbin` converts a receiver raw data log to RINEX files and an SBAS message log.
-It does not open a receiver. It reads files only.
+`rtklib2 convbin` converts a receiver raw data log to RINEX files and an SBAS message
+log. It does not open a receiver. It reads files only.
 
 ## Start
 
-Show the help with `--help`. The short option `-h` is not help for this command: it names
-the HNAV output file and needs a value (see the table of outputs below).
+Show the help with `--help`. The short option `-h` is the help only when it is the last
+argument and has no value. With a value, `-h` names the HNAV output file (see the table
+of outputs below).
 
 ```sh
 rtklib2 convbin --help
@@ -53,11 +54,11 @@ and `.sbs`. A file with no record is removed at the end.
 Use `-d dir` for the output folder (the folder of the input by default). Use `-c staid`
 to name the files by the RINEX name convention with that station id.
 
-RINEX versions: use `-v` with 2.10, 2.11, 2.12, 3.00, 3.01, 3.02, 3.03, 3.04 or 3.05. The
-default is 3.04. Another number is an option error. What the writer produces depends on
-the constellation and the file kind: a RINEX 2 navigation file holds GPS, GLONASS and SBAS
-records, and Galileo records from 2.12, while its QZSS, BeiDou and NavIC navigation files
-stay empty.
+RINEX versions: use `-v` with 2.10, 2.11, 2.12, 3.00, 3.01, 3.02, 3.03, 3.04 or 3.05.
+The default is 3.04. Another number is an option error. What the writer produces depends
+on the constellation and the file kind: a RINEX 2 navigation file holds GPS, GLONASS and
+SBAS records, and Galileo records from 2.12, while its QZSS, BeiDou and NavIC navigation
+files stay empty.
 
 Other useful options:
 
@@ -72,8 +73,8 @@ Other useful options:
 ## How it works: two passes
 
 Pass 1 scans the inputs and collects the values for the headers. Pass 2 writes the
-observation file, the navigation files, the SBAS message log and the time marks. For this
-reason the headers are written once, with the final values.
+observation file, the navigation files, the SBAS message log and the time marks. For
+this reason the headers are written once, with the final values.
 
 - SBAS: the program writes SBAS type 9 broadcast messages. It decodes no SBAS correction
   message.
@@ -94,9 +95,9 @@ program needs a reference time. It takes the first usable source of this list.
 4. a usable time tag file of the first input
 5. the UTC modification time of the first input file (the first one in byte order)
 
-Time tags use whole seconds. If no source is usable, the program stops with an error that
-asks for `-tr`. A copied log can have a new modification time, so a copied archive can
-need `-tr`.
+Time tags use whole seconds. If no source is usable, the program stops with an error
+that asks for `-tr`. A copied log can have a new modification time, so a copied archive
+can need `-tr`.
 
 ```sh
 rtklib2 convbin -r rtcm3 -tr 2025/01/01 00:00:00 -d out base.rtcm3
@@ -106,14 +107,14 @@ rtklib2 convbin -r rtcm3 -tr 2025/01/01 00:00:00 -d out base.rtcm3
 
 `-ro` passes options to the decoder. For UBX the only option is `-MULTICODE`. For RTCM 3
 the options are `-STA=n`, `-EPHALL`, `-GALINAV`, `-GALFNAV`, `-INVPRR` and the code
-selection options `-GLss`, `-RLss`, `-ELss`, `-JLss`, `-SLss`, `-CLss` and `-ILss`. A word
-that the decoder does not know is an option error. `-INVPRR` changes the sign of the MSM7
-rate. `-RT_INP` is refused.
+selection options `-GLss`, `-RLss`, `-ELss`, `-JLss`, `-SLss`, `-CLss` and `-ILss`. A
+word that the decoder does not know is an option error. `-INVPRR` changes the sign of
+the MSM7 rate. `-RT_INP` is refused.
 
 ## File rules
 
-- A wildcard keeps every match. Matches are sorted by bytes on every system. Entries that
-  are not regular files are skipped. A file name that is not UTF-8 is an error.
+- A wildcard keeps every match. Matches are sorted by bytes on every system. Entries
+  that are not regular files are skipped. A file name that is not UTF-8 is an error.
 - Before any data is written, the program checks that no output is the same file as an
   input or as another output. The check also sees case and Unicode aliases on file
   systems that have them. A conflict ends the run with exit code 1, and no existing file
@@ -123,8 +124,8 @@ rate. `-RT_INP` is refused.
   removes only the files and the empty folders that it made itself. A crash can leave
   such files and folders. Limits of the check: existing Windows hard links,
   cross-filesystem views and changes made by another program at the same time.
-- An output that holds no record is removed by the name of the file that was written. The
-  input is never removed.
+- An output that holds no record is removed by the name of the file that was written.
+  The input is never removed.
 - A write error stops the run with exit code 1.
 - An option error stops the run with exit code 2, before any file is read or written.
 
@@ -136,9 +137,9 @@ rtklib2 convbin -r ubx -o rover.obs -n rover.nav -s rover.sbs rover.ubx
 rtklib2 convbin -r ubx -y S -d out 'logs/*.ubx'
 ```
 
-The first line converts one log into `rover.obs`, `rover.nav` and the other files that hold
-records, with Doppler and SNR. The second names three outputs. The third converts all
-matching logs, excludes SBAS satellites and writes into the folder `out`.
+The first line converts one log into `rover.obs`, `rover.nav` and the other files that
+hold records, with Doppler and SNR. The second names three outputs. The third converts
+all matching logs, excludes SBAS satellites and writes into the folder `out`.
 
 ## Limits
 

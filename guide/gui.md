@@ -4,11 +4,11 @@ This guide is for version 0.1.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
-[limits and differences from RTKLIB-EX](differences.md).
+[limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
-`rtklib2-gui` is a desktop program for u-blox receivers. It is a program, not part of the
-library, and it is not published on crates.io. It runs on Linux, macOS and Windows. It
-needs desktop graphics and access to a serial port.
+`rtklib2-gui` is a desktop program for u-blox receivers. It is a program, not part of
+the library, and it is not published on crates.io. It runs on Linux, macOS and Windows.
+It needs desktop graphics and access to a serial port.
 
 ## Start the program
 
@@ -20,8 +20,8 @@ rtklib2-gui
 cargo run --locked -p rtklib2-gui --release
 ```
 
-The first line starts a program that is on your PATH. The second line builds and starts it
-from a source checkout.
+The first line starts a program that is on your PATH. The second line builds and starts
+it from a source checkout.
 
 ## Before you connect: what the program changes in the receiver
 
@@ -29,40 +29,50 @@ The program can change the message outputs of the receiver without a further que
 Read this section before you choose **Connect**.
 
 - The box **Turn on the GUI messages in RAM** in the left panel starts checked. When the
-  connection opens, the program requests six message outputs on USB, in the receiver RAM:
-  NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG and MON-RF. Clear this box before you
-  choose **Connect** if you do not want this change. The box cannot be changed while the
-  program is connected.
+  connection opens, the program requests six message outputs on USB, in the receiver
+  RAM: NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG and MON-RF. Clear this box
+  before you choose **Connect** if you do not want this change. The box cannot be
+  changed while the program is connected.
 - The box **Turn on raw measurements in RAM** in the left panel starts checked. When a
-  recording starts successfully, the program requests two message outputs on USB, in RAM:
-  RXM-RAWX and RXM-SFRBX. Clear this box before you choose **Record** if you do not want
-  this change.
+  recording starts successfully, the program requests two message outputs on USB, in
+  RAM: RXM-RAWX and RXM-SFRBX. Clear this box before you choose **Record** if you do not
+  want this change.
 - The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, the
-  program requests the same two raw outputs in RAM, independently of the two boxes above.
-  If you leave it on, the next connection requests them again. Keep it off if you do not
-  want this change, also when both boxes in the left panel are clear.
+  program requests the same two raw outputs in RAM, independently of the two boxes
+  above. If you leave it on, the next connection requests them again. Keep it off if you
+  do not want this change, also when both boxes in the left panel are clear.
 
-These requests can fail. Read the status bar for the outcome of each request. The program
-does not undo message settings by itself. The receiver keeps them until it restarts or
-loses power. The program writes only to the RAM layer. It does not write to the BBR layer
-or to Flash. Even when both boxes are clear and the switch is off, a connection sends a
-poll for the version message MON-VER to the receiver.
+These requests can fail. The status bar shows the outcome of each message request: sent,
+acknowledged by the receiver, rejected by the receiver, no answer within the time limit,
+or not sent with a reason. The poll for MON-VER has no status text of its own. The
+program does not undo message settings by itself. The receiver keeps them until it
+restarts or loses power. These automatic message requests write only to the RAM layer.
+They do not write to the BBR layer or to Flash.
 
-The program does not promise a passive connection.
+Even when both boxes are clear and the switch is off, a connection sends a poll for the
+version message MON-VER to the receiver. The program does not promise a passive
+connection.
+
+The view **Configuration** is different: you choose what it writes. **Write changes**
+always writes RAM. The box **also write BBR** adds the BBR layer. The box **also write
+Flash (asks first)** adds Flash, and the program asks for a confirmation before it
+writes. The view has also actions for back to defaults and for resets, and each of them
+opens a confirmation dialog.
 
 ## Connect and record
 
-1. Choose a new file name for the recording, in the field **File** under **Recording**.
-   The program refuses an existing file and leaves it unchanged.
-2. Under **Connection**, choose the receiver port and the baud rate (the baud rate matters
-   for UART adapters only), then choose **Connect**.
-3. Choose **Record** to save the bytes that the program receives. Choose
-   **Stop recording** to close the file.
+1. Under **Connection**, choose the receiver port and the baud rate (the baud rate
+   matters for UART adapters only), then choose **Connect**.
+2. After the connection is open, the field **File** and the button **Record** under
+   **Recording** can be used. Choose a new file name. The program refuses an existing
+   file and leaves it unchanged.
+3. Choose **Record** to save the bytes that the program receives. Choose **Stop
+   recording** to close the file.
 
 ## Views
 
-The views are **Fix and sky**, **Signals**, **Dashboard**, **Device**, **Configuration**,
-**Messages** and **rtklib2**.
+The views are **Fix and sky**, **Signals**, **Dashboard**, **Device**,
+**Configuration**, **Messages** and **rtklib2**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -74,15 +84,16 @@ The views are **Fix and sky**, **Signals**, **Dashboard**, **Device**, **Configu
 ## The live single point solution
 
 The view **rtklib2** keeps a bounded navigation history for each satellite. If required
-history is missing, if the storage is full and nothing can be removed safely, or if the live
-input is invalid, the calculation stops and the view shows the reason. The receiver
+history is missing, if the storage is full and nothing can be removed safely, or if the
+live input is invalid, the calculation stops and the view shows the reason. The receiver
 connection and the recording go on.
 
-To start a new calculation run, turn the switch **rtklib2 SPP** off and then on. Turning it
-on requests the raw USB outputs in RAM again. An ordinary positioning error is not a stop.
+To start a new calculation run, turn the switch **rtklib2 SPP** off and then on. Turning
+it on requests the raw USB outputs in RAM again. An ordinary positioning error is not a
+stop.
 
 ## Hardware scope
 
-The hardware tests, the receiver and the systems are named in the section Programs of the
-[README](../README.md#programs). The program makes no claim for other receivers or other
-systems.
+The hardware tests, the receiver and the systems are named in the section Programs of
+the [README](../README.md#programs). The program makes no claim for other receivers or
+other systems.
