@@ -154,8 +154,9 @@ impl OutputFile {
     /// folder of the file is made and the file is made or emptied. With `::T` the file
     /// `<name>.tag` is made and gets its header: the program name, the tick of `clock`
     /// and its time in GPS time. Without `::T` an old `<name>.tag` file is removed when
-    /// it exists. RTKLIB-EX removes it only when it can open it for reading; here it is
-    /// removed also when it cannot be read, and a folder of that name stays, where
+    /// it exists. Known difference KD-S15 of the module documentation of
+    /// [`crate::stream`]: RTKLIB-EX removes it only when it can open it for reading; here
+    /// it is removed also when it cannot be read, and a folder of that name stays, where
     /// RTKLIB-EX may remove an empty one.
     ///
     /// With `::S` the interval of the path and `swap_margin` give the swap of

@@ -46,6 +46,16 @@
 //!   that works (read from the code, not checked by a run). The bytes are the same. A
 //!   lookup at each call would ask the name server up to 100 times a second (one call
 //!   each poll time of 10 ms).
+//! - KD-TC10: a write that a signal interrupts is tried again. This holds for the writes
+//!   of [`TcpServerStream`], [`TcpClientStream`] (also under the NTRIP client and server
+//!   streams) and the NTRIP caster stream, and for `NtripClient::write_all`. RTKLIB-EX
+//!   does not try again: its readiness check or send that a signal interrupts gives -1,
+//!   and it then closes that client of a TCP server or of an NTRIP caster, or
+//!   disconnects a TCP client (its NTRIP client and server too). A client of
+//!   [`TcpServerStream`] whose socket takes 0 bytes of a block gets `WriteZero` and is
+//!   closed; the other clients go on. RTKLIB-EX keeps a client of a TCP server whose
+//!   send gives 0 bytes. `TcpClientStream` keeps the connection after 0 bytes, as
+//!   RTKLIB-EX does.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};

@@ -8,7 +8,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (8); Solution and text formats (8); RINEX
-(14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (56); NTRIP (20);
+(14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (58); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
 ## Reference and what "match" means
@@ -1543,6 +1543,20 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A replay ends when its time tag file ends. A C library that does not keep the
   end-of-file indicator would read added data (not checked by a run of C).
 
+### KD-S15
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::stream` (file `crates/rtklib2-stream/src/stream.rs`).
+- C place: `src/stream.c`: function `openfile_`, lines 669-673; callers `openfile`, line
+  736, and `swapfile`, line 774.
+- C does: When an output file has no time tag (no `::T`), C opens `<name>.tag` for
+  reading and, if that works, removes it. A file that C cannot open for reading stays.
+  An empty folder of that name opens for reading and is removed (read, not run).
+- rtklib2 does: Removes an old `<name>.tag` file also when it cannot be read. A folder of
+  that name stays. This holds at the open and at each swap of the output file.
+- Effect: An old tag file that C cannot read is removed here and stays in C. An empty
+  folder of that name is removed in C and stays here. Not measured.
+
 ### KD-TC1
 
 - Kind: design choice.
@@ -1629,6 +1643,26 @@ Each row below is complete on its own, with the C place at the reference commit.
   works (read from the code, not checked by a run).
 - Effect: The bytes are the same. A lookup at each poll would ask the name server up to
   100 times a second.
+
+### KD-TC10
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::tcp` (file `crates/rtklib2-stream/src/tcp.rs`).
+- C place: `src/stream.c`: function `send_nb`, lines 1126-1147; function `writetcpsvr`,
+  lines 1365-1390; function `writetcpcli`, lines 1540-1558; function `writentrip`,
+  lines 1840-1847; function `writentripc`, lines 2078-2103.
+- C does: A readiness check or a send that a signal interrupts gives -1 and C does not
+  try again. C then closes that client of a TCP server or of an NTRIP caster, or
+  disconnects a TCP client (also the NTRIP client and server, which write through the
+  TCP client). A send that gives 0 bytes keeps the client of a TCP server and the TCP
+  client; the NTRIP caster closes a client whose send takes fewer bytes than the block.
+- rtklib2 does: A write that a signal interrupts is tried again, in `TcpServerStream`,
+  `TcpClientStream` (also under the NTRIP client and server streams), the NTRIP caster
+  stream and `NtripClient::write_all`. A client of `TcpServerStream` whose socket takes
+  0 bytes of a block gets `WriteZero` and is closed; the other clients go on.
+  `TcpClientStream` keeps the connection after 0 bytes, as C.
+- Effect: No change of data on a working connection. A signal during a write does not
+  drop a client here. Not measured.
 
 ### KD-UDP1
 

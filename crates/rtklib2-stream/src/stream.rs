@@ -110,6 +110,11 @@
 //!   7.21.8.1) a read with the indicator set gives no byte, and only the seek of the
 //!   data file clears it for that file (7.21.9.2). Not checked by a run of C: a C
 //!   library that does not keep the indicator reads the added records and bytes.
+//! - KD-S15: an output file that has no time tag (no `::T`) removes an old
+//!   `<name>.tag` file. RTKLIB-EX removes it only when it can open it for reading, so a
+//!   file that it cannot read stays, and an empty folder of that name is removed (read,
+//!   not run). The port removes the file also when it cannot be read, and a folder of
+//!   that name stays.
 //!
 
 use std::io;
