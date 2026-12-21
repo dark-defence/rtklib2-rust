@@ -250,10 +250,10 @@ jobs:
 
   # Why: coverage-guided fuzzing of the decoders that read bytes from outside
   # (crate rtklib2-fuzz). Runs only by hand, on any branch:
-  # gh workflow run CI --ref <branch> -f fuzz_seconds=<n> (1 to 2400). A panic, an input
-  # over 5 s or over 2048 MB fails the job; the input and its smaller forms
-  # (when it can shrink) are in the artifact fuzz-<target>. Corpus of each
-  # target: Actions cache, not Git.
+  # gh workflow run CI --ref <branch> -f fuzz_seconds=<n> (1 to 2400). A panic,
+  # an input over 5 s or over 2048 MB fails the job; the input and its smaller
+  # forms (when it can shrink) are in the artifact fuzz-<target>. Corpus of
+  # each target: Actions cache, not Git.
   fuzz:
     name: fuzz (${{ matrix.target }})
     if: github.event_name == 'workflow_dispatch' && inputs.fuzz_seconds != '0'
@@ -273,9 +273,9 @@ jobs:
           - { target: ubx_messages, seeds: "" }
           - { target: ubx_stream, seeds: "testdata/raw/*" }
     env:
-      # Why: the value given by hand. GitHub turns an empty
-      # value into the default 0 (usual checks, no fuzz job); a wrong value
-      # fails the step "Check the run length".
+      # Why: the value given by hand. GitHub turns an empty value into the
+      # default 0 (usual checks, no fuzz job); a wrong value fails the step
+      # "Check the run length".
       FUZZ_SECONDS: ${{ inputs.fuzz_seconds }}
       NIGHTLY: nightly-2026-12-01
       CORPUS: crates/rtklib2-fuzz/corpus/${{ matrix.target }}
