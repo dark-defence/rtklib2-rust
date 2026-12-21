@@ -1127,8 +1127,7 @@ pub fn assert_events(
 /// text, up to rounding). The position is the geodetic position of the line. The covariance
 /// is built from the ENU values: the squares of `sde`, `sdn` and `sdu` on the diagonal, and
 /// `s * |s|` of the signed roots of the other three (the print rule of C for the signed
-/// roots). `ratio` is `None`; the line must have 0.0.
-/// Panics on a Q other than 1, 2, 4 and 5.
+/// roots). `ratio` is `None`; the line must have 0.0. Panics on a Q other than 1, 2, 4 and 5.
 pub fn solution_from_pos_line(line: &PosLine) -> Solution {
     let signed_square = |s: f64| s * s.abs();
     let (east, north, up) = (0, 1, 2); // the rows of the ENU matrix
