@@ -142,8 +142,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rtkcmn.c`: function `ecef2pos`, lines 2126-2131.
 - C does: The loop of the geodetic conversion has no limit on the number of rounds.
 - rtklib2 does: Stops after 100 rounds.
-- Effect: The result can differ only for points nearer than about 52 km to the centre of
-  the Earth, where no receiver is.
+- Effect: The result can differ only for a point very near the centre of the Earth,
+  where no receiver is.
 
 ## Navigation data
 
@@ -195,6 +195,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_formats::navmsg::glonass` (file
   `crates/rtklib2-formats/src/navmsg/glonass.rs`).
 - C place: `src/rcvraw.c`: function `decode_glostr_eph`, lines 961-970.
+- C place: `src/rtkcmn.c`: function `time2gpst`, lines 1690-1691.
 - C does: A time before 1980 is cut toward zero in the week computation.
 - rtklib2 does: Follows the floor division of `Time::to_gps_week`.
 - Effect: Only a time before 1980 differs.
@@ -208,11 +209,12 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: C sorts the records of all satellites in one list and compares each record
   only with the last record that it kept. Two duplicates with another kept record
   between them both stay.
-- rtklib2 does: Removes the later duplicate by one key rule for each kind of record, so
-  the list does not depend on the order of `Navigation::insert` and `Navigation::merge`.
+- rtklib2 does: Removes the duplicate that comes second by one key rule for each kind of
+  record, so the list does not depend on the order of `Navigation::insert` and
+  `Navigation::merge`.
 - Effect: On the mixed RINEX 3.04 navigation file of one day that is stored with the
   tests, C keeps 3010 Kepler records and rtklib2 keeps 3002. The 8 removed records are
-  later twins of Galileo I/NAV pairs and do not change the satellite state.
+  second twins of Galileo I/NAV pairs and do not change the satellite state.
 
 ## Positioning
 
@@ -222,8 +224,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkcmn.c`: function `filter_`, lines 1459-1478.
 - C place: `src/rtklib.h`: constant `MAXERRMSG`, line 290.
-- C does: The inverse of the measurement update (`matinv`) goes on when a value is not
-  finite. Error texts are cut at `MAXERRMSG`.
+- C does: The inverse of the measurement update (`matinv`) is used as it is: C has no
+  test for a value that is not finite in it. Error texts are cut at `MAXERRMSG`.
 - rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse.
   Events have no length limit.
 - Effect: The epoch gives an error and the state stays.
@@ -232,8 +234,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_core::spp` (file `crates/rtklib2-core/src/spp.rs`).
-- C place: `src/pntpos.c`: function `estvel`, lines 608-630; function `estpos`, lines
-  450, 478, 531.
+- C place: `src/pntpos.c`: function `estvel`, lines 608-630; function `estpos`, line
+  450; function `raim_fde`, lines 478 and 531.
 - C does: With fewer than 4 rows, a failed least squares or no convergence, C has no
   velocity result, but it prints a velocity 0 and the deviations `qv` that it still
   holds: those of the last epoch with a velocity, or 0 after a kept RAIM trial.
@@ -363,7 +365,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
 - C place: `src/geoid.c`: function `geoidh`, line 240.
-- C place: `src/solution.c`: function `outnmea_gga`, line 1350.
+- C place: `src/solution.c`: function `outnmea_gga`, lines 1368 and 1375.
 - C does: C takes the geoid separation of the GGA sentence from its geoid model.
 - rtklib2 does: Has no geoid model: the caller gives the separation in
   `GgaFix::geoid_separation`, and `None` means 0. The altitude is `height - separation`,
@@ -375,7 +377,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
-- C place: `src/solution.c`: function `outnmea_gga`, line 1350.
+- C place: `src/solution.c`: function `outnmea_gga`, line 1364.
 - C does: The writer converts GPS time to UTC.
 - rtklib2 does: The caller gives UTC as `CalendarFields` in `GgaFix::utc`.
 - Effect: Use `Time::gps_to_utc` and `Time::to_calendar` of `rtklib2-core` first.
@@ -394,7 +396,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
-- C place: `src/solution.c`: function `outnmea_gga`, line 1350.
+- C place: `src/solution.c`: function `outnmea_gga`, lines 1350 and 1375.
 - C does: C has a fixed HDOP of 1.0 and prints 0 for the age of a single solution.
 - rtklib2 does: With `hdop: None` it prints 1.0 and with `age: None` it prints 0.0. A
   value in the field prints that value.
@@ -418,7 +420,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::header_text` (file
   `crates/rtklib2-formats/src/rinex/header_text.rs`).
-- C place: `src/rinex.c`: function `outrnxobsh`, lines 2280-2290.
+- C place: `src/rinex.c`: function `outrnxobsh`, lines 2301-2319.
 - C does: A text field of a RINEX header (`%-20.20s`) is cut and padded by bytes.
 - rtklib2 does: Counts characters.
 - Effect: Equal to C for ASCII. A text with a non-ASCII character is cut at another
@@ -448,7 +450,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::obs` (file
   `crates/rtklib2-formats/src/rinex/obs.rs`).
-- C place: `src/postpos.c`: function `inputobs`, line 257.
+- C place: `src/postpos.c`: function `inputobs`, lines 280 and 327.
 - C place: `src/rtklib.h`: constant `DTTOL`, line 260.
 - C does: C `inputobs` groups the records that `sortobs` sorted and merges records that
   are less than `DTTOL` (0.025 s) apart into one epoch.
@@ -500,7 +502,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_formats::rinex::write_obs` (file
   `crates/rtklib2-formats/src/rinex/write_obs.rs`).
-- C place: `src/rinex.c`: function `outrnxobsh`, lines 2280-2290.
+- C place: `src/rinex.c`: function `outrnxobsh`, lines 2299-2300.
 - C does: The observation writer writes any version number.
 - rtklib2 does: A version outside 2.10 to 2.12 and 3.00 to 3.05 gives
   `Error::UnsupportedVersion`.
@@ -601,10 +603,12 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_formats::rtcm3::decoder` (file
   `crates/rtklib2-formats/src/rtcm3/decoder.rs`).
 - C place: `src/rtcm3.c`: function `adjweek`, line 204; function `adjday_glot`, line
-  225; function `decode_type1020`, line 941; function `decode_type1045`, line 1308;
-  function `decode_type1046`, line 1387.
+  225; function `decode_type1019`, line 867; function `decode_type1020`, line 941;
+  function `decode_type1041`, line 1209; function `decode_type1042`, line 1516; function
+  `decode_type1044`, line 1282; function `decode_type1045`, line 1360; function
+  `decode_type1046`, line 1441.
 - C does: A message that needs the time (observations 1001 to 1004 and 1009 to 1012, MSM
-  messages, ephemerides 1019, 1020, 1042, 1044, 1045, 1046) takes the clock of the
+  messages, ephemerides 1019, 1020, 1041, 1042, 1044, 1045, 1046) takes the clock of the
   computer when the decoder has no time.
 - rtklib2 does: Gives `Error::Rtcm3` when `Rtcm3Decoder::time` is `None`.
   `Rtcm3Converter` supplies GPST at the first time use. Messages 1045 with
@@ -686,6 +690,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_formats::rtcm3::eph` (file
   `crates/rtklib2-formats/src/rtcm3/eph.rs`).
 - C place: `src/rtcm.c`: function `init_rtcm`, lines 128-129.
+- C place: `src/rtcm3.c`: function `decode_type1020`, lines 954-955.
 - C does: C starts each GLONASS slot with `toe` 0 (1970-01-01 00:00:00) and health 0, so
   it drops a first record with health 0 whose `toe` is less than 1 s from that time.
 - rtklib2 does: The table starts empty, so the first 1020 record of a slot is always
@@ -775,8 +780,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   its stream at each file open, as C does, so there no message waits when the scan pass
   gives a time. The TRK frames are not read, so the next message keeps the last time.
 - Effect: GLONASS `tof`, the UTC week and the SBAS week and time of week can differ from
-  C in a live session and after a TRK frame, by 1 s for the SBAS time. The time of C
-  comes from the stream of the converter.
+  C in a live session and after a TRK frame. The time of C comes from the stream of the
+  converter.
 
 ### KD-UD2
 
@@ -1352,7 +1357,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::udp` (file `crates/rtklib2-stream/src/udp.rs`).
 - C place: `src/stream.c`: function `genudp`, lines 2149-2189; function `writeudpcli`,
-  lines 2279-2285.
+  lines 2279-2286.
 - C does: C `sendto` can wait without limit.
 - rtklib2 does: An output waits at most one stream-timeout budget per whole packet (10 s
   for `None` or 0). Expiry returns 0 with the message `write timeout` and no `Error`
@@ -1943,7 +1948,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 ### KD-CB2
 
 - Kind: design choice.
-- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `app/consapp/convbin/convbin.c`: function `cmdopts`, line 596; function
   `main`, line 692.
 - C does: `--version` prints `convbin RTKLIB EX 2.5.1`. The header line `PGM / RUN BY /
@@ -1956,7 +1961,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 ### KD-CB3
 
 - Kind: design choice.
-- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `src/convrnx.c`: function `scan_file`, lines 817-824; function `convrnx_s`,
   lines 1407, 1415.
 - C does: C prints `scanning:` lines and status lines while it reads the inputs. The
@@ -1971,7 +1976,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 ### KD-CL1
 
 - Kind: design choice.
-- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
+- Defined in: program `rtklib2 str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
 - C place: `app/consapp/str2str/str2str.c`: function `printhelp`, line 140; function
   `decodepath`, lines 200-202; function `main`, lines 313, 319, 320, 373, 382-395.
 - C place: `src/rtklib.h`: constant `STRFMT_RTCM2`, line 485.
@@ -1993,7 +1998,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 ### KD-CL2
 
 - Kind: design choice.
-- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
+- Defined in: program `rtklib2 str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
 - C place: `app/consapp/str2str/str2str.c`: help text array `help`, lines 48-133;
   function `main`, line 370.
 - C does: `--version` prints `str2str RTKLIB EX 2.5.1`. The help line of the file path
@@ -2006,7 +2011,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 ### KD-CL3
 
 - Kind: design choice.
-- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
+- Defined in: program `rtklib2 str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
 - C place: `app/consapp/str2str/str2str.c`: function `readcmd`, lines 208-213; function
   `main`, lines 411-413, 437, 450, 452-456.
 - C place: `src/rtkcmn.c`: function `sleepms`, lines 2072, 2078.

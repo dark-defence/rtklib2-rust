@@ -256,8 +256,9 @@ and stream server (7); NTRIP (7); Programs (6).
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
 - C place: `src/rtkpos.c`: function `udbias`, lines 862, 920; function `ddres`, lines
   1370-1371.
-- C does: With the ionosphere-free combination the bias state is in metres, but C uses
-  the options `bias_std` and `bias_noise` as metres.
+- C does: With the ionosphere-free combination the bias state is in metres, and C takes
+  the values of the options `bias_std` and `bias_noise` as metres, with no conversion
+  from cycles.
 - rtklib2 does: The two options are in cycles in every mode. With the combination they
   are multiplied by the length of one cycle of the combination of the satellite (0.614 m
   for GPS L1/L2).
@@ -390,7 +391,7 @@ and stream server (7); NTRIP (7); Programs (6).
 
 ### K8
 
-- Kind: output that breaks the cited standard or the rule of the format.
+- Kind: output that breaks the cited standard or the format rule.
 - Defined in: `rtklib2_formats::rinex::obs` (file
   `crates/rtklib2-formats/src/rinex/obs.rs`).
 - C place: `src/rinex.c`: function `set_index`, line 1001; function `readrnxobsb`, lines
@@ -564,8 +565,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-RM1
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_formats::rtcm3::msm` (file
-  `crates/rtklib2-formats/src/rtcm3/msm.rs`).
+- Defined in: `rtklib2_formats::rtcm3` (file `crates/rtklib2-formats/src/rtcm3/msm.rs`).
 - C place: `src/rtcm3.c`: function `save_msm_obs`, lines 2222, 2237-2238, 2244-2245.
 - C does: A GLONASS satellite id above 32 reads (and with extended information of 13 or
   less writes) outside the channel table `glo_fcn`.
@@ -937,7 +937,7 @@ and stream server (7); NTRIP (7); Programs (6).
 
 ### KD-N5
 
-- Kind: output that breaks the cited standard or the rule of the format.
+- Kind: output that breaks the cited standard or the format rule.
 - Defined in: `rtklib2_formats::ntrip` (file `crates/rtklib2-formats/src/ntrip.rs`).
 - C place: `src/stream.c`: function `reqntrip_s`, lines 1598-1600; function
   `reqntrip_c`, lines 1617-1618; function `openntrip`, line 1796.
@@ -1004,7 +1004,7 @@ and stream server (7); NTRIP (7); Programs (6).
 
 ### KD-CAS5
 
-- Kind: output that breaks the cited standard or the rule of the format.
+- Kind: output that breaks the cited standard or the format rule.
 - Defined in: `rtklib2_stream::ntrip` (file `crates/rtklib2-stream/src/ntrip.rs`).
 - C place: `src/stream.c`: function `send_srctbl`, lines 1938-1946.
 - C does: C interpolates the mountpoint and the table text into a reply, so a CR, an LF
@@ -1018,7 +1018,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-CB1
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `app/consapp/convbin/convbin.c`: function `printhelp`, lines 178-183;
   function `setglofcn`, lines 347-348; function `cmdopts`, lines 472-523, 562, 565-572,
   581, 599, 601.
@@ -1042,7 +1042,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-CL4
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_cli::str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
+- Defined in: program `rtklib2 str2str` (file `crates/rtklib2-cli/src/str2str.rs`).
 - C place: `src/rtkcmn.c`: function `sleepms`, line 2072.
 - C place: `app/consapp/str2str/str2str.c`: function `main`, line 293.
 - C place: `src/streamsvr.c`: function `strsvrstat`, lines 777-781.
@@ -1058,7 +1058,7 @@ and stream server (7); NTRIP (7); Programs (6).
 ### KD-CB7
 
 - Kind: undefined behaviour, crash or hang.
-- Defined in: `rtklib2_cli::convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
+- Defined in: program `rtklib2 convbin` (file `crates/rtklib2-cli/src/convbin/mod.rs`).
 - C place: `app/consapp/convbin/convbin.c`: function `get_filetime`, lines 388, 407-418;
   function `cmdopts`, lines 614-618.
 - C does: The reference time of an RTCM input is taken from the first expanded file. C

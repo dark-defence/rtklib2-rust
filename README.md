@@ -151,8 +151,8 @@ program `rtklib2-gui`.
 
 What it does:
 
-- Reads RINEX 2 and 3 files, and writes RINEX 2 and 3 from UBX and RTCM 3 logs
-  (with `rtklib2 convbin`).
+- Reads RINEX 2 and 3 files, and writes RINEX 2 and 3 from UBX and RTCM 3 logs (with
+  `rtklib2 convbin`).
 - Computes single point positions and forward float RTK positions with a fixed base.
 - Decodes UBX and RTCM 3, and encodes RTCM 3.
 - Relays and converts streams: serial, files, TCP, UDP and NTRIP (`rtklib2 str2str`).
@@ -219,8 +219,8 @@ Run `cargo run --locked -p rtklib2-cli --release -- str2str -h` for options and 
 
 `rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
 Run `cargo run --locked -p rtklib2-cli --release -- convbin --help` for options. The
-[user guide][guide-library] has one page for each command, for the library and for
-the GUI program.
+[user guide][guide-library] has one page for each command, for the library and for the
+GUI program.
 
 `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
 signals, the sky, a dashboard, the device and the messages. It records the bytes
