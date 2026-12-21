@@ -705,10 +705,10 @@ fn replay_log() -> PathBuf {
 }
 
 // A replay sets the clock to the start time of the header of its time tag file,
-// 2008/05/26 05:59:24.599 GPST, and RTKLIB-EX names an output file by that clock at its
-// open (run f2 of section 21 opens `swap_055924.ubx`). The status line shows the same
-// clock (run f2 shows "2008/05/26 05:59:25" at the start). Its time of day depends on
-// whether the first read came before it, so only the date is checked.
+// 2008/05/26 05:59:24.599 GPST, and RTKLIB-EX names an output file by that clock at
+// its open (run f2 of section 21 opens `swap_055924.ubx`). The status line shows the
+// same clock (run f2 shows "2008/05/26 05:59:25" at the start). Its time of day
+// depends on whether the first read came before it, so only the date is checked.
 #[test]
 fn replay_with_time_tag_to_keyword_file() {
     let dir = TempDir::new("replay");

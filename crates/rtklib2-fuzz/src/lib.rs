@@ -97,13 +97,12 @@ pub const CONTROL_MARK: [u8; 2] = *b"FZ";
 ///
 /// * byte 0: chunk size of `rtcm3_stream` and `ubx_stream`: the value modulo
 ///   64, plus 1;
-/// * byte 1: flags, bit 0 the lowest. RTCM 3 targets (the options of RTKLIB-EX): bit 0
-///   `-EPHALL`, bit 1 `-GALINAV`, bit 2 `-GALFNAV`, bit 3 `-INVPRR`, bit 4
-///   `-STA=` with bytes 2 and 3, bit 5 no start time, bit 6 one chosen code
-///   from bytes 4 to 6. `convbin`: bit 0
-///   RINEX 2.11 (else 3.04), bit 1 receiver option `-MULTICODE`, bit 2 sorted
-///   satellites, bit 3 ionosphere in the navigation header, bit 4 half-cycle
-///   correction (`-halfc`);
+/// * byte 1: flags, bit 0 the lowest. RTCM 3 targets (the options of RTKLIB-EX):
+///   bit 0 `-EPHALL`, bit 1 `-GALINAV`, bit 2 `-GALFNAV`, bit 3 `-INVPRR`, bit 4
+///   `-STA=` with bytes 2 and 3, bit 5 no start time, bit 6 one chosen code from
+///   bytes 4 to 6. `convbin`: bit 0 RINEX 2.11 (else 3.04), bit 1 receiver
+///   option `-MULTICODE`, bit 2 sorted satellites, bit 3 ionosphere in the
+///   navigation header, bit 4 half-cycle correction (`-halfc`);
 /// * bytes 2 and 3: the station id of `-STA=`, little endian;
 /// * byte 4: the system of the chosen code, the value modulo 7: GPS, GLONASS,
 ///   Galileo, QZSS, SBAS, BeiDou, NavIC;
@@ -410,11 +409,12 @@ pub fn convbin(data: &[u8]) -> usize {
 }
 
 /// Request and answer parsing of the NTRIP caster and client. The input is a
-/// request or an answer. After its first 0 byte, where the caster text ends as in
-/// RTKLIB-EX, come the mountpoint, the user and the password of the caster, each ended by
-/// a 0 byte or by the end of the input; a missing one is empty. The source table
-/// parsers get the body as lossy UTF-8 text, as the client gives it. Gives 1 for
-/// an accepted request, plus the number of source table rows.
+/// request or an answer. After its first 0 byte, where the caster text ends as
+/// in RTKLIB-EX, come the mountpoint, the user and the password of the caster,
+/// each ended by a 0 byte or by the end of the input; a missing one is empty.
+/// The source table parsers get the body as lossy UTF-8 text, as the client
+/// gives it. Gives 1 for an accepted request, plus the number of source table
+/// rows.
 pub fn ntrip(data: &[u8]) -> usize {
     let mut login = data
         .split(|byte| *byte == 0)

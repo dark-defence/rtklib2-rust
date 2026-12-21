@@ -103,8 +103,8 @@ fn ubx_rows_are_the_types_of_the_library() {
 fn each_target_reaches_its_decoder() {
     let station = testdata("rtcm/str2str_station_a.rtcm3");
     let ubx = testdata("raw/ubx_20080526.ubx");
-    // A caster with no password accepts a request for its mountpoint. The request is the
-    // one of the `str2str` program of RTKLIB-EX.
+    // A caster with no password accepts a request for its mountpoint. The
+    // request is the one of the `str2str` program of RTKLIB-EX.
     let mut request = testdata("reference/str2str_ntrip_request_a.txt");
     request.push(0);
     request.extend(MOUNTPOINT_A);

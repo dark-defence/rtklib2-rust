@@ -67,10 +67,9 @@
 //!   it.
 //! - KD-CB6: an output with no record is removed by the name of the file that was
 //!   written, after keywords and the `_`; input is never removed. RTKLIB-EX removes
-//!   the name text before keywords: it leaves empty
-//!   files whose names have keywords (with `-c` and version 2: GLONASS, QZSS,
-//!   Galileo, BeiDou and NavIC files), and removes input when an empty output took
-//!   input name with `_`.
+//!   the name text before keywords: it leaves empty files whose names have keywords
+//!   (with `-c` and version 2: GLONASS, QZSS, Galileo, BeiDou and NavIC files), and
+//!   removes input when an empty output took input name with `_`.
 //! - KD-CB7: RTCM reference time uses `-tr`, `-ts`, `-te`, usable tag, then UTC
 //!   modification time of first byte-sorted expanded input, on every platform.
 //!   Zero tag time falls through; RTKLIB-EX accepts it and may use CPU time.
@@ -146,8 +145,8 @@ const MIN_SPAN_S: f64 = 0.9;
 /// Characters of the start time that the end time leaves out: `yyyy/`.
 const YEAR_TEXT_LEN: usize = 5;
 
-/// Writes a message: the text, then a CR, or a LF when the text is empty. A failed write
-/// is no error of the program.
+/// Writes a message: the text, then a CR, or a LF when the text is empty. A failed
+/// write is no error of the program.
 fn show(text: &str) {
     let end = if text.is_empty() { "\n" } else { "\r" };
     let _ = write!(std::io::stderr(), "{text}{end}");
@@ -268,9 +267,9 @@ fn counts_by_output(counts: &WriteCounts, open: &[bool]) -> [usize; OUTPUT_COUNT
     result
 }
 
-/// The status line: the first and the
-/// last time of the observations when there are some, `: `, then each count above 0
-/// with its letter. RTKLIB-EX writes a blank after each count except the last letter, `T`.
+/// The status line: the first and the last time of the observations when there are
+/// some, `: `, then each count above 0 with its letter. RTKLIB-EX writes a blank
+/// after each count except the last letter, `T`.
 fn status_line(
     span: Option<(Time, Time)>,
     counts: &[usize; OUTPUT_COUNT],
@@ -543,7 +542,8 @@ mod tests {
     }
 
     /// Status lines of the public runs of C (section 19 of
-    /// `testdata/reference/commands.txt` without the last blank, which RTKLIB-EX prints).
+    /// `testdata/reference/commands.txt` without the last blank, which RTKLIB-EX
+    /// prints).
     #[test]
     fn status_line_is_that_of_c() {
         let first = time([2008.0, 5.0, 26.0, 5.0, 59.0, 25.0]);

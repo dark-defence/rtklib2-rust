@@ -74,8 +74,8 @@ pub(super) fn output_names(
     })
 }
 
-/// Adds `_` only when output and input texts are equal. File identity is checked by the
-/// caller afterward.
+/// Adds `_` only when output and input texts are equal. File identity is checked
+/// by the caller afterward.
 pub(super) fn with_suffix(name: &str, input_path: &str) -> String {
     if name == input_path {
         format!("{name}_")
@@ -98,8 +98,8 @@ pub(super) fn expand(path: &str) -> Result<Vec<String>, ExpandError> {
     let Ok(entries) = std::fs::read_dir(if folder.is_empty() { "." } else { folder }) else {
         return Ok(Vec::new());
     };
-    // RTKLIB-EX adds anchors before splitting at `*`, so the first and last tokens also
-    // match the start and end of the name.
+    // RTKLIB-EX adds anchors before splitting at `*`, so the first and last tokens
+    // also match the start and end of the name.
     let pattern = format!("^{}$", pattern.to_ascii_lowercase());
     let tokens: Vec<_> = pattern
         .split('*')
@@ -142,7 +142,8 @@ fn path_text(folder: &str, name: &std::ffi::OsStr) -> Result<String, ExpandError
 mod tests {
     use super::*;
 
-    /// The comparison is by text, before file identity. Source: RTKLIB-EX source, read.
+    /// The comparison is by text, before file identity. Source: RTKLIB-EX source,
+    /// read.
     #[test]
     fn suffix_when_texts_are_equal() {
         assert_eq!(with_suffix("log.ubx", "log.ubx"), "log.ubx_");
@@ -262,10 +263,11 @@ mod tests {
         assert!(names[3..].iter().all(String::is_empty));
     }
 
-    /// Expected names by hand from the file list rule of RTKLIB-EX (source, read); regular
-    /// files only. Known difference KD-CB4 of the module documentation of
-    /// `convbin/mod.rs`: the directory `e.ubx` is left out and the 1025 files at the end
-    /// are all listed; RTKLIB-EX keeps directory entries and drops matches above 1024.
+    /// Expected names by hand from the file list rule of RTKLIB-EX (source, read);
+    /// regular files only. Known difference KD-CB4 of the module documentation of
+    /// `convbin/mod.rs`: the directory `e.ubx` is left out and the 1025 files at
+    /// the end are all listed; RTKLIB-EX keeps directory entries and drops matches
+    /// above 1024.
     #[test]
     fn expand_matches_as_c() {
         let dir = temp_dir::TempDir::new("expand");

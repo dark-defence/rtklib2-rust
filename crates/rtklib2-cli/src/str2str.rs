@@ -5,17 +5,17 @@
 //!
 //! - KD-CL1: an option error stops with exit code 2 and a message: arguments that
 //!   are not UTF-8 text, unknown options (including arguments without initial `-`),
-//!   missing values, invalid scalar numbers, bad stream paths, unsupported options of
-//!   RTKLIB-EX or output formats, invalid conversion settings, or configuration
+//!   missing values, invalid scalar numbers, bad stream paths, unsupported options
+//!   of RTKLIB-EX or output formats, invalid conversion settings, or configuration
 //!   errors: fifth `-out`, `-b` naming no output, invalid `-log`, or a command file
-//!   naming an absent output. RTKLIB-EX takes argument bytes as given, prints help and
-//!   exits 0 on an unknown option, an option with no value and a fifth `-out`,
-//!   ignores an argument that does not start with `-`, exits 1 on a stream path with an
-//!   unknown scheme and leaves the other parts of a path to the open of the stream,
-//!   converts to RTCM 3 or exits 1 on an unsupported output format, but relays
-//!   `#rtcm2` without conversion (its format number is 0, so the conversion check
-//!   skips it), reads a whole number as its leading digits (0 when there are none),
-//!   and ignores a bad `-b` and log for a file stream.
+//!   naming an absent output. RTKLIB-EX takes argument bytes as given, prints help
+//!   and exits 0 on an unknown option, an option with no value and a fifth `-out`,
+//!   ignores an argument that does not start with `-`, exits 1 on a stream path with
+//!   an unknown scheme and leaves the other parts of a path to the open of the
+//!   stream, converts to RTCM 3 or exits 1 on an unsupported output format, but
+//!   relays `#rtcm2` without conversion (its format number is 0, so the conversion
+//!   check skips it), reads a whole number as its leading digits (0 when there are
+//!   none), and ignores a bad `-b` and log for a file stream.
 //!
 //!   Active GGA configuration checks have KD-NR1 of `rtklib2_stream::server`.
 //!   Conversion validates UBX/RTCM 3 input, RTCM 3 output and settings before opens
@@ -183,8 +183,8 @@ fn path_error(name: &str, error: Error) -> OptionError {
 }
 
 /// The log of the next stream from the pending log text: none for an empty text,
-/// else a file path (RTKLIB-EX passes the text to a file stream). The `#` and `file://`
-/// of a text stay in the file name.
+/// else a file path (RTKLIB-EX passes the text to a file stream). The `#` and
+/// `file://` of a text stay in the file name.
 fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
     let text = std::mem::take(pending);
     if text.is_empty() {
@@ -445,9 +445,9 @@ fn as_c_int(count: u64) -> i32 {
     count as u32 as i32
 }
 
-/// One status line as RTKLIB-EX prints it: the time, the states in square brackets, the
-/// byte count right-aligned in 10 characters and `B`, the rate right-aligned in 7
-/// characters and `bps`, then the message. `time` is in GPS time. `states` are the
+/// One status line as RTKLIB-EX prints it: the time, the states in square brackets,
+/// the byte count right-aligned in 10 characters and `B`, the rate right-aligned in
+/// 7 characters and `bps`, then the message. `time` is in GPS time. `states` are the
 /// states of the input and the outputs; a slot with no stream shows `-`. `bytes` and
 /// `rate_bps` are those of the input.
 pub(crate) fn status_line(
@@ -874,7 +874,8 @@ mod tests {
     #[test]
     fn options_not_supported_yet() {
         // Options of `str2str` of RTKLIB-EX that this program does not have: known
-        // difference KD-CL1 of the module documentation of `str2str.rs`, an error here.
+        // difference KD-CL1 of the module documentation of `str2str.rs`, an error
+        // here.
         let names = ["-l", "-t", "-fl", "--daemon", "--deamon"];
         for name in names {
             assert_eq!(
@@ -1311,9 +1312,9 @@ mod tests {
 
     #[test]
     fn help_names_the_file_options() {
-        // Known difference KD-CL2 of the module documentation of `str2str.rs`: the line
-        // of the file path says `::xspeed` where RTKLIB-EX says `::xseppd`; the other
-        // lines are the help text of RTKLIB-EX.
+        // Known difference KD-CL2 of the module documentation of `str2str.rs`: the
+        // line of the file path says `::xspeed` where RTKLIB-EX says `::xseppd`; the
+        // other lines are the help text of RTKLIB-EX.
         let file = "\n    file         : [file://]path[::T][::+start][::xspeed][::S=swap]\n";
         assert!(HELP_TEXT.contains(file));
         assert!(HELP_TEXT.contains("\n -f  sec           file swap margin (s) [30]\n"));

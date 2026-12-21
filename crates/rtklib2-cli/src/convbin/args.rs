@@ -211,9 +211,9 @@ pub(crate) fn real(name: &str, text: &str) -> Result<f64, OptionError> {
     }
 }
 
-/// The integer at the start of `text`: blanks, a sign and digits; the rest of the text is
-/// ignored. A number that does not fit an `i32` has no defined result in RTKLIB-EX and
-/// is not a number here.
+/// The integer at the start of `text`: blanks, a sign and digits; the rest of the
+/// text is ignored. A number that does not fit an `i32` has no defined result in
+/// RTKLIB-EX and is not a number here.
 fn c_int(text: &str) -> Option<i32> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
     let (sign, rest) = match text.as_bytes().first()? {
@@ -229,9 +229,8 @@ fn c_int(text: &str) -> Option<i32> {
 }
 
 /// The GLONASS channels of the text of `--glofcn`, as slot and channel: the entries
-/// split at `,`, the first entry is slot 1. An empty
-/// entry is skipped; an entry that is no number or is out of range gives a line in
-/// `warnings` and is skipped.
+/// split at `,`, the first entry is slot 1. An empty entry is skipped; an entry
+/// that is no number or is out of range gives a line in `warnings` and is skipped.
 pub(crate) fn glonass_channels(text: &str, warnings: &mut Vec<String>) -> Vec<(u8, i32)> {
     let mut channels = Vec::new();
     for (index, entry) in text.split(',').take(GLONASS_SLOTS).enumerate() {
@@ -273,8 +272,8 @@ fn fill_numbers(
     Ok(())
 }
 
-/// The two values of the option at `args[*index]` (`-ts`, `-te`; two more arguments are
-/// needed); moves `index` to the second value.
+/// The two values of the option at `args[*index]` (`-ts`, `-te`; two more arguments
+/// are needed); moves `index` to the second value.
 fn two_values<'a>(
     args: &'a [String],
     index: &mut usize,
@@ -349,8 +348,8 @@ pub(crate) fn format_of_name(name: &str) -> Result<Format, FormatError> {
     }
 }
 
-/// The extensions of the formats of RTKLIB-EX that this program does not have, with the
-/// format name, in the order of RTKLIB-EX.
+/// The extensions of the formats of RTKLIB-EX that this program does not have, with
+/// the format name, in the order of RTKLIB-EX.
 const OTHER_EXTENSIONS: [(&str, &str); 11] = [
     (".rtcm2", "rtcm2"),
     (".gps", "nov"),
@@ -467,8 +466,8 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                 }
             }
             "-ha" => {
-                // RTKLIB-EX reads a third piece into the third antenna field, which only
-                // RTCM station data use.
+                // RTKLIB-EX reads a third piece into the third antenna field, which
+                // only RTCM station data use.
                 let fields = options.header.antenna.iter_mut();
                 for (field, piece) in fields.zip(pieces(value(args, &mut index)?)) {
                     *field = piece.to_owned();
@@ -606,8 +605,8 @@ mod tests {
         assert!(HELP_TEXT.contains("     *.rtcm3       RTCM 3\n"));
     }
 
-    /// Each option names its own output; `-o ""` gives an empty name. Source: RTKLIB-EX
-    /// source, read.
+    /// Each option names its own output; `-o ""` gives an empty name. Source:
+    /// RTKLIB-EX source, read.
     #[test]
     fn outputs_set_their_names() {
         let config = config(&[
@@ -656,10 +655,10 @@ mod tests {
         );
     }
 
-    /// Known difference KD-CB1 of the module documentation of `convbin/mod.rs`: every
-    /// assert expects an error where RTKLIB-EX prints the help, takes the leading part
-    /// of a text, or writes any version; expected values follow the rule of this
-    /// program.
+    /// Known difference KD-CB1 of the module documentation of `convbin/mod.rs`:
+    /// every assert expects an error where RTKLIB-EX prints the help, takes the
+    /// leading part of a text, or writes any version; expected values follow the
+    /// rule of this program.
     #[test]
     fn errors_name_the_option_or_the_value() {
         assert_eq!(error_text(&["-o"]), "option needs a value: -o");
@@ -678,8 +677,8 @@ mod tests {
     }
 
     /// The version is cut to hundredths by a cast to `int` in RTKLIB-EX. Source:
-    /// RTKLIB-EX source, read. The versions of the second loop (`4.0`, `3.06`, `2.09`,
-    /// `-3.04`, `inf`, `nan`) are the known difference KD-CB1 of the module
+    /// RTKLIB-EX source, read. The versions of the second loop (`4.0`, `3.06`,
+    /// `2.09`, `-3.04`, `inf`, `nan`) are the known difference KD-CB1 of the module
     /// documentation of `convbin/mod.rs`: they are errors here and RTKLIB-EX writes
     /// any number.
     #[test]
@@ -770,11 +769,11 @@ mod tests {
         Time::from_calendar(CalendarFields::from_raw(calendar)).unwrap()
     }
 
-    /// The pieces fill the fields from the start and the other fields keep their value,
-    /// also from an earlier `-ts`; `-span` sets the end. Source: RTKLIB-EX source, read.
-    /// The date `2008/xx/26` (a piece that is no number) and `-te` with one value are
-    /// errors here: known difference KD-CB1 of the module documentation of
-    /// `convbin/mod.rs`.
+    /// The pieces fill the fields from the start and the other fields keep their
+    /// value, also from an earlier `-ts`; `-span` sets the end. Source: RTKLIB-EX
+    /// source, read. The date `2008/xx/26` (a piece that is no number) and `-te`
+    /// with one value are errors here: known difference KD-CB1 of the module
+    /// documentation of `convbin/mod.rs`.
     #[test]
     fn dates_fill_the_fields_as_c() {
         let options = config(&["-ts", "2008/05/26", "06:00:00", "-te", "2009/1", "2"]).options;
@@ -927,9 +926,9 @@ mod tests {
         );
     }
 
-    /// Known difference KD-CB1 of the module documentation of `convbin/mod.rs`: a header
-    /// that holds the comments already gives an error for another; RTKLIB-EX drops the
-    /// rest.
+    /// Known difference KD-CB1 of the module documentation of `convbin/mod.rs`: a
+    /// header that holds the comments already gives an error for another; RTKLIB-EX
+    /// drops the rest.
     #[test]
     fn too_many_comments_are_an_error() {
         let mut args = Vec::new();
@@ -977,9 +976,9 @@ mod tests {
         assert_eq!(config.folder, "out");
     }
 
-    /// A number of frequencies above 6 is all of them. Source: RTKLIB-EX source, read.
-    /// `-f 0`, `-f x` and `-f -1` are errors here: known difference KD-CB1 of the module
-    /// documentation of `convbin/mod.rs`.
+    /// A number of frequencies above 6 is all of them. Source: RTKLIB-EX source,
+    /// read. `-f 0`, `-f x` and `-f -1` are errors here: known difference KD-CB1 of
+    /// the module documentation of `convbin/mod.rs`.
     #[test]
     fn frequencies_as_c() {
         for (text, count) in [("1", 1), ("6", 6), ("7", 7), ("9", 7), ("100", 7)] {
@@ -996,9 +995,10 @@ mod tests {
         );
     }
 
-    /// `-mask` replaces the mask, `-nomask` removes signals from it. Source: RTKLIB-EX
-    /// source, read. A token that no signal has (`GL9Z`) is an error here: known
-    /// difference KD-CB1 of the module documentation of `convbin/mod.rs`.
+    /// `-mask` replaces the mask, `-nomask` removes signals from it. Source:
+    /// RTKLIB-EX source, read. A token that no signal has (`GL9Z`) is an error
+    /// here: known difference KD-CB1 of the module documentation of
+    /// `convbin/mod.rs`.
     #[test]
     fn masks_as_c() {
         let mask = config(&["-mask", "GL1C,,SL1C", "-nomask", "SL1C"])
@@ -1014,9 +1014,9 @@ mod tests {
         assert!(error_text(&["-nomask", "GL9Z"]).starts_with("value of -nomask: "));
     }
 
-    /// Source: RTKLIB-EX source, read. A satellite or a system that RTKLIB-EX does not
-    /// know (`-x Z99`, `-y GPS`, `-y g`) is ignored there and is an error here: known
-    /// difference KD-CB1 of the module documentation of `convbin/mod.rs`.
+    /// Source: RTKLIB-EX source, read. A satellite or a system that RTKLIB-EX does
+    /// not know (`-x Z99`, `-y GPS`, `-y g`) is ignored there and is an error here:
+    /// known difference KD-CB1 of the module documentation of `convbin/mod.rs`.
     #[test]
     fn satellites_and_systems_as_c() {
         let options = config(&[
@@ -1074,9 +1074,9 @@ mod tests {
         let (found, _) = channels(&["1"; 33].join(","));
         assert_eq!(found.len(), 32);
         assert_eq!(found[31], (32, 1));
-        // A number that does not fit a 32-bit integer is invalid here; RTKLIB-EX has no
-        // defined result (known difference KD-CB1 of the module documentation of
-        // `convbin/mod.rs`).
+        // A number that does not fit a 32-bit integer is invalid here; RTKLIB-EX
+        // has no defined result (known difference KD-CB1 of the module
+        // documentation of `convbin/mod.rs`).
         let (found, warnings) = channels("99999999999");
         assert!(found.is_empty());
         assert_eq!(warnings, ["GLONASS R01 fcn invalid '99999999999'"]);
@@ -1091,9 +1091,9 @@ mod tests {
         }
     }
 
-    /// Source: RTKLIB-EX source, read. The options of RTKLIB-EX that this program does
-    /// not have are an error here, with or without a value: known difference KD-CB1 of
-    /// the module documentation of `convbin/mod.rs`.
+    /// Source: RTKLIB-EX source, read. The options of RTKLIB-EX that this program
+    /// does not have are an error here, with or without a value: known difference
+    /// KD-CB1 of the module documentation of `convbin/mod.rs`.
     #[test]
     fn options_of_c_that_this_program_does_not_have() {
         for name in UNSUPPORTED {
