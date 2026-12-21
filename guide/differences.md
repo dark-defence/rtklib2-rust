@@ -9,7 +9,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 <!-- areas -->
 Rows by label are listed after the sections below, in these areas: Time and coordinates
 (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX
-(12); RTCM 3 (13). The group "Kept as in C" follows them.
+(12); RTCM 3 (13); UBX (10). The group "Kept as in C" follows them.
 <!-- /areas -->
 
 ## Reference and what "match" means
@@ -121,7 +121,7 @@ changed branch has a stored comparison on real data.
 <!-- rows:begin -->
 ## Differences by label
 
-Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13).
+Each row below is complete on its own, with the C place at the reference commit. Areas, in order: Time and coordinates (2); Navigation data (5); Positioning (1); RTK (2); Solution and text formats (6); RINEX (12); RTCM 3 (13); UBX (10).
 
 ### Time and coordinates
 
@@ -633,6 +633,156 @@ Each row below is complete on its own, with the C place at the reference commit.
   was generated and scalar counters. A bad received frame is counted and decoding goes
   on. An unavailable navigation record gives no frame.
 - Effect: A failure is seen by the caller.
+
+### UBX
+
+#### KD-UD1
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::decoder` (file
+  `crates/rtklib2-formats/src/ubx/decoder.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_gnav`, line 1146; function `decode_snav`,
+  line 1177; function `decode_rxmsfrb`, line 1308; function `decode_ionutc`, line 880.
+- C place: `src/sbas.c`: function `sbsdecodemsg`, lines 912-914.
+- C place: `src/convrnx.c`: function `input_strfile`, lines 298-300; function
+  `open_strfile`, line 322; function `convrnx_s`, lines 1325, 1357.
+- C place: `src/rcvraw.c`: function `decode_frame_eph`, line 1084; function `init_raw`,
+  line 1312.
+- C place: `src/rtksvr.c`: function `rtksvrstart`, line 987.
+- C place: `src/streamsvr.c`: function `strconvnew`, line 107.
+- C does: A GPS or SBAS subframe message (SFRBX or RXM-SFRB) is decoded at once with
+  `raw->time`, also before the decoder has any time. C also moves `raw->time` at the TRK
+  frames, and cuts the SBAS time to whole seconds.
+- rtklib2 does: A subframe message before the first time waits in a queue (see KD-UD2)
+  and is decoded in order with that time. The converter gives the decoder the time of
+  its stream at each file open, as C does, so there no message waits when the scan pass
+  gives a time. The TRK frames are not read, so the next message keeps the last time.
+- Effect: GLONASS `tof`, the UTC week and the SBAS week and time of week can differ from
+  C in a live session and after a TRK frame, by 1 s for the SBAS time. The time of C
+  comes from the stream of the converter.
+
+#### KD-UD2
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::decoder` (file
+  `crates/rtklib2-formats/src/ubx/decoder.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_snav`, line 1177.
+- C does: C has no queue of early subframe messages and drops nothing.
+- rtklib2 does: The queue holds at most `EARLY_SUBFRAME_LIMIT` messages. When it is full
+  the oldest message is dropped and counted in `DecoderStats::dropped_subframes`.
+- Effect: Only a very long wait for the first time drops messages.
+
+#### K1 (UBX RXM-RAWX)
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::rawx` (file
+  `crates/rtklib2-formats/src/ubx/rawx.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, lines 503-516, 534-541.
+- C does: C keeps only the final write of each observation slot of a satellite.
+- rtklib2 does: The default raw decoder keeps the latest measurement of each distinct
+  code. The converter mode keeps only the final records, in slot order.
+- Effect: It differs only when a receiver sends two codes of one satellite that share
+  one slot in an epoch. No source says that a receiver does this.
+
+#### K2 (UBX RXM-RAWX)
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::rawx` (file
+  `crates/rtklib2-formats/src/ubx/rawx.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, lines 443, 532.
+- C place: `src/rtklib.h`: constant `MAXOBS`, line 253.
+- C does: C stops when the epoch holds `MAXOBS` (96) satellite records.
+- rtklib2 does: Has no limit.
+- Effect: An epoch with more than 96 records is read whole.
+
+#### K4 (UBX RXM-RAWX)
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::rawx` (file
+  `crates/rtklib2-formats/src/ubx/rawx.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, lines 450, 472-473.
+- C does: C stores the GLONASS channel `freqId - 7 + 8` with no range test.
+- rtklib2 does: A channel that does not fit `i8` after `freqId - 7` is not stored. The
+  valid `freqId` is 0 to 13.
+- Effect: A `freqId` outside 0 to 13 gives no channel.
+
+#### K5 (UBX RXM-RAWX)
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::rawx` (file
+  `crates/rtklib2-formats/src/ubx/rawx.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, lines 457, 495-497, 509, 516,
+  542.
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363.
+- C place: `src/convrnx.c`: function `update_halfc`, lines 672, 679-703.
+- C does: A pseudorange, phase or Doppler that is NaN or infinite is kept. A NaN phase
+  passes the tests, gets `LLI_HALFC` when the half cycle is not valid, takes a waiting
+  slip flag, and `convbin` writes `nan` in the RINEX field.
+- rtklib2 does: Such a value is not there (`None`), and the BeiDou GEO shift and the LLI
+  rules see it as a phase of 0.0.
+- Effect: Differs only for a message with such a value: through the slip flag of the
+  next valid phase of that slot and, with the half-cycle correction, at other epochs of
+  a span.
+
+#### KD-U6-3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::rxm_raw` (file
+  `crates/rtklib2-formats/src/ubx/rxm_raw.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmraw`, lines 360-362; function
+  `decode_rxmrawx`, lines 503, 507.
+- C does: C writes the lock time of RXM-RAW to `raw->lockt` and passes it to a following
+  RXM-RAWX message of the same satellite.
+- rtklib2 does: Does not keep the lock time of RXM-RAW.
+- Effect: Equal for a log with only one of the two messages.
+
+#### KD-U6-4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::rxm_raw` (file
+  `crates/rtklib2-formats/src/ubx/rxm_raw.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmraw`, line 340.
+- C place: `src/rtklib.h`: constant `MAXOBS`, line 253.
+- C place: `src/convrnx.c`: function `update_halfc`, lines 667-705.
+- C does: C reads at most `MAXOBS` (96) records of a message.
+- rtklib2 does: Reads every record.
+- Effect: Differs for a message with more than 96 records and, with the half-cycle
+  correction, at other epochs of a span that a record after the 96th changes.
+
+#### KD-U6-5
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::rxm_raw` (file
+  `crates/rtklib2-formats/src/ubx/rxm_raw.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmraw`, lines 340-371.
+- C place: `src/convrnx.c`: function `convobs`, line 1087; function `update_halfc`,
+  lines 667-705.
+- C place: `src/rinex.c`: function `outrnxobsb`, lines 2483-2504.
+- C place: `src/rtksvr.c`: function `update_obs`, line 175.
+- C place: `src/rtkcmn.c`: function `sortobs`, lines 3118-3128.
+- C does: C keeps two records of one PRN in a message. `convbin` writes the satellite
+  twice in the epoch. `rtksvr` keeps one of them through `sortobs`, and `qsort` decides
+  which.
+- rtklib2 does: Two records of one PRN give one satellite with the values of the last
+  record.
+- Effect: Differs only for a message that repeats a PRN.
+
+#### KD-U6-6
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::ubx::rxm_raw` (file
+  `crates/rtklib2-formats/src/ubx/rxm_raw.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmraw`, lines 342-344.
+- C place: `src/rinex.c`: function `outrnxobsf`, line 2363.
+- C place: `src/convrnx.c`: function `update_halfc`, line 672.
+- C place: `src/streamsvr.c`: function `raw2rtcm`, lines 138-148.
+- C place: `src/rtcm3e.c`: function `gen_msm_sig`, lines 2080-2112.
+- C does: A pseudorange, phase or Doppler that is NaN or infinite is kept, and `convbin`
+  writes `nan` in the RINEX field.
+- rtklib2 does: Such a value is `None`.
+- Effect: Differs for a message with such a value and, with the half-cycle correction,
+  at other epochs of a span. Stream conversion can carry the changed phase into the
+  encoder history that follows.
 
 ## Kept as in C
 

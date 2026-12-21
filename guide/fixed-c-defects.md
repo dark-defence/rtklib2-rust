@@ -30,7 +30,7 @@ case happens in real data. A row says when a stored run of the tests reaches the
 
 <!-- areas -->
 Areas of this page, in order: Time and coordinates (2); Navigation data (3); RTK (15);
-Solution and text formats (7); RINEX (2); RTCM 3 (13); UBX (3); Converter (8); Streams
+Solution and text formats (7); RINEX (2); RTCM 3 (13); UBX (10); Converter (8); Streams
 and stream server (2).
 <!-- /areas -->
 
@@ -642,6 +642,96 @@ and stream server (2).
   UTC values.
 - Effect: The ephemeris and ionosphere events of the next satellite no longer depend on
   a page of a GEO satellite.
+
+### KD-UF1
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::ubx` (file `crates/rtklib2-formats/src/ubx/mod.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_ubx`, lines 1374-1377; function
+  `input_ubx`, lines 1447-1458; function `input_ubxf`, lines 1480-1492.
+- C does: After a length above the limit C discards six header bytes. After a wrong
+  checksum it discards the whole candidate. A frame with a good checksum inside these
+  bytes is lost.
+- rtklib2 does: `FrameReader` searches again one byte after the rejected first sync
+  byte. An incomplete candidate within the limit still waits for its declared length.
+- Effect: A good frame inside the bytes of a rejected candidate is kept. A damaged
+  payload is not repaired.
+
+### KD-NT1
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::ubx::nav_time` (file
+  `crates/rtklib2-formats/src/ubx/nav_time.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_navsol`, lines 559-562; function
+  `decode_navtime`, lines 578-581.
+- C does: The NAV-SOL and NAV-TIMEGPS decoders have no length test and read the bytes of
+  the buffer after the payload.
+- rtklib2 does: A payload below 12 bytes gives `Error::Ubx`, and the decoder counts it
+  in `bad_messages`. A longer payload is accepted and the bytes after byte 11 are
+  ignored.
+- Effect: No read past the payload.
+
+### KD-NT2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::ubx::nav_time` (file
+  `crates/rtklib2-formats/src/ubx/nav_time.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_navsol`, line 552; function
+  `decode_navtime`, line 570.
+- C does: C keeps `iTOW` in an `int`, so a value of 2^31 ms or more (far above one week)
+  gives a negative time.
+- rtklib2 does: `iTOW` stays an unsigned value.
+- Effect: No negative time. A receiver does not send such a value.
+
+### KD-TM1
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::ubx::tim` (file
+  `crates/rtklib2-formats/src/ubx/tim.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_timtm2`, lines 1329-1338.
+- C does: The TIM-TM2 decoder has no length test and reads the bytes of the buffer after
+  the payload.
+- rtklib2 does: A payload below 28 bytes gives `Error::Ubx` and is counted in
+  `bad_messages`. The decoder gives no event for a payload of 27 bytes. A longer payload
+  is accepted.
+- Effect: No read past the payload.
+
+### K3 (UBX RXM-RAWX)
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::ubx::rawx` (file
+  `crates/rtklib2-formats/src/ubx/rawx.rs`).
+- C place: `src/rtkcmn.c`: function `gpst2time`, lines 1676, 1677.
+- C does: A time of week outside +-1E9 s becomes 0 and the loop runs and updates the
+  state. A NaN passes the test and its cast to `int` is undefined.
+- rtklib2 does: A time of week that is not finite or is outside +-1E9 s gives no epoch
+  and changes no state.
+- Effect: No undefined cast and no wrong epoch.
+
+### KD-U6-1
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::ubx::rxm_raw` (file
+  `crates/rtklib2-formats/src/ubx/rxm_raw.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmraw`, line 320.
+- C does: C tests `raw->len<12+24*nsat`, where `raw->len` is the payload plus 8. It
+  accepts a payload 4 bytes short and reads past it.
+- rtklib2 does: A payload below `8 + 24 * numSV` bytes gives `Error::Ubx` and is counted
+  in `bad_messages`.
+- Effect: No read past the payload.
+
+### KD-U6-2
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::ubx::rxm_sfrb` (file
+  `crates/rtklib2-formats/src/ubx/rxm_sfrb.rs`).
+- C place: `src/rcv/ublox.c`: function `decode_rxmsfrb`, line 1286.
+- C does: C tests `raw->len<42`, where `raw->len` is the payload plus 8. It accepts a
+  payload from 34 bytes and reads past it.
+- rtklib2 does: A payload below 42 bytes gives `Error::Ubx` and is counted in
+  `bad_messages`. A longer payload is accepted and the bytes after the words are
+  ignored.
+- Effect: No read past the payload.
 
 ## Converter
 
