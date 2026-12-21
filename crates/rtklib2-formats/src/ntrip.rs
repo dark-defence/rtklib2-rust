@@ -241,7 +241,8 @@ pub enum Refusal {
     /// The answer was `ERROR - Bad Mountpoint`.
     BadMountpoint,
     /// The caster sent the source table, but the client asked for a mountpoint (C
-    /// text "no mountp. reconnect...").
+    /// text "no mountp. reconnect..."; known difference KD-N4 of the module
+    /// documentation).
     NoMountpoint,
     /// Other `HTTP/` answer; the text is the line from `HTTP/` to the line end.
     Http(String),
@@ -1082,8 +1083,9 @@ ENDSOURCETABLE\r\n";
     }
 
     /// Known difference KD-N2 (module doc): the `NeedMore` asserts and the request in
-    /// two reads differ from C, which drops such a request at once. The other asserts
-    /// are as in C. Expected values follow the rule of this crate.
+    /// two reads differ from C, which drops such a request at once. The assert of an empty
+    /// request has no result of RTKLIB-EX: it decides nothing before the first byte. The
+    /// other asserts are as in C. Expected values follow the rule of this crate.
     #[test]
     fn caster_decisions_of_ntrip_1_0() {
         let reject = CasterDecision::Reject { answer: Vec::new() };
@@ -1117,7 +1119,8 @@ ENDSOURCETABLE\r\n";
             ),
             CasterDecision::NeedMore
         );
-        // Request in two reads: wait, then accept (C rejects the first part).
+        // Known difference KD-N2 (module doc): request in two reads: wait, then accept (C
+        // drops the first part).
         let whole = request("GET /MOUNT HTTP/1.0", "");
         for end in [0, 3, 10, 21, 30] {
             assert_eq!(

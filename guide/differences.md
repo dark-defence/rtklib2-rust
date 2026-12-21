@@ -42,7 +42,7 @@ version agrees on those targets.
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
-  of UBX TRK-MEAS and TRK-D5.
+  of UBX TRK-MEAS, TRK-D5 and TRK-SFRBX.
 - The RTCM 3 decoder reads no fields of the messages 1013, 1029 and 1041, of the
   correction messages 1057 to 1068 and 1240 to 1270, and of message 4076. RTKLIB-EX
   decodes them into its state; message 1041 is the NavIC ephemeris, which RTKLIB-EX
