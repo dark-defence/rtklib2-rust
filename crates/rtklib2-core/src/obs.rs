@@ -2,9 +2,9 @@
 
 //! Observation records of one epoch.
 //!
-//! The C type `obsd_t` (`src/rtklib.h`) holds fixed arrays per frequency slot
-//! (`P[NFREQ+NEXOBS]`). Here a satellite has a list of signals, each with its code,
-//! and a value that is not in the file is `None`, not `0.0`. A reader keeps every
+//! RTKLIB-EX holds fixed arrays per frequency slot. Here a satellite has a list of
+//! signals, each with its code, and a value that is not in the file is `None`, not
+//! `0.0`. A reader keeps every
 //! signal. [`CodeSelection`] chooses exact retained decoder slots or RINEX header
 //! codes for positioning. [`SatObs::source_signal`] exposes any actual decoder slot,
 //! including extra slots. [`SatObs::best_pseudorange`] and an epoch selection of `None`
@@ -19,37 +19,31 @@ use alloc::vec::Vec;
 /// `every_system_has_a_row_of_the_selection` checks that each system has a row below it.
 const SELECTION_SYSTEMS: usize = 7;
 
-/// The bits of the loss of lock indicator that a RINEX file gives to a slot. C: `&3`,
-/// `src/rinex.c:834`.
+/// The bits of the loss of lock indicator that a RINEX file gives to a slot.
 const RINEX_LLI_MASK: u8 = 0x03;
 
 /// Primary positioning slots: exact decoder records or explicit codes per system.
 ///
-/// C: the code of the slot. `set_index` (`src/rinex.c:990-1063`) gives the slot `i` of
-/// each system to the code with the highest priority among the codes of the type list
-/// that have the frequency index `i` (`src/rinex.c:1026-1032`; a code counts only with a
-/// priority above 0, `:1028`). The first `NEXOBS` of the other codes with a priority go
-/// to extra slots in list order (`NFREQ+i`, `for (i=0;i<NEXOBS;i++)`,
-/// `src/rinex.c:1039-1048`); `NEXOBS` is 0 in `src/rtklib.h:164` and 3 in the reference
-/// build. C `satposs` reads only the slots below `NFREQ` (`src/ephemeris.c:797`) and
-/// `prange` only the slot 0 (`src/pntpos.c:118`) and, in the iono-free mode, the slot
-/// `f2` (`P2=obs->P[f2];`, `:120`, needed at `:123`; `f2` is below `NFREQ`), so a
-/// satellite that has a value only in a code that is not selected has no pseudorange at
-/// that index. This type holds only the indexes 0 to 3, not the extra slots.
+/// The slot `i` of each system goes to the code with the highest priority among the
+/// codes of the type list that have the frequency index `i`; a code counts only with a
+/// priority above 0. The other codes with a priority go to extra slots in list order.
+/// RTKLIB-EX reads only the primary slots for the satellite positions and the single
+/// point solution, so a satellite that has a value only in a code that is not selected
+/// has no pseudorange at that index. This type holds only the indexes 0 to 3, not the
+/// extra slots.
 ///
 /// The RINEX reader of `rtklib2-formats` makes one selection for each epoch of a file
 /// of a version later than 2.11, from the type list that is valid for that epoch (all
 /// kinds of type count: pseudorange, phase, Doppler and strength). For a file of
-/// version 2.11 or earlier C uses the per-satellite rule of [`SatObs::best_pseudorange`]
-/// (`src/rinex.c:850`, `:858-910`), and the reader sets no selection.
+/// version 2.11 or earlier RTKLIB-EX uses the per-satellite rule of
+/// [`SatObs::best_pseudorange`], and the reader sets no selection.
 ///
 /// A selection that selects nothing (`CodeSelection::default()`, `Some` in
 /// [`ObsEpoch::code_selection`]) gives no pseudorange for any satellite.
 ///
-/// Receiver and RTCM decoders use [`CodeSelection::decoder_slots`]. UBX `sig_idx`
-/// (`src/rcv/ublox.c:284-300`, writes at `:534-541`) and RTCM `sigindex` / `save_msm_obs`
-/// (`src/rtcm3.c:2126-2270`) choose actual slots before epoch emission. Some codes have
-/// extra slots despite a primary frequency index. Decoder mode reads only final primary
+/// Receiver and RTCM decoders use [`CodeSelection::decoder_slots`]. The UBX and RTCM
+/// decoders choose actual slots before epoch emission. Some codes have extra slots
+/// despite a primary frequency index. Decoder mode reads only final primary
 /// records, including missing fields and holes; raw extra signals remain available.
 /// Set [`ObsEpoch::code_selection`] to `None` for best available values instead.
 ///
@@ -74,8 +68,8 @@ pub struct CodeSelection {
 }
 
 impl CodeSelection {
-    /// Frequency indexes that a selection covers: 0 to 3 (`NFREQ=4` of the reference
-    /// build, `testdata/reference/commands.txt`, build command).
+    /// Frequency indexes that a selection covers: 0 to 3 (four frequencies in the
+    /// reference build of RTKLIB-EX, `testdata/reference/commands.txt`, build command).
     pub const FREQUENCY_INDEXES: usize = 4;
 
     /// Selects exact primary decoder slots for every system.
@@ -106,14 +100,13 @@ impl CodeSelection {
         }
     }
 
-    /// Sets the codes of `system` by the rule of C `set_index` from the codes of a type
-    /// list (all kinds, in list order). Replaces codes and decoder mode of `system` only.
+    /// Sets the codes of `system` by the rule of RTKLIB-EX from the codes of a type list
+    /// (all kinds, in list order). Replaces codes and decoder mode of `system` only.
     ///
     /// For each index below [`CodeSelection::FREQUENCY_INDEXES`], among the listed codes
     /// that have this frequency index for the system ([`Code::frequency_index`]) and a
     /// priority ([`Code::priority`]), the highest priority wins; of two equal priorities
-    /// the first in the list wins (C: `>`, `src/rinex.c:1028`). A code without a
-    /// priority is never selected (`ind->pri[j]` must be above 0, `src/rinex.c:1028`).
+    /// the first in the list wins. A code without a priority is never selected.
     pub fn select(&mut self, system: System, listed: &[Code]) {
         self.source_slots[Self::row(system)] = false;
         let mut chosen = [None; CodeSelection::FREQUENCY_INDEXES];
@@ -157,9 +150,8 @@ pub struct ObsEpoch {
     /// `None` selects best available values per field and frequency index. UBX and RTCM
     /// decoders emit `Some(CodeSelection::decoder_slots())`: exact retained primary
     /// records, with no fallback for missing fields. RINEX versions above 2.11 emit
-    /// header-code selection (C `set_index`, `src/rinex.c:990-1063`); older versions emit
-    /// `None` (`src/rinex.c:850`, `:858`). `Some(CodeSelection::default())` selects
-    /// nothing. Selection changes never remove raw values or source-slot provenance.
+    /// header-code selection; older versions emit `None`.
+    /// `Some(CodeSelection::default())` selects nothing. Selection changes never remove raw values or source-slot provenance.
     pub code_selection: Option<CodeSelection>,
 }
 
@@ -190,11 +182,11 @@ pub struct SignalObs {
     pub doppler: Option<f64>,
     /// Signal strength (dB-Hz).
     pub snr: Option<f64>,
-    /// Loss of lock indicator with the bits of RTKLIB (`src/rtklib.h:528-532`): 0x01
+    /// Loss of lock indicator with the bits of RTKLIB: 0x01
     /// cycle slip, 0x02 half-cycle not resolved, 0x04 BOC tracking, 0x40 half-cycle
     /// added, 0x80 half-cycle subtracted. A file reader gives the digit of the file (0
-    /// when blank). A decoder of receiver data sets the bits as C does: UBX-RXM-RAWX
-    /// sets 0x01, 0x02 and 0x40 (`src/rcv/ublox.c:505-516`).
+    /// when blank). A decoder of receiver data sets the bits as RTKLIB-EX does:
+    /// UBX-RXM-RAWX sets 0x01, 0x02 and 0x40.
     pub lli: u8,
 }
 
@@ -217,7 +209,7 @@ impl SatObs {
     }
 
     /// Decoder code remains present without a range. RINEX and explicit best mode keep
-    /// the code-from-pseudorange rule of C `decode_obsdata` (`src/rinex.c:916-917`).
+    /// the code-from-pseudorange rule of RTKLIB-EX.
     pub(crate) fn positioning_code(
         &self,
         index: usize,
@@ -237,9 +229,9 @@ impl SatObs {
     /// below every code with one; among codes of equal rank the first in `signals`
     /// wins. Returns `None` when no signal qualifies.
     ///
-    /// This is the rule of the C RINEX 2 reader ("if multiple codes (C1/P1,C2/P2),
-    /// select higher priority", `decode_obsdata`, `src/rinex.c:857`), moved from the
-    /// reader to the user of the data: the reader keeps all signals.
+    /// This is the rule of the RINEX 2 reader of RTKLIB-EX (with multiple codes such as
+    /// C1/P1 and C2/P2, select the higher priority), moved from the reader to the user of
+    /// the data: the reader keeps all signals.
     ///
     /// ```
     /// use rtklib2_core::obs::{SatObs, SignalObs};
@@ -324,11 +316,11 @@ impl SatObs {
     ///
     /// With header selection: the Doppler of the code that the selection gives for the index
     /// ([`CodeSelection::code`]); `None` when no code is selected or that code has no
-    /// Doppler, even when another code of the index has one (C: the slot of the index
-    /// holds only the types of the selected code, `src/rinex.c:1034-1036`). With `None`: the
-    /// Doppler of the signal of the index with the highest [`Code::priority`] among the
-    /// signals that have a Doppler (C for RINEX 2.11 and earlier: every type of the index
-    /// goes to the slot, `src/rinex.c:850` and `913-926`). The value is returned as stored,
+    /// Doppler, even when another code of the index has one (the slot of the index
+    /// holds only the types of the selected code). With `None`: the Doppler of the
+    /// signal of the index with the highest [`Code::priority`] among the signals that
+    /// have a Doppler (RTKLIB-EX for RINEX 2.11 and earlier: every type of the index goes
+    /// to the slot). The value is returned as stored,
     /// also 0.0 and values that are not finite.
     ///
     /// ```
@@ -364,9 +356,7 @@ impl SatObs {
     ///
     /// The choice of the signal is the one of [`SatObs::doppler`]: with `Some`, the phase
     /// of the selected code only; with `None`, the phase of the signal of the index with
-    /// the highest [`Code::priority`] among the signals that have a phase. C: the slot
-    /// `L[p]` gets the phase type of the slot's index, `src/rinex.c:920` (the choice of
-    /// the index: `src/rinex.c:850`, `1034-1036`).
+    /// the highest [`Code::priority`] among the signals that have a phase.
     pub fn phase(
         &self,
         frequency_index: usize,
@@ -377,8 +367,7 @@ impl SatObs {
 
     /// The signal strength (dB-Hz) of one frequency index, as stored.
     ///
-    /// The choice of the signal is the one of [`SatObs::doppler`]. C: `SNR[p]`,
-    /// `src/rinex.c:925`.
+    /// The choice of the signal is the one of [`SatObs::doppler`].
     pub fn snr(
         &self,
         frequency_index: usize,
@@ -390,12 +379,11 @@ impl SatObs {
     /// The loss of lock indicator of one frequency index: the bits 0 and 1 of `lli` (0 to
     /// 3), or 0 when the slot has nothing.
     ///
-    /// C: `LLI[p]=lli[i]` with `lli[i]=...&3` (`src/rinex.c:921` and `834`). The slot has
-    /// the LLI of the signal that has the phase of [`SatObs::phase`]. When no signal of the
-    /// index (with a selection: the selected code) has a phase, C still keeps a type whose
-    /// value is 0 but whose LLI is not 0 (`src/rinex.c:914`, the LLI is stored with the
-    /// phase type, `:920-921`); then this is the LLI of the signal of the index with the
-    /// highest [`Code::priority`] whose bits 0 and 1 are not 0.
+    /// The slot has the LLI of the signal that has the phase of [`SatObs::phase`]. When
+    /// no signal of the index (with a selection: the selected code) has a phase,
+    /// RTKLIB-EX still keeps a type whose value is 0 but whose LLI is not 0; then this is
+    /// the LLI of the signal of the index with the highest [`Code::priority`] whose bits
+    /// 0 and 1 are not 0.
     ///
     /// Decoder mode reads the exact source record directly, also with blank phase.
     ///
@@ -443,8 +431,8 @@ impl SatObs {
     /// Decoder mode reads the exact primary source slot; missing range stays `None`.
     /// With header selection: the selected code of the system of the satellite and the index
     /// ([`CodeSelection::code`]) and its pseudorange; `None` when no code is selected or
-    /// that code has no value, even when another code of the index has one (C: the slot
-    /// of the index is empty). With `None`: [`SatObs::best_pseudorange`].
+    /// that code has no value, even when another code of the index has one (the slot of
+    /// the index is empty). With `None`: [`SatObs::best_pseudorange`].
     pub fn pseudorange(
         &self,
         frequency_index: usize,
@@ -456,17 +444,16 @@ impl SatObs {
         self.selected_value(frequency_index, selection, |signal| signal.pseudorange)
     }
 
-    /// The pseudorange that C `satposs` uses for the transmission time: the first
-    /// available over the slots 0, 1, 2 and 3 (`src/ephemeris.c:797-802`; `NFREQ` is 4 in
-    /// the reference build).
+    /// The pseudorange that RTKLIB-EX uses for the transmission time: the first
+    /// available over the slots 0, 1, 2 and 3.
     ///
     /// The value of [`SatObs::pseudorange`] for the lowest index below
     /// [`CodeSelection::FREQUENCY_INDEXES`] that has one, with or without a selection. A
-    /// pseudorange of a frequency index of 4 or more is never read: C keeps it in a slot
-    /// that `satposs` does not search (Galileo 8X of a RINEX 2.11 file in slot 4,
-    /// `src/rinex.c:347` and `:850`; an RTCM 3 signal of such an index in an extra slot,
-    /// `src/rtcm3.c:2135-2136` and `:2153`; dropped when the extra slots are full,
-    /// `:2154-2157`), so a satellite with no other pseudorange has none.
+    /// pseudorange of a frequency index of 4 or more is never read: RTKLIB-EX keeps it
+    /// in a slot that its satellite position search does not read (Galileo 8X of a RINEX
+    /// 2.11 file in slot 4; an RTCM 3 signal of such an index in an extra slot, dropped
+    /// when the extra slots are full), so a satellite with no other pseudorange has
+    /// none.
     pub fn transmission_pseudorange(&self, selection: Option<&CodeSelection>) -> Option<f64> {
         (0..CodeSelection::FREQUENCY_INDEXES)
             .find_map(|index| self.pseudorange(index, selection))
@@ -498,9 +485,9 @@ mod tests {
         }
     }
 
-    // Rule source: src/rinex.c:857 (higher priority wins), priorities of
-    // src/rtkcmn.c:271 (GPS: C=14 > P=13 > W=11) and src/ephemeris.c:797
-    // (first non-zero pseudorange over the slots). The values are test inputs.
+    // Rule source: RTKLIB-EX source, read (higher priority wins; GPS priorities
+    // C=14 > P=13 > W=11; first non-zero pseudorange over the slots). The values are
+    // test inputs.
 
     #[test]
     fn best_pseudorange_prefers_higher_priority() {
@@ -569,8 +556,8 @@ mod tests {
     }
 
     /// The rules hold for every system, with the table of that system: the Galileo string
-    /// of band 1 is "CABXZ" (src/rtkcmn.c:273), so C=14, A=13, X=11 and P is not listed.
-    /// The GPS string "CPYWMNSLX" (src/rtkcmn.c:271) would rank P above X.
+    /// of band 1 is "CABXZ", so C=14, A=13, X=11 and P is not listed. The GPS string
+    /// "CPYWMNSLX" would rank P above X.
     #[test]
     fn best_pseudorange_uses_the_table_of_the_system() {
         let galileo = |signals| SatObs {
@@ -589,7 +576,7 @@ mod tests {
         ]);
         assert_eq!(sat.best_pseudorange(0), Some((Code::L1X, 2.1e7)));
         assert_eq!(sat.transmission_pseudorange(None), Some(2.1e7));
-        // Galileo E5b (band 7) is index 1 (src/rtkcmn.c:649), not index 0.
+        // Galileo E5b (band 7) is index 1, not index 0.
         let sat = galileo(vec![signal(Code::L7Q, Some(2.3e7))]);
         assert_eq!(sat.best_pseudorange(0), None);
         assert_eq!(sat.best_pseudorange(1), Some((Code::L7Q, 2.3e7)));
@@ -632,11 +619,11 @@ mod tests {
         );
     }
 
-    // Source of the rule: `set_index`, `src/rinex.c:1025-1037` (the code with the highest
-    // priority above 0 gets the slot; `>` keeps the first of two equal priorities; every
-    // type of every kind counts) and `getcodepri`, `src/rtkcmn.c:814-839`. GPS band 1 is
-    // "CPYWMNSLX" (C 14, W 11, X 6; Z is not listed), GLONASS band 1 and 4 have the index
-    // 0 and the string "CPABX" (`src/rtkcmn.c:272`: L1X and L4X are both priority 10).
+    // Source of the rule: RTKLIB-EX source, read (the code with the highest priority
+    // above 0 gets the slot; the first of two equal priorities is kept; every type of
+    // every kind counts). GPS band 1 is "CPYWMNSLX" (C 14, W 11, X 6; Z is not listed),
+    // GLONASS band 1 and 4 have the index 0 and the string "CPABX" (L1X and L4X are both
+    // priority 10).
 
     fn selection(system: System, listed: &[Code]) -> CodeSelection {
         let mut selection = CodeSelection::default();
@@ -727,7 +714,7 @@ mod tests {
 
     #[test]
     fn select_of_index_4_or_more_is_none() {
-        // BeiDou band 1 (C1P) is index 4: not covered by NFREQ=4.
+        // BeiDou band 1 (C1P) is index 4: not covered by the four frequency indexes.
         let s = selection(System::BeiDou, &[Code::L1P, Code::L2I]);
         assert_eq!(s.code(System::BeiDou, 0), Some(Code::L2I));
         assert_eq!(s.code(System::BeiDou, 4), None);
@@ -738,17 +725,15 @@ mod tests {
             signals: vec![signal(Code::L1P, Some(2.0e7))],
         };
         assert_eq!(sat.transmission_pseudorange(Some(&s)), None);
-        // C reads only the slots below NFREQ (src/ephemeris.c:797): index 4 gives none.
+        // Only the indexes below 4 are read: index 4 gives none.
         assert_eq!(sat.transmission_pseudorange(None), None);
     }
 
-    /// C `satposs` searches only the slots below `NFREQ` (4 in the reference build,
-    /// `src/ephemeris.c:797-802`). Galileo band 8 is index 4 (`src/rtkcmn.c:652`), BeiDou
-    /// band 1 is 4 and band 8 is 5 (`:690-691`). C keeps a Galileo 8X code of a RINEX 2.11
-    /// file in slot 4 (`src/rinex.c:347` and `:850`; `convcode` makes no BeiDou code of
-    /// band 1 or 8) and such a code of an RTCM 3 message in an extra slot
-    /// (`src/rtcm3.c:2135-2136`, `:2153`; dropped when the extra slots are full,
-    /// `:2154-2157`).
+    /// RTKLIB-EX searches only the slots below 4 for the transmission time. Galileo band
+    /// 8 is index 4, BeiDou band 1 is 4 and band 8 is 5. RTKLIB-EX keeps a Galileo 8X
+    /// code of a RINEX 2.11 file in slot 4 (it makes no BeiDou code of band 1 or 8) and
+    /// such a code of an RTCM 3 message in an extra slot (dropped when the extra slots
+    /// are full).
     #[test]
     fn transmission_pseudorange_reads_no_index_of_4_or_more() {
         let galileo = |signals| SatObs {
@@ -814,9 +799,9 @@ mod tests {
         }
     }
 
-    // Source: `set_index` puts only the types of the selected code into the slot of the index
-    // (`src/rinex.c:1034-1036`), so `D[0]` of a record is the Doppler of the selected code
-    // only (the pseudorange rule is the same). Values are inputs.
+    // Source: RTKLIB-EX source, read. Only the types of the selected code go into the
+    // slot of the index, so the Doppler of a record is the one of the selected code only
+    // (the pseudorange rule is the same). Values are inputs.
     #[test]
     fn o1_doppler_with_a_selection_is_the_one_of_the_selected_code() {
         let s = selection(System::Gps, &[Code::L1C, Code::L1W]);
@@ -843,10 +828,9 @@ mod tests {
         assert_eq!(both.doppler(1, Some(&s)), None);
     }
 
-    // Source: for RINEX 2.11 and earlier every type of the index goes to the slot
-    // (`src/rinex.c:850`, `913-926`); `D1` is converted to code 1C (`convcode`,
-    // `src/rinex.c:318-324`) and `P1` to 1W (`src/rinex.c:270-273`). A record with `C1` blank,
-    // `P1` and `D1` has the code of `P1` and the Doppler of `D1`.
+    // Source: RTKLIB-EX source, read. For RINEX 2.11 and earlier every type of the index
+    // goes to the slot; `D1` is converted to code 1C and `P1` to 1W. A record with `C1`
+    // blank, `P1` and `D1` has the code of `P1` and the Doppler of `D1`.
     #[test]
     fn o2_doppler_without_a_selection_is_the_one_of_the_best_code() {
         // L1C has a Doppler only, L1W a pseudorange only.
@@ -886,11 +870,11 @@ mod tests {
         }
     }
 
-    // Slot rules, C `decode_obsdata`: the phase and `LLI` go to the slot of the type's
-    // index (`src/rinex.c:920-921`), `LLI` is the digit `&3` (`:834`), a type with the value
-    // 0.0 and `LLI` 0 is skipped (`:914`), a type with `LLI` not 0 is kept. Values are inputs.
+    // Slot rules of RTKLIB-EX: the phase and `LLI` go to the slot of the type's index,
+    // `LLI` is the digit masked with 3, a type with the value 0.0 and `LLI` 0 is skipped,
+    // a type with `LLI` not 0 is kept. Values are inputs.
 
-    /// With a selection: the phase of the selected code only (`src/rinex.c:1034-1036`).
+    /// With a selection: the phase of the selected code only.
     #[test]
     fn phase_with_a_selection_is_the_one_of_the_selected_code() {
         let mut selection = CodeSelection::default();
@@ -909,8 +893,8 @@ mod tests {
         assert_eq!(both.phase(0, Some(&selection)), Some((Code::L1C, 2.0e8)));
     }
 
-    /// Without a selection: the highest priority among the signals that have a phase
-    /// (`src/rinex.c:850`, as the Doppler), in either order of the list.
+    /// Without a selection: the highest priority among the signals that have a phase (as
+    /// the Doppler), in either order of the list.
     #[test]
     fn phase_without_a_selection_is_the_one_of_the_best_code() {
         let w = full_signal(Code::L1W, Some(1.0e8), None, 0);
@@ -924,7 +908,7 @@ mod tests {
         assert_eq!(gps5(vec![]).phase(0, None), None);
     }
 
-    /// `snr` follows the rule of `doppler` (`src/rinex.c:925`).
+    /// `snr` follows the rule of `doppler`.
     #[test]
     fn snr_follows_the_rule_of_doppler() {
         let mut selection = CodeSelection::default();
@@ -938,8 +922,8 @@ mod tests {
         assert_eq!(sat.snr(1, None), None);
     }
 
-    /// `lli` keeps the bits 0 and 1 (`src/rinex.c:834`): the digit 5 gives 1, 4 gives 0,
-    /// 3 gives 3 and 7 gives 3.
+    /// `lli` keeps the bits 0 and 1: the digit 5 gives 1, 4 gives 0, 3 gives 3 and 7
+    /// gives 3.
     #[test]
     fn lli_masks_bit_2_and_up() {
         for (lli, expected) in [(5, 1), (4, 0), (3, 3), (7, 3), (2, 2)] {
@@ -949,7 +933,7 @@ mod tests {
     }
 
     /// The `lli` of the signal that has the phase counts, not the one of a higher
-    /// priority signal without a phase (`src/rinex.c:921`).
+    /// priority signal without a phase.
     #[test]
     fn lli_is_the_one_of_the_signal_with_the_phase() {
         let sat = gps5(vec![
@@ -959,8 +943,8 @@ mod tests {
         assert_eq!(sat.lli(0, None), 2);
     }
 
-    /// A blank phase with `LLI` 1 is kept (`src/rinex.c:914`): the slot has `LLI` 1. A
-    /// blank phase with `LLI` 0 or 4 gives 0, and so does an index with no signal.
+    /// A blank phase with `LLI` 1 is kept: the slot has `LLI` 1. A blank phase with `LLI`
+    /// 0 or 4 gives 0, and so does an index with no signal.
     #[test]
     fn lli_of_a_blank_phase_is_kept() {
         let blank = |lli| gps5(vec![full_signal(Code::L1C, None, None, lli)]);
@@ -990,9 +974,9 @@ mod tests {
         assert_eq!(sat.lli(0, None), 2);
     }
 
-    /// D14: the decoder bits 0x40 (half cycle added) and 0x80 (half cycle subtracted) are not
-    /// part of the result; the bits 0 and 1 stay (`src/rinex.c:834` mask 3). A mask such as
-    /// 0x43 would give 0x40 and 0x41.
+    /// D14: the decoder bits 0x40 (half cycle added) and 0x80 (half cycle subtracted) are
+    /// not part of the result; the bits 0 and 1 stay (mask 3). A mask such as 0x43 would
+    /// give 0x40 and 0x41.
     #[test]
     fn lli_drops_the_decoder_bits() {
         for (lli, expected) in [(0x40, 0), (0x80, 0), (0xC1, 1), (0x42, 2), (0x83, 3)] {
@@ -1003,8 +987,9 @@ mod tests {
         }
     }
 
-    // Source-derived: C slot stores retain code/LLI without P, ublox.c:534-541;
-    // rtcm3.c:2248-2270. Equal codes in different slots must remain distinct.
+    // Source-derived: the slot stores of the UBX and RTCM decoders of RTKLIB-EX retain
+    // code and LLI without a pseudorange. Equal codes in different slots must remain
+    // distinct.
     #[test]
     fn decoder_slots_read_one_exact_record_for_every_field() {
         let mut extra = full_signal(Code::L1C, Some(11.0), Some(45.0), 0);
