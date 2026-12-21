@@ -222,8 +222,8 @@ impl SfrbxDecoder {
     /// 255), and when the subframe, string or page gives no new result. This includes a
     /// GLONASS string with a wrong Hamming code or a string number outside 1 to 15 (C
     /// returns -1; KG2 of [`navmsg::glonass`](crate::navmsg::glonass)), a Galileo page with
-    /// wrong even/odd bits, a wrong CRC or an SVID that is not the satellite of the message
-    /// KE1 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav); C returns -1), a
+    /// wrong even/odd bits, a wrong CRC or an SVID that is not the satellite of the message,
+    /// KE1 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav) (C returns -1), a
     /// Galileo message of E6 (`sigId` 8, before the length is checked) and a Galileo
     /// message of E5a (`sigId` 3, F/NAV, which is not decoded: KE2 of
     /// [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)), a BeiDou message of B1C or
