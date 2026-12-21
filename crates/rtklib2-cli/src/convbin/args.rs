@@ -98,7 +98,7 @@ pub(crate) const OUTPUT_COUNT: usize = 9;
 const VERSIONS_2: std::ops::RangeInclusive<i32> = 210..=212;
 const VERSIONS_3: std::ops::RangeInclusive<i32> = 300..=305;
 
-/// RTKLIB-EX turns the version number into hundredths by a cast to `int`.
+/// RTKLIB-EX turns the version number into hundredths and drops the other digits.
 const VERSION_SCALE: f64 = 100.0;
 
 /// The date of `-ts` before any value is read (RTKLIB-EX value).
@@ -598,7 +598,8 @@ mod tests {
     }
 
     /// The help starts with an empty line and the word `Synopsis`. Source: RTKLIB-EX
-    /// source, read.
+    /// source, read. The program name in the synopsis line is known difference KD-CB2 of
+    /// the module documentation of `convbin/mod.rs`: RTKLIB-EX names its own program.
     #[test]
     fn help_starts_as_the_help_of_c() {
         assert!(HELP_TEXT.starts_with("\n Synopsis\n\n rtklib2 convbin [option ...] file\n"));
