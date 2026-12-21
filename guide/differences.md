@@ -562,8 +562,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   `outinvalidtm`, line 380.
 - C does: C casts the GPS week to `int`, which is implementation-defined for a week that
   does not fit, and `week++` at the week rollover (line 380) overflows an `int` at the
-  largest week: C has no defined result there. No real time reaches either case. With an
-  empty program text C prints its own version line.
+  largest week: C has no defined result there. A week that does not fit `int` is a time
+  more than 41 million years away. With an empty program text C prints its own version
+  line.
 - rtklib2 does: Stops the week at `i32::MIN` or `i32::MAX`, and counts the rollover in
   64 bits. An empty program text is printed as it is.
 - Effect: No wrapped or undefined week. `rnx2rtkp` always sets the program text, so the
@@ -1960,7 +1961,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: `waitntrip` resets the state without clearing `nb`, so an incomplete answer
   can stay after a disconnect.
 - rtklib2 does: An incomplete source answer is cleared on disconnect. Old answer bytes
-  cannot authorize a fresh connection. The case has no recording of a real caster.
+  cannot authorize a fresh connection. The case was not measured against a real caster.
 - Effect: A new connection starts clean.
 
 ### KD-NS4

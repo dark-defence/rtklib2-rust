@@ -242,28 +242,34 @@ and stream server (9); NTRIP (5); Programs (5).
 - Kind: a field read from or written to the wrong place.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`; also
   `rtk/slip.rs` and `obs.rs`).
-- C place: `src/rtkpos.c`: function `detslp_ll`, lines 689-690, 698, 705, 715-716, 719;
-  function `udbias`, line 815.
+- C place: `src/rtkpos.c`: function `detslp_ll`, lines 689-690, 698, 700-705, 708,
+  715-716, 719; function `udbias`, line 815.
 - C place: `src/rtkcmn.c`: function `setbitu`, lines 869-876.
 - C place: `src/rcv/ublox.c`: function `decode_rxmrawx`, line 511.
 - C place: `src/rinex.c`: function `decode_obsdata`, line 834.
 - C place: `src/rtklib.h`: macros `LLI_BOCTRK`, `LLI_HALFA` and `LLI_HALFS`, lines
   530-532.
-- C does: In a forward run `detslp_ll` takes the whole LLI byte of the decoder record as
-  the slip value (line 698). The same function keeps the LLI of the epoch in the two top
-  bits of the slip byte of the satellite for the rover, and in the next two bits for the
-  base (`setbitu`, lines 715-716; bit position 0 is the top bit of the byte; read back
-  at lines 689-690). Line 719 then ORs the whole slip value into that byte, so the flags
-  0x40 (half cycle added) and 0x80 (half cycle subtracted) of RTKLIB-EX land in the
-  stored rover LLI. The clearing at line 815 clears only the two low bits and leaves
-  them. A decoder record can carry 0x40: the u-blox decoder sets it (`src/rcv/ublox.c`,
-  line 511), as other receiver decoders of C do. No C decoder sets 0x80. The RINEX
-  reader keeps only the two low bits (`src/rinex.c`, line 834), so a RINEX file cannot
-  carry these flags.
+- C place: `src/rtksvr.c`: lines 713-727.
+- C place: `src/postpos.c`: function `readobsnav`, line 764.
+- C does: `detslp_ll` keeps the LLI of the epoch in the two top bits of the slip byte of
+  the satellite for the rover, and in the next two bits for the base (`setbitu`, lines
+  715-716; bit position 0 is the top bit of the byte). Line 689-690 read it back, and
+  nothing else reads these bits. Line 719 then ORs the whole LLI byte of the record
+  (line 698, forward run) into the same byte, so the flags 0x40 (half cycle added) and
+  0x80 (half cycle subtracted) of RTKLIB-EX land in the stored LLI: 0x40 in its slip bit
+  and 0x80 in its half-cycle bit. The clearing at line 815 clears only the two low bits
+  and leaves them. The stored slip bit is used only in a backward run (lines 700-705);
+  in a forward run only the stored half-cycle bit is used (line 708). A decoder record
+  can carry 0x40 (the u-blox decoder sets it, `src/rcv/ublox.c` line 511); no C decoder
+  sets 0x80. The RINEX reader keeps only the two low bits (`src/rinex.c` line 834).
 - rtklib2 does: Reads only the bits 0 and 1 of the LLI. The saved LLI is a separate
   field.
-- Effect: RINEX input is equal. A decoder record with the flag 0x40 or 0x80 can give
-  other slip flags in C and does not in rtklib2. The case is seen in no real data.
+- Effect: RINEX input is equal. No program of RTKLIB-EX reaches the case: its real-time
+  program feeds the epochs in the order they come, where the stored slip bit is not read
+  (`src/rtksvr.c` lines 713-727), and its post-processing program reads RINEX only
+  (`src/postpos.c` line 764), which cannot carry the flags. A caller of the C library
+  that runs the filter backward over decoder records with the flag 0x40 gets a slip that
+  the data do not hold; rtklib2 does not.
 
 ## Solution and text formats
 
@@ -631,8 +637,8 @@ and stream server (9); NTRIP (5); Programs (5).
   (`merge_two_s`), while D1 reads it unsigned. The bits are the right ones; the sign is
   wrong.
 - rtklib2 does: Reads the D2 eccentricity as an unsigned number.
-- Effect: The two differ only for an eccentricity of 0.25 or more, which no satellite
-  has. This case is not seen in real data.
+- Effect: The two differ only for an eccentricity of 0.25 or more. The case was not
+  measured on real data.
 
 ### KB3
 
