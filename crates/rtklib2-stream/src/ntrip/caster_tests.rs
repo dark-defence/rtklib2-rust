@@ -447,6 +447,9 @@ fn ntripc_request_timeout_and_slots() {
     }
 }
 
+// Checks known difference KD-CAS2 of `rtklib2_stream::ntrip`: one bounded write
+// budget per client, with one original deadline. RTKLIB-EX sends a reply once. Rule
+// of rtklib2.
 #[test]
 fn ntripc_bounded_reply_and_data() {
     let mut state = state();
@@ -574,6 +577,9 @@ fn ntripc_read_contract_and_return_tail() {
     state.read(&mut slots, &mut buffer);
     assert_eq!(state.state(&slots), StreamState::Waiting);
 }
+// Checks known difference KD-CAS2 of `rtklib2_stream::ntrip`: one bounded write
+// budget per client for a refusal or a table. RTKLIB-EX sends a reply once. Rule of
+// rtklib2.
 #[test]
 fn ntripc_complete_refusal_table_budget_and_restored_mode() {
     let mut state = state();
