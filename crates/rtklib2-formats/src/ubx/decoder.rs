@@ -54,8 +54,8 @@
 //!   it. RTKLIB-EX decodes at once with the time of its decoder. The converter gives the
 //!   decoder the time of its stream at each file open when the stream has one, as
 //!   RTKLIB-EX does; in the conversion pass that is the time of the stream after the
-//!   first message of the scan pass that has a time; with `-ts` the stream starts at `ts`
-//!   - 1 s, so the stream time is `ts` - 1 s unless that first message is an epoch. So
+//!   first message of the scan pass that has a time; with `-ts` the stream starts at
+//!   `ts` - 1 s, so the stream time is `ts` - 1 s unless that first message is an epoch. So
 //!   there no message waits and the time is the one of RTKLIB-EX, when the scan pass
 //!   gives the stream a time. When it gives none (no `-ts`, no epoch, and no navigation
 //!   data after the first NAV-SOL or NAV-TIMEGPS message with a valid time), the messages
