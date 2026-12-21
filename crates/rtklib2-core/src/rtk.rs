@@ -145,8 +145,10 @@
 //!
 //! K15: options that are not valid are refused. [`Rtk::new`] gives [`Error::InvalidOptions`]
 //! when the number of frequencies is not 1 to 4, the number of iterations is 0, a number is not
-//! finite, or a standard deviation, noise, ratio, limit or threshold is below 0. RTKLIB-EX does
-//! not check its options. The checks change nothing for options that pass them.
+//! finite, or a standard deviation, noise, ratio, limit or threshold is below 0. The engine of
+//! RTKLIB-EX does not check its options. With more frequencies than its build holds (4 in the
+//! build of the stored C output), it reads and writes past the end of its arrays, which has no
+//! defined result. The checks change nothing for options that pass them.
 //!
 //! D12: events have no length limit (C `MAXERRMSG`, `src/rtklib.h:290`).
 //!

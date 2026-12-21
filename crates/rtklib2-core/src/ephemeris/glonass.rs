@@ -172,13 +172,13 @@ impl GlonassEphemeris {
     ///
     /// The orbit uses only `+`, `-`, `*`, `/` and `sqrt`.
     ///
-    /// Known difference K17: RTKLIB-EX integrates until the time left is 1E-9 s or less,
-    /// with no limit, so a time far from `toe` takes it very long and a time that is NaN
-    /// gives the position of `toe` back. This function gives a position with NaN values
-    /// when `time - toe` is not finite or needs more than 100 000 steps (about 69 days),
-    /// and it never panics. A position of the record that is NaN gives NaN
-    /// values. A record with the position (0, 0, 0) keeps the state (the derivative is
-    /// zero).
+    /// Known difference K17, on purpose: RTKLIB-EX integrates until the time left is
+    /// 1E-9 s or less, with no limit, so a time far from `toe` takes it very long (from
+    /// about 5.8E17 s it never ends) and a time that is NaN gives the position of `toe`
+    /// back. This function gives a position with NaN values when `time - toe` is not
+    /// finite or needs more than 100 000 steps (about 69 days), and it never panics. A
+    /// position of the record that is NaN gives NaN values. A record with the position
+    /// (0, 0, 0) keeps the state (the derivative is zero).
     pub fn position(&self, time: Time) -> SatPosition {
         let mut t = time - self.toe;
         let clock_bias = -self.taun + self.gamn * t;

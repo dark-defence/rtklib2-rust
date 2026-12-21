@@ -35,8 +35,9 @@ version agrees on those targets.
 - RTK has no earth tide correction, no receiver standard deviation term in the
   measurement variance, no inter-channel bias of GLONASS and SBAS, and no static start.
   Its ionosphere options are off, ionosphere-free combination and estimate only.
-- The single point solution has no SNR mask and no code bias files. Its Doppler error
-  option is fixed at its default value.
+- The single point solution uses the default options of `rnx2rtkp` (broadcast
+  ionosphere and ephemeris, Saastamoinen troposphere). It has no SNR mask and no code
+  bias files, and its Doppler error option is fixed at its default value.
 - The position writer has no velocity columns.
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
@@ -140,8 +141,10 @@ Each row below is complete on its own, with the C place at the reference commit.
   number is not a satellite, and blanks before the system letter are skipped. A number
   that does not fit is not a satellite.
 - Effect: A valid id gives the same satellite. Only a malformed id differs. Chosen on
-  purpose. The satellite id of a RINEX file has three characters, so it cannot hold a
-  number that does not fit.
+  purpose. A satellite id of a RINEX file has three characters, so it cannot hold a
+  number that does not fit. The option `-x` of `convbin` can: C passes its text to
+  `satid2no` (`app/consapp/convbin/convbin.c`, line 562), and rtklib2 refuses it as an
+  option error.
 
 ### K6
 
@@ -179,11 +182,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::time` (file `crates/rtklib2-core/src/time.rs`).
 - C place: `src/rtkcmn.c`: function `epoch2time`, lines 1624-1626, 1630-1632; function
   `gpst2time`, lines 1676-1678; function `bdt2time`, lines 1736-1738.
-- C does: `epoch2time` gives time 0 for a year outside 1970-2099 or a month outside 1-12,
-  and casts the calendar fields to `int`. `gpst2time` and `bdt2time` set the time of
-  week to 0 when it is below -1E9 or above 1E9 and cast it to `int`. A value that does
-  not fit `int`, and a NaN, has no defined result in C. For a negative time of week with
-  a fraction C truncates the whole seconds and keeps a negative fraction.
+- C does: `epoch2time` gives time 0 for a year outside 1970-2099 or a month outside
+  1-12, and casts the calendar fields to `int`. `gpst2time` and `bdt2time` set the time
+  of week to 0 when it is below -1E9 or above 1E9 and cast it to `int`. A value that
+  does not fit `int`, and a NaN, has no defined result in C. For a negative time of week
+  with a fraction C truncates the whole seconds and keeps a negative fraction. The
+  products of the hour by 3600 and of the minute by 60 in `epoch2time` are `int`
+  products and can overflow for a large hour or minute that still fits `int`.
 - rtklib2 does: `Time::from_calendar`, `Time::from_gps_week` and `Time::from_bdt_week`
   return `Error::InvalidTime` for these inputs and never clamp. For a negative time of
   week with a fraction they round the whole seconds down.
@@ -373,13 +378,14 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::ephemeris::sisa_index` (file
   `crates/rtklib2-core/src/ephemeris.rs`).
 - C place: `src/rinex.c`: function `sisa_index`, lines 236-240.
-- C does: A SISA value below 0 or above 6.0 gives index 255. A NaN passes these tests and
-  the later ones, and the last line casts the rounded NaN to `int`. This cast has no
+- C does: A SISA value below 0 or above 6.0 gives index 255. A NaN passes these tests
+  and the later ones, and the last line casts the rounded NaN to `int`. This cast has no
   defined result in C.
 - rtklib2 does: A NaN gives index 255.
-- Effect: A finite value gives the same index. A RINEX file does not give a NaN here,
-  because the reader accepts finite numbers only (row K7 on the page of fixed defects).
-  Only a caller of the library can pass a NaN.
+- Effect: A finite value gives the same index. C reads the numbers of a RINEX file with
+  `strtod` (`src/rtkcmn.c`, line 1591), which takes the text `nan`, so a C run can reach
+  this cast from a file (`src/rinex.c`, line 1266). rtklib2 refuses that text (row K7 on
+  the page of fixed defects), so only a caller of the library can pass a NaN.
 
 ### K17
 
@@ -389,13 +395,14 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/ephemeris.c`: function `geph2pos`, lines 376-379.
 - C does: C integrates the GLONASS orbit in steps of 60 s until the time left is 1E-9 s
   or less. It has no limit on the number of steps, so a time far from `toe` takes very
-  long. For a time that is NaN the test `fabs(t)>1E-9` is false at once and C gives the
-  position of `toe`.
+  long. From about 5.8E17 s, and for an infinite time, a step of 60 s no longer changes
+  the time left, and the loop does not end. For a time that is NaN the test
+  `fabs(t)>1E-9` is false at once and C gives the position of `toe`.
 - rtklib2 does: Takes at most 100 000 steps (6 000 000 s, about 69 days). A time farther
   from `toe`, or a time that is not finite, gives a position with NaN values. The
   function never panics.
-- Effect: Within the limit the integration is the same. A time beyond the limit gives NaN
-  values here. This page does not claim that real data holds such a time.
+- Effect: Within the limit the integration is the same. A time beyond the limit gives
+  NaN values here. This page does not claim that real data holds such a time.
 
 ## Positioning
 
@@ -549,15 +556,22 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: stricter input check.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
-- C place: `src/rtkpos.c`: function `rtkinit`, lines 2241-2273; macros `NF` to `NX`, lines
-  79-86.
+- C place: `src/rtkpos.c`: function `rtkinit`, lines 2241-2273; macros `NF` to `NX`,
+  lines 79-86; function `detslp_ll`, lines 682-719; function `ddres`, lines 1263 and
+  1361-1362.
+- C place: `src/options.c`: function `buff2sysopts`, lines 455-458.
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 140.
 - C does: `rtkinit` copies the options and sizes the filter from them. It does not check
-  any value. `rtkpos` uses the options as they are.
-- rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies is
-  not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
+  any value. `rtkpos` uses the options as they are. With more frequencies than C is
+  built for (`NFREQ`, 4 in the build of the stored C output), C reads and writes past
+  the end of the arrays of each frequency in the satellite state (`detslp_ll`,
+  `ddres`): C has no defined result there. The options file reader of C cuts the
+  number to `NFREQ` with a message; the option `-f` of `rnx2rtkp` does not.
+- rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies
+  is not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
   deviation, noise, ratio, limit or threshold is below 0.
-- Effect: Options that pass the checks give the same engine. The case of such options in C
-  is not measured.
+- Effect: Options that pass the checks give the same engine. This page does not claim
+  that real use gives options that fail them.
 
 ## Solution and text formats
 
