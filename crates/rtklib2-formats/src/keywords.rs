@@ -57,11 +57,11 @@
 //! band begins at the next step, and a span inside the step gives no path.
 //!
 //! ```
-//! use rtklib2_core::time::Time;
+//! use rtklib2_core::time::{CalendarFields, Time};
 //! use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 //!
 //! let mut values = KeywordValues::default();
-//! values.time = Some(Time::from_calendar([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0])?);
+//! values.time = Some(Time::from_calendar(CalendarFields::from_raw([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]))?);
 //! values.rover = "ROV".to_string();
 //! let name = replace_keywords("%r_%Y%m%d_%h%M.obs", &values)?;
 //! assert_eq!(name, "ROV_20101231_2359.obs");
@@ -72,7 +72,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 
 use crate::Error;
 
@@ -180,7 +180,7 @@ pub fn replace_keywords(path: &str, values: &KeywordValues) -> Result<String, Er
 /// The time that the keywords show: a time whose calendar second is 60.0 takes the next
 /// whole second (KD-KW3, module doc).
 fn keyword_time(time: Time) -> Time {
-    if time.to_calendar()[5] >= SECOND_SIXTY {
+    if time.to_calendar().second() >= SECOND_SIXTY {
         // `from_parts` fails only for a fraction outside 0 to 1.
         Time::from_parts(time.secs().saturating_add(1), 0.0).unwrap_or(time)
     } else {
@@ -192,11 +192,11 @@ fn keyword_time(time: Time) -> Time {
 fn time_replacements(time: Time) -> [(&'static str, String); 15] {
     let time = keyword_time(time);
     let ep = time.to_calendar();
-    // All calendar fields are whole numbers (C prints them with "%.0f"); `ep[5]` has a
+    // All calendar fields are whole numbers (C prints them with "%.0f"); `ep.second()` has a
     // fraction and C takes `floor(ep[5])`, so the cast (toward zero, value >= 0) is equal.
-    let year = ep[0] as i64;
-    let hour = ep[3] as u32;
-    let minute = ep[4] as u32;
+    let year = ep.year() as i64;
+    let hour = ep.hour() as u32;
+    let minute = ep.minute() as u32;
     let (week, _) = time.to_gps_week();
     // `%D` and `%n` come from the whole second (KD-KW4, module doc). `from_parts` fails
     // only for a fraction outside 0 to 1.
@@ -206,7 +206,15 @@ fn time_replacements(time: Time) -> [(&'static str, String); 15] {
     let dow = whole.to_gps_week().1 as i64 / SECS_PER_DAY;
     // `src/rtkcmn.c:3526`: floor(days since Jan 1 of the year) + 1, from whole seconds.
     // For a year outside 1970 to 2099 C `epoch2time` gives time 0 (`src/rtkcmn.c:1626`).
-    let year_start = Time::from_calendar([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]).map_or(0, Time::secs);
+    let year_start = Time::from_calendar(CalendarFields::from_raw([
+        ep.year(),
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+    ]))
+    .map_or(0, Time::secs);
     let doy = (whole.secs() - year_start).div_euclid(SECS_PER_DAY) + 1;
     let hour_code = char::from(b'a' + hour as u8);
     [
@@ -215,11 +223,11 @@ fn time_replacements(time: Time) -> [(&'static str, String); 15] {
         ("%hc", format!("{:02}", hour / STEP_HC * STEP_HC)),
         ("%Y", format!("{year:04}")),
         ("%y", format!("{:02}", year % YEAR_MOD)),
-        ("%m", format!("{:02}", ep[1] as u32)),
-        ("%d", format!("{:02}", ep[2] as u32)),
+        ("%m", format!("{:02}", ep.month() as u32)),
+        ("%d", format!("{:02}", ep.day() as u32)),
         ("%h", format!("{hour:02}")),
         ("%M", format!("{minute:02}")),
-        ("%S", format!("{:02}", ep[5] as u32)),
+        ("%S", format!("{:02}", ep.second() as u32)),
         ("%n", format!("{doy:03}")),
         ("%W", format!("{week:04}")),
         ("%D", format!("{dow}")),
@@ -299,7 +307,7 @@ mod tests {
     // out by hand from the C code line named at the test. None comes from this code.
 
     fn time(ep: [f64; 6]) -> Time {
-        Time::from_calendar(ep).expect("valid calendar time")
+        Time::from_calendar(CalendarFields::from_raw(ep)).expect("valid calendar time")
     }
 
     fn with_time(t: Time) -> KeywordValues {
@@ -523,7 +531,7 @@ mod tests {
         // Without the carry the text would be `16157` (time of week 604800.0).
         let base = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
         let t = Time::from_parts(base.secs(), 1.0).unwrap();
-        assert_eq!(t.to_calendar()[5], 60.0);
+        assert_eq!(t.to_calendar().into_array()[5], 60.0);
         assert_eq!(
             replace_keywords("%Y%m%d%h%M%S_%n_%W%D", &with_time(t)).unwrap(),
             "20110101000000_001_16166"

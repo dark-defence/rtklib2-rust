@@ -820,6 +820,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     // Expected values: the limits and defaults printed from `src/stream.c` lines
     // 3117-3121 and `str2str.c` line 295 (hand values from the C source).
@@ -1068,7 +1069,10 @@ mod tests {
         type TagFile = Option<(PositionSize, usize, u64)>;
         let folder = Temp::new("output-options");
         let base = folder.text().to_owned();
-        let utc = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 10.0]).expect("time");
+        let utc = Time::from_calendar(CalendarFields::from_raw([
+            2008.0, 5.0, 26.0, 5.0, 59.0, 10.0,
+        ]))
+        .expect("time");
         let options = StreamOptions {
             clock: Clock::manual(utc, 0),
             ..StreamOptions::default()
@@ -1198,7 +1202,10 @@ mod tests {
     fn file_path_with_time_keyword_opens() {
         use test_support::Temp;
         let folder = Temp::new("keywords");
-        let gps = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 24.0]).expect("time");
+        let gps = Time::from_calendar(CalendarFields::from_raw([
+            2008.0, 5.0, 26.0, 5.0, 59.0, 24.0,
+        ]))
+        .expect("time");
         let options = StreamOptions {
             clock: Clock::manual(gps.gps_to_utc(), 0),
             ..StreamOptions::default()

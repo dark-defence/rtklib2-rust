@@ -476,6 +476,7 @@ mod tests {
     use super::super::frame::NUMBER_BITS;
     use super::*;
     use crate::navmsg::bits::set_bitu;
+    use rtklib2_core::time::CalendarFields;
 
     /// Writes the fields of a payload in order, most significant bit first. The bit
     /// positions are the ones of the standard (the payload starts with the message number).
@@ -571,13 +572,18 @@ mod tests {
     fn glonass_header_only_messages_complete_the_time_of_day() {
         for number in [TYPE_1009, TYPE_1011] {
             let mut decoder = Rtcm3Decoder::new();
-            decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+            decoder.set_time(
+                Time::from_calendar(CalendarFields::from_raw([
+                    2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+                ]))
+                .unwrap(),
+            );
             let frame = glonass_header(8, number, 7_600_000, 0, 0).frame();
             let Ok(Rtcm3Output::Epoch(epoch)) = decoder.decode_frame(&frame) else {
                 panic!("no epoch");
             };
             assert_eq!(
-                epoch.time.to_calendar(),
+                epoch.time.to_calendar().into_array(),
                 [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
             );
         }
@@ -682,11 +688,16 @@ mod tests {
     #[test]
     fn glonass_time_of_day_with_the_top_bit_set() {
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 19.0, 0.0, 0.0]).unwrap());
+        decoder.set_time(
+            Time::from_calendar(CalendarFields::from_raw([
+                2009.0, 12.0, 18.0, 19.0, 0.0, 0.0,
+            ]))
+            .unwrap(),
+        );
         let frame = glonass_header(8, TYPE_1009, 79_180_000, 0, 0).frame();
         let epoch = epoch_of(&mut decoder, &frame);
         assert_eq!(
-            epoch.time.to_calendar(),
+            epoch.time.to_calendar().into_array(),
             [2009.0, 12.0, 18.0, 18.0, 59.0, 55.0]
         );
     }
@@ -946,10 +957,15 @@ mod tests {
             &[(GLO3, Some(GLO3_L2))],
         );
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+        decoder.set_time(
+            Time::from_calendar(CalendarFields::from_raw([
+                2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+            ]))
+            .unwrap(),
+        );
         let epoch = epoch_of(&mut decoder, &frame);
         assert_eq!(
-            epoch.time.to_calendar(),
+            epoch.time.to_calendar().into_array(),
             [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
         );
         let glo = &epoch.satellites[0];
@@ -991,8 +1007,12 @@ mod tests {
                 };
                 let frame = message(&GLONASS, TYPE_1012, 7_600_000, (0, 1), &[(l1, Some(l2))]);
                 let mut decoder = Rtcm3Decoder::new();
-                decoder
-                    .set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+                decoder.set_time(
+                    Time::from_calendar(CalendarFields::from_raw([
+                        2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+                    ]))
+                    .unwrap(),
+                );
                 let epoch = epoch_of(&mut decoder, &frame);
                 let signals = &epoch.satellites[0].signals;
                 assert_eq!((signals[0].code, signals[1].code), (code1, code2));
@@ -1018,7 +1038,12 @@ mod tests {
             };
             let frame = message(&GLONASS, TYPE_1010, 7_600_000, (0, 1), &[(glo, None)]);
             let mut decoder = Rtcm3Decoder::new();
-            decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+            decoder.set_time(
+                Time::from_calendar(CalendarFields::from_raw([
+                    2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+                ]))
+                .unwrap(),
+            );
             let epoch = epoch_of(&mut decoder, &frame);
             assert_eq!(epoch.satellites[0].signals[0].code, code);
         }
@@ -1033,7 +1058,12 @@ mod tests {
         let high = L1 { fcn: 20, ..GLO3 };
         let frame = message(&GLONASS, TYPE_1010, 7_600_000, (0, 2), &[(high, None)]);
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+        decoder.set_time(
+            Time::from_calendar(CalendarFields::from_raw([
+                2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+            ]))
+            .unwrap(),
+        );
         let epoch = epoch_of(&mut decoder, &frame);
         let signal = &epoch.satellites[0].signals[0];
         assert_eq!(epoch.satellites[0].signals.len(), 1);
@@ -1056,7 +1086,7 @@ mod tests {
         // record of the message before (`src/rtcm3.c:666-669` and `673-674`)
         let epoch = epoch_of(&mut decoder, &frame);
         assert_eq!(epoch.satellites.len(), 1);
-        assert_eq!(epoch.time.to_calendar()[5], 56.0);
+        assert_eq!(epoch.time.to_calendar().into_array()[5], 56.0);
     }
 
     /// The satellites of an epoch from several messages: the first message has the flag

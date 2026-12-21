@@ -1,3 +1,5 @@
+use rtklib2_core::time::CalendarFields;
+
 use super::*;
 use crate::path::StreamPath;
 use crate::tcp::{MAX_CLIENTS, NoWait, WRITE_CHUNK};
@@ -147,7 +149,10 @@ fn settings() -> (NtripPath, StreamOptions) {
     let options = StreamOptions {
         timeout: Some(Duration::from_millis(100)),
         clock: Clock::manual(
-            rtklib2_core::time::Time::from_calendar([2026., 1., 2., 3., 4., 5.]).unwrap(),
+            rtklib2_core::time::Time::from_calendar(CalendarFields::from_raw([
+                2026., 1., 2., 3., 4., 5.,
+            ]))
+            .unwrap(),
             0,
         ),
         ..StreamOptions::default()

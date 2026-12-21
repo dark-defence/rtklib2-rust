@@ -74,7 +74,7 @@ use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::convert::obstypes::ObsKinds;
 use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
 use rtklib2_formats::convert::scan::scan;
@@ -1596,7 +1596,8 @@ pub fn assert_sbas_record(record: &SbasEphemeris, text: &RecordText, tag: &str) 
         record.satellite.prn() == text.prn + SBAS_CODE_OFFSET,
         "{tag} the PRN"
     );
-    let toc = Time::from_calendar(text.toc).expect("the time of clock of an SBAS record");
+    let toc = Time::from_calendar(CalendarFields::from_raw(text.toc))
+        .expect("the time of clock of an SBAS record");
     assert!(
         (record.t0 - toc).abs() <= print_bound(NAV_304_SECOND_DECIMALS),
         "{tag} the time of clock"
@@ -2333,14 +2334,14 @@ pub const Q_VALUES: usize = 7;
 fn read_back_calendar(calendar: [f64; 6], decimals: usize) -> Option<Time> {
     let seconds: f64 = format!("{:.*}", decimals, calendar[5]).parse().ok()?;
     let year = year_of_two_digits(f64::from(calendar[0] as i32 % YEAR_MODULUS));
-    Time::from_calendar([
+    Time::from_calendar(CalendarFields::from_raw([
         year,
         calendar[1],
         calendar[2],
         calendar[3],
         calendar[4],
         seconds,
-    ])
+    ]))
     .ok()
 }
 
@@ -2359,7 +2360,7 @@ pub fn c_round_nav(value: f64, n: i32) -> f64 {
 /// seconds as `%010.7f` (`src/rinex.c:2513`), then `str2time` (`src/rtkcmn.c:1600-1613`).
 /// `None` when the calendar does not give a time.
 pub fn round_epoch_time(t: Time) -> Option<Time> {
-    let mut calendar = t.to_calendar();
+    let mut calendar = t.to_calendar().into_array();
     let decimals = i32::try_from(SECOND_DECIMALS).ok()?;
     if 1.0 - t.frac() < 0.5 / 10f64.powi(decimals) {
         calendar[5] = t.secs().rem_euclid(SECS_PER_MIN) as f64 + 1.0;
@@ -2379,7 +2380,7 @@ pub fn round_obs_value(value: f64) -> f64 {
 /// back: the calendar of `time2epoch` (`src/rinex.c:2794`), the seconds as `%04.1f`
 /// (`src/rinex.c:2808`), then `str2time` (`read_back_calendar`).
 fn round_toc(toc: Time) -> Option<Time> {
-    read_back_calendar(toc.to_calendar(), TOC_DECIMALS)
+    read_back_calendar(toc.to_calendar().into_array(), TOC_DECIMALS)
 }
 
 /// The GPS ephemeris as the 2.11 navigation file prints it (`outrnxnavb`,
@@ -2551,7 +2552,7 @@ pub fn epochs_apart(epochs: &[ObsEpoch]) -> bool {
 pub fn reads_every_epoch(epochs: &[EpochText], marks: &[usize]) -> bool {
     let Some(times) = epochs
         .iter()
-        .map(|epoch| Time::from_calendar(epoch.calendar).ok())
+        .map(|epoch| Time::from_calendar(CalendarFields::from_raw(epoch.calendar)).ok())
         .collect::<Option<Vec<Time>>>()
     else {
         return false;
@@ -3131,7 +3132,7 @@ pub fn compare_observations_304(
             .map(|sat| sat.satellite)
             .eq(epoch_text.satellites.iter().copied());
         assert!(same_satellites, "H3A the satellites and their order");
-        let text_time = Time::from_calendar(epoch_text.calendar);
+        let text_time = Time::from_calendar(CalendarFields::from_raw(epoch_text.calendar));
         assert!(text_time.is_ok(), "H3B the time of the file is a time");
         let time_difference = written_epoch.time - text_time.unwrap_or(written_epoch.time);
         assert!(
@@ -3830,7 +3831,10 @@ pub const PROGRAM: &str = "CONVBIN EX 2.5.1";
 
 /// A time of the public log, GPS time (`-ts` and `-te` are read as GPS time).
 pub fn at(hour: f64, minute: f64, second: f64) -> Time {
-    Time::from_calendar([2008.0, 5.0, 26.0, hour, minute, second]).unwrap()
+    Time::from_calendar(CalendarFields::from_raw([
+        2008.0, 5.0, 26.0, hour, minute, second,
+    ]))
+    .unwrap()
 }
 
 /// The options of every run: `-od -os -oi`, the program text of `convbin`.
@@ -4152,7 +4156,7 @@ pub fn rtcm_case_time(text: &str) -> Time {
         .filter(|v| !v.is_empty())
         .map(|v| v.parse().unwrap())
         .collect();
-    Time::from_calendar(fields.try_into().unwrap()).unwrap()
+    Time::from_calendar(CalendarFields::from_raw(fields.try_into().unwrap())).unwrap()
 }
 
 /// Canonical C inventory entry for one reference path, including absence and counts.

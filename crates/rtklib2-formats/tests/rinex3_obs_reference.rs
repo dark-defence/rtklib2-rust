@@ -18,7 +18,7 @@ use common::{
 use rtklib2_core::obs::{CodeSelection, ObsEpoch};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{RinexObs, read_obs, read_obs_file};
 use std::sync::OnceLock;
@@ -161,9 +161,9 @@ fn parse_teph(text: &str) -> Time {
         .split(['/', ' ', ':'])
         .map(|part| part.parse().expect("number"))
         .collect();
-    Time::from_calendar([
+    Time::from_calendar(CalendarFields::from_raw([
         numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5],
-    ])
+    ]))
     .expect("valid time")
 }
 

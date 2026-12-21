@@ -496,6 +496,7 @@ pub fn ionospheric_mapping(pos: &Geodetic, elevation: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::consts::CLIGHT;
+    use crate::time::CalendarFields;
     use core::f64::consts::PI;
 
     /// C: `D2R`, `src/rtklib.h:87`.
@@ -506,7 +507,7 @@ mod tests {
 
     /// `epoch2time` of a valid calendar time.
     fn cal(ep: [f64; 6]) -> Time {
-        Time::from_calendar(ep).unwrap()
+        Time::from_calendar(CalendarFields::from_raw(ep)).unwrap()
     }
 
     /// t_atmos.c:9-58 utest1, `ionmodel`: 9 values, tolerance 1e-8.

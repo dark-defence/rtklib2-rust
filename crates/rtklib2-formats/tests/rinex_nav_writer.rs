@@ -41,7 +41,7 @@ use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation, SbasEphemeris};
 use rtklib2_core::sat::System;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{
     NavFileKind, NavHeader, NavIonosphere, read_nav, read_nav_file, write_ephemeris,
@@ -502,7 +502,7 @@ fn lines(lines: &[String]) -> String {
 }
 
 fn time(calendar: [f64; 6]) -> Time {
-    Time::from_calendar(calendar).expect("a valid calendar time")
+    Time::from_calendar(CalendarFields::from_raw(calendar)).expect("a valid calendar time")
 }
 
 /// GPS time 2008-05-26 06:00:00: week 1481, time of week 108000 s (1 day and 6 hours).

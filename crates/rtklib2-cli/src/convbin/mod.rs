@@ -474,9 +474,10 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     fn time(calendar: [f64; 6]) -> Time {
-        Time::from_calendar(calendar).unwrap()
+        Time::from_calendar(CalendarFields::from_raw(calendar)).unwrap()
     }
 
     #[test]
@@ -496,7 +497,7 @@ mod tests {
                 .split(['/', ' ', ':'])
                 .map(|v| v.parse().unwrap())
                 .collect();
-            Time::from_calendar(values.try_into().unwrap()).unwrap()
+            Time::from_calendar(CalendarFields::from_raw(values.try_into().unwrap())).unwrap()
         };
         let expected = parsed(row[5]);
         let dir = temp_dir::TempDir::new("rtcm-file-time");

@@ -45,7 +45,12 @@ pub(crate) fn default_file_name(time: Time) -> String {
     let calendar = time.to_calendar();
     format!(
         "{FILE_NAME_PREFIX}{:04.0}{:02.0}{:02.0}_{:02.0}{:02.0}{:02.0}{FILE_NAME_EXTENSION}",
-        calendar[0], calendar[1], calendar[2], calendar[3], calendar[4], calendar[5]
+        calendar.year(),
+        calendar.month(),
+        calendar.day(),
+        calendar.hour(),
+        calendar.minute(),
+        calendar.second()
     )
 }
 
@@ -128,12 +133,15 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::SharedSink;
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     // Expected text: the date 2026-12-05 09:08:07 written by hand as
     // year 2026, month 12, day 05, hour 09, minute 08, second 07.
     #[test]
     fn default_name_of_a_known_time() {
-        let time = Time::from_calendar([2026.0, 12.0, 5.0, 9.0, 8.0, 7.0]).unwrap();
+        let time =
+            Time::from_calendar(CalendarFields::from_raw([2026.0, 12.0, 5.0, 9.0, 8.0, 7.0]))
+                .unwrap();
         assert_eq!(default_file_name(time), "ubx_20261205_090807.ubx");
     }
 

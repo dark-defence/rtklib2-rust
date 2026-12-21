@@ -26,7 +26,7 @@ use convbin::SLOTS;
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::{Code, CodeOptions};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Output};
 
 /// The file with BeiDou time.
@@ -73,7 +73,7 @@ fn compare_head(options: &str, c_file: &str) {
     let epochs = decode_epochs(options);
     assert!(epochs.len() > head, "C1 the decoder has more epochs");
     for (epoch, text) in epochs.iter().zip(&obs.epochs) {
-        let c_time = Time::from_calendar(text.calendar);
+        let c_time = Time::from_calendar(CalendarFields::from_raw(text.calendar));
         assert!(c_time.is_ok(), "C2 the time of the file is a time");
         let difference = epoch.time - c_time.unwrap_or(epoch.time);
         assert!(

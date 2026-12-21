@@ -6,7 +6,7 @@
 
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
 use rtklib2_formats::convert::options::{ConvertOptions, InputFormat, add_comment};
 
@@ -316,7 +316,7 @@ fn read_time(
     if date_text.split('/').count() > day.len() || time_text.split(':').count() > hour.len() {
         return Err(error());
     }
-    Time::from_calendar(*date).map_err(|_| error())
+    Time::from_calendar(CalendarFields::from_raw(*date)).map_err(|_| error())
 }
 
 /// The error of a signal mask text of the option `name`.
@@ -764,7 +764,7 @@ mod tests {
         assert_eq!(format_of_name("UBX").unwrap_err(), FormatError::Unknown);
     }
     fn time(calendar: [f64; 6]) -> Time {
-        Time::from_calendar(calendar).unwrap()
+        Time::from_calendar(CalendarFields::from_raw(calendar)).unwrap()
     }
 
     /// Lines 444-453: the pieces fill the fields from the start and the other fields

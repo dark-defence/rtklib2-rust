@@ -65,12 +65,12 @@
 //!
 //! ```
 //! use rtklib2_core::sat::{Satellite, System};
-//! use rtklib2_core::time::Time;
+//! use rtklib2_core::time::{CalendarFields, Time};
 //! use rtklib2_formats::navmsg::glonass::{GlonassNav, WORDS_PER_STRING};
 //!
 //! let mut decoder = GlonassNav::new();
 //! let sat = Satellite::new(System::Glonass, 5)?;
-//! let time = Time::from_calendar([2026.0, 12.0, 5.0, 0.0, 0.0, 0.0])?;
+//! let time = Time::from_calendar(CalendarFields::from_raw([2026.0, 12.0, 5.0, 0.0, 0.0, 0.0]))?;
 //! // Four words that are all zero: the string number is 0, so nothing is made.
 //! assert!(decoder.push(sat, &[0; WORDS_PER_STRING], 0, time).is_none());
 //! # Ok::<(), rtklib2_core::Error>(())
@@ -449,6 +449,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
 pub(crate) mod tests {
     use super::*;
     use crate::navmsg::bits::test_support::c_scale;
+    use rtklib2_core::time::CalendarFields;
     // The receiver time of most tests: 2026-12-05 12:00:00 GPS time.
     use crate::navmsg::gps_lnav::tests::now;
 
@@ -973,7 +974,15 @@ pub(crate) mod tests {
     /// The GPS time of a UTC calendar time of the leap second era: 18 s are added
     /// (`src/rtkcmn.c:172`: {2017,1,1,0,0,0,-18}), worked out by hand.
     fn gpst(cal: [f64; 6]) -> Time {
-        Time::from_calendar([cal[0], cal[1], cal[2], cal[3], cal[4], cal[5] + 18.0]).unwrap()
+        Time::from_calendar(CalendarFields::from_raw([
+            cal[0],
+            cal[1],
+            cal[2],
+            cal[3],
+            cal[4],
+            cal[5] + 18.0,
+        ]))
+        .unwrap()
     }
 
     fn time_case(receiver: [f64; 6], tk: (u32, u32, u32), tb: u32) -> GlonassEphemeris {
@@ -984,7 +993,7 @@ pub(crate) mod tests {
             tb,
             ..raw_b()
         };
-        let time = Time::from_calendar(receiver).unwrap();
+        let time = Time::from_calendar(CalendarFields::from_raw(receiver)).unwrap();
         let mut nav = GlonassNav::new();
         event_of(push_all(&mut nav, sat(5), &strings(&raw), FRAME, time))
     }

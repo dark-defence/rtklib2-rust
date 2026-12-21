@@ -169,10 +169,10 @@ pub(crate) fn write_end_of_header(out: &mut impl Write) -> fmt::Result {
 /// only before 1970.
 ///
 /// ```
-/// use rtklib2_core::time::Time;
+/// use rtklib2_core::time::{CalendarFields, Time};
 /// use rtklib2_formats::rinex::run_date_text;
 ///
-/// let time = Time::from_calendar([2026.0, 12.0, 9.0, 11.0, 3.0, 22.7])?;
+/// let time = Time::from_calendar(CalendarFields::from_raw([2026.0, 12.0, 9.0, 11.0, 3.0, 22.7]))?;
 /// assert_eq!(run_date_text(time), "20261209 110322 UTC");
 /// # Ok::<(), rtklib2_core::Error>(())
 /// ```
@@ -182,6 +182,11 @@ pub fn run_date_text(time: Time) -> String {
     let ep = whole.to_calendar();
     format!(
         "{:04.0}{:02.0}{:02.0} {:02.0}{:02.0}{:02.0} {RUN_DATE_ZONE}",
-        ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]
+        ep.year(),
+        ep.month(),
+        ep.day(),
+        ep.hour(),
+        ep.minute(),
+        ep.second()
     )
 }

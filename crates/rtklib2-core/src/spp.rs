@@ -51,14 +51,14 @@
 //! use rtklib2_core::ephemeris::Navigation;
 //! use rtklib2_core::obs::ObsEpoch;
 //! use rtklib2_core::spp::{Spp, SppOptions};
-//! use rtklib2_core::time::Time;
+//! use rtklib2_core::time::{CalendarFields, Time};
 //! use rtklib2_core::Error;
 //!
 //! // One solver for one run: it keeps the last position as the start of the next epoch.
 //! let mut spp = Spp::new(SppOptions::default());
 //! let nav = Navigation::new(Vec::new(), None);
 //! let epoch = ObsEpoch {
-//!     time: Time::from_calendar([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0])?,
+//!     time: Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]))?,
 //!     satellites: Vec::new(),
 //!     code_selection: None,
 //! };

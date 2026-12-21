@@ -1,3 +1,5 @@
+use rtklib2_core::time::CalendarFields;
+
 use rtklib2_core::coord::{EcefPosition, Geodetic};
 use rtklib2_formats::timetag::ENCODED_HEADER_LEN;
 
@@ -754,7 +756,10 @@ fn assert_same_file(error: Error, roles: (FileRole, FileRole), name: Option<&str
 // and 733). The names come out equal here: `%Y` is 2008 at GPS 2008-05-26 06:30.
 #[test]
 fn keyword_names_that_meet_are_refused() {
-    let gps = Time::from_calendar([2008.0, 5.0, 26.0, 6.0, 30.0, 0.0]).expect("time");
+    let gps = Time::from_calendar(CalendarFields::from_raw([
+        2008.0, 5.0, 26.0, 6.0, 30.0, 0.0,
+    ]))
+    .expect("time");
     let dir = fresh("keyword-names");
     let (first, second) = (text(&dir, "o_%Y.ubx"), text(&dir, "o_2008.ubx"));
     let two = with_clock(config(TCP_INPUT, &[&first, &second]), gps.gps_to_utc());
@@ -779,7 +784,10 @@ fn keyword_names_that_meet_are_refused() {
 // other names.
 #[test]
 fn replay_header_time_names_the_outputs() {
-    let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+    let utc = Time::from_calendar(CalendarFields::from_raw([
+        2026.0, 12.0, 16.0, 0.0, 0.0, 0.0,
+    ]))
+    .expect("time");
     let dir = fresh("header-time");
     let data = stream_testdata("ubx_20080526.ubx");
     let input = format!("{}::T", data.to_str().expect("path text"));
@@ -872,7 +880,10 @@ fn removal_clashes_only_with_files_opened_before() {
 // outputs do (lines 653 and 733). Names as in the replay test above.
 #[test]
 fn each_role_takes_its_time() {
-    let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+    let utc = Time::from_calendar(CalendarFields::from_raw([
+        2026.0, 12.0, 16.0, 0.0, 0.0, 0.0,
+    ]))
+    .expect("time");
     let dir = fresh("role-times");
     copy_replay_files(&dir, "ubx_20080526.ubx", "r_2026.ubx");
     let before = std::fs::read(text(&dir, "r_2026.ubx")).expect("log");
@@ -1156,7 +1167,10 @@ fn nmea_settings(cycle: Duration) -> NmeaRequest {
 
 fn nmea_clock(tick: u32) -> Clock {
     Clock::manual(
-        Time::from_calendar([2026.0, 12.0, 18.0, 12.0, 34.0, 56.0]).unwrap(),
+        Time::from_calendar(CalendarFields::from_raw([
+            2026.0, 12.0, 18.0, 12.0, 34.0, 56.0,
+        ]))
+        .unwrap(),
         tick,
     )
 }
@@ -2482,7 +2496,10 @@ fn replay_input() -> String {
 // The clock time of the start gives another name.
 #[test]
 fn replay_start_names_the_output_by_the_header_time() {
-    let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+    let utc = Time::from_calendar(CalendarFields::from_raw([
+        2026.0, 12.0, 16.0, 0.0, 0.0, 0.0,
+    ]))
+    .expect("time");
     let dir = fresh("replay-name");
     let output = text(&dir, "o_%h%M%S.ubx");
     let server =

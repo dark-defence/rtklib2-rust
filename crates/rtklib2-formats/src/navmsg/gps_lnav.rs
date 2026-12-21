@@ -66,12 +66,12 @@
 //!
 //! ```
 //! use rtklib2_core::sat::{Satellite, System};
-//! use rtklib2_core::time::Time;
+//! use rtklib2_core::time::{CalendarFields, Time};
 //! use rtklib2_formats::navmsg::gps_lnav::GpsLnav;
 //!
 //! let mut decoder = GpsLnav::new();
 //! let sat = Satellite::new(System::Gps, 5)?;
-//! let time = Time::from_calendar([2026.0, 12.0, 5.0, 0.0, 0.0, 0.0])?;
+//! let time = Time::from_calendar(CalendarFields::from_raw([2026.0, 12.0, 5.0, 0.0, 0.0, 0.0]))?;
 //! // Ten words that are all zero: the subframe id is 0, so nothing is made.
 //! assert!(decoder.push(sat, &[0; 10], time).is_none());
 //! # Ok::<(), rtklib2_core::Error>(())
@@ -520,6 +520,7 @@ impl GpsLnav {
 pub(crate) mod tests {
     use super::*;
     use crate::navmsg::bits::test_support::{c_scale, ephemeris, scaled, semicircles};
+    use rtklib2_core::time::CalendarFields;
 
     // The test vectors are made by an encoder that is written here from the bit
     // positions of C `decode_frame_eph` and `decode_frame_ion` (`src/rcvraw.c:1015-1093`,
@@ -740,7 +741,10 @@ pub(crate) mod tests {
     /// 1980/01/06 to 2026/12/05; 17135 = 2447 * 7 + 6, so this is GPS week 2447, day 6
     /// (Saturday). The assert checks the library against this value.
     pub(crate) fn now() -> Time {
-        let time = Time::from_calendar([2026.0, 12.0, 5.0, 12.0, 0.0, 0.0]).unwrap();
+        let time = Time::from_calendar(CalendarFields::from_raw([
+            2026.0, 12.0, 5.0, 12.0, 0.0, 0.0,
+        ]))
+        .unwrap();
         assert_eq!(time.to_gps_week().0, 2447);
         time
     }
@@ -1243,7 +1247,9 @@ pub(crate) mod tests {
     ///   is 0).
     #[test]
     fn week_resolution_uses_week_1560_for_an_early_time() {
-        let early = Time::from_calendar([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]).unwrap();
+        let early =
+            Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]))
+                .unwrap();
         assert_eq!(early.to_gps_week().0, 1316);
         for (bits, week) in [(536, 1560), (537, 1561), (538, 538)] {
             let p = Params {

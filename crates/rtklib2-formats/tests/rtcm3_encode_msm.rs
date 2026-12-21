@@ -256,7 +256,7 @@ fn sparse_width_sixty_four_keeps_all_cells() {
 use rtklib2_core::obs::{CodeSelection, ObsEpoch, SignalObs};
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 
 /// Made-up field rules, C `src/rtcm3e.c:2051-2055,2093-2112`. Rough grid is 70 ms;
@@ -1032,7 +1032,12 @@ fn ubx_msm_readback_matches_c_tokens_and_sourced_resolution() {
         );
         let mut encoder = Rtcm3Encoder::new();
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_time(Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 24.0]).unwrap());
+        decoder.set_time(
+            Time::from_calendar(CalendarFields::from_raw([
+                2008.0, 5.0, 26.0, 5.0, 59.0, 24.0,
+            ]))
+            .unwrap(),
+        );
         decoder.decode_frame(station).unwrap();
         assert_eq!(decoder.station_id(), 0, "MR matched public 1005 station");
         let mut decoded = Vec::new();

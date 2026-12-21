@@ -6,7 +6,7 @@ use super::{field_units, runner::check, transmitted};
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Output};
 use std::f64::consts::PI;
@@ -207,7 +207,7 @@ fn signed_unit_ephemeris_fields_survive_decimal_scales() {
 // GLONASS ICD fields: 2^-11 km, 2^-20 km/s, 2^-30 km/s^2;
 // clock 2^-30 s, drift 2^-40. UTC+3 h epoch 12:00 has Tb = 48.
 pub(super) fn glonass(prn: u8, channel: i32, q: i32, health: u32, flags: i32) -> GlonassEphemeris {
-    let toe = Time::from_calendar([2024.0, 6.0, 1.0, 9.0, 0.0, 0.0])
+    let toe = Time::from_calendar(CalendarFields::from_raw([2024.0, 6.0, 1.0, 9.0, 0.0, 0.0]))
         .unwrap()
         .utc_to_gps();
     GlonassEphemeris {

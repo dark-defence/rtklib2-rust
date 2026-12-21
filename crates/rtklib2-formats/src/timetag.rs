@@ -290,10 +290,19 @@ pub fn decode_record(bytes: &[u8], size: PositionSize) -> Result<TagRecord, Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     /// Time 2023-11-14 22:13:20 = 1700000000 s = 0x6553F100.
     fn start_time(frac: f64) -> Time {
-        Time::from_calendar([2023.0, 11.0, 14.0, 22.0, 13.0, 20.0 + frac]).unwrap()
+        Time::from_calendar(CalendarFields::from_raw([
+            2023.0,
+            11.0,
+            14.0,
+            22.0,
+            13.0,
+            20.0 + frac,
+        ]))
+        .unwrap()
     }
 
     /// Bytes that C lines 656-662 write for program `EX`, tick 0x01020304, time

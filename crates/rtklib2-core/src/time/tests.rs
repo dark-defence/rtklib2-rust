@@ -1,8 +1,151 @@
 use super::*;
 
+/// Explicit raw transfer keeps bits, including invalid dates and special values.
+#[test]
+fn calendar_fields_raw_bits_and_getters() {
+    let bits = [
+        0x8000_0000_0000_0000,
+        0x7ff8_1234_5678_9abc,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        (-0.25_f64).to_bits(),
+        60.0_f64.to_bits(),
+    ];
+    let raw = CalendarFields::from_raw(bits.map(f64::from_bits));
+    assert_eq!(raw.as_array().map(f64::to_bits), bits);
+    assert_eq!(raw.into_array().map(f64::to_bits), bits);
+    assert_eq!(
+        [
+            raw.year(),
+            raw.month(),
+            raw.day(),
+            raw.hour(),
+            raw.minute(),
+            raw.second(),
+        ]
+        .map(f64::to_bits),
+        bits
+    );
+    assert_eq!(
+        core::mem::size_of::<CalendarFields>(),
+        core::mem::size_of::<[f64; 6]>()
+    );
+    assert_eq!(
+        core::mem::align_of::<CalendarFields>(),
+        core::mem::align_of::<[f64; 6]>()
+    );
+}
+
 /// `epoch2time` of a valid calendar time.
 fn cal(ep: [f64; 6]) -> Time {
-    Time::from_calendar(ep).unwrap()
+    Time::from_calendar(CalendarFields::from_raw(ep)).unwrap()
+}
+
+/// Checked API bounds, with month ends worked out from Gregorian calendar rules.
+#[test]
+fn calendar_fields_checked_dates_and_clocks() {
+    for (year, month, day) in [
+        (1970, 1, 1),
+        (2099, 12, 31),
+        (2000, 2, 29),
+        (2001, 2, 28),
+        (2001, 4, 30),
+        (2001, 1, 31),
+    ] {
+        for (hour, minute, second) in [(0, 0, -0.0), (23, 59, 60.0_f64.next_down())] {
+            let fields = CalendarFields::try_new(year, month, day, hour, minute, second).unwrap();
+            assert_eq!(
+                fields.into_array().map(f64::to_bits),
+                [
+                    f64::from(year),
+                    f64::from(month),
+                    f64::from(day),
+                    f64::from(hour),
+                    f64::from(minute),
+                    second,
+                ]
+                .map(f64::to_bits)
+            );
+        }
+    }
+    for (year, month, day, hour, minute, second) in [
+        (1969, 1, 1, 0, 0, 0.0),
+        (2100, 2, 28, 0, 0, 0.0),
+        (i32::MIN, 1, 1, 0, 0, 0.0),
+        (i32::MAX, 1, 1, 0, 0, 0.0),
+        (2000, 0, 1, 0, 0, 0.0),
+        (2000, 13, 1, 0, 0, 0.0),
+        (2000, u8::MAX, 1, 0, 0, 0.0),
+        (2000, 1, 0, 0, 0, 0.0),
+        (2000, 2, 30, 0, 0, 0.0),
+        (2001, 2, 29, 0, 0, 0.0),
+        (2001, 4, 31, 0, 0, 0.0),
+        (2001, 1, 32, 0, 0, 0.0),
+        (2000, 1, u8::MAX, 0, 0, 0.0),
+        (2000, 1, 1, 24, 0, 0.0),
+        (2000, 1, 1, u8::MAX, 0, 0.0),
+        (2000, 1, 1, 0, 60, 0.0),
+        (2000, 1, 1, 0, u8::MAX, 0.0),
+        (2000, 1, 1, 0, 0, -0.25),
+        (2000, 1, 1, 0, 0, 0.0_f64.next_down()),
+        (2000, 1, 1, 0, 0, 60.0),
+        (2000, 1, 1, 0, 0, f64::NAN),
+        (2000, 1, 1, 0, 0, f64::INFINITY),
+        (2000, 1, 1, 0, 0, f64::NEG_INFINITY),
+    ] {
+        assert_eq!(
+            CalendarFields::try_new(year, month, day, hour, minute, second),
+            Err(Error::InvalidTime)
+        );
+    }
+}
+
+/// Array fields must be integral and in bounds before casts; accepted bits stay exact.
+#[test]
+fn calendar_fields_checked_array() {
+    let zero = [2000.0, 2.0, 29.0, -0.0, -0.0, -0.0];
+    assert_eq!(
+        CalendarFields::try_from(zero)
+            .unwrap()
+            .into_array()
+            .map(f64::to_bits),
+        zero.map(f64::to_bits)
+    );
+    let first = [1970.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+    let last = [2099.0, 12.0, 31.0, 23.0, 59.0, 60.0_f64.next_down()];
+    for valid in [first, last] {
+        assert_eq!(CalendarFields::try_from(valid).unwrap().into_array(), valid);
+    }
+    for index in 0..6 {
+        for value in [
+            first[index] - 1.0,
+            first[index].next_down(),
+            if index < 5 { last[index] + 1.0 } else { 60.0 },
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            -f64::MAX,
+        ] {
+            let mut fields = first;
+            fields[index] = value;
+            assert_eq!(CalendarFields::try_from(fields), Err(Error::InvalidTime));
+        }
+        if index < 5 {
+            let mut fields = first;
+            fields[index] += 0.5;
+            assert_eq!(CalendarFields::try_from(fields), Err(Error::InvalidTime));
+        }
+    }
+    let invalid_date = [2001.0, 2.0, 29.0, 0.0, 0.0, 0.0];
+    assert_eq!(
+        CalendarFields::try_from(invalid_date),
+        Err(Error::InvalidTime)
+    );
+    assert_eq!(
+        CalendarFields::from_raw(invalid_date).into_array(),
+        invalid_date
+    );
 }
 
 // Source of all expected values: reference/RTKLIB-EX/test/utest/t_time.c,
@@ -13,27 +156,41 @@ fn cal(ep: [f64; 6]) -> Time {
 fn utest3_calendar_round_trip() {
     let near = |a: f64, b: f64| (a - b).abs() < 1e-14;
     // t_time.c:71-72 ep0
-    let ep = cal([1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]).to_calendar();
+    let ep = cal([1980.0, 1.0, 6.0, 0.0, 0.0, 0.0])
+        .to_calendar()
+        .into_array();
     assert_eq!(ep, [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]);
     // t_time.c:73-74 ep1, tolerance 1E-14
-    let ep = cal([2004.0, 2.0, 28.0, 2.0, 0.0, 59.999999]).to_calendar();
+    let ep = cal([2004.0, 2.0, 28.0, 2.0, 0.0, 59.999999])
+        .to_calendar()
+        .into_array();
     assert_eq!(ep[..5], [2004.0, 2.0, 28.0, 2.0, 0.0]);
     assert!(near(ep[5], 59.999999));
     // t_time.c:75-76 ep2
-    let ep = cal([2004.0, 2.0, 29.0, 2.0, 0.0, 30.0]).to_calendar();
+    let ep = cal([2004.0, 2.0, 29.0, 2.0, 0.0, 30.0])
+        .to_calendar()
+        .into_array();
     assert_eq!(ep, [2004.0, 2.0, 29.0, 2.0, 0.0, 30.0]);
     // t_time.c:77-78 ep3
-    let ep = cal([2004.0, 12.0, 31.0, 23.0, 59.0, 59.999999]).to_calendar();
+    let ep = cal([2004.0, 12.0, 31.0, 23.0, 59.0, 59.999999])
+        .to_calendar()
+        .into_array();
     assert_eq!(ep[..5], [2004.0, 12.0, 31.0, 23.0, 59.0]);
     assert!(near(ep[5], 59.999999));
     // t_time.c:79-80 ep4
-    let ep = cal([2037.0, 10.0, 1.0, 0.0, 0.0, 0.0]).to_calendar();
+    let ep = cal([2037.0, 10.0, 1.0, 0.0, 0.0, 0.0])
+        .to_calendar()
+        .into_array();
     assert_eq!(ep, [2037.0, 10.0, 1.0, 0.0, 0.0, 0.0]);
     // t_time.c:82-83 ep5
-    let ep = cal([2049.0, 2.0, 3.0, 4.0, 5.0, 6.0]).to_calendar();
+    let ep = cal([2049.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+        .to_calendar()
+        .into_array();
     assert_eq!(ep, [2049.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     // t_time.c:84-85 ep6
-    let ep = cal([2099.0, 12.0, 31.0, 23.0, 59.0, 59.999999]).to_calendar();
+    let ep = cal([2099.0, 12.0, 31.0, 23.0, 59.0, 59.999999])
+        .to_calendar()
+        .into_array();
     assert_eq!(ep[..5], [2099.0, 12.0, 31.0, 23.0, 59.0]);
     assert!(near(ep[5], 59.999999));
 }
@@ -50,7 +207,8 @@ fn utest3_every_day() {
                     continue;
                 }
                 let ep0 = [year as f64, month as f64, day as f64, 0.0, 0.0, 0.0];
-                assert_eq!(cal(ep0).to_calendar(), ep0);
+                assert_eq!(cal(ep0).to_calendar().into_array(), ep0);
+                assert_eq!(CalendarFields::try_from(ep0).unwrap().into_array(), ep0);
             }
         }
     }
@@ -61,25 +219,46 @@ fn utest3_every_day() {
 fn utest4_gps_week_to_calendar() {
     // t_time.c:115-116
     let t = Time::from_gps_week(0, 0.0).unwrap();
-    assert_eq!(t.to_calendar(), [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]
+    );
     // t_time.c:117-118
     let t = Time::from_gps_week(1400, 86400.0).unwrap();
-    assert_eq!(t.to_calendar(), [2006.0, 11.0, 6.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2006.0, 11.0, 6.0, 0.0, 0.0, 0.0]
+    );
     // t_time.c:119-120
     let t = Time::from_gps_week(1400, 86400.0 * 7.0 - 1.0).unwrap();
-    assert_eq!(t.to_calendar(), [2006.0, 11.0, 11.0, 23.0, 59.0, 59.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2006.0, 11.0, 11.0, 23.0, 59.0, 59.0]
+    );
     // t_time.c:121-122
     let t = Time::from_gps_week(1400, 86400.0 * 7.0).unwrap();
-    assert_eq!(t.to_calendar(), [2006.0, 11.0, 12.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2006.0, 11.0, 12.0, 0.0, 0.0, 0.0]
+    );
     // t_time.c:123-124
     let t = Time::from_gps_week(1401, 0.0).unwrap();
-    assert_eq!(t.to_calendar(), [2006.0, 11.0, 12.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2006.0, 11.0, 12.0, 0.0, 0.0, 0.0]
+    );
     // t_time.c:126-127
     let t = Time::from_gps_week(4000, 0.0).unwrap();
-    assert_eq!(t.to_calendar(), [2056.0, 9.0, 3.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2056.0, 9.0, 3.0, 0.0, 0.0, 0.0]
+    );
     // t_time.c:128-129
     let t = Time::from_gps_week(6260, 345600.0).unwrap();
-    assert_eq!(t.to_calendar(), [2099.0, 12.0, 31.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2099.0, 12.0, 31.0, 0.0, 0.0, 0.0]
+    );
 }
 
 /// t_time.c:133-141 utest4 loop, weeks 1000..=6260, step 3600 s.
@@ -104,33 +283,33 @@ fn utest5_add() {
     let ep3 = [2004.0, 2.0, 29.0, 0.0, 0.0, 0.0];
     // t_time.c:153-154
     assert_eq!(
-        (cal(ep0) + 3.0).to_calendar(),
+        (cal(ep0) + 3.0).to_calendar().into_array(),
         [2004.0, 1.0, 1.0, 0.0, 0.0, 2.0]
     );
     // t_time.c:155-156
     assert_eq!(
-        (cal(ep1) + -3.0).to_calendar(),
+        (cal(ep1) + -3.0).to_calendar().into_array(),
         [2003.0, 12.0, 31.0, 23.0, 59.0, 58.0]
     );
     // t_time.c:157-158
     assert_eq!(
-        (cal(ep2) + 86400.0).to_calendar(),
+        (cal(ep2) + 86400.0).to_calendar().into_array(),
         [2004.0, 2.0, 29.0, 0.0, 0.0, 0.0]
     );
     // t_time.c:159-160
     assert_eq!(
-        (cal(ep2) + 86400.0 * 2.0).to_calendar(),
+        (cal(ep2) + 86400.0 * 2.0).to_calendar().into_array(),
         [2004.0, 3.0, 1.0, 0.0, 0.0, 0.0]
     );
     // t_time.c:161-162
     assert_eq!(
-        (cal(ep3) + 86400.0 * 2.0).to_calendar(),
+        (cal(ep3) + 86400.0 * 2.0).to_calendar().into_array(),
         [2004.0, 3.0, 2.0, 0.0, 0.0, 0.0]
     );
     // Sub<f64> is the same as adding the negative value (timeadd with -dt).
     assert_eq!(cal(ep1) - 3.0, cal(ep1) + -3.0);
     assert_eq!(
-        (cal(ep1) - 3.0).to_calendar(),
+        (cal(ep1) - 3.0).to_calendar().into_array(),
         [2003.0, 12.0, 31.0, 23.0, 59.0, 58.0]
     );
 }
@@ -173,7 +352,8 @@ fn utest9_format() {
 /// `epoch2time` returns time 0 in C for these inputs: rtkcmn.c:1626.
 #[test]
 fn calendar_out_of_range_is_error() {
-    let bad = |y: f64, m: f64| Time::from_calendar([y, m, 1.0, 0.0, 0.0, 0.0]);
+    let bad =
+        |y: f64, m: f64| Time::from_calendar(CalendarFields::from_raw([y, m, 1.0, 0.0, 0.0, 0.0]));
     assert_eq!(bad(1969.0, 1.0), Err(Error::InvalidTime));
     assert_eq!(bad(2100.0, 1.0), Err(Error::InvalidTime));
     assert_eq!(bad(2000.0, 0.0), Err(Error::InvalidTime));
@@ -182,7 +362,14 @@ fn calendar_out_of_range_is_error() {
     assert!(bad(2099.0, 12.0).is_ok());
     assert_eq!(bad(f64::NAN, 1.0), Err(Error::InvalidTime));
     assert_eq!(
-        Time::from_calendar([2000.0, 1.0, 1.0, 0.0, 0.0, f64::INFINITY]),
+        Time::from_calendar(CalendarFields::from_raw([
+            2000.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            f64::INFINITY
+        ])),
         Err(Error::InvalidTime)
     );
 }
@@ -195,7 +382,7 @@ fn calendar_field_beyond_int_is_error() {
     let with = |i: usize, v: f64| {
         let mut ep = [2000.0, 1.0, 1.0, 0.0, 0.0, 0.0];
         ep[i] = v;
-        Time::from_calendar(ep)
+        Time::from_calendar(CalendarFields::from_raw(ep))
     };
     for i in 2..6 {
         assert_eq!(with(i, two31), Err(Error::InvalidTime), "field {i}");
@@ -213,6 +400,84 @@ fn calendar_field_beyond_int_is_error() {
     // A year or a month beyond `int` is outside the valid range as well.
     assert_eq!(with(0, two31), Err(Error::InvalidTime));
     assert_eq!(with(1, -two31 - 1.0), Err(Error::InvalidTime));
+}
+
+/// Raw rules of C `epoch2time`, `src/rtkcmn.c:1624,1630-1632`, worked out by hand.
+/// First five fields truncate; seconds floor; day and clock overflow normalize.
+#[test]
+fn calendar_raw_truncation_and_normalization() {
+    let cases = [
+        (
+            [2000.9, 2.9, 28.9, 23.9, 59.9, 59.25],
+            [2000.0, 2.0, 28.0, 23.0, 59.0, 59.25],
+        ),
+        (
+            [2001.0, 2.0, 29.0, 0.0, 0.0, -0.25],
+            [2001.0, 2.0, 28.0, 23.0, 59.0, 59.75],
+        ),
+        (
+            [2000.0, 2.0, 30.0, 0.0, 0.0, 0.0],
+            [2000.0, 3.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            [1999.0, 12.0, 31.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 1.0, 24.0, 0.0, 0.0],
+            [2000.0, 1.0, 2.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 1.0, 0.0, 60.0, 0.0],
+            [2000.0, 1.0, 1.0, 1.0, 0.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 1.0, 0.0, 0.0, 60.0],
+            [2000.0, 1.0, 1.0, 0.0, 1.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 1.0, -1.9, -1.9, -0.25],
+            [1999.0, 12.0, 31.0, 22.0, 58.0, 59.75],
+        ),
+    ];
+    for (raw, expected) in cases {
+        assert_eq!(cal(raw).to_calendar().into_array(), expected);
+    }
+    for index in 0..6 {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut raw = [2000.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+            raw[index] = value;
+            assert_eq!(
+                Time::from_calendar(CalendarFields::from_raw(raw)),
+                Err(Error::InvalidTime)
+            );
+        }
+    }
+}
+
+/// Unchecked output includes K4 dates, second 60 and NaN; `time2epoch` never validates.
+#[test]
+fn calendar_output_can_fail_checked_construction() {
+    let epoch = Time::from_parts(0, 0.0).unwrap();
+    let before = (epoch - 1.0).to_calendar();
+    assert_eq!(before.into_array(), [1969.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
+    assert_eq!(
+        CalendarFields::try_from(before.into_array()),
+        Err(Error::InvalidTime)
+    );
+    let later = (cal([2099.0, 12.0, 31.0, 23.0, 59.0, 59.0]) + 1.0).to_calendar();
+    assert_eq!(later.into_array(), [2100.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        CalendarFields::try_from(later.into_array()),
+        Err(Error::InvalidTime)
+    );
+    let sixty = Time::from_parts(59, 1.0).unwrap().to_calendar();
+    assert_eq!(sixty.second(), 60.0);
+    assert_eq!(
+        CalendarFields::try_from(sixty.into_array()),
+        Err(Error::InvalidTime)
+    );
+    assert!((epoch + f64::NAN).to_calendar().second().is_nan());
 }
 
 /// `gpst2time` sets the seconds to 0 in C for |tow| > 1E9: rtkcmn.c:1676.
@@ -245,7 +510,10 @@ fn add_half_second_then_diff() {
 #[test]
 fn add_keeps_fraction_in_range() {
     let t = cal([2000.0, 1.0, 1.0, 0.0, 0.0, 0.0]) + -0.25;
-    assert_eq!(t.to_calendar(), [1999.0, 12.0, 31.0, 23.0, 59.0, 59.75]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1999.0, 12.0, 31.0, 23.0, 59.0, 59.75]
+    );
     assert_eq!(t.frac(), 0.75);
 }
 
@@ -442,7 +710,7 @@ fn extreme_times_do_not_panic() {
                 assert!((0.0..=604_801.0).contains(&tow), "tow {tow} for dt {dt}");
             }
             let _ = week;
-            let _ = t.to_calendar();
+            let _ = t.to_calendar().into_array();
             let _ = t.format(3);
             let _ = t.format(0);
             let _ = t - base;
@@ -450,10 +718,14 @@ fn extreme_times_do_not_panic() {
         }
     }
     assert_eq!(
-        Time::from_calendar([2000.0, 1.0, 1.0, 0.0, 0.0, 1e300]),
+        Time::from_calendar(CalendarFields::from_raw([
+            2000.0, 1.0, 1.0, 0.0, 0.0, 1e300
+        ])),
         Err(Error::InvalidTime)
     );
-    let _ = Time::from_calendar([2000.0, 1.0, 1.0, 1e300, -1e300, 0.0]);
+    let _ = Time::from_calendar(CalendarFields::from_raw([
+        2000.0, 1.0, 1.0, 1e300, -1e300, 0.0,
+    ]));
 }
 
 /// Known difference K4: `to_calendar` and `to_gps_week` use floor division.
@@ -468,7 +740,10 @@ fn k4_times_before_1970_and_before_gps_origin() {
     // (10957 days to 2000-01-01, 31 + 29 days more, times 86400).
     let t = epoch + 951_868_800.0;
     assert_eq!(t.secs(), 951_868_800);
-    assert_eq!(t.to_calendar(), [2000.0, 3.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2000.0, 3.0, 1.0, 0.0, 0.0, 0.0]
+    );
     // C rule: week = sec / 604800, tow = sec - week * 604800 (rtkcmn.c:1691-1694).
     // 1980-01-13 00:00:00.5 is one week and 0.5 s after the GPS origin.
     let t = cal([1980.0, 1.0, 13.0, 0.0, 0.0, 0.5]);
@@ -476,22 +751,34 @@ fn k4_times_before_1970_and_before_gps_origin() {
     // POSIX: -1 s is 1969-12-31 23:59:59.
     let t = epoch + -1.0;
     assert_eq!(t.secs(), -1);
-    assert_eq!(t.to_calendar(), [1969.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1969.0, 12.0, 31.0, 23.0, 59.0, 59.0]
+    );
     assert_eq!(t.format(3), "1969/12/31 23:59:59.000");
     // POSIX: -1.25 s is 1969-12-31 23:59:58.75.
     let t = epoch + -1.25;
-    assert_eq!(t.to_calendar(), [1969.0, 12.0, 31.0, 23.0, 59.0, 58.75]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1969.0, 12.0, 31.0, 23.0, 59.0, 58.75]
+    );
     assert_eq!(t.format(3), "1969/12/31 23:59:58.750");
     // POSIX: 1968 is a leap year, 1968-01-01 is day -731, so 1968-02-29 is day
     // -672. Add 1 h 1 min 1 s.
     let t = epoch + (-672.0 * 86400.0 + 3661.0);
-    assert_eq!(t.to_calendar(), [1968.0, 2.0, 29.0, 1.0, 1.0, 1.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1968.0, 2.0, 29.0, 1.0, 1.0, 1.0]
+    );
     assert_eq!(t.format(0), "1968/02/29 01:01:01");
     // The second before the GPS origin is week -1, tow 604799.
     let origin = Time::from_gps_week(0, 0.0).unwrap();
     let t = origin + -1.0;
     assert_eq!(t.to_gps_week(), (-1, 604_799.0));
-    assert_eq!(t.to_calendar(), [1980.0, 1.0, 5.0, 23.0, 59.0, 59.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1980.0, 1.0, 5.0, 23.0, 59.0, 59.0]
+    );
     // One week and half a second before the origin is week -2, tow 604799.5.
     let t = origin + -(604_800.0 + 0.5);
     assert_eq!(t.to_gps_week(), (-2, 604_799.5));
@@ -538,30 +825,33 @@ fn to_calendar_for_text_carries_only_a_second_that_prints_as_60() {
     let s30 = cal([2010.0, 12.0, 31.0, 23.0, 59.0, 30.0]).secs();
     let next = [2011.0, 1.0, 1.0, 0.0, 0.0, 0.0];
     let at = |secs: i64, frac: f64| Time::from_parts(secs, frac).unwrap();
-    assert_eq!(at(s59, 1.0).to_calendar()[5], 60.0);
-    assert_eq!(at(s59, 1.0).to_calendar_for_text(0), next);
-    assert_eq!(at(s59, 1.0).to_calendar_for_text(12), next);
-    assert_eq!(at(s59, 0.999_999_96).to_calendar_for_text(7), next);
+    assert_eq!(at(s59, 1.0).to_calendar().into_array()[5], 60.0);
+    assert_eq!(at(s59, 1.0).to_calendar_for_text(0).into_array(), next);
+    assert_eq!(at(s59, 1.0).to_calendar_for_text(12).into_array(), next);
     assert_eq!(
-        at(s59, 0.999_999_96).to_calendar_for_text(8)[5],
+        at(s59, 0.999_999_96).to_calendar_for_text(7).into_array(),
+        next
+    );
+    assert_eq!(
+        at(s59, 0.999_999_96).to_calendar_for_text(8).into_array()[5],
         59.0 + 0.999_999_96
     );
     assert_eq!(
-        at(s30, 0.999_999_96).to_calendar_for_text(7)[5],
+        at(s30, 0.999_999_96).to_calendar_for_text(7).into_array()[5],
         30.0 + 0.999_999_96
     );
     let top = 60.0_f64.next_down() - 59.0;
-    assert_eq!(at(s59, top).to_calendar_for_text(13), next);
+    assert_eq!(at(s59, top).to_calendar_for_text(13).into_array(), next);
     assert_eq!(
-        at(s59, top).to_calendar_for_text(14)[5],
+        at(s59, top).to_calendar_for_text(14).into_array()[5],
         60.0_f64.next_down()
     );
     assert_eq!(
-        at(s59, top).to_calendar_for_text(100)[5],
+        at(s59, top).to_calendar_for_text(100).into_array()[5],
         60.0_f64.next_down()
     );
     let nan = cal([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]) + f64::NAN;
-    assert!(nan.to_calendar_for_text(0)[5].is_nan());
+    assert!(nan.to_calendar_for_text(0).into_array()[5].is_nan());
 }
 
 /// C `time2str` (`src/rtkcmn.c:2000-2010`) written apart from `format`: carry when
@@ -577,7 +867,7 @@ fn c_time_text(t: Time, n: usize) -> String {
     } else {
         t
     };
-    let ep = t.to_calendar();
+    let ep = t.to_calendar().into_array();
     let width = if n == 0 { 2 } else { n + 3 };
     format!(
         "{:04.0}/{:02.0}/{:02.0} {:02.0}:{:02.0}:{:0width$.n$}",
@@ -737,29 +1027,46 @@ fn utest7_gps_to_utc() {
     let near = |a: f64, b: f64| (a - b).abs() < 1e-14;
     // t_time.c:191 ep0 and :201.
     let t = cal([1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]).gps_to_utc();
-    assert_eq!(t.to_calendar(), [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]
+    );
     // t_time.c:192 ep1 and :203.
     let ep = cal([1992.0, 7.0, 1.0, 0.0, 0.0, 6.999999])
         .gps_to_utc()
-        .to_calendar();
+        .to_calendar()
+        .into_array();
     assert!(ep[..5] == [1992.0, 6.0, 30.0, 23.0, 59.0] && near(ep[5], 59.999999));
     // t_time.c:193 ep2 and :205.
     let t = cal([1992.0, 7.0, 1.0, 0.0, 0.0, 7.0]).gps_to_utc();
-    assert_eq!(t.to_calendar(), [1992.0, 7.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1992.0, 7.0, 1.0, 0.0, 0.0, 0.0]
+    );
     // t_time.c:194 ep3 and :207.
     let t = cal([1992.0, 7.0, 1.0, 0.0, 0.0, 8.0]).gps_to_utc();
-    assert_eq!(t.to_calendar(), [1992.0, 7.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [1992.0, 7.0, 1.0, 0.0, 0.0, 0.0]
+    );
     // t_time.c:195 ep4 and :209.
     let ep = cal([2004.0, 12.0, 31.0, 23.0, 59.0, 59.999999])
         .gps_to_utc()
-        .to_calendar();
+        .to_calendar()
+        .into_array();
     assert!(ep[..5] == [2004.0, 12.0, 31.0, 23.0, 59.0] && near(ep[5], 46.999999));
     // t_time.c:196 ep5 and :211.
     let t = cal([2006.0, 1.0, 1.0, 0.0, 0.0, 0.0]).gps_to_utc();
-    assert_eq!(t.to_calendar(), [2005.0, 12.0, 31.0, 23.0, 59.0, 47.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2005.0, 12.0, 31.0, 23.0, 59.0, 47.0]
+    );
     // t_time.c:197 ep6 and :213.
     let t = cal([2038.0, 1.0, 1.0, 0.0, 0.0, 0.0]).gps_to_utc();
-    assert_eq!(t.to_calendar(), [2037.0, 12.0, 31.0, 23.0, 59.0, 42.0]);
+    assert_eq!(
+        t.to_calendar().into_array(),
+        [2037.0, 12.0, 31.0, 23.0, 59.0, 42.0]
+    );
 }
 
 /// utest8, t_time.c:217-230: `utc2gpst` then `gpst2utc` gives the input, every day from
@@ -784,10 +1091,19 @@ fn utest8_round_trip() {
 fn gps_to_utc_leap_second_has_no_second_60() {
     let a = cal([2017.0, 1.0, 1.0, 0.0, 0.0, 17.0]).gps_to_utc();
     let b = cal([2017.0, 1.0, 1.0, 0.0, 0.0, 18.0]).gps_to_utc();
-    assert_eq!(a.to_calendar(), [2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
-    assert_eq!(b.to_calendar(), [2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        a.to_calendar().into_array(),
+        [2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+    );
+    assert_eq!(
+        b.to_calendar().into_array(),
+        [2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+    );
     let c = cal([2017.0, 1.0, 1.0, 0.0, 0.0, 16.0]).gps_to_utc();
-    assert_eq!(c.to_calendar(), [2016.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
+    assert_eq!(
+        c.to_calendar().into_array(),
+        [2016.0, 12.0, 31.0, 23.0, 59.0, 59.0]
+    );
 }
 
 /// `bdt0` is 2006-01-01 00:00:00, rtkcmn.c:169; `bdt2time`, rtkcmn.c:1732-1740.
@@ -906,7 +1222,10 @@ fn from_parts_matches_gtime_fields() {
     // days, plus 5 days).
     assert_eq!(3657 * 86_400, GPS_EPOCH_SECS);
     let gps0 = Time::from_parts(GPS_EPOCH_SECS, 0.0).unwrap();
-    assert_eq!(gps0.to_calendar(), [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        gps0.to_calendar().into_array(),
+        [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]
+    );
     assert_eq!(gps0.to_gps_week(), (0, 0.0));
     // Fields kept; calendar meets the asserts of t_time.c:72-80.
     let eps = [
@@ -921,7 +1240,7 @@ fn from_parts_matches_gtime_fields() {
         let u = Time::from_parts(t.secs(), t.frac()).unwrap();
         assert_eq!(u.secs(), t.secs());
         assert_eq!(u.frac().to_bits(), t.frac().to_bits());
-        let back = u.to_calendar();
+        let back = u.to_calendar().into_array();
         assert_eq!(back[..5], ep[..5]);
         assert!((back[5] - ep[5]).abs() < 1e-14);
     }
@@ -942,7 +1261,7 @@ fn from_parts_matches_gtime_fields() {
 // `bdt0` is 2006-01-01, `src/rtkcmn.c:169`; the week of BDT starts there.
 #[test]
 fn bdt_week_counts_from_2006() {
-    let time = |calendar| Time::from_calendar(calendar).unwrap();
+    let time = |calendar| Time::from_calendar(CalendarFields::from_raw(calendar)).unwrap();
     // 2008-05-26 05:59:46 as BDT: GPS week 1481, BDT week 1481 - 1356 = 125, time of
     // week 1 day and 6 hours minus 14 s = 107986 s.
     assert_eq!(

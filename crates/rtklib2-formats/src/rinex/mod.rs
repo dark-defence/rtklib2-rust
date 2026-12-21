@@ -30,7 +30,7 @@ pub use write_obs::{
 
 use crate::Error;
 use rtklib2_core::sat::Satellite;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use std::io::BufRead;
 
 /// First RINEX version that the readers accept (RINEX 2).
@@ -171,7 +171,7 @@ pub(crate) fn parse_time(field: &[u8]) -> Result<Time, &'static str> {
             CENTURY_1900
         };
     }
-    Time::from_calendar(values).map_err(|_| REASON_TIME_RANGE)
+    Time::from_calendar(CalendarFields::from_raw(values)).map_err(|_| REASON_TIME_RANGE)
 }
 
 /// The part of a header line from column 60 on: the label. Empty for a short line.
@@ -292,7 +292,6 @@ impl<R: BufRead> Lines<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rtklib2_core::time::Time;
 
     // Source of the cases of `parse_number` and `parse_time`: the C unit tests
     // reference/RTKLIB-EX/test/utest/t_time.c, utest1 (line 12, `str2num`) and utest2
@@ -368,7 +367,7 @@ mod tests {
     }
 
     fn time(line: &[u8], start: usize, width: usize) -> Result<[f64; 6], &'static str> {
-        parse_time(field(line, start, width)).map(Time::to_calendar)
+        parse_time(field(line, start, width)).map(|time| time.to_calendar().into_array())
     }
 
     const T1: &[u8] = b"....2004 1 1 0 1 2.345........";

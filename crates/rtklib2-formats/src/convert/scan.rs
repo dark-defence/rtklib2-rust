@@ -850,6 +850,7 @@ fn replay_offset(with_data: &[bool], offsets: &[Option<u64>], index: usize) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     use crate::navmsg::glonass::GlonassNav;
     use crate::navmsg::gps_lnav::GpsLnav;
@@ -1383,7 +1384,12 @@ mod tests {
                 "../../../../testdata/rtcm/GMSD7_20121014_bdt.rtcm3"
             ));
             let mut decoder = Rtcm3Decoder::new();
-            decoder.set_time(Time::from_calendar([2012.0, 10.0, 13.0, 23.0, 59.0, 44.0]).unwrap());
+            decoder.set_time(
+                Time::from_calendar(CalendarFields::from_raw([
+                    2012.0, 10.0, 13.0, 23.0, 59.0, 44.0,
+                ]))
+                .unwrap(),
+            );
             decoder.set_options(Rtcm3Options::from_options(text).unwrap());
             let mut store = ReplayStore::default();
             let mut attempts = 0;

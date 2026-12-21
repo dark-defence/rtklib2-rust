@@ -27,7 +27,7 @@ use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay, Navigation, SbasEphe
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::Solution;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::navmsg::sbas::SbasNav;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
@@ -195,7 +195,7 @@ fn check_observations(set: &LocalSet) -> Checked {
             .map(|sat| sat.satellite)
             .eq(epoch_text.satellites.iter().copied());
         assert!(same_satellites, "O3 the satellites and their order");
-        let text_time = Time::from_calendar(epoch_text.calendar);
+        let text_time = Time::from_calendar(CalendarFields::from_raw(epoch_text.calendar));
         assert!(text_time.is_ok(), "O3 the time of the file is a time");
         let time_difference = written_epoch.time - text_time.unwrap_or(written_epoch.time);
         assert!(
@@ -310,7 +310,7 @@ fn check_navigation(set: &LocalSet) -> Checked {
             "N2 the satellite is GPS"
         );
         assert!(eph.satellite.prn() == rec.prn, "N2 the PRN of the record");
-        let toc = Time::from_calendar(rec.toc);
+        let toc = Time::from_calendar(CalendarFields::from_raw(rec.toc));
         assert!(toc.is_ok(), "N2 the toc of the record is a time");
         let toc_difference = eph.toc - toc.unwrap_or(eph.toc);
         assert!(
@@ -438,7 +438,7 @@ fn check_glonass_records(set: &LocalSet) -> Checked {
     for (eph, rec) in events.iter().zip(&gnav.records) {
         // G2 the slot and the time of ephemeris (UTC in the file, `src/rinex.c:2953-2958`).
         assert!(eph.satellite.prn() == rec.prn, "G2 the slot of the record");
-        let toe = Time::from_calendar(rec.toc);
+        let toe = Time::from_calendar(CalendarFields::from_raw(rec.toc));
         assert!(toe.is_ok(), "G2 the toe of the record is not a time");
         let toe_utc = eph.toe.gps_to_utc();
         let toe_difference = toe_utc - toe.unwrap_or(toe_utc);
@@ -566,7 +566,7 @@ fn check_galileo_records(set: &LocalSet) -> Checked {
     for (eph, rec) in events.iter().zip(&nav.galileo) {
         // E2 the satellite and the time of clock (GPS time in the file).
         assert!(eph.satellite.prn() == rec.prn, "E2 the PRN of the record");
-        let toc = Time::from_calendar(rec.toc);
+        let toc = Time::from_calendar(CalendarFields::from_raw(rec.toc));
         assert!(toc.is_ok(), "E2 the toc of the record is not a time");
         let toc_difference = eph.toc - toc.unwrap_or(eph.toc);
         assert!(
@@ -730,7 +730,7 @@ fn check_beidou_records(set: &LocalSet) -> Checked {
     for (eph, rec) in events.iter().zip(&nav.beidou) {
         // B2 the satellite and the time of clock (BDT in the file, `src/rinex.c:2797`).
         assert!(eph.satellite.prn() == rec.prn, "B2 the PRN of the record");
-        let toc = Time::from_calendar(rec.toc);
+        let toc = Time::from_calendar(CalendarFields::from_raw(rec.toc));
         assert!(toc.is_ok(), "B2 the toc of the record is not a time");
         let toc_difference = eph.toc.gps_to_bdt() - toc.unwrap_or(eph.toc);
         assert!(
@@ -870,7 +870,7 @@ fn check_qzss_records(set: &LocalSet) -> Checked {
                 == u16::from(eph.satellite.prn()),
             "J2 the PRN of the record"
         );
-        let toc = Time::from_calendar(rec.toc);
+        let toc = Time::from_calendar(CalendarFields::from_raw(rec.toc));
         assert!(toc.is_ok(), "J2 the toc of the record is not a time");
         let toc_difference = eph.toc - toc.unwrap_or(eph.toc);
         assert!(

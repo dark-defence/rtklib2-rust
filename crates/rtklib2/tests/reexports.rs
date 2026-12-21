@@ -11,6 +11,53 @@ const RAW_POSITION_BITS: [u64; 3] = [
 ];
 
 #[test]
+fn calendar_fields_and_gga_signatures() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::nmea::{GgaFix, gga};
+    use rtklib2::time::{CalendarFields, Time};
+
+    let _: fn(CalendarFields) -> Result<Time, rtklib2::CoreError> = Time::from_calendar;
+    let _: fn(Time) -> CalendarFields = Time::to_calendar;
+    let _: fn(Time, usize) -> CalendarFields = Time::to_calendar_for_text;
+    let _: fn(CalendarFields, f64, f64, f64, u8, usize) -> GgaFix = GgaFix::new;
+    // Binary 59.995 is below decimal tie: time text keeps 59.99.
+    // NMEA margin carries.
+    let utc = CalendarFields::try_new(2000, 2, 29, 12, 59, 59.995)?;
+    let time = Time::from_calendar(utc)?;
+    assert_eq!(time.format(2), "2000/02/29 12:59:59.99");
+    let fix = GgaFix::new(time.to_calendar(), 35.5, 139.25, 10.0, 1, 7);
+    let fields: CalendarFields = fix.utc;
+    assert_eq!(fields.into_array(), [2000.0, 2.0, 29.0, 12.0, 59.0, 59.995]);
+    assert!(gga(&fix).starts_with("$GPGGA,130000.00,"));
+    Ok(())
+}
+
+#[test]
+fn gga_calendar_keeps_raw_bits() {
+    use rtklib2::nmea::GgaFix;
+    use rtklib2::time::CalendarFields;
+
+    let bits = [
+        0x8000_0000_0000_0000,
+        0x7ff8_1234_5678_9abc,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        (-0.25_f64).to_bits(),
+        60.0_f64.to_bits(),
+    ];
+    let mut fix = GgaFix::new(
+        CalendarFields::from_raw(bits.map(f64::from_bits)),
+        0.0,
+        0.0,
+        0.0,
+        0,
+        0,
+    );
+    assert_eq!(fix.utc.as_array().map(f64::to_bits), bits);
+    fix.utc = CalendarFields::from_raw(bits.map(f64::from_bits));
+    assert_eq!(fix.utc.into_array().map(f64::to_bits), bits);
+}
+
+#[test]
 fn coordinate_types_and_functions() -> Result<(), rtklib2::CoreError> {
     use rtklib2::atmos::{
         Klobuchar, ionospheric_mapping, klobuchar_delay, niell_mapping, saastamoinen_delay,

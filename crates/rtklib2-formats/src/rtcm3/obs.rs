@@ -301,6 +301,7 @@ impl Rtcm3Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     #[test]
     fn raw_channel_getter_keeps_the_legacy_field_range() {
@@ -456,9 +457,9 @@ mod tests {
         ];
         for ((start, tod), expected) in cases.into_iter().zip(expected) {
             let mut decoder = Rtcm3Decoder::new();
-            decoder.set_time(Time::from_calendar(start).unwrap());
+            decoder.set_time(Time::from_calendar(CalendarFields::from_raw(start)).unwrap());
             decoder.adjday_glot(tod, 1012).unwrap();
-            assert_eq!(decoder.time().unwrap().to_calendar(), expected);
+            assert_eq!(decoder.time().unwrap().to_calendar().into_array(), expected);
         }
     }
 
