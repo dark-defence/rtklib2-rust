@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn record_eight_equals_c_layout() {
-        // `writefile` lines 933 and 939-940: position `uint64`.
+        // A record of 8 bytes holds the position as a `u64`.
         let mut out = Vec::new();
         let record = TagRecord {
             tick: 1,

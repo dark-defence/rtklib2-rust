@@ -28,7 +28,7 @@
 //!
 //! # Values that C prints differently
 //!
-//! - A value that is NaN: the writer prints `NaN`; C `printf` prints `nan` (or `-nan`
+//! - A value that is NaN: the writer prints `NaN`; C prints `nan` (or `-nan`
 //!   on some systems). A standard deviation on the diagonal is never NaN: it is 0.0
 //!   for a NaN. The three signed roots and the other values can be NaN.
 //! - A value that is infinite: both print `inf` or `-inf`.
