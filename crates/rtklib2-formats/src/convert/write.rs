@@ -387,8 +387,8 @@ pub fn write_rinex(
                     }
                     RawEvent::Station(_) => {}
                     RawEvent::TimeMark(mark) => {
-                        // Also with no observation output: C keeps the mark when its
-                        // epoch step returns at the check for an epoch with no satellite.
+                        // Also with no observation output: C keeps the mark, because its
+                        // epoch step returns at once when no observation output is open.
                         if mark.falling_edge.is_some() {
                             state.marks.flag = true;
                             state.marks.mark = Some(mark);

@@ -42,7 +42,8 @@ use crate::rinex::write_obs::RNX_SYSTEMS;
 use crate::rinex::{NavFileKind, NavHeader, NavIonosphere, ObsHeader};
 use crate::rtcm3::StationInfo;
 
-/// Systems that every RINEX version of the converter has: GPS, GLONASS and SBAS.
+/// Systems that every RINEX version of the converter has: GPS, GLONASS and SBAS
+/// (RTKLIB-EX value).
 const SYSTEMS_GRS: [System; 3] = [System::Gps, System::Glonass, System::Sbas];
 
 /// The rows of the rule of RTKLIB-EX (RTKLIB-EX value) that limits the systems by the
@@ -913,9 +914,10 @@ mod tests {
         }
     }
 
-    /// Known difference KD-CI2 of `crate::convert`: a frame cut across four inputs is
-    /// kept here; C does not resume such a read, so the asserts on the data after the
-    /// cut differ from C. Expected values follow the rule of this crate.
+    /// Known difference KD-CI2 of `crate::convert`: a frame cut across four inputs, and a
+    /// frame cut after 4 bytes between two inputs behind a NAV frame, are kept here; C
+    /// does not resume such a read, so the `with_data` asserts and the asserts on the
+    /// data after the cut differ from C. Expected values follow the rule of this crate.
     #[test]
     fn fragment_replay_keeps_metadata_mask_and_exact_suffix() {
         use super::super::input::tests::epoch_frame;
@@ -1031,9 +1033,12 @@ mod tests {
         }
     }
 
-    /// Known difference KD-CI2 of `crate::convert`: a frame cut one byte before its end
-    /// between two inputs is kept here; C does not resume such a read, so the asserts on
-    /// the epoch after the cut differ from C. Expected values follow the rule of this
+    /// Known differences KD-CI2 of `crate::convert` and KD-UF1 of [`crate::ubx`]: a frame
+    /// cut one byte before its end between two inputs is kept here; C does not resume
+    /// such a read, so the asserts on the epoch after the cut differ from C. The epoch
+    /// inside the rejected candidate is found and written here; C discards a whole
+    /// candidate whose checksum fails, so the `with_data`, epoch input and written epoch
+    /// asserts differ from C too. Expected values follow the rule of this
     /// crate.
     #[test]
     fn rejected_candidate_discovery_replays_earlier_buffered_frames() {

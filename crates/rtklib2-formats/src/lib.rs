@@ -59,7 +59,8 @@
 // For the modules that use only core and alloc.
 extern crate alloc;
 
-/// Tolerance of a time difference (s). RTKLIB-EX value.
+/// Tolerance of a time difference (s). RTKLIB-EX value of its default build (not the
+/// build for 100 Hz observations).
 pub(crate) const DTTOL: f64 = 0.025;
 
 mod error;

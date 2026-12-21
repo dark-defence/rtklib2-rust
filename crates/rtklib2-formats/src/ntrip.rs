@@ -776,10 +776,10 @@ mod tests {
     }
 
     /// Known differences KD-N3 and KD-N4 (module doc): the refusal asserts (the
-    /// `HTTP/1.1 404` line fed byte by byte, the 0 byte as line end, `NoMountpoint`)
-    /// differ from C, which refuses at once with the bytes it has and gives a status
-    /// text. The asserts for `ICY 200 OK`, the source table, `Unauthorized` and the
-    /// wait on `ERROR` are as in C. Expected values follow the rule of this crate.
+    /// `HTTP/1.1 404` line fed byte by byte, `NoMountpoint`) differ from C, which
+    /// refuses at once with the bytes it has and gives a status text. The asserts for
+    /// `ICY 200 OK`, the source table, `Unauthorized`, the `HTTP/1.1 404` line with a 0
+    /// byte in one read and the wait on `ERROR` are as in C. Expected values follow the rule of this crate.
     #[test]
     fn client_answers_of_ntrip_1_0() {
         let ok = b"ICY 200 OK\r\n\xd3\x00\x13data";
@@ -826,8 +826,9 @@ mod tests {
     }
 
     /// Known difference KD-N1 (module doc): the assert on 32767 bytes with no status
-    /// (`TooLong`) differs from C, which waits for more bytes or, when 0 bytes come,
-    /// closes the connection. The assert on 32766 bytes and the one on a status
+    /// (`TooLong`) differs from C. Here the answer is refused at once; C waits until more
+    /// bytes come or the peer closes, and then closes the connection (text
+    /// `disconnected`). The assert on 32766 bytes and the one on a status
     /// inside the limit are as in C. Expected values follow the rule of this crate.
     #[test]
     fn client_answer_limit_is_32767_bytes() {
@@ -1159,6 +1160,7 @@ ENDSOURCETABLE\r\n";
         );
     }
 
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn caster_authorization() {
         let unauthorized = CasterDecision::Reject {

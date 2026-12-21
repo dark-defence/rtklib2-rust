@@ -458,8 +458,8 @@ mod tests {
 
     #[test]
     fn a_cut_inside_a_character_moves_back() {
-        // Known difference KD-CS3 (`add_comment`): C cuts the bytes, so the first assert
-        // differs from C. Expected values follow the rule of this crate. "a" and 30
+        // Known difference KD-CS3 (`add_comment`): C cuts the bytes, so the assert on
+        // `comments` differs from C; the returned `true` is that of C. Expected values follow the rule of this crate. "a" and 30
         // two-byte characters are 61 bytes. The 30th character holds the bytes 59 and 60,
         // so the cut at 60 bytes would split it: the first comment keeps 29.
         let text = format!("a{}", "\u{e9}".repeat(30));

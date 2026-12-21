@@ -341,7 +341,7 @@ mod tests {
             replace_keywords(path1, &no_names).unwrap(),
             "abcde_1990/01/01_00:00:00_19900101000000"
         );
-        // time, rover and base, all keywords
+        // time, rover and base given; keywords `%y`, `%n`, `%W`, `%D`, `%H`, `%ha`, `%hb`, `%hc`
         values.time = Some(t2);
         assert_eq!(
             replace_keywords(path2, &values).unwrap(),
@@ -523,9 +523,10 @@ mod tests {
     #[test]
     fn keyword_second_60_takes_the_next_second() {
         // Known difference KD-KW3 (module doc): fraction 1.0 at 23:59:59 is calendar
-        // second 60.0; C prints "60" for `%S`, so the first assert differs from C.
-        // Expected: by hand, by the rule of this crate. Fraction 0.5 keeps 59, as C
-        // (second assert). The third assert differs from C too (see the week end below).
+        // second 60.0 (the precondition assert, as C); C prints "60" for `%S`, so the
+        // assert of the text `20110101000000_001_16166` differs from C. Expected: by
+        // hand, by the rule of this crate. Fraction 0.5 keeps 59, as C. The assert of
+        // `16160` differs from C too (see the week end below).
         // Week end: 2010-12-25 23:59:59 plus 1.0 is 2010-12-26, day 0 of GPS week 1616.
         // Without the carry the text would be `16157` (time of week 604800.0).
         let base = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
