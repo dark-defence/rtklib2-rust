@@ -36,14 +36,14 @@
 //!   holds for a word count below 10, which is an error in both (see `SfrbxDecoder`).
 //! - The UTC parameters of the ionosphere page are not read: no type of the library
 //!   holds them.
-//! - KQ1: UTC values of QZSS satellite not given, as for GPS (item above;
+//! - KQ1: UTC values of QZSS satellite not given, as for GPS (item above; C `utc_qzs`,
 //!   `src/rcv/ublox.c:883`). Ionosphere values given as for GPS: subframe 4 or 5 of QZSS
 //!   satellite gives [`NavEvent::QzssKlobuchar`] when a slot holds the page with SV id 56
-//!   (`src/rcv/ublox.c:881-882`); slot of the subframe that came in is cleared
-//!   after the try (`src/rcv/ublox.c:918-921`). RTKLIB-EX single point positioning reads
-//!   these values only with an option (`src/pntpos.c:225-229`); library has no such option.
-//! - KQ3: the week of a QZSS record is made with the `time` argument, as for GPS;
-//!   RTKLIB-EX uses the computer clock (`src/rcvraw.c:1084`).
+//!   (C `ion_qzs`, `src/rcv/ublox.c:881-882`); slot of the subframe that came in is cleared
+//!   after the try, as C (`src/rcv/ublox.c:918-921`). C SPP reads `ion_qzs` only with
+//!   option `IONOOPT_QZS` (`src/pntpos.c:225-229`); library has no such option.
+//! - KQ3: the week of a QZSS record is made with the `time` argument, as for GPS; C uses the
+//!   computer clock (`src/rcvraw.c:1084`).
 //!
 //! A QZSS record has `fit` of 4 h with the fit flag 1 and 2 h with the flag 0 (GPS: 6 h
 //! and 4 h). The state is keyed by the PRN; the GPS PRNs 1 to 32 and the QZSS PRNs 193 to
