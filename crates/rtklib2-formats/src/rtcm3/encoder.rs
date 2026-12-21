@@ -177,6 +177,10 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   contributions. Offset, slip, lock and half-cycle rules stay unchanged, including
 ///   updates on missing input and MSM1. A measured zero residual still subtracts offset;
 ///   a zero final value still writes invalid phase.
+/// - KD-RW12: a fine phase-range rate of MSM5 and MSM7 that rounds to +-16384 units of
+///   0.0001 m/s is written as +-16383. RTKLIB-EX writes bits that read back as the invalid
+///   mark, and the Doppler is lost. Error at most 0.0001 m/s. A rate above 1.6384 m/s in
+///   size, or 0, stays invalid.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.

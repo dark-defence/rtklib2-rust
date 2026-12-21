@@ -1482,3 +1482,42 @@ fn impossible_original_code_split_returns_no_partial_frames() {
         "MB impossible split is typed error"
     );
 }
+
+/// Fine rate field is 15 bit two's complement; -16384 is the invalid mark, so the
+/// largest sizes are +-16383 units of 0.0001 m/s. Rough rate of the satellite is the
+/// whole m/s of the first signal, 100 here. Second signal L2P has range rate r2, so
+/// its fine rate is r2 - 100 = +-1.63838 m/s, which is 16384 units rounded: the field
+/// holds +-16383 and the decoded range rate is within 1 unit of r2.
+#[test]
+fn fine_rate_edges_write_field_limits() {
+    const LIGHT: f64 = 299_792_458.0;
+    const L1: f64 = 1_575_420_000.0;
+    const L2: f64 = 1_227_600_000.0;
+    for (second, expected) in [(101.63838, 16383), (98.36162, -16383)] {
+        for number in [1075, 1077] {
+            let mut epoch = rule_epoch();
+            epoch.satellites[0].signals[0].doppler = Some(-100.0 * L1 / LIGHT);
+            let mut extra = epoch.satellites[0].signals[0].clone();
+            extra.code = Code::L2P;
+            extra.source_slot = Some(6);
+            extra.phase = None;
+            extra.doppler = Some(-second * L2 / LIGHT);
+            epoch.satellites[0].signals.push(extra);
+            let mut encoder = Rtcm3Encoder::new();
+            encoder.set_observations(epoch).unwrap();
+            let actual = fields(&encoder.encode(number, false).unwrap());
+            assert_eq!(
+                actual.satellites[&1][3],
+                Some(100),
+                "MR {number} rough rate {second}"
+            );
+            let fine = actual.cells[&(1, 9)][5];
+            assert_eq!(fine, Some(expected), "MR {number} fine rate {second}");
+            let decoded = 100.0 + f64::from(fine.unwrap()) * 1.0e-4;
+            assert!(
+                (decoded - second).abs() <= 1.0e-4 + 1.0e-9,
+                "MR {number} decoded rate {decoded} for {second}"
+            );
+        }
+    }
+}
