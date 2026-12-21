@@ -11,15 +11,14 @@
 //! The baseline length constraint is a row and a group of its own after the double
 //! differences: see [`double_differences`]. Not implemented here: the antenna correction (it
 //! is 0 without antenna data), the SNR mask, the satellites excluded by the options, the
-//! receiver standard deviation term of the variance, the inter-signal bias terms of GLONASS
+//! receiver standard deviation term of the variance, the inter-channel bias terms of GLONASS
 //! and SBAS, and the earth tide.
 //!
 //! # Look angles
 //!
 //! * A record without a satellite state, or whose satellite is at the receiver, has no
 //!   [`Look`] and no residual.
-//! * A satellite without look angles has the elevation 0.0 in [`common_satellites`], as in
-//!   RTKLIB-EX, where the array of look angles starts with zeros.
+//! * A satellite without look angles has the elevation 0.0 in [`common_satellites`].
 
 use super::atmosphere::{
     TroposphereFactors, add_ionosphere_terms, add_troposphere_terms, ionosphere_factors,
@@ -146,7 +145,7 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// `r - CLIGHT*dts + mapfh*zhd` with the Saastamoinen delay of the zenith and the dry Niell
 /// mapping. Without the ionosphere-free combination, for each slot below `frequencies` with
 /// a carrier frequency, the phase residual is `L*CLIGHT/freq-r-dant` and the code residual
-/// `P-r-dant`; the order of the operations is that of RTKLIB-EX.
+/// `P-r-dant`, with the operations in this order.
 ///
 /// The system test is not made here: the caller drops the records of systems that are not
 /// used before it calls this function, as `rnx2rtkp` does; the engine does it. The test of
@@ -832,7 +831,7 @@ fn pair_row(
             h.push((key_j, -CLIGHT / freq_j));
         }
     }
-    // The GLONASS and SBAS terms subtract inter-signal bias terms that are 0.0 here
+    // The GLONASS and SBAS terms subtract inter-channel bias terms that are 0.0 here
     let kind = if code {
         ResidualKind::Code
     } else {
@@ -893,9 +892,9 @@ fn pair_row(
     let mut ri = measurement_variance(options, &terms(sat_i, iu_i, factor_i, tracks));
     let mut rj = measurement_variance(options, &terms(sat_j, iu_j, factor_j, tracks));
     if !code {
-        // Each receiver with the flag adds the variance, also for the second slot of the
-        // combination, as for the phase variance (see KD-RK9 and the entry
-        // KD-RK10 of the module documentation of `rtklib2_core::rtk`)
+        // Each receiver with the flag adds the half-cycle variance, also for the second slot
+        // of the combination (KD-RK9; see the module documentation of `rtklib2_core::rtk`).
+        // KD-RK10: the flag of the base record counts too.
         let flagged = |satellite: Satellite, record: Option<&ObsRecord>| {
             record.is_some_and(|record| {
                 slot_flag(options, satellite.system(), frq, LLI_HALFC, |slot| {
