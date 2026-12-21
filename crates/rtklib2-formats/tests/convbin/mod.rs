@@ -1377,7 +1377,7 @@ pub fn ttr_value(ttr: Time, week: i32) -> f64 {
 /// in both counts.
 const BDT_ORIGIN_GPS_WEEK: i32 = 1356;
 
-/// BDT is this many seconds behind GPS time (BeiDou interface control document).
+/// BDT is this many seconds behind GPS time (RTKLIB-EX value).
 const BDT_BEHIND_GPS_S: f64 = 14.0;
 
 /// The transmission time of a BeiDou record as RTKLIB-EX prints it: of `ttr` in BDT take
@@ -3132,7 +3132,7 @@ const SYSTEM_LETTER_END: usize = 3;
 const TYPE_LIST_START: usize = 6;
 /// The width of one type of a list with its blank before: 4 columns.
 const TYPE_FIELD_WIDTH: usize = 4;
-/// Types on one line of a list: 13 (RINEX 3 standard).
+/// Types on one line of a list: 13 (RTKLIB-EX value).
 const TYPES_PER_LIST_LINE: usize = 13;
 /// The text of the first 9 columns of the version line: 3.04 in a field of 9 columns.
 const VERSION_TEXT_304: &str = "     3.04";
