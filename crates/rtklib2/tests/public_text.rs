@@ -22,10 +22,10 @@
 //! never the value. No rule reads the text of the fuzzer inputs under `testdata/fuzz`.
 //! The folders where the fuzz tool writes its output are not in Git and are skipped.
 //!
-//! Rule G13 reads only the Rust sources below `crates`. It forbids a place in the C source
-//! of RTKLIB-EX: a path of the C tree, the name of a C file, a line number of C, a quoted
-//! C name or a C pointer access. These places live in the two guide pages and in the port
-//! map data file, which this rule does not read.
+//! Rule G13 reads only the Rust sources below `crates`. It forbids a place in the C
+//! source of RTKLIB-EX: a path of the C tree, the name of a C file, a line number of C,
+//! a quoted C name or a C pointer access. These places live in the two guide pages and
+//! in the port map data file, which this rule does not read.
 
 use std::collections::BTreeSet;
 use std::fs;
