@@ -259,8 +259,8 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 
-/// Made-up field rules, C `src/rtcm3e.c:2051-2055,2093-2112`. Rough grid is 70 ms;
-/// P residual 100 m and phase residual 10 m are inside C bounds, away from zero.
+/// Made-up field rules, from the C MSM encoder. Rough grid is 70 ms; P residual 100 m
+/// and phase residual 10 m are inside C bounds, away from zero.
 fn rule_epoch() -> ObsEpoch {
     const RANGE_MS: f64 = 299_792.458;
     let rough = RANGE_MS * 70.0;
@@ -388,8 +388,8 @@ fn positioning_choice_raw_records_and_final_claims_do_not_filter_input() {
 #[test]
 fn epoch_split_keeps_cells_and_sync() {
     // Derived sparse 13-by-5 rectangle: 17 active cells. Source G01 last, so pieces
-    // have different masks. C splits by original code count, never active count
-    // (`src/streamsvr.c:242-272`). No receiver occurrence claim.
+    // have different masks. C splits by original code count, never active count. No
+    // receiver occurrence claim.
     let source = rinex_epochs("reference/msm_cells64_history.rnx").remove(0);
     let mut epoch = source.clone();
     epoch.satellites.truncate(13);
@@ -536,9 +536,10 @@ fn aliases_unmapped_codes_and_first_table_match_keep_c_split() {
 #[test]
 fn source_slots_keep_history() {
     // Made-up C rule: slot 0 starts with offset 0; extra slot 6 has explicit slip and
-    // phase residual 1000 m. C ROUND(1000/lambda_L2)*lambda_L2 is 1000.040823973607 m.
-    // Fine phase MSM7 is -292. Code replacement keeps that original slot offset;
-    // compact-index or code-keyed history gives a different phase.
+    // phase residual 1000 m. C round(1000 / lambda_L2) * lambda_L2 is
+    // 1000.040823973607 m. Fine phase MSM7 is -292. Code replacement keeps that
+    // original slot offset; compact-index or code-keyed history gives a different
+    // phase.
     let mut epoch = phase_offset_epoch();
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_observations(epoch.clone()).unwrap();
@@ -634,8 +635,8 @@ fn source_slots_keep_history() {
 }
 
 /// MV checks missing contributors and retained history. L2 offset is 4095 whole
-/// cycles, 1000.040823973607 m; phase unit is RANGE_MS times 2^-29 or 2^-31
-/// (`src/rtcm3e.c:2094-2108,2305-2347`). Signed missing fields have only sign bit set.
+/// cycles, 1000.040823973607 m; phase unit is RANGE_MS times 2^-29 or 2^-31. Signed
+/// missing fields have only sign bit set.
 fn phase_offset_epoch() -> ObsEpoch {
     let mut epoch = rule_epoch();
     let mut extra = epoch.satellites[0].signals[0].clone();
@@ -887,8 +888,9 @@ fn c_float_boundaries_and_rough_zero_choose_later_slot() {
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_observations(epoch.clone()).unwrap();
     let actual = fields(&encoder.encode(1075, false).unwrap());
-    // C float D=-100000.125, rough=19029 (invalid 14-bit field), fine=3911.
-    // Without float conversion fine=3908. SNR float=31.5; floor(x+0.5)=32.
+    // C single-precision D=-100000.125, rough=19029 (invalid 14-bit field), fine=3911.
+    // Without the single-precision conversion fine=3908. SNR single-precision=31.5;
+    // floor(x+0.5)=32.
     assert_eq!(
         actual.satellites[&1][3],
         Some(-8192),
@@ -1288,8 +1290,8 @@ fn original_msm_reencoding_has_named_field_differences() {
         }
         for (key, value) in &actual.cells {
             // C chooses nearest rough grid from first retained nonzero P, not original
-            // receiver rough field (`src/rtcm3e.c:2051-2053`). Any changed fine P must
-            // cancel rough-grid change exactly, in 2^-29 ms integer units.
+            // receiver rough field. Any changed fine P must cancel rough-grid change
+            // exactly, in 2^-29 ms integer units.
             let old = &original.cells[key];
             if value[0] != Some(-524288) && old[0] != Some(-524288) {
                 let a = &actual.satellites[&key.0];
@@ -1313,9 +1315,9 @@ fn original_msm_reencoding_has_named_field_differences() {
         compared += 1;
     }
     assert_eq!(compared, 1028, "MO all complete original MSM7 frames");
-    // Phase integer-cycle offsets and regenerated lock follow C history rules
-    // (`src/rtcm3e.c:2097-2112`). Header clock fields are reset (`2161-2165`).
-    // Rate fields cross C float D; this input has no changed rate integer.
+    // Phase integer-cycle offsets and regenerated lock follow C history rules. Header
+    // clock fields are reset. Rate fields cross C single-precision D; this input has
+    // no changed rate integer.
     let allowed = [
         "IODS",
         "reserved",
@@ -1342,8 +1344,9 @@ fn original_msm_reencoding_has_named_field_differences() {
 #[test]
 fn str1_caller_float_fields_equal_c() {
     // Same public source, final slots and C oracle. Keep caller's original RINEX f64
-    // D/SNR here: encoder owns cast to C float. Main RINEX adapter separately checks
-    // already-projected C obsd_t input. This gives real source values for float guard.
+    // D/SNR here: encoder owns cast to C single precision. Main RINEX adapter
+    // separately checks already-projected C observation input. This gives real source
+    // values for float guard.
     let mut epochs = rinex_epochs(STR1);
     let raw = rtklib2_formats::rinex::read_obs_file(common::testdata(STR1)).unwrap();
     let mut changed = 0;
@@ -1403,8 +1406,8 @@ fn str1_caller_float_fields_equal_c() {
 
 #[test]
 fn phase_offset_threshold_and_zero_residual_keep_c_rules() {
-    // C offset reset only above 1171 m (`src/rtcm3e.c:2099-2103`). Expected field
-    // integers from that rule and C P2_31 literal; no stored C claim for derivatives.
+    // C offset reset only above 1171 m. Expected field integers from that rule and the
+    // C literal for 2^-31; no stored C claim for derivatives.
     for (residual, expected) in [(1170.99999, 8388147), (1171.00001, -482)] {
         let mut epoch = rule_epoch();
         epoch.satellites[0].signals[0].phase =
@@ -1438,7 +1441,7 @@ fn phase_offset_threshold_and_zero_residual_keep_c_rules() {
 #[test]
 fn impossible_original_code_split_returns_no_partial_frames() {
     // Deliberate caller input: every known code in source slots, including unmapped
-    // codes. C caller refuses nsig > 64 (`src/streamsvr.c:247-252`).
+    // codes. C caller refuses more than 64 signals.
     let mut epoch = rule_epoch();
     let original = epoch.satellites[0].signals[0].clone();
     let codes: Vec<_> = ('1'..='9')
