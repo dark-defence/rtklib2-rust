@@ -707,10 +707,10 @@ mod tests {
         assert_eq!(get_bitu(&[], 0, 1), None);
     }
 
-    /// Sign-magnitude fields: the sign bit 1 gives
-    /// the minus of the size. The patterns are those of `BUFF` and `BUFF12`, written out
-    /// above; the sign bits are bit 0 and bit 7 of `BUFF` (1 and 1) and bit 31 and bit
-    /// 63 of `BUFF12` (1 and 1); the other offsets have the sign 0.
+    /// Sign-magnitude fields: the sign bit 1 gives the minus of the size. The patterns
+    /// are those of `BUFF` and `BUFF12`, written out above; the sign bits are bit 0 and
+    /// bit 7 of `BUFF` (1 and 1) and bit 31 and bit 63 of `BUFF12` (1 and 1); the other
+    /// offsets have the sign 0.
     #[test]
     fn sign_magnitude_values() {
         // BUFF, offset 0: sign 1, size bits 1..8 = 000 0001 = 1
@@ -1086,9 +1086,9 @@ mod tests {
         assert_eq!(get_bits_38(&buff, usize::MAX), None);
     }
 
-    /// The 16-bit patterns are worked out by hand.
-    /// 40000 = 0x9C40 loses the sign bit 0x8000 and gives 0x1C40; -40000 = 0xFFFF63C0 keeps it
-    /// and gives the low 16 bits 0xE3C0.
+    /// The 16-bit patterns are worked out by hand. 40000 = 0x9C40 loses the sign bit
+    /// 0x8000 and gives 0x1C40; -40000 = 0xFFFF63C0 keeps it and gives the low 16 bits
+    /// 0xE3C0.
     #[test]
     fn set_bits_writes_the_sign_bit_and_the_low_bits() {
         for (value, field) in [

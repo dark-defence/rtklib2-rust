@@ -703,10 +703,9 @@ fn the_week_of_toe_follows_the_time() {
 }
 
 /// `iode` by hand (`toc` in s divided by 720 as an integer, modulo 240): `toc` 0 gives 0;
-/// `toc` 7200 s (raw 900) gives 7200 / 720 = 10; `toc` 172800 s (raw 21600) gives
-/// 240 % 240 = 0; the largest
-/// `toc` of 17 bits, raw 131071, is 1048568 s: 1048568 / 720 = 1456 (1456 * 720 = 1048320,
-/// the rest is 248), and 1456 % 240 = 1456 - 6 * 240 = 16.
+/// `toc` 7200 s (raw 900) gives 7200 / 720 = 10; `toc` 172800 s (raw 21600) gives 240 %
+/// 240 = 0; the largest `toc` of 17 bits, raw 131071, is 1048568 s: 1048568 / 720 = 1456
+/// (1456 * 720 = 1048320, the rest is 248), and 1456 % 240 = 1456 - 6 * 240 = 16.
 #[test]
 fn iode_is_the_toc_over_720_modulo_240() {
     for (toe_raw, expected) in [(0, 0), (900, 10), (21_600, 0), (131_071, 16)] {
@@ -1219,9 +1218,8 @@ fn d1_subframe5(page: i64) -> [u32; 10] {
 
 /// A D1 subframe 5 with the page 10 gives the eight values of the stored subframe 1. The
 /// expected values are the integers times the scales (`2^-30`, `2^-27`, `2^-24`, `2^-24`,
-/// `2^11`, `2^14`,
-/// `2^16`, `2^16`). Other pages, subframe 4, a missing subframe 1 and a GEO satellite
-/// give `None`.
+/// `2^11`, `2^14`, `2^16`, `2^16`). Other pages, subframe 4, a missing subframe 1 and a
+/// GEO satellite give `None`.
 #[test]
 fn d1_subframe5_page_10_gives_the_ionosphere() {
     let rows = d1_rows_with_ion();
@@ -1262,9 +1260,9 @@ fn d1_subframe5_page_10_gives_the_ionosphere() {
     four.put_fixed(&[(3, 15, 3)], 4);
     four.put_fixed(&[(3, 43, 7)], 10);
     assert!(push(&mut decoder, 8, &four.words(3)).is_none());
-    // No stored subframe 1: nothing is given. A decoder
-    // with no state for the satellite, and one with only a subframe 2 stored (row 0 has
-    // the id 0, so the guard of the id decides).
+    // No stored subframe 1: nothing is given. A decoder with no state for the satellite,
+    // and one with only a subframe 2 stored (row 0 has the id 0, so the guard of the id
+    // decides).
     assert!(push(&mut BeidouNav::new(), 8, &d1_subframe5(10)).is_none());
     let mut only_two = BeidouNav::new();
     assert!(push(&mut only_two, 8, &rows.words(1)).is_none());

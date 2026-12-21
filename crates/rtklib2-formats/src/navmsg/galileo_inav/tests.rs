@@ -962,11 +962,11 @@ fn alert_pages_are_rejected() {
 }
 
 /// One flipped bit in each part that the CRC covers (ICD 4.3.2.3 and 5.1.9.4) is
-/// rejected: the data of the even part, the data of the odd
-/// part, the 64 bits between the data and the CRC, and the CRC field itself, at the first
-/// and the last bit of the part where the word 4 allows it (the bits before 24 are the
-/// type, the IODnav and the SVID, and a flip there changes the word); the word 6, whose
-/// fields are read past, gives the bits from 8.
+/// rejected: the data of the even part, the data of the odd part, the 64 bits between the
+/// data and the CRC, and the CRC field itself, at the first and the last bit of the part
+/// where the word 4 allows it (the bits before 24 are the type, the IODnav and the SVID,
+/// and a flip there changes the word); the word 6, whose fields are read past, gives the
+/// bits from 8.
 #[test]
 fn a_flipped_covered_bit_is_rejected() {
     let word4 = page_bits(&word4_new_toc(), Variant::default());

@@ -46,9 +46,8 @@
 //!   RTKLIB-EX uses the computer clock (`src/rcvraw.c:1084`).
 //!
 //! A QZSS record has `fit` of 4 h with the fit flag 1 and 2 h with the flag 0 (GPS: 6 h
-//! and 4 h). The state is keyed by the PRN;
-//! the GPS PRNs 1 to 32 and the QZSS PRNs 193 to 202 do not overlap
-//! (`crates/rtklib2-core/src/sat.rs`).
+//! and 4 h). The state is keyed by the PRN; the GPS PRNs 1 to 32 and the QZSS PRNs 193 to
+//! 202 do not overlap (`crates/rtklib2-core/src/sat.rs`).
 //!
 //! # Example
 //!
@@ -1142,8 +1141,8 @@ pub(crate) mod tests {
     }
 
     /// After the ionosphere decoder, the slot of the subframe that came in is cleared. A
-    /// page with the id 4 that is stored in slot 4
-    /// does not give a second result when a page of subframe 5 arrives.
+    /// page with the id 4 that is stored in slot 4 does not give a second result when a
+    /// page of subframe 5 arrives.
     #[test]
     fn the_slot_is_cleared_after_the_try() {
         let mut d = GpsLnav::new();

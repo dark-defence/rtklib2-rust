@@ -1017,9 +1017,8 @@ pub(crate) mod tests {
         matches!(results[3], Some(NavEvent::GlonassEphemeris(_)))
     }
 
-    /// A string with no error is accepted, and so is
-    /// a string with one wrong check bit beta1 to beta7 (two sums are 1 and the sum of all
-    /// bits is one of them).
+    /// A string with no error is accepted, and so is a string with one wrong check bit
+    /// beta1 to beta7 (two sums are 1 and the sum of all bits is one of them).
     #[test]
     fn hamming_accepts_a_clean_string_and_one_wrong_check_bit() {
         assert!(gives_event(&run_with(1, |_| {})));
@@ -1275,10 +1274,10 @@ pub(crate) mod tests {
     }
 
     /// A string 5 with a new frame id clears the strings as well (the frame id is checked
-    /// for the strings 1 to 15): the strings 1 and 2 of one
-    /// frame, then a string 5 of another frame, then the strings 3 and 4 of the first
-    /// frame give no record. Without the clear by the string 5, the string 3 would find
-    /// the id of the first frame unchanged and the string 4 would make the record.
+    /// for the strings 1 to 15): the strings 1 and 2 of one frame, then a string 5 of
+    /// another frame, then the strings 3 and 4 of the first frame give no record. Without
+    /// the clear by the string 5, the string 3 would find the id of the first frame
+    /// unchanged and the string 4 would make the record.
     #[test]
     fn a_string_5_with_a_new_frame_id_clears_the_stored_strings() {
         let all = strings(&raw_b());
@@ -1398,8 +1397,9 @@ pub(crate) mod tests {
     /// The numbers 5 to 15 are accepted: they give `None`, they check the frame id, and
     /// they do not clear the strings 1 to 4 of the same frame.
     /// (a) The strings 1 to 3, a string 15 of another frame, then the string 4 of the first
-    /// frame: the accepted string 15 cleared the strings and the string 4 gives `None`. With the largest number 14 the string 15 would be
-    /// dropped before the check and the string 4 would give the event.
+    /// frame: the accepted string 15 cleared the strings and the string 4 gives `None`.
+    /// With the largest number 14 the string 15 would be dropped before the check and the
+    /// string 4 would give the event.
     /// (b) The strings 1 to 3, the strings 5 to 15 of the same frame, then the string 4:
     /// the event.
     #[test]

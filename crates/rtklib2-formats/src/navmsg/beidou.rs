@@ -726,8 +726,8 @@ impl BeidouNav {
     /// - a satellite that is not a GEO (`is_geo`) sends D1: the subframes 1 to 3 are stored
     ///   in the row `id - 1`, the subframe 3 can give an ephemeris, the subframe 5 with the
     ///   page 10 (bit 43, 7 bits) gives a [`NavEvent::BeiDouKlobuchar`] when the stored
-    ///   subframe 1 has the id 1 (KB3), and the subframe 4 and
-    ///   the other subframes 5 give `None`; the subframes 4 and 5 are not stored (KB3);
+    ///   subframe 1 has the id 1 (KB3), and the subframe 4 and the other subframes 5 give
+    ///   `None`; the subframes 4 and 5 are not stored (KB3);
     /// - a GEO satellite sends D2: only the subframe 1 is used, its page number (4 bits at bit
     ///   42) must be 1 to 10 (else `None` and nothing is stored), the subframe is stored in
     ///   the row `page - 1`, and only the page 10 can give a result; the other subframes give
