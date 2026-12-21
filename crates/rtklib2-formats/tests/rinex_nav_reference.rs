@@ -423,6 +423,9 @@ fn letter_in_a_value_gives_record_with_its_line() {
     ));
 }
 
+/// Known difference K7 of `rtklib2_formats::rinex::read_nav`: a value that does not fit
+/// its type gives an error with the line number; RTKLIB-EX casts it with an undefined
+/// result. Expected values follow the rule of rtklib2.
 #[test]
 fn values_that_do_not_fit_give_record_with_their_line() {
     let first = HEADER_LINES + 1;

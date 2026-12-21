@@ -924,7 +924,9 @@ fn glonass_unknown_delay_reaches_first_record_group_delay() {
     }
 }
 
-// Existing finite-decimal requirement applies to delay field too.
+// Known difference K7 of `rtklib2_formats::rinex::read_nav` for the delay field too: only
+// finite decimal numbers are read; RTKLIB-EX also reads `inf`, `nan` and the longest
+// prefix of a bad text. Expected values follow the rule of rtklib2.
 #[test]
 fn glonass_delay_rejects_malformed_and_nonfinite_fields() {
     for bad in ["NaN", "inf", "-inf", "1E999", "bad"] {
