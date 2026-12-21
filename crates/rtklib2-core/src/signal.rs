@@ -547,7 +547,7 @@ mod tests {
             let mut checked = 0;
             for code in Code::ALL.iter().copied() {
                 let band = code.rinex().chars().next().unwrap();
-                let row = CASES.iter().find(|r| r.0 == system && r.2 == band);
+                let row = CASES.iter().find(|r| r.0 == system && r.1 == band);
                 match row {
                     Some(&(_, _, index, frequency)) => {
                         assert_eq!(
@@ -597,11 +597,11 @@ mod tests {
     }
 
     /// GLONASS bands 1 and 2 for channels -7..=6, `None` for 7 and -8. Expected values
-    /// do not use the code's expression: they are the GLONASS ICD formula G1 = 1602 MHz
-    /// + k * 0.5625 MHz and G2 = 1246 MHz + k * 0.4375 MHz, written as literals in Hz
-    /// and as integer arithmetic in Hz (1_602_000_000 + k * 562_500 and 1_246_000_000 +
-    /// k * 437_500). The integer value is below 2^53, so the conversion to `f64` is
-    /// exact, and the code's `f64` sum is exact for the same reason.
+    /// do not use the code's expression: they are the GLONASS ICD formula
+    /// G1 = 1602 MHz + k * 0.5625 MHz and G2 = 1246 MHz + k * 0.4375 MHz, written as
+    /// literals in Hz and as integer arithmetic in Hz (1_602_000_000 + k * 562_500 and
+    /// 1_246_000_000 + k * 437_500). The integer value is below 2^53, so the conversion
+    /// to `f64` is exact, and the code's `f64` sum is exact for the same reason.
     #[test]
     fn glonass_frequency_by_channel() {
         for (code, base, step) in [
