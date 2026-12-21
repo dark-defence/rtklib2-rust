@@ -6,8 +6,8 @@ This guide is for version 0.1.0. The guide of each release stays on the branch
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
-The rows of this page are listed by area, in this order: Time and coordinates (3);
-Navigation data (14); Positioning (3); RTK (8); Solution and text formats (7); RINEX
+The rows of this page are listed by area, in this order: Time and coordinates (4);
+Navigation data (16); Positioning (3); RTK (9); Solution and text formats (7); RINEX
 (12); RTCM 3 (12); UBX (10); Converter (8); Streams and stream server (56); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -32,6 +32,12 @@ version agrees on those targets.
 - No fixed ambiguity solution, no backward or combined processing, no moving base.
 - No PPP and no positioning with precise products. No antenna models.
 - No RTK SNR mask and no RTK option for excluded satellites.
+- RTK has no earth tide correction, no receiver standard deviation term in the
+  measurement variance, no inter-channel bias of GLONASS and SBAS, and no static start.
+  Its ionosphere options are off, ionosphere-free combination and estimate only.
+- The single point solution uses the default options of `rnx2rtkp` (broadcast
+  ionosphere and ephemeris, Saastamoinen troposphere). It has no SNR mask and no code
+  bias files, and its Doppler error option is fixed at its default value.
 - The position writer has no velocity columns.
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
@@ -129,11 +135,16 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_core::sat` (file `crates/rtklib2-core/src/sat.rs`).
 - C place: `src/rtkcmn.c`: function `satid2no`, lines 475, 487.
 - C does: C `satid2no` reads a satellite id with `sscanf`: a sign or text after the
-  number is accepted, and blanks before the system letter give 0.
+  number is accepted, and blanks before the system letter give 0. A number that does not
+  fit `int` has no defined result in C (`sscanf` with `%d`, lines 480 and 487).
 - rtklib2 does: The id is read with `FromStr` of `Satellite`: a sign or text after the
-  number is not a satellite, and blanks before the system letter are skipped.
+  number is not a satellite, and blanks before the system letter are skipped. A number
+  that does not fit is not a satellite.
 - Effect: A valid id gives the same satellite. Only a malformed id differs. Chosen on
-  purpose.
+  purpose. A satellite id of a RINEX file has three characters, so it cannot hold a
+  number that does not fit. The option `-x` of `convbin` can: C passes its text to
+  `satid2no` (`app/consapp/convbin/convbin.c`, line 562), and rtklib2 refuses it as an
+  option error.
 
 ### K6
 
@@ -164,6 +175,28 @@ Each row below is complete on its own, with the C place at the reference commit.
   too (row KG4).
 - Effect: Only a time before the start of its time system differs. No receiver time lies
   there.
+
+### K18
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_core::time` (file `crates/rtklib2-core/src/time.rs`).
+- C place: `src/rtkcmn.c`: function `epoch2time`, lines 1624-1626, 1630-1632; function
+  `gpst2time`, lines 1676-1678; function `bdt2time`, lines 1736-1738.
+- C does: `epoch2time` gives time 0 for a year outside 1970-2099 or a month outside
+  1-12, and casts the calendar fields to `int`. `gpst2time` and `bdt2time` set the time
+  of week to 0 when it is below -1E9 or above 1E9 and cast it to `int`. A value that
+  does not fit `int`, and a NaN, has no defined result in C. For a negative time of week
+  with a fraction C truncates the whole seconds and keeps a negative fraction. The
+  products of the hour by 3600 and of the minute by 60 in `epoch2time` are `int`
+  products and can overflow for a large hour or minute that still fits `int`.
+- rtklib2 does: `Time::from_calendar`, `Time::from_gps_week` and `Time::from_bdt_week`
+  return `Error::InvalidTime` for these inputs and never clamp, except a large hour or
+  minute that fits `int`: `Time::from_calendar` computes its product in 64 bits and
+  gives the time. For a negative time of week with a fraction they round the whole
+  seconds down.
+- Effect: A valid input gives the same time. For a negative time of week with a fraction
+  the time is the same up to the rounding of the fraction. The case of an input outside
+  the ranges is not measured on real data.
 
 ## Navigation data
 
@@ -341,6 +374,38 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Follows the floor division of `Time::to_gps_week`, as the row K4 (time).
 - Effect: Only a time before 1980 differs.
 
+### K16
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_core::ephemeris::sisa_index` (file
+  `crates/rtklib2-core/src/ephemeris.rs`).
+- C place: `src/rinex.c`: function `sisa_index`, lines 236-240.
+- C does: A SISA value below 0 or above 6.0 gives index 255. A NaN passes these tests
+  and the later ones, and the last line casts the rounded NaN to `int`. This cast has no
+  defined result in C.
+- rtklib2 does: A NaN gives index 255.
+- Effect: A finite value gives the same index. C reads the numbers of a RINEX file with
+  `strtod` (`src/rtkcmn.c`, line 1591), which takes the text `nan`, so a C run can reach
+  this cast from a file (`src/rinex.c`, line 1266). rtklib2 refuses that text (row K7 on
+  the page of fixed defects), so only a caller of the library can pass a NaN.
+
+### K17
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::ephemeris::GlonassEphemeris::position` (file
+  `crates/rtklib2-core/src/ephemeris/glonass.rs`).
+- C place: `src/ephemeris.c`: function `geph2pos`, lines 376-379.
+- C does: C integrates the GLONASS orbit in steps of 60 s until the time left is 1E-9 s
+  or less. It has no limit on the number of steps, so a time far from `toe` takes very
+  long. From about 5.8E17 s, and for an infinite time, a step of 60 s no longer changes
+  the time left, and the loop does not end. For a time that is NaN the test
+  `fabs(t)>1E-9` is false at once and C gives the position of `toe`.
+- rtklib2 does: Takes at most 100 000 steps (6 000 000 s, about 69 days). A time farther
+  from `toe`, or a time that is not finite, gives a position with NaN values. The
+  function never panics.
+- Effect: Within the limit the integration is the same. A time beyond the limit gives
+  NaN values here. This page does not claim that real data holds such a time.
+
 ## Positioning
 
 ### K11
@@ -488,6 +553,27 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Starts no state until the baseline length is above 0, then starts it
   with the start variance.
 - Effect: The ionosphere state has its start variance after a zero baseline.
+
+### K15
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `rtkinit`, lines 2241-2273; macros `NF` to `NX`,
+  lines 79-86; function `detslp_ll`, lines 682-719; function `ddres`, lines 1263 and
+  1361-1362.
+- C place: `src/options.c`: function `buff2sysopts`, lines 455-458.
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 140.
+- C does: `rtkinit` copies the options and sizes the filter from them. It does not check
+  any value. `rtkpos` uses the options as they are. With more frequencies than C is
+  built for (`NFREQ`, 4 in the build of the stored C output), C reads and writes past
+  the end of the arrays of each frequency in the satellite state (`detslp_ll`,
+  `ddres`): C has no defined result there. The options file reader of C cuts the
+  number to `NFREQ` with a message; the option `-f` of `rnx2rtkp` does not.
+- rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies
+  is not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
+  deviation, noise, ratio, limit or threshold is below 0.
+- Effect: Options that pass the checks give the same engine. This page does not claim
+  that real use gives options that fail them.
 
 ## Solution and text formats
 

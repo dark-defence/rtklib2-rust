@@ -65,7 +65,9 @@ and stream server (9); NTRIP (5); Programs (5).
 - rtklib2 does: Has no such branch, for any system.
 - Effect: The variance of the first satellite of an epoch is not overwritten. The case
   needs a clock bias of exactly 0.0, for example an SBAS record with `af0` and `af1`
-  both 0.
+  both 0. A Kepler record with `a <= 0` also reaches the branch: C `eph2pos` writes a
+  zero position and a zero clock for it (`src/ephemeris.c`, lines 232-235). rtklib2
+  gives no position for that record.
 
 ### K13
 
@@ -225,14 +227,21 @@ and stream server (9); NTRIP (5); Programs (5).
   non-finite values).
 - C place: `src/rtkpos.c`: function `udbias`, lines 906-916; function `relpos`, lines
   2124-2125.
-- C place: `src/rtkcmn.c`: function `filter`, lines 1479-1503.
+- C place: `src/rtkcmn.c`: function `filter`, lines 1479-1503; function `timeadd`, line
+  1766.
 - C place: `src/pntpos.c`: function `estpos`, line 413.
+- C place: `src/ephemeris.c`: function `satposs`, lines 797, 804 and 818-822.
 - C does: C tests no value for NaN. A NaN phase gives a NaN bias (`udbias`), the offset
   adds it to every phase bias of the frequency, `filter` stores NaN states, and the
   single point solution of the next epoch starts from that position (`estpos`) and
-  fails.
+  fails. In the single point solution a pseudorange or satellite clock that is not
+  finite goes into the time of transmission (`satposs`), and `timeadd` converts its
+  floor to `int`: C has no defined result there.
 - rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
-  input or final state and restores the state from before the call.
+  input or final state and restores the state from before the call. The single point
+  solution gives an error for such an epoch (a normal matrix that is not finite gives
+  `Error::SingularMatrix`), or with RAIM the solution of a trial without that record,
+  and moves its start position only at convergence.
 - Effect: A NaN does not spread into the filter state. On data where every value is
   finite this adds no difference. This page does not claim that real data holds a
   non-finite value.

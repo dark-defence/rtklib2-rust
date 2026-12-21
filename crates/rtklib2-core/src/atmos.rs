@@ -172,8 +172,8 @@ impl Klobuchar {
 /// daytime branch (`|x| < 1.57`) and the night value otherwise. The function does
 /// not panic.
 /// The time of week comes from [`Time::to_gps_week`]; for a time before the GPS origin
-/// it differs from RTKLIB-EX by whole weeks, which does not change the local time of
-/// day.
+/// it differs from RTKLIB-EX by whole weeks (known difference K4 of
+/// [`Time::to_gps_week`]), which does not change the local time of day.
 pub fn klobuchar_delay(
     time: Time,
     params: Option<&Klobuchar>,

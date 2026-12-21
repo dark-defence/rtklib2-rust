@@ -4,6 +4,16 @@
 //!
 //! The limits of the time of week and of the years, the BeiDou offset and the table of
 //! leap seconds are RTKLIB-EX values.
+//!
+//! Known difference K18: [`Time::from_calendar`], [`Time::from_gps_week`] and
+//! [`Time::from_bdt_week`] refuse input that RTKLIB-EX does not refuse. RTKLIB-EX gives
+//! time 0 for a year outside 1970..=2099 or a month outside 1..=12, and sets the time of
+//! week to 0 when it is below -1E9 or above 1E9. It also casts each calendar field and the
+//! whole seconds of the time of week to a 32-bit integer; a value that does not fit, or a
+//! NaN, has no defined result there. These functions return [`Error::InvalidTime`] in all
+//! these cases and never clamp. For a negative time of week with a fraction, RTKLIB-EX
+//! truncates the whole seconds and keeps a negative fraction; these functions round the
+//! whole seconds down. The time is the same up to the rounding of the fraction.
 
 use crate::Error;
 use crate::math;
@@ -403,11 +413,11 @@ impl Time {
     /// [`CalendarFields::try_new`] for strict date and clock checks. No implicit array
     /// conversion.
     ///
-    /// RTKLIB-EX returns time 0 for a year outside 1970..=2099 or a month outside
-    /// 1..=12; this function returns [`Error::InvalidTime`] for these. It also returns
-    /// the error for a value that is not finite, for a field (the whole second counted)
-    /// that does not fit `i32`, and for a result that does not fit in `i64`; it never
-    /// clamps.
+    /// Known difference K18 of the module documentation: RTKLIB-EX returns time 0 for a
+    /// year outside 1970..=2099 or a month outside 1..=12; this function returns
+    /// [`Error::InvalidTime`] for these. It also returns the error for a value that is not
+    /// finite, for a field (the whole second counted) that does not fit `i32`, and for a
+    /// result that does not fit in `i64`; it never clamps.
     ///
     /// Arrays need explicit checked or raw construction:
     ///
@@ -495,11 +505,12 @@ impl Time {
 
     /// Converts a GPS week number and the time of week (s) to a time.
     ///
-    /// RTKLIB-EX sets the time of week to 0 when it is below -1E9 or above 1E9; this
-    /// function returns [`Error::InvalidTime`] for that, and for a value that is not
-    /// finite. For a negative time of week with a fraction the whole seconds are
-    /// rounded down (RTKLIB-EX truncates and keeps a negative fraction); the result is
-    /// the same time up to the rounding of the fraction.
+    /// Known difference K18 of the module documentation: RTKLIB-EX sets the time of week
+    /// to 0 when it is below -1E9 or above 1E9; this function returns
+    /// [`Error::InvalidTime`] for that, and for a value that is not finite. For a negative
+    /// time of week with a fraction the whole seconds are rounded down (RTKLIB-EX
+    /// truncates and keeps a negative fraction); the result is the same time up to the
+    /// rounding of the fraction.
     pub fn from_gps_week(week: i32, tow: f64) -> Result<Time, Error> {
         Time::from_week(GPS_EPOCH_SECS, MAX_TOW, week, tow)
     }
@@ -520,12 +531,14 @@ impl Time {
     /// Converts a BeiDou week number and the time of week (s) to a time.
     ///
     /// Time scale: the input is in BeiDou time (BDT), and so is the result. The week
-    /// count starts at 2006-01-01 00:00:00 BDT. RTKLIB-EX sets the time of week to 0
-    /// when it is below -1E9 or above 1E9; this function returns [`Error::InvalidTime`]
-    /// for that, and for a value that is not finite, as [`Time::from_gps_week`] does. For
-    /// a negative time of week with a fraction the whole seconds are rounded down
-    /// (RTKLIB-EX truncates and keeps a negative fraction); the result is the same time
-    /// up to the rounding.
+    /// count starts at 2006-01-01 00:00:00 BDT.
+    ///
+    /// Known difference K18 of the module documentation: RTKLIB-EX sets the time of week
+    /// to 0 when it is below -1E9 or above 1E9; this function returns
+    /// [`Error::InvalidTime`] for that, and for a value that is not finite, as
+    /// [`Time::from_gps_week`] does. For a negative time of week with a fraction the whole
+    /// seconds are rounded down (RTKLIB-EX truncates and keeps a negative fraction); the
+    /// result is the same time up to the rounding.
     ///
     /// Use [`Time::bdt_to_gps`] to get GPS time.
     ///

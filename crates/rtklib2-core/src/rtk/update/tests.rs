@@ -1063,7 +1063,7 @@ fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot
 /// on it resets the bias (the start variance: `(30 * length)^2` with `bias_std` 30 cycles
 /// and the length of one cycle of the combination). The slip of call 2 is cleared before
 /// call 3, which has no flag: the bias keeps its variance 4.0 plus the noise. RTKLIB-EX
-/// reads no flag on slot 2 with one frequency.
+/// reads no flag on slot 2 with one frequency (known difference KD-RK5).
 ///
 /// Source: known differences KD-RK5 and KD-RK16 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.

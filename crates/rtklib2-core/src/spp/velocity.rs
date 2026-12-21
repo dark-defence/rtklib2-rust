@@ -78,7 +78,8 @@ fn range_rate_rows(
 ///
 /// `position` is the position of the solution, `used` the used records of the solution with
 /// their look angles. `None` where RTKLIB-EX leaves the velocity unset: fewer than 4 rows, a
-/// failed least squares, no convergence in `MAX_ITERATIONS` iterations.
+/// failed least squares, no convergence in `MAX_ITERATIONS` iterations (known difference D5
+/// of the module documentation of `rtklib2_core::spp`).
 pub(super) fn estimate_velocity(
     position: &EcefPosition,
     sats: &[SatData],

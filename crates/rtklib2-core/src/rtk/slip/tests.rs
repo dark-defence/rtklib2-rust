@@ -904,8 +904,8 @@ fn with_one_frequency_and_the_combination_a_geometry_free_jump_on_slot_2_is_foun
 
 /// The phase and its time of the record are saved in the slots that the slip
 /// tests read. With the combination and 2 frequencies, slots 0 and 1 (RTKLIB-EX saves slot 0
-/// only); with the combination and 1 frequency, slots 0 and 2; without it, the
-/// used slots (1, 3 and 4 frequencies). A phase of 0.0 is not saved.
+/// only, known difference KD-RK6); with the combination and 1 frequency, slots 0 and 2;
+/// without it, the used slots (1, 3 and 4 frequencies). A phase of 0.0 is not saved.
 ///
 /// Source: known difference KD-RK6 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
@@ -965,7 +965,7 @@ fn a_repeated_base_epoch_reads_its_lost_lock_once() {
 
 /// On the slot of the combination, one frequency: slot 2 of GPS stores its
 /// first code without a slip; a new code gives the slip on slot 2 and one event of the
-/// frequency 2. RTKLIB-EX reads slot 0 only.
+/// frequency 2. RTKLIB-EX reads slot 0 only (known difference KD-RK5).
 ///
 /// Source: known difference KD-RK5 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.
@@ -1001,7 +1001,8 @@ fn with_one_frequency_and_the_combination_a_code_change_on_slot_2_is_found() {
 /// phases 1000.0 (slot 0) and 800.0 (slot 2) at the tow 100.0; at 101.0 the phases
 /// 1010.5 and 809.0 with the Dopplers -10 and -4 give the Doppler differences 0.5 and
 /// 5.0. 5.0 is not below 3, so the mean is 0.5; slot 2 is 4.5 from it: one slip and one
-/// event of the frequency 2. RTKLIB-EX reads slot 0 only and finds no slip.
+/// event of the frequency 2. RTKLIB-EX reads slot 0 only and finds no slip (known
+/// difference KD-RK5).
 ///
 /// Source: known difference KD-RK5 of the module documentation of
 /// `rtklib2_core::rtk`; the expected values follow the rule of rtklib2.

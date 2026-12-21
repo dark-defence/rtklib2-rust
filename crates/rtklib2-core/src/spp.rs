@@ -345,10 +345,13 @@ impl Spp {
     /// Input that is not finite (NaN or infinity in a pseudorange or an ephemeris value)
     /// never panics and never gives a value that is not finite: the epoch gives an error,
     /// or with [`SppOptions::raim`] the solution of a trial without that record
-    /// ([`Solution::raim_excluded`]). The start of the next epoch moves only at
-    /// convergence, which needs a finite step. A Doppler that is not finite does not change
-    /// the position. In a record that the velocity uses (see [`Solution::velocity`]) it
-    /// gives `velocity` `None`.
+    /// ([`Solution::raim_excluded`]). RTKLIB-EX puts such a pseudorange or satellite clock
+    /// into the time of transmission and converts it to an integer there, which has no
+    /// defined result (known difference D20 of the module documentation of
+    /// `rtklib2_core::rtk`). The start of the next epoch moves only at convergence, which
+    /// needs a finite step. A Doppler that is not finite does not change the position. In
+    /// a record that the velocity uses (see [`Solution::velocity`]) it gives `velocity`
+    /// `None`.
     ///
     /// [`ObsEpoch::code_selection`]: crate::obs::ObsEpoch::code_selection
     /// [`SatObs::pseudorange`]: crate::obs::SatObs::pseudorange

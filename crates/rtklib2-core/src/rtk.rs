@@ -143,6 +143,13 @@
 //! K11: an inverse of the measurement update with a value that is not finite gives an error;
 //! RTKLIB-EX goes on with that inverse.
 //!
+//! K15: options that are not valid are refused. [`Rtk::new`] gives [`Error::InvalidOptions`]
+//! when the number of frequencies is not 1 to 4, the number of iterations is 0, a number is not
+//! finite, or a standard deviation, noise, ratio, limit or threshold is below 0. The engine of
+//! RTKLIB-EX does not check its options. With more frequencies than its build holds (4 in the
+//! build of the stored C output), it reads and writes past the end of its arrays, which has no
+//! defined result. The checks change nothing for options that pass them.
+//!
 //! D12: events have no length limit (C `MAXERRMSG`, `src/rtklib.h:290`).
 //!
 //! D14: only the bits 0 and 1 of the LLI are read. C puts the bits 0x40 and 0x80 of a decoder
@@ -330,8 +337,8 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
 /// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time
 /// order. The engine keeps the filter states, the satellite tracks, the last solution and,
 /// with [`RtkOptions::interpolate_base`], the two latest base epochs (RTKLIB-EX keeps one
-/// epoch) between the calls. The crate `rtklib2-formats` reads the observation and navigation
-/// files; this crate does no input or output.
+/// epoch, known difference KD-RK1) between the calls. The crate `rtklib2-formats` reads the
+/// observation and navigation files; this crate does no input or output.
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
@@ -944,7 +951,8 @@ impl Default for RtkOptions {
 }
 
 impl RtkOptions {
-    /// Checks the options. RTKLIB-EX does not check them.
+    /// Checks the options. Known difference K15 of the module documentation: RTKLIB-EX does
+    /// not check them.
     ///
     /// Gives [`Error::InvalidOptions`] when `frequencies` is not 1 to 4, `iterations` is 0,
     /// a number is not finite, or a standard deviation, noise, ratio, limit or threshold is
@@ -982,9 +990,9 @@ impl RtkOptions {
 }
 
 /// A message of the RTK engine: one variant for each message of the RTK engine of RTKLIB-EX
-/// (and two of its trace lines), and [`RtkEvent::NotFinite`], which RTKLIB-EX does not have.
-/// Frequency indexes start at 0; RTKLIB-EX prints them from 1 in most messages. The events of
-/// a call are in the order of the processing.
+/// (and two of its trace lines), and [`RtkEvent::NotFinite`] (known difference D20), which
+/// RTKLIB-EX does not have. Frequency indexes start at 0; RTKLIB-EX prints them from 1 in
+/// most messages. The events of a call are in the order of the processing.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RtkEvent {
