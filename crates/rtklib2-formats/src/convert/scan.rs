@@ -972,9 +972,10 @@ mod tests {
 
     /// Known difference KD-CS1 of [`scan`]: an input that cannot be opened is an error
     /// here, and C skips it, so each `Err` assert differs from C. The inputs are a frame
-    /// cut across three inputs (KD-CI2 of `crate::convert`); the asserts on the number
-    /// of opens count the reopening of that case, which C does not do. Expected values
-    /// follow the rule of this crate.
+    /// cut across three inputs (KD-CI2 of `crate::convert`); the asserts of 2 opens count
+    /// the reopening of that case, which C does not do, and the assert of 1 open after
+    /// the scan with a supplied position is as in C. Expected values follow the rule of
+    /// this crate.
     #[test]
     fn both_replays_reopen_first_and_middle_fragments() {
         use super::super::input::tests::epoch_frame;
