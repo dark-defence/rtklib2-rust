@@ -32,6 +32,8 @@ fn bad_proxy_text_is_an_error_at_open() {
     }
 }
 
+// Known difference KD-N5 of the module documentation of `rtklib2_formats::ntrip`:
+// rule of rtklib2.
 #[test]
 fn request_text_with_a_line_end_is_an_error_at_open() {
     let result = NtripClientStream::new(&path("caster.example", "A\r\nB"), &with_proxy(""));
@@ -334,7 +336,9 @@ fn table_read_ends_at_the_end_line_in_two_parts() {
 }
 
 // Doc of `source_table`: answer, headers and table count toward `MAX_SOURCE_TABLE`.
-// No end line at that limit gives `InvalidData`, with no read of EOF or extra bytes.
+// No end line at that limit gives `InvalidData`, with no read of EOF or extra bytes:
+// known difference KD-NC3 of the module documentation of `crate::ntrip`, rule of
+// rtklib2.
 #[test]
 fn table_read_stops_at_the_limit_and_reads_no_more() {
     let start = Instant::now();

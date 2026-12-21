@@ -162,6 +162,8 @@ fn ntrip_connect_request_without_user_and_data_order() {
     assert_eq!(caster.finish(), ntrip_request_no_user("MOUNT", ""));
 }
 
+// The agent text `rtklib2/<crate version>` is known difference KD-NC2 of the module
+// documentation of `rtklib2_stream::ntrip`: rule of rtklib2.
 #[test]
 fn ntrip_connect_request_with_user_and_write_all() {
     let (sent, received) = mpsc::channel();
@@ -471,6 +473,9 @@ fn ntrip_no_password_in_debug_or_error_text() {
     c.finish();
 }
 
+// The default agent text `rtklib2/<crate version>` is known difference KD-NC2 of the
+// module documentation of `rtklib2_stream::ntrip`: rule of rtklib2. The other defaults
+// follow the documentation of `NtripSettings`.
 #[test]
 fn ntrip_settings_defaults() {
     let settings = NtripSettings::new("host", "MNT");
@@ -536,6 +541,8 @@ fn ntrip_read_hands_out_bytes_of_the_answer_packet_in_buffer_sized_parts() {
     caster.finish();
 }
 
+// Known differences KD-NC1 and KD-NC3 of the module documentation of
+// `rtklib2_stream::ntrip`: the error `TimedOut` is the rule of rtklib2.
 #[test]
 fn ntrip_source_table_silent_caster_times_out_with_a_long_read_timeout() {
     let caster = caster(Box::new(|stream, wait| {

@@ -81,6 +81,8 @@ fn body(peer: &mut TcpStream, expected: &[u8]) {
     assert_eq!(actual, expected);
 }
 
+// Checks the public construction and the factory of this crate: expected values follow
+// the documentation of the items, not RTKLIB-EX.
 #[test]
 fn ntripc_public_construction_and_factory() {
     fn send<T: Send>(_: &T) {}
@@ -120,6 +122,10 @@ fn ntripc_public_construction_and_factory() {
     panic!("factory bind collisions");
 }
 
+// Cases with CR, LF or NUL in the mountpoint or source table text are known difference
+// KD-CAS5 of the module documentation of `rtklib2_stream::ntrip`; the host name case is
+// KD-P8 of `rtklib2_stream::path`. Both are the rule of rtklib2. The other cases (an
+// empty mountpoint, the largest timeout) follow the rule of this crate.
 #[test]
 fn ntripc_config_validation_precedes_socket_work() {
     let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -243,6 +249,9 @@ fn ntripc_refusal_and_source_table() {
     }
 }
 
+// Known difference KD-CAS1 of the module documentation of `rtklib2_stream::ntrip` (an
+// incomplete request waits 5 s): rule of rtklib2. The full slot case follows the rule of
+// this crate.
 #[test]
 fn ntripc_request_timeout_and_full_slots() {
     let mut caster = caster();

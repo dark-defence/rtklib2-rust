@@ -38,6 +38,8 @@ fn wait(mut done: impl FnMut() -> bool) {
     }
 }
 
+// Checks the public construction and the factory of this crate: expected values follow
+// the documentation of the items, not RTKLIB-EX.
 #[test]
 fn ntrips_external_construction_and_factory() {
     fn send<T: Send>(_: &T) {}
