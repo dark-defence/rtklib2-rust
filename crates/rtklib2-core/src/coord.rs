@@ -301,10 +301,11 @@ fn finite_components(components: &[f64; 3]) -> Result<(), Error> {
     }
 }
 
-/// Stop limit of the height iteration of `ecef_to_geodetic` (m).
+/// Stop limit of the height iteration of `ecef_to_geodetic` (m). RTKLIB-EX value.
 const HEIGHT_ITER_TOL: f64 = 1e-4;
 
 /// Largest horizontal distance squared (m^2) that still counts as the polar axis.
+/// RTKLIB-EX value.
 const POLAR_AXIS_R2: f64 = 1e-12;
 
 /// Largest number of rounds of the height iteration of `ecef_to_geodetic`. The loop of
@@ -355,8 +356,9 @@ pub(crate) fn norm(a: &[f64]) -> f64 {
 /// No datum conversion. Caller supplies compatible datum and epoch.
 ///
 /// On the polar axis (horizontal distance squared at most `1E-12`) the longitude is 0
-/// and the latitude is `PI/2` for `z > 0` and `-PI/2` otherwise. So the point `(0, 0,
-/// 0)` gives `[-PI/2, 0, -RE_WGS84]`; the positioning engine starts from this point.
+/// and the latitude is `PI/2` for `z > 0` and `-PI/2` otherwise. So the point
+/// `(0, 0, 0)` gives `[-PI/2, 0, -RE_WGS84]`; the positioning engine starts from this
+/// point.
 /// Input that is not finite gives a result that is not finite; the function does not
 /// panic and always ends.
 ///
@@ -705,27 +707,27 @@ mod tests {
     }
 
     // Source of the expected values: RTKLIB-EX unit test `t_coord.c` (17 values of
-    // `utest1`, the loop of `utest2`, 12 values of the `ecef2enu` part of `utest3`).
+    // `utest1`, the loop of `utest2`, 12 values of the ECEF to ENU part of `utest3`).
 
     /// `utest1` of `t_coord.c`: the geodetic position of an ECEF position.
     #[test]
     fn utest1_ecef_to_geodetic() {
-        // r1: origin
+        // Origin
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, 0.0])).into_array();
         assert!(pos[2] < 0.0);
-        // r2: x axis; exact zeros
+        // X axis; exact zeros
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([10000000.0, 0.0, 0.0])).into_array();
         assert!(pos[0] == 0.0 && pos[1] == 0.0 && pos[2] > 0.0);
-        // r3: y axis
+        // Y axis
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 10000000.0, 0.0])).into_array();
         assert!(pos[0] == 0.0 && (pos[1] - PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
-        // r4: +z axis
+        // +Z axis
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, 10000000.0])).into_array();
         assert!((pos[0] - PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
-        // r5: -z axis
+        // -Z axis
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, -10000000.0])).into_array();
         assert!((pos[0] + PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
-        // r6
+        // Point in the northern hemisphere
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([
             -3.5173197701E+06,
             4.1316679161E+06,
@@ -735,7 +737,7 @@ mod tests {
         assert!((pos[0] * R2D - 3.1796021375E+01).abs() < 1e-7);
         assert!((pos[1] * R2D - 1.3040799917E+02).abs() < 1e-7);
         assert!((pos[2] - 6.8863206206E+01).abs() < 1e-4);
-        // r7
+        // Point in the southern hemisphere
         let pos = ecef_to_geodetic(&EcefPosition::from_raw([
             -3.5173197701E+06,
             4.1316679161E+06,
@@ -777,7 +779,7 @@ mod tests {
         assert_eq!(count, 37 * 72 * 101);
     }
 
-    /// `utest3` of `t_coord.c`, the `ecef2enu` part; the reverse transform is out of
+    /// `utest3` of `t_coord.c`, the ECEF to ENU part; the reverse transform is out of
     /// scope.
     #[test]
     fn utest3_ecef_to_enu() {
@@ -804,6 +806,7 @@ mod tests {
     }
 
     /// The origin gives latitude -PI/2, longitude 0 and height -RE_WGS84.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn origin_gives_south_pole_and_minus_radius() {
         assert_eq!(

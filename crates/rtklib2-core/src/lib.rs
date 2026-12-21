@@ -44,9 +44,11 @@
 //! # Differences from RTKLIB-EX
 //!
 //! In this crate "C" and "RTKLIB-EX" mean RTKLIB-EX 2.5.1 (commit 62d4677), the C
-//! library that this crate ports. A label such as `KD-RK12` marks a known difference.
-//! The pages [differences](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/differences.md)
-//! and [fixed C defects](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/fixed-c-defects.md)
+//! library that this crate ports. A label such as `KD-RK12` (module documentation of
+//! [`rtk`]) marks a known difference. The pages [differences](
+//! https://github.com/dark-defence/rtklib2-rust/blob/main/guide/differences.md) and
+//! [fixed C defects](
+//! https://github.com/dark-defence/rtklib2-rust/blob/main/guide/fixed-c-defects.md)
 //! list each label with its place in the C source.
 //!
 //! # Start here

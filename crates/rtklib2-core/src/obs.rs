@@ -26,11 +26,11 @@ const RINEX_LLI_MASK: u8 = 0x03;
 ///
 /// The slot `i` of each system goes to the code with the highest priority among the
 /// codes of the type list that have the frequency index `i`; a code counts only with a
-/// priority above 0. The other codes with a priority go to extra slots in list order.
-/// RTKLIB-EX reads only the primary slots for the satellite positions and the single
-/// point solution, so a satellite that has a value only in a code that is not selected
-/// has no pseudorange at that index. This type holds only the indexes 0 to 3, not the
-/// extra slots.
+/// priority above 0. In RTKLIB-EX the first three other codes with a priority (the
+/// extra slots of the reference build) go to extra slots in list order. RTKLIB-EX reads
+/// only the primary slots for the satellite positions and the single point solution, so
+/// a satellite that has a value only in a code that is not selected has no pseudorange
+/// at that index. This type holds only the indexes 0 to 3, not the extra slots.
 ///
 /// The RINEX reader of `rtklib2-formats` makes one selection for each epoch of a file
 /// of a version later than 2.11, from the type list that is valid for that epoch (all

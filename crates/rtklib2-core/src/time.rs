@@ -39,8 +39,8 @@ const MAX_BDT_SOW: f64 = 1e9;
 /// Seconds from 1970-01-01 00:00:00 to the BeiDou time origin 2006-01-01 00:00:00.
 const BDT_EPOCH_SECS: i64 = 1_136_073_600;
 
-/// Weeks from the GPS time origin (1980-01-06) to the BeiDou time origin (2006-01-01):
-/// 1356. Both origins are a Sunday 00:00, so the time of week is the same.
+/// Weeks from the GPS time origin (1980-01-06) to the BeiDou time origin (2006-01-01),
+/// 1356 in all. Both origins are a Sunday 00:00, so the time of week is the same.
 const BDT_WEEK_OFFSET: i32 = ((BDT_EPOCH_SECS - GPS_EPOCH_SECS) / SECS_PER_WEEK) as i32;
 
 /// BeiDou time is behind GPS time by this many seconds (s).
@@ -57,7 +57,7 @@ struct LeapRow {
 }
 
 /// Leap seconds, newest first: 18 rows from 2017-01-01 (-18 s) down to 1981-07-01
-/// (-1 s).
+/// (-1 s). The table of RTKLIB-EX; values of IERS Bulletin C.
 const LEAPS: [LeapRow; 18] = [
     LeapRow {
         date: [2017.0, 1.0, 1.0],
@@ -169,13 +169,13 @@ const LEAP_COUNT_BASE_YEAR: i32 = BASE_YEAR - 1;
 /// First month after the leap day (March).
 const MARCH: i32 = 3;
 
-/// Correction of the day count: `doy` and the day of the month both start at 1.
+/// Correction of the day count: `DOY` and the day of the month both start at 1.
 const DAY_COUNT_CORRECTION: i64 = 2;
 
 /// Days of four years including one leap year.
 const DAYS_PER_4_YEARS: i64 = DAYS_PER_YEAR * YEARS_PER_LEAP_CYCLE as i64 + 1;
 
-/// Largest number of decimals of `format`.
+/// Largest number of decimals of `format`. RTKLIB-EX value.
 const MAX_DECIMALS: usize = 12;
 
 /// Base of the decimals.
@@ -567,13 +567,13 @@ impl Time {
         (week.saturating_sub(BDT_WEEK_OFFSET), tow)
     }
 
-    /// Whole seconds since 1970-01-01 00:00:00 (`gtime_t.time`).
+    /// Whole seconds since 1970-01-01 00:00:00.
     pub fn secs(self) -> i64 {
         self.secs
     }
 
-    /// Fraction of a second (`gtime_t.sec`), in `0.0..=1.0`, or NaN after adding a value
-    /// that is not finite.
+    /// Fraction of a second, in `0.0..=1.0`, or NaN after adding a value that is not
+    /// finite.
     pub fn frac(self) -> f64 {
         self.frac
     }
@@ -726,13 +726,13 @@ impl Time {
     }
 
     /// Converts the time to a calendar time for a text that prints the second with
-    /// `decimals` decimals: [`Time::to_calendar`], but when that second prints as 60, the
-    /// calendar time of the next whole second (second 0 of the next minute).
+    /// `decimals` decimals: [`Time::to_calendar`], but when that second prints as 60,
+    /// the calendar time of the next whole second (second 0 of the next minute).
     ///
-    /// Known difference KD-TX1: RTKLIB-EX prints the second with `printf`, which
-    /// rounds, so a second of 59.5 or more can print as `60` or `60.0...`. Its time text
-    /// function carries first, but only when the fraction is within half a unit of the
-    /// last printed decimal below 1; that test misses a fraction that `printf` rounds
+    /// Known difference KD-TX1: RTKLIB-EX prints the second rounded to the decimals, so a
+    /// second of 59.5 or more can print as `60` or `60.0...`. Its time text function
+    /// carries first, but only when the fraction is within half a unit of the last
+    /// printed decimal below 1; that test misses a fraction that the printing rounds
     /// up, for example 0.5 with 0 decimals. The time lines of the RINEX observation
     /// header and the record time of the RINEX navigation file have no carry; the time
     /// mark line of the RINEX observation file has none either. This function rounds

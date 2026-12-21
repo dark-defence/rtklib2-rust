@@ -36,7 +36,7 @@ fn calendar_fields_raw_bits_and_getters() {
     );
 }
 
-/// `epoch2time` of a valid calendar time.
+/// Time of a valid calendar date and time.
 fn cal(ep: [f64; 6]) -> Time {
     Time::from_calendar(CalendarFields::from_raw(ep)).unwrap()
 }
@@ -148,45 +148,53 @@ fn calendar_fields_checked_array() {
     );
 }
 
-// Source of all expected values: RTKLIB-EX unit test `t_time.c`.
+// Source of the expected values of the `utest` tests: RTKLIB-EX unit test `t_time.c`.
+// Every other test names its own source.
 
 /// `utest3` of `t_time.c`.
 #[test]
 fn utest3_calendar_round_trip() {
     let near = |a: f64, b: f64| (a - b).abs() < 1e-14;
-    // ep0
+    // First case
+
     let ep = cal([1980.0, 1.0, 6.0, 0.0, 0.0, 0.0])
         .to_calendar()
         .into_array();
     assert_eq!(ep, [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]);
-    // ep1, tolerance 1E-14
+    // Second case, tolerance 1E-14
+
     let ep = cal([2004.0, 2.0, 28.0, 2.0, 0.0, 59.999999])
         .to_calendar()
         .into_array();
     assert_eq!(ep[..5], [2004.0, 2.0, 28.0, 2.0, 0.0]);
     assert!(near(ep[5], 59.999999));
-    // ep2
+    // Third case
+
     let ep = cal([2004.0, 2.0, 29.0, 2.0, 0.0, 30.0])
         .to_calendar()
         .into_array();
     assert_eq!(ep, [2004.0, 2.0, 29.0, 2.0, 0.0, 30.0]);
-    // ep3
+    // Fourth case
+
     let ep = cal([2004.0, 12.0, 31.0, 23.0, 59.0, 59.999999])
         .to_calendar()
         .into_array();
     assert_eq!(ep[..5], [2004.0, 12.0, 31.0, 23.0, 59.0]);
     assert!(near(ep[5], 59.999999));
-    // ep4
+    // Fifth case
+
     let ep = cal([2037.0, 10.0, 1.0, 0.0, 0.0, 0.0])
         .to_calendar()
         .into_array();
     assert_eq!(ep, [2037.0, 10.0, 1.0, 0.0, 0.0, 0.0]);
-    // ep5
+    // Sixth case
+
     let ep = cal([2049.0, 2.0, 3.0, 4.0, 5.0, 6.0])
         .to_calendar()
         .into_array();
     assert_eq!(ep, [2049.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    // ep6
+    // Seventh case
+
     let ep = cal([2099.0, 12.0, 31.0, 23.0, 59.0, 59.999999])
         .to_calendar()
         .into_array();
@@ -293,7 +301,7 @@ fn utest5_add() {
         (cal(ep3) + 86400.0 * 2.0).to_calendar().into_array(),
         [2004.0, 3.0, 2.0, 0.0, 0.0, 0.0]
     );
-    // Sub<f64> is the same as adding the negative value (timeadd with -dt).
+    // Sub<f64> is the same as adding the negative value.
     assert_eq!(cal(ep1) - 3.0, cal(ep1) + -3.0);
     assert_eq!(
         (cal(ep1) - 3.0).to_calendar().into_array(),
@@ -362,7 +370,7 @@ fn calendar_out_of_range_is_error() {
 }
 
 /// A field that does not fit `i32` gives an error, not a clamped time (RTKLIB-EX casts
-/// every field to `int`).
+/// every field to a 32-bit integer).
 #[test]
 fn calendar_field_beyond_int_is_error() {
     let two31 = 2_147_483_648.0;
@@ -376,7 +384,7 @@ fn calendar_field_beyond_int_is_error() {
         assert_eq!(with(i, -two31 - 1.0), Err(Error::InvalidTime), "field {i}");
         assert_eq!(with(i, 1e18), Err(Error::InvalidTime), "field {i}");
         assert_eq!(with(i, -9.2e18), Err(Error::InvalidTime), "field {i}");
-        // The limits of `int` are valid inputs.
+        // The limits of `i32` are valid inputs.
         assert!(with(i, two31 - 1.0).is_ok(), "field {i}");
         assert!(with(i, -two31).is_ok(), "field {i}");
     }
@@ -384,7 +392,7 @@ fn calendar_field_beyond_int_is_error() {
     assert_eq!(with(5, 9.2e18), Err(Error::InvalidTime));
     assert_eq!(with(5, 9.223372036854775e18), Err(Error::InvalidTime));
     assert_eq!(with(5, 1e300), Err(Error::InvalidTime));
-    // A year or a month beyond `int` is outside the valid range as well.
+    // A year or a month beyond `i32` is outside the valid range as well.
     assert_eq!(with(0, two31), Err(Error::InvalidTime));
     assert_eq!(with(1, -two31 - 1.0), Err(Error::InvalidTime));
 }
@@ -478,6 +486,7 @@ fn gps_week_tow_out_of_range_is_error() {
 }
 
 /// The start of GPS time is 1980-01-06.
+/// Source: RTKLIB-EX source, read.
 #[test]
 fn gps_epoch_constant() {
     assert_eq!(
@@ -487,6 +496,7 @@ fn gps_epoch_constant() {
 }
 
 /// Adding a time and then taking the difference.
+/// Source: RTKLIB-EX source, read.
 #[test]
 fn add_half_second_then_diff() {
     let t = cal([2004.0, 2.0, 28.0, 2.0, 0.0, 59.25]);
@@ -494,7 +504,7 @@ fn add_half_second_then_diff() {
 }
 
 /// The addition normalizes the fraction (`floor` of the sum): a negative fraction
-/// borrows a second. Expected values: the rule of that line.
+/// borrows a second. Source: the addition rule of RTKLIB-EX (source, read).
 #[test]
 fn add_keeps_fraction_in_range() {
     let t = cal([2000.0, 1.0, 1.0, 0.0, 0.0, 0.0]) + -0.25;
@@ -542,7 +552,8 @@ fn compare_is_symmetric_next_to_a_whole_second() {
 /// A fraction of `1.0` compares equal to the next whole second with fraction 0, and
 /// the comparison keeps the stored fields. The addition gives such a fraction:
 /// `0.0 + -1e-17` has the floor -1, and `-1e-17 + 1.0` rounds to `1.0`. Expected
-/// values: the true value `secs + frac` and the rule of the addition.
+/// values: the true value `secs + frac`; source of the addition rule: the RTKLIB-EX
+/// source (read).
 #[test]
 fn compare_carries_a_fraction_of_one() {
     let one = Time::from_parts(7, 1.0).unwrap();
@@ -564,6 +575,7 @@ fn compare_carries_a_fraction_of_one() {
 
 /// A NaN fraction (the addition of a value that is not finite) is
 /// unordered against every time, also against itself, as the NaN difference was.
+/// Source: RTKLIB-EX source, read.
 #[test]
 fn compare_nan_fraction_is_unordered() {
     let t = Time::from_parts(7, 0.5).unwrap();
@@ -651,6 +663,7 @@ fn compare_laws_on_made_up_times() {
 }
 
 /// The week adjustment.
+/// Source: RTKLIB-EX source, read.
 #[test]
 fn adjust_week_moves_by_one_week() {
     let r = cal([2020.0, 6.0, 15.0, 12.0, 0.0, 0.0]);
@@ -665,6 +678,7 @@ fn adjust_week_moves_by_one_week() {
 }
 
 /// The text rolls the second when the fraction rounds to 1.
+/// Source: RTKLIB-EX source, read.
 #[test]
 fn format_rounds_up_to_next_second() {
     let t = cal([2000.0, 1.0, 1.0, 0.0, 0.0, 0.9999]);
@@ -774,6 +788,7 @@ fn k4_times_before_1970_and_before_gps_origin() {
 
 /// A fraction of exactly 1.0 rolls the second in `format` (`1.0 - frac` is 0, below half
 /// a unit of the last decimal).
+/// Source: RTKLIB-EX source, read.
 #[test]
 fn format_fraction_one_rolls_over() {
     let t = cal([2000.0, 1.0, 1.0, 0.0, 0.0, -1e-20]);
@@ -804,9 +819,9 @@ fn format_carries_a_second_that_prints_as_60() {
 }
 
 /// `to_calendar_for_text` differs from `to_calendar` only when the second prints as
-/// 60. By hand; no result of RTKLIB-EX: its calendar conversion gives second 60.0 for a
-/// fraction of 1.0. 13 decimals still print the largest `f64` below 60 as 60; 14 do
-/// not.
+/// second 60. By hand; no result of RTKLIB-EX: its calendar conversion gives second
+/// 60.0 for a fraction of 1.0. 13 decimals still print the largest `f64` below 60 as
+/// 60; 14 do not.
 #[test]
 fn to_calendar_for_text_carries_only_a_second_that_prints_as_60() {
     let s59 = cal([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
@@ -1008,43 +1023,50 @@ fn gps_to_utc_at_every_leap_row() {
 #[test]
 fn utest7_gps_to_utc() {
     let near = |a: f64, b: f64| (a - b).abs() < 1e-14;
-    // ep0.
+    // First case.
+
     let t = cal([1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]).gps_to_utc();
     assert_eq!(
         t.to_calendar().into_array(),
         [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]
     );
-    // ep1.
+    // Second case.
+
     let ep = cal([1992.0, 7.0, 1.0, 0.0, 0.0, 6.999999])
         .gps_to_utc()
         .to_calendar()
         .into_array();
     assert!(ep[..5] == [1992.0, 6.0, 30.0, 23.0, 59.0] && near(ep[5], 59.999999));
-    // ep2.
+    // Third case.
+
     let t = cal([1992.0, 7.0, 1.0, 0.0, 0.0, 7.0]).gps_to_utc();
     assert_eq!(
         t.to_calendar().into_array(),
         [1992.0, 7.0, 1.0, 0.0, 0.0, 0.0]
     );
-    // ep3.
+    // Fourth case.
+
     let t = cal([1992.0, 7.0, 1.0, 0.0, 0.0, 8.0]).gps_to_utc();
     assert_eq!(
         t.to_calendar().into_array(),
         [1992.0, 7.0, 1.0, 0.0, 0.0, 0.0]
     );
-    // ep4.
+    // Fifth case.
+
     let ep = cal([2004.0, 12.0, 31.0, 23.0, 59.0, 59.999999])
         .gps_to_utc()
         .to_calendar()
         .into_array();
     assert!(ep[..5] == [2004.0, 12.0, 31.0, 23.0, 59.0] && near(ep[5], 46.999999));
-    // ep5.
+    // Sixth case.
+
     let t = cal([2006.0, 1.0, 1.0, 0.0, 0.0, 0.0]).gps_to_utc();
     assert_eq!(
         t.to_calendar().into_array(),
         [2005.0, 12.0, 31.0, 23.0, 59.0, 47.0]
     );
-    // ep6.
+    // Seventh case.
+
     let t = cal([2038.0, 1.0, 1.0, 0.0, 0.0, 0.0]).gps_to_utc();
     assert_eq!(
         t.to_calendar().into_array(),
@@ -1152,8 +1174,8 @@ fn adjust_day_window_and_directions() {
 }
 
 /// Negative time of week with a fraction, as `gps_week_negative_tow_with_fraction`.
-/// The rule of RTKLIB-EX gives for week 1 and sec -0.25 the moment BDT origin + 604800 s
-/// - 0.25 s.
+/// The rule of RTKLIB-EX gives for week 1 and sec -0.25 the moment BDT origin +
+/// 604800 s - 0.25 s.
 #[test]
 fn bdt_week_negative_sow_with_fraction() {
     let origin = Time::from_bdt_week(0, 0.0).unwrap();
@@ -1198,7 +1220,7 @@ fn day_of_year_matches_utest11() {
 }
 
 /// `Time::from_parts` keeps the two fields. Expected values: the GPS time origin and
-/// `utest3` of `t_time.c`, ep0 to ep4.
+/// `utest3` of `t_time.c`, its first five dates.
 #[test]
 fn from_parts_matches_gtime_fields() {
     // 1980-01-06 is 3657 days after 1970-01-01 (10 years with 2 leap days = 3652

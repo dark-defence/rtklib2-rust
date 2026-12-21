@@ -56,10 +56,10 @@ fn priority_row(system: System) -> usize {
     }
 }
 
-/// The lowest channel number of a GLONASS satellite that has a frequency.
+/// Lowest channel number for which a GLONASS band 1 or 2 code has a frequency.
 const GLONASS_MIN_CHANNEL: i32 = -7;
 
-/// The highest channel number of a GLONASS satellite that has a frequency.
+/// Highest channel number for which a GLONASS band 1 or 2 code has a frequency.
 const GLONASS_MAX_CHANNEL: i32 = 6;
 
 /// The channel number that RTKLIB-EX uses for a GLONASS satellite without a known
@@ -248,10 +248,11 @@ impl Code {
     /// The carrier frequency (Hz) of a GLONASS code for a satellite with the given
     /// channel number.
     ///
-    /// Bands 1 and 2 give `FREQ1_GLO + DFRQ1_GLO * channel` and `FREQ2_GLO + DFRQ2_GLO
-    /// * channel`, and need a channel from -7 to 6; another channel gives `None` (the
-    /// frequency of RTKLIB-EX stays `0.0`). Bands 3, 4 and 6 do not use the channel, so
-    /// any value gives the same frequency. Other bands give `None`.
+    /// Bands 1 and 2 give `FREQ1_GLO + DFRQ1_GLO * channel` and
+    /// `FREQ2_GLO + DFRQ2_GLO * channel`, and need a channel from -7 to 6; another
+    /// channel gives `None` (the frequency of RTKLIB-EX stays `0.0`). Bands 3, 4 and 6
+    /// do not use the channel, so any value gives the same frequency. Other bands give
+    /// `None`.
     ///
     /// ```
     /// use rtklib2_core::signal::Code;

@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::f64::consts::{FRAC_PI_2, TAU};
 
 /// Smallest horizontal length squared of the unit vector for which the azimuth is
-/// computed (otherwise the azimuth is 0).
+/// computed (otherwise the azimuth is 0). RTKLIB-EX value.
 const MIN_HORIZONTAL_SQ: f64 = 1e-12;
 
 /// Number of columns of the matrix of `dops`: three directions and the clock.
@@ -288,12 +288,13 @@ mod tests {
     use crate::consts::{CLIGHT, OMGE, RE_WGS84};
     use core::f64::consts::{FRAC_PI_2, PI};
 
-    // No upstream test exists for `geodist` and `satazel`. The expected values are
-    // derived in each test; the end-to-end checks are the SPP reference tests of
-    // `rtklib2-formats`.
+    // No upstream test exists for `geometric_distance` and `azimuth_elevation`. The
+    // expected values are derived in each test, or the test names the RTKLIB-EX source
+    // (read); the end-to-end checks are the SPP reference tests of `rtklib2-formats`.
 
     /// A satellite below the Earth radius gives `None`; exactly the radius is still
     /// valid. The test uses the satellite norm, not the receiver norm.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn satellite_inside_earth_radius_gives_none() {
         let rr = EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]);
@@ -380,6 +381,7 @@ mod tests {
 
     /// A height of exactly `-RE_WGS84` gives azimuth 0 and elevation PI/2 for any
     /// vector.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn height_minus_earth_radius_gives_zenith() {
         assert_eq!(
@@ -428,6 +430,7 @@ mod tests {
 
     /// Bad input must not panic. A NaN or `-inf` height gives `(0.0, PI/2)`, the height
     /// `+inf` is not used further.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn not_finite_input_does_not_panic() {
         let e = EcefVector::from_raw([0.0, 1.0, 0.0]);
@@ -531,6 +534,7 @@ mod tests {
 
     /// `None` for 3 satellites, and for 4 satellites of which one is below the mask. A
     /// satellite below the mask is placed where its use would change the result.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn dops_needs_four_satellites_above_the_mask() {
         let azel = five_satellites();
@@ -551,6 +555,7 @@ mod tests {
 
     /// A satellite at exactly the mask is used; a satellite with an elevation of 0 or
     /// below is not used, also with a negative mask.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn dops_mask_boundaries() {
         let azel = five_satellites();
@@ -574,6 +579,7 @@ mod tests {
     }
 
     /// The square root is 0.0 for a negative number and for NaN.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn sqrt_or_zero_follows_the_c_macro() {
         assert_eq!(sqrt_or_zero(4.0), 2.0);
@@ -677,7 +683,7 @@ mod tests {
         assert_eq!(inverse.capacity(), 1296);
     }
 
-    /// Upstream `utest4` of `t_matrix.c`: invert `B`, compare with `invB` within 1e-9;
+    /// Upstream `utest4` of `t_matrix.c`: invert `B`, compare with `inv_b` within 1e-9;
     /// invert again, compare with `B`. The upstream arrays are column-major; here they
     /// are written by rows.
     #[test]
@@ -708,6 +714,7 @@ mod tests {
     /// the scale values are vv = [1e-3, 1]. Column 0: 1e-3 * 2 = 2e-3 is below 1 * 1, so row 1
     /// is the pivot (plain partial pivoting would take row 0). The inverse is
     /// [[-1/998, 1 + 2/998], [1/998, -2/998]]; the bits are compared with `==`.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn invert_takes_the_pivot_of_the_scaled_rows() {
         let inverse = invert(2, &[2.0, 1000.0, 1.0, 1.0]).unwrap();

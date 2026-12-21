@@ -12,6 +12,8 @@ use crate::math;
 use crate::time::{SECS_PER_DAY, Time};
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
+// The Klobuchar constants below are RTKLIB-EX values, unless a doc cites IS-GPS-200.
+
 /// Height below which `klobuchar_delay` gives 0 (m).
 const KLOB_MIN_HEIGHT: f64 = -1e3;
 
@@ -63,6 +65,8 @@ const KLOB_COS_C2: f64 = -0.5;
 
 /// Divisor of the `x^4` term of the cosine series (4 factorial).
 const KLOB_COS_C4_DIV: f64 = 24.0;
+
+// The Saastamoinen constants below are RTKLIB-EX values.
 
 /// Height below which `saastamoinen_delay` gives 0 (m).
 const TROP_MIN_HEIGHT: f64 = -100.0;
@@ -229,6 +233,8 @@ pub fn klobuchar_delay(
             KLOB_NIGHT_DELAY
         }
 }
+
+// The NMF constants below, up to `NMF_HEIGHT_COEF`, are RTKLIB-EX values.
 
 /// Lowest height for the NMF mapping (m).
 const NMF_MIN_HEIGHT: f64 = -1000.0;
@@ -421,7 +427,7 @@ pub fn niell_mapping(time: Time, pos: &Geodetic, elevation: f64) -> (f64, f64) {
         return (0.0, 0.0);
     }
     let lat = pos[0] * R2D;
-    // year from doy 28, added half a year for southern latitudes
+    // year from day of year 28, added half a year for southern latitudes
     let y = (time.day_of_year() - NMF_DOY_OFFSET) / NMF_DAYS_PER_YEAR
         + if lat < 0.0 { NMF_SOUTH_SHIFT } else { 0.0 };
     let cosy = math::cos(2.0 * PI * y);
@@ -479,9 +485,10 @@ mod tests {
     /// Degrees to radians.
     const D2R: f64 = PI / 180.0;
 
-    // Source of the expected values: RTKLIB-EX unit test `t_atmos.c`.
+    // Source of the expected values: RTKLIB-EX unit test `t_atmos.c` for the `utest`
+    // tests; the other tests take their rules from the RTKLIB-EX source (read).
 
-    /// `epoch2time` of a valid calendar time.
+    /// Time of a valid calendar date and time.
     fn cal(ep: [f64; 6]) -> Time {
         Time::from_calendar(CalendarFields::from_raw(ep)).unwrap()
     }
@@ -554,6 +561,7 @@ mod tests {
 
     /// Elevation 0 or height -2000 m gives 0; the limits are `height < -1000` and
     /// `elevation <= 0`.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn klobuchar_guards() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -720,6 +728,7 @@ mod tests {
     /// The period floor: a period below 72000 s is raised to 72000 s. The alpha values
     /// are not zero, so the default set is not used (the default is chosen only when
     /// all eight values are 0).
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn klobuchar_period_floor() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -748,6 +757,7 @@ mod tests {
 
     /// 0 for height -101 m, 10001 m and elevation 0. The limits are `height < -100`,
     /// `height > 1E4`, `elevation <= 0`.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn saastamoinen_guards() {
         let lat_lon = [35.0 * D2R, 140.0 * D2R];
@@ -765,6 +775,7 @@ mod tests {
 
     /// Derived selection rule: a height between -100 and 0 m is treated as 0 m in the
     /// atmosphere, so the delay equals the one at 0 m.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn saastamoinen_negative_height_uses_sea_level() {
         let el = 30.0 * D2R;
@@ -774,7 +785,7 @@ mod tests {
     }
 
     /// `utest4` of `t_atmos.c`, the Niell mapping: seven cases with both values,
-    /// tolerance 1e-8 (the case without time gives the same dry value).
+    /// tolerance 1e-8 (the upstream case with no wet output gives the same dry value).
     #[test]
     fn utest4_niell_mapping() {
         let t1 = cal([2007.0, 1.0, 16.0, 6.0, 0.0, 0.0]);
@@ -804,6 +815,7 @@ mod tests {
 
     /// The Niell mapping: height above 20000 m and elevation 0 give 0 for both. The
     /// height 20000 m and a small positive elevation still give values.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn niell_mapping_zero_cases() {
         let t = cal([2007.0, 1.0, 16.0, 6.0, 0.0, 0.0]);
@@ -830,6 +842,7 @@ mod tests {
     }
 
     /// At the height `HION` and above the factor is exactly 1.0, for any elevation.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn ionospheric_mapping_is_one_at_and_above_the_ionosphere_height() {
         for height in [HION, HION + 1000.0] {
@@ -875,6 +888,7 @@ mod tests {
     /// The ionosphere mapping with input that is not finite, as the rustdoc says: the
     /// guard gives 1.0 for a height of `+inf` and any elevation; a NaN or `-inf`
     /// height, and below `HION` an elevation that is NaN or infinite, give NaN.
+    /// Source: RTKLIB-EX source, read.
     #[test]
     fn ionospheric_mapping_with_input_that_is_not_finite() {
         let pos = |height: f64| Geodetic::from_raw([35.0 * D2R, 135.0 * D2R, height]);
