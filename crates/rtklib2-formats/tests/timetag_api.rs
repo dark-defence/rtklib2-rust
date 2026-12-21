@@ -1,5 +1,5 @@
 //! Public API of `rtklib2_formats::timetag` as another crate uses it. Expected bytes come
-//! from the C layout of the header of a time tag file.
+//! from the layout of the header of a time tag file in the RTKLIB-EX stream source (read).
 
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::timetag::{
@@ -38,8 +38,8 @@ fn records_round_trip() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn converter_file_time_and_replay_have_distinct_contracts() {
-    // The C reader of the time of a file (`convbin`) reads 68 bytes and seven prefix
-    // bytes, with no fraction. Replay reads all 76 bytes.
+    // The file time reader of `convbin` (RTKLIB-EX source, read) takes 68 bytes and seven
+    // prefix bytes, with no fraction. Replay reads all 76 bytes.
     let start = Time::from_calendar(CalendarFields::from_raw([
         2013.0, 1.0, 5.0, 23.0, 59.0, 59.75,
     ]))

@@ -865,6 +865,10 @@ fn counts_that_are_huge_do_not_hang_or_panic() {
 
 // Source: bytes that are not UTF-8 are allowed in `COMMENT` lines, and the rule "no
 // panic on input data".
+// Known difference K7 of `rtklib2_formats::rinex::read_obs` for the value field of a data
+// line, the cut character and the time of an epoch line: a field that does not parse gives
+// an error with the line number, where RTKLIB-EX reads 0.0 or skips the line. Expected
+// values for these cases follow the rule of rtklib2; the comment line is read as before.
 #[test]
 fn bytes_that_are_not_utf8() {
     let data = standard_data("1.000", "2.000", "3.000", "4.000");

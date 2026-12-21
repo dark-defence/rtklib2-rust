@@ -152,9 +152,9 @@ fn public_station_frames_encode_again() {
 }
 
 /// The encoder and the station can be made and read outside the crate. A new encoder has
-/// the default station and the id 0: known difference KD-RW4 of
-/// `rtklib2_formats::rtcm3::Rtcm3Encoder` (RTKLIB-EX sets no value there, so it has no
-/// result). Expected values follow the rule of rtklib2.
+/// the default station and the id 0. Known difference KD-RW4 of
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder` for the GLONASS alignment flag (off) and the four
+/// biases (0): RTKLIB-EX sets none of them. Expected values follow the rule of rtklib2.
 #[test]
 fn encoder_builds_outside_the_crate() {
     for encoder in [Rtcm3Encoder::new(), Rtcm3Encoder::default()] {

@@ -290,8 +290,9 @@ fn rule_epoch() -> ObsEpoch {
     }
 }
 
-/// Errors of the encoder interface for an epoch with a missing or invalid source slot;
-/// RTKLIB-EX has no such interface. Source: the documented behaviour of
+/// Errors of the encoder interface for an epoch with a missing or invalid source slot.
+/// RTKLIB-EX has no source slots and reports a failed encoding by its return value, with no
+/// error kind; the typed errors are the rule of rtklib2. Source: the documented behaviour of
 /// `Rtcm3Encoder::set_observations`.
 #[test]
 fn nonempty_epoch_without_source_slots_is_an_error() {
@@ -326,7 +327,8 @@ fn nonempty_epoch_without_source_slots_is_an_error() {
 }
 
 /// The encoder built outside the crate, the empty epoch and the typed errors of the
-/// encoder interface; RTKLIB-EX has no such interface. Source: the documented behaviour
+/// encoder interface. RTKLIB-EX reports a failed encoding by its return value, with no
+/// error kind; the typed errors are the rule of rtklib2. Source: the documented behaviour
 /// of `Rtcm3Encoder`.
 #[test]
 fn external_construction_empty_epoch_and_typed_errors() {
@@ -962,10 +964,10 @@ fn c_float_boundaries_and_rough_zero_choose_later_slot() {
     );
 }
 
-/// GLONASS channel table and fixed-carrier cases; the values equal RTKLIB-EX except the
-/// channel that overflows the table addition, which gives an error (KD-RW10 of
-/// `rtklib2_formats::rtcm3::Rtcm3Encoder`; RTKLIB-EX overflows with an undefined result).
-/// Expected values follow the rule of rtklib2 for that case only.
+/// GLONASS channel table and fixed-carrier cases; the values equal RTKLIB-EX. The refusals
+/// of `Rtcm3Encoder::set_glonass_channel` (a satellite that is not GLONASS, a channel whose
+/// table offset overflows) are the rule of rtklib2: RTKLIB-EX has no such setter (its table
+/// holds the channel plus 8, filled by the decoder) and no refusal.
 #[test]
 fn glonass_ephemeris_table_unknown_and_fixed_carrier() {
     let mut epoch = rule_epoch();
