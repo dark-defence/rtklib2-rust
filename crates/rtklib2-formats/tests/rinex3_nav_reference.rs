@@ -523,11 +523,11 @@ fn glonass_of(nav: &Navigation, prn: u8, toe: Time) -> &GlonassEphemeris {
 //   toc = 02:45:00 UTC is on the 15 min step (tow 269100 = 299 * 900), so the rounding
 //   keeps it; toe = toc converted from UTC to GPST = 02:45:15 (leap seconds 15 in 2009);
 //   tof: tod 9180 s = 02:33:00 of the day of toc, no day shift, so 02:33:00 UTC and
-//   02:33:15 GPST; iode = floor(((269100 + 10800) mod 86400) / 900 + 0.5) =
-//   20700/900 + 0.5 -> 23; taun = -value 0 = +2.0157918334e-4; gamn = value 1;
-//   position = x, y, z of the lines 2 to 4 times 1e3, velocity and acceleration
-//   likewise; svh = value 6 = 0; the channel value 10 = 253 is above 128, so 253 - 256
-//   = -3; age = value 14 = 0; a 2.01 file has no flags, dtaun, sva.
+//   02:33:15 GPST; iode = floor(((269100 + 10800) mod 86400) / 900 + 0.5) = 20700/900 +
+//   0.5 -> 23; taun = -value 0 = +2.0157918334e-4; gamn = value 1; position = x, y, z
+//   of the lines 2 to 4 times 1e3, velocity and acceleration likewise; svh = value 6 =
+//   0; the channel value 10 = 253 is above 128, so 253 - 256 = -3; age = value 14 = 0;
+//   a 2.01 file has no flags, dtaun, sva.
 // The file has 9 records with a channel above 128 (253, 254 and 249): the reader gives
 // channel - 256 for each.
 #[test]

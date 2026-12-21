@@ -764,13 +764,13 @@ fn time_of_week_of_exactly_1e9_is_accepted() {
 }
 
 // Source: the RTKLIB-EX source (read): `toe` and `ttr` are both adjusted against `toc`,
-// not against each other.
-// Case C: toc = 2005-03-27 00:00:00 (week 1316, 0 s), toes = 200000 s, ttr = 400000 s.
-// toe - toc = 200000, within 302400: toe stays, 200000 s = 2 days (172800) + 27200 s =
-// 2005-03-29 07:33:20. ttr - toc = 400000 > 302400, so ttr = 400000 - 604800 = -204800 s
-// = 2005-03-27 00:00:00 minus 2 days (172800) and 32000 s = 2005-03-24 15:06:40. A reader
-// that adjusts `ttr` against the adjusted `toe` finds 400000 - 200000 = 200000, which
-// is within the limit, and keeps ttr = 400000 s = 2005-03-31 15:06:40.
+// not against each other. Case C: toc = 2005-03-27 00:00:00 (week 1316, 0 s), toes =
+// 200000 s, ttr = 400000 s. toe - toc = 200000, within 302400: toe stays, 200000 s = 2
+// days (172800) + 27200 s = 2005-03-29 07:33:20. ttr - toc = 400000 > 302400, so ttr =
+// 400000 - 604800 = -204800 s = 2005-03-27 00:00:00 minus 2 days (172800) and 32000 s =
+// 2005-03-24 15:06:40. A reader that adjusts `ttr` against the adjusted `toe` finds
+// 400000 - 200000 = 200000, which is within the limit, and keeps ttr = 400000 s =
+// 2005-03-31 15:06:40.
 #[test]
 fn week_handover_ttr_is_adjusted_against_toc() {
     let calendar = |ep: [f64; 6]| Time::from_calendar(CalendarFields::from_raw(ep)).unwrap();

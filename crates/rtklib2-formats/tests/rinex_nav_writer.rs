@@ -598,7 +598,8 @@ fn header_version_2_gps_file() {
 
 #[test]
 fn header_version_3_mixed_file_names_its_systems() {
-    // By hand from the RTKLIB-EX source (read): one system gives its text, else `M: Mixed`.
+    // By hand from the RTKLIB-EX source (read): one system gives its text, else
+    // `M: Mixed`.
     let cases: [(&[System], &str); 8] = [
         (&[System::Gps], "G: GPS"),
         (&[System::Glonass], "R: GLONASS"),

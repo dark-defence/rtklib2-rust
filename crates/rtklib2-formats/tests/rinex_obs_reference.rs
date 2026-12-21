@@ -361,7 +361,8 @@ fn k7_fields_that_do_not_parse_give_record_errors() {
     // Header lines 1 to 4; the epoch line is line 5, the data line is line 6.
     let data = DATA;
 
-    // A letter in the value (RTKLIB-EX reads the prefix of "5592b622.160" and gives 5592.0).
+    // A letter in the value (RTKLIB-EX reads the prefix of "5592b622.160" and gives
+    // 5592.0).
     let line = data.replacen("55923622.160", "5592b622.160", 1);
     expect_record_error(
         &ok_epoch(&format!("{}  0  1G 3\n{line}\n", epoch_time("0.0000000"))),
@@ -384,7 +385,8 @@ fn k7_fields_that_do_not_parse_give_record_errors() {
         &ok_epoch(&format!("{}  x  1G 3\n{data}\n", epoch_time("0.0000000"))),
         5,
     );
-    // A time that does not parse (RTKLIB-EX skips the line) and a month 13 (RTKLIB-EX: time 0).
+    // A time that does not parse (RTKLIB-EX skips the line) and a month 13 (RTKLIB-EX:
+    // time 0).
     expect_record_error(
         &ok_epoch(&format!(" 05  4  x  0  0  0.0000000  0  1G 3\n{data}\n")),
         5,
@@ -567,8 +569,8 @@ fn doppler_strength_and_two_lines_of_types() {
     let obs = parse(&text).unwrap();
     assert_eq!(obs.version, 2.11);
     let sat = &obs.epochs[0].satellites[0];
-    // Version 2.11: L1, C1, D1 and S1 are 1C; L2, P2,
-    // D2 and S2 are 2W; C5 and L5 are 5X. The values are the fields of the data lines.
+    // Version 2.11: L1, C1, D1 and S1 are 1C; L2, P2, D2 and S2 are 2W; C5 and L5 are 5X. The
+    // values are the fields of the data lines.
     let l1c = SignalObs {
         source_slot: None,
         code: Code::L1C,
