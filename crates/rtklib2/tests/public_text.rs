@@ -21,9 +21,16 @@
 //! read a file that is not valid UTF-8. A G11 or G12 hit prints the length of the value,
 //! never the value. No rule reads the text of the fuzzer inputs under `testdata/fuzz`.
 //! The folders where the fuzz tool writes its output are not in Git and are skipped.
+//!
+//! Rule G13 reads only the Rust sources below `crates` (in the first test) and forbids a
+//! place in the C source of RTKLIB-EX in them: a path of the C tree, the name of a C file,
+//! a line number of C, a quoted C name or a C pointer access. These places live in the two
+//! guide pages and in the port map data file, which this rule does not read.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 mod common;
 
@@ -317,8 +324,246 @@ fn joined_key(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     (edge && digit).then(|| digits_end(line, start))
 }
 
+/// Rule G13 reads the Rust sources below this folder.
+const G13_DIR_PREFIX: &str = "crates/";
+
+/// Rule G13 reads files with this ending.
+const G13_EXTENSION: &str = ".rs";
+
+/// The port map data file: one row for each C function, with the C file in a column.
+const PORT_MAP_FILE: &str = "testdata/port-map/port-map.tsv";
+
+/// Column of the port map data file that holds the path of the C file.
+const PORT_MAP_COLUMN: &str = "c_file";
+
+/// Separator of the columns of the port map data file.
+const PORT_MAP_SEPARATOR: char = '\t';
+
+/// Folders of the C source tree (rule G13, sub-pattern a).
+const C_TREE_DIRS: [&str; 4] = ["src/", "app/", "test/", "lib/"];
+
+/// Folder of the unit tests of the C package. A file `t_<name>.c` there is named by tests
+/// as the source of their expected values, so it is no hit unless a line number follows.
+const C_UNIT_TEST_DIR: &str = "test/utest/";
+
+/// Start and end of the name of a C unit test file.
+const C_UNIT_TEST_START: &str = "t_";
+const C_SOURCE_END: &str = ".c";
+
+/// Last letters of a C source file or header file.
+const C_FILE_LETTERS: [u8; 2] = [b'c', b'h'];
+
+/// Words that start a quoted C name (sub-pattern d).
+const C_WORDS: [&str; 3] = ["C", "RTKLIB", "RTKLIB-EX"];
+
+/// Programs of the package. A code span with one of these names is no hit (sub-pattern d).
+const PROGRAM_NAMES: [&str; 10] = [
+    "convbin", "str2str", "rnx2rtkp", "rtkrcv", "pos2kml", "rtkpost", "rtknavi", "strsvr",
+    "rtkconv", "rtkplot",
+];
+
+/// Start of the C line number form `C line 12` and `C lines 12` (sub-pattern c).
+const C_LINE_WORD: &str = "C line";
+
+/// Backtick and colon: a line number after a code span start (sub-pattern c).
+const SPAN_LINE: &str = "`:";
+
+/// Pointer access of C (sub-pattern e).
+const ARROW: &str = "->";
+
+/// The C names of the port map: the base name of each file of column `c_file`, in order,
+/// without double entries. Fails when the file has no such column or no row.
+fn parse_c_file_names(tsv: &str) -> Result<Vec<String>, String> {
+    let mut lines = tsv.lines();
+    let header = lines.next().ok_or("the port map file is empty")?;
+    let column = header
+        .split(PORT_MAP_SEPARATOR)
+        .position(|name| name == PORT_MAP_COLUMN)
+        .ok_or_else(|| format!("the port map file has no column {PORT_MAP_COLUMN}"))?;
+    let mut names = BTreeSet::new();
+    for line in lines {
+        let path = line.split(PORT_MAP_SEPARATOR).nth(column).unwrap_or("");
+        let base = path.rsplit('/').next().unwrap_or(path);
+        if !base.is_empty() {
+            names.insert(base.to_string());
+        }
+    }
+    if names.is_empty() {
+        return Err(format!(
+            "the port map file has no row with a {PORT_MAP_COLUMN}"
+        ));
+    }
+    Ok(names.into_iter().collect())
+}
+
+/// The header file name that the port map does not list. Joined at run time, so this
+/// file holds no such name.
+fn header_name() -> String {
+    format!("{}{}", "rtklib", ".h")
+}
+
+/// Names of the C files for sub-pattern b: the port map base names and the header. Read
+/// once. A missing file or column fails the test.
+fn c_file_names() -> &'static [String] {
+    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let path = root().join(PORT_MAP_FILE);
+        let text = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        let mut names = parse_c_file_names(&text).unwrap_or_else(|e| panic!("{e}"));
+        names.push(header_name());
+        names
+    })
+}
+
+/// True when the byte before `i` cannot be part of a path: no letter, digit, `_`, `.`,
+/// `/` or `-` (or `i` is the start).
+fn path_edge_before(line: &[u8], i: usize) -> bool {
+    i == 0 || !(is_word(line[i - 1]) || matches!(line[i - 1], b'.' | b'/' | b'-'))
+}
+
+/// True when a digit is at `i`.
+fn digit_at(line: &[u8], i: usize) -> bool {
+    line.get(i).is_some_and(u8::is_ascii_digit)
+}
+
+/// End of the name of a C unit test file `t_<lower case letters and digits>.c` at `i`.
+fn unit_test_end(line: &[u8], i: usize) -> Option<usize> {
+    let rest = line.get(i..)?;
+    if !rest.starts_with(C_UNIT_TEST_START.as_bytes()) {
+        return None;
+    }
+    let start = i + C_UNIT_TEST_START.len();
+    let run = line[start..]
+        .iter()
+        .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        .count();
+    let dot = start + run;
+    (run > 0 && line[dot..].starts_with(C_SOURCE_END.as_bytes()))
+        .then_some(dot + C_SOURCE_END.len())
+}
+
+/// Sub-pattern a: a path of the C tree (`src/`, `app/`, `test/` or `lib/` and a path that
+/// ends with `.c` or `.h`), unless it is a unit test file with no line number.
+fn c_path(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    if !path_edge_before(line, i) {
+        return None;
+    }
+    let rest = &line[i..];
+    let dir = C_TREE_DIRS
+        .iter()
+        .find(|d| rest.starts_with(d.as_bytes()))?;
+    if rest.starts_with(C_UNIT_TEST_DIR.as_bytes())
+        && let Some(end) = unit_test_end(line, i + C_UNIT_TEST_DIR.len())
+        && edge_after(line, end)
+        && !(line.get(end) == Some(&b':') && digit_at(line, end + 1))
+    {
+        return None;
+    }
+    let start = i + dir.len();
+    let run_end = start
+        + line[start..]
+            .iter()
+            .take_while(|&&b| is_word(b) || matches!(b, b'.' | b'/' | b'-'))
+            .count();
+    (start..run_end)
+        .filter(|&k| line[k] == b'.' && line.get(k + 1).is_some_and(|b| C_FILE_LETTERS.contains(b)))
+        .map(|k| k + 2)
+        .filter(|&end| edge_after(line, end))
+        .last()
+}
+
+/// Sub-pattern b: the name of a C file of the port map, or the header file, or the name of
+/// a C unit test file with a line number (`t_<name>.c:12`).
+fn c_name(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    if !path_edge_before(line, i) {
+        return None;
+    }
+    let rest = &line[i..];
+    let named = c_file_names()
+        .iter()
+        .filter(|n| rest.starts_with(n.as_bytes()) && edge_after(line, i + n.len()))
+        .map(|n| i + n.len())
+        .max();
+    named.or_else(|| {
+        let end = unit_test_end(line, i)?;
+        (line.get(end) == Some(&b':') && digit_at(line, end + 1)).then_some(end + 2)
+    })
+}
+
+/// Sub-pattern c: `C line 12`, `C lines 12`, or a code span start with a colon and a digit.
+fn c_line(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    let rest = &line[i..];
+    if rest.starts_with(SPAN_LINE.as_bytes()) && digit_at(line, i + SPAN_LINE.len()) {
+        return Some(i + SPAN_LINE.len() + 1);
+    }
+    if !edge_before(line, i) || !rest.starts_with(C_LINE_WORD.as_bytes()) {
+        return None;
+    }
+    let mut at = i + C_LINE_WORD.len();
+    if line.get(at) == Some(&b's') {
+        at += 1;
+    }
+    (line.get(at) == Some(&b' ') && digit_at(line, at + 1)).then_some(at + 2)
+}
+
+/// Sub-pattern d: `C`, `RTKLIB` or `RTKLIB-EX`, an optional colon, a blank, a backtick and a
+/// name that starts with a letter or `_`, unless the span is the name of a program.
+fn c_code_span(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    if !edge_before(line, i) {
+        return None;
+    }
+    let rest = &line[i..];
+    C_WORDS.iter().find_map(|word| {
+        let mut at = i + rest.strip_prefix(word.as_bytes()).map(|_| word.len())?;
+        if line.get(at) == Some(&b':') {
+            at += 1;
+        }
+        if !line[at.min(line.len())..].starts_with(b" `") {
+            return None;
+        }
+        let name = at + 2;
+        let program = PROGRAM_NAMES.iter().any(|p| {
+            line[name.min(line.len())..].starts_with(p.as_bytes())
+                && line.get(name + p.len()) == Some(&b'`')
+        });
+        let first = line.get(name)?;
+        (!program && (first.is_ascii_alphabetic() || *first == b'_')).then_some(name + 1)
+    })
+}
+
+/// Sub-pattern e: a pointer access of C, `->` between a name and a name.
+fn c_arrow(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    let before = is_word(line[i]) || line[i] == b']';
+    let arrow = line[i + 1..].starts_with(ARROW.as_bytes());
+    let after = line.get(i + 1 + ARROW.len())?;
+    (before && arrow && (after.is_ascii_alphabetic() || *after == b'_'))
+        .then_some(i + 2 + ARROW.len())
+}
+
+/// The sub-patterns of rule G13: id letter and matcher.
+const G13_PARTS: [(char, Matcher); 5] = [
+    ('a', c_path),
+    ('b', c_name),
+    ('c', c_line),
+    ('d', c_code_span),
+    ('e', c_arrow),
+];
+
+/// Rule G13: a place in the C source (any sub-pattern).
+fn c_place(line: &[u8], low: &[u8], i: usize) -> Option<usize> {
+    G13_PARTS
+        .iter()
+        .find_map(|(_, matcher)| matcher(line, low, i))
+}
+
+/// True when rule G13 reads the file `path`.
+fn is_g13_path(path: &str) -> bool {
+    path.starts_with(G13_DIR_PREFIX) && path.ends_with(G13_EXTENSION)
+}
+
 /// The rules in order: id and matcher.
-const RULES: [(&str, Matcher); 9] = [
+const RULES: [(&str, Matcher); 10] = [
     ("G1", task_key),
     ("G2", role_word),
     ("G3", record_phrase),
@@ -328,6 +573,7 @@ const RULES: [(&str, Matcher); 9] = [
     ("G7", question_id),
     ("G8", dotted_id),
     ("G9", joined_key),
+    ("G13", c_place),
 ];
 
 /// Hits of one file text. Lines split at LF; one CR at the end of a line is dropped.
@@ -342,6 +588,9 @@ fn scan_text(path: &str, text: &str) -> Vec<Hit> {
         }
         let low = line.to_ascii_lowercase();
         for (rule, matcher) in RULES {
+            if rule == "G13" && !is_g13_path(path) {
+                continue;
+            }
             let found = (0..line.len())
                 .find_map(|i| matcher(line.as_bytes(), low.as_bytes(), i).map(|e| (i, e)));
             if let Some((start, end)) = found {
@@ -360,8 +609,11 @@ fn scan_text(path: &str, text: &str) -> Vec<Hit> {
 
 /// Allowed hits: (path, rule id, exact number of hits). A pair passes only with exactly
 /// that number, so an entry that is no longer needed fails the test. An entry holds no
-/// text of a line.
-const ALLOWED: &[(&str, &str, usize)] = &[];
+/// text of a line. The two files of the port map tool hold C paths as test data.
+const ALLOWED: &[(&str, &str, usize)] = &[
+    ("crates/rtklib2/tests/port_map.rs", "G13", 3),
+    ("crates/rtklib2/tests/port_map/tests.rs", "G13", 4),
+];
 
 /// Removes the hits of the pairs that `allowed` lists with the exact count. Returns the
 /// rest and a message for each entry that is stale: its count is 0 or differs from the
