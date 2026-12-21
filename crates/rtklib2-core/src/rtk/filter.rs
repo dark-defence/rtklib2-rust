@@ -157,6 +157,9 @@ mod tests {
     use super::*;
     use crate::sat::{Satellite, System};
 
+    // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
+    // exact binary numbers; a test of a known difference takes the rule of its label.
+
     fn key(i: usize) -> StateKey {
         StateKey::Position(i)
     }
