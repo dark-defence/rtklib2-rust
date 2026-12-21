@@ -24,8 +24,9 @@
 //!
 //! Rule G13 reads only the Rust sources below `crates`. It forbids a place in the C
 //! source of RTKLIB-EX: a path of the C tree, the name of a C file, a line number of C,
-//! a quoted C name or a C pointer access. These places live in the two guide pages and
-//! in the port map data file, which this rule does not read.
+//! a quoted C name or a C pointer access. These places live in the two guide pages, in
+//! `testdata/reference/commands.txt` and in the port map data file; this rule does not
+//! read them.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -374,7 +375,7 @@ const SPAN_LINE: &str = "`:";
 /// Pointer access of C (sub-pattern e).
 const ARROW: &str = "->";
 
-/// The C names of the port map: the base name of each file of column `c_file`, in order,
+/// The C names of the port map: the base name of each file of column `c_file`, sorted,
 /// without double entries. Fails when the file has no such column or no row.
 fn parse_c_file_names(tsv: &str) -> Result<Vec<String>, String> {
     let mut lines = tsv.lines();
@@ -1394,4 +1395,17 @@ fn this_file_holds_no_place_in_the_c_source() {
         .map(|h| format!("{}: {}", h.line, h.text))
         .collect();
     assert!(lines.is_empty(), "{}", lines.join("\n"));
+}
+
+#[test]
+fn g13_reads_bytes_next_to_non_ascii_text() {
+    let letter = char::from_u32(0xE9).expect("valid scalar value");
+    for (line, parts) in [
+        (format!("/// {letter}{}", made_up("C~ line 5")), "c"),
+        (format!("/// {letter}{}", made_up("C~ `x`")), "d"),
+        (format!("/// {letter}{}", made_up("sr~c/a.c")), "a"),
+    ] {
+        assert_eq!(parts_of(&line), parts, "{line:?}");
+        assert!(g13_hit(&line), "{line:?}");
+    }
 }
