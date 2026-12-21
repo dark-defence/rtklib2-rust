@@ -1091,13 +1091,14 @@ and stream server (9); NTRIP (5); Programs (5).
   defects: C copies option texts with `strcpy`, `strcat` or `sprintf` and no length
   check, so a longer text overflows its buffer: `-c` into a field of 32 bytes; `-hm`,
   `-hn` and `-ht` into fields of 64, 32 and 32 bytes; `-ho`, `-hr`, `-ha`, `-hp` and
-  `-hd` into a buffer of 256 bytes (line 431) and their parts into fields of 32 bytes;
-  `-mask` and `-nomask` into a buffer of 1024 bytes (line 326); the input file name, the
-  output names of `-o` to `-s` and the folder of `-d` into buffers of 1024 bytes (lines
-  197-198, 203-299). C also passes the text of `-hc` to `rnxcomment` as its `printf`
-  format (line 478; `src/rinex.c` line 1717): a `%` in the text other than `%%` has no
-  defined result, and `%%` writes one `%`. The copy of the receiver option text (line
-  472) is the row KD-RC7.
+  `-hd` into a buffer of 256 bytes (line 431), and then the parts of `-ho`, `-hr` and
+  `-ha` into fields of 32 bytes (the parts of `-hp` and `-hd` are read by `atof` and
+  fill no text field); `-mask` and `-nomask` into a buffer of 1024 bytes (line 326); the
+  input file name, the output names of `-o` to `-s` and the folder of `-d` into buffers
+  of 1024 bytes (lines 197-198, 203-299). C also passes the text of `-hc` to
+  `rnxcomment` as its `printf` format (line 478; `src/rinex.c` line 1717): a `%` in the
+  text other than `%%` has no defined result, and `%%` writes one `%`. The copy of the
+  receiver option text (line 472) is the row KD-RC7.
 - rtklib2 does: An option error stops the program with exit code 2 and a message before
   any file is read or written. This holds for an unknown option, an option with no
   value, a value that is not a number, `-f 0`, a version other than 2.10 to 2.12 and
