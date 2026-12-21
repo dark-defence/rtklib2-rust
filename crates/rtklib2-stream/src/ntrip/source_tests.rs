@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 
 // Some tests check a rule of rtklib2 from the module documentation of
 // `crate::ntrip`: KD-NS1 (refusal and status text), KD-NS2 (answer cleared at a
-// disconnect), KD-NS3 (one write budget, no replay) and KD-NS4 (probe of a close).
+// disconnect), KD-NS3 (one write budget, the accepted prefix) and KD-NS4 (probe of a
+// close).
 // A test of the answer size also uses KD-NC9.
 
 /// Scripted native boundary; time and I/O results are explicit policy inputs.

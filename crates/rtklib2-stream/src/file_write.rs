@@ -496,8 +496,8 @@ mod tests {
         }
     }
 
-    /// Runs the server of RTKLIB-EX of runs f2, f3 and f5 on the manual clock: the
-    /// input `input`, a file of `testdata/stream` with its options, is opened as a
+    /// Models the server loop of RTKLIB-EX for runs f2, f3 and f5 on the manual clock:
+    /// the input `input`, a file of `testdata/stream` with its options, is opened as a
     /// replay and shares `clock`. The server waits 100 ms after the input, after each
     /// output, which gets a write of 0 bytes, and once more. Then each cycle of 10 ms
     /// reads blocks of at most 32768 bytes (the buffer of `str2str`) from the replay

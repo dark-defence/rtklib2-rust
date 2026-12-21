@@ -57,8 +57,8 @@ pub(crate) fn read_tag_header(tag_name: &str) -> io::Result<TagHeader> {
 pub(crate) struct Replay {
     /// The data file.
     data: File,
-    /// The time tag file after its header, one reader for the header and the records
-    /// (one reader, as in RTKLIB-EX).
+    /// The time tag file after its header: one reader for the header and the records,
+    /// as in RTKLIB-EX.
     tag: BufReader<File>,
     /// The size of a position in a record.
     size: PositionSize,

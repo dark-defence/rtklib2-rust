@@ -7,9 +7,9 @@
 //! does. [`NtripServerStream`] uploads bytes with SOURCE, default port 80 (RTKLIB-EX
 //! value).
 //!
-//! The client reads the caster address, the default port (2101, RTKLIB-EX value) and
-//! the proxy; it opens no connection. Then it makes the TCP connection, sends the
-//! request, waits for the answer and tests it, as RTKLIB-EX does.
+//! [`NtripClientStream`] reads the caster address, the default port (2101, RTKLIB-EX
+//! value) and the proxy; it opens no connection. Then it makes the TCP connection,
+//! sends the request, waits for the answer and tests it, as RTKLIB-EX does.
 //!
 //! # Read contract
 //!
@@ -29,10 +29,10 @@
 //! - KD-NC1: [`NtripClient::connect`] and [`source_table`] wait for the answer and
 //!   give a typed error: a refusal, a close before the answer, or no answer in
 //!   `timeout`. RTKLIB-EX sends the request and keeps trying in its stream loop; its
-//!   stream message holds the text. An answer `ERROR - Bad Password` is no client answer in RTKLIB-EX
-//!   (it has no `ERROR` branch), so both wait for more bytes; when the caster then
-//!   closes, RTKLIB-EX connects again and this client gives `Err` of kind
-//!   `UnexpectedEof`.
+//!   stream message holds the text. An answer `ERROR - Bad Password` is no client
+//!   answer in RTKLIB-EX (it has no `ERROR` branch), so both wait for more bytes; when
+//!   the caster then closes, RTKLIB-EX connects again and this client gives `Err` of
+//!   kind `UnexpectedEof`.
 //! - KD-NC2: agent text is `rtklib2/<crate version>` in GET `User-Agent` and SOURCE
 //!   `Source-Agent`, after `NTRIP `. RTKLIB-EX writes `RTKLIB/EX_2.5.1`.
 //! - KD-NC3: [`source_table`] has no RTKLIB-EX function. The table readers of

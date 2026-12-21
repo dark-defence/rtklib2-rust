@@ -16,7 +16,7 @@
 //! - KD-S3: standard input. RTKLIB-EX on Windows reads nothing. The port reads it on
 //!   every platform. At the end of input the port state is `Closed` and `message()` is
 //!   `end of input`; RTKLIB-EX keeps the state 2 and reads 0 bytes.
-//! - KD-S4: the end of a plain file. RTKLIB-EX sets the message `end`; the port
+//! - KD-S4: the end of a file. RTKLIB-EX sets the message `end`; the port
 //!   message is `end of file`. RTKLIB-EX sets it in the read that gives the last bytes
 //!   when they are fewer than asked; the port sets it in the first read that gives 0
 //!   bytes. In both the message stays and no byte that is added to the file later is
@@ -56,7 +56,8 @@
 //!   `::x`, and for a value of 4294967296 or more (C11 6.3.1.4). The port cuts it to 0
 //!   or to 4294967295, as the conversion instruction of ARM64 does (read, not run). For
 //!   a record position before the read position RTKLIB-EX reads no byte, but it
-//!   narrows that difference from a 64-bit to a 32-bit integer: more than 2 GiB before
+//!   narrows that difference to a 32-bit integer (from 64 bits where its integer type
+//!   has 64 bits): more than 2 GiB before
 //!   the read position the result depends on the compiler, and for a position of 8
 //!   bytes of 2^63 or a little more, negative in RTKLIB-EX (KD-S13), the difference can
 //!   overflow, which is undefined. The port reads no byte for every such position.

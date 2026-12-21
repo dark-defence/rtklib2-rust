@@ -643,7 +643,7 @@ mod tests {
 
     /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder. By
     /// hand from RTKLIB-EX (source, read): a RXM-RAW payload of 8 zero bytes is week 0
-    /// and `nsat` 0, so no epoch. An RXM-SFRB payload of 41 bytes is below the 42 bytes
+    /// and numSV 0, so no epoch. An RXM-SFRB payload of 41 bytes is below the 42 bytes
     /// of `chn`, `svid` and 10 words and counts as a bad message (KD-U6-2 of
     /// `rtklib2_formats::ubx::rxm_sfrb`; RTKLIB-EX compares 42 with the payload length
     /// plus 8, and takes it). The short frame is pushed twice, so the counts differ (1,

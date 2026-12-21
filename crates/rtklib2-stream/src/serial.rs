@@ -322,8 +322,9 @@ mod tests {
     }
 
     // Own check of the guard in `open`: it runs before the port is opened, so the
-    // path does not matter. Values: 5 to 8 data bits, 1 or 2 stop bits (RTKLIB-EX
-    // values, source read).
+    // path does not matter. Values: 5 to 8 data bits, 1 or 2 stop bits, the values that
+    // RTKLIB-EX takes on Windows (source read); on Unix it takes 7 or else 8 data bits
+    // and 2 or else 1 stop bits (KD-P5 of `crate::path`).
     #[test]
     fn open_rejects_bad_frame_values() {
         for (data_bits, stop_bits) in [(4, 1), (9, 1), (8, 0), (8, 3)] {

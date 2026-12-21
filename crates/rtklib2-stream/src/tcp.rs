@@ -16,13 +16,13 @@
 //! - KD-TC4: a client of [`TcpServerStream`] that takes a part of a block gets the
 //!   rest with a wait of at most the timeout of the options (10 s when `None` or 0);
 //!   then it is closed and the other clients go on. RTKLIB-EX writes to these sockets
-//!   with a blocking `send` and no send timeout: when `select` reports room and the
-//!   block does not fit, RTKLIB-EX waits until that client reads, and its whole stream
-//!   server waits with it (one thread for all streams; its stop waits for the thread).
-//!   A client whose socket is full gets nothing of the block and stays, as in
-//!   RTKLIB-EX. RTKLIB-EX asks `select` whether the socket is writable; the port tries
-//!   a write without wait, so for a socket with a little room RTKLIB-EX may skip a
-//!   block that the port sends with the wait above (not checked by a run).
+//!   with a blocking send and no send timeout: when its readiness check reports room
+//!   and the block does not fit, RTKLIB-EX waits until that client reads, and its whole
+//!   stream server waits with it (one thread for all streams; its stop waits for the
+//!   thread). A client whose socket is full gets nothing of the block and stays, as in
+//!   RTKLIB-EX. RTKLIB-EX asks the readiness check whether the socket is writable; the
+//!   port tries a write without wait, so for a socket with a little room RTKLIB-EX may
+//!   skip a block that the port sends with the wait above (not checked by a run).
 //! - KD-TC5: an error text holds the text of the std error. RTKLIB-EX prints a number
 //!   (for example `accept error (<n>)`).
 //! - KD-TC6: `TcpClientStream` tries each address of the host name in order, IPv4 and

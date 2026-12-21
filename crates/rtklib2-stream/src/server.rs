@@ -442,7 +442,8 @@ pub struct ServerConfig {
 
 impl ServerConfig {
     /// A configuration with the default options, no relay back and the cycle of
-    /// `str2str`, 10 ms (RTKLIB-EX sets zero; `str2str` gives the values).
+    /// `str2str`, 10 ms (the server of RTKLIB-EX starts with zero; `str2str` gives the
+    /// values).
     #[must_use]
     pub fn new(input: StreamSpec, outputs: Vec<StreamSpec>) -> ServerConfig {
         ServerConfig {
