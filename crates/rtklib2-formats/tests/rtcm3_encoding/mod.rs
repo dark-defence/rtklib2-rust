@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const STR1: &str = "rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx";
 pub const STR1_NAV: &str = "rinex/STR100AUS_R_20263000000_01D_MN.rnx";
-/// Reference build: four primary plus three extra slots.
+/// Slots of the reference build of the C program: four primary plus three extra.
 const EXTRA: usize = 3;
 const LABEL_COLUMN: usize = 60;
 const VALUE_WIDTH: usize = 16;
@@ -361,7 +361,8 @@ pub struct MsmFields {
     pub cells: BTreeMap<(u8, u8), Vec<Option<i32>>>,
 }
 
-/// C MSM layouts: P, phase, lock, half, CNR, fine rate.
+/// Widths of the cell fields of the MSM layouts of RTKLIB-EX: P, phase, lock, half, CNR, fine
+/// rate.
 const CELL_WIDTHS: [[usize; 6]; 7] = [
     [15, 0, 0, 0, 0, 0],
     [0, 22, 4, 1, 0, 0],

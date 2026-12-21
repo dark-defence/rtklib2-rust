@@ -480,7 +480,7 @@ pub fn compare_pos_line(solution: &Solution, line: &PosLine) -> PosDifference {
 // the extra line `4 uniqgeph: ng=`; see `testdata/reference/commands.txt`, section 9.
 
 /// First C satellite number of each system, minus one: the number of the satellite with the
-/// first PRN of the system is this value plus one (the satellite number rule of C).
+/// first PRN of the system is this value plus one (the satellite number rule of RTKLIB-EX).
 const C_NUMBER_GLONASS_BASE: u8 = 32;
 const C_NUMBER_GALILEO_BASE: u8 = 59;
 const C_NUMBER_QZSS_BASE: u8 = 95;
@@ -969,8 +969,8 @@ pub fn read_raim_trace_extract(name: &str) -> Vec<RaimEpochBlock> {
 // made with `out-outvel=on`. The columns are in `testdata/reference/commands.txt`, section 9,
 // run `spp_vel_str1`, and section 12.
 
-/// One print step of the velocity columns of the `.pos` file (m/s): 5 decimals. C: the
-/// format `%10.5f` of the three velocities.
+/// One print step of the velocity columns of the `.pos` file (m/s): 5 decimals. RTKLIB-EX
+/// prints the three velocities with the format `%10.5f`.
 pub const VELOCITY_PRINT_STEP: f64 = 1e-5;
 
 /// Float margin that is added to a bound of the velocity columns (m/s).
@@ -1503,8 +1503,8 @@ pub enum RtkMessageKind {
 /// The number of message kinds.
 pub const RTK_MESSAGE_KINDS: usize = 16;
 
-/// The length of the time text `hh:mm:ss.ss` of a line `2 <time>: <message>`: C prints the
-/// time of the solution without its first 11 characters, the date.
+/// The length of the time text `hh:mm:ss.ss` of a line `2 <time>: <message>`: RTKLIB-EX
+/// prints the time of the solution without its first 11 characters, the date.
 pub const RTK_MESSAGE_TIME_LENGTH: usize = 11;
 
 /// A message of a trace extract (line kind (b)) with its numbers. Satellites are C satellite
@@ -1985,11 +1985,11 @@ pub fn conf_value<'a>(entries: &'a [(String, String)], key: &str) -> &'a str {
 pub const RTK_KINEMATIC_DEVIATION_BOUND: f64 = 1e-3;
 
 /// Bound of the Doppler difference and of its mean in the trace line "slip detected doppler"
-/// (cycles/s): one print step of `%.3f` plus 1e-9.
+/// (cycles/s): one print step of the `%.3f` format of RTKLIB-EX plus 1e-9.
 pub const TRACE_DOPPLER_BOUND: f64 = 1e-3 + 1e-9;
 
-/// Bound of the time since the saved phase in that line (s): one print step of `%.2f` plus
-/// 1e-9.
+/// Bound of the time since the saved phase in that line (s): one print step of the `%.2f`
+/// format of RTKLIB-EX plus 1e-9.
 pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;
 
 /// Whether the tests run on the host of the stored C output: macOS on ARM64

@@ -361,7 +361,7 @@ fn check_navigation(set: &LocalSet) -> Checked {
     Ok(())
 }
 
-/// Factor from m to km of a position, velocity and acceleration: C writes them divided by
+/// Factor from m to km of a position, velocity and acceleration: RTKLIB-EX writes them divided by
 /// 1E3.
 const M_TO_KM: f64 = 1E3;
 

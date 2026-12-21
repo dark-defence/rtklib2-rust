@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 const C_LEN_EXTRA: usize = 3;
 
 /// Width of the numbers of the header lines `APPROX POSITION XYZ` and
-/// `ANTENNA: DELTA H/E/N`: `%14.4f`.
+/// `ANTENNA: DELTA H/E/N`: the RTKLIB-EX format `%14.4f`.
 const HEADER_NUMBER_WIDTH: usize = 14;
 
 /// Decimals of those numbers.

@@ -37,8 +37,8 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosHeader, PosWriter};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
-/// Tolerance of a time difference (s): the value of C (0.005 only with a 100 Hz build option
-/// of C; the stored runs do not use it). The same value as `DTTOL` in `rtk/slip.rs`, which is
+/// Tolerance of a time difference (s): the RTKLIB-EX value (0.005 only with a 100 Hz build
+/// option of RTKLIB-EX; the stored runs do not use it). The same value as `DTTOL` in `rtk/slip.rs`, which is
 /// crate-private.
 const DTTOL: f64 = 0.025;
 

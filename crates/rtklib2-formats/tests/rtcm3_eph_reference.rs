@@ -268,10 +268,10 @@ const RNX2RTCM_FRAMES: [(u16, usize); 6] = [
     (1045, 1059),
     (1046, 1164),
 ];
-/// The C text of the factor from semi-circles to radians.
+/// The text of the factor from semi-circles to radians that the stored C output uses.
 const SC2RAD_TEXT: &str = "3.1415926535898";
 
-/// The C texts of the scales that the six decoders use.
+/// The texts of the scales that the stored C output uses in the six decoders.
 const C_P2_32: (&str, i32) = ("2.328306436538696E-10", -32);
 const C_P2_33: (&str, i32) = ("1.164153218269348E-10", -33);
 const C_P2_34: (&str, i32) = ("5.820766091346740E-11", -34);

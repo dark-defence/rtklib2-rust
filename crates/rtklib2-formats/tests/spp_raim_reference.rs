@@ -55,7 +55,7 @@ const FIELD_CHARACTERS: usize = 132;
 const EPOCHS_BEFORE_FAULT: usize = 5;
 
 /// The number `i` in the C message `iteration divergent i=<i>`: the loop ends at the
-/// iteration limit of C.
+/// iteration limit of RTKLIB-EX.
 const C_MAX_ITERATIONS: usize = 10;
 
 fn nav() -> &'static Navigation {
