@@ -874,7 +874,7 @@ mod tests {
             server_answer(b"ERROR - other\r\n"),
             Answer::Refused(Refusal::Error("ERROR - other".into()))
         );
-        // The text holds at most 32 bytes (`MAXSTATMSG`).
+        // The text holds at most 32 bytes.
         let long = b"ERROR 0123456789012345678901234567890123456789";
         assert_eq!(
             server_answer(long),

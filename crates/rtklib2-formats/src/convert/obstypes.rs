@@ -964,8 +964,7 @@ mod tests {
     /// order is by frequency and by priority (GPS L1 `CPYWMNSLX`, L2 `CPYWMNDLSX`); the
     /// types of the first codes in that order: 1C 1P 1Y 1W 1M (4 each), 1N (3), 1S 1L 1X
     /// (4 each) = 35; 2C 2P 2Y 2W 2M (4 each) = 55; 2N (3) = 58; 2D (4) = 62; 2L gives 2
-    /// of 4, to
-    /// 64. By hand from the RTKLIB-EX source (read).
+    /// of 4, to 64. By hand from the RTKLIB-EX source (read).
     #[test]
     fn select_cap_of_64() {
         let order = [
