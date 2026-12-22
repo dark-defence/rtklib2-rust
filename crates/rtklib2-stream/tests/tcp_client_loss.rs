@@ -11,13 +11,15 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use rtklib2_stream::Error;
+use rtklib2_stream::ntrip::{NtripClient, NtripSettings};
 use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState};
 use rtklib2_stream::tcp::TcpClientStream;
 
 #[allow(dead_code, reason = "each block sender needs only part of the helpers")]
 mod loopback;
 
-use loopback::accept_before;
+use loopback::{accept_before, read_request};
 
 /// Connections of one reader at the same time.
 const CONNECTIONS: u64 = 24;
@@ -31,6 +33,9 @@ const TOTAL: usize = BLOCKS * BLOCK_SIZE;
 const MAX_GAP_US: u64 = 20_000;
 /// No byte for this long ends a connection: the rest is lost.
 const STALL_LIMIT: Duration = Duration::from_secs(10);
+/// Read wait of `NtripClient`: the wait of `TcpClientStream`, so that the gaps lie on
+/// both sides of it.
+const READ_WAIT: Duration = Duration::from_millis(10);
 /// Longest time of a test.
 const TEST_LIMIT: Duration = Duration::from_secs(120);
 
@@ -57,6 +62,20 @@ impl Reader for TcpClientStream {
 
     fn status(&self) -> String {
         format!("state {:?}, message {:?}", self.state(), self.message())
+    }
+}
+
+impl Reader for NtripClient {
+    fn read_some(&mut self, buffer: &mut [u8]) -> Result<usize, String> {
+        self.read(buffer).map_err(|error| match &error {
+            // The number names a receive error that std has no word for.
+            Error::Io(io) => format!("{error}, os error {:?}", io.raw_os_error()),
+            _ => error.to_string(),
+        })
+    }
+
+    fn status(&self) -> String {
+        "NtripClient has no state".to_owned()
     }
 }
 
@@ -205,5 +224,28 @@ fn tcp_client_stream_gets_every_byte_once_and_in_order() {
             Ok(Box::new(client))
         },
         |listener| Ok(accept_before(listener)),
+    );
+}
+
+#[test]
+fn ntrip_client_gets_every_byte_once_and_in_order() {
+    run(
+        "NtripClient",
+        &|address| {
+            let mut settings = NtripSettings::new("127.0.0.1", "MOUNT");
+            settings.port = address.port();
+            settings.read_timeout = READ_WAIT;
+            let client =
+                NtripClient::connect(&settings, STALL_LIMIT).map_err(|error| error.to_string())?;
+            Ok(Box::new(client))
+        },
+        |listener| {
+            // The whole request is read first: a close with unread bytes resets the
+            // connection and can drop sent data.
+            let mut socket = accept_before(listener);
+            read_request(&mut socket);
+            socket.write_all(b"ICY 200 OK\r\n")?;
+            Ok(socket)
+        },
     );
 }
