@@ -665,9 +665,6 @@ fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
     assert!(slots[0].is_some());
 }
 
-// One write of `send_nowait`. Known difference KD-TC10 of the module documentation
-// of `crate::tcp`: rtklib2 tries an interrupted write again; RTKLIB-EX returns the
-// error (source, read). The other cases are those of RTKLIB-EX.
 // Rule of the `receive_now` doc: each receive runs in no-wait mode, and the socket
 // waits again after data, no data, an end of stream and an error.
 #[test]
@@ -710,6 +707,9 @@ fn receive_within_ends_at_data_at_an_error_or_after_the_wait() {
     assert!(elapsed >= wait, "{elapsed:?}");
 }
 
+// One write of `send_nowait`. Known difference KD-TC10 of the module documentation
+// of `crate::tcp`: rtklib2 tries an interrupted write again; RTKLIB-EX returns the
+// error (source, read). The other cases are those of RTKLIB-EX.
 #[test]
 fn send_nowait_maps_one_write() {
     let run = |script: Vec<std::io::Result<usize>>| {

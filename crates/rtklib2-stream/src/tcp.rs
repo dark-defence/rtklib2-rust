@@ -257,10 +257,11 @@ pub(crate) fn receive_now<S: NoWait>(
     Ok(count)
 }
 
-/// Receives with a wait of at most `wait`: [`receive_now`] at once, then after each
-/// sleep of at most the poll time (10 ms, the cycle of `str2str` of RTKLIB-EX), so
-/// data, an end of stream and an error are seen at most that late. No data by the end
-/// of `wait` gives `Ok(0)`; an empty `buffer` does not wait.
+/// Receives with a total wait of `wait`: [`receive_now`] at once, then after each
+/// sleep. Data, an end of stream and an error are seen when the current sleep ends. A
+/// sleep asks for at most the poll time (10 ms, the cycle of `str2str` of RTKLIB-EX);
+/// a busy system can make it longer. No data by the end of `wait` gives `Ok(0)`; an
+/// empty `buffer` does not wait.
 pub(crate) fn receive_within<S: NoWait + Read>(
     socket: &mut S,
     buffer: &mut [u8],
