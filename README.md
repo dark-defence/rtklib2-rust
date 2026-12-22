@@ -153,14 +153,16 @@ Repaired, Windows only:
 - What happens in version 0.1.0: the TCP client and NTRIP client streams can drop a good
   connection with a receive error. `TcpClientStream` and `NtripClientStream` connect
   again after the reconnect time, 10 s by default, and the data of that time is missing.
-  `NtripClient` gives the error to its caller.
+  `NtripClient` gives the error to its caller. The status text of `TcpClientStream` and
+  `NtripClientStream` starts with `recv error`.
 - Where: `rtklib2 str2str` with `tcpcli://` and `ntrip://` paths, and the library types
   `TcpClientStream`, `NtripClientStream` and `NtripClient`.
 - Cause: the streams used a connection again after a receive timeout.
   [Microsoft says][rcvtimeo] that such a connection is in an indeterminate state and
   should be closed. The streams now wait without a receive timeout.
 - Check: a loopback test with the streams of version 0.1.0 ended with receive errors on
-  Windows ARM64. It passes there with version 0.1.1.
+  Windows ARM64. It passes there with version 0.1.1. The test saw no error on Windows
+  x86-64; this does not exclude it there.
 
 On Windows, use version 0.1.1 for these streams: download the new programs, or run
 `cargo update rtklib2` in a project that uses `rtklib2` 0.1.0.
