@@ -1854,8 +1854,9 @@ fn drained_conversion(line: &str, input: usize, output: usize) -> Option<(u64, u
 }
 
 /// Waits until the file of the GET client holds `bytes`. The failure text gives that
-/// length, the real length and the last status line of the client: its counts and the
-/// message of its input. The message of the file output is its path and stays out.
+/// length, the real length and the last status line of the client: its counts and
+/// the message of its input. The message of the file output is its path and stays
+/// out.
 fn wait_for_client_file(client: &mut Running, file: &Path, bytes: usize, sent: usize) {
     let start = Instant::now();
     while file_length(file) != bytes as u64 {

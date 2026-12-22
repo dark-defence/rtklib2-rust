@@ -435,8 +435,8 @@ fn handshake(
     let mut stream = tcp_connect(&host, port, deadline)?;
     write_before(&mut stream, deadline, &request)?;
     let (received, answer) = read_answer(&mut stream, !mountpoint.is_empty(), deadline)?;
-    // The answer reads set a receive timeout; a connection that goes on has none
-    // (`receive_now`).
+    // The answer reads set a receive timeout; clear it, so that the connection is
+    // handed over with none (`receive_now`).
     stream.set_read_timeout(None)?;
     Ok(Handshake {
         stream,
@@ -510,9 +510,9 @@ impl NtripClient {
     /// timeout, or an empty `buffer`; `Err` means the connection is gone (a close by
     /// the caster is `Err` of kind `UnexpectedEof`, never `Ok(0)`).
     ///
-    /// The read timeout is the total wait of the call. The call sleeps between receives
-    /// without wait, so data and a close are seen when the current sleep ends. A sleep
-    /// asks for at most 10 ms; a busy system can make it longer.
+    /// The read timeout is the total wait of the call. The call sleeps between
+    /// receives without wait, so data and a close are seen when the current sleep
+    /// ends. A sleep asks for at most 10 ms; a busy system can make it longer.
     pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         if self.taken < self.pending.len() {
             let count = buffer.len().min(self.pending.len() - self.taken);

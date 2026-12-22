@@ -90,8 +90,8 @@ const WAITING_MESSAGE: &str = "waiting...";
 /// client with no message).
 const DISCONNECTED_TEXT: &str = "disconnected";
 
-/// Smallest read or write timeout of a socket. A std socket refuses a zero timeout. It
-/// is also the smallest wait of `NtripClient::read`.
+/// Smallest read or write timeout of a socket. A std socket refuses a zero timeout.
+/// It is also the smallest wait of `NtripClient::read`.
 pub(crate) const MIN_READ_TIMEOUT: Duration = Duration::from_millis(1);
 
 /// Most bytes that one socket write gets: the default buffer of the stream server of
@@ -240,9 +240,10 @@ impl NoWait for TcpStream {
 /// after the call, also after an end of stream or an error; a failed receive is told
 /// before a failed change of the mode.
 ///
-/// It is the one receive of a connected client. A timed receive is not used there:
-/// Windows says of it "If a blocking receive call times out, the connection is in an
-/// indeterminate state and should be closed", and a client keeps its connection
+/// It is the one receive of `TcpClientStream`, and of `NtripClient` after its
+/// handshake. A timed receive is not used there: Windows says of it "If a blocking
+/// receive call times out, the connection is in an indeterminate state and should be
+/// closed", and these clients keep their connection
 /// (<https://learn.microsoft.com/en-us/windows/win32/winsock/sol-socket-socket-options>).
 pub(crate) fn receive_now<S: NoWait>(
     socket: &mut S,
@@ -258,10 +259,10 @@ pub(crate) fn receive_now<S: NoWait>(
 }
 
 /// Receives with a total wait of `wait`: [`receive_now`] at once, then after each
-/// sleep. Data, an end of stream and an error are seen when the current sleep ends. A
-/// sleep asks for at most the poll time (10 ms, the cycle of `str2str` of RTKLIB-EX);
-/// a busy system can make it longer. No data by the end of `wait` gives `Ok(0)`; an
-/// empty `buffer` does not wait.
+/// sleep. Data, an end of stream and an error are seen when the current sleep ends.
+/// A sleep asks for at most the poll time (10 ms, the cycle of `str2str` of
+/// RTKLIB-EX); a busy system can make it longer. No data by the end of `wait` gives
+/// `Ok(0)`; an empty `buffer` does not wait.
 pub(crate) fn receive_within<S: NoWait + Read>(
     socket: &mut S,
     buffer: &mut [u8],
@@ -958,10 +959,10 @@ impl TcpClientStream {
 impl ByteStream for TcpClientStream {
     /// Reads bytes. Connects first when it is due. The end of the stream (the peer
     /// closed) gives `Ok(0)` and the message `disconnected`; a read error gives
-    /// `Ok(0)` and `recv error (<error text>)`. Both set the state `Waiting`, and the
-    /// stream connects again after the reconnect interval. Not connected: waits the
-    /// poll time (10 ms), gives `Ok(0)`. Connected with no data: the call gives `Ok(0)`
-    /// after the poll time; it sleeps between receives without wait.
+    /// `Ok(0)` and `recv error (<error text>)`. Both set the state `Waiting`, and
+    /// the stream connects again after the reconnect interval. Not connected: waits
+    /// the poll time (10 ms), gives `Ok(0)`. Connected with no data: the call gives
+    /// `Ok(0)` after the poll time; it sleeps between receives without wait.
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         if !self.ready() {
             thread::sleep(POLL_TIME);

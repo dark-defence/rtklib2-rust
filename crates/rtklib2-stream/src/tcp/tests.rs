@@ -456,8 +456,8 @@ impl NoWait for FakeSocket {
     }
 }
 
-/// Each receive gives the next result of `script`, else `WouldBlock`, and checks that
-/// the socket is in no-wait mode.
+/// Each receive gives the next result of `script`, else `WouldBlock`, and checks
+/// that the socket is in no-wait mode.
 impl Read for FakeSocket {
     fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
         assert_eq!(self.modes.last(), Some(&true), "receive in no-wait mode");
@@ -785,8 +785,8 @@ fn send_block_gives_the_write_error_before_the_restore_error() {
 }
 
 // The client socket has TCP_NODELAY, as RTKLIB-EX sets it (source, read), and no
-// receive timeout (rule of the `receive_now` doc). Connecting to a listener that never
-// accepts is enough: the connection waits in its queue.
+// receive timeout (rule of the `receive_now` doc). Connecting to a listener that
+// never accepts is enough: the connection waits in its queue.
 #[test]
 fn client_socket_has_nodelay_and_no_read_timeout() {
     with_limit(|| {
@@ -801,7 +801,8 @@ fn client_socket_has_nodelay_and_no_read_timeout() {
     });
 }
 
-// Rule of the `read` doc: a silent open connection gives `Ok(0)` after the poll time.
+// Rule of the `read` doc: a silent open connection gives `Ok(0)` after the poll
+// time.
 #[test]
 fn client_read_of_a_silent_connection_waits_the_poll_time() {
     with_limit(|| {

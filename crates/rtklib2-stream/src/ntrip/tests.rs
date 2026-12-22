@@ -404,8 +404,8 @@ fn table_read_stops_at_the_limit_and_reads_no_more() {
     }
 }
 
-/// A client of a caster on loopback. The caster sends `answer` at once, `later` after
-/// its pause, and keeps the connection until the sender is dropped.
+/// A client of a caster on loopback. The caster sends `answer` at once, `later`
+/// after its pause, and keeps the connection until the sender is dropped.
 fn loopback_client(
     answer: &'static [u8],
     later: Option<(Duration, &'static [u8])>,
@@ -438,8 +438,8 @@ fn loopback_client(
 /// A wait that a test never has to reach.
 const LONG_WAIT: Duration = Duration::from_secs(10);
 
-// Rule of the `receive_now` doc: the connection that the handshake gives has no receive
-// timeout, also when stream bytes came with the answer.
+// Rule of the `receive_now` doc: the connection that the handshake gives has no
+// receive timeout, also when stream bytes came with the answer.
 #[test]
 fn ntrip_client_socket_has_no_read_timeout() {
     for answer in [&b"ICY 200 OK\r\n"[..], b"ICY 200 OK\r\ndata"] {
@@ -449,7 +449,8 @@ fn ntrip_client_socket_has_no_read_timeout() {
 }
 
 // Rule of the `read` doc: a silent open connection gives `Ok(0)` after the read
-// timeout; data and a close that come during a long wait end the call at once.
+// timeout; data and a close that come during a long wait end the call long before
+// that wait ends.
 #[test]
 fn ntrip_client_read_waits_the_read_timeout_in_total() {
     let wait = ms(100);

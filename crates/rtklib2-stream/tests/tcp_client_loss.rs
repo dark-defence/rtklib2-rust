@@ -1,7 +1,7 @@
 //! Loss test of the client readers on loopback. Each connection gets numbered small
 //! blocks with uneven gaps for a fixed time, and busy threads run beside. The reader
-//! must get every byte that its sender wrote, once and in order. A gap near the read wait of the client lets data come in
-//! the moment when that wait ends.
+//! must get every byte that its sender wrote, once and in order. A gap near the read
+//! wait of the client lets data come in the moment when that wait ends.
 //!
 //! Expected values: TCP gives the bytes of a connection in order and without loss
 //! (RFC 9293); the numbered blocks are made up. No test talks to another host.
@@ -24,7 +24,8 @@ use loopback::{accept_before, read_request};
 
 /// Connections of one reader at the same time.
 const CONNECTIONS: u64 = 24;
-/// A sender starts no block after this time. A slow system sends fewer blocks.
+/// A sender stops after the first block that ends at or after this time.
+/// A slow system sends fewer blocks.
 const SEND_TIME: Duration = Duration::from_secs(15);
 /// Bytes of one block: four 4-byte numbers.
 const BLOCK_SIZE: usize = 16;
@@ -32,13 +33,14 @@ const BLOCK_SIZE: usize = 16;
 const MAX_GAP_US: u64 = 20_000;
 /// No byte for this long ends a connection: the rest is lost.
 const STALL_LIMIT: Duration = Duration::from_secs(10);
-/// Read wait of `NtripClient`: the wait of `TcpClientStream`, so that the gaps lie on
-/// both sides of it.
+/// Read wait of `NtripClient`: the wait of `TcpClientStream`, so that the gaps lie
+/// on both sides of it.
 const READ_WAIT: Duration = Duration::from_millis(10);
 /// The busy threads stop after this time, so that a panic cannot leave them running.
 const BUSY_LIMIT: Duration = Duration::from_secs(120);
 
-/// Byte `offset` of a connection: the stream is the 4-byte numbers 0, 1, 2 and so on.
+/// Byte `offset` of a connection: the stream is the 4-byte numbers 0, 1, 2 and so
+/// on.
 fn byte_at(offset: usize) -> u8 {
     ((offset / 4) as u32).to_le_bytes()[offset % 4]
 }
@@ -118,8 +120,8 @@ struct Counts {
     empty: u64,
 }
 
-/// Reads one connection until it has the `total` bytes of its sender, and fails after
-/// `stall_limit` with no byte.
+/// Reads one connection until it has the `total` bytes of its sender, and fails
+/// after `stall_limit` with no byte.
 fn receive(
     reader: &mut dyn Reader,
     total: &OnceLock<usize>,
@@ -179,7 +181,8 @@ fn connection(
     std::thread::scope(|scope| {
         let total = &total;
         let sender = scope.spawn(move || send_blocks(accept(&listener)?, seed, total));
-        // The client is dropped before the join, so a failed reader stops the sender.
+        // The client is dropped before the join, so a failed reader stops the
+        // sender.
         let read =
             open(address).and_then(|mut client| receive(&mut *client, total, STALL_LIMIT, counts));
         // The socket is closed here, after the last read.
@@ -192,8 +195,8 @@ fn connection(
     })
 }
 
-/// Runs `CONNECTIONS` connections at once beside busy threads and fails with the text
-/// of every bad connection.
+/// Runs `CONNECTIONS` connections at once beside busy threads and fails with the
+/// text of every bad connection.
 fn run(
     name: &str,
     open: &(dyn Fn(SocketAddr) -> Result<Box<dyn Reader>, String> + Sync),
@@ -201,7 +204,8 @@ fn run(
 ) {
     let start = Instant::now();
     let stop = AtomicBool::new(false);
-    // Half of the cores each: the two tests of this file run at the same time.
+    // Half of the cores each: the two socket tests of this file run at the same
+    // time.
     let busy = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
     let results: Vec<_> = std::thread::scope(|scope| {
         for _ in 0..busy {
@@ -303,8 +307,8 @@ impl Reader for Given {
     }
 }
 
-// The checker of this file must see a missing and a repeated block: made-up blocks of a
-// sender that wrote four of them.
+// The checker of this file must see a missing and a repeated block: made-up blocks
+// of a sender that wrote four of them.
 #[test]
 fn checker_fails_on_a_missing_or_repeated_block() {
     let check = |blocks: &[usize]| {
