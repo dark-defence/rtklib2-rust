@@ -2779,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "rtklib2"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rtklib2-core",
  "rtklib2-formats",
@@ -2788,7 +2788,7 @@ dependencies = [
 
 [[package]]
 name = "rtklib2-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rtklib2-core",
  "rtklib2-formats",
@@ -2798,14 +2798,14 @@ dependencies = [
 
 [[package]]
 name = "rtklib2-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "rtklib2-formats"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proptest",
  "rtklib2-core",
@@ -2813,7 +2813,7 @@ dependencies = [
 
 [[package]]
 name = "rtklib2-gui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "egui_plot",
@@ -2824,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "rtklib2-stream"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proptest",
  "rtklib2-core",
