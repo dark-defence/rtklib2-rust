@@ -6,6 +6,11 @@ This guide is for version 0.1.0. The guide of each release stays on the branch
 Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
+API docs on docs.rs, latest published version: [rtklib2](https://docs.rs/rtklib2),
+[rtklib2-core](https://docs.rs/rtklib2-core),
+[rtklib2-formats](https://docs.rs/rtklib2-formats) and
+[rtklib2-stream](https://docs.rs/rtklib2-stream).
+
 ## Packages
 
 The release has five packages: four library packages and the program package
@@ -52,8 +57,9 @@ network input or output. The other libraries need `std`.
 
 ## First steps
 
-The crate documentation of `rtklib2` has examples that the build checks, and file
-examples that need your own input files. Open it with these commands.
+The [crate documentation of `rtklib2`](https://docs.rs/rtklib2) has examples that the
+build checks, and file examples that need your own input files. To build and open the
+documentation of a source checkout, use these commands.
 
 ```sh
 cargo doc --locked --no-deps -p rtklib2 --open
