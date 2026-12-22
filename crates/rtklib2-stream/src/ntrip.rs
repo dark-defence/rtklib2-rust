@@ -155,7 +155,8 @@ use crate::read_result::map_read_result;
 use crate::stream::{Activity, ByteStream, Failure, POLL_TIME, StreamOptions, StreamState};
 use crate::tcp::{
     Client, MIN_READ_TIMEOUT, Reconnect, ServerSocket, ServerSockets, TcpClientStream, TimedWrite,
-    deadline_after, io_error, read_clients, send_counted, tcp_connect, write_before,
+    deadline_after, io_error, read_clients, receive_within, send_counted, tcp_connect,
+    write_before,
 };
 
 /// Default read timeout of [`NtripSettings::new`]: 50 ms (start value, untested).
@@ -206,8 +207,7 @@ pub struct NtripSettings {
     /// Agent text after `NTRIP ` in the `User-Agent` line. Default `rtklib2/<crate
     /// version>` (KD-NC2).
     pub agent: String,
-    /// How long [`NtripClient::read`] waits for data. Zero counts as 1 ms (a std socket
-    /// refuses zero).
+    /// How long [`NtripClient::read`] waits for data. Zero counts as 1 ms.
     pub read_timeout: Duration,
 }
 
@@ -435,8 +435,9 @@ fn handshake(
     let mut stream = tcp_connect(&host, port, deadline)?;
     write_before(&mut stream, deadline, &request)?;
     let (received, answer) = read_answer(&mut stream, !mountpoint.is_empty(), deadline)?;
-    // From now on `NtripClient::read` waits this long.
-    stream.set_read_timeout(Some(settings.read_timeout.max(MIN_READ_TIMEOUT)))?;
+    // The answer reads set a receive timeout; clear it, so that the connection is
+    // handed over with none (`receive_now`).
+    stream.set_read_timeout(None)?;
     Ok(Handshake {
         stream,
         received,
@@ -455,6 +456,8 @@ pub struct NtripClient {
     pending: Vec<u8>,
     /// Bytes of `pending` that are handed out already.
     taken: usize,
+    /// Longest total wait of one `read`.
+    read_wait: Duration,
     /// The `timeout` of `connect`; every `write_all` may take that long.
     timeout: Duration,
 }
@@ -498,6 +501,7 @@ impl NtripClient {
             stream,
             pending: received,
             taken: skip,
+            read_wait: settings.read_timeout.max(MIN_READ_TIMEOUT),
             timeout,
         })
     }
@@ -505,6 +509,10 @@ impl NtripClient {
     /// Reads bytes. `Ok(n)` with `n > 0` is data; `Ok(0)` is no data within the read
     /// timeout, or an empty `buffer`; `Err` means the connection is gone (a close by
     /// the caster is `Err` of kind `UnexpectedEof`, never `Ok(0)`).
+    ///
+    /// The read timeout is the total wait of the call. The call sleeps between
+    /// receives without wait, so data and a close are seen when the current sleep
+    /// ends. A sleep asks for at most 10 ms; a busy system can make it longer.
     pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         if self.taken < self.pending.len() {
             let count = buffer.len().min(self.pending.len() - self.taken);
@@ -512,7 +520,7 @@ impl NtripClient {
             self.taken += count;
             return Ok(count);
         }
-        map_read_result(buffer.len(), self.stream.read(buffer), DISCONNECTED)
+        receive_within(&mut self.stream, buffer, self.read_wait)
     }
 
     /// Writes all `bytes` to the caster (for example a GGA line). Waits at most the

@@ -1853,6 +1853,33 @@ fn drained_conversion(line: &str, input: usize, output: usize) -> Option<(u64, u
     Some((generated, frames.parse().ok()?))
 }
 
+/// Waits until the file of the GET client holds `bytes`. The failure text gives that
+/// length, the real length and the last status line of the client: its counts and
+/// the message of its input. The message of the file output is its path and stays
+/// out.
+fn wait_for_client_file(client: &mut Running, file: &Path, bytes: usize, sent: usize) {
+    let start = Instant::now();
+    while file_length(file) != bytes as u64 {
+        if start.elapsed() >= DEADLINE {
+            client.seen.extend(client.lines.try_iter());
+            let line = client.seen.iter().rfind(|line| line.starts_with("20"));
+            let status = line.and_then(|line| line.split_once(" bps "));
+            let status = status.map(|(counts, message)| {
+                let input = message.find("(0) ").map_or("", |at| &message[at..]);
+                let input = input.split(" (1) ").next().unwrap_or("");
+                format!("{counts} bps {input}")
+            });
+            panic!(
+                "deadline: built GET client prefix {bytes} after input {sent}: \
+                 file has {} bytes, last client status: {}",
+                file_length(file),
+                status.as_deref().unwrap_or("none")
+            );
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
 #[test]
 fn conversion_cli_caster_idle_get_and_built_client() {
     use std::io::Read;
@@ -1921,10 +1948,7 @@ fn conversion_cli_caster_idle_get_and_built_client() {
             || file_length(&direct) == bytes as u64,
         );
         assert_eq!(std::fs::read(&direct).unwrap(), &expected[..bytes]);
-        wait_until(
-            &format!("built GET client prefix {bytes} after input {sent}"),
-            || file_length(&received_file) == bytes as u64,
-        );
+        wait_for_client_file(&mut client, &received_file, bytes, sent);
         assert_eq!(std::fs::read(&received_file).unwrap(), &expected[..bytes]);
         let previous = received.len();
         assert!(bytes >= previous, "GET prefix never shrinks");
