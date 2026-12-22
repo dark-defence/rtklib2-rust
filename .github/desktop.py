@@ -37,6 +37,14 @@ ROOT = Path(__file__).resolve().parent.parent
 ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 ELF_PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
 ELF_DYNAMIC_ENTRY = struct.Struct("<QQ")
+# Version needs: glibc elf/elf.h, DT_VERNEED, DT_VERNEEDNUM, Elf64_Verneed and
+# Elf64_Vernaux.
+DT_VERNEED = 0x6FFFFFFE
+DT_VERNEEDNUM = 0x6FFFFFFF
+ELF_VERNEED = struct.Struct("<HHIII")
+ELF_VERNAUX = struct.Struct("<IHHII")
+# glibc of Ubuntu 22.04, the oldest Linux that the archives support.
+GLIBC_LIMIT = (2, 35)
 MACH_HEADER = struct.Struct("<IIIIIIII")
 MACH_LOAD_COMMAND = struct.Struct("<II")
 PE_HEADER_OFFSET = 0x3C
@@ -181,18 +189,76 @@ def executable_header(data, target):
     return "PE32+"
 
 
+def native_name(data, offset):
+    require(0 <= offset < len(data), "native import offset outside program")
+    end = data.find(b"\0", offset, offset + MAX_NATIVE_NAME_BYTES)
+    require(end >= offset, "native import name is not terminated")
+    name = data[offset:end].decode("ascii")
+    require(name and "\\" not in name, "invalid native import name")
+    return PurePosixPath(name).name
+
+
+def elf_file_offset(loads, address, what):
+    """File offset of an address, through the PT_LOAD segment that holds it."""
+    found = [h for h in loads if h[3] <= address < h[3] + h[5]]
+    require(len(found) == 1, f"bad ELF {what} address")
+    return found[0][2] + address - found[0][3]
+
+
+def elf_value(tags, tag, what):
+    values = [value for kind, value in tags if kind == tag]
+    require(len(values) == 1, f"missing ELF {what}")
+    return values[0]
+
+
+def elf_dynamic(data):
+    """PT_LOAD headers, dynamic table entries and string table offset of ELF64."""
+    _, _, _, _, _, offset, _, _, _, size, count, *_ = ELF_HEADER.unpack_from(data)
+    require(size >= ELF_PROGRAM_HEADER.size and offset + size * count <= len(data), "bad ELF program headers")
+    headers = [ELF_PROGRAM_HEADER.unpack_from(data, offset + size * i) for i in range(count)]
+    dynamic = [header for header in headers if header[0] == 2]
+    require(len(dynamic) == 1, "missing ELF dynamic table")
+    header = dynamic[0]
+    tags = []
+    for offset in range(header[2], header[2] + header[5], ELF_DYNAMIC_ENTRY.size):
+        tag = ELF_DYNAMIC_ENTRY.unpack_from(data, offset)
+        if tag[0] == 0:
+            break
+        tags.append(tag)
+    loads = [h for h in headers if h[0] == 1]
+    strings = elf_file_offset(loads, elf_value(tags, 5, "dynamic strings"), "dynamic string")
+    return loads, tags, strings
+
+
+def glibc_version(data):
+    """Highest glibc version an ELF64 program needs, refused above the limit."""
+    loads, tags, strings = elf_dynamic(data)
+    offset = elf_file_offset(loads, elf_value(tags, DT_VERNEED, "version needs"), "version need")
+    found = []
+    for _ in range(elf_value(tags, DT_VERNEEDNUM, "version need count")):
+        version, count, _, first, following = ELF_VERNEED.unpack_from(data, offset)
+        require(version == 1, "unknown ELF version need record")
+        entry = offset + first
+        for _ in range(count):
+            # Weak needs count too: one linker marks some weak, another does not.
+            _, _, _, name_offset, next_entry = ELF_VERNAUX.unpack_from(data, entry)
+            name = native_name(data, strings + name_offset)
+            if name.startswith("GLIBC_"):
+                match = re.fullmatch(r"GLIBC_(\d+(?:\.\d+){1,2})", name)
+                require(match, f"unknown glibc version name: {name}")
+                found.append((tuple(map(int, match[1].split("."))), match[1]))
+            entry += next_entry
+        offset += following
+    require(found, "no GLIBC version need")
+    number, text = max(found)
+    limit = ".".join(map(str, GLIBC_LIMIT))
+    require(number <= GLIBC_LIMIT, f"program needs glibc {text}, above the limit {limit}")
+    return text
+
+
 def native_libraries(data, target):
     """Read direct native imports using the executable formats named above."""
     names = []
-
-    def cstring(offset):
-        require(0 <= offset < len(data), "native import offset outside program")
-        end = data.find(b"\0", offset, offset + MAX_NATIVE_NAME_BYTES)
-        require(end >= offset, "native import name is not terminated")
-        name = data[offset:end].decode("ascii")
-        require(name and "\\" not in name, "invalid native import name")
-        return PurePosixPath(name).name
-
     if "apple" in target:
         _, _, _, _, count, *_ = MACH_HEADER.unpack_from(data)
         offset = MACH_HEADER.size
@@ -200,27 +266,11 @@ def native_libraries(data, target):
             kind, size = MACH_LOAD_COMMAND.unpack_from(data, offset)
             require(size >= MACH_LOAD_COMMAND.size and offset + size <= len(data), "bad Mach-O load command")
             if kind in (0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023):
-                names.append(cstring(offset + struct.unpack_from("<I", data, offset + MACH_LOAD_COMMAND.size)[0]))
+                names.append(native_name(data, offset + struct.unpack_from("<I", data, offset + MACH_LOAD_COMMAND.size)[0]))
             offset += size
     elif "linux" in target:
-        _, _, _, _, _, offset, _, _, _, size, count, *_ = ELF_HEADER.unpack_from(data)
-        require(size >= ELF_PROGRAM_HEADER.size and offset + size * count <= len(data), "bad ELF program headers")
-        headers = [ELF_PROGRAM_HEADER.unpack_from(data, offset + size * i) for i in range(count)]
-        dynamic = [header for header in headers if header[0] == 2]
-        require(len(dynamic) == 1, "missing ELF dynamic table")
-        header = dynamic[0]
-        tags = []
-        for offset in range(header[2], header[2] + header[5], ELF_DYNAMIC_ENTRY.size):
-            tag = ELF_DYNAMIC_ENTRY.unpack_from(data, offset)
-            if tag[0] == 0:
-                break
-            tags.append(tag)
-        strings = [value for kind, value in tags if kind == 5]
-        require(len(strings) == 1, "missing ELF dynamic strings")
-        loads = [h for h in headers if h[0] == 1 and h[3] <= strings[0] < h[3] + h[5]]
-        require(len(loads) == 1, "bad ELF dynamic string address")
-        base = loads[0][2] + strings[0] - loads[0][3]
-        names = [cstring(base + value) for kind, value in tags if kind == 1]
+        _, tags, strings = elf_dynamic(data)
+        names = [native_name(data, strings + value) for kind, value in tags if kind == 1]
     else:
         pe = struct.unpack_from("<I", data, PE_HEADER_OFFSET)[0]
         _, count, _, _, _, optional_size, _ = COFF_HEADER.unpack_from(data, pe + PE_SIGNATURE_SIZE)
@@ -240,7 +290,7 @@ def native_libraries(data, target):
                 item = PE_IMPORT_DESCRIPTOR.unpack_from(data, offset)
                 if not any(item):
                     break
-                names.append(cstring(file_offset(item[3])))
+                names.append(native_name(data, file_offset(item[3])))
                 offset += PE_IMPORT_DESCRIPTOR.size
     require(names and len(names) == len(set(names)), "missing or duplicate native imports")
     return sorted(names)
@@ -642,10 +692,11 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     require(set(compiled) == {f"{p['name']}@{p['version']}" for p in inputs}, "build dependency set differs")
     data = regular_bytes(executable)
     header = executable_header(data, target)
+    glibc = {"glibc": glibc_version(data)} if "linux" in target else {}
     return dict(data=data, compiled=compiled, generated=generated, links=links, material=material,
                 packages={f"{p['name']}@{p['version']}": p for p in inputs}, executable=executable,
                 report=dict(package=program, binary=executable.name, bytes=len(data), sha256=sha256(data),
-                            header=header, native_libraries=native_libraries(data, target), build_options=options))
+                            header=header, native_libraries=native_libraries(data, target), build_options=options, **glibc))
 
 
 def patch_flags(directory):
@@ -791,7 +842,7 @@ Binding package: wayland-protocols-plasma 0.3.12. All versions: Cargo.lock.
 Inspect, change, rebuild and relink this material. Debugging such changes is allowed.
 
 Use a private source checkout. Keep the downloaded program unchanged.
-Install Git, Rust and the native Linux build libraries used by eframe.
+Install Git, Rust, Python 3.11 or newer (as python3) and the native Linux build libraries used by eframe.
 Then run in a shell:
 
 git clone https://github.com/dark-defence/rtklib2-rust

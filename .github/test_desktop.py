@@ -235,6 +235,50 @@ class ProgramTests(unittest.TestCase):
         with self.assertRaises((ValueError, struct.error)):
             desktop.native_libraries(data[:64], "aarch64-pc-windows-msvc")
 
+    @staticmethod
+    def version_needs(libraries, flags=0, version=1):
+        """ELF64 with version needs, laid out as glibc elf/elf.h describes."""
+        # Addresses differ from file offsets by this much.
+        base, strings, needs = 4096, bytearray(b"\0"), bytearray()
+        for index, names in enumerate(libraries):
+            last = index + 1 == len(libraries)
+            # Elf64_Verneed, then one Elf64_Vernaux of 16 bytes for each name.
+            needs += struct.pack("<HHIII", version, len(names), 0, 16, 0 if last else 16 + 16 * len(names))
+            for number, name in enumerate(names):
+                step = 0 if number + 1 == len(names) else 16
+                needs += struct.pack("<IHHII", 0, flags, 0, len(strings), step)
+                strings += name.encode() + b"\0"
+        # DT_STRTAB, DT_VERNEED, DT_VERNEEDNUM, DT_NULL at offset 176.
+        start = 176 + 64
+        tags = [5, base + start + len(needs), 0x6FFFFFFE, base + start, 0x6FFFFFFF, len(libraries), 0, 0]
+        data = bytearray(start) + needs + strings
+        data[:7] = b"\x7fELF\x02\x01\x01"
+        struct.pack_into("<Q", data, 32, 64)
+        struct.pack_into("<HH", data, 54, 56, 2)
+        struct.pack_into("<IIQQQQQQ", data, 64, 1, 0, 0, base, base, len(data), len(data), 1)
+        struct.pack_into("<IIQQQQQQ", data, 120, 2, 0, 176, base + 176, base + 176, 64, 64, 1)
+        struct.pack_into("<8Q", data, 176, *tags)
+        return bytes(data)
+
+    def test_linux_glibc_need_and_limit(self):
+        # Limit 2.35 is the glibc of Ubuntu 22.04.
+        for libraries, expected in [
+                ([["GLIBC_2.2.5", "GLIBC_2.34"], ["GCC_4.2.0"]], "2.34"),
+                ([["GLIBC_2.4"], ["GLIBC_2.35", "GLIBC_2.4"]], "2.35"),
+                ([["GLIBC_2.17", "GCC_99.0"], ["GCC_99.0"]], "2.17")]:
+            with self.subTest(libraries=libraries):
+                self.assertEqual(desktop.glibc_version(self.version_needs(libraries)), expected)
+        for libraries, options, message in [
+                ([["GLIBC_2.2.5", "GLIBC_2.34"], ["GLIBC_2.17", "GLIBC_2.36"]], {}, r"2\.36.*2\.35"),
+                ([["GLIBC_2.34", "GLIBC_2.43"], ["GLIBC_2.17"]], dict(flags=2), r"2\.43.*2\.35"),
+                ([["GLIBC_2.34", "GLIBC_3.0"], ["GLIBC_2.17"]], {}, r"3\.0.*2\.35"),
+                ([["GLIBC_2.34", "GLIBC_ABI_DT_RELR"], ["GLIBC_2.17"]], {}, "GLIBC_ABI_DT_RELR"),
+                ([["GCC_3.0", "GCC_3.0"], ["GCC_3.0"]], {}, "no GLIBC"),
+                ([["GLIBC_2.34", "GLIBC_2.17"], ["GLIBC_2.17"]], dict(version=2), "version need record")]:
+            with self.subTest(libraries=libraries, options=options):
+                with self.assertRaisesRegex(ValueError, message):
+                    desktop.glibc_version(self.version_needs(libraries, **options))
+
     def test_selected_cargo_artifact(self):
         target = "aarch64-apple-darwin"
         folder = Path("/build")
@@ -410,7 +454,8 @@ class LinuxPackagingTests(unittest.TestCase):
                              mock.patch("desktop.build_messages", return_value=(executable, compiled, [], [])), \
                              mock.patch("desktop.regular_bytes", return_value=b"program"), \
                              mock.patch("desktop.executable_header", return_value="fixture"), \
-                             mock.patch("desktop.native_libraries", return_value=[]):
+                             mock.patch("desktop.native_libraries", return_value=[]), \
+                             mock.patch("desktop.glibc_version", return_value="fixture-glibc"):
                             result = desktop.build_program(program, binary, target, scratch,
                                        dict(packages={"wayland-protocols-plasma@0.3.12": {}}), {},
                                        offline=replace, root=root, replacement=replacement)
@@ -421,6 +466,10 @@ class LinuxPackagingTests(unittest.TestCase):
                         config_positions = [index for index, value in enumerate(run.call_args.args[0]) if value == "--config"]
                         self.assertEqual(config_positions, list(range(3, 3 + len(patch) + len(options), 2)))
                         self.assertEqual(result["report"]["build_options"], options)
+                        if "linux" in target:
+                            self.assertEqual(result["report"]["glibc"], "fixture-glibc")
+                        else:
+                            self.assertNotIn("glibc", result["report"])
                         self.assertEqual(commands.call_count, 2)
                         self.assertEqual(commands.call_args_list[0].args[0], ["cargo", "+stable", *patch, "metadata",
                                          *locked, "--format-version", "1", "--filter-platform", target])
@@ -435,6 +484,7 @@ class LinuxPackagingTests(unittest.TestCase):
             text = desktop.rebuild_text("a" * 40, "1.100.1", target).decode()
             commands = [shlex.split(line) for line in text.splitlines()
                         if line.startswith(("cargo ", "CARGO_TARGET_DIR=")) and " build " in line]
+            self.assertIn("Python 3.11 or newer", text)
             base = ["cargo", "+1.100.1"]
             tail = ["--release", "--target", target, "-p", "rtklib2-gui", "--bin", "rtklib2-gui", "--message-format=json"]
             self.assertEqual(commands, [[*base, "build", "--config", "profile.release.lto=true", "--locked", *tail],
