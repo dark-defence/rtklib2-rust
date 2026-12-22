@@ -23,7 +23,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 TARGETS = {
     "x86_64-unknown-linux-gnu": "tar.gz",
     "aarch64-unknown-linux-gnu": "tar.gz",
@@ -495,7 +495,7 @@ def emit_protocol_diagnostics(build, catalog, target, stage):
 
 def hpnd_protocol_inventory(pin, catalog, target, program):
     if not (target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
-            and program == "rtklib2-gui" and VERSION == "0.1.0" and pin["package"] in HPND_PACKAGES):
+            and program == "rtklib2-gui" and pin["package"] in HPND_PACKAGES):
         return {}
     checksum, count = HPND_PACKAGES[pin["package"]]
     require(pin == catalog["packages"][pin["package"]] and pin["checksum"] == checksum,
@@ -567,7 +567,7 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache, ta
             if not reached and not hpnd:
                 continue
             linux_gui = (target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
-                         and program == "rtklib2-gui" and VERSION == "0.1.0")
+                         and program == "rtklib2-gui")
             is_blur = (pin["package"] == "wayland-protocols-plasma@0.3.12"
                        and name == "plasma-wayland-protocols/src/protocols/blur.xml"
                        and record["sha256"] == "a8a8aaf9f9284d55960b0ca628469cd7c06646a5d69c5362a03a525f0ea773b7"
@@ -895,11 +895,11 @@ def run_build(args):
     source_head(args.head)
     if args.ci:
         require(allowed(os.getenv("GITHUB_EVENT_NAME"), os.getenv("GITHUB_REPOSITORY"),
-                        os.getenv("DESKTOP_010") == "true", os.getenv("FUZZ_SECONDS"),
+                        os.getenv("DESKTOP_ARCHIVES") == "true", os.getenv("FUZZ_SECONDS"),
                         os.getenv("DESKTOP_TOOLCHAIN")), "desktop CI gate is closed")
         require(os.getenv("GITHUB_SHA") == args.head, "CI head differs")
         event = json.loads(regular_bytes(Path(os.environ["GITHUB_EVENT_PATH"])))
-        enabled = event["inputs"]["desktop_010"]
+        enabled = event["inputs"]["desktop_archives"]
         enabled = enabled is True or (isinstance(enabled, str) and enabled == "true")
         require(enabled and event["inputs"]["fuzz_seconds"] == "0",
                 "manual desktop inputs differ")

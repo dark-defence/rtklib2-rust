@@ -18,8 +18,8 @@ on:
         description: "Seconds of fuzzing per target, 1 to 2400. 0: the usual checks, no fuzzing."
         type: string
         default: '0'
-      desktop_010:
-        description: "Build temporary 0.1.0 CLI and GUI archives. Keep for one day."
+      desktop_archives:
+        description: "Build temporary CLI and GUI archives. Keep for one day."
         type: boolean
         default: false
 
@@ -124,7 +124,7 @@ jobs:
       - name: Update stable for temporary desktop builds
         if: >-
           github.repository == 'dark-defence/rtklib2-rust' &&
-          github.event_name == 'workflow_dispatch' && inputs.desktop_010 == true &&
+          github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true &&
           inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'
         run: rustup update stable --no-self-update
       # Why: the lines "host:" and "release:" show the system, the CPU type and the
@@ -196,10 +196,10 @@ jobs:
       - name: Build temporary desktop archives
         if: >-
           github.repository == 'dark-defence/rtklib2-rust' &&
-          github.event_name == 'workflow_dispatch' && inputs.desktop_010 == true &&
+          github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true &&
           inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'
         env:
-          DESKTOP_010: ${{ inputs.desktop_010 }}
+          DESKTOP_ARCHIVES: ${{ inputs.desktop_archives }}
           FUZZ_SECONDS: ${{ inputs.fuzz_seconds }}
           DESKTOP_TOOLCHAIN: ${{ matrix.toolchain }}
           DESKTOP_TARGET: ${{ matrix.desktop_target }}
@@ -210,13 +210,13 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: >-
           github.repository == 'dark-defence/rtklib2-rust' &&
-          github.event_name == 'workflow_dispatch' && inputs.desktop_010 == true &&
+          github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true &&
           inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'
         with:
-          name: desktop-0.1.0-${{ matrix.desktop_target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: desktop-0.1.1-${{ matrix.desktop_target }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/desktop-output/rtklib2-0.1.0-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}
-            ${{ runner.temp }}/desktop-output/rtklib2-0.1.0-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}.sha256
+            ${{ runner.temp }}/desktop-output/rtklib2-0.1.1-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}
+            ${{ runner.temp }}/desktop-output/rtklib2-0.1.1-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}.sha256
             ${{ runner.temp }}/desktop-output/verification.json
           retention-days: 1
           if-no-files-found: error
