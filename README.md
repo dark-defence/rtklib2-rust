@@ -143,11 +143,31 @@ information. No whole-line assertion applies there.
 
 </details>
 
-## Version 0.1.0
+## Version 0.1.1
 
-This is the first release. It holds four library packages, the package `rtklib2-cli`
-with the program `rtklib2` and its commands `convbin` and `str2str`, and the desktop
-program `rtklib2-gui`.
+This version repairs one defect of version 0.1.0 and adds links to the API docs. The
+features, the limits and the public API are those of version 0.1.0.
+
+Repaired, Windows only:
+
+- What happens in version 0.1.0: the TCP client and NTRIP client streams can drop a good
+  connection with a receive error. `TcpClientStream` and `NtripClientStream` connect
+  again after the reconnect time, 10 s by default, and the data of that time is missing.
+  `NtripClient` gives the error to its caller.
+- Where: `rtklib2 str2str` with `tcpcli://` and `ntrip://` paths, and the library types
+  `TcpClientStream`, `NtripClientStream` and `NtripClient`.
+- Cause: the streams used a connection again after a receive timeout.
+  [Microsoft says][rcvtimeo] that such a connection is in an indeterminate state and
+  should be closed. The streams now wait without a receive timeout.
+- Check: a loopback test with the streams of version 0.1.0 ended with receive errors on
+  Windows ARM64. It passes there with version 0.1.1.
+
+On Windows, use version 0.1.1 for these streams: download the new programs, or run
+`cargo update rtklib2` in a project that uses `rtklib2` 0.1.0.
+
+The release holds four library packages, the package `rtklib2-cli` with the program
+`rtklib2` and its commands `convbin` and `str2str`, and the desktop program
+`rtklib2-gui`.
 
 What it does:
 
@@ -161,12 +181,10 @@ What it does:
 How to get it:
 
 - Programs: the archives on the [releases list][releases]. They are named
-  `rtklib2-0.1.0-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each
+  `rtklib2-0.1.1-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each
   holds `rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS and Windows on
   x86-64 and ARM64.
-- Library: when [crates.io lists version 0.1.0][versions], run this command:
-  `cargo add rtklib2@0.1.0`. Always give the version. If it is not listed, the command
-  fails and changes nothing.
+- Library: run `cargo add rtklib2@0.1.1`. See [all versions on crates.io][versions].
 - Build from source: Rust 1.89 for the libraries and `rtklib2`, Rust 1.95 for
   `rtklib2-gui`.
 
@@ -176,9 +194,9 @@ restores the C behavior. `rtklib2-gui` changes message outputs of the receiver: 
 automatic requests use RAM only, and its Configuration view can also write BBR and Flash
 on request. Read its guide before you connect a receiver.
 
-Code written against earlier source needs changes: the method `first_pseudorange` of
-`SatObs` is removed, coordinate fields use new types, and `CalendarFields` is checked.
-See the [library guide][guide-library].
+Code written against source before version 0.1.0 needs changes: the method
+`first_pseudorange` of `SatObs` is removed, coordinate fields use new types, and
+`CalendarFields` is checked. See the [library guide][guide-library].
 
 API docs on docs.rs, latest published version: [`rtklib2`][docs],
 [`rtklib2-core`][docs-core], [`rtklib2-formats`][docs-formats] and
@@ -205,6 +223,7 @@ User guide:
 [guide-fixed-c-defects]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/fixed-c-defects.md
 [releases]: https://github.com/dark-defence/rtklib2-rust/releases
 [versions]: https://crates.io/crates/rtklib2/versions
+[rcvtimeo]: https://learn.microsoft.com/en-us/windows/win32/winsock/sol-socket-socket-options
 
 ## Origin and thanks
 
@@ -227,7 +246,7 @@ Run `cargo run --locked -p rtklib2-cli --release -- str2str -h` for options and 
 
 `rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
 Run `cargo run --locked -p rtklib2-cli --release -- convbin --help` for options. The
-section Version 0.1.0 above links one guide page for each command, for the library and
+section Version 0.1.1 above links one guide page for each command, for the library and
 for the GUI program.
 
 `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the

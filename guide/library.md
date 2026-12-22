@@ -1,6 +1,6 @@
 # Use the library
 
-This guide is for version 0.1.0. The guide of each release stays on the branch
+This guide is for version 0.1.1. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
@@ -29,16 +29,14 @@ Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
 
 ## Add the library to a project
 
-When crates.io lists version 0.1.0 of the package (check the list of versions at
-<https://crates.io/crates/rtklib2/versions>), add it with this command.
+Add the library with this command.
 
 ```sh
-cargo add rtklib2@0.1.0
+cargo add rtklib2@0.1.1
 ```
 
-Always give the version in the command. If the version is not listed, the command fails
-with an error and changes nothing. The same rule holds for the three other library
-packages.
+The three other library packages have the same version number. All versions are listed at
+<https://crates.io/crates/rtklib2/versions>.
 
 Without the registry, use a path dependency to a source checkout, or a git dependency on
 the repository. A git dependency in `Cargo.toml` looks like this.
@@ -167,7 +165,7 @@ live input is invalid, the calculation stops with a visible reason. Read
 `UbxSppSession::stopped`, and start a fresh `UbxSppSession` to go on. Ordinary
 positioning errors are separate from this stop.
 
-## Changes for code written against earlier source
+## Changes for code written against source before version 0.1.0
 
 These changes break code that used the old names. There are no compatibility aliases.
 
