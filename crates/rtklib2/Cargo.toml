@@ -10,9 +10,9 @@ readme.workspace = true
 repository.workspace = true
 
 [dependencies]
-rtklib2-core = { path = "../rtklib2-core", version = "0.1.0" }
-rtklib2-formats = { path = "../rtklib2-formats", version = "0.1.0" }
-rtklib2-stream = { path = "../rtklib2-stream", version = "0.1.0" }
+rtklib2-core = { path = "../rtklib2-core", version = "0.1.1" }
+rtklib2-formats = { path = "../rtklib2-formats", version = "0.1.1" }
+rtklib2-stream = { path = "../rtklib2-stream", version = "0.1.1" }
 
 [lints]
 workspace = true

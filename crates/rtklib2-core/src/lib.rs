@@ -60,7 +60,7 @@
 //! [`consts`] defines physical constants. [`Error`] describes failed inputs and solves.
 //! Values retain their source frame and epoch. Caller must supply compatible data.
 //!
-#![doc(html_root_url = "https://docs.rs/rtklib2-core/0.1.0")]
+#![doc(html_root_url = "https://docs.rs/rtklib2-core/0.1.1")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:

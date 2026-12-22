@@ -1,6 +1,6 @@
 # Desktop program rtklib2-gui
 
-This guide is for version 0.1.0. The guide of each release stays on the branch
+This guide is for version 0.1.1. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
