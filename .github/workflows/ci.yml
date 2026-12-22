@@ -57,23 +57,35 @@ jobs:
           - windows-latest
           - windows-11-arm
         toolchain: [stable, "1.89"]
+        # Why: a Linux program can need every symbol version up to the glibc that
+        # it is linked with. The stable Linux jobs build the release archives, so
+        # they run on Ubuntu 22.04 (glibc 2.35), the oldest one that the archives
+        # support. The 1.89 jobs test on newer Ubuntu versions.
+        exclude:
+          - { os: ubuntu-latest, toolchain: stable }
+          - { os: ubuntu-24.04-arm, toolchain: stable }
         include:
           # Android and iOS: a build check only. See the step "Build for Android
           # or iOS". The targets are a list that the step reads word by word.
           - os: ubuntu-latest
-            desktop_target: x86_64-unknown-linux-gnu
-            desktop_ext: tar.gz
             targets: aarch64-linux-android armv7-linux-androideabi
             # Why: the build check of rtklib2-core without std. See the step
             # "Build rtklib2-core for a bare-metal target".
             nostd: thumbv7em-none-eabihf
+          - os: ubuntu-22.04
+            toolchain: stable
+            desktop_target: x86_64-unknown-linux-gnu
+            desktop_ext: tar.gz
+            targets: aarch64-linux-android armv7-linux-androideabi
+            nostd: thumbv7em-none-eabihf
+          - os: ubuntu-22.04-arm
+            toolchain: stable
+            desktop_target: aarch64-unknown-linux-gnu
+            desktop_ext: tar.gz
           - os: macos-latest
             desktop_target: aarch64-apple-darwin
             desktop_ext: tar.gz
             targets: aarch64-apple-ios
-          - os: ubuntu-24.04-arm
-            desktop_target: aarch64-unknown-linux-gnu
-            desktop_ext: tar.gz
           - os: macos-15-intel
             desktop_target: x86_64-apple-darwin
             desktop_ext: tar.gz
@@ -118,6 +130,15 @@ jobs:
       # Why: the lines "host:" and "release:" show the system, the CPU type and the
       # Rust version that this job really used.
       - run: rustc -vV
+      # Why: .github/desktop.py needs Python 3.11 or newer (module tomllib). The
+      # python3 of Ubuntu 22.04 is 3.10. The runner image holds newer versions in
+      # its tool cache.
+      - name: Use Python 3.12 of the runner image
+        if: startsWith(matrix.os, 'ubuntu-22.04')
+        run: |
+          bin=$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.12.*/*/bin | sort -V | tail -n 1)
+          "$bin/python3" -c 'import sys, tomllib; print(sys.version)'
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Check desktop build rules
         if: matrix.toolchain == 'stable'
         run: python3 -B -m unittest discover -s .github -p test_desktop.py -v

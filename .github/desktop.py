@@ -791,7 +791,7 @@ Binding package: wayland-protocols-plasma 0.3.12. All versions: Cargo.lock.
 Inspect, change, rebuild and relink this material. Debugging such changes is allowed.
 
 Use a private source checkout. Keep the downloaded program unchanged.
-Install Git, Rust and the native Linux build libraries used by eframe.
+Install Git, Rust, Python 3.11 or newer (as python3) and the native Linux build libraries used by eframe.
 Then run in a shell:
 
 git clone https://github.com/dark-defence/rtklib2-rust

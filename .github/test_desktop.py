@@ -435,6 +435,7 @@ class LinuxPackagingTests(unittest.TestCase):
             text = desktop.rebuild_text("a" * 40, "1.100.1", target).decode()
             commands = [shlex.split(line) for line in text.splitlines()
                         if line.startswith(("cargo ", "CARGO_TARGET_DIR=")) and " build " in line]
+            self.assertIn("Python 3.11 or newer", text)
             base = ["cargo", "+1.100.1"]
             tail = ["--release", "--target", target, "-p", "rtklib2-gui", "--bin", "rtklib2-gui", "--message-format=json"]
             self.assertEqual(commands, [[*base, "build", "--config", "profile.release.lto=true", "--locked", *tail],
