@@ -52,9 +52,9 @@ jobs:
         os:
           - ubuntu-latest
           - ubuntu-24.04-arm
-          - macos-latest
+          - macos-26
           - macos-15-intel
-          - windows-latest
+          - windows-2025
           - windows-11-arm
         toolchain: [stable, "1.89"]
         # Why: a Linux program can need every symbol version up to the glibc that
@@ -82,14 +82,14 @@ jobs:
             toolchain: stable
             desktop_target: aarch64-unknown-linux-gnu
             desktop_ext: tar.gz
-          - os: macos-latest
+          - os: macos-26
             desktop_target: aarch64-apple-darwin
             desktop_ext: tar.gz
             targets: aarch64-apple-ios
           - os: macos-15-intel
             desktop_target: x86_64-apple-darwin
             desktop_ext: tar.gz
-          - os: windows-latest
+          - os: windows-2025
             desktop_target: x86_64-pc-windows-msvc
             desktop_ext: zip
           - os: windows-11-arm
