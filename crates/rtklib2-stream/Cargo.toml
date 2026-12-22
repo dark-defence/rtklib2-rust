@@ -4,6 +4,7 @@ description = "Serial ports and other streams for a Rust rewrite of RTKLIB."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 license-file.workspace = true
 readme.workspace = true
 repository.workspace = true
@@ -17,7 +18,7 @@ serial2 = "0.2.39"
 proptest.workspace = true
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-rustix = { version = "=1.1.6", default-features = false, features = ["std", "net"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "net"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 serial2 = { version = "0.2.39", features = ["unix"] }

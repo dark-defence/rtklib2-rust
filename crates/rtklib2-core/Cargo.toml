@@ -4,6 +4,7 @@ description = "Time, constants, models and positioning engines of a Rust rewrite
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 license-file.workspace = true
 readme.workspace = true
 repository.workspace = true
