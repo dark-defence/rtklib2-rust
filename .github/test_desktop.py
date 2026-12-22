@@ -149,7 +149,7 @@ class WorkflowTests(unittest.TestCase):
         text = (desktop.ROOT / ".github/workflows/ci.yml").read_text()
         check = text.split("  check:\n", 1)[1].split("\n  audit:\n", 1)[0]
         gate = ("github.repository == 'dark-defence/rtklib2-rust' && "
-                "github.event_name == 'workflow_dispatch' && inputs.desktop_010 == true && "
+                "github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true && "
                 "inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'")
         gates = desktop.re.findall(r"^        if: >-\n((?:          [^\n]+\n)+)", check, desktop.re.M)
         self.assertEqual([" ".join(block.split()) for block in gates], [gate] * 3)
@@ -181,7 +181,7 @@ class WorkflowTests(unittest.TestCase):
 
 class ProgramTests(unittest.TestCase):
     def test_command_specific_help_outputs(self):
-        outputs = [(b"rtklib2 0.1.0\n", "stderr"), (b"rtklib2-gui 0.1.0\n", "stdout"),
+        outputs = [(b"rtklib2 0.1.1\n", "stderr"), (b"rtklib2-gui 0.1.1\n", "stdout"),
                    (b"\n usage: rtklib2 <command> [options]\n", "stderr"),
                    (b"\n Synopsis\n\n rtklib2 convbin [option ...] file\n", "stderr"),
                    (b"\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", "stderr")]
@@ -286,7 +286,7 @@ class ProgramTests(unittest.TestCase):
                        profile=dict(test=False, debug_assertions=False, opt_level="3"),
                        target=dict(kind=["bin"]), executable=f"/build/{target}/release/program",
                        filenames=[f"/build/{target}/release/program"])
-        packages = {"package": dict(name="program", version="0.1.0")}
+        packages = {"package": dict(name="program", version="0.1.1")}
 
         def read(item, finished=True):
             data = desktop.json_bytes(item).decode().replace("\n", "") + "\n"
@@ -295,7 +295,7 @@ class ProgramTests(unittest.TestCase):
 
         selected, compiled, _, _ = read(message)
         self.assertEqual(selected, Path(message["executable"]))
-        self.assertEqual(compiled["program@0.1.0"][0]["role"], "target input")
+        self.assertEqual(compiled["program@0.1.1"][0]["role"], "target input")
         with self.assertRaisesRegex(ValueError, "build result"):
             read(message, False)
         for field, value in [("executable", None), ("executable", "/elsewhere/program"),
@@ -312,7 +312,7 @@ class ProgramTests(unittest.TestCase):
                               [*items, dict(reason="build-finished", success=True)])
             records.append(desktop.build_messages(data, packages, "program", target, folder)[1])
         self.assertEqual(records[0], records[1])
-        self.assertEqual(len(records[0]["program@0.1.0"]), 3)
+        self.assertEqual(len(records[0]["program@0.1.1"]), 3)
 
     def test_native_headers(self):
         # Hand-built file headers from ELF(5), XNU and the Microsoft PE format.
@@ -433,10 +433,10 @@ class LinuxPackagingTests(unittest.TestCase):
                         scratch = root / "scratch"
                         scratch.mkdir()
                         dependency = root / "local-deps/wayland-protocols-plasma"
-                        packages = [dict(id="program", name=program, version="0.1.0", source=None,
+                        packages = [dict(id="program", name=program, version="0.1.1", source=None,
                                          manifest_path=str(root / "Cargo.toml"))]
                         replacement, patch = None, []
-                        tree = f"{program} v0.1.0\n"
+                        tree = f"{program} v0.1.1\n"
                         if replace:
                             packages.append(dict(id="plasma", name="wayland-protocols-plasma", version="0.3.12",
                                                  source=None, manifest_path=str(dependency / "Cargo.toml")))
@@ -518,7 +518,7 @@ class LinuxPackagingTests(unittest.TestCase):
                         if args[:2] == ["git", "clone"]:
                             source.mkdir()
                             (source / "Cargo.lock").write_bytes(lock)
-                        output = b"Cargo.lock" if args[:2] == ["git", "diff"] else b"rtklib2-gui 0.1.0\n"
+                        output = b"Cargo.lock" if args[:2] == ["git", "diff"] else b"rtklib2-gui 0.1.1\n"
                         return desktop.subprocess.CompletedProcess(args, 0, stdout=output)
 
                     options = ["--config", "profile.release.lto=true"]
@@ -575,7 +575,7 @@ class HpndNoticeTests(unittest.TestCase):
                     self.assertEqual([row["interfaces"] for row in report["protocols"]], [["fixture_0"]] if data else [])
 
     def test_missing_or_changed_notice_fails_despite_four_other_matches(self):
-        for fault in ["missing", "changed", "omitted", "extra", "checksum"]:
+        for fault in ["missing", "changed", "omitted", "extra", "checksum", "new file", "new package"]:
             pin, material, catalog, credits = self.inputs("wayland-protocols@0.32.13")
             data = b"fixture_0\0fixture_1\0fixture_2\0fixture_3\0"
             with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.sha256", side_effect=self.notice_hash):
@@ -591,10 +591,17 @@ class HpndNoticeTests(unittest.TestCase):
                 pin["files"].pop()
             elif fault == "extra":
                 pin["files"].append({**pin["files"][-1], "path": "outside-approved.xml"})
+            elif fault == "new file":
+                pin["files"].append({**pin["files"][-1], "path": "outside-approved.xml"})
+                catalog["packages"][pin["package"]] = copy.deepcopy(pin)
             else:
                 pin["checksum"] = "0" * 64
+                if fault == "new package":
+                    catalog["packages"][pin["package"]] = copy.deepcopy(pin)
             error = {"missing": "missing required HPND source notice", "changed": "notice digest",
-                     "omitted": "HPND source identity", "extra": "HPND source identity", "checksum": "HPND source identity"}[fault]
+                     "omitted": "HPND source identity", "extra": "HPND source identity",
+                     "checksum": "HPND source identity", "new file": "HPND source inventory",
+                     "new package": "HPND source identity"}[fault]
             with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.sha256", side_effect=self.notice_hash):
                 with self.assertRaisesRegex(ValueError, error):
                     desktop.dependency_notices({}, pin, material, [], data, catalog, Path(folder),
@@ -624,6 +631,42 @@ class HpndNoticeTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.sha256", side_effect=self.notice_hash):
                 with self.assertRaisesRegex(ValueError, error):
                     desktop.dependency_notices({}, pin, material, [], b"fixture_0\0", catalog, Path(folder), target, program)
+
+
+class KdeNoticeTests(unittest.TestCase):
+    def test_only_the_pinned_file_in_the_linux_gui_passes(self):
+        names = ["org_kde_kwin_blur", "org_kde_kwin_blur_manager"]
+        xml = "".join(f'<interface name="{name}"/>' for name in names)
+        xml = f"<protocol><copyright>LGPL fixture</copyright>{xml}</protocol>".encode()
+        data = b"".join(name.encode() + b"\0" for name in names)
+        terms = b"x" * 25906
+        blur = dict(path="plasma-wayland-protocols/src/protocols/blur.xml", kind="protocol",
+                    license="LGPL-2.1-or-later",
+                    sha256="a8a8aaf9f9284d55960b0ca628469cd7c06646a5d69c5362a03a525f0ea773b7")
+        base = dict(package="wayland-protocols-plasma@0.3.12", checksum="fixture", license="MIT", selected="MIT",
+                    upstream=[], blur_source="fixture origin",
+                    files=[blur, dict(kind="blur-terms", path="terms", bytes=len(terms),
+                                      sha256=desktop.sha256(terms))])
+        linux = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+        def notices(pin, target, program):
+            material = {record["path"]: xml for record in pin["files"]}
+            material["terms"] = terms
+            with tempfile.TemporaryDirectory() as folder:
+                return desktop.dependency_notices({}, pin, material, [], data, {}, Path(folder), target, program)
+
+        for target in linux:
+            payload, _ = notices(base, target, "rtklib2-gui")
+            self.assertEqual(payload["notices/kde-blur.xml"], xml)
+        changed, added = copy.deepcopy(base), copy.deepcopy(base)
+        changed["files"][0]["sha256"] = "0" * 64
+        added["files"].insert(1, {**blur, "path": "more.xml"})
+        for pin, target, program in [(changed, linux[0], "rtklib2-gui"), (added, linux[0], "rtklib2-gui"),
+                                     (base, "aarch64-apple-darwin", "rtklib2-gui"),
+                                     (base, "x86_64-pc-windows-msvc", "rtklib2-gui"),
+                                     (base, linux[0], "rtklib2-cli")]:
+            with self.assertRaisesRegex(ValueError, "unapproved reached protocol"):
+                notices(pin, target, program)
 
 
 class SourceTests(unittest.TestCase):
@@ -853,7 +896,7 @@ class ProtocolDiagnosticTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "source"
             (root / ".github").mkdir(parents=True)
-            (root / "Cargo.toml").write_text('[workspace.package]\nversion="0.1.0"\n')
+            (root / "Cargo.toml").write_text('[workspace.package]\nversion="0.1.1"\n')
             (root / "Cargo.lock").write_text('version=4\npackage=[]\n')
             (root / ".github/notices.json").write_bytes(desktop.json_bytes(dict(schema=1, upstream={}, **catalog)))
             args = desktop.argparse.Namespace(ci=False, head="a" * 40, target="x86_64-unknown-linux-gnu",
