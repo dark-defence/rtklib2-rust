@@ -159,7 +159,11 @@ fn connection(
         let sender = scope.spawn(move || send_blocks(accept(&listener)?, seed, deadline));
         // The client is dropped before the join, so a failed reader stops the sender.
         let read = open(address).and_then(|mut client| receive(&mut *client, deadline));
-        let sent = sender.join().map_err(|_| "sender panicked".to_owned());
+        // The socket is closed here, after the last read.
+        let sent = sender
+            .join()
+            .map_err(|_| "sender panicked".to_owned())
+            .map(|result| result.map(drop));
         let empty = read.map_err(|error| format!("{error}; sender: {sent:?}"))?;
         sent?.map_err(|error| format!("sender: {error}"))?;
         Ok(empty)
