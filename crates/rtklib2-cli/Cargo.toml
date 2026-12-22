@@ -8,6 +8,7 @@ license.workspace = true
 license-file.workspace = true
 readme.workspace = true
 repository.workspace = true
+documentation = "https://github.com/dark-defence/rtklib2-rust/tree/main/guide"
 
 [[bin]]
 name = "rtklib2"

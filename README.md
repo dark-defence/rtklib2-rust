@@ -1,8 +1,8 @@
 # rtklib2-rust
 
-An open-source Rust library for standard and precise GNSS positioning. It is a
-rewrite of RTKLIB in Rust. The aim is a library that GNSS engineers can use in their
-own projects with little effort.
+An open-source Rust library for standard and precise GNSS positioning. It is a rewrite
+of RTKLIB in Rust. The aim is a library that GNSS engineers can use in their own
+projects with little effort. See the [API docs][docs] and [user guide][guide-library].
 
 ## Status
 
@@ -180,6 +180,10 @@ Code written against earlier source needs changes: the method `first_pseudorange
 `SatObs` is removed, coordinate fields use new types, and `CalendarFields` is checked.
 See the [library guide][guide-library].
 
+API docs on docs.rs, latest published version: [`rtklib2`][docs],
+[`rtklib2-core`][docs-core], [`rtklib2-formats`][docs-formats] and
+[`rtklib2-stream`][docs-stream].
+
 User guide:
 
 - [Use the library][guide-library]
@@ -189,6 +193,10 @@ User guide:
 - [Limits and differences from RTKLIB-EX][guide-differences]
 - [Defects of the C code that rtklib2 fixes][guide-fixed-c-defects]
 
+[docs]: https://docs.rs/rtklib2
+[docs-core]: https://docs.rs/rtklib2-core
+[docs-formats]: https://docs.rs/rtklib2-formats
+[docs-stream]: https://docs.rs/rtklib2-stream
 [guide-library]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/library.md
 [guide-convbin]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/convbin.md
 [guide-str2str]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/str2str.md
