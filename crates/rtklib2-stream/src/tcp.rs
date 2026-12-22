@@ -90,7 +90,8 @@ const WAITING_MESSAGE: &str = "waiting...";
 /// client with no message).
 const DISCONNECTED_TEXT: &str = "disconnected";
 
-/// Smallest read or write timeout of a socket. A std socket refuses a zero timeout.
+/// Smallest read or write timeout of a socket. A std socket refuses a zero timeout. It
+/// is also the smallest wait of `NtripClient::read`.
 pub(crate) const MIN_READ_TIMEOUT: Duration = Duration::from_millis(1);
 
 /// Most bytes that one socket write gets: the default buffer of the stream server of

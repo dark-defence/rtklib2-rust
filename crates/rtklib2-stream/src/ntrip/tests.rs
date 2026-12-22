@@ -1,7 +1,7 @@
 use super::*;
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 
 fn path(host: &str, mountpoint: &str) -> NtripPath {
     NtripPath {
@@ -402,4 +402,79 @@ fn table_read_stops_at_the_limit_and_reads_no_more() {
         let expected_unread: &[u8] = if over_limit { b"x" } else { b"" };
         assert_eq!(unread.unwrap(), expected_unread);
     }
+}
+
+/// A client of a caster on loopback. The caster sends `answer` at once, `later` after
+/// its pause, and keeps the connection until the sender is dropped.
+fn loopback_client(
+    answer: &'static [u8],
+    later: Option<(Duration, &'static [u8])>,
+    read_timeout: Duration,
+) -> (NtripClient, std::sync::mpsc::Sender<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut settings = NtripSettings::new("127.0.0.1", "MOUNT");
+    settings.port = listener.local_addr().unwrap().port();
+    settings.read_timeout = read_timeout;
+    let (keep, end) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut byte = [0];
+        while !request.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        stream.write_all(answer).unwrap();
+        if let Some((pause, bytes)) = later {
+            std::thread::sleep(pause);
+            stream.write_all(bytes).unwrap();
+        }
+        let _ = end.recv_timeout(LONG_WAIT);
+    });
+    let client = NtripClient::connect(&settings, LONG_WAIT).unwrap();
+    (client, keep)
+}
+
+/// A wait that a test never has to reach.
+const LONG_WAIT: Duration = Duration::from_secs(10);
+
+// Rule of the `receive_now` doc: the connection that the handshake gives has no receive
+// timeout, also when stream bytes came with the answer.
+#[test]
+fn ntrip_client_socket_has_no_read_timeout() {
+    for answer in [&b"ICY 200 OK\r\n"[..], b"ICY 200 OK\r\ndata"] {
+        let (client, _keep) = loopback_client(answer, None, ms(50));
+        assert_eq!(client.stream.read_timeout().unwrap(), None);
+    }
+}
+
+// Rule of the `read` doc: a silent open connection gives `Ok(0)` after the read
+// timeout; data and a close that come during a long wait end the call at once.
+#[test]
+fn ntrip_client_read_waits_the_read_timeout_in_total() {
+    let wait = ms(100);
+    let (mut client, _keep) = loopback_client(b"ICY 200 OK\r\n", None, wait);
+    let start = Instant::now();
+    assert_eq!(client.read(&mut [0; 8]).unwrap(), 0);
+    assert!(start.elapsed() >= wait);
+
+    let later = Some((ms(100), &b"late"[..]));
+    let (mut client, keep) = loopback_client(b"ICY 200 OK\r\n", later, LONG_WAIT);
+    let start = Instant::now();
+    let mut buffer = [0; 8];
+    let count = client.read(&mut buffer).unwrap();
+    assert!(count > 0 && b"late".starts_with(&buffer[..count]));
+    assert!(start.elapsed() < LONG_WAIT / 2, "{:?}", start.elapsed());
+    let mut seen = count;
+    while seen < 4 {
+        seen += client.read(&mut buffer).unwrap();
+    }
+    drop(keep);
+    let start = Instant::now();
+    let (kind, text) = io_error_of(client.read(&mut buffer));
+    assert_eq!(
+        (kind, text.as_str()),
+        (ErrorKind::UnexpectedEof, DISCONNECTED)
+    );
+    assert!(start.elapsed() < LONG_WAIT / 2, "{:?}", start.elapsed());
 }
