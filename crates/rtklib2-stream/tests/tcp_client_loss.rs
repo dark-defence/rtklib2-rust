@@ -1,12 +1,14 @@
 //! Loss test of the client readers on loopback. Each connection gets numbered small
-//! blocks with uneven gaps. The reader must get every byte once and in order. A gap
-//! near the read wait of the client lets data come in the moment when that wait ends.
+//! blocks with uneven gaps, and busy threads run beside. The reader must get every
+//! byte once and in order. A gap near the read wait of the client lets data come in
+//! the moment when that wait ends.
 //!
 //! Expected values: TCP gives the bytes of a connection in order and without loss
 //! (RFC 9293); the numbered blocks are made up. No test talks to another host.
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState};
@@ -17,6 +19,8 @@ mod loopback;
 
 use loopback::accept_before;
 
+/// Connections of one reader at the same time.
+const CONNECTIONS: u64 = 24;
 /// Blocks of one connection.
 const BLOCKS: usize = 1500;
 /// Bytes of one block: four 4-byte numbers.
@@ -143,11 +147,57 @@ fn connection(
     })
 }
 
+/// Runs `CONNECTIONS` connections at once beside busy threads and fails with the text
+/// of every bad connection.
+fn run(
+    name: &str,
+    open: &(dyn Fn(SocketAddr) -> Result<Box<dyn Reader>, String> + Sync),
+    accept: fn(&TcpListener) -> std::io::Result<TcpStream>,
+) {
+    let start = Instant::now();
+    let deadline = start + TEST_LIMIT;
+    let stop = AtomicBool::new(false);
+    // Half of the cores each: the two tests of this file run at the same time.
+    let busy = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
+    let results: Vec<_> = std::thread::scope(|scope| {
+        for _ in 0..busy {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
+                    std::hint::spin_loop();
+                }
+            });
+        }
+        let threads: Vec<_> = (0..CONNECTIONS)
+            .map(|id| scope.spawn(move || connection(id, deadline, open, accept)))
+            .collect();
+        let results = threads.into_iter().map(|thread| thread.join()).collect();
+        stop.store(true, Ordering::Relaxed);
+        results
+    });
+    let mut empty = 0;
+    let mut failures = Vec::new();
+    for (id, result) in results.into_iter().enumerate() {
+        match result.unwrap_or_else(|_| Err("thread panicked".to_owned())) {
+            Ok(count) => empty += count,
+            Err(error) => failures.push(format!("connection {id}: {error}")),
+        }
+    }
+    // Written past the capture of the test runner: the count of ended read waits tells
+    // whether a run on a system reached the case at all.
+    let _ = writeln!(
+        std::io::stderr(),
+        "{name}: {CONNECTIONS} connections of {TOTAL} bytes, {empty} empty reads, \
+         {:.1} s, {} failed",
+        start.elapsed().as_secs_f64(),
+        failures.len()
+    );
+    assert!(failures.is_empty(), "{name}:\n{}", failures.join("\n"));
+}
+
 #[test]
 fn tcp_client_stream_gets_every_byte_once_and_in_order() {
-    let result = connection(
-        0,
-        Instant::now() + TEST_LIMIT,
+    run(
+        "TcpClientStream",
         &|address| {
             let options = StreamOptions::default();
             let client = TcpClientStream::new("127.0.0.1", address.port(), &options)
@@ -156,5 +206,4 @@ fn tcp_client_stream_gets_every_byte_once_and_in_order() {
         },
         |listener| Ok(accept_before(listener)),
     );
-    result.unwrap();
 }
