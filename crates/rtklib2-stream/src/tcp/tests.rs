@@ -456,6 +456,17 @@ impl NoWait for FakeSocket {
     }
 }
 
+/// Each receive gives the next result of `script`, else `WouldBlock`, and checks that
+/// the socket is in no-wait mode.
+impl Read for FakeSocket {
+    fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+        assert_eq!(self.modes.last(), Some(&true), "receive in no-wait mode");
+        self.script
+            .pop_front()
+            .unwrap_or_else(|| Err(ErrorKind::WouldBlock.into()))
+    }
+}
+
 fn kind_of<T: std::fmt::Debug>(result: Result<T, Error>) -> ErrorKind {
     match result {
         Err(Error::Io(error)) => error.kind(),
@@ -657,6 +668,23 @@ fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
 // One write of `send_nowait`. Known difference KD-TC10 of the module documentation
 // of `crate::tcp`: rtklib2 tries an interrupted write again; RTKLIB-EX returns the
 // error (source, read). The other cases are those of RTKLIB-EX.
+// Rule of the `receive_now` doc: each receive runs in no-wait mode, and the socket
+// waits again after data, no data, an end of stream and an error.
+#[test]
+fn receive_now_restores_the_waiting_mode_after_every_result() {
+    let run = |result: std::io::Result<usize>| {
+        let mut socket = FakeSocket::new(vec![result], Duration::ZERO);
+        let result = receive_now(&mut socket, &mut [0; 8], Read::read);
+        assert_eq!(socket.modes, [true, false]);
+        result
+    };
+    assert_eq!(run(Ok(3)).expect("data"), 3);
+    assert_eq!(run(Err(ErrorKind::WouldBlock.into())).expect("none"), 0);
+    assert_eq!(kind_of(run(Ok(0))), ErrorKind::UnexpectedEof);
+    let reset = run(Err(ErrorKind::ConnectionReset.into()));
+    assert_eq!(kind_of(reset), ErrorKind::ConnectionReset);
+}
+
 #[test]
 fn send_nowait_maps_one_write() {
     let run = |script: Vec<std::io::Result<usize>>| {

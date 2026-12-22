@@ -235,6 +235,27 @@ impl NoWait for TcpStream {
     }
 }
 
+/// One receive without wait, mapped by `map_read_result`. The socket waits again
+/// after the call, also after an end of stream or an error; a failed receive is told
+/// before a failed change of the mode.
+///
+/// It is the one receive of a connected client. A timed receive is not used there:
+/// Windows says of it "If a blocking receive call times out, the connection is in an
+/// indeterminate state and should be closed", and a client keeps its connection
+/// (<https://learn.microsoft.com/en-us/windows/win32/winsock/sol-socket-socket-options>).
+pub(crate) fn receive_now<S: NoWait>(
+    socket: &mut S,
+    buffer: &mut [u8],
+    receive: impl FnOnce(&mut S, &mut [u8]) -> std::io::Result<usize>,
+) -> Result<usize, Error> {
+    socket.set_no_wait(true)?;
+    let read = receive(socket, buffer);
+    let restored = socket.set_no_wait(false);
+    let count = map_read_result(buffer.len(), read, DISCONNECTED_TEXT)?;
+    restored?;
+    Ok(count)
+}
+
 /// One write without wait. Gives `None` when the socket has no room (`WouldBlock`),
 /// else the bytes that the socket took, maybe 0. `Interrupted`: write again. The
 /// caller sets the no-wait mode.
@@ -871,18 +892,13 @@ impl TcpClientStream {
         let Some(socket) = self.socket.as_mut() else {
             return 0;
         };
-        let result = (|| -> Result<usize, Error> {
-            socket.set_nonblocking(true)?;
-            let read = if peek {
+        let result = receive_now(socket, buffer, |socket, buffer| {
+            if peek {
                 socket.peek(buffer)
             } else {
                 socket.read(buffer)
-            };
-            let restored = socket.set_nonblocking(false);
-            let count = map_read_result(buffer.len(), read, DISCONNECTED_TEXT)?;
-            restored?;
-            Ok(count)
-        })();
+            }
+        });
         match result {
             Ok(count) => {
                 if !peek {
