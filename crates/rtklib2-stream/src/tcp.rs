@@ -256,6 +256,26 @@ pub(crate) fn receive_now<S: NoWait>(
     Ok(count)
 }
 
+/// Receives with a wait of at most `wait`: [`receive_now`] at once, then after each
+/// sleep of at most the poll time (10 ms, the cycle of `str2str` of RTKLIB-EX), so
+/// data, an end of stream and an error are seen at most that late. No data by the end
+/// of `wait` gives `Ok(0)`; an empty `buffer` does not wait.
+pub(crate) fn receive_within<S: NoWait + Read>(
+    socket: &mut S,
+    buffer: &mut [u8],
+    wait: Duration,
+) -> Result<usize, Error> {
+    let start = Instant::now();
+    loop {
+        let count = receive_now(socket, buffer, Read::read)?;
+        let left = wait.saturating_sub(start.elapsed());
+        if count > 0 || buffer.is_empty() || left.is_zero() {
+            return Ok(count);
+        }
+        thread::sleep(left.min(POLL_TIME));
+    }
+}
+
 /// One write without wait. Gives `None` when the socket has no room (`WouldBlock`),
 /// else the bytes that the socket took, maybe 0. `Interrupted`: write again. The
 /// caller sets the no-wait mode.
@@ -859,13 +879,11 @@ impl TcpClientStream {
         };
         let connected = deadline_after(self.connect_timeout)
             .and_then(|deadline| connect_first(&addresses, deadline))
-            .and_then(|socket| {
+            .inspect(|socket| {
                 // Known difference KD-TC1 of the module documentation: a failed
                 // `TCP_NODELAY` gives no message here; RTKLIB-EX writes one and keeps
                 // the socket.
-                let _ = set_socket_options(&socket);
-                socket.set_read_timeout(Some(POLL_TIME))?;
-                Ok(socket)
+                let _ = set_socket_options(socket);
             });
         match connected {
             Ok(socket) => {
@@ -940,7 +958,8 @@ impl ByteStream for TcpClientStream {
     /// closed) gives `Ok(0)` and the message `disconnected`; a read error gives
     /// `Ok(0)` and `recv error (<error text>)`. Both set the state `Waiting`, and the
     /// stream connects again after the reconnect interval. Not connected: waits the
-    /// poll time (10 ms), gives `Ok(0)`.
+    /// poll time (10 ms), gives `Ok(0)`. Connected with no data: the call gives `Ok(0)`
+    /// after the poll time; it sleeps between receives without wait.
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         if !self.ready() {
             thread::sleep(POLL_TIME);
@@ -949,8 +968,7 @@ impl ByteStream for TcpClientStream {
         let Some(socket) = self.socket.as_mut() else {
             return Ok(0);
         };
-        let result = std::io::Read::read(socket, buffer);
-        match map_read_result(buffer.len(), result, DISCONNECTED_TEXT) {
+        match receive_within(socket, buffer, POLL_TIME) {
             Ok(count) => {
                 self.reconnect.moved(count, Instant::now());
                 self.activity.moved(count);

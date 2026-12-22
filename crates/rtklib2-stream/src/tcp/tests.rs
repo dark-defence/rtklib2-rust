@@ -685,6 +685,31 @@ fn receive_now_restores_the_waiting_mode_after_every_result() {
     assert_eq!(kind_of(reset), ErrorKind::ConnectionReset);
 }
 
+// Rule of the `receive_within` doc: the wait is one total; data and an error that
+// come during it end the call at the next try.
+#[test]
+fn receive_within_ends_at_data_at_an_error_or_after_the_wait() {
+    let run = |script: Vec<std::io::Result<usize>>, wait: Duration| {
+        let mut socket = FakeSocket::new(script, Duration::ZERO);
+        let start = Instant::now();
+        let result = receive_within(&mut socket, &mut [0; 8], wait);
+        assert!(socket.modes.chunks(2).all(|pair| pair == [true, false]));
+        (result, start.elapsed())
+    };
+    let none = || Err(ErrorKind::WouldBlock.into());
+    let (result, elapsed) = run(vec![none(), Ok(3)], WAIT_LIMIT);
+    assert_eq!(result.expect("data"), 3);
+    assert!(elapsed < WAIT_LIMIT / 2, "{elapsed:?}");
+    let reset = Err(ErrorKind::ConnectionReset.into());
+    let (result, elapsed) = run(vec![none(), reset], WAIT_LIMIT);
+    assert_eq!(kind_of(result), ErrorKind::ConnectionReset);
+    assert!(elapsed < WAIT_LIMIT / 2, "{elapsed:?}");
+    let wait = 3 * POLL_TIME;
+    let (result, elapsed) = run(Vec::new(), wait);
+    assert_eq!(result.expect("no data"), 0);
+    assert!(elapsed >= wait, "{elapsed:?}");
+}
+
 #[test]
 fn send_nowait_maps_one_write() {
     let run = |script: Vec<std::io::Result<usize>>| {
@@ -759,24 +784,11 @@ fn send_block_gives_the_write_error_before_the_restore_error() {
     assert_eq!(kind_of(result), ErrorKind::PermissionDenied);
 }
 
-/// Longest timer tick of the `HZ` choices of `kernel/Kconfig.hz` (100, 250, 300 and
-/// 1000, lines 20-56 of Linux 6.12): 10 ms at `HZ` 100. x86 and arm64 kernels take
-/// `HZ` from that file, so the bound holds on the Linux systems that run these
-/// tests. Linux keeps a socket timeout in whole ticks, rounded up
-/// (`sock_set_timeout`, `net/core/sock.c` lines 453-454), and reads it back as that
-/// number of ticks (`sock_get_timeout`, lines 370-371): 10 ms reads back as 12 ms at
-/// `HZ` 250 and as 13.333 ms at `HZ` 300. Every kernel with at least 50 ticks per
-/// second reads back at most 20 ms. A slower tick fails this test, for example `HZ`
-/// 24 or 48 (`arch/mips/Kconfig`) or 32 (`arch/alpha/Kconfig`). macOS and Windows
-/// give back the asked 10 ms (seen in CI).
-const LONGEST_KERNEL_TICK: Duration = Duration::from_millis(10);
-
-// The client socket has TCP_NODELAY, as RTKLIB-EX sets it (source, read), and the
-// poll time as its read timeout, which the kernel may round up by up to one tick.
-// Connecting to a listener that never accepts is enough: the connection waits in
-// its queue.
+// The client socket has TCP_NODELAY, as RTKLIB-EX sets it (source, read), and no
+// receive timeout (rule of the `receive_now` doc). Connecting to a listener that never
+// accepts is enough: the connection waits in its queue.
 #[test]
-fn client_socket_has_nodelay_and_the_poll_read_timeout() {
+fn client_socket_has_nodelay_and_no_read_timeout() {
     with_limit(|| {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("address").port();
@@ -785,13 +797,23 @@ fn client_socket_has_nodelay_and_the_poll_read_timeout() {
         assert!(client.ready());
         let socket = client.socket.as_ref().expect("socket");
         assert!(socket.nodelay().expect("nodelay"));
-        let timeout = socket
-            .read_timeout()
-            .expect("timeout")
-            .expect("a read timeout");
-        assert!(
-            (POLL_TIME..=POLL_TIME + LONGEST_KERNEL_TICK).contains(&timeout),
-            "{timeout:?}"
-        );
+        assert_eq!(socket.read_timeout().expect("timeout"), None);
+    });
+}
+
+// Rule of the `read` doc: a silent open connection gives `Ok(0)` after the poll time.
+#[test]
+fn client_read_of_a_silent_connection_waits_the_poll_time() {
+    with_limit(|| {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let mut client =
+            TcpClientStream::new("127.0.0.1", port, &StreamOptions::default()).expect("new");
+        assert!(client.ready());
+        let _peer = listener.accept().expect("accept");
+        let start = Instant::now();
+        assert_eq!(client.read(&mut [0; 8]).expect("read"), 0);
+        assert!(start.elapsed() >= POLL_TIME);
+        assert!(client.is_connected());
     });
 }
