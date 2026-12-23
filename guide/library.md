@@ -152,12 +152,39 @@ command files (`rtklib2::stream::command`).
 
 Solution files:
 
-- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`.
+- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`: latitude and longitude
+  in degrees or degrees-minutes-seconds, XYZ, or east, north and up from a base station;
+  GPST, UTC or JST; week or date and time; 0 to 20 decimals; any separator; the header on
+  or off.
 - Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
   and height, XYZ, or east, north and up from a base station, with velocity columns, in
   GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
   hours is taken as GPS time, as RTKLIB-EX does, and only made-up lines check this form.
   NMEA sentences and solution status lines give an error.
+
+`PosWriter::new` gives the default form of `rnx2rtkp`. `PosWriter::with_options` takes
+`PosOptions` for the others. A baseline needs the base station; an error tells when it is
+missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line
+end can give a file that no reader can read back.
+
+This program writes an XYZ file and a file of east, north and up from a base station.
+
+```rust
+use rtklib2::coord::EcefPosition;
+use rtklib2::pos::{PosForm, PosOptions, PosWriter};
+
+fn main() -> Result<(), rtklib2::FormatsError> {
+    let base = EcefPosition::from_raw([-3_978_242.4, 3_382_841.2, 3_649_902.8]);
+    for form in [PosForm::Ecef, PosForm::Baseline] {
+        let mut options = PosOptions::default();
+        options.form = form;
+        options.base = Some(base);
+        let writer = PosWriter::with_options(Vec::new(), None, &options)?;
+        print!("{}", String::from_utf8_lossy(&writer.into_inner()));
+    }
+    Ok(())
+}
+```
 
 This program prints the status and the position of each record.
 

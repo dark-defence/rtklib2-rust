@@ -75,8 +75,9 @@
 //!   frequencies. Options: the ionosphere (off, estimated, or the ionosphere-free
 //!   combination), the troposphere (model, estimated, with gradients), the slip checks,
 //!   a known baseline length and the time interpolation of the base.
-//! - Write the positions as a `.pos` file in the format of RTKLIB, without the velocity
-//!   columns ([`pos::PosWriter`]).
+//! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
+//!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
+//!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],

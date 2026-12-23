@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Solution and text formats (11); RINEX
+Navigation data (18); Positioning (3); RTK (9); Solution and text formats (12); RINEX
 (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (58); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -37,7 +37,8 @@ version agrees on those targets.
 - The single point solution uses the broadcast ionosphere and ephemeris and the
   Saastamoinen troposphere, with no other choice. It has no code bias files, and its
   Doppler error option is fixed at its default value.
-- The position writer has no velocity columns.
+- The position writer has no velocity columns, no limit of the standard deviation, no
+  NMEA sentences and no heights above the geoid.
 - No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
   rover epoch with a base epoch and calls the engines (see the
   [library guide](library.md)).
@@ -777,6 +778,17 @@ Each row below is complete on its own, with the C place at the reference commit.
   as the file has them.
 - Effect: Values can differ from C in their last bits, and large numbers are not cut.
   Read from the C source; the C reader was not run.
+
+### KD-PS15
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outsols`, line 1745.
+- C does: In the form east, north, up with no base station C writes the header and no
+  solution line, with no message.
+- rtklib2 does: `PosWriter::with_options` gives an error and writes nothing.
+- Effect: A run of `rnx2rtkp` in single mode with the option `-a` writes a file that
+  holds only a header. A stored run of the tests shows it.
 
 ## RINEX
 

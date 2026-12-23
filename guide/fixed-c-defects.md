@@ -30,7 +30,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (16);
-Solution and text formats (12); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
+Solution and text formats (14); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -525,6 +525,32 @@ and stream server (9); NTRIP (5); Programs (6).
   does not say which heights it has: rtklib2 and C both take them as ellipsoidal heights.
   Read from the C source; the C reader was not run. An option of `rnx2rtkp` writes such a
   file. No published file of this form was seen.
+
+### KD-PS13
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outsols`, lines 1757-1761.
+- C does: C moves a time of week to the next week only when it is less than half a print
+  step before the week end. A time exactly half a step before it prints `604800` with the
+  old week.
+- rtklib2 does: Prints 0 of the next week.
+- Effect: Only with 0 decimals and a time that is exactly half a second before the week
+  end. Read from the C source, not measured. Not seen in real data.
+
+### KD-PS14
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outsols`, lines 1732 and 1761.
+- C does: C writes at most 16 characters of the field separator between the week and the
+  time of week, into a text buffer of 40 bytes. With 20 decimals and a separator of 9 or
+  more characters it writes past the end of the buffer.
+- rtklib2 does: Writes the whole separator.
+- Effect: A separator of more than 16 characters. A stored run of the tests shows the
+  cut. The C reader looks for the whole separator, so it takes the next field as time of
+  week; this and the write past the buffer are read from the C source. Not seen in real
+  data.
 
 ## RINEX
 
