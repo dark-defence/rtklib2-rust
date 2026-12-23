@@ -158,6 +158,7 @@ pub(crate) fn statistics(points: &[[f64; 3]]) -> Option<Statistics> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::consts::RE_WGS84;
 
     fn geo(lat_deg: f64, lon_deg: f64, height_m: f64) -> GeoPoint {
         GeoPoint {
@@ -273,16 +274,15 @@ mod tests {
         );
     }
 
-    /// The semi-major axis of WGS84 in m: the point at latitude 0 and longitude 0 at
-    /// height 0 has this ECEF x. East is y there, north is z, up is x.
-    const EQUATOR_X: f64 = 6_378_137.0;
-
+    // The point at latitude 0 and longitude 0 at height 0 has ECEF x = `RE_WGS84`. East is
+    // y there, north is z, up is x.
+    //
     // Distances sorted: 1, 1, 2, 2, ... 20, 20. The number ceil(0.95 * 40) = 38 is 19.
     #[test]
     fn the_95_percent_distance_takes_the_rank_without_interpolation() {
         let points: Vec<[f64; 3]> = (1..=20)
             .flat_map(|k| [f64::from(k), -f64::from(k)])
-            .map(|y| [EQUATOR_X, y, 0.0])
+            .map(|y| [RE_WGS84, y, 0.0])
             .collect();
         let got = horizontal_95(&points).unwrap();
         assert!((got - 19.0).abs() < 1e-9, "{got}");
@@ -291,7 +291,7 @@ mod tests {
     // Two points 2 m apart east, and 10 m apart in height: only the 1 m east counts.
     #[test]
     fn the_95_percent_distance_is_horizontal_and_needs_two_points() {
-        let pair = [[EQUATOR_X - 5.0, -1.0, 0.0], [EQUATOR_X + 5.0, 1.0, 0.0]];
+        let pair = [[RE_WGS84 - 5.0, -1.0, 0.0], [RE_WGS84 + 5.0, 1.0, 0.0]];
         let got = horizontal_95(&pair).unwrap();
         assert!((got - 1.0).abs() < 1e-9, "{got}");
         assert_eq!(horizontal_95(&pair[..1]), None);

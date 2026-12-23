@@ -239,16 +239,13 @@ fn row(ui: &mut egui::Ui, origin: TrackOrigin, texts: &RowTexts) {
 mod tests {
     use super::*;
     use crate::track::TrackPoint;
+    use rtklib2_core::consts::RE_WGS84;
     use rtklib2_core::time::Time;
-
-    /// The semi-major axis of WGS84 in m: a point with this ECEF x lies at latitude 0 and
-    /// longitude 0, and its y is its distance to the east.
-    const EQUATOR_X: f64 = 6_378_137.0;
 
     fn push(store: &mut TrackStore, y: f64, kind: SolutionKind, time: Option<Time>) {
         let point = TrackPoint {
             time,
-            ecef: [EQUATOR_X, y, 0.0],
+            ecef: [RE_WGS84, y, 0.0],
             kind,
         };
         store.push(TrackOrigin::Receiver, point);
