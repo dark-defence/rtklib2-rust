@@ -1952,6 +1952,9 @@ fn a_move_of_the_user_ends_the_follow() {
     let mut app = following_map();
     drag_map(&mut app, egui::vec2(80.0, 0.0));
     assert!(!app.map.follows(), "drag");
+    let mut app = following_map();
+    key(&mut app, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+    assert!(!app.map.follows(), "arrow");
     for label in ["Show all", "Whole Earth", "Back", "Follow"] {
         let mut app = following_map();
         press(&mut app, label);
