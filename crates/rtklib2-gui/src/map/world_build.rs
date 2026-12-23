@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::world::{MAGIC, UNITS_PER_DEGREE, checksum};
+use super::world::{EAST, MAGIC, NORTH, UNITS_PER_DEGREE, checksum};
 
 /// A place in units of the file, `(longitude, latitude)`.
 pub(super) type P = (i64, i64);
@@ -22,10 +22,6 @@ pub(super) type Blocks = BTreeMap<(i64, i64), Vec<[P; 3]>>;
 /// The side of a cell and of a block in units: 2.5 and 10 degrees.
 const CELL: i64 = 25_000;
 const CELLS_PER_BLOCK: i64 = 4;
-
-/// Longitude 180 and latitude 90 degrees in units.
-pub(super) const EAST: i64 = 1_800_000;
-pub(super) const NORTH: i64 = 900_000;
 
 /// A source place this near to longitude 180, or to a pole, goes one unit outside. The
 /// source ends at latitude -89.99893.
