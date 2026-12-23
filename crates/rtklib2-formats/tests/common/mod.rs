@@ -2042,13 +2042,15 @@ pub const RTK_OPTION_RUNS: [&str; 5] = [
 
 /// The names of the runs with integer ambiguities that the engine can run, of
 /// `testdata/reference/commands.txt`, section 38.
-pub const RTK_FIX_RUNS: [&str; 6] = [
+pub const RTK_FIX_RUNS: [&str; 8] = [
     "gps_ar_cont",
     "gps_ar_iono",
     "multi_ar_cont",
     "multi_ar_part",
     "gps_ar_inst",
     "multi_ar_inst",
+    "gps_ar_start",
+    "gps_ar_gap",
 ];
 
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
@@ -2144,6 +2146,10 @@ pub struct FixTraceEpoch {
     pub restored: Vec<u8>,
     /// Satellite and frequency index of the lines `3 remove sat`.
     pub delayed: Vec<(u8, usize)>,
+    /// The line `3 Fix and hold complete`: the static start ends.
+    pub switched: bool,
+    /// The line `3 No data for > 5 min`: back to the static start.
+    pub returned: bool,
 }
 
 fn parse_verdict(passed: bool, text: &str) -> FixTraceVerdict {
@@ -2211,6 +2217,10 @@ pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
             epoch.messages.push(message.to_string());
         } else if line.starts_with("3 udbias : obs outage counter overflow") {
             epoch.outages += 1;
+        } else if line.starts_with("3 Fix and hold complete") {
+            epoch.switched = true;
+        } else if line.starts_with("3 No data for > 5 min") {
+            epoch.returned = true;
         } else {
             let known = [
                 "3 posvar=",

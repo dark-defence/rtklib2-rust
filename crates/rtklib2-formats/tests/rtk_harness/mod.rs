@@ -89,6 +89,18 @@ pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     }
 }
 
+/// The time step of the run `run` (s), the option `-ti` of its command: `gps_ar_gap` takes
+/// one epoch in 330 s. Source: `commands.txt`, section 38 (b).
+pub fn run_time_step(run: &str) -> Option<f64> {
+    (run == "gps_ar_gap").then_some(330.0)
+}
+
+/// The epochs that C takes with the option `-ti step`: those whose time of the GPS week is
+/// within 0.025 s of a multiple of `step`.
+pub fn take_time_step(epochs: &mut Vec<ObsEpoch>, step: f64) {
+    epochs.retain(|epoch| (epoch.time.to_gps_week().1 + DTTOL) % step <= 2.0 * DTTOL);
+}
+
 /// The systems of the bit mask `pos1-navsys`, in the order of the bits (see `NAVSYS_BITS`).
 pub fn navsys_systems(mask: u32) -> Vec<System> {
     NAVSYS_BITS
@@ -192,7 +204,8 @@ impl RtkRun {
 /// Reads a run of `RTK_RUNS` or `RTK_OPTION_RUNS`: the option file, the files of
 /// [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
 /// `ant2-postype=xyz`. The pairs use the time interpolation rule when `misc-timeinterp` is
-/// `on`.
+/// `on`. A run with a time step ([`run_time_step`]) keeps only the epochs of that step, of
+/// both receivers.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(
@@ -216,12 +229,16 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         .parse()
         .unwrap_or_else(|_| panic!("pos1-navsys of {run} is not a number"));
     let [rover_path, base_path, nav_path] = rtk_run_inputs(run);
-    let rover = read_obs_file(testdata(rover_path))
+    let mut rover = read_obs_file(testdata(rover_path))
         .unwrap_or_else(|error| panic!("rover file of {run}: {error}"))
         .epochs;
-    let base = read_obs_file(testdata(base_path))
+    let mut base = read_obs_file(testdata(base_path))
         .unwrap_or_else(|error| panic!("base file of {run}: {error}"))
         .epochs;
+    if let Some(step) = run_time_step(run) {
+        take_time_step(&mut rover, step);
+        take_time_step(&mut base, step);
+    }
     let nav = read_nav_file(testdata(nav_path))
         .unwrap_or_else(|error| panic!("navigation file of {run}: {error}"));
     let interpolate = conf_value(&conf, "misc-timeinterp").trim() == "on";
@@ -482,6 +499,31 @@ pub fn assert_status_views(
             c.acceleration, [0.0; 3],
             "{context}epoch {index}: acceleration"
         ); // C prints the constant 0.0
+    }
+    // the columns of `$VELACC` with the fixed values: those of `fixed_states()`, 0 before the
+    // first fix and without dynamics
+    let geodetic = ecef_to_geodetic(&solution.position);
+    let fixed_states = rtk.fixed_states();
+    let blocks = [
+        (
+            "$VELACC fixed velocity",
+            fixed_states.as_ref().and_then(|states| states.velocity),
+            c.fixed_velocity,
+            STAT_VELOCITY_BOUND,
+        ),
+        (
+            "$VELACC fixed acceleration",
+            fixed_states.as_ref().and_then(|states| states.acceleration),
+            c.fixed_acceleration,
+            STAT_ACCELERATION_BOUND,
+        ),
+    ];
+    for (field, ecef, wanted, bound) in blocks {
+        let ecef = EcefVector::from_raw(ecef.unwrap_or([0.0; 3]));
+        let enu = ecef_to_enu(&geodetic, &ecef).into_array();
+        for (value, wanted) in enu.iter().zip(&wanted) {
+            assert_within(place, field, (value - wanted).abs(), bound, largest);
+        }
     }
     // `$CLK`
     let [clock, offsets @ ..] = &c.clock;
@@ -1265,6 +1307,7 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     let mode = match conf("pos1-posmode") {
         "kinematic" => RtkMode::Kinematic,
         "static" => RtkMode::Static,
+        "static-start" => RtkMode::StaticStart,
         other => panic!("pos1-posmode {other:?}"),
     };
     let troposphere = match conf("pos1-tropopt") {
@@ -1361,7 +1404,7 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
 /// have keeps the default. `pos2-armode` is `off`, `continuous` or `instantaneous`, `pos2-gloarmode` `off` or
 /// `on`; any other text panics with it. The other keys are `pos2-bdsarmode`, `-arfilter`,
 /// `-arthres`, `-arthresmin`, `-arthresmax`, `-arelmask` (degrees), `-minfixsats`,
-/// `-mindropsats`.
+/// `-mindropsats`, `-arminfix`.
 pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     let text = |key: &str| {
         conf.iter()
@@ -1409,6 +1452,7 @@ pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     }
     options.min_fixed_satellites = count("pos2-minfixsats", options.min_fixed_satellites);
     options.min_drop_pairs = count("pos2-mindropsats", options.min_drop_pairs);
+    options.min_fixed_epochs = count("pos2-arminfix", options.min_fixed_epochs);
     options
 }
 

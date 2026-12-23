@@ -21,7 +21,7 @@ use rtk_harness::{
 };
 use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
-    GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere,
+    GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere, RtkMode,
 };
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
@@ -154,6 +154,42 @@ fn gps_ar_inst_agrees_with_the_stored_c_run() {
 #[test]
 fn multi_ar_inst_agrees_with_the_stored_c_run() {
     check_stored_run("multi_ar_inst", 120, 86, [128, 0, 15, 34, 22, 41]);
+}
+
+/// The switches to kinematic and the returns to the static phase of the run `name`, the
+/// mode at its end, and the options as given.
+fn check_static_start(name: &str, switches: usize, returns: usize) {
+    let run = read_rtk_run(name);
+    let options = pair_options(&run);
+    let mut rtk = Rtk::new(options.clone()).expect("valid options");
+    let outcome: Vec<RtkEvent> = run
+        .rover
+        .iter()
+        .enumerate()
+        .flat_map(|(index, epoch)| {
+            let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+            rtk.events().to_vec()
+        })
+        .collect();
+    let count = |wanted: fn(&RtkEvent) -> bool| outcome.iter().filter(|e| wanted(e)).count();
+    let over = count(|e| matches!(e, RtkEvent::StaticStartFinished { .. }));
+    let again = count(|e| matches!(e, RtkEvent::StaticStartAgain { .. }));
+    assert_eq!((over, again), (switches, returns), "{name}");
+    assert_eq!(rtk.mode(), RtkMode::Kinematic, "{name}");
+    assert_eq!(rtk.options(), &options, "{name}");
+    assert_eq!(options.mode, RtkMode::StaticStart, "{name}");
+}
+
+#[test]
+fn gps_ar_start_agrees_with_the_stored_c_run() {
+    check_stored_run("gps_ar_start", 115, 112, [112, 0, 0, 0, 0, 0]);
+    check_static_start("gps_ar_start", 1, 0);
+}
+
+#[test]
+fn gps_ar_gap_agrees_with_the_stored_c_run() {
+    check_stored_run("gps_ar_gap", 11, 10, [10, 0, 0, 0, 0, 0]);
+    check_static_start("gps_ar_gap", 10, 10);
 }
 
 /// The options of the integer search of the stored option file of the run `name`.
@@ -332,6 +368,16 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
             message("large residual"),
         ),
         (
+            "static start over",
+            count(|e| matches!(e, RtkEvent::StaticStartFinished { .. })),
+            usize::from(c.switched),
+        ),
+        (
+            "static start again",
+            count(|e| matches!(e, RtkEvent::StaticStartAgain { .. })),
+            usize::from(c.returned),
+        ),
+        (
             "search failed",
             count(|e| matches!(e, RtkEvent::AmbiguitySearchFailed { .. })),
             0,
@@ -361,12 +407,12 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
     assert_eq!(delayed, wanted, "{what}: delayed");
 }
 
-/// The satellites, the states and the fixed position of each epoch of `gps_ar_cont` against
-/// the status file of the C program.
-#[test]
-fn status_views_agree_with_the_c_status_file() {
-    let run = read_rtk_run("gps_ar_cont");
-    let stat = parse_stat(&read_rtk_run_file("gps_ar_cont", ".pos.stat"));
+/// The satellites, the states and the fixed values of each epoch of the run `name` against
+/// the status file of the C program. `wanted`: epochs and rows of `$SAT` by the flag (not
+/// used, left out, used).
+fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
+    let run = read_rtk_run(name);
+    let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let mut largest = FieldLargest::default();
     let mut epochs = stat.iter();
@@ -380,7 +426,7 @@ fn status_views_agree_with_the_c_status_file() {
         };
         let c = epochs.next().expect("a status epoch");
         assert_status_views(
-            "gps_ar_cont: ",
+            &format!("{name}: "),
             index,
             &rtk,
             &solution,
@@ -400,9 +446,19 @@ fn status_views_agree_with_the_c_status_file() {
         }
         count += 1;
     }
-    assert_eq!(count, 115);
-    assert_eq!(flags, [56, 0, 1394]);
-    largest.print("gps_ar_cont");
+    assert_eq!(count, epochs_wanted, "{name}");
+    assert_eq!(flags, wanted, "{name}");
+    largest.print(name);
+}
+
+#[test]
+fn gps_ar_cont_agrees_with_the_c_status_file() {
+    check_status_file("gps_ar_cont", 115, [56, 0, 1394]);
+}
+
+#[test]
+fn gps_ar_gap_agrees_with_the_c_status_file() {
+    check_status_file("gps_ar_gap", 11, [14, 0, 126]);
 }
 
 /// With the mode off the engine searches nothing: no ratio, no attempt, no fixed state and
