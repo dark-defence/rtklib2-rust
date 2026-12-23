@@ -1,0 +1,6 @@
+% station positions: latitude(deg) longitude(deg) height(m) name
+  35.100000000  139.600000000   70.0000  3040-OLD    % the start of the name: a full match comes first
+  35.132066140  139.624302130   75.8027  3040
+ -35.316218000  149.010149000  802.5000  str200aus   % four letters of the marker name STR2
+ -35.300000000  149.000000000  800.0000  STR2-LATER  % the first line of two equal long matches counts
+no position on this line

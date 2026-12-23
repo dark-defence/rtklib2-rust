@@ -1,0 +1,14 @@
+% program   : RTKLIB ver.EX 2.5.1
+% inp file  : testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx
+% inp file  : testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx
+% inp file  : testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+% obs start : 2026/10/27 00:00:00.0 GPST (week2442 172800.0s)
+% obs end   : 2026/10/27 00:45:00.0 GPST (week2442 175500.0s)
+% ref pos   : -35.315525853  149.010055494   799.9150
+%
+% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)
+%  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns   sdn(m)   sde(m)   sdu(m)  sdne(m)  sdeu(m)  sdun(m) age(s)  ratio
+2442 172800.000  -35.316153275  149.010152665   802.3750   2  34   0.7670   0.7552   1.7568  -0.0491   0.2853   0.0190   0.00    0.0
+2442 173700.000  -35.316153569  149.010157542   802.5141   2  35   0.0197   0.0499   0.0372   0.0153   0.0170   0.0178   0.00    0.0
+2442 174600.000  -35.316153362  149.010157709   802.4501   2  36   0.0102   0.0249   0.0194   0.0077   0.0075   0.0093   0.00    0.0
+2442 175500.000  -35.316153461  149.010157746   802.4932   2  36   0.0067   0.0157   0.0129   0.0047   0.0039   0.0060   0.00    0.0

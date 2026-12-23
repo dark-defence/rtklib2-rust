@@ -10206,3 +10206,572 @@ Run spp_live_weight_str1
               run gave equal bytes. The *_events.pos file is not stored.
 
   The weight is the term of section 37.
+
+42. Runs of rnx2rtkp with the post-processing features
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
+Date of the runs: 2026-12-23. Platform: as section 3. The program is the one of section 14
+(SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6, 918984 bytes). Each
+stored file of this section in testdata/reference has a name that starts with post_.
+
+(a) New input files
+
+  testdata/antenna/igs14_cut.atx (cut) from data/ant/igs14.atx of the C repository at the
+      reference commit: the receiver and satellite antenna file igs14.atx of the International
+      GNSS Service (IGS). Header lines 1, 2 and 427, then 7 antenna blocks: receivers
+      ASH701945C_M NONE and SCIT, CNTAT340 NONE (the only one here with G05), LEIAR25.R3 NONE,
+      TRM29659.00 SCIS and NONE, and one block of satellite G01 (G032, 1992-079A). The rows with
+      an azimuth stay only in ASH701945C_M NONE; they are left out in the other blocks. No
+      number is changed.
+  testdata/antenna/ngs_abs_cut.pcv (cut) from data/ant/ngs_abs.pcv of the C repository: antenna
+      values of the National Geodetic Survey of the USA. The 12 header lines and the entries of
+      ASH701945C_M and TRM29659.00 with each radome (7 lines each).
+  testdata/station/igs20P2131_cut.snx (cut) from data/pos/igs20P2131_wocov.snx of the C
+      repository: the weekly station solution of the IGS made by IGN. First and last line and
+      the lines of four stations in the blocks SOLUTION/APRIORI and SOLUTION/ESTIMATE.
+  testdata/station/stations.pos (made for these runs): five lines in the form of a station
+      position file of RTKLIB. The positions are round numbers or those of section 14.
+  testdata/rinex/STR200AUS_60s_gps.rnx (changed copy) from STR2_OBS of section 14: the GPS lines
+      of 11 epochs, one a minute from 00:00 to 00:10, with the count of satellites changed. The
+      epoch times are whole seconds, so a rover epoch at 30 s is as far from the base epoch
+      before it as from the one after it. (The times of 30400920_60s.05o are not.)
+  testdata/options/f9p_ppk.conf: data/config/f9p_ppk.conf of the C repository, no byte changed.
+      The program rtkpost wrote it (2023-07-29).
+  testdata/options/unusual.conf (made for these runs): lines that a person may write by hand.
+
+The C repository is under the BSD 2-Clause license and has no other terms for these files. IGS
+products: "openly available for use without restriction", with citation of the IGS and the
+provider (terms of use of 2020-08-05). The cut files come from this script; stations.pos and
+unusual.conf are made by hand:
+
+  # usage: python3 -I cut.py <C repository> <output folder> <base station file>
+  import sys,re
+  ref,out=sys.argv[1:3]
+  def read(p): return open(f'{ref}/{p}','rb').read().split(b'\n')[:-1]
+  def write(p,L): open(f'{out}/{p}','wb').write(b'\n'.join(L)+b'\n')
+  A=read('data/ant/igs14.atx')
+  # first and last line (from 1) of each block; the lines with an azimuth stay only in the first
+  B=[(1,2,1),(427,427,1),(30381,30703,1),(31355,31371,1),(428,445,1),(36004,36396,0),(57715,58037,0),(93462,93784,0),(92975,93297,0)]
+  azimuth=re.compile(rb' *[0-9]+\.[0-9] ')
+  L=[]
+  for a,b,whole in B: L+=[l for l in A[a-1:b] if whole or not(azimuth.match(l[:9]) and l[60:80].strip() not in (b'DAZI',b'ZEN1 / ZEN2 / DZEN'))]
+  write('igs14_cut.atx',L)
+  N=read('data/ant/ngs_abs.pcv')
+  i=[k for k,l in enumerate(N) if l.startswith((b'ASH701945C_M ',b'TRM29659.00 '))]
+  write('ngs_abs_cut.pcv',N[:12]+[l for k in i for l in N[k:k+7]])
+  X=read('data/pos/igs20P2131_wocov.snx')
+  keep=[]; block=b''
+  for l in X:
+      if l[:1]==b'+': block=l[1:].rstrip()
+      if l[:1]==b'%' or block in (b'SOLUTION/APRIORI',b'SOLUTION/ESTIMATE') and (l[:1] in b'+-*' or l[14:18] in (b'STR1',b'STR2',b'STK2',b'SYDN')): keep.append(l)
+      if l[:1]==b'-': block=b''
+  write('igs20P2131_cut.snx',keep)
+  # GPS lines of the first ten minutes of the base station file, one epoch per minute
+  R=open(sys.argv[3],'rb').read().split(b'\n')[:-1]; h=next(i for i,l in enumerate(R) if l[60:73]==b'END OF HEADER')+1
+  L=R[:h]; i=h
+  while i<len(R):
+      l=R[i]; n=int(l[32:35]); sats=[x for x in R[i+1:i+1+n] if x[:1]==b'G']; i+=1+n
+      if int(l[13:15])==0 and int(l[16:18])<=10 and float(l[19:29])==0.0: L+=[l[:32]+b'%3d'%len(sats)+l[35:]]+sats
+  write('STR200AUS_60s_gps.rnx',L)
+
+(b) Option files
+
+Each option file post_<run>.conf is a copy of an option file of section 13, 14 or 38. A key that
+the file has keeps its line and gets the new value; another key is added at the end, in the
+order of this table:
+
+  back_float       rtk_gps_nodyn.conf: pos1-soltype=backward
+  back_fix         rtk_gps_ar_cont.conf: pos1-soltype=backward
+  back_intp        rtk_gps_intp.conf: pos1-soltype=backward
+  fore_tie         rtk_multi_static.conf: pos1-navsys=1
+  back_tie         rtk_multi_static.conf: pos1-soltype=backward, pos1-navsys=1
+  comb_float       rtk_gps_nodyn.conf: pos1-soltype=combined
+  comb_fix         rtk_gps_ar_cont.conf: pos1-soltype=combined
+  comb_valid       rtk_multi_ar_kin.conf: pos1-soltype=combined, pos1-navsys=5
+  comb_mixed       rtk_gps_reject.conf: pos1-soltype=combined
+  comb_gap         rtk_multi_kin.conf: pos1-soltype=combined, pos1-elmask=43, pos1-navsys=1
+  comb_intp        rtk_gps_intp.conf: pos1-soltype=combined
+  comb_enu         rtk_multi_ar_glo.conf: pos1-soltype=combined, out-solformat=enu
+  keep_float       rtk_gps_nodyn.conf: pos1-soltype=combined-nophasereset
+  keep_fix         rtk_gps_ar_hold.conf: pos1-soltype=combined-nophasereset
+  keep_intp        rtk_gps_intp.conf: pos1-soltype=combined-nophasereset
+  one_fore         rtk_multi_static.conf: out-solstatic=single
+  one_back         rtk_multi_static.conf: pos1-soltype=backward, out-solstatic=single
+  one_comb         rtk_multi_static.conf: pos1-soltype=combined, out-solstatic=single
+  stat_state       rtk_multi_static.conf: pos1-ionoopt=est-stec, pos1-tropopt=est-ztdgrad,
+                   out-outstat=state, pos2-armode=continuous, pos2-gloarmode=autocal
+  stat_comb        rtk_gps_ar_cont.conf: pos1-soltype=combined, out-outstat=residual
+  stat_single      rtk_multi_static.conf: pos1-posmode=single, out-outstat=residual
+  form_rtk         rtk_multi_ar_part.conf: out-outopt=on
+  form_single      rtk_multi_static.conf: pos1-posmode=single, out-outopt=on
+  form_dgps        rtk_gps_nodyn.conf: pos1-posmode=dgps, pos1-frequency=l1, out-outopt=on
+  form_lc          rtk_gps_iflc.conf: pos1-soltype=backward, pos1-posmode=static,
+                   pos1-tropopt=est-ztd, out-outopt=on
+  form_ztd         rtk_multi_static.conf: pos1-soltype=combined-nophasereset,
+                   pos1-posmode=static-start, pos1-frequency=l1+l2+l5+l6, pos1-ionoopt=est-stec,
+                   pos1-tropopt=est-ztdgrad, pos2-armode=instantaneous, pos2-gloarmode=autocal,
+                   pos2-arthres=0, out-outopt=on
+  form_bare        rtk_gps_nodyn.conf: out-outhead=off
+  form_only_opts   rtk_gps_nodyn.conf: out-outhead=off, out-outopt=on
+  form_dec0        rtk_gps_nodyn.conf: out-timendec=0
+  form_dec12       rtk_gps_nodyn.conf: out-timendec=12, out-timeform=hms
+  form_maxstd      rtk_gps_nodyn.conf: out-maxsolstd=0.6
+  form_vel_enu     rtk_gps_nodyn.conf: ant2-pos1=-3869317, ant2-pos2=3436570, ant2-pos3=3717371,
+                   pos1-dynamics=on, out-outvel=on, out-solformat=enu
+  ant_offset       rtk_multi_static.conf: ant1-anttype=*, ant2-anttype=*,
+                   file-rcvantfile=testdata/antenna/igs14_cut.atx
+  ant_pcv          rtk_multi_ar_cont.conf: pos1-posopt2=on, ant1-anttype=*, ant2-anttype=*,
+                   file-rcvantfile=testdata/antenna/igs14_cut.atx
+  ant_star         rtk_multi_static.conf: ant1-anttype=*
+  ant_name         rtk_multi_static.conf: pos1-frequency=l1+l2+l5, pos1-posopt2=on,
+                   out-outopt=on, ant1-anttype=CNTAT340        NONE,
+                   ant2-anttype=ASH701945C_M    OLGA, ant1-antdele=0.01, ant1-antdeln=-0.02,
+                   ant1-antdelu=1.5, ant2-antdele=0.03, ant2-antdeln=0.04, ant2-antdelu=0.1,
+                   file-rcvantfile=testdata/antenna/igs14_cut.atx
+  ant_ngs          rtk_gps_static.conf: pos1-posopt2=on, ant1-anttype=TRM29659.00 SCIS,
+                   ant2-anttype=*, file-rcvantfile=testdata/antenna/ngs_abs_cut.pcv
+  base_single      rtk_gps_nodyn.conf: ant2-postype=single
+  base_file        rtk_gps_nodyn.conf: ant2-postype=posfile,
+                   file-staposfile=testdata/station/stations.pos
+  base_prefix      rtk_multi_static.conf: ant2-postype=posfile,
+                   file-staposfile=testdata/station/stations.pos
+  base_sinex       rtk_multi_static.conf: ant2-postype=posfile,
+                   file-staposfile=testdata/station/igs20P2131_cut.snx
+  base_header      rtk_multi_static.conf: ant2-postype=rinexhead
+  base_header_star rtk_multi_static.conf: ant2-postype=rinexhead, ant2-anttype=*
+  base_llh         rtk_gps_nodyn.conf: ant2-postype=llh, ant2-pos1=35.132057068,
+                   ant2-pos2=139.624306577, ant2-pos3=73.9077
+  mark_single      rtk_gps_nodyn.conf: pos1-posmode=single
+  mark_bad         rtk_gps_nodyn.conf: pos1-posmode=single, pos1-elmask=41.2
+  mark_back        rtk_gps_nodyn.conf: pos1-soltype=backward, ant2-pos1=-3869317,
+                   ant2-pos2=3436570, ant2-pos3=3717371
+  mark_comb        rtk_gps_nodyn.conf: pos1-soltype=combined, ant2-pos1=-3869317,
+                   ant2-pos2=3436570, ant2-pos3=3717371, pos1-dynamics=on, out-outvel=on
+  mark_comb_bad    rtk_gps_nodyn.conf: pos1-soltype=combined, ant2-pos1=-3869317,
+                   ant2-pos2=3436570, ant2-pos3=3717371, pos1-elmask=41.2, out-timeform=hms,
+                   out-timesys=utc
+
+(c) Commands
+
+A shell script (sh). First argument: the program; second: the folder of the option files; third:
+the output folder. The options of the command line stay as they are written here.
+
+  # run_post.sh <rnx2rtkp> <folder of the option files> <output folder>
+  # working folder: the repository root
+  bin=$1; conf=$2; out=$3; r=testdata/rinex; u=testdata/reference; o=testdata/options
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  GPS60="$r/07590920.05o $r/30400920_60s.05o $r/07590920.05n"
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  SWAPPED="$r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  MULTI60="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_60s_gps.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  UBX="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.nav"
+  UBXPAIR="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.obs $u/ubx_20080526_304.nav"
+  run() { name=$1; shift; "$bin" -k $conf/post_$name.conf -o $out/post_$name.pos "$@"; }
+  for n in back_float back_fix comb_float comb_fix comb_mixed keep_float keep_fix ant_ngs; do run $n $GPS; done
+  for n in back_intp comb_intp keep_intp; do run $n $GPS60; done
+  for n in fore_tie back_tie; do run $n -te 2026/10/27 0:10:00 $MULTI60; done
+  for n in comb_valid comb_gap comb_enu ant_offset ant_pcv ant_star ant_name; do run $n $MULTI; done
+  for n in one_fore one_back one_comb; do run $n -te 2026/10/27 0:02:00 $MULTI; done
+  run stat_state -ti 300 $MULTI
+  for n in stat_comb form_maxstd; do run $n -ti 300 $GPS; done
+  run stat_single -ti 600 $MULTI
+  for n in form_rtk form_single form_ztd; do run $n -ti 1800 $MULTI; done
+  for n in form_dgps form_lc form_bare form_only_opts form_dec0 form_dec12; do run $n -ti 1800 $GPS; done
+  for n in form_vel_enu mark_back mark_comb mark_comb_bad; do run $n $UBXPAIR; done
+  for n in base_single base_file base_llh; do run $n -ti 900 $GPS; done
+  for n in base_prefix base_sinex; do run $n -ti 900 $MULTI; done
+  for n in base_header base_header_star; do run $n -ti 900 $SWAPPED; done
+  for n in mark_single mark_bad; do run $n $UBX; done
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_span.pos" -ts 2005/4/2 0:10:00 -te 2005/4/2 0:20:00 -ti 150 $GPS
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_start.pos" -ts 2005/4/2 0:50:00 -ti 150 $GPS
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_end.pos" -te 2005/4/2 0:10:00 -ti 150 $GPS
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_wild.pos" -ti 900 "$r/0759092*.05o" "$r/3040092*.05o" "$r/07*.05n"
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_key_%r_%b_%Y%m%d%h.pos" -ts 2005/4/2 0:00:00 -te 2005/4/2 1:00:00 -ti 900 --rover '0759 3040' --base 3040 "$r/%r%n0.%yo" "$r/%b%n0.%yo" "$r/07590920.05n"
+  "$bin" -k $o/unusual.conf -o "$out/post_opt_unusual.pos" -ti 1200 $GPS
+  "$bin" -k $o/f9p_ppk.conf -o "$out/post_opt_ppk.pos" -y 0 -r -3869317 3436570 3717371 $UBXPAIR
+  "$bin" -o "$out/post_flags.pos" -p 3 -m 20 -sys G,R,E -f 1 -c -i -r -4467075.2351 2683011.8470 -3667007.0409 -t -u -d 1 -s ';' -y 1 -ti 900 $MULTI
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_flags_over.pos" -b -h -v 60 -bl 3335.4 0.01 -l 35.132066140 139.624302130 75.8027 -g -te 2005/4/2 0:10:00 $GPS
+  "$bin" -o "$out/post_flags_none.pos"  $UBXPAIR
+
+Results: each command ends with exit code 0. A second run into another folder gives equal bytes
+in each file (cmp). Stored: the 49 option files, the 60 .pos files, the 4 .pos.stat files
+(stat_state, stat_comb, stat_single, flags) and the 8 files _events.pos of the runs form_vel_enu,
+mark_single, mark_bad, mark_back, mark_comb, mark_comb_bad, opt_ppk and flags_none. C writes a
+file _events.pos in every run; its header lines are those of the .pos file in each of the 60
+runs. In the other 52 it has no line after the header; these are not stored.
+
+(d) Result of each run
+
+Solution lines, lines with Q 1 (fixed), with Q 2 (float) and with another Q, lines of the file
+_events.pos after its header, and the size of the .pos file.
+
+  run              lines   Q 1   Q 2  other  events   bytes
+  back_float         115     0   115  -           0   15986
+  back_fix           115   109     6  -           0   15986
+  back_intp          115     0   115  -           0   15990
+  fore_tie            21     0    21  -           0    3447
+  back_tie            21     0    21  -           0    3447
+  comb_float         115     0   115  -           0   15986
+  comb_fix           115   115     0  -           0   15986
+  comb_valid         120   119     1  -           0   16730
+  comb_mixed         115     0    71  Q 4: 44     0   15986
+  comb_gap            92     0    92  -           0   12978
+  comb_intp          115     0   115  -           0   15990
+  comb_enu           118   118     0  -           0   16926
+  keep_float         115     0   115  -           0   15986
+  keep_fix           115   115     0  -           0   15986
+  keep_intp          115     0   115  -           0   15990
+  one_fore             1     0     1  -           0     784
+  one_back             1     0     1  -           0     784
+  one_comb             1     0     1  -           0     784
+  stat_state          12     3     9  -           0    2258
+  stat_comb           12    12     0  -           0    2184
+  stat_single          6     0     0  Q 5: 6      0    1400
+  form_rtk             2     0     2  -           0    1374
+  form_single          2     0     0  Q 5: 2      0    1047
+  form_dgps            2     0     0  Q 4: 2      0    1186
+  form_lc              2     0     2  -           0    1237
+  form_ztd             2     0     2  -           0    1400
+  form_bare            2     0     2  -           0     456
+  form_only_opts       2     0     2  -           0     850
+  form_dec0            2     0     2  -           0     833
+  form_dec12           2     0     2  -           0     895
+  form_maxstd         10     0    10  -           0    1916
+  form_vel_enu        24     0    24  -           0    4008
+  ant_offset         120     0   120  -           0   16730
+  ant_pcv            120   118     2  -           0   16730
+  ant_star           120     0   120  -           0   16730
+  ant_name           120     0   120  -           0   17184
+  ant_ngs            120     0   120  -           0   16656
+  base_single          4     0     4  -           0    1112
+  base_file            4     0     4  -           0    1112
+  base_prefix          4     0     4  -           0    1186
+  base_sinex           4     0     4  -           0    1186
+  base_header          4     0     4  -           0    1186
+  base_header_star     4     0     4  -           0    1186
+  base_llh             4     0     4  -           0    1112
+  mark_single         24     0     0  Q 5: 24     5    3724
+  mark_bad             8     0     0  Q 5: 8      5    1580
+  mark_back           24     0    24  -           5    3832
+  mark_comb           24     0    24  -           5    6032
+  mark_comb_bad        8     0     8  -           4    1758
+  span                 5     0     5  -           0    1246
+  start                3     0     3  -           0     978
+  end                  5     0     5  -           0    1246
+  wild                 4     0     4  -           0    1107
+  key 0759             4     0     4  -           0    1112
+  key 3040             4     0     4  -           0    1112
+  opt_unusual          3     0     3  -           0    1465
+  opt_ppk             24     0    24  -           5    4511
+  flags                4     0     4  -           0    1216
+  flags_over          21     8    13  -           0    3482
+  flags_none          24     0    24  -           5    3834
+
+The script gives the two files post_key_<rover>_3040_2005040200.pos in one command.
+
+(e) What the runs show
+
+Backward and combined runs:
+* back_float moves the solution by up to 8.20 m in height against rtk_gps_nodyn.pos (first epochs
+  of one direction are the last ones of the other). The lines of a backward run go back in time.
+* A line of a combined run with equal Q in both directions is the weighted mean of the two
+  lines: P = inv(inv(Pf) + inv(Pb)), x = P (inv(Pf) xf + inv(Pb) xb) (smoother, src/rtkcmn.c
+  line 1520). Computed from the printed lines of rtk_gps_nodyn.pos and post_back_float.pos, the
+  115 lines of post_comb_float.pos agree within 0.0008 m in position and in deviation; the 105
+  such lines of comb_fix within 0.0001 m; the 115 of comb_intp within 0.0005 m.
+* With unequal Q the better one is taken whole (order 1, 2, 3, 4, 5; src/postpos.c lines 576
+  to 583): 10 lines of comb_fix, 60 of comb_mixed.
+* comb_valid: at 00:15:30 both directions are fixed and 0.052 m apart in north, more than four
+  times the common deviation. C writes the mean with Q 2 (valcomb, lines 527 to 551, only in
+  kinematic and moving base mode).
+* comb_gap: the forward run has 87 epochs, the backward run 92, together 98. The combined run
+  has 92: the six epochs 175860 to 176010 that only the forward run has are missing. The loop
+  ends as soon as one direction has no epoch left (line 565).
+* comb_enu: the epochs 172800 and 172830 are missing. For a mean of both directions C does not
+  set the base position (lines 584 to 637), so it keeps the one of an earlier line; at the start
+  it is zero, and a line east/north/up with a zero base is not written (src/solution.c line
+  1745). With the options of comb_float and out-solformat=enu the file has no solution line.
+* keep_float, keep_fix, keep_intp: with combined-nophasereset the backward pass starts from the
+  whole filter of the forward pass (lines 1195 to 1199): 115 of 115 lines differ from the runs
+  with combined. keep_float and keep_intp differ by up to 0.057 m in north, east or height;
+  keep_fix has the positions of comb_fix and differs in the deviations (up to 0.031 m) and in
+  the ratio.
+* fore_tie, back_tie: of two base epochs at the same distance the forward run takes the one after
+  the rover epoch (age -30.00), the backward run the one before it (age 30.00) (lines 290 and 337).
+* one_fore, one_back, one_comb: one line, with the earliest time of the run and the values of the
+  last epoch of the best Q that was computed.
+Status file: stat_comb and flags have the forward pass and then the backward pass in one file; no
+line says where the second one starts. Lines of each kind:
+  stat_state   $POS 12, $VELACC 12, $CLK 12, $ION 423, $TROP 24, $HWBIAS 24 (level 1: no $SAT)
+  stat_comb    $POS 24, $VELACC 24, $CLK 24, $SAT 304
+  stat_single  $POS 6, $VELACC 6, $CLK 6, $SAT 212
+  flags        $POS 8, $VELACC 8, $CLK 8
+Base position: base_file takes the full match 3040, not the earlier line 3040-OLD; base_prefix
+takes the first line that starts with STR2 (getstapos, src/rtkcmn.c line 4185); base_sinex the
+block SOLUTION/ESTIMATE; base_header the header position without the antenna height 0.0040 m of
+STR1; base_header_star adds this height in the antenna model (0.0040 m in height).
+Antennas: a type matches when each of its first two words is part of the type in the file, else
+the first type that starts with the first word is taken (searchpcv, src/rtkcmn.c lines 2671 to
+2687): OLGA is not in the cut file, so ant_name uses ASH701945C_M NONE. ant_star has no antenna
+file: only the height of the header changes the result (0.0041 m).
+Time marks: the marks of ubx_20080526_tm2_304.obs are made up (section 25: no receiver sent
+them). A mark belongs to its place in the file, not to its time. C draws a line through the
+epoch before and the epoch after the place, also when the time of the mark lies outside
+(107987.500 in mark_single: height 979.41 m, the three marks between their epochs 990.91 m to
+993.31 m). These three marks lie within 0.0001 m of the line through the two printed epochs;
+the deviations are those of the first one.
+mark_bad and mark_comb_bad: a mark whose epoch has no solution gives the line "Q=0, Time mark is
+not valid", which ends with LF. mark_comb_bad has 4 of the 5 marks: a combined run writes at most
+one such line for each epoch (src/postpos.c line 652), and 05:59:22.600 is lost;
+05:59:33.500 comes after 05:59:46.500. form_vel_enu: no mark is written, because the base
+position is zero there too (line 495).
+Files: wild reads two files for the base (30 s and 60 s); equal records are dropped, and the
+solution lines are those of base_llh. Without %r in the output name the second rover writes over
+the file of the first one (measured, not stored).
+Option files: unusual.conf gives these three lines on stderr and no other sign:
+  invalid option value pos1-dynamics (testdata/options/unusual.conf:7)
+  invalid option this line has no equal sign (testdata/options/unusual.conf:11)
+  invalid option value pos2-armode (testdata/options/unusual.conf:14)
+An unknown key gives no message. A key matches when it is part of a key name, a value of a list
+when it is the start of a list entry; the last line counts (src/options.c, searchopt, str2enum).
+opt_ppk: -r and -y after -k change what the file says; the place of -k in the line does not matter.
+flags_none: without -k the program runs kinematic, L1 and L2, dynamics on, fix-and-hold, with the
+mean of single point positions as base.
+
+(f) Texts and exit codes
+
+Measured with post_base_llh.conf and the files of base_llh, changed as said. "files": output files
+that exist after the run.
+
+  no input file                         1  "error : no input file"
+  -k with a file that is not there      1  no text
+  file-rcvantfile that is not there     1  "error : no rec ant pcv in none.atx"
+  file-satantfile that is not there     1  "error : no sat ant pcv in none.atx"
+  -te before -ts                        0  "error : no period", no files
+  span outside the data                 0  "error : no obs data", no files
+  no navigation file                    0  "error : no nav data", no files
+  base not in the station file          0  "error : no position of 3040 in <file>", no files
+  rinexhead, base file ubx_20080526_tm2_304.obs (its header position is zero)
+                                        0  "error : no position in rinex header", no files
+  no single point position of the base  0  "error : station pos computation", no files
+  no base file, or no rover file        0  no text, files with a header and no solution line
+  unknown option, or value missing      0  the help text on stderr
+  --version                             0  "rnx2rtkp RTKLIB EX 2.5.1" on stderr
+  no -o                                 0  the .pos text on stdout; a file _events.pos is made in
+                                           the working folder
+
+(g) Effect of each option
+
+One key at a time was set back to the value of the start file (or left out). x/y: of the y lines
+of the stored run, x are not among the lines of the run with that key set back. Lines are those of
+the .pos file, of the status file (status) and of the file _events.pos (marks); "head": only
+header lines differ; form_maxstd: the run without the key has two lines more.
+
+  back_float       pos1-soltype 115/115
+  back_fix         pos1-soltype 115/115
+  back_intp        pos1-soltype 115/115
+  fore_tie         pos1-navsys 21/21
+  back_tie         pos1-soltype 21/21, pos1-navsys 21/21
+  comb_float       pos1-soltype 115/115
+  comb_fix         pos1-soltype 109/115
+  comb_valid       pos1-soltype 116/120, pos1-navsys 120/120
+  comb_mixed       pos1-soltype 89/115
+  comb_gap         pos1-soltype 92/92, pos1-elmask 92/92, pos1-navsys 92/92
+  comb_intp        pos1-soltype 115/115
+  comb_enu         pos1-soltype 102/118, out-solformat 118/118
+  keep_float       pos1-soltype 115/115
+  keep_fix         pos1-soltype 115/115
+  keep_intp        pos1-soltype 115/115
+  one_fore         out-solstatic 1/1
+  one_back         pos1-soltype 1/1, out-solstatic 0/1
+  one_comb         pos1-soltype 1/1, out-solstatic 1/1
+  stat_state       pos1-ionoopt status 450/507 11/12, pos1-tropopt status 245/507 12/12,
+                   out-outstat no status file, pos2-armode status 269/507 11/12,
+                   pos2-gloarmode status 256/507 11/12
+  stat_comb        pos1-soltype 10/12 status 170/376, out-outstat no status file
+  stat_single      pos1-posmode status 230/230 6/6, out-outstat no status file
+  form_rtk         out-outopt head
+  form_single      pos1-posmode 2/2, out-outopt head
+  form_dgps        pos1-posmode 2/2, pos1-frequency 2/2, out-outopt head
+  form_lc          pos1-soltype 2/2, pos1-posmode 1/2, pos1-tropopt 2/2, out-outopt head
+  form_ztd         pos1-soltype 2/2, pos1-posmode 2/2, pos1-frequency 2/2, pos1-ionoopt 1/2,
+                   pos1-tropopt 2/2, pos2-armode 2/2, pos2-gloarmode head, pos2-arthres head,
+                   out-outopt head
+  form_bare        out-outhead head
+  form_only_opts   out-outhead head, out-outopt head
+  form_dec0        out-timendec 2/2
+  form_dec12       out-timendec 2/2, out-timeform 2/2
+  form_maxstd      out-maxsolstd 0/10
+  form_vel_enu     ant2-pos1 24/24, ant2-pos2 24/24, ant2-pos3 24/24, pos1-dynamics 23/24,
+                   out-outvel head, out-solformat marks 0/0 24/24
+  ant_offset       ant1-anttype 120/120, ant2-anttype 120/120, file-rcvantfile 120/120
+  ant_pcv          pos1-posopt2 120/120, ant1-anttype 120/120, ant2-anttype 120/120,
+                   file-rcvantfile 120/120
+  ant_star         ant1-anttype 120/120
+  ant_name         pos1-frequency 120/120, pos1-posopt2 120/120, out-outopt head,
+                   ant1-anttype 120/120, ant2-anttype 120/120, ant1-antdele 120/120,
+                   ant1-antdeln 120/120, ant1-antdelu 120/120, ant2-antdele 120/120,
+                   ant2-antdeln 120/120, ant2-antdelu 120/120, file-rcvantfile 120/120
+  ant_ngs          pos1-posopt2 120/120, ant1-anttype 120/120, ant2-anttype 120/120,
+                   file-rcvantfile 120/120
+  base_single      ant2-postype 4/4
+  base_file        ant2-postype 4/4, file-staposfile no output
+  base_prefix      ant2-postype 4/4, file-staposfile no output
+  base_sinex       ant2-postype 4/4, file-staposfile no output
+  base_header      ant2-postype 4/4
+  base_header_star ant2-postype 4/4, ant2-anttype 4/4
+  base_llh         ant2-postype 4/4, ant2-pos1 4/4, ant2-pos2 4/4, ant2-pos3 4/4
+  mark_single      pos1-posmode marks 5/5 24/24
+  mark_bad         pos1-posmode marks 1/5 8/8, pos1-elmask marks 5/5 8/8
+  mark_back        pos1-soltype 11/24 marks 5/5, ant2-pos1 24/24 marks 5/5,
+                   ant2-pos2 24/24 marks 5/5, ant2-pos3 24/24 marks 5/5
+  mark_comb        pos1-soltype 24/24 marks 5/5, ant2-pos1 24/24 marks 5/5,
+                   ant2-pos2 24/24 marks 5/5, ant2-pos3 24/24 marks 5/5,
+                   pos1-dynamics 24/24 marks 5/5, out-outvel 24/24 marks 5/5
+  mark_comb_bad    pos1-soltype marks 1/4 8/8, ant2-pos1 marks 1/4 8/8, ant2-pos2 marks 1/4 8/8,
+                   ant2-pos3 marks 1/4 8/8, pos1-elmask marks 4/4 8/8,
+                   out-timeform marks 4/4 8/8, out-timesys marks 4/4 8/8
+
+Command line: each option of flags and flags_over left out changes the solution lines, -y leaves
+out the status file. No effect in any run: ant2-maxaveep and ant2-initrst (read only by
+src/rtksvr.c), file-solstatfile, file-tempdir, pos2-armaxiter (read by no code of this path),
+ant1-postype (read only in mode fixed), file-satantfile with broadcast ephemerides, -b and -c in
+mode single.
+
+(h) Soundness
+
+Counts (a) and (b) of section 14: 0 and 0 in each .pos file with latitude and longitude in
+degrees. comb_enu, form_vel_enu, flags and flags_over have another form and are not counted.
+
+(i) Size and SHA-256
+
+94602c94ecfa735259cf4c94e89ee60f42bfe8ca6744045bd23a0eec13492c88   64354 testdata/antenna/igs14_cut.atx
+d07f1ee009def73b16e968d699bded151a49fdc447172ceb677c17fe0c87fc97    3972 testdata/antenna/ngs_abs_cut.pcv
+1c5230c46c86a8feaa18d3e480567e32aaac5440ecfe296ed0aaf88cad63f0e3    2260 testdata/station/igs20P2131_cut.snx
+75d886034fc2633c69af96e40182df62aed426057a469b18902e758133378661     434 testdata/station/stations.pos
+7d063059bf6c004d595111d33abf400a7a4b067b663c4e34c3f1108718b5bce9   30822 testdata/rinex/STR200AUS_60s_gps.rnx
+61a63f59f4fb79c3469b33c0a6af46445be968db9d9ea54a2f20909fc46ed562     670 testdata/options/unusual.conf
+dd80760af94681cff47bb48a7a4a0c07da3acbda1f6cf5ab8f9c42ce98a3b565    5134 testdata/options/f9p_ppk.conf
+603746e87a025879132edbf4c1d2f46d18925b99781abe98af36afd84b1de5db    2092 post_ant_name.conf
+591efa2dafa45baa03d7424fe69731106baed972b06f465090d76051ba46f049    2050 post_ant_ngs.conf
+b4acd429ac93e4402671561d59007f023fa299ebc1f793fba21f167409ec3b64    2036 post_ant_offset.conf
+d65e26fe0800fe52949848b8a5298e374b982f31ae3ff6d4f5122a2713747a88    2364 post_ant_pcv.conf
+1244a709cbebeadc2152d0fc8b712ca1fcfa1608791e6ce3cb064ae6eba5f64f    1984 post_ant_star.conf
+a192ca1c6b6c21e3e9fb436ab6046b514c22a5cf4abd994d108caeac55caa7a5    2317 post_back_fix.conf
+9b54e60edf5ebe778565e04b59130da72fae11ebe38220b07ec73942935701b3    1986 post_back_float.conf
+4be46fcaddb35856c632219f917e508344c8799318bfcb1e594145f9805449d6    1985 post_back_intp.conf
+e9250403964ee7c6f4cec6954735db8c819dc77bbd90eaf42e1a1c70fdf89abb    1983 post_back_tie.conf
+ed4185a706d189e329da7fc21b2514af8f7249acf4e5cc1d97f49f1e26e8b08d    2039 post_base_file.conf
+923bf996f7178c8a1cb956e1726d1a633b7bf50600ec514acde8bb7b21bb0f54    1989 post_base_header.conf
+252ea11e5ae9c411cb8545cdcccce171009123bf55971e271c29f566fec57e71    1990 post_base_header_star.conf
+12c78e00fa6fc4c0fa0b288471da8d103c5102ed35eca190cff8e5d3a4d8055b    1980 post_base_llh.conf
+68fa5ac396d2dacb79e5534c8ff978da15df973a2b44c0e99a61ccfcce3af5a3    2037 post_base_prefix.conf
+c97169d7dd91a761cb3a5b612dc991f3a01b8a442865662c07f0f866e8a619c7    2043 post_base_sinex.conf
+0b577c0d25d7517a1a8852c3e005d792ccd092fe856ab4226eb54dc0e7cc1d66    1988 post_base_single.conf
+067a6d7a9f0e409415bde55d8913a07abfa091979223371f260b59f7135b4cf4    2326 post_comb_enu.conf
+095bba0e1396af42de04707bc8aa47f2682656c7b3a91561c9bf031e447240a5    2317 post_comb_fix.conf
+944262263ed719c2413ae27470afe6680aade272b3be55cd13c53ca0c22975e3    1986 post_comb_float.conf
+e93036f37e67121c40f56c01253c08cb4ab50712ff6dc7f6daaf4eb61382be1d    1987 post_comb_gap.conf
+30603a179da9e21d8a12d3573a5f587e980b124d76a57012cc10a5db15899671    1985 post_comb_intp.conf
+b2968d2111714fdf560eb73a6efa45a6ed757eb0efa9a54a9b3d904d346dd750    1988 post_comb_mixed.conf
+921c27df35bfe9220f6561e242c42e3478e0834c7ff4d986d6557702245980e4    2319 post_comb_valid.conf
+fd73190cd7f9ca6a94a50c8e0a8c47848d792351563a55abc87b56908c5d80e7    1982 post_fore_tie.conf
+41674a9770ae79a80caaaf32a2acc26988cd2392ada0ed701978c250168dcc0c    1986 post_form_bare.conf
+ed5d25a96c8db9ccb5a493efc570274db7a12ef6f18238b2e7370560ff89b0ee    1985 post_form_dec0.conf
+42bea47cdab46aab0c303755db7ea9ff995c15f162d7fedfb82f9060c1b6406b    1986 post_form_dec12.conf
+38e364cb72f2dff2731b7e92528db9006b1bee742346f888ec8862809651fb35    1976 post_form_dgps.conf
+10a02a84610095d321aa8d0a7a45d06c7c8aa37cfee371dd8b8b70d154e1a6d8    1990 post_form_lc.conf
+f5dcc6e1425ffb0792771d45a58afb811600bd5d245f2b29eb06914beab5dea8    2009 post_form_maxstd.conf
+be0f24c55d6485205968edf851e6170b233ef0f2496246cbefa0b694ff47e99e    1985 post_form_only_opts.conf
+9e92b068e11336df1ab2916c6764cc42307bb409581224221387d912cc9175e6    2321 post_form_rtk.conf
+be325d3d52687998d11b62214f3cca47b3b8d7317ba33006715943928db45fd9    1982 post_form_single.conf
+7803a40192d07a26e62d569dcf91f6614cc3433aecb25aedf21c26880d919e4c    1968 post_form_vel_enu.conf
+80edc1620d26be6c2d74dcf1a17db51bf87af625c1376cdb4885f98355c959e4    2033 post_form_ztd.conf
+48615a18d034bfa9145d4226be0deca1d1681a9f284bd9ead2659928430bcfd3    2332 post_keep_fix.conf
+7b540b76ec7f9f2533595031b01672beaa22deb80c28fb16175dc3e27475cd30    1999 post_keep_float.conf
+544ce093b7f4259121971dbe60d43b3f72fda5c533e867b64a73cbfae9d7382a    1998 post_keep_intp.conf
+147f19ad49f2c7e2a4ba8d348415a7c23484f1de7b419c5ae2cd97ed63c333fb    1971 post_mark_back.conf
+f11c4dc2b6cbb108d48bb821c8726266591b40ce29deae4a73d181605440464f    1984 post_mark_bad.conf
+6d9a977584afa858e632ce1ef39d18fd1937641499ae2a105b2d934c90e6d64c    1969 post_mark_comb.conf
+2fab9d5972cf5b8dbba2b06ec5e59b5acde9db70c3f31e78c75c3acd692cb8ee    1972 post_mark_comb_bad.conf
+610a1619ad2c68672bd8be36e935d4586e3edf08a20642af7ce4547d58131f9f    1982 post_mark_single.conf
+7fb1c5bccc04ee2b734fb1c194dc46b7bd5dfa0b7f412ea68204919e018891eb    1987 post_one_back.conf
+a2ee5a462deb49ff3cc320d1c9aa6ae65991e4f512bdd7a666effea8ab0c8c74    1987 post_one_comb.conf
+fe3c18a3562bea858b1a335ac5530116dcffe52d6fff23549c774cd33fbb8375    1986 post_one_fore.conf
+e4a1f875be82c6bb0b761b431255d2ceb793e1bd126500098f46de6412af3a67    2322 post_stat_comb.conf
+254b2b982aec38bf8ee42e0fd1ee0db2cbd486659687321c96d972e941ae82d3    1988 post_stat_single.conf
+a2e6e1978fa11f8ff2c6d44595c5b3f1429ae3bae0f67a57b2127134f4123ef7    2007 post_stat_state.conf
+527f95d7a20b7458daaca86c512d111ea3a88de1f5ef752ee8070458ff369e24   17184 post_ant_name.pos
+018a6d374b9594fbbd4f09ea1147ce3e4f912e61de403cd0075bffe6840c9320   16656 post_ant_ngs.pos
+9c3e651bf18614852ffb294e43ff9622cb64d6d229c07c7c67ed3356d95c3be6   16730 post_ant_offset.pos
+06f4dafb32f05bdc1e9603fddf21e2e1cb69280b72c72e2929c19b359e6bab8e   16730 post_ant_pcv.pos
+d1b04c55cff0a2363f56cee646db08cf5184c79afd1b0765f6d3a444bc77594b   16730 post_ant_star.pos
+64e006d8368aba1f51365fbad395bfcbfa5d048d1b9210ea78902ab39f0a1018   15986 post_back_fix.pos
+e62a25a0c396171a84bb0a0247473dfbd3a774487d390dbd7e8ad617a545e6aa   15986 post_back_float.pos
+1a234d30bf575b765698f74cfab7118841cfc56e141e4dcf18b975e1fa53e525   15990 post_back_intp.pos
+367e186fcdb13de6d2a2f044c0cbe62846e2dae09bf4ab89792e43f87cf72d83    3447 post_back_tie.pos
+4ba723a243c8a170b8031e288be2d93fccff1779451ec6245090336df15e1281    1112 post_base_file.pos
+ceb9c8dd41263b2f49d54a55a4ef61beec08560578928a24effcf595549e8be0    1186 post_base_header.pos
+28ad3b6ea8f69374706bd44c9d397367ea97d8ceacee74ac848469bc0b94b6ce    1186 post_base_header_star.pos
+99f336b02b41e7340636bbb93ae31c72cc1f70f4e808b391fc26665482a3f034    1112 post_base_llh.pos
+4bb49e8a2cfe173e24ec0d47e52eeeb1ae036261685ec363e398885631b35099    1186 post_base_prefix.pos
+7a91a6d4f49ef67ec2c613290a51a163ee89fcfe85b302cb45e43dc6bb183a2d    1186 post_base_sinex.pos
+2bf7bdcc082ace9b8f991ff65f8e3312d6783e27357e9cb28dc994ebefd5863d    1112 post_base_single.pos
+013d1a91c20dfc588624fbc443f91b38d42171ad108a61041e9676da05610394   16926 post_comb_enu.pos
+8dc672c4ebb1f3ae8f98a23ca6f07e9dd4d3b9fb93e91fe6f2bce2906fda6991   15986 post_comb_fix.pos
+f048746cecee91cf15cd8294e80b2cbb583dac2d86c0095fb4fc50dcc3b43c19   15986 post_comb_float.pos
+b02d07be2219ad3a0c815943b01e9a7c45f705a2f518a81d62adae0dd8cc2dda   12978 post_comb_gap.pos
+bc93b8e10b90cfad331ea96adaa32e092ccd812f2c3e94de10404ae69d89997e   15990 post_comb_intp.pos
+602b8f95fbee7e08fdd7d5985c661129b1e1142b33e0b11124f65f1d0cc2cb1b   15986 post_comb_mixed.pos
+efd23a1ddb3c007b251d49bdd8d5feec22c7e5b9397e2279cc88d400287415bf   16730 post_comb_valid.pos
+525c3729c6d837738faaa24321cba8907be818c33879a67ca74ee17f06064971    1246 post_end.pos
+0bff092036c3788bddcbf5f51af1e89d5ad6133e4d0409ad8227694311d1e6bb    1216 post_flags.pos
+492cb32e64429237234c35dd2a8b74a96e17588da21f41fa186a031a288655e4    2154 post_flags.pos.stat
+3d99f466defc16da390291e6ae8cdc41f8ed603e698bb30ed63e0e8f17acc934    3834 post_flags_none.pos
+b3cd2c2e10ce6d4c588ac54769b69a54b59e1e6c8c609282c264b550f9fa9484    1288 post_flags_none_events.pos
+22f0a8683ad1d8f60110b9ebc3b0d592ac44678ba951184277ea15645057fa0a    3482 post_flags_over.pos
+c45ae92bbdd64fbbf4bd376ccde903415be7e852060ec4cc7db36d560b81caf6    3447 post_fore_tie.pos
+963322ee5765dee673256f43eca4014ce317412efeb493dace83d5451d90b635     456 post_form_bare.pos
+ef562f621a4eeafc85254578cb88d9d9d98f6550b5013d739ec8c8212fd05d87     833 post_form_dec0.pos
+9bab3f54ef9a0e1688196b65076c22d866c1464e5f79073596ebe73a14ccfa66     895 post_form_dec12.pos
+900763b413ec09128394b459cabebc2f709d996aa0642fdea91e86c73f9959eb    1186 post_form_dgps.pos
+3d32c37406d3c0d818048df8c579bf499e129b6a09e6c9952171137b0f3fdb4e    1237 post_form_lc.pos
+e844787bc7d6bca7715aa23cccc1cead3c1c279c024fca5959d0d6fbcf5e6b35    1916 post_form_maxstd.pos
+8ae801e3cdc7e08b2b557c71ec68b850e07c46f8e7ce9b2a2bdfbe907c6946e2     850 post_form_only_opts.pos
+58d6298984e76a8bf8b7b8707832d422f376874efc23784459e77a6056fbd5f5    1374 post_form_rtk.pos
+502867b87acb64d1be9e51e2214d7b61fd23ee2db66dd1c6d885cb1b58543f1c    1047 post_form_single.pos
+f7b027b7cd8015c971ec34f406a8cc0c46aff039dbf8149795a78d48c1551e82    4008 post_form_vel_enu.pos
+470c2252f293a420566ff3593e24a732d1752bb8416b7c1b160d47a19c2deb3a     696 post_form_vel_enu_events.pos
+95fcf4115617202b5980fa04541551ac84b5bde4878046c13dee11beb4b5c79d    1400 post_form_ztd.pos
+fe33a011061ca7244a6342c5ecaa4a890d3d5f6a4e3aeee4b072de978f7ad0b9   15986 post_keep_fix.pos
+deebf0528a577f23c20ff7753c6263e057f972c9dce9b2b5b6e8a784222139c2   15986 post_keep_float.pos
+dff700bae925e86d4c4b54451acc67e6a7229709ec71a6ab62b7a680d1950686   15990 post_keep_intp.pos
+99f336b02b41e7340636bbb93ae31c72cc1f70f4e808b391fc26665482a3f034    1112 post_key_0759_3040_2005040200.pos
+efc6995b068f575e66678a6ca7b9fca38ba1cef135655e542ebaab8dddbeeab9    1112 post_key_3040_3040_2005040200.pos
+1cc8b7c3efa837213f0d173d03082d138ca37d950ce8c4849e3a2778d8e310cb    3832 post_mark_back.pos
+6984cec1cbdad7461470511506ea42bafdedc8c3b81793db183712f7b628bd6e    1286 post_mark_back_events.pos
+3e91c6fa5f27f66acfcb22ae007fccfb1450afe9abda60ce726bee27fb816533    1580 post_mark_bad.pos
+b86a380cc2dd1c471f06bae86a8c9f028021264aba1c2086a2cfc94f7faa9f6a     834 post_mark_bad_events.pos
+3976590f7b70c3e4cf886083cf0c0c834f0de0e267e4bb34a1ceed0278b0afed    6032 post_mark_comb.pos
+7d450842a30c8c5e3b694fee4b28c65b80c8df45767a65320d11c6b6c39b2e2f    1758 post_mark_comb_bad.pos
+d6d4d39112b46f8c588901c6ff509a015b6797f519181aceeca1266348487f89     926 post_mark_comb_bad_events.pos
+d528bb4d0a92b8e1196b42d29ef9867e07eb48ffc3ce3b36be605d690243271a    1814 post_mark_comb_events.pos
+f080ddd9d6da4336ad2d2aaef14f97b3dc04d5a6018499cdb7f1848a5de8a525    3724 post_mark_single.pos
+cba775db1d24053078069f56f53b307014a3e2882ad6318342493efc15ec8663    1178 post_mark_single_events.pos
+16aaa4cf401a593806f26a3f5e609733b9916cb381c936700e86b028c1ac560f     784 post_one_back.pos
+3c06ba63965806b570f119b8136d77ec3e13f01f2f40d22cd923eb483cedad6e     784 post_one_comb.pos
+14c3c227087f2af7069778b2748cc025c49688ae677be3ebbabba0a53a5555cc     784 post_one_fore.pos
+198cd3b5d5e3861edd6ed92d65a5d173299866baa1a02da46deb4dcb18e33fde    4511 post_opt_ppk.pos
+c9d74b09bbad5e2b1beb98cf98da3081fd76aefb841fea7d3711d3de192894a5    1813 post_opt_ppk_events.pos
+82293367eee6e5be9a877930277534e260155aa5d1867423370209749037e45d    1465 post_opt_unusual.pos
+4e4fb0f7eb0c7535951cd38074cf3311b473b4066383b4ed40063b4d9cdf2cd7    1246 post_span.pos
+71629d2d9554826dab8f54cee39d7a7c15febefb9cd06a0ef5f9d902ffcdc60a     978 post_start.pos
+1759b719f375b3f803fcff5e5319a308f875375640bd8bcc118d76f73b6d1cc6    2184 post_stat_comb.pos
+4e47ed2898918978b3c17d8f3becc2ffbf65ddf3803e9fc7f505df8f41a02efb   37076 post_stat_comb.pos.stat
+4b550c45bbc64bb0cf9b28435ac634b1cde951fd19de866a5a027e0b712e0ff8    1400 post_stat_single.pos
+4fcf02015da834a3a54c05ae845fe46c7a721078d8a526056e1e562a454a427d   20951 post_stat_single.pos.stat
+68a50867f098a725e87451aca8903c3a01374d5efe1203adcaf64ff9eb2e856d    2258 post_stat_state.pos
+b54add5e95b6de16512edac6cb27340c66de30992ae0314ea6377517e29cbd5f   27612 post_stat_state.pos.stat
+74b47652aabd0ff0c083106af8fd545ac9005ba800fa960d11b0005f401f7ecf    1107 post_wild.pos
+
+Test: crates/rtklib2-formats/tests/post_reference_data.rs.
