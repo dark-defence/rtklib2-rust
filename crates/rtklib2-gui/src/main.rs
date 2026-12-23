@@ -3,13 +3,16 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod compare;
 mod config_model;
 mod history;
+mod layers;
 mod live_spp;
 mod message;
 mod panels;
 mod recorder;
 mod session;
+mod track;
 
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";

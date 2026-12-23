@@ -22,7 +22,8 @@ use super::dashboard::{PlotSpec, line_data, time_plot};
 use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
 use super::{system_name, value_label, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
-use crate::history::{Difference, History};
+use crate::compare::Difference;
+use crate::history::History;
 use crate::live_spp::{Newest, PAIR_GAP, SppModel, spp_options};
 
 /// The text of the check box.
@@ -673,7 +674,7 @@ mod tests {
 
     // The rows of a solution with a pair. The receiver is at latitude 0 and longitude 0
     // at 10 m, the solution 1e-5 deg north of it at 10 m: north 1.1057 m (1.1057428 m
-    // of the test `difference_of_a_point_north_at_the_equator` of `history.rs`, plus
+    // of the test `difference_of_a_point_north_at_the_equator` of `compare.rs`, plus
     // 1.7e-6 m for the height), east 0, up about -1e-7 m, which shows as 0.000 and not
     // as -0.000.
     #[test]
