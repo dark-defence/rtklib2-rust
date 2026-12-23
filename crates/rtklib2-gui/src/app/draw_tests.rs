@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use rtklib2_core::coord::geodetic_to_ecef;
 use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::mon::MonRf;
 use rtklib2_formats::ubx::nav::{NavDop, NavPvt};
@@ -26,8 +27,10 @@ use crate::config_model::tests::loaded;
 use crate::config_model::{Confirm, ItemStatus, confirm_text, reset_name};
 use crate::live_spp::tests::{ecef, failed, solved, solved_with_offsets, update};
 use crate::live_spp::{SppRun, StoreSummary};
+use crate::map::projection::{Camera, Projection};
 use crate::message::Decoded;
 use crate::panels::config::show as show_config;
+use crate::panels::map::MapView;
 use crate::session::{ResetKind, StreamStats, TagIssuer};
 use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
@@ -505,6 +508,7 @@ fn every_view_draws_before_any_data() {
     let mut app = App::new(egui::Context::default());
     let drawn = draw_every_view(&mut app);
     assert_eq!(drawn.len(), View::ALL.len());
+    assert!(view(&drawn, "Map").has("Made with Natural Earth"));
     assert!(view(&drawn, "Fix and sky").has("No NAV-PVT yet"));
     assert!(view(&drawn, "Fix and sky").has("No NAV-SAT yet"));
     assert!(view(&drawn, "Signals").has("No NAV-SIG yet"));
@@ -658,7 +662,7 @@ fn a_low_window_scrolls_to_the_list_of_tracks() {
     }
 }
 
-/// What the seven views draw for the made-up data of `window_with_data`.
+/// What the views draw for the made-up data of `window_with_data`.
 fn assert_views_with_data(drawn: &[(&'static str, Drawn)]) {
     let receiver = view(drawn, "Fix and sky");
     assert!(!receiver.has("No NAV-PVT yet"));
@@ -1135,5 +1139,217 @@ fn the_rtklib2_view_shows_the_weight_inside_a_small_window() {
                 assert!(window.contains_rect(rect), "{part}: {rect:?}");
             }
         }
+    }
+}
+
+// ---- the view Map --------------------------------------------------------------------
+
+/// A window on the view Map with the camera over `lat`, `lon` (deg), `width_m` wide.
+fn map_window(lat: f64, lon: f64, width_m: f64) -> App {
+    let mut app = App::new(egui::Context::default());
+    app.view = View::Map;
+    app.map.camera = Some(Camera {
+        lat: lat.to_radians(),
+        lon: lon.to_radians(),
+        width_m,
+    });
+    app
+}
+
+#[test]
+fn the_map_draws_in_both_themes_from_far_to_near() {
+    let states = [
+        (20.0, 10.0, 17_000_000.0),
+        (90.0, 0.0, 17_000_000.0),
+        (-90.0, 0.0, 6_000_000.0),
+        (-20.0, 180.0, 9_000_000.0),
+        (48.0, 11.0, 1_000_000.0),
+        (48.0, 11.0, 60_000.0),
+        (-10.0, -20.0, 20.0),
+        (-10.0, -20.0, 0.5),
+        (0.0, 0.0, 250_000_000.0),
+    ];
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for (lat, lon, width) in states {
+            let mut app = map_window(lat, lon, width);
+            app.ctx.set_theme(theme);
+            let ctx = app.ctx.clone();
+            let mut drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+            for _ in 1..FRAMES {
+                drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+            }
+            for part in ["Whole Earth", "\n+\n", "\n-\n"] {
+                assert!(drawn.has(part), "{lat} {lon} {width}: {part}");
+            }
+            let far = width >= 60_000.0;
+            assert_eq!(drawn.has("Made with Natural Earth"), far, "{width}");
+            assert_eq!(
+                drawn.has("The built-in map has no detail here."),
+                !far,
+                "{width}"
+            );
+            assert!(!drawn.has("cannot be read"), "{width}");
+            assert!(app.session.is_none() && app.model.take_outbox().is_empty());
+        }
+    }
+    let mut app = map_window(-10.0, -20.0, 20.0);
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    // 1,000 points and less show 20 m: 60 points are over a metre, so the step is 2 m.
+    assert!(drawn.has("Grid 2 m."), "{}", drawn.text);
+}
+
+// The whole Earth is the heaviest state of the map.
+#[test]
+fn the_whole_earth_stays_within_the_vertices_of_one_frame() {
+    let mut app = App::new(egui::Context::default());
+    app.view = View::Map;
+    let ctx = app.ctx.clone();
+    let mut vertices = 0;
+    for _ in 0..FRAMES {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+            ..egui::RawInput::default()
+        };
+        // A new camera each time, so that the shapes are made again.
+        app.map = MapView::default();
+        let start = Instant::now();
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        let made = start.elapsed();
+        output.textures_delta.clear();
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        vertices = primitives
+            .iter()
+            .map(|p| match &p.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
+                _ => 0,
+            })
+            .sum::<usize>();
+        println!(
+            "{vertices} vertices; {made:?} to make, {:?} in all",
+            start.elapsed()
+        );
+    }
+    assert!(vertices <= 120_000, "{vertices}");
+}
+
+/// One frame of `app` with `events`.
+fn map_frame(app: &mut App, events: Vec<egui::Event>) {
+    let ctx = app.ctx.clone();
+    frame(&ctx, events, |ui| app.draw(ui));
+}
+
+/// The projection of the map of the last frame, in the rectangle that it was drawn in.
+fn map_projection(app: &App) -> Projection {
+    let camera = app.map.camera.expect("a frame was drawn");
+    Projection::new(camera, app.map.rect().expect("a frame was drawn"))
+}
+
+#[test]
+fn a_drag_on_the_map_keeps_the_ground_point_under_the_pointer() {
+    let mut app = map_window(20.0, 10.0, 17_000_000.0);
+    map_frame(&mut app, Vec::new());
+    let from = map_projection(&app).rect().center() + egui::vec2(-60.0, 30.0);
+    let to = from + egui::vec2(80.0, -40.0);
+    let grab = map_projection(&app).ground_at(from).expect("on the globe");
+    let grab = geodetic_to_ecef(&grab).into_array();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let before = app.map.camera;
+    map_frame(&mut app, vec![egui::Event::PointerMoved(from)]);
+    map_frame(&mut app, vec![button(from, true)]);
+    map_frame(&mut app, vec![egui::Event::PointerMoved(to)]);
+    map_frame(&mut app, vec![button(to, false)]);
+    assert_ne!(app.map.camera, before);
+    let now = map_projection(&app).to_screen(grab).expect("seen");
+    assert!(now.distance(to) < 0.02, "{now:?} {to:?}");
+}
+
+#[test]
+fn the_wheel_zooms_at_the_pointer_and_the_buttons_at_the_middle() {
+    let mut app = map_window(48.0, 11.0, 1_000_000.0);
+    map_frame(&mut app, Vec::new());
+    let pos = map_projection(&app).rect().center() + egui::vec2(200.0, 100.0);
+    let ground = map_projection(&app).ground_at(pos).expect("on the globe");
+    let ground = geodetic_to_ecef(&ground).into_array();
+    map_frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 240.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    };
+    map_frame(&mut app, vec![wheel]);
+    // The scroll is smoothed over several frames.
+    for _ in 0..60 {
+        map_frame(&mut app, Vec::new());
+    }
+    // 240 points of wheel travel halve the width.
+    let width = app.map.camera.expect("drawn").width_m;
+    assert!((width / 500_000.0 - 1.0).abs() < 0.01, "{width}");
+    let now = map_projection(&app).to_screen(ground).expect("seen");
+    assert!(now.distance(pos) < 0.5, "{now:?} {pos:?}");
+
+    for (text, factor) in [("+", 0.5), ("-", 2.0), ("Whole Earth", 0.0)] {
+        let before = app.map.camera.expect("drawn");
+        let at = place_of(&mut app, text);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        map_frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+        map_frame(&mut app, vec![click(true)]);
+        map_frame(&mut app, vec![click(false)]);
+        let after = app.map.camera.expect("drawn");
+        if factor > 0.0 {
+            assert!(
+                (after.width_m / before.width_m - factor).abs() < 1e-9,
+                "{text}"
+            );
+        } else {
+            assert_eq!((after.lat, after.lon), (before.lat, before.lon));
+            assert!(after.width_m > 10_000_000.0, "{}", after.width_m);
+        }
+    }
+}
+
+/// The text of each tab lies inside its clip rectangle and inside a window of 800 x 500
+/// points.
+#[test]
+fn every_tab_is_reached_in_a_small_window() {
+    let size = egui::vec2(800.0, 500.0);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let mut app = window_with_data();
+    app.view = View::Map;
+    let ctx = app.ctx.clone();
+    let mut shown = Vec::new();
+    for _ in 0..FRAMES {
+        let input = egui::RawInput {
+            screen_rect: Some(window),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        shown = output.shapes;
+    }
+    for (_, title) in View::ALL {
+        let (rect, clip) = shown
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) if text.galley.text() == title => {
+                    Some((text.visual_bounding_rect(), clipped.clip_rect))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{title} is not drawn"));
+        assert!(clip.contains_rect(rect), "{title}: {rect:?} {clip:?}");
+        assert!(window.contains_rect(rect), "{title}: {rect:?}");
     }
 }

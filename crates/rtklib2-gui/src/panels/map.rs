@@ -178,6 +178,12 @@ fn buttons(ui: &mut egui::Ui) -> Buttons {
 }
 
 impl MapView {
+    /// The rectangle of the globe in the last frame.
+    #[cfg(test)]
+    pub(crate) fn rect(&self) -> Option<egui::Rect> {
+        self.kept.as_ref().map(|kept| kept.rect)
+    }
+
     /// Draws the view in the rest of `ui` and does what the user asks for.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let buttons = buttons(ui);
