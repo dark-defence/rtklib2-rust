@@ -204,6 +204,41 @@ positioning errors are separate from this stop.
 `UbxSppSession::set_options` changes the options of a running session. The navigation data
 stays, and the next epoch starts from no position. A stopped session stays stopped.
 
+## Read an option file
+
+`rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
+all 128 keys under their RTKLIB names, also the keys that this library does not use. The
+set does not yet go into the engines by itself: read the values that you need with `get`.
+
+```rust
+use rtklib2::options::{OptionSet, read_options_file};
+use std::fs::File;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut set, notes) = read_options_file("survey.conf")?;
+    for note in &notes {
+        eprintln!("survey.conf: {note}");
+    }
+    if let Some(mask) = set.get("pos1-elmask") {
+        println!("elevation mask: {mask} deg");
+    }
+    set.set("pos1-elmask", "10")?;
+    set.write(File::create("again.conf")?, "my program")?;
+    Ok(())
+}
+```
+
+- Notes: the reader takes a value as RTKLIB-EX takes it. Where it guesses or ignores
+  something, it gives a note with the line number. Only a file that cannot be read is an
+  error. A note never holds the value of an unknown key: an option file can hold
+  passwords.
+- `set` is stricter than the reader: it takes the whole key and an exact value only.
+- Writing: all 128 keys are written, in the order of RTKLIB-EX. This library reads the
+  file back into the same set. RTKLIB-EX reads at most 2047 bytes of a line and shorter
+  texts; the documentation of `OptionSet::write` names the limits.
+- Differences: see [option files](differences.md#option-files) and the
+  [fixed C defects](fixed-c-defects.md#option-files).
+
 ## Choose weights and satellites
 
 The single point solution and the RTK engine weight each pseudorange with error terms.
@@ -281,6 +316,7 @@ at 0 for them.
   indicator there. RTKLIB-EX reads it as a deviation, and so does rtklib2: a digit 7
   after a pseudorange gives 40.96 m. The column holds real deviations in files that
   RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
+- The new module `rtklib2::options` reads and writes option files of RTKLIB.
 
 ## Changes for code written against source before version 0.1.0
 

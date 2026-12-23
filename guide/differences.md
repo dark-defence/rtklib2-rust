@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Solution and text formats (11); RINEX
+Navigation data (18); Positioning (3); RTK (9); Solution and text formats (11); Option files (2); RINEX
 (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (58); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -777,6 +777,33 @@ Each row below is complete on its own, with the C place at the reference commit.
   as the file has them.
 - Effect: Values can differ from C in their last bits, and large numbers are not cut.
   Read from the C source; the C reader was not run.
+
+## Option files
+
+### KD-OF7
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `str2opt`, lines 281-286; function `str2enum`, line 232.
+- C does: Takes `nan`, an infinite or hexadecimal number, a whole number out of range and
+  a word that runs over the list of words (`off,1:on` is `off`). In runs of the C
+  program `nan` or an infinite number gave no solution line and no message, `0x14` was
+  20, and -1 or 99999999999 as `pos1-navsys` switched all systems on.
+- rtklib2 does: Does not use such a value: the earlier value stays, and a note says so.
+- Effect: A file with such a value does not give the options that C takes from it.
+
+### KD-OF8
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `opt2str`, line 306.
+- C does: Writes a number with 15 digits (`%.15g`), so a value with 16 or 17 digits
+  changes in its last place.
+- rtklib2 does: Writes the fewest digits that give the same value.
+- Effect: A written file gives the same numbers back. Up to 15 digits the text equals the
+  text of C.
 
 ## RINEX
 
@@ -2516,6 +2543,22 @@ Each row below is complete on its own, with the C place at the reference commit.
 ## Kept as in C
 
 These behaviors of the C code are kept on purpose.
+
+### Doubtful lines of an option file
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `searchopt`, line 271; function `str2opt`, lines
+  284-285; function `str2enum`, line 232; function `buff2sysopts`, lines 408-465.
+- C does: A part of a key is enough: the first key of the table that holds it is taken.
+  An empty word is the first word of the list, and the beginning of a word is that word.
+  Text with no digit for a number is 0. An empty field of a signal strength mask falls
+  out, and the later levels move one step down in elevation. In `pos1-exclsats` only a
+  blank separates, so a comma ends the reading of a word.
+- rtklib2 does: Does the same, and gives a note with the line number (not for `off` as
+  `pos1-tidecorr`).
+- Effect: Old files read as in C, and the caller can see each guess.
 
 ### K14
 
