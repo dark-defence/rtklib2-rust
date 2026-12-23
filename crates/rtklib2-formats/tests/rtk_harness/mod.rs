@@ -1,15 +1,15 @@
 //! The one reader of a stored RTK run.
 //!
-//! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section 14)
-//! or of `RTK_OPTION_RUNS` (section 37). [`read_rtk_run`] reads its option file, its three
-//! input files, the base position and the base epoch that C gives to its RTK step with each
-//! rover epoch ([`pair_base_epochs`]). The tests that compare the RTK engine with the stored
-//! C output use this module. It also has `engine_base` and the helper
-//! `assert_baseline_residuals`; the argument `covariance_rule` of `assert_status_views` and
-//! `assert_double_differences` (false for the runs that are not sound); and the rules of the
-//! loss-of-lock and Doppler slips of the four multi-system runs in `assert_events`. A test
-//! file uses it as `mod common; mod rtk_harness;` and reaches the shared helpers as
-//! `crate::common`.
+//! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
+//! 14), of `RTK_OPTION_RUNS` (section 37) or of `RTK_FIX_RUNS` (section 38). [`read_rtk_run`]
+//! reads its option file, its three input files, the base position and the base epoch that C
+//! gives to its RTK step with each rover epoch ([`pair_base_epochs`]). The tests that compare
+//! the RTK engine with the stored C output use this module. It also has `engine_base` and the
+//! helper `assert_baseline_residuals`; the argument `covariance_rule` of
+//! `assert_status_views` and `assert_double_differences` (false for the runs that are not
+//! sound); and the rules of the loss-of-lock and Doppler slips of the four multi-system runs
+//! in `assert_events`. A test file uses it as `mod common; mod rtk_harness;` and reaches the
+//! shared helpers as `crate::common`.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
@@ -62,7 +62,7 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// `common::testdata`), in the order rover, base, navigation. Source: `commands.txt`,
 /// section 14.
 ///
-/// Panics when `run` is not a name of `RTK_RUNS` or `RTK_OPTION_RUNS`.
+/// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     assert!(
         RTK_RUNS.contains(&run) || RTK_OPTION_RUNS.contains(&run) || RTK_FIX_RUNS.contains(&run),
@@ -201,8 +201,8 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS` or `RTK_OPTION_RUNS`: the option file, the files of
-/// [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
+/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`: the option file, the
+/// files of [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
 /// `ant2-postype=xyz`. The pairs use the time interpolation rule when `misc-timeinterp` is
 /// `on`. A run with a time step ([`run_time_step`]) keeps only the epochs of that step, of
 /// both receivers.

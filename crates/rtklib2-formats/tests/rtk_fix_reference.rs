@@ -25,6 +25,9 @@ use rtklib2_core::rtk::{
 };
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
+/// The runs whose fixed lines have the bound `RTK_FIXED_DEVIATION_BOUND`.
+const WIDE_DEVIATION_RUNS: [&str; 4] = ["gps_ar_cont", "gps_ar_iono", "gps_ar_start", "gps_ar_gap"];
+
 /// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
 /// position and deviations within their bounds, and the whole text where rule RT holds.
 fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
@@ -42,7 +45,7 @@ fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
     for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
         let is_fixed = solution.status == SolutionStatus::Fix;
         fixed += usize::from(is_fixed);
-        let deviation_bound = if is_fixed {
+        let deviation_bound = if is_fixed && WIDE_DEVIATION_RUNS.contains(&name) {
             RTK_FIXED_DEVIATION_BOUND
         } else {
             RTK_KINEMATIC_DEVIATION_BOUND

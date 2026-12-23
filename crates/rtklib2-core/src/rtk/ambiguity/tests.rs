@@ -30,8 +30,9 @@ struct Parts {
 }
 
 impl Parts {
-    /// One frequency, the mode continuous, at least 3 satellites, a position of variance 0.01 and one valid
-    /// satellite for each bias (cycles) of variance 0.01, without covariances.
+    /// One frequency, the mode continuous, at least 3 satellites, a position of variance
+    /// 0.01 and one valid satellite for each bias (cycles) of variance 0.01, without
+    /// covariances.
     fn new(systems: &[System], biases: &[(Satellite, f64)]) -> Parts {
         // two pairs of three satellites are enough
         let ambiguity = AmbiguityOptions {

@@ -120,7 +120,8 @@ pub struct AmbiguityPair {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum AmbiguityOutcome {
-    /// The ratio test passed.
+    /// The ratio test passed. The epoch is fixed when the search had more than one pair;
+    /// with one pair alone it stays float, as in RTKLIB-EX.
     Fixed,
     /// The ratio is below the threshold.
     RatioTooLow,

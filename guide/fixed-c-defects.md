@@ -226,8 +226,8 @@ and stream server (9); NTRIP (5); Programs (6).
 
 - Kind: a value computed from the wrong input.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
-- C place: `src/rtkpos.c`: function `ddidx`, lines 1505-1570; function `resamb_LAMBDA`,
-  lines 1700-1822; function `relpos`, lines 2139-2141.
+- C place: `src/rtkpos.c`: function `ddidx`, lines 1505-1573; function `resamb_LAMBDA`,
+  lines 1700-1823; function `relpos`, lines 2139-2142.
 - C does: With the ionosphere-free combination the bias states are in metres. C searches
   integers of these numbers and marks an epoch as fixed when the ratio test passes.
 - rtklib2 does: No integer search runs with the combination. A run that asks for both
