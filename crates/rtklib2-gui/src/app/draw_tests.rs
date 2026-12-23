@@ -1769,7 +1769,7 @@ fn the_map_draws_tracks_near_and_far_in_both_themes() {
             let ctx = app.ctx.clone();
             let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
             assert_eq!(drawn.has(RING_NAMES), far, "{width}: {}", drawn.text);
-            assert!(drawn.has("Go to tracks") && drawn.accesskit);
+            assert!(drawn.has("Show all") && drawn.accesskit);
             assert!(app.session.is_none() && app.model.take_outbox().is_empty());
         }
     }
@@ -1783,7 +1783,7 @@ fn the_map_draws_tracks_near_and_far_in_both_themes() {
     let mut app = map_window(0.0, 0.0, 17_000_000.0);
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
-    assert!(drawn.has("Go to tracks"), "{}", drawn.text);
+    assert!(drawn.has("Show all"), "{}", drawn.text);
 }
 
 // The newest point of the receiver is a larger circle: in the colour of the track while
@@ -1847,6 +1847,56 @@ fn click(app: &mut App, at: egui::Pos2) {
     map_frame(app, vec![egui::Event::PointerMoved(at)]);
     map_frame(app, vec![button(true)]);
     map_frame(app, vec![button(false)]);
+}
+
+/// The view Map with two tracks and the camera wide over another place.
+fn map_from_far() -> App {
+    let mut app = window_with_two_tracks();
+    app.view = View::Map;
+    app.map.camera = map_window(20.0, 10.0, 1_000_000.0).map.camera;
+    app.map.stay();
+    map_frame(&mut app, Vec::new());
+    app
+}
+
+/// Clicks the first drawn text `label` and draws one more frame.
+fn press(app: &mut App, label: &str) {
+    let at = place_of(app, label);
+    click(app, at);
+    map_frame(app, Vec::new());
+}
+
+fn camera_of(app: &App) -> Camera {
+    app.map.camera.expect("a frame was drawn")
+}
+
+/// True when `camera` looks at latitude `lat`, longitude 0 (deg).
+fn looks_at(camera: Camera, lat: f64) -> bool {
+    (camera.lat.to_degrees() - lat).abs() < 1e-7 && camera.lon.to_degrees().abs() < 1e-7
+}
+
+// The newest point of the receiver lies at latitude 1e-5 deg: Go to receiver looks at it
+// 500 m wide, and Back returns to the views before each jump.
+#[test]
+fn go_to_receiver_show_all_and_back_move_the_view() {
+    let mut app = map_from_far();
+    let start = camera_of(&app);
+    press(&mut app, "Back");
+    assert_eq!(camera_of(&app), start, "nothing to go back to");
+    press(&mut app, "Go to receiver");
+    let near = camera_of(&app);
+    assert_eq!(near.width_m, 500.0);
+    assert!(looks_at(near, 1e-5), "{near:?}");
+    press(&mut app, "Show all");
+    let all = camera_of(&app);
+    assert!(all.width_m < 100.0, "{all:?}");
+    press(&mut app, "Whole Earth");
+    assert!(camera_of(&app).width_m > 10_000_000.0);
+    press(&mut app, "+");
+    for wanted in [all, near, start] {
+        press(&mut app, "Back");
+        assert_eq!(camera_of(&app), wanted);
+    }
 }
 
 // The box of a row hides its track, and "Go to" of its menu opens the view Map on it.
@@ -2169,16 +2219,16 @@ fn a_row_at_an_end_of_the_list_does_not_move_past_it() {
 }
 
 #[test]
-fn go_to_tracks_is_off_while_no_track_is_shown() {
+fn show_all_is_off_while_no_track_is_shown() {
     let mut app = map_window(0.0, 0.0, 17_000_000.0);
-    assert!(is_off(&mut app, "Go to tracks"));
+    assert!(is_off(&mut app, "Show all"));
     let mut app = window_with_two_tracks();
     app.view = View::Map;
-    assert!(!is_off(&mut app, "Go to tracks"));
+    assert!(!is_off(&mut app, "Show all"));
     app.layers.hide(TrackOrigin::Receiver);
-    assert!(!is_off(&mut app, "Go to tracks"));
+    assert!(!is_off(&mut app, "Show all"));
     app.layers.hide(TrackOrigin::Rtklib2);
-    assert!(is_off(&mut app, "Go to tracks"));
+    assert!(is_off(&mut app, "Show all"));
 }
 
 // The button of the left panel opens the menu of the ground map. A choice keeps the
@@ -2383,6 +2433,7 @@ impl Bench {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
                     shown: &[],
+                    known: false,
                     connected: false,
                     now: self.now,
                 };

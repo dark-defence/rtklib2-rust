@@ -732,6 +732,7 @@ impl App {
                     let shown = self.layers.shown(&self.model.tracks, dark);
                     let tracks = Tracks {
                         shown: &shown,
+                        known: !self.model.tracks.tracks().is_empty(),
                         connected: self.model.connected,
                         now,
                     };
