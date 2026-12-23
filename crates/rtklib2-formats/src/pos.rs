@@ -217,17 +217,24 @@ const HEADER_LINE_END: &str = "\n";
 /// RTKLIB-EX value.
 const SOLUTION_LINE_END: &str = "\r\n";
 
-/// The field separator: a single space.
+/// The field separator of an empty [`PosOptions::separator`]: a single space.
 /// RTKLIB-EX value.
 const SEPARATOR: &str = " ";
+
+/// The separator text that stands for a tab: a backslash and `t`.
+/// RTKLIB-EX value.
+const TAB_WORD: &str = "\\t";
+
+/// Most decimals of the seconds of a solution line.
+/// RTKLIB-EX value.
+const MAX_TIME_DECIMALS: usize = 20;
+
+/// Japan Standard Time minus UTC (s): 9 hours.
+const JST_MINUS_UTC_S: f64 = 9.0 * 3600.0;
 
 /// Number of decimals of the times of the lines `obs start` and `obs end`.
 /// RTKLIB-EX value.
 const HEADER_TIME_DECIMALS: usize = 1;
-
-/// Name of the time system in the lines `obs start` and `obs end`.
-/// RTKLIB-EX value.
-const HEADER_TIME_SYSTEM: &str = "GPST";
 
 /// Width of the week in the header (zero filled).
 /// RTKLIB-EX value.
@@ -237,10 +244,6 @@ const HEADER_WEEK_WIDTH: usize = 4;
 /// RTKLIB-EX value.
 const HEADER_TOW_WIDTH: usize = 8;
 const HEADER_TOW_DECIMALS: usize = 1;
-/// Half of the unit of the last decimal of the time of week in the header: the limit of
-/// the week carry, as `TOW_HALF_UNIT` for 1 decimal.
-const HEADER_TOW_HALF_UNIT: f64 = 0.5 / 10.0;
-
 /// The label of the program line.
 /// RTKLIB-EX value.
 const PROGRAM_LABEL: &str = "program   :";
@@ -264,36 +267,22 @@ const OBS_END_LABEL: &str = "obs end   :";
 /// RTKLIB-EX value.
 const LEGEND_FIRST: &str = "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)";
 
-/// Number of decimals of the time of week of a solution line.
-/// RTKLIB-EX value.
-const TOW_DECIMALS: usize = 3;
-
-/// Width of the time of week of a solution line: 6 digits, the point and the decimals.
-/// RTKLIB-EX value.
-const TOW_WIDTH: usize = 6 + TOW_DECIMALS + 1;
-
 /// Width of the week of a solution line.
 /// RTKLIB-EX value.
 const WEEK_WIDTH: usize = 4;
 
-/// Width of the first column of the legend, the time label: 8 characters, the point and
-/// the decimals of the time of week.
-///
+/// Width of the time of week without its decimals and point: 6 digits.
 /// RTKLIB-EX value.
-const TIME_COLUMN_WIDTH: usize = 8 + TOW_DECIMALS + 1;
+const TOW_DIGITS: usize = 6;
 
-/// The label of the time column of the legend.
+/// Width of the column name of the time, without the decimals of the seconds and the
+/// point before them: of the week form and of the date and time form.
 /// RTKLIB-EX value.
-const TIME_LABEL: &str = "GPST";
+const WEEK_LABEL_WIDTH: usize = 8;
+const CALENDAR_LABEL_WIDTH: usize = 16;
 
 /// Seconds of a week.
 const SECS_PER_WEEK: f64 = 86400.0 * 7.0;
-
-/// Half of the unit of the last printed decimal of the time of week is the limit of the
-/// rollover.
-///
-/// RTKLIB-EX value.
-const TOW_HALF_UNIT: f64 = 0.5 / 1000.0;
 
 /// Width and decimals of latitude and longitude.
 /// RTKLIB-EX value.
@@ -367,29 +356,58 @@ pub struct PosHeader {
 #[derive(Debug)]
 pub struct PosWriter<W: Write> {
     out: W,
+    options: PosOptions,
 }
 
 impl<W: Write> PosWriter<W> {
-    /// Writes the header and the legend of the file to `out` and returns the writer.
-    ///
-    /// The header lines end with LF, the two legend lines with CR LF. The lines
-    /// `obs start` and `obs end`: known difference KD-PS1, module doc.
+    /// A writer with the default [`PosOptions`]: writes the header and the legend of the
+    /// file to `out`. It is [`PosWriter::with_options`] with a header.
     ///
     /// # Errors
     ///
     /// [`Error::Io`] when `out` cannot be written.
     pub fn new(out: W, header: &PosHeader) -> Result<PosWriter<W>, Error> {
-        let mut writer = PosWriter { out };
-        writer.out.write_all(header_text(header).as_bytes())?;
-        writer.out.write_all(legend_text().as_bytes())?;
+        PosWriter::with_options(out, Some(header), &PosOptions::default())
+    }
+
+    /// Writes the lines before the solutions to `out` and returns the writer.
+    ///
+    /// With a header: the program, input and observation time lines, the legend and the
+    /// column line. With `None` (option `out-outhead=off`) only the column line, which
+    /// readers of the file need. The header lines end with LF, the legend and the column
+    /// line with CR LF. The lines `obs start` and `obs end`: known difference KD-PS1,
+    /// module doc.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when `out` cannot be written.
+    pub fn with_options(
+        out: W,
+        header: Option<&PosHeader>,
+        options: &PosOptions,
+    ) -> Result<PosWriter<W>, Error> {
+        let mut writer = PosWriter {
+            out,
+            options: options.clone(),
+        };
+        let mut text = String::new();
+        if let Some(header) = header {
+            text.push_str(&header_text(header, writer.options.time_system));
+            text.push_str(&format!("{COMMENT}{HEADER_LINE_END}"));
+        }
+        if !text.is_empty() {
+            writer.out.write_all(text.as_bytes())?;
+        }
+        let legend = legend_text(header.is_some(), &writer.options);
+        writer.out.write_all(legend.as_bytes())?;
         Ok(writer)
     }
 
     /// Writes one solution line.
     ///
-    /// The time is the GPS week and the time of week; when the time of week rounds to
-    /// 604800 at 3 decimals (`604800 - tow < 0.0005`) the week goes up by one and the
-    /// time of week is 0. The position is
+    /// The time is written as [`PosOptions`] says. In the week form a time of week that
+    /// is half a print step or less before the week end goes to the next week, with time
+    /// of week 0 (known difference KD-PS13). The position is
     /// [`ecef_to_geodetic`](rtklib2_core::coord::ecef_to_geodetic), the six standard
     /// deviations are [`Solution::enu_deviations`] in the order `sdn`, `sde`, `sdu`,
     /// `sdne`, `sdeu`, `sdun`. A missing age or ratio is printed as 0 (the value of a
@@ -401,7 +419,8 @@ impl<W: Write> PosWriter<W> {
     /// wider than its column is written as the module documentation says; it is never
     /// an error.
     pub fn write(&mut self, solution: &Solution) -> Result<(), Error> {
-        self.out.write_all(solution_text(solution).as_bytes())?;
+        let text = solution_text(solution, &self.options);
+        self.out.write_all(text.as_bytes())?;
         Ok(())
     }
 
@@ -411,8 +430,8 @@ impl<W: Write> PosWriter<W> {
     }
 }
 
-/// The header lines (LF line ends), the last one is the line `%`.
-fn header_text(header: &PosHeader) -> String {
+/// The header lines `program`, `inp file`, `obs start` and `obs end` (LF line ends).
+fn header_text(header: &PosHeader, system: PosTimeSystem) -> String {
     let mut text = format!(
         "{COMMENT} {PROGRAM_LABEL} {}{HEADER_LINE_END}",
         header.program
@@ -420,48 +439,101 @@ fn header_text(header: &PosHeader) -> String {
     for input in &header.inputs {
         text.push_str(&format!("{COMMENT} {INPUT_LABEL} {input}{HEADER_LINE_END}"));
     }
-    text.push_str(&time_line(OBS_START_LABEL, header.first_epoch));
-    text.push_str(&time_line(OBS_END_LABEL, header.last_epoch));
-    text.push_str(&format!("{COMMENT}{HEADER_LINE_END}"));
+    text.push_str(&time_line(OBS_START_LABEL, header.first_epoch, system));
+    text.push_str(&time_line(OBS_END_LABEL, header.last_epoch, system));
     text
 }
 
-/// GPS week and time of week of a time as text. A time of week that would print as the
-/// week length (its half unit of the last printed decimal reaches it) becomes week + 1
-/// and 0.0. The week is `i64` so that the rollover cannot overflow.
-fn week_for_text(time: Time, half_unit: f64) -> (i64, f64) {
+/// The time `time` (GPST) in the time system `system`, and the name of the system.
+fn in_system(time: Time, system: PosTimeSystem) -> (Time, &'static str) {
+    match system {
+        PosTimeSystem::Gps => (time, "GPST"),
+        PosTimeSystem::Utc => (time.gps_to_utc(), "UTC"),
+        PosTimeSystem::Jst => (time.gps_to_utc() + JST_MINUS_UTC_S, "JST"),
+    }
+}
+
+/// Week and time of week of a time as text with `decimals` decimals. A time of week that
+/// is half a print step or less before the week end becomes week + 1 and 0.0 (known
+/// difference KD-PS13). The week is `i64` so that the rollover cannot overflow.
+fn week_for_text(time: Time, decimals: usize) -> (i64, f64) {
     let (week, tow) = time.to_gps_week();
-    if SECS_PER_WEEK - tow < half_unit {
+    let half_step = 0.5 / 10_f64.powi(decimals as i32);
+    if SECS_PER_WEEK - tow <= half_step {
         (i64::from(week) + 1, 0.0)
     } else {
         (i64::from(week), tow)
     }
 }
 
-/// One line `obs start` or `obs end`: the date, the GPS week and the time of week. Known
-/// difference KD-PS1 (module doc): the week carry of the solution lines.
-fn time_line(label: &str, time: Time) -> String {
-    let (week, tow) = week_for_text(time, HEADER_TOW_HALF_UNIT);
+/// One line `obs start` or `obs end`: the date in the time system `system`, then the GPS
+/// week and the time of week. Known difference KD-PS1 (module doc): the week carry of
+/// the solution lines.
+fn time_line(label: &str, time: Time, system: PosTimeSystem) -> String {
+    let (week, tow) = week_for_text(time, HEADER_TOW_DECIMALS);
+    let (shown, name) = in_system(time, system);
     format!(
-        "{COMMENT} {label} {} {HEADER_TIME_SYSTEM} (week{week:0week_width$} {tow:tow_width$.tow_decimals$}s){HEADER_LINE_END}",
-        time.format(HEADER_TIME_DECIMALS),
+        "{COMMENT} {label} {} {name} (week{week:0week_width$} {tow:tow_width$.tow_decimals$}s){HEADER_LINE_END}",
+        shown.format(HEADER_TIME_DECIMALS),
         week_width = HEADER_WEEK_WIDTH,
         tow_width = HEADER_TOW_WIDTH,
         tow_decimals = HEADER_TOW_DECIMALS,
     )
 }
 
-/// The two legend lines (CR LF line ends).
-fn legend_text() -> String {
-    let mut text = format!("{LEGEND_FIRST}{SOLUTION_LINE_END}");
-    text.push_str(&format!(
-        "{COMMENT}  {TIME_LABEL:<TIME_COLUMN_WIDTH$}{SEPARATOR}"
-    ));
+/// The text between two fields for [`PosOptions::separator`].
+fn separator_of(text: &str) -> &str {
+    match text {
+        "" => SEPARATOR,
+        TAB_WORD => "\t",
+        text => text,
+    }
+}
+
+/// The time of a solution line.
+fn time_text(time: Time, options: &PosOptions) -> String {
+    let decimals = options.time_decimals.min(MAX_TIME_DECIMALS);
+    let (time, _) = in_system(time, options.time_system);
+    match options.time_form {
+        PosTimeForm::Calendar => time.format(decimals),
+        PosTimeForm::Week => {
+            let (week, tow) = week_for_text(time, decimals);
+            let width = if decimals == 0 {
+                TOW_DIGITS
+            } else {
+                TOW_DIGITS + decimals + 1
+            };
+            format!(
+                "{week:WEEK_WIDTH$}{}{tow:width$.decimals$}",
+                separator_of(&options.separator)
+            )
+        }
+    }
+}
+
+/// The legend line, when `legend` is set, and the column line (CR LF line ends).
+fn legend_text(legend: bool, options: &PosOptions) -> String {
+    let mut text = String::new();
+    if legend {
+        text.push_str(&format!("{LEGEND_FIRST}{SOLUTION_LINE_END}"));
+    }
+    let label = match options.time_system {
+        PosTimeSystem::Gps => "GPST",
+        PosTimeSystem::Utc => "UTC ",
+        PosTimeSystem::Jst => "JST ",
+    };
+    let width = match options.time_form {
+        PosTimeForm::Week => WEEK_LABEL_WIDTH,
+        PosTimeForm::Calendar => CALENDAR_LABEL_WIDTH,
+    } + options.time_decimals.min(MAX_TIME_DECIMALS)
+        + 1;
+    let separator = separator_of(&options.separator);
+    text.push_str(&format!("{COMMENT}  {label:<width$}{separator}"));
     let names: Vec<String> = LEGEND_COLUMNS
         .iter()
         .map(|(name, width)| format!("{name:>width$}"))
         .collect();
-    text.push_str(&names.join(SEPARATOR));
+    text.push_str(&names.join(separator));
     text.push_str(SOLUTION_LINE_END);
     text
 }
@@ -471,14 +543,12 @@ fn number(value: f64, width: usize, decimals: usize) -> String {
     format!("{value:width$.decimals$}")
 }
 
-/// One solution line: the week and the time of week, then the other fields.
-fn solution_text(solution: &Solution) -> String {
-    let (week_number, tow) = week_for_text(solution.time, TOW_HALF_UNIT);
+/// One solution line: the time, then the other fields.
+fn solution_text(solution: &Solution, options: &PosOptions) -> String {
     let position = rtklib2_core::coord::ecef_to_geodetic(&solution.position);
     let deviations = solution.enu_deviations();
     let fields = [
-        format!("{week_number:WEEK_WIDTH$}"),
-        number(tow, TOW_WIDTH, TOW_DECIMALS),
+        time_text(solution.time, options),
         number(
             position.latitude_rad().to_degrees(),
             ANGLE_WIDTH,
@@ -501,7 +571,7 @@ fn solution_text(solution: &Solution) -> String {
         number(solution.age.unwrap_or(0.0), AGE_WIDTH, AGE_DECIMALS),
         number(solution.ratio.unwrap_or(0.0), RATIO_WIDTH, RATIO_DECIMALS),
     ];
-    let mut text = fields.join(SEPARATOR);
+    let mut text = fields.join(separator_of(&options.separator));
     text.push_str(SOLUTION_LINE_END);
     text
 }
@@ -729,7 +799,7 @@ mod tests {
         let mut head = header();
         head.first_epoch = Time::from_gps_week(1316, 604799.96).unwrap();
         head.last_epoch = Time::from_gps_week(1316, 604799.94).unwrap();
-        let text = header_text(&head);
+        let text = header_text(&head, PosTimeSystem::Gps);
         assert!(
             text.contains("% obs start : 2005/04/03 00:00:00.0 GPST (week1317      0.0s)\n"),
             "{text}"
