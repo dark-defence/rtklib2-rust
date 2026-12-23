@@ -12,6 +12,8 @@ pub(crate) mod dashboard;
 pub(crate) mod device;
 pub(crate) mod fix;
 pub(crate) mod left;
+#[allow(dead_code, reason = "the tab of the view is added next")]
+pub(crate) mod map;
 pub(crate) mod messages;
 pub(crate) mod rtklib2;
 pub(crate) mod signals;
