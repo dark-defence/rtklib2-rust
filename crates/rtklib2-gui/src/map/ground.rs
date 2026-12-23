@@ -22,12 +22,6 @@ const MOVING_PERIOD: Duration = Duration::from_millis(500);
 /// So long are pictures missing before the view says that it loads them.
 const LOADING_AFTER: Duration = Duration::from_secs(1);
 
-/// The points that a pixel of a picture takes, up to which the picture has its full
-/// colour, and from which nothing is left of it (start values, `untested`). Between the
-/// two its colour goes by the logarithm of the points.
-const FULL_POINTS_PER_PIXEL: f64 = 16.0;
-const GONE_POINTS_PER_PIXEL: f64 = 64.0;
-
 /// The width and height of the picture of a tile (pixels).
 const TILE_PIXELS: f64 = 256.0;
 
@@ -112,6 +106,26 @@ impl Ground {
     }
 }
 
+/// A base picture has its full colour up to this many points for one of its pixels,
+/// and is gone from the second (start values, `untested`).
+const BASE_POINTS: (f64, f64) = (16.0, 64.0);
+
+/// The same for names and roads, whose letters get unreadable sooner (start values,
+/// `untested`).
+const OVERLAY_POINTS: (f64, f64) = (4.0, 16.0);
+
+/// Whether a closer picture than the one in view is to be expected.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Closer {
+    /// None: the tile has its own picture, the service has no finer one, or nothing
+    /// is open.
+    Absent,
+    /// It is on its way.
+    Coming,
+    /// The service gives no answer, refuses or is busy.
+    Held,
+}
+
 /// The text for a source of `provider` that gives no picture because of `state`.
 fn failure_text(state: SourceState, provider: &str) -> Option<String> {
     let service = format!("map service of {provider}");
@@ -124,35 +138,51 @@ fn failure_text(state: SourceState, provider: &str) -> Option<String> {
     }
 }
 
-/// How much of its colour a base picture has, when one of its pixels takes `points`
-/// points of the screen.
-pub(crate) fn picture_alpha(points: f64) -> f32 {
-    let (full, gone) = (FULL_POINTS_PER_PIXEL.log2(), GONE_POINTS_PER_PIXEL.log2());
+/// How much of its colour a picture has, when one of its pixels takes `points` points
+/// of the screen: full up to the first of `limits`, gone at the second.
+pub(crate) fn picture_alpha(points: f64, limits: (f64, f64)) -> f32 {
+    let (full, gone) = (limits.0.log2(), limits.1.log2());
     (1.0 - (points.log2() - full) / (gone - full)).clamp(0.0, 1.0) as f32
+}
+
+/// The points of the view that one pixel of a picture of level `level` takes.
+fn points_per_pixel(level: u8, camera: Camera, projection: &Projection) -> f64 {
+    // Pictures end near 85 degrees.
+    let lat = camera.lat.abs().min(85f64.to_radians());
+    let pixels = TILE_PIXELS * f64::from(1_u32 << level);
+    let pixel_m = std::f64::consts::TAU * RE_WGS84 * lat.cos() / pixels;
+    pixel_m / projection.metres_per_point()
 }
 
 /// The tiles of a layer that have a picture: the tile, the tile whose picture it shows,
 /// and the texture of that picture.
 pub(crate) type Found = Vec<(TileId, TileId, TextureId)>;
 
-/// What one frame shows of the pictures.
+/// What one frame shows of one layer of pictures.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Sheet {
+    pub(crate) source: &'static Source,
+    pub(crate) found: Found,
+    /// Goes by the picture of the layer nearest to the middle.
+    pub(crate) closer: Closer,
+    /// How much of its colour the layer has, from 0 to 1.
+    pub(crate) strength: f32,
+}
+
+/// What one frame shows of the pictures, the base first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Shown {
-    pub(crate) layers: Vec<(&'static Source, Found)>,
+    pub(crate) layers: Vec<Sheet>,
     /// Each tile of the base has its own picture or a coarser one.
     pub(crate) covered: bool,
 }
 
 impl Shown {
-    /// The points of the view that one pixel of the base picture nearest to the middle
-    /// takes, when the base has a picture.
-    pub(crate) fn enlargement(&self, camera: Camera, projection: &Projection) -> Option<f64> {
-        let (_, picture, _) = self.layers.first()?.1.first()?;
-        // Pictures end near 85 degrees.
-        let lat = camera.lat.abs().min(85f64.to_radians());
-        let pixels = TILE_PIXELS * f64::from(1_u32 << picture.z);
-        let pixel_m = std::f64::consts::TAU * RE_WGS84 * lat.cos() / pixels;
-        Some(pixel_m / projection.metres_per_point())
+    /// The strength of the base and whether it has no closer picture, when the base
+    /// covers the view.
+    pub(crate) fn cover(&self) -> Option<(f32, Closer)> {
+        let base = self.layers.first().filter(|_| self.covered)?;
+        Some((base.strength, base.closer))
     }
 }
 
@@ -197,7 +227,7 @@ impl Sheets {
     ) -> (Shown, Option<Duration>) {
         pictures.begin_frame();
         self.list(camera, projection, ground, pixels_per_point, now);
-        let layers: Vec<(&Source, Found)> = self
+        let mut layers: Vec<Sheet> = self
             .layers
             .iter()
             .map(|layer| {
@@ -206,15 +236,56 @@ impl Sheets {
                     let (picture, texture) = pictures.best(layer.source, tile)?;
                     Some((tile, picture, texture))
                 });
-                (layer.source, found.collect())
+                Sheet {
+                    source: layer.source,
+                    found: found.collect(),
+                    closer: Closer::Absent,
+                    strength: 0.0,
+                }
             })
             .collect();
         let base = self.layers.first().zip(layers.first());
-        let covered = base.is_some_and(|(layer, (_, found))| {
-            !layer.tiles.is_empty() && found.len() == layer.tiles.len()
+        let covered = base.is_some_and(|(layer, sheet)| {
+            !layer.tiles.is_empty() && sheet.found.len() == layer.tiles.len()
         });
         let repaint = self.ask(ground, pictures, now);
+        // After the asking, so that a wish of this frame counts as open.
+        for (at, sheet) in layers.iter_mut().enumerate() {
+            let Some(&(tile, picture, _)) = sheet.found.first() else {
+                continue;
+            };
+            sheet.closer = self.closer(sheet.source, tile, picture, pictures, now);
+            let limits = if at == 0 { BASE_POINTS } else { OVERLAY_POINTS };
+            sheet.strength = match sheet.closer {
+                Closer::Coming => 1.0,
+                Closer::Absent | Closer::Held => {
+                    let points = points_per_pixel(picture.z, camera, projection);
+                    picture_alpha(points, limits)
+                }
+            };
+        }
         (Shown { layers, covered }, repaint)
+    }
+
+    /// What is to be expected for `tile`, which shows `picture`.
+    fn closer(
+        &self,
+        source: &'static Source,
+        tile: TileId,
+        picture: TileId,
+        pictures: &Pictures,
+        now: Instant,
+    ) -> Closer {
+        // Between a move and its wish nothing waits.
+        let open =
+            self.pending || pictures.revision() != self.wished_revision || pictures.waits(source);
+        if picture == tile || pictures.no_finer(source, tile, picture) || !open {
+            Closer::Absent
+        } else if pictures.state(source, now) == SourceState::Working {
+            Closer::Coming
+        } else {
+            Closer::Held
+        }
     }
 
     /// Makes the lists of the tiles again when the view or the choice changed.
@@ -375,7 +446,16 @@ mod tests {
     #[test]
     fn a_picture_fades_when_it_is_far_larger_than_its_pixels() {
         for (points, alpha) in [(0.5, 1.0), (16.0, 1.0), (32.0, 0.5), (64.0, 0.0)] {
-            assert!((picture_alpha(points) - alpha).abs() < 1e-6, "{points}");
+            assert!(
+                (picture_alpha(points, BASE_POINTS) - alpha).abs() < 1e-6,
+                "{points}"
+            );
+        }
+        for (points, alpha) in [(4.0, 1.0), (8.0, 0.5), (16.0, 0.0)] {
+            assert!(
+                (picture_alpha(points, OVERLAY_POINTS) - alpha).abs() < 1e-6,
+                "{points}"
+            );
         }
     }
 }

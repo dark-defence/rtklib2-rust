@@ -13,7 +13,7 @@ use rtklib2_core::coord::{
 };
 
 use crate::layers::{Shown, paint_mark};
-use crate::map::ground::{self, Ground, Sheets, picture_alpha};
+use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
 use crate::map::source::Source;
@@ -417,8 +417,7 @@ impl MapView {
             tracks.now,
         );
         repaint_after(ui, after);
-        let points = shown.enlargement(camera, &projection);
-        let covered = shown.covered;
+        let cover = shown.cover();
         let globe = self.globe(Kept {
             camera,
             rect,
@@ -438,7 +437,7 @@ impl MapView {
         if !over_pictures {
             cities(&painter, &projection, ring, ink.colour);
         }
-        let note = grid_note(&projection, points.filter(|_| covered));
+        let note = grid_note(&projection, cover);
         let scale = scale_bar(&painter, &projection, note, ink);
         let (state, after) = self
             .sheets
@@ -472,13 +471,11 @@ impl MapView {
                 self.made += 1;
             }
             let projection = Projection::new(camera, wanted.rect);
-            let points = wanted.pictures.enlargement(camera, &projection);
             wanted.globe = globe_shapes(
                 &projection,
                 Palette::of(wanted.dark),
                 anchor,
                 &wanted.pictures,
-                points,
             );
             wanted
         });
@@ -724,18 +721,16 @@ fn world_alpha(width_m: f64) -> f32 {
 }
 
 /// The layers of the globe, from the space behind it to the metre grid. Pictures that
-/// cover the view take the place of the land, lakes, rivers and coasts under them.
-/// `points` is the size of a pixel of the base picture, see
-/// [`ground::Shown::enlargement`].
+/// cover the view in full colour take the place of the land, lakes, rivers and coasts
+/// under them.
 fn globe_shapes(
     projection: &Projection,
     palette: Palette,
     anchor: [f64; 2],
     pictures: &ground::Shown,
-    points: Option<f64>,
 ) -> Globe {
     let alpha = world_alpha(projection.width_m());
-    let picture = points.map_or(1.0, picture_alpha);
+    let cover = pictures.cover();
     let mut shapes = Vec::new();
     space(&mut shapes, projection, palette, alpha);
     if alpha > 0.0
@@ -758,10 +753,11 @@ fn globe_shapes(
             coasts(&mut shapes, projection, world, fade(palette.coast));
         }
     }
-    let drawn = picture_shapes(&mut shapes, projection, pictures, picture);
+    let drawn = picture_shapes(&mut shapes, projection, pictures);
     net(&mut shapes, projection, palette.net);
-    // The grid comes in as the pictures that cover the view fade out.
-    let grid = 1.0 - if pictures.covered { picture } else { alpha };
+    // The grid comes in as the base that covers the view fades out, and only where the
+    // built-in map goes.
+    let grid = (1.0 - alpha) * cover.map_or(1.0, |(strength, _)| 1.0 - strength);
     if grid > 0.0 {
         let colour = palette.grid.gamma_multiply(grid);
         metre_grid(&mut shapes, projection, anchor, colour);
@@ -769,30 +765,29 @@ fn globe_shapes(
     Globe { shapes, drawn }
 }
 
-/// The pictures of the tiles with the opacity `alpha`, each layer over the one before.
+/// The pictures of the tiles, each layer over the one before and with its own colour.
 /// Returns the services whose pictures are among the shapes.
 fn picture_shapes(
     shapes: &mut Vec<egui::Shape>,
     projection: &Projection,
     pictures: &ground::Shown,
-    alpha: f32,
 ) -> Vec<&'static Source> {
     let mut drawn = Vec::new();
-    // The cast keeps a part of 1 within a byte.
-    let alpha = (alpha * 255.0).round() as u8;
-    if alpha == 0 {
-        return drawn;
-    }
-    for &(source, ref found) in &pictures.layers {
+    for sheet in &pictures.layers {
+        // The cast keeps a part of 1 within a byte.
+        let alpha = (sheet.strength * 255.0).round() as u8;
+        if alpha == 0 {
+            continue;
+        }
         let before = shapes.len();
-        for &(tile, picture, texture) in found {
+        for &(tile, picture, texture) in &sheet.found {
             let mesh = tiles::mesh(projection, tile, picture, texture, alpha);
             if !mesh.indices.is_empty() {
                 shapes.push(egui::Shape::mesh(mesh));
             }
         }
         if shapes.len() > before {
-            drawn.push(source);
+            drawn.push(sheet.source);
         }
     }
     drawn
@@ -1297,16 +1292,16 @@ fn label(
     around
 }
 
-/// What is said beside the scale bar while the grid is drawn. `covering` is the size of a
-/// pixel of pictures that cover the view.
-fn grid_note(projection: &Projection, covering: Option<f64>) -> Option<String> {
+/// What is said beside the scale bar while the grid is drawn. `cover` is what
+/// [`ground::Shown::cover`] gives.
+fn grid_note(projection: &Projection, cover: Option<(f32, Closer)>) -> Option<String> {
     let alpha = world_alpha(projection.width_m());
-    let why = match covering {
-        Some(points) if picture_alpha(points) < 1.0 => " No closer picture here.",
-        Some(_) => return None,
-        None if alpha >= 1.0 => return None,
-        None if alpha > 0.0 => "",
-        None => " The built-in map has no detail here.",
+    let why = match cover {
+        Some((strength, _)) if strength >= 1.0 => return None,
+        Some((_, Closer::Absent)) if alpha < 1.0 => " No closer picture here.",
+        _ if alpha >= 1.0 => return None,
+        _ if alpha > 0.0 => "",
+        _ => " The built-in map has no detail here.",
     };
     let step = round_text(grid_step(projection.metres_per_point()));
     Some(format!("Grid {step}.{why}"))

@@ -437,6 +437,17 @@ impl Pictures {
         None
     }
 
+    /// Whether the service is known to have no picture one level finer than `picture`
+    /// over `tile`.
+    pub(crate) fn no_finer(&self, source: &'static Source, tile: TileId, picture: TileId) -> bool {
+        let finer = std::iter::successors(Some(tile), |tile| tile.parent())
+            .find(|tile| tile.z == picture.z + 1);
+        finer.is_some_and(|tile| {
+            let entry = self.memory.entries.get(&Job { source, tile });
+            matches!(entry, Some(Entry::Missing))
+        })
+    }
+
     /// Takes what the view shows: the tiles of the base layer first, then those of each
     /// layer on it, each list from the middle outwards. Whatever waits from before and
     /// is not in it is dropped.

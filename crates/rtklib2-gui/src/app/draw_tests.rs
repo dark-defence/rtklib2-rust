@@ -2514,16 +2514,9 @@ fn pictures_that_take_more_than_a_second_are_said_to_load() {
 #[test]
 fn a_grid_comes_where_there_is_no_closer_picture() {
     for (width_m, closer) in [(20.0, true), (5.0, false)] {
-        let mut bench = Bench::new(PARIS.0, PARIS.1, width_m);
-        // The view is 1,000 points wide inside the margins of the panel.
-        bench.size = egui::vec2(1016.0, 700.0);
-        let drawn = bench.fill_with(|source, tile| {
-            if tile.z > 19 {
-                Answer::Missing
-            } else {
-                one_colour(source)
-            }
-        });
+        let mut bench = paris_bench(width_m);
+        bench.ground.names = false;
+        let drawn = bench.fill_with(up_to(19));
         assert_eq!(
             drawn.has("No closer picture here."),
             !closer,
@@ -2543,6 +2536,164 @@ fn a_grid_comes_where_there_is_no_closer_picture() {
         assert!(colours.iter().all(|&a| a.abs_diff(alpha) <= 2), "{width_m}");
         assert!(!colours.is_empty());
     }
+}
+
+/// A view of `width_m` over Paris in a window whose map is 1,000 points wide.
+fn paris_bench(width_m: f64) -> Bench {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, width_m);
+    bench.size = egui::vec2(1016.0, 700.0);
+    bench
+}
+
+/// As [`paris_bench`], after the whole Earth was seen with all its pictures, without
+/// names.
+fn after_the_whole_earth() -> Bench {
+    let mut bench = paris_bench(2_000.0);
+    bench.ground.names = false;
+    bench.look_at(20.0, 10.0, 17_000_000.0);
+    bench.fill();
+    bench
+}
+
+/// The opacity of each vertex of the pictures.
+fn alphas(drawn: &Picture) -> Vec<u8> {
+    let meshes = drawn.pictures().into_iter();
+    meshes
+        .flat_map(|mesh| mesh.vertices.iter().map(|v| v.color.a()))
+        .collect()
+}
+
+fn all_near(drawn: &Picture, alpha: u8) -> bool {
+    let all = alphas(drawn);
+    !all.is_empty() && all.iter().all(|a| a.abs_diff(alpha) <= 2)
+}
+
+/// Answers with a picture up to level `last` and with none above.
+fn up_to(last: u8) -> impl Fn(&'static Source, TileId) -> Answer {
+    move |source, tile| {
+        if tile.z > last {
+            Answer::Missing
+        } else {
+            one_colour(source)
+        }
+    }
+}
+
+/// Goes to 5 m over Paris and answers one request at a time, up to level 19, until
+/// nothing was awaited for 200 ms. Every frame before the picture of the tile in the
+/// middle arrived has its pictures in full colour and neither grid nor text.
+fn jump_close(bench: &mut Bench) -> Picture {
+    let middle = TileId {
+        z: 19,
+        x: 265_485,
+        y: 180_365,
+    };
+    bench.look_at(PARIS.0, PARIS.1, 5.0);
+    let mut drawn = bench.frame();
+    let mut arrived = false;
+    let mut quiet = 0;
+    for _ in 0..10_000 {
+        if !arrived {
+            let text = &drawn.text;
+            assert!(!text.contains("Grid "), "{text}");
+            assert!(!text.contains("No closer picture here."), "{text}");
+            assert!(!text.contains("no detail"), "{text}");
+            assert_eq!(drawn.lines(), 0, "{text}");
+            assert!(all_near(&drawn, 255), "{:?}", alphas(&drawn).first());
+        }
+        let served = bench.pictures.serve(bench.now, up_to(19));
+        arrived |= served.is_some_and(|(source, tile)| *source == SATELLITE && tile == middle);
+        quiet = if served.is_some() { 0 } else { quiet + 10 };
+        drawn = bench.after(10);
+        if quiet >= 200 {
+            assert!(arrived);
+            return drawn;
+        }
+    }
+    panic!("the pictures do not end");
+}
+
+fn has_grid_and_no_closer_picture(drawn: &Picture) {
+    assert!(drawn.has("No closer picture here."), "{}", drawn.text);
+    assert!(drawn.has("Grid "), "{}", drawn.text);
+    assert!(drawn.lines() > 0, "{}", drawn.text);
+    assert!(all_near(drawn, 90), "{:?}", alphas(drawn).first());
+}
+
+// Pictures on their way are shown in full colour: no grid and no text in between. After
+// the end, and while a view that moves a little waits, the text and the grid stay.
+#[test]
+fn a_jump_from_far_shows_no_grid_until_the_pictures_are_there() {
+    let mut bench = after_the_whole_earth();
+    let drawn = jump_close(&mut bench);
+    has_grid_and_no_closer_picture(&drawn);
+    // Five moves of 2 m to the east, with no answer.
+    for step in 1..=5 {
+        let east = PARIS.1 + f64::from(step) * 2.7256e-5;
+        bench.look_at(PARIS.0, east, 5.0);
+        has_grid_and_no_closer_picture(&bench.after(10));
+    }
+}
+
+// A service without answer brings no closer picture: the built-in map is what counts.
+#[test]
+fn a_silent_service_near_the_ground_is_not_called_too_coarse() {
+    let mut bench = after_the_whole_earth();
+    bench.look_at(PARIS.0, PARIS.1, 20.0);
+    bench.frame();
+    bench.after(200);
+    bench.answer(|| Answer::NoAnswer);
+    let drawn = bench.after(10);
+    for text in [
+        "Grid ",
+        "The built-in map has no detail here.",
+        "No answer from the map service of Esri.",
+    ] {
+        assert!(drawn.has(text), "{text}: {}", drawn.text);
+    }
+    assert!(!drawn.has("No closer picture here."), "{}", drawn.text);
+}
+
+// Names that end at a coarser level than the pictures under them fade by their own size.
+#[test]
+fn names_fade_by_their_own_pictures() {
+    let names_to_17 = |source: &'static Source, tile: TileId| {
+        if *source == NAMES && tile.z > 17 {
+            Answer::Missing
+        } else {
+            one_colour(source)
+        }
+    };
+    let mut bench = paris_bench(20.0);
+    let drawn = bench.fill_with(names_to_17);
+    assert!(all_near(&drawn, 255), "{}", drawn.text);
+    assert!(drawn.has(SATELLITE.attribution), "{}", drawn.text);
+    assert!(!drawn.has(NAMES.attribution), "{}", drawn.text);
+
+    let mut bench = paris_bench(100.0);
+    let all = alphas(&bench.fill_with(names_to_17));
+    let near = |alpha: u8| all.iter().any(|a| a.abs_diff(alpha) <= 2);
+    assert!(near(255) && near(131), "{}", all.len());
+    assert!(
+        all.iter()
+            .all(|a| a.abs_diff(255) <= 2 || a.abs_diff(131) <= 2)
+    );
+}
+
+#[test]
+fn sharp_names_stay_where_the_pictures_under_them_are_gone() {
+    let mut bench = paris_bench(5.0);
+    let drawn = bench.fill_with(|source, tile| {
+        if *source == SATELLITE && tile.z > 17 {
+            Answer::Missing
+        } else {
+            one_colour(source)
+        }
+    });
+    assert!(all_near(&drawn, 255), "{}", drawn.text);
+    assert!(drawn.has(NAMES.attribution), "{}", drawn.text);
+    assert!(!drawn.has(SATELLITE.attribution), "{}", drawn.text);
+    assert!(drawn.has("No closer picture here."), "{}", drawn.text);
 }
 
 // The texts take the look of the chosen map, not of the theme of the program.
@@ -2829,7 +2980,9 @@ fn a_still_view_keeps_the_pictures_of_its_tiles() {
     assert!(held > 500, "{held}");
     let made = bench.map.made;
     for _ in 0..50 {
-        bench.after(100);
+        let drawn = bench.after(100);
+        assert!(drawn.has("No closer picture here."), "{}", drawn.text);
+        assert!(drawn.pictures().is_empty());
         assert_eq!(textures.read().num_allocated(), held);
         assert!(bench.pictures.wishes().is_empty());
     }
