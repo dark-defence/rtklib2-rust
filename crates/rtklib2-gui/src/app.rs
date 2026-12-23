@@ -20,6 +20,7 @@ use crate::message::{Decoded, LiveData, MessageCounts, version_text};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
+use crate::panels::left::{self, LeftPanel};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
@@ -608,21 +609,14 @@ impl App {
             recorded_bytes: self.model.recorded_bytes,
         };
         egui::Panel::left("connection").show(ui, |ui| {
-            action = self.connection.show(ui, &view);
-            ui.separator();
-            ui.add_enabled(
-                !view.connected,
-                egui::Checkbox::new(
-                    &mut self.options.gui_messages,
-                    "Turn on the GUI messages in RAM",
-                ),
-            )
-            .on_hover_text(format!("Used when the port opens. {OUTPUTS_STAY_TEXT}"));
-            ui.checkbox(
-                &mut self.options.raw_measurements,
-                "Turn on raw measurements in RAM",
-            )
-            .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
+            action = left::show(
+                ui,
+                LeftPanel {
+                    connection: &mut self.connection,
+                    view: &view,
+                    options: &mut self.options,
+                },
+            );
         });
         let now = Instant::now();
         let view_time = self.model.view_time(now);

@@ -11,6 +11,7 @@ pub(crate) mod connection;
 pub(crate) mod dashboard;
 pub(crate) mod device;
 pub(crate) mod fix;
+pub(crate) mod left;
 pub(crate) mod messages;
 pub(crate) mod rtklib2;
 pub(crate) mod signals;
