@@ -1,7 +1,7 @@
 # Use the library
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
-`release/<version>` of the repository.
+This guide describes the source on this branch. The guide of each release stays on
+the branch `release/<version>` of the repository.
 
 Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
@@ -164,6 +164,31 @@ history is missing, when storage is full and nothing can be removed safely, or w
 live input is invalid, the calculation stops with a visible reason. Read
 `UbxSppSession::stopped`, and start a fresh `UbxSppSession` to go on. Ordinary
 positioning errors are separate from this stop.
+
+## Choose weights
+
+The single point solution and the RTK engine weight each pseudorange with error terms. The
+defaults are those of RTKLIB-EX. The signal strength (C/N0) weight is off.
+
+| RTKLIB-EX option | `SppOptions` | `RtkOptions` | Unit | Default |
+| --- | --- | --- | --- | --- |
+| `stats-errphase` | `phase_error` | `phase_error` | m | 0.003 |
+| `stats-errphaseel` | `phase_error_elevation` | `phase_error_elevation` | m | 0.003 |
+| `stats-eratio1` | `error_ratio` | `error_ratio[0]` | none | 300 |
+| `stats-snrmax` | `snr_max` | `snr_max` | dB-Hz | 52 |
+| `stats-errsnr` | `snr_error` | `snr_error` | m | 0 (off) |
+
+The RTK engine uses the values also for the single point position of the rover. To turn
+the signal strength weight on, set `snr_error` above 0:
+
+```rust
+use rtklib2::spp::SppOptions;
+
+let mut options = SppOptions::default();
+options.snr_error = 0.003;
+```
+
+A record without a signal strength then counts as 0 dB-Hz and gets a large variance.
 
 ## Changes for code written against source before version 0.1.0
 

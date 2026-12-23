@@ -1,7 +1,7 @@
 # Limits and differences from RTKLIB-EX
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
-`release/<version>` of the repository.
+This guide describes the source on this branch. The guide of each release stays on
+the branch `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
@@ -27,7 +27,7 @@ optimizer can change last bits, and an ill-conditioned filter can amplify them. 
 platform runs in the README that predate the RTK changes do not prove that the current
 version agrees on those targets.
 
-## What version 0.1.1 does not have
+## What this version does not have
 
 - No fixed ambiguity solution, no backward or combined processing, no moving base.
 - No PPP and no positioning with precise products. No antenna models.
@@ -35,9 +35,9 @@ version agrees on those targets.
 - RTK has no earth tide correction, no receiver standard deviation term in the
   measurement variance, no inter-channel bias of GLONASS and SBAS, and no static start.
   Its ionosphere options are off, ionosphere-free combination and estimate only.
-- The single point solution uses the default options of `rnx2rtkp` (broadcast
-  ionosphere and ephemeris, Saastamoinen troposphere). It has no SNR mask and no code
-  bias files, and its Doppler error option is fixed at its default value.
+- The single point solution uses the broadcast ionosphere and ephemeris and the
+  Saastamoinen troposphere, with no other choice. It has no SNR mask and no code bias
+  files, and its Doppler error option is fixed at its default value.
 - The position writer has no velocity columns.
 - No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
   rover epoch with a base epoch and calls the engines (see the
