@@ -209,6 +209,11 @@ pub(crate) mod test_server {
         }
     }
 
+    /// The client of the program, but for plain HTTP, no proxy and `time_limit`.
+    pub(crate) fn client(time_limit: std::time::Duration) -> ureq::Agent {
+        super::build_client(false, None, time_limit)
+    }
+
     /// An answer with this status line, these header lines and this body.
     pub(crate) fn answer(status: &str, headers: &[&str], body: &[u8]) -> Reply {
         let mut bytes = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");

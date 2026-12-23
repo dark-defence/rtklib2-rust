@@ -7,12 +7,13 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 
 use super::source::{Source, TileId};
-use crate::net::Answer;
+use crate::net::{self, Answer};
 
 /// The most pictures that are kept, 96 MiB of texture (`untested`). More are kept only
 /// while one frame shows more.
@@ -26,6 +27,9 @@ const BAD_TIME: Duration = Duration::from_secs(60);
 
 /// The most arrived pictures that become textures in one frame, 2 MiB (`untested`).
 const UPLOADS_PER_FRAME: usize = 8;
+
+/// The threads that ask for pictures (`untested`).
+const THREADS: u8 = 6;
 
 /// While no coarser picture covers a tile, the tile this many levels up is asked first:
 /// few pictures then cover the view at once.
@@ -282,23 +286,72 @@ impl Shared {
     }
 }
 
-/// The store of map pictures.
+/// Asks for one picture after the other until the queue is closed. No lock is held
+/// while a request runs.
+fn work(shared: &Shared, client: &ureq::Agent, ctx: &egui::Context) {
+    let mut state = shared.lock();
+    loop {
+        let now = Instant::now();
+        state = match state.queue.next(now) {
+            Next::Job(job) => {
+                drop(state);
+                let answer = net::fetch(client, &job.source.address_of(job.tile));
+                let at = Instant::now();
+                let mut state = shared.lock();
+                state.queue.report(job, &answer, at);
+                state.arrived.push_back((job, answer, at));
+                drop(state);
+                // The end of a pause lets the other threads go on.
+                shared.wake.notify_all();
+                ctx.request_repaint();
+                shared.lock()
+            }
+            Next::Wait(until) => {
+                let time = until.saturating_duration_since(now);
+                let waited = shared.wake.wait_timeout(state, time);
+                waited.unwrap_or_else(PoisonError::into_inner).0
+            }
+            Next::Idle => {
+                let waited = shared.wake.wait(state);
+                waited.unwrap_or_else(PoisonError::into_inner)
+            }
+            Next::End => return,
+        };
+    }
+}
+
+/// The store of map pictures. When it is dropped, waiting requests go away, running
+/// ones are cut, and the threads end; nothing waits for them.
 pub(crate) struct Pictures {
     ctx: egui::Context,
     memory: Memory,
     revision: u64,
     shared: Arc<Shared>,
+    /// The client of the threads; without one nobody is asked.
+    client: Option<ureq::Agent>,
+    started: bool,
 }
 
 impl Pictures {
+    /// A store that asks the services. Its threads start at the first wish.
+    pub(crate) fn online(ctx: &egui::Context) -> Pictures {
+        Pictures::new(ctx.clone(), Some(net::client()))
+    }
+
     /// A store that keeps wishes and asks nobody.
     #[cfg(test)]
     pub(crate) fn offline() -> Pictures {
+        Pictures::new(egui::Context::default(), None)
+    }
+
+    fn new(ctx: egui::Context, client: Option<ureq::Agent>) -> Pictures {
         Pictures {
-            ctx: egui::Context::default(),
+            ctx,
             memory: Memory::default(),
             revision: 0,
             shared: Arc::default(),
+            client,
+            started: false,
         }
     }
 
@@ -393,8 +446,12 @@ impl Pictures {
             .chain(fine)
             .filter(|&job| self.memory.wanted(job, now) && seen.insert(job))
             .collect();
+        let some = !jobs.is_empty();
         state.queue.replace(jobs);
         drop(state);
+        if some {
+            self.start();
+        }
         self.shared.wake.notify_all();
     }
 
@@ -403,16 +460,48 @@ impl Pictures {
         self.shared.lock().queue.replace(Vec::new());
     }
 
+    pub(crate) fn state(&self, source: &'static Source, now: Instant) -> SourceState {
+        self.shared.lock().queue.state(source, now)
+    }
+
     /// A number that grows with each answer that was taken.
     pub(crate) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    fn start(&mut self) {
+        let Some(client) = &self.client else { return };
+        if std::mem::replace(&mut self.started, true) {
+            return;
+        }
+        for number in 1..=THREADS {
+            let (shared, client, ctx) = (self.shared.clone(), client.clone(), self.ctx.clone());
+            let thread = thread::Builder::new().name(format!("map {number}"));
+            // Without a thread the built-in map stays.
+            drop(thread.spawn(move || work(&shared, &client, &ctx)));
+        }
+    }
+}
+
+impl Drop for Pictures {
+    fn drop(&mut self) {
+        self.shared.lock().queue.close();
+        self.shared.wake.notify_all();
+        if let Some(client) = &self.client {
+            client.clone().shutdown();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Cursor, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::map::source::Detail;
+    use crate::net::test_server::{self, Reply};
 
     /// A made-up source; its address names a port of this computer.
     fn source(address: String) -> &'static Source {
@@ -684,5 +773,144 @@ mod tests {
         // Now one passes that showed none.
         pictures.begin_frame();
         assert_eq!(textures(&pictures), 384);
+    }
+
+    /// A server that keeps connections open and answers each request with a picture
+    /// after `delay`. It counts connections and requests.
+    struct Server {
+        port: u16,
+        connections: Arc<AtomicUsize>,
+        requests: Arc<AtomicUsize>,
+    }
+
+    impl Server {
+        fn start(delay: Duration) -> Server {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("address").port();
+            let connections = Arc::new(AtomicUsize::new(0));
+            let requests = Arc::new(AtomicUsize::new(0));
+            let (counted, asked) = (connections.clone(), requests.clone());
+            let mut png = Cursor::new(Vec::new());
+            image::RgbImage::new(256, 256)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("encode");
+            let png = png.into_inner();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+                png.len()
+            );
+            let answer = [head.as_bytes(), &png].concat();
+            thread::spawn(move || {
+                for mut stream in listener.incoming().map_while(Result::ok) {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let (asked, answer) = (asked.clone(), answer.clone());
+                    thread::spawn(move || {
+                        let mut head = Vec::new();
+                        let mut byte = [0];
+                        while stream.read_exact(&mut byte).is_ok() {
+                            head.push(byte[0]);
+                            if head.ends_with(b"\r\n\r\n") {
+                                head.clear();
+                                asked.fetch_add(1, Ordering::SeqCst);
+                                thread::sleep(delay);
+                                if stream.write_all(&answer).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+            Server {
+                port,
+                connections,
+                requests,
+            }
+        }
+
+        fn source(&self) -> &'static Source {
+            source(format!("http://127.0.0.1:{}/{{z}}/{{y}}/{{x}}", self.port))
+        }
+    }
+
+    /// Waits until `done`, at most 10 seconds.
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < seconds(10), "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn online() -> Pictures {
+        let client = test_server::client(seconds(20));
+        Pictures::new(egui::Context::default(), Some(client))
+    }
+
+    #[test]
+    fn wished_pictures_arrive_over_few_connections() {
+        let server = Server::start(Duration::ZERO);
+        let source = server.source();
+        // The twenty tiles below one tile of level 2, which is asked first.
+        let tiles: Vec<TileId> = (0..20).map(|x| tile(5, x)).collect();
+        let mut pictures = online();
+        pictures.wish(&[(source, tiles.clone())], Instant::now());
+        // Tiles 0 to 7, 8 to 15 and 16 to 19 have three tiles of level 2 above them.
+        let all = tiles.len() + 3;
+        wait_until("answers", || pictures.shared.lock().arrived.len() == all);
+        for expected in [8, 16, all] {
+            pictures.begin_frame();
+            assert_eq!(textures(&pictures), expected);
+        }
+        for &tile in &tiles {
+            assert_eq!(pictures.best(source, tile).map(|(t, _)| t), Some(tile));
+        }
+        assert_eq!(server.requests.load(Ordering::SeqCst), all);
+        let connections = server.connections.load(Ordering::SeqCst);
+        assert!(connections <= usize::from(THREADS), "{connections}");
+        assert_eq!(pictures.state(source, Instant::now()), SourceState::Working);
+    }
+
+    #[test]
+    fn stopped_wishes_send_no_more_requests() {
+        let server = Server::start(Duration::from_millis(100));
+        let source = server.source();
+        let tiles = (0..60).map(|x| tile(8, x)).collect();
+        let mut pictures = online();
+        pictures.wish(&[(source, tiles)], Instant::now());
+        let requests = || server.requests.load(Ordering::SeqCst);
+        wait_until("a request", || requests() > 0);
+        pictures.stop_wishes();
+        let before = requests();
+        thread::sleep(Duration::from_millis(500));
+        let after = requests() - before;
+        assert!(after <= usize::from(THREADS), "{after}");
+    }
+
+    #[test]
+    fn a_store_without_a_wish_has_no_thread() {
+        let mut pictures = Pictures::online(&egui::Context::default());
+        pictures.begin_frame();
+        pictures.wish(&[], Instant::now());
+        assert_eq!(Arc::strong_count(&pictures.shared), 1);
+        drop(pictures);
+    }
+
+    #[test]
+    fn a_drop_cuts_running_requests_and_ends_the_threads() {
+        let server = test_server::Server::start(Reply::Silence);
+        let source = source(server.address("/{z}/{y}/{x}"));
+        let mut pictures = online();
+        let tiles = (0..10).map(|x| tile(4, x)).collect();
+        pictures.wish(&[(source, tiles)], Instant::now());
+        wait_until("a request", || !server.heads().is_empty());
+        thread::sleep(Duration::from_millis(200));
+        let shared = Arc::downgrade(&pictures.shared);
+        assert_eq!(shared.strong_count(), 1 + usize::from(THREADS));
+        let start = Instant::now();
+        drop(pictures);
+        assert!(start.elapsed() < seconds(1));
+        wait_until("the end of the threads", || shared.strong_count() == 0);
+        assert!(start.elapsed() < seconds(5));
     }
 }
