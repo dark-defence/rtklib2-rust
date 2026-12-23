@@ -5,7 +5,8 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui;
-use egui_plot::{GridInput, GridMark, Line, Plot, PlotBounds, PlotPoint, PlotPoints, PlotUi};
+use egui_plot::{GridInput, GridMark, Line, MarkerShape, Plot, PlotBounds, PlotPoint, PlotPoints};
+use egui_plot::{PlotUi, Points};
 use rtklib2_core::time::Time;
 
 use crate::layers::Mark;
@@ -38,6 +39,12 @@ const LINE_POINTS_MAX: usize = 60_000;
 /// The most points of one column of a line.
 const POINTS_PER_COLUMN: usize = 4;
 
+/// Marks are drawn when at least this many columns lie between two points.
+const COLUMNS_PER_MARK: usize = 2;
+
+/// Radius of a mark at a point, in points.
+const MARK_RADIUS: f32 = 1.5;
+
 /// Width left of each plot for its axis, so that the three time axes are in line.
 const Y_AXIS_WIDTH: f32 = 60.0;
 
@@ -49,6 +56,9 @@ const Y_FLAT_M: f64 = 1.0;
 
 /// The room before and after the only time of the files, in s.
 const X_FLAT_S: f64 = 1.0;
+
+/// How far one point of the wheel zooms: `e` to the power of scroll over this.
+const SCROLL_PER_ZOOM: f32 = 200.0;
 
 /// Ranges that differ by less than this share of their width are the same.
 const SAME_RANGE: f64 = 1e-9;
@@ -116,15 +126,15 @@ fn time_label(seconds: f64, step: f64, days: bool) -> String {
 /// of the program.
 pub(crate) struct PlotFile<'a> {
     pub(crate) file: &'a OpenFile,
-    #[cfg_attr(test, expect(dead_code, reason = "no point of a plot has a mark"))]
     pub(crate) mark: Mark,
     pub(crate) color: egui::Color32,
 }
 
-/// The pieces of one file in one plot.
+/// The pieces of one file in one plot, and its marks.
 #[derive(Default)]
 struct Drawing {
     pieces: Vec<Vec<PlotPoint>>,
+    marks: Vec<PlotPoint>,
 }
 
 /// What the lines were made for.
@@ -238,7 +248,8 @@ impl PlotsView {
                     for point in pieces.iter_mut().flatten() {
                         point.x += shift;
                     }
-                    Drawing { pieces }
+                    let marks = marks(&pieces, range, count);
+                    Drawing { pieces, marks }
                 })
             })
             .collect();
@@ -270,6 +281,7 @@ impl PlotsView {
         let mut plot = Plot::new(("solution_plot", index))
             .height(height + title)
             .allow_zoom([true, false])
+            .allow_scroll(false)
             .show_x(false)
             .show_y(false)
             .label_formatter(|_| None)
@@ -292,6 +304,7 @@ impl PlotsView {
                     .set_plot_bounds(PlotBounds::from_min_max([range[0], y[0]], [range[1], y[1]])),
                 None => plot_ui.set_plot_bounds_x(range[0]..=range[1]),
             }
+            zoom_with_wheel(plot_ui);
             for (plotted, drawings) in files.iter().zip(&kept.files) {
                 draw(plot_ui, plotted, &drawings[index]);
             }
@@ -361,12 +374,68 @@ fn y_range<'a>(
     Some([low - room, high + room])
 }
 
-/// The lines of one file.
+/// The points of `pieces` that get a mark: all, when there is room between them for
+/// marks, else only those that no line shows.
+fn marks(pieces: &[Vec<PlotPoint>], range: [f64; 2], columns: usize) -> Vec<PlotPoint> {
+    let inside = pieces
+        .iter()
+        .flatten()
+        .filter(|p| p.x >= range[0] && p.x <= range[1])
+        .count();
+    let all = inside * COLUMNS_PER_MARK <= columns;
+    pieces
+        .iter()
+        .filter(|piece| all || piece.len() == 1)
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// The wheel over a plot zooms time around the pointer, and nothing else scrolls.
+fn zoom_with_wheel(plot_ui: &mut PlotUi<'_>) {
+    if !plot_ui.response().contains_pointer() {
+        return;
+    }
+    let scroll = plot_ui.ctx().input(|input| input.smooth_scroll_delta.y);
+    let Some(pointer) = plot_ui.pointer_coordinate() else {
+        return;
+    };
+    if scroll != 0.0 {
+        let factor = (scroll / SCROLL_PER_ZOOM).exp();
+        plot_ui.zoom_bounds(egui::vec2(factor, 1.0), pointer);
+        plot_ui
+            .ctx()
+            .input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);
+    }
+}
+
+/// The lines and marks of one file.
 fn draw<'a>(plot_ui: &mut PlotUi<'a>, plotted: &PlotFile<'_>, drawing: &'a Drawing) {
     let name = plotted.file.name();
     for piece in &drawing.pieces {
         let points = PlotPoints::Borrowed(piece.as_slice());
         plot_ui.line(Line::new(name, points).color(plotted.color));
+    }
+    if !drawing.marks.is_empty() {
+        let points = PlotPoints::Borrowed(drawing.marks.as_slice());
+        plot_ui.points(
+            Points::new(name, points)
+                .shape(marker(plotted.mark))
+                .radius(MARK_RADIUS)
+                .color(plotted.color),
+        );
+    }
+}
+
+/// The shape of egui_plot for a mark of the list.
+fn marker(mark: Mark) -> MarkerShape {
+    match mark {
+        Mark::Circle => MarkerShape::Circle,
+        Mark::Diamond => MarkerShape::Diamond,
+        Mark::TriangleUp => MarkerShape::Up,
+        Mark::Square => MarkerShape::Square,
+        Mark::TriangleDown => MarkerShape::Down,
+        Mark::Cross => MarkerShape::Cross,
     }
 }
 

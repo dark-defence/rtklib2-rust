@@ -278,6 +278,58 @@ fn files_of_two_days_share_one_time_axis() {
     );
 }
 
+/// The middle of the plot of East in a window of [`SCREEN`].
+const ON_A_PLOT: egui::Pos2 = egui::pos2(640.0, 150.0);
+
+fn wheel(delta: f32) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(ON_A_PLOT),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, delta),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
+#[test]
+fn the_wheel_zooms_time_and_a_double_click_shows_all() {
+    let files = opened(&["rtk_gps_age"]);
+    let shown = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let step = |view: &mut PlotsView, events| {
+        frame(&ctx, view, &shown, true, SCREEN, events);
+    };
+    step(&mut view, Vec::new());
+    step(&mut view, vec![egui::Event::PointerMoved(ON_A_PLOT)]);
+    assert_eq!(view.range, None, "no event of the user, no own range");
+    let all = view.kept.as_ref().expect("lines").key.range;
+    step(&mut view, wheel(100.0));
+    for _ in 0..30 {
+        step(&mut view, Vec::new());
+    }
+    let zoomed = view.range.expect("a range of the user");
+    assert!(
+        zoomed[0] > all[0] && zoomed[1] < all[1],
+        "{zoomed:?} {all:?}"
+    );
+    assert_eq!(view.kept.as_ref().expect("lines").key.range, zoomed);
+    let click = |pressed| egui::Event::PointerButton {
+        pos: ON_A_PLOT,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    step(&mut view, vec![click(true), click(false)]);
+    step(&mut view, vec![click(true), click(false)]);
+    assert_eq!(view.range, None);
+    step(&mut view, Vec::new());
+    assert_eq!(view.kept.as_ref().expect("lines").key.range, all);
+}
+
 // The range of the user stays on the same moments when an earlier file starts the axis.
 #[test]
 fn a_range_stays_on_its_moments_when_the_axis_starts_earlier() {
@@ -300,6 +352,7 @@ fn a_range_stays_on_its_moments_when_the_axis_starts_earlier() {
 fn the_values_of_the_plots_are_those_in_the_range_of_time() {
     let drawing = |points: &[(f64, f64)]| Drawing {
         pieces: vec![points.iter().map(|&(x, y)| PlotPoint::new(x, y)).collect()],
+        marks: Vec::new(),
     };
     let one = drawing(&[(0.0, 100.0), (1.0, 2.0), (2.0, 4.0), (3.0, -100.0)]);
     let y = |range| y_range([&one].into_iter(), range);
@@ -309,4 +362,28 @@ fn the_values_of_the_plots_are_those_in_the_range_of_time() {
     let flat = drawing(&[(0.0, 3.0), (1.0, 3.0)]);
     assert_eq!(y_range([&flat].into_iter(), [0.0, 1.0]), Some([2.0, 4.0]));
     assert_eq!(y_range([].into_iter(), [0.0, 1.0]), None);
+}
+
+#[test]
+fn marks_stand_at_points_that_are_far_apart_or_alone() {
+    let pieces = |lengths: &[usize]| -> Vec<Vec<PlotPoint>> {
+        let mut x = 0.0;
+        lengths
+            .iter()
+            .map(|&n| {
+                (0..n)
+                    .map(|_| {
+                        x += 1.0;
+                        PlotPoint::new(x, 0.0)
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let range = [0.0, 100.0];
+    // 4 points on 8 columns: two columns for each one.
+    assert_eq!(marks(&pieces(&[4]), range, 8).len(), 4);
+    assert_eq!(marks(&pieces(&[5]), range, 8).len(), 0);
+    let alone = marks(&pieces(&[5, 1, 3]), range, 8);
+    assert_eq!(alone.iter().map(|p| p.x).collect::<Vec<_>>(), [6.0]);
 }
