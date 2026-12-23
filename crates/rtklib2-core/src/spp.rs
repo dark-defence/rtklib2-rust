@@ -7,7 +7,8 @@
 //! ionosphere model, the Saastamoinen troposphere model and the broadcast ephemeris. Which
 //! systems are used is the option [`SppOptions::systems`]. The weight of a pseudorange
 //! follows the error terms of the options ([`SppOptions::phase_error`]), also the signal
-//! strength term ([`SppOptions::snr_error`], off by default). An SNR mask
+//! strength term ([`SppOptions::snr_error`]) and the receiver error term
+//! ([`SppOptions::receiver_error`]), both off by default. An SNR mask
 //! ([`SppOptions::snr_mask`]) and lists of excluded and included satellites
 //! ([`SppOptions::excluded_satellites`], [`SppOptions::included_satellites`]) select the
 //! satellites, all off by default. Code bias files are not supported. Explicit SBAS

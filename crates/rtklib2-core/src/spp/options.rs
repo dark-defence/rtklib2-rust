@@ -93,8 +93,8 @@ pub struct SppOptions {
     /// Default: 0.003. See [`SppOptions::phase_error`].
     pub phase_error_elevation: f64,
     /// Code to phase error ratio (no unit), RTKLIB-EX option `stats-eratio1`.
-    /// Default: 300. It scales the sum of the error terms, also the SNR term. See
-    /// [`SppOptions::phase_error`].
+    /// Default: 300. It scales the constant part, the elevation part and the SNR term,
+    /// not the receiver error term. See [`SppOptions::phase_error`].
     pub error_ratio: f64,
     /// SNR (dB-Hz) at and above which the SNR term has its smallest value, RTKLIB-EX option
     /// `stats-snrmax`. Default: 52. It acts only when [`SppOptions::snr_error`] is above 0.

@@ -146,11 +146,11 @@
 //!
 //! K15: options that are not valid are refused. [`Rtk::new`] gives [`Error::InvalidOptions`]
 //! when the number of frequencies is not 1 to 4, the number of iterations is 0, a number is not
-//! finite, or a standard deviation, noise, ratio, limit or threshold is below 0. The engine of
-//! RTKLIB-EX does not check its options. With more frequencies than its build holds (4 in the
-//! build of the stored C output), it reads and writes past the end of its arrays, which has no
-//! defined result. The checks change nothing for options that pass them. The same rule
-//! holds for the levels of an SNR mask of the single point solution:
+//! finite, or a standard deviation, noise, ratio, factor, limit or threshold is below 0. The
+//! engine of RTKLIB-EX does not check its options. With more frequencies than its build holds
+//! (4 in the build of the stored C output), it reads and writes past the end of its arrays,
+//! which has no defined result. The checks change nothing for options that pass them. The
+//! same rule holds for the levels of an SNR mask of the single point solution:
 //! [`SnrMask::try_new`](crate::spp::SnrMask::try_new) gives that error for a level that is
 //! not finite.
 //!
@@ -495,8 +495,8 @@ impl Rtk {
     /// states stay, and the events, the double differences and the baseline rows of the call
     /// are empty (known difference D15 of this engine). A value that is not finite (NaN or
     /// infinity) in a record of the systems (not of an excluded satellite; pseudorange,
-    /// phase, Doppler, SNR, time) or in `base_position` gives [`Error::NotFinite`] before
-    /// any step. A call that would end with a value that is not finite in the states, the
+    /// phase, Doppler, SNR, standard deviation, time) or in `base_position` gives
+    /// [`Error::NotFinite`] before any step. A call that would end with a value that is not finite in the states, the
     /// satellite tracks, the solution or the time since the last epoch gives
     /// [`Error::NotFinite`] in place of its result. In both cases the engine keeps the state
     /// of before the call, the events are [`RtkEvent::NotFinite`] alone, and there is no
@@ -1031,13 +1031,13 @@ impl RtkOptions {
     /// not check them.
     ///
     /// Gives [`Error::InvalidOptions`] when `frequencies` is not 1 to 4, `iterations` is 0,
-    /// a number is not finite, or a standard deviation, noise, ratio, limit or threshold is
-    /// below 0.
+    /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
+    /// threshold is below 0.
     ///
     /// Three fields may be negative: `elevation_mask` (rad, a mask below the horizon is
     /// valid), `snr_max` (dB-Hz, only its difference to the SNR is used) and `min_lock` (the
-    /// lock count of a new bias is `-min_lock`). A value of 0 passes for the ratios and
-    /// standard deviations.
+    /// lock count of a new bias is `-min_lock`). A value of 0 passes for the ratios,
+    /// factors and standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]

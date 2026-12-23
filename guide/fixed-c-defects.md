@@ -320,8 +320,8 @@ and stream server (9); NTRIP (5); Programs (6).
   source, not run.
 - rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies
   is not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
-  deviation, noise, ratio, limit or threshold is below 0. `SnrMask::try_new` gives the
-  same error for a level of an SNR mask that is not finite.
+  deviation, noise, ratio, factor, limit or threshold is below 0. `SnrMask::try_new`
+  gives the same error for a level of an SNR mask that is not finite.
 - Effect: Options that pass the checks give the same engine. This page does not claim
   that real use gives options that fail them.
 
