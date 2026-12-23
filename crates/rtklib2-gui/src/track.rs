@@ -96,7 +96,6 @@ impl TrackPoint {
     /// The point of the ellipsoid at the latitude and longitude of the position (ECEF,
     /// m). The map draws this one: a point at the height of an antenna would lie above
     /// the eye of a near view.
-    #[allow(dead_code, reason = "for the tracks on the map")]
     pub(crate) fn ground(&self) -> [f64; 3] {
         self.ground
     }
@@ -130,13 +129,11 @@ impl Block {
     }
 
     /// The points, oldest first; never empty.
-    #[allow(dead_code, reason = "for the tracks on the map")]
     pub(crate) fn points(&self) -> &[TrackPoint] {
         &self.points
     }
 
     /// The smallest and the largest ECEF coordinates of the ground points (m).
-    #[allow(dead_code, reason = "for the tracks on the map")]
     pub(crate) fn corners(&self) -> [[f64; 3]; 2] {
         [self.low, self.high]
     }
@@ -285,13 +282,11 @@ impl Track {
     }
 
     /// The blocks, oldest first. Every block but the newest is full.
-    #[allow(dead_code, reason = "for the tracks on the map")]
     pub(crate) fn blocks(&self) -> impl ExactSizeIterator<Item = &Block> {
         self.blocks.iter()
     }
 
     /// When the newest point arrived.
-    #[allow(dead_code, reason = "for the tracks on the map")]
     pub(crate) fn newest_at(&self) -> Instant {
         self.newest_at
     }

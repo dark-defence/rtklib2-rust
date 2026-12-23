@@ -22,7 +22,7 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, LeftPanel};
-use crate::panels::map::MapView;
+use crate::panels::map::{MapView, Tracks};
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
 use crate::session::{
@@ -687,7 +687,16 @@ impl App {
             ui.separator();
             let live = &self.model.live;
             match self.view {
-                View::Map => self.map.show(ui),
+                View::Map => {
+                    let dark = ui.visuals().dark_mode;
+                    let shown = self.layers.shown(&self.model.tracks, dark);
+                    let tracks = Tracks {
+                        shown: &shown,
+                        connected: self.model.connected,
+                        now,
+                    };
+                    self.map.show(ui, tracks);
+                }
                 View::Receiver => {
                     ui.columns(2, |columns| {
                         fix::show(&mut columns[0], live, now);

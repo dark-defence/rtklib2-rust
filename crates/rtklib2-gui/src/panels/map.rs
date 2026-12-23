@@ -2,14 +2,20 @@
 //! out and a grid in metres near the ground. It sends no request to a network. Each layer
 //! is drawn by a function of its own, from the space behind the globe to the texts.
 
+use std::time::Instant;
+
 use eframe::egui;
 use rtklib2_core::coord::{
     EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
 };
 
+use crate::layers::{Shown, paint_mark};
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
-use crate::map::world::{self, Block, Chain, Piece, World};
-use crate::panels::distance_text;
+use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
+use crate::map::world::{self, Ball, Block, Chain, Piece, World};
+use crate::message::{STALE_LIMIT, is_stale};
+use crate::panels::{STALE_COLOR, distance_text};
+use crate::track::TrackOrigin;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
 /// `untested`).
@@ -90,6 +96,24 @@ const SCALE_BAR_POINTS_MAX: f64 = 160.0;
 const MARGIN: f32 = 10.0;
 const SCALE_MARK: f32 = 4.0;
 
+/// The radius of the mark of a point of a track and of the newest point, and the width of
+/// the edge that sets a mark or a line off the map (points).
+const TRACK_MARK_RADIUS: f32 = 3.5;
+const NEWEST_MARK_RADIUS: f32 = 6.0;
+const TRACK_EDGE: f32 = 1.5;
+
+/// The width of the line of a track (points, start value, `untested`).
+const TRACK_LINE_WIDTH: f32 = 1.5;
+
+/// Above this many marks of all shown tracks together they are drawn as squares of the
+/// cell, without an edge (start value, `untested`).
+const SHAPES_MAX: usize = 1_500;
+
+/// Tracks that together are smaller than this on the screen get a ring around them, so
+/// that they are found from far (points, start value, `untested`).
+const RING_BELOW_POINTS: f64 = 12.0;
+const RING_RADIUS: f32 = 9.0;
+
 /// The colours of the map in one theme (start values, `untested`).
 #[derive(Clone, Copy)]
 struct Palette {
@@ -153,6 +177,19 @@ pub(crate) struct MapView {
     kept: Option<Kept>,
     /// The place where the metre grid is anchored: latitude and longitude (rad).
     anchor: Option<[f64; 2]>,
+    /// The drawing of each track, by the number of its origin.
+    drawn: [Option<KeptTrack>; 2],
+}
+
+/// The tracks that the map draws.
+#[derive(Clone, Copy)]
+pub(crate) struct Tracks<'a> {
+    /// In the order of the list: the first one lies on top.
+    pub(crate) shown: &'a [Shown<'a>],
+    /// A connection is open.
+    pub(crate) connected: bool,
+    /// The time of this frame.
+    pub(crate) now: Instant,
 }
 
 /// The shapes of the globe, with what they were made for.
@@ -188,7 +225,7 @@ impl MapView {
     }
 
     /// Draws the view in the rest of `ui` and does what the user asks for.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, tracks: Tracks<'_>) {
         let buttons = buttons(ui);
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
@@ -215,6 +252,7 @@ impl MapView {
         let projection = Projection::new(camera, rect);
         let dark = ui.visuals().dark_mode;
         painter.extend(self.globe(camera, &projection, dark));
+        self.draw_tracks(&painter, camera, &projection, tracks);
         let text = ui.visuals().text_color();
         cities(&painter, &projection, text);
         scale_bar(&painter, &projection, text);
@@ -240,6 +278,40 @@ impl MapView {
         let shapes = kept.shapes.clone();
         self.kept = Some(kept);
         shapes
+    }
+
+    /// Draws the shown tracks: the last one of the list first, then the newest points
+    /// and the ring of tracks that are far.
+    fn draw_tracks(
+        &mut self,
+        painter: &egui::Painter,
+        camera: Camera,
+        projection: &Projection,
+        tracks: Tracks<'_>,
+    ) {
+        let visible = tracks.shown;
+        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+            if visible.iter().all(|s| s.track.origin() != origin) {
+                self.drawn[origin as usize] = None;
+            }
+        }
+        let edge = if painter.ctx().global_style().visuals.dark_mode {
+            egui::Color32::from_rgb(11, 13, 16)
+        } else {
+            egui::Color32::WHITE
+        };
+        let limits = Limits::shared(visible.len());
+        let shapes_max = SHAPES_MAX / visible.len().max(1);
+        for shown in visible.iter().rev() {
+            let slot = &mut self.drawn[shown.track.origin() as usize];
+            let thinned = KeptTrack::update(slot, camera, projection, shown.track, limits);
+            track_lines(painter, thinned, shown.color, edge);
+            track_marks(painter, thinned, shown, edge, shapes_max);
+        }
+        for shown in visible.iter().rev() {
+            newest_point(painter, projection, shown, tracks, edge);
+        }
+        ring(painter, projection, visible);
     }
 
     /// Turns the globe while the pointer drags it: the ground point of the press stays
@@ -275,6 +347,143 @@ fn wheel(ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
     if factor != 1.0 {
         camera.zoom(factor, pos, response.rect);
     }
+}
+
+/// The line pieces of a track, joined where one starts at the end of the one before:
+/// first all edges, then all lines over them.
+fn track_lines(
+    painter: &egui::Painter,
+    thinned: &Thinned,
+    color: egui::Color32,
+    edge: egui::Color32,
+) {
+    let mut runs: Vec<Vec<egui::Pos2>> = Vec::new();
+    for &[a, b] in &thinned.lines {
+        match runs.last_mut() {
+            Some(run) if run.last() == Some(&a) => run.push(b),
+            _ => runs.push(vec![a, b]),
+        }
+    }
+    let under = egui::Stroke::new(TRACK_LINE_WIDTH + 2.0 * TRACK_EDGE, edge);
+    for run in &runs {
+        painter.add(egui::Shape::line(run.clone(), under));
+    }
+    let over = egui::Stroke::new(TRACK_LINE_WIDTH, color);
+    for run in runs {
+        painter.add(egui::Shape::line(run, over));
+    }
+}
+
+/// The marks of a track: each in its shape with an edge, or when there are many, the
+/// squares of their cells in one mesh.
+fn track_marks(
+    painter: &egui::Painter,
+    thinned: &Thinned,
+    shown: &Shown<'_>,
+    edge: egui::Color32,
+    shapes_max: usize,
+) {
+    if thinned.marks.len() <= shapes_max {
+        for &pos in &thinned.marks {
+            edged_mark(painter, pos, TRACK_MARK_RADIUS, shown, shown.color, edge);
+        }
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    let side = egui::Vec2::splat(thinned.cell_pt);
+    for &pos in &thinned.marks {
+        mesh.add_colored_rect(egui::Rect::from_center_size(pos, side), shown.color);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// A mark of a track with its edge under it.
+fn edged_mark(
+    painter: &egui::Painter,
+    pos: egui::Pos2,
+    radius: f32,
+    shown: &Shown<'_>,
+    color: egui::Color32,
+    edge: egui::Color32,
+) {
+    paint_mark(painter, pos, radius + TRACK_EDGE, shown.mark, edge);
+    paint_mark(painter, pos, radius, shown.mark, color);
+}
+
+/// The newest point of a track, larger; grey when no new point comes.
+fn newest_point(
+    painter: &egui::Painter,
+    projection: &Projection,
+    shown: &Shown<'_>,
+    tracks: Tracks<'_>,
+    edge: egui::Color32,
+) {
+    let Some(point) = shown.track.points().next_back() else {
+        return;
+    };
+    let ground = point.ground();
+    if projection.horizon(ground) <= 0.0 {
+        return;
+    }
+    let rect = projection.rect();
+    let Some(pos) = projection
+        .to_screen(ground)
+        .filter(|&pos| rect.contains(pos))
+    else {
+        return;
+    };
+    let stale = !tracks.connected || is_stale(shown.track.newest_at(), tracks.now, STALE_LIMIT);
+    let color = if stale { STALE_COLOR } else { shown.color };
+    edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, edge);
+}
+
+/// The ball around the ground points of the shown tracks: around the box of the boxes of
+/// their blocks.
+fn ball_around(shown: &[Shown<'_>]) -> Option<Ball> {
+    let mut corners = shown
+        .iter()
+        .flat_map(|s| s.track.blocks())
+        .flat_map(|block| block.corners());
+    let first = corners.next()?;
+    let (low, high) = corners.fold((first, first), |(low, high), p| {
+        (
+            [0, 1, 2].map(|i| low[i].min(p[i])),
+            [0, 1, 2].map(|i| high[i].max(p[i])),
+        )
+    });
+    Some(Ball::around([low, high].into_iter()))
+}
+
+/// The ring around tracks that are small on the screen, with their names beside it.
+fn ring(painter: &egui::Painter, projection: &Projection, shown: &[Shown<'_>]) {
+    let Some(ball) = ball_around(shown) else {
+        return;
+    };
+    if 2.0 * ball.radius_m / projection.metres_per_point() >= RING_BELOW_POINTS {
+        return;
+    }
+    let middle = geodetic_to_ecef(&on_ground(ball.middle)).into_array();
+    if projection.horizon(middle) <= 0.0 {
+        return;
+    }
+    let rect = projection.rect();
+    let Some(pos) = projection
+        .to_screen(middle)
+        .filter(|&pos| rect.contains(pos))
+    else {
+        return;
+    };
+    let colour = painter.ctx().global_style().visuals.text_color();
+    painter.circle_stroke(pos, RING_RADIUS, egui::Stroke::new(LINE_WIDTH, colour));
+    let names: Vec<&str> = shown.iter().map(|s| s.name).collect();
+    let beside = pos + egui::vec2(RING_RADIUS + CITY_TEXT_GAP, 0.0);
+    label(
+        painter,
+        beside,
+        egui::Align2::LEFT_CENTER,
+        names.join("\n"),
+        colour,
+    );
 }
 
 /// How much of the world map shows at this width of the view, from 0 to 1.

@@ -54,6 +54,22 @@ fn style(origin: TrackOrigin, dark: bool) -> (Mark, egui::Color32) {
     }
 }
 
+/// The name of the track of `origin` in the list and on the map.
+fn name_of(origin: TrackOrigin) -> &'static str {
+    match origin {
+        TrackOrigin::Receiver => "receiver",
+        TrackOrigin::Rtklib2 => "rtklib2 single",
+    }
+}
+
+/// A track that the map shows, with its look.
+pub(crate) struct Shown<'a> {
+    pub(crate) track: &'a Track,
+    pub(crate) name: &'static str,
+    pub(crate) mark: Mark,
+    pub(crate) color: egui::Color32,
+}
+
 /// Paints a mark of `radius` points at `center`.
 pub(crate) fn paint_mark(
     painter: &egui::Painter,
@@ -103,10 +119,7 @@ fn kind_name(kind: SolutionKind) -> &'static str {
 
 /// The texts of the row of `track`; `spread` is its 95% distance in m.
 pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
-    let name = match track.origin() {
-        TrackOrigin::Receiver => "receiver",
-        TrackOrigin::Rtklib2 => "rtklib2 single",
-    };
+    let name = name_of(track.origin());
     let points = if track.len() == 1 { "point" } else { "points" };
     let mut lines = vec![format!("{} {points}", track.len())];
     let first = track.points().find_map(TrackPoint::time);
@@ -174,6 +187,24 @@ impl LayerList {
             });
         }
         slot.and_then(|spread| spread.value)
+    }
+
+    /// The tracks that the map shows, in the order of the list: the first one lies on
+    /// top.
+    pub(crate) fn shown<'a>(&self, tracks: &'a TrackStore, dark: bool) -> Vec<Shown<'a>> {
+        tracks
+            .tracks()
+            .iter()
+            .map(|track| {
+                let (mark, color) = style(track.origin(), dark);
+                Shown {
+                    track,
+                    name: name_of(track.origin()),
+                    mark,
+                    color,
+                }
+            })
+            .collect()
     }
 
     /// Draws the heading and one row for each track of `tracks`.

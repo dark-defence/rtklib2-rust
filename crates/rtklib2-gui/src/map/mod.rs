@@ -2,7 +2,6 @@
 //! program.
 
 pub(crate) mod projection;
-#[allow(dead_code, reason = "for the tracks on the map")]
 pub(crate) mod thin;
 pub(crate) mod world;
 #[cfg(test)]
