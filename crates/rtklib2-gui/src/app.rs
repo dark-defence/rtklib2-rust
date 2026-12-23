@@ -765,9 +765,12 @@ mod guide_images;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::projection::{Camera, Projection};
+    use crate::map::thin::{Drawing, Kept, Limits};
     use crate::session::StreamStats;
     use crate::track::{SolutionKind, Track, TrackPoint};
     use rtklib2_core::consts::RE_WGS84;
+    use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
     use rtklib2_formats::ubx::ack::AckNak;
     use rtklib2_formats::ubx::cfg::ValGetResult;
     use rtklib2_formats::ubx::nav::{HpPosition, NavHpPosLlh};
@@ -1061,6 +1064,67 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!((count, seen.len()), (6, 6));
+    }
+
+    /// The made-up places of the runs that must not mix: 40 m apart.
+    const RUN_PLACES_M: [f64; 2] = [0.0, -40.0];
+
+    /// Adds `count` points to the track of `origin`, 0.5 m apart to the east, `north`
+    /// metres from latitude -10, longitude -20.
+    fn push_run(model: &mut Model, origin: TrackOrigin, count: u8, north: f64) {
+        let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
+        let start = geodetic_to_ecef(&place).into_array();
+        for i in 0..count {
+            let east = 0.5 * f64::from(i) - 25.0;
+            let offset = enu_to_ecef(&place, &EnuVector::from_raw([east, north, 0.0]));
+            let offset = offset.into_array();
+            let ecef = std::array::from_fn(|k| start[k] + offset[k]);
+            let point = TrackPoint::new(None, ecef, SolutionKind::Single);
+            model.tracks.push(origin, point, Instant::now());
+        }
+    }
+
+    // A new run of rtklib2 and a new connection give new tracks: nothing of the drawing of
+    // the old track stays, with more, as many or fewer points than before.
+    #[test]
+    fn a_new_track_is_drawn_from_its_own_points_only() {
+        let camera = Camera {
+            lat: -10f64.to_radians(),
+            lon: -20f64.to_radians(),
+            width_m: 200.0,
+        };
+        let size = egui::vec2(1000.0, 620.0);
+        let projection = Projection::new(camera, egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+        let [a, b] = RUN_PLACES_M;
+        for origin in [TrackOrigin::Rtklib2, TrackOrigin::Receiver] {
+            for count in [120, 50, 30] {
+                let mut model = Model::new();
+                let mut slot = None;
+                model.start_spp(SppRun::test(1));
+                push_run(&mut model, origin, 50, a);
+                let track = &model.tracks.tracks()[0];
+                let limits = Limits::shared(1);
+                let old = Kept::update(&mut slot, camera, &projection, track, limits).clone();
+                assert_eq!(old.marks.len(), 50);
+                if origin == TrackOrigin::Rtklib2 {
+                    model.start_spp(SppRun::test(2));
+                } else {
+                    model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+                }
+                push_run(&mut model, origin, count, b);
+                let track = &model.tracks.tracks()[0];
+                let kept = Kept::update(&mut slot, camera, &projection, track, limits);
+                let fresh = Drawing::new(&projection, track, limits).thinned();
+                assert_eq!(*kept, fresh, "{origin:?} {count}");
+                // 40 m are 200 points of the view, 100 points are far from both places.
+                assert!(kept.marks.iter().all(|m| m.y - old.marks[0].y > 100.0));
+                for point in track.points() {
+                    let at = projection.to_screen(point.ground()).expect("seen");
+                    assert!(kept.marks.iter().any(|m| m.distance(at) <= 2.0));
+                }
+                assert_eq!(kept.marks.len(), usize::from(count), "{origin:?}");
+            }
+        }
     }
 
     // The life of the tracks: a new run starts a new track of rtklib2; a switch off, a
