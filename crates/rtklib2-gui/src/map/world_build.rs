@@ -808,4 +808,102 @@ mod tests {
         let rows = dbf_rows(&table, &["rank", "name"]);
         assert_eq!(rows, [["1", "Oslo"], ["12", "Bern"]]);
     }
+
+    /// The area of the triangles in the plane, in square units, and the number of edges
+    /// that have no reverse edge. No edge may be used twice in one direction.
+    fn measure(blocks: &Blocks) -> (i64, usize) {
+        let area: i64 = blocks
+            .values()
+            .flatten()
+            .map(|t| cross(t[0], t[1], t[2]))
+            .sum();
+        let mut used = HashSet::new();
+        for t in blocks.values().flatten() {
+            let t = t.map(on_earth);
+            for edge in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                assert!(used.insert(edge), "edge used twice: {edge:?}");
+            }
+        }
+        assert!(
+            blocks
+                .values()
+                .flatten()
+                .all(|t| cross(t[0], t[1], t[2]) > 0)
+        );
+        (area / 2, coast(blocks).len())
+    }
+
+    /// The rings of one polygon record; the rings run clockwise for land, as in the
+    /// source.
+    fn area_of(parts: &[&[[f64; 2]]]) -> Blocks {
+        let record = parts.iter().map(|p| p.to_vec()).collect();
+        triangles(rings(&[record])).expect("triangles")
+    }
+
+    const SQUARE: [[f64; 2]; 4] = [[1.0, 1.0], [1.0, 4.0], [4.0, 4.0], [4.0, 1.0]];
+
+    // A square of 3 by 3 degrees over the corner of four cells: 9e8 square units. Each
+    // of its four sides is cut once, so 8 edges are coast.
+    #[test]
+    fn a_square_over_four_cells_has_its_area_and_a_closed_coast() {
+        let (area, edges) = measure(&area_of(&[&SQUARE]));
+        assert_eq!(area, 900_000_000);
+        assert_eq!(edges, 8);
+    }
+
+    // A hole of 1 by 1 degree, turned the other way, takes 1e8 square units; its sides
+    // are coast too.
+    #[test]
+    fn a_hole_is_left_out() {
+        let hole = [[2.0, 2.0], [3.0, 2.0], [3.0, 3.0], [2.0, 3.0]];
+        let (area, edges) = measure(&area_of(&[&SQUARE, &hole]));
+        assert_eq!(area, 800_000_000);
+        assert_eq!(edges, 12 + 4);
+    }
+
+    #[test]
+    fn a_ring_that_repeats_is_dropped() {
+        let (area, _) = measure(&area_of(&[&SQUARE, &SQUARE]));
+        assert_eq!(area, 900_000_000);
+    }
+
+    // The source cuts an area at longitude 180 into two parts. Both sides join: of the
+    // two parts of 1 by 1 degree no edge at 180 is coast.
+    #[test]
+    fn no_coast_runs_along_longitude_180() {
+        let east = [[179.0, 1.0], [179.0, 2.0], [180.0, 2.0], [180.0, 1.0]];
+        let west = [[-180.0, 1.0], [-180.0, 2.0], [-179.0, 2.0], [-179.0, 1.0]];
+        let blocks = area_of(&[&east, &west]);
+        let (area, edges) = measure(&blocks);
+        assert_eq!(area, 200_000_000);
+        assert_eq!(edges, 6);
+        assert!(
+            coast(&blocks)
+                .iter()
+                .all(|(a, b)| a.0 != -EAST || b.0 != -EAST)
+        );
+    }
+
+    // A cap from latitude -88 to the south pole: its only coast is the line at -88: one
+    // edge in each of the 144 cells around the Earth, and one more because the source
+    // has a place at longitude 0, one unit beside the line there.
+    #[test]
+    fn a_cap_at_the_south_pole_has_no_edge_at_the_pole() {
+        let cap = [
+            [-180.0, -90.0],
+            [-180.0, -88.0],
+            [0.0, -88.0],
+            [180.0, -88.0],
+            [180.0, -90.0],
+            [0.0, -90.0],
+        ];
+        let blocks = area_of(&[&cap]);
+        let (_, edges) = measure(&blocks);
+        assert_eq!(edges, 145);
+        assert!(
+            coast(&blocks)
+                .iter()
+                .all(|(a, b)| a.1 == -880_000 && b.1 == -880_000)
+        );
+    }
 }
