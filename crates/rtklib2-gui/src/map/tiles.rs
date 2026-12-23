@@ -5,14 +5,15 @@
 //! `x` of level `z` starts at the longitude `360 (x / 2^z) - 180` degrees, row `y` at
 //! the latitude `atan(sinh(pi (1 - 2 y / 2^z)))`.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use eframe::egui::Vec2;
 use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 
 use super::projection::Projection;
-use super::source::{Detail, TileId};
+use super::source::{Detail, Source, TileId};
+use super::world::Ball;
 
 /// The width and height of the picture of a tile (pixels).
 const TILE_PIXELS: f64 = 256.0;
@@ -24,8 +25,18 @@ const TEXT_POINTS_PER_PIXEL: f64 = 0.8;
 /// The places of the view, across and down, that decide the level.
 const VIEW_SAMPLES: u8 = 5;
 
+/// The parts of a tile, across and down, whose corners give the ball around it.
+const BALL_PARTS: u64 = 4;
+
 /// The old level stays while the need of the view lies this near to it.
 const LEVEL_HOLD: f64 = 0.6;
+
+/// The most tiles of one layer (`untested`).
+pub(crate) const TILES_MAX: usize = 320;
+
+/// The coarsest level whose tiles are skipped when the view does not show them. A ball
+/// around a larger tile says little.
+const FIRST_SKIP_LEVEL: u8 = 3;
 
 /// The latitude (rad) of the place `num / den` of the way from the top of the tile
 /// numbers to their bottom.
@@ -92,12 +103,85 @@ pub(crate) fn level(need: f64, old: Option<u8>, level_max: u8) -> u8 {
     }
 }
 
+/// The ball around places of `tile`. The first and the last row also reach to a pole.
+fn ball_of(tile: TileId) -> Ball {
+    let last = (1_u32 << tile.z) - 1;
+    let pole = [(0, FRAC_PI_2), (last, -FRAC_PI_2)]
+        .into_iter()
+        .filter(|&(row, _)| tile.y == row)
+        .map(|(_, lat)| ecef(lat, 0.0));
+    let places: Vec<[f64; 3]> = (0..=BALL_PARTS)
+        .flat_map(|j| (0..=BALL_PARTS).map(move |i| tile_place(tile, i, j, BALL_PARTS)))
+        .chain(pole)
+        .collect();
+    Ball::around(places.iter().copied())
+}
+
+/// Adds the tiles of `level` below `tile` that the view may show. `false` when there are
+/// more than [`TILES_MAX`] then.
+fn walk(projection: &Projection, tile: TileId, level: u8, found: &mut Vec<(f64, TileId)>) -> bool {
+    let mut ball = None;
+    if tile.z >= FIRST_SKIP_LEVEL {
+        let around = ball_of(tile);
+        if !projection.shows(around.middle, around.radius_m) {
+            return true;
+        }
+        ball = Some(around);
+    }
+    if tile.z == level {
+        let middle = ball.unwrap_or_else(|| ball_of(tile)).middle;
+        let target = projection.target();
+        let away = (0..3).map(|i| (middle[i] - target[i]).powi(2)).sum();
+        found.push((away, tile));
+        return found.len() <= TILES_MAX;
+    }
+    (0..4).all(|k| {
+        let child = TileId {
+            z: tile.z + 1,
+            x: 2 * tile.x + k % 2,
+            y: 2 * tile.y + k / 2,
+        };
+        walk(projection, child, level, found)
+    })
+}
+
+/// The tiles of `level` that the view may show, those near the target first. `None` when
+/// they are more than [`TILES_MAX`].
+pub(crate) fn tiles_at(projection: &Projection, level: u8) -> Option<Vec<TileId>> {
+    let mut found = Vec::new();
+    if !walk(projection, TileId { z: 0, x: 0, y: 0 }, level, &mut found) {
+        return None;
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some(found.into_iter().map(|(_, tile)| tile).collect())
+}
+
+/// The level and the tiles of one layer of `source`. `old` is the level of the frame
+/// before. A level with too many tiles gives way to a coarser one.
+pub(crate) fn view(
+    projection: &Projection,
+    source: &Source,
+    pixels_per_point: f32,
+    old: Option<u8>,
+) -> (u8, Vec<TileId>) {
+    let need = need(projection, source.detail, pixels_per_point);
+    let mut level = level(need, old, source.level_max);
+    loop {
+        // Level 0 has one tile, so the loop ends.
+        if let Some(tiles) = tiles_at(projection, level) {
+            return (level, tiles);
+        }
+        level -= 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{Pos2, Rect};
 
     use super::*;
     use crate::map::projection::Camera;
+    use crate::map::source::{NAMES, SATELLITE};
 
     /// The middle of a view of 1000 x 620 points.
     const MIDDLE: Pos2 = Pos2::new(600.0, 360.0);
@@ -144,6 +228,14 @@ mod tests {
         assert_eq!(level(5.65, Some(5), 23), 6);
         assert_eq!(level(5.55, None, 23), 6);
         assert_eq!(level(30.0, None, 19), 19);
+        let (far, _) = view(&projection(0.0, 0.0, 250_000_000.0), &SATELLITE, 1.0, None);
+        assert!(far <= 1, "{far}");
+        let (near, _) = view(&paris_wide(0.5), &SATELLITE, 1.0, None);
+        assert_eq!(near, 23);
+    }
+
+    fn paris_wide(width_m: f64) -> Projection {
+        projection(48.8584, 2.2945, width_m)
     }
 
     // By the formula of EPSG method 1024.
@@ -177,6 +269,52 @@ mod tests {
                 "{got:?}"
             );
         }
+    }
+
+    /// The tiles as a set of columns and rows, checked for their count.
+    fn block(view: &Projection, level: u8) -> Vec<(u32, u32)> {
+        let tiles = tiles_at(view, level).expect("few");
+        assert!(tiles.iter().all(|t| t.z == level));
+        let mut block: Vec<(u32, u32)> = tiles.iter().map(|t| (t.x, t.y)).collect();
+        block.sort_unstable();
+        block
+    }
+
+    #[test]
+    fn a_view_asks_for_the_tiles_it_shows() {
+        let expected: Vec<(u32, u32)> = (33182..=33188)
+            .flat_map(|x| (22543..=22547).map(move |y| (x, y)))
+            .collect();
+        assert_eq!(block(&paris(), 16), expected);
+        // Across the date line the columns go on at the other end.
+        let across = projection(0.0, 180.0, 4_000_000.0);
+        let expected: Vec<(u32, u32)> = (0..=2)
+            .chain(13..=15)
+            .flat_map(|x| (6..=9).map(move |y| (x, y)))
+            .collect();
+        assert_eq!(block(&across, 4), expected);
+    }
+
+    #[test]
+    fn the_tiles_nearest_to_the_target_come_first() {
+        let tiles = tiles_at(&paris(), 16).expect("few");
+        let away = |tile: &TileId| {
+            let pos = paris().to_screen(tile_place(*tile, 1, 1, 2)).expect("seen");
+            pos.distance(MIDDLE)
+        };
+        assert!(away(&tiles[0]) < 90.0, "{}", away(&tiles[0]));
+        assert!(away(&tiles[34]) > away(&tiles[0]) + 300.0);
+    }
+
+    #[test]
+    fn a_view_with_too_many_tiles_takes_a_coarser_level() {
+        let wide = paris_wide(2_000.0);
+        assert!(tiles_at(&wide, 19).is_none());
+        let (level, tiles) = view(&wide, &SATELLITE, 16.0, None);
+        assert!(level < 19 && tiles.len() <= TILES_MAX && !tiles.is_empty());
+        assert!(tiles_at(&wide, level + 1).is_none(), "{level}");
+        // Names need no finer level on a finer screen.
+        assert_eq!(view(&wide, &NAMES, 16.0, None).0, 16);
     }
 
     #[test]
