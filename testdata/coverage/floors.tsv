@@ -66,6 +66,7 @@ crates/rtklib2-formats/src/options.rs	none	new
 crates/rtklib2-formats/src/options/read.rs	none	new
 crates/rtklib2-formats/src/options/table.rs	none	new
 crates/rtklib2-formats/src/options/value.rs	none	new
+crates/rtklib2-formats/src/options/write.rs	none	new
 crates/rtklib2-formats/src/pos.rs	97	measured
 crates/rtklib2-formats/src/pos/read.rs	none	new
 crates/rtklib2-formats/src/raw.rs	99	measured

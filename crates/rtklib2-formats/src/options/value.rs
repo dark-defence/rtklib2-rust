@@ -13,7 +13,7 @@ const MASK_LEVELS: usize = 9;
 const MASK_SEPARATOR: u8 = b',';
 
 /// Width of the name column of a written line; the name of each key fits.
-const NAME_WIDTH: usize = 18;
+pub(super) const NAME_WIDTH: usize = 18;
 
 /// Longest value (bytes as UTF-8): what a written line with the longest key column
 /// leaves of the longest line. A limit of this library.

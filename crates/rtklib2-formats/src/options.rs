@@ -4,7 +4,8 @@
 //! line is a comment. [`read_options`] and [`read_options_file`] read such a file into
 //! an [`OptionSet`], which holds the value of each of the 128 keys under its RTKLIB
 //! name, also of a key that this library does not use. [`OptionSet::get`] gives a
-//! value, [`OptionSet::set`] changes it.
+//! value, [`OptionSet::set`] changes it, [`OptionSet::write`] writes all keys as a
+//! file again.
 //!
 //! The reader takes a value as RTKLIB-EX takes it. Where RTKLIB-EX guesses or ignores
 //! something with no word, it returns an [`OptionNote`] with the line number. The
@@ -52,15 +53,21 @@
 //! - KD-OF4: a long line is read whole: a line has up to 65,536 bytes, and a longer
 //!   line is skipped. A value of more than 65,516 bytes, counted as UTF-8, is not used.
 //!   RTKLIB-EX reads a line above 2047 bytes as two lines.
+//! - KD-OF5: a mask level is written with all its digits. RTKLIB-EX writes it as a
+//!   whole number (38.5 as 38).
 //! - KD-OF6: a byte above 127 at the end of a value stays. RTKLIB-EX cuts it.
 //! - KD-OF7: `nan`, an infinite or hexadecimal number (also in one of the nine levels of
 //!   a mask; the whole mask is not used then), a whole number out of range and a word
 //!   that runs over the list of words are not used: the earlier value stays. RTKLIB-EX
 //!   takes them.
+//! - KD-OF8: a number is written with the fewest digits that give the same value.
+//!   RTKLIB-EX writes 15 digits, so a value with 16 or 17 digits changes in its last
+//!   place. Up to 15 digits the text is the same.
 
 mod read;
 mod table;
 mod value;
+mod write;
 
 #[cfg(test)]
 mod tests;

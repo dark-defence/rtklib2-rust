@@ -66,7 +66,7 @@
 //!
 //! - Read RINEX 2 and RINEX 3 observation and navigation files
 //!   ([`rinex::read_obs_file`], [`rinex::read_nav_file`]).
-//! - Read an option file (`.conf`) of RTKLIB and change its values
+//! - Read an option file (`.conf`) of RTKLIB, change its values and write it again
 //!   ([`options::read_options_file`], [`options::OptionSet`]).
 //! - Compute a single point position of each epoch with the pseudoranges of GPS,
 //!   GLONASS, Galileo, BeiDou and QZSS, with an optional RAIM check, and the receiver
