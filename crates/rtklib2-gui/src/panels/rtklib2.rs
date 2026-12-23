@@ -478,6 +478,7 @@ pub(crate) fn show(
                 decimals: PVT_METRE_DECIMALS,
                 unit: UNIT,
                 empty_text: PLOT_EMPTY_TEXT,
+                marks: &[],
             },
             &[
                 (HORIZONTAL_NAME, &horizontal, HORIZONTAL_COLOR),

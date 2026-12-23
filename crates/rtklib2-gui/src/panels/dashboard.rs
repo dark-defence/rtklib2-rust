@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use eframe::egui;
-use egui_plot::{Legend, Line, Points};
+use egui_plot::{Legend, Line, LineStyle, PlotTransform, Points, VLine};
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav::NavPvt;
 use rtklib2_formats::ubx::nav_sat::NavSig;
@@ -105,11 +105,32 @@ pub(crate) fn newest_text(data: &LineData, decimals: usize, unit: &str) -> Optio
 const LABEL_GAP: f32 = 6.0;
 /// The most rows of labels above a time plot (start value, `untested`).
 const LABEL_ROWS: usize = 3;
+/// Space between the edge of a label box and its text in points (start value,
+/// `untested`).
+const LABEL_PAD: egui::Vec2 = egui::vec2(4.0, 1.0);
+/// The width of the line of a mark in points (start value, `untested`).
+const MARK_WIDTH: f32 = 1.5;
+/// The length of a dash of a mark in points, as `LineStyle::dashed_dense`.
+const MARK_DASH: f32 = 5.0;
+/// The gap between two dashes of a mark: the dash in the golden ratio, as `egui_plot`
+/// draws it.
+const MARK_DASH_GAP: f32 = MARK_DASH * (std::f32::consts::GOLDEN_RATIO - 1.0);
+
+/// A change at one time of a plot: a vertical line with a label above the plot.
+#[cfg_attr(not(test), allow(dead_code, reason = "no mark in this commit"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mark {
+    /// Seconds before the view time.
+    pub(crate) x: f64,
+    /// The label.
+    pub(crate) text: &'static str,
+    /// The line is dashed, else solid.
+    pub(crate) dashed: bool,
+}
 
 /// The pieces of a line that is cut at the x values of `cuts`, which rise: a point at or
 /// left of a cut is on its left side. No piece is empty, but a line without points is
 /// one empty piece, so that it keeps its legend entry.
-#[cfg_attr(not(test), allow(dead_code, reason = "no caller in this commit"))]
 pub(crate) fn cut_at(points: &[[f64; 2]], cuts: &[f64]) -> Vec<Vec<[f64; 2]>> {
     let mut pieces = Vec::new();
     let mut rest = points;
@@ -140,7 +161,6 @@ pub(crate) struct LabelPlace {
 /// would leave the strip. The label of the line at the right is placed first; each takes
 /// the lowest row where it is at least [`LABEL_GAP`] from every other box. `None` when
 /// [`LABEL_ROWS`] rows have no room.
-#[cfg_attr(not(test), allow(dead_code, reason = "no caller in this commit"))]
 pub(crate) fn label_places(
     left: f32,
     right: f32,
@@ -175,6 +195,8 @@ pub(crate) struct PlotSpec<'a> {
     pub(crate) unit: &'a str,
     /// Shown when no line has a value.
     pub(crate) empty_text: &'a str,
+    /// The marks of the plot, oldest first. Each line is cut at each mark.
+    pub(crate) marks: &'a [Mark],
 }
 
 /// The text of the newest value of one line: the value, with the name of the line before
@@ -217,6 +239,65 @@ pub(crate) fn plot_lines(history: &History, view_time: Instant) -> PlotLines {
     }
 }
 
+/// The height of one row of labels.
+fn label_row_height(ui: &egui::Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + 2.0 * LABEL_PAD.y
+}
+
+/// Draws the labels of `marks` in `strip`, the space above the plot of `transform`,
+/// and the line of each placed label up to its row. The lines are drawn first, so
+/// that each lies behind the labels of the others.
+fn mark_labels(ui: &egui::Ui, strip: egui::Rect, transform: &PlotTransform, marks: &[Mark]) {
+    let painter = ui.painter();
+    let color = ui.visuals().text_color();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let height = label_row_height(ui);
+    let galleys: Vec<_> = marks
+        .iter()
+        .map(|mark| painter.layout_no_wrap(mark.text.to_owned(), font.clone(), color))
+        .collect();
+    let labels: Vec<(f32, f32)> = marks
+        .iter()
+        .zip(&galleys)
+        .map(|(mark, galley)| {
+            let x = transform.position_from_point_x(mark.x);
+            (x, galley.size().x + 2.0 * LABEL_PAD.x)
+        })
+        .collect();
+    let frame = transform.frame();
+    let places = label_places(frame.left(), frame.right(), &labels);
+    let stroke = egui::Stroke::new(MARK_WIDTH, color);
+    let row_top = |row: usize| strip.bottom() - height * (row as f32 + 1.0);
+    for ((mark, &(x, _)), place) in marks.iter().zip(&labels).zip(&places) {
+        let Some(place) = place else { continue };
+        let line = [
+            egui::pos2(x, frame.top()),
+            egui::pos2(x, row_top(place.row)),
+        ];
+        if mark.dashed {
+            painter.extend(egui::Shape::dashed_line(
+                &line,
+                stroke,
+                MARK_DASH,
+                MARK_DASH_GAP,
+            ));
+        } else {
+            painter.line_segment(line, stroke);
+        }
+    }
+    for ((galley, &(_, width)), place) in galleys.into_iter().zip(&labels).zip(&places) {
+        let Some(place) = place else { continue };
+        let min = egui::pos2(place.left, row_top(place.row));
+        // The plate starts right of a line at the left edge of the box.
+        let plate = egui::Rect::from_min_max(
+            min + egui::vec2(MARK_WIDTH, 0.0),
+            min + egui::vec2(width, height),
+        );
+        painter.rect_filled(plate, 0.0, ui.visuals().panel_fill);
+        painter.galley(min + LABEL_PAD, galley, color);
+    }
+}
+
 /// Draws one time plot with a title that shows the newest value of each line. `lines`
 /// holds the name, the data and the colour of each line.
 pub(crate) fn time_plot(
@@ -231,6 +312,7 @@ pub(crate) fn time_plot(
         decimals,
         unit,
         empty_text,
+        marks,
     } = *spec;
     let newest = lines
         .iter()
@@ -257,20 +339,46 @@ pub(crate) fn time_plot(
             ((*name).to_owned(), data.points.clone(), color)
         })
         .collect();
+    // The space of the labels, only while there is a mark: one row for each, up to
+    // the most rows.
+    let strip = (!marks.is_empty()).then(|| {
+        let rows = marks.len().min(LABEL_ROWS) as f32;
+        let size = egui::vec2(ui.available_width(), rows * label_row_height(ui));
+        ui.allocate_exact_size(size, egui::Sense::hover()).0
+    });
+    let cuts: Vec<f64> = marks.iter().map(|mark| mark.x).collect();
+    let stroke = egui::Stroke::new(MARK_WIDTH, ui.visuals().text_color());
     let mut plot = fixed_plot(id.to_owned()).height(PLOT_HEIGHT);
     // A plot with several named lines needs a legend to tell them apart.
     if lines.len() > 1 {
         plot = plot.legend(Legend::default());
     }
-    plot.include_x(-HISTORY_WINDOW.as_secs_f64())
+    let response = plot
+        .include_x(-HISTORY_WINDOW.as_secs_f64())
         .include_x(0.0)
         .include_y(0.0)
         .x_axis_label(TIME_AXIS_LABEL)
-        .show(ui, move |plot_ui| {
+        .show(ui, |plot_ui| {
+            // A line with no name has no legend entry.
+            for mark in marks {
+                let style = if mark.dashed {
+                    LineStyle::dashed_dense()
+                } else {
+                    LineStyle::Solid
+                };
+                let line = VLine::new("", mark.x).stroke(stroke).style(style);
+                plot_ui.vline(line.allow_hover(false));
+            }
+            // The pieces of one line share its name and so one legend entry.
             for (name, points, color) in series {
-                plot_ui.line(Line::new(name, points).color(color));
+                for piece in cut_at(&points, &cuts) {
+                    plot_ui.line(Line::new(name.clone(), piece).color(color));
+                }
             }
         });
+    if let Some(strip) = strip {
+        mark_labels(ui, strip, &response.transform, marks);
+    }
 }
 
 /// The local points (east, north, up in m) of the positions in the window at
@@ -375,6 +483,7 @@ pub(crate) fn show(
                         decimals: SATELLITE_DECIMALS,
                         unit: "",
                         empty_text: &no_pvt,
+                        marks: &[],
                     },
                     &[("", &lines.satellites, LINE_COLOR)],
                     now,
@@ -387,6 +496,7 @@ pub(crate) fn show(
                         decimals: CNO_DECIMALS,
                         unit: "dB-Hz",
                         empty_text: &no_signal,
+                        marks: &[],
                     },
                     &[("", &lines.strength, LINE_COLOR)],
                     now,
@@ -399,6 +509,7 @@ pub(crate) fn show(
                         decimals: PVT_METRE_DECIMALS,
                         unit: "m",
                         empty_text: NO_FIX_TEXT,
+                        marks: &[],
                     },
                     &[
                         ("horizontal", &lines.horizontal, LINE_COLOR),
@@ -414,6 +525,7 @@ pub(crate) fn show(
                         decimals: PDOP_DECIMALS,
                         unit: "",
                         empty_text: NO_FIX_TEXT,
+                        marks: &[],
                     },
                     &[("", &lines.pdop, LINE_COLOR)],
                     now,
