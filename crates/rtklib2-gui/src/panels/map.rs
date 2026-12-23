@@ -243,6 +243,13 @@ impl MapView {
         self.kept.as_ref().map(|kept| kept.rect)
     }
 
+    /// Keeps the camera where a test put it: the view does not go to the tracks by
+    /// itself.
+    #[cfg(test)]
+    pub(crate) fn stay(&mut self) {
+        self.placed = true;
+    }
+
     /// Makes the next frame show the track of `origin`.
     pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
         self.wanted = Some(origin);

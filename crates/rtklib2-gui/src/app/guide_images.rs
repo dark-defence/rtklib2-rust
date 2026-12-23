@@ -692,8 +692,10 @@ fn picture_views_of_the_window() {
 }
 
 /// The states of the view Map that [`picture_map_views`] draws: a name, the target in
-/// degrees and the width of the view in metres. Lisbon is a city of the built-in map.
-const MAP_PICTURES: [(&str, f64, f64, f64); 8] = [
+/// degrees and the width of the view in metres. Lisbon is a city of the built-in map,
+/// and the made-up tracks lie at [`LAT_DEG`], [`LON_DEG`]; a width of 0 lets the view
+/// go to them by itself.
+const MAP_PICTURES: [(&str, f64, f64, f64); 10] = [
     ("whole", 20.0, 10.0, 17_000_000.0),
     ("north-pole", 90.0, 0.0, 17_000_000.0),
     ("south-pole", -90.0, 0.0, 9_000_000.0),
@@ -702,6 +704,8 @@ const MAP_PICTURES: [(&str, f64, f64, f64); 8] = [
     ("60km", 38.7, -9.1, 60_000.0),
     ("1km", LAT_DEG, LON_DEG, 1_000.0),
     ("20m", LAT_DEG, LON_DEG, 20.0),
+    ("tracks", LAT_DEG, LON_DEG, 0.0),
+    ("tracks-far", LAT_DEG, LON_DEG, 1_000_000.0),
 ];
 
 // Pictures of the view Map for a look at it; the guide does not show them.
@@ -720,11 +724,14 @@ fn picture_map_views() {
     for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         for (name, lat, lon, width_m) in MAP_PICTURES {
             let mut app = window_for(View::Map);
-            app.map.camera = Some(Camera {
-                lat: lat.to_radians(),
-                lon: lon.to_radians(),
-                width_m,
-            });
+            if width_m > 0.0 {
+                app.map.camera = Some(Camera {
+                    lat: lat.to_radians(),
+                    lon: lon.to_radians(),
+                    width_m,
+                });
+                app.map.stay();
+            }
             let shot = shoot(&state, &mut app, theme, TOUR_SCREEN, 1.0);
             assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
             assert!(app.session.is_none(), "{name}: drawing opened a session");
