@@ -8,7 +8,7 @@
 //! use, in the index order of RTKLIB-EX: a sum over them has the same term order.
 //!
 //! A state that is set to 0.0 without [`States::init`] keeps only its variance: every reader
-//! of such a state in the float engine reads the diagonal only, the filter and the position
+//! of such a state in the engine reads the diagonal only, the filter and the position
 //! time update skip it, and `init` clears its row and column before it is used again.
 
 use super::Receiver;
@@ -238,10 +238,9 @@ impl States {
     }
 }
 
-/// The status of a satellite, without the ambiguity resolution, the MW combination and the
-/// phase windup of PPP; one array entry for each frequency slot. The saved loss of lock
-/// indicator of the rover is in the bits 7-6 of `slip` and the one of the base in the bits
-/// 5-4.
+/// The status of a satellite, without the MW combination and the phase windup of PPP; one
+/// array entry for each frequency slot. The saved loss of lock indicator of the rover is
+/// in the bits 7-6 of `slip` and the one of the base in the bits 5-4.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SatTrack {
     pub(crate) system: System,
@@ -254,7 +253,7 @@ pub(crate) struct SatTrack {
     pub(crate) valid: [bool; MAX_FREQUENCIES],                // used in the last update
     pub(crate) snr_rover: [f32; MAX_FREQUENCIES],             // (dB-Hz)
     pub(crate) snr_base: [f32; MAX_FREQUENCIES],              // (dB-Hz)
-    pub(crate) fix: [u8; MAX_FREQUENCIES],                    // 0 in the float engine
+    pub(crate) fix: [u8; MAX_FREQUENCIES],                    // flags of the integer search
     pub(crate) slip: [u8; MAX_FREQUENCIES], // with the saved LLI in bits 7-6 and 5-4
     pub(crate) half: [bool; MAX_FREQUENCIES], // the half-cycle flag is valid
     pub(crate) lock: [i32; MAX_FREQUENCIES], // lock count of the phase

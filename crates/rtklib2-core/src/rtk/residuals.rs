@@ -332,7 +332,7 @@ pub(crate) fn common_satellites(
 
 /// The group of a system in the loop of the double differences. GPS and SBAS share the
 /// group 0.
-fn system_group(system: System) -> usize {
+pub(super) fn system_group(system: System) -> usize {
     match system {
         System::Gps | System::Sbas => 0,
         System::Glonass => 1,

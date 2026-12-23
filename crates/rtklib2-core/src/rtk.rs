@@ -1,17 +1,27 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! Relative positioning (RTK) with a rover and a base station: the options, the public
-//! types, and the building blocks of the float engine.
+//! types, and the building blocks of the engine.
 //!
-//! This module is the float path of RTK, without ambiguity resolution: the rover and base
-//! observations give zero-difference residuals, double differences, a time update of the
-//! states (with the cycle slip detection) and a Kalman filter measurement update. One epoch
-//! is: the single point position of the rover (not when the variance of the first position
-//! state is negative or NaN), the time update, the iterations of residuals, double
-//! differences and filter, then the post-fit double differences and the position validation.
-//! A solution is a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
+//! This module is the forward path of RTK: the rover and base observations give
+//! zero-difference residuals, double differences, a time update of the states (with the
+//! cycle slip detection) and a Kalman filter measurement update. One epoch is: the single
+//! point position of the rover (not when the variance of the first position state is
+//! negative or NaN), the time update, the iterations of residuals, double differences and
+//! filter, then the post-fit double differences and the position validation. A solution is
+//! a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
 //! [`RtkOptions::output_single`] it can be a single point solution when the relative step
 //! ends early or its iteration fails.
+//!
+//! With [`RtkOptions::ambiguity`] on (off by default) a float epoch is followed by a search
+//! for the integers of the double-differenced phase biases, in each epoch on its own: a
+//! search that passes the ratio test gives a `Fix` solution. The search can leave one
+//! satellite out in turn and can be repeated without new satellites. BeiDou satellites are
+//! searched only when [`AmbiguityOptions::beidou`] is on, as in RTKLIB-EX it is off by
+//! default. With [`AmbiguityMode::Instantaneous`] the phase biases start new in each epoch,
+//! and with [`RtkMode::StaticStart`] the rover is static until enough epochs are fixed. Not
+//! there: holding the integers for later epochs. A fixed solution is not proof that the
+//! integers are right.
 //!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
 //! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
@@ -27,6 +37,7 @@
 //! * `residuals`: the zero-difference residuals, the common satellites, the double
 //!   differences and the baseline length row;
 //! * `interpolation`: the time interpolation of the base residuals;
+//! * `ambiguity`: the integer search;
 //! * `slip`: the cycle slip detectors, the save of the phases and the slot helpers that the
 //!   residuals and the bias update share;
 //! * `update`: the time update of the states;
@@ -138,6 +149,13 @@
 //! L2, with dynamics (n = 29, m = 36): the first number is the largest, 5550 values, 44400
 //! bytes. 40 satellites of four systems (n = 89, m = 144): the first is again the largest,
 //! 75114 values, 600912 bytes.
+//!
+//! The integer search adds, with `p` satellite pairs and `k` states before the phase biases:
+//! the covariance of the pairs and its inverse (`p x p` each), some more `p x p` matrices
+//! inside [`crate::lambda`], two `k x p` matrices of the fixed solution (also held while the
+//! rows of the fixed pass are made, and while a second search of the epoch runs), and those
+//! rows. It keeps the `k` fixed states and the pairs of each search of the last call. This
+//! too is counted from the code, not measured.
 //!
 //! # Known differences from C
 //!
@@ -279,6 +297,11 @@
 //! epoch; 0.032 m east, 0.037 m up) and by at most 0.4 mm at the last epoch, and the
 //! deviations differ by at most 0.74 m. The numbers are the same in a debug and a release
 //! build.
+//!
+//! KD-RK17: with the ionosphere-free combination no integer search runs, whatever
+//! [`RtkOptions::ambiguity`] says: a run that asks for both stays float, with no ratio, no
+//! search and no event. RTKLIB-EX searches integers in the biases of the combination, which
+//! are in m and not in cycles, and marks epochs as fixed that can be far from the position.
 
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
@@ -292,6 +315,12 @@ use core::array;
 use residuals::nonzero;
 use slip::{LLI_HALFC, LLI_SLIP, state_frequencies};
 use state::StateKey;
+
+mod ambiguity;
+pub use ambiguity::{
+    AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityPair,
+    AmbiguityUse, GlonassAmbiguity,
+};
 
 mod atmosphere;
 
@@ -327,10 +356,10 @@ const DEFAULT_IONOSPHERE_NOISE: f64 = 1e-3;
 const DEFAULT_TROPOSPHERE_NOISE: f64 = 1e-4;
 const DEFAULT_ACCELERATION_NOISE_HORIZONTAL: f64 = 1e-1;
 const DEFAULT_ACCELERATION_NOISE_VERTICAL: f64 = 1e-2;
-const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
+const DEFAULT_POSITION_VARIANCE_LIMIT: f64 = 0.25;
 
-/// The RTK engine: one rover and one base station, float solution (without ambiguity
-/// resolution), forward in time.
+/// The RTK engine: one rover and one base station, forward in time. The solution is float,
+/// or fixed when [`RtkOptions::ambiguity`] is on and the integer search passes.
 ///
 /// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time
 /// order. The engine keeps the filter states, the satellite tracks, the last solution and,
@@ -375,13 +404,15 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
 #[derive(Clone, Debug)]
 pub struct Rtk {
     options: RtkOptions,
+    /// The mode in use: that of the options, or kinematic after a static start.
+    mode: RtkMode,
     /// The single point position of the rover.
     spp: Spp,
     /// The states.
     states: state::States,
     /// The satellite tracks.
     tracks: state::Tracks,
-    /// The fields of the solution that the float engine writes.
+    /// The fields of the solution that the engine writes.
     solution: relative::SolutionCopy,
     /// The time since the last epoch (s), 0 at the start.
     tt: f64,
@@ -394,6 +425,10 @@ pub struct Rtk {
     /// The base epochs that the interpolation keeps: the latest and the one before it
     /// (RTKLIB-EX keeps one epoch; the second one is KD-RK1 of the module documentation).
     base_epochs: interpolation::BaseEpochs,
+    /// What the integer search keeps between the epochs.
+    ambiguity: ambiguity::AmbiguityState,
+    /// The searches of the last call.
+    attempts: Vec<AmbiguityAttempt>,
 }
 
 impl Rtk {
@@ -423,8 +458,10 @@ impl Rtk {
             included_satellites: options.included_satellites.clone(),
             receiver_error: options.receiver_error,
         });
+        let mode = options.mode;
         Ok(Rtk {
             options,
+            mode,
             spp,
             states: state::States::new(),
             tracks: state::Tracks::new(),
@@ -434,6 +471,8 @@ impl Rtk {
             double_differences: Vec::new(),
             baseline_residuals: Vec::new(),
             base_epochs: interpolation::BaseEpochs::default(),
+            ambiguity: ambiguity::AmbiguityState::default(),
+            attempts: Vec::new(),
         })
     }
 
@@ -448,19 +487,22 @@ impl Rtk {
     /// (see there). Records of systems that are not in [`RtkOptions::systems`] and of
     /// [`RtkOptions::excluded_satellites`] are dropped first, as `rnx2rtkp` does.
     ///
-    /// Returns `Ok` with [`SolutionStatus::Float`], or [`SolutionStatus::Dgps`] when fewer
-    /// than 4 satellites have a valid phase. The [always-on differences] can change success
-    /// or failure relative to RTKLIB-EX. With [`RtkOptions::output_single`] it can also be
-    /// [`SolutionStatus::Single`]: RTKLIB-EX then keeps the status of the single point
-    /// position when the relative step ends early or its iteration fails; on these paths,
-    /// when the single point position was skipped, the status is the one that an earlier call
-    /// left. The values of the solution depend on how far the call came:
+    /// Returns `Ok` with [`SolutionStatus::Float`], with [`SolutionStatus::Fix`] when the
+    /// integer search passes (see [`RtkOptions::ambiguity`]), or [`SolutionStatus::Dgps`]
+    /// when fewer than 4 satellites have a valid phase. The [always-on differences] can
+    /// change success or failure relative to RTKLIB-EX. With
+    /// [`RtkOptions::output_single`] it can also be [`SolutionStatus::Single`]: RTKLIB-EX
+    /// then keeps the status of the single point position when the relative step ends
+    /// early or its iteration fails; on these paths, when the single point position was
+    /// skipped, the status is the one that an earlier call left. The values of the
+    /// solution depend on how far the call came:
     ///
     /// * The relative step reached the float solution (also after
     ///   a failed iteration): `position` and `covariance` are those of the states
     ///   of the filter (after the time update, and after the measurement update only when
     ///   every iteration and the post-fit residuals of the rover succeeded); with dynamics
-    ///   `velocity` is the filter velocity (without a clock drift).
+    ///   `velocity` is the filter velocity (without a clock drift). With `Fix` these are the
+    ///   values with the fixed integers, which the filter does not keep.
     /// * The relative step ended before it (no base record, base position error, age error,
     ///   no common satellite): they are the values of the single point position of this call,
     ///   or the values that an earlier call left (which can be the filter's) when the single
@@ -474,14 +516,17 @@ impl Rtk {
     /// the count of the post-fit step; when there was no post-fit step (an early end, a
     /// failed iteration, or post-fit residuals of the rover that failed) the count that the
     /// single point position of this call left, or that of an earlier call when that step
-    /// failed or was skipped. `ratio` is `None` (there is no ambiguity resolution).
-    /// `velocity` is the last one written: by the filter, by the single point position, or
-    /// `None` after the zero velocity of a position without a velocity. `time` is the
+    /// failed or was skipped. `ratio` is that of the last search of this call when its
+    /// ratio test ran, fixed or not, at most 999.9; `None` when the search is off,
+    /// skipped, had too few pairs or failed. After a call that ended before the search
+    /// and skipped the single point position, it is the value of an earlier call.
+    /// `velocity` is the last one written: by the filter, by the single point position,
+    /// or `None` after the zero velocity of a position without a velocity. `time` is the
     /// observation time minus the clock bias when the single point position of this call
     /// converged, the observation time when it did not or was skipped. `clock_bias` and
     /// `time_offsets` are those of the last single point position that converged, in this
-    /// call or an earlier one. `raim_excluded` is `None` when the single point position of
-    /// this call did not run RAIM, failed, or was skipped.
+    /// call or an earlier one. `raim_excluded` is `None` when the single point position
+    /// of this call did not run RAIM, failed, or was skipped.
     ///
     /// Else the call gives `Err` with the error of the step that ended the epoch, in the
     /// order of the steps: the error of the single point position (without dynamics, the call
@@ -504,8 +549,6 @@ impl Rtk {
     /// there is no double difference and no baseline row (known difference D20).
     /// [`Rtk::events`] lists what happened in the call, also after an `Err`.
     ///
-    /// The static start of RTKLIB-EX is not implemented.
-    ///
     /// The views [`Rtk::satellites`], [`Rtk::states`], [`Rtk::double_differences`] and
     /// [`Rtk::baseline_residuals`] show the state after the call.
     ///
@@ -522,6 +565,7 @@ impl Rtk {
     /// [always-on differences]: crate::rtk#known-differences-from-c
     /// [`SolutionStatus::Float`]: crate::spp::SolutionStatus::Float
     /// [`SolutionStatus::Dgps`]: crate::spp::SolutionStatus::Dgps
+    /// [`SolutionStatus::Fix`]: crate::spp::SolutionStatus::Fix
     /// [`SolutionStatus::Single`]: crate::spp::SolutionStatus::Single
     pub fn solve(
         &mut self,
@@ -539,9 +583,16 @@ impl Rtk {
         &self.events
     }
 
-    /// The options of the engine.
+    /// The options of the engine, as given to [`Rtk::new`].
     pub fn options(&self) -> &RtkOptions {
         &self.options
+    }
+
+    /// The mode in use after the last call of [`Rtk::solve`]. It is the mode of the options,
+    /// except with [`RtkMode::StaticStart`]: [`RtkMode::Kinematic`] once the static phase
+    /// is over.
+    pub fn mode(&self) -> RtkMode {
+        self.mode
     }
 
     /// The satellites that the engine has seen, after the last call of [`Rtk::solve`].
@@ -567,6 +618,7 @@ impl Rtk {
                             snr_rover: nonzero(f64::from(track.snr_rover[f])),
                             slip: track.slip[f] & (LLI_SLIP | LLI_HALFC),
                             lock: track.lock[f],
+                            ambiguity: AmbiguityUse::from_flag(track.fix[f]),
                             outage: track.outage[f],
                             slip_count: track.slip_count[f],
                             reject_count: track.reject_count[f],
@@ -582,6 +634,10 @@ impl Rtk {
                     elevation: track.azel.map(|azel| azel[1]),
                     frequencies,
                     ionosphere: nonzero(self.states.value(StateKey::Ionosphere(satellite))),
+                    fixed_ionosphere: self
+                        .ambiguity
+                        .value(StateKey::Ionosphere(satellite))
+                        .and_then(nonzero),
                 }
             })
             .collect()
@@ -595,27 +651,28 @@ impl Rtk {
     /// is `Some` when its zenith wet delay state is held: the zenith wet delay and the two
     /// gradients (0.0 for a gradient that is not held).
     pub fn states(&self) -> RtkStates {
-        let block = |first: usize| {
-            self.states
-                .contains(StateKey::Position(first))
-                .then(|| array::from_fn(|i| self.states.value(StateKey::Position(first + i))))
-        };
-        RtkStates {
-            position: block(0).map(EcefPosition::from_raw),
-            velocity: block(3),
-            acceleration: block(6),
-            troposphere: [Receiver::Rover, Receiver::Base].map(|receiver| {
-                let value = |k: usize| self.states.value(StateKey::Troposphere(receiver, k));
-                self.states
-                    .contains(StateKey::Troposphere(receiver, 0))
-                    .then(|| [value(0), value(1), value(2)])
-            }),
-        }
+        rtk_states(|key| self.states.contains(key).then(|| self.states.value(key)))
+    }
+
+    /// The states with the fixed integers: those of the last search that passed the ratio
+    /// test, also in the float epochs after it. `None` before the first one. The blocks are
+    /// those of [`Rtk::states`]. When the covariance of that search could not be inverted,
+    /// these are its float values, as in RTKLIB-EX.
+    pub fn fixed_states(&self) -> Option<RtkStates> {
+        (!self.ambiguity.fixed.is_empty()).then(|| rtk_states(|key| self.ambiguity.value(key)))
+    }
+
+    /// The integer searches of the last call of [`Rtk::solve`], in their order. Empty when
+    /// no search ran.
+    pub fn ambiguity_attempts(&self) -> &[AmbiguityAttempt] {
+        &self.attempts
     }
 
     /// The double differences of every pass of the last call of [`Rtk::solve`]: the passes
-    /// of the iteration loop, then the pass after the update. The rows of a pass that ended
-    /// the call are kept. The list is cleared at the start of each call.
+    /// of the iteration loop, then the pass after the update, then the pass with the fixed
+    /// states ([`DoubleDifferencePass::Fixed`]) when the integer search gave a fix. The rows
+    /// of a pass that ended the call are kept. The list is cleared at the start of each
+    /// call.
     pub fn double_differences(&self) -> &[DoubleDifference] {
         &self.double_differences
     }
@@ -629,6 +686,24 @@ impl Rtk {
     }
 }
 
+/// The blocks of [`RtkStates`] from a lookup of the held states.
+fn rtk_states(held: impl Fn(StateKey) -> Option<f64>) -> RtkStates {
+    let value = |key: StateKey| held(key).unwrap_or(0.0);
+    let block = |first: usize| {
+        held(StateKey::Position(first))
+            .map(|_| array::from_fn(|i| value(StateKey::Position(first + i))))
+    };
+    RtkStates {
+        position: block(0).map(EcefPosition::from_raw),
+        velocity: block(3),
+        acceleration: block(6),
+        troposphere: [Receiver::Rover, Receiver::Base].map(|receiver| {
+            held(StateKey::Troposphere(receiver, 0))
+                .map(|_| array::from_fn(|k| value(StateKey::Troposphere(receiver, k))))
+        }),
+    }
+}
+
 /// The pass of the double difference computation that made a double difference.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -637,6 +712,8 @@ pub enum DoubleDifferencePass {
     Iteration(u32),
     /// The pass after the measurement update.
     PostFit,
+    /// The pass with the fixed states, after an integer search that passed.
+    Fixed,
 }
 
 /// One double difference, as the engine writes it to its trace.
@@ -691,6 +768,17 @@ pub enum RtkMode {
     /// The rover stands still: the position state is set once and is not changed by the
     /// time update.
     Static,
+    /// The rover stands still at the start of the run. The position is treated as with
+    /// [`RtkMode::Static`] until [`AmbiguityOptions::min_fixed_epochs`] epochs in a row are
+    /// fixed; from then on the rover is kinematic. Without a fix (the search off, or the
+    /// ionosphere-free combination) it stays static.
+    ///
+    /// More than 300 s without rover data lead back to the static phase: the position starts
+    /// again from the single point position, with dynamics the velocity and acceleration
+    /// too. The number of fixed epochs in a row is not set to 0 then, so a first epoch
+    /// after the gap that is fixed at once can end the static phase in that epoch, as in
+    /// RTKLIB-EX. [`Rtk::mode`] gives the phase.
+    StaticStart,
 }
 
 /// How the ionosphere is treated (RTKLIB-EX option `pos1-ionoopt`).
@@ -700,7 +788,8 @@ pub enum RtkIonosphere {
     /// No ionosphere state. RTKLIB-EX gives the same RTK result for "off" and for the
     /// broadcast model, which is its default.
     Off,
-    /// The ionosphere-free linear combination (RTKLIB-EX option text `dual-freq`).
+    /// The ionosphere-free linear combination (RTKLIB-EX option text `dual-freq`). The
+    /// integer search does not run with it, so the solution stays float (KD-RK17).
     ///
     /// The combination uses slot 0 and a second slot: slot 1 with 2 frequencies and for
     /// GLONASS, else slot 2. The states and the residuals have one frequency and the phase
@@ -775,8 +864,8 @@ pub enum ResidualKind {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtkOptions {
-    /// Kinematic or static.
-    /// RTKLIB-EX option `pos1-posmode`, default kinematic.
+    /// Kinematic, static or static start. RTKLIB-EX option `pos1-posmode`, default
+    /// kinematic.
     pub mode: RtkMode,
     /// Number of frequencies, 1 to 4.
     /// RTKLIB-EX option `pos1-frequency`, default 2.
@@ -970,9 +1059,12 @@ pub struct RtkOptions {
     /// Vertical acceleration noise ((m/s^2) per square root of s), as above.
     /// RTKLIB-EX option `stats-prnaccelv`, default 0.01.
     pub acceleration_noise_vertical: f64,
-    /// Position variance below which the time update has the acceleration term (m^2).
-    /// RTKLIB-EX option `pos2-arthres1`, default 0.25.
-    pub acceleration_variance_limit: f64,
+    /// Position variance (m^2) that limits two steps: the time update has the acceleration
+    /// term only below it, and the integer search runs only up to it (the mean of the three
+    /// variances). RTKLIB-EX option `pos2-arthres1`, default 0.25.
+    pub position_variance_limit: f64,
+    /// The integer ambiguity resolution. Default: off.
+    pub ambiguity: AmbiguityOptions,
 }
 
 impl Default for RtkOptions {
@@ -1022,7 +1114,8 @@ impl Default for RtkOptions {
             troposphere_noise: DEFAULT_TROPOSPHERE_NOISE,
             acceleration_noise_horizontal: DEFAULT_ACCELERATION_NOISE_HORIZONTAL,
             acceleration_noise_vertical: DEFAULT_ACCELERATION_NOISE_VERTICAL,
-            acceleration_variance_limit: DEFAULT_ACCELERATION_VARIANCE_LIMIT,
+            position_variance_limit: DEFAULT_POSITION_VARIANCE_LIMIT,
+            ambiguity: AmbiguityOptions::default(),
         }
     }
 }
@@ -1035,10 +1128,10 @@ impl RtkOptions {
     /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
     /// threshold is below 0.
     ///
-    /// Three fields may be negative: `elevation_mask` (rad, a mask below the horizon is
-    /// valid), `snr_max` (dB-Hz, only its difference to the SNR is used) and `min_lock` (the
-    /// lock count of a new bias is `-min_lock`). A value of 0 passes for the ratios,
-    /// factors and standard deviations.
+    /// Four fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
+    /// a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
+    /// is used) and `min_lock` (the lock count of a new bias is `-min_lock`). A value of 0
+    /// passes for the ratios, factors and standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1048,8 +1141,9 @@ impl RtkOptions {
             self.snr_error, self.clock_stability, self.bias_std, self.ionosphere_std,
             self.troposphere_std, self.bias_noise, self.ionosphere_noise,
             self.troposphere_noise, self.acceleration_noise_horizontal,
-            self.acceleration_noise_vertical, self.acceleration_variance_limit,
-            self.receiver_error,
+            self.acceleration_noise_vertical, self.position_variance_limit,
+            self.receiver_error, self.ambiguity.ratio_threshold,
+            self.ambiguity.ratio_threshold_min, self.ambiguity.ratio_threshold_max,
         ];
         non_negative.extend(self.error_ratio);
         non_negative.extend(self.slip_threshold_gf);
@@ -1057,7 +1151,9 @@ impl RtkOptions {
         if let Some(baseline) = &self.baseline {
             non_negative.extend([baseline.length, baseline.sigma]);
         }
-        let finite_ok = self.elevation_mask.is_finite() && self.snr_max.is_finite();
+        let finite_ok = self.elevation_mask.is_finite()
+            && self.snr_max.is_finite()
+            && self.ambiguity.elevation_mask.is_finite();
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {
             Ok(())
@@ -1215,6 +1311,65 @@ pub enum RtkEvent {
     /// call gives [`Error::NotFinite`] and the engine keeps the state of before the call (D20).
     /// RTKLIB-EX has no such message.
     NotFinite,
+    /// No integer search in this epoch: the position variance is above
+    /// [`RtkOptions::position_variance_limit`], or the ratio threshold is below 1.
+    AmbiguitySearchSkipped {
+        /// Mean variance of the three position states (m^2).
+        position_variance: f64,
+    },
+    /// Fewer pairs than the integer search needs (message "not enough valid
+    /// double-differences").
+    TooFewAmbiguities {
+        /// Number of pairs.
+        count: usize,
+    },
+    /// The ratio test failed (message "ambiguity validation failed").
+    AmbiguityValidationFailed {
+        /// Number of pairs.
+        pairs: usize,
+        /// The ratio, see [`AmbiguityAttempt::ratio`].
+        ratio: f64,
+        /// The threshold.
+        threshold: f64,
+    },
+    /// One satellite is left out of the integer search, in turn
+    /// ([`AmbiguityOptions::min_drop_pairs`]).
+    AmbiguityExcluded {
+        /// The satellite.
+        satellite: Satellite,
+    },
+    /// The left-out satellite has its lock counts back.
+    AmbiguityRestored {
+        /// The satellite.
+        satellite: Satellite,
+    },
+    /// A new satellite and frequency waits before it takes part in the search again
+    /// ([`AmbiguityOptions::filter_new_satellites`]).
+    AmbiguityDelayed {
+        /// The satellite.
+        satellite: Satellite,
+        /// The frequency index from 0.
+        frequency: usize,
+    },
+    /// The integer least squares step failed (message "lambda error"), or the covariance of
+    /// the pairs cannot be inverted. The epoch stays float.
+    AmbiguitySearchFailed {
+        /// The error.
+        error: Error,
+    },
+    /// The static phase of [`RtkMode::StaticStart`] is over: the rover is kinematic from the
+    /// next epoch on (message "Fix and hold complete: switch to kinematic mode").
+    StaticStartFinished {
+        /// The number of fixed epochs in a row.
+        fixed_epochs: u32,
+    },
+    /// More than 300 s passed without rover data, so a run with [`RtkMode::StaticStart`]
+    /// starts its static phase again (message "No data for > 5 min: switch back to static
+    /// mode").
+    StaticStartAgain {
+        /// The time since the last epoch (s), negative when the time went back.
+        gap: f64,
+    },
 }
 
 /// The state of one frequency of a satellite.
@@ -1232,8 +1387,13 @@ pub struct FrequencyStatus {
     /// The slip flags of the epoch: bit 0 a cycle slip, bit 1 a half cycle that is not
     /// resolved.
     pub slip: u8,
-    /// Lock count of the phase.
+    /// Lock count of the phase. A negative count keeps the satellite out of the integer
+    /// search; it counts up in each epoch with a valid phase. A count of 0 or more counts up
+    /// when the satellite is used in a fixed epoch.
     pub lock: i32,
+    /// What the last integer search did with this satellite and frequency. It stays until
+    /// the next search, also over epochs without one.
+    pub ambiguity: AmbiguityUse,
     /// Epochs without observation.
     pub outage: u32,
     /// Number of cycle slips.
@@ -1265,6 +1425,8 @@ pub struct SatelliteStatus {
     /// The engine maps it to each satellite with the ionosphere mapping function and scales
     /// it by `(FREQL1/freq)^2`.
     pub ionosphere: Option<f64>,
+    /// That state with the fixed integers, as in [`Rtk::fixed_states`]; `None` without it.
+    pub fixed_ionosphere: Option<f64>,
 }
 
 /// The position, velocity, acceleration and troposphere states.
