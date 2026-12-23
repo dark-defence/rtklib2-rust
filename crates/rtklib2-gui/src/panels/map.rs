@@ -14,7 +14,7 @@ use rtklib2_core::coord::{
 
 use crate::layers::{Shown, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
-use crate::map::moves::{self, GO_TO_MIN_M, Moves};
+use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
 use crate::map::source::Source;
@@ -306,6 +306,8 @@ struct Globe {
 #[derive(Default)]
 struct Buttons {
     go_to_receiver: bool,
+    /// The button **Follow** was clicked.
+    follow: bool,
     show_all: bool,
     whole_earth: bool,
     back: bool,
@@ -317,6 +319,8 @@ struct Buttons {
 struct Offer {
     /// A position of the receiver is shown.
     receiver: bool,
+    /// The view follows the receiver.
+    follow: bool,
     /// The program holds a track, shown or not.
     known: bool,
     /// A track is shown.
@@ -327,7 +331,7 @@ struct Offer {
 
 /// The row of buttons over the map. It wraps in a narrow window.
 fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
-    let button = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
+    let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
         let response = ui.add_enabled(enabled, egui::Button::new(text));
         response.on_hover_text(hover).clicked()
     };
@@ -341,18 +345,28 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             .add_enabled(offer.receiver, egui::Button::new("Go to receiver"))
             .on_disabled_hover_text(why);
         let go_to_receiver = response.on_hover_text("Go to receiver (F)").clicked();
+        // A view that waits for a position can still be told to stop.
+        let can_follow = offer.receiver || offer.follow;
+        let button = egui::Button::selectable(offer.follow, "Follow");
+        let response = ui
+            .add_enabled(can_follow, button)
+            .on_disabled_hover_text(why);
+        let follow = response
+            .on_hover_text("Keeps the receiver in view while it moves.")
+            .clicked();
         ui.separator();
-        let show_all = button(ui, offer.any, "Show all", "Show all (A)");
+        let show_all = plain(ui, offer.any, "Show all", "Show all (A)");
         let whole_earth = ui.button("Whole Earth").clicked();
-        let back = button(ui, offer.back, "Back", "Back (Backspace)");
+        let back = plain(ui, offer.back, "Back", "Back (Backspace)");
         ui.separator();
         Buttons {
             go_to_receiver,
+            follow,
             show_all,
             whole_earth,
             back,
-            closer: button(ui, true, "+", "Zoom in (+)"),
-            farther: button(ui, true, "-", "Zoom out (-)"),
+            closer: plain(ui, true, "+", "Zoom in (+)"),
+            farther: plain(ui, true, "-", "Zoom out (-)"),
         }
     })
     .inner
@@ -384,6 +398,12 @@ impl MapView {
         self.placed = true;
     }
 
+    /// True while the view follows the receiver.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn follows(&self) -> bool {
+        self.moves.follow
+    }
+
     /// Makes the next frame show the track of `origin`.
     pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
         self.wanted = Some(origin);
@@ -402,6 +422,10 @@ impl MapView {
         if !self.placed && !shown.is_empty() {
             camera = camera_on(camera, shown, size).unwrap_or(camera);
             self.placed = true;
+        }
+        // Another move of the user ends the follow.
+        if buttons.show_all || buttons.whole_earth || buttons.back || self.wanted.is_some() {
+            self.moves.follow = false;
         }
         if buttons.back
             && let Some(before) = self.moves.back()
@@ -455,11 +479,16 @@ impl MapView {
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, tracks: Tracks<'_>, map: GroundMap<'_>) {
         let offer = Offer {
             receiver: receiver_place(tracks.shown).is_some(),
+            follow: self.moves.follow,
             known: tracks.known,
             any: !tracks.shown.is_empty(),
             back: self.moves.can_go_back(),
         };
-        let buttons = buttons(ui, &offer);
+        let mut buttons = buttons(ui, &offer);
+        if buttons.follow {
+            self.moves.follow = !self.moves.follow;
+            buttons.go_to_receiver |= self.moves.follow;
+        }
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
             return;
@@ -472,16 +501,26 @@ impl MapView {
         });
         camera = self.moves_of_program(camera, &buttons, tracks.shown, rect.size());
         let before = camera;
+        self.drag(ui, &response, &mut camera);
+        // While the view follows the receiver, a zoom goes around it.
+        let followed = receiver_place(tracks.shown).filter(|_| self.moves.follow);
+        let around = followed
+            .and_then(|(_, place)| seen_at(&Projection::new(camera, rect), place))
+            .filter(|&pos| rect.contains(pos));
         if buttons.closer {
-            camera.zoom(1.0 / BUTTON_FACTOR, rect.center(), rect);
+            camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
         }
         if buttons.farther {
-            camera.zoom(BUTTON_FACTOR, rect.center(), rect);
+            camera.zoom(BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
         }
-        self.drag(ui, &response, &mut camera);
-        wheel(ui, &response, &mut camera);
+        wheel(ui, &response, &mut camera, around);
         // What the user does with the view holds from now on.
         self.placed |= camera != before || buttons.closer || buttons.farther;
+        if let Some((_, place)) = followed
+            && let Some(to) = moves::follow(camera, place, rect)
+        {
+            camera = to;
+        }
         self.camera = Some(camera);
         let projection = Projection::new(camera, rect);
         let GroundMap {
@@ -607,6 +646,7 @@ impl MapView {
     fn drag(&mut self, ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
         let rect = response.rect;
         if response.drag_started_by(egui::PointerButton::Primary) {
+            self.moves.follow = false;
             let press = ui.input(|i| i.pointer.press_origin());
             self.grab = press
                 .filter(|_| camera.width_m <= FREE_TURN_WIDTH_M)
@@ -625,15 +665,21 @@ impl MapView {
     }
 }
 
-/// Zooms at the pointer by the wheel or a pinch, when the pointer is over the view.
-fn wheel(ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
+/// Zooms by the wheel or a pinch, when the pointer is over the view: around the pointer,
+/// or around the place `around` when there is one.
+fn wheel(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    camera: &mut Camera,
+    around: Option<egui::Pos2>,
+) {
     let Some(pos) = response.hover_pos() else {
         return;
     };
     let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
     let factor = 2f64.powf(-f64::from(scroll) / WHEEL_DOUBLING_POINTS) / f64::from(pinch);
     if factor != 1.0 {
-        camera.zoom(factor, pos, response.rect);
+        camera.zoom(factor, around.unwrap_or(pos), response.rect);
     }
 }
 

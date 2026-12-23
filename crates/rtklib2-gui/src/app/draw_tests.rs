@@ -1899,6 +1899,120 @@ fn go_to_receiver_show_all_and_back_move_the_view() {
     }
 }
 
+/// A new point of the receiver at `lat`, `lon` (deg).
+fn push_receiver(app: &mut App, lat: f64, lon: f64) {
+    let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
+    let place = geodetic_to_ecef(&place).into_array();
+    let point = TrackPoint::new(None, place, SolutionKind::Single);
+    app.model
+        .tracks
+        .push(TrackOrigin::Receiver, point, Instant::now());
+}
+
+/// Where the newest point of the receiver is seen on the map.
+fn receiver_on_screen(app: &App) -> egui::Pos2 {
+    let track = &app.model.tracks.tracks()[0];
+    assert_eq!(track.origin(), TrackOrigin::Receiver);
+    let ground = track.points().next_back().expect("a point").ground();
+    map_projection(app).to_screen(ground).expect("seen")
+}
+
+/// The view Map that follows the receiver, 500 m wide.
+fn following_map() -> App {
+    let mut app = map_from_far();
+    press(&mut app, "Follow");
+    assert!(app.map.follows());
+    assert_eq!(camera_of(&app).width_m, 500.0);
+    app
+}
+
+/// Degrees of longitude for 50 m east on the equator.
+const EAST_50_M_DEG: f64 = 50.0 / 111_319.49;
+
+/// Drags the map from its middle by `by` points.
+fn drag_map(app: &mut App, by: egui::Vec2) {
+    let from = map_projection(app).rect().center();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    map_frame(app, vec![egui::Event::PointerMoved(from)]);
+    map_frame(app, vec![button(from, true)]);
+    map_frame(app, vec![egui::Event::PointerMoved(from + by)]);
+    map_frame(app, vec![button(from + by, false)]);
+}
+
+// A drag and each jump of the user end the follow.
+#[test]
+fn a_move_of_the_user_ends_the_follow() {
+    let mut app = following_map();
+    drag_map(&mut app, egui::vec2(80.0, 0.0));
+    assert!(!app.map.follows(), "drag");
+    for label in ["Show all", "Whole Earth", "Back", "Follow"] {
+        let mut app = following_map();
+        press(&mut app, label);
+        assert!(!app.map.follows(), "{label}");
+    }
+}
+
+// Zoom, a new point and a disconnect keep the follow. The receiver lies 50 m east of the
+// middle, inside the middle half, and a zoom keeps it at its place on the screen.
+#[test]
+fn a_zoom_goes_around_the_followed_receiver() {
+    let mut app = following_map();
+    let still = camera_of(&app);
+    push_receiver(&mut app, 1e-5, EAST_50_M_DEG);
+    map_frame(&mut app, Vec::new());
+    assert_eq!(camera_of(&app), still, "new point");
+    let pos = receiver_on_screen(&app);
+    assert!(pos.x > map_projection(&app).rect().center().x + 50.0);
+    for (label, width) in [("+", 250.0), ("-", 500.0)] {
+        press(&mut app, label);
+        assert!((camera_of(&app).width_m - width).abs() < 1e-9, "{label}");
+        let now = receiver_on_screen(&app);
+        assert!(now.distance(pos) < 0.5, "{label}: {now:?} {pos:?}");
+    }
+    let pointer = map_projection(&app).rect().left_top() + egui::vec2(20.0, 20.0);
+    map_frame(&mut app, vec![egui::Event::PointerMoved(pointer)]);
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 240.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    };
+    map_frame(&mut app, vec![wheel]);
+    for _ in 0..60 {
+        map_frame(&mut app, Vec::new());
+    }
+    assert!(camera_of(&app).width_m < 300.0, "wheel");
+    let now = receiver_on_screen(&app);
+    assert!(now.distance(pos) < 0.5, "wheel: {now:?} {pos:?}");
+    app.model.connected = false;
+    app.model.mark_ended(Instant::now());
+    map_frame(&mut app, Vec::new());
+    assert!(app.map.follows());
+}
+
+// Noise of 3 m does not move the map: the shapes of the globe and the lists of the tiles
+// are made once.
+#[test]
+fn noise_of_a_position_does_not_move_a_followed_map() {
+    let mut app = following_map();
+    fill_app(&mut app, SCREEN);
+    let (camera, made, listings) = (camera_of(&app), app.map.made, app.map.listings());
+    for i in 0..200u32 {
+        let angle = f64::from(i) * 0.7;
+        // 2.7e-5 deg are 3 m.
+        push_receiver(&mut app, 1e-5 + 2.7e-5 * angle.sin(), 2.7e-5 * angle.cos());
+        map_frame(&mut app, Vec::new());
+        assert_eq!(camera_of(&app), camera, "{i}");
+    }
+    assert_eq!((app.map.made, app.map.listings()), (made, listings));
+}
+
 // The box of a row hides its track, and "Go to" of its menu opens the view Map on it.
 #[test]
 fn the_box_and_the_menu_of_a_row_work() {

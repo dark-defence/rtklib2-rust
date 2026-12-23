@@ -1,7 +1,9 @@
-//! The moves of the camera of the view Map that the program makes: to a place, and back
-//! to where the view was before a jump.
+//! The moves of the camera of the view Map that the program makes: to a place, after a
+//! place that moves, and back to where the view was before a jump.
 
-use crate::map::projection::{Camera, on_ground};
+use eframe::egui::{Pos2, Rect};
+
+use crate::map::projection::{Camera, Projection, on_ground};
 
 /// The width of the view that a move to one place leaves at most (m, start value,
 /// `untested`).
@@ -29,11 +31,31 @@ pub(crate) fn focus(camera: Camera, place: [f64; 3]) -> Camera {
     over(place, camera.width_m.clamp(GO_TO_MIN_M, FOCUS_WIDTH_M))
 }
 
-/// The views before the jumps.
+/// The camera that keeps the ground point `place` (ECEF) in view, or `None` while the
+/// place lies in the middle half of a view in `rect`. So the noise of a position does
+/// not move the map.
+pub(crate) fn follow(camera: Camera, place: [f64; 3], rect: Rect) -> Option<Camera> {
+    let projection = Projection::new(camera, rect);
+    let middle = rect.shrink2(rect.size() / 4.0);
+    let inside = seen_at(&projection, place).is_some_and(|pos| middle.contains(pos));
+    (!inside).then(|| over(place, camera.width_m))
+}
+
+/// Where the ground point `place` (ECEF) is seen in the view, when it is not behind the
+/// Earth.
+pub(crate) fn seen_at(projection: &Projection, place: [f64; 3]) -> Option<Pos2> {
+    projection
+        .to_screen(place)
+        .filter(|_| projection.horizon(place) > 0.0)
+}
+
+/// The views before the jumps, and whether the view follows a position.
 #[derive(Default)]
 pub(crate) struct Moves {
     /// The newest last, at most [`JUMPS_MAX`].
     back: Vec<Camera>,
+    /// The view goes after a position when that leaves its middle.
+    pub(crate) follow: bool,
 }
 
 impl Moves {
@@ -58,7 +80,8 @@ impl Moves {
 
 #[cfg(test)]
 mod tests {
-    use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
+    use eframe::egui::vec2;
+    use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
 
     use super::*;
 
@@ -85,6 +108,35 @@ mod tests {
             assert_eq!(after.width_m, wanted, "{width}");
             assert!((after.lat.to_degrees() + 10.0).abs() < 1e-7, "{after:?}");
             assert!((after.lon.to_degrees() + 20.0).abs() < 1e-7, "{after:?}");
+        }
+    }
+
+    // 500 m in 1000 points are 0.5 m a point: the middle half reaches 125 m east and
+    // 75 m north of the target of a view of 1000 x 600.
+    #[test]
+    fn a_follow_moves_only_when_the_place_leaves_the_middle_half() {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0));
+        let start = camera(0.0, 10.0, 500.0);
+        let anchor = Geodetic::from_raw([0.0, 10f64.to_radians(), 0.0]);
+        let origin = ground(0.0, 10.0);
+        for (east, north, moves) in [
+            (100.0, 0.0, false),
+            (130.0, 0.0, true),
+            (0.0, 70.0, false),
+            (0.0, 80.0, true),
+        ] {
+            let offset = enu_to_ecef(&anchor, &EnuVector::from_raw([east, north, 0.0]));
+            let place: [f64; 3] = std::array::from_fn(|i| origin[i] + offset.into_array()[i]);
+            let after = follow(start, place, rect);
+            assert_eq!(after.is_some(), moves, "{east} {north}");
+            if let Some(after) = after {
+                assert_eq!(after.width_m, 500.0);
+                let target = on_ground(place);
+                assert_eq!(
+                    (after.lat, after.lon),
+                    (target.latitude_rad(), target.longitude_rad())
+                );
+            }
         }
     }
 
