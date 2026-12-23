@@ -269,3 +269,130 @@ fn kd_of4_a_long_line_is_read_whole_or_skipped() {
     last.pop();
     assert_eq!(kinds(&last), []);
 }
+
+#[test]
+fn a_word_is_its_text_its_beginning_or_its_number() {
+    for text in ["dual-freq", "3"] {
+        let file = format!("pos1-ionoopt ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), []);
+        assert_eq!(value(file.as_bytes(), "pos1-ionoopt"), "dual-freq");
+    }
+    assert_eq!(
+        kinds(b"pos1-ionoopt =dual\n"),
+        [read_as("pos1-ionoopt", "dual", "dual-freq")]
+    );
+    // The first word of the list, also for an empty text.
+    assert_eq!(
+        kinds(b"pos1-ionoopt =\n"),
+        [read_as("pos1-ionoopt", "", "off")]
+    );
+    assert_eq!(
+        kinds(b"pos1-ionoopt =est\n"),
+        [read_as("pos1-ionoopt", "est", "est-stec")]
+    );
+    for text in ["03", "9", " 2", "hold", "Off", "+1", "-0"] {
+        let file = format!("pos2-armode ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [not_used("pos2-armode", text)]);
+        assert_eq!(value(file.as_bytes(), "pos2-armode"), "fix-and-hold");
+    }
+}
+
+#[test]
+fn a_whole_number_is_read_as_far_as_it_goes() {
+    let key = "pos1-navsys";
+    for (text, used) in [("5.9", "5"), ("gps+glo", "0"), ("", "0"), ("7x", "7")] {
+        let file = format!("{key} ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [read_as(key, text, used)]);
+    }
+    for text in ["-1", "+12", " 4", "2147483647", "-2147483648"] {
+        let file = format!("{key} ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [], "{text}");
+    }
+    assert_eq!(kinds(b"pos1-tidecorr =off\n"), []);
+    assert_eq!(value(b"pos1-tidecorr =off\n", "pos1-tidecorr"), "0");
+    let other = [read_as("pos1-tidecorr", "on", "0")];
+    assert_eq!(kinds(b"pos1-tidecorr =on\n"), other);
+}
+
+#[test]
+fn a_number_is_read_as_far_as_it_goes() {
+    let key = "pos1-elmask";
+    for (text, used) in [
+        ("17,5", "17"),
+        ("2d1", "2"),
+        ("none", "0"),
+        ("", "0"),
+        (".", "0"),
+    ] {
+        let file = format!("{key} ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [read_as(key, text, used)]);
+    }
+    for (text, used) in [("0x", "0"), ("1e+", "1")] {
+        let file = format!("{key} ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [read_as(key, text, used)]);
+    }
+    for (text, used) in [
+        (" 1.25e1", "12.5"),
+        (".0030", "0.003"),
+        ("250.", "250"),
+        ("\t\x0b+2E-7", "2e-07"),
+        ("1e-999", "0"),
+    ] {
+        let file = format!("{key} ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [], "{text}");
+        assert_eq!(value(file.as_bytes(), key), used, "{text}");
+    }
+}
+
+/// KD-OF7: RTKLIB-EX takes each of these.
+#[test]
+fn kd_of7_a_value_that_is_no_finite_number_or_word_is_not_used() {
+    for text in ["0x14", "-0X.8", "nan", "-inf", "Infinity", "1e999"] {
+        let file = format!("pos1-elmask ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [not_used("pos1-elmask", text)]);
+        assert_eq!(value(file.as_bytes(), "pos1-elmask"), "15");
+    }
+    for text in ["99999999999", "-2147483649"] {
+        let file = format!("pos1-navsys ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [not_used("pos1-navsys", text)]);
+        assert_eq!(value(file.as_bytes(), "pos1-navsys"), "45");
+    }
+    for text in ["off,1:on", "1:on", "on,2"] {
+        let file = format!("pos1-posopt3 ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), [not_used("pos1-posopt3", text)]);
+    }
+    let mask = b"pos1-snrmask_L1 =1,nan,3\n";
+    assert_eq!(kinds(mask), [not_used("pos1-snrmask_L1", "1,nan,3")]);
+    assert_eq!(value(mask, "pos1-snrmask_L1"), "0,0,0,0,0,0,0,0,0");
+}
+
+/// KD-OF1: RTKLIB-EX writes over other data.
+#[test]
+fn kd_of1_a_text_has_any_length() {
+    for (key, length) in [("out-fieldsep", 100), ("ant1-anttype", 3000)] {
+        let text = "x".repeat(length);
+        let file = format!("{key} ={text}\n");
+        assert_eq!(kinds(file.as_bytes()), []);
+        assert_eq!(value(file.as_bytes(), key), text);
+    }
+}
+
+/// KD-OF2: RTKLIB-EX keeps the mask levels of the file before.
+#[test]
+fn kd_of2_each_read_starts_from_the_defaults() {
+    let masked = read(b"pos1-snrmask_L1 =40,40,40,40,40,40,40,40,40\n").0;
+    assert_ne!(masked, OptionSet::default());
+    assert_eq!(read(b"pos1-elmask =15\n").0, OptionSet::default());
+}
+
+/// KD-OF6: RTKLIB-EX cuts the byte.
+#[test]
+fn kd_of6_a_byte_above_127_at_the_end_stays() {
+    let file = "file-dcbfile =caf\u{e9}\n".as_bytes();
+    assert_eq!(kinds(file), []);
+    assert_eq!(value(file, "file-dcbfile"), "caf\u{e9}");
+    let latin = b"file-dcbfile =caf\xe9\n";
+    let key = "file-dcbfile";
+    assert_eq!(kinds(latin), [Kind::NotUtf8 { key }]);
+    assert_eq!(value(latin, key), "caf\u{fffd}");
+}
