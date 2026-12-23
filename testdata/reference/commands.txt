@@ -9482,3 +9482,28 @@ Run spp_mask_str1
   strength below the level of its elevation. snrmask, src/pntpos.c lines 96 to 108,
   uses it for the rover and frequency 0; rescode, lines 277 to 360, calls it after the
   elevation mask and only from the second iteration on.
+
+Run spp_exclude_str1
+  Date of the run: 2026-12-23. Platform, program, working folder, inputs, <bin>, <out>
+  and line ends: as for spp_snr_str1 above. The option excludes E33 and forces E14 in,
+  whose record in the navigation file has health bits set.
+
+  Option file (LF):
+    printf 'out-timeform       =tow\npos1-exclsats      =E33 +E14\n' > testdata/reference/spp_exclude.conf
+
+  testdata/reference/spp_exclude.conf: 53 bytes, SHA-256
+  35a41b25c62af0a1f6de2d810657c8a02936947d5157f6ab84f9c95dbf14ead6.
+
+  Command, with <obs> and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/spp_exclude.conf -p 0 -sys G,R,E,J,C -o <out>/spp_exclude_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_exclude_str1.pos, 16608 bytes, SHA-256
+              28408582d2cb93cefc17c592f0208c17d202eca6e142de1828a756f67aba29d3.
+              It has one solution line for each of the 120 epochs, all with Q 5. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the lists: the option file reader is src/options.c lines 434 to 444. An id
+  excludes the satellite (value 1), an id with + forces it in (value 2). satexclude,
+  src/rtkcmn.c lines 531 to 557, takes a forced satellite before the system, health and
+  variance tests. src/postpos.c lines 457 to 460 drops the records of excluded satellites
+  and of unselected systems before the engine.
