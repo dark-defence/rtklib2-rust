@@ -667,4 +667,83 @@ mod tests {
         assert_eq!(revision_at(&mut list, &store, 1_500), Some(100_001));
         assert_eq!(revision_at(&mut list, &store, 2_000), Some(100_002));
     }
+
+    // A long track keeps its number while the user is busy with the pointer, and gets
+    // the new one in the first frame without input. A short or a new track does not wait.
+    #[test]
+    fn a_long_track_waits_for_its_spread_while_the_user_is_busy() {
+        let base = Instant::now();
+        let fill = |store: &mut TrackStore, count: usize| {
+            for _ in 0..count {
+                push(store, 0.0, SolutionKind::Single, None);
+            }
+        };
+        let revision = |list: &mut LayerList, store: &TrackStore, busy, ms| {
+            let now = base + Duration::from_millis(ms);
+            list.spread(&store.tracks()[0], true, busy, now);
+            list.spreads[0].map(|spread| spread.revision)
+        };
+        let mut store = TrackStore::default();
+        let mut list = LayerList::default();
+        fill(&mut store, SPREAD_STEP_POINTS + 1);
+        assert_eq!(revision(&mut list, &store, false, 0), Some(100_001));
+        fill(&mut store, 1);
+        assert_eq!(revision(&mut list, &store, true, 2_000), Some(100_001));
+        assert_eq!(revision(&mut list, &store, false, 2_000), Some(100_002));
+
+        let mut store = TrackStore::default();
+        fill(&mut store, SPREAD_STEP_POINTS - 1);
+        assert_eq!(revision(&mut list, &store, true, 3_000), Some(99_999));
+        fill(&mut store, 1);
+        assert_eq!(revision(&mut list, &store, true, 4_000), Some(100_000));
+
+        let mut store = TrackStore::default();
+        fill(&mut store, SPREAD_STEP_POINTS + 2);
+        assert_eq!(revision(&mut list, &store, true, 4_001), Some(100_002));
+    }
+
+    /// The names, marks and origins of the tracks that the map gets, from the top.
+    fn looks(list: &LayerList, store: &TrackStore) -> Vec<(&'static str, Mark)> {
+        let shown = list.shown(store, true);
+        shown.iter().map(|s| (s.name, s.mark)).collect()
+    }
+
+    // A taken look is swapped, a move swaps the rows, a hidden track leaves the map.
+    #[test]
+    fn the_rows_swap_their_looks_and_places_and_hide() {
+        let mut store = TrackStore::default();
+        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+            let point = TrackPoint::new(None, [RE_WGS84, 0.0, 0.0], SolutionKind::Single);
+            store.push(origin, point, Instant::now());
+        }
+        let receiver = |mark| ("receiver", mark);
+        let rtklib2 = |mark| ("rtklib2 single", mark);
+        let mut list = LayerList::default();
+        assert_eq!(
+            looks(&list, &store),
+            [receiver(Mark::Circle), rtklib2(Mark::Diamond)]
+        );
+        list.apply(TrackOrigin::Receiver, RowChange::Colour(1));
+        assert_eq!(
+            looks(&list, &store),
+            [receiver(Mark::Diamond), rtklib2(Mark::Circle)]
+        );
+        list.apply(TrackOrigin::Receiver, RowChange::Colour(5));
+        assert_eq!(
+            looks(&list, &store),
+            [receiver(Mark::Cross), rtklib2(Mark::Circle)]
+        );
+        list.apply(TrackOrigin::Rtklib2, RowChange::Up);
+        assert_eq!(
+            looks(&list, &store),
+            [rtklib2(Mark::Circle), receiver(Mark::Cross)]
+        );
+        list.apply(TrackOrigin::Rtklib2, RowChange::Down);
+        list.apply(TrackOrigin::Receiver, RowChange::Toggle);
+        assert_eq!(looks(&list, &store), [rtklib2(Mark::Circle)]);
+        assert_eq!(
+            list.apply(TrackOrigin::Receiver, RowChange::GoTo),
+            Some(LayerAction::GoTo(TrackOrigin::Receiver))
+        );
+    }
 }
