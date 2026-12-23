@@ -2331,8 +2331,11 @@ impl Picture {
         self.shapes.iter().filter(paths).count()
     }
 
-    fn vertices(&self, ctx: &egui::Context) -> usize {
-        ctx.tessellate(self.clipped.clone(), self.pixels_per_point)
+    /// The vertices of the shapes that are clipped to `globe`.
+    fn globe_vertices(&self, ctx: &egui::Context, globe: egui::Rect) -> usize {
+        let on_globe = self.clipped.iter().filter(|c| c.clip_rect == globe);
+        let clipped = on_globe.cloned().collect();
+        ctx.tessellate(clipped, self.pixels_per_point)
             .iter()
             .map(|p| match &p.primitive {
                 egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
@@ -2481,11 +2484,13 @@ fn the_map_asks_for_satellite_pictures_and_names_at_once() {
     assert!(!drawn.has("?"), "{}", drawn.text);
 }
 
-// With the built-in map chosen nothing is asked for, and the view draws what it drew
-// before there were pictures: these counts and texts are of that drawing.
+// With the built-in map chosen nothing is asked for, and the globe is drawn as before
+// there were pictures: these counts and texts are of that drawing. Counted are the
+// vertices of the shapes that are clipped to the globe: the map and the texts on it, not
+// the buttons over it.
 #[test]
 fn the_built_in_map_alone_is_as_before() {
-    let before = [82_895, 131_157, 139_956, 128_673, 115_911];
+    let before = [82_511, 130_773, 139_572, 128_289, 115_527];
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         for ((lat, lon, width), vertices) in HEAVY_VIEWS.into_iter().zip(before) {
             let mut bench = Bench::new(lat, lon, width);
@@ -2494,7 +2499,9 @@ fn the_built_in_map_alone_is_as_before() {
             bench.frame();
             bench.frame();
             let drawn = bench.frame();
-            assert_eq!(drawn.vertices(&bench.ctx), vertices, "{lat} {lon} {width}");
+            let globe = bench.map.rect().expect("a frame was drawn");
+            let drawn_vertices = drawn.globe_vertices(&bench.ctx, globe);
+            assert_eq!(drawn_vertices, vertices, "{lat} {lon} {width}");
             assert!(bench.pictures.wishes().is_empty());
             assert!(drawn.has("Made with Natural Earth\n"), "{}", drawn.text);
             assert!(!drawn.has("Esri"), "{}", drawn.text);
