@@ -2,5 +2,6 @@
 //! program.
 
 pub(crate) mod projection;
+pub(crate) mod world;
 #[cfg(test)]
 mod world_build;

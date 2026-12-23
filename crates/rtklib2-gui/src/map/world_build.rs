@@ -1,5 +1,39 @@
 //! Makes the built-in world map from its source files. It is test code: the program holds
 //! the result, the sources never go into the repository.
+//!
+//! Land and lakes are cut into cells of 2.5 degrees and each cell into triangles. Every
+//! cut is made once, in whole units, so both sides of a cut hold the same places: no crack
+//! can open between two cells, and nothing is split while the map is drawn. The coast is
+//! every edge that no other triangle shares.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use super::world::UNITS_PER_DEGREE;
+
+/// A place in units of the file, `(longitude, latitude)`.
+pub(super) type P = (i64, i64);
+
+/// An edge of a ring, from one place to the next, with the land on its left.
+type Edge = (P, P);
+
+/// The triangles of each block of 10 degrees.
+pub(super) type Blocks = BTreeMap<(i64, i64), Vec<[P; 3]>>;
+
+/// The side of a cell and of a block in units: 2.5 and 10 degrees.
+const CELL: i64 = 25_000;
+const CELLS_PER_BLOCK: i64 = 4;
+
+/// Longitude 180 and latitude 90 degrees in units.
+pub(super) const EAST: i64 = 1_800_000;
+pub(super) const NORTH: i64 = 900_000;
+
+/// A source place this near to longitude 180, or to a pole, goes one unit outside. The
+/// source ends at latitude -89.99893.
+const EAST_SNAP: i64 = 10;
+const NORTH_SNAP: i64 = 20;
+
+/// The cities up to this scale rank go into the map.
+const CITY_RANK_MAX: u8 = 2;
 
 /// Bytes of the file header of a shapefile.
 const SHP_HEADER_BYTES: usize = 100;
@@ -114,6 +148,439 @@ fn dbf_rows(bytes: &[u8], fields: &[&str]) -> Vec<Vec<String>> {
                 })
                 .collect()
         })
+        .collect()
+}
+
+/// Twice the area of a triangle, above 0 when `a`, `b`, `c` turn left.
+pub(super) fn cross(a: P, b: P, c: P) -> i64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+/// The edges of a ring of places.
+fn edges(ring: &[P]) -> impl Iterator<Item = Edge> + '_ {
+    (0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()]))
+}
+
+/// Twice the signed area of a ring, above 0 when the ring turns left.
+fn area2(ring: &[P]) -> i64 {
+    edges(ring).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum()
+}
+
+/// A source place in units. A place near longitude 180 or near a pole goes one unit
+/// outside; a place on a line of the grid moves one unit off it, so that no vertex is
+/// ever on a line.
+fn snap(place: [f64; 2]) -> P {
+    let [mut x, mut y] = place.map(|v| (v * UNITS_PER_DEGREE).round() as i64);
+    if x.abs() >= EAST - EAST_SNAP {
+        x = x.signum() * (EAST + 1);
+    } else if x % CELL == 0 {
+        x += 1;
+    }
+    if y.abs() >= NORTH - NORTH_SNAP {
+        y = y.signum() * (NORTH + 1);
+    } else if y % CELL == 0 {
+        y += 1;
+    }
+    (x, y)
+}
+
+/// The rings of polygon records in units, with the land on the left. The source holds
+/// outer rings clockwise and holes the other way, so each ring is turned. A ring that
+/// repeats an earlier ring is dropped.
+pub(super) fn rings(records: &[Vec<Vec<[f64; 2]>>]) -> Vec<Vec<P>> {
+    let mut seen = HashSet::new();
+    let mut rings = Vec::new();
+    for part in records.iter().flatten() {
+        let mut ring: Vec<P> = part.iter().map(|&place| snap(place)).collect();
+        ring.dedup();
+        while ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+        ring.reverse();
+        if ring.len() > 2 && seen.insert(ring.clone()) {
+            rings.push(ring);
+        }
+    }
+    rings
+}
+
+/// The places at longitude 180 east take the latitude of the nearest place at 180 west,
+/// so that both sides of that line hold the same places.
+fn join_date_line(rings: &mut [Vec<P>]) {
+    let west: Vec<i64> = rings
+        .iter()
+        .flatten()
+        .filter(|p| p.0 == -EAST - 1)
+        .map(|p| p.1)
+        .collect();
+    for place in rings.iter_mut().flatten().filter(|p| p.0 == EAST + 1) {
+        if let Some(&near) = west.iter().min_by_key(|&&y| (y - place.1).abs()) {
+            place.1 = near;
+        }
+    }
+}
+
+/// The lines of the grid between the coordinates `a` and `b`.
+fn lines_between(a: i64, b: i64) -> std::ops::RangeInclusive<i64> {
+    let (low, high) = (a.min(b), a.max(b));
+    low.div_euclid(CELL) + 1..=high.div_euclid(CELL)
+}
+
+/// The other coordinate where the edge from `(a, u)` to `(b, v)` crosses the line `c`.
+fn crossing(a: i64, b: i64, c: i64, u: i64, v: i64) -> f64 {
+    u as f64 + (v - u) as f64 * ((c - a) as f64 / (b - a) as f64)
+}
+
+/// The crossings of rings with one line of the grid: the place on the line and the
+/// direction of the edge.
+type Crossings = BTreeMap<i64, Vec<(f64, i64)>>;
+
+/// The stretches of one line of the grid that lie in land, cut at the crossing lines and
+/// limited to `limit`.
+fn land_stretches(crossings: &mut [(f64, i64)], limit: i64) -> Result<Vec<P>, String> {
+    crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut stretches = Vec::new();
+    let mut winding = 0;
+    for pair in crossings.windows(2) {
+        winding += pair[0].1;
+        let [mut low, high] =
+            [pair[0].0, pair[1].0].map(|v| (v.round() as i64).clamp(-limit, limit));
+        if winding < 0 && low != high {
+            return Err(format!("winding {winding} between {low} and {high}"));
+        }
+        while low < high {
+            let next = ((low.div_euclid(CELL) + 1) * CELL).min(high);
+            for _ in 0..winding {
+                stretches.push((low, next));
+            }
+            low = next;
+        }
+    }
+    if crossings.iter().map(|c| c.1).sum::<i64>() != 0 {
+        return Err("a line of the grid is open".to_owned());
+    }
+    Ok(stretches)
+}
+
+/// The edges of the land inside each cell: the rings cut at every line of the grid, and
+/// the stretches of the lines that lie in land, once for the cell on each side.
+fn cut(rings: &[Vec<P>]) -> Result<BTreeMap<P, Vec<Edge>>, String> {
+    let mut cells: BTreeMap<P, Vec<Edge>> = BTreeMap::new();
+    let (mut upright, mut level) = (Crossings::new(), Crossings::new());
+    for (a, b) in rings.iter().flat_map(|ring| edges(ring)) {
+        let mut cuts = vec![(0.0, a), (1.0, b)];
+        for k in lines_between(a.0, b.0) {
+            let line = k * CELL;
+            // At longitude 180 both sides take the place of the source.
+            let y = if line.abs() == EAST {
+                (if a.0.abs() > EAST { a.1 } else { b.1 }) as f64
+            } else {
+                crossing(a.0, b.0, line, a.1, b.1)
+            };
+            if line.abs() <= EAST {
+                upright
+                    .entry(k)
+                    .or_default()
+                    .push((y, (b.0 - a.0).signum()));
+            }
+            cuts.push((
+                (line - a.0) as f64 / (b.0 - a.0) as f64,
+                (line, y.round() as i64),
+            ));
+        }
+        for k in lines_between(a.1, b.1) {
+            let line = k * CELL;
+            let x = crossing(a.1, b.1, line, a.0, b.0);
+            if line.abs() <= NORTH {
+                level.entry(k).or_default().push((x, (a.1 - b.1).signum()));
+            }
+            cuts.push((
+                (line - a.1) as f64 / (b.1 - a.1) as f64,
+                (x.round() as i64, line),
+            ));
+        }
+        cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
+        for pair in cuts.windows(2) {
+            let (from, to) = (pair[0].1, pair[1].1);
+            if from == to {
+                continue;
+            }
+            let t = (pair[0].0 + pair[1].0) / 2.0;
+            let x = a.0 as f64 + (b.0 - a.0) as f64 * t;
+            let y = a.1 as f64 + (b.1 - a.1) as f64 * t;
+            if x.abs() > EAST as f64 || y.abs() > NORTH as f64 {
+                continue;
+            }
+            let cell = [x, y].map(|v| (v / CELL as f64).floor() as i64);
+            cells
+                .entry((cell[0], cell[1]))
+                .or_default()
+                .push((from, to));
+        }
+    }
+    for (&k, crossings) in &mut upright {
+        let line = k * CELL;
+        for (low, high) in land_stretches(crossings, NORTH)? {
+            let row = low.div_euclid(CELL);
+            if line > -EAST {
+                cells
+                    .entry((k - 1, row))
+                    .or_default()
+                    .push(((line, low), (line, high)));
+            }
+            if line < EAST {
+                cells
+                    .entry((k, row))
+                    .or_default()
+                    .push(((line, high), (line, low)));
+            }
+        }
+    }
+    for (&k, crossings) in &mut level {
+        let line = k * CELL;
+        for (low, high) in land_stretches(crossings, EAST)? {
+            let column = low.div_euclid(CELL);
+            if line > -NORTH {
+                cells
+                    .entry((column, k - 1))
+                    .or_default()
+                    .push(((high, line), (low, line)));
+            }
+            if line < NORTH {
+                cells
+                    .entry((column, k))
+                    .or_default()
+                    .push(((low, line), (high, line)));
+            }
+        }
+    }
+    Ok(cells)
+}
+
+/// The rings that directed edges form. An edge and its reverse cancel. At a fork the
+/// sharpest turn is taken; a ring that touches itself is cut there.
+fn loops(cell: &[Edge]) -> Result<Vec<Vec<P>>, String> {
+    let mut count: HashMap<Edge, i32> = HashMap::new();
+    for edge in cell {
+        *count.entry(*edge).or_default() += 1;
+    }
+    let mut next: BTreeMap<P, Vec<P>> = BTreeMap::new();
+    let mut left = 0;
+    for (&(a, b), &n) in &count {
+        for _ in 0..n - count.get(&(b, a)).copied().unwrap_or(0) {
+            next.entry(a).or_default().push(b);
+            left += 1;
+        }
+    }
+    for places in next.values_mut() {
+        places.sort_unstable();
+    }
+    let mut rings = Vec::new();
+    while left > 0 {
+        let start = next
+            .iter()
+            .find(|(_, to)| !to.is_empty())
+            .map(|(&from, _)| from);
+        let start = start.ok_or("an edge without a start")?;
+        let mut path = vec![start];
+        let mut at_index = HashMap::from([(start, 0)]);
+        let mut from: Option<P> = None;
+        let mut at = start;
+        loop {
+            let to = next.get_mut(&at).filter(|to| !to.is_empty());
+            let to = to.ok_or_else(|| format!("open ring at {at:?}"))?;
+            let pick = match from {
+                None => 0,
+                Some(from) => sharpest(at, from, to),
+            };
+            let place = to.swap_remove(pick);
+            to.sort_unstable();
+            left -= 1;
+            // A vertex that comes again closes a ring of its own.
+            if let Some(&k) = at_index.get(&place) {
+                let ring: Vec<P> = path.drain(k..).collect();
+                for p in &ring {
+                    at_index.remove(p);
+                }
+                if ring.len() > 2 {
+                    rings.push(ring);
+                }
+                let Some(&last) = path.last() else {
+                    break;
+                };
+                from = Some(last);
+                at_index.insert(place, path.len());
+                path.push(place);
+                at = place;
+                continue;
+            }
+            at_index.insert(place, path.len());
+            path.push(place);
+            from = Some(at);
+            at = place;
+        }
+    }
+    Ok(rings)
+}
+
+/// The index in `to` of the edge from `at` that turns sharpest after the edge from
+/// `from`.
+fn sharpest(at: P, from: P, to: &[P]) -> usize {
+    let angle = |p: P| ((p.1 - at.1) as f64).atan2((p.0 - at.0) as f64);
+    let turn = |p: P| {
+        let turn = (angle(from) - angle(p)).rem_euclid(std::f64::consts::TAU);
+        // Straight back is the last choice.
+        if turn == 0.0 { f64::INFINITY } else { turn }
+    };
+    let best = (0..to.len()).min_by(|&i, &j| turn(to[i]).total_cmp(&turn(to[j])));
+    best.expect("one edge at least")
+}
+
+/// Whether `p` lies inside `ring`.
+fn inside(ring: &[P], p: P) -> bool {
+    edges(ring)
+        .filter(|(a, b)| (a.1 > p.1) != (b.1 > p.1) && (cross(*a, *b, p) > 0) == (b.1 > a.1))
+        .count()
+        % 2
+        == 1
+}
+
+/// Whether the segments `a b` and `c d` meet at more than a shared end.
+fn meets(a: P, b: P, c: P, d: P) -> bool {
+    if a == c || a == d || b == c || b == d {
+        return cross(a, b, c) == 0 && cross(a, b, d) == 0;
+    }
+    let side = |p, q, r| cross(p, q, r).signum();
+    side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0
+}
+
+/// One ring of `outer` with its `holes`, each joined by the shortest free bridge.
+fn join(mut outer: Vec<P>, mut holes: Vec<Vec<P>>) -> Result<Vec<P>, String> {
+    while !holes.is_empty() {
+        let mut pairs: Vec<(i64, usize, usize, usize)> = Vec::new();
+        for (h, hole) in holes.iter().enumerate() {
+            for (i, a) in outer.iter().enumerate() {
+                for (j, b) in hole.iter().enumerate() {
+                    pairs.push(((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2), h, i, j));
+                }
+            }
+        }
+        pairs.sort_unstable();
+        let free = |a: P, b: P| {
+            std::iter::once(&outer)
+                .chain(&holes)
+                .all(|ring| edges(ring).all(|(c, d)| !meets(a, b, c, d)))
+        };
+        let bridge = pairs
+            .iter()
+            .find(|&&(_, h, i, j)| free(outer[i], holes[h][j]));
+        let &(_, h, i, j) = bridge.ok_or("no free bridge to a hole")?;
+        let hole = holes.swap_remove(h);
+        let mut ring = outer[..=i].to_vec();
+        ring.extend(hole[j..].iter().chain(&hole[..=j]));
+        ring.extend(&outer[i..]);
+        outer = ring;
+    }
+    Ok(outer)
+}
+
+/// The triangles of a ring by cutting ears, with the exact test in whole units.
+fn ears(mut ring: Vec<P>) -> Result<Vec<[P; 3]>, String> {
+    let mut triangles = Vec::new();
+    while ring.len() > 3 {
+        let n = ring.len();
+        let corner = |i: usize| [ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]];
+        let ear = (0..n).find(|&i| {
+            let [a, b, c] = corner(i);
+            cross(a, b, c) > 0
+                && ring.iter().all(|&v| {
+                    v == a
+                        || v == b
+                        || v == c
+                        || !(cross(a, b, v) >= 0 && cross(b, c, v) >= 0 && cross(c, a, v) >= 0)
+                })
+        });
+        // Without an ear a vertex on a straight line goes, with a flat triangle.
+        let straight = || {
+            (0..n).find(|&i| {
+                let [a, b, c] = corner(i);
+                cross(a, b, c) == 0
+            })
+        };
+        let i = ear
+            .or_else(straight)
+            .ok_or_else(|| format!("no ear, {n} places left"))?;
+        triangles.push(corner(i));
+        ring.remove(i);
+    }
+    triangles.push([ring[0], ring[1], ring[2]]);
+    Ok(triangles)
+}
+
+/// The place on the Earth of a place of the file: longitude 180 is -180 and the south
+/// pole is one point.
+pub(super) fn on_earth(p: P) -> P {
+    if p.1 <= -NORTH {
+        (0, -NORTH)
+    } else if p.0 == EAST {
+        (-EAST, p.1)
+    } else {
+        p
+    }
+}
+
+/// The triangles of the areas of `rings`, by block.
+pub(super) fn triangles(mut rings: Vec<Vec<P>>) -> Result<Blocks, String> {
+    join_date_line(&mut rings);
+    let mut blocks = Blocks::new();
+    for (cell, sides) in cut(&rings)? {
+        let in_cell = |e: String| format!("cell {cell:?}: {e}");
+        let (mut outer, holes): (Vec<_>, Vec<_>) = loops(&sides)
+            .map_err(in_cell)?
+            .into_iter()
+            .filter(|ring| area2(ring) != 0)
+            .partition(|ring| area2(ring) > 0);
+        outer.sort_by_key(|ring| area2(ring));
+        let mut own: Vec<Vec<Vec<P>>> = vec![Vec::new(); outer.len()];
+        for hole in holes {
+            let of = outer
+                .iter()
+                .position(|o| hole.iter().any(|p| !o.contains(p) && inside(o, *p)));
+            own[of.ok_or_else(|| in_cell("a hole without land".to_owned()))?].push(hole);
+        }
+        let block = (
+            cell.0.div_euclid(CELLS_PER_BLOCK),
+            cell.1.div_euclid(CELLS_PER_BLOCK),
+        );
+        let list = blocks.entry(block).or_default();
+        for (ring, holes) in outer.into_iter().zip(own) {
+            list.extend(ears(join(ring, holes).map_err(in_cell)?).map_err(in_cell)?);
+        }
+    }
+    // A triangle that is flat at the pole goes away.
+    for list in blocks.values_mut() {
+        list.retain(|t| {
+            let [a, b, c] = t.map(on_earth);
+            a != b && b != c && c != a
+        });
+    }
+    blocks.retain(|_, list| !list.is_empty());
+    Ok(blocks)
+}
+
+/// The edges of the triangles that have no reverse edge on the Earth: the coast.
+pub(super) fn coast(blocks: &Blocks) -> HashSet<Edge> {
+    let mut count: HashMap<Edge, i32> = HashMap::new();
+    for triangle in blocks.values().flatten() {
+        for (a, b) in edges(&triangle.map(on_earth)) {
+            *count.entry((a, b)).or_default() += 1;
+        }
+    }
+    let reverse = |(a, b): Edge| count.get(&(b, a)).copied().unwrap_or(0);
+    count
+        .iter()
+        .filter(|&(&edge, &n)| n > reverse(edge))
+        .map(|(&edge, _)| edge)
         .collect()
 }
 
