@@ -1887,3 +1887,68 @@ fn a_city_under_the_ring_of_the_tracks_is_not_drawn() {
         assert!(!at.intersects(names), "{text}: {at:?} {names:?}");
     }
 }
+
+// A move to a hidden track would show an empty map, so the menu of its row has "Go to"
+// switched off.
+#[test]
+fn go_to_of_a_hidden_row_does_nothing() {
+    let mut app = window_with_two_tracks();
+    app.view = View::Dashboard;
+    let at = spoken(&mut app, "Show rtklib2 single");
+    click(&mut app, at);
+    let at = spoken(&mut app, "Menu of rtklib2 single");
+    click(&mut app, at);
+    let camera = app.map.camera;
+    let at = place_of(&mut app, "Go to");
+    click(&mut app, at);
+    assert!(app.view == View::Dashboard);
+    assert_eq!(app.map.camera, camera);
+}
+
+/// Whether the widget that a screen reader calls `label` is switched off.
+fn is_off(app: &mut App, label: &str) -> bool {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(label))
+        .unwrap_or_else(|| panic!("no widget {label}"))
+        .1
+        .is_disabled()
+}
+
+// The first row can not move up and the last one not down.
+#[test]
+fn a_row_at_an_end_of_the_list_does_not_move_past_it() {
+    for (menu, up_off, down_off) in [
+        ("Menu of receiver", true, false),
+        ("Menu of rtklib2 single", false, true),
+    ] {
+        let mut app = window_with_two_tracks();
+        let at = spoken(&mut app, menu);
+        click(&mut app, at);
+        assert_eq!(is_off(&mut app, "Move up"), up_off, "{menu}");
+        assert_eq!(is_off(&mut app, "Move down"), down_off, "{menu}");
+    }
+}
+
+#[test]
+fn go_to_tracks_is_off_while_no_track_is_shown() {
+    let mut app = map_window(0.0, 0.0, 17_000_000.0);
+    assert!(is_off(&mut app, "Go to tracks"));
+    let mut app = window_with_two_tracks();
+    app.view = View::Map;
+    assert!(!is_off(&mut app, "Go to tracks"));
+    app.layers.hide(TrackOrigin::Receiver);
+    assert!(!is_off(&mut app, "Go to tracks"));
+    app.layers.hide(TrackOrigin::Rtklib2);
+    assert!(is_off(&mut app, "Go to tracks"));
+}
