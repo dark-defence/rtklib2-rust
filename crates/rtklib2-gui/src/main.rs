@@ -18,6 +18,8 @@ mod message;
 mod panels;
 mod recorder;
 mod session;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a solution file"))]
+mod solution_file;
 mod track;
 
 /// Title of the main window.
