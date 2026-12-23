@@ -1,12 +1,10 @@
 //! Draws pictures of the window for the user guide.
 //!
-//! The values that the pictures show are written in this file: a position (10 deg south,
-//! 20 deg west, height 20 m, in the open sea), a date (2026-01-01), a port, a file name,
-//! satellites, signals and the strings of a receiver. The test opens no port and no
-//! window: it draws `App::draw` through `egui::Context::run_ui`, paints the frame with
-//! the renderer of eframe into a texture, reads the pixels back and writes them as PNG
-//! files into the folder that `RTKLIB2_GUIDE_IMAGES` names. It needs a graphics adapter,
-//! so it is ignored.
+//! The test opens no port and no window: it draws `App::draw` through
+//! `egui::Context::run_ui`, paints the frame with the renderer of eframe into a texture,
+//! reads the pixels back and writes them as PNG files into the folder that
+//! `RTKLIB2_GUIDE_IMAGES` names. It needs a graphics adapter, so it is ignored. Run it:
+//! `RTKLIB2_GUIDE_IMAGES=<folder> cargo test -p rtklib2-gui -- --ignored picture_`.
 
 use std::path::{Path, PathBuf};
 use std::task::{Context, Poll, Waker};

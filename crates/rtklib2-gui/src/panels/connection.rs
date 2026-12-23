@@ -199,7 +199,7 @@ impl ConnectionPanel {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 impl ConnectionPanel {
     /// A panel with the one port and file name of the caller: it lists no port of this
     /// computer and reads no clock. The pictures of the guide use it.
