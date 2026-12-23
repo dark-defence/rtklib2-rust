@@ -27,7 +27,7 @@ use super::residuals::{
     double_difference_covariance, double_differences, nonzero, zero_difference,
 };
 use super::slip::{LLI_SLIP, save_phases, state_frequencies, track_for};
-use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
+use super::state::{MAX_FREQUENCIES, ObsRecord, SatTrack, StateKey, States};
 use super::update::{POSITION_STATES, TimeUpdate, position, update_states};
 use super::{
     BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, Rtk,
@@ -80,10 +80,10 @@ pub(super) enum VelocityWriter {
     Filter,
 }
 
-/// The fields of the solution that the engine writes or reads. `None` for
-/// `time` is the time 0 of the start, and `None` for `status` is no solution. The covariances
-/// are `f64` (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single
-/// precision. The age is `f32`.
+/// The fields of the solution that the engine writes or reads. `None` for `time` is the
+/// time 0 of the start, and `None` for `status` is no solution. The covariances are `f64`
+/// (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single precision. The
+/// age is `f32`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SolutionCopy {
     /// The time.
@@ -780,13 +780,10 @@ fn relative_position(
         }
         done.map(|()| fixed)
     });
-    match fixed_pass {
-        Some(fixed) => {
-            ambiguity_state.fixed_epochs = ambiguity_state.fixed_epochs.saturating_add(1);
-            write_fixed(solution, states, ambiguity_state, &fixed, options.dynamics);
-            stat = Some(SolutionStatus::Fix);
-        }
-        None => ambiguity_state.fixed_epochs = 0,
+    ambiguity_state.count_epoch(fixed_pass.is_some());
+    if let Some(fixed) = fixed_pass {
+        write_fixed(solution, states, ambiguity_state, &fixed, options.dynamics);
+        stat = Some(SolutionStatus::Fix);
     }
     // save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
     save_phases(tracks, obs, options);
@@ -795,18 +792,25 @@ fn relative_position(
             if track.slip[f] & LLI_SLIP != 0 {
                 track.slip_count[f] = track.slip_count[f].wrapping_add(1);
             }
-            // a negative count grows; a count of 0 or more grows when the satellite is
-            // used in a fixed solution
-            let used = ambiguity_state.fixed_epochs > 0 && track.fix[f] >= ambiguity::USED;
-            if track.valid[f] && (track.lock[f] < 0 || used) {
-                track.lock[f] = track.lock[f].saturating_add(1);
-            }
         }
+        count_locks(track, nf, ambiguity_state.fixed_epochs);
     }
     if let Some(stat) = stat {
         solution.status = Some(stat);
     }
     failure.map_or(Ok(()), Err)
+}
+
+/// The lock counts of the first `frequencies` frequencies of a satellite after an epoch: a
+/// negative count grows for a valid phase; a count of 0 or more grows only when the epoch is
+/// fixed (`fixed_epochs` above 0) and the search used the satellite and frequency.
+fn count_locks(track: &mut SatTrack, frequencies: usize, fixed_epochs: u32) {
+    for f in 0..frequencies {
+        let used = fixed_epochs > 0 && track.fix[f] >= ambiguity::USED;
+        if track.valid[f] && (track.lock[f] < 0 || used) {
+            track.lock[f] = track.lock[f].saturating_add(1);
+        }
+    }
 }
 
 /// Writes the fixed biases and states into the float states and gives back the float
@@ -915,6 +919,7 @@ fn post_fit_test(
 mod tests {
     use super::*;
     use crate::obs::SignalObs;
+    use crate::rtk::state::Tracks;
     use crate::signal::Code;
 
     // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
@@ -1597,6 +1602,27 @@ mod tests {
         let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
         let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_refused(&rtk, &before, result);
+    }
+
+    /// A negative lock count grows for a valid phase. A count of 0 or more grows only in a
+    /// fixed epoch and only for a satellite and frequency that the search used.
+    #[test]
+    fn a_lock_count_grows_only_for_a_used_pair_of_a_fixed_epoch() {
+        let flags = [0, 1, ambiguity::USED, ambiguity::USED];
+        for (fixed_epochs, lock, valid, wanted) in [
+            (1, 0, true, [0, 0, 1, 1]),
+            (0, 0, true, [0, 0, 0, 0]),
+            (0, -3, true, [-2, -2, -2, -2]),
+            (1, 0, false, [0, 0, 0, 0]),
+        ] {
+            let mut tracks = Tracks::new();
+            let track = tracks.track_mut(sat(System::Gps, 1), 4, 20, 0);
+            track.fix = flags;
+            track.lock = [lock; MAX_FREQUENCIES];
+            track.valid = [valid; MAX_FREQUENCIES];
+            count_locks(track, MAX_FREQUENCIES, fixed_epochs);
+            assert_eq!(track.lock, wanted, "{fixed_epochs} {lock} {valid}");
+        }
     }
 
     /// Known difference D20: the check of the solution copy reads every value.

@@ -430,3 +430,15 @@ fn the_ionosphere_free_combination_searches_nothing() {
     assert_eq!(parts.events, []);
     assert_eq!(parts.attempts, []);
 }
+
+/// The number of fixed epochs in a row grows with a fixed epoch and is 0 after a float one.
+/// No output shows the number, so the state is read here.
+#[test]
+fn a_float_epoch_sets_the_count_of_fixed_epochs_to_zero() {
+    let mut state = AmbiguityState::default();
+    state.count_epoch(true);
+    state.count_epoch(true);
+    assert_eq!(state.fixed_epochs, 2);
+    state.count_epoch(false);
+    assert_eq!(state.fixed_epochs, 0);
+}

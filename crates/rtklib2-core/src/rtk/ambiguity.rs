@@ -264,6 +264,16 @@ pub(super) struct AmbiguityState {
 }
 
 impl AmbiguityState {
+    /// Counts the epoch after its search: the number of fixed epochs in a row is one more for
+    /// a fixed epoch and 0 for a float one.
+    pub(super) fn count_epoch(&mut self, fixed: bool) {
+        self.fixed_epochs = if fixed {
+            self.fixed_epochs.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
     /// Whether every value is finite.
     pub(super) fn is_finite(&self) -> bool {
         self.first_ratio.is_finite()
