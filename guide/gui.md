@@ -57,7 +57,8 @@ The view **Configuration** is different: you choose what it writes. **Write chan
 always writes RAM. The box **also write BBR** adds the BBR layer. The box **also write
 Flash (asks first)** adds Flash, and the program asks for a confirmation before it
 writes. The view has also actions for back to defaults and for resets, and each of them
-opens a confirmation dialog.
+opens a confirmation dialog. If the receiver gives no data after **Restart**, also after
+a new connection, take its USB cable out and put it back.
 
 ## Connect and record
 
