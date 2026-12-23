@@ -8,6 +8,8 @@ mod config_model;
 mod history;
 mod layers;
 mod live_spp;
+#[allow(dead_code, reason = "the view that draws the globe is added next")]
+mod map;
 mod message;
 mod panels;
 mod recorder;
