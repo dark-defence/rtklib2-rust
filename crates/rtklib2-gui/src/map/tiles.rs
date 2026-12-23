@@ -138,6 +138,8 @@ pub(crate) fn level(need: f64, old: Option<u8>, level_max: u8) -> u8 {
 /// The ball around places of `tile`, and with `pole` also around the pole that the first
 /// or the last row reaches.
 fn ball_of(tile: TileId, pole: Option<f64>) -> Ball {
+    #[cfg(test)]
+    tests::BALLS.with(|balls| balls.set(balls.get() + 1));
     let places: Vec<[f64; 3]> = (0..=BALL_PARTS)
         .flat_map(|j| (0..=BALL_PARTS).map(move |i| tile_place(tile, i, j, BALL_PARTS)))
         .chain(pole.map(|lat| ecef(lat, 0.0)))
@@ -178,55 +180,43 @@ fn seen(projection: &Projection, caps: [bool; 2], tile: TileId) -> Option<Ball> 
     (north || south).then_some(body)
 }
 
-/// Adds the tiles of `level` below `tile` that the view may show. `false` when there are
-/// more than [`TILES_MAX`] then.
-fn walk(
-    projection: &Projection,
-    caps: [bool; 2],
-    tile: TileId,
-    level: u8,
-    found: &mut Vec<(f64, TileId)>,
-) -> bool {
-    let mut ball = None;
-    if tile.z >= FIRST_SKIP_LEVEL {
-        ball = seen(projection, caps, tile);
-        if ball.is_none() {
-            return true;
-        }
-    }
-    if tile.z == level {
-        let middle = ball.unwrap_or_else(|| ball_of(tile, None)).middle;
-        let target = projection.target();
-        let away = (0..3).map(|i| (middle[i] - target[i]).powi(2)).sum();
-        found.push((away, tile));
-        return found.len() <= TILES_MAX;
-    }
-    (0..4).all(|k| {
-        let child = TileId {
-            z: tile.z + 1,
-            x: 2 * tile.x + k % 2,
-            y: 2 * tile.y + k / 2,
-        };
-        walk(projection, caps, child, level, found)
-    })
-}
-
-/// The tiles of `level` that the view may show, those near the target first. `None` when
-/// they are more than [`TILES_MAX`].
-pub(crate) fn tiles_at(projection: &Projection, level: u8) -> Option<Vec<TileId>> {
-    let mut found = Vec::new();
+/// The level and its tiles that the view may show, those near the target first: `wanted`,
+/// or the last level before it that has at most [`TILES_MAX`] tiles. Each level is made
+/// from the tiles of the one before, so no level is looked through twice.
+fn tiles_down_to(projection: &Projection, wanted: u8) -> (u8, Vec<TileId>) {
     let caps = [FRAC_PI_2, -FRAC_PI_2].map(|pole| shows_cap(projection, pole));
-    if !walk(
-        projection,
-        caps,
-        TileId { z: 0, x: 0, y: 0 },
-        level,
-        &mut found,
-    ) {
-        return None;
+    let whole = TileId { z: 0, x: 0, y: 0 };
+    let mut found = vec![(ball_of(whole, None).middle, whole)];
+    let mut level = 0;
+    while level < wanted {
+        let children = found.iter().flat_map(|&(_, tile)| {
+            (0..4).map(move |k| TileId {
+                z: tile.z + 1,
+                x: 2 * tile.x + k % 2,
+                y: 2 * tile.y + k / 2,
+            })
+        });
+        let next: Vec<_> = children
+            .filter_map(|tile| {
+                let ball = if tile.z < FIRST_SKIP_LEVEL {
+                    Some(ball_of(tile, None))
+                } else {
+                    seen(projection, caps, tile)
+                };
+                ball.map(|ball| (ball.middle, tile))
+            })
+            .take(TILES_MAX + 1)
+            .collect();
+        if next.len() > TILES_MAX {
+            break;
+        }
+        found = next;
+        level += 1;
     }
-    found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Some(found.into_iter().map(|(_, tile)| tile).collect())
+    let target = projection.target();
+    let away = |p: &[f64; 3]| -> f64 { (0..3).map(|i| (p[i] - target[i]).powi(2)).sum() };
+    found.sort_by(|a, b| away(&a.0).total_cmp(&away(&b.0)));
+    (level, found.into_iter().map(|(_, tile)| tile).collect())
 }
 
 /// The level and the tiles of one layer of `source`. `old` is the level of the frame
@@ -238,14 +228,7 @@ pub(crate) fn view(
     old: Option<u8>,
 ) -> (u8, Vec<TileId>) {
     let need = need(projection, source.detail, pixels_per_point);
-    let mut level = level(need, old, source.level_max);
-    loop {
-        // Level 0 has one tile, so the loop ends.
-        if let Some(tiles) = tiles_at(projection, level) {
-            return (level, tiles);
-        }
-        level -= 1;
-    }
+    tiles_down_to(projection, level(need, old, source.level_max))
 }
 
 /// One corner of a triangle that is cut at the horizon: a corner of the triangle, when
@@ -423,6 +406,12 @@ mod tests {
         Projection::new(camera, rect)
     }
 
+    /// The tiles of `level`, or `None` when they are too many.
+    fn tiles_at(projection: &Projection, level: u8) -> Option<Vec<TileId>> {
+        let (reached, tiles) = tiles_down_to(projection, level);
+        (reached == level).then_some(tiles)
+    }
+
     /// The view over the Eiffel Tower, 2,000 m wide.
     fn paris() -> Projection {
         projection(48.8584, 2.2945, 2_000.0)
@@ -544,6 +533,20 @@ mod tests {
         assert!(tiles_at(&wide, level + 1).is_none(), "{level}");
         // Names need no finer level on a finer screen.
         assert_eq!(view(&wide, &NAMES, 16.0, None).0, 16);
+    }
+
+    thread_local! {
+        /// The balls that this test made.
+        pub(super) static BALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    // At a pole all columns of its row meet, so a fine level has too many tiles.
+    #[test]
+    fn a_view_at_a_pole_looks_through_each_level_once() {
+        let view_of = projection(90.0, 0.0, 20.0);
+        BALLS.set(0);
+        view(&view_of, &SATELLITE, 2.0, None);
+        assert!(BALLS.get() <= 5_000, "{}", BALLS.get());
     }
 
     // The pictures end north of these views, 560 km and 120 km away: no tile of the row
