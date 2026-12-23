@@ -8,6 +8,7 @@
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::{Solution, Velocity};
 use rtklib2_core::time::Time;
+use rtklib2_formats::Error;
 use rtklib2_formats::pos::{PosPosition, PosReader, PosRecord};
 use std::f64::consts::PI;
 use std::fs;
@@ -16,10 +17,11 @@ use std::path::{Path, PathBuf};
 /// Folder of the stored files, from the folder of this crate.
 const REFERENCE_DIR: &str = "../../testdata/reference";
 
-/// Stored files whose text the field test cannot take apart: calendar time, UTC, JST,
-/// degrees-minutes-seconds, other separators and the height above the geoid. Other tests
-/// compare their records with the records of the same run in degrees and GPS time.
-const OTHER_FORMS: [&str; 12] = [
+/// Stored files whose records the field test only counts: other separators,
+/// degrees-minutes-seconds, calendar time, UTC, JST and the height above the geoid. Other
+/// tests compare the `pos_form_*` files with the same run in degrees and GPS time; the
+/// two `post_flags*` files have no such second file.
+const OTHER_FORMS: [&str; 14] = [
     "pos_form_hms.pos",
     "pos_form_utc.pos",
     "pos_form_utc_hms.pos",
@@ -32,7 +34,12 @@ const OTHER_FORMS: [&str; 12] = [
     "pos_form_geoid.pos",
     "pos_form_enu_dms.pos",
     "pos_form_vel_dms.pos",
+    "post_flags.pos",
+    "post_flags_over.pos",
 ];
+
+/// End of the line of a time mark that has no position. RTKLIB-EX value.
+const NO_POSITION_MARK: &str = "Q=0, Time mark is not valid";
 
 /// Number of stored files that the walk must find at least, so an empty walk fails.
 const FILES_AT_LEAST: usize = 48;
@@ -110,10 +117,11 @@ struct Row<'a> {
 
 impl Row<'_> {
     /// The text of the column as a number. The time takes the first two fields, so a
-    /// later column is one field to the right of its place in the column line.
+    /// later column is one field to the right of its place in the column line. `None` when
+    /// the line ends before it: a baseline file can name the velocity and have none.
     fn number(&self, column: &str) -> Option<f64> {
         let place = self.columns.iter().position(|name| *name == column)?;
-        Some(self.fields[place + 1].parse().unwrap())
+        Some(self.fields.get(place + 1)?.parse().unwrap())
     }
 
     fn three(&self, columns: [&str; 3]) -> Option<[u64; 3]> {
@@ -187,11 +195,17 @@ fn every_field_equals_its_text() {
         let file = path.display();
         let text = fs::read_to_string(&path).unwrap();
         let data: Vec<&str> = text.lines().filter(|l| !l.starts_with('%')).collect();
-        let records: Vec<PosRecord> = PosReader::open(&path)
-            .unwrap()
-            .map(|record| record.unwrap_or_else(|e| panic!("{file}: {e}")))
-            .collect();
-        assert_eq!(records.len(), data.len(), "{file}");
+        let items: Vec<_> = PosReader::open(&path).unwrap().collect();
+        assert_eq!(items.len(), data.len(), "{file}");
+        // Only a time mark without a position gives an error.
+        let mut records = Vec::new();
+        for (item, line) in items.into_iter().zip(data) {
+            match (item, line.ends_with(NO_POSITION_MARK)) {
+                (Ok(record), false) => records.push((record, line)),
+                (Err(Error::Record { .. }), true) => {}
+                (item, _) => panic!("{file}: {line}: {item:?}"),
+            }
+        }
         if OTHER_FORMS.contains(&name_of(&path)) {
             continue;
         }
@@ -207,17 +221,20 @@ fn every_field_equals_its_text() {
             .into_iter()
             .find(|names| columns.contains(&names.position[0]))
             .unwrap();
-        for (record, line) in records.iter().zip(data) {
+        for (record, line) in &records {
             let row = Row {
                 columns: &columns,
                 fields: line.split_whitespace().collect(),
             };
-            let time = Time::from_gps_week(
-                row.fields[0].parse().unwrap(),
-                row.fields[1].parse().unwrap(),
-            )
-            .unwrap();
-            assert_eq!(record.time, time, "{file}: {line}");
+            // The test of the time forms compares calendar times.
+            if !line.contains('/') {
+                let time = Time::from_gps_week(
+                    row.fields[0].parse().unwrap(),
+                    row.fields[1].parse().unwrap(),
+                )
+                .unwrap();
+                assert_eq!(record.time, time, "{file}: {line}");
+            }
             assert_eq!(read_values(record), expected(&row, names), "{file}: {line}");
         }
     }
