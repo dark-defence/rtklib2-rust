@@ -6,10 +6,30 @@
 //! the user looks at.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+use eframe::egui;
 
 use super::source::{Source, TileId};
 use crate::net::Answer;
+
+/// The most pictures that are kept, 96 MiB of texture (`untested`). More are kept only
+/// while one frame shows more.
+const PICTURES_MAX: usize = 384;
+
+/// The most tiles without a picture that are remembered.
+const MISSING_MAX: usize = 4_096;
+
+/// How long a tile with an unusable picture is not asked again.
+const BAD_TIME: Duration = Duration::from_secs(60);
+
+/// The most arrived pictures that become textures in one frame, 2 MiB (`untested`).
+const UPLOADS_PER_FRAME: usize = 8;
+
+/// While no coarser picture covers a tile, the tile this many levels up is asked first:
+/// few pictures then cover the view at once.
+const COARSE_LEVELS_UP: u8 = 3;
 
 /// The first pause of a source that gives no answer or is busy, and the longest.
 const PAUSE_FIRST: Duration = Duration::from_secs(2);
@@ -163,6 +183,232 @@ impl Queue {
     }
 }
 
+/// What is known about one tile.
+enum Entry {
+    Picture {
+        texture: egui::TextureHandle,
+        /// The last frame that showed it.
+        used: u64,
+    },
+    Missing,
+    Bad {
+        until: Instant,
+    },
+}
+
+/// The pictures and answers that are remembered.
+#[derive(Default)]
+struct Memory {
+    entries: HashMap<Job, Entry>,
+    frame: u64,
+    missing: usize,
+}
+
+impl Memory {
+    fn loaded(&self, job: Job) -> bool {
+        matches!(self.entries.get(&job), Some(Entry::Picture { .. }))
+    }
+
+    /// Whether a picture of a coarser tile covers `job`.
+    fn covered(&self, job: Job) -> bool {
+        std::iter::successors(job.tile.parent(), |tile| tile.parent())
+            .any(|tile| self.loaded(Job { tile, ..job }))
+    }
+
+    /// `job`, or the nearest coarser tile that is not known to lack a picture.
+    fn present(&self, job: Job) -> Option<Job> {
+        std::iter::successors(Some(job.tile), |tile| tile.parent())
+            .map(|tile| Job { tile, ..job })
+            .find(|job| !matches!(self.entries.get(job), Some(Entry::Missing)))
+    }
+
+    /// Whether `job` still has to be asked for.
+    fn wanted(&self, job: Job, now: Instant) -> bool {
+        match self.entries.get(&job) {
+            None => true,
+            Some(Entry::Bad { until }) => *until <= now,
+            Some(Entry::Picture { .. } | Entry::Missing) => false,
+        }
+    }
+
+    fn set_missing(&mut self, job: Job) {
+        if self.missing == MISSING_MAX {
+            self.entries
+                .retain(|_, entry| !matches!(entry, Entry::Missing));
+            self.missing = 0;
+        }
+        self.missing += 1;
+        self.entries.insert(job, Entry::Missing);
+    }
+
+    /// Forgets the pictures that were not shown for the longest time, down to
+    /// [`PICTURES_MAX`], and starts the next frame. One of this frame stays.
+    fn end_frame(&mut self) {
+        let mut old = Vec::new();
+        let mut count = 0_usize;
+        for (job, entry) in &self.entries {
+            if let Entry::Picture { used, .. } = entry {
+                count += 1;
+                if *used < self.frame {
+                    old.push((*used, *job));
+                }
+            }
+        }
+        old.sort_by_key(|&(used, _)| used);
+        for (_, job) in old.into_iter().take(count.saturating_sub(PICTURES_MAX)) {
+            self.entries.remove(&job);
+        }
+        self.frame += 1;
+    }
+}
+
+/// What the threads share with the program.
+#[derive(Default)]
+struct State {
+    queue: Queue,
+    /// Answers that the program has not taken yet, with their times.
+    arrived: VecDeque<(Job, Answer, Instant)>,
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<State>,
+    wake: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The store of map pictures.
+pub(crate) struct Pictures {
+    ctx: egui::Context,
+    memory: Memory,
+    revision: u64,
+    shared: Arc<Shared>,
+}
+
+impl Pictures {
+    /// A store that keeps wishes and asks nobody.
+    #[cfg(test)]
+    pub(crate) fn offline() -> Pictures {
+        Pictures {
+            ctx: egui::Context::default(),
+            memory: Memory::default(),
+            revision: 0,
+            shared: Arc::default(),
+        }
+    }
+
+    /// Takes the answers that arrived, at most [`UPLOADS_PER_FRAME`] pictures, and asks
+    /// for one more frame when some are left. Called once at the start of a frame.
+    pub(crate) fn begin_frame(&mut self) {
+        let mut taken = Vec::new();
+        let left = {
+            let mut state = self.shared.lock();
+            let mut pictures = 0;
+            while let Some((_, answer, _)) = state.arrived.front() {
+                if matches!(answer, Answer::Picture(_)) {
+                    if pictures == UPLOADS_PER_FRAME {
+                        break;
+                    }
+                    pictures += 1;
+                }
+                taken.extend(state.arrived.pop_front());
+            }
+            !state.arrived.is_empty()
+        };
+        for (job, answer, at) in taken {
+            self.revision += 1;
+            match answer {
+                Answer::Picture(picture) => {
+                    let options = egui::TextureOptions::LINEAR;
+                    let texture = self.ctx.load_texture("map picture", picture, options);
+                    let used = self.memory.frame;
+                    let entry = Entry::Picture { texture, used };
+                    self.memory.entries.insert(job, entry);
+                }
+                Answer::Missing => self.memory.set_missing(job),
+                Answer::Bad => {
+                    let until = at + BAD_TIME;
+                    self.memory.entries.insert(job, Entry::Bad { until });
+                }
+                // The queue holds the pause; the tile is asked again.
+                Answer::Refused | Answer::Busy(_) | Answer::NoAnswer => {}
+            }
+        }
+        self.memory.end_frame();
+        if left {
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// The picture of `tile`, or of the nearest coarser tile that has one.
+    pub(crate) fn best(
+        &mut self,
+        source: &'static Source,
+        tile: TileId,
+    ) -> Option<(TileId, egui::TextureId)> {
+        let frame = self.memory.frame;
+        for tile in std::iter::successors(Some(tile), |tile| tile.parent()) {
+            let entry = self.memory.entries.get_mut(&Job { source, tile });
+            if let Some(Entry::Picture { texture, used }) = entry {
+                *used = frame;
+                return Some((tile, texture.id()));
+            }
+        }
+        None
+    }
+
+    /// Takes what the view shows: the tiles of the base layer first, then those of each
+    /// layer on it, each list from the middle outwards. Whatever waits from before and
+    /// is not in it is dropped.
+    pub(crate) fn wish(&mut self, layers: &[(&'static Source, Vec<TileId>)], now: Instant) {
+        let mut coarse = Vec::new();
+        let mut fine = Vec::new();
+        for &(source, ref tiles) in layers {
+            for &tile in tiles {
+                let Some(job) = self.memory.present(Job { source, tile }) else {
+                    continue;
+                };
+                if self.memory.loaded(job) {
+                    continue;
+                }
+                if !self.memory.covered(job) {
+                    let up = std::iter::successors(Some(job.tile), |tile| tile.parent())
+                        .take(usize::from(COARSE_LEVELS_UP) + 1)
+                        .last();
+                    let up = up.and_then(|tile| self.memory.present(Job { tile, ..job }));
+                    coarse.extend(up.filter(|&up| up != job));
+                }
+                fine.push(job);
+            }
+        }
+        let mut state = self.shared.lock();
+        let mut seen: HashSet<Job> = state.arrived.iter().map(|&(job, ..)| job).collect();
+        let jobs: Vec<Job> = coarse
+            .into_iter()
+            .chain(fine)
+            .filter(|&job| self.memory.wanted(job, now) && seen.insert(job))
+            .collect();
+        state.queue.replace(jobs);
+        drop(state);
+        self.shared.wake.notify_all();
+    }
+
+    /// Drops all that waits. Running requests end as usual.
+    pub(crate) fn stop_wishes(&mut self) {
+        self.shared.lock().queue.replace(Vec::new());
+    }
+
+    /// A number that grows with each answer that was taken.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +442,29 @@ mod tests {
             source,
             tile: tile(z, x),
         }
+    }
+
+    fn picture() -> Answer {
+        Answer::Picture(egui::ColorImage::filled([1, 1], egui::Color32::WHITE))
+    }
+
+    /// Puts an answer where a thread would put it.
+    fn arrive(pictures: &Pictures, job: Job, answer: Answer, at: Instant) {
+        pictures.shared.lock().arrived.push_back((job, answer, at));
+    }
+
+    fn waiting(pictures: &Pictures) -> Vec<(&'static str, u8, u32)> {
+        let state = pictures.shared.lock();
+        let jobs = state.queue.waiting.iter();
+        jobs.map(|j| (j.source.address, j.tile.z, j.tile.x))
+            .collect()
+    }
+
+    fn textures(pictures: &Pictures) -> usize {
+        let entries = pictures.memory.entries.values();
+        entries
+            .filter(|e| matches!(e, Entry::Picture { .. }))
+            .count()
     }
 
     fn seconds(s: u64) -> Duration {
@@ -300,5 +569,120 @@ mod tests {
         assert_eq!(queue.state(source, later), SourceState::Refused);
         let end = later + REFUSED_PAUSE_FIRST;
         assert_eq!(queue.state(source, end), SourceState::Working);
+    }
+
+    #[test]
+    fn coarse_pictures_are_asked_first_then_the_base_then_the_layers_on_it() {
+        let base = silent("base");
+        let over = silent("over");
+        let now = Instant::now();
+        let mut pictures = Pictures::offline();
+        let tiles = vec![tile(9, 64), tile(9, 65), tile(9, 72)];
+        pictures.wish(&[(base, tiles), (over, vec![tile(9, 64)])], now);
+        let (b, o) = (base.address, over.address);
+        let expected = [
+            (b, 6, 8),
+            (b, 6, 9),
+            (o, 6, 8),
+            (b, 9, 64),
+            (b, 9, 65),
+            (b, 9, 72),
+            (o, 9, 64),
+        ];
+        assert_eq!(waiting(&pictures), expected);
+        // A new list drops what waits; what runs or has arrived is not asked again.
+        let running = taken(&mut pictures.shared.lock().queue, now);
+        assert_eq!(running, job(base, 6, 8));
+        arrive(&pictures, job(base, 9, 65), picture(), now);
+        pictures.wish(&[(base, vec![tile(9, 64), tile(9, 65)])], now);
+        assert_eq!(waiting(&pictures), [(b, 9, 64)]);
+        pictures.stop_wishes();
+        assert_eq!(waiting(&pictures), []);
+        // Asking nobody, this store starts no thread.
+        assert_eq!(Arc::strong_count(&pictures.shared), 1);
+    }
+
+    #[test]
+    fn a_tile_without_a_picture_gives_way_to_the_coarser_one() {
+        let source = silent("a");
+        let address = source.address;
+        let now = Instant::now();
+        let mut pictures = Pictures::offline();
+        let view = [(source, vec![tile(17, 80)])];
+        arrive(&pictures, job(source, 17, 80), Answer::Missing, now);
+        pictures.begin_frame();
+        pictures.wish(&view, now);
+        assert_eq!(waiting(&pictures), [(address, 13, 5), (address, 16, 40)]);
+        assert_eq!(pictures.best(source, tile(17, 80)), None);
+        arrive(&pictures, job(source, 16, 40), picture(), now);
+        pictures.begin_frame();
+        pictures.wish(&view, now);
+        assert_eq!(waiting(&pictures), []);
+        let found = pictures.best(source, tile(17, 80)).map(|(tile, _)| tile);
+        assert_eq!(found, Some(tile(16, 40)));
+        assert_eq!(pictures.revision(), 2);
+
+        // An unusable picture is asked for again after a minute.
+        let bad = job(source, 2, 1);
+        arrive(&pictures, bad, Answer::Bad, now);
+        pictures.begin_frame();
+        let view = [(source, vec![bad.tile])];
+        pictures.wish(&view, now + seconds(59));
+        assert_eq!(waiting(&pictures), [(address, 0, 0)]);
+        pictures.wish(&view, now + seconds(60));
+        assert_eq!(waiting(&pictures), [(address, 0, 0), (address, 2, 1)]);
+        // A failure of the source is not remembered for the tile.
+        arrive(&pictures, job(source, 2, 2), Answer::NoAnswer, now);
+        pictures.begin_frame();
+        assert!(pictures.memory.wanted(job(source, 2, 2), now));
+    }
+
+    #[test]
+    fn the_list_of_missing_tiles_starts_again_when_it_is_full() {
+        let source = silent("a");
+        let mut memory = Memory::default();
+        for x in 0..=MISSING_MAX as u32 {
+            memory.set_missing(job(source, 23, x));
+        }
+        assert_eq!((memory.entries.len(), memory.missing), (1, 1));
+    }
+
+    /// A store with `count` pictures, the first ones from the oldest frames.
+    fn filled(source: &'static Source, count: u32) -> Pictures {
+        let mut pictures = Pictures::offline();
+        for x in 0..count {
+            arrive(&pictures, job(source, 23, x), picture(), Instant::now());
+            pictures.begin_frame();
+        }
+        pictures
+    }
+
+    #[test]
+    fn the_pictures_not_shown_for_longest_go() {
+        let source = silent("a");
+        let pictures = filled(source, 400);
+        assert_eq!(textures(&pictures), 384);
+        for x in 0..400 {
+            assert_eq!(pictures.memory.loaded(job(source, 23, x)), x >= 16, "{x}");
+        }
+    }
+
+    #[test]
+    fn a_frame_keeps_all_the_pictures_that_it_shows() {
+        let source = silent("a");
+        let mut pictures = Pictures::offline();
+        for x in 0..400 {
+            arrive(&pictures, job(source, 23, x), picture(), Instant::now());
+            pictures.begin_frame();
+            for shown in 0..=x {
+                assert!(pictures.best(source, tile(23, shown)).is_some(), "{x}");
+            }
+        }
+        // The frame before showed all of them.
+        pictures.begin_frame();
+        assert_eq!(textures(&pictures), 400);
+        // Now one passes that showed none.
+        pictures.begin_frame();
+        assert_eq!(textures(&pictures), 384);
     }
 }
