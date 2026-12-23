@@ -28,7 +28,7 @@ const WORLD_FULL_WIDTH_M: f64 = 100_000.0;
 const WORLD_GONE_WIDTH_M: f64 = 30_000.0;
 
 /// Rivers are drawn below this width of the view (m, start value, `untested`).
-const RIVER_WIDTH_M: f64 = 9_000_000.0;
+const RIVER_WIDTH_M: f64 = 6_000_000.0;
 
 /// The points of the circle of the edge of the globe.
 const EDGE_POINTS: usize = 360;
@@ -40,7 +40,7 @@ const SEA_MIDDLE_RADIUS: f32 = 0.7;
 
 /// A point of a line that lies nearer than this to the last drawn one is left out
 /// (points).
-const LINE_STEP_POINTS: f32 = 0.7;
+const LINE_STEP_POINTS: f32 = 1.5;
 
 /// The width of the lines of the map (points).
 const LINE_WIDTH: f32 = 1.0;

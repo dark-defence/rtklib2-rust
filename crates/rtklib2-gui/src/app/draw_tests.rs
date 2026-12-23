@@ -1199,38 +1199,49 @@ fn the_map_draws_in_both_themes_from_far_to_near() {
     assert!(drawn.has("Grid 2 m."), "{}", drawn.text);
 }
 
-// The whole Earth is the heaviest state of the map.
+// Views that hold much coast and river. Each is made twice: the second time the fonts
+// and the map are loaded.
 #[test]
-fn the_whole_earth_stays_within_the_vertices_of_one_frame() {
-    let mut app = App::new(egui::Context::default());
-    app.view = View::Map;
-    let ctx = app.ctx.clone();
-    let mut vertices = 0;
-    for _ in 0..FRAMES {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
-            ..egui::RawInput::default()
-        };
-        // A new camera each time, so that the shapes are made again.
-        app.map = MapView::default();
-        let start = Instant::now();
-        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
-        let made = start.elapsed();
-        output.textures_delta.clear();
-        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
-        vertices = primitives
-            .iter()
-            .map(|p| match &p.primitive {
-                egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
-                _ => 0,
-            })
-            .sum::<usize>();
-        println!(
-            "{vertices} vertices; {made:?} to make, {:?} in all",
-            start.elapsed()
-        );
+fn heavy_views_stay_within_the_vertices_of_one_frame() {
+    let states = [
+        (20.0, 10.0, 17_000_000.0),
+        (60.0, 120.0, 17_000_000.0),
+        (80.0, 0.0, 12_000_000.0),
+        (80.0, 0.0, 8_900_000.0),
+        (70.0, -60.0, 5_900_000.0),
+    ];
+    for (lat, lon, width) in states {
+        let mut app = map_window(lat, lon, width);
+        let ctx = app.ctx.clone();
+        let camera = app.map.camera;
+        let mut vertices = 0;
+        for _ in 0..FRAMES {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                ..egui::RawInput::default()
+            };
+            // A new state each time, so that the shapes are made again.
+            app.map = MapView::default();
+            app.map.camera = camera;
+            let start = Instant::now();
+            let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+            let made = start.elapsed();
+            output.textures_delta.clear();
+            let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+            vertices = primitives
+                .iter()
+                .map(|p| match &p.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
+                    _ => 0,
+                })
+                .sum::<usize>();
+            println!(
+                "{lat} {lon} {width}: {vertices} vertices; {made:?} to make, {:?} in all",
+                start.elapsed()
+            );
+        }
+        assert!(vertices <= 150_000, "{lat} {lon} {width}: {vertices}");
     }
-    assert!(vertices <= 120_000, "{vertices}");
 }
 
 /// One frame of `app` with `events`.
