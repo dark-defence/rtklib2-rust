@@ -1,7 +1,7 @@
 # Defects of the C code that rtklib2 fixes
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
-`release/<version>` of the repository.
+This guide describes the source on this branch. The guide of each release stays on
+the branch `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [limits and differences from RTKLIB-EX](differences.md).
