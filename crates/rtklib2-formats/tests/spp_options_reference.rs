@@ -16,7 +16,7 @@ mod common;
 
 use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, assert_pos_values, conf_entries, parse_pos_lines,
-    print_largest, read_reference_text, str1_epochs, str1_nav,
+    print_largest, read_reference_text, satellite_lists, snr_mask_row, str1_epochs, str1_nav,
 };
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::obs::ObsEpoch;
@@ -70,21 +70,10 @@ fn options_of(conf: &str) -> SppOptions {
             "stats-snrmax" => options.snr_max = number(),
             "stats-errsnr" => options.snr_error = number(),
             "pos1-snrmask_r" => mask_on = value == "on",
-            "pos1-snrmask_L1" => {
-                let row: Vec<f64> = value
-                    .split(',')
-                    .map(|level| level.parse().expect("a level"))
-                    .collect();
-                levels[0] = row.try_into().expect("9 levels");
-            }
+            "pos1-snrmask_L1" => levels[0] = snr_mask_row(&value),
             "pos1-exclsats" => {
-                for id in value.split_whitespace() {
-                    let (list, id) = match id.strip_prefix('+') {
-                        Some(id) => (&mut options.included_satellites, id),
-                        None => (&mut options.excluded_satellites, id),
-                    };
-                    list.push(id.parse().expect("a satellite id"));
-                }
+                (options.excluded_satellites, options.included_satellites) =
+                    satellite_lists(&value);
             }
             other => panic!("unknown key {other:?} in {conf}"),
         }
@@ -162,45 +151,54 @@ fn excluded_and_forced_satellites_equal_c() {
     assert_all_lines("spp_exclude_str1.pos", &solve_all(options), None);
 }
 
+/// The solutions of an [`Rtk`] engine with the options of a stored option file, no base
+/// record, `output_single` and no dynamics.
+fn rtk_single_positions(conf: &str) -> Vec<Solution> {
+    let nav = str1_nav();
+    let single = options_of(conf);
+    let mut options = RtkOptions::default();
+    options.systems = single.systems.clone();
+    options.dynamics = false;
+    options.output_single = true;
+    options.error_ratio[0] = single.error_ratio;
+    options.phase_error = single.phase_error;
+    options.phase_error_elevation = single.phase_error_elevation;
+    options.snr_max = single.snr_max;
+    options.snr_error = single.snr_error;
+    options.snr_mask_rover = single.snr_mask.is_some();
+    options.snr_mask = single.snr_mask.unwrap_or_default();
+    options.excluded_satellites = single.excluded_satellites;
+    options.included_satellites = single.included_satellites;
+    let mut rtk = Rtk::new(options).expect("valid options");
+    // Any position: there is no base record.
+    let base_position = EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]);
+    str1_epochs()
+        .iter()
+        .enumerate()
+        .map(|(index, rover)| {
+            let base = ObsEpoch {
+                time: rover.time,
+                satellites: Vec::new(),
+                code_selection: None,
+            };
+            let solution = rtk
+                .solve(rover, &base, &base_position, &nav)
+                .unwrap_or_else(|error| panic!("{conf}: epoch {index}: {error:?}"));
+            assert_eq!(solution.status, SolutionStatus::Single, "epoch {index}");
+            solution
+        })
+        .collect()
+}
+
 /// The single point position of the RTK engine takes the error model of its options. With
 /// no base record and `output_single` every epoch is the single point solution, and
 /// without dynamics the engine does not smooth it, so the lines of the runs with `-p 0`
 /// hold.
 #[test]
 fn rtk_gives_the_error_model_to_its_single_position() {
-    let nav = str1_nav();
     for (conf, pos) in WEIGHT_RUNS {
-        let single = options_of(conf);
-        let mut options = RtkOptions::default();
-        options.systems = single.systems.clone();
-        options.dynamics = false;
-        options.output_single = true;
-        options.error_ratio[0] = single.error_ratio;
-        options.phase_error = single.phase_error;
-        options.phase_error_elevation = single.phase_error_elevation;
-        options.snr_max = single.snr_max;
-        options.snr_error = single.snr_error;
-        let mut rtk = Rtk::new(options).expect("valid options");
-        // Any position: there is no base record.
-        let base_position = EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]);
-        let solutions: Vec<Solution> = str1_epochs()
-            .iter()
-            .enumerate()
-            .map(|(index, rover)| {
-                let base = ObsEpoch {
-                    time: rover.time,
-                    satellites: Vec::new(),
-                    code_selection: None,
-                };
-                let solution = rtk
-                    .solve(rover, &base, &base_position, &nav)
-                    .unwrap_or_else(|error| panic!("{conf}: epoch {index}: {error:?}"));
-                assert_eq!(solution.status, SolutionStatus::Single, "epoch {index}");
-                solution
-            })
-            .collect();
         // The base record has the time of the rover record, so the age is 0.
-        assert_all_lines(pos, &solutions, Some(0.0));
+        assert_all_lines(pos, &rtk_single_positions(conf), Some(0.0));
     }
 }
 
@@ -222,5 +220,15 @@ fn option_runs_change_every_line() {
         assert_eq!(changed.len(), EPOCHS, "{pos}");
         let differing = default.iter().zip(&changed).filter(|(a, b)| a != b).count();
         assert_eq!(differing, EPOCHS, "{pos}");
+    }
+}
+
+/// The single point position of the RTK engine takes the mask of the rover and the
+/// satellite lists of its options. With no base record and `output_single` every epoch is
+/// the single point solution, so the lines of the runs with `-p 0` hold.
+#[test]
+fn rtk_gives_mask_and_satellites_to_its_single_position() {
+    for (conf, pos) in SELECTION_RUNS {
+        assert_all_lines(pos, &rtk_single_positions(conf), Some(0.0));
     }
 }

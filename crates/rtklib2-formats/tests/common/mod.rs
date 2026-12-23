@@ -1994,6 +1994,51 @@ pub fn conf_value<'a>(entries: &'a [(String, String)], key: &str) -> &'a str {
         .1
 }
 
+/// The option keys of the SNR mask levels, by frequency index.
+pub const SNR_MASK_KEYS: [&str; 4] = [
+    "pos1-snrmask_L1",
+    "pos1-snrmask_L2",
+    "pos1-snrmask_L5",
+    "pos1-snrmask_L6",
+];
+
+/// The 9 levels (dB-Hz) of a value of one of [`SNR_MASK_KEYS`]: a list with commas.
+pub fn snr_mask_row(value: &str) -> [f64; 9] {
+    let row: Vec<f64> = value
+        .split(',')
+        .map(|level| level.trim().parse().expect("a level"))
+        .collect();
+    row.try_into().expect("9 levels")
+}
+
+/// The excluded and the included satellites of a value of the key `pos1-exclsats`: ids with
+/// blanks between them, `+` before an included one.
+pub fn satellite_lists(
+    value: &str,
+) -> (
+    Vec<rtklib2_core::sat::Satellite>,
+    Vec<rtklib2_core::sat::Satellite>,
+) {
+    let (mut excluded, mut included) = (Vec::new(), Vec::new());
+    for id in value.split_whitespace() {
+        let (list, id) = match id.strip_prefix('+') {
+            Some(id) => (&mut included, id),
+            None => (&mut excluded, id),
+        };
+        list.push(id.parse().expect("a satellite id"));
+    }
+    (excluded, included)
+}
+
+/// The names of the runs of `testdata/reference/commands.txt`, section 37, that change one
+/// option of the run `multi_static`. They have the files `rtk_<run>.conf` and `.pos` only.
+pub const RTK_OPTION_RUNS: [&str; 4] = [
+    "multi_snr",
+    "multi_mask_rover",
+    "multi_mask_base",
+    "multi_exclude",
+];
+
 /// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
 /// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last
 /// place 1.71e-4. With the exact C inverse, macOS ARM64, local stable: debug build 1.833e-4
