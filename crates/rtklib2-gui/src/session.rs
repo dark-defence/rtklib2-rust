@@ -1075,6 +1075,20 @@ pub(crate) struct SessionHandle {
 }
 
 impl SessionHandle {
+    /// A handle with no I/O thread and no port, for tests: the receiver gives the
+    /// commands that the program sends.
+    #[cfg(test)]
+    pub(crate) fn without_thread() -> (SessionHandle, Receiver<Command>) {
+        let (commands, command_receiver) = mpsc::channel();
+        let (_, events) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
+        let handle = SessionHandle {
+            commands,
+            events,
+            thread: None,
+        };
+        (handle, command_receiver)
+    }
+
     /// Starts the I/O thread. The thread opens the port at `path`, so the caller does
     /// not wait for the port. The `startup` requests go out first, in order.
     /// `repaint` wakes the user interface.

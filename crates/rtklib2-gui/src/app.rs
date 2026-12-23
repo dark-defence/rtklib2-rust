@@ -1064,12 +1064,15 @@ mod tests {
     }
 
     // A new run has its own differences, counts and track of rtklib2: after a change of
-    // the weight, and after the switch off and on. The receiver track, the status text
-    // and the requests stay as they were.
+    // the weight, and after the switch off and on. The receiver track and the status
+    // text stay. With a session open a change of the weight sends the command of the
+    // change and no request to the receiver.
     #[test]
     fn a_new_run_starts_the_values_of_rtklib2_again() {
         let mut app = App::new(egui::Context::default());
         app.model = connected_model(Vec::new());
+        let (session, commands) = SessionHandle::without_thread();
+        app.session = Some(session);
         assert!(app.spp_switch.set(true, false).is_empty());
         let filled = |app: &mut App| {
             let run = app.model.spp.run().expect("a run");
@@ -1085,10 +1088,15 @@ mod tests {
         app.do_spp_steps(steps);
         filled(&mut app);
         let status = app.model.status.clone();
+        // The commands of the start.
+        assert!(commands.try_iter().count() > 0);
         let weighted = !app.spp_switch.is_weighted();
         let steps = app.spp_switch.set_weight(weighted, true);
         app.do_spp_steps(steps);
-        assert_eq!(app.model.spp.run().map(SppRun::is_weighted), Some(weighted));
+        let run = app.model.spp.run().expect("a run");
+        assert_eq!(run.is_weighted(), weighted);
+        let sent: Vec<Command> = commands.try_iter().collect();
+        assert_eq!(sent, [Command::ChangeSpp(run)]);
         let empty = |app: &App| {
             assert_eq!(app.model.history.differences(Instant::now()).count(), 0);
             assert_eq!(app.model.spp.counts(), Default::default());
