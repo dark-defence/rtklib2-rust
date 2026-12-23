@@ -167,17 +167,21 @@ impl SolutionCopy {
     }
 }
 
-/// A copy of the epoch for the engine: the records of the systems of `systems` only, sorted
-/// by satellite, one record for each satellite. RTKLIB-EX drops the records of other systems
-/// and sorts by time, receiver and satellite, and drops a record that equals the one before
-/// in these three. Its sort does not keep the order of equal records, so it keeps one of
+/// A copy of the epoch for the engine: the records of the systems of `systems` only, without
+/// the `excluded` satellites, sorted by satellite, one record for each satellite. RTKLIB-EX
+/// drops these records too
+///, and
+/// sorts by time, receiver and satellite, and drops a record that equals the one before in
+/// these three. Its sort does not keep the order of equal records, so it keeps one of
 /// two records of a satellite without a fixed rule; the port keeps the first (known
 /// difference K19 of the module documentation of `rtklib2_formats::rinex::read_obs`).
-fn prepare(epoch: &ObsEpoch, systems: &[System]) -> ObsEpoch {
+fn prepare(epoch: &ObsEpoch, systems: &[System], excluded: &[Satellite]) -> ObsEpoch {
     let mut satellites: Vec<SatObs> = epoch
         .satellites
         .iter()
-        .filter(|sat| systems.contains(&sat.satellite.system()))
+        .filter(|sat| {
+            systems.contains(&sat.satellite.system()) && !excluded.contains(&sat.satellite)
+        })
         .cloned()
         .collect();
     satellites.sort_by_key(|sat| sat.satellite);
@@ -250,11 +254,12 @@ pub(super) fn solve(
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
     // an epoch without records is skipped (known difference D15)
-    let rover = prepare(rover, &rtk.options.systems);
+    let excluded = &rtk.options.excluded_satellites;
+    let rover = prepare(rover, &rtk.options.systems, excluded);
     if rover.satellites.is_empty() {
         return Err(Error::NoObservations);
     }
-    let base = prepare(base, &rtk.options.systems);
+    let base = prepare(base, &rtk.options.systems, excluded);
     let mut obs = records(&rover, Receiver::Rover);
     let rover_count = obs.len();
     obs.extend(records(&base, Receiver::Base));
@@ -834,7 +839,7 @@ mod tests {
                 record(sat(System::Gps, 3), 4.0),
             ],
         );
-        let prepared = prepare(&epoch, &[System::Gps]);
+        let prepared = prepare(&epoch, &[System::Gps], &[]);
         let kept: Vec<(Satellite, Option<f64>)> = prepared
             .satellites
             .iter()
@@ -848,6 +853,29 @@ mod tests {
             ]
         );
         assert_eq!(prepared.time, epoch.time);
+    }
+
+    /// An excluded satellite leaves both epochs before the test for values that are not
+    /// finite, so a NaN in its record does not refuse the epoch. Without the exclusion the
+    /// same epochs are refused.
+    #[test]
+    fn an_excluded_satellite_with_a_nan_value_does_not_refuse_the_epoch() {
+        let bad = sat(System::Gps, 3);
+        let good = record(sat(System::Gps, 5), 2.0e7);
+        let with_nan = epoch(start(), alloc::vec![record(bad, f64::NAN), good.clone()]);
+        let clean = epoch(start(), alloc::vec![good]);
+        let base_position = EcefPosition::from_raw(BASE);
+        for (rover, base) in [(&with_nan, &clean), (&clean, &with_nan)] {
+            let mut rtk = Rtk::new(gps_only()).unwrap();
+            let result = rtk.solve(rover, base, &base_position, &empty_nav());
+            assert_eq!(result, Err(Error::NotFinite));
+            let mut options = gps_only();
+            options.excluded_satellites = alloc::vec![bad];
+            let mut rtk = Rtk::new(options).unwrap();
+            let result = rtk.solve(rover, base, &base_position, &empty_nav());
+            assert_ne!(result, Err(Error::NotFinite));
+            assert!(!rtk.events().contains(&RtkEvent::NotFinite));
+        }
     }
 
     /// An epoch without a record of the systems is skipped. The rover epoch

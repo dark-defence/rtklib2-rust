@@ -172,18 +172,18 @@
 //! in the double difference: the float position is the same except in the last bits, but the
 //! bias values and the events can differ.
 //!
-//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase,
-//! Doppler or SNR of a record of the systems, a record time or a base position that is not
-//! finite gives [`Error::NotFinite`] before any step. A call that ends with a value that is not
-//! finite in the states, their covariance, the satellite tracks, the solution or the time
-//! since the last epoch gives [`Error::NotFinite`] in place of its result, and the engine
-//! goes back to the state of before the call. C tests no value: a NaN phase gives a NaN bias
-//! in the bias update, whose offset adds it to every phase bias of the frequency, the
-//! filter and the copy of the states store NaN states, C prints a solution line with NaN
-//! values, and the single point solution of the next epoch starts from that position and
-//! fails. On data where every value is finite this guard adds no difference. The other known
-//! differences below still apply. A refused value can also be one that C does not keep. For
-//! example, the velocity solution of C gives no velocity for a nonfinite Doppler, and the
+//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase, Doppler
+//! or SNR of a record of the systems (not of an excluded satellite), a record time or a base
+//! position that is not finite gives [`Error::NotFinite`] before any step. A call that ends
+//! with a value that is not finite in the states, their covariance, the satellite tracks, the
+//! solution or the time since the last epoch gives [`Error::NotFinite`] in place of its
+//! result, and the engine goes back to the state of before the call. C tests no value: a NaN
+//! phase gives a NaN bias in the bias update, whose offset adds it to every phase bias of the
+//! frequency, the filter and the copy of the states store NaN states, C prints a solution line
+//! with NaN values, and the single point solution of the next epoch starts from that position
+//! and fails. On data where every value is finite this guard adds no difference. The other
+//! known differences below still apply. A refused value can also be one that C does not keep.
+//! For example, the velocity solution of C gives no velocity for a nonfinite Doppler, and the
 //! Doppler slip test skips a NaN Doppler. C can then write its usual solution line.
 //!
 //! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
@@ -284,7 +284,7 @@ use crate::error::Error;
 use crate::obs::ObsEpoch;
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
-use crate::spp::{Solution, Spp, SppOptions};
+use crate::spp::{SnrMask, Solution, Spp, SppOptions};
 use alloc::vec::Vec;
 use core::array;
 use residuals::nonzero;
@@ -364,12 +364,12 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
 ///
 /// # Known differences from C
 ///
-/// A rover epoch without a record of the systems gives [`Error::NoObservations`] and changes
-/// no state of the engine (known difference D15): the satellites and the states stay; the
-/// events, the double differences and the baseline rows of the call are empty. C skips such an
-/// epoch. Of two records of one satellite in an epoch, RTKLIB-EX keeps one without a fixed rule;
-/// the engine keeps the first (known difference K19 of the module documentation of
-/// `rtklib2_formats::rinex::read_obs`).
+/// A rover epoch without a record of the systems (excluded satellites do not count) gives
+/// [`Error::NoObservations`] and changes no state of the engine (known difference D15): the
+/// satellites and the states stay; the events, the double differences and the baseline rows of
+/// the call are empty. C skips such an epoch. Of two records of one satellite in an epoch,
+/// RTKLIB-EX keeps one without a fixed rule; the engine keeps the first (known difference K19
+/// of the module documentation of `rtklib2_formats::rinex::read_obs`).
 #[derive(Clone, Debug)]
 pub struct Rtk {
     options: RtkOptions,
@@ -415,9 +415,10 @@ impl Rtk {
             error_ratio: options.error_ratio[0],
             snr_max: options.snr_max,
             snr_error: options.snr_error,
-            snr_mask: None,
-            excluded_satellites: Vec::new(),
-            included_satellites: Vec::new(),
+            // the single point position has the mask of the rover
+            snr_mask: options.snr_mask_rover.then(|| options.snr_mask.clone()),
+            excluded_satellites: options.excluded_satellites.clone(),
+            included_satellites: options.included_satellites.clone(),
         });
         Ok(Rtk {
             options,
@@ -441,8 +442,8 @@ impl Rtk {
     /// them); the engine does not pair. With [`RtkOptions::interpolate_base`] `rnx2rtkp`
     /// pairs the rover epoch with the first base epoch whose time is later than the rover
     /// time minus 0.025 s; the age of the solution is then the value of the interpolation
-    /// (see there). Records of systems that are not in [`RtkOptions::systems`] are dropped
-    /// first, as `rnx2rtkp` does.
+    /// (see there). Records of systems that are not in [`RtkOptions::systems`] and of
+    /// [`RtkOptions::excluded_satellites`] are dropped first, as `rnx2rtkp` does.
     ///
     /// Returns `Ok` with [`SolutionStatus::Float`], or [`SolutionStatus::Dgps`] when fewer
     /// than 4 satellites have a valid phase. The [always-on differences] can change success
@@ -487,10 +488,12 @@ impl Rtk {
     /// base epoch before or after the rover can fail), [`Error::NoCommonSatellites`],
     /// [`Error::RoverPositionUnknown`], [`Error::TooFewDoubleDifferences`] and
     /// [`Error::SingularMatrix`] (the measurement update failed). A rover epoch without a
-    /// record of the systems gives [`Error::NoObservations`] and changes no state of the
+    /// record of the systems (excluded satellites do not count) gives
+    /// [`Error::NoObservations`] and changes no state of the
     /// engine: the satellites and the states stay, and the events, the double differences and
     /// the baseline rows of the call are empty (known difference D15 of this engine). A value
-    /// that is not finite (NaN or infinity) in a record of the systems (pseudorange, phase,
+    /// that is not finite (NaN or infinity) in a record of the systems (not of an excluded
+    /// satellite; pseudorange, phase,
     /// Doppler, SNR, time) or in `base_position` gives [`Error::NotFinite`] before any step. A
     /// call that would end with a value that is not finite in the states, the satellite
     /// tracks, the solution or the time since the last epoch gives [`Error::NotFinite`] in
@@ -872,6 +875,41 @@ pub struct RtkOptions {
     /// Factor of the SNR error term (m). RTKLIB-EX option `stats-errsnr`, default 0. The
     /// single point position of the rover uses it too ([`SppOptions::snr_error`]).
     pub snr_error: f64,
+    /// SNR mask, one table for the rover and the base: the levels (dB-Hz) of
+    /// RTKLIB-EX options `pos1-snrmask_L1` to `pos1-snrmask_L6`. Default: all 0, which
+    /// rejects nothing. It acts for a receiver whose switch is on
+    /// ([`RtkOptions::snr_mask_rover`], [`RtkOptions::snr_mask_base`]).
+    ///
+    /// A frequency of a record whose signal strength is below the level of its elevation
+    /// gives no phase and no code residual; the other frequencies stay. A record without
+    /// a signal strength counts as 0 dB-Hz. With the ionosphere-free combination a
+    /// masked first or second slot of the combination removes the record. The single
+    /// point position of the rover uses the levels of the first frequency
+    /// ([`SppOptions::snr_mask`]).
+    pub snr_mask: SnrMask,
+    /// Apply [`RtkOptions::snr_mask`] to the rover.
+    /// RTKLIB-EX option `pos1-snrmask_r`, default off.
+    pub snr_mask_rover: bool,
+    /// Apply [`RtkOptions::snr_mask`] to the base.
+    /// RTKLIB-EX option `pos1-snrmask_b`, default off.
+    pub snr_mask_base: bool,
+    /// Satellites that are not used, for the rover and the base, RTKLIB-EX option
+    /// `pos1-exclsats` (ids without `+`). Default: empty.
+    ///
+    /// Their records leave both epochs before every other test, so a bad value in them
+    /// cannot refuse the epoch. A satellite that is also in
+    /// [`RtkOptions::included_satellites`] is excluded. The single point position of the
+    /// rover uses the list too ([`SppOptions::excluded_satellites`]).
+    pub excluded_satellites: Vec<Satellite>,
+    /// Satellites that are used also when their health or the variance of their
+    /// ephemeris would exclude them, RTKLIB-EX option `pos1-exclsats` (ids with `+`).
+    /// Default: empty.
+    ///
+    /// Only these two tests are skipped. The elevation mask, the SNR mask and a missing
+    /// ephemeris still remove the satellite, and a satellite of a system that is not in
+    /// [`RtkOptions::systems`] is not used. The single point position of the rover uses
+    /// the list too ([`SppOptions::included_satellites`]).
+    pub included_satellites: Vec<Satellite>,
     /// Stability of the satellite clock (s/s).
     /// RTKLIB-EX option `stats-clkstab`, default 5e-12.
     pub clock_stability: f64,
@@ -918,7 +956,8 @@ pub struct RtkOptions {
 
 impl Default for RtkOptions {
     /// The RTKLIB-EX defaults. The systems, the elevation mask, `raim`, the error ratio,
-    /// the phase error terms and the SNR values come from [`SppOptions::default`].
+    /// the phase error terms, the SNR values and the satellite lists come from
+    /// [`SppOptions::default`].
     fn default() -> RtkOptions {
         let spp = SppOptions::default();
         RtkOptions {
@@ -947,6 +986,11 @@ impl Default for RtkOptions {
             phase_error_baseline: DEFAULT_PHASE_ERROR_BASELINE,
             snr_max: spp.snr_max,
             snr_error: spp.snr_error,
+            snr_mask: SnrMask::default(),
+            snr_mask_rover: false,
+            snr_mask_base: false,
+            excluded_satellites: spp.excluded_satellites,
+            included_satellites: spp.included_satellites,
             clock_stability: DEFAULT_CLOCK_STABILITY,
             bias_std: DEFAULT_BIAS_STD,
             ionosphere_std: DEFAULT_IONOSPHERE_STD,

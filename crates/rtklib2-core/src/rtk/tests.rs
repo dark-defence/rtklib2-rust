@@ -1,4 +1,5 @@
 use super::*;
+use crate::spp::SnrMask;
 use core::f64::consts::PI;
 
 /// Every default is the RTKLIB-EX default. Source: RTKLIB-EX source, read.
@@ -39,6 +40,11 @@ fn default_options_equal_the_c_defaults() {
     assert_eq!(o.phase_error_baseline, 0.0);
     assert_eq!(o.snr_max, 52.0);
     assert_eq!(o.snr_error, 0.0);
+    assert_eq!(o.snr_mask, SnrMask::default());
+    assert!(!o.snr_mask_rover);
+    assert!(!o.snr_mask_base);
+    assert_eq!(o.excluded_satellites, []);
+    assert_eq!(o.included_satellites, []);
     assert_eq!(o.clock_stability, 5e-12);
     assert_eq!(o.bias_std, 30.0);
     assert_eq!(o.ionosphere_std, 0.03);
