@@ -40,6 +40,7 @@ crates/rtklib2-core/src/spp/snr.rs	none	new
 crates/rtklib2-core/src/spp/solution.rs	none	new
 crates/rtklib2-core/src/spp/velocity.rs	none	new
 crates/rtklib2-core/src/time.rs	99	measured
+crates/rtklib2-formats/src/angle.rs	none	new
 crates/rtklib2-formats/src/convert/halfc.rs	98	measured
 crates/rtklib2-formats/src/convert/input.rs	93	measured
 crates/rtklib2-formats/src/convert/mod.rs	none	no lines
@@ -63,6 +64,8 @@ crates/rtklib2-formats/src/navmsg/sbas.rs	99	measured
 crates/rtklib2-formats/src/nmea.rs	97	measured
 crates/rtklib2-formats/src/ntrip.rs	98	measured
 crates/rtklib2-formats/src/pos.rs	97	measured
+crates/rtklib2-formats/src/pos/columns.rs	none	new
+crates/rtklib2-formats/src/pos/options.rs	none	new
 crates/rtklib2-formats/src/pos/read.rs	none	new
 crates/rtklib2-formats/src/raw.rs	99	measured
 crates/rtklib2-formats/src/rinex/header_text.rs	97	measured
