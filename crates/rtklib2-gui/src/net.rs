@@ -219,7 +219,8 @@ pub(crate) mod test_server {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
-    use std::time::Duration;
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
 
     use eframe::egui::Color32;
     use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
@@ -228,6 +229,7 @@ mod tests {
     use super::{Answer, TILE_SIDE, USER_AGENT, build_client, client, fetch};
 
     const JPEG: &str = "Content-Type: image/jpeg";
+    const PNG: &str = "Content-Type: image/png";
     /// Total time of a request of the test client.
     const TEST_TIME_LIMIT: Duration = Duration::from_millis(300);
     /// Red, green, blue and grey, one for each quarter of a picture.
@@ -246,6 +248,10 @@ mod tests {
         let mut bytes = Cursor::new(Vec::new());
         image.into().write_to(&mut bytes, format).expect("encode");
         bytes.into_inner()
+    }
+
+    fn plain_png(side: u32) -> Vec<u8> {
+        bytes_of(RgbImage::new(side, side), ImageFormat::Png)
     }
 
     fn picture_of(answer: Answer) -> eframe::egui::ColorImage {
@@ -345,6 +351,52 @@ mod tests {
         ] {
             assert_eq!(ask(reply), Answer::Busy(None));
         }
+    }
+
+    #[test]
+    fn a_page_in_place_of_a_picture_is_a_refusal() {
+        // The body is shorter than announced: reading it would give no answer.
+        let page = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 99\r\n\r\n<html>";
+        assert_eq!(ask(Reply::Bytes(page.into())), Answer::Refused);
+        assert_eq!(ask(answer("200 OK", &[], b"")), Answer::Refused);
+    }
+
+    #[test]
+    fn an_unusable_picture_is_bad() {
+        // A good picture with 3 MiB behind it: only the limit refuses it.
+        let mut long = plain_png(TILE_SIDE);
+        long.resize(3 * 1024 * 1024, 0);
+        let gif = b"GIF89a\x00\x01\x00\x01\x00\x00\x00;";
+        for (kind, body) in [
+            (PNG, long),
+            (PNG, plain_png(TILE_SIDE / 2)),
+            (PNG, plain_png(TILE_SIDE * 2)),
+            (JPEG, b"no picture at all".to_vec()),
+            (PNG, gif.to_vec()),
+        ] {
+            assert_eq!(ask(answer("200 OK", &[kind], &body)), Answer::Bad);
+        }
+    }
+
+    #[test]
+    fn a_broken_or_absent_answer_is_no_answer() {
+        let body = plain_png(TILE_SIDE);
+        let Reply::Bytes(mut cut) = answer("200 OK", &[PNG], &body) else {
+            unreachable!("answer gives bytes");
+        };
+        cut.truncate(cut.len() - body.len() / 2);
+        assert_eq!(ask(Reply::Bytes(cut)), Answer::NoAnswer);
+        assert_eq!(ask(Reply::Bytes(Vec::new())), Answer::NoAnswer);
+
+        let free = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = free.local_addr().expect("address").port();
+        drop(free);
+        let nobody = format!("http://127.0.0.1:{port}/tile");
+        assert_eq!(fetch(&test_client(), &nobody), Answer::NoAnswer);
+
+        let start = Instant::now();
+        assert_eq!(ask(Reply::Silence), Answer::NoAnswer);
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
