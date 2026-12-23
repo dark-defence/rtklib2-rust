@@ -9416,7 +9416,7 @@ Reproduce derivatives, C pairs and field census
         verify()
     # conversion replay end
 
-37. Runs of the single point solution with the weight options
+37. Runs of the single point solution with the weight and selection options
 
 Runs spp_snr_str1 and spp_errors_str1
   Date of the runs: 2026-12-23. Platform: as section 3. Program: reference/bin/rnx2rtkp,
@@ -9457,3 +9457,28 @@ Runs spp_snr_str1 and spp_errors_str1
   multiplies the sum by stats-eratio1^2, and then by the square of the system factor.
   SNR is obs->SNR[0], a float (src/rtklib.h line 597); no value is 0. rtkpos gives its
   options to pntpos, so the single position of an RTK run uses the same values.
+
+Run spp_mask_str1
+  Date of the run: 2026-12-23. Platform, program, working folder, inputs, <bin>, <out>
+  and line ends: as for spp_snr_str1 above. The mask acts on the rover receiver (the
+  switch pos1-snrmask_r) and frequency L1; the nine levels are those of the elevations
+  5, 15, to 85 degrees.
+
+  Option file (LF):
+    printf 'out-timeform       =tow\npos1-snrmask_r     =on\npos1-snrmask_L1    =30,34,38,41,43,44,45,46,47\n' > testdata/reference/spp_mask.conf
+
+  testdata/reference/spp_mask.conf: 94 bytes, SHA-256
+  dbd3cf64b9883e89a8d228ccaa2b2704177ef6df824e1fea938ca8c80f66b377.
+
+  Command, with <obs> and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/spp_mask.conf -p 0 -sys G,R,E,J,C -o <out>/spp_mask_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_mask_str1.pos, 16608 bytes, SHA-256
+              cab2ca19e45b3d601c6c1a1d82ab0cf0e4a6844bc1f74d5d72b9226c89143ea3.
+              It has one solution line for each of the 120 epochs, all with Q 5. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the mask: testsnr, src/rtkcmn.c lines 567 to 582, rejects a signal
+  strength below the level of its elevation. snrmask, src/pntpos.c lines 96 to 108,
+  uses it for the rover and frequency 0; rescode, lines 277 to 360, calls it after the
+  elevation mask and only from the second iteration on.
