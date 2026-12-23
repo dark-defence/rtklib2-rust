@@ -799,6 +799,9 @@ fn tile_picture(source: &Source, tile: TileId) -> Answer {
     Answer::Picture(egui::ColorImage::new([TILE_SIDE, TILE_SIDE], pixels))
 }
 
+/// The coast at Lisbon, degrees.
+const COAST: (f64, f64) = (38.72, -9.14);
+
 /// What the service of the test does in a picture of the ground map.
 #[derive(Clone, Copy)]
 enum Service {
@@ -806,6 +809,13 @@ enum Service {
     /// Answers only so many requests.
     Some(u32),
     Silent,
+    /// Answers all for the first half of the frames; then the view goes to a width of
+    /// so many metres and nothing more is answered.
+    Jump(f64),
+    /// As `Jump`, but the requests after the change get no answer.
+    FailsAt(f64),
+    /// Has no names finer than this level.
+    NamesTo(u8),
 }
 
 /// Where a screen reader finds the widget `label` in a window of `size` points.
@@ -904,6 +914,38 @@ fn picture_ground_maps() {
             Service::All,
             wide,
         ),
+        (
+            "jump",
+            Base::Satellite,
+            false,
+            17_000_000.0,
+            Service::Jump(5.0),
+            wide,
+        ),
+        (
+            "fails-200-km",
+            Base::Satellite,
+            false,
+            17_000_000.0,
+            Service::FailsAt(200_000.0),
+            wide,
+        ),
+        (
+            "names-sharp",
+            Base::Satellite,
+            false,
+            100.0,
+            Service::All,
+            wide,
+        ),
+        (
+            "names-end",
+            Base::Satellite,
+            false,
+            100.0,
+            Service::NamesTo(17),
+            wide,
+        ),
     ];
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         let theme_name = if theme == egui::Theme::Dark {
@@ -926,14 +968,34 @@ fn picture_ground_maps() {
                     if frame + 2 == GROUND_FRAMES && !matches!(service, Service::All) {
                         std::thread::sleep(Duration::from_millis(1_100));
                     }
+                    let later = frame >= GROUND_FRAMES / 2;
+                    if let Service::Jump(to) | Service::FailsAt(to) = service
+                        && frame == GROUND_FRAMES / 2
+                        && let Some(camera) = &mut app.map.camera
+                    {
+                        camera.width_m = to;
+                        // A coast, so that the built-in land is told from its sea.
+                        if matches!(service, Service::FailsAt(_)) {
+                            camera.lat = COAST.0.to_radians();
+                            camera.lon = COAST.1.to_radians();
+                        }
+                    }
                     loop {
-                        if matches!(service, Service::Some(most) if served >= most) {
+                        if matches!(service, Service::Some(most) if served >= most)
+                            || matches!(service, Service::Jump(_) if later)
+                        {
                             break;
                         }
                         let answer =
                             app.pictures
                                 .serve(Instant::now(), |source, tile| match service {
                                     Service::Silent => Answer::NoAnswer,
+                                    Service::FailsAt(_) if later => Answer::NoAnswer,
+                                    Service::NamesTo(last)
+                                        if source.name == "Names and borders" && tile.z > last =>
+                                    {
+                                        Answer::Missing
+                                    }
                                     _ => tile_picture(source, tile),
                                 });
                         if answer.is_none() {
