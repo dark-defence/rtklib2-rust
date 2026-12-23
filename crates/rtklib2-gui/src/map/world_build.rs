@@ -35,6 +35,31 @@ const NORTH_SNAP: i64 = 20;
 /// The cities up to this scale rank go into the map.
 const CITY_RANK_MAX: u8 = 2;
 
+/// The variable that names the folder of the source files.
+const SOURCES_VARIABLE: &str = "RTKLIB2_WORLD_SOURCES";
+
+/// The source files of Natural Earth v5.1.2, each with its length and its check sum
+/// (see [`checksum`]).
+const SOURCE_FILES: [(&str, usize, u64); 5] = [
+    ("ne_50m_land.shp", 1_050_332, 0xf911_5498_e56e_419e),
+    ("ne_50m_lakes.shp", 339_832, 0x5e82_1a89_b0d6_3fea),
+    (
+        "ne_50m_rivers_lake_centerlines.shp",
+        440_568,
+        0x3589_bfaa_36c5_69b6,
+    ),
+    (
+        "ne_50m_populated_places_simple.shp",
+        35_128,
+        0xc689_d6d4_e2bc_d645,
+    ),
+    (
+        "ne_50m_populated_places_simple.dbf",
+        1_900_044,
+        0x6f81_9af7_5fe8_ffb8,
+    ),
+];
+
 /// Bytes of the file header of a shapefile.
 const SHP_HEADER_BYTES: usize = 100;
 
@@ -740,7 +765,48 @@ pub(super) fn build(sources: &Sources) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+
+    /// Reads the five source files from `folder` and checks each.
+    fn read_sources(folder: &Path) -> Sources {
+        let mut files = SOURCE_FILES.iter().map(|&(name, length, sum)| {
+            let path = folder.join(name);
+            let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(bytes.len(), length, "{name}: another length");
+            assert_eq!(checksum(&bytes), sum, "{name}: another content");
+            bytes
+        });
+        let mut next = || files.next().expect("five files");
+        Sources {
+            land: next(),
+            lakes: next(),
+            rivers: next(),
+            cities: next(),
+            city_table: next(),
+        }
+    }
+
+    // Writes the map into the folder of the sources, never into the repository, and then
+    // compares it with the file that the program holds.
+    #[test]
+    #[ignore = "makes the built-in world map"]
+    fn world_map_from_its_sources() {
+        let folder = std::env::var_os(SOURCES_VARIABLE).expect("RTKLIB2_WORLD_SOURCES");
+        let folder = Path::new(&folder);
+        let map = build(&read_sources(folder)).expect("a world map");
+        let made = folder.join("world.bin");
+        std::fs::write(&made, &map).expect("write the map");
+        let asset = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/world.bin");
+        let held = std::fs::read(&asset).unwrap_or_default();
+        assert!(
+            held == map,
+            "the map differs from {}: copy {} there when the change is wanted",
+            asset.display(),
+            made.display()
+        );
+    }
 
     /// A shapefile of the records `contents`.
     fn shp(contents: &[Vec<u8>]) -> Vec<u8> {
