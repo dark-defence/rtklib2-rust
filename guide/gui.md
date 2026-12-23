@@ -105,9 +105,10 @@ The views are **Map**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
 
 ## Map
 
-The view **Map** shows the Earth as a globe. Drag to turn it. Use the wheel or a pinch to
-zoom at the pointer, or the buttons **+** and **-**. **Whole Earth** zooms out until the
-whole globe is visible. The view goes from the whole Earth to a width of half a metre.
+The view **Map** shows the Earth as a globe. Drag to turn it. North is always up, so a drag
+stops at the poles. Use the wheel or a pinch to zoom at the pointer, or the buttons **+**
+and **-**. **Whole Earth** zooms out until the whole globe is visible. The view goes from
+the whole Earth to a width of half a metre.
 
 The map is part of the program and needs no internet. It shows land, lakes, rivers and
 large cities, and no country borders. Below a width of about 100 km a grid in metres takes
