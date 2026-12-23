@@ -723,8 +723,9 @@ fn city_rank(width_m: f64) -> Option<u8> {
     }
 }
 
-/// The city names: the lowest rank first, then in the order of the file. A name whose
-/// box touches one drawn before is left out.
+/// The city names: the lowest rank first, then in the order of the file. A name is drawn
+/// whole or not at all: the box of its dot and name lies inside the view, the right
+/// middle of the box lies on the globe, and the box touches no box drawn before.
 fn cities(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
     let alpha = world_alpha(projection.width_m());
     let (Some(rank_max), Ok(world)) = (city_rank(projection.width_m()), world::built_in()) else {
@@ -741,10 +742,7 @@ fn cities(painter: &egui::Painter, projection: &Projection, colour: egui::Color3
             if projection.horizon(city.place) <= 0.0 {
                 continue;
             }
-            let Some(pos) = projection
-                .to_screen(city.place)
-                .filter(|&p| rect.contains(p))
-            else {
+            let Some(pos) = projection.to_screen(city.place) else {
                 continue;
             };
             let font = egui::FontId::proportional(TEXT_SIZE);
@@ -752,7 +750,10 @@ fn cities(painter: &egui::Painter, projection: &Projection, colour: egui::Color3
             let at = pos + egui::vec2(CITY_TEXT_GAP, -name.size().y / 2.0);
             let dot = egui::Rect::from_center_size(pos, egui::Vec2::splat(2.0 * CITY_DOT_RADIUS));
             let area = egui::Rect::from_min_size(at, name.size()).union(dot);
-            if boxes.iter().any(|other| other.intersects(area)) {
+            if !rect.contains_rect(area)
+                || projection.ground_at(area.right_center()).is_none()
+                || boxes.iter().any(|other| other.intersects(area))
+            {
                 continue;
             }
             boxes.push(area);

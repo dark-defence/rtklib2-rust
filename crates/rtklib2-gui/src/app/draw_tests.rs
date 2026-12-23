@@ -1251,6 +1251,40 @@ fn heavy_views_stay_within_the_vertices_of_one_frame() {
     }
 }
 
+// A name that would be cut by the edge of the view or reach into space is left out, and
+// so is a city on the far side.
+#[test]
+fn a_city_name_is_drawn_whole_or_not_at_all() {
+    type State = (
+        f64,
+        f64,
+        f64,
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    let states: [State; 2] = [
+        (
+            20.0,
+            10.0,
+            17_000_000.0,
+            &["Cairo", "New York"],
+            &["Kolkata", "Mumbai", "Sydney", "Tokyo", "Los Angeles"],
+        ),
+        (38.7, -9.1, 2_000_000.0, &["Lisbon"], &["Barcelona"]),
+    ];
+    for (lat, lon, width, drawn_names, left_out) in states {
+        let mut app = map_window(lat, lon, width);
+        let ctx = app.ctx.clone();
+        let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+        for name in drawn_names {
+            assert!(drawn.has(name), "{name}: {}", drawn.text);
+        }
+        for name in left_out {
+            assert!(!drawn.has(name), "{name}: {}", drawn.text);
+        }
+    }
+}
+
 /// One frame of `app` with `events`.
 fn map_frame(app: &mut App, events: Vec<egui::Event>) {
     let ctx = app.ctx.clone();
