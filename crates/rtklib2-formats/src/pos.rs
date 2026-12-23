@@ -8,16 +8,17 @@
 //! week with 3 decimals, a single space between the fields and the header on.
 //! [`PosWriter::with_options`] takes [`PosOptions`] for the other forms:
 //!
-//! | Field of [`PosOptions`] | Options of RTKLIB | Values |
-//! | --- | --- | --- |
-//! | `form` | `out-solformat` | degrees (`llh`), XYZ (`xyz`), east, north, up from a base station (`enu`) |
-//! | `angle_form` | `out-degform` | degrees (`deg`), degrees-minutes-seconds (`dms`) |
-//! | `time_system` | `out-timesys` | GPS time, UTC, JST |
-//! | `time_form` | `out-timeform` | week and time of week (`tow`), date and time (`hms`) |
-//! | `time_decimals` | `out-timendec` | 0 to 20 |
-//! | `separator` | `out-fieldsep` | a blank, a tab or any text |
-//! | `base` | `-r`, `-l` | the line `ref pos`; origin of the baseline form |
-//! | `option_lines` | `out-outopt` | lines of the header as given |
+//! - `form`: option `out-solformat`, degrees (`llh`), XYZ (`xyz`) or east, north, up from
+//!   a base station (`enu`).
+//! - `angle_form`: option `out-degform`, degrees (`deg`) or degrees-minutes-seconds
+//!   (`dms`).
+//! - `time_system`: option `out-timesys`, GPS time, UTC or JST.
+//! - `time_form`: option `out-timeform`, week and time of week (`tow`) or date and time
+//!   (`hms`).
+//! - `time_decimals`: option `out-timendec`, 0 to 20.
+//! - `separator`: option `out-fieldsep`, a blank, a tab or any text.
+//! - `base`: options `-r` and `-l`, the line `ref pos` and the origin of the baseline form.
+//! - `option_lines`: option `out-outopt`, lines of the header as given.
 //!
 //! The header can be left out (`out-outhead=off`). NMEA sentences, the height above the
 //! geoid, the velocity columns and the limit of the standard deviation are not written.

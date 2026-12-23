@@ -242,8 +242,8 @@ fn options() -> impl Strategy<Value = PosOptions> {
         )
 }
 
-/// The position and the deviations that the writer prints, in the order of the record,
-/// and half a print step of each of the three position values.
+/// The position and the deviations that the writer prints, in the order of the
+/// record, and half a print step of each of the three position values.
 fn printed(options: &PosOptions, solution: &Solution) -> ([f64; 3], [f64; 6], [f64; 3]) {
     let base = options.base.unwrap();
     let six = |([a, b, c], [d, e, f]): ([f64; 3], [f64; 3])| [a, b, c, d, e, f];
@@ -275,7 +275,7 @@ fn printed(options: &PosOptions, solution: &Solution) -> ([f64; 3], [f64; 6], [f
                     p.longitude_rad().to_degrees(),
                     p.height_m(),
                 ],
-                // The record keeps east, north, up and east-north, north-up, up-east.
+                // Record order: east, north, up; east-north, north-up, up-east.
                 [d.east, d.north, d.up, d.north_east, d.up_north, d.east_up],
                 [angle, angle, HALF_LENGTH_M],
             )
@@ -337,7 +337,7 @@ fn every_form_is_read_back_within_half_a_step() {
                 };
                 for axis in 0..3 {
                     let difference = (read[axis] - position[axis]).abs();
-                    // The base station of a baseline is read back from its printed line.
+                    // A baseline reads its base station back from its line.
                     prop_assert!(
                         difference <= half[axis] + SLACK,
                         "{difference} on axis {axis}"
