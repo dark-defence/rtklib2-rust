@@ -27,6 +27,28 @@ pub(crate) const WIDTH_MAX_M: f64 = 250_000_000.0;
 /// whole Earth is shown (start value, `untested`).
 const EARTH_SHARE: f64 = 0.9;
 
+/// Above this width of the view a drag turns the globe by an angle for each point, and
+/// a zoom keeps the target (m, start value, `untested`).
+pub(crate) const FREE_TURN_WIDTH_M: f64 = 33_000_000.0;
+
+/// The largest turn for one point of drag (rad, start value, `untested`).
+const TURN_PER_POINT_MAX_RAD: f64 = 0.3 * std::f64::consts::PI / 180.0;
+
+/// The most steps of the search for the camera that keeps a ground point in place.
+const SEARCH_STEPS: u8 = 8;
+
+/// The most times a step of that search is halved.
+const SEARCH_HALVINGS: u8 = 6;
+
+/// The change of latitude and longitude for the derivative of that search (rad).
+const DERIVATIVE_STEP_RAD: f64 = 1e-6;
+
+/// The largest change of latitude or longitude in one step of that search (rad).
+const SEARCH_STEP_MAX_RAD: f64 = 0.35;
+
+/// The search ends when the point lies this near to its place (points).
+const SEARCH_DONE_POINTS: f64 = 0.01;
+
 /// The polar radius of WGS84 (m).
 const POLAR_RADIUS_M: f64 = RE_WGS84 * (1.0 - FE_WGS84);
 
@@ -84,6 +106,105 @@ impl Camera {
             lat,
             lon,
             width_m: width.clamp(WIDTH_MIN_M, WIDTH_MAX_M),
+        }
+    }
+
+    /// Turns the camera until the ground point `point` (ECEF) lies under the screen
+    /// place `pos` of a view in `rect`. North stays up, so near the edge of the globe
+    /// and near a pole not every place can be reached: the camera then stays at the
+    /// nearest view found.
+    pub(crate) fn keep_under(&mut self, point: [f64; 3], pos: Pos2, rect: Rect) {
+        let middle = rect.center();
+        let wanted = [f64::from(pos.x - middle.x), f64::from(middle.y - pos.y)];
+        // The offset of the point from its place, and whether the eye sees it.
+        let miss = |camera: Camera| {
+            let projection = Projection::new(camera, rect);
+            let [x, y] = projection.plane(point)?;
+            let seen = projection.horizon(point) > 0.0;
+            Some(([x - wanted[0], y - wanted[1]], seen))
+        };
+        let size = |e: [f64; 2]| e[0].hypot(e[1]);
+        let Some((mut error, _)) = miss(*self) else {
+            return;
+        };
+        for _ in 0..SEARCH_STEPS {
+            if size(error) < SEARCH_DONE_POINTS {
+                return;
+            }
+            let near = |lat: f64, lon: f64| {
+                miss(Camera {
+                    lat: self.lat + lat,
+                    lon: self.lon + lon,
+                    ..*self
+                })
+            };
+            let (Some((a, _)), Some((b, _))) = (
+                near(DERIVATIVE_STEP_RAD, 0.0),
+                near(0.0, DERIVATIVE_STEP_RAD),
+            ) else {
+                return;
+            };
+            // The derivative by rows: x and y against latitude and longitude.
+            let d = [
+                (a[0] - error[0]) / DERIVATIVE_STEP_RAD,
+                (b[0] - error[0]) / DERIVATIVE_STEP_RAD,
+                (a[1] - error[1]) / DERIVATIVE_STEP_RAD,
+                (b[1] - error[1]) / DERIVATIVE_STEP_RAD,
+            ];
+            let determinant = d[0] * d[3] - d[1] * d[2];
+            if determinant == 0.0 {
+                return;
+            }
+            let lat = -(d[3] * error[0] - d[1] * error[1]) / determinant;
+            let lon = -(d[0] * error[1] - d[2] * error[0]) / determinant;
+            let mut part = (SEARCH_STEP_MAX_RAD / lat.abs().max(lon.abs())).min(1.0);
+            let mut better = None;
+            for _ in 0..=SEARCH_HALVINGS {
+                let next = self.moved(lat * part, lon * part);
+                if let Some((e, true)) = miss(next)
+                    && size(e) < size(error)
+                {
+                    better = Some((next, e));
+                    break;
+                }
+                part /= 2.0;
+            }
+            let Some((next, e)) = better else {
+                return;
+            };
+            (*self, error) = (next, e);
+        }
+    }
+
+    /// The camera with its target moved by `lat` and `lon` (rad). The latitude stops at
+    /// a pole, the longitude goes around.
+    fn moved(self, lat: f64, lon: f64) -> Camera {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        Camera {
+            lat: (self.lat + lat).clamp(-FRAC_PI_2, FRAC_PI_2),
+            lon: (self.lon + lon + PI).rem_euclid(TAU) - PI,
+            width_m: self.width_m,
+        }
+    }
+
+    /// Turns the globe by an angle for a drag of `drag` points, for a drag that holds no
+    /// ground point.
+    pub(crate) fn turn_by(&mut self, drag: Vec2, rect: Rect) {
+        let angle = (self.width_m / f64::from(rect.width()) / RE_WGS84).min(TURN_PER_POINT_MAX_RAD);
+        // The screen y grows down.
+        *self = self.moved(f64::from(drag.y) * angle, -f64::from(drag.x) * angle);
+    }
+
+    /// Makes the view `factor` times as wide, within the limits. The ground point under
+    /// `pos` stays there; beside the globe and above [`FREE_TURN_WIDTH_M`] the target
+    /// stays.
+    pub(crate) fn zoom(&mut self, factor: f64, pos: Pos2, rect: Rect) {
+        let ground = Projection::new(*self, rect).ground_at(pos);
+        self.width_m = (self.width_m * factor).clamp(WIDTH_MIN_M, WIDTH_MAX_M);
+        if let Some(ground) = ground
+            && self.width_m <= FREE_TURN_WIDTH_M
+        {
+            self.keep_under(geodetic_to_ecef(&ground).into_array(), pos, rect);
         }
     }
 }
