@@ -161,6 +161,13 @@ fn the_value_is_all_after_the_first_equal_sign() {
     assert_eq!(value(b"file-dcbfile = a=b\n", "file-dcbfile"), " a=b");
 }
 
+#[test]
+fn the_order_of_lines_has_no_other_meaning() {
+    let first = read(b"ant1-pos1 =1\nant1-postype =xyz\npos1-elmask =2\n");
+    let other = read(b"pos1-elmask =2\nant1-postype =xyz\nant1-pos1 =1\n");
+    assert_eq!(first, other);
+}
+
 /// KD-OF3: RTKLIB-EX sets the first key.
 #[test]
 fn kd_of3_an_empty_key_is_ignored() {
