@@ -95,7 +95,9 @@ fn check(page: &str, files: &[String]) -> Vec<String> {
     let mut used = BTreeSet::new();
     let folder = format!("{IMAGE_DIR}/");
     for (at, _) in page.match_indices(&folder) {
-        let start = page[..at].rfind(RAW_BASE).unwrap_or(at);
+        let start = page[..at]
+            .rfind(['"', '(', ' ', '\n', '<'])
+            .map_or(0, |i| i + 1);
         let tail = &page[start..];
         let end = tail.find(['"', ')', ' ', '\n', '>']).unwrap_or(tail.len());
         match pinned(&tail[..end]) {
@@ -193,6 +195,8 @@ fn plain_link_to_a_picture_is_refused() {
     assert_eq!(rules(page, &["a.png"]), ["F2", "F3"]);
     let relative = tag("guide/images/a.png");
     assert_eq!(rules(&relative, &["a.png"]), ["F1", "F2", "F3"]);
+    let after = tag(&url(COMMIT, "a.png")) + page;
+    assert_eq!(rules(&after, &["a.png"]), ["F2"]);
 }
 
 #[test]
