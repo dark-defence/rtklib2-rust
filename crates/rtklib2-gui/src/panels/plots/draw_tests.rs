@@ -1,0 +1,312 @@
+//! Tests that draw the view Plots without a window. A frame runs through
+//! `egui::Context::run_ui`, as in the program. Positions are those of the stored output
+//! of RTKLIB-EX in `testdata/reference/`, or made up.
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use eframe::egui;
+use eframe::egui::epaint::{ClippedShape, ColorMode};
+use eframe::egui::{Color32, Shape};
+
+use super::*;
+use crate::open::Files;
+use crate::open::tests::{opened, settle, stored};
+
+/// The size of the made-up window in points.
+const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+/// What egui draws for a clash of two widget ids in a debug build.
+const ID_CLASH_TEXTS: [&str; 3] = ["Double use of", "First use of", "Second use of"];
+
+/// The colours of the test files, one for each place in the list.
+const COLORS: [Color32; 7] = [
+    Color32::from_rgb(10, 0, 0),
+    Color32::from_rgb(20, 0, 0),
+    Color32::from_rgb(30, 0, 0),
+    Color32::from_rgb(40, 0, 0),
+    Color32::from_rgb(50, 0, 0),
+    Color32::from_rgb(60, 0, 0),
+    Color32::from_rgb(70, 0, 0),
+];
+
+/// The open files of `files` with their looks.
+fn plotted(files: &Files) -> Vec<PlotFile<'_>> {
+    files
+        .open_files()
+        .zip(COLORS)
+        .map(|(file, color)| PlotFile {
+            file,
+            mark: Mark::Circle,
+            color,
+        })
+        .collect()
+}
+
+/// One frame of the view.
+struct Frame {
+    shapes: Vec<ClippedShape>,
+    text: String,
+    pressed: bool,
+}
+
+fn texts(shape: &Shape, out: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        Shape::Text(text) => out.push((
+            text.galley.text().to_owned(),
+            text.galley.rect.translate(text.pos.to_vec2()),
+        )),
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+        _ => (),
+    }
+}
+
+/// Draws one frame in a window of `size` with the events of the user.
+fn frame(
+    ctx: &egui::Context,
+    view: &mut PlotsView,
+    files: &[PlotFile<'_>],
+    any_open: bool,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+) -> Frame {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        events,
+        ..Default::default()
+    };
+    let mut pressed = false;
+    let mut output = ctx.run_ui(input, |ui| pressed = view.show(ui, files, any_open));
+    output.textures_delta.clear();
+    let mut all = Vec::new();
+    for clipped in &output.shapes {
+        texts(&clipped.shape, &mut all);
+    }
+    let _ = ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
+    Frame {
+        shapes: output.shapes,
+        text: all.into_iter().map(|(text, _)| text + "\n").collect(),
+        pressed,
+    }
+}
+
+/// Two frames of a new view in a new context; the second one is given.
+fn drawn(files: &[PlotFile<'_>], any_open: bool, size: egui::Vec2) -> (PlotsView, Frame) {
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    frame(&ctx, &mut view, files, any_open, size, Vec::new());
+    let second = frame(&ctx, &mut view, files, any_open, size, Vec::new());
+    for clash in ID_CLASH_TEXTS {
+        assert!(!second.text.contains(clash), "{}", second.text);
+    }
+    (view, second)
+}
+
+/// The colour and the plot of each line that was drawn in one of [`COLORS`].
+fn lines(shape: &Shape, clip: egui::Rect, out: &mut HashSet<(Color32, [i32; 2])>) {
+    match shape {
+        Shape::Path(path) if path.points.len() > 1 => {
+            if let ColorMode::Solid(color) = path.stroke.color
+                && COLORS.contains(&color)
+            {
+                out.insert((color, [clip.top() as i32, clip.bottom() as i32]));
+            }
+        }
+        Shape::LineSegment { stroke, .. } if COLORS.contains(&stroke.color) => {
+            out.insert((stroke.color, [clip.top() as i32, clip.bottom() as i32]));
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| lines(shape, clip, out)),
+        _ => (),
+    }
+}
+
+fn line_count(frame: &Frame) -> usize {
+    let mut out = HashSet::new();
+    for clipped in &frame.shapes {
+        lines(&clipped.shape, clipped.clip_rect, &mut out);
+    }
+    out.len()
+}
+
+#[test]
+fn each_shown_file_has_a_line_in_each_of_the_three_plots() {
+    for names in [
+        &["rtk_gps_age"][..],
+        &["rtk_gps_age", "rtk_gps_ar_cont"],
+        &[
+            "rtk_gps_age",
+            "rtk_gps_ar_cont",
+            "rtk_gps_kin",
+            "spp_multi_str1",
+            "rtk_multi_ar_cont",
+            "pos_form_geoid",
+            "pos_form_llh",
+        ],
+        &["pos_form_enu_nobase"],
+        &["pos_form_geoid"],
+    ] {
+        let files = opened(names);
+        let (view, frame) = drawn(&plotted(&files), true, SCREEN);
+        assert_eq!(line_count(&frame), 3 * names.len(), "{names:?}");
+        assert_eq!(view.kept.expect("lines").files.len(), names.len());
+        assert!(frame.text.contains("Relative to the mean of each file."));
+        for label in AXES {
+            assert!(frame.text.contains(label), "{label}: {}", frame.text);
+        }
+        assert!(frame.text.contains("GPST"));
+        assert!(!frame.text.contains(BUTTON_TEXT));
+    }
+}
+
+#[test]
+fn a_hidden_file_has_no_line() {
+    let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    let (_, frame) = drawn(&all[1..], true, SCREEN);
+    assert_eq!(line_count(&frame), 3);
+    // Both hidden.
+    let (view, frame) = drawn(&[], true, SCREEN);
+    assert!(frame.text.contains("Show a file to see its plots."));
+    assert!(!frame.text.contains(BUTTON_TEXT));
+    assert!(view.kept.is_none());
+}
+
+#[test]
+fn with_no_open_file_the_view_has_a_button() {
+    // Nothing added, and a file that is not read yet.
+    let mut reading = Files::default();
+    reading.add(vec![stored("rtk_gps_age")]);
+    for files in [Files::default(), reading] {
+        let (_, frame) = drawn(&plotted(&files), false, SCREEN);
+        assert!(
+            frame
+                .text
+                .contains("Open a solution file to see its plots.")
+        );
+        assert!(!frame.pressed);
+    }
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let first = frame(&ctx, &mut view, &[], false, SCREEN, Vec::new());
+    let mut all = Vec::new();
+    first.shapes.iter().for_each(|c| texts(&c.shape, &mut all));
+    let button = all.iter().find(|(text, _)| text == BUTTON_TEXT);
+    let pos = button.expect("the button").1.center();
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let events = vec![egui::Event::PointerMoved(pos), click(true), click(false)];
+    assert!(frame(&ctx, &mut view, &[], false, SCREEN, events).pressed);
+}
+
+#[test]
+fn each_plot_is_at_least_90_points_high() {
+    let files = opened(&["rtk_gps_age"]);
+    for size in [
+        egui::vec2(540.0, 400.0),
+        egui::vec2(1000.0, 700.0),
+        egui::vec2(540.0, 150.0),
+    ] {
+        let (view, _) = drawn(&plotted(&files), true, size);
+        assert!(
+            view.heights.iter().all(|&h| h >= 90.0),
+            "{size:?} {:?}",
+            view.heights
+        );
+    }
+    // A high window is filled.
+    let (view, _) = drawn(&plotted(&files), true, egui::vec2(1000.0, 700.0));
+    assert!(
+        view.heights.iter().all(|&h| h > 200.0),
+        "{:?}",
+        view.heights
+    );
+}
+
+/// The first and last time of the first plot of each file.
+fn ends(view: &PlotsView) -> Vec<(f64, f64)> {
+    let kept = view.kept.as_ref().expect("lines");
+    kept.files
+        .iter()
+        .map(|drawings| {
+            let points: Vec<&PlotPoint> = drawings[0].pieces.iter().flatten().collect();
+            (points[0].x, points[points.len() - 1].x)
+        })
+        .collect()
+}
+
+/// Files with two made-up points each at `seconds` of week 100.
+fn made_at(seconds: &[u32]) -> Files {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let folder = std::env::temp_dir().join(format!(
+        "rtklib2-gui-plots-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let paths = seconds.iter().map(|&second| {
+        let path = folder.join(format!("{second}.pos"));
+        let text = format!(
+            "%  GPST x-ecef(m) y-ecef(m) z-ecef(m) Q\n\
+             100 {second} 6400000 0 0 1\n100 {} 6400001 1 1 1\n",
+            second + 5
+        );
+        std::fs::write(&path, text).expect("a file");
+        path
+    });
+    let mut files = Files::default();
+    files.add(paths.collect());
+    settle(&mut files, &egui::Context::default());
+    std::fs::remove_dir_all(folder).expect("removed");
+    files
+}
+
+// The first midnight is that of week 100: 86,410 s is on the next day, 10 s on the first.
+#[test]
+fn files_of_two_days_share_one_time_axis() {
+    let files = made_at(&[86_410, 10]);
+    let (view, frame) = drawn(&plotted(&files), true, SCREEN);
+    assert_eq!(ends(&view), [(86_410.0, 86_415.0), (10.0, 15.0)]);
+    // Week 100 starts on 1981-12-06.
+    assert!(
+        frame.text.contains("GPST, day 1 = 1981-12-06"),
+        "{}",
+        frame.text
+    );
+}
+
+// The range of the user stays on the same moments when an earlier file starts the axis.
+#[test]
+fn a_range_stays_on_its_moments_when_the_axis_starts_earlier() {
+    let later = made_at(&[86_410]);
+    let both = made_at(&[86_410, 10]);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    frame(&ctx, &mut view, &plotted(&later), true, SCREEN, Vec::new());
+    view.range = Some([11.0, 13.0]);
+    frame(&ctx, &mut view, &plotted(&later), true, SCREEN, Vec::new());
+    assert_eq!(view.range, Some([11.0, 13.0]));
+    frame(&ctx, &mut view, &plotted(&both), true, SCREEN, Vec::new());
+    assert_eq!(view.range, Some([86_411.0, 86_413.0]));
+    // All files closed: the next one starts with all its times.
+    frame(&ctx, &mut view, &[], false, SCREEN, Vec::new());
+    assert_eq!(view.range, None);
+}
+
+#[test]
+fn the_values_of_the_plots_are_those_in_the_range_of_time() {
+    let drawing = |points: &[(f64, f64)]| Drawing {
+        pieces: vec![points.iter().map(|&(x, y)| PlotPoint::new(x, y)).collect()],
+    };
+    let one = drawing(&[(0.0, 100.0), (1.0, 2.0), (2.0, 4.0), (3.0, -100.0)]);
+    let y = |range| y_range([&one].into_iter(), range);
+    assert_eq!(y([1.0, 2.0]), Some([1.9, 4.1]));
+    // A line that only crosses the view.
+    assert_eq!(y([1.2, 1.8]), Some([-110.0, 110.0]));
+    let flat = drawing(&[(0.0, 3.0), (1.0, 3.0)]);
+    assert_eq!(y_range([&flat].into_iter(), [0.0, 1.0]), Some([2.0, 4.0]));
+    assert_eq!(y_range([].into_iter(), [0.0, 1.0]), None);
+}
