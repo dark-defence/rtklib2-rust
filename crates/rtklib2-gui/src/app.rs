@@ -641,19 +641,21 @@ impl App {
             recorded_bytes: self.model.recorded_bytes,
         };
         let now = Instant::now();
-        egui::Panel::left("connection").show(ui, |ui| {
-            action = left::show(
-                ui,
-                LeftPanel {
-                    connection: &mut self.connection,
-                    view: &view,
-                    options: &mut self.options,
-                    tracks: &self.model.tracks,
-                    layers: &mut self.layers,
-                    now,
-                },
-            );
-        });
+        egui::Panel::left("connection")
+            .resizable(false)
+            .show(ui, |ui| {
+                action = left::show(
+                    ui,
+                    LeftPanel {
+                        connection: &mut self.connection,
+                        view: &view,
+                        options: &mut self.options,
+                        tracks: &self.model.tracks,
+                        layers: &mut self.layers,
+                        now,
+                    },
+                );
+            });
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {

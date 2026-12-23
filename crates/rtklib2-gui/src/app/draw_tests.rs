@@ -574,17 +574,32 @@ fn every_view_lists_the_two_tracks_in_both_themes_and_after_the_end() {
 fn the_left_panel_keeps_its_width_with_tracks() {
     let mut app = window_with_two_tracks();
     let ctx = app.ctx.clone();
-    let mut width = 0.0;
+    let size = egui::vec2(1180.0, 727.0);
+    let mut panel_rect = egui::Rect::NOTHING;
     for _ in 0..4 {
-        frame_of(&ctx, egui::vec2(1180.0, 727.0), Vec::new(), |ui| {
+        frame_of(&ctx, size, Vec::new(), |ui| {
             app.draw(ui);
             let id = ui.scope_id().with("connection");
             if let Some(panel) = egui::containers::panel::PanelState::load(ui, id) {
-                width = panel.outer_rect.width();
+                panel_rect = panel.outer_rect;
             }
         });
     }
-    assert_eq!(width.round(), 237.0);
+    assert_eq!(panel_rect.width().round(), 237.0);
+    // The panel has a fixed width, so its edge offers no resize cursor.
+    let edge = egui::Event::PointerMoved(panel_rect.right_center());
+    let mut cursor = egui::CursorIcon::Default;
+    for events in [vec![edge], Vec::new(), Vec::new()] {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        cursor = output.platform_output.cursor_icon;
+    }
+    assert_eq!(cursor, egui::CursorIcon::Default);
 }
 
 /// The centre of the first drawn text that equals `text` in one frame of `app`.
