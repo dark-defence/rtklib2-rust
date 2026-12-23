@@ -169,3 +169,62 @@ impl TrackStore {
         &self.tracks
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A made-up point without a time.
+    pub(crate) fn point(x: f64, kind: SolutionKind) -> TrackPoint {
+        TrackPoint {
+            time: None,
+            ecef: [x, 0.0, 0.0],
+            kind,
+        }
+    }
+
+    // 1,000,001 points: the 256 oldest leave, so 999,745 stay and point 256 (from 0) is
+    // the first one. The first 300 points are of the kind Fix, so 44 of them stay.
+    #[test]
+    fn a_full_track_drops_its_oldest_block() {
+        let mut store = TrackStore::default();
+        for i in 0..1_000_001u32 {
+            let kind = if i < 300 {
+                SolutionKind::Fix
+            } else {
+                SolutionKind::Single
+            };
+            store.push(TrackOrigin::Receiver, point(f64::from(i), kind));
+        }
+        let track = &store.tracks()[0];
+        assert_eq!(track.len(), 999_745);
+        assert_eq!(track.dropped(), 256);
+        assert_eq!(track.revision(), 1_000_001);
+        assert_eq!(track.points().next().map(|p| p.ecef[0]), Some(256.0));
+        assert_eq!(track.points().count(), 999_745);
+        assert_eq!(track.count(SolutionKind::Fix), 44);
+        let sum: usize = SolutionKind::ALL.iter().map(|&k| track.count(k)).sum();
+        assert_eq!(sum, track.len());
+    }
+
+    #[test]
+    fn the_receiver_track_comes_first_and_each_track_clears_alone() {
+        let mut store = TrackStore::default();
+        store.push(TrackOrigin::Rtklib2, point(1.0, SolutionKind::Single));
+        store.push(TrackOrigin::Receiver, point(2.0, SolutionKind::Fix));
+        store.push(TrackOrigin::Rtklib2, point(3.0, SolutionKind::Float));
+        let of = |store: &TrackStore| -> Vec<(TrackOrigin, usize, u64)> {
+            store
+                .tracks()
+                .iter()
+                .map(|t| (t.origin(), t.len(), t.revision()))
+                .collect()
+        };
+        assert_eq!(
+            of(&store),
+            [(TrackOrigin::Receiver, 1, 1), (TrackOrigin::Rtklib2, 2, 2)]
+        );
+        store.clear(TrackOrigin::Rtklib2);
+        assert_eq!(of(&store), [(TrackOrigin::Receiver, 1, 1)]);
+    }
+}
