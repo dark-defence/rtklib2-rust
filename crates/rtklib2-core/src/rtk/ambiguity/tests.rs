@@ -1,7 +1,13 @@
 //! Unit tests of the integer search. The expected values are worked out by hand from the
 //! rules of RTKLIB-EX (source read): what no stored C run holds.
 
+use super::super::residuals::{DoubleDifferenceInput, Look, ZeroDifference, double_differences};
+use super::super::state::ObsRecord;
+use super::super::{DoubleDifferencePass, Receiver};
 use super::*;
+use crate::coord::EcefPosition;
+use crate::ephemeris::Navigation;
+use crate::time::Time;
 use alloc::vec;
 
 /// The variance of each state of the made-up engines, but of the biases of a test.
@@ -164,4 +170,168 @@ fn the_ratio_is_at_most_999_9() {
     assert_eq!(resolution.ratio, Some(999.9_f32));
     let norms = parts.attempts[0].squared_norms.unwrap();
     assert!(norms[1] / norms[0] > 1000.0, "{norms:?}");
+}
+
+/// Exact integers give the best squared norm 0: the search passes with the ratio 0.
+#[test]
+fn a_best_squared_norm_of_zero_passes_with_the_ratio_zero() {
+    let biases = [(gps(1), 10.0), (gps(2), 7.0), (gps(3), 5.0)];
+    let mut parts = Parts::new(&[System::Gps], &biases);
+    let resolution = parts.resolve();
+    assert_eq!(parts.attempts[0].squared_norms.unwrap()[0], 0.0);
+    assert_eq!(resolution.ratio, Some(0.0));
+    assert!(resolution.fixed.is_some());
+    assert_eq!(parts.attempts[0].outcome, AmbiguityOutcome::Fixed);
+}
+
+/// One pair alone passes the test and gives fixed states, but the epoch stays float.
+#[test]
+fn one_pair_alone_stays_float() {
+    let mut parts = Parts::new(&[System::Gps], &[(gps(1), 10.0), (gps(2), 6.999)]);
+    parts.options.ambiguity.min_fixed_satellites = 2;
+    let resolution = parts.resolve();
+    assert!(resolution.ratio.is_some());
+    assert!(resolution.fixed.is_none());
+    assert_eq!(parts.attempts[0].outcome, AmbiguityOutcome::Fixed);
+    assert_eq!(parts.state.fixed.len(), 3);
+}
+
+/// Fewer pairs than the least number of satellites minus 1: no step of integers.
+#[test]
+fn too_few_pairs_end_the_search() {
+    let mut parts = Parts::new(&[System::Gps], &[(gps(1), 10.0), (gps(2), 7.0)]);
+    let resolution = parts.resolve();
+    assert_eq!(resolution.ratio, None);
+    assert_eq!(parts.events, [RtkEvent::TooFewAmbiguities { count: 1 }]);
+    assert_eq!(parts.attempts[0].outcome, AmbiguityOutcome::TooFewPairs);
+}
+
+/// With a least number of 0 or 1 satellites no pair reaches the integer step, which refuses
+/// an empty input.
+#[test]
+fn no_pair_with_a_low_minimum_gives_a_search_error() {
+    for minimum in [0, 1] {
+        let mut parts = Parts::new(&[System::Gps], &[(gps(1), 10.0)]);
+        parts.options.ambiguity.min_fixed_satellites = minimum;
+        assert!(parts.resolve().fixed.is_none());
+        let error = Error::InvalidSize;
+        assert_eq!(
+            parts.events,
+            [RtkEvent::AmbiguitySearchFailed {
+                error: error.clone()
+            }]
+        );
+        let outcome = AmbiguityOutcome::SearchFailed(error);
+        assert_eq!(parts.attempts[0].outcome, outcome, "{minimum}");
+    }
+}
+
+/// A covariance of the pairs that is not positive definite: the integer step fails, the
+/// epoch stays float.
+#[test]
+fn a_failed_integer_step_leaves_the_epoch_float() {
+    let mut parts = near_integers();
+    for (a, b) in [(1, 2), (2, 1)] {
+        let (a, b) = (StateKey::Bias(0, gps(a)), StateKey::Bias(0, gps(b)));
+        parts.states.set_covariance(a, b, VARIANCE);
+    }
+    let resolution = parts.resolve();
+    assert_eq!(resolution.ratio, None);
+    assert!(resolution.fixed.is_none());
+    let error = Error::NotPositiveDefinite;
+    assert_eq!(
+        parts.events,
+        [RtkEvent::AmbiguitySearchFailed {
+            error: error.clone()
+        }]
+    );
+    assert_eq!(
+        parts.attempts[0].outcome,
+        AmbiguityOutcome::SearchFailed(error)
+    );
+    assert!(parts.state.fixed.is_empty());
+}
+
+/// The integer step reads the part below the diagonal only, the inverse reads all: with a
+/// full matrix [2 4; 1 2] the step passes and the inverse fails. The epoch stays float, the
+/// ratio stays and the fixed states hold the float values.
+#[test]
+fn a_covariance_without_an_inverse_leaves_the_epoch_float() {
+    let mut parts = near_integers();
+    for (prn, variance) in [(1, 1.0), (2, 1.0), (3, 1.0)] {
+        let value = parts.states.value(StateKey::Bias(0, gps(prn)));
+        parts
+            .states
+            .init(StateKey::Bias(0, gps(prn)), value, variance);
+    }
+    let (second, third) = (StateKey::Bias(0, gps(2)), StateKey::Bias(0, gps(3)));
+    parts.states.set_covariance(second, third, 3.0);
+    let resolution = parts.resolve();
+    assert!(resolution.ratio.is_some());
+    assert!(resolution.fixed.is_none());
+    assert_eq!(parts.attempts[0].outcome, AmbiguityOutcome::NotInvertible);
+    let error = Error::SingularMatrix;
+    assert_eq!(parts.events, [RtkEvent::AmbiguitySearchFailed { error }]);
+    assert_eq!(parts.state.value(StateKey::Position(0)), Some(1.0e6));
+}
+
+/// The pass with the fixed states writes the valid flags of the tracks and makes no row of
+/// the filter: a phase row inside the limit sets the flag, one outside clears it.
+#[test]
+fn the_fixed_pass_writes_the_valid_flags() {
+    let time = Time::from_gps_week(2000, 0.0).unwrap();
+    let record = |satellite| ObsRecord {
+        satellite,
+        receiver: Receiver::Rover,
+        time,
+        code: [None; MAX_FREQUENCIES],
+        phase: [None; MAX_FREQUENCIES],
+        pseudorange: [None; MAX_FREQUENCIES],
+        doppler: [None; MAX_FREQUENCIES],
+        snr: [None; MAX_FREQUENCIES],
+        pseudorange_std: [0.0; MAX_FREQUENCIES],
+        phase_std: [0.0; MAX_FREQUENCIES],
+        lli: [0; MAX_FREQUENCIES],
+    };
+    let difference = |phase, elevation| {
+        let mut out = ZeroDifference::default();
+        out.phase[0] = Some(phase);
+        out.frequency[0] = Some(1.57542e9);
+        out.look = Some(Look {
+            unit: [0.0, 0.0, 1.0],
+            azimuth: 0.0,
+            elevation,
+        });
+        out
+    };
+    let records = [record(gps(1)), record(gps(2))];
+    let base_position = EcefPosition::from_raw([6.4e6, 0.0, 0.0]);
+    let nav = Navigation::new(Vec::new(), None);
+    let mut parts = near_integers();
+    // residual of the pair: the phase of the reference minus that of the other (m)
+    for (other, valid) in [(1.0, true), (-1000.0, false)] {
+        let rover = [difference(1.5, 1.0), difference(other, 0.5)];
+        let base = [difference(1.0, 1.0), difference(1.0, 0.5)];
+        let rows = double_differences(
+            &DoubleDifferenceInput {
+                records: &records,
+                base_records: &records,
+                rover: &rover,
+                base: &base,
+                pairs: &[(0, 0), (1, 1)],
+                states: &parts.states,
+                base_position: &base_position,
+                time,
+                dt: 0.0,
+                options: &parts.options,
+                nav: &nav,
+            },
+            &mut parts.tracks,
+            &mut parts.events,
+            DoubleDifferencePass::Fixed,
+        );
+        assert!(rows.rows.is_empty());
+        assert_eq!(parts.track(gps(2)).valid[0], valid, "{other}");
+    }
+    assert_eq!(parts.track(gps(2)).reject_count[0], 1);
 }
