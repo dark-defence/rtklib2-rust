@@ -168,20 +168,47 @@ pub(crate) mod test_server {
     pub(crate) struct Server {
         port: u16,
         heads: mpsc::Receiver<String>,
+        matched: mpsc::Receiver<()>,
     }
+
+    /// Bytes that the server expects, and the bytes that it answers.
+    pub(crate) type Step = (Vec<u8>, Vec<u8>);
 
     impl Server {
         /// Serves each connection with `reply` until the test process ends.
         pub(crate) fn start(reply: Reply) -> Self {
+            Self::start_behind(Vec::new(), reply)
+        }
+
+        /// Like [`Server::start`], but each connection first goes through `steps`,
+        /// as to a SOCKS proxy (RFC 1928, sections 3, 4 and 6, for version 5;
+        /// version 4 has no RFC). Bytes other than expected close it.
+        pub(crate) fn start_behind(steps: Vec<Step>, reply: Reply) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
             let port = listener.local_addr().expect("address").port();
             let (sender, heads) = mpsc::channel();
+            let (reached, matched) = mpsc::channel();
             thread::spawn(move || {
-                for stream in listener.incoming().map_while(Result::ok) {
-                    serve(stream, &reply, &sender);
+                for mut stream in listener.incoming().map_while(Result::ok) {
+                    if pass(&mut stream, &steps, &reached) {
+                        serve(stream, &reply, &sender);
+                    }
                 }
             });
-            Self { port, heads }
+            Self {
+                port,
+                heads,
+                matched,
+            }
+        }
+
+        pub(crate) fn port(&self) -> u16 {
+            self.port
+        }
+
+        /// How often a client went through all steps until now.
+        pub(crate) fn matched(&self) -> usize {
+            self.matched.try_iter().count()
         }
 
         pub(crate) fn address(&self, path: &str) -> String {
@@ -192,6 +219,24 @@ pub(crate) mod test_server {
         pub(crate) fn heads(&self) -> Vec<String> {
             self.heads.try_iter().collect()
         }
+    }
+
+    /// Whether the client sent what `steps` expect. The report goes out before the
+    /// last answer, so the test sees it when the client has that answer.
+    fn pass(stream: &mut TcpStream, steps: &[Step], reached: &mpsc::Sender<()>) -> bool {
+        for (number, (expected, answer)) in steps.iter().enumerate() {
+            let mut got = vec![0; expected.len()];
+            if stream.read_exact(&mut got).is_err() || got != *expected {
+                return false;
+            }
+            if number + 1 == steps.len() {
+                let _ = reached.send(());
+            }
+            if stream.write_all(answer).is_err() {
+                return false;
+            }
+        }
+        true
     }
 
     fn serve(mut stream: TcpStream, reply: &Reply, heads: &mpsc::Sender<String>) {
@@ -235,7 +280,7 @@ mod tests {
     use image::error::LimitErrorKind;
     use image::{DynamicImage, ImageError, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
-    use super::test_server::{Reply, Server, answer};
+    use super::test_server::{Reply, Server, Step, answer};
     use super::{Answer, TILE_SIDE, USER_AGENT, build_client, client, decode, fetch};
 
     const JPEG: &str = "Content-Type: image/jpeg";
@@ -270,6 +315,53 @@ mod tests {
         };
         assert_eq!(picture.resolution(), [TILE_SIDE as usize; 2]);
         picture
+    }
+
+    /// The steps of a SOCKS proxy of version 5 that is asked for 127.0.0.1 and
+    /// `port` and answers with `reply` (0 is success).
+    fn socks5_steps(port: u16, reply: u8) -> Vec<Step> {
+        let mut connect = vec![5, 1, 0, 1, 127, 0, 0, 1];
+        connect.extend(port.to_be_bytes());
+        vec![
+            (vec![5, 1, 0], vec![5, 0]),
+            (connect, vec![5, reply, 0, 1, 0, 0, 0, 0, 0, 0]),
+        ]
+    }
+
+    #[test]
+    fn a_request_goes_through_a_socks_proxy() {
+        let version4 = vec![(
+            vec![4, 1, 0, 1, 127, 0, 0, 1, 0],
+            vec![0, 90, 0, 0, 0, 0, 0, 0],
+        )];
+        for (kind, steps) in [("socks5", socks5_steps(1, 0)), ("socks4", version4)] {
+            let server = Server::start_behind(steps, answer("404 Not Found", &[], b""));
+            let proxy = format!("{kind}://127.0.0.1:{}", server.port());
+            let proxy = ureq::Proxy::new(&proxy).expect("proxy");
+            let client = build_client(false, Some(proxy), TEST_TIME_LIMIT);
+            // Nobody listens at port 1: only the proxy can give this answer.
+            let got = fetch(&client, "http://127.0.0.1:1/tile");
+            assert_eq!(got, Answer::Missing, "{kind}");
+            assert_eq!(server.matched(), 1, "{kind}");
+            assert!(server.heads()[0].starts_with("GET /tile HTTP/1.1\r\n"));
+        }
+    }
+
+    /// With `socks4` and `socks5` this computer looks up the name of a map service,
+    /// with the others the proxy does, as the user guide says.
+    #[test]
+    fn the_kind_of_a_proxy_says_who_looks_up_the_name() {
+        for (kind, here) in [
+            ("socks4", true),
+            ("socks5", true),
+            ("socks4a", false),
+            ("socks5h", false),
+            ("http", false),
+            ("https", false),
+        ] {
+            let proxy = ureq::Proxy::new(&format!("{kind}://127.0.0.1:1")).expect("proxy");
+            assert_eq!(proxy.resolve_target(), here, "{kind}");
+        }
     }
 
     #[test]
