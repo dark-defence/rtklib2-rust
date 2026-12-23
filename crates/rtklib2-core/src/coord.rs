@@ -458,6 +458,32 @@ pub fn ecef_to_enu(pos: &Geodetic, r: &EcefVector) -> EnuVector {
     EnuVector::from_raw(e)
 }
 
+/// Transforms a local vector `[east, north, up]` at the geodetic position `pos` (only
+/// latitude and longitude are used) to an ECEF vector: the transpose of
+/// [`enu_rotation`] times `e`. This is the inverse of [`ecef_to_enu`]. The vector keeps
+/// its units.
+///
+/// ```
+/// use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef};
+/// // At latitude and longitude zero, up is ECEF x.
+/// let pos = Geodetic::try_new(0.0, 0.0, 0.0)?;
+/// let up = EnuVector::try_new(0.0, 0.0, 1.0)?;
+/// assert_eq!(enu_to_ecef(&pos, &up).into_array(), [1.0, 0.0, 0.0]);
+/// # Ok::<(), rtklib2_core::Error>(())
+/// ```
+///
+/// The sums keep the loop order of the matrix product of RTKLIB-EX. Input that is not
+/// finite gives a result that is not finite; the function does not panic.
+pub fn enu_to_ecef(pos: &Geodetic, e: &EnuVector) -> EcefVector {
+    let e = e.as_array();
+    let m = enu_rotation(pos);
+    let mut r = [0.0; 3];
+    for (i, out) in r.iter_mut().enumerate() {
+        *out = sum_products(m.iter().zip(e).map(|(row, a)| row[i] * a));
+    }
+    EcefVector::from_raw(r)
+}
+
 /// Transforms the covariance `p` of an ECEF vector to the local frame: `Q = E*P*E'`
 /// with the matrix `E` of [`enu_rotation`]. Rows and columns of the result are east,
 /// north, up. `p[i][j]` is the element in row `i` and column `j`.
@@ -707,7 +733,8 @@ mod tests {
     }
 
     // Source of the expected values: RTKLIB-EX unit test `t_coord.c` (17 values of
-    // `utest1`, the loop of `utest2`, 12 values of the ECEF to ENU part of `utest3`).
+    // `utest1`, the loop of `utest2`, 12 values of the ECEF to ENU part and 3 of the
+    // reverse part of `utest3`).
 
     /// `utest1` of `t_coord.c`: the geodetic position of an ECEF position.
     #[test]
@@ -779,8 +806,7 @@ mod tests {
         assert_eq!(count, 37 * 72 * 101);
     }
 
-    /// `utest3` of `t_coord.c`, the ECEF to ENU part; the reverse transform is out of
-    /// scope.
+    /// `utest3` of `t_coord.c`, the ECEF to ENU part.
     #[test]
     fn utest3_ecef_to_enu() {
         let pos1 = Geodetic::from_raw([0.000 * D2R, 0.000 * D2R, 0.0]);
@@ -805,6 +831,18 @@ mod tests {
         assert!((e[2] - 0.309152).abs() < 1e-6);
     }
 
+    /// `utest3` of `t_coord.c`, the reverse part: the local vector of 0.3, 0.4, 0.5
+    /// turns back to it at 35 N 140 E.
+    #[test]
+    fn utest3_enu_to_ecef() {
+        let pos2 = Geodetic::from_raw([35.000 * D2R, 140.000 * D2R, 0.0]);
+        let e = ecef_to_enu(&pos2, &EcefVector::from_raw([0.3, 0.4, 0.5]));
+        let r = enu_to_ecef(&pos2, &e).into_array();
+        assert!((r[0] - 0.3).abs() < 1e-6);
+        assert!((r[1] - 0.4).abs() < 1e-6);
+        assert!((r[2] - 0.5).abs() < 1e-6);
+    }
+
     /// The origin gives latitude -PI/2, longitude 0 and height -RE_WGS84.
     /// Source: RTKLIB-EX source, read.
     #[test]
@@ -827,6 +865,11 @@ mod tests {
             let _ = ecef_to_enu(
                 &Geodetic::from_raw([a, a, a]),
                 &EcefVector::from_raw([a, a, a]),
+            )
+            .into_array();
+            let _ = enu_to_ecef(
+                &Geodetic::from_raw([a, a, a]),
+                &EnuVector::from_raw([a, a, a]),
             )
             .into_array();
             let _ = covariance_to_enu(&Geodetic::from_raw([a, a, a]), &[[a; 3]; 3]);
