@@ -174,7 +174,8 @@ fn decode(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
 pub(crate) mod test_server {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
     use std::thread;
 
     /// What the server does with a request.
@@ -190,6 +191,7 @@ pub(crate) mod test_server {
         port: u16,
         heads: mpsc::Receiver<String>,
         matched: mpsc::Receiver<()>,
+        accepted: Arc<AtomicUsize>,
     }
 
     /// Bytes that the server expects, and the bytes that it answers.
@@ -209,8 +211,11 @@ pub(crate) mod test_server {
             let port = listener.local_addr().expect("address").port();
             let (sender, heads) = mpsc::channel();
             let (reached, matched) = mpsc::channel();
+            let accepted = Arc::new(AtomicUsize::new(0));
+            let counted = accepted.clone();
             thread::spawn(move || {
                 for mut stream in listener.incoming().map_while(Result::ok) {
+                    counted.fetch_add(1, Ordering::SeqCst);
                     if pass(&mut stream, &steps, &reached) {
                         serve(stream, &reply, &sender);
                     }
@@ -220,11 +225,17 @@ pub(crate) mod test_server {
                 port,
                 heads,
                 matched,
+                accepted,
             }
         }
 
         pub(crate) fn port(&self) -> u16 {
             self.port
+        }
+
+        /// The connections that were taken until now.
+        pub(crate) fn accepted(&self) -> usize {
+            self.accepted.load(Ordering::SeqCst)
         }
 
         /// How often a client went through all steps until now.
@@ -294,7 +305,8 @@ pub(crate) mod test_server {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
+    use std::process::Command;
     use std::time::{Duration, Instant};
 
     use eframe::egui::Color32;
@@ -302,7 +314,9 @@ mod tests {
     use image::{DynamicImage, ImageError, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
     use super::test_server::{Reply, Server, Step, answer};
-    use super::{Answer, TILE_SIDE, USER_AGENT, build_client, client, decode, fetch};
+    use super::{
+        Answer, PROXY_VARIABLES, TILE_SIDE, USER_AGENT, build_client, client, decode, fetch,
+    };
 
     const JPEG: &str = "Content-Type: image/jpeg";
     const PNG: &str = "Content-Type: image/png";
@@ -383,6 +397,75 @@ mod tests {
             let proxy = ureq::Proxy::new(&format!("{kind}://127.0.0.1:1")).expect("proxy");
             assert_eq!(proxy.resolve_target(), here, "{kind}");
         }
+    }
+
+    /// Says to a child of the test below what it is to check.
+    const PROXY_CHILD: &str = "RTKLIB2_GUI_PROXY_CHILD";
+
+    /// What the child of [`the_environment_names_the_proxy_of_the_client`] checks:
+    /// there is no client, there is one, or a request for this port of 127.0.0.1
+    /// gets no answer.
+    fn proxy_child(wanted: &str) {
+        let client = client();
+        match wanted {
+            "none" => assert!(client.is_none()),
+            "some" => assert!(client.is_some()),
+            port => {
+                let address = format!("https://127.0.0.1:{port}/tile");
+                assert_eq!(fetch(&client.expect("client"), &address), Answer::NoAnswer);
+            }
+        }
+    }
+
+    /// Runs the test below once more with only `variables` as proxy settings.
+    fn run_child(wanted: &str, variables: &[(&str, &str)]) {
+        let (_, module) = module_path!().split_once("::").expect("module");
+        let name = format!("{module}::the_environment_names_the_proxy_of_the_client");
+        let mut child = Command::new(std::env::current_exe().expect("this program"));
+        child.args(["--exact", &name, "--test-threads=1"]);
+        for name in PROXY_VARIABLES.iter().chain(&["NO_PROXY", "no_proxy"]) {
+            child.env_remove(name);
+        }
+        child.envs(variables.iter().copied());
+        let output = child.env(PROXY_CHILD, wanted).output().expect("child");
+        let text = String::from_utf8_lossy(&output.stdout);
+        // A wrong name would pass with no test.
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "{variables:?}: {text}"
+        );
+    }
+
+    /// The environment of a running test cannot be changed safely, so the test
+    /// starts its own program for each case.
+    #[test]
+    fn the_environment_names_the_proxy_of_the_client() {
+        if let Ok(wanted) = std::env::var(PROXY_CHILD) {
+            return proxy_child(&wanted);
+        }
+        let http = "http://127.0.0.1:1";
+        let unreadable = "socks5//127.0.0.1:1";
+        run_child("none", &[("ALL_PROXY", unreadable)]);
+        run_child("none", &[("https_proxy", "ftp://127.0.0.1:1")]);
+        run_child("some", &[("ALL_PROXY", "")]);
+        run_child("some", &[("ALL_PROXY", unreadable), ("HTTPS_PROXY", http)]);
+
+        // The whole way: the client of the program asks the proxy, the proxy
+        // refuses, and nobody goes to the target without it.
+        let target = Server::start(Reply::Silence);
+        // 5: connection refused.
+        let steps = socks5_steps(target.port(), 5);
+        let proxy = Server::start_behind(steps, Reply::Silence);
+        let text = format!("socks5://127.0.0.1:{}", proxy.port());
+        run_child(&target.port().to_string(), &[("ALL_PROXY", &text)]);
+        assert_eq!(proxy.matched(), 1);
+        // Connections are taken in order: after this one, one is all there was.
+        let _own = TcpStream::connect(("127.0.0.1", target.port())).expect("connect");
+        let start = Instant::now();
+        while target.accepted() == 0 && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(target.accepted(), 1);
     }
 
     #[test]
