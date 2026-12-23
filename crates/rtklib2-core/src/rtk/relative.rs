@@ -210,6 +210,14 @@ fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
             pseudorange: array::from_fn(|f| sat.pseudorange(f, selection).map(|(_, value)| value)),
             doppler: array::from_fn(|f| sat.doppler(f, selection).map(|(_, value)| value as f32)),
             snr: array::from_fn(|f| sat.snr(f, selection).map(|(_, value)| value as f32)),
+            pseudorange_std: array::from_fn(|f| {
+                sat.pseudorange_std(f, selection)
+                    .map_or(0.0, |(_, value)| value as f32)
+            }),
+            phase_std: array::from_fn(|f| {
+                sat.phase_std(f, selection)
+                    .map_or(0.0, |(_, value)| value as f32)
+            }),
             lli: array::from_fn(|f| sat.lli(f, selection)),
         })
         .collect()

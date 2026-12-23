@@ -36,6 +36,8 @@ fn record(satellite: Satellite) -> ObsRecord {
         pseudorange: [Some(2.2e7), Some(2.2e7 + 3.0), None, None],
         doppler: [None; 4],
         snr: [None; 4],
+        pseudorange_std: [0.0; 4],
+        phase_std: [0.0; 4],
         lli: [0; 4],
     }
 }
@@ -471,6 +473,7 @@ fn terms(system: System, frequency: usize, code: bool) -> VarianceTerms {
         elevation: 90.0 * D2R, // sin is exactly 1.0
         snr_rover: 0.0,
         snr_base: 0.0,
+        rover_std: 0.0,
         baseline: 0.0,
         dt: 0.0,
         frequency,
@@ -608,6 +611,62 @@ fn measurement_variance_has_the_ionosphere_free_factor() {
             assert_ne!(plain.replace(off), Some(off));
         }
     }
+}
+
+/// The receiver error term is `(2*std)^2` for code and `(2*std*0.2)^2` for phase, added
+/// after the other terms and before the ionosphere-free factor (4 here). A deviation of 0
+/// and a factor of 0 add nothing.
+#[test]
+fn measurement_variance_adds_the_receiver_error_term() {
+    let options = RtkOptions {
+        receiver_error: 2.0,
+        ..variance_options()
+    };
+    let with = |code, std| VarianceTerms {
+        rover_std: std,
+        iono_free_factor: 4.0,
+        ..terms(System::Gps, 0, code)
+    };
+    let var = |options: &RtkOptions, code, std| measurement_variance(options, &with(code, std));
+    // phase 0.625, code (fact 300): 2*(150^2 + 75^2) = 56250
+    assert_eq!(var(&options, true, 0.5), 56250.0 + 1.0);
+    let phase = 2.0 * f64::from(0.02_f32) * 0.2;
+    assert_eq!(var(&options, false, 0.02), 0.625 + phase * phase);
+    assert_eq!(var(&options, true, 0.0), 56250.0);
+    let iono_free = RtkOptions {
+        ionosphere: RtkIonosphere::IonoFree,
+        ..options.clone()
+    };
+    assert_eq!(var(&iono_free, true, 0.5), (56250.0 + 1.0) * 4.0);
+    assert_eq!(var(&variance_options(), true, 0.5), 56250.0);
+}
+
+/// Both variances of a double difference take the deviation of the rover record of their
+/// own satellite, code from the pseudorange and phase from the phase deviation. The base
+/// records are not read.
+#[test]
+fn the_receiver_error_term_reads_the_rover_record_only() {
+    let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
+    let plain = case.run(true);
+    case.options.receiver_error = 1.0;
+    for record in &mut case.base_records {
+        record.pseudorange_std = [9.0; 4];
+        record.phase_std = [9.0; 4];
+    }
+    let base_only = case.run(true);
+    assert_eq!(base_only.reference_variances, plain.reference_variances);
+    assert_eq!(base_only.satellite_variances, plain.satellite_variances);
+    case.records[1].pseudorange_std[0] = 3.0; // G02, the reference
+    case.records[0].phase_std[0] = 5.0; // G01, the other satellite
+    let out = case.run(true);
+    let added = |a: &[f64], b: &[f64]| [a[0] - b[0], a[1] - b[1]];
+    let reference = added(&out.reference_variances, &plain.reference_variances);
+    assert_eq!(reference, [0.0, 9.0]);
+    close(
+        out.satellite_variances[0] - plain.satellite_variances[0],
+        1.0,
+    );
+    assert_eq!(out.satellite_variances[1], plain.satellite_variances[1]);
 }
 
 /// `validate` does not reject an error ratio of 0, so `measurement_variance` runs with it.

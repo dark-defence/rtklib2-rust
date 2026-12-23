@@ -173,8 +173,8 @@
 //! in the double difference: the float position is the same except in the last bits, but the
 //! bias values and the events can differ.
 //!
-//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase, Doppler
-//! or SNR of a record of the systems (not of an excluded satellite), a record time or a base
+//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase, Doppler,
+//! SNR or standard deviation of a record of the systems (not of an excluded satellite), a record time or a base
 //! position that is not finite gives [`Error::NotFinite`] before any step. A call that ends
 //! with a value that is not finite in the states, their covariance, the satellite tracks, the
 //! solution or the time since the last epoch gives [`Error::NotFinite`] in place of its
@@ -420,7 +420,7 @@ impl Rtk {
             snr_mask: options.snr_mask_rover.then(|| options.snr_mask.clone()),
             excluded_satellites: options.excluded_satellites.clone(),
             included_satellites: options.included_satellites.clone(),
-            receiver_error: 0.0,
+            receiver_error: options.receiver_error,
         });
         Ok(Rtk {
             options,
@@ -912,6 +912,25 @@ pub struct RtkOptions {
     /// [`RtkOptions::systems`] is not used. The single point position of the rover uses
     /// the list too ([`SppOptions::included_satellites`]).
     pub included_satellites: Vec<Satellite>,
+    /// Factor of the receiver error term (no unit), RTKLIB-EX option `stats-errrcv`.
+    /// Default: 0, which turns the term off.
+    ///
+    /// Above 0, the variance of a code measurement gets `(receiver_error *
+    /// pseudorange_std)^2` and the variance of a phase measurement
+    /// `(receiver_error * phase_std * 0.2)^2`, with the deviations
+    /// ([`SignalObs::pseudorange_std`] in m, [`SignalObs::phase_std`] in cycles, as
+    /// 32-bit values, 0 when missing) of the frequency of the record of the rover, as
+    /// RTKLIB-EX. The record of the base is not read. The term is added before the
+    /// ionosphere-free factor. The single point position of the rover uses the factor too
+    /// ([`SppOptions::receiver_error`]).
+    ///
+    /// Ordinary RINEX files hold a signal strength indicator in the column after a
+    /// value, and the RINEX reader, as RTKLIB-EX does, reads it as a deviation. Turn the
+    /// term on only for data whose deviations are real.
+    ///
+    /// [`SignalObs::pseudorange_std`]: crate::obs::SignalObs::pseudorange_std
+    /// [`SignalObs::phase_std`]: crate::obs::SignalObs::phase_std
+    pub receiver_error: f64,
     /// Stability of the satellite clock (s/s).
     /// RTKLIB-EX option `stats-clkstab`, default 5e-12.
     pub clock_stability: f64,
@@ -958,8 +977,8 @@ pub struct RtkOptions {
 
 impl Default for RtkOptions {
     /// The RTKLIB-EX defaults. The systems, the elevation mask, `raim`, the error ratio,
-    /// the phase error terms, the SNR values and the satellite lists come from
-    /// [`SppOptions::default`].
+    /// the phase error terms, the SNR values, the satellite lists and the receiver error
+    /// factor come from [`SppOptions::default`].
     fn default() -> RtkOptions {
         let spp = SppOptions::default();
         RtkOptions {
@@ -993,6 +1012,7 @@ impl Default for RtkOptions {
             snr_mask_base: false,
             excluded_satellites: spp.excluded_satellites,
             included_satellites: spp.included_satellites,
+            receiver_error: spp.receiver_error,
             clock_stability: DEFAULT_CLOCK_STABILITY,
             bias_std: DEFAULT_BIAS_STD,
             ionosphere_std: DEFAULT_IONOSPHERE_STD,
@@ -1029,6 +1049,7 @@ impl RtkOptions {
             self.troposphere_std, self.bias_noise, self.ionosphere_noise,
             self.troposphere_noise, self.acceleration_noise_horizontal,
             self.acceleration_noise_vertical, self.acceleration_variance_limit,
+            self.receiver_error,
         ];
         non_negative.extend(self.error_ratio);
         non_negative.extend(self.slip_threshold_gf);

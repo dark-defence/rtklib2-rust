@@ -10,8 +10,7 @@
 //!
 //! The baseline length constraint is a row and a group of its own after the double
 //! differences: see [`double_differences`]. Not implemented here: the antenna correction (it
-//! is 0 without antenna data), the receiver standard deviation term of the variance, the
-//! inter-channel bias terms of GLONASS and SBAS, and the earth tide. The satellites excluded
+//! is 0 without antenna data), the inter-channel bias terms of GLONASS and SBAS, and the earth tide. The satellites excluded
 //! by the options are dropped by the caller before the records come here.
 //!
 //! # Look angles
@@ -67,6 +66,9 @@ const IONO_FREE_BIAS_COEFFICIENT: f64 = 1.0;
 /// Number of system groups of the double differences: GPS with SBAS, GLONASS, Galileo,
 /// BeiDou, QZSS, NavIC.
 const SYSTEM_GROUPS: usize = 6;
+/// Factor of the phase standard deviation in the receiver error term: the deviation in
+/// cycles is used as this much of a value of the code unit. RTKLIB-EX value.
+const PHASE_DEVIATION_FACTOR: f64 = 0.2;
 /// Variance (m^2) added for a half-cycle flag. RTKLIB-EX value.
 const HALF_CYCLE_VARIANCE: f64 = 0.01;
 /// Factor of the outlier limit when a phase bias was just set. RTKLIB-EX value.
@@ -351,6 +353,9 @@ pub(crate) struct VarianceTerms {
     pub(crate) snr_rover: f32,
     /// The SNR at the base (dB-Hz), a 32-bit value.
     pub(crate) snr_base: f32,
+    /// The standard deviation of this measurement in the record of the rover, a 32-bit
+    /// value: of the pseudorange (m) for code, of the phase (cycles) else; 0.0 is none.
+    pub(crate) rover_std: f32,
     /// The baseline length (m).
     pub(crate) baseline: f64,
     /// The time difference of base and rover (s).
@@ -366,9 +371,10 @@ pub(crate) struct VarianceTerms {
 
 /// The variance of the single difference (rover minus base) of one satellite and one
 /// measurement (m^2): the factor 2.0 and the two SNR terms (rover and base) count both
-/// receivers. It is without the receiver standard deviation term. With
-/// [`RtkIonosphere::IonoFree`] the variance is multiplied by `iono_free_factor` as the last
-/// step. RTKLIB-EX multiplies by 9 for every satellite: known difference KD-RK11 of the
+/// receivers. With [`RtkOptions::receiver_error`] above 0 the term of the deviation of the
+/// rover record is added: `(receiver_error*std)^2` for code and
+/// `(receiver_error*std*0.2)^2` for phase. With [`RtkIonosphere::IonoFree`] the variance is
+/// multiplied by `iono_free_factor` as the last step. RTKLIB-EX multiplies by 9 for every satellite: known difference KD-RK11 of the
 /// module documentation of `rtklib2_core::rtk`.
 ///
 /// The factor `fact` is the code error ratio of the frequency for code, and for phase the
@@ -409,6 +415,13 @@ pub(crate) fn measurement_variance(options: &RtkOptions, terms: &VarianceTerms) 
         let e = fact * options.snr_error;
         let term = |snr: f32| snr_power_term(options.snr_max, snr);
         var += e * e * (term(terms.snr_rover) + term(terms.snr_base));
+    }
+    if options.receiver_error > 0.0 {
+        let mut e = options.receiver_error * f64::from(terms.rover_std);
+        if !terms.code {
+            e *= PHASE_DEVIATION_FACTOR;
+        }
+        var += e * e;
     }
     if options.ionosphere == RtkIonosphere::IonoFree {
         var *= terms.iono_free_factor;
@@ -905,6 +918,12 @@ fn pair_row(
             elevation: input.rover[index].look.map_or(0.0, |look| look.elevation),
             snr_rover: track.map_or(0.0, |t| t.snr_rover[frq]),
             snr_base: track.map_or(0.0, |t| t.snr_base[frq]),
+            // RTKLIB-EX reads the deviation of the rover record for both satellites
+            rover_std: if code {
+                input.records[index].pseudorange_std[frq]
+            } else {
+                input.records[index].phase_std[frq]
+            },
             baseline,
             dt: input.dt,
             frequency: frq,

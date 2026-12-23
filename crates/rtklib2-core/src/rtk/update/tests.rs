@@ -458,6 +458,8 @@ fn pair(prn: u8) -> (ObsRecord, ObsRecord) {
         ],
         doppler: [None; 4],
         snr: [None; 4],
+        pseudorange_std: [0.0; 4],
+        phase_std: [0.0; 4],
         lli: [0; 4],
     };
     (make(Receiver::Rover, 0.0), make(Receiver::Base, 3.0))
