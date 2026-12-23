@@ -235,3 +235,141 @@ fn row(ui: &mut egui::Ui, origin: TrackOrigin, texts: &RowTexts) {
         .on_hover_text(&texts.hover);
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::track::TrackPoint;
+    use rtklib2_core::time::Time;
+
+    /// The semi-major axis of WGS84 in m: a point with this ECEF x lies at latitude 0 and
+    /// longitude 0, and its y is its distance to the east.
+    const EQUATOR_X: f64 = 6_378_137.0;
+
+    fn push(store: &mut TrackStore, y: f64, kind: SolutionKind, time: Option<Time>) {
+        let point = TrackPoint {
+            time,
+            ecef: [EQUATOR_X, y, 0.0],
+            kind,
+        };
+        store.push(TrackOrigin::Receiver, point);
+    }
+
+    fn texts_of(store: &TrackStore) -> RowTexts {
+        row_texts(&store.tracks()[0], None)
+    }
+
+    #[test]
+    fn a_row_of_one_point_without_a_time() {
+        let mut store = TrackStore::default();
+        push(&mut store, 0.0, SolutionKind::Single, None);
+        let texts = texts_of(&store);
+        assert_eq!(texts.name, "receiver");
+        assert_eq!(texts.number, None);
+        assert_eq!(texts.note, None);
+        assert_eq!(texts.hover, "1 point\nsingle 1");
+    }
+
+    // 388,818 s of week 2399 is Thursday 2026-01-01 12:00:18 GPST. Points without a time
+    // do not count for the first and the last time.
+    #[test]
+    fn a_row_tells_the_times_and_the_kinds_in_order() {
+        let time = |tow| Some(Time::from_gps_week(2399, tow).expect("a time"));
+        let mut store = TrackStore::default();
+        push(&mut store, 0.0, SolutionKind::Single, None);
+        push(&mut store, 0.0, SolutionKind::Single, time(388_818.0));
+        push(&mut store, 0.0, SolutionKind::Corrected, time(388_878.0));
+        push(&mut store, 0.0, SolutionKind::Fix, None);
+        let texts = row_texts(&store.tracks()[0], Some(1.314));
+        assert_eq!(texts.number.as_deref(), Some("1.31 m"));
+        assert_eq!(
+            texts.hover,
+            "4 points\n2026/01/01 12:00:18 to 2026/01/01 12:01:18 GPST\n\
+             fix 1, corrected 1, single 2"
+        );
+    }
+
+    // 1,000,001 points: one block of 256 left.
+    #[test]
+    fn a_row_tells_that_old_points_left() {
+        let mut store = TrackStore::default();
+        for _ in 0..=LIVE_POINTS_MAX {
+            push(&mut store, 0.0, SolutionKind::Float, None);
+        }
+        let texts = texts_of(&store);
+        assert_eq!(texts.note, Some("oldest points removed"));
+        assert_eq!(
+            texts.hover,
+            "999745 points\nfloat 999745\n256 oldest points removed, limit 1000000 points"
+        );
+    }
+
+    /// The spread that the list shows `ms` after `base`.
+    fn spread_at(
+        list: &mut LayerList,
+        store: &TrackStore,
+        connected: bool,
+        base: Instant,
+        ms: u64,
+    ) -> Option<f64> {
+        let now = base + Duration::from_millis(ms);
+        let value = list.spread(&store.tracks()[0], connected, now);
+        value.map(|m| (m * 1000.0).round() / 1000.0)
+    }
+
+    // Two points 1 m from their mean, then two more 10 m from it: the 95% distance goes
+    // from 1 m to 10 m.
+    #[test]
+    fn the_spread_of_a_growing_track_is_calculated_once_a_second() {
+        let base = Instant::now();
+        let mut store = TrackStore::default();
+        let mut list = LayerList::default();
+        push(&mut store, 1.0, SolutionKind::Single, None);
+        assert_eq!(spread_at(&mut list, &store, true, base, 0), None);
+        // The first value comes at once.
+        push(&mut store, -1.0, SolutionKind::Single, None);
+        assert_eq!(spread_at(&mut list, &store, true, base, 10), Some(1.0));
+        push(&mut store, 10.0, SolutionKind::Single, None);
+        push(&mut store, -10.0, SolutionKind::Single, None);
+        assert_eq!(spread_at(&mut list, &store, true, base, 510), Some(1.0));
+        assert_eq!(spread_at(&mut list, &store, true, base, 1010), Some(10.0));
+    }
+
+    #[test]
+    fn the_spread_is_new_at_once_without_a_connection_and_for_a_new_track() {
+        let base = Instant::now();
+        let mut store = TrackStore::default();
+        let mut list = LayerList::default();
+        for y in [1.0, -1.0] {
+            push(&mut store, y, SolutionKind::Single, None);
+        }
+        assert_eq!(spread_at(&mut list, &store, true, base, 0), Some(1.0));
+        for y in [10.0, -10.0] {
+            push(&mut store, y, SolutionKind::Single, None);
+        }
+        assert_eq!(spread_at(&mut list, &store, false, base, 1), Some(10.0));
+        let mut new = TrackStore::default();
+        for y in [2.0, -2.0] {
+            push(&mut new, y, SolutionKind::Single, None);
+        }
+        assert_eq!(spread_at(&mut list, &new, true, base, 2), Some(2.0));
+    }
+
+    // 100,001 points are two steps of 100,000, so the next value comes after 2 s.
+    #[test]
+    fn a_long_track_waits_longer_for_its_next_spread() {
+        let base = Instant::now();
+        let mut store = TrackStore::default();
+        let mut list = LayerList::default();
+        for _ in 0..=SPREAD_STEP_POINTS {
+            push(&mut store, 0.0, SolutionKind::Single, None);
+        }
+        let revision_at = |list: &mut LayerList, store: &TrackStore, ms| {
+            spread_at(list, store, true, base, ms);
+            list.spreads[0].map(|spread| spread.revision)
+        };
+        assert_eq!(revision_at(&mut list, &store, 0), Some(100_001));
+        push(&mut store, 0.0, SolutionKind::Single, None);
+        assert_eq!(revision_at(&mut list, &store, 1_500), Some(100_001));
+        assert_eq!(revision_at(&mut list, &store, 2_000), Some(100_002));
+    }
+}
