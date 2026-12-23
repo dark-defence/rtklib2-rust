@@ -1372,6 +1372,51 @@ fn the_wheel_zooms_at_the_pointer_and_the_buttons_at_the_middle() {
     }
 }
 
+#[test]
+fn a_pinch_zooms_at_the_pointer() {
+    let mut app = map_window(48.0, 11.0, 1_000_000.0);
+    map_frame(&mut app, Vec::new());
+    let pos = map_projection(&app).rect().center() + egui::vec2(200.0, 100.0);
+    let ground = map_projection(&app).ground_at(pos).expect("on the globe");
+    let ground = geodetic_to_ecef(&ground).into_array();
+    map_frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+    map_frame(&mut app, vec![egui::Event::Zoom(2.0)]);
+    let width = app.map.camera.expect("drawn").width_m;
+    assert!((width / 500_000.0 - 1.0).abs() < 1e-6, "{width}");
+    let now = map_projection(&app).to_screen(ground).expect("seen");
+    assert!(now.distance(pos) < 0.05, "{now:?} {pos:?}");
+}
+
+// There is no ground point to hold, so the globe turns by an angle for each point.
+#[test]
+fn a_drag_from_beside_the_globe_turns_it() {
+    let mut app = map_window(20.0, 10.0, 17_000_000.0);
+    map_frame(&mut app, Vec::new());
+    let projection = map_projection(&app);
+    let rect = projection.rect();
+    let from = rect.left_top() + egui::vec2(30.0, 30.0);
+    assert!(projection.ground_at(from).is_none());
+    let to = from + egui::vec2(40.0, 20.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let before = app.map.camera.expect("drawn");
+    map_frame(&mut app, vec![egui::Event::PointerMoved(from)]);
+    map_frame(&mut app, vec![button(from, true)]);
+    map_frame(&mut app, vec![egui::Event::PointerMoved(to)]);
+    map_frame(&mut app, vec![button(to, false)]);
+    let after = app.map.camera.expect("drawn");
+    // The angle of one point at the target, on the equatorial radius of WGS84.
+    let angle = 17_000_000.0 / f64::from(rect.width()) / 6_378_137.0;
+    let turned = [after.lon - before.lon, after.lat - before.lat];
+    for (got, expected) in turned.into_iter().zip([-40.0 * angle, 20.0 * angle]) {
+        assert!((got / expected - 1.0).abs() < 0.01, "{got} {expected}");
+    }
+}
+
 /// The text of each tab lies inside its clip rectangle and inside a window of 800 x 500
 /// points.
 #[test]
