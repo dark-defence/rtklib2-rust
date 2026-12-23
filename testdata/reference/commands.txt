@@ -10349,3 +10349,121 @@ order of this table:
                    ant2-pos2=3436570, ant2-pos3=3717371, pos1-elmask=41.2, out-timeform=hms,
                    out-timesys=utc
 
+(c) Commands
+
+A shell script (sh). First argument: the program; second: the folder of the option files; third:
+the output folder. The options of the command line stay as they are written here.
+
+  # run_post.sh <rnx2rtkp> <folder of the option files> <output folder>
+  # working folder: the repository root
+  bin=$1; conf=$2; out=$3; r=testdata/rinex; u=testdata/reference; o=testdata/options
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  GPS60="$r/07590920.05o $r/30400920_60s.05o $r/07590920.05n"
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  SWAPPED="$r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  MULTI60="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_60s_gps.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  UBX="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.nav"
+  UBXPAIR="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.obs $u/ubx_20080526_304.nav"
+  run() { name=$1; shift; "$bin" -k $conf/post_$name.conf -o $out/post_$name.pos "$@"; }
+  for n in back_float back_fix comb_float comb_fix comb_mixed keep_float keep_fix ant_ngs; do run $n $GPS; done
+  for n in back_intp comb_intp keep_intp; do run $n $GPS60; done
+  for n in fore_tie back_tie; do run $n -te 2026/10/27 0:10:00 $MULTI60; done
+  for n in comb_valid comb_gap comb_enu ant_offset ant_pcv ant_star ant_name; do run $n $MULTI; done
+  for n in one_fore one_back one_comb; do run $n -te 2026/10/27 0:02:00 $MULTI; done
+  run stat_state -ti 300 $MULTI
+  for n in stat_comb form_maxstd; do run $n -ti 300 $GPS; done
+  run stat_single -ti 600 $MULTI
+  for n in form_rtk form_single form_ztd; do run $n -ti 1800 $MULTI; done
+  for n in form_dgps form_lc form_bare form_only_opts form_dec0 form_dec12; do run $n -ti 1800 $GPS; done
+  for n in form_vel_enu mark_back mark_comb mark_comb_bad; do run $n $UBXPAIR; done
+  for n in base_single base_file base_llh; do run $n -ti 900 $GPS; done
+  for n in base_prefix base_sinex; do run $n -ti 900 $MULTI; done
+  for n in base_header base_header_star; do run $n -ti 900 $SWAPPED; done
+  for n in mark_single mark_bad; do run $n $UBX; done
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_span.pos" -ts 2005/4/2 0:10:00 -te 2005/4/2 0:20:00 -ti 150 $GPS
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_start.pos" -ts 2005/4/2 0:50:00 -ti 150 $GPS
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_end.pos" -te 2005/4/2 0:10:00 -ti 150 $GPS
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_wild.pos" -ti 900 "$r/0759092*.05o" "$r/3040092*.05o" "$r/07*.05n"
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_key_%r_%b_%Y%m%d%h.pos" -ts 2005/4/2 0:00:00 -te 2005/4/2 1:00:00 -ti 900 --rover '0759 3040' --base 3040 "$r/%r%n0.%yo" "$r/%b%n0.%yo" "$r/07590920.05n"
+  "$bin" -k $o/unusual.conf -o "$out/post_opt_unusual.pos" -ti 1200 $GPS
+  "$bin" -k $o/f9p_ppk.conf -o "$out/post_opt_ppk.pos" -y 0 -r -3869317 3436570 3717371 $UBXPAIR
+  "$bin" -o "$out/post_flags.pos" -p 3 -m 20 -sys G,R,E -f 1 -c -i -r -4467075.2351 2683011.8470 -3667007.0409 -t -u -d 1 -s ';' -y 1 -ti 900 $MULTI
+  "$bin" -k $conf/post_base_llh.conf -o "$out/post_flags_over.pos" -b -h -v 60 -bl 3335.4 0.01 -l 35.132066140 139.624302130 75.8027 -g -te 2005/4/2 0:10:00 $GPS
+  "$bin" -o "$out/post_flags_none.pos"  $UBXPAIR
+
+Results: each command ends with exit code 0. A second run into another folder gives equal bytes
+in each file (cmp). Stored: the 49 option files, the 60 .pos files, the 4 .pos.stat files
+(stat_state, stat_comb, stat_single, flags) and the 8 files _events.pos of the runs form_vel_enu,
+mark_single, mark_bad, mark_back, mark_comb, mark_comb_bad, opt_ppk and flags_none. C writes a
+file _events.pos in every run; its header lines are those of the .pos file in each of the 60
+runs. In the other 52 it has no line after the header; these are not stored.
+
+(d) Result of each run
+
+Solution lines, lines with Q 1 (fixed), with Q 2 (float) and with another Q, lines of the file
+_events.pos after its header, and the size of the .pos file.
+
+  run              lines   Q 1   Q 2  other  events   bytes
+  back_float         115     0   115  -           0   15986
+  back_fix           115   109     6  -           0   15986
+  back_intp          115     0   115  -           0   15990
+  fore_tie            21     0    21  -           0    3447
+  back_tie            21     0    21  -           0    3447
+  comb_float         115     0   115  -           0   15986
+  comb_fix           115   115     0  -           0   15986
+  comb_valid         120   119     1  -           0   16730
+  comb_mixed         115     0    71  Q 4: 44     0   15986
+  comb_gap            92     0    92  -           0   12978
+  comb_intp          115     0   115  -           0   15990
+  comb_enu           118   118     0  -           0   16926
+  keep_float         115     0   115  -           0   15986
+  keep_fix           115   115     0  -           0   15986
+  keep_intp          115     0   115  -           0   15990
+  one_fore             1     0     1  -           0     784
+  one_back             1     0     1  -           0     784
+  one_comb             1     0     1  -           0     784
+  stat_state          12     3     9  -           0    2258
+  stat_comb           12    12     0  -           0    2184
+  stat_single          6     0     0  Q 5: 6      0    1400
+  form_rtk             2     0     2  -           0    1374
+  form_single          2     0     0  Q 5: 2      0    1047
+  form_dgps            2     0     0  Q 4: 2      0    1186
+  form_lc              2     0     2  -           0    1237
+  form_ztd             2     0     2  -           0    1400
+  form_bare            2     0     2  -           0     456
+  form_only_opts       2     0     2  -           0     850
+  form_dec0            2     0     2  -           0     833
+  form_dec12           2     0     2  -           0     895
+  form_maxstd         10     0    10  -           0    1916
+  form_vel_enu        24     0    24  -           0    4008
+  ant_offset         120     0   120  -           0   16730
+  ant_pcv            120   118     2  -           0   16730
+  ant_star           120     0   120  -           0   16730
+  ant_name           120     0   120  -           0   17184
+  ant_ngs            120     0   120  -           0   16656
+  base_single          4     0     4  -           0    1112
+  base_file            4     0     4  -           0    1112
+  base_prefix          4     0     4  -           0    1186
+  base_sinex           4     0     4  -           0    1186
+  base_header          4     0     4  -           0    1186
+  base_header_star     4     0     4  -           0    1186
+  base_llh             4     0     4  -           0    1112
+  mark_single         24     0     0  Q 5: 24     5    3724
+  mark_bad             8     0     0  Q 5: 8      5    1580
+  mark_back           24     0    24  -           5    3832
+  mark_comb           24     0    24  -           5    6032
+  mark_comb_bad        8     0     8  -           4    1758
+  span                 5     0     5  -           0    1246
+  start                3     0     3  -           0     978
+  end                  5     0     5  -           0    1246
+  wild                 4     0     4  -           0    1107
+  key 0759             4     0     4  -           0    1112
+  key 3040             4     0     4  -           0    1112
+  opt_unusual          3     0     3  -           0    1465
+  opt_ppk             24     0    24  -           5    4511
+  flags                4     0     4  -           0    1216
+  flags_over          21     8    13  -           0    3482
+  flags_none          24     0    24  -           5    3834
+
+The script gives the two files post_key_<rover>_3040_2005040200.pos in one command.
+
