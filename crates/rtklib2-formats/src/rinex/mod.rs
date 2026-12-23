@@ -250,7 +250,19 @@ pub(crate) struct Line {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// How a line that [`Lines::read_bounded`] gives ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineEnd {
+    /// LF or CR LF.
+    Newline,
+    /// The file ends with no line end.
+    EndOfFile,
+    /// The line is longer than the limit; its rest is skipped.
+    TooLong,
+}
+
 /// Reads the lines of a file as bytes and counts them.
+#[derive(Debug)]
 pub(crate) struct Lines<R> {
     reader: R,
     number: usize,
@@ -284,6 +296,55 @@ impl<R: BufRead> Lines<R> {
         Ok(Some(Line {
             number: self.number,
             bytes,
+        }))
+    }
+
+    /// Reads the next line into `buffer`, without the line end, and says how it ends.
+    /// `Ok(None)` at the end of the file. At most `limit` bytes are kept, so the memory
+    /// does not grow with the line.
+    pub(crate) fn read_bounded(
+        &mut self,
+        buffer: &mut Vec<u8>,
+        limit: usize,
+    ) -> std::io::Result<Option<LineEnd>> {
+        // One byte more than the limit: the CR of a line of full length.
+        let keep = limit.saturating_add(1);
+        buffer.clear();
+        buffer.reserve_exact(keep);
+        let (mut found, mut newline, mut cut) = (false, false, false);
+        while !newline {
+            let chunk = match self.reader.fill_buf() {
+                Ok(chunk) => chunk,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            if chunk.is_empty() {
+                break;
+            }
+            found = true;
+            let end = chunk.iter().position(|&b| b == b'\n');
+            newline = end.is_some();
+            let content = chunk.get(..end.unwrap_or(chunk.len())).unwrap_or(chunk);
+            let room = keep.saturating_sub(buffer.len()).min(content.len());
+            buffer.extend_from_slice(content.get(..room).unwrap_or_default());
+            cut |= room < content.len();
+            let used = content.len() + usize::from(newline);
+            self.reader.consume(used);
+        }
+        if !found {
+            return Ok(None);
+        }
+        self.number = self.number.saturating_add(1);
+        if newline && !cut && buffer.last() == Some(&b'\r') {
+            buffer.pop();
+        }
+        Ok(Some(if cut || buffer.len() > limit {
+            buffer.truncate(limit);
+            LineEnd::TooLong
+        } else if newline {
+            LineEnd::Newline
+        } else {
+            LineEnd::EndOfFile
         }))
     }
 }
@@ -491,6 +552,30 @@ mod tests {
         );
         assert_eq!(lines.number(), 5);
         assert!(lines.next_line().unwrap().is_none());
+    }
+
+    // Source: the documented behaviour of this crate. The reader gives 3 bytes a time, so a
+    // line spans several reads.
+    #[test]
+    fn bounded_lines_keep_the_limit_and_tell_the_end() {
+        let text = &b"abcd\r\nabcde\nabcdefghij\r\n\nabcd\r\r\nab"[..];
+        let mut lines = Lines::new(std::io::BufReader::with_capacity(3, text));
+        let mut buffer = Vec::new();
+        let mut seen = Vec::new();
+        while let Some(end) = lines.read_bounded(&mut buffer, 4).unwrap() {
+            seen.push((lines.number(), end, buffer.clone()));
+        }
+        assert_eq!(
+            seen,
+            [
+                (1, LineEnd::Newline, b"abcd".to_vec()),
+                (2, LineEnd::TooLong, b"abcd".to_vec()),
+                (3, LineEnd::TooLong, b"abcd".to_vec()),
+                (4, LineEnd::Newline, Vec::new()),
+                (5, LineEnd::TooLong, b"abcd".to_vec()),
+                (6, LineEnd::EndOfFile, b"ab".to_vec()),
+            ]
+        );
     }
 
     fn version_line(text: &str) -> Line {

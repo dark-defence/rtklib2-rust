@@ -233,7 +233,7 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    atmos, consts, coord, ephemeris, geometry, obs, rtk, sat, signal, spp, time,
+    atmos, consts, coord, ephemeris, geometry, lambda, obs, rtk, sat, signal, spp, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{

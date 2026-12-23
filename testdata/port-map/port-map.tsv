@@ -226,14 +226,14 @@ src/ionex.c	335	interptec	Precise products and antennas	New
 src/ionex.c	382	iondelay	Precise products and antennas	New				
 src/ionex.c	436	iontec	Precise products and antennas	New				yes
 src/ionex.c	499	ionvtec	Precise products and antennas	New				yes
-src/lambda.c	28	LD	RTK fix, ambiguity resolution	New				
-src/lambda.c	46	gauss	RTK fix, ambiguity resolution	New				
-src/lambda.c	56	perm	RTK fix, ambiguity resolution	New				
-src/lambda.c	74	reduction	RTK fix, ambiguity resolution	New				
-src/lambda.c	97	search	RTK fix, ambiguity resolution	New				
-src/lambda.c	180	lambda	RTK fix, ambiguity resolution	New				yes
-src/lambda.c	214	lambda_reduction	RTK fix, ambiguity resolution	New				yes
-src/lambda.c	247	lambda_search	RTK fix, ambiguity resolution	New				yes
+src/lambda.c	28	LD	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::factorize	crates/rtklib2-core/src/lambda/tests.rs::both_steps_agree_with_the_upstream_test crates/rtklib2-formats/tests/lambda_reference.rs::candidates_of_real_float_solutions_equal_the_c_trace		
+src/lambda.c	46	gauss	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::subtract_multiple	crates/rtklib2-core/src/lambda/tests.rs::both_steps_agree_with_the_upstream_test crates/rtklib2-formats/tests/lambda_reference.rs::candidates_of_real_float_solutions_equal_the_c_trace	known difference KD-LA3 (module documentation of rtklib2_core::lambda)	
+src/lambda.c	56	perm	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::exchange	crates/rtklib2-core/src/lambda/tests.rs::both_steps_agree_with_the_upstream_test crates/rtklib2-formats/tests/lambda_reference.rs::candidates_of_real_float_solutions_equal_the_c_trace		
+src/lambda.c	74	reduction	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::reduce	crates/rtklib2-core/src/lambda/tests.rs::both_steps_agree_with_the_upstream_test crates/rtklib2-formats/tests/lambda_reference.rs::candidates_of_real_float_solutions_equal_the_c_trace	known difference KD-LA2 (module documentation of rtklib2_core::lambda): a limit for the exchanges	
+src/lambda.c	97	search	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::search	crates/rtklib2-core/src/lambda/tests.rs::both_steps_agree_with_the_upstream_test crates/rtklib2-formats/tests/lambda_reference.rs::candidates_of_real_float_solutions_equal_the_c_trace		
+src/lambda.c	180	lambda	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::integer_least_squares	crates/rtklib2-core/src/lambda/tests.rs::both_steps_agree_with_the_upstream_test crates/rtklib2-formats/tests/lambda_reference.rs::candidates_of_real_float_solutions_equal_the_c_trace	known difference KD-LA1 (module documentation of rtklib2_core::lambda): input that is not finite is an error	yes
+src/lambda.c	214	lambda_reduction	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::decorrelation	crates/rtklib2-core/src/lambda/tests.rs::the_reduction_alone_agrees_with_the_upstream_test	known difference KD-LA1 (module documentation of rtklib2_core::lambda)	yes
+src/lambda.c	247	lambda_search	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::integer_search	crates/rtklib2-core/src/lambda/tests.rs::the_search_alone_agrees_with_the_upstream_test	known difference KD-LA1 (module documentation of rtklib2_core::lambda)	yes
 src/options.c	206	chop	Option files	New				
 src/options.c	213	enum2str	Option files	New				
 src/options.c	232	str2enum	Option files	New				
@@ -1174,7 +1174,7 @@ src/rtkcmn.c	1291	matmulm	Common utilities	Partly	crates/rtklib2-core/src/rtk/fi
 src/rtkcmn.c	1336	ludcmp	Common utilities	Done	crates/rtklib2-core/src/geometry.rs::lu_decompose	crates/rtklib2-core/src/geometry.rs::invert_agrees_with_the_upstream_test_of_matinv crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_nodyn_agrees_with_the_c_program	the sign d has no reader in Rust or in any ported C caller	
 src/rtkcmn.c	1371	lubksb	Common utilities	Done	crates/rtklib2-core/src/geometry.rs::lu_back_substitute	crates/rtklib2-core/src/geometry.rs::invert_agrees_with_the_upstream_test_of_matinv crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_nodyn_agrees_with_the_c_program		
 src/rtkcmn.c	1386	matinv	Common utilities	Done	crates/rtklib2-core/src/geometry.rs::invert crates/rtklib2-core/src/geometry.rs::invert_finite	crates/rtklib2-core/src/geometry.rs::invert_agrees_with_the_upstream_test_of_matinv crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_nodyn_agrees_with_the_c_program	known difference K11 (rustdoc of geometry::invert_finite): invert_finite also refuses an inverse with a value that is not finite.	yes
-src/rtkcmn.c	1402	solve	RTK fix, ambiguity resolution	New			used by lambda.c only	yes
+src/rtkcmn.c	1402	solve	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::integer_least_squares	crates/rtklib2-core/src/lambda/tests.rs::both_steps_agree_with_the_upstream_test crates/rtklib2-formats/tests/lambda_reference.rs::candidates_of_real_float_solutions_equal_the_c_trace	in the C library only lambda calls solve, with the transposed matrix; that product is part of integer_least_squares	yes
 src/rtkcmn.c	1428	lsq	Common utilities	Done	crates/rtklib2-core/src/spp/least_squares.rs::least_squares	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program crates/rtklib2-formats/tests/spp_velocity_reference.rs::the_velocity_of_the_clean_hour_agrees_with_c	known difference K11 (rustdoc of geometry::invert_finite): an inverse that is not finite gives no result; the callers check that there are at least n rows.	yes
 src/rtkcmn.c	1459	filter_	Common utilities	Done	crates/rtklib2-core/src/rtk/filter.rs::update	crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_nodyn_agrees_with_the_c_program crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_static_agrees_with_the_c_program	update does the work of filter_ and filter together (rtk/filter.rs); known difference K11 (rustdoc of rtk/filter.rs): an inverse that is not finite is an error and nothing changes.	
 src/rtkcmn.c	1479	filter	Common utilities	Partly	crates/rtklib2-core/src/rtk/filter.rs::update crates/rtklib2-core/src/rtk/state.rs::States		no test checks it against C: the list of states with a value not 0.0 and a variance above 0.0 (States::filter_keys); known difference K11 (rustdoc of rtk/filter.rs): an inverse that is not finite is an error and nothing changes.	yes
@@ -1213,12 +1213,12 @@ src/rtkcmn.c	2029	adjgpsweek	Time and coordinates	Done	crates/rtklib2-formats/sr
 src/rtkcmn.c	2041	tickget	Common utilities	Partly	crates/rtklib2-stream/src/clock.rs::Clock	crates/rtklib2-stream/src/clock.rs::system_tick_is_cut_to_32_bits	method tick: ms tick of 32 bits that wraps; source of the tick differs from C on some systems: KD-CK2 of crates/rtklib2-stream/src/clock.rs; timeouts and waits use std::time::Instant	yes
 src/rtkcmn.c	2069	sleepms	Common utilities	Out			replaced by Rust means: std::time::Instant and std::thread::sleep	yes
 src/rtkcmn.c	2088	deg2dms	Time and coordinates	Done	crates/rtklib2-formats/src/nmea.rs::gga	crates/rtklib2-formats/tests/nmea_reference.rs::gga_lines_agree_with_the_c_program	the conversion with 7 decimals is inside gga, no public function; no C check for: the carry of 60 seconds into the next minute, other numbers of decimals	yes
-src/rtkcmn.c	2110	dms2deg	Time and coordinates	New			used by the solution reader only	yes
+src/rtkcmn.c	2110	dms2deg	Time and coordinates	Done	crates/rtklib2-formats/src/pos/read.rs::angle	crates/rtklib2-formats/tests/pos_read_reference.rs::degree_minute_second_equals_degrees crates/rtklib2-formats/tests/pos_read_reference.rs::a_baseline_base_in_degree_minute_second_equals_the_decimal_one		yes
 src/rtkcmn.c	2122	ecef2pos	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::ecef_to_geodetic	crates/rtklib2-core/src/coord.rs::utest1_ecef_to_geodetic	known difference K6 (rustdoc of ecef_to_geodetic): the loop stops after 100 rounds; only points nearer than 52 km to the centre differ	yes
 src/rtkcmn.c	2143	pos2ecef	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::geodetic_to_ecef	crates/rtklib2-core/src/coord.rs::utest2_geodetic_round_trip		yes
 src/rtkcmn.c	2159	xyz2enu	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::enu_rotation	crates/rtklib2-core/src/coord.rs::utest3_ecef_to_enu	the matrix is returned by rows (C stores it by columns); it is also the rotation used by ecef_to_enu	yes
 src/rtkcmn.c	2174	ecef2enu	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::ecef_to_enu	crates/rtklib2-core/src/coord.rs::utest3_ecef_to_enu		yes
-src/rtkcmn.c	2188	enu2ecef	Post-processing (rnx2rtkp)	New				yes
+src/rtkcmn.c	2188	enu2ecef	Post-processing (rnx2rtkp)	Done	crates/rtklib2-core/src/coord.rs::enu_to_ecef	crates/rtklib2-core/src/coord.rs::utest3_enu_to_ecef		yes
 src/rtkcmn.c	2202	covenu	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::covariance_to_enu	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program	the six deviation columns of the .pos lines are made with this function	yes
 src/rtkcmn.c	2217	covecef	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::covariance_to_ecef	crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_kin_agrees_at_the_first_epoch	used in the dynamics noise of the RTK filter; the check compares with C only in the release build on macOS on ARM64 (rule RT of rtk_reference.rs)	yes
 src/rtkcmn.c	2242	ast_args	Earth models, geoid, datums	New				
@@ -1392,31 +1392,31 @@ src/sofa.c	2598	iauRxp	Earth models, geoid, datums	Out			compiled in only with t
 src/sofa.c	2647	iauRxpv	Earth models, geoid, datums	Out			compiled in only with the macro SUNPOS_SOFA; no build of the reference sets it	
 src/sofa.c	2691	moon98	Earth models, geoid, datums	Out			compiled in only with the macro SUNPOS_SOFA; no build of the reference sets it	
 src/solution.c	112	opt2sep	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::SEPARATOR	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	default separator (space) done; missing: the option of another separator or tab	
-src/solution.c	119	tonum	Solution reading and export	New				
+src/solution.c	119	tonum	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::split_fields crates/rtklib2-formats/src/pos/read.rs::number	crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text crates/rtklib2-formats/tests/pos_read_reference.rs::other_separators_equal_the_blank_file		
 src/solution.c	132	sqvar	Solution output	Done	crates/rtklib2-core/src/spp/solution.rs::signed_sqrt	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file		
 src/solution.c	137	dmm2deg	Solution reading and export	New				
 src/solution.c	142	septime	Solution reading and export	New				
 src/solution.c	150	soltocov	Solution output	Done	crates/rtklib2-core/src/spp/solution.rs::enu_deviations_of crates/rtklib2-core/src/spp/solution.rs::Solution	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	known difference K10 (rustdoc of Solution::covariance in spp/solution.rs): the covariance is f64, C stores a float, so a printed deviation can differ by one print step	
-src/solution.c	160	covtosol	Solution reading and export	New				
+src/solution.c	160	covtosol	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::covariance	crates/rtklib2-formats/tests/pos_read_reference.rs::covariance_equals_xyz_file		
 src/solution.c	170	soltocov_vel	Solution output	New				
-src/solution.c	180	covtosol_vel	Solution reading and export	New				
+src/solution.c	180	covtosol_vel	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::covariance	crates/rtklib2-formats/tests/pos_read_reference.rs::covariance_equals_xyz_file		
 src/solution.c	190	decode_nmearmc	Solution reading and export	New				
 src/solution.c	241	decode_nmeazda	Solution reading and export	New				
 src/solution.c	266	decode_nmeagga	Solution reading and export	New				
 src/solution.c	327	test_nmea	Solution reading and export	New				
 src/solution.c	337	test_solstat	Solution reading and export	New				
 src/solution.c	347	decode_nmea	Solution reading and export	New				
-src/solution.c	376	decode_soltime	Solution reading and export	New				
-src/solution.c	435	decode_solxyz	Solution reading and export	New				
-src/solution.c	487	decode_solllh	Solution reading and export	New				
-src/solution.c	553	decode_solenu	Solution reading and export	New				
+src/solution.c	376	decode_soltime	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::line_time crates/rtklib2-formats/src/pos/read.rs::calendar_time crates/rtklib2-formats/src/pos/read.rs::to_gps	crates/rtklib2-formats/tests/pos_read_reference.rs::time_forms_and_zones_equal_the_gps_file crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text	no C check for: the GSI form	
+src/solution.c	435	decode_solxyz	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::parse_record crates/rtklib2-formats/src/pos/read.rs::deviations	crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text		
+src/solution.c	487	decode_solllh	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::parse_record crates/rtklib2-formats/src/pos/read.rs::geodetic crates/rtklib2-formats/src/pos/read.rs::to_solution	crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text crates/rtklib2-formats/tests/pos_read_reference.rs::degrees_become_the_position_of_the_xyz_file crates/rtklib2-formats/tests/pos_read_reference.rs::covariance_equals_xyz_file		
+src/solution.c	553	decode_solenu	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::parse_record crates/rtklib2-formats/src/pos/read.rs::deviations	crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text		
 src/solution.c	605	decode_solsss	Solution reading and export	New				
-src/solution.c	632	decode_solgsi	Solution reading and export	New				
-src/solution.c	649	decode_solpos	Solution reading and export	New				
-src/solution.c	672	decode_refpos	Solution reading and export	New				
-src/solution.c	699	decode_sol	Solution reading and export	New				
-src/solution.c	721	decode_solopt	Solution reading and export	New				
-src/solution.c	765	readsolopt	Solution reading and export	New				
+src/solution.c	632	decode_solgsi	Solution reading and export	Partly	crates/rtklib2-formats/src/pos/read.rs::parse_gsi		no test checks it against C: the whole function	
+src/solution.c	649	decode_solpos	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::parse_record	crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text	no C check for: the GSI form	
+src/solution.c	672	decode_refpos	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::parse_base crates/rtklib2-formats/src/pos/read.rs::degrees_of	crates/rtklib2-formats/tests/pos_read_reference.rs::base_position_is_the_ref_pos_line crates/rtklib2-formats/tests/pos_read_reference.rs::baseline_plus_base_equals_xyz		
+src/solution.c	699	decode_sol	Solution reading and export	Partly	crates/rtklib2-formats/src/pos/read.rs::read_line crates/rtklib2-formats/src/pos/read.rs::read_comment	crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text	missing: NMEA sentences and solution status lines	
+src/solution.c	721	decode_solopt	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::read_comment crates/rtklib2-formats/src/pos/read.rs::column_line	crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text crates/rtklib2-formats/tests/pos_read_reference.rs::other_separators_equal_the_blank_file		
+src/solution.c	765	readsolopt	Solution reading and export	Done	crates/rtklib2-formats/src/pos/read.rs::new crates/rtklib2-formats/src/pos/read.rs::read_comment	crates/rtklib2-formats/tests/pos_read_reference.rs::every_field_equals_its_text		
 src/solution.c	787	inputsol	Solution reading and export	New				yes
 src/solution.c	824	readsoldata	Solution reading and export	New				
 src/solution.c	839	cmpsol	Solution reading and export	New				

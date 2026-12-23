@@ -10,6 +10,7 @@
 //! | --- | --- |
 //! | `convbin` | A UBX log, through both passes of the converter to RINEX, in memory. |
 //! | `ntrip` | A request or an answer; after a 0 byte, the caster's mountpoint and login. |
+//! | `pos` | A solution file (`.pos`); each record is also turned into a solution. |
 //! | `rtcm3_stream` | A byte stream, pushed in chunks into the RTCM 3 reader and decoder. |
 //! | `rtcm3_messages` | Payloads packed into valid RTCM 3 frames (CRC passes). |
 //! | `ubx_stream` | A byte stream, pushed in chunks into the UBX reader and decoders. |
@@ -63,6 +64,7 @@ use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputForma
 use rtklib2_formats::convert::scan::scan;
 use rtklib2_formats::convert::write::{RinexOutputs, write_rinex};
 use rtklib2_formats::ntrip::{Answer, CasterDecision};
+use rtklib2_formats::pos::PosReader;
 use rtklib2_formats::rinex::NavFileKind;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
 use rtklib2_formats::timetag::{self, PositionSize};
@@ -259,9 +261,10 @@ ubx_types!(
 pub type Target = fn(&[u8]) -> usize;
 
 /// Name and function of every target, sorted by name.
-pub const TARGETS: [(&str, Target); 9] = [
+pub const TARGETS: [(&str, Target); 10] = [
     ("convbin", convbin),
     ("ntrip", ntrip),
+    ("pos", pos),
     ("rinex_nav", rinex_nav),
     ("rinex_obs", rinex_obs),
     ("rtcm3_messages", rtcm3_messages),
@@ -436,6 +439,20 @@ pub fn ntrip(data: &[u8]) -> usize {
     let rows = ntrip::parse_source_table(&text).map_or(0, |rows| rows.len());
     let _ = ntrip::source_table_skipped(&text);
     usize::from(matches!(decision, CasterDecision::Accept { .. })) + rows
+}
+
+/// Solution file reader. Gives the number of records; each one is also turned into
+/// the common solution.
+pub fn pos(data: &[u8]) -> usize {
+    let Ok(reader) = PosReader::new(data) else {
+        return 0;
+    };
+    reader
+        .filter_map(Result::ok)
+        .inspect(|record| {
+            let _ = record.to_solution();
+        })
+        .count()
 }
 
 /// RTCM 3 reader and decoder on a byte stream, pushed in chunks. Options, start

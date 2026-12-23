@@ -48,6 +48,14 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pos"
+path = "fuzz_targets/pos.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rinex_nav"
 path = "fuzz_targets/rinex_nav.rs"
 required-features = ["libfuzzer"]

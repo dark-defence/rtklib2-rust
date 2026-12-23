@@ -29,8 +29,8 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (14);
-Solution and text formats (5); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (16);
+Solution and text formats (12); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -325,6 +325,33 @@ and stream server (9); NTRIP (5); Programs (6).
 - Effect: Options that pass the checks give the same engine. This page does not claim
   that real use gives options that fail them.
 
+### KD-LA1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::lambda` (file `crates/rtklib2-core/src/lambda.rs`).
+- C place: `src/lambda.c`: function `LD`, line 35; function `search`, lines 111 and 144;
+  function `lambda`, lines 187-201.
+- C does: C tests no value for NaN or infinity. A NaN in the input can pass the test of the
+  factorization. The search then ends in its first step with success, and the candidates
+  and the squared norms are memory that nothing wrote. The same happens when a squared
+  norm is not below 1E99.
+- rtklib2 does: `integer_least_squares`, `decorrelation` and `integer_search` give
+  `Error::NotFinite` for an input or a result that is not finite, and
+  `Error::NotConverged` when the search ends with fewer candidates than asked.
+- Effect: An error in place of undefined values. This page does not claim that real data
+  reaches the case.
+
+### KD-LA3
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_core::lambda` (file `crates/rtklib2-core/src/lambda.rs`).
+- C place: `src/lambda.c`: function `gauss`, line 50.
+- C does: A rounded factor of the reduction is converted to `int`. A factor outside the
+  range of `int` has no defined result.
+- rtklib2 does: The factor stays a 64-bit float.
+- Effect: A factor inside the range gives the same bits. This page does not claim that
+  real data reaches a factor outside it.
+
 ## Solution and text formats
 
 ### KD-PS1
@@ -391,6 +418,107 @@ and stream server (9); NTRIP (5); Programs (6).
   path.
 - rtklib2 does: Has no such limit.
 - Effect: A long path is replaced without a crash.
+
+### KD-PS3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `decode_soltime`, lines 420-430 (week form); lines
+  408-413 (calendar form).
+- C does: C turns UTC and JST into GPS time in the calendar form only. A week and time
+  of week with the label UTC or JST is taken as GPS time.
+- rtklib2 does: Turns both time forms into GPS time.
+- Effect: Times are right. In C each time is off by the leap seconds, and for JST also
+  by 9 hours. Read from the C source; the C reader was not run. An option of `rnx2rtkp`
+  writes such a file. No published file of this form was seen.
+
+### KD-PS4
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `decode_solxyz`, line 474.
+- C place: `src/solution.c`: function `decode_solllh`, line 517.
+- C does: For the velocity of an XYZ line, C reads the three roots of the covariances
+  only when a further field follows them. C does the same with the position of a line in
+  degrees.
+- rtklib2 does: Reads the three roots when the line ends with them.
+- Effect: The covariances are kept; in C they are 0. A file of `rnx2rtkp` with velocity
+  in XYZ ends with these fields. A line in degrees of `rnx2rtkp` has age and ratio after
+  its roots, so only another line in degrees shows that case. Read from the C source;
+  the C reader was not run. An option of `rnx2rtkp` writes such a file. No published
+  file of this form was seen.
+
+### KD-PS5
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `decode_solopt`, line 742.
+- C does: C takes the separator of a file in degrees, minutes and seconds from one byte
+  after the place where it stands. A comma-separated file of `rnx2rtkp` has a blank of
+  padding there, so C splits its lines at blanks.
+- rtklib2 does: Takes the separator from its place.
+- Effect: In the stored comma-separated run of this form, C gives all lines with a wrong
+  time and a wrong position and no message: the time of week is 35 s, the degrees of the
+  latitude, and the position is taken from the longitude and later fields. C also reads
+  no base station. In other comma-separated files of this form the position is wrong in
+  every line that C gives. The time is right where the file has date and time columns. A
+  line is left out where the file has the week and the time of week and the latitude is
+  -1 degree or less. No stored run shows these two cases. Read from the C source; the C
+  reader was not run. An option of `rnx2rtkp` writes such a file. No published file of
+  this form was seen. A file with another separator or without this padding can give
+  another result; it was not checked.
+
+### KD-PS6
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/rtkcmn.c`: function `dms2deg`, line 2112.
+- C does: C takes the sign from `dms[0]<0.0`, which is false for `-0`. A latitude or
+  longitude between 0 and -1 degree gets the wrong sign.
+- rtklib2 does: Takes the sign from the sign of the field, also of `-0`.
+- Effect: The point is on the right side of the equator and of the meridian. Read from
+  the C source; the C reader was not run. The case rests on a made-up line: no stored
+  file of the C program has it.
+
+### KD-PS7
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `decode_solopt`, lines 751-755.
+- C place: `src/solution.c`: function `decode_refpos`, lines 685-690.
+- C does: For a baseline file C never notes that angles are in degrees, minutes and
+  seconds. It reads the first three numbers of the base station as latitude, longitude
+  and height in degrees.
+- rtklib2 does: Reads the seven numbers of such a base station line.
+- Effect: The base station is at its place; in C the base `35 07 55.4` becomes latitude
+  35, longitude 7 and height 55.4. Read from the C source; the C reader was not run. An
+  option of `rnx2rtkp` writes such a file. No published file of this form was seen.
+
+### KD-PS8
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `inputsol`, lines 795-796.
+- C does: C starts the line again at each byte that is not printable. A tab is such a
+  byte.
+- rtklib2 does: Reads a tab as the separator that the column line names.
+- Effect: A tab-separated file gives its lines; C gives none. Read from the C source;
+  the C reader was not run. An option of `rnx2rtkp` writes such a file. No published
+  file of this form was seen.
+
+### KD-PS9
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `decode_solllh`, lines 497-510.
+- C place: `src/solution.c`: function `decode_solopt`, lines 721-763.
+- C does: C does not read the legend that names heights above the geoid. It takes them
+  as ellipsoidal heights.
+- rtklib2 does: Gives such a position as `PosPosition::AboveGeoid` and no ECEF position.
+- Effect: No height is taken for another kind of height; in C the position is wrong by
+  the height of the geoid (about 36 m in the stored run). Read from the C source; the C
+  reader was not run. An option of `rnx2rtkp` writes such a file. No published file of
+  this form was seen.
 
 ## RINEX
 

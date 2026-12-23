@@ -37,6 +37,10 @@ const U1_EPOCHS: usize = 242;
 /// decodes it, and each of the two decoders gives one epoch event.
 const COUNT_PER_EPOCH: usize = 3;
 
+/// Solution lines of `testdata/reference/pos_form_xyz.pos`, written by C
+/// `rnx2rtkp` (`testdata/reference/commands.txt`).
+const XYZ_SOLUTIONS: usize = 10;
+
 /// A file of `testdata` of the repository.
 fn testdata(path: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -116,6 +120,7 @@ fn each_target_reaches_its_decoder() {
             // Run u1 of commands.txt: C convbin writes RINEX from this log.
             "convbin" => (ubx.clone(), None),
             "ntrip" => (request.clone(), Some(1)),
+            "pos" => (testdata("reference/pos_form_xyz.pos"), Some(XYZ_SOLUTIONS)),
             // C rnx2rtkp reads these files (commands.txt).
             "rinex_nav" => (testdata("rinex/07590920.05n"), Some(1)),
             "rinex_obs" => (testdata("rinex/30400920_60s.05o"), Some(1)),

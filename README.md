@@ -100,7 +100,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
-| Results | `.pos` text of RTKLIB, without velocity columns. |
+| Results | Writes `.pos` text of RTKLIB without velocity columns. Reads `.pos` text, with velocity columns, and GSI daily coordinates. |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
 | Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
 
@@ -212,7 +212,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 297 of 334 funct
 `src/rtklib.h`. Left out 37: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 76 ported, 60 partly, 161 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 82 ported, 60 partly, 155 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -221,7 +221,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 76 | 60 | 161 | 297 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 82 | 60 | 155 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -229,14 +229,14 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
 | Option files | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 9 | 9 |
 | PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
-| Post-processing (rnx2rtkp) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 5 | 5 |
+| Post-processing (rnx2rtkp) | 🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜ | 1 | 0 | 4 | 5 |
 | Precise products and antennas | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 15 | 15 |
 | RINEX reading | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 2 | 3 | 5 |
 | RINEX writing, convbin | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 5 | 7 | 0 | 12 |
 | RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | RTCM 3 decoding | 🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨 | 2 | 1 | 0 | 3 |
 | RTCM 3 encoding | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 1 | 0 | 0 | 1 |
-| RTK fix, ambiguity resolution | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| RTK fix, ambiguity resolution | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 4 | 0 | 0 | 4 |
 | RTK float and RTK modes | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 2 | 0 | 2 |
 | Real-time server, rtkrcv | 🟩🟨⬜⬜⬜⬜⬜⬜⬜⬜ | 1 | 1 | 13 | 15 |
 | Receiver: NovAtel, Unicore | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
@@ -250,7 +250,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Stream server (str2str) | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 2 | 3 | 0 | 5 |
 | Streams, NTRIP, downloads | 🟩🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 1 | 8 | 7 | 16 |
-| Time and coordinates | 🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜ | 27 | 1 | 3 | 31 |
+| Time and coordinates | 🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜ | 28 | 1 | 2 | 31 |
 
 <details>
 <summary>Status meaning</summary>
@@ -263,10 +263,10 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 308, `Partly`
-216, `Planned` 90, `New` 870, `Out` 245.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 330, `Partly`
+218, `Planned` 90, `New` 846, `Out` 245.
 
-- Ported (76, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (82, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
@@ -274,7 +274,7 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 308, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (60, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (161, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (155, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts

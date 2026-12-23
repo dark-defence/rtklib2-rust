@@ -57,6 +57,7 @@
 //! and [`obs`] for measurements, then [`ephemeris::Navigation`] for broadcast records.
 //! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
 //! [`atmos`] supplies atmosphere models. [`geometry`] gives range, look angles and DOP.
+//! [`lambda`] solves the integer least squares step of carrier phase ambiguities.
 //! [`consts`] defines physical constants. [`Error`] describes failed inputs and solves.
 //! Values retain their source frame and epoch. Caller must supply compatible data.
 //!
@@ -99,6 +100,7 @@ pub mod consts;
 pub mod coord;
 pub mod ephemeris;
 pub mod geometry;
+pub mod lambda;
 
 pub mod obs;
 pub mod sat;

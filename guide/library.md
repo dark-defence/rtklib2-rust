@@ -94,6 +94,15 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 
 Check both the result and the status that the solution returns.
 
+## Integer least squares for your own filter
+
+`rtklib2::lambda` gives the integer least squares step of carrier phase ambiguities alone
+(LAMBDA with the MLAMBDA search), for a program with its own filter. Give it the float
+ambiguities and their covariance to `integer_least_squares`; it gives the best integer
+vectors with their squared norms. The ratio test on the two best norms is the work of the
+caller. The RTK engine of this version does not use this module. Its full documentation
+is the rustdoc of `rtklib2::lambda`.
+
 ## What the libraries read and write
 
 RINEX files:
@@ -139,6 +148,32 @@ numbers. That count does not mean that all these messages can be decoded.
 Other protocol parts: NMEA GGA output (`rtklib2::nmea::gga`), time tag files
 (`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and receiver
 command files (`rtklib2::stream::command`).
+
+Solution files:
+
+- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`.
+- Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
+  and height, XYZ, or east, north and up from a base station, with velocity columns, in
+  GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
+  hours is taken as GPS time, as RTKLIB-EX does, and only made-up lines check this form.
+  NMEA sentences and solution status lines give an error.
+
+This program prints the status and the position of each record.
+
+```rust
+use rtklib2::pos::PosReader;
+
+fn main() -> Result<(), rtklib2::FormatsError> {
+    for record in PosReader::open("rover.pos")? {
+        let record = record?;
+        println!("{:?} {:?}", record.status(), record.position);
+    }
+    Ok(())
+}
+```
+
+The memory does not grow with the file. `?` stops at the first line that cannot be read;
+use `filter_map` to skip such lines.
 
 ## Convert receiver logs
 
