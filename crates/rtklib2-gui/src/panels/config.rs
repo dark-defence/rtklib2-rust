@@ -297,16 +297,17 @@ mod tests {
     use crate::config_model::tests::{loaded_with, ram_fixture};
     use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
-    /// A screen that is high enough to draw every group.
+    /// A screen in points that is high enough to draw every group.
     const SCREEN: egui::Vec2 = egui::vec2(1280.0, 4000.0);
 
     /// The grid needs earlier frames to know the widths of its columns.
     const FRAMES: usize = 3;
 
-    /// Texts in one row have the same middle; the next row is farther away than this.
+    /// Largest distance in points between the middles of two texts in one row. The
+    /// next row is farther away.
     const ROW_TOLERANCE: f32 = 9.0;
 
-    /// Two texts at the left edge of one column.
+    /// Largest distance in points between the left edges of two texts in one column.
     const LEFT_TOLERANCE: f32 = 1.0;
 
     /// The headers of the four layers, in the order of the screen.
