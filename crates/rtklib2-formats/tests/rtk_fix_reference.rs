@@ -25,9 +25,6 @@ use rtklib2_core::rtk::{
 };
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
-/// Number of solution lines of each run of `RTK_FIX_RUNS`, and how many of them are fixed.
-const LINES: [(usize, usize); 4] = [(115, 111), (115, 111), (120, 118), (120, 105)];
-
 /// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
 /// position and deviations within their bounds, and the whole text where rule RT holds.
 fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
@@ -79,11 +76,74 @@ fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
     check_whole_c_text(name, &solutions);
 }
 
-#[test]
-fn fixed_solutions_agree_with_the_stored_lines() {
-    for (name, (lines, fixed)) in RTK_FIX_RUNS.iter().zip(LINES) {
-        check_run(name, lines, fixed);
+/// Every search, verdict and event of each epoch of the run `name` against the trace of the C
+/// program, and `wanted`: searches, searches with too few pairs, delayed, left out, given
+/// back, failed ratio tests.
+fn check_searches(name: &str, wanted: [usize; 6]) {
+    let run = read_rtk_run(name);
+    let trace = parse_fix_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
+    assert_eq!(trace.len(), run.rover.len(), "{name}");
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let (mut counts, mut skips, mut above) = ([0_usize; 6], 0, Above::default());
+    for (index, (epoch, c)) in run.rover.iter().zip(&trace).enumerate() {
+        let what = format!("{name}: epoch {index}");
+        let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+        let attempts = rtk.ambiguity_attempts();
+        assert_eq!(attempts.len(), c.searches.len(), "{what}: searches");
+        for (port, c) in attempts.iter().zip(&c.searches) {
+            assert_search(&what, port, c, &mut above);
+        }
+        assert_events(&what, rtk.events(), c);
+        counts[0] += attempts.len();
+        counts[1] += attempts
+            .iter()
+            .filter(|a| a.outcome == AmbiguityOutcome::TooFewPairs)
+            .count();
+        for event in rtk.events() {
+            match event {
+                RtkEvent::AmbiguityDelayed { .. } => counts[2] += 1,
+                RtkEvent::AmbiguityExcluded { .. } => counts[3] += 1,
+                RtkEvent::AmbiguityRestored { .. } => counts[4] += 1,
+                RtkEvent::AmbiguityValidationFailed { .. } => counts[5] += 1,
+                _ => {}
+            }
+        }
+        skips += usize::from(c.skipped);
     }
+    println!(
+        "{name}: above half a print step, share of the value: float {:.1e}, variance \
+         {:.1e}, ratio and norms {:.1e}",
+        above.float, above.variance, above.ratio
+    );
+    assert_eq!(counts, wanted, "{name}");
+    println!("{name}: {skips} epochs without search");
+}
+
+/// One stored run: each solution line, then each search and event.
+fn check_stored_run(name: &str, lines: usize, fixed: usize, counts: [usize; 6]) {
+    assert!(RTK_FIX_RUNS.contains(&name), "{name}");
+    check_run(name, lines, fixed);
+    check_searches(name, counts);
+}
+
+#[test]
+fn gps_ar_cont_agrees_with_the_stored_c_run() {
+    check_stored_run("gps_ar_cont", 115, 111, [111, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn gps_ar_iono_agrees_with_the_stored_c_run() {
+    check_stored_run("gps_ar_iono", 115, 111, [111, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn multi_ar_cont_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_cont", 120, 118, [149, 0, 53, 0, 0, 31]);
+}
+
+#[test]
+fn multi_ar_part_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_part", 120, 105, [118, 3, 0, 7, 5, 10]);
 }
 
 /// The options of the integer search of the stored option file of the run `name`.
@@ -289,60 +349,6 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
     assert_eq!(restored, wanted, "{what}: restored");
     let wanted: Vec<_> = c.delayed.iter().map(|&(n, f)| (satellite(n), f)).collect();
     assert_eq!(delayed, wanted, "{what}: delayed");
-}
-
-/// The counts of each run of `RTK_FIX_RUNS`: searches, searches with too few pairs, delayed,
-/// left out, given back, failed ratio tests.
-const COUNTS: [[usize; 6]; 4] = [
-    [111, 0, 0, 0, 0, 0],
-    [111, 0, 0, 0, 0, 0],
-    [149, 0, 53, 0, 0, 31],
-    [118, 3, 0, 7, 5, 10],
-];
-
-/// Every search, verdict and event of each epoch of the runs against the trace of the C
-/// program.
-#[test]
-fn searches_and_events_agree_with_the_c_trace() {
-    for (name, wanted) in RTK_FIX_RUNS.iter().zip(COUNTS) {
-        let run = read_rtk_run(name);
-        let trace = parse_fix_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
-        assert_eq!(trace.len(), run.rover.len(), "{name}");
-        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-        let (mut counts, mut skips, mut above) = ([0_usize; 6], 0, Above::default());
-        for (index, (epoch, c)) in run.rover.iter().zip(&trace).enumerate() {
-            let what = format!("{name}: epoch {index}");
-            let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
-            let attempts = rtk.ambiguity_attempts();
-            assert_eq!(attempts.len(), c.searches.len(), "{what}: searches");
-            for (port, c) in attempts.iter().zip(&c.searches) {
-                assert_search(&what, port, c, &mut above);
-            }
-            assert_events(&what, rtk.events(), c);
-            counts[0] += attempts.len();
-            counts[1] += attempts
-                .iter()
-                .filter(|a| a.outcome == AmbiguityOutcome::TooFewPairs)
-                .count();
-            for event in rtk.events() {
-                match event {
-                    RtkEvent::AmbiguityDelayed { .. } => counts[2] += 1,
-                    RtkEvent::AmbiguityExcluded { .. } => counts[3] += 1,
-                    RtkEvent::AmbiguityRestored { .. } => counts[4] += 1,
-                    RtkEvent::AmbiguityValidationFailed { .. } => counts[5] += 1,
-                    _ => {}
-                }
-            }
-            skips += usize::from(c.skipped);
-        }
-        println!(
-            "{name}: above half a print step, share of the value: float {:.1e}, variance \
-             {:.1e}, ratio and norms {:.1e}",
-            above.float, above.variance, above.ratio
-        );
-        assert_eq!(counts, wanted, "{name}");
-        println!("{name}: {skips} epochs without search");
-    }
 }
 
 /// The satellites, the states and the fixed position of each epoch of `gps_ar_cont` against
