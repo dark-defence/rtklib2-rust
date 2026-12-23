@@ -201,8 +201,8 @@ impl ConnectionPanel {
 
 #[cfg(all(test, debug_assertions))]
 impl ConnectionPanel {
-    /// A panel with the one port and file name of the caller: it lists no port of this
-    /// computer and reads no clock. The pictures of the guide use it.
+    /// A panel with the one port and file name of the caller: it lists no port of
+    /// this computer and reads no clock. The pictures of the guide use it.
     pub(crate) fn with_texts(port: &str, record_file: &str) -> ConnectionPanel {
         ConnectionPanel {
             ports: vec![port.to_owned()],

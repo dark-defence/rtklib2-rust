@@ -914,8 +914,8 @@ fn readme_block(rows: &[Row]) -> String {
     s
 }
 
-/// PM-R5: the open text of the block (paragraph and count line, not the folded part) has at most
-/// `README_OPEN_LINES_MAX` lines, each at most `README_WRAP` bytes.
+/// PM-R5: the open text of the block (paragraph and count line, not the folded part) has
+/// at most `README_OPEN_LINES_MAX` lines, each at most `README_WRAP` bytes.
 fn check_open_text(block: &str) -> Vec<String> {
     let open: Vec<&str> = block
         .lines()

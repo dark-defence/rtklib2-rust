@@ -60,6 +60,11 @@ writes. The view has also actions for back to defaults and for resets, and each 
 opens a confirmation dialog. If the receiver gives no data after **Restart**, also after
 a new connection, take its USB cable out and put it back.
 
+In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
+below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and
+`CFG-NAVSPG-INFIL_MINCNO`. A program built from the source of this page shows them below
+the right headers.
+
 ## Connect and record
 
 1. Under **Connection**, choose the receiver port and the baud rate (the baud rate

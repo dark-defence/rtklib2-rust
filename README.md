@@ -160,7 +160,8 @@ cargo run -p rtklib2-gui --release
 
 ## Quick start
 
-`convbin` replaces existing output files without a question.
+Both commands replace existing output files without a question. `str2str` runs until you
+stop it with Ctrl-C.
 
 ```sh
 # One UBX log to RINEX 3.04 files

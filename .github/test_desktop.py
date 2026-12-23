@@ -166,7 +166,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("${{ github.run_id }}-${{ github.run_attempt }}", upload)
 
     def test_macos_arm64_machine_only_for_archives(self):
-        # GitHub labels: macos-<number>-intel is x86-64, macos-latest and macos-<number> are ARM64.
+        # GitHub labels: macos-<number>-intel is x86-64, macos-latest and
+        # macos-<number> are ARM64.
         text = (desktop.ROOT / ".github/workflows/ci.yml").read_text()
         jobs = desktop.re.split(r"^  (?=[a-z0-9-]+:\n)", text.split("\njobs:\n", 1)[1], flags=desktop.re.M)
         arm = [job for job in jobs if desktop.re.search(r"\bmacos-(?:latest|[0-9]+)\b(?!-intel)", job)]

@@ -81,8 +81,8 @@ const LAST_UTC_S: u32 = 12 * 3600;
 const PORT: &str = "/dev/ttyACM0";
 const RECORD_FILE: &str = "ubx_20260101_120000.ubx";
 
-/// One satellite of the pictures: `gnssId`, `svId`, elevation and azimuth in deg, C/N0 in dB-Hz
-/// and whether the solution uses it.
+/// One satellite of the pictures: `gnssId`, `svId`, elevation and azimuth in deg, C/N0
+/// in dB-Hz and whether the solution uses it.
 type Sat = (u8, u8, i8, i16, u8, bool);
 
 const SATELLITES: [Sat; 26] = [
@@ -136,7 +136,8 @@ fn wave(k: u32, seed: f64) -> f64 {
     0.6 * (t / 23.0 + seed).sin() + 0.3 * (t / 7.0).sin() + 0.1 * (t * 1.7).sin()
 }
 
-/// A position `north` and `east` metres from the place of the pictures, as latitude and longitude.
+/// A position `north` and `east` metres from the place of the pictures, as latitude and
+/// longitude.
 fn place(north: f64, east: f64) -> (f64, f64) {
     let lon_scale = M_PER_DEG * LAT_DEG.to_radians().cos();
     (LAT_DEG + north / M_PER_DEG, LON_DEG + east / lon_scale)
@@ -271,7 +272,7 @@ fn rf() -> MonRf {
     rf
 }
 
-/// A UBX-MON-VER, strings of the form of the documents.
+/// A UBX-MON-VER with five extension strings.
 fn version() -> Decoded {
     // 3.14.15: 30 bytes swVersion, 10 bytes hwVersion, 30 bytes for each extension.
     let extensions = [
@@ -291,8 +292,8 @@ fn version() -> Decoded {
     Decoded::from_frame(&frame)
 }
 
-/// The value of a key in one layer: a usual setting of a receiver. RAM turns on
-/// the message outputs that the program turns on; the other keys equal their default.
+/// The value of a key in one layer. RAM turns on the message outputs that the program
+/// turns on; the other keys equal their default.
 fn value(info: &KeyInfo, layer: Layer) -> RawValue {
     let bits = if info.id == keys::RATE_MEAS.id {
         1000
