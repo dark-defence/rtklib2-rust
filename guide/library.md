@@ -95,12 +95,45 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 
 Check both the result and the status that the solution returns.
 
+## Fixed ambiguities
+
 The integer ambiguity search of RTK is off by default. To turn it on, set
-`options.ambiguity.mode` to `AmbiguityMode::Continuous`. The search runs in each epoch on
-its own; a fixed solution is not held for later epochs, and it is no proof that the
-integers are right. BeiDou satellites stay float unless `options.ambiguity.beidou` is on,
-which is off by default as in RTKLIB-EX. With the ionosphere-free combination no search
-runs: a run that asks for both stays float.
+`options.ambiguity.mode`; the [RTK example](../crates/rtklib2/src/lib.rs) does so.
+
+- `AmbiguityMode::Continuous`: the filter carries the float ambiguities from epoch to
+  epoch, and each epoch searches their integers.
+- `AmbiguityMode::Instantaneous`: the ambiguities start new in each epoch, from the data
+  of that epoch alone.
+
+With either mode the engine does not hold a fixed solution for later epochs. With
+`RtkMode::StaticStart` in `options.mode` the rover is static until
+`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after that.
+More than 300 s without rover data lead back to the static phase. `Rtk::mode` gives the
+phase.
+
+A `Fix` solution has the position of the fixed integers. `Solution::ratio` is the ratio of
+the second best integer candidate over the best one; it is also there in a float epoch whose
+ratio was below the threshold. `Rtk::ambiguity_attempts` gives each search of the last
+call: its satellite pairs, ratio, threshold and outcome. `Rtk::events` says why a search
+did not run or did not pass.
+
+An epoch stays float, for example:
+
+- when the mean position variance is above `options.position_variance_limit` (default
+  0.25 m^2). In kinematic mode without dynamics with the instantaneous search, the
+  variance of one epoch alone can be above it, so no search runs;
+- when there are fewer satellite pairs than `options.ambiguity.min_fixed_satellites`
+  minus 1;
+- when the ratio is below the threshold (default 3).
+
+A fixed solution can be wrong: the ratio test is no proof that the integers are right.
+
+GLONASS satellites are searched by default. No bias between the GLONASS channels is
+estimated, so this is right only when both receivers have the same bias, as two receivers
+of one type mostly have; else set `options.ambiguity.glonass` to `GlonassAmbiguity::Off`.
+BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is off by
+default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a run that
+asks for both stays float.
 
 ## Integer least squares for your own filter
 
@@ -128,10 +161,11 @@ Positioning:
   The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
-- Forward relative positioning with a fixed base, static or kinematic, on one to three
-  frequencies. Options include base interpolation, cycle slip checks, a baseline length
-  constraint, an estimated ionosphere or the ionosphere-free combination, and a
-  troposphere model or estimation with gradients.
+- Forward relative positioning with a fixed base, static, kinematic or static start, on
+  one to three frequencies. An integer ambiguity search in each epoch, continuous or
+  instantaneous, can fix the solution. Options include base interpolation, cycle slip
+  checks, a baseline length constraint, an estimated ionosphere or the ionosphere-free
+  combination, and a troposphere model or estimation with gradients.
 
 Receiver data:
 
