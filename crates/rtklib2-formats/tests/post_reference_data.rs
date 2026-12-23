@@ -713,3 +713,104 @@ fn deviations_are_sound() {
         }
     }
 }
+/// The text of a file under `testdata/`.
+fn text(relative: &str) -> String {
+    std::fs::read_to_string(testdata(relative))
+        .unwrap_or_else(|error| panic!("{relative}: {error}"))
+}
+
+#[test]
+fn input_files_hold_the_stored_parts() {
+    let atx = text("antenna/igs14_cut.atx");
+    let types: Vec<String> = atx
+        .lines()
+        .filter(|line| line.get(60..) == Some("TYPE / SERIAL NO    "))
+        .map(|line| line[..40].split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    let expected = [
+        "ASH701945C_M NONE",
+        "ASH701945C_M SCIT",
+        "BLOCK IIA G01",
+        "CNTAT340 NONE",
+        "LEIAR25.R3 NONE",
+        "TRM29659.00 SCIS",
+        "TRM29659.00 NONE",
+    ];
+    assert_eq!(types, expected, "igs14_cut.atx: antenna blocks");
+    let snx = text("station/igs20P2131_cut.snx");
+    for block in ["SOLUTION/APRIORI", "SOLUTION/ESTIMATE"] {
+        let lines: Vec<&str> = snx
+            .lines()
+            .skip_while(|line| *line != format!("+{block}"))
+            .take_while(|line| *line != format!("-{block}"))
+            .collect();
+        for code in ["STR1", "STR2", "STK2", "SYDN"] {
+            assert!(
+                lines.iter().any(|line| line.get(14..18) == Some(code)),
+                "igs20P2131_cut.snx: {code} in {block}"
+            );
+        }
+    }
+    let obs = text("rinex/STR200AUS_60s_gps.rnx");
+    let mut lines = obs
+        .lines()
+        .skip_while(|line| line.get(60..).map(str::trim_end) != Some("END OF HEADER"))
+        .skip(1);
+    let mut epochs = 0;
+    while let Some(line) = lines.next() {
+        assert!(line.starts_with('>'), "STR200AUS_60s_gps.rnx: epoch {line}");
+        let satellites: usize = line[32..35].trim().parse().expect("count");
+        for _ in 0..satellites {
+            let record = lines.next().expect("STR200AUS_60s_gps.rnx: satellite line");
+            assert!(record.starts_with('G'), "STR200AUS_60s_gps.rnx: {record}");
+        }
+        epochs += 1;
+    }
+    assert_eq!(epochs, 11, "STR200AUS_60s_gps.rnx: epochs");
+    let conf = text("options/f9p_ppk.conf");
+    let keys = conf
+        .lines()
+        .filter(|line| !line.starts_with('#') && line.contains('='))
+        .count();
+    assert_eq!(keys, 125, "f9p_ppk.conf: keys");
+}
+
+#[test]
+fn files_have_the_listed_sizes() {
+    let commands = read_reference_text("commands.txt");
+    let section = commands
+        .split_once("\n42. Runs of rnx2rtkp")
+        .expect("commands.txt: section 42")
+        .1;
+    let list = section
+        .split_once("\n(i) Size and SHA-256\n")
+        .and_then(|(_, rest)| rest.split_once("\nTest: "))
+        .expect("commands.txt: part (i)")
+        .0;
+    let mut listed = BTreeSet::new();
+    let mut total = 0;
+    for line in list.lines().filter(|line| !line.is_empty()) {
+        let [_hash, size, name] = words(line)[..] else {
+            panic!("commands.txt: {line}")
+        };
+        let path = match name.strip_prefix("testdata/") {
+            Some(relative) => testdata(relative),
+            None => testdata("reference").join(name),
+        };
+        let size: u64 = size.parse().expect("size");
+        let stored = std::fs::metadata(&path)
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+            .len();
+        assert_eq!(stored, size, "{name}: size");
+        total += size;
+        listed.insert(name.to_string());
+    }
+    assert_eq!(
+        (listed.len(), total),
+        (128, 672_873),
+        "commands.txt: files and bytes"
+    );
+    for name in post_files("") {
+        assert!(listed.contains(&name), "{name}: no line in commands.txt");
+    }
+}
