@@ -438,34 +438,52 @@ enum RowChange {
     Down,
 }
 
+/// The place of the spread of a track of the receiver, by its origin.
+fn receiver_index(origin: TrackOrigin) -> usize {
+    match origin {
+        TrackOrigin::Receiver => 0,
+        TrackOrigin::Rtklib2 => 1,
+    }
+}
+
 /// The state of the rows. It stays when a connection starts or ends; it is not stored.
 pub(crate) struct LayerList {
-    /// One entry for each origin, in the order of [`TrackOrigin`].
+    /// One entry for each origin of the receiver, in the order of [`TrackOrigin`].
     spreads: [Option<Spread>; 2],
-    /// One entry for each origin, in the order of [`TrackOrigin`].
-    rows: [RowState; 2],
-    /// The order of the rows, from the top.
-    order: [TrackOrigin; 2],
+    /// The rows from the top, one for each origin.
+    rows: Vec<(TrackOrigin, RowState)>,
 }
 
 impl Default for LayerList {
     fn default() -> LayerList {
         LayerList {
             spreads: [None; 2],
-            rows: [0, 1].map(|slot| RowState { shown: true, slot }),
-            order: [TrackOrigin::Receiver, TrackOrigin::Rtklib2],
+            rows: [(TrackOrigin::Receiver, 0), (TrackOrigin::Rtklib2, 1)]
+                .map(|(origin, slot)| (origin, RowState { shown: true, slot }))
+                .into(),
         }
     }
 }
 
 impl LayerList {
+    /// The state of the row of `origin`.
+    fn state(&self, origin: TrackOrigin) -> Option<RowState> {
+        let found = self.rows.iter().find(|(of, _)| *of == origin);
+        found.map(|&(_, state)| state)
+    }
+
+    fn state_mut(&mut self, origin: TrackOrigin) -> Option<&mut RowState> {
+        let found = self.rows.iter_mut().find(|(of, _)| *of == origin);
+        found.map(|(_, state)| state)
+    }
+
     /// The spread of `track`. A sort of all points costs time, so a track that grows
     /// while `connected` gets a new value only after [`SPREAD_PERIOD`] for each started
     /// [`SPREAD_STEP_POINTS`] points, and a track with more than that many points gets
     /// none while the user is `busy` with the pointer or the wheel. The first value
     /// comes at once.
     fn spread(&mut self, track: &Track, connected: bool, busy: bool, now: Instant) -> Option<f64> {
-        let slot = &mut self.spreads[track.origin() as usize];
+        let slot = &mut self.spreads[receiver_index(track.origin())];
         // A row of a base point has no spread, and base points never count in one.
         if is_base(track) {
             *slot = None;
@@ -501,39 +519,39 @@ impl LayerList {
         dark: bool,
         calculating: bool,
     ) -> Vec<Shown<'a>> {
-        self.present(tracks)
-            .filter(|track| self.rows[track.origin() as usize].shown)
-            .filter(|track| calculating || track.origin() != TrackOrigin::Rtklib2)
-            .map(|track| {
-                let (mark, color) = style(self.rows[track.origin() as usize].slot, dark);
-                Shown {
+        self.rows
+            .iter()
+            .filter(|(origin, state)| {
+                state.shown && (calculating || *origin != TrackOrigin::Rtklib2)
+            })
+            .filter_map(|&(origin, state)| {
+                let track = tracks.tracks().iter().find(|t| t.origin() == origin)?;
+                let (mark, color) = style(state.slot, dark);
+                Some(Shown {
                     track,
                     name: map_name(track),
                     mark,
                     color,
-                }
+                })
             })
             .collect()
-    }
-
-    /// The tracks in the order of the rows.
-    fn present<'a>(&self, tracks: &'a TrackStore) -> impl Iterator<Item = &'a Track> {
-        self.order
-            .into_iter()
-            .filter_map(|origin| tracks.tracks().iter().find(|t| t.origin() == origin))
     }
 
     /// Hides the track of `origin`, as the box of its row does.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn hide(&mut self, origin: TrackOrigin) {
-        self.rows[origin as usize].shown = false;
+        if let Some(state) = self.state_mut(origin) {
+            state.shown = false;
+        }
     }
 
     /// Does what the user did with a row. `off`: the calculation of its track is off.
     fn apply(&mut self, origin: TrackOrigin, change: RowChange, off: bool) -> Option<LayerAction> {
         match change {
             RowChange::Show(on) => {
-                self.rows[origin as usize].shown = on;
+                if let Some(state) = self.state_mut(origin) {
+                    state.shown = on;
+                }
                 // A box that is ticked starts the calculation. One that is unticked
                 // only hides: the calculation goes on.
                 return (on && off).then_some(LayerAction::StartCalculation);
@@ -542,18 +560,31 @@ impl LayerList {
             RowChange::Copy => return Some(LayerAction::Copy(origin)),
             RowChange::Colour(slot) => {
                 // Two tracks never have the same look: they swap.
-                let old = self.rows[origin as usize].slot;
-                for row in &mut self.rows {
-                    if row.slot == slot {
-                        row.slot = old;
+                let old = self.state(origin)?.slot;
+                for (_, state) in &mut self.rows {
+                    if state.slot == slot {
+                        state.slot = old;
                     }
                 }
-                self.rows[origin as usize].slot = slot;
+                self.state_mut(origin)?.slot = slot;
             }
-            // There are two origins: a move swaps them.
-            RowChange::Up | RowChange::Down => self.order.swap(0, 1),
+            RowChange::Up => self.move_row(origin, -1),
+            RowChange::Down => self.move_row(origin, 1),
         }
         None
+    }
+
+    /// Moves the row of `origin` by `step` places; at an end it stays.
+    fn move_row(&mut self, origin: TrackOrigin, step: isize) {
+        let Some(from) = self.rows.iter().position(|(of, _)| *of == origin) else {
+            return;
+        };
+        if let Some(to) = from
+            .checked_add_signed(step)
+            .filter(|&to| to < self.rows.len())
+        {
+            self.rows.swap(from, to);
+        }
     }
 
     /// Draws the heading, the two rows of the receiver and what they mean, and returns
@@ -566,7 +597,11 @@ impl LayerList {
         now: Instant,
     ) -> Option<LayerAction> {
         for (index, slot) in self.spreads.iter_mut().enumerate() {
-            if tracks.tracks().iter().all(|t| t.origin() as usize != index) {
+            if tracks
+                .tracks()
+                .iter()
+                .all(|t| receiver_index(t.origin()) != index)
+            {
                 *slot = None;
             }
         }
@@ -586,13 +621,15 @@ impl LayerList {
                 || i.zoom_delta() != 1.0
         });
         let dark = ui.visuals().dark_mode;
-        let order = self.order;
+        let order: Vec<TrackOrigin> = self.rows.iter().map(|&(origin, _)| origin).collect();
         let mut change = None;
-        for (index, origin) in order.into_iter().enumerate() {
+        for (index, &origin) in order.iter().enumerate() {
             let track = tracks.tracks().iter().find(|t| t.origin() == origin);
             let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
             let texts = row_of(origin, track, spread, state);
-            let row_state = self.rows[origin as usize];
+            let Some(row_state) = self.state(origin) else {
+                continue;
+            };
             let (mark, color) = style(row_state.slot, dark);
             let look = RowLook {
                 mark,

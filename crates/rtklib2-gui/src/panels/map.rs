@@ -3,6 +3,7 @@
 //! ground when nothing closer is to be seen. Each layer is drawn by a function of its
 //! own, from the space behind the globe to the texts.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -228,8 +229,8 @@ pub(crate) struct MapView {
     kept: Option<Kept>,
     /// The place where the metre grid is anchored: latitude and longitude (rad).
     anchor: Option<[f64; 2]>,
-    /// The drawing of each track, by the number of its origin.
-    drawn: [Option<KeptTrack>; 2],
+    /// The drawing of each shown track, by its origin.
+    drawn: BTreeMap<TrackOrigin, Option<KeptTrack>>,
     /// The view went to the tracks once, or the user moved it: it never moves by itself
     /// again.
     placed: bool,
@@ -668,11 +669,8 @@ impl MapView {
         ink: Ink,
     ) -> Option<egui::Rect> {
         let visible = tracks.shown;
-        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
-            if visible.iter().all(|s| s.track.origin() != origin) {
-                self.drawn[origin as usize] = None;
-            }
-        }
+        self.drawn
+            .retain(|origin, _| visible.iter().any(|s| s.track.origin() == *origin));
         let edge = if dark {
             egui::Color32::from_rgb(11, 13, 16)
         } else {
@@ -681,7 +679,7 @@ impl MapView {
         let limits = Limits::shared(visible.len());
         let shapes_max = SHAPES_MAX / visible.len().max(1);
         for shown in visible.iter().rev() {
-            let slot = &mut self.drawn[shown.track.origin() as usize];
+            let slot = self.drawn.entry(shown.track.origin()).or_default();
             let thinned = KeptTrack::update(slot, camera, projection, shown.track, limits);
             track_lines(painter, thinned, shown.color, edge);
             track_marks(painter, thinned, shown, edge, shapes_max);
