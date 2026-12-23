@@ -31,8 +31,9 @@ pub enum Error {
     },
     /// An option of the RTK engine is not valid: for example the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, or a number is not finite or is negative
-    /// where it must not be. RTKLIB-EX does not check these options (known difference K15
-    /// of the module documentation of `rtklib2_core::rtk`).
+    /// where it must not be. Also a level of an SNR mask that is not finite
+    /// ([`SnrMask::try_new`](crate::spp::SnrMask::try_new)). RTKLIB-EX does not check these
+    /// values (known difference K15 of the module documentation of `rtklib2_core::rtk`).
     InvalidOptions,
     /// The base station has no observation for the epoch.
     NoBaseObservations,

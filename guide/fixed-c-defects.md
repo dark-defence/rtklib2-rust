@@ -302,7 +302,8 @@ and stream server (9); NTRIP (5); Programs (6).
   function `udstate`, line 957; function `ddres`, lines 1263 and 1361-1362; function
   `relpos`, lines 2046 and 2096; function `rtkpos`, line 2452.
 - C place: `src/rtklib.h`: field `slip` of type `ssat_t`, line 1203.
-- C place: `src/options.c`: function `buff2sysopts`, lines 455-458.
+- C place: `src/options.c`: function `buff2sysopts`, lines 445-453 (levels of the SNR
+  mask) and 455-458.
 - C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, lines 110 and 140.
 - C does: `rtkinit` copies the options and sizes the filter from them. It does not check
   any value. `rtkpos` uses the options as they are. The option `-f` of `rnx2rtkp` is
@@ -318,7 +319,8 @@ and stream server (9); NTRIP (5); Programs (6).
   source, not run.
 - rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies
   is not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
-  deviation, noise, ratio, limit or threshold is below 0.
+  deviation, noise, ratio, limit or threshold is below 0. `SnrMask::try_new` gives the
+  same error for a level of an SNR mask that is not finite.
 - Effect: Options that pass the checks give the same engine. This page does not claim
   that real use gives options that fail them.
 

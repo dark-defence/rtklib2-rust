@@ -148,7 +148,10 @@
 //! finite, or a standard deviation, noise, ratio, limit or threshold is below 0. The engine of
 //! RTKLIB-EX does not check its options. With more frequencies than its build holds (4 in the
 //! build of the stored C output), it reads and writes past the end of its arrays, which has no
-//! defined result. The checks change nothing for options that pass them.
+//! defined result. The checks change nothing for options that pass them. The same rule
+//! holds for the levels of an SNR mask of the single point solution:
+//! [`SnrMask::try_new`](crate::spp::SnrMask::try_new) gives that error for a level that is
+//! not finite.
 //!
 //! D12: events have no length limit (C cuts error and warning messages at 4096 bytes).
 //!

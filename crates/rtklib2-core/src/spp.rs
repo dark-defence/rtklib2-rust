@@ -87,6 +87,7 @@ use crate::time::Time;
 use alloc::vec::Vec;
 pub use options::SppOptions;
 pub(crate) use pseudorange::{error_factor, is_excluded};
+pub use snr::SnrMask;
 pub(crate) use snr::power_term as snr_power_term;
 pub use solution::{EnuDeviations, Solution, SolutionStatus, TimeOffset, Velocity};
 

@@ -2541,3 +2541,80 @@ fn an_error_term_that_is_not_finite_gives_an_error() {
     assert!(result.is_err(), "{result:?}");
     assert!(solve_plan(&plan).is_ok());
 }
+
+// ---- SNR mask and satellite lists ----
+
+/// Levels (dB-Hz) of the first frequency index, unlike each other so that the elevation
+/// step and the interpolation show.
+const MASK_ROW: [f64; 9] = [10.0, 22.0, 30.0, 44.0, 50.0, 61.0, 70.0, 83.0, 90.0];
+
+/// A mask with `MASK_ROW` for the first index and the same level for each other index.
+fn test_mask() -> SnrMask {
+    SnrMask::try_new([MASK_ROW, [21.0; 9], [31.0; 9], [41.0; 9]]).unwrap()
+}
+
+/// The level of an elevation: below 5 degrees the first one, from 85 degrees the last one,
+/// linear between the levels at 5, 15, ... 85 degrees. At 10 degrees the level is half
+/// way from 10 to 22, at 80 degrees half way from 83 to 90.
+#[test]
+fn the_mask_level_follows_the_elevation() {
+    let mask = test_mask();
+    for (degrees, level) in [
+        (0.0, 10.0),
+        (5.0, 10.0),
+        (10.0, 16.0),
+        (45.0, 50.0),
+        (80.0, 86.5),
+        (85.0, 90.0),
+        (90.0, 90.0),
+    ] {
+        let el = f64::to_radians(degrees);
+        assert!(mask.rejects(0, el, level - 1e-6), "{degrees}");
+        assert!(!mask.rejects(0, el, level + 1e-6), "{degrees}");
+    }
+}
+
+/// A signal strength equal to the level passes: it is exact below 5 degrees and from 85
+/// degrees.
+#[test]
+fn a_signal_strength_equal_to_the_level_passes() {
+    let mask = test_mask();
+    for (degrees, level) in [(0.0, 10.0), (90.0, 90.0)] {
+        let el = f64::to_radians(degrees);
+        assert!(!mask.rejects(0, el, level), "{degrees}");
+        assert!(mask.rejects(0, el, level - 1e-6), "{degrees}");
+    }
+}
+
+/// Each frequency index has its own levels; an index without levels rejects nothing. A
+/// record without a signal strength (0 dB-Hz) is rejected by every level above 0, and the
+/// default mask rejects nothing.
+#[test]
+fn the_mask_takes_the_levels_of_the_frequency_index() {
+    let mask = test_mask();
+    let el = 45f64.to_radians();
+    for (index, level) in [(1, 21.0), (2, 31.0), (3, 41.0)] {
+        assert!(mask.rejects(index, el, level - 1e-6), "{index}");
+        assert!(!mask.rejects(index, el, level + 1e-6), "{index}");
+        assert!(mask.rejects(index, el, 0.0), "{index}");
+    }
+    assert!(!mask.rejects(4, el, 0.0));
+    for index in 0..4 {
+        assert!(!SnrMask::default().rejects(index, el, 0.0), "{index}");
+    }
+    assert_eq!(mask.levels()[0], MASK_ROW);
+}
+
+/// A level that is not finite is refused in every place.
+#[test]
+fn the_mask_refuses_a_level_that_is_not_finite() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for index in 0..4 {
+            for place in 0..9 {
+                let mut levels = [[0.0; 9]; 4];
+                levels[index][place] = bad;
+                assert_eq!(SnrMask::try_new(levels), Err(Error::InvalidOptions));
+            }
+        }
+    }
+}
