@@ -491,8 +491,8 @@ fn status_files_have_the_stored_line_kinds_and_passes() {
 }
 
 /// The largest difference of position and of deviation between a combined line and the
-/// weighted mean of the printed forward and backward lines (m). In `comb_fix` the two directions
-/// agree within 0.0001 m in position, so only the deviations show the mean there.
+/// weighted mean of the printed forward and backward lines (m). In `comb_fix` the two
+/// directions agree within 0.0001 m in position, so only the deviations show the mean there.
 const MEAN_TOLERANCE: f64 = 0.001;
 
 /// A 3x3 matrix in north, east and up.
