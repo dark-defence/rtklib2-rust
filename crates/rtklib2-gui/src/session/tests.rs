@@ -1892,9 +1892,9 @@ fn feed_gives_the_events_of_the_library(weighted: bool) {
     assert!(on.take_spp_update(arrived).is_none());
 }
 
-/// The epochs of the stream have no measurement, so they cannot show the weight. The
-/// `Debug` text of a session holds its options: the session of the feed is a new session
-/// of the options of the run, after a start and after a change.
+/// The epochs of the stream have no measurement, so they cannot show the weight.
+/// The `Debug` text of a session holds its options: the session of the feed is a new
+/// session of the options of the run, after a start and after a change.
 #[test]
 fn the_spp_feed_takes_the_options_of_the_run() {
     let debug = |session: &UbxSppSession| format!("{session:?}");
