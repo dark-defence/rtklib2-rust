@@ -2,6 +2,7 @@
 //! values follow from the columns of the line and the rules of the module documentation.
 
 use super::*;
+use rtklib2_core::time::CalendarFields;
 use std::io::Read;
 
 const LLH: &str = "%  GPST latitude(deg) longitude(deg) height(m) Q\n";
@@ -120,6 +121,73 @@ fn minus_zero_degrees_are_south_and_west() {
     }
 }
 
+fn calendar(numbers: [f64; 6]) -> Time {
+    Time::from_calendar(CalendarFields::from_raw(numbers)).unwrap()
+}
+
+#[test]
+fn week_and_calendar_lines_mix_and_the_label_gives_the_zone() {
+    // Week 1316 starts at 2005-03-27 00:00:00; 518400 s later is 2005-04-02 00:00:00.
+    let gps = calendar([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]);
+    let week = "1316 518400 1 2 3";
+    for (header, lines) in [
+        (
+            LLH.to_string(),
+            [
+                week,
+                "2005/04/02 00:00:00.000 1 2 3",
+                "05/04/02 00:00:00 1 2 3",
+            ],
+        ),
+        // GPS time was 13 s ahead of UTC in 2005, Japan 9 hours ahead of UTC.
+        (
+            LLH.replace("GPST", "UTC "),
+            [
+                "1316 518387 1 2 3",
+                "2005/04/01 23:59:47 1 2 3",
+                "05/04/01 23:59:47 1 2 3",
+            ],
+        ),
+        (
+            LLH.replace("GPST", "JST "),
+            [
+                "1316 550787 1 2 3",
+                "2005/04/02 08:59:47 1 2 3",
+                "05/04/02 08:59:47 1 2 3",
+            ],
+        ),
+    ] {
+        for line in lines {
+            assert_eq!(record(&header, line).time, gps, "{header}{line}");
+        }
+    }
+    let comma = LLH.replace(" longitude", ",longitude");
+    for line in [
+        "2005/04/02 00:00:00.000,1,2,3",
+        "2005/04/02   00:00:00,1,2,3",
+    ] {
+        assert_eq!(record(&comma, line).time, gps, "{line}");
+    }
+    let kind = kinds(format!("{comma}2005/04/02,00:00:00,1,2,3\n").as_bytes());
+    assert_eq!(kind, [format!("record 2 {REASON_CALENDAR}")]);
+}
+
+#[test]
+fn an_unknown_time_label_is_one_error_and_gps_time() {
+    let header = LLH.replace("GPST", "TAI ");
+    let text = format!("% ref pos : 1 2\n{header}100 5 1 2 3\n");
+    assert_eq!(
+        kinds(text.as_bytes()),
+        [
+            format!("header 1 {REASON_BASE}"),
+            format!("header 2 {REASON_TIME_SYSTEM}"),
+            "ok".to_string()
+        ]
+    );
+    let record = read(text.as_bytes()).pop().unwrap().unwrap();
+    assert_eq!(record.time, Time::from_gps_week(100, 5.0).unwrap());
+}
+
 #[test]
 fn a_line_may_end_after_each_group() {
     let full = format!("100 5 1 2 3 1 4 {REST}");
@@ -185,7 +253,12 @@ fn numbers_and_ranges() {
         ("100 5 1 2 3 1 -1", REASON_SATELLITES),
         ("100 5 1 2 3 1 4294967296", REASON_SATELLITES),
         ("100 5 1 2 3 1 4 1 2 x", REASON_NUMBER),
-        ("2005/04/02 00:00:00.000 1 2 3", REASON_CALENDAR),
+        ("2005/04/02", REASON_CALENDAR),
+        ("2005/04/02 00:00 1 2 3", REASON_CALENDAR),
+        ("2005/04 00:00:00 1 2 3", REASON_CALENDAR),
+        ("2005//02 00:00:00 1 2 3", REASON_CALENDAR),
+        ("2005/04/02 00:00:00x 1 2 3", REASON_CALENDAR),
+        ("2005/13/02 00:00:00 1 2 3", REASON_CALENDAR),
         ("100,5,1,2,3", REASON_TIME),
         ("100\t5\t1\t2\t3", REASON_TIME),
     ] {
@@ -289,8 +362,6 @@ fn a_form_that_is_not_read_gives_errors_and_no_values() {
             1,
             REASON_SECOND_COLUMN,
         ),
-        (column("GPST", "UTC "), 1, REASON_TIME_SYSTEM),
-        (column("GPST", "JST "), 1, REASON_TIME_SYSTEM),
         (geoid, 2, REASON_GEOID),
     ] {
         let text = format!("{header}100 5 1 2 3\n");

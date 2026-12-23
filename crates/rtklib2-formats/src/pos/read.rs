@@ -2,7 +2,7 @@
 
 use super::{COMMENT, SECS_PER_WEEK};
 use crate::Error;
-use crate::rinex::{LineEnd, Lines, is_blank, label_has, parse_number};
+use crate::rinex::{LineEnd, Lines, is_blank, label_has, parse_number, parse_time};
 use rtklib2_core::coord::{EcefPosition, EnuVector, Geodetic, geodetic_to_ecef};
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::Time;
@@ -34,9 +34,19 @@ const BASE_WORDS: [&str; 2] = ["ref pos", "slave pos"];
 const POSITION_NUMBERS: usize = 3;
 const DMS_NUMBERS: usize = 7;
 
-/// The time label of GPS time.
+/// The time labels of a column line.
 /// RTKLIB-EX value.
-const GPS_LABEL: &[u8] = b"GPST";
+const TIME_LABELS: [(&[u8], Zone); 3] = [
+    (b"GPST", Zone::Gps),
+    (b"UTC", Zone::Utc),
+    (b"JST", Zone::Jst),
+];
+
+/// Japan Standard Time minus UTC (s): 9 hours.
+const JST_MINUS_UTC_S: f64 = 9.0 * 3600.0;
+
+/// Numbers of a calendar date and of a time of day.
+const CALENDAR_PARTS: usize = 3;
 
 /// Start of the legend line, and its word for the height above the geoid.
 /// RTKLIB-EX value.
@@ -75,13 +85,13 @@ const REASON_NO_END: &str = "last line has no line end";
 const REASON_NO_COLUMN_LINE: &str =
     "no column line; lines are read as latitude, longitude and height in degrees and GPS time";
 const REASON_SECOND_COLUMN: &str = "the column line has no second position column";
-const REASON_TIME_SYSTEM: &str = "only the time label GPST is read";
+const REASON_TIME_SYSTEM: &str = "unknown time label; the lines are read as GPS time";
 const REASON_GEOID: &str = "heights above the geoid are not read";
 const REASON_GSI: &str = "GSI daily coordinates are not read";
 const REASON_NMEA: &str = "NMEA sentence, not a solution line";
 const REASON_STATUS: &str = "solution status line, not a solution line";
 const REASON_BASE: &str = "base station line does not parse";
-const REASON_CALENDAR: &str = "calendar time is not read";
+const REASON_CALENDAR: &str = "date and time do not parse";
 const REASON_TIME: &str = "week and time of week do not parse";
 const REASON_POSITION: &str = "position does not parse";
 const REASON_ANGLE_RANGE: &str = "latitude or longitude is out of range";
@@ -90,12 +100,32 @@ const REASON_SATELLITES: &str = "number of satellites is not a whole number";
 const REASON_NUMBER: &str = "a field is not a number";
 const REASON_GROUP: &str = "line ends inside a group of three fields";
 
+/// The time system of the lines after a column line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zone {
+    Gps,
+    Utc,
+    Jst,
+}
+
+impl Zone {
+    /// GPS time of a time of this system.
+    fn to_gps(self, time: Time) -> Time {
+        match self {
+            Zone::Gps => time,
+            Zone::Utc => time.utc_to_gps(),
+            Zone::Jst => (time - JST_MINUS_UTC_S).utc_to_gps(),
+        }
+    }
+}
+
 /// How the data lines after a column line are read.
 #[derive(Debug)]
 struct Columns {
     form: Form,
     /// Latitude and longitude are degrees, minutes and seconds.
     dms: bool,
+    zone: Zone,
     /// The bytes between two fields; empty for blanks.
     separator: Vec<u8>,
 }
@@ -204,6 +234,8 @@ pub struct PosReader<R> {
     base_line: Option<(usize, Vec<u8>)>,
     /// The item that [`PosReader::new`] read ahead.
     first: Option<Result<PosRecord, Error>>,
+    /// An error of the last line that waits for the next call.
+    pending: Option<Error>,
     /// The line in `buffer` is still to be read.
     replay: bool,
     done: bool,
@@ -237,6 +269,7 @@ impl<R: BufRead> PosReader<R> {
             base: None,
             base_line: None,
             first: None,
+            pending: None,
             replay: false,
             done: false,
         };
@@ -255,6 +288,9 @@ impl<R: BufRead> PosReader<R> {
     }
 
     fn read_item(&mut self) -> Option<Result<PosRecord, Error>> {
+        if let Some(error) = self.pending.take() {
+            return Some(Err(error));
+        }
         while !self.done {
             let end = if std::mem::take(&mut self.replay) {
                 LineEnd::Newline
@@ -306,6 +342,7 @@ impl<R: BufRead> PosReader<R> {
             self.columns = Some(Ok(Columns {
                 form: Form::Degrees,
                 dms: false,
+                zone: Zone::Gps,
                 separator: Vec::new(),
             }));
             self.replay = true;
@@ -344,8 +381,13 @@ impl<R: BufRead> PosReader<R> {
             return Some(Error::Header { line, reason });
         }
         if let Some(&(first, second, form, dms)) = column {
-            let columns = column_line(text, first, second, form, self.above_geoid)
-                .map(|columns| Columns { dms, ..columns });
+            let mut label_error = None;
+            let columns = column_line(text, first, second, form, self.above_geoid).map(
+                |(columns, unknown)| {
+                    label_error = unknown.map(|reason| Error::Header { line, reason });
+                    Columns { dms, ..columns }
+                },
+            );
             self.above_geoid = false;
             self.base = None;
             let base_line = self.base_line.take();
@@ -365,7 +407,14 @@ impl<R: BufRead> PosReader<R> {
                 }
             };
             self.columns = Some(columns);
-            return error;
+            // Two errors of one column line: the base station line stands first.
+            return match error {
+                Some(error) => {
+                    self.pending = label_error;
+                    Some(error)
+                }
+                None => label_error,
+            };
         }
         if is_base {
             self.base_line = Some((line, text.to_vec()));
@@ -394,7 +443,7 @@ fn column_line(
     second: &str,
     form: Form,
     above_geoid: bool,
-) -> Result<Columns, &'static str> {
+) -> Result<(Columns, Option<&'static str>), &'static str> {
     let start = find(text, first.as_bytes()).map(|place| place + first.len());
     let after = start
         .and_then(|start| text.get(start..))
@@ -407,17 +456,17 @@ fn column_line(
     let label = find(label, &separator)
         .and_then(|end| label.get(..end))
         .unwrap_or(label);
-    if label != GPS_LABEL {
-        return Err(REASON_TIME_SYSTEM);
-    }
+    let zone = TIME_LABELS.iter().find(|entry| entry.0 == label);
     if above_geoid {
         return Err(REASON_GEOID);
     }
-    Ok(Columns {
+    let columns = Columns {
         form,
         dms: false,
+        zone: zone.map_or(Zone::Gps, |entry| entry.1),
         separator,
-    })
+    };
+    Ok((columns, zone.is_none().then_some(REASON_TIME_SYSTEM)))
 }
 
 /// The place of the first `name` in `text`; `None` also for an empty name.
@@ -582,17 +631,8 @@ fn parse_record(
 ) -> Result<PosRecord, &'static str> {
     let form = columns.form;
     let mut fields = split_fields(line, &columns.separator);
-    let week = fields.next().ok_or(REASON_TIME)?;
-    if week.contains(&b'/') {
-        return Err(REASON_CALENDAR);
-    }
-    let week = whole(week, MAX_WEEK).ok_or(REASON_TIME)?;
-    let tow = fields
-        .next()
-        .and_then(finite)
-        .filter(|tow| (0.0..SECS_PER_WEEK).contains(tow))
-        .ok_or(REASON_TIME)?;
-    let time = Time::from_gps_week(week as i32, tow).map_err(|_| REASON_TIME)?;
+    let time = line_time(&mut fields, &columns.separator)?;
+    let time = columns.zone.to_gps(time);
 
     let mut axis = || fields.next().and_then(finite).ok_or(REASON_POSITION);
     let values = if columns.dms {
@@ -645,6 +685,47 @@ fn parse_record(
         ratio,
         velocity,
     })
+}
+
+/// The time of a data line as the line says it: a date and a time of day when the first
+/// field holds `/`, else week and time of week. A date and its time are two fields with
+/// blank separators, else one field with a blank inside.
+fn line_time<'a>(
+    fields: &mut impl Iterator<Item = &'a [u8]>,
+    separator: &[u8],
+) -> Result<Time, &'static str> {
+    let first = fields.next().ok_or(REASON_TIME)?;
+    if !first.contains(&b'/') {
+        let week = whole(first, MAX_WEEK).ok_or(REASON_TIME)?;
+        let tow = fields
+            .next()
+            .and_then(finite)
+            .filter(|tow| (0.0..SECS_PER_WEEK).contains(tow))
+            .ok_or(REASON_TIME)?;
+        return Time::from_gps_week(week as i32, tow).map_err(|_| REASON_TIME);
+    }
+    let (date, clock) = if separator.is_empty() {
+        (first, fields.next().ok_or(REASON_CALENDAR)?)
+    } else {
+        let blank = first
+            .iter()
+            .position(|&b| b == b' ')
+            .ok_or(REASON_CALENDAR)?;
+        let (date, clock) = first.split_at(blank);
+        (date, trim_blanks(clock))
+    };
+    let date: Vec<&[u8]> = date.split(|&b| b == b'/').collect();
+    calendar_time(&date, clock)
+}
+
+/// The time of the three numbers of a date and of a text `hh:mm:ss.sss`.
+fn calendar_time(date: &[&[u8]], clock: &[u8]) -> Result<Time, &'static str> {
+    let clock: Vec<&[u8]> = clock.split(|&b| b == b':').collect();
+    let whole_fields = date.iter().chain(&clock).all(|part| finite(part).is_some());
+    if date.len() != CALENDAR_PARTS || clock.len() != CALENDAR_PARTS || !whole_fields {
+        return Err(REASON_CALENDAR);
+    }
+    parse_time(&[date, &clock].concat().join(&b' ')).map_err(|_| REASON_CALENDAR)
 }
 
 /// Latitude and longitude in degrees and a height as a position in radians.
