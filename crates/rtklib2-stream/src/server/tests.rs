@@ -2489,8 +2489,10 @@ fn file_input_waiting_at_the_stop_writes_every_block() {
     let (list, _) = blocks(2, QUEUE_BLOCKS + 3);
     input_probe.give_all(list);
     let read_before_wait = QUEUE_BLOCKS + 2;
+    let read = (read_before_wait * TEST_BLOCK) as u64;
+    // The count is shown while the input waits; a block that it shows is accepted.
     wait_until("the queue is full", || {
-        input_probe.blocks_read.load(Ordering::SeqCst) >= read_before_wait
+        server.status().streams[0].bytes_read >= read
     });
     let done = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&done);
@@ -2514,7 +2516,6 @@ fn file_input_waiting_at_the_stop_writes_every_block() {
         read_before_wait
     );
     assert_eq!(slow_probe.written(), blocks(1, read_before_wait).1);
-    let read = (read_before_wait * TEST_BLOCK) as u64;
     assert_eq!(status.streams[0].bytes_read, read);
     assert_eq!(status.streams[1].bytes_written, read);
     assert_sums(&status, None);
@@ -3205,8 +3206,9 @@ fn command_full_fifo_preserves_data_before_stop_and_feedback() {
     ];
     let server = start_plain(config, input, vec![output]);
     input_probe.give_all(blocks(1, QUEUE_BLOCKS + 2).0);
+    let read = ((QUEUE_BLOCKS + 2) * TEST_BLOCK) as u64;
     wait_until("full output", || {
-        input_probe.blocks_read.load(Ordering::SeqCst) == QUEUE_BLOCKS + 2
+        server.status().streams[0].bytes_read == read
     });
     let stop = Arc::clone(&server.stop);
     let handle = std::thread::spawn(move || server.stop());
