@@ -693,7 +693,7 @@ fn picture_views_of_the_window() {
 
 /// The states of the view Map that [`picture_map_views`] draws: a name, the target in
 /// degrees and the width of the view in metres. Lisbon is a city of the built-in map,
-/// and the made-up tracks lie at [`LAT_DEG`], [`LON_DEG`]; a width of 0 lets the view
+/// and the tracks lie at [`LAT_DEG`], [`LON_DEG`]; a width of 0 lets the view
 /// go to them by itself.
 const MAP_PICTURES: [(&str, f64, f64, f64); 10] = [
     ("whole", 20.0, 10.0, 17_000_000.0),

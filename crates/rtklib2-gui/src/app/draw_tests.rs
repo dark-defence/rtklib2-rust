@@ -1732,7 +1732,7 @@ fn vertices(app: &mut App, camera: Option<Camera>) -> usize {
         .sum()
 }
 
-/// Adds `count` points to both tracks of `app`, `step` metres apart in a zigzag way
+/// Adds `count` points to both tracks of `app`, 0.05 m apart to the east in a zigzag way
 /// (`way`) or scattered within 8 m, around latitude -10, longitude -20.
 fn push_many(app: &mut App, count: u32, way: bool) {
     let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
@@ -1760,8 +1760,8 @@ fn push_many(app: &mut App, count: u32, way: bool) {
 
 // Two tracks of 432,000 points are a day at 10 a second; ways of 3,000 points have many
 // shapes and lines. These tracks add at most 80,000 vertices, and the whole frame stays
-// within that of the globe and that; a track of many short pieces with gaps can take up
-// to 160,000.
+// within that of the globe and that; a track of many short pieces with gaps can take
+// about 160,000.
 #[test]
 fn the_tracks_stay_within_their_vertices() {
     for (count, way, widths) in [
