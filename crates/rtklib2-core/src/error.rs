@@ -20,7 +20,9 @@ pub enum Error {
         /// Number of satellites that the last iteration used.
         used: usize,
     },
-    /// The normal matrix of the least squares problem cannot be inverted.
+    /// A matrix cannot be inverted: the normal matrix of a least squares problem, the
+    /// matrix of a measurement update of [`rtk`](crate::rtk), or the transformation of
+    /// [`lambda`](crate::lambda).
     SingularMatrix,
     /// The iteration did not converge within the limit.
     NotConverged,
