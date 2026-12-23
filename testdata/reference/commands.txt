@@ -9677,3 +9677,112 @@ The last attempt of an epoch gives its solution line: Q is 1 when the attempt is
 "validation ok", else 2, and the ratio of the .pos file is the ratio of that attempt with one
 decimal, at most 999.9 (0.0 after "Skip AR" and after "not enough valid double-differences"). This holds in all
 1426 solution lines of the 13 runs.
+
+(f) Status files
+
+The formats are the ones of section 15. In a line $SAT the field fix is 0 (no attempt with this
+satellite and frequency), 1 (float), 2 (fixed) or 3 (held), and the field lock can be negative:
+the satellite stays out of the attempts until the count is 0. Lines $SAT with fix 0, 1, 2, 3 and
+with a negative lock:
+
+  gps_ar_cont       56     0  1394     0     0
+  gps_ar_hold       56     0   266  1128     0
+  gps_ar_gap        14     0   126     0     0
+  multi_ar_auto   1731   145   490  6098   104
+
+With pos2-gloarmode=autocal each epoch has one more line for each frequency, before the lines
+$SAT (src/rtkpos.c line 299; multi_ar_auto: 240 lines):
+
+  $HWBIAS,<week>,<tow %.3f>,<stat>,<frequency from 1>,<bias %.4f>,<bias of the fixed solution %.4f>
+
+The bias is the inter-channel bias of GLONASS (m for each step of the channel number).
+
+(g) Soundness
+
+The commands and the rules (a) and (b) of section 14 give 0 and 0 for 12 runs, and 37 and 51 for
+multi_ar_kin (kinematic without dynamics, as multi_kin of section 14). In multi_ar_kin the six
+deviations are information. The other columns of all 13 runs are usable.
+
+The smallest distance of a ratio from its threshold, relative to the threshold, from the printed
+values of the two squared norms: 0.0017 (multi_ar_inst), 0.0018 (multi_ar_auto), 0.0081
+(multi_ar_hold), 0.0086 (multi_ar_glo), 0.0093 (multi_ar_part), 0.0144 (multi_ar_kin), 0.0189
+(multi_ar_cont), above 0.6 in the six GPS runs.
+
+(h) What each option does to the output
+
+Each value of part (a) was set back to the value of the start file or of the list, one at a
+time, without -y and -x, and the .pos file was compared with the stored one (lines that differ,
+of all lines):
+
+  gps_ar_inst     pos2-arthres1 114 of 115 (then no line is fixed)
+  gps_ar_start    pos1-posmode 114 of 115
+  gps_ar_gap      pos1-posmode 10 of 11; pos2-arminfix 0 (seen in the extract: with 20 there is
+                  no line "Fix and hold complete")
+  multi_ar_cont   pos2-gloarmode 118, pos2-bdsarmode 118 of 120
+  multi_ar_inst   pos2-gloarmode 120, pos2-arthres1 120 of 120 (then no line is fixed)
+  multi_ar_part   pos2-gloarmode 115, pos2-bdsarmode 115, pos2-arfilter 59, pos2-arthresmax 44,
+                  pos2-arlockcnt 84, pos2-minfixsats 3, pos2-mindropsats 49, pos2-arelmask 94
+                  of 120; pos2-arthres 0 and pos2-arthresmin 0 (seen only in the field thresh of
+                  the extract)
+  multi_ar_hold   pos2-gloarmode 77, pos2-bdsarmode 118, pos2-arthresmin 79, pos2-minholdsats 97,
+                  pos2-varholdamb 77, pos2-gainholdamb 77, pos2-elmaskhold 97 of 120
+  multi_ar_glo    pos2-gloarmode 40, pos2-bdsarmode 116, pos2-arfilter 101 of 120
+  multi_ar_auto   pos2-gloarmode 120, pos2-bdsarmode 118, pos2-arminfix 72, pos2-arthres2 120,
+                  pos2-arthres3 63, pos2-arthres4 104 of 120
+  multi_ar_kin    pos2-bdsarmode 118 of 120
+
+(i) Other systems
+
+The runs were made on macOS on ARM64 only. Sections 16 and 17 have no run with integer
+ambiguities. There the C program on Linux and on Windows on ARM64 differs from the stored files
+of section 14 in last digits, so the same is to be expected here.
+
+(j) Files
+
+File sizes (bytes) and SHA-256:
+
+  a4715fa234f54b02ed5fb34254079eaa39a0ac78204bc7918251ef232ee32973    2316  rtk_gps_ar_cont.conf
+  c5d9190baaa05977af5d011c85c5d645a5dc2de350de1053bb5c4f008488cf0b   15986  rtk_gps_ar_cont.pos
+  4b0b68dac03acde2ceaba29f5baea45f13706bcf62231f41caaa8f8daa6d1fdb  178410  rtk_gps_ar_cont.pos.stat
+  eff2c9ccc68540f469ea09c2baccdb13655a447b46e3b65ac7125f50d0d2b330  109758  rtk_gps_ar_cont_trace.txt
+  f29269916ff0e396d3c692bb7e77965efb8bae467af46a64e677500b7bbf91b1    2317  rtk_gps_ar_inst.conf
+  0d2932cd65a3052e2971eada29755bd0998a3d3825b0c03413ae8fbfc4a10cd8   15986  rtk_gps_ar_inst.pos
+  7bff886dc9c71abbdb575698ebeb62d4b4041178e096cf8e0bceb614c04bf6e0  115011  rtk_gps_ar_inst_trace.txt
+  6f9faba94b2ca205f61aaa453c31f8469f6204363664bbfd4672459e7fd637eb    2318  rtk_gps_ar_hold.conf
+  e83a6a603d18171dc997cef412ee6e67f7e1f758b2693ec84268b8cf1a03cf2f   15986  rtk_gps_ar_hold.pos
+  2db0e6bb2eca4ad6a6ad96c2c96c1a0d43cef0ff87da4801b39e69d62dd43463  178410  rtk_gps_ar_hold.pos.stat
+  56e6b0414844d1bc1fbc630b0076f8a9680f75b35eb4d50f574e5e7739ab768a  110278  rtk_gps_ar_hold_trace.txt
+  bb5dd17da4165a3fe6471db471ef1fa59dce92f3b397f8e6793a2bb60ee8f487    2320  rtk_gps_ar_iono.conf
+  4c42c48cab7655187dd156e535f3f54dda5ddb6c855bc7b3d0315aa317cd480a   15986  rtk_gps_ar_iono.pos
+  35c7247ca4134edf94907c809972c1371697383851269b2fbc424609a2a38f41  109684  rtk_gps_ar_iono_trace.txt
+  5530b3ff4a85804aca30b9db05522d29725893436983036480cce26263dffca4    2319  rtk_gps_ar_start.conf
+  2aca278c794846ad3ccce7e44be51110d7e600e89a352f6d0cfab770301a04bc   15986  rtk_gps_ar_start.pos
+  253d58cbdb5cb2e9634a802010b72f29a16452856bfc3061b1c0fe401e24b723  110532  rtk_gps_ar_start_trace.txt
+  916d7e9fd77476514b4357b6c099d0afec9097e40db9bddc6983309727278d5d    2317  rtk_gps_ar_gap.conf
+  377a4a9a12b969fd61bed77390e04a6c3cb86186c2de9353129b27dbfa805ddf    2050  rtk_gps_ar_gap.pos
+  d7b1eff51e15b638e1b04eba8119cab98addfc5251028a3688ab7328a6b45ed7   17112  rtk_gps_ar_gap.pos.stat
+  149ba7bc414c616198c1309643c6d131f5ccc413eff948c99ee9b31c40e70efb   11010  rtk_gps_ar_gap_trace.txt
+  749b0ef56f61375bf51ed52fb9586a7c7ad1899961fef9b7c3ab18975615947a    2312  rtk_multi_ar_cont.conf
+  f4c57546d0057b8481791f836d9be001222643b8dc5f59872f711beafc529163   16730  rtk_multi_ar_cont.pos
+  10ac712ce696bc787244fe4695f26640cd286ad747a24aff945e10af412a6e63  383410  rtk_multi_ar_cont_trace.txt
+  d6abc72c3f7dfef839a42ee4beaeeab57e89c84646a3acdd78e796150335a12a    2323  rtk_multi_ar_inst.conf
+  76e47a5f38c01f2c05167cbdb2cb2eb87e37cb1fcf8678fe2e6d30527e7f31fb   16730  rtk_multi_ar_inst.pos
+  63cb8fc80b515a22c34cd06b563a2104984efe13185e778285b0965e32348e0c  407696  rtk_multi_ar_inst_trace.txt
+  adad50179413872a7b8a19b76668fd3e7ae070e1ab3799a3161687c58f27288a    2322  rtk_multi_ar_part.conf
+  1e4cfb537cb3cf63a687e91db58e2542007223e3ed35a47862bb5937f5d79856   16730  rtk_multi_ar_part.pos
+  100853d0e7c279886e1c1b475ab687007631a2c12815e8b4619e6cf806888ef7  293689  rtk_multi_ar_part_trace.txt
+  d7cd430ea6a2df718d99feb0d51bff6abec4d26cc668618b34f6711c28fcf312    2328  rtk_multi_ar_hold.conf
+  de70e64a9639c5918b4501423da6adb395eaecd596e5057454d4c63d23785a96   16730  rtk_multi_ar_hold.pos
+  318758bb87e3b0b5f0bd4ffe6761003426f5aca06b6d0e6ee8f9782c5ebbc770  333408  rtk_multi_ar_hold_trace.txt
+  a9240277e88de3cfd1cd518b77a5b40a992e1e45ddf6d85508e08034f0609ed6    2325  rtk_multi_ar_glo.conf
+  ee1393d2ab33b380aef90574b9f794535d1bb5d506c16d420f54cbc91ba13069   16730  rtk_multi_ar_glo.pos
+  fe4ce616f2b1850c6044aa9526f01d71ab3106e6983908a280a16aef696913ff  308753  rtk_multi_ar_glo_trace.txt
+  080f6e3e903334b2fe9bc0aac6228caf3708988d11423b6ea1e4335211532e0f    2322  rtk_multi_ar_auto.conf
+  c4033e3dc113123f99cf275c6b0a1c8e79cc3f64ad040372760d20d456525a1e   16730  rtk_multi_ar_auto.pos
+  f12c727921145273df80c06da6ba6b8b5c4d5783e23bc1b4a53cee154b44df2f  843769  rtk_multi_ar_auto.pos.stat
+  e087834e6c94aaa10894174a16e8c3ea7f183e038becf129bbb7baa18534cd22  370289  rtk_multi_ar_auto_trace.txt
+  623a6e89d0ff4951df9ac756442729512d1c62377fb11b081a0d3bd18873796e    2319  rtk_multi_ar_kin.conf
+  4ce25890fca0abb1c44d7266fd3fd2557a67102c5795d85cde041b1d8242e9a5   16730  rtk_multi_ar_kin.pos
+  f19f89378e0e9af1eea8121a7be6c69b6fde73c88503004715842a8a63c8db49  290026  rtk_multi_ar_kin_trace.txt
+
+  Total of the 43 files: 4400493 bytes.
