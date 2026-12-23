@@ -2,6 +2,7 @@
 
 use super::{COMMENT, SECS_PER_WEEK};
 use crate::Error;
+use crate::ntrip::find;
 use crate::rinex::{LineEnd, Lines, is_blank, label_has, parse_number, parse_time};
 use rtklib2_core::coord::{
     EcefPosition, EnuVector, Geodetic, covariance_to_ecef, ecef_to_geodetic, enu_to_ecef,
@@ -469,8 +470,8 @@ impl<R: BufRead> PosReader<R> {
         Some(item.map_err(|reason| Error::Record { line, reason }))
     }
 
-    /// Reads a comment line: column line, base station line or legend. The error of a header line that
-    /// cannot be read.
+    /// Reads a comment line: column line, base station line or legend. The error of a
+    /// header line that cannot be read.
     fn read_comment(&mut self, end: LineEnd) -> Option<Error> {
         let line = self.lines.number();
         let text = self.buffer.as_slice();
@@ -563,9 +564,7 @@ fn column_line(
     let after_mark = text.get(COMMENT.len()..).unwrap_or_default();
     // With no blank after the label the separator ends it.
     let label = split_fields(after_mark, b"").next().unwrap_or_default();
-    let label = find(label, &separator)
-        .and_then(|end| label.get(..end))
-        .unwrap_or(label);
+    let label = split_fields(label, &separator).next().unwrap_or_default();
     let zone = TIME_LABELS.iter().find(|entry| entry.0 == label);
     let columns = Columns {
         form,
@@ -575,14 +574,6 @@ fn column_line(
         separator,
     };
     Ok((columns, zone.is_none().then_some(REASON_TIME_SYSTEM)))
-}
-
-/// The place of the first `name` in `text`; `None` also for an empty name.
-fn find(text: &[u8], name: &[u8]) -> Option<usize> {
-    if name.is_empty() {
-        return None;
-    }
-    text.windows(name.len()).position(|w| w == name)
 }
 
 /// The bytes without the blanks (0x20) at both ends.
