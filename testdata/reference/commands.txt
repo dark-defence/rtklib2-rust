@@ -9652,9 +9652,11 @@ trace level):
       line 1716. Fewer double differences than pos2-minfixsats minus 1. lambda is not called, and
       no line N(0) follows.
   3 low ratio: check for new sat
-      line 1901. pos2-arfilter is on, the ratio of the last epoch reached the threshold, and the
-      ratio now is below the threshold, or below 1.1 times pos2-arthres and below half of the
-      first ratio of the last epoch.
+      line 1901. All of these hold (lines 1896 to 1900): pos2-arfilter is on; the first attempt
+      of this epoch had enough double differences (it did not end with "not enough valid
+      double-differences"); the ratio of the last epoch reached the threshold; and the ratio
+      now is below the threshold, or below 1.1 times pos2-arthres and below half of the first
+      ratio of the last epoch.
   3 remove sat <%d>:<%d> lock=<%d>
       line 1907. C satellite number, frequency counted from 0, lock count (always 0 here).
   3 rerun AR with new sats removed
