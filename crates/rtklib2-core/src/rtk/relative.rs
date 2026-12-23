@@ -1,10 +1,10 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! One epoch of the RTK engine: float solution only, forward run.
+//! One epoch of the RTK engine: float solution and integer search, forward run.
 //!
 //! The functions here work on the private parts of [`Rtk`]. The order of the steps is the
 //! order of RTKLIB-EX. The solution that RTKLIB-EX keeps between the epochs is a private
-//! copy of the fields that the float engine writes ([`SolutionCopy`]): the single point
+//! copy of the fields that the engine writes ([`SolutionCopy`]): the single point
 //! position writes some of them, the relative positioning writes the others, and a later
 //! epoch reads what an earlier one left (for example the start position of the single point
 //! position and the time difference `tt`).
@@ -13,9 +13,11 @@
 //! engine. The baseline length constraint is a row of each pass of the double
 //! differences, and its post-fit test is in [`post_fit_test`].
 //!
-//! Not part of this engine: the static start and the ambiguity resolution (the field
-//! `fix` of the tracks stays 0), the status output, the moving base and the single and PPP
-//! modes.
+//! The integer search (module `ambiguity`) runs after a float solution; its fixed values
+//! are those of this epoch only.
+//!
+//! Not part of this engine: the static start, holding the integers and the instantaneous
+//! search, the status output, the moving base and the single and PPP modes.
 
 use super::ambiguity::{self, Fixed, Search};
 use super::filter;
@@ -78,7 +80,7 @@ pub(super) enum VelocityWriter {
     Filter,
 }
 
-/// The fields of the solution of the engine that the float engine writes or reads. `None` for
+/// The fields of the solution that the engine writes or reads. `None` for
 /// `time` is the time 0 of the start, and `None` for `status` is no solution. The covariances
 /// are `f64` (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single
 /// precision. The age is `f32`.

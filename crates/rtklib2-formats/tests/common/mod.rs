@@ -1180,7 +1180,7 @@ pub fn rounding_steps(solution: &Solution, line: &VelocityLine) -> Option<[usize
     Some(steps)
 }
 
-// Helpers and bounds of the checks of the RTK float engine. The files, the runs and the
+// Helpers and bounds of the checks of the RTK engine. The files, the runs and the
 // formats of the lines are in `testdata/reference/commands.txt`, sections 13 to 15. The
 // bounds below are start values.
 

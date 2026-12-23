@@ -17,7 +17,7 @@ The release has five packages: four library packages and the program package
 `rtklib2-cli`. They are listed in dependency order.
 
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
-   point positioning (SPP) and float RTK.
+   point positioning (SPP) and RTK.
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
 4. `rtklib2`: one public entry to the three libraries above.
@@ -86,6 +86,7 @@ A usual file run has these steps.
 Check every solve result. `Rtk::solve` can give these outcomes.
 
 - `Float`: a float solution.
+- `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on.
 - `Dgps`: used when fewer than four satellites have a valid phase.
 - `Single`: only when the option `output_single` is on, and the relative step ends early
   or its iteration fails. If the single point step was skipped, an earlier status and
@@ -94,14 +95,21 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 
 Check both the result and the status that the solution returns.
 
+The integer ambiguity search of RTK is off by default. To turn it on, set
+`options.ambiguity.mode` to `AmbiguityMode::Continuous`. The search runs in each epoch on
+its own; a fixed solution is not held for later epochs, and it is no proof that the
+integers are right. BeiDou satellites stay float unless `options.ambiguity.beidou` is on,
+which is off by default as in RTKLIB-EX. With the ionosphere-free combination no search
+runs: a run that asks for both stays float.
+
 ## Integer least squares for your own filter
 
 `rtklib2::lambda` gives the integer least squares step of carrier phase ambiguities alone
 (LAMBDA with the MLAMBDA search), for a program with its own filter. Give it the float
 ambiguities and their covariance to `integer_least_squares`; it gives the best integer
 vectors with their squared norms. The ratio test on the two best norms is the work of the
-caller. The RTK engine of this version does not use this module. Its full documentation
-is the rustdoc of `rtklib2::lambda`.
+caller. The RTK engine uses this module for its own search. Its full documentation is the
+rustdoc of `rtklib2::lambda`.
 
 ## What the libraries read and write
 

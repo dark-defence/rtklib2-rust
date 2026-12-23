@@ -154,8 +154,8 @@ pub struct Solution {
     /// an end of the engine before its age test (no base record, base position error) it is
     /// 0.0 or the value of an earlier epoch.
     pub age: Option<f64>,
-    /// Ambiguity ratio; `None` for single point positioning (C prints 0) and for a float RTK
-    /// solution, which has no ambiguity resolution.
+    /// Ambiguity ratio of the integer search of the RTK engine, `Fix` or not; `None` for
+    /// single point positioning (C prints 0) and when no ratio test ran.
     pub ratio: Option<f64>,
     /// The satellite of the record that RAIM left out, `None` when RAIM did not run.
     ///

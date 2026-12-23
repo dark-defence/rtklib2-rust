@@ -368,7 +368,7 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 ///   `states.troposphere` is `[None, None]`. Otherwise the receivers of the `$TROP` lines are
 ///   1 and 2 in this order, the zenith delay of each is compared with
 ///   `states.troposphere[r][0]` within `STAT_ATMOSPHERE_BOUND` (`%.4f`), and the fixed column
-///   is exactly 0.0 (the ambiguity resolution is not ported).
+///   is exactly 0.0 (no run that estimates the troposphere has a search).
 /// * h. `$ION` (printed only when the ionosphere is estimated, before `$TROP`). Without
 ///   `options.ionosphere == Estimate` the status epoch has no `$ION` line and every view has
 ///   `ionosphere` `None`. Otherwise the satellites of the `$ION` lines are those of the views
@@ -539,7 +539,7 @@ pub fn assert_status_views(
             assert_eq!(
                 i.fixed_delay, 0.0,
                 "{context}epoch {index}: $ION fixed delay"
-            ); // the fixed column is 0.0 (no ambiguity resolution)
+            ); // the fixed column is 0.0 (the run has no search)
         }
     }
     // g: `$TROP`
@@ -568,7 +568,7 @@ pub fn assert_status_views(
             assert_eq!(
                 t.fixed_delay, 0.0,
                 "{context}epoch {index}: $TROP fixed delay"
-            ); // the fixed column is 0.0 (no ambiguity resolution)
+            ); // the fixed column is 0.0 (the run has no search)
         }
     }
     // d: the list of `$SAT`

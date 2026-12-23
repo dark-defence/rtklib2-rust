@@ -8,7 +8,7 @@
 //! use, in the index order of RTKLIB-EX: a sum over them has the same term order.
 //!
 //! A state that is set to 0.0 without [`States::init`] keeps only its variance: every reader
-//! of such a state in the float engine reads the diagonal only, the filter and the position
+//! of such a state in the engine reads the diagonal only, the filter and the position
 //! time update skip it, and `init` clears its row and column before it is used again.
 
 use super::Receiver;

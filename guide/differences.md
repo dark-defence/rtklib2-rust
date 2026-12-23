@@ -29,7 +29,10 @@ version agrees on those targets.
 
 ## What this version does not have
 
-- No fixed ambiguity solution, no backward or combined processing, no moving base.
+- No backward or combined processing, no moving base.
+- RTK fixes integer ambiguities in each epoch on its own. It does not hold them for later
+  epochs (RTKLIB-EX mode `fix-and-hold`, its default), has no instantaneous mode, and with
+  the ionosphere-free combination it stays float.
 - No PPP and no positioning with precise products. No antenna models.
 - RTK has no earth tide correction, no inter-channel bias of GLONASS and SBAS, and no
   static start. Its ionosphere options are off, ionosphere-free combination and estimate
