@@ -11,7 +11,8 @@ use rtklib2_formats::ubx::nav_sat::NavSig;
 
 use super::fix::{HP_METRE_DECIMALS, PVT_METRE_DECIMALS};
 use super::{STALE_COLOR, fixed_plot, value_label};
-use crate::history::{EpochSample, HISTORY_WINDOW, History, Reference, local_points, statistics};
+use crate::compare::{Reference, local_points, statistics};
+use crate::history::{EpochSample, HISTORY_WINDOW, History};
 use crate::message::{STALE_LIMIT, is_stale};
 
 /// Height of a time plot in points (start value, `untested`).

@@ -12,18 +12,22 @@ use eframe::egui;
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT, KeyId, Layer};
 use rtklib2_formats::ubx::mon::MonVer;
 
+use crate::compare::Reference;
 use crate::config_model::ConfigModel;
-use crate::history::{History, Reference};
-use crate::live_spp::{NewPair, SppModel, SppSwitch, SwitchStep, spp_outputs_request};
+use crate::history::History;
+use crate::layers::LayerList;
+use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
+use crate::panels::left::{self, LeftPanel};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     RequestOutcome, RequestReport, SessionHandle, StreamStats, Tag, TagIssuer, UNCERTAIN_CLAUSE,
 };
+use crate::track::{TrackOrigin, TrackStore, receiver_point, solution_points};
 
 /// Text of the status bar while no receiver is connected.
 const STATUS_NOT_CONNECTED: &str = "Not connected";
@@ -68,6 +72,8 @@ pub(crate) struct Model {
     pub(crate) live: LiveData,
     /// The samples that the dashboard plots; one history for each connection.
     pub(crate) history: History,
+    /// Every position of the connection, of the receiver and of rtklib2.
+    pub(crate) tracks: TrackStore,
     /// The live rtklib2 SPP solution and its pairs with NAV-PVT.
     pub(crate) spp: SppModel,
     /// When the connection ended; `None` while it lives or before the first one.
@@ -96,6 +102,7 @@ impl Model {
             recorded_bytes: 0,
             live: LiveData::default(),
             history: History::default(),
+            tracks: TrackStore::default(),
             spp: SppModel::new(),
             ended_at: None,
             tags: TagIssuer::default(),
@@ -208,6 +215,23 @@ impl Model {
         self.status = "Disconnected: the connection thread ended".to_owned();
     }
 
+    /// Starts `run` of rtklib2: its data and its track of an earlier run go.
+    fn start_spp(&mut self, run: SppRun) {
+        self.spp.start(run);
+        self.tracks.clear(TrackOrigin::Rtklib2);
+    }
+
+    /// Takes the samples of the newest messages: the history, and the track of the
+    /// receiver.
+    fn observe(&mut self) {
+        if let Some(position) = self.history.observe(&self.live)
+            && let Some(pvt) = &self.live.pvt
+        {
+            let point = receiver_point(&pvt.value, position);
+            self.tracks.push(TrackOrigin::Receiver, point);
+        }
+    }
+
     /// Puts the differences of new pairs into the history.
     fn push_pairs(&mut self, pairs: Vec<NewPair>) {
         for pair in pairs {
@@ -223,7 +247,7 @@ impl Model {
                 let (class, id) = decoded.class_id();
                 self.counts.record(class, id, at);
                 let Some(decoded) = self.live.take(decoded, at) else {
-                    self.history.observe(&self.live);
+                    self.observe();
                     let pairs = self.spp.observe_fix(&self.live);
                     self.push_pairs(pairs);
                     return false;
@@ -243,6 +267,13 @@ impl Model {
             // The SPP path makes no status text: no position and no difference
             // ever goes into `status`.
             Event::Spp(update) => {
+                // The same rule as `SppModel::on_update`: only the current run, and
+                // nothing after its stop.
+                if self.spp.run() == Some(update.run) && self.spp.stopped().is_none() {
+                    for point in solution_points(&update) {
+                        self.tracks.push(TrackOrigin::Rtklib2, point);
+                    }
+                }
                 let pairs = self.spp.on_update(update);
                 self.push_pairs(pairs);
             }
@@ -418,6 +449,8 @@ pub(crate) struct App {
     options: DeviceOptions,
     view: View,
     reference: Reference,
+    /// The list of the tracks in the left panel. It stays across connections.
+    layers: LayerList,
     /// The switch "rtklib2 SPP". It stays across connections.
     spp_switch: SppSwitch,
     session: Option<SessionHandle>,
@@ -433,6 +466,7 @@ impl App {
             options: DeviceOptions::default(),
             view: View::Receiver,
             reference: START_REFERENCE,
+            layers: LayerList::default(),
             spp_switch: SppSwitch::new(),
             session: None,
             model: Model::new(),
@@ -491,7 +525,7 @@ impl App {
         for step in steps {
             match step {
                 SwitchStep::Start(run) => {
-                    self.model.spp.start(run);
+                    self.model.start_spp(run);
                     self.send(Command::StartSpp(run));
                 }
                 SwitchStep::Stop => {
@@ -606,24 +640,22 @@ impl App {
             recording: self.model.recording.clone(),
             recorded_bytes: self.model.recorded_bytes,
         };
-        egui::Panel::left("connection").show(ui, |ui| {
-            action = self.connection.show(ui, &view);
-            ui.separator();
-            ui.add_enabled(
-                !view.connected,
-                egui::Checkbox::new(
-                    &mut self.options.gui_messages,
-                    "Turn on the GUI messages in RAM",
-                ),
-            )
-            .on_hover_text(format!("Used when the port opens. {OUTPUTS_STAY_TEXT}"));
-            ui.checkbox(
-                &mut self.options.raw_measurements,
-                "Turn on raw measurements in RAM",
-            )
-            .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
-        });
         let now = Instant::now();
+        egui::Panel::left("connection")
+            .resizable(false)
+            .show(ui, |ui| {
+                action = left::show(
+                    ui,
+                    LeftPanel {
+                        connection: &mut self.connection,
+                        view: &view,
+                        options: &mut self.options,
+                        tracks: &self.model.tracks,
+                        layers: &mut self.layers,
+                        now,
+                    },
+                );
+            });
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {
@@ -709,9 +741,25 @@ mod guide_images;
 mod tests {
     use super::*;
     use crate::session::StreamStats;
+    use rtklib2_core::consts::RE_WGS84;
     use rtklib2_formats::ubx::ack::AckNak;
     use rtklib2_formats::ubx::cfg::ValGetResult;
+    use rtklib2_formats::ubx::nav::{HpPosition, NavHpPosLlh};
     use rtklib2_formats::ubx::{Frame, Message, ReaderStats};
+
+    /// A made-up NAV-HPPOSLLH: longitude 0, height 10 m.
+    pub(super) fn hp(itow: u32, lat_deg: f64) -> NavHpPosLlh {
+        // 3.15.7: 36 bytes.
+        let mut hp = NavHpPosLlh::from_payload(&[0u8; 36]).expect("36 zero bytes decode");
+        hp.itow_ms = itow;
+        hp.position = Some(HpPosition {
+            lon_deg: 0.0,
+            lat_deg,
+            height_m: 10.0,
+            hmsl_m: 10.0,
+        });
+        hp
+    }
 
     pub(super) fn ver_decoded() -> Decoded {
         // 40 fixed bytes and two extensions of 30 bytes (UBX-22008968 R01, 3.14.15).
@@ -905,6 +953,90 @@ mod tests {
             model.status,
             "Raw measurements in RAM: rejected by the receiver (not certain: an earlier message of the same kind had no answer)"
         );
+    }
+
+    /// The number of points of each track.
+    fn track_lengths(model: &Model) -> Vec<(TrackOrigin, usize)> {
+        let tracks = model.tracks.tracks();
+        tracks.iter().map(|t| (t.origin(), t.len())).collect()
+    }
+
+    /// One epoch of the receiver: NAV-PVT and NAV-HPPOSLLH with this `iTOW`.
+    fn receiver_epoch(model: &mut Model, itow_ms: u32, fix_ok: bool) {
+        let now = Instant::now();
+        let pvt = crate::live_spp::tests::pvt(itow_ms, fix_ok, Some(1.0));
+        model.apply(Event::Message(Decoded::NavPvt(Box::new(pvt)), now));
+        model.apply(Event::Message(Decoded::NavHpPosLlh(hp(itow_ms, 1.0)), now));
+    }
+
+    /// An update of `run` with these events.
+    fn spp_event(run: u32, events: Vec<rtklib2_stream::session::SessionEvent>) -> Event {
+        Event::Spp(crate::live_spp::tests::update(run, events, Instant::now()))
+    }
+
+    fn solved_epoch() -> rtklib2_stream::session::SessionEvent {
+        crate::live_spp::tests::solved(1.0, [RE_WGS84, 0.0, 0.0])
+    }
+
+    // An epoch without a fix, a solution of another run, a failed epoch and a solution
+    // after the stop give no point; a solution before the stop in the same update does.
+    #[test]
+    fn the_tracks_take_each_position_of_the_current_run() {
+        use crate::live_spp::tests::failed;
+        use rtklib2_core::Error;
+        use rtklib2_core::ephemeris::LiveNavigationError;
+        use rtklib2_stream::session::SessionEvent;
+        let mut model = connected_model(Vec::new());
+        receiver_epoch(&mut model, 1000, false);
+        model.apply(spp_event(1, vec![solved_epoch()]));
+        assert_eq!(track_lengths(&model), []);
+        receiver_epoch(&mut model, 2000, true);
+        model.start_spp(SppRun::test(1));
+        model.apply(spp_event(1, vec![solved_epoch(), solved_epoch()]));
+        model.apply(spp_event(2, vec![solved_epoch()]));
+        model.apply(spp_event(1, vec![failed(2.0, Error::NoObservations)]));
+        let both = [(TrackOrigin::Receiver, 1), (TrackOrigin::Rtklib2, 2)];
+        assert_eq!(track_lengths(&model), both);
+        let satellite = "G01".parse().expect("a satellite");
+        let error = LiveNavigationError::HistoryFull { satellite };
+        model.apply(spp_event(
+            1,
+            vec![solved_epoch(), SessionEvent::Stopped { error }],
+        ));
+        model.apply(spp_event(1, vec![solved_epoch()]));
+        assert_eq!(
+            track_lengths(&model),
+            [(TrackOrigin::Receiver, 1), (TrackOrigin::Rtklib2, 3)]
+        );
+    }
+
+    // The life of the tracks: a new run starts a new track of rtklib2; a switch off, a
+    // disconnect and the end of the thread keep both; a connection starts anew.
+    #[test]
+    fn the_tracks_stay_until_the_next_connection() {
+        let mut model = connected_model(Vec::new());
+        let filled = |model: &mut Model| {
+            receiver_epoch(model, 1000, true);
+            model.start_spp(SppRun::test(1));
+            model.apply(spp_event(1, vec![solved_epoch()]));
+        };
+        let both = [(TrackOrigin::Receiver, 1), (TrackOrigin::Rtklib2, 1)];
+        filled(&mut model);
+        model.spp.stop();
+        assert_eq!(track_lengths(&model), both, "switch off");
+        model.start_spp(SppRun::test(2));
+        assert_eq!(
+            track_lengths(&model),
+            [(TrackOrigin::Receiver, 1)],
+            "new run"
+        );
+        model.apply(spp_event(2, vec![solved_epoch()]));
+        model.apply(Event::Disconnected("Disconnected: gone".to_owned()));
+        assert_eq!(track_lengths(&model), both, "disconnect");
+        model.thread_ended();
+        assert_eq!(track_lengths(&model), both, "thread ended");
+        model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+        assert_eq!(track_lengths(&model), [], "connect");
     }
 
     fn hand_made_options() -> [DeviceOptions; 4] {
@@ -1324,7 +1456,7 @@ mod tests {
         let samples: Vec<_> = model.history.differences(now).collect();
         assert_eq!(samples.len(), 1);
         // The point is 1e-5 deg north of the fix: 1.1057 m (test
-        // `difference_of_a_point_north_at_the_equator` of `history.rs`).
+        // `difference_of_a_point_north_at_the_equator` of `compare.rs`).
         assert!((samples[0].1.north - 1.1057).abs() < 1e-3, "{samples:?}");
         assert_eq!(model.status, status);
         // The solution first.

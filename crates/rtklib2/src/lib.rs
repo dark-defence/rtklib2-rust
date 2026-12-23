@@ -79,6 +79,7 @@
 //!   of the base.
 //! - Write the positions as a `.pos` file in the format of RTKLIB, without the velocity
 //!   columns ([`pos::PosWriter`]).
+//! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],
