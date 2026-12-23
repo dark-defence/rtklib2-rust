@@ -40,6 +40,16 @@ const DIGIT_GROUP: usize = 3;
 const REASON_NOT_ON_EARTH: &str = "position is not near the Earth";
 const REASON_OTHER_FORM: &str = "position has another form than the first one";
 
+/// End of the line of a time mark that has no position: the events file of `rnx2rtkp` has
+/// such lines. RTKLIB-EX value.
+pub(crate) const NO_POSITION_MARK: &[u8] = b"Q=0, Time mark is not valid";
+
+/// The blanks and line end bytes that may follow [`NO_POSITION_MARK`].
+const MARK_BLANKS_MAX: usize = 8;
+
+/// The text for a file whose lines that were not read are all such time marks.
+const MARKS_ONLY_TEXT: &str = "The file holds time marks with no position, and no solution.";
+
 /// The most points that may be open, and the points that are.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
@@ -332,10 +342,14 @@ fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
     Some(*step)
 }
 
-/// Counts the lines that the reader took, to name the line of a record.
+/// Counts the lines that the reader took, to name the line of a record, and those of them
+/// that are time marks with no position.
 struct LineCount<'a, R> {
     inner: R,
     lines: &'a Cell<usize>,
+    marks: &'a Cell<usize>,
+    /// The last bytes of the line that is taken.
+    tail: Vec<u8>,
 }
 
 impl<R: BufRead> Read for LineCount<'_, R> {
@@ -352,10 +366,22 @@ impl<R: BufRead> BufRead for LineCount<'_, R> {
     }
 
     fn consume(&mut self, amount: usize) {
+        let kept = NO_POSITION_MARK.len() + MARK_BLANKS_MAX;
         // The bytes are still in the buffer, so this reads nothing.
         if let Ok(chunk) = self.inner.fill_buf() {
-            let ends = chunk.iter().take(amount).filter(|&&b| b == b'\n').count();
-            self.lines.set(self.lines.get() + ends);
+            let taken = &chunk[..amount.min(chunk.len())];
+            for piece in taken.split_inclusive(|&b| b == b'\n') {
+                let from = piece.len().saturating_sub(kept);
+                self.tail.extend_from_slice(&piece[from..]);
+                self.tail.drain(..self.tail.len().saturating_sub(kept));
+                if piece.ends_with(b"\n") {
+                    self.lines.set(self.lines.get() + 1);
+                    if self.tail.trim_ascii_end().ends_with(NO_POSITION_MARK) {
+                        self.marks.set(self.marks.get() + 1);
+                    }
+                    self.tail.clear();
+                }
+            }
         }
         self.inner.consume(amount);
     }
@@ -414,10 +440,12 @@ pub(crate) fn read(
         Error::Io(error) => unreadable(&error, progress),
         other => message(format!("Cannot read the file: {other}")),
     };
-    let lines = Cell::new(0);
+    let (lines, marks) = (Cell::new(0), Cell::new(0));
     let counted = LineCount {
         inner: input,
         lines: &lines,
+        marks: &marks,
+        tail: Vec::new(),
     };
     let mut reader = PosReader::new(counted).map_err(failed)?;
     let mut base = reader.base_position();
@@ -470,6 +498,7 @@ pub(crate) fn read(
     collected.sort();
     let Some(places) = collected.places else {
         return Err(match bad.first.first() {
+            Some(_) if marks.get() == bad.count => message(MARKS_ONLY_TEXT),
             Some(line) => message(format!("Not a solution file. Line {line}: {}", bad.reason)),
             None => message("No solution lines."),
         });

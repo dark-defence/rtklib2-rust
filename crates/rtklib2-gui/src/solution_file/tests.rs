@@ -43,10 +43,6 @@ fn kinds(file: &SolutionFile) -> [usize; 5] {
     }
 }
 
-/// End of the line of a time mark that has no position: the events file of `rnx2rtkp` has
-/// such lines. RTKLIB-EX value.
-const NO_POSITION_MARK: &[u8] = b"Q=0, Time mark is not valid";
-
 /// Stored files that must be found, so that a walk that misses them fails.
 const MUST_BE_STORED: [&str; 3] = [
     "rtk_gps_age.pos",
@@ -321,6 +317,37 @@ fn a_position_far_from_the_surface_or_of_another_form_is_not_read() {
         failure(format!("{xyz}100 2 0 0 0 1\n").as_bytes()),
         "Not a solution file. Line 2: position is not near the Earth"
     );
+}
+
+// Made-up lines in the two forms of the time: a date and time, and week and time of week,
+// with both line ends.
+#[test]
+fn a_file_of_time_marks_without_a_position_says_so() {
+    let head = "%  GPST latitude(deg) longitude(deg) height(m) Q ns\n";
+    let date = "2008/05/26 13:00:00.000   Q=0, Time mark is not valid\n";
+    let week = "1481   133200.000   Q=0, Time mark is not valid\r\n";
+    let text = "The file holds time marks with no position, and no solution.";
+    for lines in [date.repeat(3), week.repeat(2), format!("{date}{week}")] {
+        assert_eq!(
+            failure(format!("{head}{lines}").as_bytes()),
+            text,
+            "{lines}"
+        );
+    }
+    // More than the lines after which a file with no point is given up.
+    assert_eq!(
+        failure(format!("{head}{}", date.repeat(1_500)).as_bytes()),
+        text
+    );
+    // With another line that is not read, the first one is named as before.
+    assert_eq!(
+        failure(format!("{head}{date}2008/05/26 13:00:00.000 x\n").as_bytes()),
+        "Not a solution file. Line 2: position does not parse"
+    );
+    // Beside a solution the marks are lines that are not read.
+    let good = "2008/05/26 13:00:01.000 35 139 70 1 7\n";
+    let file = read_bytes(format!("{head}{date}{good}").as_bytes()).expect("a solution file");
+    assert_eq!((file.places.len(), file.bad.count), (1, 1));
 }
 
 #[test]
