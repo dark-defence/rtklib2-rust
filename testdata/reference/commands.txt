@@ -9972,9 +9972,23 @@ one (lines that differ, of all lines):
 
 (i) Other systems
 
-The runs were made on macOS on ARM64 only. Sections 16 and 17 have no run with integer
-ambiguities. There the C program on Linux and on Windows on ARM64 differs from the stored files
-of section 14 in last digits, so the same is to be expected here.
+The stored files come from macOS on ARM64. On 2026-12-23 the 13 runs were made again on Linux on
+ARM64, with the image and the gcc command of section 16, gcc 13.3.0-6ubuntu2~24.04.2, glibc
+2.39-0ubuntu8.13 and the commands of part (b).
+
+.pos files: gps_ar_inst and multi_ar_inst are equal to the stored files. In the other 11 files
+the time, Q, ns and age of every line are equal, and the position text too, but for the last
+digit of one latitude in multi_ar_glo. The largest difference of a deviation is 0.0071 m in
+multi_ar_kin and 0.0024 m in the others, the largest one of the ratio is 0.1.
+
+Extracts: multi_ar_inst is equal. In the other 12 files these are equal: the satellites, N(0),
+N(1), N(2), every verdict, nb, thresh, the kind and order of the messages, and every line that
+starts with "3 remove sat", "3 AR:", "3 low ratio:" or "3 rerun AR". Last digits differ in
+posvar, prevRatios, Qb*1000, ratio and s. The largest differences of s are in the runs with a
+static position, in the first epochs: 84.79/318.98 and not 84.81/319.08 in the third epoch of
+multi_ar_cont.
+
+No run was made on another system.
 
 (j) Files
 
