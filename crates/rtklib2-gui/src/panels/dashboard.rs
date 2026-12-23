@@ -62,8 +62,20 @@ pub(crate) fn plot_is_grey(newest: Option<Instant>, now: Instant) -> bool {
 pub(crate) struct LineData {
     /// The points: seconds before the view time and the value.
     pub(crate) points: Vec<[f64; 2]>,
-    /// Arrival time and value of the newest sample that has a value.
+    /// Arrival time and value of the newest sample that has a value, for the title.
     pub(crate) newest: Option<(Instant, f64)>,
+    /// Arrival time of the newest point, for the grey of the plot. It stays when the
+    /// title takes no value of it.
+    pub(crate) last_at: Option<Instant>,
+}
+
+/// True when a plot of these lines is grey at `now`: by its newest point.
+pub(crate) fn lines_are_grey<'a>(
+    lines: impl IntoIterator<Item = &'a LineData>,
+    now: Instant,
+) -> bool {
+    let newest = lines.into_iter().filter_map(|data| data.last_at).max();
+    plot_is_grey(newest, now)
 }
 
 /// The line of the samples `(time, value)`, where a sample without a value is left
@@ -77,6 +89,7 @@ pub(crate) fn line_data<'a>(
         if let Some(value) = value {
             data.points.push([x_seconds(at, view_time), value]);
             data.newest = Some((at, value));
+            data.last_at = Some(at);
         }
     }
     data
@@ -313,12 +326,7 @@ pub(crate) fn time_plot(
         empty_text,
         marks,
     } = *spec;
-    let newest = lines
-        .iter()
-        .filter_map(|(_, data, _)| data.newest)
-        .map(|n| n.0)
-        .max();
-    let grey = plot_is_grey(newest, now);
+    let grey = lines_are_grey(lines.iter().map(|(_, data, _)| *data), now);
     let values: Vec<String> = lines
         .iter()
         .filter_map(|(name, data, _)| {

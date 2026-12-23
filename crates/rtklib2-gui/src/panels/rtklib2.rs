@@ -526,6 +526,7 @@ mod tests {
     use crate::live_spp::tests::{
         ecef, failed, live, pvt, solved, solved_with_offsets, started, update,
     };
+    use crate::panels::dashboard::lines_are_grey;
 
     /// The check boxes with the switch `on` and no weight.
     fn boxes(on: bool) -> SppSwitch {
@@ -589,6 +590,29 @@ mod tests {
         let plot = difference_plot(&history, at(5));
         assert_eq!(plot.horizontal.newest, Some((at(5), 5.0)));
         assert_eq!(plot.up.newest, Some((at(5), 1.0)));
+    }
+
+    // Samples of the run before at 0 and 1 s, a change at 2 s and no new pair: the old
+    // points turn grey 3 s after the last one, and the title has no value of them.
+    #[test]
+    fn old_points_turn_grey_while_no_pair_comes_after_a_change() {
+        let base = Instant::now();
+        let at = |s| base + Duration::from_secs(s);
+        let difference = Difference {
+            east: 3.0,
+            north: 4.0,
+            up: 1.0,
+        };
+        let mut history = History::default();
+        history.push_difference(at(0), difference);
+        history.push_difference(at(1), difference);
+        history.mark_weight(at(2), false);
+        for (now, grey) in [(3, false), (5, true)] {
+            let plot = difference_plot(&history, at(now));
+            let lines = [&plot.horizontal, &plot.up];
+            assert_eq!(lines_are_grey(lines, at(now)), grey, "{now} s");
+            assert_eq!(lines.map(|line| line.newest), [None, None]);
+        }
     }
 
     // The state text of every state.
