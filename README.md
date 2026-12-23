@@ -1,8 +1,208 @@
-# rtklib2-rust
+<p align="center">
+  <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/logo.svg" width="120" alt="Logo of rtklib2-rust: a satellite sends its signal to a receiver">
+</p>
 
-An open-source Rust library for standard and precise GNSS positioning. It is a rewrite
-of RTKLIB in Rust. The aim is a library that GNSS engineers can use in their own
-projects with little effort. See the [API docs][docs] and [user guide][guide-library].
+<h1 align="center">rtklib2-rust</h1>
+
+<p align="center"><b>RTKLIB in Rust: a library and ready programs for GNSS positioning.</b></p>
+
+<p align="center">
+An open-source rewrite of RTKLIB for standard and precise GNSS positioning.<br>
+Read receiver logs, make RINEX files, relay receiver streams, compute positions.<br>
+Tests compare the results with the C program RTKLIB-EX.
+</p>
+
+<p align="center">
+<a href="#from-source"><img src="https://img.shields.io/badge/Rust-1.89%2B-b7410e?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Rust 1.89+"></a>
+<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-BSD--2--Clause-1f5f8b?style=flat-square" alt="License BSD-2-Clause"></a>
+<a href="https://crates.io/crates/rtklib2"><img src="https://img.shields.io/crates/v/rtklib2?style=flat-square&amp;label=crates.io" alt="Version on crates.io"></a>
+<a href="https://docs.rs/rtklib2"><img src="https://img.shields.io/docsrs/rtklib2?style=flat-square&amp;label=docs.rs" alt="Build of docs.rs"></a>
+<a href="https://github.com/dark-defence/rtklib2-rust/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dark-defence/rtklib2-rust/ci.yml?branch=main&amp;style=flat-square&amp;label=CI" alt="State of CI on main"></a>
+</p>
+
+<p align="center">
+<a href="https://github.com/dark-defence/rtklib2-rust/releases/latest"><img src="https://img.shields.io/badge/Download-programs-b7410e?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download programs"></a>
+<a href="https://docs.rs/rtklib2"><img src="https://img.shields.io/badge/Read-API%20docs-1f5f8b?style=for-the-badge&amp;logo=docsdotrs&amp;logoColor=white" alt="Read API docs"></a>
+<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/guide/library.md"><img src="https://img.shields.io/badge/Read-user%20guide-0f7a4a?style=for-the-badge&amp;logo=readthedocs&amp;logoColor=white" alt="Read user guide"></a>
+</p>
+
+<p align="center">
+<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md"><img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-fix-and-sky.png" width="880" alt="Window of rtklib2-gui with position values and a sky plot"></a><br>
+The desktop program <code>rtklib2-gui</code>.
+</p>
+
+## Why rtklib2
+
+The aim is a library that GNSS engineers can use in their own projects with little
+effort.
+
+- **Checked against C.** Tests compare results epoch by epoch with stored output of
+  RTKLIB-EX. In release builds on macOS ARM64, every solution line of 18 of 20 stored
+  RTK runs must equal the C text. See [the checks](#checks-against-the-c-program).
+- **C defects fixed.** [A list][guide-fixed-c-defects] names each defect of the C code
+  that rtklib2 fixes, and its effect.
+- **One library entry.** Add `rtklib2` and get RINEX, UBX, RTCM 3, positioning and
+  streams.
+- **Many systems.** Tests run on Linux, macOS and Windows, on x86-64 and ARM64. The
+  libraries also build for Android and iOS, and the core for a bare-metal ARM target.
+  Nothing runs on those three.
+- **Safe Rust.** The compiler forbids `unsafe` in the code of this project.
+  Dependencies can hold it.
+- **Ready programs.** Download `rtklib2` and `rtklib2-gui` for six targets. No Rust
+  needed.
+
+**Limits of 0.1.1:** no fixed ambiguity solution, no PPP, no backward processing, no
+SBAS corrections, no RINEX 4. See [limits and differences][guide-differences].
+
+## A tour
+
+The desktop program `rtklib2-gui` shows and records the data of a u-blox receiver.
+
+<table>
+<tr>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-dashboard.png" width="420" alt="Plots of satellites, signal strength, accuracy, PDOP and position scatter"><br>
+<b>Dashboard.</b> Ten minutes of the fix as plots.
+</td>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-signals.png" width="420" alt="Bars of signal strength for each satellite and signal"><br>
+<b>Signals.</b> Strength of every signal.
+</td>
+</tr>
+<tr>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-messages.png" width="420" alt="Table of UBX messages with count and rate"><br>
+<b>Messages.</b> What the receiver sends, and how often.
+</td>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-device.png" width="420" alt="Version strings and radio state of a receiver"><br>
+<b>Device.</b> Version and radio state.
+</td>
+</tr>
+<tr>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-configuration.png" width="420" alt="Receiver settings in the layers RAM, BBR, Flash and Default"><br>
+<b>Configuration.</b> Settings in each memory layer.
+</td>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-rtklib2.png" width="420" alt="Position of rtklib2 next to the position of the receiver"><br>
+<b>rtklib2.</b> The library computes its own position, live.
+</td>
+</tr>
+</table>
+
+## Features
+
+| Area | Highlights |
+| --- | --- |
+| Positions | Single point from code, velocity from Doppler. Forward float RTK with a fixed base, static or kinematic, one to three frequencies. |
+| Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
+| RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
+| Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
+| Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
+| Results | `.pos` text of RTKLIB, without velocity columns. |
+| Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
+| Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
+
+## Get rtklib2
+
+### Programs
+
+The archives are on the [releases list][releases]. They are named
+`rtklib2-0.1.1-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each holds
+`rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS and Windows on x86-64 and
+ARM64.
+
+- `rtklib2 str2str` relays one input to up to four outputs. Selected outputs convert UBX
+  or RTCM 3 to RTCM 3, with message lists, station metadata and visible loss counts.
+  [Guide][guide-str2str].
+- `rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
+  [Guide][guide-convbin].
+- `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
+  signals, the sky, a dashboard, the device and the messages. It records the bytes that
+  it reads to a file, and it reads and changes the configuration of the receiver. It is
+  a program, not part of the library, and it is not published on crates.io.
+  [Guide][guide-gui].
+
+`rtklib2-gui` changes message outputs of the receiver: its automatic requests use RAM
+only, and its Configuration view can also write BBR and Flash on request. Read its guide
+before you connect a receiver.
+
+The program is built and its tests run on Linux, macOS and Windows, each on x86-64 and
+ARM64. It was tried with a u-blox ZED-F9P (HPG 1.32) over USB on macOS: the connection,
+the fix and sky views, the dashboard, device and messages views, the recording of the
+bytes, and in the Configuration view reading RAM, Flash and Default and writing one
+value to RAM. The receiver rejected the read of BBR. Unit tests check the rest of that
+view. **Restart** was tried once: the receiver gave no data until its USB cable was
+taken out and put back. Writes to the BBR and Flash layers, the return to defaults and
+the other resets have not been tried on a receiver. No other receiver and no other
+system with a receiver was checked.
+
+### Library
+
+```sh
+cargo add rtklib2@0.1.1
+```
+
+See [all versions on crates.io][versions]. API docs on docs.rs, latest published
+version: [`rtklib2`][docs], [`rtklib2-core`][docs-core],
+[`rtklib2-formats`][docs-formats] and [`rtklib2-stream`][docs-stream].
+
+### From source
+
+Rust 1.89 builds the libraries and `rtklib2`. `rtklib2-gui` needs Rust 1.95 or newer.
+
+```sh
+cargo run --locked -p rtklib2-cli --release -- str2str -h
+cargo run --locked -p rtklib2-cli --release -- convbin --help
+cargo run -p rtklib2-gui --release
+```
+
+## Quick start
+
+`convbin` replaces existing output files without a question.
+
+```sh
+# One UBX log to RINEX 3.04 files
+rtklib2 convbin -r ubx -v 3.04 -od -os rover.ubx
+
+# One UBX file to RTCM 3 and a raw copy
+rtklib2 str2str -in file://input.ubx#ubx -msg 1004,1019 \
+  -out file://base.rtcm3#rtcm3 -out file://raw.ubx
+```
+
+Single point positions from two RINEX files:
+
+```rust,no_run
+use rtklib2::rinex::{read_nav_file, read_obs_file};
+use rtklib2::spp::{Spp, SppOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let observations = read_obs_file("rover.obs")?;
+    let navigation = read_nav_file("rover.nav")?;
+    let mut spp = Spp::new(SppOptions::default());
+    for epoch in &observations.epochs {
+        // An epoch with no solution gives an error. Go on with the next epoch.
+        if let Ok(solution) = spp.solve(epoch, &navigation) {
+            println!("{:?} {:?}", epoch.time, solution.position);
+        }
+    }
+    Ok(())
+}
+```
+
+The [API docs][docs] have more examples, also for RTK.
+
+## Architecture
+
+| Crate | What it holds |
+| --- | --- |
+| `rtklib2` | One public entry to the three libraries below. Most users add only this. |
+| `rtklib2-core` | Time, coordinates, broadcast orbits, single point and float RTK. No file or network access. |
+| `rtklib2-formats` | RINEX, UBX, RTCM 3, conversion, protocol text. |
+| `rtklib2-stream` | Serial, files, TCP, UDP, NTRIP, stream server. |
+| `rtklib2-cli` | Program `rtklib2` with `convbin` and `str2str`. |
+| `rtklib2-gui` | Desktop program for u-blox receivers. Not on crates.io. |
 
 ## Status
 
@@ -154,7 +354,11 @@ information. No whole-line assertion applies there.
 This version repairs one defect of version 0.1.0 and adds links to the API docs. The
 features, the limits and the public API are those of version 0.1.0.
 
-Repaired, Windows only:
+On Windows, use version 0.1.1 for the TCP client and NTRIP client streams: download the
+new programs, or run `cargo update rtklib2` in a project that uses `rtklib2` 0.1.0.
+
+<details>
+<summary>What was repaired, Windows only</summary>
 
 - What happens in version 0.1.0: the TCP client and NTRIP client streams can drop a good
   connection with a receive error. `TcpClientStream` and `NtripClientStream` connect
@@ -170,45 +374,16 @@ Repaired, Windows only:
   Windows ARM64. It passes there with version 0.1.1. The test saw no error on Windows
   x86-64; this does not exclude it there.
 
-On Windows, use version 0.1.1 for these streams: download the new programs, or run
-`cargo update rtklib2` in a project that uses `rtklib2` 0.1.0.
+</details>
 
 The release holds four library packages, the package `rtklib2-cli` with the program
-`rtklib2` and its commands `convbin` and `str2str`, and the desktop program
-`rtklib2-gui`.
-
-What it does:
-
-- Reads RINEX 2 and 3 files, and writes RINEX 2 and 3 from UBX and RTCM 3 logs (with
-  `rtklib2 convbin`).
-- Computes single point positions and forward float RTK positions with a fixed base.
-- Decodes UBX and RTCM 3, and encodes RTCM 3.
-- Relays and converts streams: serial, files, TCP, UDP and NTRIP (`rtklib2 str2str`).
-- Shows and records the data of a u-blox receiver (`rtklib2-gui`).
-
-How to get it:
-
-- Programs: the archives on the [releases list][releases]. They are named
-  `rtklib2-0.1.1-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each
-  holds `rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS and Windows on
-  x86-64 and ARM64.
-- Library: run `cargo add rtklib2@0.1.1`. See [all versions on crates.io][versions].
-- Build from source: Rust 1.89 for the libraries and `rtklib2`, Rust 1.95 for
-  `rtklib2-gui`.
-
-Main limits: no fixed ambiguity solution, no PPP, no backward processing, no SBAS
-corrections, no RINEX 4. The differences from RTKLIB-EX are always on, and no switch
-restores the C behavior. `rtklib2-gui` changes message outputs of the receiver: its
-automatic requests use RAM only, and its Configuration view can also write BBR and Flash
-on request. Read its guide before you connect a receiver.
+`rtklib2`, and the desktop program `rtklib2-gui`.
 
 Code written against source before version 0.1.0 needs changes: the method
 `first_pseudorange` of `SatObs` is removed, coordinate fields use new types, and
 `CalendarFields` is checked. See the [library guide][guide-library].
 
-API docs on docs.rs, latest published version: [`rtklib2`][docs],
-[`rtklib2-core`][docs-core], [`rtklib2-formats`][docs-formats] and
-[`rtklib2-stream`][docs-stream].
+The differences from RTKLIB-EX are always on, and no switch restores the C behavior.
 
 User guide:
 
@@ -245,33 +420,6 @@ community as open source. This project would not exist without that work.
 
 Many thanks also to rtklibexplorer and to the contributors of RTKLIB-EX for
 their work on the fork.
-
-## Programs
-
-`rtklib2 str2str` relays one input to up to four outputs. Selected outputs convert
-UBX or RTCM 3 to RTCM 3, with message lists, station metadata and visible loss counts.
-Run `cargo run --locked -p rtklib2-cli --release -- str2str -h` for options and examples.
-
-`rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
-Run `cargo run --locked -p rtklib2-cli --release -- convbin --help` for options. The
-section Version 0.1.1 above links one guide page for each command, for the library and
-for the GUI program.
-
-`rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
-signals, the sky, a dashboard, the device and the messages. It records the bytes
-that it reads to a file, and it reads and changes the configuration of the
-receiver. It is a program, not part of the library, and it is not published on
-crates.io.
-
-Start it with `cargo run -p rtklib2-gui --release`. It needs Rust 1.95 or newer.
-
-The program is built and its tests run on Linux, macOS and Windows, each on x86-64
-and ARM64. It was tried with a u-blox ZED-F9P (HPG 1.32) over USB on macOS: the
-connection, the fix and sky views, the dashboard and device views, and the
-recording of the bytes. The configuration screen is checked by unit tests. Its
-writes to the BBR and Flash layers, the return to defaults and the resets have not
-been tried on a receiver. No other receiver and no other system with a receiver was
-checked.
 
 ## License
 
