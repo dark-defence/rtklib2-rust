@@ -162,3 +162,195 @@ fn numbers_and_ranges() {
         assert_eq!(kind, [format!("record 2 {reason}")], "{line}");
     }
 }
+
+#[test]
+fn line_ends_blank_lines_and_bad_lines() {
+    let mut text = LLH.replace('\n', "\r\n").into_bytes();
+    text.extend_from_slice(b"\r\n  \n$GPGGA,1\n$POS,1\n\xff\xfe 5\n100 5 1 2 3\r\n100 6 1 2 3");
+    assert_eq!(
+        kinds(&text),
+        [
+            format!("record 4 {REASON_NMEA}"),
+            format!("record 5 {REASON_STATUS}"),
+            format!("record 6 {REASON_TIME}"),
+            "ok".to_string(),
+            format!("record 8 {REASON_NO_END}"),
+        ]
+    );
+    assert_eq!(
+        kinds(b"% ref pos : 1 2 3"),
+        [format!("header 1 {REASON_NO_END}")]
+    );
+}
+
+#[test]
+fn a_file_with_no_column_line_is_read_as_degrees() {
+    assert_eq!(
+        kinds(b"100 5 1 2 3\n100 6 1 2 3\n"),
+        [
+            format!("header 1 {REASON_NO_COLUMN_LINE}"),
+            "ok".to_string(),
+            "ok".to_string()
+        ]
+    );
+}
+
+#[test]
+fn each_column_line_switches_the_form_and_the_base() {
+    let text = format!(
+        "% ref pos : 1 2 3\n{XYZ}100 5 1 2 3\n{ENU}100 5 1 2 3\n\
+         % slave pos : 4 5 6\n% ref pos : 7 8 9\n{XYZ}100 5 1 2 3\n\
+         % ref pos : 0 90 0\n{ENU}100 5 1 2 3\n"
+    );
+    let mut reader = PosReader::new(text.as_bytes()).unwrap();
+    let base = |x, y, z| Some(EcefPosition::from_raw([x, y, z]));
+    assert_eq!(reader.base_position(), base(1.0, 2.0, 3.0));
+    let first = reader.next().unwrap().unwrap();
+    assert!(matches!(first.position, PosPosition::Ecef(_)));
+    // The second column line has no base line before it.
+    let joined = reader.next().unwrap().unwrap();
+    assert!(matches!(
+        joined.position,
+        PosPosition::Baseline { base: None, .. }
+    ));
+    assert_eq!(reader.base_position(), None);
+    reader.next().unwrap().unwrap();
+    assert_eq!(reader.base_position(), base(7.0, 8.0, 9.0));
+    let PosPosition::Baseline { base: named, .. } = reader.next().unwrap().unwrap().position else {
+        panic!("not a baseline");
+    };
+    // Latitude 0 and longitude 90 degrees: the point lies on the y axis, one equatorial
+    // radius of WGS84 from the centre.
+    let [x, y, z] = named.unwrap().into_array();
+    assert!(x.abs() < 1e-6 && (y - 6_378_137.0).abs() < 1e-6 && z.abs() < 1e-6);
+    assert!(reader.next().is_none() && reader.next().is_none());
+}
+
+#[test]
+fn a_base_line_that_does_not_parse_is_a_header_error() {
+    for (line, header, reason) in [
+        ("% ref pos : 1 2", LLH, REASON_BASE),
+        ("% ref pos : 1 2 3 4", XYZ, REASON_BASE),
+        ("% ref pos : 1 2 x", XYZ, REASON_BASE),
+        ("% ref pos 1 2 3", XYZ, REASON_BASE),
+        ("% ref pos : 91 2 3", ENU, REASON_ANGLE_RANGE),
+        ("% ref pos : 35 7 55 139 37 27 55", ENU, REASON_BASE_DMS),
+    ] {
+        let text = format!("{line}\n{header}100 5 1 2 3\n");
+        let reader = PosReader::new(text.as_bytes()).unwrap();
+        assert_eq!(reader.base_position(), None, "{line}");
+        assert_eq!(
+            kinds(text.as_bytes()),
+            [format!("header 1 {reason}"), "ok".to_string()],
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_form_that_is_not_read_gives_errors_and_no_values() {
+    let column = |from: &str, to: &str| LLH.replace(from, to);
+    let dms = column(
+        "latitude(deg) longitude(deg)",
+        "latitude(d'\") longitude(d'\")",
+    );
+    let geoid = format!("% (lat/lon/height=WGS84/geodetic,Q=1:fix)\n{LLH}");
+    for (header, at, reason) in [
+        (dms, 1, REASON_DMS),
+        (column(" longitude", ",longitude"), 1, REASON_SEPARATOR),
+        (column(" longitude", "\tlongitude"), 1, REASON_SEPARATOR),
+        (
+            column("longitude(deg)", "east(deg)"),
+            1,
+            REASON_SECOND_COLUMN,
+        ),
+        (column("GPST", "UTC "), 1, REASON_TIME_SYSTEM),
+        (column("GPST", "JST "), 1, REASON_TIME_SYSTEM),
+        (geoid, 2, REASON_GEOID),
+    ] {
+        let text = format!("{header}100 5 1 2 3\n");
+        assert_eq!(
+            kinds(text.as_bytes()),
+            [
+                format!("header {at} {reason}"),
+                format!("record {} {reason}", at + 1)
+            ],
+            "{header}"
+        );
+    }
+    // A legend with no column line after it.
+    assert_eq!(
+        kinds(b"% (lat/lon/height=WGS84/geodetic)\n100 5 1 2 3\n"),
+        [format!("record 2 {REASON_GEOID}")]
+    );
+    assert_eq!(
+        kinds(b"+SITE/INF\n 2005 04 02 12:00:00 1 2 3\n"),
+        [
+            format!("header 1 {REASON_GSI}"),
+            format!("record 2 {REASON_GSI}")
+        ]
+    );
+}
+
+#[test]
+fn a_long_line_is_one_error_and_takes_no_memory() {
+    let long = vec![b'7'; 5_000_000];
+    let text = LLH
+        .as_bytes()
+        .chain(&long[..])
+        .chain(&b"\n% inp file : "[..])
+        .chain(&long[..])
+        .chain(&b"\n100 5 1 2 3\n% "[..])
+        .chain(&long[..]);
+    let mut reader = PosReader::new(std::io::BufReader::new(text)).unwrap();
+    assert!(matches!(
+        reader.next(),
+        Some(Err(Error::Record {
+            line: 2,
+            reason: REASON_TOO_LONG
+        }))
+    ));
+    assert!(reader.next().unwrap().is_ok());
+    assert!(reader.next().is_none());
+    assert!(reader.buffer.capacity() < 2 * MAX_LINE_LENGTH);
+    // A column line or a base line of that length is not stepped over.
+    let pad = " ".repeat(MAX_LINE_LENGTH);
+    let column = format!("{}{pad}\n100 5 1 2 3\n", LLH.trim_end());
+    assert_eq!(
+        kinds(column.as_bytes()),
+        [
+            format!("header 1 {REASON_TOO_LONG}"),
+            format!("record 2 {REASON_TOO_LONG}")
+        ]
+    );
+    let base = format!("% ref pos : 1 2 3{pad}\n{XYZ}100 5 1 2 3\n");
+    assert_eq!(
+        kinds(base.as_bytes()),
+        [format!("header 1 {REASON_TOO_LONG}"), "ok".to_string()]
+    );
+}
+
+/// Gives its bytes and then fails.
+struct Failing(&'static [u8]);
+
+impl Read for Failing {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.read(buffer)? {
+            0 => Err(std::io::Error::other("made-up failure")),
+            count => Ok(count),
+        }
+    }
+}
+
+#[test]
+fn the_reader_ends_after_a_failed_read() {
+    assert!(matches!(
+        PosReader::new(std::io::BufReader::new(Failing(b"% x\n"))),
+        Err(Error::Io(_))
+    ));
+    let text = b"%  GPST latitude(deg) longitude(deg)\n100 5 1 2 3\n";
+    let mut reader = PosReader::new(std::io::BufReader::new(Failing(text))).unwrap();
+    assert!(reader.next().unwrap().is_ok());
+    assert!(matches!(reader.next(), Some(Err(Error::Io(_)))));
+    assert!(reader.next().is_none());
+}
