@@ -2420,6 +2420,20 @@ fn pictures_that_cover_the_view_replace_the_built_in_land() {
     }
 }
 
+// A proxy setting that cannot be read is said at once, and nothing is shown as loading.
+#[test]
+fn a_proxy_that_cannot_be_read_is_named() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
+    bench.pictures = Pictures::with_client(&bench.ctx, None);
+    bench.frame();
+    let drawn = bench.after(10);
+    let whole = "The proxy setting cannot be read. The built-in map is shown.\n";
+    assert!(drawn.has(whole), "{}", drawn.text);
+    let drawn = bench.after(2_000);
+    assert!(drawn.has(whole), "{}", drawn.text);
+    assert!(!drawn.has("Loading map"), "{}", drawn.text);
+}
+
 // One tile without any picture: the view is not covered, so the built-in land stays.
 #[test]
 fn a_hole_in_the_pictures_keeps_the_built_in_land() {
