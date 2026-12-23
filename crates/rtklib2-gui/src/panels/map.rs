@@ -3,10 +3,13 @@
 //! is drawn by a function of its own, from the space behind the globe to the texts.
 
 use eframe::egui;
-use rtklib2_core::coord::geodetic_to_ecef;
+use rtklib2_core::coord::{
+    EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
+};
 
-use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection};
+use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
 use crate::map::world::{self, Block, Chain, Piece, World};
+use crate::panels::distance_text;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
 /// `untested`).
@@ -42,6 +45,51 @@ const LINE_STEP_POINTS: f32 = 0.7;
 /// The width of the lines of the map (points).
 const LINE_WIDTH: f32 = 1.0;
 
+/// From this width of the view up the net of degrees has lines every 10 degrees, and
+/// below it, down to [`WORLD_FULL_WIDTH_M`], every degree (m, start value, `untested`).
+const NET_WIDE_WIDTH_M: f64 = 2_000_000.0;
+
+/// The length of the arcs of the net that are kept or left out as a whole (deg).
+const NET_ARC_DEG: f64 = 10.0;
+
+/// The smallest step of the metre grid on the screen (points, start value, `untested`),
+/// and the smallest step in metres.
+const GRID_STEP_POINTS_MIN: f64 = 60.0;
+const GRID_STEP_MIN_M: f64 = 0.001;
+
+/// Above this width of the view a line of the metre grid is drawn in parts, so that it
+/// follows the ground (m).
+const GRID_CURVE_WIDTH_M: f64 = 5_000.0;
+
+/// The parts of such a line.
+const GRID_PARTS: u32 = 8;
+
+/// The anchor of the metre grid is the target rounded to this step (deg).
+const ANCHOR_STEP_DEG: f64 = 0.1;
+
+/// The anchor moves when the target is farther than this from it (deg), so that the
+/// grid does not swim.
+const ANCHOR_REACH_DEG: f64 = 0.075;
+
+/// City names are drawn below this width of the view (m), and above each of the next
+/// two widths only those of the lowest ranks (start values, `untested`).
+const CITY_WIDTH_M: f64 = 25_000_000.0;
+const CITY_RANK_0_WIDTH_M: f64 = 9_000_000.0;
+const CITY_RANK_1_WIDTH_M: f64 = 4_000_000.0;
+
+/// The radius of the dot of a city and the gap to its name (points).
+const CITY_DOT_RADIUS: f32 = 2.0;
+const CITY_TEXT_GAP: f32 = 4.0;
+
+/// The size of the texts on the map (points).
+const TEXT_SIZE: f32 = 12.0;
+
+/// The longest scale bar (points), the gap of the texts to the edge of the view and the
+/// height of the end marks of the bar.
+const SCALE_BAR_POINTS_MAX: f64 = 160.0;
+const MARGIN: f32 = 10.0;
+const SCALE_MARK: f32 = 4.0;
+
 /// The colours of the map in one theme (start values, `untested`).
 #[derive(Clone, Copy)]
 struct Palette {
@@ -54,6 +102,7 @@ struct Palette {
     river: egui::Color32,
     glow: egui::Color32,
     ground_near: egui::Color32,
+    net: egui::Color32,
 }
 
 impl Palette {
@@ -70,6 +119,7 @@ impl Palette {
                 river: rgb(36, 80, 111),
                 glow: rgb(46, 111, 163),
                 ground_near: rgb(21, 26, 31),
+                net: egui::Color32::from_white_alpha(14),
             }
         } else {
             Palette {
@@ -82,6 +132,7 @@ impl Palette {
                 river: rgb(163, 198, 221),
                 glow: rgb(214, 230, 242),
                 ground_near: rgb(243, 242, 238),
+                net: egui::Color32::from_rgba_unmultiplied(0, 30, 60, 22),
             }
         }
     }
@@ -97,6 +148,8 @@ pub(crate) struct MapView {
     grab: Option<[f64; 3]>,
     /// The shapes of the globe of the last frame.
     kept: Option<Kept>,
+    /// The place where the metre grid is anchored: latitude and longitude (rad).
+    anchor: Option<[f64; 2]>,
 }
 
 /// The shapes of the globe, with what they were made for.
@@ -153,6 +206,10 @@ impl MapView {
         let projection = Projection::new(camera, rect);
         let dark = ui.visuals().dark_mode;
         painter.extend(self.globe(camera, &projection, dark));
+        let text = ui.visuals().text_color();
+        cities(&painter, &projection, text);
+        scale_bar(&painter, &projection, text);
+        texts(&painter, &projection, text);
     }
 
     /// The shapes of the globe: made again only when the camera, the rectangle or the
@@ -161,11 +218,15 @@ impl MapView {
         let rect = projection.rect();
         let kept = self.kept.take();
         let kept = kept.filter(|k| (k.camera, k.rect, k.dark) == (camera, rect, dark));
-        let kept = kept.unwrap_or_else(|| Kept {
-            camera,
-            rect,
-            dark,
-            shapes: globe_shapes(projection, Palette::of(dark)),
+        let kept = kept.unwrap_or_else(|| {
+            let anchor = anchor_for(self.anchor, camera.lat, camera.lon);
+            self.anchor = Some(anchor);
+            Kept {
+                camera,
+                rect,
+                dark,
+                shapes: globe_shapes(projection, Palette::of(dark), anchor),
+            }
         });
         let shapes = kept.shapes.clone();
         self.kept = Some(kept);
@@ -213,8 +274,8 @@ fn world_alpha(width_m: f64) -> f32 {
     part.clamp(0.0, 1.0) as f32
 }
 
-/// The layers of the globe, from the space behind it to the coasts.
-fn globe_shapes(projection: &Projection, palette: Palette) -> Vec<egui::Shape> {
+/// The layers of the globe, from the space behind it to the metre grid.
+fn globe_shapes(projection: &Projection, palette: Palette, anchor: [f64; 2]) -> Vec<egui::Shape> {
     let alpha = world_alpha(projection.width_m());
     let mut shapes = Vec::new();
     space(&mut shapes, projection, palette, alpha);
@@ -235,6 +296,11 @@ fn globe_shapes(projection: &Projection, palette: Palette) -> Vec<egui::Shape> {
         area(&mut shapes, projection, &world.lakes, fade(palette.lake));
         rivers(&mut shapes, projection, world, fade(palette.river));
         coasts(&mut shapes, projection, world, fade(palette.coast));
+    }
+    net(&mut shapes, projection, palette.net);
+    if alpha < 1.0 {
+        let colour = palette.net.gamma_multiply(1.0 - alpha);
+        metre_grid(&mut shapes, projection, anchor, colour);
     }
     shapes
 }
@@ -491,5 +557,269 @@ fn coasts(
                 line(shapes, projection, places, stroke);
             }
         }
+    }
+}
+
+/// The net of degrees, from [`WORLD_FULL_WIDTH_M`] up.
+fn net(shapes: &mut Vec<egui::Shape>, projection: &Projection, colour: egui::Color32) {
+    let width = projection.width_m();
+    if width < WORLD_FULL_WIDTH_M {
+        return;
+    }
+    // The step of the lines, of their points, and the latitude where meridians end.
+    let (step, point, end) = if width >= NET_WIDE_WIDTH_M {
+        (10.0, 2.5, 80.0)
+    } else {
+        (1.0, 0.25, 89.0)
+    };
+    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    let ecef = |lat: f64, lon: f64| {
+        let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
+        geodetic_to_ecef(&place).into_array()
+    };
+    // One arc from `from` to `to` degrees of a line.
+    let mut arc = |place: &dyn Fn(f64) -> [f64; 3], from: f64, to: f64| {
+        let middle = place((from + to) / 2.0);
+        let radius = [from, to]
+            .map(|v| distance(middle, place(v)))
+            .into_iter()
+            .fold(0.0, f64::max);
+        if projection.shows(middle, radius) {
+            let count = ((to - from) / point).ceil() as u32;
+            let places = (0..=count).map(|i| place((from + f64::from(i) * point).min(to)));
+            line(shapes, projection, places, stroke);
+        }
+    };
+    let arcs = |from: f64, to: f64| {
+        let count = ((to - from) / NET_ARC_DEG).ceil() as u32;
+        (0..count).map(move |i| {
+            let start = from + f64::from(i) * NET_ARC_DEG;
+            (start, (start + NET_ARC_DEG).min(to))
+        })
+    };
+    let lines = (360.0 / step) as u32;
+    for i in 0..lines {
+        let lon = f64::from(i) * step - 180.0;
+        for (from, to) in arcs(-end, end) {
+            arc(&|lat| ecef(lat, lon), from, to);
+        }
+    }
+    let lines = (end / step) as i32;
+    for i in -lines..=lines {
+        let lat = f64::from(i) * step;
+        for (from, to) in arcs(-180.0, 180.0) {
+            arc(&|lon| ecef(lat, lon), from, to);
+        }
+    }
+}
+
+/// The distance between two ECEF places (m).
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d = [0, 1, 2].map(|i| a[i] - b[i]);
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+/// The numbers 1, 2 and 5 times a power of ten, from [`GRID_STEP_MIN_M`] up.
+fn round_steps() -> impl Iterator<Item = f64> {
+    (-3..=9).flat_map(|power| [1.0, 2.0, 5.0].map(|n| n * 10f64.powi(power)))
+}
+
+/// The step of the metre grid: the smallest round number of metres that is at least
+/// [`GRID_STEP_POINTS_MIN`] points wide.
+fn grid_step(metres_per_point: f64) -> f64 {
+    let least = (GRID_STEP_POINTS_MIN * metres_per_point).max(GRID_STEP_MIN_M);
+    round_steps().find(|&step| step >= least).unwrap_or(least)
+}
+
+/// The length of the scale bar: the longest round number of metres that fits in
+/// [`SCALE_BAR_POINTS_MAX`] points.
+fn scale_length(metres_per_point: f64) -> f64 {
+    let most = SCALE_BAR_POINTS_MAX * metres_per_point;
+    let fitting = round_steps().take_while(|&length| length <= most);
+    fitting.last().unwrap_or(GRID_STEP_MIN_M)
+}
+
+/// The anchor of the metre grid for a target at `lat`, `lon` (rad): `old` while the
+/// target is near it, else the target rounded.
+fn anchor_for(old: Option<[f64; 2]>, lat: f64, lon: f64) -> [f64; 2] {
+    let reach = ANCHOR_REACH_DEG.to_radians();
+    let near = |[a, b]: [f64; 2]| {
+        let across = (lon - b).sin().atan2((lon - b).cos());
+        (lat - a).abs() <= reach && across.abs() <= reach
+    };
+    let step = ANCHOR_STEP_DEG.to_radians();
+    old.filter(|&anchor| near(anchor))
+        .unwrap_or_else(|| [lat, lon].map(|v| (v / step).round() * step))
+}
+
+/// The ECEF place on the ground `east` and `north` metres from `anchor` in its plane.
+fn grid_point(anchor: &Geodetic, east: f64, north: f64) -> [f64; 3] {
+    let origin = geodetic_to_ecef(anchor).into_array();
+    let offset = enu_to_ecef(anchor, &EnuVector::from_raw([east, north, 0.0])).into_array();
+    let place = on_ground([0, 1, 2].map(|i| origin[i] + offset[i]));
+    geodetic_to_ecef(&place).into_array()
+}
+
+/// The grid in metres around the target.
+fn metre_grid(
+    shapes: &mut Vec<egui::Shape>,
+    projection: &Projection,
+    anchor: [f64; 2],
+    colour: egui::Color32,
+) {
+    let anchor = Geodetic::from_raw([anchor[0], anchor[1], 0.0]);
+    let origin = geodetic_to_ecef(&anchor).into_array();
+    let target = projection.target();
+    let d = EcefVector::from_raw([0, 1, 2].map(|i| target[i] - origin[i]));
+    let middle = ecef_to_enu(&anchor, &d);
+    let middle = [middle.east(), middle.north()];
+    let mpp = projection.metres_per_point();
+    let size = projection.rect().size();
+    let half = [f64::from(size.x), f64::from(size.y)].map(|v| v * mpp / 2.0);
+    let step = grid_step(mpp);
+    let parts = if projection.width_m() > GRID_CURVE_WIDTH_M {
+        GRID_PARTS
+    } else {
+        1
+    };
+    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    // First the lines of one east offset, then those of one north offset.
+    for axis in [0, 1] {
+        let other = 1 - axis;
+        let first = ((middle[axis] - half[axis]) / step).ceil() as i64;
+        let last = ((middle[axis] + half[axis]) / step).floor() as i64;
+        let (start, end) = (
+            middle[other] - half[other] - step,
+            middle[other] + half[other] + step,
+        );
+        for k in first..=last {
+            let places = (0..=parts).map(|i| {
+                let mut offset = [k as f64 * step; 2];
+                offset[other] = start + (end - start) * f64::from(i) / f64::from(parts);
+                grid_point(&anchor, offset[0], offset[1])
+            });
+            line(shapes, projection, places, stroke);
+        }
+    }
+}
+
+/// The highest scale rank of the city names at this width of the view, or `None` when no
+/// name is drawn.
+fn city_rank(width_m: f64) -> Option<u8> {
+    match width_m {
+        w if w >= CITY_WIDTH_M => None,
+        w if w > CITY_RANK_0_WIDTH_M => Some(0),
+        w if w > CITY_RANK_1_WIDTH_M => Some(1),
+        _ => Some(2),
+    }
+}
+
+/// The city names: the lowest rank first, then in the order of the file. A name whose
+/// box touches one drawn before is left out.
+fn cities(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
+    let alpha = world_alpha(projection.width_m());
+    let (Some(rank_max), Ok(world)) = (city_rank(projection.width_m()), world::built_in()) else {
+        return;
+    };
+    if alpha <= 0.0 {
+        return;
+    }
+    let colour = colour.gamma_multiply(alpha);
+    let rect = projection.rect();
+    let mut boxes: Vec<egui::Rect> = Vec::new();
+    for rank in 0..=rank_max {
+        for city in world.cities.iter().filter(|city| city.rank == rank) {
+            if projection.horizon(city.place) <= 0.0 {
+                continue;
+            }
+            let Some(pos) = projection
+                .to_screen(city.place)
+                .filter(|&p| rect.contains(p))
+            else {
+                continue;
+            };
+            let font = egui::FontId::proportional(TEXT_SIZE);
+            let name = painter.layout_no_wrap(city.name.clone(), font, colour);
+            let at = pos + egui::vec2(CITY_TEXT_GAP, -name.size().y / 2.0);
+            let dot = egui::Rect::from_center_size(pos, egui::Vec2::splat(2.0 * CITY_DOT_RADIUS));
+            let area = egui::Rect::from_min_size(at, name.size()).union(dot);
+            if boxes.iter().any(|other| other.intersects(area)) {
+                continue;
+            }
+            boxes.push(area);
+            painter.circle_filled(pos, CITY_DOT_RADIUS, colour);
+            painter.galley(at, name, colour);
+        }
+    }
+}
+
+/// The text of a round distance: that of [`distance_text`] without zeros after the
+/// decimal point.
+fn round_text(m: f64) -> String {
+    let text = distance_text(m);
+    match text.split_once(' ') {
+        Some((number, unit)) if number.contains('.') => {
+            let number = number.trim_end_matches('0').trim_end_matches('.');
+            format!("{number} {unit}")
+        }
+        _ => text,
+    }
+}
+
+/// Draws `text` with its `anchor` point at `pos`.
+fn label(
+    painter: &egui::Painter,
+    pos: egui::Pos2,
+    anchor: egui::Align2,
+    text: impl ToString,
+    colour: egui::Color32,
+) -> egui::Rect {
+    let font = egui::FontId::proportional(TEXT_SIZE);
+    painter.text(pos, anchor, text, font, colour)
+}
+
+/// The scale bar at the bottom left, true in the middle of the view. Near the ground the
+/// step of the grid stands beside it.
+fn scale_bar(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
+    let mpp = projection.metres_per_point();
+    let length = scale_length(mpp);
+    let rect = projection.rect();
+    let start = rect.left_bottom() + egui::vec2(MARGIN, -MARGIN);
+    let end = start + egui::vec2((length / mpp) as f32, 0.0);
+    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    painter.line_segment([start, end], stroke);
+    for x in [start, end] {
+        painter.line_segment([x, x - egui::vec2(0.0, SCALE_MARK)], stroke);
+    }
+    let above = start - egui::vec2(0.0, SCALE_MARK);
+    label(
+        painter,
+        above,
+        egui::Align2::LEFT_BOTTOM,
+        round_text(length),
+        colour,
+    );
+    if world_alpha(projection.width_m()) <= 0.0 {
+        let note = format!(
+            "Grid {}. The built-in map has no detail here.",
+            round_text(grid_step(mpp))
+        );
+        let beside = end + egui::vec2(MARGIN, 0.0);
+        label(painter, beside, egui::Align2::LEFT_BOTTOM, note, colour);
+    }
+}
+
+/// The source of the map at the bottom right, and the message of a map that can not be
+/// read.
+fn texts(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
+    let rect = projection.rect();
+    if world::built_in().is_err() {
+        let top = rect.center_top() + egui::vec2(0.0, MARGIN);
+        let text = "The built-in map cannot be read.";
+        label(painter, top, egui::Align2::CENTER_TOP, text, colour);
+    } else if world_alpha(projection.width_m()) > 0.0 {
+        let corner = rect.right_bottom() - egui::vec2(MARGIN, MARGIN);
+        let text = "Made with Natural Earth";
+        label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, colour);
     }
 }

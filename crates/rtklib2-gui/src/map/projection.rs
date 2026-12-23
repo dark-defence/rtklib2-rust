@@ -276,6 +276,11 @@ impl Projection {
         self.width_m / f64::from(self.rect.width())
     }
 
+    /// The target in ECEF (m).
+    pub(crate) fn target(&self) -> [f64; 3] {
+        self.target
+    }
+
     /// The eye in ECEF (m).
     pub(crate) fn eye(&self) -> [f64; 3] {
         self.eye
