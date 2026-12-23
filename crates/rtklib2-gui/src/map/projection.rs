@@ -272,6 +272,14 @@ impl Projection {
         self.width_m / f64::from(self.rect.width())
     }
 
+    /// The metres that one point of the view stands for at the ECEF point `p`, which
+    /// lies in front of the eye. At the target this is [`Self::metres_per_point`].
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view shows map tiles"))]
+    pub(crate) fn metres_per_point_at(&self, p: [f64; 3]) -> f64 {
+        let [_, _, up] = self.local(p);
+        (self.height_m - up) / self.f
+    }
+
     /// The target in ECEF (m).
     pub(crate) fn target(&self) -> [f64; 3] {
         self.target
@@ -365,10 +373,9 @@ impl Projection {
         }
         let [east, north, up] = self.local(middle);
         let depth = self.height_m - up;
-        let (near, far) = (depth - radius_m, depth + radius_m);
-        if near <= 0.0 {
-            return true;
-        }
+        // A ball that reaches past the eye has no near end: an offset toward the middle
+        // of the view can then be of any size, one away from it is still bounded.
+        let (near, far) = ((depth - radius_m).max(0.0), depth + radius_m);
         // The range of the offset on screen over the ball, from its extremes of the
         // offset on the ground and of the depth.
         let range = |v: f64| {
@@ -798,5 +805,14 @@ pub(crate) mod tests {
         assert!(projection.shows(ecef(0.0, 0.6, 0.0), 20_000.0));
         assert!(!projection.shows(ecef(0.0, 3.0, 0.0), 1_000.0));
         assert!(!projection.shows(ecef(0.0, 180.0, 0.0), 1_000_000.0));
+    }
+
+    // The eye is about 10 m high, so balls of 100 m reach past it.
+    #[test]
+    fn a_ball_that_reaches_past_the_eye_is_dropped_beside_the_view() {
+        let projection = Projection::new(camera(0.0, 0.0, 10.0), view_rect());
+        assert!(projection.shows(ecef(0.0, 0.0, 0.0), 100.0));
+        assert!(projection.shows(ecef(0.0, 0.0009, 0.0), 100.0));
+        assert!(!projection.shows(ecef(0.0, 0.009, 0.0), 100.0));
     }
 }
