@@ -126,6 +126,8 @@
 //!   at the first error; `filter_map` skips the bad lines.
 //! - A line may end after the position or after any group of fields. The fields after the
 //!   last known one are not read.
+//! - [`PosRecord::to_solution`] turns a record into ECEF. It adds the vector of a baseline
+//!   line to the base station. The reader of RTKLIB-EX keeps east, north and up.
 //!
 //! ```
 //! use rtklib2_formats::pos::{PosPosition, PosReader};
@@ -152,6 +154,8 @@
 //!   into GPS time.
 //! - KD-PS4: velocity of an XYZ line. RTKLIB-EX drops the last three of its deviation
 //!   fields when the line ends with them, so these covariances are 0. rtklib2 reads them.
+//!   The same holds for the roots of the position covariances of a line in degrees that
+//!   ends with them; a file of RTKLIB-EX has age and ratio after them.
 //! - KD-PS5: a separator after columns of degrees, minutes and seconds. RTKLIB-EX reads it
 //!   one byte too far, so a comma-separated file of this form gives no line. rtklib2 reads
 //!   the lines.

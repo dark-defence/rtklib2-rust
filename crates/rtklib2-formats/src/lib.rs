@@ -3,6 +3,7 @@
 //! This crate reads and writes GNSS data files. It has the RINEX 2 and RINEX 3 observation
 //! reader ([`rinex::read_obs`]), the RINEX 2 and RINEX 3 navigation reader
 //! ([`rinex::read_nav`]) and the writer of the `.pos` solution file ([`pos::PosWriter`]).
+//! It also reads that file record by record ([`pos::PosReader`]).
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS); all receiver formats share it.
@@ -35,7 +36,8 @@
 //!
 //! Read in-memory RINEX with [`rinex::read_obs`] and [`rinex::read_nav`]. Decode bytes
 //! with [`ubx`] or [`rtcm3`]. [`convert`] demonstrates a repeatable two-pass conversion
-//! to RINEX and reads the result back. [`pos`] writes solutions from `rtklib2-core`.
+//! to RINEX and reads the result back. [`pos`] writes solutions from `rtklib2-core` and
+//! reads solution files.
 //! Modules above form the public map. Each lists accepted formats, units and errors.
 //! This crate requires `std`. Byte codecs take slices. File helpers do I/O.
 //! For local cross-crate navigation, build core docs before this crate's docs.
