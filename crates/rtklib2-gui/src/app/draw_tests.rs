@@ -434,7 +434,7 @@ fn rf() -> MonRf {
 /// A window that is connected and holds made-up data of two epochs, a RAM read of the
 /// configuration, and a recording.
 fn window_with_data() -> App {
-    let mut app = App::new(egui::Context::default());
+    let mut app = App::offline();
     app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
     // `begin_connect` resets the model: the configuration comes after it.
     app.model.config = ram_model();
@@ -507,7 +507,7 @@ fn view<'a>(drawn: &'a [(&'static str, Drawn)], title: &str) -> &'a Drawn {
 
 #[test]
 fn every_view_draws_before_any_data() {
-    let mut app = App::new(egui::Context::default());
+    let mut app = App::offline();
     let drawn = draw_every_view(&mut app);
     assert_eq!(drawn.len(), View::ALL.len());
     assert!(view(&drawn, "Map").has("Made with Natural Earth"));
@@ -765,7 +765,7 @@ fn the_configuration_screen_and_every_dialog_draw_with_accesskit_on() {
 /// A window on the view "rtklib2": the switch is `on`; with `connected` a port is
 /// taken as open (the model only) and a run exists.
 fn spp_app(on: bool, connected: bool) -> App {
-    let mut app = App::new(egui::Context::default());
+    let mut app = App::offline();
     app.view = View::Rtklib2;
     assert!(
         app.spp_switch.set(on, false).is_empty(),
@@ -1209,7 +1209,7 @@ fn the_rtklib2_view_shows_the_weight_inside_a_small_window() {
 
 /// A window on the view Map with the camera over `lat`, `lon` (deg), `width_m` wide.
 fn map_window(lat: f64, lon: f64, width_m: f64) -> App {
-    let mut app = App::new(egui::Context::default());
+    let mut app = App::offline();
     app.view = View::Map;
     app.map.camera = Some(Camera {
         lat: lat.to_radians(),
@@ -1501,7 +1501,7 @@ fn the_map_goes_to_the_tracks_once() {
     map_frame(&mut app, Vec::new());
     assert_eq!(app.map.camera, Some(there));
 
-    let mut app = App::new(egui::Context::default());
+    let mut app = App::offline();
     app.view = View::Map;
     map_frame(&mut app, Vec::new());
     let at = place_of(&mut app, "+");
@@ -1834,7 +1834,7 @@ fn the_tracks_stay_within_their_vertices() {
         ),
         (3_000, true, &[60.0, 100.0, 140.0, 170.0, 200.0, 300.0][..]),
     ] {
-        let mut app = App::new(egui::Context::default());
+        let mut app = App::offline();
         app.view = View::Map;
         push_many(&mut app, count, way);
         for &width in widths {

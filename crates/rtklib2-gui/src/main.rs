@@ -15,7 +15,6 @@ mod layers;
 mod live_spp;
 mod map;
 mod message;
-#[cfg_attr(not(test), expect(dead_code, reason = "no view asks for map pictures"))]
 mod net;
 mod panels;
 mod recorder;
@@ -44,7 +43,11 @@ fn main() -> eframe::Result {
     eframe::run_native(
         WINDOW_TITLE,
         eframe::NativeOptions::default(),
-        Box::new(|creation_context| Ok(Box::new(app::App::new(creation_context.egui_ctx.clone())))),
+        Box::new(|creation_context| {
+            let ctx = creation_context.egui_ctx.clone();
+            let pictures = map::pictures::Pictures::online(&ctx);
+            Ok(Box::new(app::App::new(ctx, pictures)))
+        }),
     )
 }
 

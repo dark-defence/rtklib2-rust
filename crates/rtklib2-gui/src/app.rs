@@ -18,6 +18,7 @@ use crate::history::History;
 use crate::layers::{LayerAction, LayerList};
 use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outputs_request};
 use crate::map::ground::Ground;
+use crate::map::pictures::Pictures;
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
@@ -477,6 +478,8 @@ pub(crate) struct App {
     ground: Ground,
     /// The view Map: its camera stays across connections.
     map: MapView,
+    /// The pictures of the map service. They stay in memory until the program ends.
+    pictures: Pictures,
     /// The switch "rtklib2 SPP". It stays across connections.
     spp_switch: SppSwitch,
     session: Option<SessionHandle>,
@@ -484,8 +487,9 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// A program with no connection. `ctx` is cloned into the I/O thread.
-    pub(crate) fn new(ctx: egui::Context) -> App {
+    /// A program with no connection. `ctx` is cloned into the I/O thread. `pictures`
+    /// gives the pictures of the view Map.
+    pub(crate) fn new(ctx: egui::Context, pictures: Pictures) -> App {
         App {
             ctx,
             connection: ConnectionPanel::new(),
@@ -495,6 +499,7 @@ impl App {
             layers: LayerList::default(),
             ground: Ground::default(),
             map: MapView::default(),
+            pictures,
             spp_switch: SppSwitch::new(),
             session: None,
             model: Model::new(),
@@ -595,6 +600,16 @@ impl App {
             }
             Action::Invalid(text) => self.model.status = text,
         }
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// A program whose map pictures ask nobody.
+    pub(crate) fn offline() -> App {
+        let ctx = egui::Context::default();
+        let pictures = Pictures::offline_in(&ctx);
+        App::new(ctx, pictures)
     }
 }
 
@@ -707,6 +722,9 @@ impl App {
                 }
             });
             ui.separator();
+            if self.view != View::Map {
+                self.pictures.stop_wishes();
+            }
             let live = &self.model.live;
             match self.view {
                 View::Map => {
@@ -1194,7 +1212,7 @@ mod tests {
     // change and no request to the receiver.
     #[test]
     fn a_new_run_starts_the_values_of_rtklib2_again() {
-        let mut app = App::new(egui::Context::default());
+        let mut app = App::offline();
         app.model = connected_model(Vec::new());
         let (session, commands) = SessionHandle::without_thread();
         app.session = Some(session);

@@ -380,7 +380,7 @@ fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
 
 /// The window with ten minutes of data, the newest of them of now.
 fn window_for(view: View) -> App {
-    let mut app = App::new(egui::Context::default());
+    let mut app = App::offline();
     // `new` lists the ports of this computer and makes a name from the clock.
     app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
     app.view = view;

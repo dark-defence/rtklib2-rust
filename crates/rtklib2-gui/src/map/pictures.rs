@@ -341,7 +341,14 @@ impl Pictures {
     /// A store that keeps wishes and asks nobody.
     #[cfg(test)]
     pub(crate) fn offline() -> Pictures {
-        Pictures::new(egui::Context::default(), None)
+        Pictures::offline_in(&egui::Context::default())
+    }
+
+    /// As [`Pictures::offline`], with textures in `ctx`, so that a frame of `ctx` can
+    /// draw them.
+    #[cfg(test)]
+    pub(crate) fn offline_in(ctx: &egui::Context) -> Pictures {
+        Pictures::new(ctx.clone(), None)
     }
 
     fn new(ctx: egui::Context, client: Option<ureq::Agent>) -> Pictures {
