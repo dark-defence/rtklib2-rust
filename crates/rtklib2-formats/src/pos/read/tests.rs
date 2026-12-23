@@ -378,30 +378,58 @@ fn a_base_line_that_does_not_parse_is_a_header_error() {
 }
 
 #[test]
-fn a_form_that_is_not_read_gives_errors_and_no_values() {
-    let column = |from: &str, to: &str| LLH.replace(from, to);
-    for (header, at, reason) in [(
-        column("longitude(deg)", "east(deg)"),
-        1,
-        REASON_SECOND_COLUMN,
-    )] {
-        let text = format!("{header}100 5 1 2 3\n");
-        assert_eq!(
-            kinds(text.as_bytes()),
-            [
-                format!("header {at} {reason}"),
-                format!("record {} {reason}", at + 1)
-            ],
-            "{header}"
-        );
-    }
+fn a_column_line_with_no_second_column_gives_errors_and_no_values() {
+    let header = LLH.replace("longitude(deg)", "east(deg)");
     assert_eq!(
-        kinds(b"+SITE/INF\n 2005 04 02 12:00:00 1 2 3\n"),
+        kinds(format!("{header}100 5 1 2 3\n").as_bytes()),
         [
-            format!("header 1 {REASON_GSI}"),
-            format!("record 2 {REASON_GSI}")
+            format!("header 1 {REASON_SECOND_COLUMN}"),
+            format!("record 2 {REASON_SECOND_COLUMN}")
         ]
     );
+}
+
+/// The block and its values are made up.
+#[test]
+fn a_gsi_block_gives_its_data_lines() {
+    // The third line holds bytes that are no UTF-8.
+    let mut text = b"% ref pos : 1 2 3\n+SITE/INF\n*SITE \x93\xfa\n".to_vec();
+    text.extend_from_slice(
+        b"-SITE/INF\n+SOLUTION\n\n*DATE      TIME      X Y Z\n\
+          2005 04 02 12:00:00 -3978242.5 3382841.25 3649902.75 8 9\n\
+          \x20 2005 04 03 12:00:00 1 2 3\n2005 04 04 12:00:00 1 2\n\
+          2005 04 05 12:00 1 2 3\n-SOLUTION",
+    );
+    assert_eq!(
+        kinds(&text),
+        [
+            "ok".to_string(),
+            "ok".to_string(),
+            format!("record 10 {REASON_POSITION}"),
+            format!("record 11 {REASON_CALENDAR}"),
+        ]
+    );
+    let mut reader = PosReader::new(text.as_slice()).unwrap();
+    assert_eq!(reader.base_position(), None);
+    let first = reader.next().unwrap().unwrap();
+    // 12 hours before 2005-04-02 12:00:00.
+    assert_eq!(first.time, calendar([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]));
+    assert_eq!(
+        first.position,
+        PosPosition::Ecef(EcefPosition::from_raw([
+            -3_978_242.5,
+            3_382_841.25,
+            3_649_902.75
+        ]))
+    );
+    assert_eq!(first.quality, Some(1));
+    assert_eq!(
+        (first.satellites, first.deviations, first.velocity),
+        (None, None, None)
+    );
+    // A column line after the block ends it.
+    let text = format!("+SITE/INF\n{LLH}100 5 1 2 3\n");
+    assert_eq!(kinds(text.as_bytes()), ["ok".to_string()]);
 }
 
 #[test]

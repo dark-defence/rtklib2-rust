@@ -57,6 +57,12 @@ const GEOID_WORD: &str = "/geodetic";
 /// RTKLIB-EX value.
 const GSI_START: &[u8] = b"+SITE/INF";
 
+/// A GSI time minus this is the time of the record (s): 12 hours. RTKLIB-EX value.
+const GSI_TIME_OFFSET_S: f64 = 12.0 * 3600.0;
+
+/// The quality number of a GSI line. RTKLIB-EX value.
+const GSI_QUALITY: u8 = 1;
+
 /// The two bytes after `$` that start an NMEA sentence.
 /// RTKLIB-EX value.
 const NMEA_TALKERS: [&[u8]; 9] = [
@@ -86,7 +92,6 @@ const REASON_NO_COLUMN_LINE: &str =
     "no column line; lines are read as latitude, longitude and height in degrees and GPS time";
 const REASON_SECOND_COLUMN: &str = "the column line has no second position column";
 const REASON_TIME_SYSTEM: &str = "unknown time label; the lines are read as GPS time";
-const REASON_GSI: &str = "GSI daily coordinates are not read";
 const REASON_NMEA: &str = "NMEA sentence, not a solution line";
 const REASON_STATUS: &str = "solution status line, not a solution line";
 const REASON_BASE: &str = "base station line does not parse";
@@ -129,6 +134,17 @@ struct Columns {
     above_geoid: bool,
     /// The bytes between two fields; empty for blanks.
     separator: Vec<u8>,
+}
+
+/// How the data lines are read.
+#[derive(Debug)]
+enum Layout {
+    /// By the columns of a column line.
+    Columns(Columns),
+    /// As GSI daily coordinates.
+    Gsi,
+    /// Not at all, and why.
+    Unread(&'static str),
 }
 
 /// The form of the position columns.
@@ -225,8 +241,8 @@ pub struct PosVelocity {
 pub struct PosReader<R> {
     lines: Lines<R>,
     buffer: Vec<u8>,
-    /// Columns of the last column line, or why its lines are not read.
-    columns: Option<Result<Columns, &'static str>>,
+    /// The layout that the last header gives.
+    layout: Option<Layout>,
     /// A legend line says that the heights of the next columns are above the geoid.
     above_geoid: bool,
     /// Base station of the last column line.
@@ -265,7 +281,7 @@ impl<R: BufRead> PosReader<R> {
         let mut reader = PosReader {
             lines: Lines::new(reader),
             buffer: Vec::new(),
-            columns: None,
+            layout: None,
             above_geoid: false,
             base: None,
             base_line: None,
@@ -325,39 +341,50 @@ impl<R: BufRead> PosReader<R> {
             return None;
         }
         let record = |reason| Some(Err(Error::Record { line, reason }));
+        // Between the data lines of a GSI file stand block marks, site data and titles.
+        if matches!(self.layout, Some(Layout::Gsi))
+            && !self
+                .buffer
+                .iter()
+                .find(|&&b| b != b' ')
+                .is_some_and(u8::is_ascii_digit)
+        {
+            return None;
+        }
         match end {
             LineEnd::TooLong => return record(REASON_TOO_LONG),
             LineEnd::EndOfFile => return record(REASON_NO_END),
             LineEnd::Newline => {}
         }
         if self.buffer.starts_with(GSI_START) {
-            self.columns = Some(Err(REASON_GSI));
-            let reason = REASON_GSI;
-            return Some(Err(Error::Header { line, reason }));
+            self.layout = Some(Layout::Gsi);
+            self.above_geoid = false;
+            self.base = None;
+            self.base_line = None;
+            return None;
         }
         if let Some(rest) = self.buffer.strip_prefix(b"$") {
             let nmea = NMEA_TALKERS.iter().any(|talker| rest.starts_with(talker));
             return record(if nmea { REASON_NMEA } else { REASON_STATUS });
         }
-        if self.columns.is_none() {
-            self.columns = Some(Ok(Columns {
-                above_geoid: std::mem::take(&mut self.above_geoid),
-                form: Form::Degrees,
-                dms: false,
-                zone: Zone::Gps,
-                separator: Vec::new(),
-            }));
-            self.replay = true;
-            let reason = REASON_NO_COLUMN_LINE;
-            return Some(Err(Error::Header { line, reason }));
-        }
-        let columns = self.columns.as_ref()?;
-        let columns = columns.as_ref().map_err(|&reason| reason);
-        Some(
-            columns
-                .and_then(|columns| parse_record(&self.buffer, columns, self.base))
-                .map_err(|reason| Error::Record { line, reason }),
-        )
+        let item = match &self.layout {
+            None => {
+                self.layout = Some(Layout::Columns(Columns {
+                    above_geoid: std::mem::take(&mut self.above_geoid),
+                    form: Form::Degrees,
+                    dms: false,
+                    zone: Zone::Gps,
+                    separator: Vec::new(),
+                }));
+                self.replay = true;
+                let reason = REASON_NO_COLUMN_LINE;
+                return Some(Err(Error::Header { line, reason }));
+            }
+            Some(Layout::Columns(columns)) => parse_record(&self.buffer, columns, self.base),
+            Some(Layout::Gsi) => parse_gsi(&self.buffer),
+            Some(Layout::Unread(reason)) => Err(*reason),
+        };
+        Some(item.map_err(|reason| Error::Record { line, reason }))
     }
 
     /// Reads a comment line: column line, base station line or legend. The error of a header line that
@@ -374,7 +401,7 @@ impl<R: BufRead> PosReader<R> {
                 _ => REASON_NO_END,
             };
             if column.is_some() {
-                self.columns = Some(Err(reason));
+                self.layout = Some(Layout::Unread(reason));
                 self.base = None;
                 self.base_line = None;
             }
@@ -408,7 +435,10 @@ impl<R: BufRead> PosReader<R> {
                     })
                 }
             };
-            self.columns = Some(columns);
+            self.layout = Some(match columns {
+                Ok(columns) => Layout::Columns(columns),
+                Err(reason) => Layout::Unread(reason),
+            });
             // Two errors of one column line: the base station line stands first.
             return match error {
                 Some(error) => {
@@ -733,6 +763,36 @@ fn calendar_time(date: &[&[u8]], clock: &[u8]) -> Result<Time, &'static str> {
         return Err(REASON_CALENDAR);
     }
     parse_time(&[date, &clock].concat().join(&b' ')).map_err(|_| REASON_CALENDAR)
+}
+
+/// The record of a GSI data line: date, time of day and x, y, z. The rest of the line is
+/// not read. The time of the line minus 12 hours is taken as GPS time.
+fn parse_gsi(line: &[u8]) -> Result<PosRecord, &'static str> {
+    let mut fields = split_fields(line, b"");
+    let mut next = |reason| fields.next().ok_or(reason);
+    let date = [
+        next(REASON_CALENDAR)?,
+        next(REASON_CALENDAR)?,
+        next(REASON_CALENDAR)?,
+    ];
+    let time = calendar_time(&date, next(REASON_CALENDAR)?)? - GSI_TIME_OFFSET_S;
+    let mut axis = || {
+        next(REASON_POSITION)
+            .ok()
+            .and_then(finite)
+            .ok_or(REASON_POSITION)
+    };
+    let position = EcefPosition::from_raw([axis()?, axis()?, axis()?]);
+    Ok(PosRecord {
+        time,
+        position: PosPosition::Ecef(position),
+        quality: Some(GSI_QUALITY),
+        satellites: None,
+        deviations: None,
+        age: None,
+        ratio: None,
+        velocity: None,
+    })
 }
 
 /// Latitude and longitude in degrees and a height as a position in radians.
