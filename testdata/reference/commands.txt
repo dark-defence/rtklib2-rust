@@ -9415,3 +9415,56 @@ Reproduce derivatives, C pairs and field census
         run_all()
         verify()
     # conversion replay end
+
+
+40. Two float solutions with their integer candidates
+
+The file testdata/reference/lambda_rtk.txt (25126 bytes, SHA-256
+591491576f3c5e71555d09802c99ce1a7657476079a2cf6d5830f967578aabac) holds two calls of the
+integer least squares step of the C program rnx2rtkp of the reference commit, on real data.
+It lets a test check this step alone.
+
+Runs (from the repository root; <file.conf> is a copy of the stored option file with the
+listed values changed, <out> is an output file outside testdata/; -x 3 also writes the trace
+rnx2rtkp.trace and <out>.trace):
+
+  gps_ar_cont     testdata/reference/rtk_gps_nodyn.conf with pos2-armode=continuous
+  reference/bin/rnx2rtkp -k <file.conf> -y 2 -x 3 -o <out> \
+    testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n
+
+  multi_ar_cont   testdata/reference/rtk_multi_static.conf with pos2-armode=continuous,
+                  pos2-gloarmode=on and pos2-bdsarmode=on
+  reference/bin/rnx2rtkp -k <file.conf> -y 2 -x 3 -o <out> \
+    testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx \
+    testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx \
+    testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+
+The other keys of the ambiguity step have the values of the C program when a key is absent.
+Data, attribution and licenses of the input files: the sections that store them.
+
+Source of the parts of the file:
+
+  - The lines that start with 3 are lines of the trace of the C program for one epoch, not
+    edited (the first attempt of the epoch): N(0), Qb*1000, N(1), N(2) and the line
+    "resamb : validation ok". C prints the float values with 2 decimals and only the diagonal
+    of the covariance, so the trace alone is not enough for an input.
+  - The lines ambiguities and covariance are the float double differences and their
+    covariance in full, computed on 2026-12-23 on macOS on ARM64 in a release build by the
+    RTK engine of this repository with the options of the run (in the mode continuous the
+    ambiguity step does not change the float state, so the float run gives them): the
+    ambiguity states and their covariance after the epoch, combined for the pairs of the
+    lines refSats and fixSats of the same attempt. They are inputs, not expected values. The
+    test first compares them with the printed N(0) and Qb*1000.
+
+  case                                     double differences
+  gps_ar_cont 2005/04/02 00:02:00.000             12
+  multi_ar_cont 2026/10/27 00:01:00.000           47
+
+Format: lines that start with # are comments. A case starts with a line "case <run> <time>"
+(time of the first rover record, GPS time). "ambiguities" has the n values (cycles).
+"covariance" is one line for each row, with the columns up to the diagonal (cycles2). Each
+value is the 16 hex digits of the bits of an IEEE 754 binary64 number, most significant digit
+first. The lines end with LF.
+
+Test: crates/rtklib2-formats/tests/lambda_reference.rs. Both candidates are equal to N(1) and
+N(2) after rounding; both squared norms are within half a print step of the line resamb.
