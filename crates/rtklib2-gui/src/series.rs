@@ -91,7 +91,9 @@ struct Column {
 /// is `columns` pixel columns wide. Each column keeps at most 4 points of a piece: the
 /// first, the smallest, the largest and the last one, so no peak is lost. One point on
 /// each side outside the range stays, so that a line runs to the edge. A value that is
-/// NaN and a point of `gaps` end a piece.
+/// NaN and a point of `gaps` end a piece, when the points on both sides of it lie in two
+/// columns: inside one column nobody sees it. So there are at most 4 × (`columns` + 2)
+/// points.
 pub(crate) fn columns(
     times: &[f64],
     values: &[f64],
@@ -136,20 +138,26 @@ pub(crate) fn columns(
     let mut pieces = Vec::new();
     let mut piece = Vec::new();
     let mut open: Option<Column> = None;
+    // Whether no line may lead to the next value from the one before.
+    let mut broken = false;
     for i in first..(to + 1).min(count) {
-        let broken = gaps.get(gap) == Some(&i);
-        gap += usize::from(broken);
+        if gaps.get(gap) == Some(&i) {
+            gap += 1;
+            broken = true;
+        }
         let value = values[i];
-        if broken || value.is_nan() {
+        if value.is_nan() {
+            broken = true;
+            continue;
+        }
+        let at = column_of(times[i]);
+        let seen = std::mem::take(&mut broken);
+        if seen && open.as_ref().is_some_and(|column| column.at != at) {
             keep(open.take(), &mut piece);
             if !piece.is_empty() {
                 pieces.push(std::mem::take(&mut piece));
             }
         }
-        if value.is_nan() {
-            continue;
-        }
-        let at = column_of(times[i]);
         match &mut open {
             Some(column) if column.at == at => {
                 if value < values[column.low] {
