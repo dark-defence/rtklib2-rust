@@ -15,7 +15,7 @@ use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::message::{STALE_LIMIT, is_stale};
-use crate::panels::{STALE_COLOR, distance_text};
+use crate::panels::{STALE_COLOR, distance_text, place_text};
 use crate::track::TrackOrigin;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
@@ -308,6 +308,7 @@ impl MapView {
         cities(&painter, &projection, text);
         scale_bar(&painter, &projection, text);
         texts(&painter, &projection, text);
+        pointer_place(&painter, &response, &projection, text);
     }
 
     /// The shapes of the globe: made again only when the camera, the rectangle or the
@@ -1100,6 +1101,43 @@ fn scale_bar(painter: &egui::Painter, projection: &Projection, colour: egui::Col
     }
 }
 
+/// The metres of one degree on the equator of WGS 84.
+const METRES_PER_DEGREE: f64 = 111_320.0;
+
+/// The most decimals of the place under the pointer.
+const PLACE_DECIMALS_MAX: f64 = 9.0;
+
+/// So many decimals that the last one is at most one point of the screen.
+fn place_decimals(metres_per_point: f64) -> usize {
+    let decimals = (METRES_PER_DEGREE / metres_per_point).log10().ceil();
+    decimals.clamp(0.0, PLACE_DECIMALS_MAX) as usize
+}
+
+/// The place under the pointer, at the bottom right one line above the source of the map.
+/// Beside the globe there is none.
+fn pointer_place(
+    painter: &egui::Painter,
+    response: &egui::Response,
+    projection: &Projection,
+    colour: egui::Color32,
+) {
+    let Some(place) = response
+        .hover_pos()
+        .and_then(|pos| projection.ground_at(pos))
+    else {
+        return;
+    };
+    let text = place_text(
+        place.latitude_rad().to_degrees(),
+        place.longitude_rad().to_degrees(),
+        place_decimals(projection.metres_per_point()),
+    );
+    // Two points more than the text of a line keep the two boxes apart.
+    let line = TEXT_SIZE * 1.25 + 2.0;
+    let corner = projection.rect().right_bottom() - egui::vec2(MARGIN, MARGIN + line);
+    label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, colour);
+}
+
 /// The source of the map at the bottom right, and the message of a map that can not be
 /// read.
 fn texts(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
@@ -1303,5 +1341,13 @@ mod tests {
         let both_sides = camera_for(&[(0.0, 0.0), (0.0, 180.0)]);
         assert_eq!((both_sides.lat, both_sides.lon), (0.4, 0.5));
         assert!(both_sides.width_m > 10_000_000.0, "{both_sides:?}");
+    }
+
+    // 1,000 points stand for the width of the view; 0.5 m give 8.35 decimals, taken up.
+    #[test]
+    fn the_place_has_a_decimal_for_each_point_of_the_screen() {
+        for (width_m, decimals) in [(0.5, 9), (20.0, 7), (20_000_000.0, 1), (1e-9, 9)] {
+            assert_eq!(place_decimals(width_m / 1000.0), decimals, "{width_m}");
+        }
     }
 }

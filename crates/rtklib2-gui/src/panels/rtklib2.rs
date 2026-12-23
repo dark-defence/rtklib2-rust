@@ -20,7 +20,7 @@ use rtklib2_stream::session::SessionStats;
 
 use super::dashboard::{PlotSpec, line_data, time_plot};
 use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
-use super::{system_name, value_label, yes_no};
+use super::{place_text, system_name, value_label, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
 use crate::compare::Difference;
 use crate::history::History;
@@ -153,8 +153,8 @@ fn metres_text(value: f64) -> String {
 /// A position: latitude and longitude in degrees, the height above the ellipsoid in m.
 fn position_text(lat_deg: f64, lon_deg: f64, height_m: f64) -> String {
     format!(
-        "lat {lat_deg:.PVT_DEGREE_DECIMALS$} deg, lon {lon_deg:.PVT_DEGREE_DECIMALS$} deg, \
-         height {} {UNIT}",
+        "{}, height {} {UNIT}",
+        place_text(lat_deg, lon_deg, PVT_DEGREE_DECIMALS),
         metres_text(height_m)
     )
 }
