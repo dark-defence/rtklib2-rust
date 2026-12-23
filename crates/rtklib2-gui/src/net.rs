@@ -117,23 +117,7 @@ fn pause(headers: &ureq::http::HeaderMap) -> Option<Duration> {
 
 /// A JPEG or PNG picture of the size of a tile.
 fn picture(bytes: &[u8]) -> Option<egui::ColorImage> {
-    // The first bytes name the format, whatever the answer calls it.
-    let mut reader = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    if !matches!(
-        reader.format(),
-        Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)
-    ) {
-        return None;
-    }
-    // A few bytes can name a huge picture, so the limits hold before decoding.
-    let mut limits = image::Limits::no_limits();
-    limits.max_image_width = Some(TILE_SIDE);
-    limits.max_image_height = Some(TILE_SIDE);
-    limits.max_alloc = Some(DECODE_BYTE_LIMIT);
-    reader.limits(limits);
-    let decoded = reader.decode().ok()?;
+    let decoded = decode(bytes).ok()?;
     if (decoded.width(), decoded.height()) != (TILE_SIDE, TILE_SIDE) {
         return None;
     }
@@ -142,6 +126,26 @@ fn picture(bytes: &[u8]) -> Option<egui::ColorImage> {
         [side, side],
         decoded.into_rgba8().as_raw(),
     ))
+}
+
+/// Decodes a JPEG or PNG picture within the limits of a tile.
+fn decode(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    // The first bytes name the format, whatever the answer calls it.
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    if !matches!(
+        reader.format(),
+        Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)
+    ) {
+        let other = image::error::ImageFormatHint::Unknown;
+        return Err(image::ImageError::Unsupported(other.into()));
+    }
+    // A few bytes can name a huge picture, so the limits hold before decoding.
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(TILE_SIDE);
+    limits.max_image_height = Some(TILE_SIDE);
+    limits.max_alloc = Some(DECODE_BYTE_LIMIT);
+    reader.limits(limits);
+    reader.decode()
 }
 
 /// A server on this computer that gives made answers, for tests.
@@ -223,10 +227,11 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use eframe::egui::Color32;
-    use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
+    use image::error::LimitErrorKind;
+    use image::{DynamicImage, ImageError, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
     use super::test_server::{Reply, Server, answer};
-    use super::{Answer, TILE_SIDE, USER_AGENT, build_client, client, fetch};
+    use super::{Answer, TILE_SIDE, USER_AGENT, build_client, client, decode, fetch};
 
     const JPEG: &str = "Content-Type: image/jpeg";
     const PNG: &str = "Content-Type: image/png";
@@ -376,6 +381,53 @@ mod tests {
         ] {
             assert_eq!(ask(answer("200 OK", &[kind], &body)), Answer::Bad);
         }
+    }
+
+    fn limit_of(bytes: &[u8]) -> LimitErrorKind {
+        match decode(bytes) {
+            Err(ImageError::Limits(error)) => error.kind(),
+            other => panic!("no limit: {:?}", other.map(|picture| picture.width())),
+        }
+    }
+
+    /// CRC-32 of a PNG chunk (PNG specification, annex D).
+    fn crc32(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(!0, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+                (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
+            })
+        })
+    }
+
+    #[test]
+    fn a_small_file_cannot_make_the_program_take_much_memory() {
+        // A 1 x 1 PNG whose header then names 20,000 x 20,000 pixels. After
+        // the 8 bytes of the signature and 4 of the length, the header chunk
+        // has its type at 12, width at 16, height at 20 and checksum at 29.
+        let mut huge = bytes_of(image::GrayImage::new(1, 1), ImageFormat::Png);
+        huge[16..20].copy_from_slice(&20_000_u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&20_000_u32.to_be_bytes());
+        let checksum = crc32(&huge[12..29]);
+        huge[29..33].copy_from_slice(&checksum.to_be_bytes());
+        assert!(huge.len() < 100);
+        assert!(matches!(limit_of(&huge), LimitErrorKind::DimensionError));
+
+        // A picture of the right size with 3 MiB of text before its pixels.
+        // The decoder keeps a text twice while it reads it, so this passes
+        // the memory limit. The pixels of a tile alone cannot reach it.
+        let mut text = b"tEXtComment\0".to_vec();
+        text.resize(text.len() + 3 * 1024 * 1024, b'a');
+        let length = u32::try_from(text.len() - 4).expect("short chunk");
+        let mut chunk = length.to_be_bytes().to_vec();
+        chunk.extend_from_slice(&text);
+        chunk.extend_from_slice(&crc32(&text).to_be_bytes());
+        let mut wordy = plain_png(TILE_SIDE);
+        // The text goes behind the header chunk, which ends at byte 33.
+        wordy.splice(33..33, chunk);
+        assert!(matches!(
+            limit_of(&wordy),
+            LimitErrorKind::InsufficientMemory
+        ));
     }
 
     #[test]
