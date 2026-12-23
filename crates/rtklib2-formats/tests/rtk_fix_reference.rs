@@ -10,12 +10,16 @@ mod common;
 mod rtk_harness;
 
 use common::{
-    Largest, POSITION_BOUND, RTK_FIX_RUNS, RTK_FIXED_DEVIATION_BOUND,
+    FixTraceEpoch, Largest, POSITION_BOUND, RTK_FIX_RUNS, RTK_FIXED_DEVIATION_BOUND,
     RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND, assert_pos_values, conf_entries,
-    parse_pos_lines, print_largest, read_rtk_run_file,
+    parse_fix_trace_extract, parse_pos_lines, print_largest, read_rtk_run_file,
+    satellite_of_c_number,
 };
 use rtk_harness::{ambiguity_options, check_whole_c_text, pair_options, read_rtk_run, run_engine};
-use rtklib2_core::rtk::{AmbiguityMode, AmbiguityOptions, GlonassAmbiguity};
+use rtklib2_core::rtk::{
+    AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, GlonassAmbiguity, Rtk,
+    RtkEvent,
+};
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
 /// Number of solution lines of each run of `RTK_FIX_RUNS`, and how many of them are fixed.
@@ -117,4 +121,182 @@ fn harness_gives_mode_off_for_a_float_run() {
 #[should_panic(expected = "pos2-armode \"instantaneous\"")]
 fn harness_refuses_a_mode_that_the_engine_does_not_have() {
     file_options("gps_ar_inst");
+}
+
+/// Half a print step of a value of the trace with 2 decimals.
+const HALF_STEP: f64 = 0.005;
+/// Half a print step of the variance times 1000 (4 decimals).
+const HALF_STEP_VARIANCE: f64 = 0.000_05;
+/// Share of a float value or a variance above the print step, for another math library.
+const VALUE_MARGIN: f64 = 1e-6;
+/// Share of a ratio or a squared norm above the print step: 1.2e-6 of the value was measured
+/// on macOS ARM64.
+const RATIO_MARGIN: f64 = 1e-5;
+
+/// The largest part of a difference above half a print step, as a share of the value.
+#[derive(Default)]
+struct Above {
+    float: f64,
+    variance: f64,
+    ratio: f64,
+}
+
+fn assert_printed(what: &str, port: f64, c: f64, half_step: f64, margin: f64, above: &mut f64) {
+    let difference = (port - c).abs();
+    let bound = half_step + margin * c.abs();
+    assert!(
+        difference <= bound,
+        "{what}: port {port}, C {c}, bound {bound:.3e}"
+    );
+    if difference > half_step {
+        *above = above.max((difference - half_step) / c.abs());
+    }
+}
+
+/// One search against the lines of the trace.
+fn assert_search(
+    what: &str,
+    port: &AmbiguityAttempt,
+    c: &common::FixTraceAttempt,
+    above: &mut Above,
+) {
+    let satellites = |numbers: &[u8]| -> Vec<_> {
+        numbers
+            .iter()
+            .map(|&n| satellite_of_c_number(n).expect("a satellite"))
+            .collect()
+    };
+    let reference: Vec<_> = port.pairs.iter().map(|pair| pair.reference).collect();
+    let other: Vec<_> = port.pairs.iter().map(|pair| pair.satellite).collect();
+    assert_eq!(reference, satellites(&c.reference), "{what}: references");
+    assert_eq!(other, satellites(&c.satellite), "{what}: satellites");
+    let Some(verdict) = &c.verdict else {
+        assert_eq!(port.outcome, AmbiguityOutcome::TooFewPairs, "{what}");
+        assert_eq!(port.ratio, None, "{what}");
+        return;
+    };
+    assert_eq!(port.pairs.len(), verdict.pairs, "{what}: nb");
+    assert_eq!(port.pairs.len(), c.float.len(), "{what}: N(0)");
+    for (i, pair) in port.pairs.iter().enumerate() {
+        assert_printed(
+            what,
+            pair.value,
+            c.float[i],
+            HALF_STEP,
+            VALUE_MARGIN,
+            &mut above.float,
+        );
+        assert_printed(
+            what,
+            pair.variance * 1000.0,
+            c.variance[i],
+            HALF_STEP_VARIANCE,
+            VALUE_MARGIN,
+            &mut above.variance,
+        );
+        let integer = pair.integer.expect("an integer");
+        assert_eq!(integer.round(), c.best[i], "{what}: integer {i}");
+    }
+    let outcome = if verdict.passed {
+        AmbiguityOutcome::Fixed
+    } else {
+        AmbiguityOutcome::RatioTooLow
+    };
+    assert_eq!(port.outcome, outcome, "{what}");
+    let threshold = port.threshold.expect("a threshold");
+    assert_eq!(
+        format!("{threshold:.2}"),
+        format!("{:.2}", verdict.threshold),
+        "{what}"
+    );
+    let norms = port.squared_norms.expect("norms");
+    for (port, c) in norms.iter().zip(&verdict.norms) {
+        assert_printed(what, *port, *c, HALF_STEP, RATIO_MARGIN, &mut above.ratio);
+    }
+    let ratio = norms[1] / norms[0];
+    assert_printed(
+        what,
+        ratio,
+        verdict.ratio,
+        HALF_STEP,
+        RATIO_MARGIN,
+        &mut above.ratio,
+    );
+}
+
+/// The events of one epoch against the messages and lines of the trace.
+fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
+    let count = |wanted: fn(&RtkEvent) -> bool| events.iter().filter(|e| wanted(e)).count();
+    let message = |start: &str| c.messages.iter().filter(|m| m.starts_with(start)).count();
+    let pairs = [
+        (
+            "skip",
+            count(|e| matches!(e, RtkEvent::AmbiguitySearchSkipped { .. })),
+            usize::from(c.skipped),
+        ),
+        (
+            "outage",
+            count(|e| matches!(e, RtkEvent::OutageReset { .. })),
+            c.outages,
+        ),
+        (
+            "point pos error",
+            count(|e| matches!(e, RtkEvent::PointPositionFailed { .. })),
+            message("point pos error"),
+        ),
+        (
+            "validation failed",
+            count(|e| matches!(e, RtkEvent::AmbiguityValidationFailed { .. })),
+            message("ambiguity validation failed"),
+        ),
+        (
+            "too few",
+            count(|e| matches!(e, RtkEvent::TooFewAmbiguities { .. })),
+            message("not enough valid double-differences"),
+        ),
+        (
+            "large residual",
+            count(|e| matches!(e, RtkEvent::LargeResidual { .. })),
+            message("large residual"),
+        ),
+        (
+            "search failed",
+            count(|e| matches!(e, RtkEvent::AmbiguitySearchFailed { .. })),
+            0,
+        ),
+    ];
+    for (name, port, wanted) in pairs {
+        assert_eq!(port, wanted, "{what}: {name}");
+    }
+}
+
+/// Every search, verdict and event of each epoch of the runs against the trace of the C
+/// program.
+#[test]
+fn searches_and_events_agree_with_the_c_trace() {
+    for (name, (_, fixed)) in RTK_FIX_RUNS.iter().zip(LINES) {
+        let run = read_rtk_run(name);
+        let trace = parse_fix_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
+        assert_eq!(trace.len(), run.rover.len(), "{name}");
+        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+        let (mut searches, mut skips, mut above) = (0, 0, Above::default());
+        for (index, (epoch, c)) in run.rover.iter().zip(&trace).enumerate() {
+            let what = format!("{name}: epoch {index}");
+            let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+            let attempts = rtk.ambiguity_attempts();
+            assert_eq!(attempts.len(), c.searches.len(), "{what}: searches");
+            for (port, c) in attempts.iter().zip(&c.searches) {
+                assert_search(&what, port, c, &mut above);
+            }
+            assert_events(&what, rtk.events(), c);
+            searches += attempts.len();
+            skips += usize::from(c.skipped);
+        }
+        println!(
+            "{name}: above half a print step, share of the value: float {:.1e}, variance \
+             {:.1e}, ratio and norms {:.1e}",
+            above.float, above.variance, above.ratio
+        );
+        assert_eq!((searches, skips), (fixed, 4), "{name}");
+    }
 }
