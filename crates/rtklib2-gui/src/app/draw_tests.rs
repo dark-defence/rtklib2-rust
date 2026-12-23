@@ -3574,6 +3574,30 @@ fn pictures_are_asked_for_again_after_a_failure() {
     assert!(!drawn.pictures().is_empty());
 }
 
+// The one picture that failed is left when all others are there. Without a move of the
+// view it is wished for again, and asked for after the pause.
+#[test]
+fn the_one_picture_that_failed_is_asked_for_again() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000.0);
+    bench.frame();
+    while bench.pictures.wishes().len() > 1 {
+        let served = bench
+            .pictures
+            .serve(bench.now, |source, _| one_colour(source));
+        assert!(served.is_some());
+        bench.after(10);
+    }
+    let failed = bench.pictures.serve(bench.now, |_, _| Answer::NoAnswer);
+    let failed = failed.expect("one picture is left");
+    bench.after(200);
+    assert_eq!(bench.pictures.wishes(), vec![failed]);
+    bench.now += Duration::from_secs(2);
+    let served = bench
+        .pictures
+        .serve(bench.now, |source, _| one_colour(source));
+    assert_eq!(served, Some(failed));
+}
+
 #[test]
 fn the_built_in_map_takes_the_wishes_back_at_once() {
     let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000.0);
