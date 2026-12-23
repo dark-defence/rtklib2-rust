@@ -204,7 +204,7 @@ pub(crate) struct RowTexts {
 }
 
 /// The name of a kind of solution.
-fn kind_name(kind: SolutionKind) -> &'static str {
+pub(crate) fn kind_name(kind: SolutionKind) -> &'static str {
     match kind {
         SolutionKind::Fix => "fix",
         SolutionKind::Float => "float",
