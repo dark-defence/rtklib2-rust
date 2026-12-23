@@ -145,9 +145,11 @@ and above, and ten times larger for each 20 dB-Hz less. It leaves no satellite o
 standard deviations that the view shows get larger. The box is on when the program starts.
 The option behind it, `stats-errsnr`, is off by default in RTKLIB-EX and in the library:
 switch the box off for that default.
-A change of the box during a run starts a new run: the track, the difference plot and the
-counts start again, and the navigation data stays. The line below the boxes names the
-active weight.
+A change of the box during a run starts a new run: the track and the counts start again,
+and the navigation data stays. The difference plot goes on. A vertical line marks the
+change: solid with the label **weight on**, dashed with the label **weight off**. The
+points after it come from the new run. Turning **rtklib2 SPP** off and on starts the plot
+again. The line below the boxes names the active weight.
 
 ## Hardware scope
 
