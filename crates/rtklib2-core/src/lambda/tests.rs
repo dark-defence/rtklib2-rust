@@ -131,11 +131,83 @@ fn the_search_alone_agrees_with_the_upstream_test() {
     assert_eq!(second, Err(Error::NotConverged));
 }
 
+/// The input and the result of one upstream case.
+struct UpstreamCase {
+    ambiguities: &'static [f64],
+    covariance: &'static [f64],
+    vectors: [&'static [f64]; 2],
+    norms: &'static [f64; 2],
+}
+
+const UPSTREAM_CASES: [UpstreamCase; 2] = [
+    UpstreamCase {
+        ambiguities: &FIRST_AMBIGUITIES,
+        covariance: &FIRST_COVARIANCE,
+        vectors: [&FIRST_BEST, &FIRST_NEXT],
+        norms: &FIRST_NORMS,
+    },
+    UpstreamCase {
+        ambiguities: &SECOND_AMBIGUITIES,
+        covariance: &SECOND_COVARIANCE,
+        vectors: [&SECOND_BEST, &SECOND_NEXT],
+        norms: &SECOND_NORMS,
+    },
+];
+
+/// The reduction alone: an integer matrix `Z`, and the search on `Z' a` with the covariance
+/// `Z' Q Z` finds the upstream vectors in the transformed form `Z' z`, with the upstream
+/// squared norms.
 #[test]
-fn the_reduction_gives_an_integer_matrix() {
-    for covariance in [&FIRST_COVARIANCE[..], &SECOND_COVARIANCE[..]] {
+fn the_reduction_alone_agrees_with_the_upstream_test() {
+    for case in UPSTREAM_CASES {
+        let (ambiguities, covariance) = (case.ambiguities, case.covariance);
+        let n = ambiguities.len();
         let z = decorrelation(covariance).expect("positive definite");
-        assert_eq!(z.len(), covariance.len());
+        assert_eq!(z.len(), n * n);
         assert!(z.iter().all(|value| value.fract() == 0.0));
+        // `Z' v`: column `c` of `Z` times `v`
+        let transform = |v: &[f64]| -> Vec<f64> {
+            (0..n)
+                .map(|c| (0..n).map(|r| z[r * n + c] * v[r]).sum())
+                .collect()
+        };
+        let columns: Vec<Vec<f64>> = (0..n)
+            .map(|c| transform_column(covariance, &z, c))
+            .collect();
+        let transformed: Vec<f64> = (0..n * n)
+            .map(|at| transform(&columns[at % n])[at / n])
+            .collect();
+        let found = integer_search(&transform(ambiguities), &transformed, 2).expect("ends");
+        let vectors = case.vectors.map(transform);
+        assert_upstream(&found, [&vectors[0], &vectors[1]], case.norms);
+    }
+}
+
+/// Column `c` of `Q Z`, both matrices by rows.
+fn transform_column(q: &[f64], z: &[f64], c: usize) -> Vec<f64> {
+    let n = q.len().isqrt();
+    q.chunks_exact(n)
+        .map(|row| row.iter().enumerate().map(|(k, q)| q * z[k * n + c]).sum())
+        .collect()
+}
+
+/// The values above the diagonal of a covariance have no effect: other finite values there
+/// give the same result, bit for bit.
+#[test]
+fn the_values_above_the_diagonal_have_no_effect() {
+    for case in UPSTREAM_CASES {
+        let (ambiguities, covariance) = (case.ambiguities, case.covariance);
+        let n = ambiguities.len();
+        let mut changed = covariance.to_vec();
+        for row in 0..n {
+            for column in row + 1..n {
+                changed[row * n + column] = 1e3 + (row * n + column) as f64;
+            }
+        }
+        assert_eq!(
+            integer_least_squares(ambiguities, &changed, 2),
+            integer_least_squares(ambiguities, covariance, 2)
+        );
+        assert_eq!(decorrelation(&changed), decorrelation(covariance));
     }
 }
