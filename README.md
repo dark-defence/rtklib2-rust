@@ -11,6 +11,11 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 297 of 334 funct
 `src/rtklib.h`. Left out 37: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 74 ported, 61 partly, 162 not yet.
+
+<details>
+<summary>Table by area</summary>
+
 🟩 ported, 🟨 partly, ⬜ not yet. Bar: 10 squares per row.
 
 | Area | Status | ported | partly | not yet | total |
@@ -80,6 +85,7 @@ A check covers data and options of its test, not every input of the function.
 
 Crate doc of `rtklib2` (`crates/rtklib2/src/lib.rs`) says what the library does today.
 
+</details>
 </details>
 <!-- port-map:end -->
 

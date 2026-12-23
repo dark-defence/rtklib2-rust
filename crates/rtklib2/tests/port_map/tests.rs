@@ -187,11 +187,11 @@ fn data_rules_on_made_up_text() {
     assert!(check_table(&rows).iter().any(|m| m.contains("not sorted")));
 }
 
-/// A README text of PM-R1 form: six lines, the Status heading, an empty line, the block,
+/// A README text of PM-R1 form: a start, the Status heading, an empty line, the block,
 /// one empty line and the next heading.
 fn readme_of_form() -> String {
     format!(
-        "1\n2\n3\n4\n5\n6\n{README_STATUS_HEADING}\n\n{README_BEGIN}\n{README_OPEN_START}old\n{README_END}\n\n{README_NEXT_HEADING}\n"
+        "1\n2\n{README_STATUS_HEADING}\n\n{README_BEGIN}\n{README_OPEN_START}old\n{README_END}\n\n{README_NEXT_HEADING}\n"
     )
 }
 
@@ -209,11 +209,17 @@ fn block_replace_needs_markers_in_status() {
 fn block_lines_of_pm_r1_are_checked() {
     let ok = readme_of_form();
     assert!(check_block_lines(&ok).is_ok());
-    // Line 8 is not empty.
+    // The Status heading may stand on any line.
+    assert!(check_block_lines(&format!("3\n4\n5\n{ok}")).is_ok());
+    // A second Status heading, and none.
+    assert!(check_block_lines(&format!("{README_STATUS_HEADING}\n{ok}")).is_err());
+    let none = ok.replacen(README_STATUS_HEADING, "## State", 1);
+    assert!(check_block_lines(&none).is_err());
+    // Text in place of the empty line after the heading.
     let a = ok.replacen("\n\n<!--", "\nx\n<!--", 1);
     assert!(check_block_lines(&a).is_err());
-    // One more line before the begin marker.
-    let b = ok.replacen("\n\n<!--", "\n\n\n<!--", 1);
+    // Text between the heading and the begin marker.
+    let b = ok.replacen("\n\n<!--", "\n\nx\n<!--", 1);
     assert!(check_block_lines(&b).is_err());
     // No empty line after the end marker.
     let c = ok.replacen(&format!("{README_END}\n\n"), &format!("{README_END}\n"), 1);
@@ -225,7 +231,7 @@ fn block_lines_of_pm_r1_are_checked() {
         1,
     );
     assert!(check_block_lines(&d).is_err());
-    // Line 10 does not start the open paragraph.
+    // The line after the begin marker does not start the open paragraph.
     let e = ok.replacen(README_OPEN_START, "Other text ", 1);
     assert!(check_block_lines(&e).is_err());
 }
@@ -427,6 +433,14 @@ fn block_of_made_up_rows() {
         },
     );
     assert!(block.lines().any(|l| l == all));
+    let count = format!(
+        "{} 1 ported, 0 partly, 0 not yet.",
+        SQUARE_PORTED.to_string().repeat(BAR_CELLS)
+    );
+    let fold = format!("\n\n{count}\n\n{README_DETAILS_OPEN}\n{README_TABLE_SUMMARY}\n\n");
+    assert!(block.contains(&fold), "{block}");
+    let close = format!("{README_DETAILS_CLOSE}\n{README_DETAILS_CLOSE}\n");
+    assert!(block.ends_with(&close), "{block}");
     assert!(block.lines().any(|l| l.starts_with("| Alpha |")));
     assert!(!block.lines().any(|l| l.starts_with("| Beta |")));
     assert!(!block.lines().any(|l| l.starts_with("| Gamma |")));
