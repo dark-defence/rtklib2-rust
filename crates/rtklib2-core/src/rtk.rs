@@ -864,8 +864,8 @@ pub enum ResidualKind {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtkOptions {
-    /// Kinematic, static or static start.
-    /// RTKLIB-EX option `pos1-posmode`, default kinematic.
+    /// Kinematic, static or static start. RTKLIB-EX option `pos1-posmode`, default
+    /// kinematic.
     pub mode: RtkMode,
     /// Number of frequencies, 1 to 4.
     /// RTKLIB-EX option `pos1-frequency`, default 2.

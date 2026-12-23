@@ -763,9 +763,10 @@ fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
     }
 }
 
-/// The mode instantaneous: a held bias starts new from phase minus code of the epoch, with
-/// the start variance, although there is no slip and no reject. A slip and two rejected rows
-/// reset nothing more, and no lock count is set: a least lock count of 5 changes nothing.
+/// The mode instantaneous: a held bias starts new from phase minus code of the epoch,
+/// with the start variance, although there is no slip and no reject. A slip and two
+/// rejected rows reset nothing more, and no lock count is set: a least lock count of 5
+/// changes nothing.
 #[test]
 fn an_instantaneous_search_starts_each_bias_new() {
     for min_lock in [0, 5] {

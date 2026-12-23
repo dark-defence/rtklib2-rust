@@ -74,10 +74,9 @@
 //!   kinematic or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
 //!   frequencies. The solution is float; the integer ambiguity search (off by default,
 //!   continuous or instantaneous) can fix it, with BeiDou satellites left float unless
-//!   switched on. Options: the ionosphere (off,
-//!   estimated, or the ionosphere-free combination), the troposphere (model, estimated,
-//!   with gradients), the slip checks, a known baseline length and the time interpolation
-//!   of the base.
+//!   switched on. Options: the ionosphere (off, estimated, or the ionosphere-free
+//!   combination), the troposphere (model, estimated, with gradients), the slip checks,
+//!   a known baseline length and the time interpolation of the base.
 //! - Write the positions as a `.pos` file in the format of RTKLIB, without the velocity
 //!   columns ([`pos::PosWriter`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
