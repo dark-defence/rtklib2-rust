@@ -749,13 +749,18 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
 - C place: `src/solution.c`: function `inputsol`, lines 801-821.
 - C place: `src/solution.c`: function `tonum`, lines 124-128.
+- C place: `src/postpos.c`: function `outinvalidtm`, line 385.
 - C does: C drops a line that does not decode, with no message. It reads the leading
-  number of a field such as `12ab`, moves all later fields for an empty field between
-  two separators, and drops a last line with no line end.
+  number of a field such as `12ab`, takes a field with no number as 0, moves all later
+  fields for an empty field between two separators, and drops a last line with no line
+  end. The events file of `rnx2rtkp` can hold lines that end with
+  `Q=0, Time mark is not valid`: in the default form C reads such a line as latitude,
+  longitude and height 0 with quality 0.
 - rtklib2 does: Gives one error for each such line, also one for data lines that have no
   column line.
-- Effect: Nothing is lost in silence. A caller can skip the errors. Read from the C
-  source; the C reader was not run.
+- Effect: Nothing is lost in silence, and no text becomes a position. A caller can skip
+  the errors. Read from the C source; the C reader was not run. No line of this kind was
+  seen in real data.
 
 ### KD-PS12
 

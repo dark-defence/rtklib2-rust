@@ -122,8 +122,9 @@
 //!   and GPS time; the reader gives one error for this.
 //! - Each line that cannot be read gives one error with its line number, and the next call
 //!   reads on. A last line with no line end is an error: the file can be cut inside a
-//!   number. A line of more than 4096 bytes is an error. `collect` into a `Result` stops
-//!   at the first error; `filter_map` skips the bad lines.
+//!   number. A line of more than 4096 bytes is an error; a comment line of that length is
+//!   one only when it is a column line or a base station line. `collect` into a `Result`
+//!   stops at the first error; `filter_map` skips the bad lines.
 //! - A line may end after the position or after any group of fields. The fields after the
 //!   last known one are not read.
 //! - [`PosRecord::to_solution`] turns a record into ECEF. It adds the vector of a baseline
@@ -155,7 +156,8 @@
 //! - KD-PS4: velocity of an XYZ line. RTKLIB-EX drops the last three of its deviation
 //!   fields when the line ends with them, so these covariances are 0. rtklib2 reads them.
 //!   The same holds for the roots of the position covariances of a line in degrees that
-//!   ends with them; a file of RTKLIB-EX has age and ratio after them.
+//!   ends with them, and RTKLIB-EX then takes the first two of them as age and ratio; a
+//!   file of RTKLIB-EX has age and ratio after them.
 //! - KD-PS5: a separator after columns of degrees, minutes and seconds. RTKLIB-EX reads it
 //!   one byte too far. In a comma-separated file of `rnx2rtkp` a blank stands there, so it
 //!   splits the lines at blanks. It then reads wrong fields: the position is wrong, or the
@@ -170,7 +172,9 @@
 //!   reads the lines.
 //! - KD-PS9: heights above the geoid. RTKLIB-EX takes them as ellipsoidal heights, so the
 //!   height is wrong by the height of the geoid. rtklib2 gives them as their own kind of
-//!   position, [`PosPosition::AboveGeoid`].
+//!   position, [`PosPosition::AboveGeoid`], when the legend line names them. A file that
+//!   `rnx2rtkp` writes with the header off has no legend line and does not say which
+//!   heights it has: both readers take them as ellipsoidal heights.
 //!
 //! Other differences:
 //!
@@ -178,10 +182,14 @@
 //!   and the time label from any header line that holds its word. rtklib2 takes both from
 //!   each column line, wherever it stands, and the base station line and the legend belong
 //!   to the next column line.
-//! - KD-PS11: a line that cannot be read. RTKLIB-EX drops it with no message, reads the
-//!   leading number of a field such as `12ab`, moves all later fields for an empty field
-//!   between two separators, and drops a last line with no line end. rtklib2 gives one
-//!   error for each such line, also one for data lines that have no column line.
+//! - KD-PS11: a line that cannot be read. RTKLIB-EX gives no message: it drops the line
+//!   or gives wrong values. It reads the leading number of a field such as `12ab`, takes
+//!   a field with no number as 0, moves all later fields for an empty field between two
+//!   separators, and drops a last line with no line end. The events file of `rnx2rtkp`
+//!   can hold lines that end with `Q=0, Time mark is not valid`: in the default form
+//!   RTKLIB-EX reads such a line as latitude, longitude and height 0 with quality 0.
+//!   rtklib2 gives one error for each such line, also one for data lines that have no
+//!   column line.
 //! - KD-PS12: RTKLIB-EX keeps the covariances, the age and the ratio in single precision,
 //!   sets a quality number above 7 to 0 and keeps the number of satellites in 8 bits.
 //!   rtklib2 keeps `f64` values and both numbers as the file has them.

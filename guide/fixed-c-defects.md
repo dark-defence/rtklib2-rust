@@ -431,7 +431,8 @@ and stream server (9); NTRIP (5); Programs (6).
 - rtklib2 does: Turns both time forms into GPS time.
 - Effect: Times are right. In C each time is off by the leap seconds, and for JST also
   by 9 hours. Read from the C source; the C reader was not run. An option of `rnx2rtkp`
-  writes such a file. No published file of this form was seen.
+  writes such a file; stored runs of the tests have both labels. No published file of
+  this form was seen.
 
 ### KD-PS4
 
@@ -441,13 +442,13 @@ and stream server (9); NTRIP (5); Programs (6).
 - C place: `src/solution.c`: function `decode_solllh`, line 517.
 - C does: For the velocity of an XYZ line, C reads the three roots of the covariances
   only when a further field follows them. C does the same with the position of a line in
-  degrees.
+  degrees, and then takes the first two of the roots as age and ratio.
 - rtklib2 does: Reads the three roots when the line ends with them.
 - Effect: The covariances are kept; in C they are 0. A file of `rnx2rtkp` with velocity
   in XYZ ends with these fields. A line in degrees of `rnx2rtkp` has age and ratio after
   its roots, so only another line in degrees shows that case. Read from the C source;
-  the C reader was not run. An option of `rnx2rtkp` writes such a file. No published
-  file of this form was seen.
+  the C reader was not run. An option of `rnx2rtkp` writes the XYZ file; a stored run of
+  the tests has it. No published file of this form was seen.
 
 ### KD-PS5
 
@@ -493,7 +494,8 @@ and stream server (9); NTRIP (5); Programs (6).
 - rtklib2 does: Reads the seven numbers of such a base station line.
 - Effect: The base station is at its place; in C the base `35 07 55.4` becomes latitude
   35, longitude 7 and height 55.4. Read from the C source; the C reader was not run. An
-  option of `rnx2rtkp` writes such a file. No published file of this form was seen.
+  option of `rnx2rtkp` writes such a file; a stored run of the tests has it. No published
+  file of this form was seen.
 
 ### KD-PS8
 
@@ -504,8 +506,8 @@ and stream server (9); NTRIP (5); Programs (6).
   byte.
 - rtklib2 does: Reads a tab as the separator that the column line names.
 - Effect: A tab-separated file gives its lines; C gives none. Read from the C source;
-  the C reader was not run. An option of `rnx2rtkp` writes such a file. No published
-  file of this form was seen.
+  the C reader was not run. An option of `rnx2rtkp` writes such a file; a stored run of
+  the tests has it. No published file of this form was seen.
 
 ### KD-PS9
 
@@ -515,11 +517,14 @@ and stream server (9); NTRIP (5); Programs (6).
 - C place: `src/solution.c`: function `decode_solopt`, lines 721-763.
 - C does: C does not read the legend that names heights above the geoid. It takes them
   as ellipsoidal heights.
-- rtklib2 does: Gives such a position as `PosPosition::AboveGeoid` and no ECEF position.
-- Effect: No height is taken for another kind of height; in C the position is wrong by
-  the height of the geoid (about 36 m in the stored run). Read from the C source; the C
-  reader was not run. An option of `rnx2rtkp` writes such a file. No published file of
-  this form was seen.
+- rtklib2 does: Gives such a position as `PosPosition::AboveGeoid` and no ECEF position
+  when the legend line names the heights.
+- Effect: In a file with the legend line, no height is taken for another kind of height;
+  in C the position is wrong by the height of the geoid (about 36 m in the stored run).
+  With the header off (`out-outhead=off`) `rnx2rtkp` writes no legend line, so the file
+  does not say which heights it has: rtklib2 and C both take them as ellipsoidal heights.
+  Read from the C source; the C reader was not run. An option of `rnx2rtkp` writes such a
+  file. No published file of this form was seen.
 
 ## RINEX
 
