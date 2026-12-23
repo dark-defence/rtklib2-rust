@@ -486,6 +486,16 @@ fn velocity_is_turned_as_the_xyz_file_has_it() {
 #[test]
 fn covariance_equals_xyz_file() {
     let (degrees, xyz) = velocity_runs();
+    // The six roots of the first line of the XYZ file, squared with their sign. Both
+    // files are turned by the same code, so this holds them to the text.
+    let first = |[x, y, z, xy, yz, zx]: [f64; 6]| {
+        let square = |v: f64| v * v.abs();
+        terms([[x, xy, zx], [xy, y, yz], [zx, yz, z]].map(|row| row.map(square)))
+    };
+    let roots = [2.8713, 2.0557, 2.7593, -1.7828, -1.6708, 2.2528];
+    assert_eq!(terms(xyz[0].covariance), first(roots));
+    let roots = [0.11846, 0.08177, 0.11913, -0.07041, -0.07192, 0.09457];
+    assert_eq!(terms(velocity(&xyz[0]).covariance), first(roots));
     let position = |s: &Solution| terms(s.covariance);
     assert_solutions_near(&degrees, &xyz, position, COVARIANCE_BOUND);
     let velocity = |s: &Solution| terms(velocity(s).covariance);
