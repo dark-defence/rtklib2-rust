@@ -73,9 +73,10 @@
 //!   the carrier phases and the pseudoranges ([`rtk::Rtk`]): forward in time, static or
 //!   kinematic, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3 frequencies. The
 //!   solution is float; the integer ambiguity search (off by default) can fix it, with
-//!   BeiDou satellites left float unless switched on. Options: the ionosphere (off, estimated, or the ionosphere-free
-//!   combination), the troposphere (model, estimated, with gradients), the slip checks,
-//!   a known baseline length and the time interpolation of the base.
+//!   BeiDou satellites left float unless switched on. Options: the ionosphere (off,
+//!   estimated, or the ionosphere-free combination), the troposphere (model, estimated,
+//!   with gradients), the slip checks, a known baseline length and the time interpolation
+//!   of the base.
 //! - Write the positions as a `.pos` file in the format of RTKLIB, without the velocity
 //!   columns ([`pos::PosWriter`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
@@ -116,9 +117,9 @@
 //! of the math library cause this. NavIC follows the rules of the C program, but no
 //! stored data set checks it. The module [`rtk`] names the known differences of the
 //! RTK engine from C. The RTK engine does not hold fixed integers and has no
-//! instantaneous search, no static start, no backward or combined run, no moving base and no antenna models. Results can
-//! differ in the last bits between targets and, on macOS and iOS, between a debug and
-//! a release build. In the RTK filter such differences can grow. With default `std`
+//! instantaneous search, no static start, no backward or combined run, no moving base
+//! and no antenna models. Results can differ in the last bits between targets and, on
+//! macOS and iOS, between a debug and a release build. In the RTK filter such differences can grow. With default `std`
 //! math on macOS ARM64, release tests require every solution line of all stored RTK
 //! float runs but two to equal the whole stored C `.pos` text. This check excludes the
 //! headers. Two runs use separate checks. In `multi_dop`, the changed choice of

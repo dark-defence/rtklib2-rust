@@ -4,12 +4,12 @@
 //! types, and the building blocks of the engine.
 //!
 //! This module is the forward path of RTK: the rover and base observations give
-//! zero-difference residuals, double differences, a time update of the
-//! states (with the cycle slip detection) and a Kalman filter measurement update. One epoch
-//! is: the single point position of the rover (not when the variance of the first position
-//! state is negative or NaN), the time update, the iterations of residuals, double
-//! differences and filter, then the post-fit double differences and the position validation.
-//! A solution is a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
+//! zero-difference residuals, double differences, a time update of the states (with the
+//! cycle slip detection) and a Kalman filter measurement update. One epoch is: the single
+//! point position of the rover (not when the variance of the first position state is
+//! negative or NaN), the time update, the iterations of residuals, double differences and
+//! filter, then the post-fit double differences and the position validation. A solution is
+//! a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
 //! [`RtkOptions::output_single`] it can be a single point solution when the relative step
 //! ends early or its iteration fails.
 //!
@@ -505,8 +505,7 @@ impl Rtk {
     /// failed or was skipped. `ratio` is that of the last search of this call when its ratio
     /// test ran, fixed or not, at most 999.9; `None` when the search is off, skipped, had too
     /// few pairs or failed. After a call that ended before the search and skipped the single
-    /// point position, it is the value of an earlier call.
-    /// `velocity` is the last one written: by the filter, by the single point position, or
+    /// point position, it is the value of an earlier call. `velocity` is the last one written: by the filter, by the single point position, or
     /// `None` after the zero velocity of a position without a velocity. `time` is the
     /// observation time minus the clock bias when the single point position of this call
     /// converged, the observation time when it did not or was skipped. `clock_bias` and
