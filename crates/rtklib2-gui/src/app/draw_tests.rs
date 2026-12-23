@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use rtklib2_core::coord::geodetic_to_ecef;
+use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
 use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::mon::MonRf;
 use rtklib2_formats::ubx::nav::{NavDop, NavPvt};
@@ -32,6 +32,7 @@ use crate::message::Decoded;
 use crate::panels::config::show as show_config;
 use crate::panels::map::MapView;
 use crate::session::{ResetKind, StreamStats, TagIssuer};
+use crate::track::{SolutionKind, TrackPoint};
 use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
 /// The size of the made-up screen in points.
@@ -1706,4 +1707,83 @@ fn the_place_under_the_pointer_is_drawn_apart_from_the_other_texts() {
         app.draw(ui)
     });
     assert!(!drawn.has("lat "), "{}", drawn.text);
+}
+
+/// The vertices of one frame of the view Map with a new drawing of everything.
+fn vertices(app: &mut App, camera: Option<Camera>) -> usize {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    app.map = MapView::default();
+    app.map.camera = camera;
+    // A view that is placed stays where the test puts it.
+    map_frame(app, Vec::new());
+    app.map.camera = camera;
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    ctx.tessellate(output.shapes, output.pixels_per_point)
+        .iter()
+        .map(|p| match &p.primitive {
+            egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Adds `count` points to both tracks of `app`, `step` metres apart in a zigzag way
+/// (`way`) or scattered within 8 m, around latitude -10, longitude -20.
+fn push_many(app: &mut App, count: u32, way: bool) {
+    let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
+    let start = geodetic_to_ecef(&place).into_array();
+    let now = Instant::now();
+    for (lane, origin) in [(0.0, TrackOrigin::Receiver), (2.0, TrackOrigin::Rtklib2)] {
+        app.model.tracks.clear(origin);
+        for i in 0..count {
+            let (east, north) = if way {
+                let east = f64::from(i) * 0.05 - f64::from(count) * 0.025;
+                (east, lane + f64::from(i % 100) * 0.01)
+            } else {
+                let angle = f64::from(i) * 2.399_963_229_728_653;
+                let distance = 8.0 * (f64::from(i % 997) / 997.0).sqrt();
+                (distance * angle.cos(), distance * angle.sin())
+            };
+            let offset = enu_to_ecef(&place, &EnuVector::from_raw([east, north, 0.0]));
+            let offset = offset.into_array();
+            let ecef = std::array::from_fn(|k| start[k] + offset[k]);
+            let point = TrackPoint::new(None, ecef, SolutionKind::Single);
+            app.model.tracks.push(origin, point, now);
+        }
+    }
+}
+
+// Two tracks of 432,000 points are a day at 10 a second; ways of 3,000 points have the
+// most shapes and lines. The tracks add at most 80,000 vertices, and the whole frame
+// stays within that of the globe and that.
+#[test]
+fn the_tracks_stay_within_their_vertices() {
+    for (count, way, widths) in [
+        (
+            432_000,
+            false,
+            &[0.05, 1.0, 14.0, 100.0, 2_000.0, 20_000_000.0][..],
+        ),
+        (3_000, true, &[60.0, 100.0, 140.0, 170.0, 200.0, 300.0][..]),
+    ] {
+        let mut app = App::new(egui::Context::default());
+        app.view = View::Map;
+        push_many(&mut app, count, way);
+        for &width in widths {
+            let camera = map_window(-10.0, -20.0, width).map.camera;
+            let with = vertices(&mut app, camera);
+            let tracks = std::mem::take(&mut app.model.tracks);
+            let without = vertices(&mut app, camera);
+            app.model.tracks = tracks;
+            let added = with - without;
+            println!("{way} {width}: {added} of {with} vertices for the tracks");
+            assert!(added <= 80_000, "{way} {width}: {added}");
+            assert!(with <= 150_000, "{way} {width}: {with}");
+        }
+    }
 }
