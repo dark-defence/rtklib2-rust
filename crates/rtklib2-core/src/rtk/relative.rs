@@ -1578,6 +1578,20 @@ mod tests {
         assert_eq!(rtk.solution.time, None);
     }
 
+    /// Known difference D20: a fixed state that is NaN at the end of the call gives
+    /// `NotFinite`, and the engine is as before the call.
+    #[test]
+    fn a_fixed_state_that_is_not_finite_is_refused() {
+        let mut rtk = used_engine(gps_only());
+        rtk.ambiguity.fixed_epochs = 3;
+        rtk.ambiguity.fixed = alloc::vec![(StateKey::Position(0), f64::NAN)];
+        let before = rtk.clone();
+        let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
+        assert_refused(&rtk, &before, result);
+    }
+
     /// Known difference D20: the check of the solution copy reads every value.
     ///
     /// Source: known difference D20 of the module documentation of
@@ -1615,6 +1629,7 @@ mod tests {
             })
         });
         copy(&|c| c.age = f32::NAN);
+        copy(&|c| c.ratio = Some(f32::NAN));
         let single = |velocity: Velocity| SolutionCopy {
             writer: VelocityWriter::SinglePoint(velocity),
             ..SolutionCopy::default()
