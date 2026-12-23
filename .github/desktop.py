@@ -652,6 +652,14 @@ def release_options(program, target):
     return []
 
 
+def linked_packages(base, locked, program, target, packages, cwd=ROOT, env=None):
+    """Packages of the metadata that a build of the program for the target uses."""
+    tree = command([*base, "tree", *locked, "--target", target, "-p", program, "--edges", "normal,build",
+                    "--prefix", "none", "--no-dedupe", "--format", "{p}"], cwd=cwd, env=env).stdout.decode()
+    keys = {tuple(line.split()[:2]) for line in tree.splitlines()}
+    return [p for p in packages if (p["name"], "v" + p["version"]) in keys]
+
+
 def build_program(program, binary, target, scratch, catalog, checksums, offline=False, root=ROOT, replacement=None):
     directory = (scratch / program).resolve()
     require(not directory.exists(), "build folder already exists")
@@ -664,10 +672,7 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     metadata = json.loads(command([*base, *patch, "metadata", *locked, "--format-version", "1",
                                    "--filter-platform", target], cwd=root, env=env).stdout)
     packages = {p["id"]: p for p in metadata["packages"]}
-    tree = command([*base, *patch, "tree", *locked, "--target", target, "-p", program, "--edges", "normal,build",
-                    "--prefix", "none", "--no-dedupe", "--format", "{p}"], cwd=root, env=env).stdout.decode()
-    keys = {tuple(line.split()[:2]) for line in tree.splitlines()}
-    inputs = [p for p in packages.values() if (p["name"], "v" + p["version"]) in keys]
+    inputs = linked_packages([*base, *patch], locked, program, target, packages.values(), cwd=root, env=env)
     material = {}
     for package in inputs:
         key = f"{package['name']}@{package['version']}"

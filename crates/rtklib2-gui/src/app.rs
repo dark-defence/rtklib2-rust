@@ -15,13 +15,15 @@ use rtklib2_formats::ubx::mon::MonVer;
 use crate::compare::Reference;
 use crate::config_model::ConfigModel;
 use crate::history::History;
-use crate::layers::LayerList;
+use crate::layers::{LayerAction, LayerList};
 use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
-use crate::panels::left::{self, LeftPanel};
+use crate::panels::left::{self, Asked, LeftPanel};
+use crate::panels::map::{MapView, Tracks};
+use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
@@ -215,20 +217,22 @@ impl Model {
         self.status = "Disconnected: the connection thread ended".to_owned();
     }
 
-    /// Starts `run` of rtklib2: its data and its track of an earlier run go.
+    /// Starts `run` of rtklib2: its data, its track and its differences of an earlier
+    /// run go.
     fn start_spp(&mut self, run: SppRun) {
         self.spp.start(run);
         self.tracks.clear(TrackOrigin::Rtklib2);
+        self.history.clear_differences();
     }
 
     /// Takes the samples of the newest messages: the history, and the track of the
     /// receiver.
-    fn observe(&mut self) {
+    fn observe(&mut self, at: Instant) {
         if let Some(position) = self.history.observe(&self.live)
             && let Some(pvt) = &self.live.pvt
         {
             let point = receiver_point(&pvt.value, position);
-            self.tracks.push(TrackOrigin::Receiver, point);
+            self.tracks.push(TrackOrigin::Receiver, point, at);
         }
     }
 
@@ -247,7 +251,7 @@ impl Model {
                 let (class, id) = decoded.class_id();
                 self.counts.record(class, id, at);
                 let Some(decoded) = self.live.take(decoded, at) else {
-                    self.observe();
+                    self.observe(at);
                     let pairs = self.spp.observe_fix(&self.live);
                     self.push_pairs(pairs);
                     return false;
@@ -271,7 +275,8 @@ impl Model {
                 // nothing after its stop.
                 if self.spp.run() == Some(update.run) && self.spp.stopped().is_none() {
                     for point in solution_points(&update) {
-                        self.tracks.push(TrackOrigin::Rtklib2, point);
+                        self.tracks
+                            .push(TrackOrigin::Rtklib2, point, update.arrived);
                     }
                 }
                 let pairs = self.spp.on_update(update);
@@ -414,6 +419,8 @@ fn wants_idle_repaint(has_session: bool, live: &LiveData, now: Instant) -> bool 
 /// The views of the central panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
+    /// The globe.
+    Map,
     /// The fix panel and the sky view.
     Receiver,
     /// The signal panel.
@@ -431,7 +438,8 @@ enum View {
 }
 
 impl View {
-    const ALL: [(View, &'static str); 7] = [
+    const ALL: [(View, &'static str); 8] = [
+        (View::Map, "Map"),
         (View::Receiver, "Fix and sky"),
         (View::Signals, "Signals"),
         (View::Dashboard, "Dashboard"),
@@ -451,6 +459,8 @@ pub(crate) struct App {
     reference: Reference,
     /// The list of the tracks in the left panel. It stays across connections.
     layers: LayerList,
+    /// The view Map: its camera stays across connections.
+    map: MapView,
     /// The switch "rtklib2 SPP". It stays across connections.
     spp_switch: SppSwitch,
     session: Option<SessionHandle>,
@@ -467,6 +477,7 @@ impl App {
             view: View::Receiver,
             reference: START_REFERENCE,
             layers: LayerList::default(),
+            map: MapView::default(),
             spp_switch: SppSwitch::new(),
             session: None,
             model: Model::new(),
@@ -533,6 +544,10 @@ impl App {
                     self.send(Command::StopSpp);
                 }
                 SwitchStep::RawOutputsOn => self.queue_automatic(spp_outputs_request()),
+                SwitchStep::Change(run) => {
+                    self.model.start_spp(run);
+                    self.send(Command::ChangeSpp(run));
+                }
             }
         }
     }
@@ -619,7 +634,7 @@ impl App {
     /// Draws the window and does the actions of the user. `App::ui` calls it; tests call
     /// it without an `eframe::Frame`.
     fn draw(&mut self, ui: &mut egui::Ui) {
-        let mut action = None;
+        let mut asked = Asked::default();
         let mut config_button = None;
         let mut spp_change = None;
         egui::Panel::bottom("status_bar").show(ui, |ui| {
@@ -644,7 +659,7 @@ impl App {
         egui::Panel::left("connection")
             .resizable(false)
             .show(ui, |ui| {
-                action = left::show(
+                asked = left::show(
                     ui,
                     LeftPanel {
                         connection: &mut self.connection,
@@ -656,17 +671,36 @@ impl App {
                     },
                 );
             });
+        if let Some(LayerAction::GoTo(origin)) = asked.layer {
+            self.view = View::Map;
+            self.map.go_to(origin);
+        }
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // Wraps, so that every tab is reached in a narrow window.
+            ui.horizontal_wrapped(|ui| {
                 for (view, title) in View::ALL {
                     ui.selectable_value(&mut self.view, view, title);
+                    // The map stands apart from the views of the receiver.
+                    if view == View::Map {
+                        ui.separator();
+                    }
                 }
             });
             ui.separator();
             let live = &self.model.live;
             match self.view {
+                View::Map => {
+                    let dark = ui.visuals().dark_mode;
+                    let shown = self.layers.shown(&self.model.tracks, dark);
+                    let tracks = Tracks {
+                        shown: &shown,
+                        connected: self.model.connected,
+                        now,
+                    };
+                    self.map.show(ui, tracks);
+                }
                 View::Receiver => {
                     ui.columns(2, |columns| {
                         fix::show(&mut columns[0], live, now);
@@ -701,7 +735,7 @@ impl App {
                         ui,
                         &self.model.spp,
                         &self.model.history,
-                        self.spp_switch.is_on(),
+                        &self.spp_switch,
                         self.model.connected,
                         view_time,
                         now,
@@ -709,14 +743,18 @@ impl App {
                 }
             }
         });
-        if let Some(action) = action {
+        if let Some(action) = asked.connection {
             self.do_action(action);
         }
         if let Some(button) = config_button {
             self.do_config_button(button);
         }
-        if let Some(on) = spp_change {
-            let steps = self.spp_switch.set(on, self.session.is_some());
+        if let Some(change) = spp_change {
+            let has_session = self.session.is_some();
+            let steps = match change {
+                SwitchChange::Run(on) => self.spp_switch.set(on, has_session),
+                SwitchChange::Weight(on) => self.spp_switch.set_weight(on, has_session),
+            };
             self.do_spp_steps(steps);
         }
     }
@@ -740,8 +778,12 @@ mod guide_images;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::projection::{Camera, Projection};
+    use crate::map::thin::{Drawing, Kept, Limits};
     use crate::session::StreamStats;
+    use crate::track::{SolutionKind, Track, TrackPoint};
     use rtklib2_core::consts::RE_WGS84;
+    use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
     use rtklib2_formats::ubx::ack::AckNak;
     use rtklib2_formats::ubx::cfg::ValGetResult;
     use rtklib2_formats::ubx::nav::{HpPosition, NavHpPosLlh};
@@ -1010,6 +1052,94 @@ mod tests {
         );
     }
 
+    // No two tracks of one run of the program have the same number: not those of two
+    // connections and not those of a new run of rtklib2.
+    #[test]
+    fn every_new_track_has_its_own_number() {
+        let mut model = Model::new();
+        let mut seen = Vec::new();
+        for round in 0..3 {
+            match round {
+                0 => (),
+                1 => {
+                    model.start_spp(SppRun::test(2));
+                    model.tracks.clear(TrackOrigin::Receiver);
+                }
+                _ => model.begin_connect("/dev/x", TagIssuer::default(), &[]),
+            }
+            for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+                let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
+                model.tracks.push(origin, point, Instant::now());
+            }
+            seen.extend(model.tracks.tracks().iter().map(Track::id));
+        }
+        let count = seen.len();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!((count, seen.len()), (6, 6));
+    }
+
+    /// The made-up places of the runs that must not mix: 40 m apart.
+    const RUN_PLACES_M: [f64; 2] = [0.0, -40.0];
+
+    /// Adds `count` points to the track of `origin`, 0.5 m apart to the east, `north`
+    /// metres from latitude -10, longitude -20.
+    fn push_run(model: &mut Model, origin: TrackOrigin, count: u8, north: f64) {
+        let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
+        let start = geodetic_to_ecef(&place).into_array();
+        for i in 0..count {
+            let east = 0.5 * f64::from(i) - 25.0;
+            let offset = enu_to_ecef(&place, &EnuVector::from_raw([east, north, 0.0]));
+            let offset = offset.into_array();
+            let ecef = std::array::from_fn(|k| start[k] + offset[k]);
+            let point = TrackPoint::new(None, ecef, SolutionKind::Single);
+            model.tracks.push(origin, point, Instant::now());
+        }
+    }
+
+    // A new run of rtklib2 and a new connection give new tracks: nothing of the drawing of
+    // the old track stays, with more, as many or fewer points than before.
+    #[test]
+    fn a_new_track_is_drawn_from_its_own_points_only() {
+        let camera = Camera {
+            lat: -10f64.to_radians(),
+            lon: -20f64.to_radians(),
+            width_m: 200.0,
+        };
+        let size = egui::vec2(1000.0, 620.0);
+        let projection = Projection::new(camera, egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+        let [a, b] = RUN_PLACES_M;
+        for origin in [TrackOrigin::Rtklib2, TrackOrigin::Receiver] {
+            for count in [120, 50, 30] {
+                let mut model = Model::new();
+                let mut slot = None;
+                model.start_spp(SppRun::test(1));
+                push_run(&mut model, origin, 50, a);
+                let track = &model.tracks.tracks()[0];
+                let limits = Limits::shared(1);
+                let old = Kept::update(&mut slot, camera, &projection, track, limits).clone();
+                assert_eq!(old.marks.len(), 50);
+                if origin == TrackOrigin::Rtklib2 {
+                    model.start_spp(SppRun::test(2));
+                } else {
+                    model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+                }
+                push_run(&mut model, origin, count, b);
+                let track = &model.tracks.tracks()[0];
+                let kept = Kept::update(&mut slot, camera, &projection, track, limits);
+                let fresh = Drawing::new(&projection, track, limits).thinned();
+                assert_eq!(*kept, fresh, "{origin:?} {count}");
+                // 40 m are 200 points of the view, 100 points are far from both places.
+                assert!(kept.marks.iter().all(|m| m.y - old.marks[0].y > 100.0));
+                for point in track.points() {
+                    let at = projection.to_screen(point.ground()).expect("seen");
+                    assert!(kept.marks.iter().any(|m| m.distance(at) <= 2.0));
+                }
+                assert_eq!(kept.marks.len(), usize::from(count), "{origin:?}");
+            }
+        }
+    }
+
     // The life of the tracks: a new run starts a new track of rtklib2; a switch off, a
     // disconnect and the end of the thread keep both; a connection starts anew.
     #[test]
@@ -1037,6 +1167,57 @@ mod tests {
         assert_eq!(track_lengths(&model), both, "thread ended");
         model.begin_connect("/dev/x", TagIssuer::default(), &[]);
         assert_eq!(track_lengths(&model), [], "connect");
+    }
+
+    // A new run has its own differences, counts and track of rtklib2: after a change of
+    // the weight, and after the switch off and on. The receiver track and the status
+    // text stay. With a session open a change of the weight sends the command of the
+    // change and no request to the receiver.
+    #[test]
+    fn a_new_run_starts_the_values_of_rtklib2_again() {
+        let mut app = App::new(egui::Context::default());
+        app.model = connected_model(Vec::new());
+        let (session, commands) = SessionHandle::without_thread();
+        app.session = Some(session);
+        assert!(app.spp_switch.set(true, false).is_empty());
+        let filled = |app: &mut App| {
+            let run = app.model.spp.run().expect("a run");
+            receiver_epoch(&mut app.model, 1000, true);
+            let mut update =
+                crate::live_spp::tests::update(1, vec![solved_epoch()], Instant::now());
+            update.run = run;
+            app.model.apply(Event::Spp(update));
+            assert_eq!(app.model.history.differences(Instant::now()).count(), 1);
+            assert_eq!(app.model.spp.counts().paired, 1);
+        };
+        let steps = app.spp_switch.on_connect();
+        app.do_spp_steps(steps);
+        filled(&mut app);
+        let status = app.model.status.clone();
+        // The commands of the start.
+        assert!(commands.try_iter().count() > 0);
+        let weighted = !app.spp_switch.is_weighted();
+        let steps = app.spp_switch.set_weight(weighted, true);
+        app.do_spp_steps(steps);
+        let run = app.model.spp.run().expect("a run");
+        assert_eq!(run.is_weighted(), weighted);
+        let sent: Vec<Command> = commands.try_iter().collect();
+        assert_eq!(sent, [Command::ChangeSpp(run)]);
+        let empty = |app: &App| {
+            assert_eq!(app.model.history.differences(Instant::now()).count(), 0);
+            assert_eq!(app.model.spp.counts(), Default::default());
+            assert!(app.model.spp.newest().is_none());
+        };
+        empty(&app);
+        assert_eq!(track_lengths(&app.model), [(TrackOrigin::Receiver, 1)]);
+        assert_eq!(app.model.status, status);
+        assert!(app.model.take_outbox().is_empty());
+        filled(&mut app);
+        for on in [false, true] {
+            let steps = app.spp_switch.set(on, true);
+            app.do_spp_steps(steps);
+        }
+        empty(&app);
     }
 
     fn hand_made_options() -> [DeviceOptions; 4] {

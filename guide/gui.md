@@ -1,7 +1,7 @@
 # Desktop program rtklib2-gui
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
-`release/<version>` of the repository.
+This guide describes the source on this branch. The guide of each release stays on the
+branch `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
@@ -40,7 +40,8 @@ Read this section before you choose **Connect**.
 - The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, the
   program requests the same two raw outputs in RAM, independently of the two boxes
   above. If you leave it on, the next connection requests them again. Keep it off if you
-  do not want this change, also when both boxes in the left panel are clear.
+  do not want this change, also when both boxes in the left panel are clear. The box
+  **Weight by signal strength** of that view sends nothing to the receiver.
 
 These requests can fail. The status bar shows the outcome of the latest request:
 acknowledged by the receiver, rejected by the receiver, no answer within the time limit,
@@ -86,13 +87,18 @@ is not an error against a known place. Point at a row to read the number of poin
 times and the solution types.
 
 **Connect** starts new tracks. The tracks stay after a disconnect until the next
-**Connect**. Each new run of **rtklib2 SPP** starts a new track of rtklib2. A track keeps
+**Connect**. Each new run of **rtklib2 SPP** starts a new track of rtklib2, and so does a
+change of the box **Weight by signal strength**. A track keeps
 the newest 1,000,000 points, almost 28 hours at 10 points a second.
+
+The box of a row shows or hides the track on the map. The menu of a row goes to the track
+while it is shown, changes its colour and mark, and moves it up or down. The first track lies
+on top.
 
 ## Views
 
-The views are **Fix and sky**, **Signals**, **Dashboard**, **Device**,
-**Configuration**, **Messages** and **rtklib2**.
+The views are **Map**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
+**Configuration**, **Messages** and **rtklib2**. The program starts with **Fix and sky**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -100,6 +106,27 @@ The views are **Fix and sky**, **Signals**, **Dashboard**, **Device**,
 - **rtklib2** shows a live single point solution that the library computes from the raw
   messages, next to the NAV-PVT solution of the receiver. It compares the two. It does
   no RTK.
+
+## Map
+
+The view **Map** shows the Earth as a globe. Drag to turn it. North is always up, so a drag
+stops at the poles. Use the wheel or a pinch to zoom at the pointer, or the buttons **+**
+and **-**. **Whole Earth** zooms out until the whole globe is visible. The view goes from
+the whole Earth to a width of half a metre.
+
+The map is part of the program and needs no internet. It shows land, lakes, rivers and
+large cities, and no country borders. Below a width of about 100 km a grid in metres takes
+its place. The scale bar is true in the middle of the view. The map is made from Natural
+Earth, which is in the public domain.
+
+The tracks of the left panel lie on the map. When the view opens for the first time with a
+track, it goes there. **Go to tracks** goes there again. Points that fall together on the
+screen share one mark, and a single far point always keeps its own. A line joins the points
+of a way. A track that stays in one place, or has very many points in view, gets no line.
+Very many marks are drawn as small squares. The newest point of a live track is larger, and
+it turns grey when no new point comes. All points are drawn on the ellipsoid, without their
+height. Distances in the left panel use the full position. Move the pointer over the globe
+to read its latitude and longitude.
 
 ## The live single point solution
 
@@ -111,6 +138,17 @@ connection and the recording go on.
 To start a new calculation run, turn the switch **rtklib2 SPP** off and then on. Turning
 it on requests the raw USB outputs in RAM again. An ordinary positioning error is not a
 stop.
+
+The box **Weight by signal strength** gives weak signals less weight. It adds a term to the
+part of the variance of a pseudorange that depends on the elevation, before the ratio of
+code to phase errors is applied. The term is 0.01 m at a signal strength (C/N0) of 52 dB-Hz
+and above, and ten times larger for each 20 dB-Hz less. It leaves no satellite out. The
+standard deviations that the view shows get larger. The box is on when the program starts.
+The option behind it, `stats-errsnr`, is off by default in RTKLIB-EX and in the library:
+switch the box off for that default.
+A change of the box during a run starts a new run: the track, the difference plot and the
+counts start again, and the navigation data stays. The line below the boxes names the
+active weight.
 
 ## Hardware scope
 

@@ -1790,7 +1790,8 @@ fn kinds_of(events: &[Event]) -> Vec<&'static str> {
 fn spp_on_writes_nothing_to_the_port() {
     let stream = spp_stream();
     let extra = rawx_frame(SPP_TEST_WEEK, SPP_TEST_TOW + 2.0).to_bytes();
-    let (link, written) = FakeLink::new(vec![Ok(stream), Ok(extra)]);
+    let last = rawx_frame(SPP_TEST_WEEK, SPP_TEST_TOW + 3.0).to_bytes();
+    let (link, written) = FakeLink::new(vec![Ok(stream), Ok(extra), Ok(last)]);
     let (mut session, events, commands) = make_session(link, 64);
     let run = SppRun::test(5);
     commands.send(Command::StartSpp(run)).unwrap();
@@ -1816,6 +1817,17 @@ fn spp_on_writes_nothing_to_the_port() {
         .count();
     assert_eq!(epochs, 2);
     assert!(written.lock().unwrap().is_empty(), "SPP wrote to the port");
+    commands
+        .send(Command::ChangeSpp(SppRun::test_with(6, true)))
+        .unwrap();
+    assert_eq!(session.step(), Flow::Continue);
+    let changed = drain(&events);
+    let update = changed.iter().find_map(|event| match event {
+        Event::Spp(update) => Some(update),
+        _ => None,
+    });
+    assert!(update.expect("an update").run.is_weighted());
+    assert!(written.lock().unwrap().is_empty(), "SPP wrote to the port");
     commands.send(Command::StopSpp).unwrap();
     assert_eq!(session.step(), Flow::Continue);
     let second = drain(&events);
@@ -1833,8 +1845,14 @@ fn spp_on_writes_nothing_to_the_port() {
 /// `reader`. With SPP off the received data is the same and there is no update.
 #[test]
 fn the_spp_feed_gives_the_events_of_the_library() {
+    for weighted in [false, true] {
+        feed_gives_the_events_of_the_library(weighted);
+    }
+}
+
+fn feed_gives_the_events_of_the_library(weighted: bool) {
     let bytes = spp_stream();
-    let mut oracle = UbxSppSession::new(spp_options());
+    let mut oracle = UbxSppSession::new(spp_options(weighted));
     let mut expected = Vec::new();
     oracle.push_bytes(&bytes, &mut expected);
     let mut want_stats = oracle.stats();
@@ -1843,7 +1861,7 @@ fn the_spp_feed_gives_the_events_of_the_library() {
     assert_eq!(expected.len(), 2, "premise: the two epochs");
     // The feed cuts the frames itself: the counters of the reader are zero.
     want_stats.reader = ReaderStats::default();
-    let run = SppRun::test(7);
+    let run = SppRun::test_with(7, weighted);
     let arrived = Instant::now();
     for split in 0..=bytes.len() {
         let mut core = SessionCore::new();
@@ -1872,6 +1890,73 @@ fn the_spp_feed_gives_the_events_of_the_library() {
     // Stopped again: no update.
     on.stop_spp();
     assert!(on.take_spp_update(arrived).is_none());
+}
+
+/// The epochs of the stream have no measurement, so they cannot show the weight.
+/// The `Debug` text of a session holds its options: the session of the feed is a new
+/// session of the options of the run, after a start and after a change.
+#[test]
+fn the_spp_feed_takes_the_options_of_the_run() {
+    let debug = |session: &UbxSppSession| format!("{session:?}");
+    let new = |weighted| debug(&UbxSppSession::new(spp_options(weighted)));
+    assert_ne!(new(false), new(true), "premise");
+    for weighted in [false, true] {
+        let mut core = SessionCore::new();
+        core.start_spp(SppRun::test_with(1, weighted));
+        assert_eq!(debug(core.spp.as_ref().unwrap().session()), new(weighted));
+        core.change_spp(SppRun::test_with(2, !weighted));
+        assert_eq!(debug(core.spp.as_ref().unwrap().session()), new(!weighted));
+    }
+}
+
+/// A change keeps the navigation data of the session and gives the new run; events of
+/// the old run that were not taken go. The frames are those of the public UBX log of
+/// `testdata/raw`, which holds ephemerides.
+#[test]
+fn a_change_keeps_the_store_and_starts_a_run() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/raw/ubx_20080526.ubx");
+    let bytes = std::fs::read(path).expect("the public log");
+    let arrived = Instant::now();
+    let mut core = SessionCore::new();
+    core.start_spp(SppRun::test(1));
+    core.push_bytes(&bytes, Duration::ZERO);
+    let before = core.take_spp_update(arrived).expect("an update");
+    assert!(!before.store.systems.is_empty(), "premise: ephemerides");
+    // Events of the old run that wait.
+    core.push_bytes(&bytes, Duration::ZERO);
+    let run = SppRun::test_with(2, true);
+    core.change_spp(run);
+    assert!(
+        core.take_spp_update(arrived)
+            .is_none_or(|update| update.run == run && update.events.is_empty())
+    );
+    // The frame goes to the feed itself: the log ends inside a frame, so the reader
+    // would wait for its rest. The week is after the week of the log.
+    let epoch = rawx_frame(2 * SPP_TEST_WEEK, SPP_TEST_TOW);
+    core.spp.as_mut().unwrap().push_frame(&epoch);
+    let after = core.take_spp_update(arrived).expect("an update");
+    assert_eq!(after.run, run);
+    assert_eq!(after.store, before.store);
+    assert!(!after.events.is_empty());
+}
+
+/// A change without a session starts one; a change of a stopped session replaces it.
+#[test]
+fn a_change_starts_a_session_when_none_runs() {
+    let epoch = rawx_frame(SPP_TEST_WEEK, SPP_TEST_TOW).to_bytes();
+    let arrived = Instant::now();
+    let mut core = SessionCore::new();
+    core.change_spp(SppRun::test(1));
+    core.push_bytes(&epoch, Duration::ZERO);
+    let update = core.take_spp_update(arrived).expect("an update");
+    assert_eq!(update.run, SppRun::test(1));
+    core.spp.as_mut().unwrap().stop_for_test();
+    core.change_spp(SppRun::test(2));
+    assert!(!core.spp.as_ref().unwrap().is_stopped(), "a new session");
+    core.push_bytes(&epoch, Duration::ZERO);
+    let update = core.take_spp_update(arrived).expect("an update");
+    assert_eq!(update.run, SppRun::test(2));
 }
 
 /// A full channel drops the update and counts it; the recording gets every byte. A
@@ -1970,7 +2055,11 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
 fn off_and_new_runs_clear_a_pending_terminal_update() {
     use crate::live_spp::tests::update;
     use rtklib2_core::ephemeris::LiveNavigationError;
-    for command in [Command::StopSpp, Command::StartSpp(SppRun::test(2))] {
+    for command in [
+        Command::StopSpp,
+        Command::StartSpp(SppRun::test(2)),
+        Command::ChangeSpp(SppRun::test_with(2, true)),
+    ] {
         let (link, written) = FakeLink::new(Vec::new());
         let (mut session, events, _commands) = make_session(link, 1);
         session.sink.send_lossy(Event::Opened);

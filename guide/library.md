@@ -201,6 +201,9 @@ live input is invalid, the calculation stops with a visible reason. Read
 `UbxSppSession::stopped`, and start a fresh `UbxSppSession` to go on. Ordinary
 positioning errors are separate from this stop.
 
+`UbxSppSession::set_options` changes the options of a running session. The navigation data
+stays, and the next epoch starts from no position. A stopped session stays stopped.
+
 ## Choose weights and satellites
 
 The single point solution and the RTK engine weight each pseudorange with error terms.

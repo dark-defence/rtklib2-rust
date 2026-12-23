@@ -1,0 +1,1368 @@
+//! The view Map: a globe that the user turns and zooms, with the built-in world map far
+//! out and a grid in metres near the ground. It sends no request to a network. Each layer
+//! is drawn by a function of its own, from the space behind the globe to the texts.
+
+use std::time::Instant;
+
+use eframe::egui;
+use rtklib2_core::consts::RE_WGS84;
+use rtklib2_core::coord::{
+    EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
+};
+
+use crate::layers::{Shown, paint_mark};
+use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
+use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
+use crate::map::world::{self, Ball, Block, Chain, Piece, World};
+use crate::message::{STALE_LIMIT, is_stale};
+use crate::panels::{STALE_COLOR, distance_text, place_text};
+use crate::track::TrackOrigin;
+
+/// The first target of the camera, latitude and longitude in degrees (start values,
+/// `untested`).
+const FIRST_TARGET_DEG: (f64, f64) = (20.0, 10.0);
+
+/// The points of wheel travel that double or halve the width of the view (start value,
+/// `untested`).
+const WHEEL_DOUBLING_POINTS: f64 = 240.0;
+
+/// The factor of the buttons for the width of the view.
+const BUTTON_FACTOR: f64 = 2.0;
+
+/// The width of the view up to which the world map is drawn in full, and the width at
+/// which it is gone (m). Between the two it fades.
+const WORLD_FULL_WIDTH_M: f64 = 100_000.0;
+const WORLD_GONE_WIDTH_M: f64 = 30_000.0;
+
+/// Rivers are drawn below this width of the view (m, start value, `untested`).
+const RIVER_WIDTH_M: f64 = 6_000_000.0;
+
+/// The points of the circle of the edge of the globe.
+const EDGE_POINTS: usize = 360;
+
+/// The radius of the glow around the globe and of the light middle of the sea, as parts
+/// of the radius of the edge (start values, `untested`).
+const GLOW_RADIUS: f32 = 1.04;
+const SEA_MIDDLE_RADIUS: f32 = 0.7;
+
+/// A point of a line that lies nearer than this to the last drawn one is left out
+/// (points).
+const LINE_STEP_POINTS: f32 = 1.5;
+
+/// The width of the lines of the map (points).
+const LINE_WIDTH: f32 = 1.0;
+
+/// From this width of the view up the net of degrees has lines every 10 degrees, and
+/// below it, down to [`WORLD_FULL_WIDTH_M`], every degree (m, start value, `untested`).
+const NET_WIDE_WIDTH_M: f64 = 2_000_000.0;
+
+/// The length of the arcs of the net that are kept or left out as a whole (deg).
+const NET_ARC_DEG: f64 = 10.0;
+
+/// The smallest step of the metre grid on the screen (points, start value, `untested`),
+/// and the smallest step in metres.
+const GRID_STEP_POINTS_MIN: f64 = 60.0;
+const GRID_STEP_MIN_M: f64 = 0.001;
+
+/// Above this width of the view a line of the metre grid is drawn in parts, so that it
+/// follows the ground (m).
+const GRID_CURVE_WIDTH_M: f64 = 5_000.0;
+
+/// The parts of such a line.
+const GRID_PARTS: u32 = 8;
+
+/// The anchor of the metre grid is the target rounded to this step (deg).
+const ANCHOR_STEP_DEG: f64 = 0.1;
+
+/// The anchor moves when the target is farther than this from it (deg), so that the
+/// grid does not swim.
+const ANCHOR_REACH_DEG: f64 = 0.075;
+
+/// City names are drawn below this width of the view (m), and above each of the next
+/// two widths only those of the lowest ranks (start values, `untested`).
+const CITY_WIDTH_M: f64 = 25_000_000.0;
+const CITY_RANK_0_WIDTH_M: f64 = 9_000_000.0;
+const CITY_RANK_1_WIDTH_M: f64 = 4_000_000.0;
+
+/// The radius of the dot of a city and the gap to its name (points).
+const CITY_DOT_RADIUS: f32 = 2.0;
+const CITY_TEXT_GAP: f32 = 4.0;
+
+/// The size of the texts on the map (points).
+const TEXT_SIZE: f32 = 12.0;
+
+/// The longest scale bar (points), the gap of the texts to the edge of the view and the
+/// height of the end marks of the bar.
+const SCALE_BAR_POINTS_MAX: f64 = 160.0;
+const MARGIN: f32 = 10.0;
+const SCALE_MARK: f32 = 4.0;
+
+/// The radius of the mark of a point of a track and of the newest point, and the width of
+/// the edge that sets a mark or a line off the map (points).
+const TRACK_MARK_RADIUS: f32 = 3.5;
+const NEWEST_MARK_RADIUS: f32 = 6.0;
+const TRACK_EDGE: f32 = 1.5;
+
+/// The width of the line of a track (points, start value, `untested`).
+const TRACK_LINE_WIDTH: f32 = 1.5;
+
+/// Above this many marks of all shown tracks together they are drawn as squares of the
+/// cell, without an edge (start value, `untested`).
+const SHAPES_MAX: usize = 1_500;
+
+/// Tracks that together are smaller than this on the screen get a ring around them, so
+/// that they are found from far (points, start value, `untested`).
+const RING_BELOW_POINTS: f64 = 12.0;
+const RING_RADIUS: f32 = 9.0;
+
+/// **Go to tracks** makes the tracks take this part of the shorter side of the view, and
+/// no view is narrower than [`GO_TO_MIN_M`] (m; start values, `untested`).
+const GO_TO_FILL: f64 = 0.7;
+const GO_TO_MIN_M: f64 = 20.0;
+
+/// Tracks whose ball has a radius above this part of the radius of the Earth lie on both
+/// sides of it: the view then shows the whole Earth.
+const GO_TO_WHOLE_EARTH_RADIUS: f64 = 0.9 * RE_WGS84;
+
+/// The colours of the map in one theme (start values, `untested`).
+#[derive(Clone, Copy)]
+struct Palette {
+    space: egui::Color32,
+    sea_middle: egui::Color32,
+    sea_edge: egui::Color32,
+    land: egui::Color32,
+    lake: egui::Color32,
+    coast: egui::Color32,
+    river: egui::Color32,
+    glow: egui::Color32,
+    ground_near: egui::Color32,
+    net: egui::Color32,
+    grid: egui::Color32,
+}
+
+impl Palette {
+    fn of(dark: bool) -> Palette {
+        let rgb = egui::Color32::from_rgb;
+        if dark {
+            Palette {
+                space: rgb(11, 13, 16),
+                sea_middle: rgb(23, 50, 74),
+                sea_edge: rgb(12, 28, 43),
+                land: rgb(58, 68, 60),
+                lake: rgb(27, 58, 85),
+                coast: rgb(111, 130, 114),
+                river: rgb(52, 110, 150),
+                glow: rgb(46, 111, 163),
+                ground_near: rgb(21, 26, 31),
+                net: egui::Color32::from_white_alpha(14),
+                grid: egui::Color32::from_white_alpha(28),
+            }
+        } else {
+            Palette {
+                space: rgb(238, 241, 244),
+                sea_middle: rgb(196, 220, 236),
+                sea_edge: rgb(157, 189, 212),
+                land: rgb(241, 239, 230),
+                lake: rgb(185, 214, 233),
+                coast: rgb(142, 156, 147),
+                river: rgb(163, 198, 221),
+                glow: rgb(214, 230, 242),
+                ground_near: rgb(243, 242, 238),
+                net: egui::Color32::from_rgba_unmultiplied(0, 30, 60, 22),
+                grid: egui::Color32::from_rgba_unmultiplied(0, 30, 60, 44),
+            }
+        }
+    }
+}
+
+/// The state of the view. It stays when the user changes the view and when a connection
+/// starts or ends.
+#[derive(Default)]
+pub(crate) struct MapView {
+    /// The camera; `None` until the first frame, which knows the size of the view.
+    pub(crate) camera: Option<Camera>,
+    /// The ground point under the pointer at the press, while it is dragged.
+    grab: Option<[f64; 3]>,
+    /// The shapes of the globe of the last frame.
+    kept: Option<Kept>,
+    /// The place where the metre grid is anchored: latitude and longitude (rad).
+    anchor: Option<[f64; 2]>,
+    /// The drawing of each track, by the number of its origin.
+    drawn: [Option<KeptTrack>; 2],
+    /// The view went to the tracks once, or the user moved it: it never moves by itself
+    /// again.
+    placed: bool,
+    /// The track that a row of the list asked the view to go to.
+    wanted: Option<TrackOrigin>,
+}
+
+/// The tracks that the map draws.
+#[derive(Clone, Copy)]
+pub(crate) struct Tracks<'a> {
+    /// In the order of the list: the first one lies on top.
+    pub(crate) shown: &'a [Shown<'a>],
+    /// A connection is open.
+    pub(crate) connected: bool,
+    /// The time of this frame.
+    pub(crate) now: Instant,
+}
+
+/// The shapes of the globe, with what they were made for.
+struct Kept {
+    camera: Camera,
+    rect: egui::Rect,
+    dark: bool,
+    shapes: Vec<egui::Shape>,
+}
+
+/// What the buttons ask for.
+#[derive(Default)]
+struct Buttons {
+    whole_earth: bool,
+    closer: bool,
+    farther: bool,
+    tracks: bool,
+}
+
+fn buttons(ui: &mut egui::Ui, has_tracks: bool) -> Buttons {
+    ui.horizontal(|ui| Buttons {
+        whole_earth: ui.button("Whole Earth").clicked(),
+        closer: ui.button("+").on_hover_text("Zoom in").clicked(),
+        farther: ui.button("-").on_hover_text("Zoom out").clicked(),
+        tracks: ui
+            .add_enabled(has_tracks, egui::Button::new("Go to tracks"))
+            .clicked(),
+    })
+    .inner
+}
+
+impl MapView {
+    /// The rectangle of the globe in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn rect(&self) -> Option<egui::Rect> {
+        self.kept.as_ref().map(|kept| kept.rect)
+    }
+
+    /// Keeps the camera where a test put it: the view does not go to the tracks by
+    /// itself.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn stay(&mut self) {
+        self.placed = true;
+    }
+
+    /// Makes the next frame show the track of `origin`.
+    pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
+        self.wanted = Some(origin);
+    }
+
+    /// The camera after the moves that the program makes: once to the tracks, and to the
+    /// tracks or one track when the user asks.
+    fn move_to_tracks(
+        &mut self,
+        mut camera: Camera,
+        buttons: &Buttons,
+        shown: &[Shown<'_>],
+        size: egui::Vec2,
+    ) -> Camera {
+        let first = !self.placed && !shown.is_empty();
+        if first || buttons.tracks {
+            camera = camera_on(camera, shown, size).unwrap_or(camera);
+            self.placed = true;
+        }
+        if let Some(origin) = self.wanted.take()
+            && let Some(one) = shown.iter().position(|s| s.track.origin() == origin)
+        {
+            camera = camera_on(camera, &shown[one..=one], size).unwrap_or(camera);
+            self.placed = true;
+        }
+        camera
+    }
+
+    /// Draws the view in the rest of `ui` and does what the user asks for.
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, tracks: Tracks<'_>) {
+        let buttons = buttons(ui, !tracks.shown.is_empty());
+        let size = ui.available_size();
+        if size.x < 1.0 || size.y < 1.0 {
+            return;
+        }
+        let (response, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
+        let rect = response.rect;
+        let mut camera = self.camera.unwrap_or_else(|| {
+            let (lat, lon) = FIRST_TARGET_DEG;
+            Camera::whole_earth(lat.to_radians(), lon.to_radians(), rect.size())
+        });
+        camera = self.move_to_tracks(camera, &buttons, tracks.shown, rect.size());
+        let before = camera;
+        if buttons.whole_earth {
+            camera = Camera::whole_earth(camera.lat, camera.lon, rect.size());
+        }
+        if buttons.closer {
+            camera.zoom(1.0 / BUTTON_FACTOR, rect.center(), rect);
+        }
+        if buttons.farther {
+            camera.zoom(BUTTON_FACTOR, rect.center(), rect);
+        }
+        self.drag(ui, &response, &mut camera);
+        wheel(ui, &response, &mut camera);
+        // What the user does with the view holds from now on.
+        self.placed |= camera != before || buttons.whole_earth || buttons.closer || buttons.farther;
+        self.camera = Some(camera);
+        let projection = Projection::new(camera, rect);
+        let dark = ui.visuals().dark_mode;
+        painter.extend(self.globe(camera, &projection, dark));
+        let ring = self.draw_tracks(&painter, camera, &projection, tracks);
+        let text = ui.visuals().text_color();
+        cities(&painter, &projection, ring, text);
+        scale_bar(&painter, &projection, text);
+        texts(&painter, &projection, text);
+        pointer_place(&painter, &response, &projection, text);
+    }
+
+    /// The shapes of the globe: made again only when the camera, the rectangle or the
+    /// theme changed.
+    fn globe(&mut self, camera: Camera, projection: &Projection, dark: bool) -> Vec<egui::Shape> {
+        let rect = projection.rect();
+        let kept = self.kept.take();
+        let kept = kept.filter(|k| (k.camera, k.rect, k.dark) == (camera, rect, dark));
+        let kept = kept.unwrap_or_else(|| {
+            let anchor = anchor_for(self.anchor, camera.lat, camera.lon);
+            self.anchor = Some(anchor);
+            Kept {
+                camera,
+                rect,
+                dark,
+                shapes: globe_shapes(projection, Palette::of(dark), anchor),
+            }
+        });
+        let shapes = kept.shapes.clone();
+        self.kept = Some(kept);
+        shapes
+    }
+
+    /// Draws the shown tracks: the last one of the list first, then the newest points
+    /// and the ring of tracks that are far. Returns the box of the ring, when drawn.
+    fn draw_tracks(
+        &mut self,
+        painter: &egui::Painter,
+        camera: Camera,
+        projection: &Projection,
+        tracks: Tracks<'_>,
+    ) -> Option<egui::Rect> {
+        let visible = tracks.shown;
+        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+            if visible.iter().all(|s| s.track.origin() != origin) {
+                self.drawn[origin as usize] = None;
+            }
+        }
+        let edge = if painter.ctx().global_style().visuals.dark_mode {
+            egui::Color32::from_rgb(11, 13, 16)
+        } else {
+            egui::Color32::WHITE
+        };
+        let limits = Limits::shared(visible.len());
+        let shapes_max = SHAPES_MAX / visible.len().max(1);
+        for shown in visible.iter().rev() {
+            let slot = &mut self.drawn[shown.track.origin() as usize];
+            let thinned = KeptTrack::update(slot, camera, projection, shown.track, limits);
+            track_lines(painter, thinned, shown.color, edge);
+            track_marks(painter, thinned, shown, edge, shapes_max);
+        }
+        for shown in visible.iter().rev() {
+            newest_point(painter, projection, shown, tracks, edge);
+        }
+        ring(painter, projection, visible)
+    }
+
+    /// Turns the globe while the pointer drags it: the ground point of the press stays
+    /// under the pointer. A press beside the globe, or a very wide view, turns by angle.
+    fn drag(&mut self, ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
+        let rect = response.rect;
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            let press = ui.input(|i| i.pointer.press_origin());
+            self.grab = press
+                .filter(|_| camera.width_m <= FREE_TURN_WIDTH_M)
+                .and_then(|pos| Projection::new(*camera, rect).ground_at(pos))
+                .map(|place| geodetic_to_ecef(&place).into_array());
+        }
+        if response.dragged_by(egui::PointerButton::Primary) {
+            match (self.grab, response.interact_pointer_pos()) {
+                (Some(grab), Some(pos)) => camera.keep_under(grab, pos, rect),
+                _ => camera.turn_by(response.drag_delta(), rect),
+            }
+        }
+        if response.drag_stopped() {
+            self.grab = None;
+        }
+    }
+}
+
+/// Zooms at the pointer by the wheel or a pinch, when the pointer is over the view.
+fn wheel(ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
+    let Some(pos) = response.hover_pos() else {
+        return;
+    };
+    let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+    let factor = 2f64.powf(-f64::from(scroll) / WHEEL_DOUBLING_POINTS) / f64::from(pinch);
+    if factor != 1.0 {
+        camera.zoom(factor, pos, response.rect);
+    }
+}
+
+/// The line pieces of a track, joined where one starts at the end of the one before:
+/// first all edges, then all lines over them.
+fn track_lines(
+    painter: &egui::Painter,
+    thinned: &Thinned,
+    color: egui::Color32,
+    edge: egui::Color32,
+) {
+    let mut runs: Vec<Vec<egui::Pos2>> = Vec::new();
+    for &[a, b] in &thinned.lines {
+        match runs.last_mut() {
+            Some(run) if run.last() == Some(&a) => run.push(b),
+            _ => runs.push(vec![a, b]),
+        }
+    }
+    let under = egui::Stroke::new(TRACK_LINE_WIDTH + 2.0 * TRACK_EDGE, edge);
+    for run in &runs {
+        painter.add(egui::Shape::line(run.clone(), under));
+    }
+    let over = egui::Stroke::new(TRACK_LINE_WIDTH, color);
+    for run in runs {
+        painter.add(egui::Shape::line(run, over));
+    }
+}
+
+/// The marks of a track: each in its shape with an edge, or when there are many, the
+/// squares of their cells in one mesh.
+fn track_marks(
+    painter: &egui::Painter,
+    thinned: &Thinned,
+    shown: &Shown<'_>,
+    edge: egui::Color32,
+    shapes_max: usize,
+) {
+    if thinned.marks.len() <= shapes_max {
+        for &pos in &thinned.marks {
+            edged_mark(painter, pos, TRACK_MARK_RADIUS, shown, shown.color, edge);
+        }
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    let side = egui::Vec2::splat(thinned.cell_pt);
+    for &pos in &thinned.marks {
+        mesh.add_colored_rect(egui::Rect::from_center_size(pos, side), shown.color);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// A mark of a track with its edge under it.
+fn edged_mark(
+    painter: &egui::Painter,
+    pos: egui::Pos2,
+    radius: f32,
+    shown: &Shown<'_>,
+    color: egui::Color32,
+    edge: egui::Color32,
+) {
+    let under = radius + TRACK_EDGE * shown.mark.rim_factor();
+    paint_mark(painter, pos, under, shown.mark, edge);
+    paint_mark(painter, pos, radius, shown.mark, color);
+}
+
+/// The newest point of a track, larger; grey when no new point comes.
+fn newest_point(
+    painter: &egui::Painter,
+    projection: &Projection,
+    shown: &Shown<'_>,
+    tracks: Tracks<'_>,
+    edge: egui::Color32,
+) {
+    let Some(point) = shown.track.points().next_back() else {
+        return;
+    };
+    let ground = point.ground();
+    if projection.horizon(ground) <= 0.0 {
+        return;
+    }
+    let rect = projection.rect();
+    let Some(pos) = projection
+        .to_screen(ground)
+        .filter(|&pos| rect.contains(pos))
+    else {
+        return;
+    };
+    let stale = !tracks.connected || is_stale(shown.track.newest_at(), tracks.now, STALE_LIMIT);
+    let color = if stale { STALE_COLOR } else { shown.color };
+    edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, edge);
+}
+
+/// The ball around the ground points of the shown tracks: around the box of the boxes of
+/// their blocks.
+fn ball_around(shown: &[Shown<'_>]) -> Option<Ball> {
+    let mut corners = shown
+        .iter()
+        .flat_map(|s| s.track.blocks())
+        .flat_map(|block| block.corners());
+    let first = corners.next()?;
+    let (low, high) = corners.fold((first, first), |(low, high), p| {
+        (
+            [0, 1, 2].map(|i| low[i].min(p[i])),
+            [0, 1, 2].map(|i| high[i].max(p[i])),
+        )
+    });
+    Some(Ball::around([low, high].into_iter()))
+}
+
+/// The camera that shows the tracks of `shown` in a view of `size` points, or `None`
+/// without a track. Tracks on both sides of the Earth give the whole Earth over the
+/// place of `camera`.
+fn camera_on(camera: Camera, shown: &[Shown<'_>], size: egui::Vec2) -> Option<Camera> {
+    let ball = ball_around(shown)?;
+    let whole = Camera::whole_earth(camera.lat, camera.lon, size);
+    if ball.radius_m > GO_TO_WHOLE_EARTH_RADIUS {
+        return Some(whole);
+    }
+    let place = on_ground(ball.middle);
+    let across = f64::from(size.x) / f64::from(size.x.min(size.y));
+    let width = 2.0 * ball.radius_m / GO_TO_FILL * across;
+    Some(Camera {
+        lat: place.latitude_rad(),
+        lon: place.longitude_rad(),
+        width_m: width.max(GO_TO_MIN_M).min(whole.width_m),
+    })
+}
+
+/// The ring around tracks that are small on the screen, with their names beside it.
+/// Returns the box of the ring and the names, when they are drawn.
+fn ring(
+    painter: &egui::Painter,
+    projection: &Projection,
+    shown: &[Shown<'_>],
+) -> Option<egui::Rect> {
+    let ball = ball_around(shown)?;
+    if 2.0 * ball.radius_m / projection.metres_per_point() >= RING_BELOW_POINTS {
+        return None;
+    }
+    let middle = geodetic_to_ecef(&on_ground(ball.middle)).into_array();
+    if projection.horizon(middle) <= 0.0 {
+        return None;
+    }
+    let rect = projection.rect();
+    let pos = projection
+        .to_screen(middle)
+        .filter(|&pos| rect.contains(pos))?;
+    let colour = painter.ctx().global_style().visuals.text_color();
+    painter.circle_stroke(pos, RING_RADIUS, egui::Stroke::new(LINE_WIDTH, colour));
+    let names: Vec<&str> = shown.iter().map(|s| s.name).collect();
+    let beside = pos + egui::vec2(RING_RADIUS + CITY_TEXT_GAP, 0.0);
+    let names = label(
+        painter,
+        beside,
+        egui::Align2::LEFT_CENTER,
+        names.join("\n"),
+        colour,
+    );
+    let around = egui::Rect::from_center_size(pos, egui::Vec2::splat(2.0 * RING_RADIUS));
+    Some(around.union(names))
+}
+
+/// How much of the world map shows at this width of the view, from 0 to 1.
+fn world_alpha(width_m: f64) -> f32 {
+    let part = (width_m - WORLD_GONE_WIDTH_M) / (WORLD_FULL_WIDTH_M - WORLD_GONE_WIDTH_M);
+    part.clamp(0.0, 1.0) as f32
+}
+
+/// The layers of the globe, from the space behind it to the metre grid.
+fn globe_shapes(projection: &Projection, palette: Palette, anchor: [f64; 2]) -> Vec<egui::Shape> {
+    let alpha = world_alpha(projection.width_m());
+    let mut shapes = Vec::new();
+    space(&mut shapes, projection, palette, alpha);
+    if alpha > 0.0
+        && let Ok(world) = world::built_in()
+    {
+        let fade = |colour: egui::Color32| colour.gamma_multiply(alpha);
+        let edge = edge_on_screen(projection);
+        glow(&mut shapes, edge.as_deref(), fade(palette.glow));
+        sea(
+            &mut shapes,
+            projection,
+            edge.as_deref(),
+            fade(palette.sea_middle),
+            fade(palette.sea_edge),
+        );
+        area(&mut shapes, projection, &world.land, fade(palette.land));
+        area(&mut shapes, projection, &world.lakes, fade(palette.lake));
+        rivers(&mut shapes, projection, world, fade(palette.river));
+        coasts(&mut shapes, projection, world, fade(palette.coast));
+    }
+    net(&mut shapes, projection, palette.net);
+    if alpha < 1.0 {
+        let colour = palette.grid.gamma_multiply(1.0 - alpha);
+        metre_grid(&mut shapes, projection, anchor, colour);
+    }
+    shapes
+}
+
+/// The space behind the globe, and near the ground the colour of the ground.
+fn space(shapes: &mut Vec<egui::Shape>, projection: &Projection, palette: Palette, alpha: f32) {
+    let rect = projection.rect();
+    shapes.push(egui::Shape::rect_filled(rect, 0.0, palette.space));
+    if alpha < 1.0 {
+        let ground = palette.ground_near.gamma_multiply(1.0 - alpha);
+        shapes.push(egui::Shape::rect_filled(rect, 0.0, ground));
+    }
+}
+
+/// The edge of the globe on the screen, or `None` when the globe fills the view.
+fn edge_on_screen(projection: &Projection) -> Option<Vec<egui::Pos2>> {
+    let rect = projection.rect();
+    let corners = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.left_bottom(),
+        rect.right_bottom(),
+    ];
+    if corners.iter().all(|&c| projection.ground_at(c).is_some()) {
+        return None;
+    }
+    let edge = projection.edge_of_globe(EDGE_POINTS);
+    Some(
+        edge.into_iter()
+            .filter_map(|p| projection.to_screen(p))
+            .collect(),
+    )
+}
+
+/// Adds the band between two rings of the same count of points.
+fn band(
+    mesh: &mut egui::Mesh,
+    inner: &[egui::Pos2],
+    outer: &[egui::Pos2],
+    colours: [egui::Color32; 2],
+) {
+    let first = mesh.vertices.len() as u32;
+    let count = inner.len() as u32;
+    for (&a, &b) in inner.iter().zip(outer) {
+        mesh.colored_vertex(a, colours[0]);
+        mesh.colored_vertex(b, colours[1]);
+    }
+    for i in 0..count {
+        let (a, b) = (first + 2 * i, first + 2 * ((i + 1) % count));
+        mesh.add_triangle(a, a + 1, b);
+        mesh.add_triangle(b, a + 1, b + 1);
+    }
+}
+
+/// The middle of a ring and the ring scaled around it.
+fn scaled(ring: &[egui::Pos2], factor: f32) -> (egui::Pos2, Vec<egui::Pos2>) {
+    let sum = ring
+        .iter()
+        .fold(egui::Vec2::ZERO, |sum, p| sum + p.to_vec2());
+    let middle = (sum / ring.len().max(1) as f32).to_pos2();
+    let ring = ring
+        .iter()
+        .map(|&p| middle + (p - middle) * factor)
+        .collect();
+    (middle, ring)
+}
+
+fn glow(shapes: &mut Vec<egui::Shape>, edge: Option<&[egui::Pos2]>, colour: egui::Color32) {
+    let Some(edge) = edge else {
+        return;
+    };
+    let (_, outer) = scaled(edge, GLOW_RADIUS);
+    let mut mesh = egui::Mesh::default();
+    band(
+        &mut mesh,
+        edge,
+        &outer,
+        [colour, egui::Color32::TRANSPARENT],
+    );
+    shapes.push(egui::Shape::mesh(mesh));
+}
+
+/// The sea: the disc of the globe, light in the middle and dark at its edge.
+fn sea(
+    shapes: &mut Vec<egui::Shape>,
+    projection: &Projection,
+    edge: Option<&[egui::Pos2]>,
+    middle_colour: egui::Color32,
+    edge_colour: egui::Color32,
+) {
+    let Some(edge) = edge else {
+        shapes.push(egui::Shape::rect_filled(
+            projection.rect(),
+            0.0,
+            middle_colour,
+        ));
+        return;
+    };
+    let (middle, inner) = scaled(edge, SEA_MIDDLE_RADIUS);
+    let mut mesh = egui::Mesh::default();
+    band(&mut mesh, &inner, edge, [middle_colour, edge_colour]);
+    let centre = mesh.vertices.len() as u32;
+    mesh.colored_vertex(middle, middle_colour);
+    let count = inner.len() as u32;
+    for i in 0..count {
+        // The inner ring is every second vertex of the band.
+        mesh.add_triangle(centre, 2 * i, 2 * ((i + 1) % count));
+    }
+    shapes.push(egui::Shape::mesh(mesh));
+}
+
+/// The triangles of the land or of the lakes as one mesh. A triangle with corners on
+/// both sides of the horizon is cut there.
+fn area(
+    shapes: &mut Vec<egui::Shape>,
+    projection: &Projection,
+    blocks: &[Block],
+    colour: egui::Color32,
+) {
+    let mut mesh = egui::Mesh::default();
+    for block in blocks {
+        if !projection.shows(block.ball.middle, block.ball.radius_m) {
+            continue;
+        }
+        let horizon: Vec<f64> = block
+            .places
+            .iter()
+            .map(|&p| projection.horizon(p))
+            .collect();
+        let mut vertex: Vec<Option<u32>> = vec![None; block.places.len()];
+        let add = |mesh: &mut egui::Mesh, p: [f64; 3]| {
+            projection.to_screen(p).map(|pos| {
+                mesh.colored_vertex(pos, colour);
+                mesh.vertices.len() as u32 - 1
+            })
+        };
+        for triangle in &block.triangles {
+            let corners = triangle.map(|i| i as usize);
+            let seen = corners.map(|i| horizon[i] > 0.0);
+            let mut ring = [0; 4];
+            let mut len = 0;
+            for k in 0..3 {
+                let (a, b) = (corners[k], corners[(k + 1) % 3]);
+                if seen[k] {
+                    vertex[a] = vertex[a].or_else(|| add(&mut mesh, block.places[a]));
+                    if let Some(index) = vertex[a] {
+                        ring[len] = index;
+                        len += 1;
+                    }
+                }
+                if seen[k] != seen[(k + 1) % 3] {
+                    let t = horizon[a] / (horizon[a] - horizon[b]);
+                    let (p, q) = (block.places[a], block.places[b]);
+                    let cut = std::array::from_fn(|n| p[n] + (q[n] - p[n]) * t);
+                    if let Some(index) = add(&mut mesh, cut) {
+                        ring[len] = index;
+                        len += 1;
+                    }
+                }
+            }
+            for k in 2..len {
+                mesh.add_triangle(ring[0], ring[k - 1], ring[k]);
+            }
+        }
+    }
+    shapes.push(egui::Shape::mesh(mesh));
+}
+
+/// The line through `places` on the ellipsoid: cut at the horizon, without points that
+/// lie too near to each other.
+fn line(
+    shapes: &mut Vec<egui::Shape>,
+    projection: &Projection,
+    places: impl Iterator<Item = [f64; 3]>,
+    stroke: egui::Stroke,
+) {
+    let mut run: Vec<egui::Pos2> = Vec::new();
+    // The last point that was left out, to end a run with it.
+    let mut skipped = None;
+    let mut before: Option<([f64; 3], f64)> = None;
+    let mut end = |run: &mut Vec<egui::Pos2>, last: Option<egui::Pos2>| {
+        run.extend(last);
+        if run.len() > 1 {
+            shapes.push(egui::Shape::line(std::mem::take(run), stroke));
+        }
+        run.clear();
+    };
+    for p in places {
+        let h = projection.horizon(p);
+        if let Some((q, g)) = before
+            && (g > 0.0) != (h > 0.0)
+        {
+            let t = g / (g - h);
+            let cut = std::array::from_fn(|i| q[i] + (p[i] - q[i]) * t);
+            let cut = projection.to_screen(cut);
+            if g > 0.0 {
+                skipped = None;
+                end(&mut run, cut);
+            } else {
+                run.extend(cut);
+            }
+        }
+        before = Some((p, h));
+        if h <= 0.0 {
+            continue;
+        }
+        let Some(pos) = projection.to_screen(p) else {
+            continue;
+        };
+        if run
+            .last()
+            .is_some_and(|last| last.distance(pos) < LINE_STEP_POINTS)
+        {
+            skipped = Some(pos);
+        } else {
+            run.push(pos);
+            skipped = None;
+        }
+    }
+    end(&mut run, skipped);
+}
+
+fn rivers(
+    shapes: &mut Vec<egui::Shape>,
+    projection: &Projection,
+    world: &World,
+    colour: egui::Color32,
+) {
+    if projection.width_m() >= RIVER_WIDTH_M {
+        return;
+    }
+    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    for Piece { places, ball } in &world.rivers {
+        if projection.shows(ball.middle, ball.radius_m) {
+            line(shapes, projection, places.iter().copied(), stroke);
+        }
+    }
+}
+
+fn coasts(
+    shapes: &mut Vec<egui::Shape>,
+    projection: &Projection,
+    world: &World,
+    colour: egui::Color32,
+) {
+    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    for block in world.land.iter().chain(&world.lakes) {
+        if !projection.shows(block.ball.middle, block.ball.radius_m) {
+            continue;
+        }
+        for Chain { indices, ball } in &block.coast {
+            if projection.shows(ball.middle, ball.radius_m) {
+                let places = indices.iter().map(|&i| block.places[i as usize]);
+                line(shapes, projection, places, stroke);
+            }
+        }
+    }
+}
+
+/// The net of degrees, from [`WORLD_FULL_WIDTH_M`] up.
+fn net(shapes: &mut Vec<egui::Shape>, projection: &Projection, colour: egui::Color32) {
+    let width = projection.width_m();
+    if width < WORLD_FULL_WIDTH_M {
+        return;
+    }
+    // The step of the lines, of their points, and the latitude where meridians end.
+    let (step, point, end) = if width >= NET_WIDE_WIDTH_M {
+        (10.0, 2.5, 80.0)
+    } else {
+        (1.0, 0.25, 89.0)
+    };
+    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    let ecef = |lat: f64, lon: f64| {
+        let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
+        geodetic_to_ecef(&place).into_array()
+    };
+    // One arc from `from` to `to` degrees of a line.
+    let mut arc = |place: &dyn Fn(f64) -> [f64; 3], from: f64, to: f64| {
+        let middle = place((from + to) / 2.0);
+        let radius = [from, to]
+            .map(|v| distance(middle, place(v)))
+            .into_iter()
+            .fold(0.0, f64::max);
+        if projection.shows(middle, radius) {
+            let count = ((to - from) / point).ceil() as u32;
+            let places = (0..=count).map(|i| place((from + f64::from(i) * point).min(to)));
+            line(shapes, projection, places, stroke);
+        }
+    };
+    let arcs = |from: f64, to: f64| {
+        let count = ((to - from) / NET_ARC_DEG).ceil() as u32;
+        (0..count).map(move |i| {
+            let start = from + f64::from(i) * NET_ARC_DEG;
+            (start, (start + NET_ARC_DEG).min(to))
+        })
+    };
+    let lines = (360.0 / step) as u32;
+    for i in 0..lines {
+        let lon = f64::from(i) * step - 180.0;
+        for (from, to) in arcs(-end, end) {
+            arc(&|lat| ecef(lat, lon), from, to);
+        }
+    }
+    let lines = (end / step) as i32;
+    for i in -lines..=lines {
+        let lat = f64::from(i) * step;
+        for (from, to) in arcs(-180.0, 180.0) {
+            arc(&|lon| ecef(lat, lon), from, to);
+        }
+    }
+}
+
+/// The distance between two ECEF places (m).
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d = [0, 1, 2].map(|i| a[i] - b[i]);
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+/// The numbers 1, 2 and 5 times a power of ten, from [`GRID_STEP_MIN_M`] up.
+fn round_steps() -> impl Iterator<Item = f64> {
+    (-3..=9).flat_map(|power| [1.0, 2.0, 5.0].map(|n| n * 10f64.powi(power)))
+}
+
+/// The step of the metre grid: the smallest round number of metres that is at least
+/// [`GRID_STEP_POINTS_MIN`] points wide.
+fn grid_step(metres_per_point: f64) -> f64 {
+    let least = (GRID_STEP_POINTS_MIN * metres_per_point).max(GRID_STEP_MIN_M);
+    round_steps().find(|&step| step >= least).unwrap_or(least)
+}
+
+/// The length of the scale bar: the longest round number of metres that fits in
+/// [`SCALE_BAR_POINTS_MAX`] points.
+fn scale_length(metres_per_point: f64) -> f64 {
+    let most = SCALE_BAR_POINTS_MAX * metres_per_point;
+    let fitting = round_steps().take_while(|&length| length <= most);
+    fitting.last().unwrap_or(GRID_STEP_MIN_M)
+}
+
+/// The anchor of the metre grid for a target at `lat`, `lon` (rad): `old` while the
+/// target is near it, else the target rounded.
+fn anchor_for(old: Option<[f64; 2]>, lat: f64, lon: f64) -> [f64; 2] {
+    let reach = ANCHOR_REACH_DEG.to_radians();
+    let near = |[a, b]: [f64; 2]| {
+        let across = (lon - b).sin().atan2((lon - b).cos());
+        (lat - a).abs() <= reach && across.abs() <= reach
+    };
+    let step = ANCHOR_STEP_DEG.to_radians();
+    old.filter(|&anchor| near(anchor))
+        .unwrap_or_else(|| [lat, lon].map(|v| (v / step).round() * step))
+}
+
+/// The ECEF place on the ground `east` and `north` metres from `anchor` in its plane.
+fn grid_point(anchor: &Geodetic, east: f64, north: f64) -> [f64; 3] {
+    let origin = geodetic_to_ecef(anchor).into_array();
+    let offset = enu_to_ecef(anchor, &EnuVector::from_raw([east, north, 0.0])).into_array();
+    let place = on_ground([0, 1, 2].map(|i| origin[i] + offset[i]));
+    geodetic_to_ecef(&place).into_array()
+}
+
+/// The grid in metres around the target.
+fn metre_grid(
+    shapes: &mut Vec<egui::Shape>,
+    projection: &Projection,
+    anchor: [f64; 2],
+    colour: egui::Color32,
+) {
+    let anchor = Geodetic::from_raw([anchor[0], anchor[1], 0.0]);
+    let origin = geodetic_to_ecef(&anchor).into_array();
+    let target = projection.target();
+    let d = EcefVector::from_raw([0, 1, 2].map(|i| target[i] - origin[i]));
+    let middle = ecef_to_enu(&anchor, &d);
+    let middle = [middle.east(), middle.north()];
+    let mpp = projection.metres_per_point();
+    let size = projection.rect().size();
+    let half = [f64::from(size.x), f64::from(size.y)].map(|v| v * mpp / 2.0);
+    let step = grid_step(mpp);
+    let parts = if projection.width_m() > GRID_CURVE_WIDTH_M {
+        GRID_PARTS
+    } else {
+        1
+    };
+    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    // First the lines of one east offset, then those of one north offset.
+    for axis in [0, 1] {
+        let other = 1 - axis;
+        let first = ((middle[axis] - half[axis]) / step).ceil() as i64;
+        let last = ((middle[axis] + half[axis]) / step).floor() as i64;
+        let (start, end) = (
+            middle[other] - half[other] - step,
+            middle[other] + half[other] + step,
+        );
+        for k in first..=last {
+            let places = (0..=parts).map(|i| {
+                let mut offset = [k as f64 * step; 2];
+                offset[other] = start + (end - start) * f64::from(i) / f64::from(parts);
+                grid_point(&anchor, offset[0], offset[1])
+            });
+            line(shapes, projection, places, stroke);
+        }
+    }
+}
+
+/// The highest scale rank of the city names at this width of the view, or `None` when no
+/// name is drawn.
+fn city_rank(width_m: f64) -> Option<u8> {
+    match width_m {
+        w if w >= CITY_WIDTH_M => None,
+        w if w > CITY_RANK_0_WIDTH_M => Some(0),
+        w if w > CITY_RANK_1_WIDTH_M => Some(1),
+        _ => Some(2),
+    }
+}
+
+/// The city names: the lowest rank first, then in the order of the file. A name is drawn
+/// whole or not at all: the box of its dot and name lies inside the view, the right
+/// middle of the box lies on the globe, and the box touches no box drawn before. The box
+/// of the ring of the tracks counts as drawn before.
+fn cities(
+    painter: &egui::Painter,
+    projection: &Projection,
+    ring: Option<egui::Rect>,
+    colour: egui::Color32,
+) {
+    let alpha = world_alpha(projection.width_m());
+    let (Some(rank_max), Ok(world)) = (city_rank(projection.width_m()), world::built_in()) else {
+        return;
+    };
+    if alpha <= 0.0 {
+        return;
+    }
+    let colour = colour.gamma_multiply(alpha);
+    let rect = projection.rect();
+    let mut boxes: Vec<egui::Rect> = ring.into_iter().collect();
+    for rank in 0..=rank_max {
+        for city in world.cities.iter().filter(|city| city.rank == rank) {
+            if projection.horizon(city.place) <= 0.0 {
+                continue;
+            }
+            let Some(pos) = projection.to_screen(city.place) else {
+                continue;
+            };
+            let font = egui::FontId::proportional(TEXT_SIZE);
+            let name = painter.layout_no_wrap(city.name.clone(), font, colour);
+            let at = pos + egui::vec2(CITY_TEXT_GAP, -name.size().y / 2.0);
+            let dot = egui::Rect::from_center_size(pos, egui::Vec2::splat(2.0 * CITY_DOT_RADIUS));
+            let area = egui::Rect::from_min_size(at, name.size()).union(dot);
+            if !rect.contains_rect(area)
+                || projection.ground_at(area.right_center()).is_none()
+                || boxes.iter().any(|other| other.intersects(area))
+            {
+                continue;
+            }
+            boxes.push(area);
+            painter.circle_filled(pos, CITY_DOT_RADIUS, colour);
+            painter.galley(at, name, colour);
+        }
+    }
+}
+
+/// The text of a round distance: that of [`distance_text`] without zeros after the
+/// decimal point.
+fn round_text(m: f64) -> String {
+    let text = distance_text(m);
+    match text.split_once(' ') {
+        Some((number, unit)) if number.contains('.') => {
+            let number = number.trim_end_matches('0').trim_end_matches('.');
+            format!("{number} {unit}")
+        }
+        _ => text,
+    }
+}
+
+/// Draws `text` with its `anchor` point at `pos`.
+fn label(
+    painter: &egui::Painter,
+    pos: egui::Pos2,
+    anchor: egui::Align2,
+    text: impl ToString,
+    colour: egui::Color32,
+) -> egui::Rect {
+    let font = egui::FontId::proportional(TEXT_SIZE);
+    painter.text(pos, anchor, text, font, colour)
+}
+
+/// The scale bar at the bottom left, true in the middle of the view. While the grid is
+/// drawn, its step stands beside the bar.
+fn scale_bar(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
+    let mpp = projection.metres_per_point();
+    let length = scale_length(mpp);
+    let rect = projection.rect();
+    let start = rect.left_bottom() + egui::vec2(MARGIN, -MARGIN);
+    let end = start + egui::vec2((length / mpp) as f32, 0.0);
+    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    painter.line_segment([start, end], stroke);
+    for x in [start, end] {
+        painter.line_segment([x, x - egui::vec2(0.0, SCALE_MARK)], stroke);
+    }
+    let above = start - egui::vec2(0.0, SCALE_MARK);
+    label(
+        painter,
+        above,
+        egui::Align2::LEFT_BOTTOM,
+        round_text(length),
+        colour,
+    );
+    let alpha = world_alpha(projection.width_m());
+    if alpha < 1.0 {
+        let mut note = format!("Grid {}.", round_text(grid_step(mpp)));
+        if alpha <= 0.0 {
+            note.push_str(" The built-in map has no detail here.");
+        }
+        let beside = end + egui::vec2(MARGIN, 0.0);
+        label(painter, beside, egui::Align2::LEFT_BOTTOM, note, colour);
+    }
+}
+
+/// The metres of one degree on the equator of WGS 84.
+const METRES_PER_DEGREE: f64 = 111_320.0;
+
+/// The most decimals of the place under the pointer.
+const PLACE_DECIMALS_MAX: f64 = 9.0;
+
+/// So many decimals that the last one is at most one point of the screen.
+fn place_decimals(metres_per_point: f64) -> usize {
+    let decimals = (METRES_PER_DEGREE / metres_per_point).log10().ceil();
+    decimals.clamp(0.0, PLACE_DECIMALS_MAX) as usize
+}
+
+/// The place under the pointer, at the bottom right one line above the source of the map.
+/// Beside the globe there is none.
+fn pointer_place(
+    painter: &egui::Painter,
+    response: &egui::Response,
+    projection: &Projection,
+    colour: egui::Color32,
+) {
+    let Some(place) = response
+        .hover_pos()
+        .and_then(|pos| projection.ground_at(pos))
+    else {
+        return;
+    };
+    let text = place_text(
+        place.latitude_rad().to_degrees(),
+        place.longitude_rad().to_degrees(),
+        place_decimals(projection.metres_per_point()),
+    );
+    // Two points more than the text of a line keep the two boxes apart.
+    let line = TEXT_SIZE * 1.25 + 2.0;
+    let corner = projection.rect().right_bottom() - egui::vec2(MARGIN, MARGIN + line);
+    label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, colour);
+}
+
+/// The source of the map at the bottom right, and the message of a map that can not be
+/// read.
+fn texts(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
+    let rect = projection.rect();
+    if world::built_in().is_err() {
+        let top = rect.center_top() + egui::vec2(0.0, MARGIN);
+        let text = "The built-in map cannot be read.";
+        label(painter, top, egui::Align2::CENTER_TOP, text, colour);
+    } else if world_alpha(projection.width_m()) > 0.0 {
+        let corner = rect.right_bottom() - egui::vec2(MARGIN, MARGIN);
+        let text = "Made with Natural Earth";
+        label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, colour);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rtklib2_core::coord::EcefPosition;
+
+    use super::*;
+    use crate::layers::LayerList;
+    use crate::map::world::Ball;
+    use crate::track::{SolutionKind, TrackPoint, TrackStore};
+
+    // The 1, 2 and 5 steps that are at least 60 points wide, worked out by hand.
+    #[test]
+    fn the_grid_step_is_the_next_round_number() {
+        for (metres_per_point, step) in [
+            (0.000_01, 0.001),
+            (0.000_5, 0.05),
+            (0.02, 2.0),
+            (0.2, 20.0),
+            (8.4, 1_000.0),
+            (105.0, 10_000.0),
+        ] {
+            let got = grid_step(metres_per_point);
+            assert!(
+                (got / step - 1.0).abs() < 1e-12,
+                "{metres_per_point}: {got}"
+            );
+        }
+        for (metres_per_point, length) in [(0.000_5, 0.05), (1.0, 100.0), (130.0, 20_000.0)] {
+            let got = scale_length(metres_per_point);
+            assert!(
+                (got / length - 1.0).abs() < 1e-12,
+                "{metres_per_point}: {got}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_round_distance_has_no_zeros_after_its_point() {
+        for (m, text) in [
+            (0.001, "1 mm"),
+            (0.05, "50 mm"),
+            (0.1, "0.1 m"),
+            (1.0, "1 m"),
+            (10.0, "10 m"),
+            (500.0, "500 m"),
+            (1_000.0, "1 km"),
+            (20_000.0, "20 km"),
+            (100_000.0, "100 km"),
+            (5_000_000.0, "5000 km"),
+        ] {
+            assert_eq!(round_text(m), text, "{m}");
+        }
+    }
+
+    #[test]
+    fn the_anchor_stays_until_the_target_is_far_from_it() {
+        let degrees = |lat: f64, lon: f64| (lat.to_radians(), lon.to_radians());
+        let (lat, lon) = degrees(10.02, -179.99);
+        let first = anchor_for(None, lat, lon);
+        let expected = [10f64.to_radians(), -180f64.to_radians()];
+        assert!((first[0] - expected[0]).abs() < 1e-12 && (first[1] - expected[1]).abs() < 1e-12);
+        for (lat, lon) in [degrees(10.07, -180.0), degrees(10.0, 179.93)] {
+            assert_eq!(anchor_for(Some(first), lat, lon), first);
+        }
+        let (lat, lon) = degrees(10.08, -180.0);
+        assert_ne!(anchor_for(Some(first), lat, lon), first);
+    }
+
+    // A point of the plane of the anchor lies above the ground by about 9.5 m at 11 km.
+    #[test]
+    fn a_grid_point_lies_on_the_ground() {
+        let anchor = Geodetic::from_raw([0.9, 0.2, 0.0]);
+        let point = grid_point(&anchor, 11_000.0, 0.0);
+        let height = rtklib2_core::coord::ecef_to_geodetic(&EcefPosition::from_raw(point));
+        assert!(height.height_m().abs() < 0.001, "{}", height.height_m());
+    }
+
+    #[test]
+    fn the_world_map_fades_between_a_hundred_and_thirty_kilometres() {
+        for (width, alpha) in [
+            (2_000_000.0, 1.0),
+            (100_000.0, 1.0),
+            (65_000.0, 0.5),
+            (30_000.0, 0.0),
+            (20.0, 0.0),
+        ] {
+            assert!((world_alpha(width) - alpha).abs() < 1e-6, "{width}");
+        }
+    }
+
+    /// The ECEF place on the ground at `lat`, `lon` (deg).
+    fn ground(lat: f64, lon: f64) -> [f64; 3] {
+        let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
+        geodetic_to_ecef(&place).into_array()
+    }
+
+    // From 17,000 km over 0 N 0 E the edge of the globe lies 282.55 points from the
+    // middle of this view, at 73.97 degrees of longitude. The ball of the made-up block
+    // reaches over the edge, so the cut at the horizon has to do the work.
+    #[test]
+    fn areas_and_lines_of_the_far_side_are_cut_at_the_horizon() {
+        let camera = Camera {
+            lat: 0.0,
+            lon: 0.0,
+            width_m: 17_000_000.0,
+        };
+        let size = egui::vec2(1000.0, 620.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let projection = Projection::new(camera, rect);
+        let right = |pos: egui::Pos2| pos.x - rect.center().x;
+        let corners = |places: [(f64, f64); 3]| {
+            let block = Block {
+                places: places.map(|(lon, lat)| ground(lat, lon)).to_vec(),
+                triangles: vec![[0, 1, 2]],
+                coast: Vec::new(),
+                ball: Ball {
+                    middle: ground(0.0, 75.0),
+                    radius_m: 2_000_000.0,
+                },
+            };
+            let mut shapes = Vec::new();
+            area(&mut shapes, &projection, &[block], egui::Color32::WHITE);
+            let [egui::Shape::Mesh(mesh)] = shapes.as_slice() else {
+                panic!("one mesh: {shapes:?}");
+            };
+            mesh.vertices
+                .iter()
+                .map(|v| right(v.pos))
+                .collect::<Vec<_>>()
+        };
+        let hidden = corners([(80.0, 0.0), (84.0, -1.0), (84.0, 1.0)]);
+        assert!(hidden.is_empty(), "{hidden:?}");
+        // Uncut, a corner at 90 degrees would lie 271.6 points right of the middle.
+        let cut = corners([(70.0, 0.0), (90.0, -1.0), (90.0, 1.0)]);
+        assert_eq!(cut.len(), 3, "{cut:?}");
+        assert!(cut.iter().all(|x| (279.0..283.0).contains(x)), "{cut:?}");
+
+        let equator = |from: u8, to: u8| {
+            let places = (from..=to).map(|lon| ground(0.0, f64::from(lon)));
+            let mut shapes = Vec::new();
+            let stroke = egui::Stroke::new(LINE_WIDTH, egui::Color32::WHITE);
+            line(&mut shapes, &projection, places, stroke);
+            shapes
+        };
+        assert!(equator(80, 90).is_empty());
+        let shapes = equator(60, 90);
+        let [egui::Shape::Path(path)] = shapes.as_slice() else {
+            panic!("one line: {shapes:?}");
+        };
+        let end = right(*path.points.last().expect("a point"));
+        assert!((end - 282.55).abs() < 0.2, "{end}");
+    }
+
+    /// The camera that **Go to tracks** gives for receiver points at these places
+    /// (latitude and longitude in degrees) in a view of 1000 x 620 points.
+    fn camera_for(places: &[(f64, f64)]) -> Camera {
+        let mut store = TrackStore::default();
+        for &(lat, lon) in places {
+            let point = TrackPoint::new(None, ground(lat, lon), SolutionKind::Single);
+            store.push(TrackOrigin::Receiver, point, Instant::now());
+        }
+        let shown = LayerList::default().shown(&store, true);
+        let size = egui::vec2(1000.0, 620.0);
+        let start = Camera {
+            lat: 0.4,
+            lon: 0.5,
+            width_m: 100.0,
+        };
+        camera_on(start, &shown, size).expect("a track")
+    }
+
+    // Two points 100 m apart along the equator, where a degree of longitude is
+    // 111,319.49 m: 100 m / 0.7 of the shorter side, 1000 / 620 across.
+    #[test]
+    fn the_view_goes_to_the_middle_of_the_tracks() {
+        let degrees = 100.0 / 111_319.49;
+        let two = camera_for(&[(0.0, 10.0), (0.0, 10.0 + degrees)]);
+        assert!((two.width_m - 230.4).abs() < 0.1, "{two:?}");
+        assert!((two.lon.to_degrees() - (10.0 + degrees / 2.0)).abs() < 1e-7);
+        assert!(two.lat.abs() < 1e-7);
+        assert_eq!(camera_for(&[(-10.0, -20.0)]).width_m, 20.0);
+        let across = camera_for(&[(0.0, 179.999), (0.0, -179.999)]);
+        assert!(
+            (across.lon.to_degrees().abs() - 180.0).abs() < 1e-7,
+            "{across:?}"
+        );
+        let both_sides = camera_for(&[(0.0, 0.0), (0.0, 180.0)]);
+        assert_eq!((both_sides.lat, both_sides.lon), (0.4, 0.5));
+        assert!(both_sides.width_m > 10_000_000.0, "{both_sides:?}");
+    }
+
+    // 1,000 points stand for the width of the view; 0.5 m give 8.35 decimals, taken up.
+    #[test]
+    fn the_place_has_a_decimal_for_each_point_of_the_screen() {
+        for (width_m, decimals) in [(0.5, 9), (20.0, 7), (20_000_000.0, 1), (1e-9, 9)] {
+            assert_eq!(place_decimals(width_m / 1000.0), decimals, "{width_m}");
+        }
+    }
+}

@@ -3,7 +3,10 @@
 //! log or file name.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::ubx::nav::{CarrierSolution, FixType, NavPvt};
@@ -54,15 +57,86 @@ impl SolutionKind {
     ];
 }
 
+/// The number that the next track gets. It counts for the whole program, so that no two
+/// tracks of one run ever have the same number.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
 /// One position of a track.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TrackPoint {
+    time: Option<Time>,
+    ecef: [f64; 3],
+    ground: [f64; 3],
+    kind: SolutionKind,
+}
+
+impl TrackPoint {
+    /// The point at `ecef` (m) with its time and the kind of its solution.
+    pub(crate) fn new(time: Option<Time>, ecef: [f64; 3], kind: SolutionKind) -> TrackPoint {
+        let place = ecef_to_geodetic(&EcefPosition::from_raw(ecef));
+        let flat = Geodetic::from_raw([place.latitude_rad(), place.longitude_rad(), 0.0]);
+        TrackPoint {
+            time,
+            ecef,
+            ground: geodetic_to_ecef(&flat).into_array(),
+            kind,
+        }
+    }
+
     /// Time in GPST; `None` when the source gave no valid date.
-    pub(crate) time: Option<Time>,
+    pub(crate) fn time(&self) -> Option<Time> {
+        self.time
+    }
+
     /// Position in ECEF (m).
-    pub(crate) ecef: [f64; 3],
-    /// Kind of the solution.
-    pub(crate) kind: SolutionKind,
+    pub(crate) fn ecef(&self) -> [f64; 3] {
+        self.ecef
+    }
+
+    /// The point of the ellipsoid at the latitude and longitude of the position (ECEF,
+    /// m). The map draws this one: a point at the height of an antenna would lie above
+    /// the eye of a near view.
+    pub(crate) fn ground(&self) -> [f64; 3] {
+        self.ground
+    }
+}
+
+/// The points of one block, and the box of their ground points.
+#[derive(Debug)]
+pub(crate) struct Block {
+    points: Vec<TrackPoint>,
+    low: [f64; 3],
+    high: [f64; 3],
+}
+
+impl Block {
+    fn new(point: TrackPoint) -> Block {
+        let mut points = Vec::with_capacity(BLOCK_POINTS);
+        points.push(point);
+        Block {
+            points,
+            low: point.ground,
+            high: point.ground,
+        }
+    }
+
+    fn push(&mut self, point: TrackPoint) {
+        for (i, v) in point.ground.into_iter().enumerate() {
+            self.low[i] = self.low[i].min(v);
+            self.high[i] = self.high[i].max(v);
+        }
+        self.points.push(point);
+    }
+
+    /// The points, oldest first; never empty.
+    pub(crate) fn points(&self) -> &[TrackPoint] {
+        &self.points
+    }
+
+    /// The smallest and the largest ECEF coordinates of the ground points (m).
+    pub(crate) fn corners(&self) -> [[f64; 3]; 2] {
+        [self.low, self.high]
+    }
 }
 
 /// The kind of a NAV-PVT solution.
@@ -105,11 +179,7 @@ fn receiver_time(pvt: &NavPvt) -> Option<Time> {
 /// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
 /// same epoch as `pvt`.
 pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
-    TrackPoint {
-        time: receiver_time(pvt),
-        ecef: position.ecef(),
-        kind: receiver_kind(pvt),
-    }
+    TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt))
 }
 
 /// The points of the solutions of an update, up to the first stop of the calculation.
@@ -122,10 +192,10 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
             SessionEvent::Epoch {
                 result: Ok(solution),
                 ..
-            } => Some(TrackPoint {
-                time: Some(solution.time),
-                ecef: solution.position.into_array(),
-                kind: match solution.status {
+            } => Some(TrackPoint::new(
+                Some(solution.time),
+                solution.position.into_array(),
+                match solution.status {
                     SolutionStatus::Fix => SolutionKind::Fix,
                     SolutionStatus::Float => SolutionKind::Float,
                     SolutionStatus::Single => SolutionKind::Single,
@@ -135,55 +205,56 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
                     // `SolutionStatus` is `#[non_exhaustive]`.
                     _ => SolutionKind::Other,
                 },
-            }),
+            )),
             _ => None,
         })
 }
 
 /// The points of one origin, oldest first.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Track {
     origin: TrackOrigin,
-    blocks: VecDeque<Vec<TrackPoint>>,
+    id: u64,
+    blocks: VecDeque<Block>,
     len: usize,
     /// Points of each kind, in the order of [`SolutionKind::ALL`].
     kinds: [usize; SolutionKind::ALL.len()],
     revision: u64,
     dropped: u64,
+    newest_at: Instant,
 }
 
 impl Track {
-    fn new(origin: TrackOrigin) -> Track {
+    fn new(origin: TrackOrigin, at: Instant) -> Track {
         Track {
             origin,
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             blocks: VecDeque::new(),
             len: 0,
             kinds: [0; SolutionKind::ALL.len()],
             revision: 0,
             dropped: 0,
+            newest_at: at,
         }
     }
 
     /// Adds a point. When the track then holds more than [`LIVE_POINTS_MAX`] points, the
     /// oldest whole block leaves.
-    fn push(&mut self, point: TrackPoint) {
+    fn push(&mut self, point: TrackPoint, at: Instant) {
         match self.blocks.back_mut() {
-            Some(block) if block.len() < BLOCK_POINTS => block.push(point),
-            _ => {
-                let mut block = Vec::with_capacity(BLOCK_POINTS);
-                block.push(point);
-                self.blocks.push_back(block);
-            }
+            Some(block) if block.points.len() < BLOCK_POINTS => block.push(point),
+            _ => self.blocks.push_back(Block::new(point)),
         }
+        self.newest_at = at;
         self.len += 1;
         self.kinds[point.kind as usize] += 1;
         self.revision += 1;
         if self.len > LIVE_POINTS_MAX
             && let Some(old) = self.blocks.pop_front()
         {
-            self.len -= old.len();
-            self.dropped += old.len() as u64;
-            for point in old {
+            self.len -= old.points.len();
+            self.dropped += old.points.len() as u64;
+            for point in old.points {
                 self.kinds[point.kind as usize] -= 1;
             }
         }
@@ -194,6 +265,12 @@ impl Track {
         self.origin
     }
 
+    /// The number of this track. It stays while points are added and old points leave;
+    /// a new track gets another one. It is for the program only.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
     /// The number of points that the track holds.
     pub(crate) fn len(&self) -> usize {
         self.len
@@ -201,7 +278,17 @@ impl Track {
 
     /// The points, oldest first.
     pub(crate) fn points(&self) -> impl DoubleEndedIterator<Item = &TrackPoint> {
-        self.blocks.iter().flatten()
+        self.blocks.iter().flat_map(|block| &block.points)
+    }
+
+    /// The blocks, oldest first. Every block but the newest is full.
+    pub(crate) fn blocks(&self) -> impl ExactSizeIterator<Item = &Block> {
+        self.blocks.iter()
+    }
+
+    /// When the newest point arrived.
+    pub(crate) fn newest_at(&self) -> Instant {
+        self.newest_at
     }
 
     /// The number of points of `kind`.
@@ -210,6 +297,7 @@ impl Track {
     }
 
     /// Grows by 1 with each point, so that a reader knows that the track changed.
+    /// Compare it only between two looks at a track with the same [`Self::id`].
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -221,23 +309,24 @@ impl Track {
 }
 
 /// The tracks of one connection.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TrackStore {
     /// In the order of [`TrackOrigin`]; no track is empty.
     tracks: Vec<Track>,
 }
 
 impl TrackStore {
-    /// Adds a point to the track of `origin`, which starts with its first point.
-    pub(crate) fn push(&mut self, origin: TrackOrigin, point: TrackPoint) {
+    /// Adds a point that arrived at `at` to the track of `origin`, which starts with its
+    /// first point.
+    pub(crate) fn push(&mut self, origin: TrackOrigin, point: TrackPoint, at: Instant) {
         let index = match self.tracks.binary_search_by_key(&origin, Track::origin) {
             Ok(index) => index,
             Err(index) => {
-                self.tracks.insert(index, Track::new(origin));
+                self.tracks.insert(index, Track::new(origin, at));
                 index
             }
         };
-        self.tracks[index].push(point);
+        self.tracks[index].push(point, at);
     }
 
     /// Removes the track of `origin`.
@@ -258,15 +347,10 @@ pub(crate) mod tests {
     use rtklib2_core::Error;
     use rtklib2_core::ephemeris::LiveNavigationError;
     use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
-    use std::time::Instant;
 
     /// A made-up point without a time.
     pub(crate) fn point(x: f64, kind: SolutionKind) -> TrackPoint {
-        TrackPoint {
-            time: None,
-            ecef: [x, 0.0, 0.0],
-            kind,
-        }
+        TrackPoint::new(None, [x, 0.0, 0.0], kind)
     }
 
     // 1,000,001 points: the 256 oldest leave, so 999,745 stay and point 256 (from 0) is
@@ -274,15 +358,26 @@ pub(crate) mod tests {
     #[test]
     fn a_full_track_drops_its_oldest_block() {
         let mut store = TrackStore::default();
-        for i in 0..1_000_001u32 {
+        store.push(
+            TrackOrigin::Receiver,
+            point(0.0, SolutionKind::Fix),
+            Instant::now(),
+        );
+        let first_id = store.tracks()[0].id();
+        for i in 1..1_000_001u32 {
             let kind = if i < 300 {
                 SolutionKind::Fix
             } else {
                 SolutionKind::Single
             };
-            store.push(TrackOrigin::Receiver, point(f64::from(i), kind));
+            store.push(
+                TrackOrigin::Receiver,
+                point(f64::from(i), kind),
+                Instant::now(),
+            );
         }
         let track = &store.tracks()[0];
+        assert_eq!(track.id(), first_id);
         assert_eq!(track.len(), 999_745);
         assert_eq!(track.dropped(), 256);
         assert_eq!(track.revision(), 1_000_001);
@@ -296,9 +391,21 @@ pub(crate) mod tests {
     #[test]
     fn the_receiver_track_comes_first_and_each_track_clears_alone() {
         let mut store = TrackStore::default();
-        store.push(TrackOrigin::Rtklib2, point(1.0, SolutionKind::Single));
-        store.push(TrackOrigin::Receiver, point(2.0, SolutionKind::Fix));
-        store.push(TrackOrigin::Rtklib2, point(3.0, SolutionKind::Float));
+        store.push(
+            TrackOrigin::Rtklib2,
+            point(1.0, SolutionKind::Single),
+            Instant::now(),
+        );
+        store.push(
+            TrackOrigin::Receiver,
+            point(2.0, SolutionKind::Fix),
+            Instant::now(),
+        );
+        store.push(
+            TrackOrigin::Rtklib2,
+            point(3.0, SolutionKind::Float),
+            Instant::now(),
+        );
         let of = |store: &TrackStore| -> Vec<(TrackOrigin, usize, u64)> {
             store
                 .tracks()
@@ -392,6 +499,19 @@ pub(crate) mod tests {
         let mut no_time = timed(0, 3, (1, 0, 0), 0.0);
         no_time.utc_time = None;
         assert_eq!(receiver_time(&no_time), None);
+    }
+
+    // The height of the point goes, latitude and longitude stay.
+    #[test]
+    fn the_ground_point_lies_on_the_ellipsoid_below_the_position() {
+        let place = [-10f64.to_radians(), -20f64.to_radians(), 200.0];
+        let ecef = geodetic_to_ecef(&Geodetic::from_raw(place)).into_array();
+        let point = TrackPoint::new(None, ecef, SolutionKind::Single);
+        assert_eq!(point.ecef(), ecef);
+        let ground = ecef_to_geodetic(&EcefPosition::from_raw(point.ground()));
+        assert!(ground.height_m().abs() < 0.001, "{ground:?}");
+        assert!((ground.latitude_rad() - place[0]).abs() < 1e-10);
+        assert!((ground.longitude_rad() - place[1]).abs() < 1e-10);
     }
 
     // Each status of the library, a failed epoch and a solution after the stop.

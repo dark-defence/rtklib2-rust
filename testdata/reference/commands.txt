@@ -10182,3 +10182,27 @@ first. The lines end with LF.
 
 Test: crates/rtklib2-formats/tests/lambda_reference.rs. Both candidates are equal to N(1) and
 N(2) after rounding; both squared norms are within half a print step of the line resamb.
+
+41. Run of the single point solution with the weight of the desktop program
+
+Run spp_live_weight_str1
+  Date of the run: 2026-12-23. Platform, program, working folder, inputs, <bin>, <out>
+  and line ends: as for spp_snr_str1 of section 37. The option file holds the signal
+  strength weight that the view "rtklib2" of the desktop program uses when its box is on.
+  stats-snrmax is the default value; it is written so that the file names both values.
+
+  Option file (LF):
+    printf 'out-timeform       =tow\nstats-snrmax       =52\nstats-errsnr       =0.01\n' > testdata/reference/spp_live_weight.conf
+
+  testdata/reference/spp_live_weight.conf: 72 bytes, SHA-256
+  e05f5211a27bb7a6a5919314799684ca66bc47815e473cb1be9ba6b266f75836.
+
+  Command, with <obs> and <nav> as in section 37:
+    <bin>/rnx2rtkp -k testdata/reference/spp_live_weight.conf -p 0 -sys G,R,E,J,C -o <out>/spp_live_weight_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_live_weight_str1.pos, 16608 bytes, SHA-256
+              e7bff21a34f6a98a871d1846f94d3500eb032a300b00ae3cc4d2c1e2b33b9c15.
+              It has one solution line for each of the 120 epochs, all with Q 5. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  The weight is the term of section 37.

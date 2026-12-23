@@ -12,6 +12,7 @@ pub(crate) mod dashboard;
 pub(crate) mod device;
 pub(crate) mod fix;
 pub(crate) mod left;
+pub(crate) mod map;
 pub(crate) mod messages;
 pub(crate) mod rtklib2;
 pub(crate) mod signals;
@@ -73,6 +74,11 @@ const DISTANCE_ROWS: [DistanceRow; 5] = [
         below_m: f64::INFINITY,
     },
 ];
+
+/// A place: latitude and longitude in degrees with `decimals` decimals.
+pub(crate) fn place_text(lat_deg: f64, lon_deg: f64, decimals: usize) -> String {
+    format!("lat {lat_deg:.decimals$} deg, lon {lon_deg:.decimals$} deg")
+}
 
 /// The text of a distance of `m` metres, for example `8 mm`, `1.31 m` or `12.3 km`. A
 /// value that rounds up to the limit of its row shows in the next row.

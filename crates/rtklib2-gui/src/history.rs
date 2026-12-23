@@ -1,5 +1,6 @@
 //! The history of the live data: the samples that the dashboard plots, kept for a time
-//! window. It has no drawing code, so tests drive it with fixed times.
+//! window. It has no drawing code, so tests drive it with fixed times. The differences
+//! of the live solution belong to one run: a new run removes them.
 
 use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 use std::collections::VecDeque;
@@ -204,6 +205,12 @@ impl History {
     /// Adds a difference sample that arrived at `at`.
     pub(crate) fn push_difference(&mut self, at: Instant, difference: Difference) {
         self.differences.push(at, difference);
+    }
+
+    /// Removes the difference samples: they belong to one run of the live solution. The
+    /// series of the receiver stay.
+    pub(crate) fn clear_differences(&mut self) {
+        self.differences = Series::default();
     }
 
     /// The difference samples inside the window at `view_time`.

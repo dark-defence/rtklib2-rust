@@ -8,7 +8,10 @@ mod config_model;
 mod history;
 mod layers;
 mod live_spp;
+mod map;
 mod message;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view asks for map pictures"))]
+mod net;
 mod panels;
 mod recorder;
 mod session;
