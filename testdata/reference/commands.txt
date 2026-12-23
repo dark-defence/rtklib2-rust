@@ -9736,9 +9736,9 @@ stored (6 MB).
 (c) Result of each run
 
 lines: solution lines. Q 1, Q 2: lines with a fixed and with a float solution; no line has
-another Q. changed: lines that differ from the float run of the start file; for gps_ar_start
-and gps_ar_gap also the mode differs. moved: the largest change of north, east or height (m,
-radii of curvature of WGS 84) in these lines.
+another Q. changed: lines that differ from the float run of the start file (the stored .pos
+file, line of the same time); for gps_ar_start and gps_ar_gap also the mode differs. moved: the
+largest change of north, east or height (m, radii of curvature of WGS 84) in these lines.
 
   run             lines   Q 1   Q 2  changed   moved
   gps_ar_cont       115   111     4      111   0.164
@@ -9913,15 +9913,16 @@ has no line of its own: it is a second line ddidx with glo=0 in the same epoch. 
 
 The last attempt of an epoch gives its solution line: Q is 1 when the attempt is a line
 "validation ok", else 2, and the ratio of the .pos file is the ratio of that attempt with one
-decimal, at most 999.9 (0.0 after "Skip AR" and after "not enough valid double-differences"). This holds in all
-1426 solution lines of the 13 runs.
+decimal, at most 999.9 (0.0 after "Skip AR" and after "not enough valid double-differences").
+This holds in all 1426 solution lines of the 13 runs.
 
 (f) Status files
 
-The formats are the ones of section 15. In a line $SAT the field fix is 0 (no attempt with this
-satellite and frequency), 1 (float), 2 (fixed) or 3 (held), and the field lock can be negative:
-the satellite stays out of the attempts until the count is 0. Lines $SAT with fix 0, 1, 2, 3 and
-with a negative lock:
+The formats are the ones of section 15. In a line $SAT the field fix is set by each attempt and
+kept until the next one: 0 (no attempt yet, or the last one did not look at this satellite and
+frequency, for example because it was not valid), 1 (looked at, not used), 2 (used) or 3 (used
+and taken by the hold step). The field lock can be negative: the satellite stays out of the
+attempts until the count is 0. Lines $SAT with fix 0, 1, 2, 3 and with a negative lock:
 
   gps_ar_cont       56     0  1394     0     0
   gps_ar_hold       56     0   266  1128     0

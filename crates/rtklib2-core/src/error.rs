@@ -24,7 +24,8 @@ pub enum Error {
     /// matrix of a measurement update of [`rtk`](crate::rtk), or the transformation of
     /// [`lambda`](crate::lambda).
     SingularMatrix,
-    /// The iteration did not converge within the limit.
+    /// An iteration or a search did not end within its limit, or a search found fewer
+    /// results than asked.
     NotConverged,
     /// The solution has a bad satellite geometry: the GDOP is not above 0 or is
     /// above the limit. `gdop` is `None` when the GDOP cannot be computed.
@@ -66,7 +67,7 @@ pub enum Error {
     /// call (known difference D20 of `rtklib2_core::rtk`).
     NotFinite,
     /// The size of an input is not valid: no value, no result asked for, or a matrix that
-    /// does not have the size that the vector needs.
+    /// is not square or does not fit the vector.
     InvalidSize,
     /// A matrix that must be positive definite, such as a covariance, is not.
     NotPositiveDefinite,
