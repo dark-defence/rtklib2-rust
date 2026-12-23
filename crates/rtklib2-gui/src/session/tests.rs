@@ -1834,7 +1834,7 @@ fn spp_on_writes_nothing_to_the_port() {
 #[test]
 fn the_spp_feed_gives_the_events_of_the_library() {
     let bytes = spp_stream();
-    let mut oracle = UbxSppSession::new(spp_options());
+    let mut oracle = UbxSppSession::new(spp_options(false));
     let mut expected = Vec::new();
     oracle.push_bytes(&bytes, &mut expected);
     let mut want_stats = oracle.stats();

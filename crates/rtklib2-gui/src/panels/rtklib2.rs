@@ -300,7 +300,7 @@ fn rows_of(newest: &Newest, spp: &SppModel) -> Vec<(&'static str, String)> {
 /// The texts of the view. `switch_on` is the check box; `connected` tells whether a port
 /// is open.
 pub(crate) fn spp_view(spp: &SppModel, switch_on: bool, connected: bool, now: Instant) -> SppView {
-    let options = spp_options();
+    let options = spp_options(false);
     let mut view = SppView {
         options: options_text(&options),
         ephemerides: None,

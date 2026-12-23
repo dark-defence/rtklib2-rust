@@ -8,7 +8,7 @@
 //!
 //! The file holds:
 //!
-//! - [`SppRun`], [`spp_options`] and [`spp_outputs_request`];
+//! - [`SppRun`], [`spp_options`], [`WEIGHT_SNR_ERROR`] and [`spp_outputs_request`];
 //! - [`SppFeed`], [`SppUpdate`] and [`StoreSummary`]: the part of the I/O thread;
 //! - [`SppSwitch`] and [`SwitchStep`]: the check box of the view and what it causes;
 //! - [`SppModel`]: what the window knows about the live solution.
@@ -52,18 +52,39 @@ pub(crate) const OPEN_BUFFER: usize = 16;
 pub(crate) const PAIR_GAP: Duration =
     Duration::from_micros((SHORTEST_MEASUREMENT_PERIOD.as_micros() / 2) as u64);
 
-/// The number of a start of the SPP session. A new start has a new number, so that the
-/// window can drop an event of an earlier run.
+/// A run of the SPP session: a number and the options. Each start and each change of
+/// the options has a new number, so that the window can drop an event of an earlier run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SppRun(u32);
+pub(crate) struct SppRun {
+    number: u32,
+    weighted: bool,
+}
 
 impl SppRun {
-    /// A run with this number, for tests.
+    /// True when the run weights by signal strength.
+    pub(crate) fn is_weighted(self) -> bool {
+        self.weighted
+    }
+
+    /// A run with this number and no signal strength weight, for tests.
     #[cfg(test)]
     pub(crate) fn test(number: u32) -> SppRun {
-        SppRun(number)
+        SppRun::test_with(number, false)
+    }
+
+    /// A run with this number and this weight, for tests.
+    #[cfg(test)]
+    pub(crate) fn test_with(number: u32, weighted: bool) -> SppRun {
+        SppRun { number, weighted }
     }
 }
+
+/// The signal strength term of the weight when it is on: `SppOptions::snr_error` in m,
+/// the option `stats-errsnr` of RTKLIB-EX. The default of the library is 0 (off).
+pub(crate) const WEIGHT_SNR_ERROR: f64 = 0.01;
+
+/// The state of the signal strength weight when the program starts.
+pub(crate) const WEIGHT_AT_START: bool = false;
 
 /// The systems of the live SPP, in the order of `System`: the five systems of the option
 /// `-sys G,R,E,J,C` of `rnx2rtkp -p 0`.
@@ -76,8 +97,8 @@ const LIVE_SYSTEMS: [System; 5] = [
 ];
 
 /// The options of the live SPP: the defaults of the library with the five systems of
-/// `LIVE_SYSTEMS`. The list is fixed and has no user choice, because the live path is
-/// checked against RTKLIB-EX only with fixed lists (`-sys G,R,E` and `-sys G,R,E,J,C`). The
+/// `LIVE_SYSTEMS` and, when `weighted`, `snr_error` of [`WEIGHT_SNR_ERROR`]. The user
+/// chooses one of these two fixed lists, each checked by a stored run of RTKLIB-EX. The
 /// elevation mask of 15 degrees and RAIM off stay as the library gives them.
 ///
 /// A system without records does not block the others. In RTKLIB-EX the position of a
@@ -86,9 +107,12 @@ const LIVE_SYSTEMS: [System; 5] = [
 /// (its distance gives -1), and a clock group without a used satellite only gets a
 /// constraint row. The library does the same; the test
 /// `a_system_without_ephemerides_does_not_block_the_others` checks it.
-pub(crate) fn spp_options() -> SppOptions {
+pub(crate) fn spp_options(weighted: bool) -> SppOptions {
     let mut options = SppOptions::default();
     options.systems = LIVE_SYSTEMS.to_vec();
+    if weighted {
+        options.snr_error = WEIGHT_SNR_ERROR;
+    }
     options
 }
 
@@ -177,7 +201,7 @@ impl SppFeed {
     pub(crate) fn new(run: SppRun) -> SppFeed {
         SppFeed {
             run,
-            session: UbxSppSession::new(spp_options()),
+            session: UbxSppSession::new(spp_options(run.is_weighted())),
             events: Vec::new(),
             last_stats: SessionStats::default(),
         }
@@ -217,18 +241,28 @@ pub(crate) enum SwitchStep {
     RawOutputsOn,
 }
 
-/// The check box "rtklib2 SPP": its state and the runs that it gave. The state stays
+/// The check boxes of the view: their states and the runs that they gave. The states stay
 /// across connections.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct SppSwitch {
     on: bool,
+    weighted: bool,
     last_run: u32,
 }
 
 impl SppSwitch {
-    /// The switch is off.
+    /// The switch is off; the weight is as [`WEIGHT_AT_START`] says.
     pub(crate) fn new() -> SppSwitch {
-        SppSwitch::default()
+        SppSwitch {
+            on: false,
+            weighted: WEIGHT_AT_START,
+            last_run: 0,
+        }
+    }
+
+    /// True when the weight by signal strength is on.
+    pub(crate) fn is_weighted(&self) -> bool {
+        self.weighted
     }
 
     /// True when the switch is on.
@@ -240,7 +274,10 @@ impl SppSwitch {
     /// starts.
     fn next_run(&mut self) -> SppRun {
         self.last_run = self.last_run.wrapping_add(1);
-        SppRun(self.last_run)
+        SppRun {
+            number: self.last_run,
+            weighted: self.weighted,
+        }
     }
 
     /// The steps of the start: the run and the raw message outputs.
@@ -849,8 +886,9 @@ pub(crate) mod tests {
                     for (index, step) in steps.iter().enumerate() {
                         match step {
                             SwitchStep::Start(run) => {
-                                assert!(run.0 > last_run, "the runs grow");
-                                last_run = run.0;
+                                assert!(run.number > last_run, "the runs grow");
+                                assert_eq!(run.is_weighted(), switch.is_weighted());
+                                last_run = run.number;
                                 assert_eq!(steps.get(index + 1), Some(&SwitchStep::RawOutputsOn));
                             }
                             SwitchStep::RawOutputsOn => {
@@ -1196,11 +1234,42 @@ pub(crate) mod tests {
         assert_eq!(PAIR_GAP, Duration::from_micros(12_500));
     }
 
-    // The options of the live SPP: the five systems of `-sys G,R,E,J,C`, 15 deg, RAIM
-    // off.
+    // The weight is off when the program starts.
+    #[test]
+    fn the_weight_is_off_at_the_start() {
+        assert!(!SppSwitch::new().is_weighted());
+    }
+
+    // With the weight the options are those of the stored run `spp_live_weight_str1`,
+    // and only `snr_error` differs from the options without it.
+    #[test]
+    fn the_weighted_options_are_those_of_the_stored_run() {
+        let text = std::fs::read_to_string(testdata("reference").join("spp_live_weight.conf"))
+            .expect("the option file of the run");
+        let mut of_file = spp_options(false);
+        for line in text.lines() {
+            let (key, value) = line.split_once('=').expect("key=value");
+            match key.trim() {
+                // The time format of the output only.
+                "out-timeform" => {}
+                "stats-snrmax" => of_file.snr_max = value.parse().expect("a number"),
+                "stats-errsnr" => of_file.snr_error = value.parse().expect("a number"),
+                other => panic!("unknown key {other:?}"),
+            }
+        }
+        let weighted = spp_options(true);
+        assert_eq!(weighted, of_file);
+        assert_ne!(weighted, spp_options(false));
+        let mut without = weighted;
+        without.snr_error = spp_options(false).snr_error;
+        assert_eq!(without, spp_options(false));
+    }
+
+    // The options of the live SPP without the weight: the defaults of the library with
+    // the five systems of `-sys G,R,E,J,C`, 15 deg, RAIM off.
     #[test]
     fn the_options_are_the_five_systems_with_the_library_defaults() {
-        let options = spp_options();
+        let options = spp_options(false);
         let defaults = SppOptions::default();
         assert_eq!(
             options.systems,
@@ -1212,7 +1281,9 @@ pub(crate) mod tests {
                 System::BeiDou
             ]
         );
-        assert_eq!(options.elevation_mask, defaults.elevation_mask);
+        let mut five = defaults.clone();
+        five.systems = options.systems.clone();
+        assert_eq!(options, five);
         assert!((options.elevation_mask.to_degrees() - 15.0).abs() < 1e-9);
         assert!(!options.raim);
     }
@@ -1244,7 +1315,7 @@ pub(crate) mod tests {
 
     /// The options of the live SPP with another list of systems.
     fn options_with(systems: &[System]) -> SppOptions {
-        let mut options = spp_options();
+        let mut options = spp_options(false);
         options.systems = systems.to_vec();
         options
     }
@@ -1294,7 +1365,7 @@ pub(crate) mod tests {
                 !store.ephemerides().is_empty() || !store.glonass_ephemerides().is_empty(),
                 "AS6A {name}: the store has no record"
             );
-            let listed = spp_options().systems;
+            let listed = spp_options(false).systems;
             assert!(
                 epochs
                     .iter()
@@ -1304,7 +1375,7 @@ pub(crate) mod tests {
                     })),
                 "AS6A {name}: no satellite without a record in the epochs"
             );
-            let a = run(spp_options(), &epochs, &store);
+            let a = run(spp_options(false), &epochs, &store);
             let b = run(options_with(subset), &epochs, &store);
             let c = run(options_with(subset), &epochs, &nav);
             assert_eq!(a.len(), epochs.len(), "AS6B {name}: length of a");
