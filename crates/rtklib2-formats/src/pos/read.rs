@@ -86,7 +86,6 @@ const REASON_NO_COLUMN_LINE: &str =
     "no column line; lines are read as latitude, longitude and height in degrees and GPS time";
 const REASON_SECOND_COLUMN: &str = "the column line has no second position column";
 const REASON_TIME_SYSTEM: &str = "unknown time label; the lines are read as GPS time";
-const REASON_GEOID: &str = "heights above the geoid are not read";
 const REASON_GSI: &str = "GSI daily coordinates are not read";
 const REASON_NMEA: &str = "NMEA sentence, not a solution line";
 const REASON_STATUS: &str = "solution status line, not a solution line";
@@ -126,6 +125,8 @@ struct Columns {
     /// Latitude and longitude are degrees, minutes and seconds.
     dms: bool,
     zone: Zone,
+    /// The heights of degree lines are above the geoid.
+    above_geoid: bool,
     /// The bytes between two fields; empty for blanks.
     separator: Vec<u8>,
 }
@@ -338,8 +339,9 @@ impl<R: BufRead> PosReader<R> {
             let nmea = NMEA_TALKERS.iter().any(|talker| rest.starts_with(talker));
             return record(if nmea { REASON_NMEA } else { REASON_STATUS });
         }
-        if self.columns.is_none() && !self.above_geoid {
+        if self.columns.is_none() {
             self.columns = Some(Ok(Columns {
+                above_geoid: std::mem::take(&mut self.above_geoid),
                 form: Form::Degrees,
                 dms: false,
                 zone: Zone::Gps,
@@ -349,10 +351,8 @@ impl<R: BufRead> PosReader<R> {
             let reason = REASON_NO_COLUMN_LINE;
             return Some(Err(Error::Header { line, reason }));
         }
-        let columns = match &self.columns {
-            Some(columns) => columns.as_ref().map_err(|&reason| reason),
-            None => Err(REASON_GEOID),
-        };
+        let columns = self.columns.as_ref()?;
+        let columns = columns.as_ref().map_err(|&reason| reason);
         Some(
             columns
                 .and_then(|columns| parse_record(&self.buffer, columns, self.base))
@@ -382,13 +382,15 @@ impl<R: BufRead> PosReader<R> {
         }
         if let Some(&(first, second, form, dms)) = column {
             let mut label_error = None;
-            let columns = column_line(text, first, second, form, self.above_geoid).map(
-                |(columns, unknown)| {
-                    label_error = unknown.map(|reason| Error::Header { line, reason });
-                    Columns { dms, ..columns }
-                },
-            );
-            self.above_geoid = false;
+            let above_geoid = std::mem::take(&mut self.above_geoid);
+            let columns = column_line(text, first, second, form).map(|(columns, unknown)| {
+                label_error = unknown.map(|reason| Error::Header { line, reason });
+                Columns {
+                    dms,
+                    above_geoid,
+                    ..columns
+                }
+            });
             self.base = None;
             let base_line = self.base_line.take();
             let error = match &columns {
@@ -442,7 +444,6 @@ fn column_line(
     first: &str,
     second: &str,
     form: Form,
-    above_geoid: bool,
 ) -> Result<(Columns, Option<&'static str>), &'static str> {
     let start = find(text, first.as_bytes()).map(|place| place + first.len());
     let after = start
@@ -457,12 +458,10 @@ fn column_line(
         .and_then(|end| label.get(..end))
         .unwrap_or(label);
     let zone = TIME_LABELS.iter().find(|entry| entry.0 == label);
-    if above_geoid {
-        return Err(REASON_GEOID);
-    }
     let columns = Columns {
         form,
         dms: false,
+        above_geoid: false,
         zone: zone.map_or(Zone::Gps, |entry| entry.1),
         separator,
     };
@@ -650,6 +649,14 @@ fn parse_record(
         [axis()?, axis()?, axis()?]
     };
     let position = match form {
+        Form::Degrees if columns.above_geoid => {
+            let [latitude_rad, longitude_rad, height_m] = geodetic(values)?.into_array();
+            PosPosition::AboveGeoid {
+                latitude_rad,
+                longitude_rad,
+                height_m,
+            }
+        }
         Form::Degrees => PosPosition::Geodetic(geodetic(values)?),
         Form::Ecef => PosPosition::Ecef(EcefPosition::from_raw(values)),
         Form::Baseline => PosPosition::Baseline {

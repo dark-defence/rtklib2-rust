@@ -189,6 +189,31 @@ fn an_unknown_time_label_is_one_error_and_gps_time() {
 }
 
 #[test]
+fn the_legend_word_geodetic_means_heights_above_the_geoid() {
+    let legend = "% ref pos : 0 90 0\n% (lat/lon/height=WGS84/geodetic,Q=1:fix)\n";
+    let above = PosPosition::AboveGeoid {
+        latitude_rad: PI / 180.0,
+        longitude_rad: 2.0 * (PI / 180.0),
+        height_m: 3.0,
+    };
+    let text = format!("{legend}{LLH}100 5 1 2 3\n{LLH}100 5 1 2 3\n");
+    let mut reader = PosReader::new(text.as_bytes()).unwrap();
+    // The base station height is never above the geoid.
+    let [x, _, z] = reader.base_position().unwrap().into_array();
+    assert!(x.abs() < 1e-6 && z.abs() < 1e-6);
+    assert_eq!(reader.next().unwrap().unwrap().position, above);
+    // The legend belongs to the first column line only.
+    assert!(matches!(
+        reader.next().unwrap().unwrap().position,
+        PosPosition::Geodetic(_)
+    ));
+    // A legend with no column line after it.
+    let text = format!("{legend}100 5 1 2 3\n");
+    let items = read(text.as_bytes());
+    assert_eq!(items[1].as_ref().unwrap().position, above);
+}
+
+#[test]
 fn a_line_may_end_after_each_group() {
     let full = format!("100 5 1 2 3 1 4 {REST}");
     let all: Vec<&str> = full.split(' ').collect();
@@ -355,15 +380,11 @@ fn a_base_line_that_does_not_parse_is_a_header_error() {
 #[test]
 fn a_form_that_is_not_read_gives_errors_and_no_values() {
     let column = |from: &str, to: &str| LLH.replace(from, to);
-    let geoid = format!("% (lat/lon/height=WGS84/geodetic,Q=1:fix)\n{LLH}");
-    for (header, at, reason) in [
-        (
-            column("longitude(deg)", "east(deg)"),
-            1,
-            REASON_SECOND_COLUMN,
-        ),
-        (geoid, 2, REASON_GEOID),
-    ] {
+    for (header, at, reason) in [(
+        column("longitude(deg)", "east(deg)"),
+        1,
+        REASON_SECOND_COLUMN,
+    )] {
         let text = format!("{header}100 5 1 2 3\n");
         assert_eq!(
             kinds(text.as_bytes()),
@@ -374,11 +395,6 @@ fn a_form_that_is_not_read_gives_errors_and_no_values() {
             "{header}"
         );
     }
-    // A legend with no column line after it.
-    assert_eq!(
-        kinds(b"% (lat/lon/height=WGS84/geodetic)\n100 5 1 2 3\n"),
-        [format!("record 2 {REASON_GEOID}")]
-    );
     assert_eq!(
         kinds(b"+SITE/INF\n 2005 04 02 12:00:00 1 2 3\n"),
         [
