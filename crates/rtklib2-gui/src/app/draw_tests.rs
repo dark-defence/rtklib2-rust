@@ -2367,6 +2367,50 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
     }
 }
 
+/// A window with an open session without a thread, and its commands.
+fn open_session() -> (App, std::sync::mpsc::Receiver<Command>) {
+    let mut app = App::offline();
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    let (session, commands) = SessionHandle::without_thread();
+    app.session = Some(session);
+    (app, commands)
+}
+
+// The box of the row Processed does what the box of the view of rtklib2 does, and it
+// only hides when it is unticked. Without a session nothing is sent.
+#[test]
+fn the_box_of_processed_starts_the_calculation() {
+    let (mut app, commands) = open_session();
+    app.view = View::Rtklib2;
+    let at = spoken(&mut app, "rtklib2 SPP");
+    click(&mut app, at);
+    let of_the_view: Vec<Command> = commands.try_iter().collect();
+    assert_eq!(of_the_view.len(), 2);
+
+    let (mut app, commands) = open_session();
+    let at = spoken(&mut app, "Show Processed");
+    click(&mut app, at);
+    assert_eq!(commands.try_iter().collect::<Vec<_>>(), of_the_view);
+    let run = app.model.spp.run();
+    let queued = |command: &Command| matches!(command, Command::Queue(_, request) if *request == spp_outputs_request());
+    assert!(of_the_view.iter().any(queued), "{of_the_view:?}");
+    for shown in [false, true] {
+        let at = spoken(&mut app, "Show Processed");
+        click(&mut app, at);
+        assert_eq!(ticked(&mut app, "Show Processed"), shown);
+        assert_eq!(commands.try_iter().count(), 0, "{shown}");
+        assert_eq!(app.model.spp.run(), run);
+    }
+
+    let mut app = App::offline();
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    let at = spoken(&mut app, "Show Processed");
+    click(&mut app, at);
+    assert!(app.spp_switch.is_on() && app.model.spp.run().is_none());
+}
+
 // The box of a row hides its track, and "Go to" of its menu opens the view Map on it.
 #[test]
 fn the_box_and_the_menu_of_a_row_work() {

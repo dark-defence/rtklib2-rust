@@ -36,6 +36,10 @@ const STARTS_NOTE: &str = "starts with Connect";
 const MEASUREMENTS_NOTE: &str = "for raw measurements";
 const ORBITS_NOTE: &str = "for satellite orbits, about a minute";
 
+/// The hover text of the box of rtklib2 while its calculation is off.
+const BOX_HOVER: &str = "Starts the calculation of rtklib2. It turns on raw measurements in the \
+                         RAM of the receiver.";
+
 /// What the row of rtklib2 says when its calculation has stopped.
 const STOPPED_NUMBER: &str = "stopped";
 const STOPPED_NOTE: &str = "reason in view rtklib2";
@@ -404,6 +408,8 @@ struct RowState {
 pub(crate) enum LayerAction {
     /// Show the track on the view Map.
     GoTo(TrackOrigin),
+    /// Start the calculation of rtklib2, as its box in the view of rtklib2 does.
+    StartCalculation,
 }
 
 /// What the user did with a row.
@@ -507,9 +513,15 @@ impl LayerList {
         self.rows[origin as usize].shown = false;
     }
 
-    fn apply(&mut self, origin: TrackOrigin, change: RowChange) -> Option<LayerAction> {
+    /// Does what the user did with a row. `off`: the calculation of its track is off.
+    fn apply(&mut self, origin: TrackOrigin, change: RowChange, off: bool) -> Option<LayerAction> {
         match change {
-            RowChange::Show(on) => self.rows[origin as usize].shown = on,
+            RowChange::Show(on) => {
+                self.rows[origin as usize].shown = on;
+                // A box that is ticked starts the calculation. One that is unticked
+                // only hides: the calculation goes on.
+                return (on && off).then_some(LayerAction::StartCalculation);
+            }
             RowChange::GoTo => return Some(LayerAction::GoTo(origin)),
             RowChange::Colour(slot) => {
                 // Two tracks never have the same look: they swap.
@@ -570,6 +582,7 @@ impl LayerList {
                 color,
                 slot: row_state.slot,
                 on: row_state.shown && !state.off(origin),
+                off: state.off(origin),
                 has_point: track.is_some(),
                 first: index == 0,
                 last: index + 1 == order.len(),
@@ -580,7 +593,7 @@ impl LayerList {
         }
         ui.label(SPREAD_NOTE);
         ui.label(WORDS_NOTE);
-        change.and_then(|(origin, asked)| self.apply(origin, asked))
+        change.and_then(|(origin, asked)| self.apply(origin, asked, state.off(origin)))
     }
 }
 
@@ -592,6 +605,8 @@ struct RowLook {
     /// The box is on: the map shows the track.
     on: bool,
     has_point: bool,
+    /// The calculation of the track is off.
+    off: bool,
     first: bool,
     last: bool,
 }
@@ -614,6 +629,11 @@ fn row(ui: &mut egui::Ui, texts: &RowTexts, look: &RowLook) -> Option<RowChange>
                 if tick.changed() {
                     change = Some(RowChange::Show(on));
                 }
+                let tick = if look.off {
+                    tick.on_hover_text(BOX_HOVER)
+                } else {
+                    tick
+                };
                 let name = format!("Show {}", texts.name);
                 tick.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name)
@@ -1030,26 +1050,26 @@ mod tests {
             looks(&list, &store),
             [receiver(Mark::Circle), rtklib2(Mark::Diamond)]
         );
-        list.apply(TrackOrigin::Receiver, RowChange::Colour(1));
+        list.apply(TrackOrigin::Receiver, RowChange::Colour(1), false);
         assert_eq!(
             looks(&list, &store),
             [receiver(Mark::Diamond), rtklib2(Mark::Circle)]
         );
-        list.apply(TrackOrigin::Receiver, RowChange::Colour(5));
+        list.apply(TrackOrigin::Receiver, RowChange::Colour(5), false);
         assert_eq!(
             looks(&list, &store),
             [receiver(Mark::Cross), rtklib2(Mark::Circle)]
         );
-        list.apply(TrackOrigin::Rtklib2, RowChange::Up);
+        list.apply(TrackOrigin::Rtklib2, RowChange::Up, false);
         assert_eq!(
             looks(&list, &store),
             [rtklib2(Mark::Circle), receiver(Mark::Cross)]
         );
-        list.apply(TrackOrigin::Rtklib2, RowChange::Down);
-        list.apply(TrackOrigin::Receiver, RowChange::Show(false));
+        list.apply(TrackOrigin::Rtklib2, RowChange::Down, false);
+        list.apply(TrackOrigin::Receiver, RowChange::Show(false), false);
         assert_eq!(looks(&list, &store), [rtklib2(Mark::Circle)]);
         assert_eq!(
-            list.apply(TrackOrigin::Receiver, RowChange::GoTo),
+            list.apply(TrackOrigin::Receiver, RowChange::GoTo, false),
             Some(LayerAction::GoTo(TrackOrigin::Receiver))
         );
     }

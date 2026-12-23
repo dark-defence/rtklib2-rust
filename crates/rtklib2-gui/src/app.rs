@@ -707,9 +707,16 @@ impl App {
                     },
                 );
             });
-        if let Some(LayerAction::GoTo(origin)) = asked.layer {
-            self.view = View::Map;
-            self.map.go_to(origin);
+        match asked.layer {
+            Some(LayerAction::GoTo(origin)) => {
+                self.view = View::Map;
+                self.map.go_to(origin);
+            }
+            Some(LayerAction::StartCalculation) => {
+                let steps = self.spp_switch.set(true, self.session.is_some());
+                self.do_spp_steps(steps);
+            }
+            None => {}
         }
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
