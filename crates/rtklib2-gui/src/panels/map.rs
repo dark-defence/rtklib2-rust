@@ -103,6 +103,7 @@ struct Palette {
     glow: egui::Color32,
     ground_near: egui::Color32,
     net: egui::Color32,
+    grid: egui::Color32,
 }
 
 impl Palette {
@@ -116,10 +117,11 @@ impl Palette {
                 land: rgb(58, 68, 60),
                 lake: rgb(27, 58, 85),
                 coast: rgb(111, 130, 114),
-                river: rgb(36, 80, 111),
+                river: rgb(52, 110, 150),
                 glow: rgb(46, 111, 163),
                 ground_near: rgb(21, 26, 31),
                 net: egui::Color32::from_white_alpha(14),
+                grid: egui::Color32::from_white_alpha(28),
             }
         } else {
             Palette {
@@ -133,6 +135,7 @@ impl Palette {
                 glow: rgb(214, 230, 242),
                 ground_near: rgb(243, 242, 238),
                 net: egui::Color32::from_rgba_unmultiplied(0, 30, 60, 22),
+                grid: egui::Color32::from_rgba_unmultiplied(0, 30, 60, 44),
             }
         }
     }
@@ -305,7 +308,7 @@ fn globe_shapes(projection: &Projection, palette: Palette, anchor: [f64; 2]) -> 
     }
     net(&mut shapes, projection, palette.net);
     if alpha < 1.0 {
-        let colour = palette.net.gamma_multiply(1.0 - alpha);
+        let colour = palette.grid.gamma_multiply(1.0 - alpha);
         metre_grid(&mut shapes, projection, anchor, colour);
     }
     shapes
@@ -784,8 +787,8 @@ fn label(
     painter.text(pos, anchor, text, font, colour)
 }
 
-/// The scale bar at the bottom left, true in the middle of the view. Near the ground the
-/// step of the grid stands beside it.
+/// The scale bar at the bottom left, true in the middle of the view. While the grid is
+/// drawn, its step stands beside the bar.
 fn scale_bar(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
     let mpp = projection.metres_per_point();
     let length = scale_length(mpp);
@@ -805,11 +808,12 @@ fn scale_bar(painter: &egui::Painter, projection: &Projection, colour: egui::Col
         round_text(length),
         colour,
     );
-    if world_alpha(projection.width_m()) <= 0.0 {
-        let note = format!(
-            "Grid {}. The built-in map has no detail here.",
-            round_text(grid_step(mpp))
-        );
+    let alpha = world_alpha(projection.width_m());
+    if alpha < 1.0 {
+        let mut note = format!("Grid {}.", round_text(grid_step(mpp)));
+        if alpha <= 0.0 {
+            note.push_str(" The built-in map has no detail here.");
+        }
         let beside = end + egui::vec2(MARGIN, 0.0);
         label(painter, beside, egui::Align2::LEFT_BOTTOM, note, colour);
     }

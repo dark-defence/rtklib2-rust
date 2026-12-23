@@ -1189,6 +1189,13 @@ fn the_map_draws_in_both_themes_from_far_to_near() {
                 "{width}"
             );
             assert!(!drawn.has("cannot be read"), "{width}");
+            // At 60 km the grid is drawn over the fading map; at 1,000 km there is none.
+            if width == 60_000.0 {
+                assert!(drawn.has("Grid 5 km."), "{}", drawn.text);
+            }
+            if width == 1_000_000.0 {
+                assert!(!drawn.has("Grid "), "{}", drawn.text);
+            }
             assert!(app.session.is_none() && app.model.take_outbox().is_empty());
         }
     }
