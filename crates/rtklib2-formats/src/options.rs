@@ -1,4 +1,60 @@
 //! Option files (`.conf`) of RTKLIB.
+//!
+//! An option file holds lines of the form `key =value`. Text from the first `#` of a
+//! line is a comment. [`read_options`] and [`read_options_file`] read such a file into
+//! an [`OptionSet`], which holds the value of each of the 128 keys under its RTKLIB
+//! name, also of a key that this library does not use. [`OptionSet::get`] gives a
+//! value, [`OptionSet::set`] changes it.
+//!
+//! The reader takes a value as RTKLIB-EX takes it. Where RTKLIB-EX guesses or ignores
+//! something with no word, it returns an [`OptionNote`] with the line number. The
+//! value of an unknown key and the text of a line with no `=` are never in a note: an
+//! option file can hold passwords.
+//!
+//! ```
+//! use rtklib2_formats::options::{OptionNoteKind, OptionValue, read_options};
+//!
+//! let file = b"pos1-elmask =10 # (deg)\npos1-navsys =gps\npos9-new =1\n";
+//! let (mut set, notes) = read_options(&file[..])?;
+//! assert_eq!(set.get("pos1-elmask"), Some(&OptionValue::Number(10.0)));
+//! assert_eq!(notes.len(), 2);
+//! assert!(matches!(notes[1].kind, OptionNoteKind::UnknownKey { .. }));
+//! assert_eq!(notes[1].to_string(), "line 3: unknown key \"pos9-new\"");
+//!
+//! set.set("pos1-posmode", "static")?;
+//! assert!(set.set("pos1-posmode", "stat").is_err());
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Behaviour of RTKLIB-EX that is kept
+//!
+//! Each of these gives a note.
+//!
+//! - A part of a key is enough: the first key of the table that holds it is taken.
+//! - An empty word is the first word of the list of the key, and the beginning of a
+//!   word is that word.
+//! - Text with no digit for a whole number or for a number is 0 (no note for `off`
+//!   as `pos1-tidecorr`, which many files hold).
+//! - An empty field of a signal strength mask (`pos1-snrmask_L1`) falls out, and the
+//!   later levels move one step down in elevation.
+//! - In `pos1-exclsats` only a blank separates: the text after a satellite number,
+//!   also a comma, is ignored.
+//!
+//! # Differences from RTKLIB-EX
+//!
+//! - KD-OF1: a text value has any length. RTKLIB-EX copies it into a buffer of fixed
+//!   size with no check, so a long value writes over other data or ends the program.
+//! - KD-OF2: each read starts from the defaults. RTKLIB-EX keeps the mask levels of the
+//!   file that it read before.
+//! - KD-OF3: a line with an empty key is ignored. RTKLIB-EX sets the first key,
+//!   `pos1-posmode`.
+//! - KD-OF4: a long line is read whole, up to 65,536 bytes; a longer line is skipped.
+//!   RTKLIB-EX reads a line above 2047 bytes as two lines.
+//! - KD-OF6: a byte above 127 at the end of a value stays. RTKLIB-EX cuts it.
+//! - KD-OF7: `nan`, an infinite or hexadecimal number (also in a mask), a whole number
+//!   out of range and a word that runs over the list of words are not used: the earlier
+//!   value stays. RTKLIB-EX takes them.
+
 mod read;
 mod table;
 mod value;
