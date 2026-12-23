@@ -1,5 +1,7 @@
 use super::position::MAX_GDOP;
-use super::pseudorange::{corrected_pseudorange, pseudorange_variance, rescode};
+use super::pseudorange::{
+    corrected_pseudorange, pseudorange_variance, rescode, rescode_with_looks,
+};
 use super::raim::{RAIM_MIN_SATELLITES, RAIM_START_RMS, is_not_worse};
 use super::solution::signed_sqrt;
 use super::velocity::DOPPLER_ERROR_HZ;
@@ -2378,4 +2380,164 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
             .filter(|r| r.used)
             .all(|r| r.azel.is_some() && r.residual != 0.0)
     );
+}
+
+// ---- weight options ----
+
+/// The 32-bit value of 44.1, as a 64-bit number.
+const SNR_44_1_AS_32_BIT: f64 = 44.099998474121094;
+
+/// Options with the signal strength term on: `snr_error` 0.003 m, `snr_max` 52 dB-Hz.
+fn snr_options() -> SppOptions {
+    SppOptions {
+        snr_error: 0.003,
+        ..SppOptions::default()
+    }
+}
+
+/// The formula of the variance with the signal strength term for GPS: the constant part,
+/// the elevation part over `sin(el)`, the term `0.003^2 * 10^(0.1*(52 - snr))`, times the
+/// error ratio 300 squared. `snr` is at most 52.
+fn snr_formula(elevation: f64, snr: f64) -> f64 {
+    let base = 0.003 * 0.003;
+    let mut sum = base + base / elevation.sin();
+    sum += base * 10f64.powf(0.1 * (52.0 - snr));
+    sum * 90000.0
+}
+
+/// An epoch with one GPS satellite that has a pseudorange and the given signal strength.
+fn one_signal_epoch(snr: Option<f64>) -> ObsEpoch {
+    ObsEpoch {
+        time: epoch_time(),
+        satellites: vec![SatObs {
+            satellite: Satellite::new(System::Gps, 3).unwrap(),
+            signals: vec![SignalObs {
+                code: Code::L1C,
+                source_slot: None,
+                pseudorange: Some(2.1e7),
+                phase: None,
+                doppler: None,
+                snr,
+                lli: 0,
+            }],
+        }],
+        code_selection: None,
+    }
+}
+
+/// The signal strength enters as a 32-bit value: a record of 44.1 dB-Hz is 44.099998...
+/// and the variance of that value differs from the one of 44.1.
+#[test]
+fn the_signal_strength_enters_as_a_32_bit_value() {
+    let nav = Navigation::new(Vec::new(), None);
+    let spp = Spp::new(snr_options());
+    let sats = spp.records(&one_signal_epoch(Some(44.1)), &nav);
+    assert_eq!(
+        f64::from(sats[0].snr).to_bits(),
+        SNR_44_1_AS_32_BIT.to_bits()
+    );
+    let el = 30f64.to_radians();
+    let expected = snr_formula(el, SNR_44_1_AS_32_BIT);
+    assert_ne!(expected.to_bits(), snr_formula(el, 44.1).to_bits());
+    let got = pseudorange_variance(&snr_options(), el, System::Gps, sats[0].snr);
+    assert_eq!(got.to_bits(), expected.to_bits());
+}
+
+/// A record without a signal strength counts as 0 dB-Hz: the largest term.
+#[test]
+fn a_record_without_signal_strength_counts_as_zero() {
+    let nav = Navigation::new(Vec::new(), None);
+    let spp = Spp::new(snr_options());
+    let sats = spp.records(&one_signal_epoch(None), &nav);
+    assert_eq!(sats[0].snr, 0.0);
+    let el = 30f64.to_radians();
+    let got = pseudorange_variance(&snr_options(), el, System::Gps, sats[0].snr);
+    assert_eq!(got.to_bits(), snr_formula(el, 0.0).to_bits());
+}
+
+/// The row of a record uses its signal strength.
+#[test]
+fn a_row_uses_the_signal_strength_of_its_record() {
+    let rr = receiver();
+    let rs = satellite_above(37.0, 140.0);
+    let (_, _, el, _) = look(&rr, &rs);
+    let mut x = [0.0; NX];
+    x[..3].copy_from_slice(&rr);
+    let mut sat = sat_data(3, Some(healthy_state(rs)), Some(2.1e7));
+    sat.snr = 40.0;
+    let options = snr_options();
+    let rows = rescode_with_looks(0, &[sat], &x, epoch_time(), None, &options, &mut []).0;
+    let expected = 5.76 + 0.09 + pseudorange_variance(&options, el, System::Gps, 40.0);
+    assert_eq!(rows[0].var, expected);
+    assert_ne!(rows[0].var, 5.76 + 0.09 + default_variance(el, System::Gps));
+}
+
+/// `snr_error` 0, below 0 or not a number: there is no signal strength term.
+#[test]
+fn the_signal_strength_term_needs_an_error_above_zero() {
+    let el = 30f64.to_radians();
+    for snr_error in [0.0, -0.003, f64::NAN] {
+        let options = SppOptions {
+            snr_error,
+            ..SppOptions::default()
+        };
+        let got = pseudorange_variance(&options, el, System::Gps, 20.0);
+        assert_eq!(
+            got.to_bits(),
+            default_variance(el, System::Gps).to_bits(),
+            "{snr_error}"
+        );
+    }
+}
+
+/// The default options give the variance of the constant terms 0.003 m, 0.003 m and the
+/// ratio 300, without the signal strength; `snr_max` is 52 dB-Hz.
+#[test]
+fn the_default_weight_is_the_one_of_the_constant_terms() {
+    let options = SppOptions::default();
+    assert_eq!(options.phase_error, 0.003);
+    assert_eq!(options.phase_error_elevation, 0.003);
+    assert_eq!(options.error_ratio, 300.0);
+    assert_eq!(options.snr_max, 52.0);
+    assert_eq!(options.snr_error, 0.0);
+    let el = 30f64.to_radians();
+    let base: f64 = 0.003 * 0.003;
+    let expected = (base + base / el.sin()) * 90000.0;
+    assert_eq!(
+        pseudorange_variance(&options, el, System::Gps, 40.0).to_bits(),
+        expected.to_bits()
+    );
+}
+
+/// The terms and the ratio come from the options. At 30 degrees, with the constant term
+/// 0.005 m, the elevation term 0.002 m and the ratio 100: (25e-6 + 4e-6/0.5) * 1e4 = 0.33.
+#[test]
+fn the_error_terms_come_from_the_options() {
+    let options = SppOptions {
+        phase_error: 0.005,
+        phase_error_elevation: 0.002,
+        error_ratio: 100.0,
+        ..SppOptions::default()
+    };
+    let v = pseudorange_variance(&options, 30f64.to_radians(), System::Gps, 0.0);
+    assert!((v - 0.33).abs() < 1e-9, "{v}");
+}
+
+/// A term that is not finite gives an error, not a value; an engine with the default
+/// options solves the same records.
+#[test]
+fn an_error_term_that_is_not_finite_gives_an_error() {
+    let plan = [
+        (System::Gps, 0, 0.0),
+        (System::Gps, 1, 0.0),
+        (System::Gps, 3, 0.0),
+        (System::Gps, 4, 0.0),
+    ];
+    let options = SppOptions {
+        phase_error: f64::NAN,
+        ..SppOptions::default()
+    };
+    let result = Spp::new(options).solve_records(epoch_time(), synthetic(&plan), None);
+    assert!(result.is_err(), "{result:?}");
+    assert!(solve_plan(&plan).is_ok());
 }
