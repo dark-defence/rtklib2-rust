@@ -156,13 +156,27 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("type: boolean\n        default: false", text)
         self.assertIn("persist-credentials: false", check)
         self.assertEqual(set(desktop.re.findall(r"desktop_target: (\S+)", check)), set(desktop.TARGETS))
-        upload = check.split("      - name: Upload temporary desktop archives\n", 1)[1]
+        steps = check.split("\n  check-macos-arm64:\n", 1)[0]
+        upload = steps.split("      - name: Upload temporary desktop archives\n", 1)[1]
         self.assertIn("retention-days: 1\n", upload)
         self.assertIn("if-no-files-found: error\n", upload)
         self.assertIn("overwrite: false\n", upload)
         self.assertNotIn("*", upload)
         self.assertEqual(upload.count("${{ runner.temp }}/desktop-output/"), 3)
         self.assertIn("${{ github.run_id }}-${{ github.run_attempt }}", upload)
+
+    def test_macos_arm64_machine_only_for_archives(self):
+        # GitHub labels: macos-<number>-intel is x86-64, macos-latest and
+        # macos-<number> are ARM64.
+        text = (desktop.ROOT / ".github/workflows/ci.yml").read_text()
+        jobs = desktop.re.split(r"^  (?=[a-z0-9-]+:\n)", text.split("\njobs:\n", 1)[1], flags=desktop.re.M)
+        arm = [job for job in jobs if desktop.re.search(r"\bmacos-(?:latest|[0-9]+)\b(?!-intel)", job)]
+        self.assertEqual([job.split(":", 1)[0] for job in arm], ["check-macos-arm64"])
+        gate = desktop.re.findall(r"^    if: >-\n((?:      [^\n]+\n)+)", arm[0], desktop.re.M)
+        self.assertEqual([" ".join(block.split()) for block in gate],
+                         ["github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true && "
+                          "inputs.fuzz_seconds == '0'"])
+        self.assertIn("\n    steps: *check_steps\n", arm[0])
 
     def test_catalog_matches_locked_package_identities(self):
         catalog = desktop.json.loads((desktop.ROOT / ".github/notices.json").read_bytes())

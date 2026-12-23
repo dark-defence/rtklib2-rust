@@ -1,0 +1,679 @@
+//! Draws pictures of the window for the user guide.
+//!
+//! The test opens no port and no window: it draws `App::draw` through
+//! `egui::Context::run_ui`, paints the frame with the renderer of eframe into a texture,
+//! reads the pixels back and writes them as PNG files into the folder that
+//! `RTKLIB2_GUIDE_IMAGES` names. It needs a graphics adapter, so it is ignored. Run it:
+//! `RTKLIB2_GUIDE_IMAGES=<folder> cargo test -p rtklib2-gui -- --ignored picture_`.
+
+use std::path::{Path, PathBuf};
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
+
+use eframe::egui::containers::panel::PanelState;
+use eframe::egui_wgpu::capture::CaptureState;
+use eframe::egui_wgpu::{
+    RenderState, RendererOptions, ScreenDescriptor, WgpuConfiguration, WgpuSetup, wgpu,
+};
+use eframe::icon_data::IconDataExt;
+use rtklib2_core::sat::System;
+use rtklib2_core::spp::TimeOffset;
+use rtklib2_core::time::Time;
+use rtklib2_formats::ubx::cfg::{KeyInfo, Layer, RawValue, ValueKind, keys};
+use rtklib2_formats::ubx::mon::{AntennaPower, AntennaStatus, JammingState, MonRf, RfBlockId};
+use rtklib2_formats::ubx::nav::{
+    CarrierSolution, FixType, HpPosition, NavDop, NavHpPosLlh, NavPvt, UtcDate, UtcTime,
+};
+use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
+use rtklib2_formats::ubx::{Message, ReaderStats};
+use rtklib2_stream::session::SessionEvent;
+
+use super::draw_tests::collect_text;
+use super::*;
+use crate::config_model::tests::loaded_with;
+use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
+use crate::live_spp::{SppRun, StoreSummary};
+use crate::message::Decoded;
+use crate::session::{StreamStats, TagIssuer};
+
+/// The variable that names the folder of the pictures.
+const OUTPUT_VARIABLE: &str = "RTKLIB2_GUIDE_IMAGES";
+
+/// The window of the big picture in points, and its pixels of one point.
+const BIG_SCREEN: egui::Vec2 = egui::vec2(1280.0, 680.0);
+const BIG_SCALE: f32 = 2.0;
+
+/// The window of the other pictures in points, at one pixel a point.
+const TOUR_SCREEN: egui::Vec2 = egui::vec2(1180.0, 727.0);
+
+/// The part of the central panel that those pictures show, in points and pixels: its left
+/// top corner from the left top of the panel, which leaves the edge line out, and its size.
+const TOUR_ORIGIN: egui::Vec2 = egui::vec2(1.0, 2.0);
+const TOUR_SIZE: egui::Vec2 = egui::vec2(942.0, 700.0);
+
+/// Frames of one picture: the panel widths and the plot bounds settle after the first.
+const FRAMES: u32 = 4;
+
+/// Seconds between two frames, so that animations end.
+const FRAME_STEP_S: f64 = 1.0;
+
+/// The place that the pictures show: latitude and longitude in degrees and height in m.
+const LAT_DEG: f64 = -10.0;
+const LON_DEG: f64 = -20.0;
+const HEIGHT_M: f64 = 20.0;
+
+/// Metres of one degree of latitude near that place (rounded).
+const M_PER_DEG: f64 = 111_000.0;
+
+/// Epochs of one second that the plots hold: the whole window of the history.
+const EPOCHS: u32 = 600;
+
+/// GPS week of the date of the pictures, 2026-01-01.
+const WEEK: i32 = 2399;
+
+/// Time of week in ms of the last epoch: Thursday 12:00:00 UTC and 18 leap seconds.
+const LAST_ITOW_MS: u32 = 388_818_000;
+
+/// Seconds after midnight UTC of the last epoch.
+const LAST_UTC_S: u32 = 12 * 3600;
+
+/// The port and the recording file that the pictures show.
+const PORT: &str = "/dev/ttyACM0";
+const RECORD_FILE: &str = "ubx_20260101_120000.ubx";
+
+/// One satellite of the pictures: `gnssId`, `svId`, elevation and azimuth in deg, C/N0
+/// in dB-Hz and whether the solution uses it.
+type Sat = (u8, u8, i8, i16, u8, bool);
+
+const SATELLITES: [Sat; 26] = [
+    (0, 2, 71, 40, 47, true),
+    (0, 5, 48, 112, 44, true),
+    (0, 7, 22, 171, 38, true),
+    (0, 13, 55, 232, 45, true),
+    (0, 15, 14, 296, 33, true),
+    (0, 18, 37, 338, 42, true),
+    (0, 23, 8, 61, 27, false),
+    (0, 29, 63, 302, 46, true),
+    (2, 3, 52, 18, 45, true),
+    (2, 8, 29, 79, 40, true),
+    (2, 13, 77, 196, 48, true),
+    (2, 15, 18, 257, 35, true),
+    (2, 26, 41, 321, 42, true),
+    (2, 31, 11, 131, 29, false),
+    (3, 6, 34, 142, 41, true),
+    (3, 11, 59, 68, 45, true),
+    (3, 19, 25, 214, 37, true),
+    (3, 22, 46, 271, 43, true),
+    (3, 27, 68, 122, 46, true),
+    (3, 36, 16, 349, 32, true),
+    (6, 1, 39, 93, 41, true),
+    (6, 8, 66, 247, 45, true),
+    (6, 9, 21, 312, 36, true),
+    (6, 15, 30, 29, 39, true),
+    (6, 17, 13, 191, 30, true),
+    (6, 24, 44, 158, 43, true),
+];
+
+/// The satellites whose signals the picture of the signals shows: two of each system and
+/// one of the last, so that the table fits below the chart.
+const SIGNAL_SATELLITES: [usize; 7] = [0, 1, 8, 9, 14, 15, 20];
+
+/// The two signals of each system: `gnssId` and the two `sigId`.
+const SIGNAL_IDS: [(u8, [u8; 2]); 4] = [(0, [0, 3]), (2, [1, 6]), (3, [0, 2]), (6, [0, 2])];
+
+/// The message kinds that no panel reads: class, id and how many in each second.
+const OTHER_MESSAGES: [(u8, u8, u32); 5] = [
+    (0x01, 0x20, 1),
+    (0x02, 0x13, 8),
+    (0x02, 0x15, 1),
+    (0x05, 0x01, 0),
+    (0x06, 0x8b, 0),
+];
+
+/// A repeatable variation between -1 and 1 that changes smoothly with `k`.
+fn wave(k: u32, seed: f64) -> f64 {
+    let t = f64::from(k) + seed * 37.0;
+    0.6 * (t / 23.0 + seed).sin() + 0.3 * (t / 7.0).sin() + 0.1 * (t * 1.7).sin()
+}
+
+/// A position `north` and `east` metres from the place of the pictures, as latitude and
+/// longitude.
+fn place(north: f64, east: f64) -> (f64, f64) {
+    let lon_scale = M_PER_DEG * LAT_DEG.to_radians().cos();
+    (LAT_DEG + north / M_PER_DEG, LON_DEG + east / lon_scale)
+}
+
+/// The receiver position of epoch `k`.
+fn receiver_place(k: u32) -> (f64, f64) {
+    place(
+        0.45 * wave(k, 1.0) + 0.15 * wave(k * 3, 4.0),
+        0.35 * wave(k, 2.0) + 0.15 * wave(k * 5, 6.0),
+    )
+}
+
+fn pvt(k: u32, itow: u32) -> NavPvt {
+    let (lat_deg, lon_deg) = receiver_place(k);
+    let mut pvt = test_pvt(itow, true, Some(lat_deg));
+    if let Some(position) = &mut pvt.position {
+        position.lon_deg = lon_deg;
+        position.height_m = HEIGHT_M + 0.4 * wave(k, 3.0);
+        position.hmsl_m = position.height_m - 8.2;
+    }
+    let utc = LAST_UTC_S - (EPOCHS - 1 - k);
+    pvt.utc_date = Some(UtcDate {
+        year: 2026,
+        month: 1,
+        day: 1,
+    });
+    pvt.utc_time = Some(UtcTime {
+        hour: (utc / 3600) as u8,
+        minute: (utc / 60 % 60) as u8,
+        second: (utc % 60) as u8,
+        fraction_s: 0.0,
+    });
+    pvt.fully_resolved = true;
+    pvt.fix_type = FixType::Fix3D;
+    pvt.carrier_solution = CarrierSolution::None;
+    pvt.num_sv = 23 + (wave(k, 5.0) * 1.6).round() as u8;
+    pvt.h_acc_m = 0.82 + 0.12 * wave(k, 7.0);
+    pvt.v_acc_m = 1.31 + 0.18 * wave(k, 8.0);
+    pvt.pdop = 1.12 + 0.07 * wave(k, 9.0);
+    pvt.g_speed_mps = 0.01;
+    pvt.head_mot_deg = 0.0;
+    pvt
+}
+
+fn hp(k: u32, itow: u32) -> NavHpPosLlh {
+    // 3.15.7: 36 bytes.
+    let mut hp = NavHpPosLlh::from_payload(&[0u8; 36]).expect("36 zero bytes decode");
+    let position = pvt(k, itow).position.expect("a position");
+    hp.itow_ms = itow;
+    hp.position = Some(HpPosition {
+        lon_deg: position.lon_deg,
+        lat_deg: position.lat_deg,
+        height_m: position.height_m,
+        hmsl_m: position.hmsl_m,
+    });
+    hp.h_acc_m = 0.82 + 0.12 * wave(k, 7.0);
+    hp.v_acc_m = 1.31 + 0.18 * wave(k, 8.0);
+    hp
+}
+
+fn dop() -> NavDop {
+    // 3.15.3: 18 bytes.
+    let mut dop = NavDop::from_payload(&[0u8; 18]).expect("18 zero bytes decode");
+    (dop.gdop, dop.pdop, dop.hdop, dop.vdop) = (1.31, 1.12, 0.58, 0.96);
+    (dop.tdop, dop.ndop, dop.edop) = (0.67, 0.43, 0.39);
+    dop
+}
+
+fn sat(itow: u32) -> NavSat {
+    // 3.15.16: header of 8 bytes, 12 bytes for each satellite.
+    let mut payload = itow.to_le_bytes().to_vec();
+    payload.extend([1, SATELLITES.len() as u8, 0, 0]);
+    for (gnss, sv, elevation, azimuth, cno, used) in SATELLITES {
+        payload.extend([gnss, sv, cno, elevation.cast_unsigned()]);
+        payload.extend(azimuth.to_le_bytes());
+        payload.extend([0, 0]);
+        // Quality 7 (code and carrier locked), svUsed, health 1 (healthy).
+        let flags: u32 = 7 | (u32::from(used) << 3) | (1 << 4);
+        payload.extend(flags.to_le_bytes());
+    }
+    NavSat::from_payload(&payload).expect("the payload decodes")
+}
+
+fn sig(k: u32, itow: u32) -> NavSig {
+    // 3.15.18: header of 8 bytes, 16 bytes for each signal.
+    let count = SIGNAL_SATELLITES.len() * 2;
+    let mut payload = itow.to_le_bytes().to_vec();
+    payload.extend([0, count as u8, 0, 0]);
+    for (index, &satellite) in SIGNAL_SATELLITES.iter().enumerate() {
+        let (gnss, sv, _, _, cno, used) = SATELLITES[satellite];
+        let (_, ids) = SIGNAL_IDS
+            .iter()
+            .find(|(system, _)| *system == gnss)
+            .expect("signals of the system");
+        for (band, &id) in ids.iter().enumerate() {
+            let weaker = 3 * band as u8 + (index % 3) as u8;
+            let step = (wave(k, index as f64) * 1.2).round() as i8;
+            let strength = (cno - weaker).saturating_add_signed(step);
+            let frequency = if gnss == 6 { 7 + (sv % 5) } else { 0 };
+            payload.extend([gnss, sv, id, frequency]);
+            payload.extend((i16::from(step) * 3 + index as i16 - 5).to_le_bytes());
+            // Quality 7, no correction source, Klobuchar model.
+            payload.extend([strength, 7, 0, 1]);
+            // Healthy, smoothed, and used for range, carrier and Doppler.
+            let flags: u16 = if used { 0x3d } else { 0x05 };
+            payload.extend(flags.to_le_bytes());
+            payload.extend([0; 4]);
+        }
+    }
+    NavSig::from_payload(&payload).expect("the payload decodes")
+}
+
+fn rf() -> MonRf {
+    // 3.14.9: 4 bytes and 24 for each block; version 0 at offset 0, nBlocks at 1.
+    let mut payload = vec![0u8; 4 + 2 * 24];
+    payload[1] = 2;
+    let mut rf = MonRf::from_payload(&payload).expect("the payload decodes");
+    for (index, block) in rf.blocks.iter_mut().enumerate() {
+        block.block_id = [RfBlockId::L1, RfBlockId::L2OrL5][index];
+        block.jamming = JammingState::Ok;
+        block.antenna_status = AntennaStatus::Ok;
+        block.antenna_power = AntennaPower::On;
+        block.noise_per_ms = [84, 67][index];
+        block.agc_count = [3850, 2710][index];
+        block.cw_suppression = [4, 2][index];
+        block.offset_i = [11, 14][index];
+        block.magnitude_i = [152, 147][index];
+        block.offset_q = [9, 12][index];
+        block.magnitude_q = [154, 150][index];
+    }
+    rf
+}
+
+/// A UBX-MON-VER with five extension strings.
+fn version() -> Decoded {
+    // 3.14.15: 30 bytes swVersion, 10 bytes hwVersion, 30 bytes for each extension.
+    let extensions = [
+        "FWVER=HPG 1.32",
+        "PROTVER=27.31",
+        "MOD=ZED-F9P",
+        "GPS;GLO;GAL;BDS",
+        "SBAS;QZSS",
+    ];
+    let mut payload = vec![0u8; 40 + 30 * extensions.len()];
+    payload[..13].copy_from_slice(b"EXT CORE 1.00");
+    payload[30..38].copy_from_slice(b"00190000");
+    for (index, text) in extensions.iter().enumerate() {
+        payload[40 + 30 * index..][..text.len()].copy_from_slice(text.as_bytes());
+    }
+    let frame = rtklib2_formats::ubx::Frame::new(0x0a, 0x04, payload).expect("a frame");
+    Decoded::from_frame(&frame)
+}
+
+/// The value of a key in one layer. RAM turns on the message outputs that the program
+/// turns on; the other keys equal their default.
+fn value(info: &KeyInfo, layer: Layer) -> RawValue {
+    let bits = if info.id == keys::RATE_MEAS.id {
+        1000
+    } else if info.id == keys::NAVSPG_FIXMODE.id {
+        3
+    } else if info.id == keys::NAVSPG_INFIL_MINELEV.id {
+        10
+    } else if info.id == keys::NAVSPG_INFIL_MINCNO.id {
+        6
+    } else if info.id == keys::NAVHPG_DGNSSMODE.id {
+        3
+    } else if info.id == keys::NAVSPG_DYNMODEL.id
+        || info.id == keys::TMODE_MODE.id
+        || info.id == keys::ITFM_ENABLE.id
+    {
+        0
+    } else if info.kind != ValueKind::L && info.name.starts_with("CFG-MSGOUT-") {
+        u64::from(layer == Layer::Ram)
+    } else {
+        1
+    };
+    RawValue::new(info.kind.size(), bits).expect("the value fits the key")
+}
+
+/// A configuration that has read all four layers: BBR and Flash hold nothing.
+fn configuration() -> ConfigModel {
+    loaded_with(|layer| {
+        if matches!(layer, Layer::Ram | Layer::Default) {
+            keys::ALL
+                .iter()
+                .map(|info| (info.id, value(info, layer)))
+                .collect()
+        } else {
+            Vec::new()
+        }
+    })
+    .0
+}
+
+/// The rtklib2 solution of epoch `k`, at `at`.
+fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
+    let (lat_deg, lon_deg) = receiver_place(k);
+    let (north, east) = (0.9 + 0.5 * wave(k, 11.0), -0.6 + 0.4 * wave(k, 12.0));
+    let position = ecef(
+        lat_deg + north / M_PER_DEG,
+        lon_deg + east / (M_PER_DEG * LAT_DEG.to_radians().cos()),
+        HEIGHT_M + 1.4 + 0.8 * wave(k, 13.0),
+    );
+    let time = Time::from_gps_week(WEEK, f64::from(itow) / 1000.0).expect("a time");
+    let mut made = solution(time, position);
+    made.satellites = 22;
+    made.time_offsets = [System::Glonass, System::Galileo, System::BeiDou]
+        .map(|system| TimeOffset {
+            system,
+            offset: 1e-8,
+        })
+        .to_vec();
+    let mut update = update(
+        1,
+        vec![SessionEvent::Epoch {
+            time,
+            result: Ok(made),
+        }],
+        at,
+    );
+    update.store = StoreSummary {
+        systems: vec![
+            (System::Gps, 31),
+            (System::Glonass, 22),
+            (System::Galileo, 26),
+            (System::BeiDou, 29),
+        ],
+        klobuchar: true,
+    };
+    Event::Spp(update)
+}
+
+/// The window with ten minutes of data, the newest of them of now.
+fn window_for(view: View) -> App {
+    let mut app = App::new(egui::Context::default());
+    // `new` lists the ports of this computer and makes a name from the clock.
+    app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
+    app.view = view;
+    assert!(app.spp_switch.set(true, false).is_empty());
+    app.model.begin_connect(PORT, TagIssuer::default(), &[]);
+    app.model.config = configuration();
+    app.model.apply(Event::Opened);
+    app.model.spp.start(SppRun::test(1));
+    let start = Instant::now()
+        .checked_sub(Duration::from_secs(u64::from(EPOCHS - 1)))
+        .expect("the clock is older than the history window");
+    let mut frames = 0;
+    for k in 0..EPOCHS {
+        let at = start + Duration::from_secs(u64::from(k));
+        let itow = LAST_ITOW_MS - 1000 * (EPOCHS - 1 - k);
+        let mut messages = vec![
+            Decoded::NavPvt(Box::new(pvt(k, itow))),
+            Decoded::NavHpPosLlh(hp(k, itow)),
+            Decoded::NavDop(dop()),
+            Decoded::NavSat(sat(itow)),
+            Decoded::NavSig(sig(k, itow)),
+            Decoded::MonRf(rf()),
+        ];
+        if k == 0 {
+            messages.push(version());
+        }
+        for (class, id, each_second) in OTHER_MESSAGES {
+            let count = if each_second == 0 {
+                u32::from(k < 3)
+            } else {
+                each_second
+            };
+            messages.extend((0..count).map(|_| Decoded::Other { class, id }));
+        }
+        for message in messages {
+            frames += 1;
+            app.model.apply(Event::Message(message, at));
+        }
+        app.model.apply(spp_event(k, itow, at));
+    }
+    let bytes = 412 * frames;
+    let mut reader = ReaderStats::default();
+    reader.frames = frames;
+    app.model.apply(Event::Stats(StreamStats {
+        bytes_read: bytes,
+        reader,
+        dropped_events: 0,
+        recorded_bytes: bytes,
+    }));
+    app.model
+        .apply(Event::RecordingStarted(PathBuf::from(RECORD_FILE)));
+    app.model.recorded_bytes = bytes;
+    app
+}
+
+/// Runs a future to its end; the futures of wgpu need no runtime.
+fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let mut future = std::pin::pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::yield_now();
+    }
+}
+
+/// The renderer of eframe with no window.
+fn renderer() -> RenderState {
+    let setup = WgpuSetup::without_display_handle();
+    let instance = block_on(setup.new_instance());
+    let config = WgpuConfiguration {
+        wgpu_setup: setup,
+        ..WgpuConfiguration::default()
+    };
+    block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::PREDICTABLE,
+    ))
+    .expect("a graphics adapter")
+}
+
+/// The default fonts of egui, and the monospace one as the last fallback of the other
+/// text. The program takes a character that the default fonts lack, such as the dot of
+/// the legend of the sky view, from a font of the system; the test uses no system font.
+fn fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    let monospace = fonts.families[&egui::FontFamily::Monospace][0].clone();
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .push(monospace);
+    fonts
+}
+
+/// A frame of the window as pixels, and the rectangle of the central panel in points.
+struct Shot {
+    image: egui::IconData,
+    central: egui::Rect,
+    text: String,
+}
+
+/// Draws `app` in a window of `screen_size` points for `FRAMES` frames and reads the last
+/// one back, at `scale` pixels a point.
+fn shoot(state: &RenderState, app: &mut App, screen_size: egui::Vec2, scale: f32) -> Shot {
+    let ctx = app.ctx.clone();
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_fonts(fonts());
+    let size = (screen_size * scale).round();
+    let extent = wgpu::Extent3d {
+        width: size.x as u32,
+        height: size.y as u32,
+        depth_or_array_layers: 1,
+    };
+    let screen = ScreenDescriptor {
+        size_in_pixels: [extent.width, extent.height],
+        pixels_per_point: scale,
+    };
+    let mut capture = CaptureState::new(&state.device, extent, state.target_format);
+    let mut renderer = state.renderer.write();
+    let mut jobs = Vec::new();
+    let mut central = egui::Rect::NOTHING;
+    let mut text = String::new();
+    for frame in 0..FRAMES {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen_size)),
+            time: Some(f64::from(frame) * FRAME_STEP_S),
+            ..egui::RawInput::default()
+        };
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(scale);
+        let output = ctx.run_ui(input, |ui| {
+            app.draw(ui);
+            let panel = |name: &str| PanelState::load(ui, ui.scope_id().with(name));
+            if let (Some(left), Some(bottom)) = (panel("connection"), panel("status_bar")) {
+                central = egui::Rect::from_min_max(
+                    egui::pos2(left.outer_rect.max.x, 0.0),
+                    egui::pos2(screen_size.x, bottom.outer_rect.min.y),
+                );
+            }
+        });
+        for (id, deltas) in &output.textures_delta.set {
+            for delta in deltas {
+                renderer.update_texture(&state.device, &state.queue, *id, delta);
+            }
+        }
+        let mut delta = output.textures_delta;
+        delta.clear();
+        text.clear();
+        for clipped in &output.shapes {
+            collect_text(&clipped.shape, &mut text);
+        }
+        jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+    }
+    let mut encoder = state
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let extra = renderer.update_buffers(&state.device, &state.queue, &mut encoder, &jobs, &screen);
+    let view = capture
+        .texture
+        .create_view(&wgpu::TextureViewDescriptor::default());
+    {
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, &jobs, &screen);
+    }
+    let buffer = capture.copy_textures(&state.device, None, &mut encoder);
+    state
+        .queue
+        .submit(extra.into_iter().chain([encoder.finish()]));
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |result| {
+        result.expect("map the buffer");
+    });
+    state
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("wait for the adapter");
+    let mapped = slice.get_mapped_range().expect("a mapped buffer");
+    let row = extent.width as usize * 4;
+    let padded = mapped.len() / extent.height as usize;
+    let mut rgba = Vec::with_capacity(row * extent.height as usize);
+    for line in mapped.chunks(padded) {
+        rgba.extend_from_slice(&line[..row]);
+    }
+    Shot {
+        image: egui::IconData {
+            rgba,
+            width: extent.width,
+            height: extent.height,
+        },
+        central,
+        text,
+    }
+}
+
+/// The pixels of `image` inside `rect`, given in pixels.
+fn crop(image: &egui::IconData, rect: egui::Rect) -> egui::IconData {
+    let pixels = |value: f32| value.round() as usize;
+    let (left, right) = (pixels(rect.min.x), pixels(rect.max.x));
+    let (top, bottom) = (pixels(rect.min.y), pixels(rect.max.y));
+    let row = image.width as usize * 4;
+    let rgba = image
+        .rgba
+        .chunks(row)
+        .take(bottom)
+        .skip(top)
+        .flat_map(|line| &line[left * 4..right * 4])
+        .copied()
+        .collect();
+    egui::IconData {
+        rgba,
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+    }
+}
+
+/// Writes `image` as `folder`/`name` and prints its size.
+fn write(folder: &Path, name: &str, image: &egui::IconData) {
+    let bytes = image.to_png_bytes().expect("a PNG");
+    println!(
+        "{name}: {} x {} pixels, {} bytes",
+        image.width,
+        image.height,
+        bytes.len()
+    );
+    std::fs::write(folder.join(name), bytes).expect("write the picture");
+}
+
+/// The pictures: file, view and whether the picture is the whole window.
+const PICTURES: [(&str, View, bool); 7] = [
+    ("gui-fix-and-sky.png", View::Receiver, true),
+    ("gui-dashboard.png", View::Dashboard, false),
+    ("gui-signals.png", View::Signals, false),
+    ("gui-messages.png", View::Messages, false),
+    ("gui-device.png", View::Device, false),
+    ("gui-configuration.png", View::Configuration, false),
+    ("gui-rtklib2.png", View::Rtklib2, false),
+];
+
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_views_of_the_window() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (name, view, whole) in PICTURES {
+        let (screen, scale) = if whole {
+            (BIG_SCREEN, BIG_SCALE)
+        } else {
+            (TOUR_SCREEN, 1.0)
+        };
+        let mut app = window_for(view);
+        let shot = shoot(&state, &mut app, screen, scale);
+        // No view waits for data, and the status bar shows no port or file of this computer.
+        assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
+        assert!(shot.text.contains(PORT), "{name}");
+        assert!(app.session.is_none(), "{name}: drawing opened a session");
+        let image = if whole {
+            shot.image
+        } else {
+            let part = egui::Rect::from_min_size(shot.central.min + TOUR_ORIGIN, TOUR_SIZE);
+            assert!(
+                shot.central.contains_rect(part),
+                "{name}: {:?}",
+                shot.central
+            );
+            // The right margin equals the left one only at this width.
+            let width = TOUR_ORIGIN.x + TOUR_SIZE.x;
+            assert_eq!(shot.central.width().round(), width, "{name}");
+            crop(&shot.image, part)
+        };
+        write(&folder, name, &image);
+    }
+}
