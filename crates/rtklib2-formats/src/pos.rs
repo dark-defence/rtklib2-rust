@@ -100,6 +100,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod read;
+
+pub use read::{PosDeviations, PosPosition, PosRecord, PosVelocity};
+
 use crate::Error;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
