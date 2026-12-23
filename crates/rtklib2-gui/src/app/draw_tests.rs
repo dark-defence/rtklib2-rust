@@ -1417,6 +1417,46 @@ fn a_drag_from_beside_the_globe_turns_it() {
     }
 }
 
+// The first time the map meets a track it goes there, once: neither new points nor a
+// new connection move it after that. A user who moved the view first is left alone.
+#[test]
+fn the_map_goes_to_the_tracks_once() {
+    let mut app = window_with_two_tracks();
+    app.view = View::Map;
+    map_frame(&mut app, Vec::new());
+    let there = app.map.camera.expect("drawn");
+    assert!(there.width_m < 100.0, "{there:?}");
+    app.model.start_spp(SppRun::test(2));
+    app.model.apply(Event::Spp(update(
+        2,
+        vec![solved(3.0, ecef(1.0, 1.0, 10.0))],
+        Instant::now(),
+    )));
+    map_frame(&mut app, Vec::new());
+    assert_eq!(app.map.camera, Some(there));
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    map_frame(&mut app, Vec::new());
+    assert_eq!(app.map.camera, Some(there));
+
+    let mut app = App::new(egui::Context::default());
+    app.view = View::Map;
+    map_frame(&mut app, Vec::new());
+    let at = place_of(&mut app, "+");
+    let click = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    map_frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+    map_frame(&mut app, vec![click(true)]);
+    map_frame(&mut app, vec![click(false)]);
+    let moved = app.map.camera.expect("drawn");
+    app.model = window_with_two_tracks().model;
+    map_frame(&mut app, Vec::new());
+    assert_eq!(app.map.camera, Some(moved));
+}
+
 /// The text of each tab lies inside its clip rectangle and inside a window of 800 x 500
 /// points.
 #[test]

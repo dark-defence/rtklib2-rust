@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::{
     EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
 };
@@ -114,6 +115,15 @@ const SHAPES_MAX: usize = 1_500;
 const RING_BELOW_POINTS: f64 = 12.0;
 const RING_RADIUS: f32 = 9.0;
 
+/// **Go to tracks** makes the tracks take this part of the shorter side of the view, and
+/// no view is narrower than [`GO_TO_MIN_M`] (m; start values, `untested`).
+const GO_TO_FILL: f64 = 0.7;
+const GO_TO_MIN_M: f64 = 20.0;
+
+/// Tracks whose ball has a radius above this part of the radius of the Earth lie on both
+/// sides of it: the view then shows the whole Earth.
+const GO_TO_WHOLE_EARTH_RADIUS: f64 = 0.9 * RE_WGS84;
+
 /// The colours of the map in one theme (start values, `untested`).
 #[derive(Clone, Copy)]
 struct Palette {
@@ -179,6 +189,11 @@ pub(crate) struct MapView {
     anchor: Option<[f64; 2]>,
     /// The drawing of each track, by the number of its origin.
     drawn: [Option<KeptTrack>; 2],
+    /// The view went to the tracks once, or the user moved it: it never moves by itself
+    /// again.
+    placed: bool,
+    /// The track that a row of the list asked the view to go to.
+    wanted: Option<TrackOrigin>,
 }
 
 /// The tracks that the map draws.
@@ -206,13 +221,17 @@ struct Buttons {
     whole_earth: bool,
     closer: bool,
     farther: bool,
+    tracks: bool,
 }
 
-fn buttons(ui: &mut egui::Ui) -> Buttons {
+fn buttons(ui: &mut egui::Ui, has_tracks: bool) -> Buttons {
     ui.horizontal(|ui| Buttons {
         whole_earth: ui.button("Whole Earth").clicked(),
         closer: ui.button("+").on_hover_text("Zoom in").clicked(),
         farther: ui.button("-").on_hover_text("Zoom out").clicked(),
+        tracks: ui
+            .add_enabled(has_tracks, egui::Button::new("Go to tracks"))
+            .clicked(),
     })
     .inner
 }
@@ -224,9 +243,38 @@ impl MapView {
         self.kept.as_ref().map(|kept| kept.rect)
     }
 
+    /// Makes the next frame show the track of `origin`.
+    #[allow(dead_code, reason = "for the menu of a row")]
+    pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
+        self.wanted = Some(origin);
+    }
+
+    /// The camera after the moves that the program makes: once to the tracks, and to the
+    /// tracks or one track when the user asks.
+    fn move_to_tracks(
+        &mut self,
+        mut camera: Camera,
+        buttons: &Buttons,
+        shown: &[Shown<'_>],
+        size: egui::Vec2,
+    ) -> Camera {
+        let first = !self.placed && !shown.is_empty();
+        if first || buttons.tracks {
+            camera = camera_on(camera, shown, size).unwrap_or(camera);
+            self.placed = true;
+        }
+        if let Some(origin) = self.wanted.take()
+            && let Some(one) = shown.iter().position(|s| s.track.origin() == origin)
+        {
+            camera = camera_on(camera, &shown[one..=one], size).unwrap_or(camera);
+            self.placed = true;
+        }
+        camera
+    }
+
     /// Draws the view in the rest of `ui` and does what the user asks for.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, tracks: Tracks<'_>) {
-        let buttons = buttons(ui);
+        let buttons = buttons(ui, !tracks.shown.is_empty());
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
             return;
@@ -237,6 +285,8 @@ impl MapView {
             let (lat, lon) = FIRST_TARGET_DEG;
             Camera::whole_earth(lat.to_radians(), lon.to_radians(), rect.size())
         });
+        camera = self.move_to_tracks(camera, &buttons, tracks.shown, rect.size());
+        let before = camera;
         if buttons.whole_earth {
             camera = Camera::whole_earth(camera.lat, camera.lon, rect.size());
         }
@@ -248,6 +298,8 @@ impl MapView {
         }
         self.drag(ui, &response, &mut camera);
         wheel(ui, &response, &mut camera);
+        // What the user does with the view holds from now on.
+        self.placed |= camera != before || buttons.whole_earth || buttons.closer || buttons.farther;
         self.camera = Some(camera);
         let projection = Projection::new(camera, rect);
         let dark = ui.visuals().dark_mode;
@@ -452,6 +504,25 @@ fn ball_around(shown: &[Shown<'_>]) -> Option<Ball> {
         )
     });
     Some(Ball::around([low, high].into_iter()))
+}
+
+/// The camera that shows the tracks of `shown` in a view of `size` points, or `None`
+/// without a track. Tracks on both sides of the Earth give the whole Earth over the
+/// place of `camera`.
+fn camera_on(camera: Camera, shown: &[Shown<'_>], size: egui::Vec2) -> Option<Camera> {
+    let ball = ball_around(shown)?;
+    let whole = Camera::whole_earth(camera.lat, camera.lon, size);
+    if ball.radius_m > GO_TO_WHOLE_EARTH_RADIUS {
+        return Some(whole);
+    }
+    let place = on_ground(ball.middle);
+    let across = f64::from(size.x) / f64::from(size.x.min(size.y));
+    let width = 2.0 * ball.radius_m / GO_TO_FILL * across;
+    Some(Camera {
+        lat: place.latitude_rad(),
+        lon: place.longitude_rad(),
+        width_m: width.max(GO_TO_MIN_M).min(whole.width_m),
+    })
 }
 
 /// The ring around tracks that are small on the screen, with their names beside it.
@@ -1049,7 +1120,9 @@ mod tests {
     use rtklib2_core::coord::EcefPosition;
 
     use super::*;
+    use crate::layers::LayerList;
     use crate::map::world::Ball;
+    use crate::track::{SolutionKind, TrackPoint, TrackStore};
 
     // The 1, 2 and 5 steps that are at least 60 points wide, worked out by hand.
     #[test]
@@ -1192,5 +1265,43 @@ mod tests {
         };
         let end = right(*path.points.last().expect("a point"));
         assert!((end - 282.55).abs() < 0.2, "{end}");
+    }
+
+    /// The camera that **Go to tracks** gives for receiver points at these places
+    /// (latitude and longitude in degrees) in a view of 1000 x 620 points.
+    fn camera_for(places: &[(f64, f64)]) -> Camera {
+        let mut store = TrackStore::default();
+        for &(lat, lon) in places {
+            let point = TrackPoint::new(None, ground(lat, lon), SolutionKind::Single);
+            store.push(TrackOrigin::Receiver, point, Instant::now());
+        }
+        let shown = LayerList::default().shown(&store, true);
+        let size = egui::vec2(1000.0, 620.0);
+        let start = Camera {
+            lat: 0.4,
+            lon: 0.5,
+            width_m: 100.0,
+        };
+        camera_on(start, &shown, size).expect("a track")
+    }
+
+    // Two points 100 m apart along the equator, where a degree of longitude is
+    // 111,319.49 m: 100 m / 0.7 of the shorter side, 1000 / 620 across.
+    #[test]
+    fn the_view_goes_to_the_middle_of_the_tracks() {
+        let degrees = 100.0 / 111_319.49;
+        let two = camera_for(&[(0.0, 10.0), (0.0, 10.0 + degrees)]);
+        assert!((two.width_m - 230.4).abs() < 0.1, "{two:?}");
+        assert!((two.lon.to_degrees() - (10.0 + degrees / 2.0)).abs() < 1e-7);
+        assert!(two.lat.abs() < 1e-7);
+        assert_eq!(camera_for(&[(-10.0, -20.0)]).width_m, 20.0);
+        let across = camera_for(&[(0.0, 179.999), (0.0, -179.999)]);
+        assert!(
+            (across.lon.to_degrees().abs() - 180.0).abs() < 1e-7,
+            "{across:?}"
+        );
+        let both_sides = camera_for(&[(0.0, 0.0), (0.0, 180.0)]);
+        assert_eq!((both_sides.lat, both_sides.lon), (0.4, 0.5));
+        assert!(both_sides.width_m > 10_000_000.0, "{both_sides:?}");
     }
 }
