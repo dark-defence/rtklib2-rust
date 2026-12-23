@@ -17,6 +17,9 @@ const REQUEST_TIME_LIMIT: Duration = Duration::from_secs(20);
 const IDLE_CONNECTIONS: usize = 6;
 /// Largest body of an answer that is read, in bytes.
 const BODY_BYTE_LIMIT: u64 = 2 * 1024 * 1024;
+/// Most bytes that are read of the body of an answer for a missing tile. A body
+/// that is read to its end leaves the connection open for the next request.
+const MISSING_BODY_BYTE_LIMIT: u64 = 4 * 1024;
 /// Width and height of a map picture (a tile), in pixels.
 const TILE_SIDE: u32 = 256;
 /// Most memory that the decoder of one picture may take, in bytes.
@@ -110,7 +113,11 @@ pub(crate) fn fetch(client: &ureq::Agent, address: &str) -> Answer {
     };
     match response.status().as_u16() {
         200 => {}
-        404 | 410 => return Answer::Missing,
+        404 | 410 => {
+            let body = response.body_mut().with_config();
+            drop(body.limit(MISSING_BODY_BYTE_LIMIT).read_to_vec());
+            return Answer::Missing;
+        }
         429 | 500..=599 => return Answer::Busy(pause(response.headers())),
         _ => return Answer::Refused,
     }
@@ -183,6 +190,8 @@ pub(crate) mod test_server {
     pub(crate) enum Reply {
         /// Writes these bytes and closes.
         Bytes(Vec<u8>),
+        /// Writes these bytes for each request of a connection and keeps it open.
+        Kept(Vec<u8>),
         /// Writes nothing and waits for the client to give up.
         Silence,
     }
@@ -217,7 +226,9 @@ pub(crate) mod test_server {
                 for mut stream in listener.incoming().map_while(Result::ok) {
                     counted.fetch_add(1, Ordering::SeqCst);
                     if pass(&mut stream, &steps, &reached) {
-                        serve(stream, &reply, &sender);
+                        // A kept connection must not hold back the next one.
+                        let (reply, sender) = (reply.clone(), sender.clone());
+                        thread::spawn(move || serve(stream, &reply, &sender));
                     }
                 }
             });
@@ -272,17 +283,26 @@ pub(crate) mod test_server {
     }
 
     fn serve(mut stream: TcpStream, reply: &Reply, heads: &mpsc::Sender<String>) {
-        let mut head = Vec::new();
         let mut byte = [0];
-        while !head.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
-            head.push(byte[0]);
-        }
-        // Before the answer, so the test sees the head when the client has it.
-        let _ = heads.send(String::from_utf8_lossy(&head).into_owned());
-        match reply {
-            // The client may close before it has read all.
-            Reply::Bytes(bytes) => drop(stream.write_all(bytes)),
-            Reply::Silence => drop(stream.read(&mut byte)),
+        loop {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+                head.push(byte[0]);
+            }
+            // A kept connection ends when the client closes it.
+            if matches!(reply, Reply::Kept(_)) && head.is_empty() {
+                return;
+            }
+            // Before the answer, so the test sees the head when the client has it.
+            let _ = heads.send(String::from_utf8_lossy(&head).into_owned());
+            match reply {
+                // The client may close before it has read all.
+                Reply::Bytes(bytes) => drop(stream.write_all(bytes)),
+                Reply::Kept(bytes) if stream.write_all(bytes).is_ok() => continue,
+                Reply::Kept(_) => {}
+                Reply::Silence => drop(stream.read(&mut byte)),
+            }
+            return;
         }
     }
 
@@ -531,6 +551,26 @@ mod tests {
         let not_found = answer("404 Not Found", page, b"<html></html>");
         assert_eq!(ask(not_found), Answer::Missing);
         assert_eq!(ask(answer("410 Gone", &[], b"")), Answer::Missing);
+    }
+
+    #[test]
+    fn missing_tiles_share_a_connection_when_their_body_is_short() {
+        // The overlays of the service answer 404 with 236 bytes at sea.
+        for (status, length, connections) in [
+            ("404 Not Found", 236, 1),
+            ("410 Gone", 4096, 1),
+            ("404 Not Found", 8192, 2),
+        ] {
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n");
+            let reply = Reply::Kept([head.into_bytes(), vec![b'a'; length]].concat());
+            let server = Server::start(reply);
+            let client = test_client();
+            for _ in 0..2 {
+                assert_eq!(fetch(&client, &server.address("/tile")), Answer::Missing);
+            }
+            assert_eq!(server.heads().len(), 2, "{length}");
+            assert_eq!(server.accepted(), connections, "{length}");
+        }
     }
 
     #[test]
