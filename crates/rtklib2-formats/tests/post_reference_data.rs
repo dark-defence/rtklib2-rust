@@ -619,3 +619,97 @@ fn runs_have_the_stored_epochs_and_ages() {
         assert_eq!(ages, expected.map(String::from).into(), "{file}: ages");
     }
 }
+/// The largest distance of a time mark from the straight line through the two printed epochs
+/// around it (m).
+const MARK_TOLERANCE: f64 = 0.0002;
+
+#[test]
+fn marks_lie_between_their_epochs_and_marks_without_solution_say_so() {
+    let epochs = common::parse_pos_lines(&read_reference_text("post_mark_single.pos"));
+    let marks = common::parse_pos_lines(&read_reference_text("post_mark_single_events.pos"));
+    for tow in [107_967.3, 107_970.4, 107_976.6] {
+        let at = format!("post_mark_single_events.pos: mark {tow}");
+        let mark = marks.iter().find(|m| m.tow == tow).expect("mark");
+        let pair = epochs
+            .windows(2)
+            .find(|w| w[0].tow < tow && tow < w[1].tow)
+            .expect("epochs around the mark");
+        let part = (tow - pair[0].tow) / (pair[1].tow - pair[0].tow);
+        let (step, got) = (offset(&pair[0], &pair[1]), offset(&pair[0], mark));
+        for k in 0..3 {
+            assert!(
+                (got[k] - part * step[k]).abs() <= MARK_TOLERANCE,
+                "{at}: axis {k}"
+            );
+        }
+    }
+    for (name, expected) in [("mark_bad", 4), ("mark_comb_bad", 3)] {
+        let file = format!("post_{name}_events.pos");
+        let invalid = body(&file)
+            .iter()
+            .filter(|line| line.ends_with("Q=0, Time mark is not valid"))
+            .count();
+        assert_eq!(invalid, expected, "{file}: marks without solution");
+    }
+}
+#[test]
+fn base_position_runs_agree() {
+    let llh = body("post_base_llh.pos");
+    for file in ["post_key_0759_3040_2005040200.pos", "post_wild.pos"] {
+        assert_eq!(body(file), llh, "{file}: lines of post_base_llh.pos");
+    }
+    let header = common::parse_pos_lines(&read_reference_text("post_base_header.pos"));
+    let star = common::parse_pos_lines(&read_reference_text("post_base_header_star.pos"));
+    assert_eq!(
+        (header.len(), star.len()),
+        (4, 4),
+        "post_base_header.pos: lines"
+    );
+    for (a, b) in header.iter().zip(&star) {
+        // The antenna height of the header of the base file, in steps of 0.1 mm.
+        let steps = ((b.height - a.height) * 1e4).round();
+        assert_eq!(steps, 40.0, "post_base_header_star.pos: time {}", a.tow);
+    }
+}
+/// The print step of a deviation (m).
+const PRINT_STEP: f64 = 1e-4;
+
+#[test]
+fn deviations_are_sound() {
+    for file in post_files(".pos") {
+        // These forms have no latitude and longitude in degrees.
+        if [
+            "comb_enu",
+            "form_vel_enu",
+            "flags.",
+            "flags_events",
+            "flags_over",
+        ]
+        .iter()
+        .any(|form| file.starts_with(&format!("post_{form}")))
+        {
+            continue;
+        }
+        for line in body(&file) {
+            if line.ends_with("Q=0, Time mark is not valid") {
+                continue;
+            }
+            let values: Vec<f64> = words(&line)[7..13]
+                .iter()
+                .map(|w| w.parse().expect("number"))
+                .collect();
+            let [sdn, sde, sdu, sdne, sdeu, sdun] = values[..] else {
+                panic!("{file}: six values")
+            };
+            assert!(
+                sdn != 0.0 && sde != 0.0 && sdu != 0.0,
+                "{file}: zero in {line}"
+            );
+            let [n, e, u] = [sdn, sde, sdu].map(|x| x + PRINT_STEP);
+            assert!(
+                sdne * sdne <= n * e && sdeu * sdeu <= e * u && sdun * sdun <= u * n,
+                "{file}: covariance in {line}"
+            );
+        }
+    }
+}
