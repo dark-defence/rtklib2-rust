@@ -1,10 +1,15 @@
-//! The left panel: the connection, the recording and the two switches of the message
-//! outputs. It scrolls, so that a low window reaches all of it.
+//! The left panel: the connection, the recording, the two switches of the message
+//! outputs and the list of the tracks. It scrolls, so that a low window reaches all of
+//! it.
+
+use std::time::Instant;
 
 use eframe::egui;
 
 use crate::app::{DeviceOptions, OUTPUTS_STAY_TEXT};
+use crate::layers::LayerList;
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView, FIELD_WIDTH};
+use crate::track::TrackStore;
 
 /// The parts of the program that the left panel shows or changes.
 pub(crate) struct LeftPanel<'a> {
@@ -14,6 +19,12 @@ pub(crate) struct LeftPanel<'a> {
     pub(crate) view: &'a ConnectionView,
     /// The two switches of the message outputs.
     pub(crate) options: &'a mut DeviceOptions,
+    /// The tracks of the connection.
+    pub(crate) tracks: &'a TrackStore,
+    /// The list of the tracks.
+    pub(crate) layers: &'a mut LayerList,
+    /// The time of this frame.
+    pub(crate) now: Instant,
 }
 
 /// Draws the panel and returns what the user asked for.
@@ -22,6 +33,9 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Option<Action> {
         connection,
         view,
         options,
+        tracks,
+        layers,
+        now,
     } = input;
     egui::ScrollArea::vertical()
         .auto_shrink([true, false])
@@ -40,6 +54,8 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Option<Action> {
                 "Turn on raw measurements in RAM",
             )
             .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
+            ui.separator();
+            layers.show(ui, tracks, view.connected, now);
             action
         })
         .inner

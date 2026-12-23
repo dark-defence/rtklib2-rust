@@ -1,13 +1,33 @@
 //! The list of the tracks under "Layers" in the left panel: for each track its mark, its
 //! name and how much its points spread.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui;
 
+use crate::compare::horizontal_95;
 use crate::panels::distance_text;
-use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin};
+use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackStore};
+
+/// The heading of the list.
+const HEADING: &str = "Layers";
+
+/// Said while there is no track.
+const EMPTY_TEXT: &str = "Tracks of the receiver and of rtklib2 appear here after Connect.";
+
+/// What the numbers of the rows mean.
+const SPREAD_NOTE: &str = "95% of the points are at most this horizontal distance away from the mean \
+                           place of the track.";
 
 /// Said in a row whose track lost its oldest points.
 const DROPPED_NOTE: &str = "oldest points removed";
+
+/// The shortest time between two calculations of the spread of a track that grows, for
+/// each started [`SPREAD_STEP_POINTS`] points (start values, `untested`).
+const SPREAD_PERIOD: Duration = Duration::from_secs(1);
+
+/// See [`SPREAD_PERIOD`].
+const SPREAD_STEP_POINTS: usize = 100_000;
 
 /// Radius of the mark of a row, in points.
 const MARK_RADIUS: f32 = 5.0;
@@ -113,3 +133,105 @@ pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
         hover: lines.join("\n"),
     }
 }
+
+/// The spread of a track as it was calculated last.
+#[derive(Clone, Copy, Debug)]
+struct Spread {
+    value: Option<f64>,
+    revision: u64,
+    at: Instant,
+}
+
+/// What the list keeps between two frames.
+#[derive(Default)]
+pub(crate) struct LayerList {
+    /// One entry for each origin, in the order of [`TrackOrigin`].
+    spreads: [Option<Spread>; 2],
+}
+
+impl LayerList {
+    /// The spread of `track`. A sort of all points costs time, so a track that grows
+    /// while `connected` gets a new value only after [`SPREAD_PERIOD`] for each started
+    /// [`SPREAD_STEP_POINTS`] points. The first value comes at once.
+    fn spread(&mut self, track: &Track, connected: bool, now: Instant) -> Option<f64> {
+        let slot = &mut self.spreads[track.origin() as usize];
+        let due = slot.is_none_or(|old| {
+            let steps = track.len().div_ceil(SPREAD_STEP_POINTS) as u32;
+            old.revision != track.revision()
+                && (!connected
+                    || old.value.is_none()
+                    // A smaller revision is a new track.
+                    || track.revision() < old.revision
+                    || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
+        });
+        if due {
+            let points: Vec<[f64; 3]> = track.points().map(|point| point.ecef).collect();
+            *slot = Some(Spread {
+                value: horizontal_95(&points),
+                revision: track.revision(),
+                at: now,
+            });
+        }
+        slot.and_then(|spread| spread.value)
+    }
+
+    /// Draws the heading and one row for each track of `tracks`.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tracks: &TrackStore,
+        connected: bool,
+        now: Instant,
+    ) {
+        for (index, slot) in self.spreads.iter_mut().enumerate() {
+            if tracks.tracks().iter().all(|t| t.origin() as usize != index) {
+                *slot = None;
+            }
+        }
+        ui.heading(HEADING);
+        if tracks.tracks().is_empty() {
+            ui.label(EMPTY_TEXT);
+            return;
+        }
+        ui.label(if connected {
+            "receiver, live"
+        } else {
+            "receiver, last connection"
+        });
+        for track in tracks.tracks() {
+            let spread = self.spread(track, connected, now);
+            row(ui, track.origin(), &row_texts(track, spread));
+        }
+        ui.label(SPREAD_NOTE);
+    }
+}
+
+/// Draws one row: the mark, the name and the number at the right edge.
+fn row(ui: &mut egui::Ui, origin: TrackOrigin, texts: &RowTexts) {
+    let label = |text: egui::RichText| egui::Label::new(text).selectable(false);
+    let response = ui
+        .vertical(|ui| {
+            ui.horizontal(|ui| {
+                let size = egui::Vec2::splat(2.0 * MARK_RADIUS);
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let (mark, color) = style(origin, ui.visuals().dark_mode);
+                paint_mark(ui.painter(), rect.center(), MARK_RADIUS, mark, color);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(number) = &texts.number {
+                        ui.add(label(number.into()));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(label(texts.name.into()).truncate());
+                    });
+                });
+            });
+            if let Some(note) = texts.note {
+                ui.add(label(egui::RichText::new(note).small()));
+            }
+        })
+        .response;
+    response
+        .interact(egui::Sense::hover())
+        .on_hover_text(&texts.hover);
+}
+

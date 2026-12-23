@@ -15,6 +15,7 @@ use rtklib2_formats::ubx::mon::MonVer;
 use crate::compare::Reference;
 use crate::config_model::ConfigModel;
 use crate::history::History;
+use crate::layers::LayerList;
 use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
 use crate::panels::config::{self, ConfigButton};
@@ -448,6 +449,8 @@ pub(crate) struct App {
     options: DeviceOptions,
     view: View,
     reference: Reference,
+    /// The list of the tracks in the left panel. It stays across connections.
+    layers: LayerList,
     /// The switch "rtklib2 SPP". It stays across connections.
     spp_switch: SppSwitch,
     session: Option<SessionHandle>,
@@ -463,6 +466,7 @@ impl App {
             options: DeviceOptions::default(),
             view: View::Receiver,
             reference: START_REFERENCE,
+            layers: LayerList::default(),
             spp_switch: SppSwitch::new(),
             session: None,
             model: Model::new(),
@@ -636,6 +640,7 @@ impl App {
             recording: self.model.recording.clone(),
             recorded_bytes: self.model.recorded_bytes,
         };
+        let now = Instant::now();
         egui::Panel::left("connection").show(ui, |ui| {
             action = left::show(
                 ui,
@@ -643,10 +648,12 @@ impl App {
                     connection: &mut self.connection,
                     view: &view,
                     options: &mut self.options,
+                    tracks: &self.model.tracks,
+                    layers: &mut self.layers,
+                    now,
                 },
             );
         });
-        let now = Instant::now();
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {
