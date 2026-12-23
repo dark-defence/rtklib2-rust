@@ -272,6 +272,14 @@ impl Projection {
         self.width_m / f64::from(self.rect.width())
     }
 
+    /// The metres that one point of the view stands for at the ECEF point `p`, which
+    /// lies in front of the eye. At the target this is [`Self::metres_per_point`].
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view shows map tiles"))]
+    pub(crate) fn metres_per_point_at(&self, p: [f64; 3]) -> f64 {
+        let [_, _, up] = self.local(p);
+        (self.height_m - up) / self.f
+    }
+
     /// The target in ECEF (m).
     pub(crate) fn target(&self) -> [f64; 3] {
         self.target
