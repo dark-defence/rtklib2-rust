@@ -134,3 +134,138 @@ fn defaults_are_those_of_an_option_file() {
     assert_eq!(stored, typed);
     assert_eq!(read(b""), (set, Vec::new()));
 }
+
+#[test]
+fn comments_blank_lines_and_line_ends_are_no_content() {
+    let file =
+        b"# head\n\n \t \npos1-elmask =1 # =9\r\npos2-arthres =2 \t\x07\nout-fieldsep = ; # x\n";
+    assert_eq!(kinds(file), []);
+    assert_eq!(value(file, "pos1-elmask"), "1");
+    assert_eq!(value(file, "pos2-arthres"), "2");
+    assert_eq!(value(file, "out-fieldsep"), " ;");
+    // A NUL byte ends the line.
+    assert_eq!(value(b"pos1-elmask =2\x005\n", "pos1-elmask"), "2");
+    // The last line needs no line end.
+    assert_eq!(value(b"pos1-elmask =7", "pos1-elmask"), "7");
+}
+
+#[test]
+fn a_line_without_equal_sign_or_key_is_not_used() {
+    assert_eq!(kinds(b"pos1-elmask 9\n"), [Kind::NoEqualSign]);
+    let notes = read(b"# x\n\nfoo\n").1;
+    assert_eq!(notes[0].line, 3);
+}
+
+#[test]
+fn the_value_is_all_after_the_first_equal_sign() {
+    assert_eq!(value(b"file-dcbfile = a=b\n", "file-dcbfile"), " a=b");
+}
+
+/// KD-OF3: RTKLIB-EX sets the first key.
+#[test]
+fn kd_of3_an_empty_key_is_ignored() {
+    assert_eq!(kinds(b"=2\n \t=2\n")[0], Kind::EmptyKey);
+    assert_eq!(value(b"=0\n", "pos1-posmode"), "kinematic");
+}
+
+#[test]
+fn a_part_of_a_key_is_the_first_key_that_holds_it() {
+    let part = |name: &str, key| Kind::PartOfKey {
+        name: name.into(),
+        key,
+    };
+    assert_eq!(kinds(b"snrmask =1\n"), [part("snrmask", "pos1-snrmask_r")]);
+    assert_eq!(value(b"snrmask =1\n", "pos1-snrmask_r"), "on");
+    assert_eq!(
+        kinds(b"frequency=l1\n"),
+        [part("frequency", "pos1-frequency")]
+    );
+    // Upper case and a blank before the key are no key.
+    for name in ["POS1-ELMASK", " pos1-elmask"] {
+        let line = format!("{name} =1\n");
+        assert_eq!(
+            kinds(line.as_bytes()),
+            [Kind::UnknownKey { name: name.into() }]
+        );
+    }
+}
+
+#[test]
+fn a_byte_order_mark_hides_the_first_key() {
+    let file = "\u{feff}pos1-elmask =1\n";
+    let name = "\u{feff}pos1-elmask".to_owned();
+    assert_eq!(kinds(file.as_bytes()), [Kind::UnknownKey { name }]);
+    assert_eq!(value(file.as_bytes(), "pos1-elmask"), "15");
+}
+
+#[test]
+fn the_last_good_value_of_a_repeated_key_counts() {
+    let again = Kind::Repeated {
+        key: "pos1-dynamics",
+    };
+    assert_eq!(
+        kinds(b"pos1-dynamics =off\npos1-dynamics =on\n"),
+        std::slice::from_ref(&again)
+    );
+    assert_eq!(
+        kinds(b"pos1-dynamics =off\npos1-dynamics =x\n"),
+        [again, not_used("pos1-dynamics", "x")]
+    );
+    assert_eq!(
+        value(b"pos1-dynamics =off\npos1-dynamics =x\n", "pos1-dynamics"),
+        "off"
+    );
+}
+
+/// Two names of one value: a note only when the second name changes the value.
+#[test]
+fn the_two_names_of_the_reject_limit_share_one_value() {
+    let same = b"pos2-rejionno =4\npos2-rejphase =4\n";
+    assert_eq!(kinds(same), []);
+    let other = b"pos2-rejionno =4\npos2-rejphase =6\n";
+    assert_eq!(
+        kinds(other),
+        [Kind::Repeated {
+            key: "pos2-rejphase"
+        }]
+    );
+    let (set, _) = read(other);
+    assert_eq!(set.get("pos2-rejionno"), Some(&OptionValue::Number(6.0)));
+    assert_eq!(set.get("pos2-rejphase"), set.get("pos2-rejionno"));
+    let both: Vec<_> = set
+        .iter()
+        .filter(|(key, _)| key.starts_with("pos2-rej") && *key != "pos2-rejcode")
+        .map(|(_, value)| value.to_string())
+        .collect();
+    assert_eq!(both, ["6", "6"]);
+}
+
+/// KD-OF4: RTKLIB-EX reads a long line as two lines.
+#[test]
+fn kd_of4_a_long_line_is_read_whole_or_skipped() {
+    let line = |length: usize| {
+        let mut line = b"misc-pppopt =".to_vec();
+        line.resize(length, b'a');
+        line.push(b'\n');
+        line
+    };
+    let long = line(2100);
+    assert_eq!(kinds(&long), []);
+    assert_eq!(value(&long, "misc-pppopt").len(), 2100 - 13);
+    let longest = line(MAX_LINE_BYTES);
+    assert_eq!(kinds(&longest), []);
+    assert_eq!(value(&longest, "misc-pppopt").len(), MAX_LINE_BYTES - 13);
+    for length in [MAX_LINE_BYTES + 1, 3 * MAX_LINE_BYTES] {
+        let mut file = line(length);
+        file.extend_from_slice(b"pos1-elmask =3\nfoo\n");
+        let notes = read(&file).1;
+        let lines: Vec<_> = notes.iter().map(|note| (note.line, &note.kind)).collect();
+        assert_eq!(lines, [(1, &Kind::LineTooLong), (3, &Kind::NoEqualSign)]);
+        assert_eq!(value(&file, "pos1-elmask"), "3");
+        assert_eq!(value(&file, "misc-pppopt"), "");
+    }
+    // At the limit with no line end.
+    let mut last = line(MAX_LINE_BYTES);
+    last.pop();
+    assert_eq!(kinds(&last), []);
+}
