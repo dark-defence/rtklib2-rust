@@ -9522,3 +9522,158 @@ radii of curvature of WGS 84) in these lines.
 gps_ar_inst and multi_ar_inst use a larger pos2-arthres1 than the default 0.25: in kinematic
 mode without dynamics the position variance of one epoch is above 0.25 m2 and C then skips the
 search (src/rtkpos.c line 1840), so with the default no line is fixed.
+
+(d) Lines of each extract
+
+The kinds are the starts in the pattern D, in the order of the table; part (e) gives the format.
+
+                g_cont   g_inst   g_hold   g_iono  g_start    g_gap   m_cont
+  message            5        5        5        5        5        0       50
+  rtkpos           120      120      120      120      120       11      120
+  outage             2        0        2        2        2        0       21
+  posvar           115      115      115      115      115       11      120
+  prevRatios       115      115      115      115      115       11      120
+  num amb          115      115      115      115      115       11      120
+  Skip AR            4        1        4        4        3        1        2
+  ddidx            111      114      111      111      112       10      149
+  refSats          111      114      111      111      112       10      149
+  fixSats          111      114      111      111      112       10      149
+  N(0)             111      114      111      111      112       10      149
+  Qb               111      114      111      111      112       10      149
+  N(1)             111      114      111      111      112       10      149
+  N(2)             111      114      111      111      112       10      149
+  valid            111      114      111      111      112       10      118
+  exclude            0        0        0        0        0        0        0
+  restore            0        0        0        0        0        0        0
+  low ratio          0        0        0        0        0        0       31
+  remove             0        0        0        0        0        0       53
+  rerun              0        0        0        0        0        0       31
+  hold               0        0       92        0        0        0        0
+  few                0        0        0        0        0        0        0
+  switch             0        0        0        0        1       10        0
+  back               0        0        0        0        0       10        0
+  all             1364     1383     1456     1364     1372      145     1829
+
+                m_inst   m_part   m_hold    m_glo   m_auto    m_kin
+  message         1795       29       56       72       44       42
+  rtkpos           120      120      120      120      120      120
+  outage             0       21       21       21       21       21
+  posvar           120      120      120      120      120      120
+  prevRatios       120      120      120      120      120      120
+  num amb          120      120      120      120      120      120
+  Skip AR            0        2        2        2        2        2
+  ddidx            128      118      136      134      143      132
+  refSats          128      118      136      134      143      132
+  fixSats          128      118      136      134      143      132
+  N(0)             128      115      136      134      143      132
+  Qb               128      115      136      134      143      132
+  N(1)             128      115      136      134      143      132
+  N(2)             128      115      136      134      143      132
+  valid             87      105      118       97      118      119
+  exclude           34        7        0       21        0        0
+  restore           22        5        0       16        0        0
+  low ratio         20        0       18        0       25       14
+  remove            15        0       34        0       44       29
+  rerun              8        0       18        0       25       14
+  hold               0        0       99       22      109       99
+  few                0        0       21        0        0        0
+  switch             0        0        0        0        0        0
+  back               0        0        0        0        0        0
+  all             3357     1463     1819     1669     1869     1744
+
+g_ is gps_ar_, m_ is multi_ar_. Messages ("2 hh:mm:ss.ss: "), besides the kinds of section 15:
+"ambiguity validation failed" and "not enough valid double-differences". Counts:
+
+  gps_ar_cont   "point pos error" 5
+  gps_ar_inst   "point pos error" 5
+  gps_ar_hold   "point pos error" 5
+  gps_ar_iono   "point pos error" 5
+  gps_ar_start  "point pos error" 5
+  gps_ar_gap    none
+  multi_ar_cont "ambiguity validation failed" 31, "large residual" 6,
+                "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_inst "ambiguity validation failed" 41, "large residual" 1735,
+                "slip detected forward" 11, "slip detected GF jump" 8
+  multi_ar_part "ambiguity validation failed" 10, "not enough valid double-differences" 3,
+                "large residual" 3, "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_hold "ambiguity validation failed" 18, "large residual" 25,
+                "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_glo  "ambiguity validation failed" 37, "large residual" 22,
+                "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_auto "ambiguity validation failed" 25, "large residual" 6,
+                "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_kin  "ambiguity validation failed" 13, "large residual" 16,
+                "slip detected forward" 9, "slip detected GF jump" 4
+
+(e) Line formats of the extracts
+
+Line ends: LF. The kinds that section 15 describes keep their format. The other kinds, in the
+order in which C writes them in one epoch (all lines of src/rtkpos.c; the first character is the
+trace level):
+
+  3 No data for > 5 min: switch back to static mode:
+      line 2393. Mode static-start, and more than 300 s since the last epoch.
+  3 posvar=<%.6f>
+      line 1835. Mean of the three variances of the float position (m2).
+  3 prevRatios= <%.3f> <%.3f>
+      line 1836. The ratio of the last epoch after its first attempt and after its last
+      attempt (no unit).
+  3 num ambiguities used last AR: <%d>
+      line 1837. Double differences of the last attempt before this epoch.
+  3 Skip AR
+      line 1842. No attempt in this epoch; in these runs because posvar is above pos2-arthres1.
+  3 AR: exclude sat <%d>
+      line 1880. C satellite number that this epoch leaves out: the ratio of the last epoch was
+      below the threshold, and its last attempt had at least pos2-mindropsats double
+      differences.
+  3 ddidx: gps=<%d>/<%d> glo=<%d>/<%d> sbs=<%d>
+      line 1510. Start of an attempt. For GPS and GLONASS: used in this attempt / the mode of
+      the option (0 off, 1 on, 2 autocal, 3 fix-and-hold); for SBAS only the first.
+  3 refSats=<list %7.0f>   and   3 fixSats=<list %7.0f>
+      lines 1569 and 1570. For each double difference the C satellite number of the reference
+      and of the other satellite, each number after one more blank (matfprint, src/rtkcmn.c
+      line 1553). The list goes through the systems GPS with SBAS, GLONASS, Galileo, BeiDou,
+      QZSS, NavIC, and in each system through the frequencies. The frequency is not printed.
+  3 N(0)=     <list %7.2f>
+      line 1743. The float double differences of the ambiguities (cycles), same order.
+  3 Qb*1000=  <list %7.4f>
+      line 1744. The variances of these values (0.001 cycles2).
+  3 N(1)=     <list %7.2f>   and   3 N(2)=     <list %7.2f>
+      lines 1751 and 1752. The best and the second best integer candidate (cycles).
+  3 resamb : validation ok (nb=<%d> ratio=<%.2f> thresh=<%.2f> s=<%.2f>/<%.2f>)
+      line 1800. nb: double differences. ratio: s of the second best over s of the best
+      candidate. This line has no upper limit (one line of gps_ar_hold has 1932.69); the ratio
+      of the .pos file is at most 999.9. thresh: the threshold of the ratio. s: the squared
+      norms of the two candidates (no unit).
+  2 <hh:mm:ss.ss>: ambiguity validation failed (nb=<%d> ratio=<%.2f> thresh=<%.2f> s=<%.2f>/<%.2f>)
+      line 1810. The same values; the ratio is below the threshold. The time is the time of the
+      solution, as in the other messages (section 15).
+  2 <hh:mm:ss.ss>: not enough valid double-differences
+      line 1716. Fewer double differences than pos2-minfixsats minus 1. lambda is not called, and
+      no line N(0) follows.
+  3 low ratio: check for new sat
+      line 1901. pos2-arfilter is on, the ratio of the last epoch reached the threshold, and the
+      ratio now is below the threshold, or below 1.1 times pos2-arthres and below half of the
+      first ratio of the last epoch.
+  3 remove sat <%d>:<%d> lock=<%d>
+      line 1907. C satellite number, frequency counted from 0, lock count (always 0 here).
+  3 rerun AR with new sats removed
+      line 1916. One more attempt follows (a line ddidx).
+  3 AR: restore sat <%d>
+      line 1938. The satellite of the line exclude is in use again: the ratio is below the
+      threshold and below 1.5 times the ratio of the last epoch.
+  3 holdamb :
+      line 1609. A hold step starts, after a fix (modes fix-and-hold).
+  3 holdamb: not enough sats to hold ambiguity
+      line 1637. The step stops: fewer rows than pos2-minholdsats.
+  3 Fix and hold complete: switch to kinematic mode
+      line 2163. Mode static-start, after pos2-arminfix fixed epochs in a row.
+
+An attempt with GLONASS switched off after an attempt with GLONASS (pos2-gloarmode=fix-and-hold)
+has no line of its own: it is a second line ddidx with glo=0 in the same epoch. multi_ar_glo has
+16 such epochs, the other runs none.
+
+The last attempt of an epoch gives its solution line: Q is 1 when the attempt is a line
+"validation ok", else 2, and the ratio of the .pos file is the ratio of that attempt with one
+decimal, at most 999.9 (0.0 after "Skip AR" and after "not enough valid double-differences"). This holds in all
+1426 solution lines of the 13 runs.
