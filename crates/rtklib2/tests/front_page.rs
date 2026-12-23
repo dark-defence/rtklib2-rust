@@ -136,3 +136,89 @@ fn pictures_of_the_front_page_have_working_links() {
         messages.join("\n")
     );
 }
+
+/// A made-up commit hash, and a second one.
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const OTHER_COMMIT: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+/// A made-up picture URL.
+fn url(commit: &str, file: &str) -> String {
+    format!("{RAW_BASE}{commit}/{IMAGE_DIR}/{file}")
+}
+
+/// A made-up `img` tag.
+fn tag(source: &str) -> String {
+    format!("<img src=\"{source}\" width=\"9\" alt=\"Words\">\n")
+}
+
+/// The rule ids of the messages for a made-up page and folder.
+fn rules(page: &str, files: &[&str]) -> Vec<String> {
+    let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+    check(page, &files)
+        .iter()
+        .map(|m| m[..2].to_string())
+        .collect()
+}
+
+#[test]
+fn good_page_gives_no_message() {
+    let page = format!(
+        "{}{}![Badge](https://img.shields.io/badge/a-b)\n[Text](https://example.org)\n",
+        tag(&url(COMMIT, "a.png")),
+        tag(&url(COMMIT, "b.svg"))
+    );
+    assert!(rules(&page, &["a.png", "b.svg"]).is_empty());
+    assert!(rules("Text with no picture.\n", &[]).is_empty());
+    assert!(rules("`#![forbid(unsafe_code)]`\n", &[]).is_empty());
+}
+
+#[test]
+fn other_source_is_refused() {
+    for source in [
+        "https://example.org/a.png",
+        "a.png",
+        &url("main", "a.png"),
+        &url(&COMMIT[1..], "a.png"),
+    ] {
+        let found = rules(&tag(source), &[]);
+        assert_eq!(found.first().map(String::as_str), Some("F1"), "{source}");
+    }
+    let mark = "![Words](https://example.org/a.png)";
+    assert_eq!(rules(mark, &[]), ["F1"]);
+}
+
+#[test]
+fn plain_link_to_a_picture_is_refused() {
+    let page = "[Picture](guide/images/a.png)\n";
+    assert_eq!(rules(page, &["a.png"]), ["F2", "F3"]);
+    let relative = tag("guide/images/a.png");
+    assert_eq!(rules(&relative, &["a.png"]), ["F1", "F2", "F3"]);
+}
+
+#[test]
+fn missing_and_unused_files_are_reported() {
+    let page = tag(&url(COMMIT, "a.png"));
+    assert_eq!(rules(&page, &[]), ["F3"]);
+    assert_eq!(rules(&page, &["a.png", "b.png"]), ["F3"]);
+    let link = format!("[Picture]({})\n", url(COMMIT, "a.png"));
+    assert!(rules(&link, &["a.png"]).is_empty());
+}
+
+#[test]
+fn second_commit_is_refused() {
+    let page = tag(&url(COMMIT, "a.png")) + &tag(&url(OTHER_COMMIT, "b.png"));
+    assert_eq!(rules(&page, &["a.png", "b.png"]), ["F4"]);
+}
+
+#[test]
+fn picture_without_text_is_refused() {
+    let source = url(COMMIT, "a.png");
+    for page in [
+        format!("<img src=\"{source}\">"),
+        format!("<img src=\"{source}\" alt=\" \">"),
+        format!("<img\n  src=\"{source}\"\n  data-alt=\"x\">"),
+        format!("![]({source})"),
+    ] {
+        assert_eq!(rules(&page, &["a.png"]), ["F5"], "{page}");
+    }
+}
