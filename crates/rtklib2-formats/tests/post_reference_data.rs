@@ -487,3 +487,135 @@ fn status_files_have_the_stored_line_kinds_and_passes() {
         .collect();
     assert_eq!(post_files(".stat"), listed, "post_*.stat: files and rows");
 }
+/// The largest difference of position and of deviation between a combined line and the
+/// weighted mean of the printed forward and backward lines (m).
+const MEAN_TOLERANCE: f64 = 0.001;
+
+/// A 3x3 matrix in north, east and up.
+type Matrix = [[f64; 3]; 3];
+
+/// The inverse of a matrix, by cofactors.
+fn inverse(m: &Matrix) -> Matrix {
+    let cofactor = |r: usize, c: usize| {
+        let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
+        let (c1, c2) = ((c + 1) % 3, (c + 2) % 3);
+        m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1]
+    };
+    let determinant: f64 = (0..3).map(|c| m[0][c] * cofactor(0, c)).sum();
+    std::array::from_fn(|r| std::array::from_fn(|c| cofactor(c, r) / determinant))
+}
+
+/// The product of a matrix and a vector.
+fn times(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| (0..3).map(|c| m[r][c] * v[c]).sum())
+}
+
+/// The covariance of a solution line: the printed deviations are squared, and the printed
+/// signed roots are squared with their sign.
+fn covariance(line: &common::PosLine) -> Matrix {
+    let signed = |x: f64| x * x.abs();
+    let (ne, eu, un) = (signed(line.sdne), signed(line.sdeu), signed(line.sdun));
+    [
+        [line.sdn * line.sdn, ne, un],
+        [ne, line.sde * line.sde, eu],
+        [un, eu, line.sdu * line.sdu],
+    ]
+}
+
+/// The position of `b` from `a` in north, east and up (m), for points near each other.
+fn offset(a: &common::PosLine, b: &common::PosLine) -> [f64; 3] {
+    let radius = rtklib2_core::consts::RE_WGS84;
+    [
+        (b.latitude - a.latitude).to_radians() * radius,
+        (b.longitude - a.longitude).to_radians() * radius * a.latitude.to_radians().cos(),
+        b.height - a.height,
+    ]
+}
+
+/// The order of the solution status: the smaller value is the better one.
+fn rank(q: u8) -> usize {
+    [1, 2, 3, 4, 5]
+        .iter()
+        .position(|&x| x == q)
+        .expect("a status")
+}
+
+#[test]
+fn combined_lines_are_the_mean_or_the_better_of_the_two_directions() {
+    for (combined, forward, backward) in [
+        ("comb_float", "rtk_gps_nodyn", "post_back_float"),
+        ("comb_fix", "rtk_gps_ar_cont", "post_back_fix"),
+        ("comb_intp", "rtk_gps_intp", "post_back_intp"),
+    ] {
+        let file = format!("post_{combined}.pos");
+        let lines = |name: &str| common::parse_pos_lines(&read_reference_text(name));
+        let forward = lines(&format!("{forward}.pos"));
+        let mut backward = lines(&format!("{backward}.pos"));
+        backward.reverse();
+        let combined = lines(&file);
+        assert_eq!(forward.len(), combined.len(), "{file}: forward lines");
+        assert_eq!(backward.len(), combined.len(), "{file}: backward lines");
+        for ((c, f), b) in combined.iter().zip(&forward).zip(&backward) {
+            let at = format!("{file}: time {}", c.tow);
+            assert!(c.tow == f.tow && c.tow == b.tow, "{at}: times");
+            if f.q != b.q {
+                let best = if rank(f.q) < rank(b.q) { f } else { b };
+                assert_eq!(offset(best, c), [0.0; 3], "{at}: better position");
+                assert_eq!(covariance(best), covariance(c), "{at}: better deviation");
+                continue;
+            }
+            let (wf, wb) = (inverse(&covariance(f)), inverse(&covariance(b)));
+            let sum: Matrix = std::array::from_fn(|r| std::array::from_fn(|k| wf[r][k] + wb[r][k]));
+            let p = inverse(&sum);
+            let mean = times(&p, times(&wb, offset(f, b)));
+            let got = offset(f, c);
+            for k in 0..3 {
+                assert!((got[k] - mean[k]).abs() <= MEAN_TOLERANCE, "{at}: axis {k}");
+                let deviation = covariance(c)[k][k].sqrt();
+                assert!(
+                    (deviation - p[k][k].sqrt()).abs() <= MEAN_TOLERANCE,
+                    "{at}: deviation {k}"
+                );
+            }
+        }
+    }
+}
+/// The times of week (s) of the solution lines of a run.
+fn tows(name: &str) -> Vec<f64> {
+    body(&format!("post_{name}.pos"))
+        .iter()
+        .map(|line| words(line)[1].parse().expect("time of week"))
+        .collect()
+}
+
+#[test]
+fn runs_have_the_stored_epochs_and_ages() {
+    let gap = tows("comb_gap");
+    assert_eq!(
+        (gap.len(), gap[0], gap[gap.len() - 1]),
+        (92, 172_800.0, 175_830.0),
+        "post_comb_gap.pos: epochs"
+    );
+    assert_eq!(
+        tows("comb_enu")[0],
+        172_860.0,
+        "post_comb_enu.pos: first epoch"
+    );
+    for name in ["back_float", "back_fix", "back_intp", "back_tie"] {
+        assert!(
+            tows(name).is_sorted_by(|a, b| a > b),
+            "post_{name}.pos: times fall"
+        );
+    }
+    for (name, expected) in [
+        ("fore_tie", ["-30.00", "0.00"]),
+        ("back_tie", ["0.00", "30.00"]),
+    ] {
+        let file = format!("post_{name}.pos");
+        let ages: BTreeSet<String> = body(&file)
+            .iter()
+            .map(|line| words(line)[13].to_string())
+            .collect();
+        assert_eq!(ages, expected.map(String::from).into(), "{file}: ages");
+    }
+}
