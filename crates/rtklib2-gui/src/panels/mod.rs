@@ -30,8 +30,8 @@ pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
 /// Colour of a value that is older than the stale limit.
 pub(crate) const STALE_COLOR: egui::Color32 = egui::Color32::GRAY;
 
-/// One row of the table of [`distance_text`]: a distance shows in `unit_m` metres with
-/// `decimals` decimals, while the rounded value stays below `below_m` metres.
+/// One row of the table of [`distance_text`]: a distance shows in `unit_m` metres
+/// with `decimals` decimals, while the rounded value stays below `below_m` metres.
 struct DistanceRow {
     unit_m: f64,
     decimals: usize,
