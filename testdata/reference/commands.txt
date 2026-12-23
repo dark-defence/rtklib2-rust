@@ -9507,3 +9507,28 @@ Run spp_exclude_str1
   src/rtkcmn.c lines 531 to 557, takes a forced satellite before the system, health and
   variance tests. src/postpos.c lines 457 to 460 drops the records of excluded satellites
   and of unselected systems before the engine.
+
+Run rtk_multi_snr
+  Date of the run: 2026-12-23. Platform, program, working folder, <bin>, <out> and line
+  ends: as for spp_snr_str1 above. The runs rtk_multi_* of this section are the run
+  rtk_multi_static of section 14 (rover STR1, base STR2, static) with one option changed.
+  They have no status file and no trace.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  stats-snrmax set to 45 and stats-errsnr set to 0.003 (the column of = kept).
+
+  testdata/reference/rtk_multi_snr.conf: 1987 bytes, SHA-256
+  be9be084e4733958c5dd3dc3edf73090a6ac15cc3709526e179a6ad21575abbb.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_snr.conf -o <out>/rtk_multi_snr.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_snr.pos, 16730 bytes, SHA-256
+              38ab890e6d537944004167bd5269c340dad44b54c2eb54b99f6894c0d11f3c4e.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the weight: varerr, src/rtkpos.c lines 435 to 446, adds the signal strength
+  term of the rover and of the base record to the variance, after the elevation,
+  baseline and clock terms.
