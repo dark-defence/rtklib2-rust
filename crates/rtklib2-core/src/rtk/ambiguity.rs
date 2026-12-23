@@ -30,6 +30,24 @@ const DEFAULT_MIN_FIXED_SATELLITES: u32 = 4;
 const DEFAULT_MIN_DROP_PAIRS: u32 = 10;
 /// RTKLIB-EX default of the number of fixed epochs before the integers are held.
 const DEFAULT_MIN_FIXED_EPOCHS: u32 = 20;
+/// The largest ratio that a solution shows (no unit). RTKLIB-EX value.
+const RATIO_CAP: f64 = 999.9;
+/// A threshold below this turns the search off: the second best candidate is never better
+/// than the best one.
+const SMALLEST_RATIO_THRESHOLD: f64 = 1.0;
+/// The number of pairs above which the ratio threshold stays the same. RTKLIB-EX value.
+const THRESHOLD_PAIRS_LIMIT: usize = 50;
+/// The three rows of the ratio threshold that depends on the number of pairs: each row is a
+/// polynomial in [`AmbiguityOptions::ratio_threshold`], the highest power first. RTKLIB-EX
+/// values.
+#[rustfmt::skip]
+const THRESHOLD_POLYNOMIALS: [[f64; 5]; 3] = [
+    [-1.94058448e-01, -7.79023476e+00, 1.24231120e+02, -4.03126050e+02, 3.50413202e+02],
+    [6.42237302e-01, -8.39813962e+00, 2.92107285e+01, -2.37577308e+01, -1.14307128e+00],
+    [-2.22600390e-02, 3.23169103e-01, -1.39837429e+00, 2.19282996e+00, -5.34583971e-02],
+];
+/// The number of the best candidates that the search gives.
+const CANDIDATES: usize = 2;
 /// The number of groups of systems, see `system_group`.
 const SYSTEM_GROUPS: usize = 6;
 /// The group of GLONASS.
@@ -285,6 +303,46 @@ fn pairs(search: &mut Search, systems: Systems) -> Vec<Pair> {
         }
     }
     pairs
+}
+
+/// The ratio that the solution shows, from the squared norms of the two candidates.
+fn solution_ratio([best, second]: [f64; 2]) -> f32 {
+    let ratio = if best > 0.0 {
+        (second / best) as f32
+    } else {
+        0.0
+    };
+    if f64::from(ratio) > RATIO_CAP {
+        RATIO_CAP as f32
+    } else {
+        ratio
+    }
+}
+
+/// The ratio test, on the squared norms and not on the ratio that the solution shows. A best
+/// squared norm of 0 passes.
+fn passes([best, second]: [f64; 2], threshold: f32) -> bool {
+    best <= 0.0 || second / best >= f64::from(threshold)
+}
+
+/// The threshold of the ratio for a search of `pairs` pairs, in single precision between
+/// the steps.
+fn ratio_threshold(options: &AmbiguityOptions, pairs: usize) -> f32 {
+    let (min, max) = (options.ratio_threshold_min, options.ratio_threshold_max);
+    if min == max {
+        return options.ratio_threshold as f32;
+    }
+    let [first, rest @ ..] = THRESHOLD_POLYNOMIALS.map(|row| {
+        let [leading, others @ ..] = row;
+        others
+            .iter()
+            .fold(leading, |sum, c| sum * options.ratio_threshold + c)
+    });
+    let count = pairs.min(THRESHOLD_PAIRS_LIMIT) as f64 + 1.0;
+    let value = rest.iter().fold(first as f32, |value, c| {
+        (f64::from(value) / count + c) as f32
+    });
+    f64::from(value).max(min).min(max) as f32
 }
 
 #[cfg(test)]
