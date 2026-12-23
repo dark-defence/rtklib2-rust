@@ -6,6 +6,7 @@
 //! it by its position.
 
 use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::spp::{Solution, Velocity};
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosPosition, PosReader, PosRecord};
 use std::f64::consts::PI;
@@ -390,5 +391,114 @@ fn heights_above_the_geoid_are_read_as_such() {
         let mut same = *record;
         same.position = plain.position;
         assert_eq!(same, *plain);
+    }
+}
+
+/// The common solution of each record of a stored file.
+fn solutions(name: &str) -> Vec<Solution> {
+    read_file(name)
+        .0
+        .iter()
+        .map(|record| record.to_solution().unwrap_or_else(|| panic!("{record:?}")))
+        .collect()
+}
+
+/// Asserts equal times and each value of `values` within `bound` of the other file.
+fn assert_solutions_near<const N: usize>(
+    a: &[Solution],
+    b: &[Solution],
+    values: impl Fn(&Solution) -> [f64; N],
+    bound: f64,
+) {
+    assert!(!a.is_empty() && a.len() == b.len());
+    for (a, b) in a.iter().zip(b) {
+        assert_eq!(a.time, b.time);
+        assert_eq!((a.status, a.satellites), (b.status, b.satellites));
+        for (x, y) in values(a).into_iter().zip(values(b)) {
+            assert!((x - y).abs() <= bound, "{x} against {y} at {:?}", a.time);
+        }
+    }
+}
+
+fn position(solution: &Solution) -> [f64; 3] {
+    solution.position.into_array()
+}
+
+fn velocity(solution: &Solution) -> Velocity {
+    solution.velocity.unwrap()
+}
+
+fn terms(m: [[f64; 3]; 3]) -> [f64; 9] {
+    let [[a, b, c], [d, e, f], [g, h, i]] = m;
+    [a, b, c, d, e, f, g, h, i]
+}
+
+// Each bound below is half of the print step of a value in one file plus half of it in
+// the other file: 5e-10 degrees (5.6e-5 m on the ground) for degrees, 5e-5 m for metres,
+// 5e-6 seconds of arc (1.55e-4 m), 5e-6 m/s for a velocity.
+
+/// Degrees file against XYZ file (m).
+const DEGREES_BOUND_M: f64 = 1.5e-4;
+/// East, north, up file with its base in degrees against XYZ file (m).
+const BASELINE_BOUND_M: f64 = 2.4e-4;
+/// The same with the base in degrees, minutes and seconds (m).
+const BASELINE_DMS_BOUND_M: f64 = 3.7e-4;
+/// Velocity in north, east, up against velocity in XYZ (m/s).
+const VELOCITY_BOUND: f64 = 1.5e-5;
+/// A covariance term is a squared root. Its error is 2 times the root times the half
+/// step, with 3 terms on the side that is turned and 1 on the other side. The largest
+/// roots are about 4 m and 0.17 m/s (m2 and m2/s2).
+const COVARIANCE_BOUND: f64 = 1.6e-3;
+const VELOCITY_COVARIANCE_BOUND: f64 = 7e-6;
+
+#[test]
+fn degrees_become_the_position_of_the_xyz_file() {
+    let xyz = solutions("pos_form_xyz.pos");
+    let llh = solutions("pos_form_llh.pos");
+    assert_solutions_near(&llh, &xyz, position, DEGREES_BOUND_M);
+}
+
+#[test]
+fn baseline_plus_base_equals_xyz() {
+    let xyz = solutions("pos_form_xyz.pos");
+    for (name, bound) in [
+        ("pos_form_enu.pos", BASELINE_BOUND_M),
+        ("pos_form_enu_dms.pos", BASELINE_DMS_BOUND_M),
+    ] {
+        assert_solutions_near(&solutions(name), &xyz, position, bound);
+    }
+}
+
+/// The records of the run with velocity in degrees and in XYZ: the same epochs.
+fn velocity_runs() -> (Vec<Solution>, Vec<Solution>) {
+    let xyz = solutions("pos_form_vel_xyz.pos");
+    let mut degrees = solutions("spp_vel_str1.pos");
+    degrees.truncate(xyz.len());
+    (degrees, xyz)
+}
+
+#[test]
+fn velocity_is_turned_as_the_xyz_file_has_it() {
+    let (degrees, xyz) = velocity_runs();
+    assert_solutions_near(&degrees, &xyz, |s| velocity(s).ecef, VELOCITY_BOUND);
+}
+
+#[test]
+fn covariance_equals_xyz_file() {
+    let (degrees, xyz) = velocity_runs();
+    let position = |s: &Solution| terms(s.covariance);
+    assert_solutions_near(&degrees, &xyz, position, COVARIANCE_BOUND);
+    let velocity = |s: &Solution| terms(velocity(s).covariance);
+    assert_solutions_near(&degrees, &xyz, velocity, VELOCITY_COVARIANCE_BOUND);
+}
+
+#[test]
+fn a_file_with_no_ecef_position_gives_no_solution() {
+    for name in ["pos_form_enu_nobase.pos", "pos_form_geoid.pos"] {
+        let records = read_file(name).0;
+        assert!(!records.is_empty(), "{name}");
+        for record in records {
+            assert_eq!(record.to_solution(), None, "{name}");
+        }
     }
 }
