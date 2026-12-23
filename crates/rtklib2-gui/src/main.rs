@@ -6,6 +6,11 @@ mod app;
 mod compare;
 mod config_model;
 mod history;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no view starts work in a thread")
+)]
+mod job;
 mod layers;
 mod live_spp;
 mod map;
