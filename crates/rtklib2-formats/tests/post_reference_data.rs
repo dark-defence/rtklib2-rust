@@ -5,10 +5,16 @@
 //! run as `testdata/reference/commands.txt` says (section 42: option files, commands, counts,
 //! sizes; section 14: the soundness counts). The test reads stored files only; it does not run
 //! the engine.
+//!
+//! The folder `stable` holds the files of the same program with one changed function (the
+//! section "Runs of rnx2rtkp with a stable covariance update"). The files of the unchanged
+//! program are the base line of those.
 
 mod common;
 
-use common::{conf_entries, read_reference_text, testdata};
+use common::{
+    conf_entries, read_reference_text, read_stable_or_original_text, stable_file_names, testdata,
+};
 use std::collections::BTreeSet;
 
 /// The runs of section 42, part (b), in the order of the table: name, start option file and
@@ -542,13 +548,19 @@ fn rank(q: u8) -> usize {
 
 #[test]
 fn combined_lines_are_the_mean_or_the_better_of_the_two_directions() {
+    check_combined_lines(read_reference_text);
+    check_combined_lines(read_stable_or_original_text);
+}
+
+/// The check of the combined lines with the files that `read` gives.
+fn check_combined_lines(read: fn(&str) -> String) {
     for (combined, forward, backward) in [
         ("comb_float", "rtk_gps_nodyn", "post_back_float"),
         ("comb_fix", "rtk_gps_ar_cont", "post_back_fix"),
         ("comb_intp", "rtk_gps_intp", "post_back_intp"),
     ] {
         let file = format!("post_{combined}.pos");
-        let lines = |name: &str| common::parse_pos_lines(&read_reference_text(name));
+        let lines = |name: &str| common::parse_pos_lines(&read(name));
         let forward = lines(&format!("{forward}.pos"));
         let mut backward = lines(&format!("{backward}.pos"));
         backward.reverse();
@@ -676,7 +688,11 @@ const PRINT_STEP: f64 = 1e-4;
 
 #[test]
 fn deviations_are_sound() {
-    for file in post_files(".pos") {
+    let stable = stable_file_names()
+        .into_iter()
+        .filter(|name| name.starts_with("post_") && name.ends_with(".pos"))
+        .map(|name| format!("stable/{name}"));
+    for file in post_files(".pos").into_iter().chain(stable) {
         // These forms have no latitude and longitude in degrees.
         if [
             "comb_enu",
@@ -686,8 +702,10 @@ fn deviations_are_sound() {
             "flags_over",
         ]
         .iter()
-        .any(|form| file.starts_with(&format!("post_{form}")))
-        {
+        .any(|form| {
+            file.trim_start_matches("stable/")
+                .starts_with(&format!("post_{form}"))
+        }) {
             continue;
         }
         for line in body(&file) {
