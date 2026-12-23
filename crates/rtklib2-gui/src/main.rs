@@ -11,6 +11,7 @@ mod message;
 mod panels;
 mod recorder;
 mod session;
+mod track;
 
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";
