@@ -6,7 +6,9 @@ use std::sync::{Mutex, Weak};
 use std::time::Instant;
 
 use super::*;
-use crate::track::Points;
+use crate::solution_file::{BadLines, Heights};
+use crate::track::{Points, TrackPoint};
+use rtklib2_core::time::Time;
 
 /// The path of a stored solution file.
 pub(crate) fn stored(name: &str) -> PathBuf {
@@ -49,6 +51,46 @@ fn numbers(files: &Files) -> Vec<u64> {
             Row::Open(open) => open.number(),
         })
         .collect()
+}
+
+/// `count` files of `points` made-up points each: ten points a second along a line that
+/// waves, on the equator.
+pub(crate) fn made(count: usize, points: usize) -> Files {
+    let mut files = Files {
+        reader: Arc::new(move |path, _, _| Ok(made_file(path, points))),
+        ..Files::default()
+    };
+    files.add(
+        (0..count)
+            .map(|i| PathBuf::from(format!("{i}.pos")))
+            .collect(),
+    );
+    settle(&mut files, &egui::Context::default());
+    files
+}
+
+fn made_file(path: &Path, points: usize) -> SolutionFile {
+    let midnight = Time::from_gps_week(100, 0.0).expect("a time");
+    let mut all = Points::default();
+    for i in 0..points {
+        let wave = (i % 7) as f64;
+        let time = midnight + i as f64 / 10.0;
+        let ecef = [6_378_137.0 + wave, wave, 0.0];
+        all.push(TrackPoint::new(Some(time), ecef, SolutionKind::Single));
+    }
+    SolutionFile {
+        name: solution_file::file_name(path),
+        places: Places::Earth {
+            points: Arc::new(all),
+            heights: Heights::Ellipsoid,
+        },
+        values: Vec::new(),
+        base: None,
+        step_s: Some(0.1),
+        spread_m: None,
+        bad: BadLines::default(),
+        note: None,
+    }
 }
 
 /// The kind, the name and the text of each row.

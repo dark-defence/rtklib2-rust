@@ -10,8 +10,8 @@ use eframe::egui::epaint::{ClippedShape, ColorMode};
 use eframe::egui::{Color32, Shape};
 
 use super::*;
-use crate::open::Files;
-use crate::open::tests::{opened, settle, stored};
+use crate::open::tests::{made, opened, settle, stored};
+use crate::open::{Files, Row};
 
 /// The size of the made-up window in points.
 const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
@@ -226,6 +226,32 @@ fn each_plot_is_at_least_90_points_high() {
     );
 }
 
+/// The points of all kept lines.
+fn line_points(view: &PlotsView) -> usize {
+    view.kept
+        .iter()
+        .flat_map(|kept| &kept.files)
+        .flatten()
+        .flat_map(|drawing| &drawing.pieces)
+        .map(Vec::len)
+        .sum()
+}
+
+#[test]
+fn large_files_give_few_points_and_the_second_frame_computes_nothing() {
+    // Six files of 100,000 points reach the limit of all lines: without it each of the 18
+    // lines would keep 4 points for each column of the window.
+    for (count, points) in [(2, 864_000), (6, 100_000)] {
+        let files = made(count, points);
+        let (view, _) = drawn(&plotted(&files), true, SCREEN);
+        assert!(line_points(&view) <= 60_000, "{}", line_points(&view));
+        assert!(line_points(&view) > 10_000, "{}", line_points(&view));
+        assert_eq!(view.computed, 1);
+        // The bounds of the plot are those that were asked for.
+        assert_eq!(view.range, None);
+    }
+}
+
 /// The first and last time of the first plot of each file.
 fn ends(view: &PlotsView) -> Vec<(f64, f64)> {
     let kept = view.kept.as_ref().expect("lines");
@@ -386,4 +412,45 @@ fn marks_stand_at_points_that_are_far_apart_or_alone() {
     assert_eq!(marks(&pieces(&[5]), range, 8).len(), 0);
     let alone = marks(&pieces(&[5, 1, 3]), range, 8);
     assert_eq!(alone.iter().map(|p| p.x).collect::<Vec<_>>(), [6.0]);
+}
+
+// A path stays with the program: its folder is in no text of the view or of the list.
+#[test]
+fn the_folder_of_a_file_is_in_no_text() {
+    const FOLDER: &str = "hidden-folder-name";
+    let folder = std::env::temp_dir().join(format!("{FOLDER}-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("inner")).expect("a folder");
+    let good = folder.join("good.pos");
+    std::fs::copy(stored("rtk_gps_age"), &good).expect("a copy");
+    let bad = folder.join("bad.pos");
+    std::fs::write(&bad, "nothing\n").expect("a file");
+    let ctx = egui::Context::default();
+    let mut files = Files::default();
+    files.add(vec![
+        good,
+        bad,
+        folder.join("gone.pos"),
+        folder.join("inner"),
+    ]);
+    let row_texts = |files: &Files| -> String {
+        files
+            .rows()
+            .map(|row| match row {
+                Row::Waiting { name, .. } | Row::Reading { name, .. } => name.to_owned(),
+                Row::Failed { name, text, .. } => format!("{name} {text}"),
+                Row::Open(open) => format!("{} {} {:?}", open.name(), open.kinds(), open.file()),
+            })
+            .collect()
+    };
+    let mut all = row_texts(&files);
+    files.poll(&ctx);
+    all += &row_texts(&files);
+    settle(&mut files, &ctx);
+    all += &row_texts(&files);
+    let (_, frame) = drawn(&plotted(&files), true, SCREEN);
+    all += &frame.text;
+    std::fs::remove_dir_all(folder).expect("removed");
+    assert!(all.contains("good.pos") && all.contains("Not a solution file"));
+    assert!(all.contains("Cannot read the file") && all.contains("Not a regular file."));
+    assert!(!all.contains(FOLDER), "{all}");
 }
