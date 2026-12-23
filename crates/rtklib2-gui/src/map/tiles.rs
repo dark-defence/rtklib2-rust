@@ -38,6 +38,11 @@ pub(crate) const TILES_MAX: usize = 320;
 /// around a larger tile says little.
 const FIRST_SKIP_LEVEL: u8 = 3;
 
+/// The cells of a tile, across and down, are the smallest power of two whose square,
+/// times the tiles across the world, reaches this number: flat triangles then stay
+/// within half a point of the globe.
+const CELLS_ACROSS_WORLD: u64 = 800;
+
 /// The latitude (rad) of the place `num / den` of the way from the top of the tile
 /// numbers to their bottom.
 fn latitude(num: u64, den: u64) -> f64 {
@@ -173,6 +178,58 @@ pub(crate) fn view(
         }
         level -= 1;
     }
+}
+
+/// One corner of a triangle that is cut at the horizon: a corner of the triangle, when
+/// `from` and `to` are the same, or the place a part `t` of the way between two.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Corner {
+    pub(crate) place: [f64; 3],
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) t: f64,
+}
+
+/// The part of a triangle that the eye sees, as a ring of up to 4 corners, and their
+/// count. `horizon` holds [`Projection::horizon`] of the three `places`.
+pub(crate) fn cut(places: [[f64; 3]; 3], horizon: [f64; 3]) -> ([Corner; 4], usize) {
+    let mut ring = [Corner::default(); 4];
+    let mut len = 0;
+    for a in 0..3 {
+        let b = (a + 1) % 3;
+        let seen = horizon[a] > 0.0;
+        if seen {
+            ring[len] = Corner {
+                place: places[a],
+                from: a,
+                to: a,
+                t: 0.0,
+            };
+            len += 1;
+        }
+        if seen != (horizon[b] > 0.0) {
+            let t = horizon[a] / (horizon[a] - horizon[b]);
+            let (p, q) = (places[a], places[b]);
+            let place = std::array::from_fn(|n| p[n] + (q[n] - p[n]) * t);
+            ring[len] = Corner {
+                place,
+                from: a,
+                to: b,
+                t,
+            };
+            len += 1;
+        }
+    }
+    (ring, len)
+}
+
+/// The cells of a tile of level `z`, across and down.
+fn cells(z: u8) -> u64 {
+    let mut cells: u64 = 1;
+    while (cells * cells) << z < CELLS_ACROSS_WORLD {
+        cells *= 2;
+    }
+    cells
 }
 
 #[cfg(test)]
@@ -326,6 +383,39 @@ mod tests {
                 assert!((last[k] - first[k]).abs() < 1e-8, "{j} {last:?} {first:?}");
             }
             assert_eq!(tile_place(tile(3), 8, j, 8), tile_place(tile(4), 0, j, 8));
+        }
+    }
+
+    #[test]
+    fn a_triangle_is_cut_where_the_horizon_value_is_zero() {
+        let places = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+        let ring = |horizon| {
+            let (ring, len) = cut(places, horizon);
+            ring[..len]
+                .iter()
+                .map(|c| (c.place, c.from, c.to, c.t))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ring([1.0, -1.0, 3.0]),
+            [
+                (places[0], 0, 0, 0.0),
+                ([1.0, 0.0, 0.0], 0, 1, 0.5),
+                ([1.5, 0.5, 0.0], 1, 2, 0.25),
+                (places[2], 2, 2, 0.0),
+            ]
+        );
+        assert_eq!(ring([-1.0, -1.0, -3.0]), []);
+        assert_eq!(ring([1.0, 1.0, 3.0]).len(), 3);
+    }
+
+    #[test]
+    fn a_coarse_tile_has_more_cells() {
+        for (z, expected) in [(0, 32), (1, 32), (2, 16), (3, 16), (4, 8), (5, 8)] {
+            assert_eq!(cells(z), expected, "{z}");
+        }
+        for (z, expected) in [(6, 4), (7, 4), (8, 2), (9, 2), (10, 1), (23, 1)] {
+            assert_eq!(cells(z), expected, "{z}");
         }
     }
 }
