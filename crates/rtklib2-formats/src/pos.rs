@@ -105,11 +105,19 @@
 //! [`PosReader`] reads a solution file record by record, so the memory does not grow with
 //! the file. A record holds the values in the form of the file: latitude, longitude and
 //! height in degrees, XYZ, or east, north and up from a base station, with the velocity
-//! columns when the line has them. Latitude and longitude become radians. The reader reads
-//! the time as GPS week and time of week.
+//! columns when the line has them. Latitude and longitude become radians. The time of a
+//! record is GPS time.
 //!
-//! - A column line (it names the position columns) sets the form of all lines after it,
-//!   until the next column line. A base station line belongs to the next column line.
+//! The reader reads these forms: latitude and longitude in degrees or in degrees, minutes
+//! and seconds; XYZ; east, north and up; week and time of week or date and time of day;
+//! the time labels GPST, UTC and JST; blanks, a tab or another text between the fields;
+//! heights above the geoid; GSI daily coordinate files (from a line that starts with
+//! `+SITE/INF`; the time of a line minus 12 hours is taken as GPS time and the quality
+//! number is 1). NMEA sentences and solution status lines give an error.
+//!
+//! - A column line (it names the position columns) sets the form, the separator and the
+//!   time label of all lines after it, until the next column line. A base station line and
+//!   the legend line belong to the next column line.
 //! - Without a column line the lines are read as latitude, longitude and height in degrees
 //!   and GPS time; the reader gives one error for this.
 //! - Each line that cannot be read gives one error with its line number, and the next call
@@ -118,9 +126,6 @@
 //!   at the first error; `filter_map` skips the bad lines.
 //! - A line may end after the position or after any group of fields. The fields after the
 //!   last known one are not read.
-//! - The reader gives errors, not values, for the lines of these forms: calendar time, UTC
-//!   and JST, degrees-minutes-seconds, a separator other than blanks, heights above the
-//!   geoid, GSI daily coordinates, NMEA sentences and solution status lines.
 //!
 //! ```
 //! use rtklib2_formats::pos::{PosPosition, PosReader};
@@ -136,6 +141,45 @@
 //! ```
 //!
 //! [`PosReader::open`] reads a file by its path.
+//!
+//! # Known differences of the reader
+//!
+//! RTKLIB-EX writes files that its own reader reads wrong. The reader gives the value that
+//! the file says:
+//!
+//! - KD-PS3: time in week form with the label UTC or JST. RTKLIB-EX takes it as GPS time,
+//!   which moves each time by the leap seconds and, for JST, by 9 hours. rtklib2 turns it
+//!   into GPS time.
+//! - KD-PS4: velocity of an XYZ line. RTKLIB-EX drops the last three of its deviation
+//!   fields when the line ends with them, so these covariances are 0. rtklib2 reads them.
+//! - KD-PS5: a separator after columns of degrees, minutes and seconds. RTKLIB-EX reads it
+//!   one byte too far, so a comma-separated file of this form gives no line. rtklib2 reads
+//!   the lines.
+//! - KD-PS6: an angle of `-0` degrees with minutes or seconds. RTKLIB-EX takes it as
+//!   positive, so the point is on the wrong side of the equator or of the meridian.
+//!   rtklib2 takes it as south or west.
+//! - KD-PS7: the base station of a baseline file in degrees, minutes and seconds.
+//!   RTKLIB-EX reads its first three numbers as degrees and height, so the base station is
+//!   at another place. rtklib2 reads the seven numbers.
+//! - KD-PS8: a file with a tab between the fields. RTKLIB-EX gives no line of it. rtklib2
+//!   reads the lines.
+//! - KD-PS9: heights above the geoid. RTKLIB-EX takes them as ellipsoidal heights, so the
+//!   height is wrong by the height of the geoid. rtklib2 gives them as their own kind of
+//!   position, [`PosPosition::AboveGeoid`].
+//!
+//! Other differences:
+//!
+//! - KD-PS10: RTKLIB-EX takes the form of the lines from the first 100 lines of the file
+//!   and the time label from any header line that holds its word. rtklib2 takes both from
+//!   each column line, wherever it stands, and the base station line and the legend belong
+//!   to the next column line.
+//! - KD-PS11: a line that cannot be read. RTKLIB-EX drops it with no message, reads the
+//!   leading number of a field such as `12ab`, moves all later fields for an empty field
+//!   between two separators, and drops a last line with no line end. rtklib2 gives one
+//!   error for each such line, also one for data lines that have no column line.
+//! - KD-PS12: RTKLIB-EX keeps the covariances, the age and the ratio in single precision,
+//!   sets a quality number above 7 to 0 and keeps the number of satellites in 8 bits.
+//!   rtklib2 keeps `f64` values and both numbers as the file has them.
 
 mod read;
 
