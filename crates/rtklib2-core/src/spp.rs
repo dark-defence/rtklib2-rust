@@ -71,6 +71,7 @@ mod options;
 mod position;
 mod pseudorange;
 mod raim;
+mod snr;
 mod solution;
 mod velocity;
 use crate::atmos::Klobuchar;
@@ -83,6 +84,7 @@ use crate::time::Time;
 use alloc::vec::Vec;
 pub use options::SppOptions;
 pub(crate) use pseudorange::{error_factor, is_excluded};
+pub(crate) use snr::power_term as snr_power_term;
 pub use solution::{EnuDeviations, Solution, SolutionStatus, TimeOffset, Velocity};
 
 /// Number of states of the RTKLIB-EX least squares problem: the position, the clock of GPS

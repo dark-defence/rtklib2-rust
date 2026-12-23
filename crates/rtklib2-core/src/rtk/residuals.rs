@@ -43,7 +43,7 @@ use crate::error::Error;
 use crate::geometry::{azimuth_elevation, geometric_distance};
 use crate::math;
 use crate::sat::{Satellite, System};
-use crate::spp::{error_factor, is_excluded};
+use crate::spp::{error_factor, is_excluded, snr_power_term};
 use crate::time::Time;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -78,10 +78,6 @@ const DIFFERENCE_FACTOR: f64 = 2.0;
 /// Baseline length unit of the baseline term (m); the start and noise terms of the
 /// ionosphere state use the same unit. RTKLIB-EX value.
 pub(super) const BASELINE_UNIT: f64 = 1e4;
-/// Base of the SNR term (decibel definition, as in RTKLIB-EX).
-const SNR_BASE: f64 = 10.0;
-/// Exponent factor of the SNR term (per dB; decibel definition, as in RTKLIB-EX).
-const SNR_EXPONENT: f64 = 0.1;
 
 /// The look angles of a satellite from a receiver.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -374,23 +370,13 @@ pub(crate) fn measurement_variance(options: &RtkOptions, terms: &VarianceTerms) 
     let mut var = DIFFERENCE_FACTOR * (a * a + b * b / sinel / sinel + c * c) + d * d;
     if options.snr_error > 0.0 {
         let e = fact * options.snr_error;
-        let term = |snr: f32| {
-            math::powf(
-                SNR_BASE,
-                SNR_EXPONENT * max_or_zero(options.snr_max - f64::from(snr)),
-            )
-        };
+        let term = |snr: f32| snr_power_term(options.snr_max, snr);
         var += e * e * (term(terms.snr_rover) + term(terms.snr_base));
     }
     if options.ionosphere == RtkIonosphere::IonoFree {
         var *= terms.iono_free_factor;
     }
     var
-}
-
-/// The larger of `x` and 0; NaN gives 0.
-fn max_or_zero(x: f64) -> f64 {
-    if x >= 0.0 { x } else { 0.0 }
 }
 
 /// The covariance of the double differences, `nv x nv` with the element `(a, b)` at

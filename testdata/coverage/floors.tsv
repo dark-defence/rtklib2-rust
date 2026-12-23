@@ -35,6 +35,7 @@ crates/rtklib2-core/src/spp/options.rs	none	new
 crates/rtklib2-core/src/spp/position.rs	none	new
 crates/rtklib2-core/src/spp/pseudorange.rs	none	new
 crates/rtklib2-core/src/spp/raim.rs	none	new
+crates/rtklib2-core/src/spp/snr.rs	none	new
 crates/rtklib2-core/src/spp/solution.rs	none	new
 crates/rtklib2-core/src/spp/velocity.rs	none	new
 crates/rtklib2-core/src/time.rs	99	measured
