@@ -30,9 +30,9 @@ use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geo
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
-    AmbiguityMode, AmbiguityOptions, BaselineConstraint, BaselineResidual, DoubleDifference,
-    DoubleDifferencePass, GlonassAmbiguity, Receiver, ResidualKind, Rtk, RtkEvent, RtkIonosphere,
-    RtkMode, RtkOptions, RtkTroposphere,
+    AmbiguityMode, AmbiguityOptions, AmbiguityUse, BaselineConstraint, BaselineResidual,
+    DoubleDifference, DoubleDifferencePass, GlonassAmbiguity, Receiver, ResidualKind, Rtk,
+    RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
@@ -352,10 +352,11 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 ///
 /// * a. Every view has `options.frequencies` entries, or 1 entry with the ionosphere-free
 ///   combination.
-/// * b. `states.position` equals `solution.position` for every solution except
-///   `SolutionStatus::Single`: after the age error C returns before the state update, and
-///   with no base record C keeps the single point solution. `$POS` is compared with
-///   `states.position` in every case (C prints the state).
+/// * b. `states.position` equals `solution.position` for a `Float` or `Dgps` solution: a
+///   `Fix` solution has the position of the fixed states, and after the age error C returns
+///   before the state update, and with no base record C keeps the single point solution.
+///   `$POS` is compared with `states.position` in every case (C prints the state), and its
+///   three last columns with the position of `fixed_states()`, 0 before the first fix.
 /// * c. `$VELACC` without dynamics: the velocity of the solution in east, north and up, at
 ///   the position of the solution, against the C velocity (`None` pairs with 0.0 exactly);
 ///   the three C accelerations are 0.0 exactly.
@@ -387,7 +388,10 @@ pub fn assert_status_views(
     let options = rtk.options();
     let states = rtk.states();
     // a: the identities of the float solution
-    if solution.status != SolutionStatus::Single {
+    if matches!(
+        solution.status,
+        SolutionStatus::Float | SolutionStatus::Dgps
+    ) {
         assert_eq!(
             states.position,
             Some(solution.position),
@@ -416,6 +420,20 @@ pub fn assert_status_views(
     for (value, wanted) in position.as_array().iter().zip(&c.position) {
         let difference = (value - wanted).abs();
         assert_within(place, "$POS", difference, STAT_POSITION_BOUND, largest);
+    }
+    let fixed = rtk
+        .fixed_states()
+        .and_then(|states| states.position)
+        .map_or([0.0; 3], |position| position.into_array());
+    for (value, wanted) in fixed.iter().zip(&c.fixed_position) {
+        let difference = (value - wanted).abs();
+        assert_within(
+            place,
+            "$POS fixed",
+            difference,
+            STAT_POSITION_BOUND,
+            largest,
+        );
     }
     // c: `$VELACC`
     if options.dynamics {
@@ -607,7 +625,13 @@ pub fn assert_status_views(
             "{}",
             what("snr")
         );
-        assert_eq!((c.fix, c.icbias), (0, 0.0), "{}", what("fix and icbias"));
+        let fix = match status.ambiguity {
+            AmbiguityUse::NotUsed => 0,
+            AmbiguityUse::LeftOut => 1,
+            AmbiguityUse::Used => 2,
+            other => panic!("{}: {other:?}", what("fix")),
+        };
+        assert_eq!((fix, c.icbias), (c.fix, 0.0), "{}", what("fix and icbias"));
         // f: the numbers
         let angle = |value: Option<f64>| value.expect("an angle").to_degrees();
         assert_within(

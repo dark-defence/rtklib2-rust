@@ -12,13 +12,16 @@ mod rtk_harness;
 use common::{
     FixTraceEpoch, Largest, POSITION_BOUND, RTK_FIX_RUNS, RTK_FIXED_DEVIATION_BOUND,
     RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND, assert_pos_values, conf_entries,
-    parse_fix_trace_extract, parse_pos_lines, print_largest, read_rtk_run_file,
+    parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest, read_rtk_run_file,
     satellite_of_c_number,
 };
-use rtk_harness::{ambiguity_options, check_whole_c_text, pair_options, read_rtk_run, run_engine};
+use rtk_harness::{
+    FieldLargest, ambiguity_options, assert_status_views, check_whole_c_text, pair_options,
+    read_rtk_run, run_engine,
+};
 use rtklib2_core::rtk::{
-    AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, GlonassAmbiguity, Rtk,
-    RtkEvent,
+    AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
+    GlonassAmbiguity, Rtk, RtkEvent,
 };
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
@@ -299,4 +302,81 @@ fn searches_and_events_agree_with_the_c_trace() {
         );
         assert_eq!((searches, skips), (fixed, 4), "{name}");
     }
+}
+
+/// The satellites, the states and the fixed position of each epoch of `gps_ar_cont` against
+/// the status file of the C program.
+#[test]
+fn status_views_agree_with_the_c_status_file() {
+    let run = read_rtk_run("gps_ar_cont");
+    let stat = parse_stat(&read_rtk_run_file("gps_ar_cont", ".pos.stat"));
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let mut largest = FieldLargest::default();
+    let mut epochs = stat.iter();
+    // rows of `$SAT` by the flag: not used, left out, used
+    let mut flags = [0_usize; 3];
+    let mut count = 0;
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        let Ok(solution) = rtk.solve(epoch, &base, &run.base_position, &run.nav) else {
+            continue;
+        };
+        let c = epochs.next().expect("a status epoch");
+        assert_status_views(
+            "gps_ar_cont: ",
+            index,
+            &rtk,
+            &solution,
+            c,
+            &mut largest,
+            true,
+        );
+        for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
+            for status in &view.frequencies {
+                let at = match status.ambiguity {
+                    AmbiguityUse::NotUsed => 0,
+                    AmbiguityUse::LeftOut => 1,
+                    _ => 2,
+                };
+                flags[at] += 1;
+            }
+        }
+        count += 1;
+    }
+    assert_eq!(count, 115);
+    assert_eq!(flags, [56, 0, 1394]);
+    largest.print("gps_ar_cont");
+}
+
+/// With the mode off the engine searches nothing: no ratio, no attempt, no fixed state and
+/// no event of the search.
+#[test]
+fn the_mode_off_gives_no_search() {
+    let run = read_rtk_run("gps_ar_cont");
+    let mut options = pair_options(&run);
+    options.ambiguity.mode = AmbiguityMode::Off;
+    let mut rtk = Rtk::new(options).expect("valid options");
+    let mut solved = 0;
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        let result = rtk.solve(epoch, &base, &run.base_position, &run.nav);
+        if let Ok(solution) = result {
+            assert_eq!(solution.ratio, None, "epoch {index}");
+            assert_ne!(solution.status, SolutionStatus::Fix, "epoch {index}");
+            solved += 1;
+        }
+        assert!(rtk.ambiguity_attempts().is_empty(), "epoch {index}");
+        assert!(rtk.fixed_states().is_none(), "epoch {index}");
+        let search = rtk.events().iter().any(|event| {
+            matches!(
+                event,
+                RtkEvent::AmbiguitySearchSkipped { .. }
+                    | RtkEvent::TooFewAmbiguities { .. }
+                    | RtkEvent::AmbiguityValidationFailed { .. }
+                    | RtkEvent::AmbiguitySearchFailed { .. }
+            )
+        });
+        assert!(!search, "epoch {index}");
+    }
+    assert_eq!(solved, 115);
 }
