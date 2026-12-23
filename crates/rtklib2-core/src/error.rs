@@ -60,6 +60,11 @@ pub enum Error {
     /// [`Rtk::solve`](crate::rtk::Rtk::solve) gives it and keeps the state of before the
     /// call (known difference D20 of `rtklib2_core::rtk`).
     NotFinite,
+    /// The size of an input is not valid: no value, no result asked for, or a matrix that
+    /// does not have the size that the vector needs.
+    InvalidSize,
+    /// A matrix that must be positive definite, such as a covariance, is not.
+    NotPositiveDefinite,
 }
 
 impl fmt::Display for Error {
@@ -92,6 +97,8 @@ impl fmt::Display for Error {
                 write!(f, "not enough double differences: {count}")
             }
             Error::NotFinite => f.write_str("value is not finite"),
+            Error::InvalidSize => f.write_str("invalid size"),
+            Error::NotPositiveDefinite => f.write_str("matrix is not positive definite"),
         }
     }
 }
@@ -108,6 +115,15 @@ mod tests {
         assert_eq!(Error::InvalidCoordinate.to_string(), "invalid coordinate");
         assert_eq!(Error::NotFinite.to_string(), "value is not finite");
         assert_ne!(Error::InvalidCoordinate, Error::NotFinite);
+    }
+
+    #[test]
+    fn the_matrix_errors_have_a_text() {
+        assert_eq!(Error::InvalidSize.to_string(), "invalid size");
+        assert_eq!(
+            Error::NotPositiveDefinite.to_string(),
+            "matrix is not positive definite"
+        );
     }
 
     /// The text of each variant that the RTK engine adds.
