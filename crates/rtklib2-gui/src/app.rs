@@ -17,6 +17,7 @@ use crate::config_model::ConfigModel;
 use crate::history::History;
 use crate::layers::{LayerAction, LayerList};
 use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outputs_request};
+use crate::map::ground::Ground;
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
@@ -472,6 +473,8 @@ pub(crate) struct App {
     reference: Reference,
     /// The list of the tracks in the left panel. It stays across connections.
     layers: LayerList,
+    /// The ground map that the user chose. It stays until the program ends.
+    ground: Ground,
     /// The view Map: its camera stays across connections.
     map: MapView,
     /// The switch "rtklib2 SPP". It stays across connections.
@@ -490,6 +493,7 @@ impl App {
             view: View::Receiver,
             reference: START_REFERENCE,
             layers: LayerList::default(),
+            ground: Ground::default(),
             map: MapView::default(),
             spp_switch: SppSwitch::new(),
             session: None,
@@ -680,6 +684,7 @@ impl App {
                         options: &mut self.options,
                         tracks: &self.model.tracks,
                         layers: &mut self.layers,
+                        ground: &mut self.ground,
                         now,
                     },
                 );

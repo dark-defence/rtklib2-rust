@@ -27,6 +27,7 @@ use crate::config_model::tests::loaded;
 use crate::config_model::{Confirm, ItemStatus, confirm_text, reset_name};
 use crate::live_spp::tests::{ecef, failed, solved, solved_with_offsets, update};
 use crate::live_spp::{SppRun, StoreSummary};
+use crate::map::ground::Base;
 use crate::map::projection::{Camera, Projection};
 use crate::message::Decoded;
 use crate::panels::config::show as show_config;
@@ -635,11 +636,11 @@ fn the_pointer_on_a_row_shows_the_points_of_its_track() {
     assert!(drawn.has("GPST\nsingle 2"), "{}", drawn.text);
 }
 
-// A low window scrolls its left panel down to the list. At 500 points the whole panel
+// A low window scrolls its left panel down to the list. At 600 points the whole panel
 // fits; at 300 points the list is below the edge until the wheel moves.
 #[test]
 fn a_low_window_scrolls_to_the_list_of_tracks() {
-    for (height, hidden_before) in [(500.0, false), (300.0, true)] {
+    for (height, hidden_before) in [(600.0, false), (300.0, true)] {
         let size = egui::vec2(800.0, height);
         let mut app = window_with_two_tracks();
         let ctx = app.ctx.clone();
@@ -2013,4 +2014,98 @@ fn go_to_tracks_is_off_while_no_track_is_shown() {
     assert!(!is_off(&mut app, "Go to tracks"));
     app.layers.hide(TrackOrigin::Rtklib2);
     assert!(is_off(&mut app, "Go to tracks"));
+}
+
+// The button of the left panel opens the menu of the ground map. A choice keeps the
+// menu open, the boxes go with the satellite pictures only, and Escape or a click
+// beside it close it.
+#[test]
+fn the_menu_of_the_ground_map_chooses_the_map() {
+    let mut app = map_window(20.0, 10.0, 17_000_000.0);
+    // The first frame measures the block of the left panel.
+    map_frame(&mut app, Vec::new());
+    let button = spoken(&mut app, "Choose ground map: Satellite pictures");
+    click(&mut app, button);
+    // The first frame of the menu only measures it.
+    map_frame(&mut app, Vec::new());
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    for text in [
+        "Esri World Imagery",
+        "Names and borders",
+        "Roads",
+        "Streets",
+        "Esri World Street Map",
+        "Topographic",
+        "Esri World Topographic Map",
+        "World, built in",
+        "Natural Earth. No internet.",
+    ] {
+        assert!(drawn.has(text), "{text}: {}", drawn.text);
+    }
+    assert!(!is_off(&mut app, "Roads"));
+    let at = spoken(&mut app, "Roads");
+    click(&mut app, at);
+    assert!(app.ground.roads);
+    let at = spoken(&mut app, "Streets");
+    click(&mut app, at);
+    assert_eq!(app.ground.base, Base::Streets);
+    for name in ["Names and borders", "Roads"] {
+        assert!(is_off(&mut app, name), "{name}");
+    }
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    map_frame(&mut app, vec![escape]);
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(!drawn.has("Esri World Imagery"), "{}", drawn.text);
+    let button = spoken(&mut app, "Choose ground map: Streets");
+    click(&mut app, button);
+    let beside = app.map.rect().expect("drawn").right_top() + egui::vec2(-30.0, 30.0);
+    click(&mut app, beside);
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(!drawn.has("Esri World Imagery"), "{}", drawn.text);
+}
+
+// In a low window the block of the ground map stays whole in view below the list, which
+// scrolls.
+#[test]
+fn the_ground_map_block_stays_in_view_in_a_low_window() {
+    let size = egui::vec2(800.0, 500.0);
+    let mut app = window_with_two_tracks();
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let block: Vec<egui::Rect> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text)
+                if ["Ground map", "Satellite pictures"].contains(&text.galley.text()) =>
+            {
+                let at = text.visual_bounding_rect();
+                assert!(
+                    clipped.clip_rect.contains_rect(at),
+                    "{}",
+                    text.galley.text()
+                );
+                Some(at)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(block.len(), 2);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    assert!(
+        block.iter().all(|&at| screen.contains_rect(at)),
+        "{block:?}"
+    );
 }
