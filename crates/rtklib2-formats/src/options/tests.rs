@@ -396,3 +396,147 @@ fn kd_of6_a_byte_above_127_at_the_end_stays() {
     assert_eq!(kinds(latin), [Kind::NotUtf8 { key }]);
     assert_eq!(value(latin, key), "caf\u{fffd}");
 }
+
+#[test]
+fn a_mask_is_nine_levels() {
+    let key = "pos1-snrmask_L1";
+    for (text, used, note) in [
+        ("1,2,3,4,5,6,7,8,9", "1,2,3,4,5,6,7,8,9", false),
+        ("", "0,0,0,0,0,0,0,0,0", false),
+        (" 1.5,2,3,4,5,6,7,8, 9", "1.5,2,3,4,5,6,7,8,9", false),
+        // An empty field falls out and the later levels move down.
+        ("1,,3,4,5,6,7,8,9", "1,3,4,5,6,7,8,9,0", true),
+        ("1,2,3", "1,2,3,0,0,0,0,0,0", true),
+        ("1,2,3,4,5,6,7,8,9,10", "1,2,3,4,5,6,7,8,9", true),
+        ("1,x,3dB,4,5,6,7,8,9", "1,0,3,4,5,6,7,8,9", true),
+    ] {
+        let file = format!("{key} ={text}\n");
+        assert_eq!(value(file.as_bytes(), key), used, "{text}");
+        let notes = if note {
+            vec![read_as(key, text, used)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(kinds(file.as_bytes()), notes, "{text}");
+    }
+}
+
+#[test]
+fn a_satellite_list_is_read_word_by_word() {
+    let key = "pos1-exclsats";
+    for (text, used, note) in [
+        ("R14 G05 +E14", "G05 R14 +E14", false),
+        ("5 120 193 S21", "G05 J01 120 121", false),
+        ("", "", false),
+        ("G07,G08", "G07", true),
+        ("G07\tG08", "G07", true),
+        ("G07x", "G07", true),
+        ("G7 G07", "G07", true),
+        ("+G07 G07", "G07", true),
+        ("G07 +G07", "+G07", true),
+        ("g05 G99 -G08 L01 G-1 -5 G G0x 40 ++5", "+G05", true),
+        ("G+7 +C01 I02", "G07 +C01 I02", false),
+    ] {
+        let file = format!("{key} ={text}\n");
+        assert_eq!(value(file.as_bytes(), key), used, "{text}");
+        let notes = if note {
+            vec![read_as(key, text, used)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(kinds(file.as_bytes()), notes, "{text}");
+    }
+}
+
+#[test]
+fn no_note_holds_the_value_of_an_unknown_key_or_a_line_without_equal_sign() {
+    let notes = read(b"user-password =secret\nsecret\n=secret\n").1;
+    assert_eq!(notes.len(), 3);
+    for note in notes {
+        assert!(!format!("{note} {note:?}").contains("secret"));
+    }
+}
+
+#[test]
+fn a_note_is_a_line_of_text() {
+    let file = b"pos1-dynamics = off\nfoo =1\nelmask =1x\npos1-elmask =2\x1b\x1b9\n";
+    let texts: Vec<String> = read(file).1.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        texts,
+        [
+            "line 1: pos1-dynamics: value \" off\" is not used",
+            "line 2: unknown key \"foo\"",
+            "line 3: \"elmask\" is read as key pos1-elmask",
+            "line 3: pos1-elmask: value \"1x\" is read as \"1\"",
+            "line 4: pos1-elmask: key is given again",
+            "line 4: pos1-elmask: value \"2\\u{1b}\\u{1b}9\" is read as \"2\"",
+        ]
+    );
+}
+
+#[test]
+fn read_of_a_missing_file_is_an_error() {
+    let missing = read_options_file("no/such/file.conf");
+    assert!(matches!(missing, Err(Error::Io(_))));
+}
+
+#[test]
+fn get_takes_a_whole_key_only() {
+    let set = OptionSet::default();
+    assert_eq!(set.get("pos1-elmask"), Some(&OptionValue::Number(15.0)));
+    assert_eq!(set.get("elmask"), None);
+    assert_eq!(set.get(""), None);
+}
+
+#[test]
+fn set_takes_an_exact_value() {
+    let mut set = OptionSet::default();
+    for (key, text, stored) in [
+        ("pos1-elmask", "1e1", "10"),
+        ("pos1-navsys", "-1", "-1"),
+        ("pos1-posmode", "3", "static"),
+        ("pos2-rejphase", "7", "7"),
+        ("pos1-exclsats", "R01 +5", "+G05 R01"),
+        ("pos1-snrmask_L1", "", "0,0,0,0,0,0,0,0,0"),
+        ("out-fieldsep", " ", ""),
+        ("out-fieldsep", "\\t", "\\t"),
+        ("file-dcbfile", " a b", " a b"),
+    ] {
+        set.set(key, text).unwrap();
+        assert_eq!(set.get(key).unwrap().to_string(), stored, "{key} {text}");
+    }
+    assert_eq!(set.get("pos2-rejionno"), Some(&OptionValue::Number(7.0)));
+}
+
+#[test]
+fn set_refuses_a_value_that_is_not_exact_and_changes_nothing() {
+    let mut set = OptionSet::default();
+    let long = "x".repeat(MAX_LINE_BYTES);
+    for (key, text) in [
+        ("elmask", "1"),
+        ("pos1-elmask", "1deg"),
+        ("pos1-elmask", " 1"),
+        ("pos1-elmask", ""),
+        ("pos1-elmask", "nan"),
+        ("pos1-elmask", "1e999"),
+        ("pos1-navsys", "1.5"),
+        ("pos1-navsys", "99999999999"),
+        ("pos1-tidecorr", "off"),
+        ("pos1-posmode", "stat"),
+        ("pos1-posmode", ""),
+        ("pos1-exclsats", "G07,G08"),
+        ("pos1-exclsats", "G07 G07"),
+        ("pos1-snrmask_L1", "35,35"),
+        ("file-dcbfile", "a#b"),
+        ("file-dcbfile", "a\nb"),
+        ("file-dcbfile", "a "),
+        ("file-dcbfile", "a\t"),
+        ("file-dcbfile", &long),
+    ] {
+        let error = set.set(key, text).unwrap_err();
+        assert!(matches!(&error, Error::OptionFile { key: given, .. } if given == key));
+        assert_eq!(set, OptionSet::default(), "{key}");
+    }
+    let error = set.set("pos1-elmask", "secret").unwrap_err();
+    assert_eq!(error.to_string(), "option pos1-elmask: value is not exact");
+}
