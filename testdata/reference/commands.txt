@@ -9601,3 +9601,53 @@ Run rtk_multi_exclude
 
   C places of the lists: as for spp_exclude_str1; zdres, src/rtkpos.c line 1057, calls
   satexclude for the rover and for the base.
+
+Run spp_std_str1
+  Date of the run: 2026-12-23. Platform, program, working folder, inputs, <bin>, <out>
+  and line ends: as for spp_snr_str1 above. The receiver error term is on with the
+  factor 1. The observation file has ordinary digits after its values, and the C program
+  reads each of them as a standard deviation (see below).
+
+  Option file (LF):
+    printf 'out-timeform       =tow\nstats-errrcv       =1\n' > testdata/reference/spp_std.conf
+
+  testdata/reference/spp_std.conf: 46 bytes, SHA-256
+  11bf001dbc5b3e60e6ddd5838f138d4af4c210d413c05cb9b768b3297d44df9d.
+
+  Command, with <obs> and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/spp_std.conf -p 0 -sys G,R,E,J,C -o <out>/spp_std_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_std_str1.pos, 16608 bytes, SHA-256
+              dbfb695d2dc16f5e3b5fb7f9037236ff3a340ee7a42da9eff38beeea0d198a10.
+              It has one solution line for each of the 120 epochs, all with Q 5. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the term: decode_obsdata, src/rinex.c lines 912 to 926, makes the
+  deviations from the digit after a value: pseudorange 0.01 * 2^(digit+5) m, phase
+  digit * 0.004 cycles, 0 for no digit; they are floats (src/rtklib.h lines 598 and
+  599). varerr, src/pntpos.c lines 71 to 73, adds (stats-errrcv * Pstd[0])^2 after the
+  product with stats-eratio1^2.
+
+Run rtk_multi_std
+  Date of the run: 2026-12-23. Platform, program and the other rules: as for
+  rtk_multi_snr.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  stats-errrcv set to 1.
+
+  testdata/reference/rtk_multi_std.conf: 1983 bytes, SHA-256
+  82b5fa4b062b49ef41142399e5e484c3a7e1ede62cacc8279634de89ff8047aa.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_std.conf -o <out>/rtk_multi_std.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_std.pos, 16730 bytes, SHA-256
+              d1ffd4793fb52980683068600d4a28cff14eafad0460d1a936f66b34a4795085.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the term: varerr, src/rtkpos.c lines 440 to 443, adds the square of
+  stats-errrcv * Pstd of the frequency to a code variance, and of
+  stats-errrcv * Lstd * 0.2 to a phase variance, before the ionosphere-free factor. It
+  reads the record of the rover only (lines 1384 to 1390).
