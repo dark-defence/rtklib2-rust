@@ -115,16 +115,17 @@
 //! of the math library cause this. NavIC follows the rules of the C program, but no
 //! stored data set checks it. The module [`rtk`] names the known differences of the
 //! RTK engine from C. The RTK engine has no ambiguity resolution (no fixed solution),
-//! no backward or combined run, no moving base and no antenna models. Results can differ in the last bits between targets and, on
-//! macOS and iOS, between a debug and a release build. In the RTK filter such
-//! differences can grow. With default `std` math on macOS ARM64, release tests require
-//! every solution line of all stored RTK runs but two to equal the whole stored C
-//! `.pos` text. This check excludes the headers. Two runs use separate checks. In
-//! `multi_dop`, the changed choice of reference satellite can alter deviation digits.
-//! In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
-//! and deviations. The position check for this run allows 0.15 m per axis from C. Its
-//! deviations are only printed as information. See [`rtk`] for the known differences
-//! and `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
+//! no backward or combined run, no moving base and no antenna models. Results can
+//! differ in the last bits between targets and, on macOS and iOS, between a debug and
+//! a release build. In the RTK filter such differences can grow. With default `std`
+//! math on macOS ARM64, release tests require every solution line of all stored RTK
+//! runs but two to equal the whole stored C `.pos` text. This check excludes the
+//! headers. Two runs use separate checks. In `multi_dop`, the changed choice of
+//! reference satellite can alter deviation digits. In `gps_iflc`, the changed
+//! ionosphere-free variance and bias units move positions and deviations. The
+//! position check for this run allows 0.15 m per axis from C. Its deviations are only
+//! printed as information. See [`rtk`] for the known differences and
+//! `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
 //! These tests check how closely the port agrees with C. They do not measure position
 //! accuracy. Matching-line counts in debug and on other targets are printed as
 //! information. No whole-line assertion applies there. See the feature `std` of

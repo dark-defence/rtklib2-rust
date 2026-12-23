@@ -489,18 +489,17 @@ impl Rtk {
     /// [`Error::RoverPositionUnknown`], [`Error::TooFewDoubleDifferences`] and
     /// [`Error::SingularMatrix`] (the measurement update failed). A rover epoch without a
     /// record of the systems (excluded satellites do not count) gives
-    /// [`Error::NoObservations`] and changes no state of the
-    /// engine: the satellites and the states stay, and the events, the double differences and
-    /// the baseline rows of the call are empty (known difference D15 of this engine). A value
-    /// that is not finite (NaN or infinity) in a record of the systems (not of an excluded
-    /// satellite; pseudorange, phase,
-    /// Doppler, SNR, time) or in `base_position` gives [`Error::NotFinite`] before any step. A
-    /// call that would end with a value that is not finite in the states, the satellite
-    /// tracks, the solution or the time since the last epoch gives [`Error::NotFinite`] in
-    /// place of its result. In both cases the engine keeps the state of before the call, the
-    /// events are [`RtkEvent::NotFinite`] alone, and there is no double difference and no
-    /// baseline row (known difference D20). [`Rtk::events`] lists what happened in the call,
-    /// also after an `Err`.
+    /// [`Error::NoObservations`] and changes no state of the engine: the satellites and the
+    /// states stay, and the events, the double differences and the baseline rows of the call
+    /// are empty (known difference D15 of this engine). A value that is not finite (NaN or
+    /// infinity) in a record of the systems (not of an excluded satellite; pseudorange,
+    /// phase, Doppler, SNR, time) or in `base_position` gives [`Error::NotFinite`] before
+    /// any step. A call that would end with a value that is not finite in the states, the
+    /// satellite tracks, the solution or the time since the last epoch gives
+    /// [`Error::NotFinite`] in place of its result. In both cases the engine keeps the state
+    /// of before the call, the events are [`RtkEvent::NotFinite`] alone, and there is no
+    /// double difference and no baseline row (known difference D20). [`Rtk::events`] lists
+    /// what happened in the call, also after an `Err`.
     ///
     /// The static start of RTKLIB-EX is not implemented.
     ///

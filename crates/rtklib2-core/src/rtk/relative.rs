@@ -169,12 +169,11 @@ impl SolutionCopy {
 
 /// A copy of the epoch for the engine: the records of the systems of `systems` only, without
 /// the `excluded` satellites, sorted by satellite, one record for each satellite. RTKLIB-EX
-/// drops these records too
-///, and
-/// sorts by time, receiver and satellite, and drops a record that equals the one before in
-/// these three. Its sort does not keep the order of equal records, so it keeps one of
-/// two records of a satellite without a fixed rule; the port keeps the first (known
-/// difference K19 of the module documentation of `rtklib2_formats::rinex::read_obs`).
+/// drops these records too, and sorts by time, receiver and satellite, and drops a record
+/// that equals the one before in these three. Its sort does not keep the order of equal
+/// records, so it keeps one of two records of a satellite without a fixed rule; the port
+/// keeps the first (known difference K19 of the module documentation of
+/// `rtklib2_formats::rinex::read_obs`).
 fn prepare(epoch: &ObsEpoch, systems: &[System], excluded: &[Satellite]) -> ObsEpoch {
     let mut satellites: Vec<SatObs> = epoch
         .satellites
