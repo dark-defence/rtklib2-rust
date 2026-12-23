@@ -2014,3 +2014,90 @@ fn go_to_tracks_is_off_while_no_track_is_shown() {
     app.layers.hide(TrackOrigin::Rtklib2);
     assert!(is_off(&mut app, "Go to tracks"));
 }
+
+/// The paths of two or more points in `shape`: their points, width and colour.
+fn paths(shape: &egui::Shape, out: &mut Vec<(Vec<egui::Pos2>, f32, egui::Color32)>) {
+    match shape {
+        egui::Shape::Path(path) => {
+            if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                out.push((path.points.clone(), path.stroke.width, color));
+            }
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| paths(shape, out)),
+        _ => (),
+    }
+}
+
+// Old values far from the new ones, and a change between them: no painted line joins the
+// two sides, and a plot whose newest point is older than 3 s is grey on both sides, as
+// painted. The mark keeps the colour of the text.
+#[test]
+fn the_painted_lines_of_the_difference_plot_end_at_the_mark() {
+    let series = [
+        egui::Color32::from_rgb(66, 133, 244),
+        egui::Color32::from_rgb(244, 160, 0),
+    ];
+    let grey = egui::Color32::GRAY;
+    let old = crate::compare::Difference {
+        east: 100.0,
+        north: 0.0,
+        up: 60.0,
+    };
+    let new = crate::compare::Difference {
+        east: 1.0,
+        north: 0.0,
+        up: -40.0,
+    };
+    // Age in s of the first of the new samples, the colours of the lines and the
+    // pieces of each.
+    for (new_age, colors, pieces) in [
+        (Some(3), series, 2),
+        (Some(30), [grey; 2], 2),
+        (None, [grey; 2], 1),
+    ] {
+        let mut app = spp_app(true, true);
+        let now = Instant::now();
+        let ago = |s| {
+            now.checked_sub(Duration::from_secs(s))
+                .expect("the clock is older than 300 s")
+        };
+        for age in [300, 299, 298] {
+            app.model.history.push_difference(ago(age), old);
+        }
+        app.model.history.mark_weight(ago(150), true);
+        if let Some(first) = new_age {
+            for age in [first, first - 1, first - 2] {
+                app.model.history.push_difference(ago(age), new);
+            }
+        }
+        map_shapes(&mut app);
+        let text = app.ctx.global_style().visuals.text_color();
+        let mut painted = Vec::new();
+        for shape in map_shapes(&mut app) {
+            paths(&shape, &mut painted);
+        }
+        let marks: Vec<f32> = painted
+            .iter()
+            .filter(|(p, _, color)| *color == text && p.len() == 2 && p[0].x == p[1].x)
+            .map(|(p, ..)| p[0].x)
+            .collect();
+        assert_eq!(marks.len(), 1, "{new_age:?}: the line of the mark");
+        let lines: Vec<_> = painted
+            .iter()
+            .filter(|(_, _, color)| *color == grey || series.contains(color))
+            .collect();
+        for (points, ..) in &lines {
+            let left = points.iter().filter(|p| p.x < marks[0]).count();
+            assert!(
+                left == 0 || left == points.len(),
+                "{new_age:?}: a line crosses the mark"
+            );
+        }
+        let count = |color| lines.iter().filter(|line| line.2 == color).count();
+        for color in colors {
+            let shared = colors.iter().filter(|&&other| other == color).count();
+            assert_eq!(count(color), pieces * shared, "{new_age:?} {color:?}");
+        }
+        assert_eq!(lines.len(), 2 * pieces, "{new_age:?}");
+    }
+}
