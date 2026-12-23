@@ -3,13 +3,13 @@
 //! commit.
 //!
 //! Source of the expected values: `testdata/reference/spp_snr_str1.pos`,
-//! `spp_errors_str1.pos`, `spp_std_str1.pos`, `spp_mask_str1.pos` and
-//! `spp_exclude_str1.pos`, each made with the option file of the same name without `_str1`
-//! (`spp_snr.conf`, `spp_errors.conf`, `spp_std.conf`, `spp_mask.conf`,
-//! `spp_exclude.conf`), and the run with the default options,
-//! `testdata/reference/spp_multi_str1.pos`. The runs are described in
-//! `testdata/reference/commands.txt`, sections 9 and 37. The data is the station STR1 and
-//! the systems of `-sys G,R,E,J,C`.
+//! `spp_errors_str1.pos`, `spp_std_str1.pos`, `spp_live_weight_str1.pos`,
+//! `spp_mask_str1.pos` and `spp_exclude_str1.pos`, each made with the option file of the
+//! same name without `_str1` (`spp_snr.conf`, `spp_errors.conf`, `spp_std.conf`,
+//! `spp_live_weight.conf`, `spp_mask.conf`, `spp_exclude.conf`), and the run with the
+//! default options, `testdata/reference/spp_multi_str1.pos`. The runs are described in
+//! `testdata/reference/commands.txt`, sections 9, 37 and 41. The data is the station STR1
+//! and the systems of `-sys G,R,E,J,C`.
 //!
 //! The options are read from the stored option files.
 
@@ -38,10 +38,11 @@ const SYSTEMS: [System; 5] = [
 ];
 
 /// The weight option runs: the option file and the `.pos` file of each.
-const WEIGHT_RUNS: [(&str, &str); 3] = [
+const WEIGHT_RUNS: [(&str, &str); 4] = [
     ("spp_snr.conf", "spp_snr_str1.pos"),
     ("spp_errors.conf", "spp_errors_str1.pos"),
     ("spp_std.conf", "spp_std_str1.pos"),
+    ("spp_live_weight.conf", "spp_live_weight_str1.pos"),
 ];
 
 /// The SNR mask and satellite list runs.
@@ -130,6 +131,15 @@ fn snr_weight_equals_c() {
     let options = options_of("spp_snr.conf");
     assert!(options.snr_error > 0.0);
     assert_all_lines("spp_snr_str1.pos", &solve_all(options), None);
+}
+
+/// The signal strength weight that the desktop program `rtklib2-gui` uses when its box is
+/// on.
+#[test]
+fn live_weight_equals_c() {
+    let options = options_of("spp_live_weight.conf");
+    assert_eq!(options.snr_error, 0.01);
+    assert_all_lines("spp_live_weight_str1.pos", &solve_all(options), None);
 }
 
 #[test]
