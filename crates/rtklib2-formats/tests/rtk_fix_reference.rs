@@ -16,8 +16,8 @@ use common::{
     satellite_of_c_number,
 };
 use rtk_harness::{
-    FieldLargest, ambiguity_options, assert_status_views, check_whole_c_text, pair_options,
-    read_rtk_run, run_engine,
+    FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
+    pair_options, read_rtk_run, run_engine,
 };
 use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
@@ -84,6 +84,7 @@ fn check_searches(name: &str, wanted: [usize; 6]) {
     let trace = parse_fix_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
     assert_eq!(trace.len(), run.rover.len(), "{name}");
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let bounds = trace_bounds(name);
     let (mut counts, mut skips, mut above) = ([0_usize; 6], 0, Above::default());
     for (index, (epoch, c)) in run.rover.iter().zip(&trace).enumerate() {
         let what = format!("{name}: epoch {index}");
@@ -91,7 +92,7 @@ fn check_searches(name: &str, wanted: [usize; 6]) {
         let attempts = rtk.ambiguity_attempts();
         assert_eq!(attempts.len(), c.searches.len(), "{what}: searches");
         for (port, c) in attempts.iter().zip(&c.searches) {
-            assert_search(&what, port, c, &mut above);
+            assert_search(&what, port, c, bounds, &mut above);
         }
         assert_events(&what, rtk.events(), c);
         counts[0] += attempts.len();
@@ -110,11 +111,18 @@ fn check_searches(name: &str, wanted: [usize; 6]) {
         }
         skips += usize::from(c.skipped);
     }
+    let worst = [&above.float, &above.variance, &above.ratio];
     println!(
-        "{name}: above half a print step, share of the value: float {:.1e}, variance \
+        "{name}: above half a print step, share of the bound: float {:.1e}, variance \
          {:.1e}, ratio and norms {:.1e}",
-        above.float, above.variance, above.ratio
+        above.float.share, above.variance.share, above.ratio.share
     );
+    let over: Vec<&str> = worst
+        .iter()
+        .filter(|w| w.share.is_nan() || w.share > 1.0)
+        .map(|w| w.text.as_str())
+        .collect();
+    assert!(over.is_empty(), "{}", over.join("\n"));
     assert_eq!(counts, wanted, "{name}");
     println!("{name}: {skips} epochs without search");
 }
@@ -231,33 +239,77 @@ fn harness_refuses_a_mode_that_the_engine_does_not_have() {
     file_options("gps_ar_hold");
 }
 
-/// Half a print step of a value of the trace with 2 decimals.
-const HALF_STEP: f64 = 0.005;
-/// Half a print step of the variance times 1000 (4 decimals).
-const HALF_STEP_VARIANCE: f64 = 0.000_05;
-/// Share of a float value or a variance above the print step, for another math library.
-const VALUE_MARGIN: f64 = 1e-6;
-/// Share of a ratio or a squared norm above the print step: 1.2e-6 of the value was measured
-/// on macOS ARM64.
-const RATIO_MARGIN: f64 = 1e-5;
-
-/// The largest part of a difference above half a print step, as a share of the value.
-#[derive(Default)]
-struct Above {
-    float: f64,
+/// Bounds of the trace values where the build does not give the stored text
+/// (`WHOLE_C_TEXT_RULE`): the part of a difference above half a print step. RTKLIB-EX itself
+/// gives other last digits with another math library (`testdata/reference/commands.txt`,
+/// section 38, part (i)). Each bound is at least 2.5 times the largest difference of 150 runs
+/// of this engine with the last bits of the input changed, and at least 6 times the largest
+/// difference between two math libraries.
+struct TraceBounds {
+    /// Of a variance, as a share of the value.
     variance: f64,
-    ratio: f64,
+    /// Of a squared norm and of the ratio, as a share of the value.
+    norm: f64,
 }
 
-fn assert_printed(what: &str, port: f64, c: f64, half_step: f64, margin: f64, above: &mut f64) {
-    let difference = (port - c).abs();
-    let bound = half_step + margin * c.abs();
-    assert!(
-        difference <= bound,
-        "{what}: port {port}, C {c}, bound {bound:.3e}"
-    );
-    if difference > half_step {
-        *above = above.max((difference - half_step) / c.abs());
+/// The bounds of the runs without a static position.
+const TRACE_BOUNDS: TraceBounds = TraceBounds {
+    variance: 1e-6,
+    norm: 3e-5,
+};
+
+/// The bounds of a run with a static position: in its first epochs the position comes only
+/// from the small change of the satellite directions, and the covariance update loses digits
+/// there.
+const STATIC_TRACE_BOUNDS: TraceBounds = TraceBounds {
+    variance: 1e-5,
+    norm: 3e-3,
+};
+
+/// The bound of a float value (cycles), as the bounds of [`TraceBounds`].
+const FLOAT_BOUND: f64 = 3e-5;
+
+/// The bounds of the run `name`.
+fn trace_bounds(name: &str) -> &'static TraceBounds {
+    match name {
+        "multi_ar_cont" | "multi_ar_part" | "gps_ar_start" => &STATIC_TRACE_BOUNDS,
+        _ => &TRACE_BOUNDS,
+    }
+}
+
+/// The value of one kind with the largest share of its bound above half a print step.
+#[derive(Default)]
+struct Worst {
+    share: f64,
+    text: String,
+}
+
+/// The worst value of each kind in one run.
+#[derive(Default)]
+struct Above {
+    float: Worst,
+    variance: Worst,
+    ratio: Worst,
+}
+
+/// One value of the trace, printed by RTKLIB-EX with `decimals`. Where `WHOLE_C_TEXT_RULE`
+/// holds, the text of `port` equals that of `c`. Elsewhere `worst` keeps the value with the
+/// largest part above half a print step, as a share of `bound`; the caller asserts it.
+fn check_printed(what: &str, port: f64, c: f64, decimals: usize, bound: f64, worst: &mut Worst) {
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(
+            format!("{port:.decimals$}"),
+            format!("{c:.decimals$}"),
+            "{what}: the text of the value"
+        );
+        return;
+    }
+    let half_step = 0.5 * 10_f64.powi(-(decimals as i32));
+    let share = ((port - c).abs() - half_step) / bound;
+    // a value that is not a number is the worst one
+    if share.is_nan() || share > worst.share {
+        worst.share = share;
+        worst.text = format!("{what}: port {port}, C {c}, bound {bound:.1e} above half a step");
     }
 }
 
@@ -266,6 +318,7 @@ fn assert_search(
     what: &str,
     port: &AmbiguityAttempt,
     c: &common::FixTraceAttempt,
+    bounds: &TraceBounds,
     above: &mut Above,
 ) {
     let satellites = |numbers: &[u8]| -> Vec<_> {
@@ -286,20 +339,20 @@ fn assert_search(
     assert_eq!(port.pairs.len(), verdict.pairs, "{what}: nb");
     assert_eq!(port.pairs.len(), c.float.len(), "{what}: N(0)");
     for (i, pair) in port.pairs.iter().enumerate() {
-        assert_printed(
+        check_printed(
             what,
             pair.value,
             c.float[i],
-            HALF_STEP,
-            VALUE_MARGIN,
+            2,
+            FLOAT_BOUND,
             &mut above.float,
         );
-        assert_printed(
+        check_printed(
             what,
             pair.variance * 1000.0,
             c.variance[i],
-            HALF_STEP_VARIANCE,
-            VALUE_MARGIN,
+            4,
+            bounds.variance * c.variance[i],
             &mut above.variance,
         );
         let integer = pair.integer.expect("an integer");
@@ -319,15 +372,15 @@ fn assert_search(
     );
     let norms = port.squared_norms.expect("norms");
     for (port, c) in norms.iter().zip(&verdict.norms) {
-        assert_printed(what, *port, *c, HALF_STEP, RATIO_MARGIN, &mut above.ratio);
+        check_printed(what, *port, *c, 2, bounds.norm * c, &mut above.ratio);
     }
     let ratio = norms[1] / norms[0];
-    assert_printed(
+    check_printed(
         what,
         ratio,
         verdict.ratio,
-        HALF_STEP,
-        RATIO_MARGIN,
+        2,
+        bounds.norm * verdict.ratio,
         &mut above.ratio,
     );
 }
