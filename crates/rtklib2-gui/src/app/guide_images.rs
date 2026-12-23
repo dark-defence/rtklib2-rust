@@ -33,6 +33,7 @@ use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
 use crate::live_spp::{SppRun, StoreSummary, WEIGHT_AT_START};
+use crate::map::projection::Camera;
 use crate::message::Decoded;
 use crate::session::{StreamStats, TagIssuer};
 
@@ -486,10 +487,16 @@ struct Shot {
 }
 
 /// Draws `app` in a window of `screen_size` points for `FRAMES` frames and reads the last
-/// one back, at `scale` pixels a point.
-fn shoot(state: &RenderState, app: &mut App, screen_size: egui::Vec2, scale: f32) -> Shot {
+/// one back, at `scale` pixels a point, in `theme`.
+fn shoot(
+    state: &RenderState,
+    app: &mut App,
+    theme: egui::Theme,
+    screen_size: egui::Vec2,
+    scale: f32,
+) -> Shot {
     let ctx = app.ctx.clone();
-    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_theme(theme);
     ctx.set_fonts(fonts());
     let size = (screen_size * scale).round();
     let extent = wgpu::Extent3d {
@@ -661,7 +668,7 @@ fn picture_views_of_the_window() {
             (TOUR_SCREEN, 1.0)
         };
         let mut app = window_for(view);
-        let shot = shoot(&state, &mut app, screen, scale);
+        let shot = shoot(&state, &mut app, egui::Theme::Dark, screen, scale);
         // No view waits for data, and the status bar shows no port or file of this computer.
         assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
         assert!(shot.text.contains(PORT), "{name}");
@@ -681,5 +688,51 @@ fn picture_views_of_the_window() {
             crop(&shot.image, part)
         };
         write(&folder, name, &image);
+    }
+}
+
+/// The states of the view Map that [`picture_map_views`] draws: a name, the target in
+/// degrees and the width of the view in metres. Lisbon is a city of the built-in map.
+const MAP_PICTURES: [(&str, f64, f64, f64); 8] = [
+    ("whole", 20.0, 10.0, 17_000_000.0),
+    ("north-pole", 90.0, 0.0, 17_000_000.0),
+    ("south-pole", -90.0, 0.0, 9_000_000.0),
+    ("date-line", -20.0, 180.0, 9_000_000.0),
+    ("2000km", 38.7, -9.1, 2_000_000.0),
+    ("60km", 38.7, -9.1, 60_000.0),
+    ("1km", LAT_DEG, LON_DEG, 1_000.0),
+    ("20m", LAT_DEG, LON_DEG, 20.0),
+];
+
+// Pictures of the view Map for a look at it; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_map_views() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for (name, lat, lon, width_m) in MAP_PICTURES {
+            let mut app = window_for(View::Map);
+            app.map.camera = Some(Camera {
+                lat: lat.to_radians(),
+                lon: lon.to_radians(),
+                width_m,
+            });
+            let shot = shoot(&state, &mut app, theme, TOUR_SCREEN, 1.0);
+            assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
+            assert!(app.session.is_none(), "{name}: drawing opened a session");
+            write(
+                &folder,
+                &format!("map-{name}-{theme_name}.png"),
+                &shot.image,
+            );
+        }
     }
 }
