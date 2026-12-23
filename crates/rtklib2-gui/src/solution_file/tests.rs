@@ -43,7 +43,60 @@ fn kinds(file: &SolutionFile) -> [usize; 5] {
     }
 }
 
-// Lines of the file that are not empty and do not start with `%` are its solutions.
+/// End of the line of a time mark that has no position: the events file of `rnx2rtkp` has
+/// such lines. RTKLIB-EX value.
+const NO_POSITION_MARK: &[u8] = b"Q=0, Time mark is not valid";
+
+/// Stored files that must be found, so that a walk that misses them fails.
+const MUST_BE_STORED: [&str; 3] = [
+    "rtk_gps_age.pos",
+    "pos_form_enu_nobase.pos",
+    "decoder_slots/default/output.pos",
+];
+
+/// The fewest stored files that the walk must find.
+const FILES_AT_LEAST: usize = 72;
+
+/// The first two names of each form of a column line. RTKLIB-EX value.
+const POSITION_NAMES: [(&str, &str); 4] = [
+    ("latitude(deg)", "longitude(deg)"),
+    ("latitude(d'\")", "longitude(d'\")"),
+    ("x-ecef(m)", "y-ecef(m)"),
+    ("e-baseline(m)", "n-baseline(m)"),
+];
+
+/// Bytes of a long separator that RTKLIB-EX writes between week and time of week.
+/// RTKLIB-EX value.
+const SEPARATOR_KEPT: usize = 16;
+
+/// Whether a solution line holds a cut separator. RTKLIB-EX writes a long separator whole
+/// into the column line and between most fields, but cut after the week, and such a line
+/// cannot be read.
+fn separator_is_cut(bytes: &[u8], lines: &[&[u8]]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let separator = text
+        .lines()
+        .filter(|line| line.starts_with('%'))
+        .find_map(|line| {
+            POSITION_NAMES.iter().find_map(|(first, second)| {
+                let after = line.split_once(first)?.1;
+                Some(after.split_once(second)?.0.trim_matches(' '))
+            })
+        });
+    let Some((separator, kept)) =
+        separator.and_then(|s| Some((s, s.get(..SEPARATOR_KEPT).filter(|kept| *kept != s)?)))
+    else {
+        return false;
+    };
+    lines.iter().any(|line| {
+        String::from_utf8_lossy(line)
+            .replace(separator, "")
+            .contains(kept)
+    })
+}
+
+// Lines of a file that are not empty and do not start with `%` are its solutions. A line
+// of a time mark without a position is no solution: it is counted as not read.
 #[test]
 fn every_stored_file_gives_a_point_for_each_solution_line() {
     let mut paths = Vec::new();
@@ -58,29 +111,41 @@ fn every_stored_file_gives_a_point_for_each_solution_line() {
             }
         }
     }
-    let mut at_top = 0;
+    assert!(paths.len() >= FILES_AT_LEAST, "{}", paths.len());
+    for name in MUST_BE_STORED {
+        assert!(paths.contains(&stored().join(name)), "{name}");
+    }
     for path in &paths {
         let bytes = std::fs::read(path).expect("a stored file");
-        let lines = bytes
+        let lines: Vec<&[u8]> = bytes
             .split(|&b| b == b'\n')
-            .filter(|line| !line.trim_ascii().is_empty() && !line.starts_with(b"%"))
+            .map(<[u8]>::trim_ascii_end)
+            .filter(|line| !line.is_empty() && !line.starts_with(b"%"))
+            .collect();
+        let marks = lines
+            .iter()
+            .filter(|line| line.ends_with(NO_POSITION_MARK))
             .count();
+        let points = lines.len() - marks;
+        let cut = separator_is_cut(&bytes, &lines);
         match read_bytes(&bytes) {
             Ok(read) => {
-                assert_eq!(read.places.len(), lines, "{path:?}");
-                assert_eq!(read.values.len(), lines, "{path:?}");
+                let got = (read.places.len(), read.values.len(), read.bad.count);
+                assert_eq!((got, cut), ((points, points, marks), false), "{path:?}");
             }
-            // One stored file has a header only.
+            Err(Failure::Message(text)) if cut => {
+                assert!(
+                    text.starts_with("Not a solution file. "),
+                    "{path:?}: {text}"
+                );
+            }
+            // Some stored files have a header only.
             Err(failure) => {
                 let none = Failure::Message("No solution lines.".to_owned());
-                assert_eq!((failure, lines), (none, 0), "{path:?}");
+                assert_eq!((failure, lines.len()), (none, 0), "{path:?}");
             }
         }
-        if path.parent() == Some(stored().as_path()) {
-            at_top += lines;
-        }
     }
-    assert_eq!((paths.len(), at_top), (72, 5985));
 }
 
 // The counts of the quality column, the range of the column `ns` and the largest `ratio`.
