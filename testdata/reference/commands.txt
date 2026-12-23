@@ -9416,7 +9416,7 @@ Reproduce derivatives, C pairs and field census
         verify()
     # conversion replay end
 
-37. Runs of the single point solution with the weight and selection options
+37. Runs of rnx2rtkp with the weight and selection options
 
 Runs spp_snr_str1 and spp_errors_str1
   Date of the runs: 2026-12-23. Platform: as section 3. Program: reference/bin/rnx2rtkp,
@@ -9650,7 +9650,7 @@ Run rtk_multi_std
   C places of the term: varerr, src/rtkpos.c lines 440 to 443, adds the square of
   stats-errrcv * Pstd of the frequency to a code variance, and of
   stats-errrcv * Lstd * 0.2 to a phase variance, before the ionosphere-free factor. It
-  reads the record of the rover only (lines 1384 to 1390).
+  reads the record of the rover only (lines 1384 to 1391).
 
 38. Runs of rnx2rtkp with integer ambiguities
 
@@ -9736,9 +9736,9 @@ stored (6 MB).
 (c) Result of each run
 
 lines: solution lines. Q 1, Q 2: lines with a fixed and with a float solution; no line has
-another Q. changed: lines that differ from the float run of the start file; for gps_ar_start
-and gps_ar_gap also the mode differs. moved: the largest change of north, east or height (m,
-radii of curvature of WGS 84) in these lines.
+another Q. changed: lines that differ from the float run of the start file (the stored .pos
+file, line of the same time); for gps_ar_start and gps_ar_gap also the mode differs. moved: the
+largest change of north, east or height (m, radii of curvature of WGS 84) in these lines.
 
   run             lines   Q 1   Q 2  changed   moved
   gps_ar_cont       115   111     4      111   0.164
@@ -9913,15 +9913,16 @@ has no line of its own: it is a second line ddidx with glo=0 in the same epoch. 
 
 The last attempt of an epoch gives its solution line: Q is 1 when the attempt is a line
 "validation ok", else 2, and the ratio of the .pos file is the ratio of that attempt with one
-decimal, at most 999.9 (0.0 after "Skip AR" and after "not enough valid double-differences"). This holds in all
-1426 solution lines of the 13 runs.
+decimal, at most 999.9 (0.0 after "Skip AR" and after "not enough valid double-differences").
+This holds in all 1426 solution lines of the 13 runs.
 
 (f) Status files
 
-The formats are the ones of section 15. In a line $SAT the field fix is 0 (no attempt with this
-satellite and frequency), 1 (float), 2 (fixed) or 3 (held), and the field lock can be negative:
-the satellite stays out of the attempts until the count is 0. Lines $SAT with fix 0, 1, 2, 3 and
-with a negative lock:
+The formats are the ones of section 15. In a line $SAT the field fix is set by each attempt and
+kept until the next one: 0 (no attempt yet, or the last one did not look at this satellite and
+frequency, for example because it was not valid), 1 (looked at, not used), 2 (used) or 3 (used
+and taken by the hold step). The field lock can be negative: the satellite stays out of the
+attempts until the count is 0. Lines $SAT with fix 0, 1, 2, 3 and with a negative lock:
 
   gps_ar_cont       56     0  1394     0     0
   gps_ar_hold       56     0   266  1128     0
@@ -10032,9 +10033,10 @@ reference/bin/rnx2rtkp, the build of section 14 (SHA-256
 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The working folder is
 the repository root; <bin> is as in section 2, given as an absolute path, <out> and the
 line ends are as in section 4. All inputs are files of the sections above. The files hold
-each form in which the program writes a solution file: latitude, longitude and height in
-degrees and in degree-minute-second, ECEF, east-north-up baseline, velocity columns,
-height above the geoid, week and calendar time, GPST, UTC and JST, and three separators.
+the forms in which the program writes a solution file with a column line (the NMEA
+output of the option -n has none): latitude, longitude and height in degrees and in
+degree-minute-second, ECEF, east-north-up baseline, velocity columns, height above the
+geoid, week and calendar time, GPST, UTC and JST, and three separators.
 They are source files of expected values for a reader and a writer of solution files.
 
 Two new option files (LF, the column of = as in spp_vel.conf). The option -k sets the

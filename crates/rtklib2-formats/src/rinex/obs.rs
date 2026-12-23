@@ -599,20 +599,6 @@ fn pseudorange_std_of(digit: u8) -> f64 {
     PSEUDORANGE_STD_SCALE * f64::from(1_u32 << (digit + PSEUDORANGE_STD_EXPONENT))
 }
 
-/// A signal with no value yet.
-fn empty_signal(code: Code) -> SignalObs {
-    SignalObs {
-        source_slot: None,
-        code,
-        pseudorange: None,
-        phase: None,
-        doppler: None,
-        snr: None,
-        lli: 0,
-        ..SignalObs::new(code)
-    }
-}
-
 /// Reads the fields of one data line into `signals`. `columns` are the types of the
 /// line, `first_column` is the column of the first field. A value that is not 0 in a
 /// column with no type adds 1 to `unread`.
@@ -651,7 +637,7 @@ fn decode_line(
         let index = match signals.iter().position(|s| s.code == column.code()) {
             Some(index) => index,
             None => {
-                signals.push(empty_signal(column.code()));
+                signals.push(SignalObs::new(column.code()));
                 signals.len() - 1
             }
         };

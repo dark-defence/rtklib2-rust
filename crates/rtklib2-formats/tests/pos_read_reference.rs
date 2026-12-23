@@ -99,7 +99,7 @@ const BASELINE: Names = Names {
     cross: ["sden(m)", "sdnu(m)", "sdue(m)"],
     velocity: ["ve(m/s)", "vn(m/s)", "vu(m/s)"],
     velocity_deviations: ["sdve", "sdvn", "sdvu"],
-    velocity_cross: ["sdvne", "sdvun", "sdveu"],
+    velocity_cross: ["sdven", "sdvnu", "sdvue"],
 };
 
 /// The values of one data line, found by column name.

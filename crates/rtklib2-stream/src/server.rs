@@ -16,9 +16,10 @@
 //! # In-memory relay and a failed output
 //!
 //! Two outputs receive one byte source. One collects bytes. The other returns an I/O
-//! error. Poll input progress, then stop and join so queued writes finish in order.
-//! A deadline bounds the wait. Successful writes confirm local acceptance. Remote
-//! peer acknowledgement depends on the transport protocol.
+//! error. Poll input progress, then stop and join: each block whose bytes the status
+//! showed before the stop goes to the outputs, and queued writes finish in order. A
+//! deadline bounds the wait. Successful writes confirm local acceptance. Remote peer
+//! acknowledgement depends on the transport protocol.
 //!
 //! ```
 //! use std::io::{self, Cursor, Read, Write};
@@ -172,20 +173,24 @@
 //!   time limit, and connect, up to the timeout (KD-TC2 of [`crate::tcp`]); a serial
 //!   port writes while the device takes bytes and gives up after 3 s in which it takes
 //!   none (KD-S2 of [`crate::stream`]), so one block at a low rate can take far longer
-//!   than 3 s; a file and standard output have no limit. Outside command phase, a
-//!   block read after stop is not written: raw routes add its length to `dropped`,
-//!   conversion routes to `discarded_input_bytes`. No output is read back after stop.
-//!   RTKLIB-EX writes each block to every output and to the log before reading the
-//!   next one, so no block waits at its stop. RTKLIB-EX writes no input block that it
-//!   reads after stop, but still reads back from each output and writes those bytes at
-//!   once (its stop check does not cover that part). RTKLIB-EX sends the stop commands
-//!   while its thread still runs, so the thread may send one more periodic GGA request
-//!   after a stop command; here none follows the stop commands (read, not run).
-//!   RTKLIB-EX waits for its one thread with no limit; on Windows it waits at most 10
-//!   s and goes on. An in-flight UDP write keeps its original packet deadline. A
-//!   queued block started before write-out expiry may use its full packet budget and
-//!   end after that expiry; a block already expired gets no UDP write (KD-UDP3 of
-//!   [`crate::udp`]).
+//!   than 3 s; a file and standard output have no limit. Outside command phase, the
+//!   stop is checked after the read of a block and before the status shows its bytes.
+//!   So a block whose bytes the status showed before the stop goes to its queues as at
+//!   any other time. A block whose read ends after the stop is not written: raw routes
+//!   add its length to `dropped`, conversion routes to `discarded_input_bytes`. No
+//!   output is read back after stop. RTKLIB-EX writes each block to every output and
+//!   to the log before reading the next one, so no block waits at its stop. RTKLIB-EX
+//!   writes no input block that it reads after stop, but still reads back from each
+//!   output and writes those bytes at once (its stop check does not cover that part).
+//!   It counts an input block before it checks the stop, so a stop between the two
+//!   loses a block that its byte count showed (read, not run). RTKLIB-EX sends the
+//!   stop commands while its thread still runs, so the thread may send one more
+//!   periodic GGA request after a stop command; here none follows the stop commands
+//!   (read, not run). RTKLIB-EX waits for its one thread with no limit; on Windows it
+//!   waits at most 10 s and goes on. An in-flight UDP write keeps its original packet
+//!   deadline. A queued block started before write-out expiry may use its full packet
+//!   budget and end after that expiry; a block already expired gets no UDP write
+//!   (KD-UDP3 of [`crate::udp`]).
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. RTKLIB-EX keeps them in
 //!   32-bit unsigned integers and gives them as signed 32-bit numbers.
 //! - KD-SV6: a cycle under 1 ms is raised to 1 ms, so that no thread turns without a
@@ -1013,7 +1018,7 @@ fn command_read(
     if outputs.iter().any(|queue| queue.wait) {
         return 0;
     }
-    let count = worker.read(buffer);
+    let (count, _) = worker.read(buffer);
     if count > 0 {
         worker.forward(outputs, log, &buffer[..count], true);
     }
@@ -1393,10 +1398,12 @@ impl Worker {
             )
     }
 
-    /// Reads into `buffer` and gives the count; 0 after a failure.
-    fn read(&mut self, buffer: &mut [u8]) -> usize {
+    /// Reads into `buffer`. Gives the count, 0 after a failure, and whether the stop was
+    /// still unset after the read. The stop is checked before the status shows the count:
+    /// so each block that the status showed before the stop is accepted (KD-SV4).
+    fn read(&mut self, buffer: &mut [u8]) -> (usize, bool) {
         if self.failed.is_some() {
-            return 0;
+            return (0, false);
         }
         let now = Instant::now();
         let count = match self.stream.read(buffer) {
@@ -1406,9 +1413,10 @@ impl Worker {
                 0
             }
         };
+        let accepted = !self.stopped();
         self.counter.read(count, now);
         self.publish();
-        count
+        (count, accepted)
     }
 
     /// Writes `bytes`. The part that the stream does not take, or all of it after a
@@ -1639,12 +1647,12 @@ fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
         && (worker.commands.periodic.is_empty() || reads < QUEUE_BLOCKS)
     {
         reads += 1;
-        let count = worker.read(buffer);
+        let (count, accepted) = worker.read(buffer);
         if count == 0 {
             break;
         }
         let queues = back.log.iter().chain(&back.relay);
-        if !hand_out(queues, &buffer[..count], worker.stopped()) {
+        if !hand_out(queues, &buffer[..count], !accepted) {
             break;
         }
     }
@@ -1652,7 +1660,8 @@ fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
 
 /// Input loop routes accepted positive blocks from ordinary reads to outputs and the
 /// raw input log. It writes relay-back bytes, then waits for the rest of the cycle.
-/// Stop is checked after the read, as RTKLIB-EX does. Rejected blocks enter no queue.
+/// Stop is checked after the read, as RTKLIB-EX does, but before the status shows the
+/// bytes of the block ([`Worker::read`]). Rejected blocks enter no queue.
 /// Raw outputs and the input log count rejected bytes in `dropped`. Converted outputs
 /// use `discarded_input_bytes` (KD-SV4). A check after routing prevents another read
 /// when stop came during routing.
@@ -1673,11 +1682,10 @@ fn input_loop(
         let tick = Instant::now();
         let request_tick = worker.nmea.as_ref().map(|request| request.clock.tick());
         loop {
-            let count = worker.read(&mut buffer);
+            let (count, accepted) = worker.read(&mut buffer);
             if count == 0 {
                 break;
             }
-            let accepted = !worker.stopped();
             worker.forward(&outputs, &log, &buffer[..count], accepted);
             if !accepted || worker.stopped() {
                 break;
@@ -2125,10 +2133,12 @@ impl StreamServer {
     /// relay back, writes the blocks of its queue in order; a block that comes after
     /// the end of the write-out time is not written, and its length is added to
     /// `dropped`. A write that starts before that end runs to the time limit of its
-    /// stream, so `stop` can return later. Outside command phase, a block read after
-    /// stop is not written; raw routes count its length in `dropped`, conversion
-    /// routes in `discarded_input_bytes`. UDP keeps its original packet deadline,
-    /// without renewal or a cut by queue grace (KD-UDP3 of [`crate::udp`]).
+    /// stream, so `stop` can return later. A block whose bytes
+    /// [`status`](StreamServer::status) showed in `bytes_read` before this call goes to
+    /// its queues as at any other time. Outside command phase, a block whose read ends
+    /// after this call is not written; raw routes count its length in `dropped`,
+    /// conversion routes in `discarded_input_bytes`. UDP keeps its original packet
+    /// deadline, without renewal or a cut by queue grace (KD-UDP3 of [`crate::udp`]).
     ///
     /// For raw outputs and input logs, `bytes_written + dropped` equals input
     /// `bytes_read`. Converted outputs have `stats.generated_bytes = bytes_written +

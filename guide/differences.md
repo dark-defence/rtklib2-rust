@@ -627,8 +627,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/lambda.c`: function `reduction`, lines 80-88.
 - C does: The reduction has no limit for the number of exchanges.
 - rtklib2 does: The reduction stops after 100000 exchanges with `Error::NotConverged`.
-- Effect: None is known. The largest number in the stored runs with integer ambiguities is
-  792, with 51 ambiguities.
+- Effect: None is known. The largest number seen with real data is 792 (1169 calls, up to 51
+  ambiguities).
 
 ## Solution and text formats
 
@@ -749,13 +749,18 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
 - C place: `src/solution.c`: function `inputsol`, lines 801-821.
 - C place: `src/solution.c`: function `tonum`, lines 124-128.
+- C place: `src/postpos.c`: function `outinvalidtm`, line 385.
 - C does: C drops a line that does not decode, with no message. It reads the leading
-  number of a field such as `12ab`, moves all later fields for an empty field between
-  two separators, and drops a last line with no line end.
+  number of a field such as `12ab`, takes a field with no number as 0, moves all later
+  fields for an empty field between two separators, and drops a last line with no line
+  end. The events file of `rnx2rtkp` can hold lines that end with
+  `Q=0, Time mark is not valid`: in the default form C reads such a line as latitude,
+  longitude and height 0 with quality 0.
 - rtklib2 does: Gives one error for each such line, also one for data lines that have no
   column line.
-- Effect: Nothing is lost in silence. A caller can skip the errors. Read from the C
-  source; the C reader was not run.
+- Effect: Nothing is lost in silence, and no text becomes a position. A caller can skip
+  the errors. Read from the C source; the C reader was not run. No line of this kind was
+  seen in real data.
 
 ### KD-PS12
 
@@ -1844,18 +1849,22 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
 - C place: `src/streamsvr.c`: function `strsvrthread`, lines 507, 507-519, 527-539,
   545-550; function `strsvrstop`, lines 736-752.
+- C place: `src/stream.c`: function `strread`, lines 2934-2937.
 - C does: C writes each block to every output before it reads the next one, so no block
   waits at the stop. C writes no input block that it reads after the stop, but reads
-  back from each output and writes those bytes at once. C sends the stop commands while
-  its thread still runs, so the thread may send one more periodic GGA request after a
-  stop command (read, not run). C waits for its thread with no limit (on Windows at
-  most 10 s).
+  back from each output and writes those bytes at once. C counts an input block before
+  it checks the stop, so a stop between the two loses a block that the byte count showed
+  (read, not run). C sends the stop commands while its thread still runs, so the thread
+  may send one more periodic GGA request after a stop command (read, not run). C waits
+  for its thread with no limit (on Windows at most 10 s).
 - rtklib2 does: At the stop the worker threads write the queued blocks for at most the
   write-out time (the timeout of the options, 10 s for `None` or 0). Blocks that still
-  wait after that time are not written and are added to `dropped`. A block read after
-  the stop is not written. No GGA request follows the stop commands. The stop can take
-  longer when a stream call waits: a TCP server `write` up to 32 times the timeout, a
-  TCP or NTRIP client connect, a serial port that takes no bytes for 3 s.
+  wait after that time are not written and are added to `dropped`. The stop is checked
+  before the status shows the bytes of a block, so a block that the status showed before
+  the stop goes to its queues. A block whose read ends after the stop is not written. No
+  GGA request follows the stop commands. The stop can take longer when a stream call
+  waits: a TCP server `write` up to 32 times the timeout, a TCP or NTRIP client connect,
+  a serial port that takes no bytes for 3 s.
 - Effect: A stop never waits for ever, and queued data is written when the outputs take
   it.
 

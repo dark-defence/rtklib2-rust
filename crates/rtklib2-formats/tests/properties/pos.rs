@@ -1,4 +1,5 @@
-//! The solution file (`.pos`): the reader on any bytes, and the writer with the reader.
+//! The solution file (`.pos`): the reader on any bytes, and the writer with the
+//! reader.
 
 use super::runner::check;
 use proptest::prelude::*;
@@ -44,8 +45,8 @@ const PIECES: [&str; 30] = [
     "\r",
 ];
 
-/// One part of an input: any bytes, a piece of a solution file, or a line that is too
-/// long.
+/// One part of an input: any bytes, a piece of a solution file, or a line that is
+/// too long.
 fn part() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         4 => prop::collection::vec(any::<u8>(), 0..24),
@@ -92,8 +93,8 @@ const HALF_LENGTH_M: f64 = 0.5e-4;
 const SLACK: f64 = 1e-9;
 const ANGLE_SLACK_DEG: f64 = 1e-12;
 
-/// A solution of made-up values. The week and the time of week reach the week end, and
-/// the covariances have both signs.
+/// A solution of made-up values. The week and the time of week reach the week end,
+/// and the covariances have both signs.
 fn solution() -> impl Strategy<Value = Solution> {
     let time = (
         0_i32..2999,
@@ -124,8 +125,8 @@ fn solution() -> impl Strategy<Value = Solution> {
     )
 }
 
-/// The writer and the reader of this crate agree. This does not show that their values
-/// are those of RTKLIB-EX.
+/// The writer and the reader of this crate agree. This does not show that their
+/// values are those of RTKLIB-EX.
 #[test]
 fn written_solutions_are_read_back_within_half_a_step() {
     let header = |first_epoch| PosHeader {

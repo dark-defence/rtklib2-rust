@@ -99,7 +99,8 @@ Check both the result and the status that the solution returns.
 `rtklib2::lambda` gives the integer least squares step of carrier phase ambiguities alone
 (LAMBDA with the MLAMBDA search), for a program with its own filter. Give it the float
 ambiguities and their covariance to `integer_least_squares`; it gives the best integer
-vectors with their squared norms. The ratio test on the two best norms is the work of the
+vectors with their squared norms. The values carry small rounding errors: round them before
+you convert them to an integer type. The ratio test on the two best norms is the work of the
 caller. The RTK engine of this version does not use this module. Its full documentation
 is the rustdoc of `rtklib2::lambda`.
 
@@ -225,11 +226,12 @@ receiver error term, the SNR mask and both satellite lists are off.
 | `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
 
 The RTK engine uses the weight, the receiver error term, the mask of the rover and both
-lists also for the single point position of the rover. It has one mask table for both receivers, with a switch for
-each. A frequency below the mask gives no residual, and the other frequencies of the
-satellite stay. With the ionosphere-free combination a masked frequency of the combination
-removes the satellite. Set the same fields of `RtkOptions` as of `SppOptions` in the next
-example, and set `snr_mask_rover` or `snr_mask_base` for the mask.
+lists also for the single point position of the rover. It has one mask table for both
+receivers, with a switch for each. A frequency below the mask gives no residual, and the
+other frequencies of the satellite stay. With the ionosphere-free combination a masked
+frequency of the combination removes the satellite. Set the same fields of `RtkOptions` as
+of `SppOptions` in the next example, and set `snr_mask_rover` or `snr_mask_base` for the
+mask.
 
 To turn the signal strength weight on, set `snr_error` above 0. The next example does
 that, sets a mask of 35 dB-Hz on the first frequency, leaves E33 out and forces E14 in:
