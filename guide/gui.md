@@ -78,15 +78,16 @@ the right headers.
 ## Layers
 
 The left panel lists the tracks of the connection under **Layers**: **receiver** is the
-position that the receiver sends, **rtklib2 single** is the position that the view
-**rtklib2** computes. Each row has the mark and the colour of the track, its name and a
-distance: 95% of the points are at most this far from the mean place of the track, in the
-horizontal plane. It says how much the points spread. It is not an error against a known
-place. Point at a row to read the number of points, the times and the solution types.
+position that the receiver sends (it needs both NAV-PVT and NAV-HPPOSLLH), **rtklib2
+single** is the position that the view **rtklib2** computes. Each row has the mark and the
+colour of the track, its name and a distance: 95% of the points are at most this far from
+the mean place of the track, in the horizontal plane. It says how much the points spread. It
+is not an error against a known place. Point at a row to read the number of points, the
+times and the solution types.
 
 **Connect** starts new tracks. The tracks stay after a disconnect until the next
 **Connect**. Each new run of **rtklib2 SPP** starts a new track of rtklib2. A track keeps
-the newest 1,000,000 points, about 27 hours at 10 points a second.
+the newest 1,000,000 points, almost 28 hours at 10 points a second.
 
 ## Views
 

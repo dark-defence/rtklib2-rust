@@ -15,7 +15,7 @@ use crate::live_spp::SppUpdate;
 /// Points of one block. Old points leave a track one whole block at a time.
 pub(crate) const BLOCK_POINTS: usize = 256;
 
-/// The most points of a track (start value, `untested`): about 27 hours at 10 points a
+/// The most points of a track (start value, `untested`): almost 28 hours at 10 points a
 /// second.
 pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
 
