@@ -162,6 +162,15 @@ pub enum AmbiguityMode {
     /// the run stays float (known difference KD-RK17 of the module documentation of
     /// `rtklib2_core::rtk`).
     Continuous,
+    /// A search in every epoch, on the float ambiguities of this epoch alone: each phase
+    /// bias starts new from phase minus code. A cycle slip, a rejected double difference and
+    /// an outage then reset no lock count, so
+    /// [`RtkOptions::min_lock`](super::RtkOptions::min_lock) acts only through
+    /// [`AmbiguityOptions::filter_new_satellites`].
+    ///
+    /// With [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) no search runs
+    /// (KD-RK17), but the phase biases still start new in each epoch.
+    Instantaneous,
 }
 
 /// Whether GLONASS satellites take part in the search (RTKLIB-EX option `pos2-gloarmode`).

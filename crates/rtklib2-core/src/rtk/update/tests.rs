@@ -697,6 +697,42 @@ fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
     }
 }
 
+/// The mode instantaneous: a held bias starts new from phase minus code of the epoch, with
+/// the start variance, although there is no slip and no reject. A slip and two rejected rows
+/// reset nothing more, and no lock count is set: a least lock count of 5 changes nothing.
+#[test]
+fn an_instantaneous_search_starts_each_bias_new() {
+    for min_lock in [0, 5] {
+        let mut s = Setup::new();
+        s.options.ambiguity.mode = AmbiguityMode::Instantaneous;
+        s.options.min_lock = min_lock;
+        s.options.max_outage = 2;
+        for _ in 0..4 {
+            s.call(30.0, &[]);
+        }
+        // a new track after more calls than the outage limit
+        s.call(30.0, &[pair(1)]);
+        assert_eq!(s.track(1).lock, [0; 4], "{min_lock}");
+        s.states.init(s.key(0, 1), 5.0, 4.0);
+        (s.track(1).lock, s.track(1).reject_count) = ([11; 4], [2; 4]);
+        let (mut r1, b1) = pair(1);
+        r1.lli[0] = 1;
+        s.call(30.0, &[(r1.clone(), b1.clone())]);
+        assert_eq!(s.states.value(s.key(0, 1)), bias_of(&r1, &b1, 0, GPS_L1));
+        assert_eq!(s.states.variance(s.key(0, 1)), 900.0);
+        assert_eq!(s.track(1).lock[..2], [11, 11], "{min_lock}");
+        assert_eq!(s.track(1).reject_count[..2], [2, 2]);
+        // an outage past the limit: the bias goes with no event, the counter goes on
+        for _ in 0..3 {
+            s.call(30.0, &[]);
+        }
+        assert!(!s.states.contains(s.key(0, 1)));
+        assert_eq!(s.track(1).lock[..2], [11, 11], "{min_lock}");
+        let outage = |e: &RtkEvent| matches!(e, RtkEvent::OutageReset { .. });
+        assert!(!s.events.iter().any(outage));
+    }
+}
+
 /// After a slip with a valid pseudorange the bias is started again with the new estimate
 /// and the variance `bias_std` squared (the old variance is cleared by the start).
 #[test]

@@ -11,8 +11,12 @@
 //! RTKLIB-EX, with the ionosphere update and the troposphere update of `atmosphere`
 //! between them when the ionosphere or the troposphere is estimated.
 //!
+//! With [`AmbiguityMode::Instantaneous`] every held phase bias is removed before each
+//! epoch and a slip or two rejected double differences reset nothing. No lock count is set
+//! here then.
+//!
 //! Not part of the engine: the fixed mode and the moving base; the
-//! receiver bias of GLONASS and the instantaneous ambiguity resolution.
+//! receiver bias of GLONASS.
 //!
 //! With the ionosphere-free combination ([`RtkIonosphere::IonoFree`]) the bias update has one
 //! frequency, a slip of the second slot of the combination resets the bias, and the
@@ -44,7 +48,7 @@ use super::slip::{
     single_difference, slip_slots, slot_flag, slot_frequency, state_frequencies, track_for,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
-use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
+use super::{AmbiguityMode, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
 use crate::consts::{CLIGHT, RE_WGS84};
 use crate::coord::{EcefPosition, covariance_to_ecef, ecef_to_geodetic, norm, sum_products};
 use crate::ephemeris::Navigation;
@@ -286,8 +290,11 @@ pub(super) fn update_position(
     }
 }
 
-/// Time update of the phase biases and the cycle slip detection, without the ambiguity
-/// resolution.
+/// Time update of the phase biases and the cycle slip detection.
+///
+/// With [`AmbiguityMode::Instantaneous`] the steps below change: every held bias is removed
+/// (no event, the outage counter goes on), no slip and no rejected row resets one, and no
+/// lock count is set.
 ///
 /// The cleared slip slots and the detectors use [`slip_slots`]: the used frequencies
 /// and, with the ionosphere-free combination, also its second slot (KD-RK5 of
@@ -322,6 +329,7 @@ pub(super) fn update_biases(
     // the used frequencies in the slip tests, the state frequencies in the loops of the biases
     let nf = state_frequencies(options);
     let iono_free = options.ionosphere == RtkIonosphere::IonoFree;
+    let instantaneous = options.ambiguity.mode == AmbiguityMode::Instantaneous;
     let tt = input.tt;
     let pairs: Vec<(&ObsRecord, &ObsRecord)> = input
         .rover
@@ -363,7 +371,9 @@ pub(super) fn update_biases(
             track.outage[k] = track.outage[k].wrapping_add(1);
             let reset = track.outage[k] > options.max_outage;
             let key = bias_key(k, *satellite);
-            if reset && states.value(key) != 0.0 {
+            if instantaneous && states.value(key) != 0.0 {
+                states.init(key, 0.0, 0.0);
+            } else if reset && states.value(key) != 0.0 {
                 states.init(key, 0.0, 0.0);
                 events.push(RtkEvent::OutageReset {
                     satellite: *satellite,
@@ -372,7 +382,7 @@ pub(super) fn update_biases(
                 });
                 track.outage[k] = 0;
             }
-            if reset {
+            if reset && !instantaneous {
                 track.lock[k] = options.min_lock.saturating_neg();
             }
         }
@@ -389,7 +399,7 @@ pub(super) fn update_biases(
             let slip = slot_flag(options, satellite.system(), k, LLI_SLIP, |slot| {
                 track.slip[slot]
             });
-            if !slip && track.reject_count[k] < MAX_REJECTS {
+            if instantaneous || (!slip && track.reject_count[k] < MAX_REJECTS) {
                 continue;
             }
             // reset the bias after a slip or an outlier: the value is 0.0, the variance stays
@@ -460,7 +470,10 @@ pub(super) fn update_biases(
                 continue;
             }
             states.init(key, *b, bias_start_variance(rover, options, input.nav));
-            track_for(tracks, rover.satellite, options).lock[k] = options.min_lock.saturating_neg();
+            if !instantaneous {
+                let track = track_for(tracks, rover.satellite, options);
+                track.lock[k] = options.min_lock.saturating_neg();
+            }
         }
     }
     tracks.add_call();
