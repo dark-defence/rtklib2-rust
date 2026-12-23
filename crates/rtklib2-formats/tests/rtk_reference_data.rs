@@ -11,7 +11,7 @@ mod common;
 use common::{
     RTK_MESSAGE_KINDS, RTK_RUNS, RtkMessage, RtkMessageKind, RtkTraceLine, conf_entries,
     conf_value, parse_pos_lines, parse_rtk_message, parse_rtk_trace_extract, parse_stat,
-    read_rtk_run_file, testdata,
+    read_original_run_file, testdata,
 };
 use rtklib2_core::sat::System;
 use rtklib2_formats::rinex::read_obs_file;
@@ -364,8 +364,8 @@ fn option_files_differ_from_the_base_file_as_section_14_says() {
         } else {
             "gps_kin"
         };
-        let base = conf_entries(&read_rtk_run_file(base_name, ".conf"));
-        let text = read_rtk_run_file(run.name, ".conf");
+        let base = conf_entries(&read_original_run_file(base_name, ".conf"));
+        let text = read_original_run_file(run.name, ".conf");
         assert_eq!(text.len(), run.conf_size, "{} size", run.name);
         let entries = conf_entries(&text);
         assert_eq!(entries.len(), CONF_KEYS, "{}", run.name);
@@ -384,8 +384,8 @@ fn option_files_differ_from_the_base_file_as_section_14_says() {
 
 #[test]
 fn base_positions_of_the_option_files_are_the_header_positions() {
-    let gps = conf_entries(&read_rtk_run_file("gps_kin", ".conf"));
-    let multi = conf_entries(&read_rtk_run_file("multi_kin", ".conf"));
+    let gps = conf_entries(&read_original_run_file("gps_kin", ".conf"));
+    let multi = conf_entries(&read_original_run_file("multi_kin", ".conf"));
     for (index, (gps_value, multi_value)) in GPS_BASE_XYZ.iter().zip(STR2_XYZ).enumerate() {
         let key = format!("ant2-pos{}", index + 1);
         assert_eq!(conf_value(&gps, &key), *gps_value);
@@ -393,7 +393,7 @@ fn base_positions_of_the_option_files_are_the_header_positions() {
     }
     assert_eq!(conf_value(&gps, "pos1-navsys"), "1");
     assert_eq!(conf_value(&multi, "pos1-navsys"), "61");
-    let baselen = conf_entries(&read_rtk_run_file("gps_baselen", ".conf"));
+    let baselen = conf_entries(&read_original_run_file("gps_baselen", ".conf"));
     assert_eq!(conf_value(&baselen, "pos2-baselen"), GPS_BASELINE);
     // The distance of the header positions of the rover and the base.
     let base: Vec<f64> = GPS_BASE_XYZ.iter().map(|t| t.parse().unwrap()).collect();
@@ -409,7 +409,7 @@ fn base_positions_of_the_option_files_are_the_header_positions() {
 #[test]
 fn solution_files_have_the_counts_of_section_14() {
     for run in &RUNS {
-        let text = read_rtk_run_file(run.name, ".pos");
+        let text = read_original_run_file(run.name, ".pos");
         assert_eq!(text.len(), run.sizes[0], "{} size", run.name);
         let lines = parse_pos_lines(&text);
         assert_eq!(lines.len(), run.pos_lines, "{} lines", run.name);
@@ -423,10 +423,10 @@ fn solution_files_have_the_counts_of_section_14() {
 #[test]
 fn status_files_have_the_counts_of_section_14() {
     for run in &RUNS {
-        let text = read_rtk_run_file(run.name, ".pos.stat");
+        let text = read_original_run_file(run.name, ".pos.stat");
         assert_eq!(text.len(), run.sizes[1], "{} size", run.name);
         let epochs = parse_stat(&text);
-        let lines = parse_pos_lines(&read_rtk_run_file(run.name, ".pos"));
+        let lines = parse_pos_lines(&read_original_run_file(run.name, ".pos"));
         // One status epoch for each solution line, with the same time and status.
         assert_eq!(epochs.len(), lines.len(), "{} epochs", run.name);
         for (epoch, line) in epochs.iter().zip(&lines) {
@@ -458,7 +458,7 @@ fn status_files_have_the_counts_of_section_14() {
 #[test]
 fn trace_extracts_have_the_counts_of_section_14() {
     for run in &RUNS {
-        let text = read_rtk_run_file(run.name, "_trace.txt");
+        let text = read_original_run_file(run.name, "_trace.txt");
         assert_eq!(text.len(), run.sizes[2], "{} size", run.name);
         let epochs = parse_rtk_trace_extract(&text);
         let mut counts = [0_usize; 7];

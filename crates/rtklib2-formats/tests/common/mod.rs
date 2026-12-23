@@ -10,13 +10,14 @@
 
 use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
-use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::coord::{Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 /// The path of a file in the folder `testdata/` of the workspace root.
@@ -402,6 +403,104 @@ pub fn read_reference_text(name: &str) -> String {
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
 }
 
+/// The text of the file that the unchanged C program wrote for the run `run`:
+/// `testdata/reference/rtk_<run><suffix>`.
+pub fn read_original_run_file(run: &str, suffix: &str) -> String {
+    read_reference_text(&format!("rtk_{run}{suffix}"))
+}
+
+/// The text of `testdata/reference/stable/<name>` when that file is there, else of
+/// `testdata/reference/<name>`. The folder `stable` holds the files of the C program with one
+/// changed function, only where they differ (`testdata/reference/commands.txt`, "Runs of
+/// rnx2rtkp with a stable covariance update").
+pub fn read_stable_or_original_text(name: &str) -> String {
+    let stable = format!("stable/{name}");
+    if testdata("reference").join(&stable).exists() {
+        read_reference_text(&stable)
+    } else {
+        read_reference_text(name)
+    }
+}
+
+/// The names of the files of `testdata/reference/stable`, without the patch of the C program.
+pub fn stable_file_names() -> BTreeSet<String> {
+    std::fs::read_dir(testdata("reference").join("stable"))
+        .expect("stable folder")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("name")
+        })
+        .filter(|name| !name.ends_with(".patch"))
+        .collect()
+}
+
+/// The print step of a deviation of a solution line (m).
+const DEVIATION_PRINT_STEP: f64 = 1e-4;
+
+/// The number of lines with a deviation that is printed as 0, and the number of lines with a
+/// covariance above the product of its two deviations, each one step larger. A sound file gives
+/// 0 and 0.
+pub fn soundness_counts(lines: &[PosLine]) -> [usize; 2] {
+    let zero = lines
+        .iter()
+        .filter(|l| l.sdn == 0.0 || l.sde == 0.0 || l.sdu == 0.0)
+        .count();
+    let over = lines
+        .iter()
+        .filter(|l| {
+            let [n, e, u] = [l.sdn, l.sde, l.sdu].map(|sd| sd + DEVIATION_PRINT_STEP);
+            l.sdne * l.sdne > n * e || l.sdeu * l.sdeu > e * u || l.sdun * l.sdun > u * n
+        })
+        .count();
+    [zero, over]
+}
+
+/// The position of the mark `code` in the block `SOLUTION/ESTIMATE` of
+/// `testdata/station/igs20P2131_cut.snx` (m, ECEF), the weekly station solution of the IGS.
+pub fn station_mark(code: &str) -> [f64; 3] {
+    let text = String::from_utf8(read_bytes("station/igs20P2131_cut.snx")).expect("text");
+    let block: Vec<Vec<&str>> = text
+        .lines()
+        .skip_while(|line| *line != "+SOLUTION/ESTIMATE")
+        .take_while(|line| *line != "-SOLUTION/ESTIMATE")
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    ["STAX", "STAY", "STAZ"].map(|kind| {
+        let words = block
+            .iter()
+            .find(|words| words.get(1..3) == Some(&[kind, code]))
+            .unwrap_or_else(|| panic!("no {kind} of {code}"));
+        number(words[8])
+    })
+}
+
+/// The distance (m) of each line from the position that the surveyed marks give: STR1 plus the
+/// base position `base` of the run (m, ECEF) minus STR2.
+pub fn vector_errors(lines: &[PosLine], base: [f64; 3]) -> Vec<f64> {
+    let (rover_mark, base_mark) = (station_mark("STR1"), station_mark("STR2"));
+    let expected: [f64; 3] = std::array::from_fn(|i| rover_mark[i] + base[i] - base_mark[i]);
+    lines
+        .iter()
+        .map(|line| {
+            let position = Geodetic::try_new(
+                line.latitude.to_radians(),
+                line.longitude.to_radians(),
+                line.height,
+            )
+            .expect("position");
+            let got = geodetic_to_ecef(&position).into_array();
+            got.iter()
+                .zip(expected)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f64>()
+                .sqrt()
+        })
+        .collect()
+}
+
 /// Reads `testdata/reference/spp_gps_0759.pos` and parses its solution lines.
 pub fn read_pos_lines() -> Vec<PosLine> {
     parse_pos_lines(&read_reference_text("spp_gps_0759.pos"))
@@ -639,6 +738,10 @@ pub const TIME_BOUND: f64 = 0.0005 + 1e-6;
 /// 5.55e-5, 4.53e-5 and 4.98e-5 m (north, east, up), that is the print rounding. The
 /// bound is 1e-4 m, a little below twice the largest print rounding. `untested`.
 pub const POSITION_BOUND: f64 = 1e-4;
+
+/// Largest difference of a deviation between the files of the unchanged and of the changed C
+/// program (m). Largest measured: 0.0054 (RTK runs), 0.0033 (post-processing runs).
+pub const BASE_LINE_DEVIATION_BOUND: f64 = 6e-3 + 1e-9;
 
 /// Start value of the bound of the GDOP of a rejected epoch: the trace prints 1
 /// decimal (at most 0.05). `untested`.
