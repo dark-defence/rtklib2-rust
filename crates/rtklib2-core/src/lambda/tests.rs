@@ -73,6 +73,30 @@ const FIRST_NORMS: [f64; 2] = [
     3.507984, 3.708456,
 ];
 
+/// Best integer vector of the second upstream case.
+#[rustfmt::skip]
+const SECOND_BEST: [f64; 10] = [
+    -13324188.000000, -10668901.000000, -7157236.000000,
+    -6149379.000000, -7454143.000000, -5969220.000000,
+    8336726.000000, 6186960.000000, -17549108.000000,
+    -13970171.000000,
+];
+
+/// Second best integer vector of the second upstream case.
+#[rustfmt::skip]
+const SECOND_NEXT: [f64; 10] = [
+    -13324188.000000, -10668908.000000, -7157236.000000,
+    -6149379.000000, -7454143.000000, -5969220.000000,
+    8336717.000000, 6186960.000000, -17549108.000000,
+    -13970171.000000,
+];
+
+/// Squared norms of the two vectors of the second upstream case.
+#[rustfmt::skip]
+const SECOND_NORMS: [f64; 2] = [
+    1506.435789, 1612.811795,
+];
+
 /// The bound of the upstream test.
 const UPSTREAM_BOUND: f64 = 1e-4;
 
@@ -87,6 +111,14 @@ fn assert_upstream(found: &[IntegerCandidate], vectors: [&[f64]; 2], norms: &[f6
         let got = candidate.squared_norm;
         assert!((got - norm).abs() < UPSTREAM_BOUND, "{got} {norm}");
     }
+}
+
+#[test]
+fn both_steps_agree_with_the_upstream_test() {
+    let found = integer_least_squares(&FIRST_AMBIGUITIES, &FIRST_COVARIANCE, 2).expect("found");
+    assert_upstream(&found, [&FIRST_BEST, &FIRST_NEXT], &FIRST_NORMS);
+    let found = integer_least_squares(&SECOND_AMBIGUITIES, &SECOND_COVARIANCE, 2).expect("found");
+    assert_upstream(&found, [&SECOND_BEST, &SECOND_NEXT], &SECOND_NORMS);
 }
 
 /// The search without the reduction finds the first upstream case. The second one is too

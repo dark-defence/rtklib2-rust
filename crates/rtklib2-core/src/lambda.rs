@@ -12,6 +12,10 @@
 //! best integer vectors (MLAMBDA: X.-W. Chang, X. Yang, T. Zhou, MLAMBDA: A modified LAMBDA
 //! method for integer least-squares estimation, J. Geodesy 79, 552-565, 2005).
 //!
+//! [`integer_least_squares`] does both steps; [`decorrelation`] and [`integer_search`] are
+//! the two steps alone. The squared norms of the best and of the second best vector are the
+//! input of a ratio test, which is the work of the caller.
+//!
 //! Matrices are slices with the rows one after the other. Only the lower triangle of a
 //! covariance (column not above the row) has an effect; the other values must be finite.
 //!
@@ -27,7 +31,9 @@
 //!   integer, which has no defined result outside that range. This module keeps the factor as
 //!   `f64`.
 
+use crate::coord::sum_products;
 use crate::error::Error;
+use crate::geometry::invert_finite;
 use crate::math;
 use alloc::vec::Vec;
 
@@ -47,6 +53,10 @@ const EXCHANGES: usize = 100_000;
 #[derive(Clone, Debug, PartialEq)]
 pub struct IntegerCandidate {
     /// The ambiguities (cycles). [`integer_search`] gives integers.
+    /// [`integer_least_squares`] brings them back from the transformed ambiguities by a
+    /// matrix product, as RTKLIB-EX does, so a value can differ from an integer by a rounding
+    /// error (4e-6 cycles were seen with ambiguities of 7e7 cycles). Round the values when
+    /// exact integers are needed.
     pub ambiguities: Vec<f64>,
     /// The squared norm `(z - a)' Q^-1 (z - a)`; it has no unit.
     pub squared_norm: f64,
@@ -58,6 +68,66 @@ struct Factors {
     l: Vec<f64>,
     /// The diagonal of `D`: the conditional variances (cycles^2).
     d: Vec<f64>,
+}
+
+/// Finds the `candidates` integer vectors with the smallest squared norms, the smallest
+/// first. `ambiguities` are the float ambiguities (cycles) and `covariance` is their
+/// covariance (cycles^2, `n * n` values).
+///
+/// # Errors
+///
+/// * [`Error::InvalidSize`]: no ambiguity, no candidate asked for, or `covariance` does not
+///   have `n * n` values;
+/// * [`Error::NotFinite`]: a value of the input, of a factor or of the result is NaN or
+///   infinite;
+/// * [`Error::NotPositiveDefinite`]: `covariance` is not positive definite;
+/// * [`Error::NotConverged`]: the reduction needs more than 100000 exchanges, the search
+///   does not end within 10000 steps, or it ends with fewer candidates than asked (squared
+///   norms of 1e99 or more);
+/// * [`Error::SingularMatrix`]: the transformation of the reduction cannot be inverted.
+///
+/// # Examples
+///
+/// ```
+/// use rtklib2_core::lambda::integer_least_squares;
+///
+/// let ambiguities = [5.2, -3.9];
+/// let covariance = [0.09, 0.05, 0.05, 0.09];
+/// let found = integer_least_squares(&ambiguities, &covariance, 2)?;
+/// assert_eq!(found[0].ambiguities, [5.0, -4.0]);
+/// assert_eq!(found[1].ambiguities, [6.0, -3.0]);
+/// // a ratio test: the second best vector is much worse than the best one
+/// assert!(found[1].squared_norm / found[0].squared_norm > 3.0);
+/// # Ok::<(), rtklib2_core::Error>(())
+/// ```
+pub fn integer_least_squares(
+    ambiguities: &[f64],
+    covariance: &[f64],
+    candidates: usize,
+) -> Result<Vec<IntegerCandidate>, Error> {
+    let n = check_input(ambiguities, covariance, candidates)?;
+    let mut factors = factorize(n, covariance)?;
+    let z = reduce(&mut factors, EXCHANGES)?;
+    // z = Z' a; a column of Z is a run of `n` values
+    let transformed: Vec<f64> = z
+        .chunks_exact(n)
+        .map(|column| sum_products(column.iter().zip(ambiguities).map(|(z, a)| z * a)))
+        .collect();
+    check_finite(&transformed)?;
+    let mut found = search(&factors, &transformed, candidates)?;
+    // back to the ambiguities of the caller: a = Z'^-1 z. The inverse of Z has the rows one
+    // after the other.
+    let inverse = invert_finite(n, &transpose(n, &z)).ok_or(Error::SingularMatrix)?;
+    for candidate in &mut found {
+        candidate.ambiguities = (0..n)
+            .map(|i| {
+                let column = inverse.iter().skip(i).step_by(n);
+                sum_products(column.zip(&candidate.ambiguities).map(|(z, a)| z * a))
+            })
+            .collect();
+        check_finite(&candidate.ambiguities)?;
+    }
+    Ok(found)
 }
 
 /// The reduction alone: gives the integer matrix `Z` (`n * n` values, the rows one after the
