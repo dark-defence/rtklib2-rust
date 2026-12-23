@@ -7,7 +7,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use eframe::egui::{Color32, Mesh, Pos2, TextureId, Vec2, epaint::Vertex};
+use eframe::egui::{Color32, Mesh, Pos2, Rect, TextureId, Vec2, epaint::Vertex};
 use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 
@@ -31,6 +31,13 @@ const BALL_PARTS: u64 = 4;
 /// The old level stays while the need of the view lies this near to it.
 const LEVEL_HOLD: f64 = 0.6;
 
+/// The places on the edge of the globe that tell where it lies in the view.
+const GLOBE_EDGE_PLACES: usize = 64;
+
+/// The part of the globe in the view, across and down, whose places give the level. At
+/// the edge of the globe the ground is seen from the side.
+const MIDDLE_PART: f32 = 0.8;
+
 /// The most tiles of one layer (`untested`).
 pub(crate) const TILES_MAX: usize = 320;
 
@@ -40,7 +47,7 @@ const FIRST_SKIP_LEVEL: u8 = 3;
 
 /// The cells of a tile, across and down, are the smallest power of two whose square,
 /// times the tiles across the world, reaches this number: flat triangles then stay
-/// within half a point of the globe.
+/// within about one point of the globe.
 const CELLS_ACROSS_WORLD: u64 = 800;
 
 /// The places of the last latitude with pictures that are looked up in the view.
@@ -73,28 +80,38 @@ fn tile_place(tile: TileId, i: u64, j: u64, parts: u64) -> [f64; 3] {
     )
 }
 
-/// The ground under places of the view: corners, edges and places between them. A
-/// place beside the globe gives none.
-fn view_ground(projection: &Projection) -> impl Iterator<Item = Geodetic> {
-    let rect = projection.rect();
+/// The ground under places of `rect`: corners, edges and places between them. A place
+/// beside the globe gives none.
+fn ground_in(projection: &Projection, rect: Rect) -> impl Iterator<Item = Geodetic> {
     let steps = f32::from(VIEW_SAMPLES - 1);
     (0..VIEW_SAMPLES * VIEW_SAMPLES).filter_map(move |k| {
         let across = f32::from(k % VIEW_SAMPLES) / steps;
         let down = f32::from(k / VIEW_SAMPLES) / steps;
-        let pos = rect.min + Vec2::new(across * rect.width(), down * rect.height());
-        projection.ground_at(pos)
+        projection.ground_at(rect.min + Vec2::new(across * rect.width(), down * rect.height()))
     })
 }
 
+/// The middle part of the globe in the view. When the eye is near, that is the middle
+/// part of the view.
+fn globe_part(projection: &Projection) -> Rect {
+    let edge = projection.edge_of_globe(GLOBE_EDGE_PLACES);
+    let edge: Vec<Pos2> = edge
+        .into_iter()
+        .filter_map(|place| projection.to_screen(place))
+        .collect();
+    let globe = projection.rect().intersect(Rect::from_points(&edge));
+    globe.scale_from_center(MIDDLE_PART)
+}
+
 /// The level that the view asks for, as a number with a fraction: the middle value over
-/// places of the view of the level whose pixels are as large as the pixels that are
-/// wanted there.
+/// places of the globe in the view of the level whose pixels are as large as the pixels
+/// that are wanted there.
 pub(crate) fn need(projection: &Projection, detail: Detail, pixels_per_point: f32) -> f64 {
     let points_per_pixel = match detail {
         Detail::Pixels => 1.0 / f64::from(pixels_per_point),
         Detail::Text => TEXT_POINTS_PER_PIXEL,
     };
-    let mut needs: Vec<f64> = view_ground(projection)
+    let mut needs: Vec<f64> = ground_in(projection, globe_part(projection))
         .map(|ground| {
             let metres = projection.metres_per_point_at(geodetic_to_ecef(&ground).into_array());
             let lat = ground.latitude_rad().abs().min(latitude(0, 1));
@@ -141,7 +158,8 @@ fn shows_cap(projection: &Projection, pole: f64) -> bool {
                 .to_screen(place)
                 .is_some_and(|pos| projection.rect().contains(pos))
     });
-    circle || view_ground(projection).any(|g| g.latitude_rad() * pole.signum() > edge)
+    circle
+        || ground_in(projection, projection.rect()).any(|g| g.latitude_rad() * pole.signum() > edge)
 }
 
 /// The ball of `tile` when the view may show the tile. A tile of the first or the last
@@ -416,9 +434,11 @@ mod tests {
         for (view, ratio, expected) in [
             (paris(), 2.0, 16.65),
             (paris(), 1.0, 15.65),
-            (projection(0.0, 180.0, 4_000_000.0), 1.0, 5.18),
-            (projection(20.0, 10.0, 17_000_000.0), 1.0, 2.99),
-            (projection(80.0, 0.0, 12_000_000.0), 2.0, 3.68),
+            (projection(0.0, 180.0, 4_000_000.0), 1.0, 5.22),
+            (projection(20.0, 10.0, 17_000_000.0), 1.0, 2.97),
+            (projection(80.0, 0.0, 12_000_000.0), 2.0, 3.63),
+            (projection(60.0, 10.0, 20_000_000.0), 1.0, 2.29),
+            (projection(85.0, 10.0, 45_000_000.0), 1.0, 1.30),
         ] {
             let got = need(&view, Detail::Pixels, ratio);
             assert!((got - expected).abs() <= 0.05, "{ratio} {expected}: {got}");
@@ -583,8 +603,8 @@ mod tests {
 
     /// The tiles and meshes of the view, at the level of a screen with two pixels for a
     /// point.
-    fn meshes(view_of: &Projection) -> Vec<(TileId, Mesh)> {
-        let (_, tiles) = view(view_of, &SATELLITE, 2.0, None);
+    fn meshes(view_of: &Projection, ratio: f32) -> Vec<(TileId, Mesh)> {
+        let (_, tiles) = view(view_of, &SATELLITE, ratio, None);
         tiles
             .into_iter()
             .map(|tile| (tile, own_mesh(view_of, tile)))
@@ -612,13 +632,20 @@ mod tests {
     }
 
     #[test]
-    fn flat_triangles_stay_within_half_a_point_of_the_globe() {
+    fn flat_triangles_stay_near_the_globe() {
         let widths = [17_000, 8_900, 5_000, 2_400, 1_200, 600, 300, 150];
-        for lat in [0.0, 45.0, 70.0] {
+        for (lat, ratio, limit) in [
+            (0.0, 2.0, 0.5),
+            (45.0, 2.0, 0.5),
+            (70.0, 2.0, 0.5),
+            (0.0, 1.0, 1.0),
+            (45.0, 1.0, 1.0),
+            (70.0, 1.0, 1.0),
+        ] {
             for width in widths {
                 let view = projection(lat, 0.0, f64::from(width) * 1000.0);
                 let mut checked = 0;
-                for (tile, mesh) in meshes(&view) {
+                for (tile, mesh) in meshes(&view, ratio) {
                     for triangle in mesh.indices.as_chunks::<3>().0 {
                         for k in 0..3 {
                             let [a, b] =
@@ -638,12 +665,18 @@ mod tests {
                                 continue;
                             };
                             let off = middle.distance(true_place);
-                            assert!(off < 0.5, "{lat} {width} {tile:?}: {off}");
+                            assert!(off < limit, "{lat} {width} {ratio} {tile:?}: {off}");
                             checked += 1;
                         }
                     }
                 }
-                assert!(checked > 100, "{lat} {width}: {checked}");
+                // The coarse view of 150 km at one pixel for a point has few edges.
+                let floor = if ratio == 1.0 && width == 150 {
+                    40
+                } else {
+                    100
+                };
+                assert!(checked > floor, "{lat} {width} {ratio}: {checked}");
             }
         }
     }
@@ -674,7 +707,7 @@ mod tests {
         let view = projection(90.0, 0.0, 3_000_000.0);
         let mut edges = std::collections::HashMap::new();
         let mut at_middle = false;
-        for (_, mesh) in meshes(&view) {
+        for (_, mesh) in meshes(&view, 2.0) {
             // Corners at the same place to a hundredth of a point are one corner.
             let key = |i: u32| {
                 let pos = mesh.vertices[i as usize].pos;
