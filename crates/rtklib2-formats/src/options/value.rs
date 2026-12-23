@@ -213,3 +213,108 @@ fn number(text: &[u8]) -> Option<(f64, bool)> {
         .then_some((number, sign + length == body.len()))
 }
 
+/// The text of a number: the fewest digits that give the same value, plain or with an
+/// exponent of two digits at least.
+pub(super) fn number_text(number: f64) -> String {
+    let scientific = format!("{number:e}");
+    let Some((mantissa, exponent)) = scientific.split_once('e') else {
+        return scientific;
+    };
+    match exponent.parse::<i32>() {
+        Ok(value) if !(PLAIN_FIRST_EXPONENT..PLAIN_END_EXPONENT).contains(&value) => {
+            let sign = if value < 0 { '-' } else { '+' };
+            format!("{mantissa}e{sign}{:02}", value.unsigned_abs())
+        }
+        _ => number.to_string(),
+    }
+}
+
+/// The text that the store holds for a text value, and whether nothing was dropped or
+/// guessed. `None` when the value cannot be used.
+fn normal_text(name: &str, text: &[u8]) -> Option<(String, bool)> {
+    if name == "pos1-exclsats" {
+        Some(satellites(text))
+    } else if name.starts_with("pos1-snrmask_") {
+        mask(text)
+    } else if name == "out-fieldsep" && text == b" " {
+        Some((String::new(), true))
+    } else {
+        Some((String::from_utf8_lossy(text).into_owned(), true))
+    }
+}
+
+/// A mask as nine levels with commas. Only the first nine fields count. `None` when a
+/// field is a number that cannot be used.
+fn mask(text: &[u8]) -> Option<(String, bool)> {
+    let mut levels = [0.0; MASK_LEVELS];
+    let fields = text.split(|byte| *byte == MASK_SEPARATOR);
+    let mut plain = text.is_empty() || fields.clone().count() == MASK_LEVELS;
+    let mut used = 0;
+    for field in fields.filter(|field| !field.is_empty()) {
+        let trimmed = field.trim_ascii_end();
+        let (level, whole) = number(trimmed)?;
+        plain &= whole;
+        if used < MASK_LEVELS {
+            levels[used] = level;
+            used += 1;
+        }
+    }
+    plain &= text.is_empty() || used == MASK_LEVELS;
+    let levels: Vec<String> = levels.iter().map(|level| number_text(*level)).collect();
+    Some((levels.join(","), plain))
+}
+
+/// A satellite list in the order of the satellites, each once, `+` before an included
+/// one. The last word of a satellite counts.
+fn satellites(text: &[u8]) -> (String, bool) {
+    let mut list = BTreeMap::new();
+    let mut plain = true;
+    for word in text
+        .split(|byte| *byte == b' ')
+        .filter(|word| !word.is_empty())
+    {
+        let (included, id) = match word.strip_prefix(b"+") {
+            Some(id) => (true, id),
+            None => (false, word),
+        };
+        match satellite(id) {
+            Some((satellite, whole)) => {
+                plain &= whole & list.insert(satellite, included).is_none();
+            }
+            None => plain = false,
+        }
+    }
+    let list: Vec<String> = list
+        .iter()
+        .map(|(satellite, included)| {
+            let sign = if *included { "+" } else { "" };
+            format!("{sign}{satellite}")
+        })
+        .collect();
+    (list.join(" "), plain)
+}
+
+/// The satellite at the start of a word, and whether it is the whole word: a PRN
+/// number, or a system letter and a number.
+fn satellite(word: &[u8]) -> Option<(Satellite, bool)> {
+    let body = skip_spaces(word);
+    let (letter, body) = match body.first() {
+        Some(byte) if byte.is_ascii_digit() || matches!(byte, b'+' | b'-') => (None, body),
+        _ => {
+            let (letter, rest) = word.split_first()?;
+            (Some(char::from(*letter)), skip_spaces(rest))
+        }
+    };
+    let sign = sign_length(body);
+    let count = digits(&body[sign..]);
+    if count == 0 || body.first() == Some(&b'-') {
+        return None;
+    }
+    let number = str::from_utf8(&body[sign..sign + count]).ok()?;
+    let id = match letter {
+        Some(letter) => format!("{letter}{number}"),
+        None => number.to_owned(),
+    };
+    let satellite = id.parse().ok()?;
+    Some((satellite, sign + count == body.len()))
+}
