@@ -99,7 +99,8 @@ Check both the result and the status that the solution returns.
 `rtklib2::lambda` gives the integer least squares step of carrier phase ambiguities alone
 (LAMBDA with the MLAMBDA search), for a program with its own filter. Give it the float
 ambiguities and their covariance to `integer_least_squares`; it gives the best integer
-vectors with their squared norms. The ratio test on the two best norms is the work of the
+vectors with their squared norms. The values carry small rounding errors: round them before
+you convert them to an integer type. The ratio test on the two best norms is the work of the
 caller. The RTK engine of this version does not use this module. Its full documentation
 is the rustdoc of `rtklib2::lambda`.
 
