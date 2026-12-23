@@ -2,6 +2,8 @@
 //! program.
 
 pub(crate) mod projection;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view shows map tiles"))]
+pub(crate) mod source;
 pub(crate) mod thin;
 pub(crate) mod world;
 #[cfg(test)]
