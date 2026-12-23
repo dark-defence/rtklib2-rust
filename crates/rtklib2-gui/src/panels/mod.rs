@@ -11,6 +11,7 @@ pub(crate) mod connection;
 pub(crate) mod dashboard;
 pub(crate) mod device;
 pub(crate) mod fix;
+pub(crate) mod left;
 pub(crate) mod messages;
 pub(crate) mod rtklib2;
 pub(crate) mod signals;
@@ -28,6 +29,64 @@ pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
 
 /// Colour of a value that is older than the stale limit.
 pub(crate) const STALE_COLOR: egui::Color32 = egui::Color32::GRAY;
+
+/// One row of the table of [`distance_text`]: a distance shows in `unit_m` metres
+/// with `decimals` decimals, while the rounded value stays below `below_m` metres.
+struct DistanceRow {
+    unit_m: f64,
+    decimals: usize,
+    unit: &'static str,
+    below_m: f64,
+}
+
+/// The rows of [`distance_text`], from the smallest distances up (start values,
+/// `untested`).
+const DISTANCE_ROWS: [DistanceRow; 5] = [
+    DistanceRow {
+        unit_m: 0.001,
+        decimals: 0,
+        unit: "mm",
+        below_m: 0.1,
+    },
+    DistanceRow {
+        unit_m: 1.0,
+        decimals: 2,
+        unit: "m",
+        below_m: 10.0,
+    },
+    DistanceRow {
+        unit_m: 1.0,
+        decimals: 1,
+        unit: "m",
+        below_m: 1000.0,
+    },
+    DistanceRow {
+        unit_m: 1000.0,
+        decimals: 1,
+        unit: "km",
+        below_m: 100_000.0,
+    },
+    DistanceRow {
+        unit_m: 1000.0,
+        decimals: 0,
+        unit: "km",
+        below_m: f64::INFINITY,
+    },
+];
+
+/// The text of a distance of `m` metres, for example `8 mm`, `1.31 m` or `12.3 km`. A
+/// value that rounds up to the limit of its row shows in the next row.
+pub(crate) fn distance_text(m: f64) -> String {
+    for row in &DISTANCE_ROWS {
+        let scale = 10f64.powi(row.decimals as i32);
+        let shown = (m / row.unit_m * scale).round() / scale;
+        if shown * row.unit_m < row.below_m {
+            return format!("{shown:.*} {}", row.decimals, row.unit);
+        }
+    }
+    // Only a value that is not finite reaches this line.
+    format!("{m} m")
+}
 
 /// The label of a satellite: the id of the library (`G05`), or the raw `gnssId` and
 /// `svId` when the library has no satellite for them.
@@ -160,6 +219,25 @@ mod tests {
         assert_eq!(system_of(None, 4), None, "IMES has no system");
         let gps5 = Satellite::new(System::Gps, 5).unwrap();
         assert_eq!(system_of(Some(gps5), 0), Some(System::Gps));
+    }
+
+    // The values of each row, and the three values that round up to the next row.
+    #[test]
+    fn distance_texts() {
+        for (m, text) in [
+            (0.0, "0 mm"),
+            (0.008, "8 mm"),
+            (0.0996, "0.10 m"),
+            (1.314, "1.31 m"),
+            (9.996, "10.0 m"),
+            (131.46, "131.5 m"),
+            (999.96, "1.0 km"),
+            (12_340.0, "12.3 km"),
+            (99_960.0, "100 km"),
+            (1_234_000.0, "1234 km"),
+        ] {
+            assert_eq!(distance_text(m), text, "{m}");
+        }
     }
 
     #[test]

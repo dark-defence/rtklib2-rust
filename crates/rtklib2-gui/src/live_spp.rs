@@ -34,7 +34,8 @@ use rtklib2_formats::ubx::Frame;
 use rtklib2_formats::ubx::nav::FixType;
 use rtklib2_stream::session::{SessionEvent, SessionStats, UbxSppSession};
 
-use crate::history::{Difference, GeoPoint, SHORTEST_MEASUREMENT_PERIOD, difference};
+use crate::compare::{Difference, difference};
+use crate::history::{GeoPoint, SHORTEST_MEASUREMENT_PERIOD};
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::session::{MessageSet, Request};
 
@@ -883,7 +884,7 @@ pub(crate) mod tests {
         assert_eq!(pairs.len(), 1);
         assert!(newest_dt(&model).unwrap().abs() < 1e-9);
         // The point is 1e-5 deg north of the fix: 1.1057428 m (test
-        // `difference_of_a_point_north_at_the_equator` of `history.rs`).
+        // `difference_of_a_point_north_at_the_equator` of `compare.rs`).
         assert!(
             (pairs[0].difference.north - 1.1057428).abs() < 1e-5,
             "{pairs:?}"

@@ -133,7 +133,7 @@ pub struct PositionError {
 /// distance `u.abs()`.
 ///
 /// The three lines of the difference and the frame are a copy of `enu_offset` of
-/// `crates/rtklib2-gui/src/history.rs`: that item is `pub(crate)` in a program crate and a
+/// `crates/rtklib2-gui/src/compare.rs`: that item is `pub(crate)` in a program crate and a
 /// test of this crate cannot call it.
 pub fn position_error(point: &SitePoint, position: &[f64; 3]) -> PositionError {
     let geodetic = Geodetic::from_raw([
