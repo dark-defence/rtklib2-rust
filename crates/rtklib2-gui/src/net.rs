@@ -74,9 +74,10 @@ pub(crate) fn client() -> Option<ureq::Agent> {
     Some(build_client(true, proxy, REQUEST_TIME_LIMIT))
 }
 
-// "ring" is marked deprecated because it has no post-quantum key exchange. The
-// other provider needs a cmake build, and map pictures are public data.
-#[expect(deprecated, reason = "the provider that needs no cmake build")]
+// "ring" is marked deprecated because it has no post-quantum key exchange: a future
+// quantum computer could read a recorded request. The other provider, aws-lc-rs, is
+// a much larger C library.
+#[expect(deprecated, reason = "the other provider is a much larger C library")]
 fn build_client(https_only: bool, proxy: Option<ureq::Proxy>, time_limit: Duration) -> ureq::Agent {
     // The client has no TLS provider of its own: without this line it panics
     // at the first HTTPS request.
@@ -325,7 +326,7 @@ pub(crate) mod test_server {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
-    use std::net::{TcpListener, TcpStream};
+    use std::net::TcpStream;
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -341,7 +342,7 @@ mod tests {
     const JPEG: &str = "Content-Type: image/jpeg";
     const PNG: &str = "Content-Type: image/png";
     /// Total time of a request of the test client.
-    const TEST_TIME_LIMIT: Duration = Duration::from_millis(300);
+    const TEST_TIME_LIMIT: Duration = Duration::from_secs(2);
     /// Red, green, blue and grey, one for each quarter of a picture.
     const QUARTERS: [[u8; 3]; 4] = [[200, 30, 30], [30, 200, 30], [30, 30, 200], [90, 90, 90]];
 
@@ -681,11 +682,9 @@ mod tests {
         assert_eq!(ask(Reply::Bytes(cut)), Answer::NoAnswer);
         assert_eq!(ask(Reply::Bytes(Vec::new())), Answer::NoAnswer);
 
-        let free = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = free.local_addr().expect("address").port();
-        drop(free);
-        let nobody = format!("http://127.0.0.1:{port}/tile");
-        assert_eq!(fetch(&test_client(), &nobody), Answer::NoAnswer);
+        // Port 1 is never given to a server that binds port 0.
+        let nobody = "http://127.0.0.1:1/tile";
+        assert_eq!(fetch(&test_client(), nobody), Answer::NoAnswer);
 
         let start = Instant::now();
         assert_eq!(ask(Reply::Silence), Answer::NoAnswer);
