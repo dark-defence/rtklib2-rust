@@ -1206,7 +1206,8 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// `pos1-elmask` (`elevation_mask`), `pos2-aroutcnt` (`max_outage`), `pos2-maxage` (`max_age`),
 /// `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase` (`max_innovation_phase`),
 /// `pos2-rejcode` (`max_innovation_code`), `pos2-niter` (`iterations`), `stats-snrmax`
-/// (`snr_max`), `stats-errsnr` (`snr_error`), `pos1-snrmask_r` and `_b` (`snr_mask_rover`,
+/// (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv` (`receiver_error`),
+/// `pos1-snrmask_r` and `_b` (`snr_mask_rover`,
 /// `snr_mask_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a file does not have
 /// stands for levels of 0), `pos1-exclsats` (`excluded_satellites`,
 /// `included_satellites`), `pos1-tropopt`
@@ -1308,6 +1309,7 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     options.iterations = count("pos2-niter");
     options.snr_max = number("stats-snrmax");
     options.snr_error = number("stats-errsnr");
+    options.receiver_error = number("stats-errrcv");
     options.snr_mask_rover = flag("pos1-snrmask_r");
     options.snr_mask_base = flag("pos1-snrmask_b");
     let mut levels = [[0.0; 9]; 4];

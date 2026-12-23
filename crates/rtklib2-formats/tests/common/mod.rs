@@ -2032,11 +2032,12 @@ pub fn satellite_lists(
 
 /// The names of the runs of `testdata/reference/commands.txt`, section 37, that change one
 /// option of the run `multi_static`. They have the files `rtk_<run>.conf` and `.pos` only.
-pub const RTK_OPTION_RUNS: [&str; 4] = [
+pub const RTK_OPTION_RUNS: [&str; 5] = [
     "multi_snr",
     "multi_mask_rover",
     "multi_mask_base",
     "multi_exclude",
+    "multi_std",
 ];
 
 /// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run

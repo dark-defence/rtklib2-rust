@@ -1,10 +1,10 @@
-//! Comparison of the RTK engine with the signal strength weight, the SNR mask and the
-//! satellite lists against the stored output of the C program `rnx2rtkp` built from the
+//! Comparison of the RTK engine with the signal strength weight, the receiver error term,
+//! the SNR mask and the satellite lists against the stored output of the C program `rnx2rtkp` built from the
 //! reference commit.
 //!
 //! Source of the expected values: `testdata/reference/rtk_multi_snr.pos`,
-//! `rtk_multi_mask_rover.pos`, `rtk_multi_mask_base.pos` and `rtk_multi_exclude.pos`, each
-//! made with the option file of the same name, and the run `rtk_multi_static` with the
+//! `rtk_multi_mask_rover.pos`, `rtk_multi_mask_base.pos`, `rtk_multi_exclude.pos` and
+//! `rtk_multi_std.pos`, each made with the option file of the same name, and the run `rtk_multi_static` with the
 //! option file that they change. The runs are described in
 //! `testdata/reference/commands.txt`, sections 14 and 37.
 //!
@@ -80,12 +80,17 @@ fn rtk_excluded_and_forced_satellites_equal_c() {
     check_option_run("multi_exclude");
 }
 
+#[test]
+fn rtk_receiver_error_equals_c() {
+    check_option_run("multi_std");
+}
+
 /// Each option run has 120 lines with Q 2, its option file differs from the one of the run
 /// `multi_static` in the keys below only, and every line differs from the line of that run,
 /// so an engine that leaves an option out fails the comparison with its run.
 #[test]
 fn rtk_option_runs_have_the_recorded_lines() {
-    let changed_keys: [(&str, &[&str]); 4] = [
+    let changed_keys: [(&str, &[&str]); 5] = [
         ("multi_snr", &["stats-snrmax", "stats-errsnr"]),
         (
             "multi_mask_rover",
@@ -96,6 +101,7 @@ fn rtk_option_runs_have_the_recorded_lines() {
             &["pos1-snrmask_b", "pos1-snrmask_L1", "pos1-snrmask_L2"],
         ),
         ("multi_exclude", &["pos1-exclsats"]),
+        ("multi_std", &["stats-errrcv"]),
     ];
     assert_eq!(changed_keys.map(|(name, _)| name), RTK_OPTION_RUNS);
     let conf = |name: &str| conf_entries(&read_rtk_run_file(name, ".conf"));

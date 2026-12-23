@@ -3,9 +3,10 @@
 //! commit.
 //!
 //! Source of the expected values: `testdata/reference/spp_snr_str1.pos`,
-//! `spp_errors_str1.pos`, `spp_mask_str1.pos` and `spp_exclude_str1.pos`, each made with
-//! the option file of the same name without `_str1` (`spp_snr.conf`, `spp_errors.conf`,
-//! `spp_mask.conf`, `spp_exclude.conf`), and the run with the default options,
+//! `spp_errors_str1.pos`, `spp_std_str1.pos`, `spp_mask_str1.pos` and
+//! `spp_exclude_str1.pos`, each made with the option file of the same name without `_str1`
+//! (`spp_snr.conf`, `spp_errors.conf`, `spp_std.conf`, `spp_mask.conf`,
+//! `spp_exclude.conf`), and the run with the default options,
 //! `testdata/reference/spp_multi_str1.pos`. The runs are described in
 //! `testdata/reference/commands.txt`, sections 9 and 37. The data is the station STR1 and
 //! the systems of `-sys G,R,E,J,C`.
@@ -37,9 +38,10 @@ const SYSTEMS: [System; 5] = [
 ];
 
 /// The weight option runs: the option file and the `.pos` file of each.
-const WEIGHT_RUNS: [(&str, &str); 2] = [
+const WEIGHT_RUNS: [(&str, &str); 3] = [
     ("spp_snr.conf", "spp_snr_str1.pos"),
     ("spp_errors.conf", "spp_errors_str1.pos"),
+    ("spp_std.conf", "spp_std_str1.pos"),
 ];
 
 /// The SNR mask and satellite list runs.
@@ -69,6 +71,7 @@ fn options_of(conf: &str) -> SppOptions {
             "stats-errphaseel" => options.phase_error_elevation = number(),
             "stats-snrmax" => options.snr_max = number(),
             "stats-errsnr" => options.snr_error = number(),
+            "stats-errrcv" => options.receiver_error = number(),
             "pos1-snrmask_r" => mask_on = value == "on",
             "pos1-snrmask_L1" => levels[0] = snr_mask_row(&value),
             "pos1-exclsats" => {
@@ -137,6 +140,13 @@ fn error_model_equals_c() {
 }
 
 #[test]
+fn receiver_error_equals_c() {
+    let options = options_of("spp_std.conf");
+    assert!(options.receiver_error > 0.0);
+    assert_all_lines("spp_std_str1.pos", &solve_all(options), None);
+}
+
+#[test]
 fn snr_mask_equals_c() {
     let options = options_of("spp_mask.conf");
     assert!(options.snr_mask.is_some());
@@ -165,6 +175,7 @@ fn rtk_single_positions(conf: &str) -> Vec<Solution> {
     options.phase_error_elevation = single.phase_error_elevation;
     options.snr_max = single.snr_max;
     options.snr_error = single.snr_error;
+    options.receiver_error = single.receiver_error;
     options.snr_mask_rover = single.snr_mask.is_some();
     options.snr_mask = single.snr_mask.unwrap_or_default();
     options.excluded_satellites = single.excluded_satellites;
