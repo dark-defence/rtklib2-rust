@@ -1782,3 +1782,50 @@ fn s4_edits_presets_and_dialogs_build_no_request() {
     assert!(!model.busy(), "nothing was built, so no job is open");
     assert!(model.confirm_ok(&mut tags).is_empty());
 }
+
+#[test]
+fn the_reading_note_ends_with_the_last_layer() {
+    let ends = [
+        answer(Layer::Ram, ram_fixture()),
+        read_end(AckOutcome::Rejected),
+        read_end(AckOutcome::NoAnswer),
+    ];
+    for end in ends {
+        let mut model = ConfigModel::new();
+        let mut tags = TagIssuer::default();
+        let requests = model.press_read(&mut tags);
+        assert_eq!(requests.len(), 4);
+        for (tag, _) in &requests {
+            assert_eq!(model.note(), "Reading all layers");
+            model.on_report(&mut tags, &report(*tag, end.clone(), false));
+        }
+        assert_eq!(model.note(), "", "{end:?}");
+    }
+}
+
+#[test]
+fn a_disconnect_ends_the_reading_note() {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    model.press_read(&mut tags);
+    model.on_disconnect(&mut tags);
+    assert_eq!(model.note(), "");
+}
+
+#[test]
+fn the_end_of_a_read_keeps_a_newer_note() {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    let requests = model.press_read(&mut tags);
+    let (ram, others) = requests.split_first().unwrap();
+    let outcome = answer(Layer::Ram, ram_fixture());
+    model.on_report(&mut tags, &report(ram.0, outcome, false));
+    model.apply_preset(Preset::RawForRecording);
+    let note = model.note().to_owned();
+    assert!(note.starts_with("Preset"), "{note}");
+    for (tag, _) in others {
+        let outcome = read_end(AckOutcome::Rejected);
+        model.on_report(&mut tags, &report(*tag, outcome, false));
+    }
+    assert_eq!(model.note(), note);
+}
