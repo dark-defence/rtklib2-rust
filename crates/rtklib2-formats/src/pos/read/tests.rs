@@ -2,6 +2,7 @@
 //! values follow from the columns of the line and the rules of the module documentation.
 
 use super::*;
+use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::time::CalendarFields;
 use std::io::Read;
 
@@ -91,6 +92,57 @@ fn columns_go_to_the_axes_of_each_form() {
 }
 
 const DMS: &str = "%  GPST latitude(d'\") longitude(d'\") height(m) Q\n";
+
+/// Deviations in the order of the file, then age, ratio, velocity and its deviations, at a
+/// place where ECEF x is up, y is east and z is north.
+#[test]
+fn a_solution_turns_north_east_up_to_ecef() {
+    // sdn sde sdu sdne sdeu sdun = 1 2 3 -4 5 -6, so east, north, up covariances are
+    // ee 4, nn 1, uu 9, en -16, nu -36, ue 25.
+    let line = "100 5 0 0 0 4 7 1 2 3 -4 5 -6 1.5 2.5 1 2 3 1 2 3 -4 5 -6";
+    let solution = record(LLH, line).to_solution().unwrap();
+    let covariance = [[9.0, 25.0, -36.0], [25.0, 4.0, -16.0], [-36.0, -16.0, 1.0]];
+    assert_eq!(solution.time, Time::from_gps_week(100, 5.0).unwrap());
+    assert_eq!(solution.position.into_array(), [RE_WGS84, 0.0, 0.0]);
+    assert_eq!(solution.covariance, covariance);
+    assert_eq!(solution.status, SolutionStatus::Dgps);
+    assert_eq!(solution.satellites, 7);
+    assert_eq!((solution.age, solution.ratio), (Some(1.5), Some(2.5)));
+    assert_eq!(solution.clock_bias, 0.0);
+    assert!(solution.time_offsets.is_empty() && solution.raim_excluded.is_none());
+    let velocity = solution.velocity.unwrap();
+    assert_eq!(velocity.ecef, [3.0, 2.0, 1.0]);
+    assert_eq!(velocity.covariance, covariance);
+    assert_eq!(velocity.clock_drift, None);
+}
+
+#[test]
+fn a_solution_of_a_baseline_turns_at_the_base() {
+    // The base is at latitude, longitude and height zero. The vector is so long that
+    // the axes at the rover would be other ones.
+    let header = format!("% ref pos : 0 0 0\n{ENU}");
+    let line = "100 5 1000000 2 3 1 7 2 1 3 -4 -6 5 1.5 2.5 2 1 3 2 1 3 -4 -6 5";
+    let solution = record(&header, line).to_solution().unwrap();
+    let covariance = [[9.0, 25.0, -36.0], [25.0, 4.0, -16.0], [-36.0, -16.0, 1.0]];
+    assert_eq!(
+        solution.position.into_array(),
+        [RE_WGS84 + 3.0, 1_000_000.0, 2.0]
+    );
+    assert_eq!(solution.covariance, covariance);
+    let velocity = solution.velocity.unwrap();
+    assert_eq!(velocity.ecef, [3.0, 2.0, 1.0]);
+    assert_eq!(velocity.covariance, covariance);
+}
+
+#[test]
+fn a_record_with_too_little_gives_no_solution() {
+    for line in ["100 5 1 2 3", "100 5 1 2 3 0", "100 5 1 2 3 7"] {
+        assert_eq!(record(XYZ, line).to_solution(), None, "{line}");
+    }
+    assert_eq!(record(ENU, "100 5 1 2 3 1").to_solution(), None);
+    let geoid = format!("% (lat/lon/height=WGS84/geodetic)\n{LLH}");
+    assert_eq!(record(&geoid, "100 5 1 2 3 1").to_solution(), None);
+}
 
 #[test]
 fn minus_zero_degrees_are_south_and_west() {

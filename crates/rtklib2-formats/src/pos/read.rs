@@ -3,8 +3,11 @@
 use super::{COMMENT, SECS_PER_WEEK};
 use crate::Error;
 use crate::rinex::{LineEnd, Lines, is_blank, label_has, parse_number, parse_time};
-use rtklib2_core::coord::{EcefPosition, EnuVector, Geodetic, geodetic_to_ecef};
-use rtklib2_core::spp::SolutionStatus;
+use rtklib2_core::coord::{
+    EcefPosition, EnuVector, Geodetic, covariance_to_ecef, ecef_to_geodetic, enu_to_ecef,
+    geodetic_to_ecef,
+};
+use rtklib2_core::spp::{Solution, SolutionStatus, Velocity};
 use rtklib2_core::time::Time;
 use std::f64::consts::PI;
 use std::fs::File;
@@ -184,6 +187,73 @@ impl PosRecord {
     pub fn status(&self) -> Option<SolutionStatus> {
         self.quality.and_then(SolutionStatus::from_q)
     }
+
+    /// The record as the solution type of the positioning engines: position, covariance
+    /// and velocity in ECEF. Latitude, longitude and height are turned into ECEF, and
+    /// the covariance and velocity of north, east, up at that place. The vector of a
+    /// baseline is added to the base station, and all values are turned at the base
+    /// station.
+    ///
+    /// `None` when [`PosRecord::status`] is `None`, or when the file does not give an
+    /// ECEF position: a height above the geoid, or a baseline with no base station.
+    ///
+    /// What the line does not have is 0 (covariance, number of satellites) or `None`
+    /// (age, ratio, velocity). The clock bias is 0, and there are no time offsets, no
+    /// satellite that was left out and no clock drift.
+    pub fn to_solution(&self) -> Option<Solution> {
+        let status = self.status()?;
+        // The place whose east, north and up the values of the file have.
+        let (position, local) = match self.position {
+            PosPosition::Geodetic(position) => (geodetic_to_ecef(&position), Some(position)),
+            PosPosition::Ecef(position) => (position, None),
+            PosPosition::Baseline {
+                vector,
+                base: Some(base),
+            } => {
+                let place = ecef_to_geodetic(&base);
+                let offset = enu_to_ecef(&place, &vector).into_array();
+                let mut position = base.into_array();
+                for (axis, offset) in position.iter_mut().zip(offset) {
+                    *axis += offset;
+                }
+                (EcefPosition::from_raw(position), Some(place))
+            }
+            PosPosition::Baseline { base: None, .. } | PosPosition::AboveGeoid { .. } => {
+                return None;
+            }
+        };
+        let covariance = |deviations: Option<PosDeviations>| {
+            let values = deviations.map_or([[0.0; 3]; 3], |d| d.covariance());
+            match &local {
+                Some(place) => covariance_to_ecef(place, &values),
+                None => values,
+            }
+        };
+        let velocity = self.velocity.map(|velocity| Velocity {
+            ecef: match &local {
+                Some(place) => {
+                    let vector = EnuVector::from_raw(velocity.components);
+                    enu_to_ecef(place, &vector).into_array()
+                }
+                None => velocity.components,
+            },
+            covariance: covariance(velocity.deviations),
+            clock_drift: None,
+        });
+        Some(Solution {
+            time: self.time,
+            position,
+            covariance: covariance(self.deviations),
+            clock_bias: 0.0,
+            time_offsets: Vec::new(),
+            status,
+            satellites: self.satellites.unwrap_or(0),
+            age: self.age,
+            ratio: self.ratio,
+            raim_excluded: None,
+            velocity,
+        })
+    }
 }
 
 /// The position of a record, in the form that the file holds.
@@ -220,6 +290,18 @@ pub struct PosDeviations {
     /// Signed roots of the covariances of the axes 1 and 2, 2 and 3, 3 and 1. `None`: the
     /// line has no such fields.
     pub cross: Option<[f64; 3]>,
+}
+
+impl PosDeviations {
+    /// The covariance matrix of the three axes, in the order of the fields. A value of the
+    /// file is the root of a covariance with the sign of the covariance, so each element
+    /// is the value times its size. A line with no roots of covariances gives 0 for them.
+    pub fn covariance(&self) -> [[f64; 3]; 3] {
+        let square = |root: f64| root * root.abs();
+        let [a, b, c] = self.axes.map(square);
+        let [ab, bc, ca] = self.cross.unwrap_or_default().map(square);
+        [[a, ab, ca], [ab, b, bc], [ca, bc, c]]
+    }
 }
 
 /// Velocity of a record (m/s).
