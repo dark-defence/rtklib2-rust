@@ -378,6 +378,69 @@ fn a_file_without_a_point_is_given_up_after_1000_bad_lines() {
 }
 
 #[test]
+fn points_out_of_order_are_sorted_with_their_values() {
+    let (header, mut lines) = age_lines();
+    lines.reverse();
+    let reversed = read_bytes(&joined(&header, &lines)).expect("a solution file");
+    let whole = file("rtk_gps_age");
+    assert_eq!(places(&reversed), places(&whole));
+    let values = |file: &SolutionFile| -> Vec<[u32; 3]> {
+        let bits = |v: &Values| [v.satellites, v.age_s, v.ratio].map(f32::to_bits);
+        file.values.iter().map(bits).collect()
+    };
+    assert_eq!(values(&reversed), values(&whole));
+    assert_eq!(reversed.step_s, whole.step_s);
+    // Vectors from an unnamed base station are sorted too.
+    let enu = "%  GPST e-baseline(m) n-baseline(m) u-baseline(m) Q ns\n";
+    let text = format!("{enu}100 3 3 0 0 1 13\n100 1 1 0 0 1 11\n100 2 2 0 0 1 12\n");
+    let file = read_bytes(text.as_bytes()).expect("a solution file");
+    let Places::FromBase(points) = &file.places else {
+        panic!("not from a base");
+    };
+    let east: Vec<f64> = points.iter().map(|p| p.vector[0]).collect();
+    let satellites: Vec<f32> = file.values.iter().map(|v| v.satellites).collect();
+    assert_eq!(
+        (east, satellites),
+        (vec![1.0, 2.0, 3.0], vec![11.0, 12.0, 13.0])
+    );
+}
+
+#[test]
+fn a_quality_outside_1_to_6_keeps_its_point() {
+    let header = "%  GPST latitude(deg) longitude(deg) height(m) Q\n";
+    let text = format!("{header}100 1 35 139 70 0\n100 2 35 139 70 9\n100 3 35 139 70\n");
+    let file = read_bytes(text.as_bytes()).expect("a solution file");
+    assert_eq!(kinds(&file), [0, 0, 0, 0, 3]);
+    let text = format!(
+        "{header}{}",
+        (1..=6)
+            .map(|q| format!("100 {q} 35 139 70 {q}\n"))
+            .collect::<String>()
+    );
+    // Fix, float, three kinds of corrections, single.
+    let file = read_bytes(text.as_bytes()).expect("a solution file");
+    assert_eq!(kinds(&file), [1, 1, 3, 1, 0]);
+}
+
+// A size test with made-up lines: the position of one stored line with new times.
+#[test]
+fn a_day_of_one_point_a_second_takes_338_blocks() {
+    let (header, lines) = age_lines();
+    let rest = lines[0].split_once("518400.000").expect("a time of week").1;
+    let day: Vec<String> = (0..86_400)
+        .map(|second| format!("1316 {}.000{rest}", 518_400 + second))
+        .collect();
+    let file = read_bytes(&joined(&header, &day)).expect("a solution file");
+    let Places::Earth { points, .. } = &file.places else {
+        panic!("not on Earth");
+    };
+    assert_eq!((points.len(), points.blocks().len()), (86_400, 338));
+    assert_eq!(file.step_s, Some(1.0));
+    assert!(size_of::<TrackPoint>() <= 80, "{}", size_of::<TrackPoint>());
+    assert_eq!(size_of::<Values>(), 12);
+}
+
+#[test]
 fn the_folder_of_a_file_is_in_no_text() {
     const FOLDER: &str = "made-up-private-folder";
     let folder = std::env::temp_dir().join(format!("{FOLDER}-{}", std::process::id()));
