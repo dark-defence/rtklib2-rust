@@ -10,6 +10,10 @@
 //! worse than the best one. The fixed values then replace the position, velocity and
 //! atmosphere states of this epoch only: the next epoch starts from the float states.
 
+use super::residuals::system_group;
+use super::slip::{LLI_HALFC, state_frequencies};
+use super::state::{MAX_FREQUENCIES, SatTrack, StateKey, States, Tracks};
+use super::{RtkEvent, RtkOptions};
 use crate::error::Error;
 use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
@@ -26,6 +30,12 @@ const DEFAULT_MIN_FIXED_SATELLITES: u32 = 4;
 const DEFAULT_MIN_DROP_PAIRS: u32 = 10;
 /// RTKLIB-EX default of the number of fixed epochs before the integers are held.
 const DEFAULT_MIN_FIXED_EPOCHS: u32 = 20;
+/// The number of groups of systems, see `system_group`.
+const SYSTEM_GROUPS: usize = 6;
+/// The group of GLONASS.
+const GLONASS_GROUP: usize = 1;
+/// The group of BeiDou.
+const BEIDOU_GROUP: usize = 3;
 /// Flag of a satellite and frequency in the tracks: the last search did not look at it.
 const NOT_USED: u8 = 0;
 /// Flag: the last search looked at it and left it out.
@@ -195,6 +205,86 @@ impl Default for AmbiguityOptions {
             min_fixed_epochs: DEFAULT_MIN_FIXED_EPOCHS,
         }
     }
+}
+
+/// The engine parts that one epoch of the search reads and writes.
+pub(super) struct Search<'a> {
+    pub(super) options: &'a RtkOptions,
+    /// The float states after the update.
+    pub(super) states: &'a States,
+    pub(super) tracks: &'a mut Tracks,
+    pub(super) events: &'a mut Vec<RtkEvent>,
+    pub(super) attempts: &'a mut Vec<AmbiguityAttempt>,
+}
+
+/// The systems of one search besides the others: GPS is always in it.
+#[derive(Clone, Copy, Debug)]
+struct Systems {
+    glonass: bool,
+    sbas: bool,
+}
+
+/// A pair of satellites: the frequency, the reference and the other one.
+type Pair = (usize, Satellite, Satellite);
+
+/// The pairs of the search, and the flags of the tracks: all flags are cleared first. In
+/// each group of systems and each frequency the reference is the first usable satellite by
+/// number.
+fn pairs(search: &mut Search, systems: Systems) -> Vec<Pair> {
+    let options = search.options;
+    let ambiguity = &options.ambiguity;
+    for (_, track) in search.tracks.iter_mut() {
+        track.fix = [NOT_USED; MAX_FREQUENCIES];
+    }
+    let mut pairs = Vec::new();
+    for group in 0..SYSTEM_GROUPS {
+        let off = (group == GLONASS_GROUP && !systems.glonass)
+            || (group == BEIDOU_GROUP && !ambiguity.beidou);
+        for f in 0..state_frequencies(options) {
+            let states = search.states;
+            let usable = |track: &SatTrack| {
+                !off && track.lock[f] >= 0
+                    && track.slip[f] & LLI_HALFC == 0
+                    && track.azel.map_or(0.0, |azel| azel[1]) >= ambiguity.elevation_mask
+            };
+            let members = search.tracks.iter_mut().filter(|(satellite, track)| {
+                system_group(satellite.system()) == group
+                    && states.value(StateKey::Bias(f, **satellite)) != 0.0
+                    && track.valid[f]
+            });
+            let mut members: Vec<(Satellite, &mut SatTrack)> = members
+                .map(|(&satellite, track)| (satellite, track))
+                .collect();
+            let mut reference = None;
+            for (at, (satellite, track)) in members.iter_mut().enumerate() {
+                if usable(track) {
+                    track.fix[f] = USED;
+                    reference = Some((at, *satellite));
+                    break;
+                }
+                track.fix[f] = LEFT_OUT;
+            }
+            let Some((reference_at, reference)) = reference else {
+                continue;
+            };
+            let before = pairs.len();
+            for (at, (satellite, track)) in members.iter_mut().enumerate() {
+                if at == reference_at || (!systems.sbas && satellite.system() == System::Sbas) {
+                    continue;
+                }
+                if usable(track) {
+                    pairs.push((f, reference, *satellite));
+                    track.fix[f] = USED;
+                } else {
+                    track.fix[f] = LEFT_OUT;
+                }
+            }
+            if pairs.len() == before {
+                members[reference_at].1.fix[f] = LEFT_OUT;
+            }
+        }
+    }
+    pairs
 }
 
 #[cfg(test)]
