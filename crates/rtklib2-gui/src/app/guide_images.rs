@@ -743,3 +743,43 @@ fn picture_map_views() {
         }
     }
 }
+
+/// The changes of the weight in the pictures of the difference plot: the age in s and
+/// the new state. The second comes 20 s after the first, so their labels are close.
+const MARK_PICTURE_CHANGES: [(u64, bool); 3] = [(300, true), (280, false), (100, true)];
+
+// Pictures of the marks of the difference plot for a look at them; the guide does not
+// show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_difference_marks() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            let mut app = window_for(View::Rtklib2);
+            let now = Instant::now();
+            for (age_s, on) in MARK_PICTURE_CHANGES {
+                let click = now
+                    .checked_sub(Duration::from_secs(age_s))
+                    .expect("the clock is older than the history window");
+                app.model.history.mark_weight(click, on);
+            }
+            let shot = shoot(&state, &mut app, theme, screen, 1.0);
+            assert!(!shot.text.contains(" yet"), "{}", shot.text);
+            assert!(app.session.is_none(), "drawing opened a session");
+            write(
+                &folder,
+                &format!("marks-{}x{}-{theme_name}.png", screen.x, screen.y),
+                &shot.image,
+            );
+        }
+    }
+}
