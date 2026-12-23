@@ -9579,3 +9579,25 @@ Run rtk_multi_mask_base
               f7584dc0630b46d4d9b9e3dac1c747eeb1bbbfef8baefea5be06d9c9cc81101e.
               It has one solution line for each of the 120 epochs, all with Q 2. A second
               run gave equal bytes. The *_events.pos file is not stored.
+
+Run rtk_multi_exclude
+  Date of the run: 2026-12-23. Platform, program and the other rules: as for
+  rtk_multi_snr. The option excludes E33 and forces E14 in, as run spp_exclude_str1.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  pos1-exclsats set to E33 +E14.
+
+  testdata/reference/rtk_multi_exclude.conf: 1991 bytes, SHA-256
+  851e57aef978a174b04b90a43baf78aaa8c37ec99f7d5b88d74b5757c3ea3f6a.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_exclude.conf -o <out>/rtk_multi_exclude.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_exclude.pos, 16730 bytes, SHA-256
+              778e31078484d22278dd5eec15947f05185eb3f109c6030f467c6f5753365a9a.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the lists: as for spp_exclude_str1; zdres, src/rtkpos.c line 1057, calls
+  satexclude for the rover and for the base.
