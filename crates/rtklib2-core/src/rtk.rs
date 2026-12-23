@@ -651,8 +651,10 @@ impl Rtk {
     }
 
     /// The double differences of every pass of the last call of [`Rtk::solve`]: the passes
-    /// of the iteration loop, then the pass after the update. The rows of a pass that ended
-    /// the call are kept. The list is cleared at the start of each call.
+    /// of the iteration loop, then the pass after the update, then the pass with the fixed
+    /// states ([`DoubleDifferencePass::Fixed`]) when the integer search gave a fix. The rows
+    /// of a pass that ended the call are kept. The list is cleared at the start of each
+    /// call.
     pub fn double_differences(&self) -> &[DoubleDifference] {
         &self.double_differences
     }

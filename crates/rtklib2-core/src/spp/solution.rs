@@ -127,9 +127,10 @@ pub struct Solution {
     /// Known difference K10 from C: C stores the covariance as `float`; this field is `f64`.
     ///
     /// The RTK engine gives the covariance of its filter when its relative step reached the
-    /// float solution. Else it is the covariance that the single point position of this call
-    /// left, or, when that step failed or was skipped, the one that an earlier call left
-    /// (which can be the filter's).
+    /// float solution, and with [`SolutionStatus::Fix`] the covariance with the fixed
+    /// integers, which the filter does not keep. Else it is the covariance that the single
+    /// point position of this call left, or, when that step failed or was skipped, the one
+    /// that an earlier call left (which can be the filter's).
     pub covariance: [[f64; 3]; 3],
     /// Receiver clock bias (s): the clock of GPS and SBAS. It is 0.0 when no GPS or SBAS
     /// satellite was used in any iteration: then the clock of GPS is not estimated and the
@@ -171,9 +172,10 @@ pub struct Solution {
     ///
     /// The solution of the RTK engine ([`Rtk::solve`](crate::rtk::Rtk::solve)) has the
     /// velocity of its filter instead when the engine runs with dynamics and its relative
-    /// step reached the float solution; that velocity has `clock_drift` `None`. After an
-    /// earlier end of the step it is the single point velocity or the last one written. The
-    /// rest of this text is about the single point velocity.
+    /// step reached the float solution; with [`SolutionStatus::Fix`] it is the velocity with
+    /// the fixed integers. Both have `clock_drift` `None`. After an earlier end of the step
+    /// it is the single point velocity or the last one written. The rest of this text is
+    /// about the single point velocity.
     ///
     /// The estimate runs after a valid position, also after a kept RAIM trial. It uses the
     /// records that the position of this solution used (for a kept RAIM trial the records of
