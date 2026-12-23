@@ -365,3 +365,244 @@ pub(crate) fn built_in() -> Result<&'static World, &'static str> {
         .as_ref()
         .map_err(|&e| e)
 }
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui;
+
+    use super::*;
+    use crate::map::world_build::{cross, on_earth, put_area};
+
+    /// The radius of the sphere with the area of the ellipsoid (km).
+    const SPHERE_RADIUS_KM: f64 = 6_371.007_2;
+
+    /// The largest file.
+    const ASSET_BYTES_MAX: usize = 1_000_000;
+
+    fn asset() -> Raw {
+        decode(ASSET).expect("the file of the program")
+    }
+
+    /// The corners of the triangles of `blocks`.
+    fn triangles(blocks: &[RawBlock]) -> impl Iterator<Item = [Units; 3]> + '_ {
+        blocks.iter().flat_map(|block| {
+            block
+                .triangles
+                .iter()
+                .map(|t| t.map(|i| block.places[i as usize]))
+        })
+    }
+
+    /// The area (km2) on the sphere of triangles whose edges are straight in longitude
+    /// and latitude: minus the integral of sin(latitude) along their edges. A corner at
+    /// the pole has no longitude of its own, so its two edges are meridians, with a step
+    /// along the pole between them.
+    fn area_km2(blocks: &[RawBlock]) -> f64 {
+        let radians = |v: i64| (v as f64 / UNITS_PER_DEGREE).to_radians();
+        let along = |a: Units, b: Units| {
+            let (p, q) = (radians(a.1), radians(b.1));
+            let across = radians(b.0) - radians(a.0);
+            if a.1 == b.1 {
+                across * p.sin()
+            } else {
+                across * (p.cos() - q.cos()) / (q - p)
+            }
+        };
+        let mut sum = 0.0;
+        for t in triangles(blocks) {
+            let mut ring = Vec::new();
+            for i in 0..3 {
+                let corner = t[i];
+                if corner.1 <= -NORTH {
+                    ring.push((t[(i + 2) % 3].0, -NORTH));
+                    ring.push((t[(i + 1) % 3].0, -NORTH));
+                } else {
+                    ring.push(corner);
+                }
+            }
+            sum -= (0..ring.len())
+                .map(|i| along(ring[i], ring[(i + 1) % ring.len()]))
+                .sum::<f64>();
+        }
+        sum * SPHERE_RADIUS_KM * SPHERE_RADIUS_KM
+    }
+
+    // The areas of the rings of the source files on the same sphere, equal rings once:
+    // computed by a separate Python script from the source files.
+    #[test]
+    fn the_areas_are_those_of_the_source() {
+        let raw = asset();
+        for (blocks, expected) in [(&raw.land, 146_631_266.6), (&raw.lakes, 1_033_206.1)] {
+            let area = area_km2(blocks);
+            assert!((area / expected - 1.0).abs() < 1e-5, "{area} {expected}");
+        }
+    }
+
+    // Each edge of a triangle is shared with a neighbour, or it is coast. This is what
+    // leaves no crack between two cells.
+    #[test]
+    fn every_edge_has_a_reverse_edge_or_is_coast() {
+        let raw = asset();
+        for blocks in [&raw.land, &raw.lakes] {
+            let mut edges = std::collections::HashMap::new();
+            for t in triangles(blocks) {
+                let t = t.map(on_earth);
+                for edge in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *edges.entry(edge).or_insert(0) += 1;
+                }
+            }
+            let mut coast = std::collections::HashSet::new();
+            for block in blocks {
+                for chain in &block.chains {
+                    for pair in chain.windows(2) {
+                        let [a, b] = [pair[0], pair[1]].map(|i| on_earth(block.places[i as usize]));
+                        coast.insert((a, b));
+                    }
+                }
+            }
+            for (&(a, b), &count) in &edges {
+                assert_eq!(count, 1, "an edge is used twice: {a:?} {b:?}");
+                let shared = edges.contains_key(&(b, a));
+                assert!(shared != coast.contains(&(a, b)), "{a:?} {b:?}");
+            }
+            assert!(coast.iter().all(|edge| edges.contains_key(edge)));
+        }
+    }
+
+    // A triangle lies in one cell of 2.5 degrees and turns left.
+    #[test]
+    fn every_triangle_is_small_and_has_an_area() {
+        let raw = asset();
+        for blocks in [&raw.land, &raw.lakes] {
+            for t in triangles(blocks) {
+                for of in [|p: Units| p.0, |p: Units| p.1] {
+                    let values = t.map(of);
+                    let span = values.iter().max().unwrap() - values.iter().min().unwrap();
+                    assert!(span <= 25_000, "{t:?}");
+                }
+                assert!(cross(t[0], t[1], t[2]) > 0, "{t:?}");
+            }
+        }
+    }
+
+    /// Whether the place lies in a triangle of `blocks`.
+    fn holds(blocks: &[RawBlock], latitude: f64, longitude: f64) -> bool {
+        let p = [longitude, latitude].map(|v| (v * UNITS_PER_DEGREE).round() as i64);
+        let p = (p[0], p[1]);
+        triangles(blocks).any(|t| (0..3).all(|i| cross(t[i], t[(i + 1) % 3], p) >= 0))
+    }
+
+    // The same Python script tests these places against the source files.
+    #[test]
+    fn land_and_water_are_where_the_source_has_them() {
+        let raw = asset();
+        for (lat, lon) in [
+            (0.0, 20.0),
+            (-89.5, 0.0),
+            (67.5, 179.9),
+            (67.5, -179.9),
+            (72.0, -40.0),
+        ] {
+            assert!(holds(&raw.land, lat, lon), "land: {lat} {lon}");
+        }
+        for (lat, lon) in [
+            (0.0, -30.0),
+            (89.5, 0.0),
+            (42.0, 51.0),
+            (-10.0, -20.0),
+            (-30.0, 179.95),
+        ] {
+            assert!(!holds(&raw.land, lat, lon), "no land: {lat} {lon}");
+        }
+        for (lat, lon) in [(-1.0, 33.0), (47.7, -87.5)] {
+            assert!(holds(&raw.lakes, lat, lon), "lake: {lat} {lon}");
+        }
+    }
+
+    // The source has 186 places of a scale rank up to 2.
+    #[test]
+    fn the_cities_have_names_that_the_font_can_draw() {
+        let raw = asset();
+        assert_eq!(raw.cities.len(), 186);
+        assert!(raw.cities.iter().any(|city| city.name == "Kyiv"));
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        let font = egui::FontId::proportional(12.0);
+        for city in &raw.cities {
+            assert!(city.rank <= 2, "{}", city.name);
+            assert!(!city.name.contains(['(', '[']), "{}", city.name);
+            let drawn = ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, &city.name));
+            assert!(drawn, "{}", city.name);
+        }
+    }
+
+    #[test]
+    fn the_file_is_small_and_reads() {
+        assert!(ASSET.len() <= ASSET_BYTES_MAX, "{}", ASSET.len());
+        let world = built_in().expect("a world map");
+        assert!(!world.land.is_empty() && !world.lakes.is_empty() && !world.rivers.is_empty());
+        for piece in &world.rivers {
+            assert!(piece.places.len() <= PIECE_POINTS && piece.places.len() > 1);
+        }
+        let counts = |blocks: &[Block]| {
+            let triangles: usize = blocks.iter().map(|b| b.triangles.len()).sum();
+            let places: usize = blocks.iter().map(|b| b.places.len()).sum();
+            (blocks.len(), triangles, places)
+        };
+        println!(
+            "{} bytes; land {:?}, lakes {:?}; cities {}",
+            ASSET.len(),
+            counts(&world.land),
+            counts(&world.lakes),
+            world.cities.len()
+        );
+    }
+
+    /// A file with the body `body` and its check sum.
+    fn file(body: &[u8]) -> Vec<u8> {
+        [&MAGIC[..], body, &checksum(body).to_le_bytes()].concat()
+    }
+
+    #[test]
+    fn damaged_bytes_give_an_error() {
+        for i in 0..20 {
+            let cut = &ASSET[..ASSET.len() * i / 20];
+            assert!(decode(cut).is_err(), "{i}");
+        }
+        let mut magic = ASSET.to_vec();
+        magic[0] = b'X';
+        assert!(decode(&magic).is_err());
+        let mut sum = ASSET.to_vec();
+        *sum.last_mut().expect("not empty") ^= 1;
+        assert!(decode(&sum).is_err());
+        // A file with no block, river and city reads; the same with more bytes, with a
+        // count above the rest of the body, or with a number that does not end does not.
+        assert!(decode(&file(&[0, 0, 0, 0])).is_ok());
+        assert!(decode(&file(&[0, 0, 0, 0, 0])).is_err());
+        assert!(decode(&file(&[0, 0, 100, 0])).is_err());
+        assert!(decode(&file(&[255; 12])).is_err());
+        // One block of one triangle with its three places; then the last corner points
+        // to a fourth place, and then a chain does.
+        let mut blocks = std::collections::BTreeMap::new();
+        blocks.insert((0, 0), vec![[(1, 1), (100, 1), (1, 100)]]);
+        let mut body = Vec::new();
+        put_area(&mut body, &blocks);
+        body.extend([0, 0, 0]);
+        assert!(decode(&file(&body)).is_ok());
+        let block = |corners: &[u8], chains: &[u8]| {
+            let places = [3, 2, 2, 198, 1, 0, 197, 1, 198, 1];
+            let mut body = vec![1];
+            body.extend(places);
+            body.extend(corners);
+            body.extend(chains);
+            body.extend([0, 0, 0]);
+            file(&body)
+        };
+        assert!(decode(&block(&[1, 0, 0, 0], &[0])).is_ok());
+        assert!(decode(&block(&[1, 0, 0, 3], &[0])).is_err());
+        assert!(decode(&block(&[2, 0, 0, 0, 0, 0, 0], &[0])).is_err());
+        assert!(decode(&block(&[1, 0, 0, 0], &[1, 3, 0])).is_err());
+        assert!(World::read(&[]).is_err());
+    }
+}
