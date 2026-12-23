@@ -117,6 +117,18 @@ fn a_solution_turns_north_east_up_to_ecef() {
 }
 
 #[test]
+fn a_solution_of_an_xyz_line_keeps_its_axes() {
+    let line = "100 5 1 2 3 1 7 1 2 3 -4 5 -6 1.5 2.5 4 5 6 1 2 3 -4 5 -6";
+    let solution = record(XYZ, line).to_solution().unwrap();
+    let covariance = [[1.0, -16.0, -36.0], [-16.0, 4.0, 25.0], [-36.0, 25.0, 9.0]];
+    assert_eq!(solution.position.into_array(), [1.0, 2.0, 3.0]);
+    assert_eq!(solution.covariance, covariance);
+    let velocity = solution.velocity.unwrap();
+    assert_eq!(velocity.ecef, [4.0, 5.0, 6.0]);
+    assert_eq!(velocity.covariance, covariance);
+}
+
+#[test]
 fn a_solution_of_a_baseline_turns_at_the_base() {
     // The base is at latitude, longitude and height zero. The vector is so long that
     // the axes at the rover would be other ones.
@@ -132,6 +144,26 @@ fn a_solution_of_a_baseline_turns_at_the_base() {
     let velocity = solution.velocity.unwrap();
     assert_eq!(velocity.ecef, [3.0, 2.0, 1.0]);
     assert_eq!(velocity.covariance, covariance);
+}
+
+#[test]
+fn a_solution_of_a_short_line_has_zero_covariance() {
+    let solution = record(XYZ, "100 5 1 2 3 5").to_solution().unwrap();
+    assert_eq!(solution.covariance, [[0.0; 3]; 3]);
+    assert_eq!((solution.satellites, solution.age), (0, None));
+    assert_eq!((solution.ratio, solution.velocity), (None, None));
+    // Three deviations with no roots: no cross terms.
+    let diagonal = [[1.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 9.0]];
+    let solution = record(XYZ, "100 5 1 2 3 5 7 1 2 3").to_solution().unwrap();
+    assert_eq!(solution.covariance, diagonal);
+    let line = "100 5 1 2 3 5 7 1 2 3 0 0 0 0 0 4 5 6 1 2 3";
+    let solution = record(XYZ, line).to_solution().unwrap();
+    assert_eq!(solution.velocity.unwrap().covariance, diagonal);
+    // A velocity with no deviations.
+    let solution = record(XYZ, "100 5 1 2 3 5 7 1 2 3 0 0 0 0 0 4 5 6")
+        .to_solution()
+        .unwrap();
+    assert_eq!(solution.velocity.unwrap().covariance, [[0.0; 3]; 3]);
 }
 
 #[test]
