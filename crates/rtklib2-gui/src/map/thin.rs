@@ -254,3 +254,138 @@ impl Drawing {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use eframe::egui::Vec2;
+    use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
+
+    use super::*;
+    use crate::map::projection::Camera;
+    use crate::track::{SolutionKind, TrackOrigin, TrackStore};
+
+    /// The made-up place of the tracks (deg).
+    const LAT: f64 = -10.0;
+    const LON: f64 = -20.0;
+
+    /// A view of 1000 x 620 points over the made-up place.
+    fn view(width_m: f64) -> Projection {
+        let camera = Camera {
+            lat: LAT.to_radians(),
+            lon: LON.to_radians(),
+            width_m,
+        };
+        let size = Vec2::new(1000.0, 620.0);
+        Projection::new(camera, Rect::from_min_size(Pos2::new(30.0, 40.0), size))
+    }
+
+    /// The position `east` and `north` metres from the made-up place.
+    fn position(east: f64, north: f64) -> [f64; 3] {
+        let place = Geodetic::from_raw([LAT.to_radians(), LON.to_radians(), 0.0]);
+        let offset = enu_to_ecef(&place, &EnuVector::from_raw([east, north, 0.0])).into_array();
+        let origin = geodetic_to_ecef(&place).into_array();
+        std::array::from_fn(|i| origin[i] + offset[i])
+    }
+
+    /// A track of these points, `east`, `north` and time in seconds from a made-up start.
+    fn track_of(points: impl IntoIterator<Item = (f64, f64, Option<f64>)>) -> TrackStore {
+        let start = Time::from_gps_week(2399, 1000.0).expect("a time");
+        let now = Instant::now();
+        let mut store = TrackStore::default();
+        for (east, north, seconds) in points {
+            let time = seconds.map(|s| start + s);
+            let point = TrackPoint::new(time, position(east, north), SolutionKind::Single);
+            store.push(TrackOrigin::Receiver, point, now);
+        }
+        store
+    }
+
+    fn thinned(projection: &Projection, store: &TrackStore, limits: Limits) -> Thinned {
+        Drawing::new(projection, &store.tracks()[0], limits).thinned()
+    }
+
+    /// A repeatable place within `radius` metres.
+    fn scattered(i: u32, radius: f64) -> (f64, f64) {
+        // The golden angle and a square root spread the points over the disc.
+        let angle = f64::from(i) * 2.399_963_229_728_653;
+        let distance = radius * (f64::from(i % 997) / 997.0).sqrt();
+        (distance * angle.cos(), distance * angle.sin())
+    }
+
+    // 864,000 points are a day at 10 a second. One point jumps 6 m to the east.
+    #[test]
+    fn a_single_jump_keeps_its_mark() {
+        let points = (0..864_000u32).map(|i| {
+            let (east, north) = if i == 400_000 {
+                (6.0, 0.0)
+            } else {
+                scattered(i, 1.0)
+            };
+            (east, north, None)
+        });
+        let store = track_of(points);
+        for width in [14.0, 20_000_000.0] {
+            let projection = view(width);
+            let out = thinned(&projection, &store, Limits::shared(1));
+            let jump = projection
+                .to_screen(TrackPoint::new(None, position(6.0, 0.0), SolutionKind::Single).ground())
+                .expect("seen");
+            let near = out.marks.iter().any(|m| m.distance(jump) <= 2.0 * CELL_PT);
+            assert!(near, "{width}: {} marks", out.marks.len());
+            assert!(out.marks.len() <= MARKS_MAX);
+        }
+    }
+
+    // Each point in the view lies in the cell of some mark.
+    #[test]
+    fn every_point_in_the_view_lies_in_a_marked_cell() {
+        let points = (0..10_000u32).map(|i| {
+            let (east, north) = scattered(i, 300.0);
+            (east, north, None)
+        });
+        let store = track_of(points);
+        for width in [5.0, 100.0, 1_000.0, 100_000.0, 20_000_000.0] {
+            let projection = view(width);
+            let out = thinned(&projection, &store, Limits::shared(1));
+            assert_eq!(out.cell_pt, CELL_PT, "{width}");
+            let rect = projection.rect();
+            let cell = |pos: Pos2| {
+                let p = (pos - rect.min) / CELL_PT;
+                (p.x.floor() as i32, p.y.floor() as i32)
+            };
+            let marked: HashSet<_> = out.marks.iter().map(|&m| cell(m)).collect();
+            let mut inside = 0;
+            for point in store.tracks()[0].points() {
+                let pos = projection.to_screen(point.ground()).expect("seen");
+                if rect.contains(pos) {
+                    assert!(marked.contains(&cell(pos)), "{width}: {pos:?}");
+                    inside += 1;
+                }
+            }
+            assert!(inside > 0, "{width}");
+        }
+    }
+
+    // A day of points stays within the limits, alone and as one of three tracks.
+    #[test]
+    fn the_marks_stay_within_their_limit() {
+        let points = (0..864_000u32).map(|i| {
+            let (east, north) = scattered(i, 8.0);
+            (east, north, None)
+        });
+        let store = track_of(points);
+        for width in [0.05, 1.0, 14.0, 100.0, 5_000.0, 20_000_000.0] {
+            for tracks in [1, 3] {
+                let limits = Limits::shared(tracks);
+                let out = thinned(&view(width), &store, limits);
+                assert!(out.marks.len() <= limits.marks, "{width} {tracks}");
+                assert!(out.marks.len() * tracks <= MARKS_MAX, "{width} {tracks}");
+                assert!(out.lines.len() <= limits.lines, "{width} {tracks}");
+            }
+        }
+        let out = thinned(&view(14.0), &store, Limits::shared(3));
+        assert!(out.cell_pt > CELL_PT, "{}", out.marks.len());
+    }
+}
