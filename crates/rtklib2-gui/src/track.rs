@@ -254,6 +254,11 @@ impl TrackStore {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::live_spp::tests::{failed, pvt, solution, update};
+    use rtklib2_core::Error;
+    use rtklib2_core::ephemeris::LiveNavigationError;
+    use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
+    use std::time::Instant;
 
     /// A made-up point without a time.
     pub(crate) fn point(x: f64, kind: SolutionKind) -> TrackPoint {
@@ -307,5 +312,127 @@ pub(crate) mod tests {
         );
         store.clear(TrackOrigin::Rtklib2);
         assert_eq!(of(&store), [(TrackOrigin::Receiver, 1, 1)]);
+    }
+
+    // The rows of the table: the fix types without a position fix, then the carrier
+    // solution, then the flag of corrections.
+    #[test]
+    fn the_kind_of_a_receiver_point() {
+        use CarrierSolution as Carrier;
+        use SolutionKind as Kind;
+        for fix in [
+            FixType::NoFix,
+            FixType::DeadReckoning,
+            FixType::TimeOnly,
+            FixType::Other(9),
+        ] {
+            let mut pvt = pvt(0, true, None);
+            pvt.fix_type = fix;
+            pvt.carrier_solution = Carrier::Fixed;
+            assert_eq!(receiver_kind(&pvt), Kind::Other, "{fix:?}");
+        }
+        for fix in [FixType::Fix2D, FixType::Fix3D, FixType::GnssDeadReckoning] {
+            for (carrier, diff, kind) in [
+                (Carrier::Fixed, true, Kind::Fix),
+                (Carrier::Float, true, Kind::Float),
+                (Carrier::None, true, Kind::Corrected),
+                (Carrier::None, false, Kind::Single),
+                (Carrier::Other(3), true, Kind::Corrected),
+                (Carrier::Other(3), false, Kind::Single),
+            ] {
+                let mut pvt = pvt(0, true, None);
+                pvt.fix_type = fix;
+                pvt.carrier_solution = carrier;
+                pvt.diff_soln = diff;
+                assert_eq!(receiver_kind(&pvt), kind, "{fix:?} {carrier:?} {diff}");
+            }
+        }
+    }
+
+    /// A NAV-PVT with this `iTOW` and UTC date and time.
+    fn timed(itow_ms: u32, day: u8, clock: (u8, u8, u8), fraction_s: f64) -> NavPvt {
+        let mut pvt = pvt(itow_ms, true, None);
+        pvt.utc_date = Some(UtcDate {
+            year: 2026,
+            month: 1,
+            day,
+        });
+        pvt.utc_time = Some(UtcTime {
+            hour: clock.0,
+            minute: clock.1,
+            second: clock.2,
+            fraction_s,
+        });
+        pvt
+    }
+
+    // 2026-01-01 is day 16,797 = 2399 x 7 + 4 after 1980-01-06, and GPST is 18 s ahead
+    // of UTC (IERS): 12:00:00 UTC is week 2399, 4 x 86,400 + 43,218 = 388,818 s.
+    #[test]
+    fn the_time_of_a_receiver_point_comes_from_itow() {
+        let pvt = timed(388_818_000, 1, (12, 0, 0), 0.0);
+        let time = receiver_time(&pvt).expect("a date and a time");
+        assert_eq!(time.to_gps_week(), (2399, 388_818.0));
+    }
+
+    // Saturday 2026-01-03 23:59:41.9999 UTC is 23:59:59.9999 GPST, still week 2399;
+    // `iTOW` 0 is the start of week 2400.
+    #[test]
+    fn the_week_of_a_receiver_point_follows_itow_over_the_week_edge() {
+        let pvt = timed(0, 3, (23, 59, 41), 0.9999);
+        let time = receiver_time(&pvt).expect("a date and a time");
+        assert_eq!(time.to_gps_week(), (2400, 0.0));
+    }
+
+    #[test]
+    fn a_receiver_point_without_date_or_time_has_no_time() {
+        let mut no_date = timed(0, 3, (1, 0, 0), 0.0);
+        no_date.utc_date = None;
+        assert_eq!(receiver_time(&no_date), None);
+        let mut no_time = timed(0, 3, (1, 0, 0), 0.0);
+        no_time.utc_time = None;
+        assert_eq!(receiver_time(&no_time), None);
+    }
+
+    // Each status of the library, a failed epoch and a solution after the stop.
+    #[test]
+    fn the_points_of_an_update_are_the_solutions_before_the_stop() {
+        let time = Time::from_gps_week(2399, 1.0).expect("a time");
+        let epoch = |status, x| {
+            let mut made = solution(time, [x, 0.0, 0.0]);
+            made.status = status;
+            SessionEvent::Epoch {
+                time,
+                result: Ok(made),
+            }
+        };
+        let satellite = "G01".parse().expect("a satellite");
+        let events = vec![
+            epoch(SolutionStatus::Fix, 1.0),
+            epoch(SolutionStatus::Float, 2.0),
+            epoch(SolutionStatus::Sbas, 3.0),
+            failed(2.0, Error::NoObservations),
+            epoch(SolutionStatus::Dgps, 4.0),
+            epoch(SolutionStatus::Ppp, 5.0),
+            epoch(SolutionStatus::Single, 6.0),
+            SessionEvent::Stopped {
+                error: LiveNavigationError::HistoryFull { satellite },
+            },
+            epoch(SolutionStatus::Single, 7.0),
+        ];
+        let made: Vec<TrackPoint> = solution_points(&update(1, events, Instant::now())).collect();
+        use SolutionKind as Kind;
+        let kinds = [
+            Kind::Fix,
+            Kind::Float,
+            Kind::Corrected,
+            Kind::Corrected,
+            Kind::Corrected,
+            Kind::Single,
+        ];
+        assert_eq!(made.iter().map(|p| p.kind).collect::<Vec<_>>(), kinds);
+        let x: Vec<f64> = made.iter().map(|p| p.ecef[0]).collect();
+        assert_eq!(x, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert!(made.iter().all(|p| p.time == Some(time)));
     }
 }
