@@ -1,0 +1,469 @@
+//! One request for one map picture.
+//!
+//! No text of an error and no address leaves this module: an error of `ureq`
+//! can hold the whole address, and [`Answer`] has no text to carry it.
+
+use std::io::Cursor;
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui;
+
+/// Longest time to open a connection.
+const CONNECT_TIME_LIMIT: Duration = Duration::from_secs(10);
+/// Longest time of one request, from the start to the last byte of the body.
+const REQUEST_TIME_LIMIT: Duration = Duration::from_secs(20);
+/// Open connections that are kept for the next request, in total and per host.
+const IDLE_CONNECTIONS: usize = 6;
+/// Largest body of an answer that is read, in bytes.
+const BODY_BYTE_LIMIT: u64 = 2 * 1024 * 1024;
+/// Width and height of a map picture (a tile), in pixels.
+const TILE_SIDE: u32 = 256;
+/// Most memory that the decoder of one picture may take, in bytes.
+const DECODE_BYTE_LIMIT: u64 = 4 * 1024 * 1024;
+/// Name and version of the program, all that it says about itself.
+const USER_AGENT: &str = concat!("rtklib2-gui/", env!("CARGO_PKG_VERSION"));
+
+/// What a request for one map picture gave.
+#[derive(Debug, PartialEq)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "\"no answer\" is one of the outcomes"
+)]
+pub(crate) enum Answer {
+    Picture(egui::ColorImage),
+    /// The service has no picture for this tile.
+    Missing,
+    /// The answer is no usable picture.
+    Bad,
+    /// The service does not serve this program.
+    Refused,
+    /// The service asks for a pause, with its length when it names one.
+    Busy(Option<Duration>),
+    /// No answer came.
+    NoAnswer,
+}
+
+/// The client for requests to a map service. It takes a proxy from the usual
+/// environment variables, as `ureq` does by default.
+pub(crate) fn client() -> ureq::Agent {
+    build_client(true, ureq::Proxy::try_from_env(), REQUEST_TIME_LIMIT)
+}
+
+// "ring" is marked deprecated because it has no post-quantum key exchange. The
+// other provider needs a cmake build, and map pictures are public data.
+#[expect(deprecated, reason = "the provider that needs no cmake build")]
+fn build_client(https_only: bool, proxy: Option<ureq::Proxy>, time_limit: Duration) -> ureq::Agent {
+    // The client has no TLS provider of its own: without this line it panics
+    // at the first HTTPS request.
+    let tls = ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    ureq::Agent::config_builder()
+        .https_only(https_only)
+        // A redirect is not followed: another host never gets the request.
+        .max_redirects(0)
+        // The status says what to do next, so it is not an error.
+        .http_status_as_error(false)
+        .user_agent(USER_AGENT)
+        .timeout_connect(Some(CONNECT_TIME_LIMIT))
+        .timeout_global(Some(time_limit))
+        .max_idle_connections(IDLE_CONNECTIONS)
+        .max_idle_connections_per_host(IDLE_CONNECTIONS)
+        .proxy(proxy)
+        .tls_config(tls)
+        .build()
+        .new_agent()
+}
+
+/// Asks for the picture at `address` and waits for the answer.
+pub(crate) fn fetch(client: &ureq::Agent, address: &str) -> Answer {
+    // No test may reach a real service, also not by mistake.
+    #[cfg(test)]
+    assert!(
+        address.starts_with("http://127.0.0.1:") || address.starts_with("https://127.0.0.1:"),
+        "a test asked for an address outside this computer"
+    );
+    let Ok(mut response) = client.get(address).call() else {
+        return Answer::NoAnswer;
+    };
+    match response.status().as_u16() {
+        200 => {}
+        404 | 410 => return Answer::Missing,
+        429 | 500..=599 => return Answer::Busy(pause(response.headers())),
+        _ => return Answer::Refused,
+    }
+    // A page of a hotel network answers 200 with HTML. Its body is not read.
+    let kind = response.body().mime_type().unwrap_or_default();
+    if !["image/jpeg", "image/png"]
+        .iter()
+        .any(|picture| kind.eq_ignore_ascii_case(picture))
+    {
+        return Answer::Refused;
+    }
+    let body = response.body_mut().with_config().limit(BODY_BYTE_LIMIT);
+    match body.read_to_vec() {
+        Ok(bytes) => picture(&bytes).map_or(Answer::Bad, Answer::Picture),
+        Err(ureq::Error::BodyExceedsLimit(_)) => Answer::Bad,
+        Err(_) => Answer::NoAnswer,
+    }
+}
+
+/// The pause that `Retry-After` names in seconds. Its date form gives none.
+fn pause(headers: &ureq::http::HeaderMap) -> Option<Duration> {
+    let seconds = headers.get("retry-after")?.to_str().ok()?.parse().ok()?;
+    Some(Duration::from_secs(seconds))
+}
+
+/// A JPEG or PNG picture of the size of a tile.
+fn picture(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let decoded = decode(bytes).ok()?;
+    if (decoded.width(), decoded.height()) != (TILE_SIDE, TILE_SIDE) {
+        return None;
+    }
+    let side = TILE_SIDE as usize;
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [side, side],
+        decoded.into_rgba8().as_raw(),
+    ))
+}
+
+/// Decodes a JPEG or PNG picture within the limits of a tile.
+fn decode(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    // The first bytes name the format, whatever the answer calls it.
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    if !matches!(
+        reader.format(),
+        Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)
+    ) {
+        let other = image::error::ImageFormatHint::Unknown;
+        return Err(image::ImageError::Unsupported(other.into()));
+    }
+    // A few bytes can name a huge picture, so the limits hold before decoding.
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(TILE_SIDE);
+    limits.max_image_height = Some(TILE_SIDE);
+    limits.max_alloc = Some(DECODE_BYTE_LIMIT);
+    reader.limits(limits);
+    reader.decode()
+}
+
+/// A server on this computer that gives made answers, for tests.
+#[cfg(test)]
+pub(crate) mod test_server {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc;
+    use std::thread;
+
+    /// What the server does with a request.
+    #[derive(Clone)]
+    pub(crate) enum Reply {
+        /// Writes these bytes and closes.
+        Bytes(Vec<u8>),
+        /// Writes nothing and waits for the client to give up.
+        Silence,
+    }
+
+    pub(crate) struct Server {
+        port: u16,
+        heads: mpsc::Receiver<String>,
+    }
+
+    impl Server {
+        /// Serves each connection with `reply` until the test process ends.
+        pub(crate) fn start(reply: Reply) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("address").port();
+            let (sender, heads) = mpsc::channel();
+            thread::spawn(move || {
+                for stream in listener.incoming().map_while(Result::ok) {
+                    serve(stream, &reply, &sender);
+                }
+            });
+            Self { port, heads }
+        }
+
+        pub(crate) fn address(&self, path: &str) -> String {
+            format!("http://127.0.0.1:{}{path}", self.port)
+        }
+
+        /// The request heads that came in until now.
+        pub(crate) fn heads(&self) -> Vec<String> {
+            self.heads.try_iter().collect()
+        }
+    }
+
+    fn serve(mut stream: TcpStream, reply: &Reply, heads: &mpsc::Sender<String>) {
+        let mut head = Vec::new();
+        let mut byte = [0];
+        while !head.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+            head.push(byte[0]);
+        }
+        // Before the answer, so the test sees the head when the client has it.
+        let _ = heads.send(String::from_utf8_lossy(&head).into_owned());
+        match reply {
+            // The client may close before it has read all.
+            Reply::Bytes(bytes) => drop(stream.write_all(bytes)),
+            Reply::Silence => drop(stream.read(&mut byte)),
+        }
+    }
+
+    /// An answer with this status line, these header lines and this body.
+    pub(crate) fn answer(status: &str, headers: &[&str], body: &[u8]) -> Reply {
+        let mut bytes = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
+        for header in headers {
+            bytes += &format!("{header}\r\n");
+        }
+        bytes += &format!("Content-Length: {}\r\n\r\n", body.len());
+        Reply::Bytes([bytes.as_bytes(), body].concat())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    use eframe::egui::Color32;
+    use image::error::LimitErrorKind;
+    use image::{DynamicImage, ImageError, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
+
+    use super::test_server::{Reply, Server, answer};
+    use super::{Answer, TILE_SIDE, USER_AGENT, build_client, client, decode, fetch};
+
+    const JPEG: &str = "Content-Type: image/jpeg";
+    const PNG: &str = "Content-Type: image/png";
+    /// Total time of a request of the test client.
+    const TEST_TIME_LIMIT: Duration = Duration::from_millis(300);
+    /// Red, green, blue and grey, one for each quarter of a picture.
+    const QUARTERS: [[u8; 3]; 4] = [[200, 30, 30], [30, 200, 30], [30, 30, 200], [90, 90, 90]];
+
+    /// The settings of the program, but for plain HTTP, no proxy and less time.
+    fn test_client() -> ureq::Agent {
+        build_client(false, None, TEST_TIME_LIMIT)
+    }
+
+    fn ask(reply: Reply) -> Answer {
+        fetch(&test_client(), &Server::start(reply).address("/tile"))
+    }
+
+    fn bytes_of(image: impl Into<DynamicImage>, format: ImageFormat) -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        image.into().write_to(&mut bytes, format).expect("encode");
+        bytes.into_inner()
+    }
+
+    fn plain_png(side: u32) -> Vec<u8> {
+        bytes_of(RgbImage::new(side, side), ImageFormat::Png)
+    }
+
+    fn picture_of(answer: Answer) -> eframe::egui::ColorImage {
+        let Answer::Picture(picture) = answer else {
+            panic!("no picture: {answer:?}");
+        };
+        assert_eq!(picture.resolution(), [TILE_SIDE as usize; 2]);
+        picture
+    }
+
+    #[test]
+    fn a_jpeg_picture_keeps_its_colours() {
+        let half = TILE_SIDE / 2;
+        let made = RgbImage::from_fn(TILE_SIDE, TILE_SIDE, |x, y| {
+            Rgb(QUARTERS[(x / half + 2 * (y / half)) as usize])
+        });
+        let body = bytes_of(made, ImageFormat::Jpeg);
+        let picture = picture_of(ask(answer("200 OK", &[JPEG], &body)));
+        for (quarter, colour) in QUARTERS.iter().enumerate() {
+            let middle = |step: usize| (step as u32 * half + half / 2) as usize;
+            let pixel = picture[(middle(quarter % 2), middle(quarter / 2))];
+            for (got, wanted) in pixel.to_array().into_iter().zip(*colour) {
+                assert!(got.abs_diff(wanted) <= 8, "{quarter}: {pixel:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_png_picture_keeps_colours_and_transparency() {
+        let alpha = [0, 128, 255];
+        let made = RgbaImage::from_fn(TILE_SIDE, TILE_SIDE, |x, _| {
+            Rgba([10, 120, 250, alpha[x as usize % 3]])
+        });
+        let body = bytes_of(made, ImageFormat::Png);
+        // The case of the letters in a type name does not count.
+        let reply = answer("200 OK", &["Content-Type: Image/PNG"], &body);
+        let picture = picture_of(ask(reply));
+        for (x, alpha) in alpha.into_iter().enumerate() {
+            let wanted = Color32::from_rgba_unmultiplied(10, 120, 250, alpha);
+            assert_eq!(picture[(x, 7)], wanted);
+        }
+    }
+
+    #[test]
+    fn a_request_says_only_path_host_and_program() {
+        let server = Server::start(answer("404 Not Found", &[], b""));
+        let address = server.address("/tile/3/2/1?blankTile=false");
+        fetch(&test_client(), &address);
+        let heads = server.heads();
+        assert_eq!(heads.len(), 1);
+        let mut lines = heads[0].trim_end().split("\r\n");
+        assert_eq!(
+            lines.next(),
+            Some("GET /tile/3/2/1?blankTile=false HTTP/1.1")
+        );
+        let headers: Vec<(String, &str)> = lines
+            .map(|line| line.split_once(": ").expect("header"))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value))
+            .collect();
+        let agent = format!("rtklib2-gui/{}", env!("CARGO_PKG_VERSION"));
+        assert!(headers.contains(&("user-agent".into(), agent.as_str())));
+        assert_eq!(USER_AGENT, agent);
+        for (name, _) in &headers {
+            assert!(["host", "user-agent", "accept"].contains(&name.as_str()));
+        }
+    }
+
+    #[test]
+    fn a_tile_that_the_service_lacks_is_missing() {
+        let page = &["Content-Type: text/html"];
+        let not_found = answer("404 Not Found", page, b"<html></html>");
+        assert_eq!(ask(not_found), Answer::Missing);
+        assert_eq!(ask(answer("410 Gone", &[], b"")), Answer::Missing);
+    }
+
+    #[test]
+    fn a_refusal_or_a_redirect_is_not_followed() {
+        for status in ["403 Forbidden", "401 Unauthorized", "204 No Content"] {
+            assert_eq!(ask(answer(status, &[], b"")), Answer::Refused);
+        }
+        let other = Server::start(answer("404 Not Found", &[], b""));
+        let location = format!("Location: {}", other.address("/tile"));
+        let moved = answer("302 Found", &[&location], b"");
+        assert_eq!(ask(moved), Answer::Refused);
+        assert_eq!(other.heads(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_busy_service_names_a_pause_or_none() {
+        let limited = answer("429 Too Many Requests", &["Retry-After: 7"], b"");
+        assert_eq!(ask(limited), Answer::Busy(Some(Duration::from_secs(7))));
+        let date = "Retry-After: Wed, 21 Oct 2015 07:28:00 GMT";
+        for reply in [
+            answer("429 Too Many Requests", &[date], b""),
+            answer("500 Internal Server Error", &[], b""),
+            answer("503 Service Unavailable", &[], b""),
+        ] {
+            assert_eq!(ask(reply), Answer::Busy(None));
+        }
+    }
+
+    #[test]
+    fn a_page_in_place_of_a_picture_is_a_refusal() {
+        // The body is shorter than announced: reading it would give no answer.
+        let page = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 99\r\n\r\n<html>";
+        assert_eq!(ask(Reply::Bytes(page.into())), Answer::Refused);
+        assert_eq!(ask(answer("200 OK", &[], b"")), Answer::Refused);
+    }
+
+    #[test]
+    fn an_unusable_picture_is_bad() {
+        // A good picture with 3 MiB behind it: only the limit refuses it.
+        let mut long = plain_png(TILE_SIDE);
+        long.resize(3 * 1024 * 1024, 0);
+        let gif = b"GIF89a\x00\x01\x00\x01\x00\x00\x00;";
+        for (kind, body) in [
+            (PNG, long),
+            (PNG, plain_png(TILE_SIDE / 2)),
+            (PNG, plain_png(TILE_SIDE * 2)),
+            (JPEG, b"no picture at all".to_vec()),
+            (PNG, gif.to_vec()),
+        ] {
+            assert_eq!(ask(answer("200 OK", &[kind], &body)), Answer::Bad);
+        }
+    }
+
+    fn limit_of(bytes: &[u8]) -> LimitErrorKind {
+        match decode(bytes) {
+            Err(ImageError::Limits(error)) => error.kind(),
+            other => panic!("no limit: {:?}", other.map(|picture| picture.width())),
+        }
+    }
+
+    /// CRC-32 of a PNG chunk (PNG specification, annex D).
+    fn crc32(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(!0, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+                (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
+            })
+        })
+    }
+
+    #[test]
+    fn a_small_file_cannot_make_the_program_take_much_memory() {
+        // A 1 x 1 PNG whose header then names 20,000 x 20,000 pixels. After
+        // the 8 bytes of the signature and 4 of the length, the header chunk
+        // has its type at 12, width at 16, height at 20 and checksum at 29.
+        let mut huge = bytes_of(image::GrayImage::new(1, 1), ImageFormat::Png);
+        huge[16..20].copy_from_slice(&20_000_u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&20_000_u32.to_be_bytes());
+        let checksum = crc32(&huge[12..29]);
+        huge[29..33].copy_from_slice(&checksum.to_be_bytes());
+        assert!(huge.len() < 100);
+        assert!(matches!(limit_of(&huge), LimitErrorKind::DimensionError));
+
+        // A picture of the right size with 3 MiB of text before its pixels.
+        // The decoder keeps a text twice while it reads it, so this passes
+        // the memory limit. The pixels of a tile alone cannot reach it.
+        let mut text = b"tEXtComment\0".to_vec();
+        text.resize(text.len() + 3 * 1024 * 1024, b'a');
+        let length = u32::try_from(text.len() - 4).expect("short chunk");
+        let mut chunk = length.to_be_bytes().to_vec();
+        chunk.extend_from_slice(&text);
+        chunk.extend_from_slice(&crc32(&text).to_be_bytes());
+        let mut wordy = plain_png(TILE_SIDE);
+        // The text goes behind the header chunk, which ends at byte 33.
+        wordy.splice(33..33, chunk);
+        assert!(matches!(
+            limit_of(&wordy),
+            LimitErrorKind::InsufficientMemory
+        ));
+    }
+
+    #[test]
+    fn a_broken_or_absent_answer_is_no_answer() {
+        let body = plain_png(TILE_SIDE);
+        let Reply::Bytes(mut cut) = answer("200 OK", &[PNG], &body) else {
+            unreachable!("answer gives bytes");
+        };
+        cut.truncate(cut.len() - body.len() / 2);
+        assert_eq!(ask(Reply::Bytes(cut)), Answer::NoAnswer);
+        assert_eq!(ask(Reply::Bytes(Vec::new())), Answer::NoAnswer);
+
+        let free = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = free.local_addr().expect("address").port();
+        drop(free);
+        let nobody = format!("http://127.0.0.1:{port}/tile");
+        assert_eq!(fetch(&test_client(), &nobody), Answer::NoAnswer);
+
+        let start = Instant::now();
+        assert_eq!(ask(Reply::Silence), Answer::NoAnswer);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn an_https_request_has_a_tls_provider() {
+        // A client without a provider panics here.
+        let server = Server::start(Reply::Silence);
+        let address = server.address("/tile").replacen("http", "https", 1);
+        assert_eq!(fetch(&test_client(), &address), Answer::NoAnswer);
+    }
+
+    #[test]
+    fn the_client_of_the_program_sends_nothing_over_plain_http() {
+        let server = Server::start(answer("404 Not Found", &[], b""));
+        let address = server.address("/tile");
+        assert_eq!(fetch(&client(), &address), Answer::NoAnswer);
+        assert_eq!(server.heads(), Vec::<String>::new());
+    }
+}
