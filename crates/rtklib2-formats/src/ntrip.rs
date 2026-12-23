@@ -276,8 +276,8 @@ impl core::fmt::Display for Refusal {
     }
 }
 
-/// First position of `needle` in `hay`.
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+/// First position of `needle` in `hay`; 0 for an empty `needle`.
+pub(crate) fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
     }

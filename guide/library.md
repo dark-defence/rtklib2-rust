@@ -225,11 +225,12 @@ receiver error term, the SNR mask and both satellite lists are off.
 | `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
 
 The RTK engine uses the weight, the receiver error term, the mask of the rover and both
-lists also for the single point position of the rover. It has one mask table for both receivers, with a switch for
-each. A frequency below the mask gives no residual, and the other frequencies of the
-satellite stay. With the ionosphere-free combination a masked frequency of the combination
-removes the satellite. Set the same fields of `RtkOptions` as of `SppOptions` in the next
-example, and set `snr_mask_rover` or `snr_mask_base` for the mask.
+lists also for the single point position of the rover. It has one mask table for both
+receivers, with a switch for each. A frequency below the mask gives no residual, and the
+other frequencies of the satellite stay. With the ionosphere-free combination a masked
+frequency of the combination removes the satellite. Set the same fields of `RtkOptions` as
+of `SppOptions` in the next example, and set `snr_mask_rover` or `snr_mask_base` for the
+mask.
 
 To turn the signal strength weight on, set `snr_error` above 0. The next example does
 that, sets a mask of 35 dB-Hz on the first frequency, leaves E33 out and forces E14 in:

@@ -9416,7 +9416,7 @@ Reproduce derivatives, C pairs and field census
         verify()
     # conversion replay end
 
-37. Runs of the single point solution with the weight and selection options
+37. Runs of rnx2rtkp with the weight and selection options
 
 Runs spp_snr_str1 and spp_errors_str1
   Date of the runs: 2026-12-23. Platform: as section 3. Program: reference/bin/rnx2rtkp,
@@ -9650,7 +9650,7 @@ Run rtk_multi_std
   C places of the term: varerr, src/rtkpos.c lines 440 to 443, adds the square of
   stats-errrcv * Pstd of the frequency to a code variance, and of
   stats-errrcv * Lstd * 0.2 to a phase variance, before the ionosphere-free factor. It
-  reads the record of the rover only (lines 1384 to 1390).
+  reads the record of the rover only (lines 1384 to 1391).
 
 38. Runs of rnx2rtkp with integer ambiguities
 
@@ -10032,9 +10032,10 @@ reference/bin/rnx2rtkp, the build of section 14 (SHA-256
 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The working folder is
 the repository root; <bin> is as in section 2, given as an absolute path, <out> and the
 line ends are as in section 4. All inputs are files of the sections above. The files hold
-each form in which the program writes a solution file: latitude, longitude and height in
-degrees and in degree-minute-second, ECEF, east-north-up baseline, velocity columns,
-height above the geoid, week and calendar time, GPST, UTC and JST, and three separators.
+the forms in which the program writes a solution file with a column line (the NMEA
+output of the option -n has none): latitude, longitude and height in degrees and in
+degree-minute-second, ECEF, east-north-up baseline, velocity columns, height above the
+geoid, week and calendar time, GPST, UTC and JST, and three separators.
 They are source files of expected values for a reader and a writer of solution files.
 
 Two new option files (LF, the column of = as in spp_vel.conf). The option -k sets the
