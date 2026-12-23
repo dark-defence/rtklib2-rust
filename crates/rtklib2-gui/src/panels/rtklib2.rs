@@ -18,7 +18,7 @@ use rtklib2_formats::ubx::rawx::Rawx;
 use rtklib2_formats::ubx::sfrbx::Sfrbx;
 use rtklib2_stream::session::SessionStats;
 
-use super::dashboard::{PlotSpec, line_data, time_plot};
+use super::dashboard::{LineData, Mark, PlotSpec, line_data, time_plot, x_seconds};
 use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
 use super::{place_text, system_name, value_label, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
@@ -52,6 +52,10 @@ const PLOT_ID: &str = "rtklib2_spp_difference";
 
 /// Shown in the title of the plot while no pair exists.
 const PLOT_EMPTY_TEXT: &str = "no pair yet";
+
+/// The labels of the marks of the plot: the new state of the signal strength weight.
+const WEIGHT_ON_MARK: &str = "weight on";
+const WEIGHT_OFF_MARK: &str = "weight off";
 
 /// The id of the grid.
 const GRID_ID: &str = "rtklib2_spp_grid";
@@ -407,6 +411,38 @@ fn hover_text() -> String {
     )
 }
 
+/// What the difference plot shows: the lines and the marks of the weight.
+struct DifferencePlot {
+    horizontal: LineData,
+    up: LineData,
+    marks: Vec<Mark>,
+}
+
+/// The difference plot as seen at `view_time`. The newest values of the title are
+/// only those of the run since the last change of the weight.
+fn difference_plot(history: &History, view_time: Instant) -> DifferencePlot {
+    let line = |pick: fn(&Difference) -> f64| {
+        let samples = history.differences(view_time);
+        let mut data = line_data(samples.map(|(at, d)| (*at, Some(pick(d)))), view_time);
+        let changed = history.weight_changed_at();
+        data.newest = data.newest.filter(|n| changed.is_none_or(|at| n.0 > at));
+        data
+    };
+    let marks = history
+        .weight_marks(view_time)
+        .map(|&(at, on)| Mark {
+            x: x_seconds(at, view_time),
+            text: if on { WEIGHT_ON_MARK } else { WEIGHT_OFF_MARK },
+            dashed: !on,
+        })
+        .collect();
+    DifferencePlot {
+        horizontal: line(Difference::horizontal),
+        up: line(|d| d.up),
+        marks,
+    }
+}
+
 /// Draws the view. Returns the check box that the user changed. The program does the
 /// steps; nothing here makes a request.
 pub(crate) fn show(
@@ -458,18 +494,7 @@ pub(crate) fn show(
             });
     }
     if view.plot {
-        let horizontal = line_data(
-            history
-                .differences(view_time)
-                .map(|(at, d)| (*at, Some(d.horizontal()))),
-            view_time,
-        );
-        let up = line_data(
-            history
-                .differences(view_time)
-                .map(|(at, d)| (*at, Some(d.up))),
-            view_time,
-        );
+        let plot = difference_plot(history, view_time);
         time_plot(
             ui,
             &PlotSpec {
@@ -478,11 +503,11 @@ pub(crate) fn show(
                 decimals: PVT_METRE_DECIMALS,
                 unit: UNIT,
                 empty_text: PLOT_EMPTY_TEXT,
-                marks: &[],
+                marks: &plot.marks,
             },
             &[
-                (HORIZONTAL_NAME, &horizontal, HORIZONTAL_COLOR),
-                (UP_NAME, &up, UP_COLOR),
+                (HORIZONTAL_NAME, &plot.horizontal, HORIZONTAL_COLOR),
+                (UP_NAME, &plot.up, UP_COLOR),
             ],
             now,
         );
@@ -526,6 +551,44 @@ mod tests {
             klobuchar: true,
         };
         update
+    }
+
+    // Samples at 0 and 1 s, weight off at 2 s, a sample at 3 s, weight on at 4 s, and
+    // then a sample at 5 s.
+    #[test]
+    fn the_title_takes_no_value_from_before_the_last_change() {
+        let base = Instant::now();
+        let at = |s| base + Duration::from_secs(s);
+        let difference = Difference {
+            east: 3.0,
+            north: 4.0,
+            up: 1.0,
+        };
+        let mut history = History::default();
+        history.push_difference(at(0), difference);
+        history.push_difference(at(1), difference);
+        history.mark_weight(at(2), false);
+        history.push_difference(at(3), difference);
+        history.mark_weight(at(4), true);
+        let plot = difference_plot(&history, at(4));
+        assert_eq!(plot.horizontal.newest, None);
+        assert_eq!(plot.up.newest, None);
+        assert_eq!(
+            plot.horizontal.points,
+            [[-4.0, 5.0], [-3.0, 5.0], [-1.0, 5.0]]
+        );
+        let mark = |x, text, dashed| Mark { x, text, dashed };
+        assert_eq!(
+            plot.marks,
+            [
+                mark(-2.0, "weight off", true),
+                mark(0.0, "weight on", false)
+            ]
+        );
+        history.push_difference(at(5), difference);
+        let plot = difference_plot(&history, at(5));
+        assert_eq!(plot.horizontal.newest, Some((at(5), 5.0)));
+        assert_eq!(plot.up.newest, Some((at(5), 1.0)));
     }
 
     // The state text of every state.

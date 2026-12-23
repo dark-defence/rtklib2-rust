@@ -243,7 +243,6 @@ impl History {
 
     /// The marks whose last sample before them is inside the window at `view_time`,
     /// oldest first: time and new state of the weight.
-    #[cfg_attr(not(test), allow(dead_code, reason = "no caller in this commit"))]
     pub(crate) fn weight_marks(
         &self,
         view_time: Instant,
@@ -256,7 +255,6 @@ impl History {
 
     /// The time of the newest change of the weight: a sample at or before it belongs to
     /// an earlier run.
-    #[cfg_attr(not(test), allow(dead_code, reason = "no caller in this commit"))]
     pub(crate) fn weight_changed_at(&self) -> Option<Instant> {
         self.weight_changed_at
     }

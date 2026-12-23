@@ -117,7 +117,6 @@ const MARK_DASH: f32 = 5.0;
 const MARK_DASH_GAP: f32 = MARK_DASH * (std::f32::consts::GOLDEN_RATIO - 1.0);
 
 /// A change at one time of a plot: a vertical line with a label above the plot.
-#[cfg_attr(not(test), allow(dead_code, reason = "no mark in this commit"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Mark {
     /// Seconds before the view time.
