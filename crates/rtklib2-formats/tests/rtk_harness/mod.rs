@@ -1,14 +1,15 @@
 //! The one reader of a stored RTK run.
 //!
-//! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
-//! 14) or of `RTK_OPTION_RUNS` (section 37). [`read_rtk_run`] reads its option file, its three input files, the base position
-//! and the base epoch that C gives to its RTK step with each rover epoch ([`pair_base_epochs`]).
-//! The tests that compare the RTK engine with the stored C output use this module. It also
-//! has `engine_base` and the helper `assert_baseline_residuals`; the argument
-//! `covariance_rule` of `assert_status_views` and `assert_double_differences` (false for the
-//! runs that are not sound); and the rules of the loss-of-lock and Doppler slips of the four
-//! multi-system runs in `assert_events`. A test file uses it as
-//! `mod common; mod rtk_harness;` and reaches the shared helpers as `crate::common`.
+//! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section 14)
+//! or of `RTK_OPTION_RUNS` (section 37). [`read_rtk_run`] reads its option file, its three
+//! input files, the base position and the base epoch that C gives to its RTK step with each
+//! rover epoch ([`pair_base_epochs`]). The tests that compare the RTK engine with the stored
+//! C output use this module. It also has `engine_base` and the helper
+//! `assert_baseline_residuals`; the argument `covariance_rule` of `assert_status_views` and
+//! `assert_double_differences` (false for the runs that are not sound); and the rules of the
+//! loss-of-lock and Doppler slips of the four multi-system runs in `assert_events`. A test
+//! file uses it as `mod common; mod rtk_harness;` and reaches the shared helpers as
+//! `crate::common`.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
@@ -1209,21 +1210,20 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv` (`receiver_error`),
 /// `pos1-snrmask_r` and `_b` (`snr_mask_rover`,
 /// `snr_mask_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a file does not have
-/// stands for levels of 0), `pos1-exclsats` (`excluded_satellites`,
-/// `included_satellites`), `pos1-tropopt`
-/// (`troposphere`: `saas` is `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is
-/// `EstimateGradient`), `pos1-ionoopt` (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`,
-/// `dual-freq` is `IonoFree`) and `out-outsingle` (`output_single`), `misc-timeinterp`
-/// (`interpolate_base`: `on` or `off`) and `pos2-baselen` with `pos2-basesig` (`baseline`: a
-/// `pos2-baselen` of `0` is `None`, any other text is `Some` of the length and the sigma as
-/// numbers; C reads both, and makes a row only for a length above 0). Any other text of the keys
-/// with a fixed set of words panics. The keys asserted below have the value that the default of
-/// `RtkOptions` stands for, except `pos1-soltype` (forward) and `pos2-armode` (off), which have
-/// no field (the engine runs forward and has no ambiguity resolution). `systems` is
-/// `RtkRun::systems` (`pos1-navsys`, read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3,
-/// and `pos2-dopthres` is `slip_threshold_doppler`: `None` for a value of 0 or below, because C
-/// skips the Doppler test then, else `Some` of the value. The other keys of the file are not
-/// checked here.
+/// stands for levels of 0), `pos1-exclsats` (`excluded_satellites`, `included_satellites`),
+/// `pos1-tropopt` (`troposphere`: `saas` is `Model`, `est-ztd` is `Estimate`, `est-ztdgrad`
+/// is `EstimateGradient`), `pos1-ionoopt` (`ionosphere`: `brdc` is `Off`, `est-stec` is
+/// `Estimate`, `dual-freq` is `IonoFree`) and `out-outsingle` (`output_single`),
+/// `misc-timeinterp` (`interpolate_base`: `on` or `off`) and `pos2-baselen` with
+/// `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any other text is `Some` of
+/// the length and the sigma as numbers; C reads both, and makes a row only for a length above
+/// 0). Any other text of the keys with a fixed set of words panics. The keys asserted below
+/// have the value that the default of `RtkOptions` stands for, except `pos1-soltype`
+/// (forward) and `pos2-armode` (off), which have no field (the engine runs forward and has no
+/// ambiguity resolution). `systems` is `RtkRun::systems` (`pos1-navsys`, read by
+/// `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3, and `pos2-dopthres` is
+/// `slip_threshold_doppler`: `None` for a value of 0 or below, because C skips the Doppler
+/// test then, else `Some` of the value. The other keys of the file are not checked here.
 pub fn pair_options(run: &RtkRun) -> RtkOptions {
     let conf = |key: &str| conf_value(&run.conf, key).trim();
     let number = |key: &str| -> f64 {
@@ -1259,7 +1259,8 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
         "l1+l2+l5" => 3,
         other => panic!("pos1-frequency {other:?}"),
     };
-    // the same bits as the default of `SppOptions::default` (`spp/options.rs`): degrees to radians
+    // the same bits as the default of `SppOptions::default` (`spp/options.rs`): degrees to
+    // radians
     let elevation_mask = number("pos1-elmask").to_radians();
     let count = |key: &str| -> u32 {
         conf(key)
@@ -1380,14 +1381,15 @@ pub fn run_engine(run: &RtkRun, options: RtkOptions) -> Outcome {
 
 /// Rule RT: whether `check_whole_c_text` asserts the whole C text. True only on the host of the
 /// stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build without debug
-/// assertions. The equal text comes from the optimization: from opt-level 1 LLVM joins `sin` and
-/// `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C program does.
-/// A test cannot read the opt-level, so it reads `debug_assertions`: Cargo turns them off with
-/// `--release` and on without it, and no `Cargo.toml` of this workspace changes a profile. Measured
-/// with macOS 27.0.1, stable 1.100.1, release build: every solution line of the 18 runs that no
-/// known difference reaches, 2072 lines. K10 of `rtklib2_formats::pos` (the port keeps the
-/// covariance as `f64`, C as `float`) could change a last digit of a deviation; on these runs it
-/// changes none.
+/// assertions. The equal text comes from the optimization: from opt-level 1 LLVM joins `sin`
+/// and `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C
+/// program does. A test cannot read the opt-level, so it reads `debug_assertions`: Cargo
+/// turns them off with `--release` and on without it, and no `Cargo.toml` of this workspace
+/// changes a profile. Measured with macOS 27.0.1, stable 1.100.1, release build: every
+/// solution line of the 22 runs of `RTK_RUNS` and `RTK_OPTION_RUNS` that no known difference
+/// reaches, 2552 lines. K10 of `rtklib2_formats::pos` (the port keeps the covariance as
+/// `f64`, C as `float`) could change a last digit of a deviation; on these runs it changes
+/// none.
 pub const WHOLE_C_TEXT_RULE: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
 /// A stored run that a known difference reaches: rule RT is not applied to it (the number of
@@ -1441,12 +1443,12 @@ pub fn known_difference(name: &str) -> Option<&'static KnownDifferenceRun> {
 /// Information (S-R21) on every build and target: prints the number of stored solution lines
 /// of the `.pos` file of `name` whose whole text equals the `PosWriter` text of the `Ok`
 /// solutions, in order (helper `pos_solution_lines`); the header lines (`%`) are not compared.
-/// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal (the panic names the run
-/// and both numbers) and every line is equal (the panic names the run, the first line that
-/// differs, both texts and the printed number). A run of `KNOWN_DIFFERENCE_RUNS` gets a line
-/// with the label of its known difference instead, and nothing is asserted. A debug build does
-/// not give the C text (every line in only 3 of the 20 runs, macOS ARM64), so there the number
-/// is not a rule.
+/// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal (the panic names
+/// the run and both numbers) and every line is equal (the panic names the run, the first line
+/// that differs, both texts and the printed number). A run of `KNOWN_DIFFERENCE_RUNS` gets a
+/// line with the label of its known difference instead, and nothing is asserted. A debug
+/// build does not give the C text in every run (every line in only 7 of the 24 runs of
+/// `RTK_RUNS` and `RTK_OPTION_RUNS`, macOS ARM64), so there the number is not a rule.
 pub fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let text = read_rtk_run_file(name, ".pos");
     let stored = pos_solution_text_lines(&text);

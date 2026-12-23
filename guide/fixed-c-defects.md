@@ -315,7 +315,8 @@ and stream server (9); NTRIP (5); Programs (6).
   number of frequencies and writes `slip[f]` and `half[f]`; `ddres` reads `slip[frq]`
   (line 1263) and writes `resp[frq]` and `resc[frq]` (lines 1361-1362) with no guard on
   `frq`. C has no defined result there. The options file reader of C cuts the number to
-  `NFREQ` with a message; the option `-f` of `rnx2rtkp` does not. This was read in the C
+  `NFREQ` with a message; the option `-f` of `rnx2rtkp` does not. The same reader takes
+  each level of the SNR mask with `atof` and does not check it. This was read in the C
   source, not run.
 - rtklib2 does: `Rtk::new` gives `Error::InvalidOptions` when the number of frequencies
   is not 1 to 4, the number of iterations is 0, a number is not finite, or a standard
