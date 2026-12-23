@@ -2013,7 +2013,191 @@ fn noise_of_a_position_does_not_move_a_followed_map() {
     assert_eq!((app.map.made, app.map.listings()), (made, listings));
 }
 
-// The box of a row hides its track, and "Go to" of its menu opens the view Map on it.
+/// Two clicks at `at`, soon after each other.
+fn double_click(app: &mut App, at: egui::Pos2) {
+    click(app, at);
+    click(app, at);
+    map_frame(app, Vec::new());
+}
+
+/// The view Map over the two tracks, 100 km wide.
+fn map_of_the_marks() -> App {
+    let mut app = map_from_far();
+    app.map.camera = map_window(0.0, 0.0, 100_000.0).map.camera;
+    map_frame(&mut app, Vec::new());
+    app
+}
+
+// A double click on the newest mark goes there; beside the marks it halves the width and
+// keeps the ground under the pointer.
+#[test]
+fn a_double_click_goes_to_a_mark_or_comes_closer() {
+    let mut app = map_of_the_marks();
+    let mark = receiver_on_screen(&app);
+    double_click(&mut app, mark + egui::vec2(8.0, 0.0));
+    assert_eq!(camera_of(&app).width_m, 500.0);
+    assert!(looks_at(camera_of(&app), 1e-5), "{:?}", camera_of(&app));
+
+    let mut app = map_of_the_marks();
+    let beside = receiver_on_screen(&app) + egui::vec2(40.0, 0.0);
+    let ground = map_projection(&app)
+        .ground_at(beside)
+        .expect("on the globe");
+    let ground = geodetic_to_ecef(&ground).into_array();
+    double_click(&mut app, beside);
+    assert!((camera_of(&app).width_m - 50_000.0).abs() < 1e-6);
+    let now = map_projection(&app).to_screen(ground).expect("seen");
+    assert!(now.distance(beside) < 0.5, "{now:?} {beside:?}");
+}
+
+#[test]
+fn a_double_click_beside_the_globe_or_on_the_sources_moves_nothing() {
+    let mut app = map_window(20.0, 10.0, 17_000_000.0);
+    map_frame(&mut app, Vec::new());
+    let corner = map_projection(&app).rect().left_top() + egui::vec2(30.0, 30.0);
+    let camera = camera_of(&app);
+    double_click(&mut app, corner);
+    assert_eq!(camera_of(&app), camera);
+
+    let mut app = map_window(PARIS.0, PARIS.1, 2_000.0);
+    fill_app(&mut app, SCREEN);
+    let sources = spoken(&mut app, "Map sources");
+    let camera = camera_of(&app);
+    double_click(&mut app, sources);
+    assert_eq!(camera_of(&app), camera);
+}
+
+/// One press of `key` with `modifiers`, and one more frame.
+fn key(app: &mut App, key: egui::Key, modifiers: egui::Modifiers) {
+    let event = |pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        events: vec![
+            egui::Event::ModifiersChanged(modifiers),
+            event(true),
+            event(false),
+        ],
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    map_frame(app, Vec::new());
+}
+
+#[test]
+fn each_key_of_the_map_moves_the_view() {
+    use egui::{Key, Modifiers};
+    let none = Modifiers::NONE;
+    // 500 m wide over (0, 0), after one jump.
+    let start = || {
+        let mut app = map_from_far();
+        key(&mut app, Key::F, none);
+        app
+    };
+    let mut app = start();
+    let near = camera_of(&app);
+    assert_eq!(near.width_m, 500.0);
+    assert!(looks_at(near, 1e-5), "{near:?}");
+    key(&mut app, Key::Backspace, none);
+    assert_eq!(camera_of(&app).width_m, 1_000_000.0);
+    let mut app = start();
+    key(&mut app, Key::A, none);
+    assert!(camera_of(&app).width_m < 100.0);
+    for (pressed, width) in [
+        (Key::Plus, 250.0),
+        (Key::Equals, 250.0),
+        (Key::Minus, 1000.0),
+    ] {
+        let mut app = start();
+        key(&mut app, pressed, none);
+        assert!(
+            (camera_of(&app).width_m - width).abs() < 1e-9,
+            "{pressed:?}"
+        );
+    }
+    // The way of the arrow: east and north grow.
+    for (pressed, east, north) in [
+        (Key::ArrowLeft, -1.0, 0.0),
+        (Key::ArrowRight, 1.0, 0.0),
+        (Key::ArrowUp, 0.0, 1.0),
+        (Key::ArrowDown, 0.0, -1.0),
+    ] {
+        let mut app = start();
+        press(&mut app, "Follow");
+        key(&mut app, pressed, none);
+        let after = camera_of(&app);
+        let turned = |a: f64, b: f64, way: f64| match way {
+            0.0 => (a - b).abs() < 1e-9,
+            _ => (a - b) * way > 1e-6,
+        };
+        assert!(turned(after.lon, near.lon, east), "{pressed:?} {after:?}");
+        assert!(turned(after.lat, near.lat, north), "{pressed:?} {after:?}");
+        assert!(!app.map.follows(), "{pressed:?}");
+    }
+}
+
+/// Clicks the first text field of the window, the one of the port.
+fn click_a_text_field(app: &mut App) {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let bounds = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == egui::accesskit::Role::TextInput && !node.is_disabled())
+        .and_then(|(_, node)| node.bounds())
+        .expect("a text field");
+    let at = egui::pos2(bounds.x0 as f32 + 5.0, bounds.y0 as f32 + 5.0);
+    click(app, at);
+    assert!(app.ctx.egui_wants_keyboard_input());
+}
+
+#[test]
+fn the_keys_of_the_map_rest_while_something_else_takes_them() {
+    use egui::{Key, Modifiers};
+    let still = |app: &mut App, modifiers, case: &str| {
+        let camera = camera_of(app);
+        for pressed in [Key::F, Key::A, Key::Plus, Key::ArrowLeft] {
+            key(app, pressed, modifiers);
+            assert_eq!(camera_of(app), camera, "{case} {pressed:?}");
+        }
+    };
+    let mut app = map_from_far();
+    // The field of the port is open only without a connection.
+    app.model.connected = false;
+    click_a_text_field(&mut app);
+    still(&mut app, Modifiers::NONE, "text field");
+    let mut app = map_from_far();
+    still(&mut app, Modifiers::COMMAND, "command");
+    still(&mut app, Modifiers::CTRL, "control");
+    still(&mut app, Modifiers::ALT, "alt");
+    let mut app = map_from_far();
+    let menu = format!("Choose ground map: {}", app.ground.base.name());
+    let at = spoken(&mut app, &menu);
+    click(&mut app, at);
+    let ctx = app.ctx.clone();
+    assert!(egui::Popup::is_any_open(&ctx), "the menu is open");
+    let camera = camera_of(&app);
+    key(&mut app, Key::F, Modifiers::NONE);
+    assert_eq!(camera_of(&app), camera, "menu");
+    let mut app = map_from_far();
+    app.view = View::Dashboard;
+    still(&mut app, Modifiers::NONE, "dashboard");
+}
+
 #[test]
 fn the_box_and_the_menu_of_a_row_work() {
     let mut app = window_with_two_tracks();

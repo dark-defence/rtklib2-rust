@@ -33,6 +33,12 @@ const FIRST_TARGET_DEG: (f64, f64) = (20.0, 10.0);
 /// `untested`).
 const WHEEL_DOUBLING_POINTS: f64 = 240.0;
 
+/// A double click this near to the newest mark of a track goes to that position (points).
+const MARK_REACH_POINTS: f32 = 12.0;
+
+/// An arrow key turns the globe by this part of the view.
+const TURN_PART: f32 = 1.0 / 8.0;
+
 /// The factor of the buttons for the width of the view.
 const BUTTON_FACTOR: f64 = 2.0;
 
@@ -313,6 +319,40 @@ struct Buttons {
     back: bool,
     closer: bool,
     farther: bool,
+    /// The turn of an arrow key, in parts of the view, as a drag of the globe.
+    turn: egui::Vec2,
+}
+
+/// Adds what the keys ask to `asked`. They hold while no widget takes the keyboard, no
+/// menu is open and no Ctrl, Cmd or Alt is held.
+fn keys(ui: &egui::Ui, asked: &mut Buttons) {
+    let ctx = ui.ctx();
+    if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    ui.input(|input| {
+        let held = input.modifiers;
+        if held.ctrl || held.command || held.alt {
+            return;
+        }
+        let pressed = |key| input.key_pressed(key);
+        asked.go_to_receiver |= pressed(egui::Key::F);
+        asked.show_all |= pressed(egui::Key::A);
+        asked.back |= pressed(egui::Key::Backspace);
+        asked.closer |= pressed(egui::Key::Plus) || pressed(egui::Key::Equals);
+        asked.farther |= pressed(egui::Key::Minus);
+        // The view looks further the way of the arrow: the globe moves against it.
+        for (key, turn) in [
+            (egui::Key::ArrowLeft, egui::vec2(TURN_PART, 0.0)),
+            (egui::Key::ArrowRight, egui::vec2(-TURN_PART, 0.0)),
+            (egui::Key::ArrowUp, egui::vec2(0.0, TURN_PART)),
+            (egui::Key::ArrowDown, egui::vec2(0.0, -TURN_PART)),
+        ] {
+            if pressed(key) {
+                asked.turn += turn;
+            }
+        }
+    });
 }
 
 /// What the buttons can do now.
@@ -360,6 +400,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         let back = plain(ui, offer.back, "Back", "Back (Backspace)");
         ui.separator();
         Buttons {
+            turn: egui::Vec2::ZERO,
             go_to_receiver,
             follow,
             show_all,
@@ -485,6 +526,7 @@ impl MapView {
             back: self.moves.can_go_back(),
         };
         let mut buttons = buttons(ui, &offer);
+        keys(ui, &mut buttons);
         if buttons.follow {
             self.moves.follow = !self.moves.follow;
             buttons.go_to_receiver |= self.moves.follow;
@@ -507,6 +549,15 @@ impl MapView {
         let around = followed
             .and_then(|(_, place)| seen_at(&Projection::new(camera, rect), place))
             .filter(|&pos| rect.contains(pos));
+        if buttons.turn != egui::Vec2::ZERO {
+            self.moves.follow = false;
+            camera.turn_by(buttons.turn * rect.size(), rect);
+        }
+        if response.double_clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            camera = self.double_click(camera, rect, pos, tracks.shown, around);
+        }
         if buttons.closer {
             camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
         }
@@ -516,7 +567,7 @@ impl MapView {
         wheel(ui, &response, &mut camera, around);
         // What the user does with the view holds from now on.
         self.placed |= camera != before || buttons.closer || buttons.farther;
-        if let Some((_, place)) = followed
+        if let Some((_, place)) = followed.filter(|_| self.moves.follow)
             && let Some(to) = moves::follow(camera, place, rect)
         {
             camera = to;
@@ -639,6 +690,39 @@ impl MapView {
             newest_point(painter, projection, shown, tracks, edge);
         }
         ring(painter, projection, visible, ink)
+    }
+
+    /// The camera after a double click at `pos`: to the newest mark of a track near
+    /// there, else closer, around the followed place `around` or the pointer. Beside the
+    /// globe nothing moves.
+    fn double_click(
+        &mut self,
+        mut camera: Camera,
+        rect: egui::Rect,
+        pos: egui::Pos2,
+        shown: &[Shown<'_>],
+        around: Option<egui::Pos2>,
+    ) -> Camera {
+        let projection = Projection::new(camera, rect);
+        let mark = shown
+            .iter()
+            .filter_map(|one| {
+                let ground = one.track.points().next_back()?.ground();
+                let at = seen_at(&projection, ground).filter(|&at| rect.contains(at))?;
+                let away = at.distance(pos);
+                (away <= MARK_REACH_POINTS).then_some((away, one.track.origin(), ground))
+            })
+            // Of two marks as near, the first of the list, which lies on top.
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, origin, ground)) = mark {
+            let followed = receiver_place(shown).map(|(origin, _)| origin);
+            self.moves.follow &= followed == Some(origin);
+            camera = self.jump(camera, moves::focus(camera, ground));
+        } else if projection.ground_at(pos).is_some() {
+            camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(pos), rect);
+            self.placed = true;
+        }
+        camera
     }
 
     /// Turns the globe while the pointer drags it: the ground point of the press stays
