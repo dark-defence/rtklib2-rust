@@ -10,13 +10,14 @@
 //!
 //! - [`SppRun`], [`spp_options`], [`WEIGHT_SNR_ERROR`] and [`spp_outputs_request`];
 //! - [`SppFeed`], [`SppUpdate`] and [`StoreSummary`]: the part of the I/O thread;
-//! - [`SppSwitch`] and [`SwitchStep`]: the check box of the view and what it causes;
+//! - [`SppSwitch`] and [`SwitchStep`]: the check boxes of the view and what they cause;
 //! - [`SppModel`]: what the window knows about the live solution.
 //!
 //! Receiver rule. The only frame that the SPP switch can cause is the UBX-CFG-VALSET
 //! that turns on RXM-RAWX and RXM-SFRBX on USB, in the RAM layer only. It is the request
 //! [`spp_outputs_request`]; [`crate::session::request_frame`] makes its frame.
-//! `UbxSppSession` has no output. Switching SPP off writes nothing.
+//! `UbxSppSession` has no output. Switching SPP off writes nothing, and a change of the
+//! signal strength weight causes no frame.
 //!
 //! Privacy rule. The positions that this module handles are live data: nothing here
 //! prints or logs a value, and no value goes into the status text.
@@ -271,6 +272,8 @@ pub(crate) enum SwitchStep {
     Start(SppRun),
     /// Stop the SPP session and the model.
     Stop,
+    /// The options changed: the session goes on as this run, and the model starts with it.
+    Change(SppRun),
     /// Queue [`spp_outputs_request`].
     RawOutputsOn,
 }
@@ -311,6 +314,21 @@ impl SppSwitch {
         SppRun {
             number: self.last_run,
             weighted: self.weighted,
+        }
+    }
+
+    /// The user sets the weight by signal strength to `on`. With the switch on and a
+    /// port open the running session gets the new options. No request goes to the
+    /// receiver.
+    pub(crate) fn set_weight(&mut self, on: bool, has_session: bool) -> Vec<SwitchStep> {
+        if on == self.weighted {
+            return Vec::new();
+        }
+        self.weighted = on;
+        if self.on && has_session {
+            vec![SwitchStep::Change(self.next_run())]
+        } else {
+            Vec::new()
         }
     }
 
@@ -836,19 +854,24 @@ pub(crate) mod tests {
 
     // ---- the switch and the receiver rule -------------------------------------------
 
-    /// The actions: the user sets the switch (to on or off, with or without a
-    /// session), or a session opens.
+    /// The actions: the user sets the switch or the weight (to on or off, with or without
+    /// a session), or a session opens.
     #[derive(Clone, Copy, Debug)]
     enum Action {
         Set(bool, bool),
+        Weight(bool, bool),
         Connect,
     }
 
-    const ACTIONS: [Action; 5] = [
+    const ACTIONS: [Action; 9] = [
         Action::Set(true, true),
         Action::Set(true, false),
         Action::Set(false, true),
         Action::Set(false, false),
+        Action::Weight(true, true),
+        Action::Weight(true, false),
+        Action::Weight(false, true),
+        Action::Weight(false, false),
         Action::Connect,
     ];
 
@@ -900,6 +923,18 @@ pub(crate) mod tests {
                             assert_eq!(switch.is_on(), on);
                             steps
                         }
+                        Action::Weight(on, has_session) => {
+                            let changes = on != switch.is_weighted() && was_on && has_session;
+                            let steps = switch.set_weight(on, has_session);
+                            if changes {
+                                assert!(matches!(steps[..], [SwitchStep::Change(_)]), "{steps:?}");
+                            } else {
+                                assert!(steps.is_empty(), "{action:?}");
+                            }
+                            assert_eq!(switch.is_weighted(), on);
+                            assert_eq!(switch.is_on(), was_on);
+                            steps
+                        }
                         Action::Connect => {
                             let steps = switch.on_connect();
                             assert_eq!(steps.is_empty(), !was_on, "{action:?}");
@@ -919,6 +954,11 @@ pub(crate) mod tests {
                     };
                     for (index, step) in steps.iter().enumerate() {
                         match step {
+                            SwitchStep::Change(run) => {
+                                assert!(run.number > last_run, "the runs grow");
+                                assert_eq!(run.is_weighted(), switch.is_weighted());
+                                last_run = run.number;
+                            }
                             SwitchStep::Start(run) => {
                                 assert!(run.number > last_run, "the runs grow");
                                 assert_eq!(run.is_weighted(), switch.is_weighted());
@@ -936,8 +976,29 @@ pub(crate) mod tests {
                 }
             }
         }
-        // 5 + 25 + 125 + 625 sequences, with 1, 2, 3 and 4 actions each.
-        assert_eq!(checked, 5 + 2 * 25 + 3 * 125 + 4 * 625);
+        // 9 + 81 + 729 + 6561 sequences, with 1, 2, 3 and 4 actions each.
+        assert_eq!(checked, 9 + 2 * 81 + 3 * 729 + 4 * 6561);
+    }
+
+    // The weight stays when a port opens and when the switch goes off and on.
+    #[test]
+    fn the_weight_stays_over_connections_and_the_switch() {
+        for weighted in [true, false] {
+            let mut switch = SppSwitch::new();
+            switch.set_weight(weighted, false);
+            let mut starts = switch.set(true, true);
+            starts.extend(switch.on_connect());
+            switch.set(false, true);
+            starts.extend(switch.set(true, true));
+            let runs: Vec<bool> = starts
+                .iter()
+                .filter_map(|step| match step {
+                    SwitchStep::Start(run) => Some(run.is_weighted()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(runs, [weighted; 3]);
+        }
     }
 
     // ---- the pairing ----------------------------------------------------------------

@@ -533,6 +533,10 @@ impl App {
                     self.send(Command::StopSpp);
                 }
                 SwitchStep::RawOutputsOn => self.queue_automatic(spp_outputs_request()),
+                SwitchStep::Change(run) => {
+                    self.model.start_spp(run);
+                    self.send(Command::ChangeSpp(run));
+                }
             }
         }
     }
