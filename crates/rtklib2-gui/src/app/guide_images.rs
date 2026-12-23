@@ -32,7 +32,7 @@ use super::draw_tests::collect_text;
 use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
-use crate::live_spp::{SppRun, StoreSummary};
+use crate::live_spp::{SppRun, StoreSummary, WEIGHT_AT_START};
 use crate::message::Decoded;
 use crate::session::{StreamStats, TagIssuer};
 
@@ -333,6 +333,11 @@ fn configuration() -> ConfigModel {
     .0
 }
 
+/// The run of the picture: its weight is that of a program that just started.
+fn picture_run() -> SppRun {
+    SppRun::test_with(1, WEIGHT_AT_START)
+}
+
 /// The rtklib2 solution of epoch `k`, at `at`.
 fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
     let (lat_deg, lon_deg) = receiver_place(k);
@@ -359,6 +364,7 @@ fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
         }],
         at,
     );
+    update.run = picture_run();
     update.store = StoreSummary {
         systems: vec![
             (System::Gps, 31),
@@ -381,7 +387,7 @@ fn window_for(view: View) -> App {
     app.model.begin_connect(PORT, TagIssuer::default(), &[]);
     app.model.config = configuration();
     app.model.apply(Event::Opened);
-    app.model.spp.start(SppRun::test(1));
+    app.model.spp.start(picture_run());
     let start = Instant::now()
         .checked_sub(Duration::from_secs(u64::from(EPOCHS - 1)))
         .expect("the clock is older than the history window");

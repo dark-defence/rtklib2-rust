@@ -813,7 +813,7 @@ fn draw_spp(app: &mut App) -> Drawn {
     app.ctx.enable_accesskit();
     let ctx = app.ctx.clone();
     let status = app.model.status.clone();
-    let switch = app.spp_switch.is_on();
+    let boxes = (app.spp_switch.is_on(), app.spp_switch.is_weighted());
     let mut accesskit = false;
     let mut last = None;
     for _ in 0..FRAMES {
@@ -834,7 +834,11 @@ fn draw_spp(app: &mut App) -> Drawn {
         "drawing queued a request"
     );
     assert_eq!(app.model.status, status, "drawing changed the status");
-    assert_eq!(app.spp_switch.is_on(), switch, "drawing changed the switch");
+    assert_eq!(
+        (app.spp_switch.is_on(), app.spp_switch.is_weighted()),
+        boxes,
+        "drawing changed a box"
+    );
     last
 }
 
@@ -985,7 +989,8 @@ fn the_rtklib2_view_draws_stale_values() {
         .expect("the clock is older than 4 s");
     app.model.apply(spp_fix(old));
     app.model.apply(spp_solution(old, gps_store()));
-    let view = crate::panels::rtklib2::spp_view(&app.model.spp, true, true, Instant::now());
+    let view =
+        crate::panels::rtklib2::spp_view(&app.model.spp, &app.spp_switch, true, Instant::now());
     assert!(
         view.grey,
         "premise: the values are older than the stale limit"
@@ -1012,7 +1017,7 @@ fn the_rtklib2_view_draws_the_longest_texts() {
     event.store = five_system_store();
     app.model.apply(Event::Spp(event));
     let drawn = draw_spp(&mut app);
-    assert!(drawn.has("GPS, GLONASS, Galileo, QZSS, BeiDou, elevation mask 15 deg, RAIM off"));
+    assert!(drawn.has("GPS, GLONASS, Galileo, QZSS, BeiDou, elevation mask 15 deg, RAIM off, "));
     assert!(drawn.has("ephemerides: GPS 32, GLONASS 27, Galileo 36, QZSS 10, BeiDou 50"));
     assert!(drawn.has("Klobuchar: yes"));
     assert!(drawn.has("No solution: too few satellites: 3 used"));

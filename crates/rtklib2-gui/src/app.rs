@@ -22,6 +22,7 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, LeftPanel};
+use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
@@ -707,7 +708,7 @@ impl App {
                         ui,
                         &self.model.spp,
                         &self.model.history,
-                        self.spp_switch.is_on(),
+                        &self.spp_switch,
                         self.model.connected,
                         view_time,
                         now,
@@ -721,8 +722,12 @@ impl App {
         if let Some(button) = config_button {
             self.do_config_button(button);
         }
-        if let Some(on) = spp_change {
-            let steps = self.spp_switch.set(on, self.session.is_some());
+        if let Some(change) = spp_change {
+            let has_session = self.session.is_some();
+            let steps = match change {
+                SwitchChange::Run(on) => self.spp_switch.set(on, has_session),
+                SwitchChange::Weight(on) => self.spp_switch.set_weight(on, has_session),
+            };
             self.do_spp_steps(steps);
         }
     }
