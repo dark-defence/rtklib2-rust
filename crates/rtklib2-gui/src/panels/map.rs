@@ -179,7 +179,7 @@ fn buttons(ui: &mut egui::Ui) -> Buttons {
 
 impl MapView {
     /// The rectangle of the globe in the last frame.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn rect(&self) -> Option<egui::Rect> {
         self.kept.as_ref().map(|kept| kept.rect)
     }
