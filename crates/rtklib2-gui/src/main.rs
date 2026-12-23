@@ -6,6 +6,7 @@ mod app;
 mod compare;
 mod config_model;
 mod history;
+mod layers;
 mod live_spp;
 mod message;
 mod panels;
