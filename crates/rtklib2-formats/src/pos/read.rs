@@ -1,8 +1,86 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
+use super::{COMMENT, SECS_PER_WEEK};
+use crate::Error;
+use crate::rinex::{LineEnd, Lines, is_blank, label_has, parse_number};
 use rtklib2_core::coord::{EcefPosition, EnuVector, Geodetic};
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::Time;
+use std::f64::consts::PI;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::iter::FusedIterator;
+use std::path::Path;
+
+/// Most bytes of a line that the reader keeps. Limit of this crate.
+const MAX_LINE_LENGTH: usize = 4096;
+
+/// The position columns of the column line: the first name, the second name and the form.
+/// `None`: a form that is not read.
+/// RTKLIB-EX value.
+const COLUMNS: [(&str, &str, Option<Form>); 2] = [
+    ("latitude(deg)", "longitude(deg)", Some(Form::Degrees)),
+    ("latitude(d'\")", "longitude(d'\")", None),
+];
+
+/// The time label of GPS time.
+/// RTKLIB-EX value.
+const GPS_LABEL: &[u8] = b"GPST";
+
+/// Start of the legend line, and its word for the height above the geoid.
+/// RTKLIB-EX value.
+const LEGEND_START: &[u8] = b"% (lat/lon/height=";
+const GEOID_WORD: &str = "/geodetic";
+
+/// First bytes of a GSI daily coordinate file.
+/// RTKLIB-EX value.
+const GSI_START: &[u8] = b"+SITE/INF";
+
+/// The two bytes after `$` that start an NMEA sentence.
+/// RTKLIB-EX value.
+const NMEA_TALKERS: [&[u8]; 9] = [
+    b"GP", b"GA", b"GL", b"GN", b"GB", b"GQ", b"GI", b"BD", b"QZ",
+];
+
+/// Largest GPS week of a line.
+/// RTKLIB-EX value.
+const MAX_WEEK: f64 = 3000.0;
+
+/// Largest latitude and longitude (degrees).
+const MAX_LATITUDE_DEG: f64 = 90.0;
+const MAX_LONGITUDE_DEG: f64 = 180.0;
+
+const RADIANS_PER_DEGREE: f64 = PI / 180.0;
+
+/// The words of a value that is not finite, as the C library and Rust print them.
+const NOT_FINITE_WORDS: [&[u8]; 4] = [b"nan", b"-nan", b"inf", b"-inf"];
+
+const REASON_TOO_LONG: &str = "line is longer than 4096 bytes";
+const REASON_NO_END: &str = "last line has no line end";
+const REASON_NO_COLUMN_LINE: &str =
+    "no column line; lines are read as latitude, longitude and height in degrees and GPS time";
+const REASON_DMS: &str = "degree-minute-second columns are not read";
+const REASON_SEPARATOR: &str = "only a blank separator is read";
+const REASON_SECOND_COLUMN: &str = "the column line has no second position column";
+const REASON_TIME_SYSTEM: &str = "only the time label GPST is read";
+const REASON_GEOID: &str = "heights above the geoid are not read";
+const REASON_GSI: &str = "GSI daily coordinates are not read";
+const REASON_NMEA: &str = "NMEA sentence, not a solution line";
+const REASON_STATUS: &str = "solution status line, not a solution line";
+const REASON_CALENDAR: &str = "calendar time is not read";
+const REASON_TIME: &str = "week and time of week do not parse";
+const REASON_POSITION: &str = "position does not parse";
+const REASON_ANGLE_RANGE: &str = "latitude or longitude is out of range";
+const REASON_QUALITY: &str = "quality is not a whole number from 0 to 255";
+const REASON_SATELLITES: &str = "number of satellites is not a whole number";
+const REASON_NUMBER: &str = "a field is not a number";
+const REASON_GROUP: &str = "line ends inside a group of three fields";
+
+/// The form of the position columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    Degrees,
+}
 
 /// One solution line of a `.pos` file: the values that the file holds, in the form of the
 /// file. A part that the line does not have is `None`.
@@ -79,4 +157,315 @@ pub struct PosVelocity {
     pub components: [f64; 3],
     /// Standard deviations of the components.
     pub deviations: Option<PosDeviations>,
+}
+
+/// Reader of a solution text file (`.pos`), one record per step, with constant memory.
+///
+/// Each line that the reader cannot read gives one error with its line number; the next
+/// call reads on. After [`Error::Io`] the reader ends. See the [module](super)
+/// documentation.
+#[derive(Debug)]
+pub struct PosReader<R> {
+    lines: Lines<R>,
+    buffer: Vec<u8>,
+    /// Form of the last column line, or why its lines are not read.
+    form: Option<Result<Form, &'static str>>,
+    /// A legend line says that the heights of the next columns are above the geoid.
+    above_geoid: bool,
+    /// The item that [`PosReader::new`] read ahead.
+    first: Option<Result<PosRecord, Error>>,
+    /// The line in `buffer` is still to be read.
+    replay: bool,
+    done: bool,
+}
+
+impl PosReader<BufReader<File>> {
+    /// Opens a file and reads its header, see [`PosReader::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the file cannot be opened or read.
+    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, Error> {
+        PosReader::new(BufReader::new(File::open(path)?))
+    }
+}
+
+impl<R: BufRead> PosReader<R> {
+    /// Reads the header: all lines up to the first record or the first line with an
+    /// error. That item is the first one of the iterator.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] for a failed read. A line that is not valid is no error of this
+    /// function.
+    pub fn new(reader: R) -> Result<Self, Error> {
+        let mut reader = PosReader {
+            lines: Lines::new(reader),
+            buffer: Vec::new(),
+            form: None,
+            above_geoid: false,
+            first: None,
+            replay: false,
+            done: false,
+        };
+        reader.first = match reader.read_item() {
+            Some(Err(Error::Io(error))) => return Err(Error::Io(error)),
+            item => item,
+        };
+        Ok(reader)
+    }
+
+    fn read_item(&mut self) -> Option<Result<PosRecord, Error>> {
+        while !self.done {
+            let end = if std::mem::take(&mut self.replay) {
+                LineEnd::Newline
+            } else {
+                match self.lines.read_bounded(&mut self.buffer, MAX_LINE_LENGTH) {
+                    Ok(Some(end)) => end,
+                    Ok(None) => {
+                        self.done = true;
+                        break;
+                    }
+                    Err(error) => {
+                        self.done = true;
+                        return Some(Err(Error::Io(error)));
+                    }
+                }
+            };
+            if let Some(item) = self.read_line(end) {
+                return Some(item);
+            }
+        }
+        None
+    }
+
+    /// The item of the line in `buffer`; `None` for a line that gives none.
+    fn read_line(&mut self, end: LineEnd) -> Option<Result<PosRecord, Error>> {
+        let line = self.lines.number();
+        if self.buffer.starts_with(COMMENT.as_bytes()) {
+            return self.read_comment(end).map(Err);
+        }
+        if end != LineEnd::TooLong && is_blank(&self.buffer) {
+            return None;
+        }
+        let record = |reason| Some(Err(Error::Record { line, reason }));
+        match end {
+            LineEnd::TooLong => return record(REASON_TOO_LONG),
+            LineEnd::EndOfFile => return record(REASON_NO_END),
+            LineEnd::Newline => {}
+        }
+        if self.buffer.starts_with(GSI_START) {
+            self.form = Some(Err(REASON_GSI));
+            let reason = REASON_GSI;
+            return Some(Err(Error::Header { line, reason }));
+        }
+        if let Some(rest) = self.buffer.strip_prefix(b"$") {
+            let nmea = NMEA_TALKERS.iter().any(|talker| rest.starts_with(talker));
+            return record(if nmea { REASON_NMEA } else { REASON_STATUS });
+        }
+        let form = match self.form {
+            Some(form) => form,
+            None if self.above_geoid => Err(REASON_GEOID),
+            None => {
+                self.form = Some(Ok(Form::Degrees));
+                self.replay = true;
+                let reason = REASON_NO_COLUMN_LINE;
+                return Some(Err(Error::Header { line, reason }));
+            }
+        };
+        Some(
+            form.and_then(|form| parse_record(&self.buffer, form))
+                .map_err(|reason| Error::Record { line, reason }),
+        )
+    }
+
+    /// Reads a comment line: column line or legend. The error of a header line that
+    /// cannot be read.
+    fn read_comment(&mut self, end: LineEnd) -> Option<Error> {
+        let line = self.lines.number();
+        let text = self.buffer.as_slice();
+        let column = COLUMNS.iter().find(|column| label_has(text, column.0));
+        if end != LineEnd::Newline {
+            let reason = match end {
+                LineEnd::TooLong if column.is_none() => return None,
+                LineEnd::TooLong => REASON_TOO_LONG,
+                _ => REASON_NO_END,
+            };
+            if column.is_some() {
+                self.form = Some(Err(reason));
+            }
+            return Some(Error::Header { line, reason });
+        }
+        if let Some(&(first, second, form)) = column {
+            let form = column_form(text, first, second, form, self.above_geoid);
+            self.form = Some(form);
+            self.above_geoid = false;
+            return form.err().map(|reason| Error::Header { line, reason });
+        }
+        if text.starts_with(LEGEND_START) && label_has(text, GEOID_WORD) {
+            self.above_geoid = true;
+        }
+        None
+    }
+}
+
+impl<R: BufRead> Iterator for PosReader<R> {
+    type Item = Result<PosRecord, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.first.take().or_else(|| self.read_item())
+    }
+}
+
+impl<R: BufRead> FusedIterator for PosReader<R> {}
+
+/// The form of a column line with the position names `first` and `second`.
+fn column_form(
+    text: &[u8],
+    first: &str,
+    second: &str,
+    form: Option<Form>,
+    above_geoid: bool,
+) -> Result<Form, &'static str> {
+    let form = form.ok_or(REASON_DMS)?;
+    let find =
+        |text: &[u8], name: &str| text.windows(name.len()).position(|w| w == name.as_bytes());
+    let start = find(text, first).map(|place| place + first.len());
+    let after = start
+        .and_then(|start| text.get(start..))
+        .unwrap_or_default();
+    let separator = find(after, second).and_then(|end| after.get(..end));
+    if separator
+        .ok_or(REASON_SECOND_COLUMN)?
+        .iter()
+        .any(|&b| b != b' ')
+    {
+        return Err(REASON_SEPARATOR);
+    }
+    let after_mark = text.get(COMMENT.len()..).unwrap_or_default();
+    if split_fields(after_mark).next() != Some(GPS_LABEL) {
+        return Err(REASON_TIME_SYSTEM);
+    }
+    if above_geoid {
+        return Err(REASON_GEOID);
+    }
+    Ok(form)
+}
+
+/// The fields of a line with a blank separator.
+fn split_fields(line: &[u8]) -> impl Iterator<Item = &[u8]> {
+    line.split(|&b| b == b' ').filter(|field| !field.is_empty())
+}
+
+/// A finite number that is the whole field.
+fn finite(field: &[u8]) -> Option<f64> {
+    parse_number(field).ok().flatten()
+}
+
+/// A number that is the whole field, also NaN or infinite.
+fn number(field: &[u8]) -> Result<f64, &'static str> {
+    let word = NOT_FINITE_WORDS
+        .iter()
+        .any(|word| field.eq_ignore_ascii_case(word));
+    let value = if word {
+        std::str::from_utf8(field).ok().and_then(|t| t.parse().ok())
+    } else {
+        finite(field)
+    };
+    value.ok_or(REASON_NUMBER)
+}
+
+/// A whole number from 0 to `max`.
+fn whole(field: &[u8], max: f64) -> Option<f64> {
+    finite(field).filter(|value| value.fract() == 0.0 && (0.0..=max).contains(value))
+}
+
+/// The next field as a number, when the line has one.
+fn optional<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Result<Option<f64>, &'static str> {
+    fields.next().map(number).transpose()
+}
+
+/// The next three numbers; `None` when the line ends before them.
+fn group<'a>(
+    fields: &mut impl Iterator<Item = &'a [u8]>,
+) -> Result<Option<[f64; 3]>, &'static str> {
+    let mut values = [0.0; 3];
+    for (place, value) in values.iter_mut().enumerate() {
+        match fields.next() {
+            Some(field) => *value = number(field)?,
+            None if place == 0 => return Ok(None),
+            None => return Err(REASON_GROUP),
+        }
+    }
+    Ok(Some(values))
+}
+
+/// Three deviations and their three roots, in the order of the axes of the record.
+fn deviations<'a>(
+    fields: &mut impl Iterator<Item = &'a [u8]>,
+    form: Form,
+) -> Result<Option<PosDeviations>, &'static str> {
+    let Some(axes) = group(fields)? else {
+        return Ok(None);
+    };
+    let cross = group(fields)?;
+    Ok(Some(match form {
+        // The file has north, east, up and the roots ne, eu, un.
+        Form::Degrees => PosDeviations {
+            axes: [axes[1], axes[0], axes[2]],
+            cross: cross.map(|c| [c[0], c[2], c[1]]),
+        },
+    }))
+}
+
+/// The record of a data line.
+fn parse_record(line: &[u8], form: Form) -> Result<PosRecord, &'static str> {
+    let mut fields = split_fields(line);
+    let week = fields.next().ok_or(REASON_TIME)?;
+    if week.contains(&b'/') {
+        return Err(REASON_CALENDAR);
+    }
+    let week = whole(week, MAX_WEEK).ok_or(REASON_TIME)?;
+    let tow = fields
+        .next()
+        .and_then(finite)
+        .filter(|tow| (0.0..SECS_PER_WEEK).contains(tow))
+        .ok_or(REASON_TIME)?;
+    let time = Time::from_gps_week(week as i32, tow).map_err(|_| REASON_TIME)?;
+
+    let mut axis = || fields.next().and_then(finite).ok_or(REASON_POSITION);
+    let values = [axis()?, axis()?, axis()?];
+    let position = match form {
+        Form::Degrees => PosPosition::Geodetic(geodetic(values)?),
+    };
+    let quality = fields
+        .next()
+        .map(|field| whole(field, f64::from(u8::MAX)).ok_or(REASON_QUALITY))
+        .transpose()?;
+    let satellites = fields
+        .next()
+        .map(|field| whole(field, f64::from(u32::MAX)).ok_or(REASON_SATELLITES))
+        .transpose()?;
+    Ok(PosRecord {
+        time,
+        position,
+        quality: quality.map(|q| q as u8),
+        satellites: satellites.map(|n| n as usize),
+        deviations: deviations(&mut fields, form)?,
+        age: optional(&mut fields)?,
+        ratio: optional(&mut fields)?,
+        velocity: None,
+    })
+}
+
+/// Latitude and longitude in degrees and a height as a position in radians.
+fn geodetic([latitude, longitude, height]: [f64; 3]) -> Result<Geodetic, &'static str> {
+    if latitude.abs() > MAX_LATITUDE_DEG || longitude.abs() > MAX_LONGITUDE_DEG {
+        return Err(REASON_ANGLE_RANGE);
+    }
+    Ok(Geodetic::from_raw([
+        latitude * RADIANS_PER_DEGREE,
+        longitude * RADIANS_PER_DEGREE,
+        height,
+    ]))
 }

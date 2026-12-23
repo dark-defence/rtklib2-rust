@@ -262,6 +262,7 @@ pub(crate) enum LineEnd {
 }
 
 /// Reads the lines of a file as bytes and counts them.
+#[derive(Debug)]
 pub(crate) struct Lines<R> {
     reader: R,
     number: usize,
