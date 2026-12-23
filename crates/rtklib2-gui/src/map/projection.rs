@@ -310,6 +310,76 @@ impl Projection {
         dot(&eye, &point) - 1.0
     }
 
+    /// The edge of the globe as the eye sees it: `count` places on the ellipsoid where
+    /// [`Self::horizon`] is 0.
+    pub(crate) fn edge_of_globe(&self, count: usize) -> Vec<[f64; 3]> {
+        // In the space of the unit sphere the edge is the circle where the plane
+        // `eye . q = 1` cuts the sphere.
+        let eye = unit_space(&self.eye);
+        let square = dot(&eye, &eye);
+        let radius = (1.0 - 1.0 / square).max(0.0).sqrt();
+        // A direction across the eye, and the third one of the frame.
+        let [x, y, z] = eye;
+        let across = if x.abs() < y.abs() {
+            [0.0, -z, y]
+        } else {
+            [z, 0.0, -x]
+        };
+        let across = across.map(|v| v / dot(&across, &across).sqrt());
+        let third = [
+            y * across[2] - z * across[1],
+            z * across[0] - x * across[2],
+            x * across[1] - y * across[0],
+        ]
+        .map(|v| v / square.sqrt());
+        (0..count)
+            .map(|i| {
+                let (sin, cos) = (i as f64 / count as f64 * std::f64::consts::TAU).sin_cos();
+                let q: [f64; 3] = std::array::from_fn(|k| {
+                    eye[k] / square + radius * (across[k] * cos + third[k] * sin)
+                });
+                [q[0] * RE_WGS84, q[1] * RE_WGS84, q[2] * POLAR_RADIUS_M]
+            })
+            .collect()
+    }
+
+    /// Whether a ball of `radius_m` around `middle` may show in the view: `false` when
+    /// the whole ball lies behind the horizon or beside the view.
+    pub(crate) fn shows(&self, middle: [f64; 3], radius_m: f64) -> bool {
+        // `horizon` is linear, so over the ball it grows at most by the radius times the
+        // length of its gradient.
+        let slope = [
+            self.eye[0] / (RE_WGS84 * RE_WGS84),
+            self.eye[1] / (RE_WGS84 * RE_WGS84),
+            self.eye[2] / (POLAR_RADIUS_M * POLAR_RADIUS_M),
+        ];
+        if self.horizon(middle) + radius_m * dot(&slope, &slope).sqrt() <= 0.0 {
+            return false;
+        }
+        let d = EcefVector::from_raw(std::array::from_fn(|i| middle[i] - self.target[i]));
+        let local = ecef_to_enu(&self.place, &d);
+        let depth = self.height_m - local.up();
+        let (near, far) = (depth - radius_m, depth + radius_m);
+        if near <= 0.0 {
+            return true;
+        }
+        // The range of the offset on screen over the ball, from its extremes of the
+        // offset on the ground and of the depth.
+        let range = |v: f64| {
+            let (low, high) = (v - radius_m, v + radius_m);
+            [
+                low * self.f / if low < 0.0 { near } else { far },
+                high * self.f / if high > 0.0 { near } else { far },
+            ]
+        };
+        let half = self.rect.size() / 2.0;
+        let [x, y] = [range(local.east()), range(local.north())];
+        x[0] <= f64::from(half.x)
+            && x[1] >= -f64::from(half.x)
+            && y[0] <= f64::from(half.y)
+            && y[1] >= -f64::from(half.y)
+    }
+
     /// The place on the ground under the screen point `pos`, or `None` beside the
     /// globe.
     pub(crate) fn ground_at(&self, pos: Pos2) -> Option<Geodetic> {
@@ -675,5 +745,26 @@ pub(crate) mod tests {
             view_rect(),
         );
         assert_eq!((camera.lat, camera.lon), (start.lat, start.lon));
+    }
+
+    #[test]
+    fn the_edge_of_the_globe_lies_on_the_horizon_and_on_the_ellipsoid() {
+        let projection = Projection::new(camera(50.0, 30.0, 40_000_000.0), view_rect());
+        for p in projection.edge_of_globe(36) {
+            assert!(projection.horizon(p).abs() < 1e-12);
+            let q = unit_space(&p);
+            assert!((dot(&q, &q) - 1.0).abs() < 1e-12);
+        }
+    }
+
+    // A ball that holds a seen place is not dropped; the far side of the Earth and a
+    // place far beside a near view are.
+    #[test]
+    fn a_ball_out_of_sight_is_dropped() {
+        let projection = Projection::new(camera(0.0, 0.0, 100_000.0), view_rect());
+        assert!(projection.shows(ecef(0.0, 0.0, 0.0), 1_000.0));
+        assert!(projection.shows(ecef(0.0, 0.6, 0.0), 20_000.0));
+        assert!(!projection.shows(ecef(0.0, 3.0, 0.0), 1_000.0));
+        assert!(!projection.shows(ecef(0.0, 180.0, 0.0), 1_000_000.0));
     }
 }
