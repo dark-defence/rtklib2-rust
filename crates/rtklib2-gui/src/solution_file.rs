@@ -162,7 +162,7 @@ impl Places {
     }
 
     /// The times of the points, in their order.
-    fn times(&self) -> Box<dyn Iterator<Item = Time> + '_> {
+    pub(crate) fn times(&self) -> Box<dyn Iterator<Item = Time> + '_> {
         match self {
             // Every point of a file has a time.
             Places::Earth { points, .. } => Box::new(points.points().filter_map(TrackPoint::time)),

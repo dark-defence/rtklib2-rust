@@ -1,0 +1,148 @@
+//! Tests of the series of a solution file and of its thinning, on made-up lines and
+//! numbers.
+
+use super::*;
+use crate::job::Progress;
+use crate::solution_file::{Limits, read};
+
+fn series(text: &str) -> Series {
+    let all = Limits::of_program(0);
+    let file = read("x".to_owned(), text.as_bytes(), all, &Progress::default());
+    Series::of(&file.expect("a solution file").places).expect("points")
+}
+
+// Week 100 starts on a Sunday, and 90,000 s are one day and 3,600 s. On the equator at
+// longitude 0 north is z, east is y and up is x. The mean of the two points lies 5 m north
+// of the equator, so up is not 0 but some micrometres.
+#[test]
+fn times_count_from_the_midnight_before_the_first_point() {
+    let made = series(
+        "%  GPST x-ecef(m) y-ecef(m) z-ecef(m) Q\n\
+         100 90000 6400000 0 0 1\n100 90001 6400000 2 10 1\n",
+    );
+    assert_eq!(made.midnight.to_gps_week(), (100, 86_400.0));
+    assert_eq!(made.times, [3_600.0, 3_601.0]);
+    for (got, expected) in [
+        (&made.east, [-1.0, 1.0]),
+        (&made.north, [-5.0, 5.0]),
+        (&made.up, [0.0, 0.0]),
+    ] {
+        for (got, expected) in got.iter().zip(expected) {
+            assert!((got - expected).abs() < 1e-5, "{made:?}");
+        }
+    }
+    let from_base = series(
+        "%  GPST e-baseline(m) n-baseline(m) u-baseline(m) Q\n\
+         100 1 1 2 3 1\n100 2 3 6 9 1\n",
+    );
+    assert_eq!(from_base.east, [-1.0, 1.0]);
+    assert_eq!(from_base.north, [-2.0, 2.0]);
+    assert_eq!(from_base.up, [-3.0, 3.0]);
+}
+
+// Steps of 1 s, then one of 10 s: longer than 5.5 times the step before.
+#[test]
+fn a_long_step_in_time_is_a_gap_of_the_series() {
+    let header = "%  GPST latitude(deg) longitude(deg) height(m) Q\n";
+    let lines: String = [0, 1, 2, 12, 13]
+        .iter()
+        .map(|second| format!("100 {second} 35 139 70 1\n"))
+        .collect();
+    assert_eq!(series(&format!("{header}{lines}")).gaps, [3]);
+}
+
+fn pairs(pieces: &[Vec<PlotPoint>]) -> Vec<Vec<(f64, f64)>> {
+    let piece = |p: &Vec<PlotPoint>| p.iter().map(|p| (p.x, p.y)).collect();
+    pieces.iter().map(piece).collect()
+}
+
+/// Ten points at the times 0 to 9 with their time as value.
+fn ten() -> Vec<f64> {
+    (0..10).map(f64::from).collect()
+}
+
+#[test]
+fn a_column_keeps_its_first_smallest_largest_and_last_point() {
+    let times = ten();
+    let values = [5.0, 9.0, 5.5, 1.0, 6.0, 5.0, 5.0, 5.0, 5.0, 4.0];
+    let got = columns(&times, &values, [0.0, 10.0], 2, &[]);
+    assert_eq!(
+        pairs(&got),
+        [vec![
+            (0.0, 5.0),
+            (1.0, 9.0),
+            (3.0, 1.0),
+            (4.0, 6.0),
+            (5.0, 5.0),
+            (9.0, 4.0),
+        ]]
+    );
+}
+
+// A day of 10 points a second, one of them 100 m off.
+#[test]
+fn a_large_series_keeps_few_points_and_every_peak() {
+    let times: Vec<f64> = (0..864_000).map(|i| f64::from(i) / 10.0).collect();
+    let mut values: Vec<f64> = (0..864_000).map(|i| f64::from(i % 7) / 100.0).collect();
+    values[432_123] = 100.0;
+    let got = columns(&times, &values, [0.0, 86_400.0], 1_000, &[]);
+    assert_eq!(got.len(), 1);
+    let piece = &got[0];
+    assert!(piece.len() <= 4_000, "{}", piece.len());
+    // Columns of 86.4 s; a point on an edge of a column may count for either side.
+    for column in 0..1_000 {
+        let low = f64::from(column) * 86.4 + 0.05;
+        let inside = piece.iter().filter(|p| p.x > low && p.x < low + 86.3);
+        assert!((1..=4).contains(&inside.count()), "{column}");
+    }
+    assert!(piece.iter().any(|point| point.y == 100.0));
+    assert_eq!(piece.first().map(|p| p.x), Some(0.0));
+    assert_eq!(piece.last().map(|p| p.x), Some(times[863_999]));
+}
+
+#[test]
+fn a_gap_and_a_missing_value_end_a_piece() {
+    let times = ten();
+    let mut values = ten();
+    values[7] = f64::NAN;
+    let got = columns(&times, &values, [0.0, 9.0], 100, &[3]);
+    let x: Vec<Vec<f64>> = got
+        .iter()
+        .map(|piece| piece.iter().map(|p| p.x).collect())
+        .collect();
+    assert_eq!(
+        x,
+        [
+            vec![0.0, 1.0, 2.0],
+            vec![3.0, 4.0, 5.0, 6.0],
+            vec![8.0, 9.0]
+        ]
+    );
+    // A gap and a missing value at one point.
+    assert_eq!(columns(&times, &values, [6.0, 9.0], 100, &[7]).len(), 2);
+}
+
+#[test]
+fn a_range_keeps_one_point_on_each_side_of_it() {
+    let times = ten();
+    let x = |range| -> Vec<f64> {
+        let got = columns(&times, &times, range, 100, &[]);
+        got.iter().flatten().map(|p| p.x).collect()
+    };
+    assert_eq!(x([3.0, 5.0]), [2.0, 3.0, 4.0, 5.0, 6.0]);
+    // Between two points: the line crosses the view.
+    assert_eq!(x([4.25, 4.75]), [4.0, 5.0]);
+    assert_eq!(x([4.0, 4.0]), [3.0, 4.0, 5.0]);
+    assert_eq!(x([-5.0, -1.0]), [0.0; 0]);
+    assert_eq!(x([10.0, 20.0]), [0.0; 0]);
+    // The columns outside the range are their own: the points there stay.
+    let got = columns(&times, &times, [1.0, 8.0], 1, &[]);
+    let kept: Vec<f64> = got.iter().flatten().map(|p| p.x).collect();
+    assert_eq!(kept, [0.0, 1.0, 8.0, 9.0]);
+    assert_eq!(
+        pairs(&columns(&[5.0], &[2.0], [0.0, 9.0], 100, &[])),
+        [vec![(5.0, 2.0)]]
+    );
+    assert!(columns(&[5.0], &[2.0], [6.0, 9.0], 100, &[]).is_empty());
+    assert!(columns(&[], &[], [0.0, 9.0], 100, &[]).is_empty());
+}

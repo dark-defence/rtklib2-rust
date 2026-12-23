@@ -17,6 +17,11 @@ mod map;
 mod message;
 mod panels;
 mod recorder;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no view draws a plot of a file")
+)]
+mod series;
 mod session;
 #[cfg_attr(not(test), expect(dead_code, reason = "no view opens a solution file"))]
 mod solution_file;
