@@ -406,6 +406,9 @@ pub(crate) enum Command {
     StartSpp(SppRun),
     /// Drop the live SPP session.
     StopSpp,
+    /// The live SPP session goes on as this run, with its options; it keeps its
+    /// navigation data. Without a session, or with a stopped one, a new session starts.
+    ChangeSpp(SppRun),
     /// End the connection.
     Disconnect,
 }
@@ -515,6 +518,15 @@ impl SessionCore {
     /// Starts the live SPP session of `run` with an empty store; a running one is dropped.
     pub(crate) fn start_spp(&mut self, run: SppRun) {
         self.spp = Some(SppFeed::new(run));
+    }
+
+    /// The live SPP session goes on as `run` and keeps its navigation data. Without a
+    /// session, or with a stopped one, a new session starts.
+    pub(crate) fn change_spp(&mut self, run: SppRun) {
+        match self.spp.as_mut() {
+            Some(feed) if !feed.is_stopped() => feed.change(run),
+            _ => self.start_spp(run),
+        }
     }
 
     /// Drops the live SPP session.
@@ -990,6 +1002,10 @@ impl<L: ByteLink> Session<L> {
             Command::StopSpp => {
                 self.sink.pending_spp = None;
                 self.core.stop_spp();
+            }
+            Command::ChangeSpp(run) => {
+                self.sink.pending_spp = None;
+                self.core.change_spp(run);
             }
             Command::Disconnect => return Flow::Stop("Disconnected".to_owned()),
         }

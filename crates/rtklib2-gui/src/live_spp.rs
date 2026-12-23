@@ -194,6 +194,8 @@ pub(crate) struct SppFeed {
     events: Vec<SessionEvent>,
     /// The counters of the last update that was taken.
     last_stats: SessionStats,
+    #[cfg(test)]
+    stopped_by_test: bool,
 }
 
 impl SppFeed {
@@ -204,7 +206,39 @@ impl SppFeed {
             session: UbxSppSession::new(spp_options(run.is_weighted())),
             events: Vec::new(),
             last_stats: SessionStats::default(),
+            #[cfg(test)]
+            stopped_by_test: false,
         }
+    }
+
+    /// Goes on as `run`: the next epochs use its options. The navigation data stays;
+    /// events that were not taken go.
+    pub(crate) fn change(&mut self, run: SppRun) {
+        self.run = run;
+        self.events.clear();
+        self.session.set_options(spp_options(run.is_weighted()));
+    }
+
+    /// True when the calculation of the session has stopped.
+    pub(crate) fn is_stopped(&self) -> bool {
+        #[cfg(test)]
+        if self.stopped_by_test {
+            return true;
+        }
+        self.session.stopped().is_some()
+    }
+
+    /// The session, for tests.
+    #[cfg(test)]
+    pub(crate) fn session(&self) -> &UbxSppSession {
+        &self.session
+    }
+
+    /// Makes [`SppFeed::is_stopped`] true, for tests. The stop of the session itself is
+    /// checked by the tests of `rtklib2-stream`.
+    #[cfg(test)]
+    pub(crate) fn stop_for_test(&mut self) {
+        self.stopped_by_test = true;
     }
 
     /// Gives one frame to the session. The session does no input or output.
