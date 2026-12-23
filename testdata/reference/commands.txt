@@ -9532,3 +9532,29 @@ Run rtk_multi_snr
   C places of the weight: varerr, src/rtkpos.c lines 435 to 446, adds the signal strength
   term of the rover and of the base record to the variance, after the elevation,
   baseline and clock terms.
+
+Run rtk_multi_mask_rover
+  Date of the run: 2026-12-23. Platform, program and the other rules: as for
+  rtk_multi_snr. The mask is on for the rover (pos1-snrmask_r) with levels on L1 and L2;
+  the nine levels of each are those of the elevations 5, 15, to 85 degrees.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  pos1-snrmask_r set to on and these two lines added after the line pos1-snrmask_b:
+    pos1-snrmask_L1    =30,34,38,41,43,44,45,46,47
+    pos1-snrmask_L2    =28,30,32,34,36,38,40,42,44
+
+  testdata/reference/rtk_multi_mask_rover.conf: 2076 bytes, SHA-256
+  4977f2e693bfd8cc4799a99447c24831008047233b012c47692734e7cb6a5ed5.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_mask_rover.conf -o <out>/rtk_multi_mask_rover.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_mask_rover.pos, 16730 bytes, SHA-256
+              170db16b330c68a9be1e3495de8f605723b78256ac1f2a859ae2976848fa9031.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the mask: zdres_sat, src/rtkpos.c lines 961 to 1005, calls testsnr
+  (src/rtkcmn.c lines 567 to 582) with the switch of the receiver; a masked slot loses
+  its phase and code. The levels are read by src/options.c lines 445 to 453.
