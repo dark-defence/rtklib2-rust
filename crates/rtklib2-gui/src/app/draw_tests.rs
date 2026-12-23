@@ -1841,3 +1841,49 @@ fn the_map_shows_the_new_run_only() {
         );
     }
 }
+
+// Two tracks in London lie on the name of the city when the whole Earth is shown. The
+// ring and its names stay, and the city gives way.
+#[test]
+fn a_city_under_the_ring_of_the_tracks_is_not_drawn() {
+    let view = || {
+        let mut app = map_window(20.0, 10.0, 17_000_000.0);
+        app.map.stay();
+        app
+    };
+    let mut app = view();
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(drawn.has("London\n"), "{}", drawn.text);
+
+    let mut app = view();
+    let place = Geodetic::from_raw([51.5f64.to_radians(), -0.1f64.to_radians(), 0.0]);
+    let ecef = geodetic_to_ecef(&place).into_array();
+    for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+        let point = TrackPoint::new(None, ecef, SolutionKind::Single);
+        app.model.tracks.push(origin, point, Instant::now());
+    }
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(drawn.has(RING_NAMES), "{}", drawn.text);
+    assert!(drawn.has("Cairo\n"), "{}", drawn.text);
+    assert!(!drawn.has("London\n"), "{}", drawn.text);
+    let shapes = map_shapes(&mut app);
+    let map = app.map.rect().expect("drawn");
+    let texts: Vec<(&str, egui::Rect)> = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) => Some((text.galley.text(), text.visual_bounding_rect())),
+            _ => None,
+        })
+        .filter(|(_, at)| map.intersects(*at))
+        .collect();
+    let names = texts
+        .iter()
+        .find(|(text, _)| *text == RING_NAMES)
+        .expect("the names of the ring")
+        .1;
+    for (text, at) in texts.iter().filter(|(text, _)| *text != RING_NAMES) {
+        assert!(!at.intersects(names), "{text}: {at:?} {names:?}");
+    }
+}

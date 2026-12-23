@@ -310,9 +310,9 @@ impl MapView {
         let projection = Projection::new(camera, rect);
         let dark = ui.visuals().dark_mode;
         painter.extend(self.globe(camera, &projection, dark));
-        self.draw_tracks(&painter, camera, &projection, tracks);
+        let ring = self.draw_tracks(&painter, camera, &projection, tracks);
         let text = ui.visuals().text_color();
-        cities(&painter, &projection, text);
+        cities(&painter, &projection, ring, text);
         scale_bar(&painter, &projection, text);
         texts(&painter, &projection, text);
         pointer_place(&painter, &response, &projection, text);
@@ -340,14 +340,14 @@ impl MapView {
     }
 
     /// Draws the shown tracks: the last one of the list first, then the newest points
-    /// and the ring of tracks that are far.
+    /// and the ring of tracks that are far. Returns the box of the ring, when drawn.
     fn draw_tracks(
         &mut self,
         painter: &egui::Painter,
         camera: Camera,
         projection: &Projection,
         tracks: Tracks<'_>,
-    ) {
+    ) -> Option<egui::Rect> {
         let visible = tracks.shown;
         for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
             if visible.iter().all(|s| s.track.origin() != origin) {
@@ -370,7 +370,7 @@ impl MapView {
         for shown in visible.iter().rev() {
             newest_point(painter, projection, shown, tracks, edge);
         }
-        ring(painter, projection, visible);
+        ring(painter, projection, visible)
     }
 
     /// Turns the globe while the pointer drags it: the ground point of the press stays
@@ -534,35 +534,37 @@ fn camera_on(camera: Camera, shown: &[Shown<'_>], size: egui::Vec2) -> Option<Ca
 }
 
 /// The ring around tracks that are small on the screen, with their names beside it.
-fn ring(painter: &egui::Painter, projection: &Projection, shown: &[Shown<'_>]) {
-    let Some(ball) = ball_around(shown) else {
-        return;
-    };
+/// Returns the box of the ring and the names, when they are drawn.
+fn ring(
+    painter: &egui::Painter,
+    projection: &Projection,
+    shown: &[Shown<'_>],
+) -> Option<egui::Rect> {
+    let ball = ball_around(shown)?;
     if 2.0 * ball.radius_m / projection.metres_per_point() >= RING_BELOW_POINTS {
-        return;
+        return None;
     }
     let middle = geodetic_to_ecef(&on_ground(ball.middle)).into_array();
     if projection.horizon(middle) <= 0.0 {
-        return;
+        return None;
     }
     let rect = projection.rect();
-    let Some(pos) = projection
+    let pos = projection
         .to_screen(middle)
-        .filter(|&pos| rect.contains(pos))
-    else {
-        return;
-    };
+        .filter(|&pos| rect.contains(pos))?;
     let colour = painter.ctx().global_style().visuals.text_color();
     painter.circle_stroke(pos, RING_RADIUS, egui::Stroke::new(LINE_WIDTH, colour));
     let names: Vec<&str> = shown.iter().map(|s| s.name).collect();
     let beside = pos + egui::vec2(RING_RADIUS + CITY_TEXT_GAP, 0.0);
-    label(
+    let names = label(
         painter,
         beside,
         egui::Align2::LEFT_CENTER,
         names.join("\n"),
         colour,
     );
+    let around = egui::Rect::from_center_size(pos, egui::Vec2::splat(2.0 * RING_RADIUS));
+    Some(around.union(names))
 }
 
 /// How much of the world map shows at this width of the view, from 0 to 1.
@@ -1013,8 +1015,14 @@ fn city_rank(width_m: f64) -> Option<u8> {
 
 /// The city names: the lowest rank first, then in the order of the file. A name is drawn
 /// whole or not at all: the box of its dot and name lies inside the view, the right
-/// middle of the box lies on the globe, and the box touches no box drawn before.
-fn cities(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
+/// middle of the box lies on the globe, and the box touches no box drawn before. The box
+/// of the ring of the tracks counts as drawn before.
+fn cities(
+    painter: &egui::Painter,
+    projection: &Projection,
+    ring: Option<egui::Rect>,
+    colour: egui::Color32,
+) {
     let alpha = world_alpha(projection.width_m());
     let (Some(rank_max), Ok(world)) = (city_rank(projection.width_m()), world::built_in()) else {
         return;
@@ -1024,7 +1032,7 @@ fn cities(painter: &egui::Painter, projection: &Projection, colour: egui::Color3
     }
     let colour = colour.gamma_multiply(alpha);
     let rect = projection.rect();
-    let mut boxes: Vec<egui::Rect> = Vec::new();
+    let mut boxes: Vec<egui::Rect> = ring.into_iter().collect();
     for rank in 0..=rank_max {
         for city in world.cities.iter().filter(|city| city.rank == rank) {
             if projection.horizon(city.place) <= 0.0 {
