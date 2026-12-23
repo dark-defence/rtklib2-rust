@@ -12,8 +12,9 @@ use eframe::egui;
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT, KeyId, Layer};
 use rtklib2_formats::ubx::mon::MonVer;
 
+use crate::compare::Reference;
 use crate::config_model::ConfigModel;
-use crate::history::{History, Reference};
+use crate::history::History;
 use crate::live_spp::{NewPair, SppModel, SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
 use crate::panels::config::{self, ConfigButton};
