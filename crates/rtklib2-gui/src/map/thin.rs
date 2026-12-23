@@ -9,9 +9,9 @@ use std::collections::HashSet;
 use eframe::egui::{Pos2, Rect};
 use rtklib2_core::time::Time;
 
-use crate::map::projection::Projection;
+use crate::map::projection::{Camera, Projection};
 use crate::map::world::Ball;
-use crate::track::{Block, Track, TrackPoint};
+use crate::track::{BLOCK_POINTS, Block, Track, TrackPoint};
 
 /// The side of a cell (points, start value, `untested`).
 pub(crate) const CELL_PT: f32 = 2.0;
@@ -74,6 +74,85 @@ struct Cell {
     y: u32,
 }
 
+/// What a kept drawing was made for.
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
+    /// The number of the track.
+    id: u64,
+    camera: Camera,
+    rect: Rect,
+    /// The old points that had left the track.
+    dropped: u64,
+    limits: Limits,
+}
+
+/// The drawing of one track, kept from frame to frame.
+pub(crate) struct Kept {
+    key: Key,
+    revision: u64,
+    len: usize,
+    drawing: Drawing,
+    thinned: Thinned,
+}
+
+impl Kept {
+    /// What the map draws of `track` in the view of `camera`. While the track, the view
+    /// and the limits stay, only the points that are new since the last call are put on
+    /// the screen. `slot` keeps the work between the calls.
+    pub(crate) fn update<'a>(
+        slot: &'a mut Option<Kept>,
+        camera: Camera,
+        projection: &Projection,
+        track: &Track,
+        limits: Limits,
+    ) -> &'a Thinned {
+        let key = Key {
+            id: track.id(),
+            camera,
+            rect: projection.rect(),
+            dropped: track.dropped(),
+            limits,
+        };
+        let same = slot.take().filter(|kept| kept.key == key);
+        let kept = match same {
+            Some(mut kept) => {
+                #[cfg(test)]
+                {
+                    kept.drawing.projected = 0;
+                }
+                if kept.revision != track.revision() {
+                    kept.drawing.add_from(projection, track, kept.len);
+                    kept.thinned = kept.drawing.thinned();
+                }
+                kept
+            }
+            None => {
+                let drawing = Drawing::new(projection, track, limits);
+                let thinned = drawing.thinned();
+                Kept {
+                    key,
+                    revision: 0,
+                    len: 0,
+                    drawing,
+                    thinned,
+                }
+            }
+        };
+        let kept = slot.insert(Kept {
+            revision: track.revision(),
+            len: track.len(),
+            ..kept
+        });
+        &kept.thinned
+    }
+
+    /// The points that the last call put on the screen.
+    #[cfg(test)]
+    pub(crate) fn projected(&self) -> usize {
+        self.drawing.projected
+    }
+}
+
 /// The marks of one track in one view, with what is needed to add points to them.
 pub(crate) struct Drawing {
     rect: Rect,
@@ -91,6 +170,9 @@ pub(crate) struct Drawing {
     /// The time of the point before, and the last time step.
     time: Option<Time>,
     step: Option<f64>,
+    /// The points that were put on the screen.
+    #[cfg(test)]
+    projected: usize,
 }
 
 impl Drawing {
@@ -111,6 +193,8 @@ impl Drawing {
             last: None,
             time: None,
             step: None,
+            #[cfg(test)]
+            projected: 0,
         };
         for block in track.blocks() {
             drawing.add_block(projection, block);
@@ -199,6 +283,10 @@ impl Drawing {
     /// The cell of the ground point `p`, which gets a mark when it has none. `None` when
     /// the point is not in the view.
     fn mark(&mut self, projection: &Projection, p: [f64; 3]) -> Option<u32> {
+        #[cfg(test)]
+        {
+            self.projected += 1;
+        }
         if projection.horizon(p) <= 0.0 {
             return None;
         }
@@ -224,6 +312,18 @@ impl Drawing {
             self.too_many_pairs = true;
             self.pairs = Vec::new();
             self.paired = HashSet::new();
+        }
+    }
+
+    /// Adds the points after the first `len` ones of `track`. Every block but the newest
+    /// is full, so the first new point is found at once.
+    fn add_from(&mut self, projection: &Projection, track: &Track, len: usize) {
+        let mut skip = len % BLOCK_POINTS;
+        for block in track.blocks().skip(len / BLOCK_POINTS) {
+            for point in &block.points()[skip..] {
+                self.add(projection, point);
+            }
+            skip = 0;
         }
     }
 
