@@ -91,6 +91,9 @@ times and the solution types.
 change of the box **Weight by signal strength**. A track keeps
 the newest 1,000,000 points, almost 28 hours at 10 points a second.
 
+The box of a row shows or hides the track on the map. The menu of a row goes to the track,
+changes its colour and mark, and moves it up or down. The first track lies on top.
+
 ## Views
 
 The views are **Map**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
@@ -114,6 +117,14 @@ The map is part of the program and needs no internet. It shows land, lakes, rive
 large cities, and no country borders. Below a width of about 100 km a grid in metres takes
 its place. The scale bar is true in the middle of the view. The map is made from Natural
 Earth, which is in the public domain.
+
+The tracks of the left panel lie on the map. When the view opens for the first time with a
+track, it goes there. **Go to tracks** goes there again. Points that fall together on the
+screen share one mark, and a single far point always keeps its own. A track with very many
+points in view is drawn as squares without a line. The newest point of a live track is
+larger, and it turns grey when no new point comes. All points are drawn on the ellipsoid,
+without their height. Distances in the left panel use the full position. Move the pointer
+over the globe to read its latitude and longitude.
 
 ## The live single point solution
 
