@@ -10204,3 +10204,148 @@ Run spp_live_weight_str1
               run gave equal bytes. The *_events.pos file is not stored.
 
   The weight is the term of section 37.
+
+42. Runs of rnx2rtkp with the post-processing features
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
+Date of the runs: 2026-12-23. Platform: as section 3. The program is the one of section 14
+(SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6, 918984 bytes). Each
+stored file of this section in testdata/reference has a name that starts with post_.
+
+(a) New input files
+
+  testdata/antenna/igs14_cut.atx (cut) from data/ant/igs14.atx of the C repository at the
+      reference commit: the receiver and satellite antenna file igs14.atx of the International
+      GNSS Service (IGS). Header lines 1, 2 and 427, then 7 antenna blocks: receivers
+      ASH701945C_M NONE and SCIT, CNTAT340 NONE (the only one here with G05), LEIAR25.R3 NONE,
+      TRM29659.00 SCIS and NONE, and one block of satellite G01 (G032, 1992-079A). The rows with
+      an azimuth stay only in ASH701945C_M NONE; they are left out in the other blocks. No
+      number is changed.
+  testdata/antenna/ngs_abs_cut.pcv (cut) from data/ant/ngs_abs.pcv of the C repository: antenna
+      values of the National Geodetic Survey of the USA. The 12 header lines and the entries of
+      ASH701945C_M and TRM29659.00 with each radome (7 lines each).
+  testdata/station/igs20P2131_cut.snx (cut) from data/pos/igs20P2131_wocov.snx of the C
+      repository: the weekly station solution of the IGS made by IGN. First and last line and
+      the lines of four stations in the blocks SOLUTION/APRIORI and SOLUTION/ESTIMATE.
+  testdata/station/stations.pos (made for these runs): five lines in the form of a station
+      position file of RTKLIB. The positions are round numbers or those of section 14.
+  testdata/rinex/STR200AUS_60s_gps.rnx (changed copy) from STR2_OBS of section 14: the GPS lines
+      of 11 epochs, one a minute from 00:00 to 00:10, with the count of satellites changed. The
+      epoch times are whole seconds, so a rover epoch at 30 s is as far from the base epoch
+      before it as from the one after it. (The times of 30400920_60s.05o are not.)
+  testdata/options/f9p_ppk.conf: data/config/f9p_ppk.conf of the C repository, no byte changed.
+      The program rtkpost wrote it (2023-07-29).
+  testdata/options/unusual.conf (made for these runs): lines that a person may write by hand.
+
+The C repository is under the BSD 2-Clause license and has no other terms for these files. IGS
+products: "openly available for use without restriction", with citation of the IGS and the
+provider (terms of use of 2020-08-05). The cut files come from this script; stations.pos and
+unusual.conf are made by hand:
+
+  # usage: python3 -I cut.py <C repository> <output folder> <base station file>
+  import sys,re
+  ref,out=sys.argv[1:3]
+  def read(p): return open(f'{ref}/{p}','rb').read().split(b'\n')[:-1]
+  def write(p,L): open(f'{out}/{p}','wb').write(b'\n'.join(L)+b'\n')
+  A=read('data/ant/igs14.atx')
+  # first and last line (from 1) of each block; the lines with an azimuth stay only in the first
+  B=[(1,2,1),(427,427,1),(30381,30703,1),(31355,31371,1),(428,445,1),(36004,36396,0),(57715,58037,0),(93462,93784,0),(92975,93297,0)]
+  azimuth=re.compile(rb' *[0-9]+\.[0-9] ')
+  L=[]
+  for a,b,whole in B: L+=[l for l in A[a-1:b] if whole or not(azimuth.match(l[:9]) and l[60:80].strip() not in (b'DAZI',b'ZEN1 / ZEN2 / DZEN'))]
+  write('igs14_cut.atx',L)
+  N=read('data/ant/ngs_abs.pcv')
+  i=[k for k,l in enumerate(N) if l.startswith((b'ASH701945C_M ',b'TRM29659.00 '))]
+  write('ngs_abs_cut.pcv',N[:12]+[l for k in i for l in N[k:k+7]])
+  X=read('data/pos/igs20P2131_wocov.snx')
+  keep=[]; block=b''
+  for l in X:
+      if l[:1]==b'+': block=l[1:].rstrip()
+      if l[:1]==b'%' or block in (b'SOLUTION/APRIORI',b'SOLUTION/ESTIMATE') and (l[:1] in b'+-*' or l[14:18] in (b'STR1',b'STR2',b'STK2',b'SYDN')): keep.append(l)
+      if l[:1]==b'-': block=b''
+  write('igs20P2131_cut.snx',keep)
+  # GPS lines of the first ten minutes of the base station file, one epoch per minute
+  R=open(sys.argv[3],'rb').read().split(b'\n')[:-1]; h=next(i for i,l in enumerate(R) if l[60:73]==b'END OF HEADER')+1
+  L=R[:h]; i=h
+  while i<len(R):
+      l=R[i]; n=int(l[32:35]); sats=[x for x in R[i+1:i+1+n] if x[:1]==b'G']; i+=1+n
+      if int(l[13:15])==0 and int(l[16:18])<=10 and float(l[19:29])==0.0: L+=[l[:32]+b'%3d'%len(sats)+l[35:]]+sats
+  write('STR200AUS_60s_gps.rnx',L)
+
+(b) Option files
+
+Each option file post_<run>.conf is a copy of an option file of section 13, 14 or 38. A key that
+the file has keeps its line and gets the new value; another key is added at the end, in the
+order of this table:
+
+  back_float       rtk_gps_nodyn.conf: pos1-soltype=backward
+  back_fix         rtk_gps_ar_cont.conf: pos1-soltype=backward
+  back_intp        rtk_gps_intp.conf: pos1-soltype=backward
+  fore_tie         rtk_multi_static.conf: pos1-navsys=1
+  back_tie         rtk_multi_static.conf: pos1-soltype=backward, pos1-navsys=1
+  comb_float       rtk_gps_nodyn.conf: pos1-soltype=combined
+  comb_fix         rtk_gps_ar_cont.conf: pos1-soltype=combined
+  comb_valid       rtk_multi_ar_kin.conf: pos1-soltype=combined, pos1-navsys=5
+  comb_mixed       rtk_gps_reject.conf: pos1-soltype=combined
+  comb_gap         rtk_multi_kin.conf: pos1-soltype=combined, pos1-elmask=43, pos1-navsys=1
+  comb_intp        rtk_gps_intp.conf: pos1-soltype=combined
+  comb_enu         rtk_multi_ar_glo.conf: pos1-soltype=combined, out-solformat=enu
+  keep_float       rtk_gps_nodyn.conf: pos1-soltype=combined-nophasereset
+  keep_fix         rtk_gps_ar_hold.conf: pos1-soltype=combined-nophasereset
+  keep_intp        rtk_gps_intp.conf: pos1-soltype=combined-nophasereset
+  one_fore         rtk_multi_static.conf: out-solstatic=single
+  one_back         rtk_multi_static.conf: pos1-soltype=backward, out-solstatic=single
+  one_comb         rtk_multi_static.conf: pos1-soltype=combined, out-solstatic=single
+  stat_state       rtk_multi_static.conf: pos1-ionoopt=est-stec, pos1-tropopt=est-ztdgrad,
+                   out-outstat=state, pos2-armode=continuous, pos2-gloarmode=autocal
+  stat_comb        rtk_gps_ar_cont.conf: pos1-soltype=combined, out-outstat=residual
+  stat_single      rtk_multi_static.conf: pos1-posmode=single, out-outstat=residual
+  form_rtk         rtk_multi_ar_part.conf: out-outopt=on
+  form_single      rtk_multi_static.conf: pos1-posmode=single, out-outopt=on
+  form_dgps        rtk_gps_nodyn.conf: pos1-posmode=dgps, pos1-frequency=l1, out-outopt=on
+  form_lc          rtk_gps_iflc.conf: pos1-soltype=backward, pos1-posmode=static,
+                   pos1-tropopt=est-ztd, out-outopt=on
+  form_ztd         rtk_multi_static.conf: pos1-soltype=combined-nophasereset,
+                   pos1-posmode=static-start, pos1-frequency=l1+l2+l5+l6, pos1-ionoopt=est-stec,
+                   pos1-tropopt=est-ztdgrad, pos2-armode=instantaneous, pos2-gloarmode=autocal,
+                   pos2-arthres=0, out-outopt=on
+  form_bare        rtk_gps_nodyn.conf: out-outhead=off
+  form_only_opts   rtk_gps_nodyn.conf: out-outhead=off, out-outopt=on
+  form_dec0        rtk_gps_nodyn.conf: out-timendec=0
+  form_dec12       rtk_gps_nodyn.conf: out-timendec=12, out-timeform=hms
+  form_maxstd      rtk_gps_nodyn.conf: out-maxsolstd=0.6
+  form_vel_enu     rtk_gps_nodyn.conf: ant2-pos1=-3869317, ant2-pos2=3436570, ant2-pos3=3717371,
+                   pos1-dynamics=on, out-outvel=on, out-solformat=enu
+  ant_offset       rtk_multi_static.conf: ant1-anttype=*, ant2-anttype=*,
+                   file-rcvantfile=testdata/antenna/igs14_cut.atx
+  ant_pcv          rtk_multi_ar_cont.conf: pos1-posopt2=on, ant1-anttype=*, ant2-anttype=*,
+                   file-rcvantfile=testdata/antenna/igs14_cut.atx
+  ant_star         rtk_multi_static.conf: ant1-anttype=*
+  ant_name         rtk_multi_static.conf: pos1-frequency=l1+l2+l5, pos1-posopt2=on,
+                   out-outopt=on, ant1-anttype=CNTAT340        NONE,
+                   ant2-anttype=ASH701945C_M    OLGA, ant1-antdele=0.01, ant1-antdeln=-0.02,
+                   ant1-antdelu=1.5, ant2-antdele=0.03, ant2-antdeln=0.04, ant2-antdelu=0.1,
+                   file-rcvantfile=testdata/antenna/igs14_cut.atx
+  ant_ngs          rtk_gps_static.conf: pos1-posopt2=on, ant1-anttype=TRM29659.00 SCIS,
+                   ant2-anttype=*, file-rcvantfile=testdata/antenna/ngs_abs_cut.pcv
+  base_single      rtk_gps_nodyn.conf: ant2-postype=single
+  base_file        rtk_gps_nodyn.conf: ant2-postype=posfile,
+                   file-staposfile=testdata/station/stations.pos
+  base_prefix      rtk_multi_static.conf: ant2-postype=posfile,
+                   file-staposfile=testdata/station/stations.pos
+  base_sinex       rtk_multi_static.conf: ant2-postype=posfile,
+                   file-staposfile=testdata/station/igs20P2131_cut.snx
+  base_header      rtk_multi_static.conf: ant2-postype=rinexhead
+  base_header_star rtk_multi_static.conf: ant2-postype=rinexhead, ant2-anttype=*
+  base_llh         rtk_gps_nodyn.conf: ant2-postype=llh, ant2-pos1=35.132057068,
+                   ant2-pos2=139.624306577, ant2-pos3=73.9077
+  mark_single      rtk_gps_nodyn.conf: pos1-posmode=single
+  mark_bad         rtk_gps_nodyn.conf: pos1-posmode=single, pos1-elmask=41.2
+  mark_back        rtk_gps_nodyn.conf: pos1-soltype=backward, ant2-pos1=-3869317,
+                   ant2-pos2=3436570, ant2-pos3=3717371
+  mark_comb        rtk_gps_nodyn.conf: pos1-soltype=combined, ant2-pos1=-3869317,
+                   ant2-pos2=3436570, ant2-pos3=3717371, pos1-dynamics=on, out-outvel=on
+  mark_comb_bad    rtk_gps_nodyn.conf: pos1-soltype=combined, ant2-pos1=-3869317,
+                   ant2-pos2=3436570, ant2-pos3=3717371, pos1-elmask=41.2, out-timeform=hms,
+                   out-timesys=utc
+
