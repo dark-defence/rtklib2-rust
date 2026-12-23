@@ -840,6 +840,7 @@ mod tests {
     use rtklib2_core::coord::EcefPosition;
 
     use super::*;
+    use crate::map::world::Ball;
 
     // The 1, 2 and 5 steps that are at least 60 points wide, worked out by hand.
     #[test]
@@ -919,5 +920,68 @@ mod tests {
         ] {
             assert!((world_alpha(width) - alpha).abs() < 1e-6, "{width}");
         }
+    }
+
+    /// The ECEF place on the ground at `lat`, `lon` (deg).
+    fn ground(lat: f64, lon: f64) -> [f64; 3] {
+        let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
+        geodetic_to_ecef(&place).into_array()
+    }
+
+    // From 17,000 km over 0 N 0 E the edge of the globe lies 282.55 points from the
+    // middle of this view, at 73.97 degrees of longitude. The ball of the made-up block
+    // reaches over the edge, so the cut at the horizon has to do the work.
+    #[test]
+    fn areas_and_lines_of_the_far_side_are_cut_at_the_horizon() {
+        let camera = Camera {
+            lat: 0.0,
+            lon: 0.0,
+            width_m: 17_000_000.0,
+        };
+        let size = egui::vec2(1000.0, 620.0);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let projection = Projection::new(camera, rect);
+        let right = |pos: egui::Pos2| pos.x - rect.center().x;
+        let corners = |places: [(f64, f64); 3]| {
+            let block = Block {
+                places: places.map(|(lon, lat)| ground(lat, lon)).to_vec(),
+                triangles: vec![[0, 1, 2]],
+                coast: Vec::new(),
+                ball: Ball {
+                    middle: ground(0.0, 75.0),
+                    radius_m: 2_000_000.0,
+                },
+            };
+            let mut shapes = Vec::new();
+            area(&mut shapes, &projection, &[block], egui::Color32::WHITE);
+            let [egui::Shape::Mesh(mesh)] = shapes.as_slice() else {
+                panic!("one mesh: {shapes:?}");
+            };
+            mesh.vertices
+                .iter()
+                .map(|v| right(v.pos))
+                .collect::<Vec<_>>()
+        };
+        let hidden = corners([(80.0, 0.0), (84.0, -1.0), (84.0, 1.0)]);
+        assert!(hidden.is_empty(), "{hidden:?}");
+        // Uncut, a corner at 90 degrees would lie 271.6 points right of the middle.
+        let cut = corners([(70.0, 0.0), (90.0, -1.0), (90.0, 1.0)]);
+        assert_eq!(cut.len(), 3, "{cut:?}");
+        assert!(cut.iter().all(|x| (279.0..283.0).contains(x)), "{cut:?}");
+
+        let equator = |from: u8, to: u8| {
+            let places = (from..=to).map(|lon| ground(0.0, f64::from(lon)));
+            let mut shapes = Vec::new();
+            let stroke = egui::Stroke::new(LINE_WIDTH, egui::Color32::WHITE);
+            line(&mut shapes, &projection, places, stroke);
+            shapes
+        };
+        assert!(equator(80, 90).is_empty());
+        let shapes = equator(60, 90);
+        let [egui::Shape::Path(path)] = shapes.as_slice() else {
+            panic!("one line: {shapes:?}");
+        };
+        let end = right(*path.points.last().expect("a point"));
+        assert!((end - 282.55).abs() < 0.2, "{end}");
     }
 }
