@@ -10878,3 +10878,188 @@ program the second script leaves no file. The first one leaves only rtk_gps_kin_
 it cuts the extract of this run to fewer line kinds than the stored extract of section 14 has
 (extract A, pattern A of the script), and the lines are equal to those of the stored extract.
 
+(c) Runs of one more option file
+
+Run multi_ar_dyn: testdata/reference/rtk_multi_ar_dyn.conf is rtk_multi_ar_cont.conf with two
+lines changed, pos1-posmode=kinematic and ant2-pos1=-4467075.235097 (pos1-dynamics=on is there
+already). testdata/reference/rtk_multi_ar_dyn.pos is the output of the unchanged program; no
+status file and no trace of it is stored. The truth of the run is the vector between the marks
+R1 (STR1) and R2 (STR2) of the block SOLUTION/ESTIMATE of testdata/station/igs20P2131_cut.snx:
+the expected position is R1 + base - R2. Unchanged program: 26 lines, 4 fixed, up to 40 km from
+it. Changed program: 120 lines, 118 fixed, at most 0.457 m from it (first epoch, code only) and
+at most 0.105 m in the fixed lines.
+
+(d) Files of the RTK runs
+
+Solution files (30): solution lines, lines with Q 1, with Q 2, with another Q, and lines that
+are not among the lines of the file of the unchanged program (the line of the same time).
+
+  run           lines   Q 1   Q 2  other  differ
+  gps_age          115     0    73     42      25
+  gps_ar_cont      115   111     4      0     111
+  gps_ar_gap        11    10     1      0      10
+  gps_ar_hold      115   111     4      0     111
+  gps_ar_iono      115   111     4      0     113
+  gps_ar_start     115   112     3      0      92
+  gps_baselen      115     0   115      0      99
+  gps_gf           115     0   115      0      40
+  gps_iflc         115     0   115      0       1
+  gps_intp         115     0   115      0      23
+  gps_iono         115     0   115      0      33
+  gps_kin          120     0   120      0     119
+  gps_l1           115     0   115      0      17
+  gps_mask          92     0    92      0      10
+  gps_niter        115     0   115      0      14
+  gps_nodyn        115     0   115      0      52
+  gps_outage       115     0   115      0      52
+  gps_ztd          115     0   115      0      34
+  gps_ztdgrad      115     0   115      0      51
+  multi_ar_auto    120   118     2      0       4
+  multi_ar_cont    120   118     2      0       2
+  multi_ar_dyn     120   118     2      0     119
+  multi_ar_glo     120    97    23      0       5
+  multi_ar_hold    120   118     2      0       5
+  multi_ar_inst    120    86    34      0       1
+  multi_ar_kin     120   118     2      0     118
+  multi_ar_part    120   105    15      0       4
+  multi_dop        120     0   120      0      48
+  multi_kin        120     0   120      0     116
+  multi_l3         120     0   120      0     117
+
+The solution file of gps_ar_inst is equal to the one of the unchanged program and is not stored.
+No status file is stored.
+
+Extracts of the traces (13): lines and bytes. The line kinds are those of sections 14 and 38;
+rtk_gps_kin_trace.txt has only the kinds of extract A.
+
+  file                             lines   bytes
+  rtk_gps_ar_cont_trace.txt         1364  109758
+  rtk_gps_ar_gap_trace.txt           145   11010
+  rtk_gps_ar_hold_trace.txt         1456  110278
+  rtk_gps_ar_inst_trace.txt         1383  115011
+  rtk_gps_ar_iono_trace.txt         1364  109684
+  rtk_gps_ar_start_trace.txt        1372  110532
+  rtk_gps_kin_trace.txt              127    5934
+  rtk_multi_ar_auto_trace.txt       1869  370289
+  rtk_multi_ar_cont_trace.txt       1829  383410
+  rtk_multi_ar_glo_trace.txt        1669  308753
+  rtk_multi_ar_hold_trace.txt       1819  333408
+  rtk_multi_ar_kin_trace.txt        1744  290026
+  rtk_multi_ar_part_trace.txt       1463  293689
+
+(e) Files of the post-processing runs
+
+29 files of section 42 differ: 27 .pos files and 2 files of time marks (242788 bytes). The count
+of lines and the header lines of each are equal to those of the unchanged program. All other
+files of section 42 are equal and are not stored. The names below come after post_; the numbers
+are the lines that differ.
+
+  ant_pcv.pos                          2 of 120     form_maxstd.pos                       3 of 10
+  back_fix.pos                       112 of 115     form_only_opts.pos                     1 of 2
+  back_float.pos                      60 of 115     form_vel_enu.pos                      5 of 24
+  back_intp.pos                       32 of 115     keep_fix.pos                       111 of 115
+  comb_enu.pos                         2 of 118     keep_float.pos                      93 of 115
+  comb_fix.pos                       114 of 115     keep_intp.pos                       42 of 115
+  comb_float.pos                      95 of 115     key_3040_3040_2005040200.pos           4 of 4
+  comb_gap.pos                         46 of 92     mark_back.pos                         7 of 24
+  comb_intp.pos                       52 of 115     mark_back_events.pos                   1 of 5
+  comb_valid.pos                     120 of 120     mark_comb.pos                         5 of 24
+  flags_none.pos                        1 of 24     mark_comb_bad.pos                      3 of 8
+  flags_over.pos                       12 of 21     mark_comb_events.pos                   1 of 5
+  form_bare.pos                          1 of 2     span.pos                               1 of 5
+  form_dec0.pos                          1 of 2     stat_comb.pos                        12 of 12
+  form_dec12.pos                         1 of 2
+
+One status changes: comb_valid, at 173760 s, Q 1 becomes Q 2. That run has 118 lines with Q 1
+and 2 with Q 2 (section 42: 119 and 1). Both directions are fixed at that epoch.
+
+(f) Soundness
+
+Counts (a) and (b) of section 14: 0 and 0 in each .pos file of stable/ with latitude and
+longitude in degrees.
+
+(g) Another system
+
+Both programs were built and run on Linux ARM64 (gcc 13.3.0, glibc 2.39) with 38 option files of
+rtk_*.conf, 4333 solution lines. The text of the unchanged program differs from its macOS text
+in 1538 lines (29 files), the text of the changed program in 13 lines (9 files). The files of
+the post-processing runs of the changed program were not made on Linux.
+
+(h) Size and SHA-256
+306d1df12a34931c0c356de1a9e7d785fb7f8983598143542fb65e6b87170c70    2438 stable/filter_update.patch
+97740239dd8782069de5c8ce3079e064921e5e07be878b86d0234265e865c7bc   16730 stable/post_ant_pcv.pos
+7fd2b1fc5bb483a748a5c06f40ef96cb0ebf94bdfbdff308da3f2737d90f2a4e   15986 stable/post_back_fix.pos
+f701a4716ea5846efaabca5f15f8a2ad622083d8b7d8f807f965d0d45a177c4b   15986 stable/post_back_float.pos
+752af41bb7344d6f1aa02c58d54eb6e4126f9f0500abddd848c610df3234e212   15990 stable/post_back_intp.pos
+957a267f75ff1d78d126eff39a342f17c5a5a69909550a3b54a085d68e5b0560   16926 stable/post_comb_enu.pos
+c62e2097fdea41faaa3825bde7b337588d8f1c2a9176aea57b5d59fb41c80335   15986 stable/post_comb_fix.pos
+2c0c2d7f537ecf16360b2f460823fcc515979400bc036afc99e14995ae82d2e6   15986 stable/post_comb_float.pos
+d8827d9fb9680389fcfcded7bc36a192730f06fc0ad4e782928aff522aa2402e   12978 stable/post_comb_gap.pos
+124a9a3f803e554a840dbb5c6564a7e149b32b5ec6cd66cb2cd2f1ce10e3411c   15990 stable/post_comb_intp.pos
+e4370b7fde4e4d5926fae3e2a607a24c4ed7cc4da2fe98e5436bdf1033be9748   16730 stable/post_comb_valid.pos
+0b06e9b5510984144ffa30963cddb6f89206f1d77d474c205670a61d35c6c97e    3834 stable/post_flags_none.pos
+b5aa1fe0378beb28d92f58fbeb65ddfd005050573c41f46b81812bc275a8f925    3482 stable/post_flags_over.pos
+dab375da8ad1de9c34edc4c870197abbc69273e7d4a9df145d434085e67dac47     456 stable/post_form_bare.pos
+8b321bcacef5c82b5d4c50036436bec0fa52cc6f548bc94b62fa6fb6c69cd8ac     833 stable/post_form_dec0.pos
+8145ddd39c5d70f6979caebccaec3822b250d31131ea50808f5dafa7957a4ff2     895 stable/post_form_dec12.pos
+deec4291abfcdfd63e42b7c95ab09d790f94b9fec36bcee12fe7a131bdd31076    1916 stable/post_form_maxstd.pos
+e54c402b07284c3f9d5ce50c26fd89aeb5c2182a601b1d7c96342556ce9e5916     850 stable/post_form_only_opts.pos
+8e3fb132943a4730e152934d38d8ebaf31701d7dadda8cb60a90d26bc8aba158    4008 stable/post_form_vel_enu.pos
+fb45ee22d66e56c4d3e2b74628fcecd996bb7487f90ae261fe4353616674a285   15986 stable/post_keep_fix.pos
+6de7748272714c90bbe5f46a3a633b4098dabb0de5497ef8f732cbc8a958be40   15986 stable/post_keep_float.pos
+6c514df1ebc7a636e8f71d34ee4f8b106d3e055d2cad3a7f69093c868639f9ed   15990 stable/post_keep_intp.pos
+776838959d7985e9d870ddd570fc9047a51cc1d3d1c70c6f6c8c64003d883cbb    1112 stable/post_key_3040_3040_2005040200.pos
+cbe90202669f90d4d88784a2f469c039ddfd4ae28cc4f15128c2e9fc2329002c    3832 stable/post_mark_back.pos
+d9f7f9f12a034d12986bb0ce693c356f096db68541fe5877a4ceed17ebae6266    1286 stable/post_mark_back_events.pos
+4c046e2636f6a0bb368685b5614ff8728647fb1602a0a48fc310a770a2ae2b0d    6032 stable/post_mark_comb.pos
+f23a8569a5668def20104abcf87aa82415e1e989ad53b8fa6e1b41c44eed6c85    1758 stable/post_mark_comb_bad.pos
+cd7b1bcfa0bd54487b5ff154c9b8818794358b636065532a65c1471069337774    1814 stable/post_mark_comb_events.pos
+690b14eca8a51fcc79f1a7c180eaca34a9ad434e808f6c97c8438ea92b7dffcd    1246 stable/post_span.pos
+437a4f9bcb15547a7523591ce678c9b142b4085e7f7c9f2f7e7c5eb037dd2f86    2184 stable/post_stat_comb.pos
+f2a0e94beb5dec154c3f30c0539ff53651c0acd128aff623dd43e245905f11ad   15986 stable/rtk_gps_age.pos
+d1e0b977801c0d3a33782c6d12f5d4cda0f8e00e53a64abf3661f47f1ca95d1a   15986 stable/rtk_gps_ar_cont.pos
+e59db19f598c69a9f571f69e336be9a5050a5acaf317a7a2ad234722c687424c  109758 stable/rtk_gps_ar_cont_trace.txt
+b623317e81f57917e656707f4809a15fc156f2961fdabcd3d48e1b26aec786ad    2050 stable/rtk_gps_ar_gap.pos
+34e7ed3dbcf44af0cbf7fd7f5b0f0438495d86664f48674e1fb1511d77f32fb7   11010 stable/rtk_gps_ar_gap_trace.txt
+3f753eaa5072d11f042d2c459f1d2aa57d59240efd2d6aa52bc7871538f54964   15986 stable/rtk_gps_ar_hold.pos
+a96349ab77948c432e733a7b91ef1f46aa3e0de5f0bec505d230dd7345f22cac  110278 stable/rtk_gps_ar_hold_trace.txt
+36707366f23efe5ffdb5792a35a5831fe8fec118e5e3311afba0d7d091ac8bc8  115011 stable/rtk_gps_ar_inst_trace.txt
+b9dad12d6b8064166edab340493113c9df5e0faa56e1314f6bba52c5e4c51c17   15986 stable/rtk_gps_ar_iono.pos
+d16a545d6f27ccf13c292b92670fb79460812cb070240afe4d2aad30ca0dc339  109684 stable/rtk_gps_ar_iono_trace.txt
+566a4f9851d2ef2848a652471bbe84c2b3b6bd3dcad163530e3f39c22c5c3d0e   15986 stable/rtk_gps_ar_start.pos
+9e0051fea3a65550de09b2c3a35af2762fea1e7cd73da786310fc2530b454147  110532 stable/rtk_gps_ar_start_trace.txt
+173635da951e31de0724bce05a1383a148ba4eee843ff67290d8317dfe1133f7   15986 stable/rtk_gps_baselen.pos
+4ef5eeb21ab3f8b7279722b55ca99c7266e80028fe003f69e097cf1bfd2ec5f5   15986 stable/rtk_gps_gf.pos
+1358d4a6802e932a8a7b415a6bd8e80300530da38ba4f8b17d1fd60ac2fd9785   15986 stable/rtk_gps_iflc.pos
+85238d1d8912dac080f21e50e263ab8b718cd5eba767585da995aee4f9e1ea40   15990 stable/rtk_gps_intp.pos
+2095f2ef4e3add53df2230179441a8921e33927bc0e78bc0f633ef03df66000a   15986 stable/rtk_gps_iono.pos
+8d4d7abf21da0879cacc591f2c07a08bd10afc91c70bdc81244a102dbd8aca56   16656 stable/rtk_gps_kin.pos
+08df52ec16967087f773869e203f04fc58baa54a66dde9f825f2a2f6873b0014    5934 stable/rtk_gps_kin_trace.txt
+d08a2d2e9d742a04a713452795e9ccef89ab02f5b2e7640ee44e0ef606977093   15986 stable/rtk_gps_l1.pos
+ae36c7d2634548e4bd39b55b9234356ff2524528e0d4feac704ff259b2e565cc   12904 stable/rtk_gps_mask.pos
+341b8fa5de7284c2735811581bba67ff59b10ef8e0bf5c7eed81154758864540   15986 stable/rtk_gps_niter.pos
+930ff4e38d1e00c5da1d87ff98d94c9253bc01ed0b792c890d76c2c0a2707ab0   15986 stable/rtk_gps_nodyn.pos
+930ff4e38d1e00c5da1d87ff98d94c9253bc01ed0b792c890d76c2c0a2707ab0   15986 stable/rtk_gps_outage.pos
+1f0351b9c6cdb7c3f4cc8bae24642b4e580facf442ec653ad7134d5445877bf1   15986 stable/rtk_gps_ztd.pos
+e6d594a24dc64dd351c18952ac7c641fbe69d7a4d01ef3ed2f698bded69155ac   15986 stable/rtk_gps_ztdgrad.pos
+975c7a7bf53a6fff0dbe26c6222638e6248885577404aad9143994d22d52abd7   16730 stable/rtk_multi_ar_auto.pos
+60cc02cc41f5efd4e5b3a783d02f778fec4de75d05774ee3f141b6e384e1ea45  370289 stable/rtk_multi_ar_auto_trace.txt
+23509c0723792e1279b1b9248686a8546edc8696b9d07d29d54d31cb4a8a2bdf   16730 stable/rtk_multi_ar_cont.pos
+c5ab165ca19e7006a4b9e5f1fe17a42030098d92c6f39bc91b74615e2c0da28a  383410 stable/rtk_multi_ar_cont_trace.txt
+9372c60d0ed9cff2672e013ffceef147344451321481fcf439efb0e4dae43164   16730 stable/rtk_multi_ar_dyn.pos
+0bd0b0a7cacfa11339a9e960773f82d42d5198f70689ac460a7038182a08d099   16730 stable/rtk_multi_ar_glo.pos
+05f85568c03abbd9c1fd7349be1b62933fc632346f67feb136b9666f1b8d08f0  308753 stable/rtk_multi_ar_glo_trace.txt
+39a404fa3b0ef62d421c27d70451ae27da1e6c2f47d08e3a8025a68ba286f536   16730 stable/rtk_multi_ar_hold.pos
+82ef2563259a267e1f640ae733e64fc19f74a08f8a33e9ca78ed52ca2d0bff99  333408 stable/rtk_multi_ar_hold_trace.txt
+c3bf51efc4fa6375dc5fd3cc6b4159784eeb1fd7da932b689426dc158f1be80f   16730 stable/rtk_multi_ar_inst.pos
+eaa9e151559208c013cf475ab9dfc7263d0ac4848f4a90e542728cc886016bb7   16730 stable/rtk_multi_ar_kin.pos
+862ebe5c40d4d1a66ae45bab124559ee1bf667bb5152a02b805e08c78b3372c5  290026 stable/rtk_multi_ar_kin_trace.txt
+7c14e1edb25e62556b1403f7e5a2b131e6d3463f60092ddfb34bba450efee9ff   16730 stable/rtk_multi_ar_part.pos
+4a74d34722170a870471c223a3298adcd9e40acf700acb76b7dc15484d3375ad  293689 stable/rtk_multi_ar_part_trace.txt
+945c4352e98b0635f68ca923d487cbd9386ef7b76fdcaf4d987d2c053e4864ba   16730 stable/rtk_multi_dop.pos
+dec3ce38be0447561b8f12d6d73481e258499524830dc813e3e985f9a57eb426   16730 stable/rtk_multi_kin.pos
+76a80cab7e68b3e5b9546feb07148be47ab356c2321ae6c3ed4d766322f55aff   16730 stable/rtk_multi_l3.pos
+2cdf652122d9f17802b5b5f495cc007b24c68dc53471ec68fa89998252a35d31    2317 rtk_multi_ar_dyn.conf
+b599cf06c67790933f7c1e4abc4c6f6f39180c554ff8c03150fd4eeac1ad0cfa    4192 rtk_multi_ar_dyn.pos
+
+Tests: crates/rtklib2-formats/tests/rtk_reference_data.rs and post_reference_data.rs.
