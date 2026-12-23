@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
+use std::sync::Arc;
 
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use rtklib2_core::time::Time;
@@ -147,7 +148,10 @@ pub(crate) struct LocalPoint {
 #[derive(Debug)]
 pub(crate) enum Places {
     /// Places on Earth. With [`Heights::Geoid`] the positions are not exact in height.
-    Earth { points: Points, heights: Heights },
+    Earth {
+        points: Arc<Points>,
+        heights: Heights,
+    },
     /// Vectors from a base station that the file does not name.
     FromBase(Vec<LocalPoint>),
 }
@@ -263,14 +267,14 @@ impl Collected {
     fn push(&mut self, place: Place, time: Time, kind: SolutionKind, values: Values) -> bool {
         let places = self.places.get_or_insert_with(|| match place {
             Place::Earth(_, heights) => Places::Earth {
-                points: Points::default(),
+                points: Arc::default(),
                 heights,
             },
             Place::FromBase(_) => Places::FromBase(Vec::new()),
         });
         match (places, place) {
             (Places::Earth { points, heights }, Place::Earth(ecef, of)) if *heights == of => {
-                points.push(TrackPoint::new(Some(time), ecef, kind));
+                Arc::make_mut(points).push(TrackPoint::new(Some(time), ecef, kind));
             }
             (Places::FromBase(points), Place::FromBase(vector)) => {
                 points.push(LocalPoint { time, vector, kind });
@@ -301,12 +305,13 @@ impl Collected {
                         .partial_cmp(&b.0.time())
                         .unwrap_or(Ordering::Equal)
                 });
-                *points = Points::default();
+                let mut sorted = Points::default();
                 self.values.clear();
                 for (point, values) in all {
-                    points.push(point);
+                    sorted.push(point);
                     self.values.push(values);
                 }
+                *points = Arc::new(sorted);
             }
             Places::FromBase(points) => {
                 let mut all: Vec<(LocalPoint, Values)> =
@@ -373,6 +378,13 @@ impl<R: Read> Read for Counting<'_, R> {
     }
 }
 
+/// The name of the file at `path`, without its folder; empty for a path with no name.
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Reads the `.pos` file at `path`. The path goes into no text of the result.
 pub(crate) fn open(
     path: &Path,
@@ -386,10 +398,7 @@ pub(crate) fn open(
     }
     progress.set_total(metadata.len());
     let inner = File::open(path).map_err(failed)?;
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = file_name(path);
     let input = BufReader::new(Counting { inner, progress });
     read(name, input, limits, progress)
 }

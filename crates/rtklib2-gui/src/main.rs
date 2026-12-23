@@ -16,6 +16,8 @@ mod live_spp;
 mod map;
 mod message;
 mod net;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view lists open files"))]
+mod open;
 mod panels;
 mod recorder;
 #[cfg_attr(

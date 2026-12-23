@@ -116,7 +116,7 @@ impl TrackPoint {
 }
 
 /// The points of one block, and the box of their ground points.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Block {
     points: Vec<TrackPoint>,
     low: [f64; 3],
@@ -251,7 +251,7 @@ impl Gaps {
 }
 
 /// Points in blocks, oldest first: of a track that grows, or of a file.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Points {
     blocks: VecDeque<Block>,
     len: usize,

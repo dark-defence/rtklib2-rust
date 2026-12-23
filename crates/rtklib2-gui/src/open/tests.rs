@@ -1,0 +1,421 @@
+//! Tests of the list of files on the stored output of RTKLIB-EX in
+//! `testdata/reference/`. The counts of points are the solution lines of each file.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, Weak};
+use std::time::Instant;
+
+use super::*;
+use crate::track::Points;
+
+/// The path of a stored solution file.
+pub(crate) fn stored(name: &str) -> PathBuf {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference");
+    folder.join(format!("{name}.pos"))
+}
+
+/// Polls until no file waits or is read.
+pub(crate) fn settle(files: &mut Files, ctx: &egui::Context) {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        files.poll(ctx);
+        let busy = files
+            .rows()
+            .any(|row| matches!(row, Row::Waiting { .. } | Row::Reading { .. }));
+        if !busy {
+            return;
+        }
+        assert!(Instant::now() < end, "a file is still read");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The stored files of `names`, read.
+pub(crate) fn opened(names: &[&str]) -> Files {
+    let mut files = Files::default();
+    files.add(names.iter().map(|name| stored(name)).collect());
+    settle(&mut files, &egui::Context::default());
+    files
+}
+
+/// The numbers of the rows.
+fn numbers(files: &Files) -> Vec<u64> {
+    files
+        .rows()
+        .map(|row| match row {
+            Row::Waiting { number, .. }
+            | Row::Reading { number, .. }
+            | Row::Failed { number, .. } => number,
+            Row::Open(open) => open.number(),
+        })
+        .collect()
+}
+
+// Only the draw tests use these, and they are built with debug assertions.
+#[cfg(debug_assertions)]
+pub(crate) use large::made;
+
+#[cfg(debug_assertions)]
+mod large {
+    use super::*;
+    use crate::solution_file::{BadLines, Heights};
+    use crate::track::TrackPoint;
+    use rtklib2_core::time::Time;
+
+    /// `count` files of `points` made-up points each: ten points a second along a line that
+    /// waves, on the equator.
+    pub(crate) fn made(count: usize, points: usize) -> Files {
+        let mut files = Files {
+            reader: Arc::new(move |path, _, _| Ok(made_file(path, points))),
+            ..Files::default()
+        };
+        files.add(
+            (0..count)
+                .map(|i| PathBuf::from(format!("{i}.pos")))
+                .collect(),
+        );
+        settle(&mut files, &egui::Context::default());
+        files
+    }
+
+    fn made_file(path: &Path, points: usize) -> SolutionFile {
+        let midnight = Time::from_gps_week(100, 0.0).expect("a time");
+        let mut all = Points::default();
+        for i in 0..points {
+            let wave = (i % 7) as f64;
+            let time = midnight + i as f64 / 10.0;
+            let ecef = [6_378_137.0 + wave, wave, 0.0];
+            all.push(TrackPoint::new(Some(time), ecef, SolutionKind::Single));
+        }
+        SolutionFile {
+            name: solution_file::file_name(path),
+            places: Places::Earth {
+                points: Arc::new(all),
+                heights: Heights::Ellipsoid,
+            },
+            values: Vec::new(),
+            base: None,
+            step_s: Some(0.1),
+            spread_m: None,
+            bad: BadLines::default(),
+            note: None,
+        }
+    }
+}
+
+/// The kind, the name and the text of each row.
+fn rows(files: &Files) -> Vec<(&'static str, String, String)> {
+    files
+        .rows()
+        .map(|row| match row {
+            Row::Waiting { name, .. } => ("waiting", name.to_owned(), String::new()),
+            Row::Reading { name, .. } => ("reading", name.to_owned(), String::new()),
+            Row::Open(open) => (
+                "open",
+                open.name().to_owned(),
+                open.file().places.len().to_string(),
+            ),
+            Row::Failed { name, text, .. } => ("failed", name.to_owned(), text.to_owned()),
+        })
+        .collect()
+}
+
+fn row(kind: &'static str, name: &str, text: &str) -> (&'static str, String, String) {
+    (kind, name.to_owned(), text.to_owned())
+}
+
+#[test]
+fn files_are_read_one_at_a_time_in_their_order() {
+    let ctx = egui::Context::default();
+    let mut files = Files::default();
+    files.add(vec![
+        stored("rtk_gps_age"),
+        stored("rtk_multi_ar_cont"),
+        stored("pos_form_enu_nobase"),
+    ]);
+    assert_eq!(files.points(), 0);
+    files.poll(&ctx);
+    let kinds: Vec<_> = rows(&files).into_iter().map(|row| row.0).collect();
+    assert_eq!(kinds, ["reading", "waiting", "waiting"]);
+    settle(&mut files, &ctx);
+    assert_eq!(
+        rows(&files),
+        [
+            row("open", "rtk_gps_age.pos", "115"),
+            row("open", "rtk_multi_ar_cont.pos", "120"),
+            row("open", "pos_form_enu_nobase.pos", "5"),
+        ]
+    );
+    assert_eq!(files.points(), 240);
+    let numbers: Vec<u64> = files.open_files().map(OpenFile::number).collect();
+    assert_eq!(numbers, [0, 1, 2]);
+    assert!(
+        files
+            .open_files()
+            .all(|o| o.series().times.len() == o.file().places.len())
+    );
+}
+
+#[test]
+fn a_bad_file_keeps_its_row_and_the_next_one_opens() {
+    let mut files = Files::default();
+    let folder = stored("x").parent().expect("a folder").to_path_buf();
+    files.add(vec![stored("rtk_gps_age"), folder, stored("rtk_gps_kin")]);
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(
+        rows(&files),
+        [
+            row("open", "rtk_gps_age.pos", "115"),
+            row("failed", "reference", "Not a regular file."),
+            row("open", "rtk_gps_kin.pos", "120"),
+        ]
+    );
+    assert_eq!(numbers(&files), [0, 1, 2]);
+    files.stop(1);
+    assert_eq!(rows(&files).len(), 2);
+}
+
+/// A list whose reader of `wait.pos` reads 4 of 10 bytes, says so, waits until the
+/// sender sends, and then says how the job stood.
+fn waiting_reader() -> (Files, Receiver<()>, Sender<()>, Receiver<bool>) {
+    let (read, begun) = channel();
+    let (go, wait) = channel::<()>();
+    let (saw, seen) = channel();
+    let wait = Mutex::new(wait);
+    let files = Files {
+        reader: Arc::new(move |path, limits, progress| {
+            if path.ends_with("wait.pos") {
+                progress.set_total(10);
+                progress.add_done(4);
+                read.send(()).expect("the test waits");
+                wait.lock().expect("one reader").recv().expect("a word");
+                saw.send(progress.is_cancelled()).expect("the test waits");
+                return Err(Failure::Cancelled);
+            }
+            solution_file::open(path, limits, progress)
+        }),
+        ..Files::default()
+    };
+    (files, begun, go, seen)
+}
+
+#[test]
+fn the_row_of_a_file_that_is_read_says_how_far_it_is() {
+    let ctx = egui::Context::default();
+    let (mut files, begun, go, _seen) = waiting_reader();
+    files.add(vec![PathBuf::from("wait.pos")]);
+    files.poll(&ctx);
+    begun.recv().expect("the work reads");
+    let far: Vec<_> = files
+        .rows()
+        .map(|row| match row {
+            Row::Reading {
+                number,
+                done,
+                total,
+                ..
+            } => (number, done, total),
+            _ => panic!("not read"),
+        })
+        .collect();
+    assert_eq!(far, [(0, 4, 10)]);
+    go.send(()).expect("the work waits");
+    // Nobody cancelled this job, so its answer is a fault of the program.
+    settle(&mut files, &ctx);
+    assert_eq!(rows(&files), [row("failed", "wait.pos", FAILED_TEXT)]);
+}
+
+#[test]
+fn a_cancelled_file_leaves_at_once_and_the_next_one_is_read() {
+    let ctx = egui::Context::default();
+    let (mut files, begun, go, seen) = waiting_reader();
+    files.add(vec![PathBuf::from("wait.pos"), stored("rtk_gps_age")]);
+    files.poll(&ctx);
+    begun.recv().expect("the work reads");
+    files.stop(0);
+    // The work of the first file still waits here.
+    assert_eq!(rows(&files), [row("waiting", "rtk_gps_age.pos", "")]);
+    settle(&mut files, &ctx);
+    assert_eq!(rows(&files), [row("open", "rtk_gps_age.pos", "115")]);
+    go.send(()).expect("the work waits");
+    assert_eq!(seen.recv(), Ok(true));
+}
+
+#[test]
+fn a_job_without_a_result_is_a_failed_row() {
+    let mut files = Files {
+        reader: Arc::new(|_, _, _| panic!("made-up panic")),
+        ..Files::default()
+    };
+    files.add(vec![PathBuf::from("x.pos")]);
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(rows(&files), [row("failed", "x.pos", FAILED_TEXT)]);
+}
+
+/// The points of the only file of places on Earth with the number `number`.
+fn points_of(files: &Files, number: u64) -> Weak<Points> {
+    let open = files.open_files().find(|o| o.number() == number);
+    match &open.expect("open").file().places {
+        Places::Earth { points, .. } => Arc::downgrade(points),
+        Places::FromBase(_) => panic!("not on Earth"),
+    }
+}
+
+#[test]
+fn the_same_file_twice_gets_a_number_and_a_removed_file_frees_its_points() {
+    let mut files = opened(&["rtk_gps_age", "rtk_gps_age"]);
+    let names = |files: &Files| -> Vec<String> {
+        files.open_files().map(|o| o.name().to_owned()).collect()
+    };
+    assert_eq!(names(&files), ["rtk_gps_age.pos", "rtk_gps_age.pos (2)"]);
+    let (first, second) = (points_of(&files, 0), points_of(&files, 1));
+    files.stop(0);
+    assert_eq!(names(&files), ["rtk_gps_age.pos (2)"]);
+    assert_eq!(first.upgrade().map(|p| p.len()), None);
+    assert_eq!(second.upgrade().map(|p| p.len()), Some(115));
+    // The name that is free again comes first, and a number is never used twice.
+    files.add(vec![stored("rtk_gps_age"), stored("rtk_gps_age")]);
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(
+        names(&files),
+        [
+            "rtk_gps_age.pos (2)",
+            "rtk_gps_age.pos",
+            "rtk_gps_age.pos (3)"
+        ]
+    );
+    let numbers: Vec<u64> = files.open_files().map(OpenFile::number).collect();
+    assert_eq!(numbers, [1, 2, 3]);
+}
+
+// 118 of 120 epochs are fix (98.3 %); 73 of 115 are float (63.48 %) and 42 are single
+// (36.52 %).
+#[test]
+fn the_shares_of_the_kinds_of_a_file() {
+    let files = opened(&["rtk_multi_ar_cont", "rtk_gps_age"]);
+    let kinds: Vec<&str> = files.open_files().map(OpenFile::kinds).collect();
+    assert_eq!(kinds, ["fix 98 %, float 2 %", "float 63 %, single 37 %"]);
+    assert_eq!(shares([863_999, 0, 0, 0, 1]), "fix 100 %, other < 1 %");
+    assert_eq!(shares([1, 0, 0, 199, 0]), "single 100 %, fix < 1 %");
+    assert_eq!(shares([0, 0, 2, 2, 0]), "corrected 50 %, single 50 %");
+}
+
+/// The answer of a dialog that is there at once.
+fn answered(paths: Option<Vec<PathBuf>>) -> Answer {
+    Box::pin(std::future::ready(paths))
+}
+
+#[test]
+fn the_files_of_the_dialog_join_the_list() {
+    let ctx = egui::Context::default();
+    let mut files = Files::default();
+    files.wait_for(answered(Some(vec![
+        stored("rtk_gps_age"),
+        stored("rtk_gps_kin"),
+    ])));
+    assert!(files.asking());
+    settle(&mut files, &ctx);
+    assert!(!files.asking());
+    assert_eq!(files.points(), 235);
+    assert_eq!(files.note(), None);
+}
+
+#[test]
+fn a_dialog_that_gives_no_file_says_why_only_on_linux() {
+    let ctx = egui::Context::default();
+    for nothing in [None, Some(Vec::new())] {
+        for (linux, note) in [(true, Some(NO_DIALOG_TEXT)), (false, None)] {
+            let mut files = Files::default();
+            files.wait_for(answered(nothing.clone()));
+            files.poll_dialog(&ctx, linux);
+            assert!(!files.asking());
+            assert_eq!(rows(&files), []);
+            assert_eq!(files.note(), note);
+            // The text goes at the next try.
+            files.wait_for(Box::pin(std::future::pending()));
+            files.poll_dialog(&ctx, linux);
+            assert!(files.asking());
+            assert_eq!(files.note(), None);
+        }
+    }
+}
+
+// The whole text, as one line without the line breaks of the code.
+#[test]
+fn the_text_about_a_missing_dialog() {
+    assert_eq!(
+        NO_DIALOG_TEXT,
+        "No file chosen. If no window opened, install xdg-desktop-portal with a backend \
+         for your desktop, or zenity, or start the program with the file name."
+    );
+}
+
+/// Polls until `count` files are open or failed.
+fn finish(files: &mut Files, ctx: &egui::Context, count: usize) {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        files.poll(ctx);
+        let finished = rows(files)
+            .iter()
+            .filter(|row| row.0 == "open" || row.0 == "failed")
+            .count();
+        if finished >= count {
+            return;
+        }
+        assert!(Instant::now() < end, "no file ends");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+// Each read waits for a word, so that each end is seen on its own.
+#[test]
+fn the_rows_keep_the_order_of_the_added_files_while_they_end() {
+    let ctx = egui::Context::default();
+    let folder = stored("x").parent().expect("a folder").to_path_buf();
+    let age = ("open", "rtk_gps_age.pos", "115");
+    let bad = ("failed", "reference", "Not a regular file.");
+    for [first, second] in [[bad, age], [age, bad]] {
+        let (go, wait) = channel::<()>();
+        let wait = Mutex::new(wait);
+        let mut files = Files {
+            reader: Arc::new(move |path, limits, progress| {
+                wait.lock().expect("one reader").recv().expect("a word");
+                solution_file::open(path, limits, progress)
+            }),
+            ..Files::default()
+        };
+        let path = |row: (&str, &str, &str)| match row.0 {
+            "open" => stored("rtk_gps_age"),
+            _ => folder.clone(),
+        };
+        files.add(vec![path(first), path(second), stored("rtk_gps_kin")]);
+        let first = row(first.0, first.1, first.2);
+        let second = row(second.0, second.1, second.2);
+        go.send(()).expect("the work waits");
+        finish(&mut files, &ctx, 1);
+        assert_eq!(
+            rows(&files),
+            [
+                first.clone(),
+                row("reading", &second.1, ""),
+                row("waiting", "rtk_gps_kin.pos", ""),
+            ]
+        );
+        go.send(()).expect("the work waits");
+        finish(&mut files, &ctx, 2);
+        assert_eq!(
+            rows(&files),
+            [
+                first.clone(),
+                second.clone(),
+                row("reading", "rtk_gps_kin.pos", ""),
+            ]
+        );
+        go.send(()).expect("the work waits");
+        finish(&mut files, &ctx, 3);
+        assert_eq!(
+            rows(&files),
+            [first, second, row("open", "rtk_gps_kin.pos", "120")]
+        );
+    }
+}
