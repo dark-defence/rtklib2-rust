@@ -213,7 +213,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 297 of 334 funct
 `src/rtklib.h`. Left out 37: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 82 ported, 60 partly, 155 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 82 ported, 69 partly, 146 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -222,13 +222,13 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 82 | 60 | 155 | 297 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 82 | 69 | 146 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
 | Earth models, geoid, datums | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
-| Option files | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 9 | 9 |
+| Option files | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 9 | 0 | 9 |
 | PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | Post-processing (rnx2rtkp) | 🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜ | 1 | 0 | 4 | 5 |
 | Precise products and antennas | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 15 | 15 |
@@ -265,7 +265,7 @@ have a counted function. Squares split by largest remainder; status above 0 gets
 square at least. A test makes table and this text from the data file.
 
 Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 330, `Partly`
-218, `Planned` 90, `New` 846, `Out` 245.
+232, `Planned` 90, `New` 832, `Out` 245.
 
 - Ported (82, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -273,9 +273,9 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 330, 
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (60, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (69, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (155, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (146, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts

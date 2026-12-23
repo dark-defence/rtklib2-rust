@@ -234,20 +234,20 @@ src/lambda.c	97	search	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/sr
 src/lambda.c	180	lambda	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::integer_least_squares	crates/rtklib2-core/src/lambda/tests.rs::both_steps_agree_with_the_upstream_test crates/rtklib2-formats/tests/lambda_reference.rs::candidates_of_real_float_solutions_equal_the_c_trace	known difference KD-LA1 (module documentation of rtklib2_core::lambda): input that is not finite is an error; no C check for: the error returns, a number of candidates other than 2	yes
 src/lambda.c	214	lambda_reduction	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::decorrelation	crates/rtklib2-core/src/lambda/tests.rs::the_reduction_alone_agrees_with_the_upstream_test	known difference KD-LA1 (module documentation of rtklib2_core::lambda); no C check for: the error returns	yes
 src/lambda.c	247	lambda_search	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::integer_search	crates/rtklib2-core/src/lambda/tests.rs::the_search_alone_agrees_with_the_upstream_test	known difference KD-LA1 (module documentation of rtklib2_core::lambda); no C check for: the error returns, a number of candidates other than 2	yes
-src/options.c	206	chop	Option files	New				
-src/options.c	213	enum2str	Option files	New				
-src/options.c	232	str2enum	Option files	New				
-src/options.c	264	searchopt	Option files	New				yes
-src/options.c	281	str2opt	Option files	New				yes
-src/options.c	298	opt2str	Option files	New				yes
-src/options.c	318	opt2buf	Option files	New				yes
-src/options.c	340	loadopts	Option files	New				yes
-src/options.c	385	saveopts	Option files	New				yes
-src/options.c	408	buff2sysopts	Option files	New				
-src/options.c	466	sysopts2buff	Option files	New				
-src/options.c	519	resetsysopts	Option files	New				yes
-src/options.c	551	getsysopts	Option files	New				yes
-src/options.c	568	setsysopts	Option files	New				yes
+src/options.c	206	chop	Option files	Partly	crates/rtklib2-formats/src/options/read.rs::cut_end		no test checks it against C: engine result	
+src/options.c	213	enum2str	Option files	Partly	crates/rtklib2-formats/src/options/write.rs::write		no test checks it against C: engine result	
+src/options.c	232	str2enum	Option files	Partly	crates/rtklib2-formats/src/options/value.rs::choice		no test checks it against C: engine result	
+src/options.c	264	searchopt	Option files	Partly	crates/rtklib2-formats/src/options/read.rs::apply		no test checks it against C: engine result	yes
+src/options.c	281	str2opt	Option files	Partly	crates/rtklib2-formats/src/options/value.rs::read_value		no test checks it against C: engine result	yes
+src/options.c	298	opt2str	Option files	Partly	crates/rtklib2-formats/src/options/value.rs::number_text		no test checks it against C: engine result	yes
+src/options.c	318	opt2buf	Option files	Partly	crates/rtklib2-formats/src/options/write.rs::write		no test checks it against C: engine result	yes
+src/options.c	340	loadopts	Option files	Partly	crates/rtklib2-formats/src/options/read.rs::read_options		no test checks it against C: engine result	yes
+src/options.c	385	saveopts	Option files	Partly	crates/rtklib2-formats/src/options/write.rs::write		no test checks it against C: engine result; the caller opens the file	yes
+src/options.c	408	buff2sysopts	Option files	Partly	crates/rtklib2-formats/src/options/value.rs::normal_text		no test checks it against C: engine result; masks and satellite lists only; missing: conversion to and from the options of the engines	
+src/options.c	466	sysopts2buff	Option files	Partly	crates/rtklib2-formats/src/options/write.rs::write		no test checks it against C: engine result; masks and satellite lists only; missing: conversion to and from the options of the engines	
+src/options.c	519	resetsysopts	Option files	Partly	crates/rtklib2-formats/src/options.rs::default		no test checks it against C: engine result	yes
+src/options.c	551	getsysopts	Option files	Partly	crates/rtklib2-formats/src/options.rs::get		no test checks it against C: engine result; values by key only; missing: conversion to and from the options of the engines	yes
+src/options.c	568	setsysopts	Option files	Partly	crates/rtklib2-formats/src/options.rs::set		no test checks it against C: engine result; values by key only; missing: conversion to and from the options of the engines	yes
 src/pntpos.c	51	varerr	Single point positioning	Done	crates/rtklib2-core/src/spp/pseudorange.rs::pseudorange_variance crates/rtklib2-core/src/spp/pseudorange.rs::error_factor crates/rtklib2-core/src/spp/snr.rs::power_term	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program crates/rtklib2-formats/tests/spp_multi_reference.rs::five_systems_agree_with_the_c_program crates/rtklib2-formats/tests/spp_options_reference.rs::snr_weight_equals_c crates/rtklib2-formats/tests/spp_options_reference.rs::error_model_equals_c crates/rtklib2-formats/tests/spp_options_reference.rs::receiver_error_equals_c	the ionosphere-free factor is not reachable: that option is not selectable; no C check for: an elevation below 5 degrees, a NavIC record	
 src/pntpos.c	78	gettgd	Single point positioning	Partly	crates/rtklib2-core/src/ephemeris.rs::satellite_state_at crates/rtklib2-core/src/ephemeris.rs::GroupDelay	crates/rtklib2-formats/tests/spp_multi_reference.rs::five_systems_agree_with_the_c_program crates/rtklib2-formats/tests/spp_multi_reference.rs::the_group_delay_of_the_selected_record_does_not_match_c	GPS, QZSS, NavIC, Galileo, GLONASS and BeiDou tgd[0] and tgd[1] done (first record of the satellite); BeiDou tgd[2] and tgd[4] (B1Cp, ISC B1Cd) are not kept by the Rust record	
 src/pntpos.c	96	snrmask	Single point positioning	Done	crates/rtklib2-core/src/spp/snr.rs::rejects crates/rtklib2-core/src/spp/pseudorange.rs::rescode_with_looks	crates/rtklib2-formats/tests/spp_options_reference.rs::snr_mask_equals_c	second frequency of the ionosphere-free combination is not reachable: that option is not selectable	
