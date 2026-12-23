@@ -14,6 +14,7 @@ use rtklib2_core::coord::{
 
 use crate::layers::{Shown, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
+use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
 use crate::map::source::Source;
@@ -31,6 +32,12 @@ const FIRST_TARGET_DEG: (f64, f64) = (20.0, 10.0);
 /// The points of wheel travel that double or halve the width of the view (start value,
 /// `untested`).
 const WHEEL_DOUBLING_POINTS: f64 = 240.0;
+
+/// A double click this near to the newest mark of a track goes to that position (points).
+const MARK_REACH_POINTS: f32 = 12.0;
+
+/// An arrow key turns the globe by this part of the view.
+const TURN_PART: f32 = 1.0 / 8.0;
 
 /// The factor of the buttons for the width of the view.
 const BUTTON_FACTOR: f64 = 2.0;
@@ -150,10 +157,9 @@ const SHAPES_MAX: usize = 1_500;
 const RING_BELOW_POINTS: f64 = 12.0;
 const RING_RADIUS: f32 = 9.0;
 
-/// **Go to tracks** makes the tracks take this part of the shorter side of the view, and
-/// no view is narrower than [`GO_TO_MIN_M`] (m; start values, `untested`).
+/// **Show all** makes the tracks take this part of the shorter side of the view
+/// (start value, `untested`); no view is narrower than [`GO_TO_MIN_M`].
 const GO_TO_FILL: f64 = 0.7;
-const GO_TO_MIN_M: f64 = 20.0;
 
 /// Tracks whose ball has a radius above this part of the radius of the Earth lie on both
 /// sides of it: the view then shows the whole Earth.
@@ -227,6 +233,8 @@ pub(crate) struct MapView {
     /// The view went to the tracks once, or the user moved it: it never moves by itself
     /// again.
     placed: bool,
+    /// The views to go back to.
+    moves: Moves,
     /// The track that a row of the list asked the view to go to.
     wanted: Option<TrackOrigin>,
     /// What the view asks of the map service.
@@ -273,6 +281,8 @@ impl Ink {
 pub(crate) struct Tracks<'a> {
     /// In the order of the list: the first one lies on top.
     pub(crate) shown: &'a [Shown<'a>],
+    /// The program holds a track, shown or not.
+    pub(crate) known: bool,
     /// A connection is open.
     pub(crate) connected: bool,
     /// The time of this frame.
@@ -301,22 +311,118 @@ struct Globe {
 /// What the buttons ask for.
 #[derive(Default)]
 struct Buttons {
+    go_to_receiver: bool,
+    /// The button **Follow** was clicked.
+    follow: bool,
+    show_all: bool,
     whole_earth: bool,
+    back: bool,
     closer: bool,
     farther: bool,
-    tracks: bool,
+    /// The turn of an arrow key, in parts of the view, as a drag of the globe.
+    turn: egui::Vec2,
 }
 
-fn buttons(ui: &mut egui::Ui, has_tracks: bool) -> Buttons {
-    ui.horizontal(|ui| Buttons {
-        whole_earth: ui.button("Whole Earth").clicked(),
-        closer: ui.button("+").on_hover_text("Zoom in").clicked(),
-        farther: ui.button("-").on_hover_text("Zoom out").clicked(),
-        tracks: ui
-            .add_enabled(has_tracks, egui::Button::new("Go to tracks"))
-            .clicked(),
+/// Adds what the keys ask to `asked`. They hold while no widget takes the keyboard, no
+/// menu is open and no Ctrl, Cmd or Alt is held.
+fn keys(ui: &egui::Ui, asked: &mut Buttons) {
+    let ctx = ui.ctx();
+    if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    ui.input(|input| {
+        let held = input.modifiers;
+        if held.ctrl || held.command || held.alt {
+            return;
+        }
+        let pressed = |key| input.key_pressed(key);
+        asked.go_to_receiver |= pressed(egui::Key::F);
+        asked.show_all |= pressed(egui::Key::A);
+        asked.back |= pressed(egui::Key::Backspace);
+        asked.closer |= pressed(egui::Key::Plus) || pressed(egui::Key::Equals);
+        asked.farther |= pressed(egui::Key::Minus);
+        // The view looks further the way of the arrow: the globe moves against it.
+        for (key, turn) in [
+            (egui::Key::ArrowLeft, egui::vec2(TURN_PART, 0.0)),
+            (egui::Key::ArrowRight, egui::vec2(-TURN_PART, 0.0)),
+            (egui::Key::ArrowUp, egui::vec2(0.0, TURN_PART)),
+            (egui::Key::ArrowDown, egui::vec2(0.0, -TURN_PART)),
+        ] {
+            if pressed(key) {
+                asked.turn += turn;
+            }
+        }
+    });
+}
+
+/// What the buttons can do now.
+struct Offer {
+    /// A position of the receiver is shown.
+    receiver: bool,
+    /// The view follows the receiver.
+    follow: bool,
+    /// The program holds a track, shown or not.
+    known: bool,
+    /// A track is shown.
+    any: bool,
+    /// There is a view to go back to.
+    back: bool,
+}
+
+/// The row of buttons over the map. It wraps in a narrow window.
+fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
+    let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
+        let response = ui.add_enabled(enabled, egui::Button::new(text));
+        response.on_hover_text(hover).clicked()
+    };
+    ui.horizontal_wrapped(|ui| {
+        let why = if offer.known {
+            "Switch on a position of the receiver."
+        } else {
+            "No position of the receiver."
+        };
+        let response = ui
+            .add_enabled(offer.receiver, egui::Button::new("Go to receiver"))
+            .on_disabled_hover_text(why);
+        let go_to_receiver = response.on_hover_text("Go to receiver (F)").clicked();
+        // A view that waits for a position can still be told to stop.
+        let can_follow = offer.receiver || offer.follow;
+        let button = egui::Button::selectable(offer.follow, "Follow");
+        let response = ui
+            .add_enabled(can_follow, button)
+            .on_disabled_hover_text(why);
+        let follow = response
+            .on_hover_text("Keeps the receiver in view while it moves.")
+            .clicked();
+        ui.separator();
+        let show_all = plain(ui, offer.any, "Show all", "Show all (A)");
+        let whole_earth = ui.button("Whole Earth").clicked();
+        let back = plain(ui, offer.back, "Back", "Back (Backspace)");
+        ui.separator();
+        Buttons {
+            turn: egui::Vec2::ZERO,
+            go_to_receiver,
+            follow,
+            show_all,
+            whole_earth,
+            back,
+            closer: plain(ui, true, "+", "Zoom in (+)"),
+            farther: plain(ui, true, "-", "Zoom out (-)"),
+        }
     })
     .inner
+}
+
+/// The position that **Go to receiver** looks at: the newest point of the receiver, else
+/// that of rtklib2.
+fn receiver_place(shown: &[Shown<'_>]) -> Option<(TrackOrigin, [f64; 3])> {
+    [TrackOrigin::Receiver, TrackOrigin::Rtklib2]
+        .into_iter()
+        .find_map(|origin| {
+            let shown = shown.iter().find(|s| s.track.origin() == origin)?;
+            let point = shown.track.points().next_back()?;
+            Some((origin, point.ground()))
+        })
 }
 
 impl MapView {
@@ -333,32 +439,70 @@ impl MapView {
         self.placed = true;
     }
 
+    /// True while the view follows the receiver.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn follows(&self) -> bool {
+        self.moves.follow
+    }
+
     /// Makes the next frame show the track of `origin`.
     pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
         self.wanted = Some(origin);
     }
 
-    /// The camera after the moves that the program makes: once to the tracks, and to the
-    /// tracks or one track when the user asks.
-    fn move_to_tracks(
+    /// The camera after the moves that the program makes: once to the tracks, and then
+    /// the jumps that the user asks for.
+    fn moves_of_program(
         &mut self,
         mut camera: Camera,
         buttons: &Buttons,
         shown: &[Shown<'_>],
         size: egui::Vec2,
     ) -> Camera {
-        let first = !self.placed && !shown.is_empty();
-        if first || buttons.tracks {
+        // The first move to the tracks is no jump: there is no view to go back to.
+        if !self.placed && !shown.is_empty() {
             camera = camera_on(camera, shown, size).unwrap_or(camera);
             self.placed = true;
         }
+        // Another move of the user ends the follow.
+        if buttons.show_all || buttons.whole_earth || buttons.back || self.wanted.is_some() {
+            self.moves.follow = false;
+        }
+        if buttons.back
+            && let Some(before) = self.moves.back()
+        {
+            self.placed = true;
+            return before;
+        }
+        if buttons.show_all
+            && let Some(to) = camera_on(camera, shown, size)
+        {
+            camera = self.jump(camera, to);
+        }
+        if buttons.whole_earth {
+            camera = self.jump(camera, Camera::whole_earth(camera.lat, camera.lon, size));
+        }
+        if buttons.go_to_receiver
+            && let Some((_, place)) = receiver_place(shown)
+        {
+            camera = self.jump(camera, moves::focus(camera, place));
+        }
         if let Some(origin) = self.wanted.take()
             && let Some(one) = shown.iter().position(|s| s.track.origin() == origin)
+            && let Some(to) = camera_on(camera, &shown[one..=one], size)
         {
-            camera = camera_on(camera, &shown[one..=one], size).unwrap_or(camera);
-            self.placed = true;
+            camera = self.jump(camera, to);
         }
         camera
+    }
+
+    /// Keeps the camera `from` for **Back** and gives `to`.
+    fn jump(&mut self, from: Camera, to: Camera) -> Camera {
+        if to != from {
+            self.moves.jump(from);
+        }
+        self.placed = true;
+        to
     }
 
     /// Another view is open: nothing more is asked of the map service.
@@ -374,7 +518,19 @@ impl MapView {
 
     /// Draws the view in the rest of `ui` and does what the user asks for.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, tracks: Tracks<'_>, map: GroundMap<'_>) {
-        let buttons = buttons(ui, !tracks.shown.is_empty());
+        let offer = Offer {
+            receiver: receiver_place(tracks.shown).is_some(),
+            follow: self.moves.follow,
+            known: tracks.known,
+            any: !tracks.shown.is_empty(),
+            back: self.moves.can_go_back(),
+        };
+        let mut buttons = buttons(ui, &offer);
+        keys(ui, &mut buttons);
+        if buttons.follow {
+            self.moves.follow = !self.moves.follow;
+            buttons.go_to_receiver |= self.moves.follow;
+        }
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
             return;
@@ -385,21 +541,37 @@ impl MapView {
             let (lat, lon) = FIRST_TARGET_DEG;
             Camera::whole_earth(lat.to_radians(), lon.to_radians(), rect.size())
         });
-        camera = self.move_to_tracks(camera, &buttons, tracks.shown, rect.size());
+        camera = self.moves_of_program(camera, &buttons, tracks.shown, rect.size());
         let before = camera;
-        if buttons.whole_earth {
-            camera = Camera::whole_earth(camera.lat, camera.lon, rect.size());
+        self.drag(ui, &response, &mut camera);
+        // While the view follows the receiver, a zoom goes around it.
+        let followed = receiver_place(tracks.shown).filter(|_| self.moves.follow);
+        let around = followed
+            .and_then(|(_, place)| seen_at(&Projection::new(camera, rect), place))
+            .filter(|&pos| rect.contains(pos));
+        if buttons.turn != egui::Vec2::ZERO {
+            self.moves.follow = false;
+            camera.turn_by(buttons.turn * rect.size(), rect);
+        }
+        if response.double_clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            camera = self.double_click(camera, rect, pos, tracks.shown, around);
         }
         if buttons.closer {
-            camera.zoom(1.0 / BUTTON_FACTOR, rect.center(), rect);
+            camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
         }
         if buttons.farther {
-            camera.zoom(BUTTON_FACTOR, rect.center(), rect);
+            camera.zoom(BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
         }
-        self.drag(ui, &response, &mut camera);
-        wheel(ui, &response, &mut camera);
+        wheel(ui, &response, &mut camera, around);
         // What the user does with the view holds from now on.
-        self.placed |= camera != before || buttons.whole_earth || buttons.closer || buttons.farther;
+        self.placed |= camera != before || buttons.closer || buttons.farther;
+        if let Some((_, place)) = followed.filter(|_| self.moves.follow)
+            && let Some(to) = moves::follow(camera, place, rect)
+        {
+            camera = to;
+        }
         self.camera = Some(camera);
         let projection = Projection::new(camera, rect);
         let GroundMap {
@@ -520,11 +692,45 @@ impl MapView {
         ring(painter, projection, visible, ink)
     }
 
+    /// The camera after a double click at `pos`: to the newest mark of a track near
+    /// there, else closer, around the followed place `around` or the pointer. Beside the
+    /// globe nothing moves.
+    fn double_click(
+        &mut self,
+        mut camera: Camera,
+        rect: egui::Rect,
+        pos: egui::Pos2,
+        shown: &[Shown<'_>],
+        around: Option<egui::Pos2>,
+    ) -> Camera {
+        let projection = Projection::new(camera, rect);
+        let mark = shown
+            .iter()
+            .filter_map(|one| {
+                let ground = one.track.points().next_back()?.ground();
+                let at = seen_at(&projection, ground).filter(|&at| rect.contains(at))?;
+                let away = at.distance(pos);
+                (away <= MARK_REACH_POINTS).then_some((away, one.track.origin(), ground))
+            })
+            // Of two marks as near, the first of the list, which lies on top.
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, origin, ground)) = mark {
+            let followed = receiver_place(shown).map(|(origin, _)| origin);
+            self.moves.follow &= followed == Some(origin);
+            camera = self.jump(camera, moves::focus(camera, ground));
+        } else if projection.ground_at(pos).is_some() {
+            camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(pos), rect);
+            self.placed = true;
+        }
+        camera
+    }
+
     /// Turns the globe while the pointer drags it: the ground point of the press stays
     /// under the pointer. A press beside the globe, or a very wide view, turns by angle.
     fn drag(&mut self, ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
         let rect = response.rect;
         if response.drag_started_by(egui::PointerButton::Primary) {
+            self.moves.follow = false;
             let press = ui.input(|i| i.pointer.press_origin());
             self.grab = press
                 .filter(|_| camera.width_m <= FREE_TURN_WIDTH_M)
@@ -543,15 +749,21 @@ impl MapView {
     }
 }
 
-/// Zooms at the pointer by the wheel or a pinch, when the pointer is over the view.
-fn wheel(ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
+/// Zooms by the wheel or a pinch, when the pointer is over the view: around the pointer,
+/// or around the place `around` when there is one.
+fn wheel(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    camera: &mut Camera,
+    around: Option<egui::Pos2>,
+) {
     let Some(pos) = response.hover_pos() else {
         return;
     };
     let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
     let factor = 2f64.powf(-f64::from(scroll) / WHEEL_DOUBLING_POINTS) / f64::from(pinch);
     if factor != 1.0 {
-        camera.zoom(factor, pos, response.rect);
+        camera.zoom(factor, around.unwrap_or(pos), response.rect);
     }
 }
 
@@ -1651,7 +1863,7 @@ mod tests {
         assert!((end - 282.55).abs() < 0.2, "{end}");
     }
 
-    /// The camera that **Go to tracks** gives for receiver points at these places
+    /// The camera that **Show all** gives for receiver points at these places
     /// (latitude and longitude in degrees) in a view of 1000 x 620 points.
     fn camera_for(places: &[(f64, f64)]) -> Camera {
         let mut store = TrackStore::default();
@@ -1659,7 +1871,7 @@ mod tests {
             let point = TrackPoint::new(None, ground(lat, lon), SolutionKind::Single);
             store.push(TrackOrigin::Receiver, point, Instant::now());
         }
-        let shown = LayerList::default().shown(&store, true);
+        let shown = LayerList::default().shown(&store, true, true);
         let size = egui::vec2(1000.0, 620.0);
         let start = Camera {
             lat: 0.4,

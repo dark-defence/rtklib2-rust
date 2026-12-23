@@ -15,7 +15,7 @@ use rtklib2_formats::ubx::mon::MonVer;
 use crate::compare::Reference;
 use crate::config_model::ConfigModel;
 use crate::history::History;
-use crate::layers::{LayerAction, LayerList};
+use crate::layers::{LayerAction, LayerList, place_to_copy};
 use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outputs_request};
 use crate::map::ground::Ground;
 use crate::map::pictures::Pictures;
@@ -47,6 +47,10 @@ const PURPOSE_VERSION_POLL: &str = "Version poll";
 
 /// What the status bar calls the read of the message outputs at connect.
 const PURPOSE_CONNECT_READ: &str = "Read at connect";
+
+/// The status after **Copy latitude, longitude**. It holds no value: a position never
+/// goes into a text of the program.
+const COPIED_TEXT: &str = "Latitude and longitude copied.";
 
 /// Said on both switches: the program writes to RAM only and never turns off.
 pub(crate) const OUTPUTS_STAY_TEXT: &str = "The receiver keeps these outputs until it restarts or loses power. The program does not turn them off.";
@@ -699,14 +703,33 @@ impl App {
                         options: &mut self.options,
                         tracks: &self.model.tracks,
                         layers: &mut self.layers,
+                        listed: self.session.is_some() || self.model.has_ended(),
+                        calculating: self.spp_switch.is_on(),
+                        spp: &self.model.spp,
                         ground: &mut self.ground,
                         now,
                     },
                 );
             });
-        if let Some(LayerAction::GoTo(origin)) = asked.layer {
-            self.view = View::Map;
-            self.map.go_to(origin);
+        match asked.layer {
+            Some(LayerAction::GoTo(origin)) => {
+                self.view = View::Map;
+                self.map.go_to(origin);
+            }
+            Some(LayerAction::StartCalculation) => {
+                let steps = self.spp_switch.set(true, self.session.is_some());
+                self.do_spp_steps(steps);
+            }
+            // The place goes to the clipboard alone: not to the status text.
+            Some(LayerAction::Copy(origin)) => {
+                let tracks = self.model.tracks.tracks();
+                let track = tracks.iter().find(|track| track.origin() == origin);
+                if let Some(text) = track.and_then(place_to_copy) {
+                    ui.ctx().copy_text(text);
+                    self.model.status = COPIED_TEXT.to_owned();
+                }
+            }
+            None => {}
         }
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
@@ -729,9 +752,11 @@ impl App {
             match self.view {
                 View::Map => {
                     let dark = self.ground.dark(ui.visuals().dark_mode);
-                    let shown = self.layers.shown(&self.model.tracks, dark);
+                    let calculating = self.spp_switch.is_on();
+                    let shown = self.layers.shown(&self.model.tracks, dark, calculating);
                     let tracks = Tracks {
                         shown: &shown,
+                        known: !self.model.tracks.tracks().is_empty(),
                         connected: self.model.connected,
                         now,
                     };

@@ -533,6 +533,7 @@ fn every_view_draws_before_any_data() {
 /// [`window_with_data`] with two solutions of rtklib2, 2e-5 deg apart in latitude.
 fn window_with_two_tracks() -> App {
     let mut app = window_with_data();
+    app.spp_switch.set(true, false);
     app.model.start_spp(SppRun::test(1));
     let events = vec![
         solved(1.0, ecef(0.0, 0.0, 10.0)),
@@ -548,7 +549,7 @@ fn window_with_two_tracks() -> App {
 // 110,574 m at the equator).
 fn assert_two_tracks(drawn: &[(&'static str, Drawn)], title: &str) {
     for (view, drawn) in drawn {
-        for text in [title, "\nreceiver\n", "rtklib2 single", "0.55 m", "1.11 m"] {
+        for text in [title, "\nRaw\n", "Processed", "0.55 m", "1.11 m"] {
             assert!(drawn.has(text), "{view}: {text}: {}", drawn.text);
         }
     }
@@ -628,8 +629,8 @@ fn the_pointer_on_a_row_shows_the_points_of_its_track() {
         style.interaction.tooltip_delay = 0.0;
         style.interaction.show_tooltips_only_when_still = false;
     });
-    place_of(&mut app, "rtklib2 single");
-    let row = place_of(&mut app, "rtklib2 single");
+    place_of(&mut app, "Processed");
+    let row = place_of(&mut app, "Processed");
     let mut drawn = frame(&ctx, vec![egui::Event::PointerMoved(row)], |ui| {
         app.draw(ui)
     });
@@ -1209,12 +1210,174 @@ fn the_rtklib2_view_shows_the_weight_inside_a_small_window() {
     }
 }
 
+/// The clip rectangles and shapes of one frame of `app` in a window of `size`.
+fn clipped_of(
+    app: &mut App,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    output.shapes
+}
+
+/// The texts of a frame with their rectangle and their clip rectangle.
+fn placed_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect, egui::Rect)> {
+    shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some((
+                text.galley.text().to_owned(),
+                text.visual_bounding_rect(),
+                clipped.clip_rect,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The text that `wanted` picks lies whole in its clip rectangle and in the window.
+fn assert_in_view(
+    texts: &[(String, egui::Rect, egui::Rect)],
+    size: egui::Vec2,
+    wanted: impl Fn(&str) -> bool,
+    name: &str,
+) {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let (_, rect, clip) = texts
+        .iter()
+        .find(|(text, ..)| wanted(text))
+        .unwrap_or_else(|| panic!("{name} is not drawn"));
+    assert!(clip.contains_rect(*rect), "{name}: {rect:?} {clip:?}");
+    assert!(window.contains_rect(*rect), "{name}: {rect:?}");
+}
+
+/// The view "rtklib2" with a solution, a pair, 600 s of differences and three marks of
+/// the weight, the newest 100 s old.
+fn long_difference_view() -> App {
+    let mut app = spp_app(true, true);
+    let now = Instant::now();
+    let ago = |s| {
+        now.checked_sub(Duration::from_secs(s))
+            .expect("the clock is older than 600 s")
+    };
+    let difference = crate::compare::Difference {
+        east: 1.0,
+        north: 1.0,
+        up: 1.0,
+    };
+    for age in (1..600).rev() {
+        app.model.history.push_difference(ago(age), difference);
+    }
+    for (age, on) in [(300, false), (280, false), (100, true)] {
+        app.model.history.mark_weight(ago(age), on);
+    }
+    app.model.apply(spp_fix(now));
+    app.model.apply(spp_solution(now, five_system_store()));
+    app
+}
+
+/// The plot of the view "rtklib2" lies whole in view: title, legend, label and line of the
+/// newest mark, and the name of the time axis.
+fn assert_plot_in_view(app: &mut App, shapes: &[egui::epaint::ClippedShape], size: egui::Vec2) {
+    let texts = placed_texts(shapes);
+    let title = |text: &str| text.starts_with("rtklib2 minus receiver: H");
+    assert_in_view(&texts, size, title, "title");
+    for name in ["H", "U", "weight on", "s before now"] {
+        assert_in_view(&texts, size, |text| text == name, name);
+    }
+    let color = app.ctx.global_style().visuals.text_color();
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let mut lines = Vec::new();
+    for clipped in shapes {
+        let mut painted = Vec::new();
+        paths(&clipped.shape, &mut painted);
+        lines.extend(
+            painted
+                .into_iter()
+                .filter(|(p, _, c)| *c == color && p.len() == 2 && p[0].x == p[1].x)
+                .map(|(p, ..)| (p, clipped.clip_rect)),
+        );
+    }
+    let (points, clip) = lines
+        .iter()
+        .max_by(|a, b| a.0[0].x.total_cmp(&b.0[0].x))
+        .expect("the line of a mark");
+    for point in points {
+        assert!(window.contains(*point), "newest mark: {point:?}");
+        assert!(clip.contains(*point), "newest mark: {point:?} {clip:?}");
+    }
+}
+
+// A low window: each text ends left of the right edge, and the wheel brings the whole
+// plot into view.
+#[test]
+fn a_low_window_keeps_the_difference_view_inside_and_scrolls_to_the_plot() {
+    let size = egui::vec2(800.0, 500.0);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let mut app = long_difference_view();
+        app.ctx.set_theme(theme);
+        clipped_of(&mut app, size, Vec::new());
+        let shapes = clipped_of(&mut app, size, Vec::new());
+        for (text, rect, _) in placed_texts(&shapes) {
+            assert!(rect.right() <= size.x, "{theme:?} {text}: {rect:?}");
+        }
+        let pointer = egui::Event::PointerMoved(egui::pos2(500.0, 150.0));
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -4000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        clipped_of(&mut app, size, vec![pointer.clone(), wheel]);
+        // The scroll is smoothed over several frames.
+        for _ in 0..60 {
+            clipped_of(&mut app, size, Vec::new());
+        }
+        clipped_of(&mut app, size, vec![egui::Event::PointerGone]);
+        let shapes = clipped_of(&mut app, size, Vec::new());
+        assert_plot_in_view(&mut app, &shapes, size);
+    }
+}
+
+// A wide window: each value of the rows stays on one line and the plot is in view.
+#[test]
+fn a_wide_window_shows_each_value_of_the_difference_view_on_one_line() {
+    let mut app = long_difference_view();
+    clipped_of(&mut app, SCREEN, Vec::new());
+    let shapes = clipped_of(&mut app, SCREEN, Vec::new());
+    let view =
+        crate::panels::rtklib2::spp_view(&app.model.spp, &app.spp_switch, true, Instant::now());
+    assert!(!view.rows.is_empty());
+    for (name, value) in &view.rows {
+        let lines = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == value => {
+                    Some(text.galley.rows.len())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} is not drawn"));
+        assert_eq!(lines, 1, "{name}: {value}");
+    }
+    assert_plot_in_view(&mut app, &shapes, SCREEN);
+}
+
 // ---- the view Map --------------------------------------------------------------------
 
 /// A window on the view Map with the camera over `lat`, `lon` (deg), `width_m` wide.
 fn map_window(lat: f64, lon: f64, width_m: f64) -> App {
     let mut app = App::offline();
     app.view = View::Map;
+    app.spp_switch.set(true, false);
     app.map.camera = Some(Camera {
         lat: lat.to_radians(),
         lon: lon.to_radians(),
@@ -1573,7 +1736,7 @@ fn map_with_two_tracks(width_m: f64) -> App {
 }
 
 /// The text of the ring around two tracks that are far.
-const RING_NAMES: &str = "receiver\nrtklib2 single";
+const RING_NAMES: &str = "receiver, raw\nreceiver, processed";
 
 /// The shapes of one frame of `app`.
 fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
@@ -1608,7 +1771,7 @@ fn the_map_draws_tracks_near_and_far_in_both_themes() {
             let ctx = app.ctx.clone();
             let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
             assert_eq!(drawn.has(RING_NAMES), far, "{width}: {}", drawn.text);
-            assert!(drawn.has("Go to tracks") && drawn.accesskit);
+            assert!(drawn.has("Show all") && drawn.accesskit);
             assert!(app.session.is_none() && app.model.take_outbox().is_empty());
         }
     }
@@ -1617,12 +1780,12 @@ fn the_map_draws_tracks_near_and_far_in_both_themes() {
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
     assert!(!drawn.has(RING_NAMES), "{}", drawn.text);
-    assert!(drawn.has("rtklib2 single"), "the row stays: {}", drawn.text);
+    assert!(drawn.has("Processed"), "the row stays: {}", drawn.text);
 
     let mut app = map_window(0.0, 0.0, 17_000_000.0);
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
-    assert!(drawn.has("Go to tracks"), "{}", drawn.text);
+    assert!(drawn.has("Show all"), "{}", drawn.text);
 }
 
 // The newest point of the receiver is a larger circle: in the colour of the track while
@@ -1688,22 +1851,705 @@ fn click(app: &mut App, at: egui::Pos2) {
     map_frame(app, vec![button(false)]);
 }
 
+/// The view Map with two tracks and the camera wide over another place.
+fn map_from_far() -> App {
+    let mut app = window_with_two_tracks();
+    app.view = View::Map;
+    app.map.camera = map_window(20.0, 10.0, 1_000_000.0).map.camera;
+    app.map.stay();
+    map_frame(&mut app, Vec::new());
+    app
+}
+
+/// Clicks the first drawn text `label` and draws one more frame.
+fn press(app: &mut App, label: &str) {
+    let at = place_of(app, label);
+    click(app, at);
+    map_frame(app, Vec::new());
+}
+
+fn camera_of(app: &App) -> Camera {
+    app.map.camera.expect("a frame was drawn")
+}
+
+/// True when `camera` looks at latitude `lat`, longitude 0 (deg).
+fn looks_at(camera: Camera, lat: f64) -> bool {
+    (camera.lat.to_degrees() - lat).abs() < 1e-7 && camera.lon.to_degrees().abs() < 1e-7
+}
+
+// The newest point of the receiver lies at latitude 1e-5 deg: Go to receiver looks at it
+// 500 m wide, and Back returns to the views before each jump.
+#[test]
+fn go_to_receiver_show_all_and_back_move_the_view() {
+    let mut app = map_from_far();
+    let start = camera_of(&app);
+    press(&mut app, "Back");
+    assert_eq!(camera_of(&app), start, "nothing to go back to");
+    press(&mut app, "Go to receiver");
+    let near = camera_of(&app);
+    assert_eq!(near.width_m, 500.0);
+    assert!(looks_at(near, 1e-5), "{near:?}");
+    press(&mut app, "Show all");
+    let all = camera_of(&app);
+    assert!(all.width_m < 100.0, "{all:?}");
+    press(&mut app, "Whole Earth");
+    assert!(camera_of(&app).width_m > 10_000_000.0);
+    press(&mut app, "+");
+    for wanted in [all, near, start] {
+        press(&mut app, "Back");
+        assert_eq!(camera_of(&app), wanted);
+    }
+}
+
+/// A new point of the receiver at `lat`, `lon` (deg).
+fn push_receiver(app: &mut App, lat: f64, lon: f64) {
+    let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
+    let place = geodetic_to_ecef(&place).into_array();
+    let point = TrackPoint::new(None, place, SolutionKind::Single);
+    app.model
+        .tracks
+        .push(TrackOrigin::Receiver, point, Instant::now());
+}
+
+/// Where the newest point of the receiver is seen on the map.
+fn receiver_on_screen(app: &App) -> egui::Pos2 {
+    let track = &app.model.tracks.tracks()[0];
+    assert_eq!(track.origin(), TrackOrigin::Receiver);
+    let ground = track.points().next_back().expect("a point").ground();
+    map_projection(app).to_screen(ground).expect("seen")
+}
+
+/// The view Map that follows the receiver, 500 m wide.
+fn following_map() -> App {
+    let mut app = map_from_far();
+    press(&mut app, "Follow");
+    assert!(app.map.follows());
+    assert_eq!(camera_of(&app).width_m, 500.0);
+    app
+}
+
+/// Degrees of longitude for 50 m east on the equator.
+const EAST_50_M_DEG: f64 = 50.0 / 111_319.49;
+
+/// Drags the map from its middle by `by` points.
+fn drag_map(app: &mut App, by: egui::Vec2) {
+    let from = map_projection(app).rect().center();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    map_frame(app, vec![egui::Event::PointerMoved(from)]);
+    map_frame(app, vec![button(from, true)]);
+    map_frame(app, vec![egui::Event::PointerMoved(from + by)]);
+    map_frame(app, vec![button(from + by, false)]);
+}
+
+// A drag and each jump of the user end the follow.
+#[test]
+fn a_move_of_the_user_ends_the_follow() {
+    let mut app = following_map();
+    drag_map(&mut app, egui::vec2(80.0, 0.0));
+    assert!(!app.map.follows(), "drag");
+    let mut app = following_map();
+    key(&mut app, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+    assert!(!app.map.follows(), "arrow");
+    for label in ["Show all", "Whole Earth", "Back", "Follow"] {
+        let mut app = following_map();
+        press(&mut app, label);
+        assert!(!app.map.follows(), "{label}");
+    }
+}
+
+// Zoom, a new point and a disconnect keep the follow. The receiver lies 50 m east of the
+// middle, inside the middle half, and a zoom keeps it at its place on the screen.
+#[test]
+fn a_zoom_goes_around_the_followed_receiver() {
+    let mut app = following_map();
+    let still = camera_of(&app);
+    push_receiver(&mut app, 1e-5, EAST_50_M_DEG);
+    map_frame(&mut app, Vec::new());
+    assert_eq!(camera_of(&app), still, "new point");
+    let pos = receiver_on_screen(&app);
+    assert!(pos.x > map_projection(&app).rect().center().x + 50.0);
+    for (label, width) in [("+", 250.0), ("-", 500.0)] {
+        press(&mut app, label);
+        assert!((camera_of(&app).width_m - width).abs() < 1e-9, "{label}");
+        let now = receiver_on_screen(&app);
+        assert!(now.distance(pos) < 0.5, "{label}: {now:?} {pos:?}");
+    }
+    let pointer = map_projection(&app).rect().left_top() + egui::vec2(20.0, 20.0);
+    map_frame(&mut app, vec![egui::Event::PointerMoved(pointer)]);
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 240.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    };
+    map_frame(&mut app, vec![wheel]);
+    for _ in 0..60 {
+        map_frame(&mut app, Vec::new());
+    }
+    assert!(camera_of(&app).width_m < 300.0, "wheel");
+    let now = receiver_on_screen(&app);
+    assert!(now.distance(pos) < 0.5, "wheel: {now:?} {pos:?}");
+    app.model.connected = false;
+    app.model.mark_ended(Instant::now());
+    map_frame(&mut app, Vec::new());
+    assert!(app.map.follows());
+}
+
+// Noise of 3 m does not move the map: the shapes of the globe and the lists of the tiles
+// are made once.
+#[test]
+fn noise_of_a_position_does_not_move_a_followed_map() {
+    let mut app = following_map();
+    fill_app(&mut app, SCREEN);
+    let (camera, made, listings) = (camera_of(&app), app.map.made, app.map.listings());
+    for i in 0..200u32 {
+        let angle = f64::from(i) * 0.7;
+        // 2.7e-5 deg are 3 m.
+        push_receiver(&mut app, 1e-5 + 2.7e-5 * angle.sin(), 2.7e-5 * angle.cos());
+        map_frame(&mut app, Vec::new());
+        assert_eq!(camera_of(&app), camera, "{i}");
+    }
+    assert_eq!((app.map.made, app.map.listings()), (made, listings));
+}
+
+/// Two clicks at `at`, soon after each other.
+fn double_click(app: &mut App, at: egui::Pos2) {
+    click(app, at);
+    click(app, at);
+    map_frame(app, Vec::new());
+}
+
+/// The view Map over the two tracks, 100 km wide.
+fn map_of_the_marks() -> App {
+    let mut app = map_from_far();
+    app.map.camera = map_window(0.0, 0.0, 100_000.0).map.camera;
+    map_frame(&mut app, Vec::new());
+    app
+}
+
+// A double click on the newest mark goes there; beside the marks it halves the width and
+// keeps the ground under the pointer.
+#[test]
+fn a_double_click_goes_to_a_mark_or_comes_closer() {
+    let mut app = map_of_the_marks();
+    let mark = receiver_on_screen(&app);
+    double_click(&mut app, mark + egui::vec2(8.0, 0.0));
+    assert_eq!(camera_of(&app).width_m, 500.0);
+    assert!(looks_at(camera_of(&app), 1e-5), "{:?}", camera_of(&app));
+
+    let mut app = map_of_the_marks();
+    let beside = receiver_on_screen(&app) + egui::vec2(40.0, 0.0);
+    let ground = map_projection(&app)
+        .ground_at(beside)
+        .expect("on the globe");
+    let ground = geodetic_to_ecef(&ground).into_array();
+    double_click(&mut app, beside);
+    assert!((camera_of(&app).width_m - 50_000.0).abs() < 1e-6);
+    let now = map_projection(&app).to_screen(ground).expect("seen");
+    assert!(now.distance(beside) < 0.5, "{now:?} {beside:?}");
+}
+
+#[test]
+fn a_double_click_beside_the_globe_or_on_the_sources_moves_nothing() {
+    let mut app = map_window(20.0, 10.0, 17_000_000.0);
+    map_frame(&mut app, Vec::new());
+    let corner = map_projection(&app).rect().left_top() + egui::vec2(30.0, 30.0);
+    let camera = camera_of(&app);
+    double_click(&mut app, corner);
+    assert_eq!(camera_of(&app), camera);
+
+    let mut app = map_window(PARIS.0, PARIS.1, 2_000.0);
+    fill_app(&mut app, SCREEN);
+    let sources = spoken(&mut app, "Map sources");
+    let camera = camera_of(&app);
+    double_click(&mut app, sources);
+    assert_eq!(camera_of(&app), camera);
+}
+
+/// One press of `key` with `modifiers`, and one more frame.
+fn key(app: &mut App, key: egui::Key, modifiers: egui::Modifiers) {
+    let event = |pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        events: vec![
+            egui::Event::ModifiersChanged(modifiers),
+            event(true),
+            event(false),
+        ],
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    map_frame(app, Vec::new());
+}
+
+#[test]
+fn each_key_of_the_map_moves_the_view() {
+    use egui::{Key, Modifiers};
+    let none = Modifiers::NONE;
+    // 500 m wide over (0, 0), after one jump.
+    let start = || {
+        let mut app = map_from_far();
+        key(&mut app, Key::F, none);
+        app
+    };
+    let mut app = start();
+    let near = camera_of(&app);
+    assert_eq!(near.width_m, 500.0);
+    assert!(looks_at(near, 1e-5), "{near:?}");
+    key(&mut app, Key::Backspace, none);
+    assert_eq!(camera_of(&app).width_m, 1_000_000.0);
+    let mut app = start();
+    key(&mut app, Key::A, none);
+    assert!(camera_of(&app).width_m < 100.0);
+    for (pressed, width) in [
+        (Key::Plus, 250.0),
+        (Key::Equals, 250.0),
+        (Key::Minus, 1000.0),
+    ] {
+        let mut app = start();
+        key(&mut app, pressed, none);
+        assert!(
+            (camera_of(&app).width_m - width).abs() < 1e-9,
+            "{pressed:?}"
+        );
+    }
+    // The way of the arrow: east and north grow.
+    for (pressed, east, north) in [
+        (Key::ArrowLeft, -1.0, 0.0),
+        (Key::ArrowRight, 1.0, 0.0),
+        (Key::ArrowUp, 0.0, 1.0),
+        (Key::ArrowDown, 0.0, -1.0),
+    ] {
+        let mut app = start();
+        press(&mut app, "Follow");
+        key(&mut app, pressed, none);
+        let after = camera_of(&app);
+        let turned = |a: f64, b: f64, way: f64| match way {
+            0.0 => (a - b).abs() < 1e-9,
+            _ => (a - b) * way > 1e-6,
+        };
+        assert!(turned(after.lon, near.lon, east), "{pressed:?} {after:?}");
+        assert!(turned(after.lat, near.lat, north), "{pressed:?} {after:?}");
+        assert!(!app.map.follows(), "{pressed:?}");
+    }
+}
+
+/// Clicks the first text field of the window, the one of the port.
+fn click_a_text_field(app: &mut App) {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let bounds = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == egui::accesskit::Role::TextInput && !node.is_disabled())
+        .and_then(|(_, node)| node.bounds())
+        .expect("a text field");
+    let at = egui::pos2(bounds.x0 as f32 + 5.0, bounds.y0 as f32 + 5.0);
+    click(app, at);
+    assert!(app.ctx.egui_wants_keyboard_input());
+}
+
+#[test]
+fn the_keys_of_the_map_rest_while_something_else_takes_them() {
+    use egui::{Key, Modifiers};
+    let still = |app: &mut App, modifiers, case: &str| {
+        let camera = camera_of(app);
+        for pressed in [Key::F, Key::A, Key::Plus, Key::ArrowLeft] {
+            key(app, pressed, modifiers);
+            assert_eq!(camera_of(app), camera, "{case} {pressed:?}");
+        }
+    };
+    let mut app = map_from_far();
+    // The field of the port is open only without a connection.
+    app.model.connected = false;
+    click_a_text_field(&mut app);
+    still(&mut app, Modifiers::NONE, "text field");
+    let mut app = map_from_far();
+    still(&mut app, Modifiers::COMMAND, "command");
+    still(&mut app, Modifiers::CTRL, "control");
+    still(&mut app, Modifiers::ALT, "alt");
+    let mut app = map_from_far();
+    let menu = format!("Choose ground map: {}", app.ground.base.name());
+    let at = spoken(&mut app, &menu);
+    click(&mut app, at);
+    let ctx = app.ctx.clone();
+    assert!(egui::Popup::is_any_open(&ctx), "the menu is open");
+    let camera = camera_of(&app);
+    key(&mut app, Key::F, Modifiers::NONE);
+    assert_eq!(camera_of(&app), camera, "menu");
+    let mut app = map_from_far();
+    app.view = View::Dashboard;
+    still(&mut app, Modifiers::NONE, "dashboard");
+}
+
+/// Whether the box that a screen reader calls `label` is ticked.
+fn ticked(app: &mut App, label: &str) -> bool {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let node = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(label))
+        .unwrap_or_else(|| panic!("no widget {label}"));
+    node.1.toggled() == Some(egui::accesskit::Toggled::True)
+}
+
+// The rows are there from Connect: Raw waits for its first point, Processed is off.
+#[test]
+fn the_rows_are_there_before_the_first_point() {
+    let mut app = App::offline();
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    for text in ["\nRaw\n", "\nProcessed\n", "\nwaiting\n", "\noff\n"] {
+        assert!(drawn.has(text), "{text}: {}", drawn.text);
+    }
+    assert!(drawn.has("Raw: position that the receiver reports."));
+    assert!(ticked(&mut app, "Show Raw"));
+    assert!(!ticked(&mut app, "Show Processed"));
+}
+
+// With the calculation off the points of the last run are not shown; a switch that is on
+// again, without a session, shows them.
+#[test]
+fn processed_is_not_drawn_while_its_calculation_is_off() {
+    let mut app = window_with_two_tracks();
+    app.view = View::Map;
+    app.spp_switch.set(false, false);
+    assert!(diamonds(&mut app).is_empty());
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(drawn.has("\noff\n"), "{}", drawn.text);
+    assert!(!drawn.has("receiver, processed"), "{}", drawn.text);
+    app.spp_switch.set(true, false);
+    assert!(!diamonds(&mut app).is_empty());
+}
+
+// A double click on a row goes to its track, as Go to of its menu does.
+#[test]
+fn a_double_click_on_a_row_opens_the_map_on_it() {
+    let mut app = window_with_two_tracks();
+    app.view = View::Dashboard;
+    let at = place_of(&mut app, "Processed");
+    double_click(&mut app, at);
+    assert_eq!(app.view, View::Map);
+    assert!(camera_of(&app).width_m < 100.0);
+}
+
+// A low window: the wheel over the left panel reaches the line under the rows, the block
+// of the ground map stays, and a box of a row can be clicked.
+#[test]
+fn a_low_window_scrolls_to_the_words_of_the_rows() {
+    let size = egui::vec2(800.0, 500.0);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let mut app = window_with_two_tracks();
+        app.ctx.set_theme(theme);
+        clipped_of(&mut app, size, Vec::new());
+        let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        clipped_of(&mut app, size, vec![pointer, wheel]);
+        // The scroll is smoothed over several frames.
+        for _ in 0..60 {
+            clipped_of(&mut app, size, Vec::new());
+        }
+        let shapes = clipped_of(&mut app, size, vec![egui::Event::PointerGone]);
+        let texts = placed_texts(&shapes);
+        let words = |text: &str| text.starts_with("Raw: position");
+        assert_in_view(&texts, size, words, "words");
+        assert_in_view(&texts, size, |text| text == "Ground map", "ground map");
+        click_spoken(&mut app, size, "Show Processed");
+        assert_eq!(app.layers.shown(&app.model.tracks, true, true).len(), 1);
+    }
+}
+
+/// A window on the view Map with a receiver in base mode: its point is at latitude 0,
+/// longitude 0, and rtklib2 has no orbit yet.
+fn base_window() -> App {
+    let mut app = App::offline();
+    app.view = View::Map;
+    app.spp_switch.set(true, false);
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    let now = Instant::now();
+    for itow in [1000, 2000] {
+        let mut base = pvt(itow, 0.0);
+        base.fix_type = rtklib2_formats::ubx::nav::FixType::TimeOnly;
+        for message in [
+            Decoded::NavPvt(Box::new(base)),
+            Decoded::NavHpPosLlh(hp(itow, 0.0)),
+        ] {
+            app.model.apply(Event::Message(message, now));
+        }
+    }
+    app.model.start_spp(SppRun::test(1));
+    let waits = vec![failed(1.0, rtklib2_core::Error::NoObservations)];
+    app.model.apply(Event::Spp(update(1, waits, now)));
+    app
+}
+
+/// The texts of one frame of `app` on the map `width_m` wide, in a window of `size`.
+fn map_texts_at(app: &mut App, size: egui::Vec2, width_m: f64) -> Vec<(String, egui::Rect)> {
+    app.map.camera = map_window(0.0, 0.0, width_m).map.camera;
+    app.map.stay();
+    clipped_of(app, size, Vec::new());
+    let shapes = clipped_of(app, size, Vec::new());
+    placed_texts(&shapes)
+        .into_iter()
+        .map(|(text, rect, _)| (text, rect))
+        .collect()
+}
+
+// A base point is named so on the map and in the list, and a position of rtklib2 that
+// waits for orbits is not drawn. Two solutions 5 m away bring its mark and its name.
+#[test]
+fn a_base_point_and_a_waiting_solution_are_told_apart() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for size in [SCREEN, egui::vec2(800.0, 500.0)] {
+            let mut app = base_window();
+            app.ctx.set_theme(theme);
+            for width in [1_000_000.0, 20.0] {
+                let texts = map_texts_at(&mut app, size, width);
+                assert!(
+                    texts.iter().any(|t| t.0 == "receiver, base point"),
+                    "{width}"
+                );
+                assert!(!texts.iter().any(|t| t.0.contains("receiver, processed")));
+                // In the low window the row Processed lies below the block Ground map
+                // until the panel is scrolled.
+                let below: &[&str] = if size == SCREEN {
+                    &["waiting", "for satellite orbits, about a minute"]
+                } else {
+                    &[]
+                };
+                let raw = ["base point", "stored in the receiver, not measured"];
+                for &row in raw.iter().chain(below) {
+                    let (_, rect) = texts.iter().find(|t| t.0 == row).expect(row);
+                    assert!(rect.right() <= 237.0, "{row}: {rect:?}");
+                }
+            }
+            assert!(diamonds(&mut app).is_empty());
+            let events = vec![solved(2.0, ecef(4.5e-5, 0.0, 0.0))];
+            app.model
+                .apply(Event::Spp(update(1, events, Instant::now())));
+            let names = |texts: &[(String, egui::Rect)]| {
+                texts
+                    .iter()
+                    .any(|t| t.0 == "receiver, base point\nreceiver, processed")
+            };
+            assert!(names(&map_texts_at(&mut app, size, 1_000_000.0)));
+            assert!(!names(&map_texts_at(&mut app, size, 20.0)));
+            assert!(!diamonds(&mut app).is_empty());
+        }
+    }
+}
+
+/// A window with an open session without a thread, and its commands.
+fn open_session() -> (App, std::sync::mpsc::Receiver<Command>) {
+    let mut app = App::offline();
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    let (session, commands) = SessionHandle::without_thread();
+    app.session = Some(session);
+    (app, commands)
+}
+
+// The box of the row Processed does what the box of the view of rtklib2 does, and it
+// only hides when it is unticked. Without a session nothing is sent.
+#[test]
+fn the_box_of_processed_starts_the_calculation() {
+    let (mut app, commands) = open_session();
+    app.view = View::Rtklib2;
+    let at = spoken(&mut app, "rtklib2 SPP");
+    click(&mut app, at);
+    let of_the_view: Vec<Command> = commands.try_iter().collect();
+    assert_eq!(of_the_view.len(), 2);
+
+    let (mut app, commands) = open_session();
+    let at = spoken(&mut app, "Show Processed");
+    click(&mut app, at);
+    assert_eq!(commands.try_iter().collect::<Vec<_>>(), of_the_view);
+    let run = app.model.spp.run();
+    let queued = |command: &Command| matches!(command, Command::Queue(_, request) if *request == spp_outputs_request());
+    assert!(of_the_view.iter().any(queued), "{of_the_view:?}");
+    for shown in [false, true] {
+        let at = spoken(&mut app, "Show Processed");
+        click(&mut app, at);
+        assert_eq!(ticked(&mut app, "Show Processed"), shown);
+        assert_eq!(commands.try_iter().count(), 0, "{shown}");
+        assert_eq!(app.model.spp.run(), run);
+    }
+
+    let mut app = App::offline();
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    let at = spoken(&mut app, "Show Processed");
+    click(&mut app, at);
+    assert!(app.spp_switch.is_on() && app.model.spp.run().is_none());
+}
+
+/// The texts that one frame with `events` puts on the clipboard.
+fn copied(app: &mut App, events: Vec<egui::Event>) -> Vec<String> {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let commands = output.platform_output.commands.into_iter();
+    commands
+        .filter_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+// Copy puts the newest place on the clipboard, with a click only, and the program shows
+// it nowhere.
+#[test]
+fn copy_puts_the_place_on_the_clipboard_and_nowhere_else() {
+    let mut app = App::offline();
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    push_receiver(&mut app, -10.0, -20.0);
+    let at = spoken(&mut app, "Menu of Raw");
+    click(&mut app, at);
+    let at = place_of(&mut app, "Copy latitude, longitude");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    assert!(copied(&mut app, vec![egui::Event::PointerMoved(at)]).is_empty());
+    assert!(copied(&mut app, vec![button(true)]).is_empty());
+    assert_eq!(
+        copied(&mut app, vec![button(false)]),
+        ["-10.000000000, -20.000000000"]
+    );
+    assert_eq!(app.model.status, "Latitude and longitude copied.");
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(drawn.has("Latitude and longitude copied."));
+    assert!(!drawn.has("10.0000"), "{}", drawn.text);
+}
+
+// Go to of a row and a double click on the mark of the other position end the follow; a
+// double click on the followed mark keeps it.
+#[test]
+fn a_move_to_another_position_ends_the_follow() {
+    let mut app = following_map();
+    app.map.go_to(TrackOrigin::Rtklib2);
+    map_frame(&mut app, Vec::new());
+    assert!(!app.map.follows(), "Go to");
+
+    for (other, follows) in [(false, true), (true, false)] {
+        let mut app = following_map();
+        // A point of rtklib2 100 m east of the receiver.
+        let place = Geodetic::from_raw([0.0, 2.0 * EAST_50_M_DEG.to_radians(), 0.0]);
+        let place = geodetic_to_ecef(&place).into_array();
+        let point = TrackPoint::new(None, place, SolutionKind::Single);
+        app.model
+            .tracks
+            .push(TrackOrigin::Rtklib2, point, Instant::now());
+        map_frame(&mut app, Vec::new());
+        let at = if other {
+            map_projection(&app).to_screen(place).expect("seen")
+        } else {
+            receiver_on_screen(&app)
+        };
+        // Past the time in which a third click would count with those of Follow.
+        for _ in 0..60 {
+            map_frame(&mut app, Vec::new());
+        }
+        let before = camera_of(&app);
+        double_click(&mut app, at);
+        assert_eq!(app.map.follows(), follows, "{other}");
+        assert_eq!(camera_of(&app) != before, other, "{other}");
+    }
+}
+
+// A low window: each button over the map and the row Raw are whole.
+#[test]
+fn a_low_window_shows_the_buttons_of_the_map_whole() {
+    let size = egui::vec2(800.0, 500.0);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let mut app = window_with_two_tracks();
+        app.view = View::Map;
+        app.ctx.set_theme(theme);
+        clipped_of(&mut app, size, Vec::new());
+        let texts = placed_texts(&clipped_of(&mut app, size, Vec::new()));
+        for label in [
+            "Go to receiver",
+            "Follow",
+            "Show all",
+            "Whole Earth",
+            "Back",
+            "+",
+            "-",
+            "Raw",
+        ] {
+            assert_in_view(&texts, size, |text| text == label, label);
+        }
+        let ctx = app.ctx.clone();
+        // No two widgets share an id.
+        frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+    }
+}
+
 // The box of a row hides its track, and "Go to" of its menu opens the view Map on it.
 #[test]
 fn the_box_and_the_menu_of_a_row_work() {
     let mut app = window_with_two_tracks();
     app.view = View::Dashboard;
-    let at = spoken(&mut app, "Show rtklib2 single");
+    let at = spoken(&mut app, "Show Processed");
     click(&mut app, at);
     let names: Vec<_> = app
         .layers
-        .shown(&app.model.tracks, true)
+        .shown(&app.model.tracks, true, true)
         .iter()
         .map(|s| s.name)
         .collect();
-    assert_eq!(names, ["receiver"]);
+    assert_eq!(names, ["receiver, raw"]);
 
-    let at = spoken(&mut app, "Menu of receiver");
+    let at = spoken(&mut app, "Menu of Raw");
     click(&mut app, at);
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
@@ -1801,6 +2647,7 @@ fn vertices(app: &mut App, camera: Option<Camera>) -> usize {
 /// Adds `count` points to both tracks of `app`, 0.05 m apart to the east in a zigzag way
 /// (`way`) or scattered within 8 m, around latitude -10, longitude -20.
 fn push_many(app: &mut App, count: u32, way: bool) {
+    app.spp_switch.set(true, false);
     let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
     let start = geodetic_to_ecef(&place).into_array();
     let now = Instant::now();
@@ -1881,6 +2728,7 @@ fn diamonds(app: &mut App) -> Vec<egui::Pos2> {
 #[test]
 fn the_map_shows_the_new_run_only() {
     let mut app = window_with_data();
+    app.spp_switch.set(true, false);
     app.ctx.set_theme(egui::Theme::Dark);
     let run = |app: &mut App, number, north: f64| {
         app.model.start_spp(SppRun::test(number));
@@ -1961,9 +2809,9 @@ fn a_city_under_the_ring_of_the_tracks_is_not_drawn() {
 fn go_to_of_a_hidden_row_does_nothing() {
     let mut app = window_with_two_tracks();
     app.view = View::Dashboard;
-    let at = spoken(&mut app, "Show rtklib2 single");
+    let at = spoken(&mut app, "Show Processed");
     click(&mut app, at);
-    let at = spoken(&mut app, "Menu of rtklib2 single");
+    let at = spoken(&mut app, "Menu of Processed");
     click(&mut app, at);
     let camera = app.map.camera;
     let at = place_of(&mut app, "Go to");
@@ -1996,8 +2844,8 @@ fn is_off(app: &mut App, label: &str) -> bool {
 #[test]
 fn a_row_at_an_end_of_the_list_does_not_move_past_it() {
     for (menu, up_off, down_off) in [
-        ("Menu of receiver", true, false),
-        ("Menu of rtklib2 single", false, true),
+        ("Menu of Raw", true, false),
+        ("Menu of Processed", false, true),
     ] {
         let mut app = window_with_two_tracks();
         let at = spoken(&mut app, menu);
@@ -2008,16 +2856,16 @@ fn a_row_at_an_end_of_the_list_does_not_move_past_it() {
 }
 
 #[test]
-fn go_to_tracks_is_off_while_no_track_is_shown() {
+fn show_all_is_off_while_no_track_is_shown() {
     let mut app = map_window(0.0, 0.0, 17_000_000.0);
-    assert!(is_off(&mut app, "Go to tracks"));
+    assert!(is_off(&mut app, "Show all"));
     let mut app = window_with_two_tracks();
     app.view = View::Map;
-    assert!(!is_off(&mut app, "Go to tracks"));
+    assert!(!is_off(&mut app, "Show all"));
     app.layers.hide(TrackOrigin::Receiver);
-    assert!(!is_off(&mut app, "Go to tracks"));
+    assert!(!is_off(&mut app, "Show all"));
     app.layers.hide(TrackOrigin::Rtklib2);
-    assert!(is_off(&mut app, "Go to tracks"));
+    assert!(is_off(&mut app, "Show all"));
 }
 
 // The button of the left panel opens the menu of the ground map. A choice keeps the
@@ -2170,8 +3018,11 @@ impl Picture {
         self.shapes.iter().filter(paths).count()
     }
 
-    fn vertices(&self, ctx: &egui::Context) -> usize {
-        ctx.tessellate(self.clipped.clone(), self.pixels_per_point)
+    /// The vertices of the shapes that are clipped to `globe`.
+    fn globe_vertices(&self, ctx: &egui::Context, globe: egui::Rect) -> usize {
+        let on_globe = self.clipped.iter().filter(|c| c.clip_rect == globe);
+        let clipped = on_globe.cloned().collect();
+        ctx.tessellate(clipped, self.pixels_per_point)
             .iter()
             .map(|p| match &p.primitive {
                 egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
@@ -2219,6 +3070,7 @@ impl Bench {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
                     shown: &[],
+                    known: false,
                     connected: false,
                     now: self.now,
                 };
@@ -2320,11 +3172,13 @@ fn the_map_asks_for_satellite_pictures_and_names_at_once() {
     assert!(!drawn.has("?"), "{}", drawn.text);
 }
 
-// With the built-in map chosen nothing is asked for, and the view draws what it drew
-// before there were pictures: these counts and texts are of that drawing.
+// With the built-in map chosen nothing is asked for, and the globe is drawn as before
+// there were pictures: these counts and texts are of that drawing. Counted are the
+// vertices of the shapes that are clipped to the globe: the map and the texts on it, not
+// the buttons over it.
 #[test]
 fn the_built_in_map_alone_is_as_before() {
-    let before = [82_895, 131_157, 139_956, 128_673, 115_911];
+    let before = [82_511, 130_773, 139_572, 128_289, 115_527];
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         for ((lat, lon, width), vertices) in HEAVY_VIEWS.into_iter().zip(before) {
             let mut bench = Bench::new(lat, lon, width);
@@ -2333,7 +3187,9 @@ fn the_built_in_map_alone_is_as_before() {
             bench.frame();
             bench.frame();
             let drawn = bench.frame();
-            assert_eq!(drawn.vertices(&bench.ctx), vertices, "{lat} {lon} {width}");
+            let globe = bench.map.rect().expect("a frame was drawn");
+            let drawn_vertices = drawn.globe_vertices(&bench.ctx, globe);
+            assert_eq!(drawn_vertices, vertices, "{lat} {lon} {width}");
             assert!(bench.pictures.wishes().is_empty());
             assert!(drawn.has("Made with Natural Earth\n"), "{}", drawn.text);
             assert!(!drawn.has("Esri"), "{}", drawn.text);

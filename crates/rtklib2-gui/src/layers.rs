@@ -4,8 +4,10 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 
 use crate::compare::horizontal_95;
+use crate::live_spp::{SppModel, SppState};
 use crate::panels::distance_text;
 use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
@@ -14,6 +16,40 @@ const HEADING: &str = "Layers";
 
 /// Said while there is no track.
 const EMPTY_TEXT: &str = "Tracks of the receiver and of rtklib2 appear here after Connect.";
+
+/// What the two rows are.
+const WORDS_NOTE: &str = "Raw: position that the receiver reports. Processed: position that rtklib2 \
+                          computes from the measurements of the receiver.";
+
+/// The hover text of the row of the receiver.
+const RAW_HOVER: &str = "The position that the receiver itself computes and reports. These are \
+                         not the raw measurements.";
+
+/// What the row and the map say of a point that the receiver holds as a base.
+const BASE_NUMBER: &str = "base point";
+const BASE_NOTE: &str = "stored in the receiver, not measured";
+const BASE_HOVER: &str = "The receiver is in base mode: it holds a fixed point and computes only \
+                          the time (fix type \"time only\").";
+const BASE_NAME: &str = "receiver, base point";
+
+/// The second lines of the row of rtklib2 before its first solution.
+const STARTS_NOTE: &str = "starts with Connect";
+const MEASUREMENTS_NOTE: &str = "for raw measurements";
+const ORBITS_NOTE: &str = "for satellite orbits, about a minute";
+
+/// The hover text of the box of rtklib2 while its calculation is off.
+const BOX_HOVER: &str = "Starts the calculation of rtklib2. It turns on raw measurements in the \
+                         RAM of the receiver.";
+
+/// What the row of rtklib2 says when its calculation has stopped.
+const STOPPED_NUMBER: &str = "stopped";
+const STOPPED_NOTE: &str = "reason in view rtklib2";
+
+/// The number of a row whose calculation is off, of a row that waits for its first point
+/// and of one without a point and without a connection.
+const OFF_NUMBER: &str = "off";
+const WAITING_NUMBER: &str = "waiting";
+const NOT_CONNECTED_NUMBER: &str = "not connected";
 
 /// What the numbers of the rows mean.
 const SPREAD_NOTE: &str = "95% of the points are at most this horizontal distance away from the mean \
@@ -121,11 +157,19 @@ fn style(slot: usize, dark: bool) -> (Mark, egui::Color32) {
     (slot.mark, egui::Color32::from_rgb(r, g, b))
 }
 
-/// The name of the track of `origin` in the list and on the map.
+/// The name of the row of `origin`.
+fn word_of(origin: TrackOrigin) -> &'static str {
+    match origin {
+        TrackOrigin::Receiver => "Raw",
+        TrackOrigin::Rtklib2 => "Processed",
+    }
+}
+
+/// The name of the track of `origin` on the map.
 fn name_of(origin: TrackOrigin) -> &'static str {
     match origin {
-        TrackOrigin::Receiver => "receiver",
-        TrackOrigin::Rtklib2 => "rtklib2 single",
+        TrackOrigin::Receiver => "receiver, raw",
+        TrackOrigin::Rtklib2 => "receiver, processed",
     }
 }
 
@@ -193,12 +237,12 @@ fn polygon(
 /// The texts of one row.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RowTexts {
-    /// The name of the track.
+    /// The name of the row.
     pub(crate) name: &'static str,
     /// The spread; `None` for fewer than two points.
     pub(crate) number: Option<String>,
     /// The second line.
-    pub(crate) note: Option<&'static str>,
+    pub(crate) note: Option<String>,
     /// The text that shows when the pointer is on the row.
     pub(crate) hover: String,
 }
@@ -216,7 +260,7 @@ pub(crate) fn kind_name(kind: SolutionKind) -> &'static str {
 
 /// The texts of the row of `track`; `spread` is its 95% distance in m.
 pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
-    let name = name_of(track.origin());
+    let name = word_of(track.origin());
     let points = if track.len() == 1 { "point" } else { "points" };
     let mut lines = vec![format!("{} {points}", track.len())];
     let first = track.points().find_map(TrackPoint::time);
@@ -239,9 +283,101 @@ pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
     RowTexts {
         name,
         number: spread.map(distance_text),
-        note: (track.dropped() > 0).then_some(DROPPED_NOTE),
+        note: (track.dropped() > 0).then(|| DROPPED_NOTE.to_owned()),
         hover: lines.join("\n"),
     }
+}
+
+impl RowTexts {
+    /// The texts of a row before the first point of its track.
+    fn without_points(origin: TrackOrigin, connected: bool) -> RowTexts {
+        let number = if connected {
+            WAITING_NUMBER
+        } else {
+            NOT_CONNECTED_NUMBER
+        };
+        RowTexts {
+            name: word_of(origin),
+            number: Some(number.to_owned()),
+            note: None,
+            hover: String::new(),
+        }
+    }
+}
+
+/// The latitude and longitude of the newest point of `track` in degrees, as text for the
+/// clipboard: 9 decimals are 0.1 mm. `None` without a point.
+pub(crate) fn place_to_copy(track: &Track) -> Option<String> {
+    let point = track.points().next_back()?;
+    let place = ecef_to_geodetic(&EcefPosition::from_raw(point.ecef()));
+    Some(format!(
+        "{:.9}, {:.9}",
+        place.latitude_rad().to_degrees(),
+        place.longitude_rad().to_degrees()
+    ))
+}
+
+/// True when the newest point of `track` is one that the receiver holds as a base.
+fn is_base(track: &Track) -> bool {
+    track.points().next_back().is_some_and(TrackPoint::is_base)
+}
+
+/// The name of the track on the map, with what its newest point is.
+fn map_name(track: &Track) -> &'static str {
+    if is_base(track) {
+        BASE_NAME
+    } else {
+        name_of(track.origin())
+    }
+}
+
+/// The texts of the row of `origin`: of its `track` when there is one, and of what the
+/// position waits for or is.
+fn row_of(
+    origin: TrackOrigin,
+    track: Option<&Track>,
+    spread: Option<f64>,
+    state: ListState<'_>,
+) -> RowTexts {
+    let mut texts = track.map_or_else(
+        || RowTexts::without_points(origin, state.connected),
+        |track| row_texts(track, spread),
+    );
+    match origin {
+        TrackOrigin::Receiver => {
+            let base = track.is_some_and(is_base);
+            let mut hover = Vec::new();
+            if base {
+                texts.number = Some(BASE_NUMBER.to_owned());
+                texts.note = Some(BASE_NOTE.to_owned());
+                hover.push(BASE_HOVER.to_owned());
+            }
+            hover.push(RAW_HOVER.to_owned());
+            hover.extend((!texts.hover.is_empty()).then(|| texts.hover.clone()));
+            texts.hover = hover.join("\n");
+        }
+        TrackOrigin::Rtklib2 => {
+            let spp = state.spp;
+            let waits = |note: &str| (WAITING_NUMBER, Some(note.to_owned()));
+            let said = match spp.state(state.calculating, state.connected) {
+                SppState::Off => Some((OFF_NUMBER, None)),
+                SppState::Stopped => Some((STOPPED_NUMBER, Some(STOPPED_NOTE.to_owned()))),
+                SppState::NotStarted if track.is_none() => Some(waits(STARTS_NOTE)),
+                SppState::WaitsForMeasurements => Some(waits(MEASUREMENTS_NOTE)),
+                SppState::WaitsForOrbits => Some(waits(ORBITS_NOTE)),
+                // Orbits come one by one: no solution before the first one is a start.
+                SppState::NoSolution if spp.counts().with_solution == 0 => {
+                    Some(waits(&format!("satellite orbits so far: {}", spp.orbits())))
+                }
+                SppState::NotStarted | SppState::Solution | SppState::NoSolution => None,
+            };
+            if let Some((number, note)) = said {
+                texts.number = Some(number.to_owned());
+                texts.note = note;
+            }
+        }
+    }
+    texts
 }
 
 /// The spread of a track as it was calculated last.
@@ -251,6 +387,26 @@ struct Spread {
     id: u64,
     revision: u64,
     at: Instant,
+}
+
+/// The state of the connection and of the calculation, as the list needs it.
+#[derive(Clone, Copy)]
+pub(crate) struct ListState<'a> {
+    /// A connection is open.
+    pub(crate) connected: bool,
+    /// A port was asked for once: the rows stay, also without a track.
+    pub(crate) listed: bool,
+    /// The calculation of rtklib2 is on.
+    pub(crate) calculating: bool,
+    /// What is known about the live solution.
+    pub(crate) spp: &'a SppModel,
+}
+
+impl ListState<'_> {
+    /// True when nothing can be shown for `origin`: its calculation is off.
+    fn off(self, origin: TrackOrigin) -> bool {
+        origin == TrackOrigin::Rtklib2 && !self.calculating
+    }
 }
 
 /// How the list and the map show the track of one origin.
@@ -265,13 +421,18 @@ struct RowState {
 pub(crate) enum LayerAction {
     /// Show the track on the view Map.
     GoTo(TrackOrigin),
+    /// Start the calculation of rtklib2, as its box in the view of rtklib2 does.
+    StartCalculation,
+    /// Put [`place_to_copy`] of the track on the clipboard.
+    Copy(TrackOrigin),
 }
 
 /// What the user did with a row.
 #[derive(Clone, Copy)]
 enum RowChange {
-    Toggle,
+    Show(bool),
     GoTo,
+    Copy,
     Colour(usize),
     Up,
     Down,
@@ -305,6 +466,11 @@ impl LayerList {
     /// comes at once.
     fn spread(&mut self, track: &Track, connected: bool, busy: bool, now: Instant) -> Option<f64> {
         let slot = &mut self.spreads[track.origin() as usize];
+        // A row of a base point has no spread, and base points never count in one.
+        if is_base(track) {
+            *slot = None;
+            return None;
+        }
         let due = slot.is_none_or(|old| {
             let steps = track.len().div_ceil(SPREAD_STEP_POINTS) as u32;
             old.id != track.id()
@@ -315,7 +481,8 @@ impl LayerList {
                         || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
         });
         if due {
-            let points: Vec<[f64; 3]> = track.points().map(TrackPoint::ecef).collect();
+            let measured = track.points().filter(|point| !point.is_base());
+            let points: Vec<[f64; 3]> = measured.map(TrackPoint::ecef).collect();
             *slot = Some(Spread {
                 value: horizontal_95(&points),
                 id: track.id(),
@@ -327,15 +494,21 @@ impl LayerList {
     }
 
     /// The tracks that the map shows, in the order of the list: the first one lies on
-    /// top.
-    pub(crate) fn shown<'a>(&self, tracks: &'a TrackStore, dark: bool) -> Vec<Shown<'a>> {
+    /// top. Without `calculating` the track of rtklib2 is not among them.
+    pub(crate) fn shown<'a>(
+        &self,
+        tracks: &'a TrackStore,
+        dark: bool,
+        calculating: bool,
+    ) -> Vec<Shown<'a>> {
         self.present(tracks)
             .filter(|track| self.rows[track.origin() as usize].shown)
+            .filter(|track| calculating || track.origin() != TrackOrigin::Rtklib2)
             .map(|track| {
                 let (mark, color) = style(self.rows[track.origin() as usize].slot, dark);
                 Shown {
                     track,
-                    name: name_of(track.origin()),
+                    name: map_name(track),
                     mark,
                     color,
                 }
@@ -356,10 +529,17 @@ impl LayerList {
         self.rows[origin as usize].shown = false;
     }
 
-    fn apply(&mut self, origin: TrackOrigin, change: RowChange) -> Option<LayerAction> {
+    /// Does what the user did with a row. `off`: the calculation of its track is off.
+    fn apply(&mut self, origin: TrackOrigin, change: RowChange, off: bool) -> Option<LayerAction> {
         match change {
-            RowChange::Toggle => self.rows[origin as usize].shown ^= true,
+            RowChange::Show(on) => {
+                self.rows[origin as usize].shown = on;
+                // A box that is ticked starts the calculation. One that is unticked
+                // only hides: the calculation goes on.
+                return (on && off).then_some(LayerAction::StartCalculation);
+            }
             RowChange::GoTo => return Some(LayerAction::GoTo(origin)),
+            RowChange::Copy => return Some(LayerAction::Copy(origin)),
             RowChange::Colour(slot) => {
                 // Two tracks never have the same look: they swap.
                 let old = self.rows[origin as usize].slot;
@@ -376,13 +556,13 @@ impl LayerList {
         None
     }
 
-    /// Draws the heading and one row for each track of `tracks`, and returns what the
-    /// user asks the program to do.
+    /// Draws the heading, the two rows of the receiver and what they mean, and returns
+    /// what the user asks the program to do.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         tracks: &TrackStore,
-        connected: bool,
+        state: ListState<'_>,
         now: Instant,
     ) -> Option<LayerAction> {
         for (index, slot) in self.spreads.iter_mut().enumerate() {
@@ -391,11 +571,11 @@ impl LayerList {
             }
         }
         ui.heading(HEADING);
-        if tracks.tracks().is_empty() {
+        if tracks.tracks().is_empty() && !state.listed && !state.connected {
             ui.label(EMPTY_TEXT);
             return None;
         }
-        ui.label(if connected {
+        ui.label(if state.connected {
             "receiver, live"
         } else {
             "receiver, last connection"
@@ -406,26 +586,31 @@ impl LayerList {
                 || i.zoom_delta() != 1.0
         });
         let dark = ui.visuals().dark_mode;
-        let present: Vec<&Track> = self.present(tracks).collect();
+        let order = self.order;
         let mut change = None;
-        for (index, track) in present.iter().enumerate() {
-            let origin = track.origin();
-            let spread = self.spread(track, connected, busy, now);
-            let state = self.rows[origin as usize];
-            let (mark, color) = style(state.slot, dark);
+        for (index, origin) in order.into_iter().enumerate() {
+            let track = tracks.tracks().iter().find(|t| t.origin() == origin);
+            let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
+            let texts = row_of(origin, track, spread, state);
+            let row_state = self.rows[origin as usize];
+            let (mark, color) = style(row_state.slot, dark);
             let look = RowLook {
                 mark,
                 color,
-                state,
+                slot: row_state.slot,
+                on: row_state.shown && !state.off(origin),
+                off: state.off(origin),
+                has_point: track.is_some(),
                 first: index == 0,
-                last: index + 1 == present.len(),
+                last: index + 1 == order.len(),
             };
-            if let Some(asked) = row(ui, &row_texts(track, spread), &look) {
+            if let Some(asked) = row(ui, &texts, &look) {
                 change = Some((origin, asked));
             }
         }
         ui.label(SPREAD_NOTE);
-        change.and_then(|(origin, asked)| self.apply(origin, asked))
+        ui.label(WORDS_NOTE);
+        change.and_then(|(origin, asked)| self.apply(origin, asked, state.off(origin)))
     }
 }
 
@@ -433,7 +618,12 @@ impl LayerList {
 struct RowLook {
     mark: Mark,
     color: egui::Color32,
-    state: RowState,
+    slot: usize,
+    /// The box is on: the map shows the track.
+    on: bool,
+    has_point: bool,
+    /// The calculation of the track is off.
+    off: bool,
     first: bool,
     last: bool,
 }
@@ -442,7 +632,7 @@ struct RowLook {
 /// user did with it.
 fn row(ui: &mut egui::Ui, texts: &RowTexts, look: &RowLook) -> Option<RowChange> {
     let mut change = None;
-    let shown = look.state.shown;
+    let shown = look.on;
     let label = |text: &str| {
         let text = egui::RichText::new(text);
         let text = if shown { text } else { text.weak() };
@@ -454,8 +644,13 @@ fn row(ui: &mut egui::Ui, texts: &RowTexts, look: &RowLook) -> Option<RowChange>
                 let mut on = shown;
                 let tick = ui.add(egui::Checkbox::without_text(&mut on));
                 if tick.changed() {
-                    change = Some(RowChange::Toggle);
+                    change = Some(RowChange::Show(on));
                 }
+                let tick = if look.off {
+                    tick.on_hover_text(BOX_HOVER)
+                } else {
+                    tick
+                };
                 let name = format!("Show {}", texts.name);
                 tick.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name)
@@ -479,14 +674,18 @@ fn row(ui: &mut egui::Ui, texts: &RowTexts, look: &RowLook) -> Option<RowChange>
                     });
                 });
             });
-            if let Some(note) = texts.note {
+            if let Some(note) = &texts.note {
                 ui.add(egui::Label::new(egui::RichText::new(note).small()).selectable(false));
             }
         })
         .response;
-    response
-        .interact(egui::Sense::hover())
-        .on_hover_text(&texts.hover);
+    let response = response.interact(egui::Sense::click());
+    if response.double_clicked() && look.on && look.has_point {
+        change = Some(RowChange::GoTo);
+    }
+    if !texts.hover.is_empty() {
+        response.on_hover_text(&texts.hover);
+    }
     change
 }
 
@@ -501,12 +700,15 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
             }
             clicked
         };
-        if item(ui, look.state.shown, "Go to") {
+        if item(ui, look.on && look.has_point, "Go to") {
             change = Some(RowChange::GoTo);
+        }
+        if item(ui, look.has_point && !look.off, "Copy latitude, longitude") {
+            change = Some(RowChange::Copy);
         }
         ui.menu_button("Colour", |ui| {
             for (slot, choice) in SLOTS.iter().enumerate() {
-                if ui.radio(slot == look.state.slot, choice.name).clicked() {
+                if ui.radio(slot == look.slot, choice.name).clicked() {
                     change = Some(RowChange::Colour(slot));
                     ui.close();
                 }
@@ -545,7 +747,7 @@ mod tests {
         let mut store = TrackStore::default();
         push(&mut store, 0.0, SolutionKind::Single, None);
         let texts = texts_of(&store);
-        assert_eq!(texts.name, "receiver");
+        assert_eq!(texts.name, "Raw");
         assert_eq!(texts.number, None);
         assert_eq!(texts.note, None);
         assert_eq!(texts.hover, "1 point\nsingle 1");
@@ -578,11 +780,150 @@ mod tests {
             push(&mut store, 0.0, SolutionKind::Float, None);
         }
         let texts = texts_of(&store);
-        assert_eq!(texts.note, Some("oldest points removed"));
+        assert_eq!(texts.note.as_deref(), Some("oldest points removed"));
         assert_eq!(
             texts.hover,
             "999745 points\nfloat 999745\n256 oldest points removed, limit 1000000 points"
         );
+    }
+
+    /// A state with a port open and the calculation on.
+    fn connected(spp: &SppModel) -> ListState<'_> {
+        ListState {
+            connected: true,
+            listed: true,
+            calculating: true,
+            spp,
+        }
+    }
+
+    /// A point `y` metres along the second axis, one of a base when `base`.
+    fn push_point(store: &mut TrackStore, y: f64, base: bool) {
+        let point = TrackPoint::new(None, [RE_WGS84, y, 0.0], SolutionKind::Other);
+        store.push(TrackOrigin::Receiver, point.with_base(base), Instant::now());
+    }
+
+    /// The number and the second line of the row of the receiver with these points.
+    fn raw_row(list: &mut LayerList, store: &TrackStore) -> RowTexts {
+        let track = &store.tracks()[0];
+        let spread = list.spread(track, false, false, Instant::now());
+        row_of(
+            TrackOrigin::Receiver,
+            Some(track),
+            spread,
+            connected(&SppModel::new()),
+        )
+    }
+
+    #[test]
+    fn a_row_of_a_base_point_says_so_and_has_no_spread() {
+        let mut store = TrackStore::default();
+        for y in [0.0, 1.0, -1.0] {
+            push_point(&mut store, y, true);
+        }
+        let mut list = LayerList::default();
+        let texts = raw_row(&mut list, &store);
+        assert!(list.spreads[0].is_none());
+        assert_eq!(texts.number.as_deref(), Some("base point"));
+        assert_eq!(
+            texts.note.as_deref(),
+            Some("stored in the receiver, not measured")
+        );
+        assert!(
+            texts.hover.starts_with(
+                "The receiver is in base mode: it holds a fixed point and computes only the \
+                 time (fix type \"time only\").\nThe position that the receiver"
+            ),
+            "{}",
+            texts.hover
+        );
+        let shown = list.shown(&store, true, true);
+        assert_eq!(shown[0].name, "receiver, base point");
+    }
+
+    // Three points of a base, then two measured points 2 m apart and 10 m away: their
+    // 95% distance from their mean is 1 m. A base point after them takes the number
+    // away.
+    #[test]
+    fn base_points_never_count_in_a_spread() {
+        let mut store = TrackStore::default();
+        for _ in 0..3 {
+            push_point(&mut store, 0.0, true);
+        }
+        for y in [9.0, 11.0] {
+            push_point(&mut store, y, false);
+        }
+        let mut list = LayerList::default();
+        assert_eq!(raw_row(&mut list, &store).number.as_deref(), Some("1.00 m"));
+        push_point(&mut store, 0.0, true);
+        let texts = raw_row(&mut list, &store);
+        assert_eq!(texts.number.as_deref(), Some("base point"));
+    }
+
+    // What the row of rtklib2 says before and after its first solution.
+    #[test]
+    fn the_row_of_rtklib2_says_what_it_waits_for() {
+        use crate::live_spp::tests::{failed, solved, started, update};
+        use rtklib2_core::Error;
+        use rtklib2_core::sat::System;
+
+        let row = |spp: &SppModel, track: Option<&Track>, spread| {
+            let texts = row_of(TrackOrigin::Rtklib2, track, spread, connected(spp));
+            (texts.number.unwrap_or_default(), texts.note)
+        };
+        let waits = |note: &str| ("waiting".to_owned(), Some(note.to_owned()));
+        let at = Instant::now();
+        let error = || failed(1.0, Error::TooFewSatellites { used: 3 });
+        let mut spp = started();
+        assert_eq!(row(&spp, None, None), waits("for raw measurements"));
+        spp.on_update(update(1, vec![error()], at));
+        assert_eq!(
+            row(&spp, None, None),
+            waits("for satellite orbits, about a minute")
+        );
+        let mut with_orbits = update(1, vec![error()], at);
+        with_orbits.store.systems = vec![(System::Galileo, 4)];
+        spp.on_update(with_orbits.clone());
+        assert_eq!(row(&spp, None, None), waits("satellite orbits so far: 4"));
+        let mut solved_update = with_orbits.clone();
+        solved_update.events = vec![solved(2.0, [RE_WGS84, 0.0, 0.0])];
+        spp.on_update(solved_update);
+        spp.on_update(with_orbits);
+        let mut store = TrackStore::default();
+        for y in [1.0, -1.0] {
+            push_point(&mut store, y, false);
+        }
+        let track = Some(&store.tracks()[0]);
+        assert_eq!(row(&spp, track, Some(1.0)), ("1.00 m".to_owned(), None));
+        let off = row_of(
+            TrackOrigin::Rtklib2,
+            None,
+            None,
+            ListState {
+                connected: false,
+                calculating: false,
+                ..connected(&spp)
+            },
+        );
+        assert_eq!(off.number.as_deref(), Some("off"));
+        let before = row_of(
+            TrackOrigin::Rtklib2,
+            None,
+            None,
+            ListState {
+                connected: false,
+                ..connected(&SppModel::new())
+            },
+        );
+        assert_eq!(before.note.as_deref(), Some("starts with Connect"));
+        let error = rtklib2_core::ephemeris::LiveNavigationError::InvalidTime;
+        let stop = rtklib2_stream::session::SessionEvent::Stopped { error };
+        spp.on_update(update(1, vec![stop], at));
+        let stopped = (
+            "stopped".to_owned(),
+            Some("reason in view rtklib2".to_owned()),
+        );
+        assert_eq!(row(&spp, None, None), stopped);
     }
 
     /// The spread that the list shows `ms` after `base`.
@@ -711,7 +1052,7 @@ mod tests {
 
     /// The names and marks of the tracks that the map gets, from the top.
     fn looks(list: &LayerList, store: &TrackStore) -> Vec<(&'static str, Mark)> {
-        let shown = list.shown(store, true);
+        let shown = list.shown(store, true, true);
         shown.iter().map(|s| (s.name, s.mark)).collect()
     }
 
@@ -723,33 +1064,33 @@ mod tests {
             let point = TrackPoint::new(None, [RE_WGS84, 0.0, 0.0], SolutionKind::Single);
             store.push(origin, point, Instant::now());
         }
-        let receiver = |mark| ("receiver", mark);
-        let rtklib2 = |mark| ("rtklib2 single", mark);
+        let receiver = |mark| ("receiver, raw", mark);
+        let rtklib2 = |mark| ("receiver, processed", mark);
         let mut list = LayerList::default();
         assert_eq!(
             looks(&list, &store),
             [receiver(Mark::Circle), rtklib2(Mark::Diamond)]
         );
-        list.apply(TrackOrigin::Receiver, RowChange::Colour(1));
+        list.apply(TrackOrigin::Receiver, RowChange::Colour(1), false);
         assert_eq!(
             looks(&list, &store),
             [receiver(Mark::Diamond), rtklib2(Mark::Circle)]
         );
-        list.apply(TrackOrigin::Receiver, RowChange::Colour(5));
+        list.apply(TrackOrigin::Receiver, RowChange::Colour(5), false);
         assert_eq!(
             looks(&list, &store),
             [receiver(Mark::Cross), rtklib2(Mark::Circle)]
         );
-        list.apply(TrackOrigin::Rtklib2, RowChange::Up);
+        list.apply(TrackOrigin::Rtklib2, RowChange::Up, false);
         assert_eq!(
             looks(&list, &store),
             [rtklib2(Mark::Circle), receiver(Mark::Cross)]
         );
-        list.apply(TrackOrigin::Rtklib2, RowChange::Down);
-        list.apply(TrackOrigin::Receiver, RowChange::Toggle);
+        list.apply(TrackOrigin::Rtklib2, RowChange::Down, false);
+        list.apply(TrackOrigin::Receiver, RowChange::Show(false), false);
         assert_eq!(looks(&list, &store), [rtklib2(Mark::Circle)]);
         assert_eq!(
-            list.apply(TrackOrigin::Receiver, RowChange::GoTo),
+            list.apply(TrackOrigin::Receiver, RowChange::GoTo, false),
             Some(LayerAction::GoTo(TrackOrigin::Receiver))
         );
     }

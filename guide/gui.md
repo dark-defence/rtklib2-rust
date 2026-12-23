@@ -79,22 +79,43 @@ the right headers.
 
 ## Layers
 
-The left panel lists the tracks of the connection under **Layers**: **receiver** is the
-position that the receiver sends (it needs both NAV-PVT and NAV-HPPOSLLH), **rtklib2
-single** is the position that the view **rtklib2** computes. Each row has the mark and the
-colour of the track, its name and a distance: 95% of the points are at most this far from
-the mean place of the track, in the horizontal plane. It says how much the points spread. It
-is not an error against a known place. Point at a row to read the number of points, the
-times and the solution types.
+The left panel lists the two positions of the receiver under **Layers**:
+
+- **Raw** is the position that the receiver reports (it needs both NAV-PVT and
+  NAV-HPPOSLLH). These are not the raw measurements.
+- **Processed** is the position that rtklib2 computes from the measurements of the
+  receiver.
+
+Each row has the mark and the colour of its track, its name and a distance: 95% of the
+points are at most this far from the mean place of the track, in the horizontal plane. It
+says how much the points spread. It is not an error against a known place. Point at a row to
+read the number of points, the times and the solution types.
+
+The box of a row shows or hides the track on the map. The box **Processed** also starts the
+calculation of rtklib2: it does what the switch **rtklib2 SPP** of the view **rtklib2**
+does, and so turns on raw measurements in the RAM of the receiver. Unticking it only hides
+the track: the calculation goes on. While the calculation is off, the row says **off** and
+the map does not show the track. A click before **Connect** starts the calculation at the
+next connection.
+
+The rows are there from **Connect**, before the first position. A double click on a row
+goes to its track. The menu of a row goes to the track while it is shown, copies the
+latitude and longitude of its newest point to the clipboard, changes its colour and mark,
+and moves it up or down. The first track lies on top.
+
+When the row **Raw** says **base point**, the receiver is in base mode. It holds a fixed
+point, which was entered or found by its own survey, and computes only the time. The mark
+stands still because this position is not measured. The row then shows no distance. The view
+**rtklib2** compares its solution with this point.
+
+**Processed** has no position at first. rtklib2 takes the orbits of the satellites from
+their signals after each start, not from the memory of the receiver. This can take about a
+minute. The row says what it waits for, and until then the map shows only **Raw**.
 
 **Connect** starts new tracks. The tracks stay after a disconnect until the next
 **Connect**. Each new run of **rtklib2 SPP** starts a new track of rtklib2, and so does a
-change of the box **Weight by signal strength**. A track keeps
-the newest 1,000,000 points, almost 28 hours at 10 points a second.
-
-The box of a row shows or hides the track on the map. The menu of a row goes to the track
-while it is shown, changes its colour and mark, and moves it up or down. The first track lies
-on top.
+change of the box **Weight by signal strength**. A track keeps the newest 1,000,000 points,
+almost 28 hours at 10 points a second.
 
 ## Views
 
@@ -111,9 +132,26 @@ The views are **Map**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
 ## Map
 
 The view **Map** shows the Earth as a globe. Drag to turn it. North is always up, so a drag
-stops at the poles. Use the wheel or a pinch to zoom at the pointer, or the buttons **+**
-and **-**. **Whole Earth** zooms out until the whole globe is visible. The view goes from
+stops at the poles. Use the wheel or a pinch to zoom at the pointer. The view goes from
 the whole Earth to a width of half a metre.
+
+| Button | Key | Does |
+| --- | --- | --- |
+| **Go to receiver** | F | shows the newest position of the receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
+| **Follow** | | stays with that position while it moves |
+| **Show all** | A | shows all tracks |
+| **Whole Earth** | | zooms out until the whole globe is visible |
+| **Back** | Backspace | returns to the view before a jump, up to 10 jumps back |
+| **+**, **-** | + (or =), - | zooms in or out by 2 |
+| | arrow keys | turns the globe by one eighth of the view |
+
+The keys work in the view **Map** while no field or menu takes the keyboard and no Ctrl, Cmd
+or Alt is held. A double click near the newest mark of a track goes to that position;
+elsewhere on the globe it zooms in by 2.
+
+**Follow** moves the map only when the receiver leaves the middle of the view. A zoom keeps
+it on and then goes around the receiver. A drag, an arrow key, **Show all**,
+**Whole Earth**, **Back**, **Go to** of a row and a double click on the other mark end it.
 
 **Ground map** at the bottom of the left panel chooses what lies under the tracks:
 
@@ -147,7 +185,7 @@ place, as it does for the built-in map below a width of about 100 km. The scale 
 true in the middle of the view.
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
-track, it goes there. **Go to tracks** goes there again. Points that fall together on the
+track, it goes there. **Show all** goes there again. Points that fall together on the
 screen share one mark, and a single far point always keeps its own. A line joins the points
 of a way. A track that stays in one place, or has very many points in view, gets no line.
 Very many marks are drawn as small squares. The newest point of a live track is larger, and
