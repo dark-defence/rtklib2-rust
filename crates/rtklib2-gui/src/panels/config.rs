@@ -295,7 +295,7 @@ fn show_dialog(
 mod tests {
     use super::*;
     use crate::config_model::tests::{loaded_with, ram_fixture};
-    use rtklib2_formats::ubx::cfg::keys;
+    use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
     /// A screen that is high enough to draw every group.
     const SCREEN: egui::Vec2 = egui::vec2(1280.0, 4000.0);
@@ -389,19 +389,24 @@ mod tests {
         (name.middle, texts)
     }
 
-    /// What is wrong in the row of `key`: below each layer header stands one text,
-    /// and nothing stands at State or right of it.
-    fn problems(placed: &[Placed], key: &str) -> Vec<String> {
+    /// What is wrong in the row of `key`: below each layer header stands one text
+    /// (the text of `expected`, when given), and nothing stands at State or right
+    /// of it.
+    fn problems(placed: &[Placed], key: &str, expected: Option<[&str; 4]>) -> Vec<String> {
         let (middle, texts) = row(placed, key);
         let mut bad = Vec::new();
-        for header in LAYER_HEADERS {
+        for (index, header) in LAYER_HEADERS.iter().enumerate() {
             let left = header_left(placed, header, middle);
             let found: Vec<&str> = texts
                 .iter()
                 .filter(|p| (p.left - left).abs() < LEFT_TOLERANCE)
                 .map(|p| p.text.as_str())
                 .collect();
-            if found.len() != 1 {
+            let good = match expected {
+                Some(expected) => found == [expected[index]],
+                None => found.len() == 1,
+            };
+            if !good {
                 bad.push(format!("{key} {header}: {found:?}"));
             }
         }
@@ -412,13 +417,117 @@ mod tests {
         bad
     }
 
+    /// Items with another value in each layer: the key, the raw values and the texts
+    /// of RAM, BBR, Flash and Default. The texts are worked out by hand from
+    /// UBX-22008968 R01: the scale of CFG-RATE-MEAS is 0.001 s (6.9.18), the names
+    /// of CFG-NAVSPG-DYNMODEL are those of Table 27, and the other items are plain
+    /// numbers with their unit.
+    const NUMBERS: [(&str, KeyId, [u64; 4], [&str; 4]); 5] = [
+        (
+            "CFG-RATE-MEAS",
+            keys::RATE_MEAS.id,
+            [1000, 200, 500, 250],
+            ["1 s", "0.2 s", "0.5 s", "0.25 s"],
+        ),
+        (
+            "CFG-RATE-NAV",
+            keys::RATE_NAV.id,
+            [1, 2, 3, 4],
+            ["1", "2", "3", "4"],
+        ),
+        (
+            "CFG-NAVSPG-INFIL_MINELEV",
+            keys::NAVSPG_INFIL_MINELEV.id,
+            [10, 15, 20, 5],
+            ["10 deg", "15 deg", "20 deg", "5 deg"],
+        ),
+        (
+            "CFG-NAVSPG-INFIL_MINCNO",
+            keys::NAVSPG_INFIL_MINCNO.id,
+            [6, 7, 8, 9],
+            ["6 dBHz", "7 dBHz", "8 dBHz", "9 dBHz"],
+        ),
+        (
+            "CFG-NAVSPG-DYNMODEL",
+            keys::NAVSPG_DYNMODEL.id,
+            [4, 0, 2, 3],
+            ["AUTOMOT", "PORT", "STAT", "PED"],
+        ),
+    ];
+
+    /// The values of one layer: those of [`NUMBERS`], else the RAM fixture.
+    fn layer_items(layer: Layer) -> Vec<(KeyId, RawValue)> {
+        let index = LAYERS.iter().position(|l| *l == layer).unwrap();
+        ram_fixture()
+            .into_iter()
+            .map(|(id, raw)| match NUMBERS.iter().find(|n| n.1 == id) {
+                Some(n) => {
+                    let size = keys::info(id).unwrap().kind.size();
+                    (id, RawValue::new(size, n.2[index]).unwrap())
+                }
+                None => (id, raw),
+            })
+            .collect()
+    }
+
     #[test]
     fn each_layer_value_stands_below_its_header() {
-        let placed = draw(&mut loaded_with(|_| ram_fixture()).0);
+        let placed = draw(&mut loaded_with(layer_items).0);
         let mut bad = Vec::new();
         for info in keys::ALL {
-            bad.extend(problems(&placed, info.name));
+            let expected = NUMBERS.iter().find(|n| n.0 == info.name).map(|n| n.3);
+            bad.extend(problems(&placed, info.name, expected));
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn a_row_with_no_ram_value_keeps_its_columns() {
+        let mut model = loaded_with(|layer| {
+            if layer == Layer::Ram {
+                Vec::new()
+            } else {
+                layer_items(layer)
+            }
+        })
+        .0;
+        let placed = draw(&mut model);
+        let mut bad = Vec::new();
+        for info in keys::ALL {
+            bad.extend(problems(&placed, info.name, None));
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn a_refusal_stands_below_state() {
+        let mut model = loaded_with(layer_items).0;
+        assert!(model.set_number_text(keys::RATE_NAV.id, "x").is_err());
+        let placed = draw(&mut model);
+        let text = placed
+            .iter()
+            .find(|p| p.text == "this is not a number")
+            .expect("the reason");
+        let state = header_left(&placed, "State", text.middle);
+        assert!((text.left - state).abs() < LEFT_TOLERANCE);
+    }
+
+    #[test]
+    fn unit_and_rate_stand_in_the_edit_column() {
+        let placed = draw(&mut loaded_with(layer_items).0);
+        let (middle, texts) = row(&placed, "CFG-RATE-MEAS");
+        let edit = header_left(&placed, "Edit", middle);
+        let ram = header_left(&placed, "RAM", middle);
+        for wanted in ["s", "1 Hz"] {
+            let text = texts
+                .iter()
+                .find(|p| p.text == wanted)
+                .unwrap_or_else(|| panic!("no text {wanted}"));
+            assert!(
+                edit < text.left && text.left < ram,
+                "{wanted}: {}",
+                text.left
+            );
+        }
     }
 }
