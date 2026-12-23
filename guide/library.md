@@ -165,10 +165,12 @@ live input is invalid, the calculation stops with a visible reason. Read
 `UbxSppSession::stopped`, and start a fresh `UbxSppSession` to go on. Ordinary
 positioning errors are separate from this stop.
 
-## Choose weights
+## Choose weights and satellites
 
 The single point solution and the RTK engine weight each pseudorange with error terms. The
-defaults are those of RTKLIB-EX. The signal strength (C/N0) weight is off.
+single point solution can also leave satellites out by their signal strength (C/N0) or by
+their id, and can force satellites in. The defaults are those of RTKLIB-EX. The signal
+strength weight, the SNR mask and both satellite lists are off.
 
 | RTKLIB-EX option | `SppOptions` | `RtkOptions` | Unit | Default |
 | --- | --- | --- | --- | --- |
@@ -177,18 +179,42 @@ defaults are those of RTKLIB-EX. The signal strength (C/N0) weight is off.
 | `stats-eratio1` | `error_ratio` | `error_ratio[0]` | none | 300 |
 | `stats-snrmax` | `snr_max` | `snr_max` | dB-Hz | 52 |
 | `stats-errsnr` | `snr_error` | `snr_error` | m | 0 (off) |
+| `pos1-snrmask_r`, `pos1-snrmask_L1` | `snr_mask` | no field | dB-Hz | `None` (no mask) |
+| `pos1-exclsats` (ids) | `excluded_satellites` | no field | none | empty |
+| `pos1-exclsats` (ids with `+`) | `included_satellites` | no field | none | empty |
 
-The RTK engine uses the values also for the single point position of the rover. To turn
-the signal strength weight on, set `snr_error` above 0:
+The RTK engine uses the values of the weight also for the single point position of the
+rover. It has no SNR mask and no satellite lists.
+
+To turn the signal strength weight on, set `snr_error` above 0. The next example does
+that, sets a mask of 35 dB-Hz on the first frequency, leaves E33 out and forces E14 in:
 
 ```rust
-use rtklib2::spp::SppOptions;
+use rtklib2::sat::Satellite;
+use rtklib2::spp::{SnrMask, SppOptions};
 
 let mut options = SppOptions::default();
+// Weight by signal strength: a weak signal gets a larger variance.
 options.snr_error = 0.003;
+// SNR mask: at every elevation at least 35 dB-Hz on the first frequency.
+let mut levels = [[0.0; 9]; 4];
+levels[0] = [35.0; 9];
+options.snr_mask = Some(SnrMask::try_new(levels)?);
+// Leave E33 out, and use E14 although its ephemeris says that it is not healthy.
+options.excluded_satellites = vec!["E33".parse::<Satellite>()?];
+options.included_satellites = vec!["E14".parse::<Satellite>()?];
 ```
 
-A record without a signal strength then counts as 0 dB-Hz and gets a large variance.
+With the weight on or a mask above 0, a record without a signal strength counts as 0
+dB-Hz: it gets a large variance, and a level above 0 rejects it. A satellite in both lists
+is excluded. A forced satellite skips only the health and variance tests: the elevation
+mask, the SNR mask and a missing ephemeris still remove it.
+
+## Changes after version 0.1.1
+
+- `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
+  `snr_max` or `snr_error` uses these values in its single point position too. With the
+  default options the results are the same as before.
 
 ## Changes for code written against source before version 0.1.0
 
