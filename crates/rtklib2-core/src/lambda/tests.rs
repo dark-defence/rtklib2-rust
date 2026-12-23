@@ -211,3 +211,54 @@ fn the_values_above_the_diagonal_have_no_effect() {
         assert_eq!(decorrelation(&changed), decorrelation(covariance));
     }
 }
+
+/// A made-up case of three correlated ambiguities.
+const MADE_UP_AMBIGUITIES: [f64; 3] = [2.3, -1.6, 0.45];
+#[rustfmt::skip]
+const MADE_UP_COVARIANCE: [f64; 9] = [
+    1.0, 0.8, 0.6,
+    0.8, 1.2, 0.7,
+    0.6, 0.7, 0.9,
+];
+
+/// The inverse of a matrix of three rows by its cofactors.
+fn inverse_of_three(q: &[f64; 9]) -> [f64; 9] {
+    let minor = |r: usize, c: usize| {
+        let at = |i: usize, j: usize| q[(r + i) % 3 * 3 + (c + j) % 3];
+        at(1, 1) * at(2, 2) - at(1, 2) * at(2, 1)
+    };
+    let determinant: f64 = (0..3).map(|c| q[c] * minor(0, c)).sum();
+    core::array::from_fn(|at| minor(at % 3, at / 3) / determinant)
+}
+
+/// The candidates equal the best vectors of a full enumeration of the integer vectors around
+/// the float ambiguities, for one to five candidates.
+#[test]
+fn the_candidates_are_the_best_of_all_integer_vectors() {
+    const REACH: i32 = 10;
+    let inverse = inverse_of_three(&MADE_UP_COVARIANCE);
+    let norm = |z: &[f64; 3]| -> f64 {
+        let d: [f64; 3] = core::array::from_fn(|i| z[i] - MADE_UP_AMBIGUITIES[i]);
+        (0..9).map(|at| d[at / 3] * inverse[at] * d[at % 3]).sum()
+    };
+    let mut all = Vec::new();
+    for x in -REACH..=REACH {
+        for y in -REACH..=REACH {
+            for z in -REACH..=REACH {
+                let vector = [f64::from(x), f64::from(y), f64::from(z)];
+                all.push((norm(&vector), vector));
+            }
+        }
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for candidates in 1..=5 {
+        let found = integer_least_squares(&MADE_UP_AMBIGUITIES, &MADE_UP_COVARIANCE, candidates)
+            .expect("found");
+        assert_eq!(found.len(), candidates);
+        for (candidate, (norm, vector)) in found.iter().zip(&all) {
+            let rounded: Vec<f64> = candidate.ambiguities.iter().map(|v| v.round()).collect();
+            assert_eq!(rounded, vector);
+            assert!((candidate.squared_norm - norm).abs() <= 1e-9 * norm);
+        }
+    }
+}
