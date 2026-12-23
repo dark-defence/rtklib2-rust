@@ -20,8 +20,9 @@ const REFERENCE_DIR: &str = "../../testdata/reference";
 /// Stored files whose records the field test only counts: other separators,
 /// degrees-minutes-seconds, calendar time, UTC, JST and the height above the geoid. Other
 /// tests compare the `pos_form_*` files with the same run in degrees and GPS time; the
-/// two `post_flags*` files have no such second file.
-const OTHER_FORMS: [&str; 14] = [
+/// two `post_flags*` files and `options_lists.pos` (separator `;`, UTC) have no such
+/// second file.
+const OTHER_FORMS: [&str; 15] = [
     "pos_form_hms.pos",
     "pos_form_utc.pos",
     "pos_form_utc_hms.pos",
@@ -36,6 +37,7 @@ const OTHER_FORMS: [&str; 14] = [
     "pos_form_vel_dms.pos",
     "post_flags.pos",
     "post_flags_over.pos",
+    "options_lists.pos",
 ];
 
 /// End of the line of a time mark that has no position. RTKLIB-EX value.
