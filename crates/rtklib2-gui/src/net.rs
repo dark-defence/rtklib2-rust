@@ -3,8 +3,11 @@
 //! No text of an error and no address leaves this module: an error of `ureq`
 //! can hold the whole address, and [`Answer`] has no text to carry it.
 
+use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
+
+use eframe::egui;
 
 /// Longest time to open a connection.
 const CONNECT_TIME_LIMIT: Duration = Duration::from_secs(10);
@@ -12,6 +15,12 @@ const CONNECT_TIME_LIMIT: Duration = Duration::from_secs(10);
 const REQUEST_TIME_LIMIT: Duration = Duration::from_secs(20);
 /// Open connections that are kept for the next request, in total and per host.
 const IDLE_CONNECTIONS: usize = 6;
+/// Largest body of an answer that is read, in bytes.
+const BODY_BYTE_LIMIT: u64 = 2 * 1024 * 1024;
+/// Width and height of a map picture (a tile), in pixels.
+const TILE_SIDE: u32 = 256;
+/// Most memory that the decoder of one picture may take, in bytes.
+const DECODE_BYTE_LIMIT: u64 = 4 * 1024 * 1024;
 /// Name and version of the program, all that it says about itself.
 const USER_AGENT: &str = concat!("rtklib2-gui/", env!("CARGO_PKG_VERSION"));
 
@@ -22,8 +31,11 @@ const USER_AGENT: &str = concat!("rtklib2-gui/", env!("CARGO_PKG_VERSION"));
     reason = "\"no answer\" is one of the outcomes"
 )]
 pub(crate) enum Answer {
+    Picture(egui::ColorImage),
     /// The service has no picture for this tile.
     Missing,
+    /// The answer is no usable picture.
+    Bad,
     /// The service does not serve this program.
     Refused,
     /// The service asks for a pause, with its length when it names one.
@@ -72,13 +84,28 @@ pub(crate) fn fetch(client: &ureq::Agent, address: &str) -> Answer {
         address.starts_with("http://127.0.0.1:") || address.starts_with("https://127.0.0.1:"),
         "a test asked for an address outside this computer"
     );
-    let Ok(response) = client.get(address).call() else {
+    let Ok(mut response) = client.get(address).call() else {
         return Answer::NoAnswer;
     };
     match response.status().as_u16() {
-        404 | 410 => Answer::Missing,
-        429 | 500..=599 => Answer::Busy(pause(response.headers())),
-        _ => Answer::Refused,
+        200 => {}
+        404 | 410 => return Answer::Missing,
+        429 | 500..=599 => return Answer::Busy(pause(response.headers())),
+        _ => return Answer::Refused,
+    }
+    // A page of a hotel network answers 200 with HTML. Its body is not read.
+    let kind = response.body().mime_type().unwrap_or_default();
+    if !["image/jpeg", "image/png"]
+        .iter()
+        .any(|picture| kind.eq_ignore_ascii_case(picture))
+    {
+        return Answer::Refused;
+    }
+    let body = response.body_mut().with_config().limit(BODY_BYTE_LIMIT);
+    match body.read_to_vec() {
+        Ok(bytes) => picture(&bytes).map_or(Answer::Bad, Answer::Picture),
+        Err(ureq::Error::BodyExceedsLimit(_)) => Answer::Bad,
+        Err(_) => Answer::NoAnswer,
     }
 }
 
@@ -86,6 +113,35 @@ pub(crate) fn fetch(client: &ureq::Agent, address: &str) -> Answer {
 fn pause(headers: &ureq::http::HeaderMap) -> Option<Duration> {
     let seconds = headers.get("retry-after")?.to_str().ok()?.parse().ok()?;
     Some(Duration::from_secs(seconds))
+}
+
+/// A JPEG or PNG picture of the size of a tile.
+fn picture(bytes: &[u8]) -> Option<egui::ColorImage> {
+    // The first bytes name the format, whatever the answer calls it.
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    if !matches!(
+        reader.format(),
+        Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)
+    ) {
+        return None;
+    }
+    // A few bytes can name a huge picture, so the limits hold before decoding.
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(TILE_SIDE);
+    limits.max_image_height = Some(TILE_SIDE);
+    limits.max_alloc = Some(DECODE_BYTE_LIMIT);
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
+    if (decoded.width(), decoded.height()) != (TILE_SIDE, TILE_SIDE) {
+        return None;
+    }
+    let side = TILE_SIDE as usize;
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [side, side],
+        decoded.into_rgba8().as_raw(),
+    ))
 }
 
 /// A server on this computer that gives made answers, for tests.
@@ -162,13 +218,20 @@ pub(crate) mod test_server {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
     use std::time::Duration;
 
-    use super::test_server::{Reply, Server, answer};
-    use super::{Answer, USER_AGENT, build_client, client, fetch};
+    use eframe::egui::Color32;
+    use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
+    use super::test_server::{Reply, Server, answer};
+    use super::{Answer, TILE_SIDE, USER_AGENT, build_client, client, fetch};
+
+    const JPEG: &str = "Content-Type: image/jpeg";
     /// Total time of a request of the test client.
     const TEST_TIME_LIMIT: Duration = Duration::from_millis(300);
+    /// Red, green, blue and grey, one for each quarter of a picture.
+    const QUARTERS: [[u8; 3]; 4] = [[200, 30, 30], [30, 200, 30], [30, 30, 200], [90, 90, 90]];
 
     /// The settings of the program, but for plain HTTP, no proxy and less time.
     fn test_client() -> ureq::Agent {
@@ -177,6 +240,53 @@ mod tests {
 
     fn ask(reply: Reply) -> Answer {
         fetch(&test_client(), &Server::start(reply).address("/tile"))
+    }
+
+    fn bytes_of(image: impl Into<DynamicImage>, format: ImageFormat) -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        image.into().write_to(&mut bytes, format).expect("encode");
+        bytes.into_inner()
+    }
+
+    fn picture_of(answer: Answer) -> eframe::egui::ColorImage {
+        let Answer::Picture(picture) = answer else {
+            panic!("no picture: {answer:?}");
+        };
+        assert_eq!(picture.resolution(), [TILE_SIDE as usize; 2]);
+        picture
+    }
+
+    #[test]
+    fn a_jpeg_picture_keeps_its_colours() {
+        let half = TILE_SIDE / 2;
+        let made = RgbImage::from_fn(TILE_SIDE, TILE_SIDE, |x, y| {
+            Rgb(QUARTERS[(x / half + 2 * (y / half)) as usize])
+        });
+        let body = bytes_of(made, ImageFormat::Jpeg);
+        let picture = picture_of(ask(answer("200 OK", &[JPEG], &body)));
+        for (quarter, colour) in QUARTERS.iter().enumerate() {
+            let middle = |step: usize| (step as u32 * half + half / 2) as usize;
+            let pixel = picture[(middle(quarter % 2), middle(quarter / 2))];
+            for (got, wanted) in pixel.to_array().into_iter().zip(*colour) {
+                assert!(got.abs_diff(wanted) <= 8, "{quarter}: {pixel:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_png_picture_keeps_colours_and_transparency() {
+        let alpha = [0, 128, 255];
+        let made = RgbaImage::from_fn(TILE_SIDE, TILE_SIDE, |x, _| {
+            Rgba([10, 120, 250, alpha[x as usize % 3]])
+        });
+        let body = bytes_of(made, ImageFormat::Png);
+        // The case of the letters in a type name does not count.
+        let reply = answer("200 OK", &["Content-Type: Image/PNG"], &body);
+        let picture = picture_of(ask(reply));
+        for (x, alpha) in alpha.into_iter().enumerate() {
+            let wanted = Color32::from_rgba_unmultiplied(10, 120, 250, alpha);
+            assert_eq!(picture[(x, 7)], wanted);
+        }
     }
 
     #[test]
