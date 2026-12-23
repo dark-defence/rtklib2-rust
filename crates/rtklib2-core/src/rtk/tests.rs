@@ -216,8 +216,8 @@ fn default_ambiguity_options() {
     assert_eq!(a.min_fixed_epochs, 20);
 }
 
-/// NaN, infinity and a negative number are refused in each ratio; the mask of the search may
-/// be negative but not infinite.
+/// NaN, infinity and a negative number are refused in each ratio; the mask of the search
+/// may be negative but not infinite.
 #[test]
 fn validate_rejects_bad_ambiguity_numbers() {
     for bad in [f64::NAN, f64::INFINITY, -1.0] {

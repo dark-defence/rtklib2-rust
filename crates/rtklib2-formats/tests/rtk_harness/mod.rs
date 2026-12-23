@@ -1229,26 +1229,27 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// the stored option file that a field stands for. The value of each key is the one that the C
 /// program ran with; the field is named in the comment. These keys are read and give a field:
 /// `pos1-posmode` (`mode`), `pos1-dynamics` (`dynamics`), `pos1-frequency` (`frequencies`),
-/// `pos1-elmask` (`elevation_mask`), `pos2-aroutcnt` (`max_outage`), `pos2-maxage` (`max_age`),
-/// `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase` (`max_innovation_phase`),
-/// `pos2-rejcode` (`max_innovation_code`), `pos2-niter` (`iterations`), `stats-snrmax`
-/// (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv` (`receiver_error`),
-/// `pos2-arthres1` (`position_variance_limit`), `pos2-arlockcnt` (`min_lock`), the keys of
-/// [`ambiguity_options`],
-/// `pos1-snrmask_r` and `_b` (`snr_mask_rover`, `snr_mask_base`), `pos1-snrmask_L1` to `_L6`
-/// (`snr_mask`; a key that a file does not have stands for levels of 0), `pos1-exclsats`
-/// (`excluded_satellites`, `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is
-/// `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt`
-/// (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and
-/// `out-outsingle` (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`)
-/// and `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any
+/// `pos1-elmask` (`elevation_mask`), `pos2-aroutcnt` (`max_outage`), `pos2-maxage`
+/// (`max_age`), `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase`
+/// (`max_innovation_phase`), `pos2-rejcode` (`max_innovation_code`), `pos2-niter`
+/// (`iterations`), `stats-snrmax` (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv`
+/// (`receiver_error`), `pos2-arthres1` (`position_variance_limit`), `pos2-arlockcnt`
+/// (`min_lock`), the keys of [`ambiguity_options`], `pos1-snrmask_r` and `_b`
+/// (`snr_mask_rover`, `snr_mask_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a
+/// file does not have stands for levels of 0), `pos1-exclsats` (`excluded_satellites`,
+/// `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is `Model`, `est-ztd` is
+/// `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt` (`ionosphere`: `brdc` is
+/// `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and `out-outsingle`
+/// (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`) and
+/// `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any
 /// other text is `Some` of the length and the sigma as numbers; C reads both, and makes a row
 /// only for a length above 0). Any other text of the keys with a fixed set of words panics.
 /// The keys asserted below have the value that the default of `RtkOptions` stands for, except
-/// `pos1-soltype` (forward), which has no field (the engine runs forward). `systems` is `RtkRun::systems` (`pos1-navsys`,
-/// read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3, and `pos2-dopthres` is
-/// `slip_threshold_doppler`: `None` for a value of 0 or below, because C skips the Doppler
-/// test then, else `Some` of the value. The other keys of the file are not checked here.
+/// `pos1-soltype` (forward), which has no field (the engine runs forward). `systems` is
+/// `RtkRun::systems` (`pos1-navsys`, read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is
+/// 3, and `pos2-dopthres` is `slip_threshold_doppler`: `None` for a value of 0 or below,
+/// because C skips the Doppler test then, else `Some` of the value. The other keys of the
+/// file are not checked here.
 pub fn pair_options(run: &RtkRun) -> RtkOptions {
     let conf = |key: &str| conf_value(&run.conf, key).trim();
     let number = |key: &str| -> f64 {
