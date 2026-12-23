@@ -330,7 +330,7 @@ const DEFAULT_IONOSPHERE_NOISE: f64 = 1e-3;
 const DEFAULT_TROPOSPHERE_NOISE: f64 = 1e-4;
 const DEFAULT_ACCELERATION_NOISE_HORIZONTAL: f64 = 1e-1;
 const DEFAULT_ACCELERATION_NOISE_VERTICAL: f64 = 1e-2;
-const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25;
+const DEFAULT_POSITION_VARIANCE_LIMIT: f64 = 0.25;
 
 /// The RTK engine: one rover and one base station, float solution (without ambiguity
 /// resolution), forward in time.
@@ -973,9 +973,12 @@ pub struct RtkOptions {
     /// Vertical acceleration noise ((m/s^2) per square root of s), as above.
     /// RTKLIB-EX option `stats-prnaccelv`, default 0.01.
     pub acceleration_noise_vertical: f64,
-    /// Position variance below which the time update has the acceleration term (m^2).
-    /// RTKLIB-EX option `pos2-arthres1`, default 0.25.
-    pub acceleration_variance_limit: f64,
+    /// Position variance (m^2) that limits two steps: the time update has the acceleration
+    /// term only below it, and the integer search runs only up to it (the mean of the three
+    /// variances). RTKLIB-EX option `pos2-arthres1`, default 0.25.
+    pub position_variance_limit: f64,
+    /// The integer ambiguity resolution. Default: off.
+    pub ambiguity: AmbiguityOptions,
 }
 
 impl Default for RtkOptions {
@@ -1025,7 +1028,8 @@ impl Default for RtkOptions {
             troposphere_noise: DEFAULT_TROPOSPHERE_NOISE,
             acceleration_noise_horizontal: DEFAULT_ACCELERATION_NOISE_HORIZONTAL,
             acceleration_noise_vertical: DEFAULT_ACCELERATION_NOISE_VERTICAL,
-            acceleration_variance_limit: DEFAULT_ACCELERATION_VARIANCE_LIMIT,
+            position_variance_limit: DEFAULT_POSITION_VARIANCE_LIMIT,
+            ambiguity: AmbiguityOptions::default(),
         }
     }
 }
@@ -1038,10 +1042,10 @@ impl RtkOptions {
     /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
     /// threshold is below 0.
     ///
-    /// Three fields may be negative: `elevation_mask` (rad, a mask below the horizon is
-    /// valid), `snr_max` (dB-Hz, only its difference to the SNR is used) and `min_lock` (the
-    /// lock count of a new bias is `-min_lock`). A value of 0 passes for the ratios,
-    /// factors and standard deviations.
+    /// Four fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
+    /// a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
+    /// is used) and `min_lock` (the lock count of a new bias is `-min_lock`). A value of 0
+    /// passes for the ratios, factors and standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1051,8 +1055,9 @@ impl RtkOptions {
             self.snr_error, self.clock_stability, self.bias_std, self.ionosphere_std,
             self.troposphere_std, self.bias_noise, self.ionosphere_noise,
             self.troposphere_noise, self.acceleration_noise_horizontal,
-            self.acceleration_noise_vertical, self.acceleration_variance_limit,
-            self.receiver_error,
+            self.acceleration_noise_vertical, self.position_variance_limit,
+            self.receiver_error, self.ambiguity.ratio_threshold,
+            self.ambiguity.ratio_threshold_min, self.ambiguity.ratio_threshold_max,
         ];
         non_negative.extend(self.error_ratio);
         non_negative.extend(self.slip_threshold_gf);
@@ -1060,7 +1065,9 @@ impl RtkOptions {
         if let Some(baseline) = &self.baseline {
             non_negative.extend([baseline.length, baseline.sigma]);
         }
-        let finite_ok = self.elevation_mask.is_finite() && self.snr_max.is_finite();
+        let finite_ok = self.elevation_mask.is_finite()
+            && self.snr_max.is_finite()
+            && self.ambiguity.elevation_mask.is_finite();
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {
             Ok(())

@@ -291,7 +291,7 @@ fn the_transition_equals_f_p_f_transposed_in_the_c_order() {
         let expected_p = matmul_nt(&fp, &f);
         let expected_x = matmul_nn(&f, &x);
         let options = RtkOptions {
-            acceleration_variance_limit: limit,
+            position_variance_limit: limit,
             ..no_noise()
         };
         let mut events = Vec::new();

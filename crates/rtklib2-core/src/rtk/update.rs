@@ -215,7 +215,7 @@ pub(super) fn update_position(
     let keys = states.transition_keys(ACCELERATION_END);
     // the acceleration term only when the filter is converged; order of the operations:
     // sign(tt) * tt * tt / 2, with the sign +1 for tt >= 0 and -1 else
-    let acceleration_term = (var < options.acceleration_variance_limit).then(|| {
+    let acceleration_term = (var < options.position_variance_limit).then(|| {
         let sign = if tt >= 0.0 { 1.0 } else { -1.0 };
         sign * (tt * tt) / 2.0
     });

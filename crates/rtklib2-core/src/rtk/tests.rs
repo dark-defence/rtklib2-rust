@@ -55,7 +55,8 @@ fn default_options_equal_the_c_defaults() {
     assert_eq!(o.troposphere_noise, 1e-4);
     assert_eq!(o.acceleration_noise_horizontal, 1e-1);
     assert_eq!(o.acceleration_noise_vertical, 1e-2);
-    assert_eq!(o.acceleration_variance_limit, 0.25);
+    assert_eq!(o.position_variance_limit, 0.25);
+    assert_eq!(o.ambiguity, AmbiguityOptions::default());
 }
 
 /// The default is accepted.
@@ -192,10 +193,51 @@ fn validate_rejects_a_negative_error_ratio() {
     rejects(|o| o.error_ratio[2] = -300.0);
 }
 
-/// A negative acceleration variance limit.
+/// A negative position variance limit.
 #[test]
-fn validate_rejects_a_negative_acceleration_variance_limit() {
-    rejects(|o| o.acceleration_variance_limit = -0.25);
+fn validate_rejects_a_negative_position_variance_limit() {
+    rejects(|o| o.position_variance_limit = -0.25);
+}
+
+/// The defaults of the integer search are those of RTKLIB-EX, the mode is off.
+#[test]
+fn default_ambiguity_options() {
+    let a = AmbiguityOptions::default();
+    assert_eq!(a.mode, AmbiguityMode::Off);
+    assert_eq!(a.glonass, GlonassAmbiguity::On);
+    assert!(!a.beidou);
+    assert!(a.filter_new_satellites);
+    assert_eq!(a.ratio_threshold, 3.0);
+    assert_eq!(a.ratio_threshold_min, 3.0);
+    assert_eq!(a.ratio_threshold_max, 3.0);
+    assert_eq!(a.elevation_mask, 0.0);
+    assert_eq!(a.min_fixed_satellites, 4);
+    assert_eq!(a.min_drop_pairs, 10);
+    assert_eq!(a.min_fixed_epochs, 20);
+}
+
+/// NaN, infinity and a negative number are refused in each ratio; the mask of the search may
+/// be negative but not infinite.
+#[test]
+fn validate_rejects_bad_ambiguity_numbers() {
+    for bad in [f64::NAN, f64::INFINITY, -1.0] {
+        rejects(|o| o.ambiguity.ratio_threshold = bad);
+        rejects(|o| o.ambiguity.ratio_threshold_min = bad);
+        rejects(|o| o.ambiguity.ratio_threshold_max = bad);
+    }
+    rejects(|o| o.ambiguity.elevation_mask = f64::NAN);
+    rejects(|o| o.ambiguity.elevation_mask = f64::INFINITY);
+}
+
+/// A threshold of 0, a lowest value above the highest and a negative mask are accepted.
+#[test]
+fn validate_accepts_the_edges_of_the_ambiguity_options() {
+    let mut options = RtkOptions::default();
+    options.ambiguity.ratio_threshold = 0.0;
+    options.ambiguity.ratio_threshold_min = 5.0;
+    options.ambiguity.ratio_threshold_max = 2.0;
+    options.ambiguity.elevation_mask = -0.1;
+    assert_eq!(options.validate(), Ok(()));
 }
 
 /// A negative max age.
