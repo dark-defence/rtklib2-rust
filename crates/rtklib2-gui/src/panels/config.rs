@@ -159,7 +159,9 @@ fn show_row(ui: &mut egui::Ui, model: &mut ConfigModel, info: &KeyInfo, indented
             name
         });
     });
-    show_edit(ui, model, info);
+    // The grid takes one cell for each widget that is added to it, and an edit can
+    // have a unit and a rate next to its field: all of it goes into one cell.
+    ui.horizontal(|ui| show_edit(ui, model, info));
     for layer in LAYERS {
         ui.label(model.cell_text(layer, info));
     }
@@ -173,7 +175,9 @@ fn show_row(ui: &mut egui::Ui, model: &mut ConfigModel, info: &KeyInfo, indented
     ui.label(state);
 }
 
-/// The edit widget of an item. A widget that cannot be used now is off.
+/// The edit widget of an item, with its unit and rate after it. A widget that cannot
+/// be used now is off. It adds more than one widget, so the caller gives it a row of
+/// its own inside one grid cell.
 fn show_edit(ui: &mut egui::Ui, model: &mut ConfigModel, info: &KeyInfo) {
     let editable = model.is_editable(info.id);
     let Some(current) = model.current_value(info.id) else {
@@ -285,4 +289,136 @@ fn show_dialog(
         model.confirm_cancel();
     }
     pressed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config_model::tests::{loaded_with, ram_fixture};
+    use rtklib2_formats::ubx::cfg::keys;
+
+    /// A screen that is high enough to draw every group.
+    const SCREEN: egui::Vec2 = egui::vec2(1280.0, 4000.0);
+
+    /// The grid needs earlier frames to know the widths of its columns.
+    const FRAMES: usize = 3;
+
+    /// Texts in one row have the same middle; the next row is farther away than this.
+    const ROW_TOLERANCE: f32 = 9.0;
+
+    /// Two texts at the left edge of one column.
+    const LEFT_TOLERANCE: f32 = 1.0;
+
+    /// The headers of the four layers, in the order of the screen.
+    const LAYER_HEADERS: [&str; 4] = ["RAM", "BBR", "Flash", "Default"];
+
+    /// A drawn text: its left edge, its middle height and the text.
+    #[derive(Clone, Debug)]
+    struct Placed {
+        left: f32,
+        middle: f32,
+        text: String,
+    }
+
+    fn collect(shape: &egui::epaint::Shape, out: &mut Vec<Placed>) {
+        match shape {
+            egui::epaint::Shape::Text(text) if !text.galley.text().is_empty() => {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                out.push(Placed {
+                    left: rect.left(),
+                    middle: rect.center().y,
+                    text: text.galley.text().to_owned(),
+                });
+            }
+            egui::epaint::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect(shape, out);
+                }
+            }
+            _ => (),
+        }
+    }
+
+    /// Draws the screen without a window and gives the texts of the last frame.
+    fn draw(model: &mut ConfigModel) -> Vec<Placed> {
+        let ctx = egui::Context::default();
+        let mut placed = Vec::new();
+        for _ in 0..FRAMES {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                assert_eq!(show(ui, model, true), None);
+            });
+            output.textures_delta.clear();
+            placed.clear();
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut placed);
+            }
+        }
+        placed
+    }
+
+    /// The left edge of the header `name` of the group that holds the row at `middle`.
+    fn header_left(placed: &[Placed], name: &str, middle: f32) -> f32 {
+        let item = placed
+            .iter()
+            .filter(|p| p.text == "Item" && p.middle < middle)
+            .max_by(|a, b| a.middle.total_cmp(&b.middle))
+            .expect("a header row");
+        placed
+            .iter()
+            .find(|p| p.text == name && (p.middle - item.middle).abs() < ROW_TOLERANCE)
+            .unwrap_or_else(|| panic!("no header {name}"))
+            .left
+    }
+
+    /// The middle of the row of `key` and its texts right of the name, from the left.
+    fn row(placed: &[Placed], key: &str) -> (f32, Vec<Placed>) {
+        let name = placed
+            .iter()
+            .find(|p| p.text == key)
+            .unwrap_or_else(|| panic!("no row {key}"));
+        let mut texts: Vec<Placed> = placed
+            .iter()
+            .filter(|p| (p.middle - name.middle).abs() < ROW_TOLERANCE && p.left > name.left)
+            .cloned()
+            .collect();
+        texts.sort_by(|a, b| a.left.total_cmp(&b.left));
+        (name.middle, texts)
+    }
+
+    /// What is wrong in the row of `key`: below each layer header stands one text,
+    /// and nothing stands at State or right of it.
+    fn problems(placed: &[Placed], key: &str) -> Vec<String> {
+        let (middle, texts) = row(placed, key);
+        let mut bad = Vec::new();
+        for header in LAYER_HEADERS {
+            let left = header_left(placed, header, middle);
+            let found: Vec<&str> = texts
+                .iter()
+                .filter(|p| (p.left - left).abs() < LEFT_TOLERANCE)
+                .map(|p| p.text.as_str())
+                .collect();
+            if found.len() != 1 {
+                bad.push(format!("{key} {header}: {found:?}"));
+            }
+        }
+        let state = header_left(placed, "State", middle);
+        for text in texts.iter().filter(|p| p.left > state - LEFT_TOLERANCE) {
+            bad.push(format!("{key} State or right of it: {}", text.text));
+        }
+        bad
+    }
+
+    #[test]
+    fn each_layer_value_stands_below_its_header() {
+        let placed = draw(&mut loaded_with(|_| ram_fixture()).0);
+        let mut bad = Vec::new();
+        for info in keys::ALL {
+            bad.extend(problems(&placed, info.name));
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
 }
