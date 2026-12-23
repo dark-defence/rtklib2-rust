@@ -215,6 +215,41 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
         })
 }
 
+/// A time step longer than this many times the step before is a gap, and no line crosses
+/// it (start value, `untested`).
+const GAP_STEPS: f64 = 5.5;
+
+/// The shortest step before that counts for a gap (s).
+const STEP_MIN_S: f64 = 0.05;
+
+/// The gap rule of lines, over points in the order of their time. The map and the plots
+/// use it.
+#[derive(Debug, Default)]
+pub(crate) struct Gaps {
+    /// The time of the point before, and the last time step (s).
+    time: Option<Time>,
+    step: Option<f64>,
+}
+
+impl Gaps {
+    /// Takes the time of the next point; `false` when no line may lead to it from the
+    /// point before.
+    pub(crate) fn follows(&mut self, time: Option<Time>) -> bool {
+        let joined = match (self.time, time) {
+            (Some(before), Some(now)) => {
+                let step = now - before;
+                let longest = self.step.map(|s| GAP_STEPS * s.max(STEP_MIN_S));
+                self.step = Some(step);
+                longest.is_none_or(|longest| step <= longest)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        self.time = time;
+        joined
+    }
+}
+
 /// Points in blocks, oldest first: of a track that grows, or of a file.
 #[derive(Debug, Default)]
 pub(crate) struct Points {
