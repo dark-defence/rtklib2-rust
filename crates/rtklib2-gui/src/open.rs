@@ -207,6 +207,12 @@ impl Files {
         ));
     }
 
+    /// Takes the file `number` out of the list: stops a file that waits or is read, and
+    /// removes one that is open or was not read. The work is not waited for.
+    pub(crate) fn stop(&mut self, number: u64) {
+        self.entries.retain(|entry| entry.number != number);
+    }
+
     /// The points of all open files.
     pub(crate) fn points(&self) -> usize {
         self.open_files().map(|open| open.file.places.len()).sum()

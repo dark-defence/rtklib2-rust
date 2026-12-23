@@ -1,11 +1,12 @@
 //! Tests of the list of files on the stored output of RTKLIB-EX in
 //! `testdata/reference/`. The counts of points are the solution lines of each file.
 
-use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, Weak};
 use std::time::Instant;
 
 use super::*;
+use crate::track::Points;
 
 /// The path of a stored solution file.
 pub(crate) fn stored(name: &str) -> PathBuf {
@@ -118,6 +119,8 @@ fn a_bad_file_keeps_its_row_and_the_next_one_opens() {
         ]
     );
     assert_eq!(numbers(&files), [0, 1, 2]);
+    files.stop(1);
+    assert_eq!(rows(&files).len(), 2);
 }
 
 /// A list whose reader of `wait.pos` reads 4 of 10 bytes, says so, waits until the
@@ -171,6 +174,22 @@ fn the_row_of_a_file_that_is_read_says_how_far_it_is() {
 }
 
 #[test]
+fn a_cancelled_file_leaves_at_once_and_the_next_one_is_read() {
+    let ctx = egui::Context::default();
+    let (mut files, begun, go, seen) = waiting_reader();
+    files.add(vec![PathBuf::from("wait.pos"), stored("rtk_gps_age")]);
+    files.poll(&ctx);
+    begun.recv().expect("the work reads");
+    files.stop(0);
+    // The work of the first file still waits here.
+    assert_eq!(rows(&files), [row("waiting", "rtk_gps_age.pos", "")]);
+    settle(&mut files, &ctx);
+    assert_eq!(rows(&files), [row("open", "rtk_gps_age.pos", "115")]);
+    go.send(()).expect("the work waits");
+    assert_eq!(seen.recv(), Ok(true));
+}
+
+#[test]
 fn a_job_without_a_result_is_a_failed_row() {
     let mut files = Files {
         reader: Arc::new(|_, _, _| panic!("made-up panic")),
@@ -179,6 +198,42 @@ fn a_job_without_a_result_is_a_failed_row() {
     files.add(vec![PathBuf::from("x.pos")]);
     settle(&mut files, &egui::Context::default());
     assert_eq!(rows(&files), [row("failed", "x.pos", FAILED_TEXT)]);
+}
+
+/// The points of the only file of places on Earth with the number `number`.
+fn points_of(files: &Files, number: u64) -> Weak<Points> {
+    let open = files.open_files().find(|o| o.number() == number);
+    match &open.expect("open").file().places {
+        Places::Earth { points, .. } => Arc::downgrade(points),
+        Places::FromBase(_) => panic!("not on Earth"),
+    }
+}
+
+#[test]
+fn the_same_file_twice_gets_a_number_and_a_removed_file_frees_its_points() {
+    let mut files = opened(&["rtk_gps_age", "rtk_gps_age"]);
+    let names = |files: &Files| -> Vec<String> {
+        files.open_files().map(|o| o.name().to_owned()).collect()
+    };
+    assert_eq!(names(&files), ["rtk_gps_age.pos", "rtk_gps_age.pos (2)"]);
+    let (first, second) = (points_of(&files, 0), points_of(&files, 1));
+    files.stop(0);
+    assert_eq!(names(&files), ["rtk_gps_age.pos (2)"]);
+    assert_eq!(first.upgrade().map(|p| p.len()), None);
+    assert_eq!(second.upgrade().map(|p| p.len()), Some(115));
+    // The name that is free again comes first, and a number is never used twice.
+    files.add(vec![stored("rtk_gps_age"), stored("rtk_gps_age")]);
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(
+        names(&files),
+        [
+            "rtk_gps_age.pos (2)",
+            "rtk_gps_age.pos",
+            "rtk_gps_age.pos (3)"
+        ]
+    );
+    let numbers: Vec<u64> = files.open_files().map(OpenFile::number).collect();
+    assert_eq!(numbers, [1, 2, 3]);
 }
 
 // 118 of 120 epochs are fix (98.3 %); 73 of 115 are float (63.48 %) and 42 are single
