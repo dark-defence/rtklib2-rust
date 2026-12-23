@@ -27,10 +27,14 @@ use crate::config_model::tests::loaded;
 use crate::config_model::{Confirm, ItemStatus, confirm_text, reset_name};
 use crate::live_spp::tests::{ecef, failed, solved, solved_with_offsets, update};
 use crate::live_spp::{SppRun, StoreSummary};
-use crate::map::ground::Base;
+use crate::map::ground::{Base, Ground};
+use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, Projection};
+use crate::map::source::{NAMES, SATELLITE, Source, TileId};
 use crate::message::Decoded;
+use crate::net::Answer;
 use crate::panels::config::show as show_config;
+use crate::panels::map::GroundMap;
 use crate::panels::map::MapView;
 use crate::session::{ResetKind, StreamStats, TagIssuer};
 use crate::track::{SolutionKind, TrackPoint};
@@ -2108,4 +2112,797 @@ fn the_ground_map_block_stays_in_view_in_a_low_window() {
         block.iter().all(|&at| screen.contains_rect(at)),
         "{block:?}"
     );
+}
+
+// ---- the pictures of the map service -------------------------------------------------
+
+/// The Eiffel Tower, a public place.
+const PARIS: (f64, f64) = (48.8584, 2.2945);
+
+/// The views with much coast and river of the built-in map.
+const HEAVY_VIEWS: [(f64, f64, f64); 5] = [
+    (20.0, 10.0, 17_000_000.0),
+    (60.0, 120.0, 17_000_000.0),
+    (80.0, 0.0, 12_000_000.0),
+    (80.0, 0.0, 8_900_000.0),
+    (70.0, -60.0, 5_900_000.0),
+];
+
+/// The view Map alone, with its own clock and a store of pictures that asks nobody.
+struct Bench {
+    ctx: egui::Context,
+    map: MapView,
+    pictures: Pictures,
+    ground: Ground,
+    now: Instant,
+    size: egui::Vec2,
+}
+
+/// What a frame of a [`Bench`] left.
+struct Picture {
+    text: String,
+    clipped: Vec<egui::epaint::ClippedShape>,
+    shapes: Vec<egui::Shape>,
+    pixels_per_point: f32,
+}
+
+impl Picture {
+    fn has(&self, part: &str) -> bool {
+        self.text.contains(part)
+    }
+
+    /// The meshes that carry pictures.
+    fn pictures(&self) -> Vec<&egui::Mesh> {
+        self.shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(mesh.as_ref())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The count of lines; without tracks and far net these are the lines of the grid.
+    fn lines(&self) -> usize {
+        let paths = |shape: &&egui::Shape| matches!(shape, egui::Shape::Path(_));
+        self.shapes.iter().filter(paths).count()
+    }
+
+    fn vertices(&self, ctx: &egui::Context) -> usize {
+        ctx.tessellate(self.clipped.clone(), self.pixels_per_point)
+            .iter()
+            .map(|p| match &p.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
+                _ => 0,
+            })
+            .sum()
+    }
+}
+
+/// A picture of one colour.
+fn one_colour(source: &'static Source) -> Answer {
+    let colour = if source.dark {
+        egui::Color32::from_rgb(40, 60, 40)
+    } else {
+        egui::Color32::from_rgb(225, 225, 220)
+    };
+    Answer::Picture(egui::ColorImage::filled([4, 4], colour))
+}
+
+impl Bench {
+    fn new(lat: f64, lon: f64, width_m: f64) -> Bench {
+        let ctx = egui::Context::default();
+        let mut map = MapView::default();
+        map.camera = map_window(lat, lon, width_m).map.camera;
+        Bench {
+            pictures: Pictures::offline_in(&ctx),
+            ctx,
+            map,
+            ground: Ground::default(),
+            now: Instant::now(),
+            size: SCREEN,
+        }
+    }
+
+    fn look_at(&mut self, lat: f64, lon: f64, width_m: f64) {
+        self.map.camera = map_window(lat, lon, width_m).map.camera;
+    }
+
+    fn frame(&mut self) -> Picture {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            ..egui::RawInput::default()
+        };
+        let mut output = self.ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let tracks = crate::panels::map::Tracks {
+                    shown: &[],
+                    connected: false,
+                    now: self.now,
+                };
+                let map = GroundMap {
+                    ground: self.ground,
+                    pictures: &mut self.pictures,
+                    dark: self.ground.dark(ui.visuals().dark_mode),
+                };
+                self.map.show(ui, tracks, map);
+            });
+        });
+        output.textures_delta.clear();
+        let mut text = String::new();
+        for clipped in &output.shapes {
+            collect_text(&clipped.shape, &mut text);
+        }
+        Picture {
+            text,
+            shapes: output.shapes.iter().map(|c| c.shape.clone()).collect(),
+            clipped: output.shapes,
+            pixels_per_point: output.pixels_per_point,
+        }
+    }
+
+    /// A frame after `ms` of made-up time.
+    fn after(&mut self, ms: u64) -> Picture {
+        self.now += Duration::from_millis(ms);
+        self.frame()
+    }
+
+    /// Answers everything that is asked for with `answer`, frame by frame, until
+    /// nothing is awaited. Returns the last frame.
+    fn fill_with(&mut self, answer: impl Fn(&'static Source, TileId) -> Answer) -> Picture {
+        self.frame();
+        for _ in 0..1_000 {
+            while self.pictures.serve(self.now, &answer).is_some() {}
+            let drawn = self.after(200);
+            let sources = self.ground.layers();
+            if self.pictures.wishes().is_empty()
+                && !sources.iter().any(|source| self.pictures.waits(source))
+            {
+                return self.after(200);
+            }
+            drop(drawn);
+        }
+        panic!("the pictures do not end");
+    }
+
+    fn fill(&mut self) -> Picture {
+        self.fill_with(|source, _| one_colour(source))
+    }
+
+    /// Answers all that may be asked now.
+    fn answer(&mut self, answer: impl Fn() -> Answer) {
+        while self.pictures.serve(self.now, |_, _| answer()).is_some() {}
+    }
+}
+
+fn source_names(wishes: &[(&'static Source, TileId)]) -> Vec<&'static str> {
+    let mut names: Vec<&str> = wishes.iter().map(|(source, _)| source.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+// Nothing is asked for before the view Map is opened.
+#[test]
+fn no_view_but_the_map_asks_for_pictures() {
+    let mut app = window_with_data();
+    let ctx = app.ctx.clone();
+    for (view, title) in View::ALL {
+        if view == View::Map {
+            continue;
+        }
+        app.view = view;
+        for _ in 0..FRAMES {
+            frame(&ctx, Vec::new(), |ui| app.draw(ui));
+        }
+        assert!(app.pictures.wishes().is_empty(), "{title}");
+    }
+}
+
+// The pictures and names come at once, the coarse ones first, and nothing asks the user.
+#[test]
+fn the_map_asks_for_satellite_pictures_and_names_at_once() {
+    let mut bench = Bench::new(20.0, 10.0, 17_000_000.0);
+    bench.map.camera = None;
+    let drawn = bench.frame();
+    let wishes = bench.pictures.wishes();
+    assert_eq!(
+        source_names(&wishes),
+        ["Names and borders", "Satellite pictures"]
+    );
+    let finest = wishes.iter().map(|(_, tile)| tile.z).max();
+    assert!(
+        wishes.first().map(|(_, tile)| tile.z) < finest,
+        "{finest:?}"
+    );
+    assert!(!drawn.has("?"), "{}", drawn.text);
+}
+
+// With the built-in map chosen nothing is asked for, and the view draws what it drew
+// before there were pictures: these counts and texts are of that drawing.
+#[test]
+fn the_built_in_map_alone_is_as_before() {
+    let before = [82_895, 131_157, 139_956, 128_673, 115_911];
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for ((lat, lon, width), vertices) in HEAVY_VIEWS.into_iter().zip(before) {
+            let mut bench = Bench::new(lat, lon, width);
+            bench.ctx.set_theme(theme);
+            bench.ground.base = Base::World;
+            bench.frame();
+            bench.frame();
+            let drawn = bench.frame();
+            assert_eq!(drawn.vertices(&bench.ctx), vertices, "{lat} {lon} {width}");
+            assert!(bench.pictures.wishes().is_empty());
+            assert!(drawn.has("Made with Natural Earth\n"), "{}", drawn.text);
+            assert!(!drawn.has("Esri"), "{}", drawn.text);
+        }
+    }
+}
+
+#[test]
+fn another_view_takes_the_wishes_back() {
+    let mut app = map_window(PARIS.0, PARIS.1, 2_000.0);
+    map_frame(&mut app, Vec::new());
+    assert!(!app.pictures.wishes().is_empty());
+    app.view = View::Dashboard;
+    map_frame(&mut app, Vec::new());
+    assert!(app.pictures.wishes().is_empty());
+    // Back on the map the pictures are asked for again.
+    app.view = View::Map;
+    map_frame(&mut app, Vec::new());
+    assert!(!app.pictures.wishes().is_empty());
+}
+
+// While the camera moves, pictures are asked for twice a second, and once when it rests.
+#[test]
+fn a_moving_camera_asks_now_and_then() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000.0);
+    bench.frame();
+    assert!(!bench.pictures.wishes().is_empty());
+    let mut asked = Vec::new();
+    let mut step = |bench: &mut Bench, ms: u64, at: u64| {
+        bench.pictures.stop_wishes();
+        bench.after(ms);
+        if !bench.pictures.wishes().is_empty() {
+            asked.push(at);
+        }
+    };
+    // Eleven moves, one each 100 ms.
+    for k in 1..=11 {
+        bench.look_at(PARIS.0, PARIS.1 + 0.01 * k as f64, 2_000.0);
+        step(&mut bench, 100, 100 * k);
+    }
+    step(&mut bench, 149, 1_249);
+    step(&mut bench, 2, 1_251);
+    step(&mut bench, 200, 1_451);
+    assert_eq!(asked, [500, 1_000, 1_251]);
+}
+
+// Pictures that cover the view take the place of the land and the coasts and of the
+// names of the cities. They lie over the sea and under the net of degrees.
+#[test]
+fn pictures_that_cover_the_view_replace_the_built_in_land() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
+    let before = bench.frame();
+    assert!(before.has("Paris"), "{}", before.text);
+    let drawn = bench.fill();
+    let land = egui::Color32::from_rgb(58, 68, 60);
+    let coast = egui::Color32::from_rgb(111, 130, 114);
+    let net = egui::Color32::from_white_alpha(14);
+    let sea = egui::Color32::from_rgb(23, 50, 74);
+    let has = |shape: &egui::Shape, colour: egui::Color32| match shape {
+        egui::Shape::Mesh(mesh) => mesh.vertices.iter().any(|v| v.color == colour),
+        egui::Shape::Rect(rect) => rect.fill == colour,
+        egui::Shape::Path(path) => path.stroke.color == egui::epaint::ColorMode::Solid(colour),
+        _ => false,
+    };
+    assert!(before.shapes.iter().any(|shape| has(shape, land)));
+    assert!(before.shapes.iter().any(|shape| has(shape, coast)));
+    assert!(!drawn.shapes.iter().any(|shape| has(shape, land)));
+    assert!(!drawn.shapes.iter().any(|shape| has(shape, coast)));
+    let textured = |shape: &egui::Shape| matches!(shape, egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default());
+    let first = drawn.shapes.iter().position(textured).expect("pictures");
+    let last = drawn.shapes.iter().rposition(textured).expect("pictures");
+    let under = drawn.shapes.iter().rposition(|shape| has(shape, sea));
+    let over = drawn.shapes.iter().position(|shape| has(shape, net));
+    assert!(under.expect("the sea") < first && last < over.expect("the net"));
+    for text in [
+        "Powered by Esri\n",
+        SATELLITE.attribution,
+        NAMES.attribution,
+    ] {
+        assert!(drawn.has(text), "{text}: {}", drawn.text);
+    }
+    for text in ["Made with Natural Earth", "Paris", "Loading", "built-in"] {
+        assert!(!drawn.has(text), "{text}: {}", drawn.text);
+    }
+}
+
+// One tile without any picture: the view is not covered, so the built-in land stays.
+#[test]
+fn a_hole_in_the_pictures_keeps_the_built_in_land() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
+    bench.frame();
+    let wishes = bench.pictures.wishes();
+    let hole = wishes
+        .iter()
+        .filter(|(source, _)| **source == SATELLITE)
+        .map(|&(_, tile)| tile)
+        .max_by_key(|tile| tile.z)
+        .expect("a tile");
+    let drawn = bench.fill_with(|source, tile| {
+        let above = std::iter::successors(Some(hole), |tile| tile.parent()).any(|t| t == tile);
+        if *source == SATELLITE && above {
+            Answer::Missing
+        } else {
+            one_colour(source)
+        }
+    });
+    let land = egui::Color32::from_rgb(58, 68, 60);
+    assert!(drawn.shapes.iter().any(|shape| {
+        matches!(shape, egui::Shape::Mesh(mesh) if mesh.vertices.iter().any(|v| v.color == land))
+    }));
+    assert!(drawn.has("Powered by Esri\n"), "{}", drawn.text);
+}
+
+// The line says what keeps the pictures away, and that the built-in map is shown when no
+// picture is there.
+#[test]
+fn a_service_that_fails_is_named_in_one_line() {
+    type Fail = (fn() -> Answer, &'static str);
+    let cases: [Fail; 3] = [
+        (
+            || Answer::NoAnswer,
+            "No answer from the map service of Esri.",
+        ),
+        (
+            || Answer::Refused,
+            "The map service of Esri refuses the request.",
+        ),
+        (|| Answer::Busy(None), "The map service of Esri is busy."),
+    ];
+    for (answer, sentence) in cases {
+        let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
+        bench.frame();
+        bench.answer(answer);
+        let drawn = bench.after(10);
+        let whole = format!("{sentence} The built-in map is shown.\n");
+        assert!(drawn.has(&whole), "{whole}: {}", drawn.text);
+        assert!(drawn.has("Made with Natural Earth\n"), "{}", drawn.text);
+
+        // With pictures in view only the first sentence is said.
+        let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
+        bench.fill();
+        bench.look_at(PARIS.0, PARIS.1, 200_000.0);
+        bench.frame();
+        bench.after(200);
+        bench.answer(answer);
+        let drawn = bench.after(10);
+        assert!(drawn.has(&format!("{sentence}\n")), "{}", drawn.text);
+        assert!(!drawn.has("built-in map is shown"), "{}", drawn.text);
+    }
+}
+
+#[test]
+fn pictures_that_take_more_than_a_second_are_said_to_load() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
+    bench.frame();
+    assert!(!bench.after(900).has("Loading map"));
+    assert!(bench.after(200).has("Loading map\n"));
+    let drawn = bench.fill();
+    assert!(!drawn.has("Loading map"), "{}", drawn.text);
+}
+
+// Service pictures of level 19 have pixels of 0.1964 m there: on a view of 1,000 points
+// they take 9.8 points at 20 m of width and 39.3 at 5 m.
+#[test]
+fn a_grid_comes_where_there_is_no_closer_picture() {
+    for (width_m, closer) in [(20.0, true), (5.0, false)] {
+        let mut bench = Bench::new(PARIS.0, PARIS.1, width_m);
+        // The view is 1,000 points wide inside the margins of the panel.
+        bench.size = egui::vec2(1016.0, 700.0);
+        let drawn = bench.fill_with(|source, tile| {
+            if tile.z > 19 {
+                Answer::Missing
+            } else {
+                one_colour(source)
+            }
+        });
+        assert_eq!(
+            drawn.has("No closer picture here."),
+            !closer,
+            "{}",
+            drawn.text
+        );
+        assert_eq!(drawn.has("Grid "), !closer, "{}", drawn.text);
+        assert_eq!(drawn.lines() == 0, closer, "{width_m}: {}", drawn.lines());
+        assert!(!drawn.has("no detail"), "{}", drawn.text);
+        // The colour of the pictures fades by 1 - (log2(39.3) - 4) / 2 = 0.35.
+        let alpha = if closer { 255 } else { 90 };
+        let colours: Vec<u8> = drawn
+            .pictures()
+            .iter()
+            .flat_map(|mesh| mesh.vertices.iter().map(|v| v.color.a()))
+            .collect();
+        assert!(colours.iter().all(|&a| a.abs_diff(alpha) <= 2), "{width_m}");
+        assert!(!colours.is_empty());
+    }
+}
+
+// The texts take the look of the chosen map, not of the theme of the program.
+#[test]
+fn the_look_of_the_texts_goes_by_the_chosen_map() {
+    let dark = egui::Visuals::dark().text_color();
+    let light = egui::Visuals::light().text_color();
+    for (theme, base, colour) in [
+        (egui::Theme::Light, Base::Satellite, dark),
+        (egui::Theme::Dark, Base::Streets, light),
+        (egui::Theme::Dark, Base::Topographic, light),
+        (egui::Theme::Light, Base::World, light),
+        (egui::Theme::Dark, Base::World, dark),
+    ] {
+        let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
+        bench.ctx.set_theme(theme);
+        bench.ground.base = base;
+        let drawn = bench.fill();
+        let colours: Vec<egui::Color32> = drawn
+            .shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) if text.galley.text().ends_with(" km") => {
+                    Some(text.galley.job.sections.first()?.format.color)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(colours, [colour], "{base:?}");
+    }
+}
+
+/// The texts on the map of one frame of `app` with their places.
+fn map_texts(app: &mut App, size: egui::Vec2) -> Vec<(String, egui::Rect)> {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let rect = app.map.rect().expect("drawn");
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => {
+                Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+            }
+            _ => None,
+        })
+        .filter(|(_, at)| rect.intersects(*at))
+        .collect()
+}
+
+/// Draws `app` in a window of `size` and answers its wishes until all pictures are there.
+fn fill_app(app: &mut App, size: egui::Vec2) {
+    let ctx = app.ctx.clone();
+    for _ in 0..500 {
+        frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+        while app
+            .pictures
+            .serve(Instant::now(), |source, _| one_colour(source))
+            .is_some()
+        {}
+        let sources = app.ground.layers();
+        if !sources.iter().any(|source| app.pictures.waits(source)) {
+            frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+            return;
+        }
+    }
+    panic!("the pictures do not end");
+}
+
+/// The middle of the widget that a screen reader calls `label` in a window of `size`,
+/// and a click on it.
+fn click_spoken(app: &mut App, size: egui::Vec2, label: &str) {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let input = |events| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input(Vec::new()), |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let bounds = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(label))
+        .and_then(|(_, node)| node.bounds())
+        .unwrap_or_else(|| panic!("no widget {label}"));
+    let scale = f64::from(output.pixels_per_point);
+    let at = egui::pos2(
+        ((bounds.x0 + bounds.x1) / 2.0 / scale) as f32,
+        ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
+    );
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for events in [
+        vec![egui::Event::PointerMoved(at)],
+        vec![button(true)],
+        vec![button(false)],
+        Vec::new(),
+    ] {
+        frame_of(&ctx, size, events, |ui| app.draw(ui));
+    }
+}
+
+// The link stays whole, no two texts of the map touch, and a click shows the whole text
+// of each drawn source.
+#[test]
+fn the_sources_of_the_pictures_are_named_at_the_bottom() {
+    let roads = Ground {
+        roads: true,
+        ..Ground::default()
+    };
+    let base = |base| Ground {
+        base,
+        ..Ground::default()
+    };
+    let choices = [
+        Ground::default(),
+        roads,
+        base(Base::Streets),
+        base(Base::Topographic),
+        base(Base::World),
+    ];
+    for size in [SCREEN, egui::vec2(800.0, 500.0)] {
+        for ground in choices {
+            for width in [20.0, 2_000_000.0] {
+                let mut app = map_window(PARIS.0, PARIS.1, width);
+                app.ground = ground;
+                fill_app(&mut app, size);
+                let texts = map_texts(&mut app, size);
+                for (i, (text, at)) in texts.iter().enumerate() {
+                    for (other, place) in &texts[i + 1..] {
+                        assert!(
+                            !at.intersects(*place),
+                            "{size:?} {width} {text} / {other}: {at} {place}"
+                        );
+                    }
+                }
+                let link = texts.iter().any(|(text, _)| text == "Powered by Esri");
+                assert_eq!(link, ground.base != Base::World, "{texts:?}");
+                if !link {
+                    continue;
+                }
+                click_spoken(&mut app, size, "Map sources");
+                let ctx = app.ctx.clone();
+                let drawn = frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+                for source in ground.layers() {
+                    let twice = drawn.text.matches(source.attribution).count() >= 2;
+                    assert!(twice, "{size:?} {}: {}", source.name, drawn.text);
+                }
+            }
+        }
+    }
+}
+
+// The addresses of the pictures tell which place is looked at, so no text holds one. The
+// link opens the page of the service.
+#[test]
+fn no_text_of_the_window_holds_an_address() {
+    let mut app = map_window(PARIS.0, PARIS.1, 2_000.0);
+    let status = app.model.status.clone();
+    let ctx = app.ctx.clone();
+    let mut texts = String::new();
+    frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    while app
+        .pictures
+        .serve(Instant::now(), |_, _| Answer::NoAnswer)
+        .is_some()
+    {}
+    texts += &frame(&ctx, Vec::new(), |ui| app.draw(ui)).text;
+    assert!(texts.contains("No answer"), "{texts}");
+    let mut app = map_window(PARIS.0, PARIS.1, 2_000.0);
+    fill_app(&mut app, SCREEN);
+    click_spoken(&mut app, SCREEN, "Map sources");
+    texts += &frame(&app.ctx.clone(), Vec::new(), |ui| app.draw(ui)).text;
+    assert_eq!(app.model.status, status);
+    for part in ["http", "arcgisonline", "/tile/"] {
+        assert!(!texts.contains(part), "{part}: {texts}");
+    }
+    app.ctx.enable_accesskit();
+    let at = spoken(&mut app, "Powered by Esri");
+    let ctx = app.ctx.clone();
+    let mut opened = Vec::new();
+    for pressed in [None, Some(true), Some(false)] {
+        let event = match pressed {
+            None => egui::Event::PointerMoved(at),
+            Some(pressed) => egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+            events: vec![event],
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        opened.extend(output.platform_output.commands);
+    }
+    let links: Vec<String> = opened
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(links, ["https://www.esri.com"]);
+}
+
+// The limits of the pictures and of the whole map in the views with much to draw, in a
+// window of 1280 x 800 points on a screen of two pixels for a point.
+#[test]
+fn pictured_views_stay_within_their_vertices() {
+    for (roads, most) in [(false, 25_000), (true, 38_000)] {
+        for (lat, lon, width) in HEAVY_VIEWS {
+            let mut app = map_window(lat, lon, width);
+            app.ctx.set_pixels_per_point(2.0);
+            app.ground.roads = roads;
+            // Nothing has arrived: the built-in map.
+            let all = app_vertices(&mut app).1;
+            assert!(all <= 175_000, "{lat} {lon} {width}: {all}");
+            fill_app(&mut app, SCREEN);
+            let (pictures, all) = app_vertices(&mut app);
+            println!("{roads} {lat} {lon} {width}: {pictures} of {all} vertices");
+            assert!(pictures > 0 && pictures <= most, "{width}: {pictures}");
+            assert!(all <= 60_000, "{lat} {lon} {width}: {all}");
+        }
+    }
+}
+
+/// The vertices of the pictures and of the whole window in one frame of `app`.
+fn app_vertices(app: &mut App) -> (usize, usize) {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let pictures = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                Some(mesh.vertices.len())
+            }
+            _ => None,
+        })
+        .sum();
+    let all = ctx
+        .tessellate(output.shapes, output.pixels_per_point)
+        .iter()
+        .map(|p| match &p.primitive {
+            egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
+            _ => 0,
+        })
+        .sum();
+    (pictures, all)
+}
+
+// Many more tiles lie in view at the pole than pictures are kept for later. A view that
+// does not move keeps all of them, asks for none again and makes its shapes once.
+#[test]
+fn a_still_view_keeps_the_pictures_of_its_tiles() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000.0);
+    bench.fill();
+    bench.look_at(90.0, 0.0, 20.0);
+    bench.fill();
+    let textures = bench.ctx.tex_manager();
+    let held = textures.read().num_allocated();
+    assert!(held > 500, "{held}");
+    let made = bench.map.made;
+    for _ in 0..50 {
+        bench.after(100);
+        assert_eq!(textures.read().num_allocated(), held);
+        assert!(bench.pictures.wishes().is_empty());
+    }
+    assert_eq!(bench.map.made, made);
+}
+
+#[test]
+fn a_still_view_lists_its_tiles_once() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000.0);
+    for _ in 0..50 {
+        bench.after(100);
+    }
+    assert_eq!(bench.map.listings(), 2);
+    bench.size = egui::vec2(1100.0, 700.0);
+    bench.after(100);
+    assert_eq!(bench.map.listings(), 4);
+}
+
+// A tile that the service does not have stays on the coarser picture, and nothing is said.
+#[test]
+fn a_tile_without_a_closer_picture_says_nothing() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000.0);
+    bench.frame();
+    let finest = bench.pictures.wishes().iter().map(|(_, tile)| tile.z).max();
+    bench.fill_with(|source, tile| {
+        if *source == SATELLITE && Some(tile.z) == finest {
+            Answer::Missing
+        } else {
+            one_colour(source)
+        }
+    });
+    for _ in 0..30 {
+        let drawn = bench.after(100);
+        assert!(!drawn.has("Loading map"), "{}", drawn.text);
+        assert!(!drawn.has("map service"), "{}", drawn.text);
+        assert!(bench.pictures.wishes().is_empty());
+    }
+}
+
+// After a failure the pictures are asked for again without a move, and the line goes.
+#[test]
+fn pictures_are_asked_for_again_after_a_failure() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000.0);
+    bench.frame();
+    bench.answer(|| Answer::NoAnswer);
+    let drawn = bench.after(200);
+    assert!(drawn.has("No answer"), "{}", drawn.text);
+    assert!(!bench.pictures.wishes().is_empty());
+    bench.now += Duration::from_secs(2);
+    let drawn = bench.fill();
+    assert!(!drawn.has("No answer"), "{}", drawn.text);
+    assert!(!drawn.pictures().is_empty());
+}
+
+#[test]
+fn the_built_in_map_takes_the_wishes_back_at_once() {
+    let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000.0);
+    bench.frame();
+    assert!(!bench.pictures.wishes().is_empty());
+    bench.ground.base = Base::World;
+    bench.after(10);
+    assert!(bench.pictures.wishes().is_empty());
+}
+
+// In a view too narrow for the link beside the scale bar, the line moves up and stays
+// whole. The buttons keep the view 240 points wide; over 320 m its bar is 150 points
+// long then.
+#[test]
+fn the_link_moves_up_where_it_does_not_fit() {
+    for (width, above) in [(600.0, false), (200.0, true)] {
+        let mut bench = Bench::new(PARIS.0, PARIS.1, 320.0);
+        bench.size = egui::vec2(width, 300.0);
+        let drawn = bench.fill();
+        let bottom = |wanted: &dyn Fn(&str) -> bool| {
+            drawn
+                .clipped
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if wanted(text.galley.text()) => {
+                        Some(text.visual_bounding_rect().bottom())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{}", drawn.text))
+        };
+        let scale = bottom(&|text| text.ends_with(" m") || text.ends_with(" km"));
+        let link = bottom(&|text| text == "Powered by Esri");
+        assert_eq!(link < scale, above, "{width}");
+    }
 }

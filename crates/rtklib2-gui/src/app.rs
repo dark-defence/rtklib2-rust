@@ -24,7 +24,7 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
-use crate::panels::map::{MapView, Tracks};
+use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
 use crate::session::{
@@ -723,19 +723,24 @@ impl App {
             });
             ui.separator();
             if self.view != View::Map {
-                self.pictures.stop_wishes();
+                self.map.leave(&mut self.pictures);
             }
             let live = &self.model.live;
             match self.view {
                 View::Map => {
-                    let dark = ui.visuals().dark_mode;
+                    let dark = self.ground.dark(ui.visuals().dark_mode);
                     let shown = self.layers.shown(&self.model.tracks, dark);
                     let tracks = Tracks {
                         shown: &shown,
                         connected: self.model.connected,
                         now,
                     };
-                    self.map.show(ui, tracks);
+                    let map = GroundMap {
+                        ground: self.ground,
+                        pictures: &mut self.pictures,
+                        dark,
+                    };
+                    self.map.show(ui, tracks, map);
                 }
                 View::Receiver => {
                     ui.columns(2, |columns| {

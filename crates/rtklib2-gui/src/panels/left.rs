@@ -52,7 +52,8 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         now,
     } = input;
     // The block at the bottom takes its place first; the rest scrolls above it.
-    egui::Panel::bottom("ground_map").show(ui, |ui| {
+    let block = egui::Panel::bottom("ground_map").frame(egui::Frame::NONE);
+    block.show(ui, |ui| {
         ui.set_max_width(FIELD_WIDTH);
         ground_map(ui, ground);
     });
@@ -82,11 +83,23 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         .inner
 }
 
+/// The side of the mark on the button of the ground map (points).
+const MARK_SIDE: f32 = 8.0;
+
 /// The heading and the button with the menu that chooses the ground map.
 fn ground_map(ui: &mut egui::Ui, ground: &mut Ground) {
     ui.heading(ground::HEADING);
     let button = egui::Button::new(ground.base.name()).min_size(egui::vec2(FIELD_WIDTH, 0.0));
     let button = ui.add(button);
+    // The mark of a list that opens, drawn: the fonts of the program lack it.
+    let middle = button.rect.right_center() - egui::vec2(MARK_SIDE, 0.0);
+    let half = MARK_SIDE / 2.0;
+    let corners = [[-half, -half / 2.0], [half, -half / 2.0], [0.0, half / 2.0]];
+    ui.painter().add(egui::Shape::convex_polygon(
+        corners.map(|[x, y]| middle + egui::vec2(x, y)).to_vec(),
+        ui.visuals().text_color(),
+        egui::Stroke::NONE,
+    ));
     // A screen reader tells it apart from the heading.
     let spoken = format!(
         "Choose {}: {}",
@@ -102,6 +115,7 @@ fn ground_map(ui: &mut egui::Ui, ground: &mut Ground) {
 
 /// The entries of the menu, each with its second line.
 fn menu(ui: &mut egui::Ui, ground: &mut Ground) {
+    ui.visuals_mut().indent_has_left_vline = false;
     let second = |ui: &mut egui::Ui, text: &str| {
         ui.indent("detail", |ui| ui.weak(text));
     };
