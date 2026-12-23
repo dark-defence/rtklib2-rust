@@ -841,8 +841,9 @@ mod tests {
         assert_eq!(shown[0].name, "receiver, base point");
     }
 
-    // Three points of a base, then two measured points 2 m apart and 10 m away: their 95%
-    // distance from their mean is 1 m. A base point after them takes the number away.
+    // Three points of a base, then two measured points 2 m apart and 10 m away: their
+    // 95% distance from their mean is 1 m. A base point after them takes the number
+    // away.
     #[test]
     fn base_points_never_count_in_a_spread() {
         let mut store = TrackStore::default();
