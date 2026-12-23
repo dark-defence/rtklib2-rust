@@ -6,6 +6,11 @@ mod app;
 mod compare;
 mod config_model;
 mod history;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no view starts work in a thread")
+)]
+mod job;
 mod layers;
 mod live_spp;
 mod map;
@@ -14,7 +19,14 @@ mod message;
 mod net;
 mod panels;
 mod recorder;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no view draws a plot of a file")
+)]
+mod series;
 mod session;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a solution file"))]
+mod solution_file;
 mod track;
 
 /// Title of the main window.

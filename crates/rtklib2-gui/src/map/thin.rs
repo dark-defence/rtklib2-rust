@@ -7,11 +7,10 @@
 use std::collections::HashSet;
 
 use eframe::egui::{Pos2, Rect};
-use rtklib2_core::time::Time;
 
 use crate::map::projection::{Camera, Projection};
 use crate::map::world::Ball;
-use crate::track::{BLOCK_POINTS, Block, Track, TrackPoint};
+use crate::track::{BLOCK_POINTS, Block, Gaps, Track, TrackPoint};
 
 /// The side of a cell (points, start value, `untested`).
 pub(crate) const CELL_PT: f32 = 2.0;
@@ -21,13 +20,6 @@ pub(crate) const MARKS_MAX: usize = 20_000;
 
 /// The most line pieces of all shown tracks together (start value, `untested`).
 pub(crate) const LINES_MAX: usize = 5_000;
-
-/// A time step longer than this many times the step before is a gap, and no line crosses
-/// it (start value, `untested`).
-const GAP_STEPS: f64 = 5.5;
-
-/// The shortest step before that counts for a gap (s).
-const STEP_MIN_S: f64 = 0.05;
 
 /// The margin of the radius of a block on the screen over its size at the target, for the
 /// perspective.
@@ -167,9 +159,7 @@ pub(crate) struct Drawing {
     too_many_pairs: bool,
     /// The cell of the point before, when it lies in the view.
     last: Option<u32>,
-    /// The time of the point before, and the last time step.
-    time: Option<Time>,
-    step: Option<f64>,
+    gaps: Gaps,
     /// The points that were put on the screen.
     #[cfg(test)]
     projected: usize,
@@ -191,8 +181,7 @@ impl Drawing {
             paired: HashSet::new(),
             too_many_pairs: false,
             last: None,
-            time: None,
-            step: None,
+            gaps: Gaps::default(),
             #[cfg(test)]
             projected: 0,
         };
@@ -207,14 +196,14 @@ impl Drawing {
         let points = block.points();
         if !projection.shows(ball.middle, ball.radius_m) {
             for point in points {
-                self.follows(point.time());
+                self.gaps.follows(point.time());
             }
             self.last = None;
         } else if self.in_one_cell(projection, ball, points) {
             // The first point marks the cell of all of them.
             self.add(projection, &points[0]);
             for point in &points[1..] {
-                self.follows(point.time());
+                self.gaps.follows(point.time());
             }
         } else {
             for point in points {
@@ -250,26 +239,9 @@ impl Drawing {
         (x as u32, y as u32)
     }
 
-    /// Takes the time of the next point; `false` when no line may lead to it from the
-    /// point before.
-    fn follows(&mut self, time: Option<Time>) -> bool {
-        let joined = match (self.time, time) {
-            (Some(before), Some(now)) => {
-                let step = now - before;
-                let longest = self.step.map(|s| GAP_STEPS * s.max(STEP_MIN_S));
-                self.step = Some(step);
-                longest.is_none_or(|longest| step <= longest)
-            }
-            (None, None) => true,
-            _ => false,
-        };
-        self.time = time;
-        joined
-    }
-
     /// Adds the next point: its mark, and the line from the point before.
     fn add(&mut self, projection: &Projection, point: &TrackPoint) {
-        let joined = self.follows(point.time());
+        let joined = self.gaps.follows(point.time());
         let cell = self.mark(projection, point.ground());
         if joined
             && let (Some(a), Some(b)) = (self.last, cell)
@@ -361,6 +333,7 @@ mod tests {
 
     use eframe::egui::Vec2;
     use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
+    use rtklib2_core::time::Time;
 
     use super::*;
     use crate::map::projection::Camera;

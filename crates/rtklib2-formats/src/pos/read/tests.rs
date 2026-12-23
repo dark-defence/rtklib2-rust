@@ -487,6 +487,33 @@ fn a_column_line_with_no_second_column_gives_errors_and_no_values() {
     );
 }
 
+// WGS84: the point at latitude 0, longitude 0 and height 0 lies on the x axis, one
+// equatorial radius from the centre. There east is y, north is z and up is x.
+#[test]
+fn each_form_of_a_position_and_its_earth_fixed_place() {
+    let base = EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]);
+    let vector = EnuVector::from_raw([1.0, 2.0, 3.0]);
+    let place = |position: PosPosition| position.to_ecef().map(EcefPosition::into_array);
+    assert_eq!(
+        place(PosPosition::Geodetic(Geodetic::from_raw([0.0; 3]))),
+        Some([RE_WGS84, 0.0, 0.0])
+    );
+    assert_eq!(place(PosPosition::Ecef(base)), Some([RE_WGS84, 0.0, 0.0]));
+    let named = PosPosition::Baseline {
+        vector,
+        base: Some(base),
+    };
+    assert_eq!(place(named), Some([RE_WGS84 + 3.0, 1.0, 2.0]));
+    let unnamed = PosPosition::Baseline { vector, base: None };
+    assert_eq!(place(unnamed), None);
+    let above_geoid = PosPosition::AboveGeoid {
+        latitude_rad: 0.0,
+        longitude_rad: 0.0,
+        height_m: 0.0,
+    };
+    assert_eq!(place(above_geoid), None);
+}
+
 /// The block and its values are made up.
 #[test]
 fn a_gsi_block_gives_its_data_lines() {
