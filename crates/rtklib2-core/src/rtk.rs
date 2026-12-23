@@ -293,6 +293,9 @@ use residuals::nonzero;
 use slip::{LLI_HALFC, LLI_SLIP, state_frequencies};
 use state::StateKey;
 
+mod ambiguity;
+pub use ambiguity::{AmbiguityMode, AmbiguityOptions, GlonassAmbiguity};
+
 mod atmosphere;
 
 mod state;
