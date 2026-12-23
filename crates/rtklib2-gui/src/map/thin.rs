@@ -388,4 +388,92 @@ mod tests {
         let out = thinned(&view(14.0), &store, Limits::shared(3));
         assert!(out.cell_pt > CELL_PT, "{}", out.marks.len());
     }
+
+    // A way has a line; a cloud of the same number of points has none.
+    #[test]
+    fn a_way_has_a_line_and_a_cloud_has_none() {
+        let projection = view(1_000.0);
+        let way = track_of((0..300).map(|i| (f64::from(i) * 2.5 - 375.0, 0.0, Some(f64::from(i)))));
+        assert_eq!(
+            thinned(&projection, &way, Limits::shared(1)).lines.len(),
+            299
+        );
+        let cloud = track_of((0..4_000u32).map(|i| {
+            let (east, north) = scattered(i, 30.0);
+            (east, north, Some(f64::from(i)))
+        }));
+        let out = thinned(&projection, &cloud, Limits::shared(1));
+        assert!(
+            out.lines.is_empty(),
+            "{} {}",
+            out.lines.len(),
+            out.marks.len()
+        );
+    }
+
+    // A step 5.4 times the step before is still a line, 5.6 times is a gap. A point out of
+    // the view and a time on one side only also cut the line.
+    #[test]
+    fn a_gap_in_time_or_in_sight_cuts_the_line() {
+        let projection = view(1_000.0);
+        let lines = |points: &[(f64, Option<f64>)]| {
+            let store = track_of(points.iter().map(|&(east, t)| (east, 0.0, t)));
+            thinned(&projection, &store, Limits::shared(1)).lines.len()
+        };
+        let steps = |last| {
+            [
+                (0.0, Some(0.0)),
+                (10.0, Some(1.0)),
+                (20.0, Some(1.0 + last)),
+            ]
+        };
+        assert_eq!(lines(&steps(5.4)), 2);
+        assert_eq!(lines(&steps(5.6)), 1);
+        assert_eq!(lines(&[(0.0, None), (10.0, None), (20.0, None)]), 2);
+        assert_eq!(lines(&[(0.0, Some(0.0)), (10.0, None)]), 0);
+        let out_of_view = [(0.0, None), (10.0, None), (900.0, None), (20.0, None)];
+        assert_eq!(lines(&out_of_view), 1);
+    }
+
+    // One full block at one place is at most the two cells of its first and last point; a
+    // block behind the Earth gives nothing.
+    #[test]
+    fn a_small_block_gives_few_marks_and_a_hidden_one_none() {
+        let store = track_of((0..256).map(|i| (f64::from(i) * 1e-4, 0.0, None)));
+        let out = thinned(&view(1_000.0), &store, Limits::shared(1));
+        assert!((1..=2).contains(&out.marks.len()), "{}", out.marks.len());
+        let camera = Camera {
+            lat: 10f64.to_radians(),
+            lon: 160f64.to_radians(),
+            width_m: 17_000_000.0,
+        };
+        let projection = Projection::new(camera, view(1.0).rect());
+        assert_eq!(thinned(&projection, &store, Limits::shared(1)).marks, []);
+    }
+
+    // A block on both sides of the horizon: the ball test keeps it, and each point is
+    // tested. From 17,000 km the horizon lies 73.97 degrees from the target.
+    #[test]
+    fn a_point_behind_the_horizon_has_no_mark() {
+        let now = Instant::now();
+        let mut store = TrackStore::default();
+        for lon in [70.0, 80.0f64] {
+            let place = Geodetic::from_raw([0.0, lon.to_radians(), 0.0]);
+            let ecef = geodetic_to_ecef(&place).into_array();
+            let point = TrackPoint::new(None, ecef, SolutionKind::Single);
+            store.push(TrackOrigin::Receiver, point, now);
+        }
+        let seen_from = |lon: f64| {
+            let camera = Camera {
+                lat: 0.0,
+                lon: lon.to_radians(),
+                width_m: 17_000_000.0,
+            };
+            let projection = Projection::new(camera, view(1.0).rect());
+            thinned(&projection, &store, Limits::shared(1))
+        };
+        let out = seen_from(0.0);
+        assert_eq!((out.marks.len(), out.lines.len()), (1, 0));
+        assert_eq!(seen_from(80.0).marks.len(), 2);
+    }
 }
