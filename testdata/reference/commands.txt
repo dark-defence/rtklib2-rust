@@ -10476,7 +10476,7 @@ Backward and combined runs:
   lines: P = inv(inv(Pf) + inv(Pb)), x = P (inv(Pf) xf + inv(Pb) xb) (smoother, src/rtkcmn.c
   line 1520). Computed from the printed lines of rtk_gps_nodyn.pos and post_back_float.pos, the
   115 lines of post_comb_float.pos agree within 0.0008 m in position and in deviation; the 105
-  such lines of comb_fix within 0.0001 m; the 115 of comb_intp within 0.0004 m.
+  such lines of comb_fix within 0.0001 m; the 115 of comb_intp within 0.0005 m.
 * With unequal Q the better one is taken whole (order 1, 2, 3, 4, 5; src/postpos.c lines 576
   to 583): 10 lines of comb_fix, 60 of comb_mixed.
 * comb_valid: at 00:15:30 both directions are fixed and 0.052 m apart in north, more than four

@@ -117,8 +117,8 @@ struct Row<'a> {
 
 impl Row<'_> {
     /// The text of the column as a number. The time takes the first two fields, so a
-    /// later column is one field to the right of its place in the column line. `None` when
-    /// the line ends before it: a baseline file can name the velocity and have none.
+    /// later column is one field to the right of its place in the column line. `None`
+    /// when the line ends before it: a baseline file can name the velocity and have none.
     fn number(&self, column: &str) -> Option<f64> {
         let place = self.columns.iter().position(|name| *name == column)?;
         Some(self.fields.get(place + 1)?.parse().unwrap())
