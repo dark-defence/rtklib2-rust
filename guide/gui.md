@@ -93,8 +93,8 @@ the newest 1,000,000 points, almost 28 hours at 10 points a second.
 
 ## Views
 
-The views are **Fix and sky**, **Signals**, **Dashboard**, **Device**,
-**Configuration**, **Messages** and **rtklib2**.
+The views are **Map**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
+**Configuration**, **Messages** and **rtklib2**. The program starts with **Fix and sky**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -102,6 +102,17 @@ The views are **Fix and sky**, **Signals**, **Dashboard**, **Device**,
 - **rtklib2** shows a live single point solution that the library computes from the raw
   messages, next to the NAV-PVT solution of the receiver. It compares the two. It does
   no RTK.
+
+## Map
+
+The view **Map** shows the Earth as a globe. Drag to turn it. Use the wheel or a pinch to
+zoom at the pointer, or the buttons **+** and **-**. **Whole Earth** zooms out until the
+whole globe is visible. The view goes from the whole Earth to a width of half a metre.
+
+The map is part of the program and needs no internet. It shows land, lakes, rivers and
+large cities, and no country borders. Below a width of about 100 km a grid in metres takes
+its place. The scale bar is true in the middle of the view. The map is made from Natural
+Earth, which is in the public domain.
 
 ## The live single point solution
 
