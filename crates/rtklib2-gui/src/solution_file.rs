@@ -188,8 +188,11 @@ impl Places {
 /// The other values of a point. NaN: the file does not have it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Values {
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) satellites: f32,
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) age_s: f32,
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) ratio: f32,
 }
 
@@ -207,13 +210,20 @@ impl Values {
 #[derive(Debug)]
 pub(crate) struct SolutionFile {
     /// The name of the file, without its folder.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the list has a name of its own")
+    )]
     pub(crate) name: String,
     pub(crate) places: Places,
     /// One for each point, in the same order.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows them"))]
     pub(crate) values: Vec<Values>,
     /// The base station, when the file names it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view takes it as origin"))]
     pub(crate) base: Option<EcefPosition>,
     /// The median time step (s); `None` for fewer than two points.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view compares two files"))]
     pub(crate) step_s: Option<f64>,
     /// [`compare::horizontal_95`] of places on Earth.
     pub(crate) spread_m: Option<f64>,

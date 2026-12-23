@@ -106,7 +106,7 @@ pub(crate) enum Row<'a> {
 type Loaded = Result<(SolutionFile, Series), Failure>;
 
 /// The answer of the dialog: the chosen paths, or `None`.
-type Answer = Pin<Box<dyn Future<Output = Option<Vec<PathBuf>>> + Send>>;
+pub(crate) type Answer = Pin<Box<dyn Future<Output = Option<Vec<PathBuf>>> + Send>>;
 
 /// Draws the next frame of the program when a future can go on.
 struct Repaint(egui::Context);
@@ -178,7 +178,6 @@ impl Files {
     /// chooses join the list in [`Files::poll`]. Call it on the main thread. While a
     /// dialog is open it does nothing. There is no filter of endings: the content of a
     /// file says whether it is a solution.
-    #[cfg_attr(test, expect(dead_code, reason = "a test opens no dialog"))]
     pub(crate) fn ask(&mut self, parent: &eframe::Frame) {
         if self.asking() {
             return;
@@ -194,7 +193,7 @@ impl Files {
     }
 
     /// Takes the answer of a dialog in [`Files::poll`].
-    fn wait_for(&mut self, answer: Answer) {
+    pub(crate) fn wait_for(&mut self, answer: Answer) {
         self.nothing_chosen = false;
         self.dialog = Some(answer);
     }
@@ -209,20 +208,26 @@ impl Files {
         self.nothing_chosen.then_some(NO_DIALOG_TEXT)
     }
 
-    /// Takes the answer of the dialog when it is there. `linux` says on which system the
-    /// program runs.
-    fn poll_dialog(&mut self, ctx: &egui::Context, linux: bool) {
+    /// Takes the answer of the dialog when it is there, and says whether it gave files.
+    /// `linux` says on which system the program runs.
+    fn poll_dialog(&mut self, ctx: &egui::Context, linux: bool) -> bool {
         let Some(answer) = &mut self.dialog else {
-            return;
+            return false;
         };
         let waker = Waker::from(Arc::new(Repaint(ctx.clone())));
         let Poll::Ready(chosen) = answer.as_mut().poll(&mut Context::from_waker(&waker)) else {
-            return;
+            return false;
         };
         self.dialog = None;
         match chosen.filter(|paths| !paths.is_empty()) {
-            Some(paths) => self.add(paths),
-            None => self.nothing_chosen = linux,
+            Some(paths) => {
+                self.add(paths);
+                true
+            }
+            None => {
+                self.nothing_chosen = linux;
+                false
+            }
         }
     }
 
@@ -244,8 +249,9 @@ impl Files {
 
     /// Takes the answer of the dialog and the result of the file that was read, and
     /// starts the next one. It never waits. While a file is read, `ctx` draws again soon.
-    pub(crate) fn poll(&mut self, ctx: &egui::Context) {
-        self.poll_dialog(ctx, cfg!(target_os = "linux"));
+    /// True: the user chose files in the dialog.
+    pub(crate) fn poll(&mut self, ctx: &egui::Context) -> bool {
+        let chosen = self.poll_dialog(ctx, cfg!(target_os = "linux"));
         for entry in &mut self.entries {
             let State::Reading(job) = &mut entry.state else {
                 continue;
@@ -278,6 +284,7 @@ impl Files {
         if self.entries.iter().any(Entry::is_reading) {
             ctx.request_repaint_after(REPAINT_PERIOD);
         }
+        chosen
     }
 
     /// Starts to read the first file that waits, when none is read.

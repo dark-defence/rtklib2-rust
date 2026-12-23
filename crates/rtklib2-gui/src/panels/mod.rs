@@ -14,10 +14,6 @@ pub(crate) mod fix;
 pub(crate) mod left;
 pub(crate) mod map;
 pub(crate) mod messages;
-#[cfg_attr(
-    not(all(test, debug_assertions)),
-    expect(dead_code, reason = "no view shows the plots of files")
-)]
 pub(crate) mod plots;
 pub(crate) mod rtklib2;
 pub(crate) mod signals;

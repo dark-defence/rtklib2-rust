@@ -26,6 +26,7 @@ use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{GroundMap, MapView, Tracks};
+use crate::panels::plots::PlotsView;
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
 use crate::session::{
@@ -436,11 +437,45 @@ fn wants_idle_repaint(has_session: bool, live: &LiveData, now: Instant) -> bool 
     has_session || live.any_fresh(now)
 }
 
+/// Said over the middle of the window while files are held over it.
+const DROP_TEXT: &str = "Drop to open";
+
+/// How much the window behind [`DROP_TEXT`] is darkened or lightened.
+const DROP_VEIL: f32 = 0.85;
+
+/// What the status bar says of the open files.
+fn files_text(files: usize, points: usize) -> String {
+    let word = |count: usize, one: &str| {
+        let ending = if count == 1 { "" } else { "s" };
+        format!("{count} {one}{ending}")
+    };
+    format!("{}, {}", word(files, "file"), word(points, "point"))
+}
+
+/// Draws [`DROP_TEXT`] over `area`.
+fn drop_veil(ui: &egui::Ui, area: egui::Rect) {
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("drop_veil"),
+    ));
+    let visuals = ui.visuals();
+    painter.rect_filled(area, 0.0, visuals.panel_fill.gamma_multiply(DROP_VEIL));
+    painter.text(
+        area.center(),
+        egui::Align2::CENTER_CENTER,
+        DROP_TEXT,
+        egui::TextStyle::Heading.resolve(ui.style()),
+        visuals.text_color(),
+    );
+}
+
 /// The views of the central panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
     /// The globe.
     Map,
+    /// The plots of the open solution files.
+    Plots,
     /// The fix panel and the sky view.
     Receiver,
     /// The signal panel.
@@ -458,8 +493,9 @@ enum View {
 }
 
 impl View {
-    const ALL: [(View, &'static str); 8] = [
+    const ALL: [(View, &'static str); 9] = [
         (View::Map, "Map"),
+        (View::Plots, "Plots"),
         (View::Receiver, "Fix and sky"),
         (View::Signals, "Signals"),
         (View::Dashboard, "Dashboard"),
@@ -481,6 +517,10 @@ pub(crate) struct App {
     layers: LayerList,
     /// The open solution files. They stay across connections.
     files: Files,
+    /// The view Plots.
+    plots: PlotsView,
+    /// The user asked for the dialog of the system; `ui` opens it, which has the window.
+    dialog_wish: bool,
     /// The ground map that the user chose. It stays until the program ends.
     ground: Ground,
     /// The view Map: its camera stays across connections.
@@ -505,12 +545,36 @@ impl App {
             reference: START_REFERENCE,
             layers: LayerList::default(),
             files: Files::default(),
+            plots: PlotsView::default(),
+            dialog_wish: false,
             ground: Ground::default(),
             map: MapView::default(),
             pictures,
             spp_switch: SppSwitch::new(),
             session: None,
             model: Model::new(),
+        }
+    }
+
+    /// Opens the files at `paths`, and shows them.
+    pub(crate) fn open(&mut self, paths: Vec<PathBuf>) {
+        if !paths.is_empty() {
+            self.files.add(paths);
+            self.show_files();
+        }
+    }
+
+    /// A view that shows files stays; any other one gives way to the plots.
+    fn show_files(&mut self) {
+        if !matches!(self.view, View::Map | View::Plots) {
+            self.view = View::Plots;
+        }
+    }
+
+    /// Takes what the files and the dialog have to give.
+    fn poll_files(&mut self, ctx: &egui::Context) {
+        if self.files.poll(ctx) {
+            self.show_files();
         }
     }
 
@@ -663,10 +727,14 @@ impl eframe::App for App {
         {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
+        self.poll_files(ctx);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.draw(ui);
+        if std::mem::take(&mut self.dialog_wish) {
+            self.files.ask(frame);
+        }
     }
 }
 
@@ -677,9 +745,24 @@ impl App {
         let mut asked = Asked::default();
         let mut config_button = None;
         let mut spp_change = None;
+        let (dropped, hovered) = ui.input(|input| {
+            let dropped: Vec<PathBuf> = input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_path_buf())
+                .collect();
+            (dropped, !input.raw.hovered_files.is_empty())
+        });
+        self.open(dropped);
         egui::Panel::bottom("status_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(&self.model.status);
+                let files = self.files.open_files().count();
+                if files > 0 {
+                    ui.separator();
+                    ui.label(files_text(files, self.files.points()));
+                }
                 if let Some(ver) = &self.model.mon_ver {
                     ui.separator();
                     ui.label(version_text(ver));
@@ -735,18 +818,19 @@ impl App {
                 }
             }
             Some(LayerAction::Remove(number)) => self.files.stop(number),
-            Some(LayerAction::OpenFiles) => (),
+            Some(LayerAction::OpenFiles) => self.dialog_wish = true,
             None => {}
         }
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {
+            let middle = ui.max_rect();
             // Wraps, so that every tab is reached in a narrow window.
             ui.horizontal_wrapped(|ui| {
                 for (view, title) in View::ALL {
                     ui.selectable_value(&mut self.view, view, title);
-                    // The map stands apart from the views of the receiver.
-                    if view == View::Map {
+                    // The views of files stand apart from those of the receiver.
+                    if view == View::Plots {
                         ui.separator();
                     }
                 }
@@ -775,6 +859,19 @@ impl App {
                         dark,
                     };
                     self.map.show(ui, tracks, map);
+                }
+                View::Plots => {
+                    let dark = ui.visuals().dark_mode;
+                    let plotted = self.layers.plot_files(&self.files, dark);
+                    let any_open = self.files.open_files().next().is_some();
+                    // Without a file the view holds the button, off while the dialog
+                    // is open.
+                    let enabled = any_open || !self.files.asking();
+                    let plots = &mut self.plots;
+                    let wish = ui
+                        .add_enabled_ui(enabled, |ui| plots.show(ui, &plotted, any_open))
+                        .inner;
+                    self.dialog_wish |= wish;
                 }
                 View::Receiver => {
                     ui.columns(2, |columns| {
@@ -816,6 +913,9 @@ impl App {
                         now,
                     );
                 }
+            }
+            if hovered {
+                drop_veil(ui, middle);
             }
         });
         if let Some(action) = asked.connection {

@@ -596,7 +596,6 @@ impl LayerList {
     }
 
     /// The open files whose box is on, with their looks, in the order of the list.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view lists open files"))]
     pub(crate) fn plot_files<'a>(&self, files: &'a Files, dark: bool) -> Vec<PlotFile<'a>> {
         self.rows
             .iter()
