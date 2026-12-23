@@ -244,7 +244,7 @@ mod tests {
 
     fn push(store: &mut TrackStore, y: f64, kind: SolutionKind, time: Option<Time>) {
         let point = TrackPoint::new(time, [RE_WGS84, y, 0.0], kind);
-        store.push(TrackOrigin::Receiver, point);
+        store.push(TrackOrigin::Receiver, point, Instant::now());
     }
 
     fn texts_of(store: &TrackStore) -> RowTexts {

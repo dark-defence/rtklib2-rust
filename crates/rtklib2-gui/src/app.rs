@@ -227,12 +227,12 @@ impl Model {
 
     /// Takes the samples of the newest messages: the history, and the track of the
     /// receiver.
-    fn observe(&mut self) {
+    fn observe(&mut self, at: Instant) {
         if let Some(position) = self.history.observe(&self.live)
             && let Some(pvt) = &self.live.pvt
         {
             let point = receiver_point(&pvt.value, position);
-            self.tracks.push(TrackOrigin::Receiver, point);
+            self.tracks.push(TrackOrigin::Receiver, point, at);
         }
     }
 
@@ -251,7 +251,7 @@ impl Model {
                 let (class, id) = decoded.class_id();
                 self.counts.record(class, id, at);
                 let Some(decoded) = self.live.take(decoded, at) else {
-                    self.observe();
+                    self.observe(at);
                     let pairs = self.spp.observe_fix(&self.live);
                     self.push_pairs(pairs);
                     return false;
@@ -275,7 +275,8 @@ impl Model {
                 // nothing after its stop.
                 if self.spp.run() == Some(update.run) && self.spp.stopped().is_none() {
                     for point in solution_points(&update) {
-                        self.tracks.push(TrackOrigin::Rtklib2, point);
+                        self.tracks
+                            .push(TrackOrigin::Rtklib2, point, update.arrived);
                     }
                 }
                 let pairs = self.spp.on_update(update);
@@ -1052,7 +1053,7 @@ mod tests {
             }
             for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
                 let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
-                model.tracks.push(origin, point);
+                model.tracks.push(origin, point, Instant::now());
             }
             seen.extend(model.tracks.tracks().iter().map(Track::id));
         }
