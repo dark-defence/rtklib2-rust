@@ -27,8 +27,8 @@ const DECODE_BYTE_LIMIT: u64 = 4 * 1024 * 1024;
 /// Name and version of the program, all that it says about itself.
 const USER_AGENT: &str = concat!("rtklib2-gui/", env!("CARGO_PKG_VERSION"));
 
-/// The environment variables that can name a proxy, in the order in which `ureq`
-/// reads them.
+/// The environment variables that can name a proxy, in the order in which
+/// `ureq` reads them.
 const PROXY_VARIABLES: [&str; 6] = [
     "ALL_PROXY",
     "all_proxy",
@@ -59,9 +59,10 @@ pub(crate) enum Answer {
 }
 
 /// The client for requests to a map service. It takes a proxy from the usual
-/// environment variables, as `ureq` does by default. There is none when a proxy is
-/// set and no text of it can be read: a request without the proxy would show the
-/// service the address of this computer next to the place that is viewed.
+/// environment variables, as `ureq` does by default. There is none when a
+/// proxy is set and no text of it can be read: a request without the proxy
+/// would show the service the address of this computer next to the place that
+/// is viewed.
 pub(crate) fn client() -> Option<ureq::Agent> {
     let proxy = ureq::Proxy::try_from_env();
     // An empty variable counts as not set.
@@ -74,9 +75,9 @@ pub(crate) fn client() -> Option<ureq::Agent> {
     Some(build_client(true, proxy, REQUEST_TIME_LIMIT))
 }
 
-// "ring" is marked deprecated because it has no post-quantum key exchange: a future
-// quantum computer could read a recorded request. The other provider, aws-lc-rs, is
-// a much larger C library.
+// "ring" is marked deprecated because it has no post-quantum key exchange: a
+// future quantum computer could read a recorded request. The other provider,
+// aws-lc-rs, is a much larger C library.
 #[expect(deprecated, reason = "the other provider is a much larger C library")]
 fn build_client(https_only: bool, proxy: Option<ureq::Proxy>, time_limit: Duration) -> ureq::Agent {
     // The client has no TLS provider of its own: without this line it panics
@@ -191,7 +192,8 @@ pub(crate) mod test_server {
     pub(crate) enum Reply {
         /// Writes these bytes and closes.
         Bytes(Vec<u8>),
-        /// Writes these bytes for each request of a connection and keeps it open.
+        /// Writes these bytes for each request of a connection and keeps it
+        /// open.
         Kept(Vec<u8>),
         /// Writes nothing and waits for the client to give up.
         Silence,
@@ -213,9 +215,10 @@ pub(crate) mod test_server {
             Self::start_behind(Vec::new(), reply)
         }
 
-        /// Like [`Server::start`], but each connection first goes through `steps`,
-        /// as to a SOCKS proxy (RFC 1928, sections 3, 4 and 6, for version 5;
-        /// version 4 has no RFC). Bytes other than expected close it.
+        /// Like [`Server::start`], but each connection first goes through
+        /// `steps`, as to a SOCKS proxy (RFC 1928, sections 3, 4 and 6, for
+        /// version 5; version 4 has no RFC). Bytes other than expected close
+        /// it.
         pub(crate) fn start_behind(steps: Vec<Step>, reply: Reply) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
             let port = listener.local_addr().expect("address").port();
@@ -265,8 +268,8 @@ pub(crate) mod test_server {
         }
     }
 
-    /// Whether the client sent what `steps` expect. The report goes out before the
-    /// last answer, so the test sees it when the client has that answer.
+    /// Whether the client sent what `steps` expect. The report goes out before
+    /// the last answer, so the test sees it when the client has that answer.
     fn pass(stream: &mut TcpStream, steps: &[Step], reached: &mpsc::Sender<()>) -> bool {
         for (number, (expected, answer)) in steps.iter().enumerate() {
             let mut got = vec![0; expected.len()];
@@ -294,7 +297,8 @@ pub(crate) mod test_server {
             if matches!(reply, Reply::Kept(_)) && head.is_empty() {
                 return;
             }
-            // Before the answer, so the test sees the head when the client has it.
+            // Before the answer, so the test sees the head when the client has
+            // it.
             let _ = heads.send(String::from_utf8_lossy(&head).into_owned());
             match reply {
                 // The client may close before it has read all.
@@ -403,8 +407,8 @@ mod tests {
         }
     }
 
-    /// With `socks4` and `socks5` this computer looks up the name of a map service,
-    /// with the others the proxy does, as the user guide says.
+    /// With `socks4` and `socks5` this computer looks up the name of a map
+    /// service, with the others the proxy does, as the user guide says.
     #[test]
     fn the_kind_of_a_proxy_says_who_looks_up_the_name() {
         for (kind, here) in [
@@ -423,9 +427,9 @@ mod tests {
     /// Says to a child of the test below what it is to check.
     const PROXY_CHILD: &str = "RTKLIB2_GUI_PROXY_CHILD";
 
-    /// What the child of [`the_environment_names_the_proxy_of_the_client`] checks:
-    /// there is no client, there is one, or a request for this port of 127.0.0.1
-    /// gets no answer.
+    /// What the child of [`the_environment_names_the_proxy_of_the_client`]
+    /// checks: there is no client, there is one, or a request for this port of
+    /// 127.0.0.1 gets no answer.
     fn proxy_child(wanted: &str) {
         let client = client();
         match wanted {
