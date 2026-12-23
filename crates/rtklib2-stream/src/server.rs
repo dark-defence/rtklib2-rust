@@ -1013,7 +1013,7 @@ fn command_read(
     if outputs.iter().any(|queue| queue.wait) {
         return 0;
     }
-    let count = worker.read(buffer);
+    let (count, _) = worker.read(buffer);
     if count > 0 {
         worker.forward(outputs, log, &buffer[..count], true);
     }
@@ -1393,10 +1393,12 @@ impl Worker {
             )
     }
 
-    /// Reads into `buffer` and gives the count; 0 after a failure.
-    fn read(&mut self, buffer: &mut [u8]) -> usize {
+    /// Reads into `buffer`. Gives the count, 0 after a failure, and whether the stop was
+    /// still unset after the read. The stop is checked before the status shows the count:
+    /// so each block that the status showed before the stop is accepted (KD-SV4).
+    fn read(&mut self, buffer: &mut [u8]) -> (usize, bool) {
         if self.failed.is_some() {
-            return 0;
+            return (0, false);
         }
         let now = Instant::now();
         let count = match self.stream.read(buffer) {
@@ -1406,9 +1408,10 @@ impl Worker {
                 0
             }
         };
+        let accepted = !self.stopped();
         self.counter.read(count, now);
         self.publish();
-        count
+        (count, accepted)
     }
 
     /// Writes `bytes`. The part that the stream does not take, or all of it after a
@@ -1639,12 +1642,12 @@ fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
         && (worker.commands.periodic.is_empty() || reads < QUEUE_BLOCKS)
     {
         reads += 1;
-        let count = worker.read(buffer);
+        let (count, accepted) = worker.read(buffer);
         if count == 0 {
             break;
         }
         let queues = back.log.iter().chain(&back.relay);
-        if !hand_out(queues, &buffer[..count], worker.stopped()) {
+        if !hand_out(queues, &buffer[..count], !accepted) {
             break;
         }
     }
@@ -1652,7 +1655,8 @@ fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
 
 /// Input loop routes accepted positive blocks from ordinary reads to outputs and the
 /// raw input log. It writes relay-back bytes, then waits for the rest of the cycle.
-/// Stop is checked after the read, as RTKLIB-EX does. Rejected blocks enter no queue.
+/// Stop is checked after the read, as RTKLIB-EX does, but before the status shows the
+/// bytes of the block ([`Worker::read`]). Rejected blocks enter no queue.
 /// Raw outputs and the input log count rejected bytes in `dropped`. Converted outputs
 /// use `discarded_input_bytes` (KD-SV4). A check after routing prevents another read
 /// when stop came during routing.
@@ -1673,11 +1677,10 @@ fn input_loop(
         let tick = Instant::now();
         let request_tick = worker.nmea.as_ref().map(|request| request.clock.tick());
         loop {
-            let count = worker.read(&mut buffer);
+            let (count, accepted) = worker.read(&mut buffer);
             if count == 0 {
                 break;
             }
-            let accepted = !worker.stopped();
             worker.forward(&outputs, &log, &buffer[..count], accepted);
             if !accepted || worker.stopped() {
                 break;

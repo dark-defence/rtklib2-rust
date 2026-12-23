@@ -1157,7 +1157,7 @@ impl ByteStream for TestStream {
         if probe.message_hold.load(Ordering::SeqCst) {
             probe.message_waits.fetch_add(1, Ordering::SeqCst);
             let start = Instant::now();
-            while probe.message_hold.load(Ordering::SeqCst) && start.elapsed() < TIMEOUT {
+            while probe.message_hold.load(Ordering::SeqCst) && start.elapsed() < GATE_LIMIT {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -2393,6 +2393,79 @@ fn blocks_read_at_the_stop_are_counted() {
         assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
     }
     assert_sums(&status, Some(1));
+}
+
+#[test]
+fn blocks_read_before_the_stop_are_written() {
+    // The input and the read back of output 1 wait in `read` on one gate, each with
+    // one block to give. The gate opens while `message` waits: each thread has read
+    // its block and waits there, before its status shows the count. The stop flag is
+    // set in that wait; a stop after the count is shown comes later still. Every
+    // stream that the blocks go to writes them, and the converted output takes the
+    // block of the input (KD-SV4 of `crate::server`).
+    let gate = Gate::closed();
+    let (mut input, input_probe) = test_stream();
+    input.read_gate = Some(Arc::clone(&gate));
+    let (mut output, output_probe) = test_stream();
+    output.read_gate = Some(Arc::clone(&gate));
+    let (converted, _) = test_stream();
+    let (input_log, input_log_probe) = test_stream();
+    let (output_log, output_log_probe) = test_stream();
+    input_probe.give(&block(1));
+    output_probe.give(&block(2));
+    let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+    config.relay_back = Some(1);
+    config.options.timeout = Some(WRITE_OUT_ROOM);
+    config.conversions = vec![None, Some(conversion_settings("1004"))];
+    let outputs = vec![boxed(output), boxed(converted)];
+    let logs = vec![Some(boxed(input_log)), Some(boxed(output_log)), None];
+    let server = StreamServer::start_streams(config, boxed(input), outputs, logs).expect("start");
+    let readers = [&input_probe, &output_probe];
+    wait_until("reads at the gate", || {
+        readers
+            .iter()
+            .all(|probe| probe.read_calls.load(Ordering::SeqCst) == 1)
+    });
+    for probe in readers {
+        probe.message_hold.store(true, Ordering::SeqCst);
+    }
+    gate.open();
+    wait_until("waits in message", || {
+        readers
+            .iter()
+            .all(|probe| probe.message_waits.load(Ordering::SeqCst) == 1)
+    });
+    for probe in readers {
+        assert_eq!(probe.blocks_read.load(Ordering::SeqCst), 1);
+    }
+    for stream in &server.status().streams[..2] {
+        assert_eq!(stream.bytes_read, 0, "the count is not shown yet");
+    }
+    let stop_flag = Arc::clone(&server.stop);
+    let stopper = std::thread::spawn(move || server.stop());
+    wait_until("stop flag", || stop_flag.is_set());
+    for probe in readers {
+        probe.message_hold.store(false, Ordering::SeqCst);
+    }
+    let status = stopper.join().expect("stop thread");
+    let read = TEST_BLOCK as u64;
+    assert_eq!(status.streams[0].bytes_read, read);
+    assert_eq!(status.streams[1].bytes_read, read);
+    // Written and dropped of the input (relay back), output 1 and the two logs.
+    let logs = status.logs.iter().flatten();
+    let counts: Vec<_> = status.streams[..2]
+        .iter()
+        .chain(logs)
+        .map(|stream| (stream.bytes_written, stream.dropped))
+        .collect();
+    assert_eq!(counts, [(read, 0); 4]);
+    assert_eq!(output_probe.written(), block(1));
+    assert_eq!(input_log_probe.written(), block(1));
+    assert_eq!(input_probe.written(), block(2));
+    assert_eq!(output_log_probe.written(), block(2));
+    let conversion = status.streams[2].conversion.as_ref().expect("conversion");
+    assert_eq!(conversion.stats.input_bytes, read);
+    assert_eq!(conversion.discarded_input_bytes, 0);
 }
 
 #[test]
@@ -3662,7 +3735,7 @@ fn serial_stop_read_fresh_result_rejects_failed_batches() {
         });
         assert!(!sent, "{kind}");
         if kind == "native" || kind == "panic" {
-            assert_eq!(worker.read(&mut [0; 8]), 0);
+            assert_eq!(worker.read(&mut [0; 8]).0, 0);
             assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
         }
     }
