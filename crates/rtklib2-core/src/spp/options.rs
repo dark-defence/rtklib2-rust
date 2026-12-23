@@ -1,6 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-use crate::sat::System;
+use super::snr::SnrMask;
+use crate::sat::{Satellite, System};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -28,14 +29,22 @@ const DEFAULT_SNR_ERROR: f64 = 0.0;
 /// fields.
 ///
 /// ```
-/// use rtklib2_core::sat::System;
-/// use rtklib2_core::spp::SppOptions;
+/// use rtklib2_core::sat::{Satellite, System};
+/// use rtklib2_core::spp::{SnrMask, SppOptions};
 ///
 /// let mut options = SppOptions::default();
 /// options.elevation_mask = 10.0_f64.to_radians();
 /// options.systems = vec![System::Gps, System::Galileo];
 /// // Weight by signal strength: a weak signal gets a larger variance.
 /// options.snr_error = 0.003;
+/// // SNR mask: at every elevation at least 35 dB-Hz on the first frequency.
+/// let mut levels = [[0.0; 9]; 4];
+/// levels[0] = [35.0; 9];
+/// options.snr_mask = Some(SnrMask::try_new(levels)?);
+/// // Leave E33 out, and use E14 although its ephemeris says that it is not healthy.
+/// options.excluded_satellites = vec!["E33".parse::<Satellite>()?];
+/// options.included_satellites = vec!["E14".parse::<Satellite>()?];
+/// # Ok::<(), rtklib2_core::Error>(())
 /// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
@@ -96,11 +105,36 @@ pub struct SppOptions {
     /// as a 32-bit value, and 0 when the record has none. A weak or missing signal
     /// strength gives a large variance.
     pub snr_error: f64,
+    /// SNR mask of the receiver, RTKLIB-EX option `pos1-snrmask_r` with the levels of
+    /// `pos1-snrmask_L1`; unit of the levels: dB-Hz. Default: `None`, no mask.
+    ///
+    /// Only the first frequency index of the mask is used. A satellite is not used when
+    /// the signal strength of its first frequency is below the level of its elevation; a
+    /// record without a signal strength counts as 0 dB-Hz, so every level above 0 rejects
+    /// it. The first iteration of the least squares has no mask, because the position and
+    /// so the elevation are not known yet.
+    pub snr_mask: Option<SnrMask>,
+    /// Satellites that are not used, RTKLIB-EX option `pos1-exclsats` (ids without
+    /// `+`). Default: empty.
+    ///
+    /// Their records leave the epoch before every other test, so a bad value in them
+    /// cannot refuse the epoch. A satellite that is also in
+    /// [`SppOptions::included_satellites`] is excluded.
+    pub excluded_satellites: Vec<Satellite>,
+    /// Satellites that are used also when their health or the variance of their
+    /// ephemeris would exclude them, RTKLIB-EX option `pos1-exclsats` (ids with `+`).
+    /// Default: empty.
+    ///
+    /// Only these two tests are skipped. The elevation mask, the SNR mask and a missing
+    /// ephemeris still remove the satellite, and a satellite of a system that is not in
+    /// [`SppOptions::systems`] is not used.
+    pub included_satellites: Vec<Satellite>,
 }
 
 impl Default for SppOptions {
     /// The defaults of `rnx2rtkp`: an elevation mask of 15 degrees and the systems GPS,
-    /// GLONASS, Galileo and BeiDou, with RAIM off and no signal strength weight.
+    /// GLONASS, Galileo and BeiDou, with RAIM off, no signal strength weight, no SNR mask
+    /// and no excluded or included satellites.
     fn default() -> SppOptions {
         SppOptions {
             elevation_mask: DEFAULT_ELEVATION_MASK_DEG.to_radians(),
@@ -116,6 +150,9 @@ impl Default for SppOptions {
             error_ratio: DEFAULT_ERROR_RATIO,
             snr_max: DEFAULT_SNR_MAX,
             snr_error: DEFAULT_SNR_ERROR,
+            snr_mask: None,
+            excluded_satellites: Vec::new(),
+            included_satellites: Vec::new(),
         }
     }
 }

@@ -129,9 +129,10 @@ pub(super) fn pseudorange_variance(
 
 /// Tests if the satellite is excluded by its health or the variance of its ephemeris.
 ///
-/// There is no system test and no list of excluded satellites. The caller chooses the
-/// systems: SPP uses only the records of
-/// [`SppOptions::systems`](crate::spp::SppOptions::systems); the RTK engine drops the
+/// There is no system test and no list of satellites. The caller chooses the systems and
+/// satellites: SPP uses only the records of
+/// [`SppOptions::systems`](crate::spp::SppOptions::systems) without the excluded ones,
+/// and does not call this function for an included satellite; the RTK engine drops the
 /// records outside `RtkOptions::systems` before the residuals. QZSS ignores the bit 0 of
 /// the health. GLONASS is unhealthy when bit 0 or bit 3 of the health is set, or bit 2 is
 /// set with bit 1 clear; every other system when the health is not 0. A variance above
@@ -252,7 +253,8 @@ pub(super) fn rescode_with_looks(
         let Some(state) = &sat.state else {
             continue;
         };
-        if is_excluded(system, state) {
+        // a forced satellite skips the health and variance tests
+        if !options.included_satellites.contains(&sat.satellite) && is_excluded(system, state) {
             continue;
         }
         // geometric distance and elevation mask
@@ -271,6 +273,11 @@ pub(super) fn rescode_with_looks(
         }
         let (mut dion, mut dtrp, mut vion, mut vtrp) = (0.0, 0.0, 0.0, 0.0);
         if iteration > 0 {
+            if let Some(mask) = &options.snr_mask
+                && mask.rejects(0, el, f64::from(sat.snr))
+            {
+                continue;
+            }
             // ionospheric correction with the broadcast model of GPS for every system,
             // scaled to the frequency of the code
             dion = klobuchar_delay(time, klobuchar, &pos, az, el);

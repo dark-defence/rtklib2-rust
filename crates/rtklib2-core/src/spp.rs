@@ -7,8 +7,10 @@
 //! the Saastamoinen troposphere model and the broadcast ephemeris. Which systems are used
 //! is the option [`SppOptions::systems`]. The weight of a pseudorange follows the error
 //! terms of the options ([`SppOptions::phase_error`]), also the signal strength term
-//! ([`SppOptions::snr_error`], off by default). The SNR mask and code bias files are not
-//! supported.
+//! ([`SppOptions::snr_error`], off by default). An SNR mask ([`SppOptions::snr_mask`]) and
+//! lists of excluded and included satellites ([`SppOptions::excluded_satellites`],
+//! [`SppOptions::included_satellites`]) select the satellites, all off by default. Code bias
+//! files are not supported.
 //! Explicit SBAS selection uses type 9 satellite positions, without SBAS corrections.
 //!
 //! The states are the receiver position and clock values in m. RTKLIB-EX estimates nine
@@ -252,8 +254,8 @@ impl Spp {
     /// Computes the position of one epoch from the first frequency pseudoranges of the
     /// satellites of [`SppOptions::systems`].
     ///
-    /// Records of other systems are dropped first, also before the rule for duplicated
-    /// records. The satellite states come from [`Navigation::satellite_state`] at the
+    /// Records of other systems and of [`SppOptions::excluded_satellites`] are dropped
+    /// first, also before the rule for duplicated records. The satellite states come from [`Navigation::satellite_state`] at the
     /// observation time with the transmission pseudorange.
     ///
     /// The pseudorange of a satellite and its code are those of the slot 0, and the
@@ -309,8 +311,8 @@ impl Spp {
     /// observation time, and each value of [`Solution::time_offsets`] is the whole receiver
     /// clock bias of its system.
     ///
-    /// Errors: [`Error::NoObservations`] when no record of the epoch belongs to a system of
-    /// the options; [`Error::TooFewSatellites`] when an iteration has fewer used satellites
+    /// Errors: [`Error::NoObservations`] when the epoch has no record of a system of the
+    /// options whose satellite is not excluded; [`Error::TooFewSatellites`] when an iteration has fewer used satellites
     /// than 3 plus the number of groups with a used satellite (in RTKLIB-EX the constraint
     /// rows count); [`Error::SingularMatrix`]; [`Error::NotConverged`];
     /// [`Error::BadGeometry`] when the GDOP of the used satellites is not above 0 or is above
@@ -380,7 +382,8 @@ impl Spp {
 
     /// Satellites whose states this epoch requests, in observation order.
     ///
-    /// Includes only enabled systems with a transmission pseudorange from the epoch's
+    /// Includes only enabled systems, without the excluded satellites
+    /// ([`SppOptions::excluded_satellites`]), with a transmission pseudorange from the epoch's
     /// code selection. A range in another usable primary slot still requests a state.
     /// Missing ranges keep their ordinary solve behavior but request no state.
     /// Use with [`LiveNavigation::set_epoch`](crate::ephemeris::LiveNavigation::set_epoch)
@@ -398,16 +401,19 @@ impl Spp {
         epoch: &'a ObsEpoch,
     ) -> impl Iterator<Item = (&'a SatObs, Option<f64>)> + 'a {
         let systems = &self.options.systems;
+        let excluded = &self.options.excluded_satellites;
         let selection = epoch.code_selection.as_ref();
         epoch
             .satellites
             .iter()
-            .filter(move |obs| systems.contains(&obs.satellite.system()))
+            .filter(move |obs| {
+                systems.contains(&obs.satellite.system()) && !excluded.contains(&obs.satellite)
+            })
             .map(move |obs| (obs, obs.transmission_pseudorange(selection)))
     }
 
-    /// The records of the systems of the options with the satellite state and the first
-    /// frequency observation, in the order of the epoch.
+    /// The records of the systems of the options, without the excluded satellites, with the
+    /// satellite state and the first frequency observation, in the order of the epoch.
     fn records(&self, epoch: &ObsEpoch, nav: &Navigation) -> Vec<SatData> {
         let selection = epoch.code_selection.as_ref();
         let mut sats = Vec::new();

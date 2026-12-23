@@ -415,6 +415,9 @@ impl Rtk {
             error_ratio: options.error_ratio[0],
             snr_max: options.snr_max,
             snr_error: options.snr_error,
+            snr_mask: None,
+            excluded_satellites: Vec::new(),
+            included_satellites: Vec::new(),
         });
         Ok(Rtk {
             options,

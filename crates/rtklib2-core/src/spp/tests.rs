@@ -2618,3 +2618,121 @@ fn the_mask_refuses_a_level_that_is_not_finite() {
         }
     }
 }
+
+/// A mask with the same level at every elevation of the first frequency index.
+fn flat_mask(level: f64) -> SnrMask {
+    let mut levels = [[0.0; 9]; 4];
+    levels[0] = [level; 9];
+    SnrMask::try_new(levels).unwrap()
+}
+
+/// The first iteration has no mask: the position is not known yet. Every later one has it.
+#[test]
+fn the_first_iteration_has_no_snr_mask() {
+    let rr = receiver();
+    let rs = satellite_above(37.0, 140.0);
+    let mut x = [0.0; NX];
+    x[..3].copy_from_slice(&rr);
+    let mut sat = sat_data(3, Some(healthy_state(rs)), Some(2.1e7));
+    sat.snr = 30.0;
+    let sats = [sat];
+    let options = SppOptions {
+        snr_mask: Some(flat_mask(40.0)),
+        ..SppOptions::default()
+    };
+    let rows = |iteration| {
+        rescode_with_looks(iteration, &sats, &x, epoch_time(), None, &options, &mut []).0
+    };
+    assert_eq!(rows(0).len(), 1);
+    assert_eq!(rows(1).len(), 0);
+}
+
+/// Options that force the satellite G03 in.
+fn forced_options() -> SppOptions {
+    SppOptions {
+        included_satellites: vec![gps(3)],
+        ..SppOptions::default()
+    }
+}
+
+/// The number of rows of one satellite with the options, after the first iteration.
+fn rows_of(options: &SppOptions, sat: SatData) -> usize {
+    let mut x = [0.0; NX];
+    x[..3].copy_from_slice(&receiver());
+    rescode_with_looks(1, &[sat], &x, epoch_time(), None, options, &mut [])
+        .0
+        .len()
+}
+
+/// A forced satellite passes the health test and the variance test. The elevation mask,
+/// the SNR mask and a missing ephemeris still remove it.
+#[test]
+fn a_forced_satellite_skips_only_the_health_and_variance_tests() {
+    let above = satellite_above(37.0, 140.0);
+    let unhealthy = SatState {
+        health: 1,
+        ..healthy_state(above)
+    };
+    let inaccurate = SatState {
+        variance: 1e6,
+        ..healthy_state(above)
+    };
+    for state in [unhealthy, inaccurate] {
+        let sat = || sat_data(3, Some(state), Some(2.1e7));
+        assert_eq!(rows_of(&SppOptions::default(), sat()), 0);
+        assert_eq!(rows_of(&forced_options(), sat()), 1);
+        let masked = SppOptions {
+            snr_mask: Some(flat_mask(40.0)),
+            ..forced_options()
+        };
+        assert_eq!(rows_of(&masked, sat()), 0);
+    }
+    // the elevation of a satellite on the other side of the Earth is below the mask
+    let below = SatState {
+        health: 1,
+        ..healthy_state(satellite_above(-35.0, -41.0))
+    };
+    let sat = sat_data(3, Some(below), Some(2.1e7));
+    assert_eq!(rows_of(&forced_options(), sat), 0);
+    assert_eq!(
+        rows_of(&forced_options(), sat_data(3, None, Some(2.1e7))),
+        0
+    );
+}
+
+/// An epoch of one record with a pseudorange for each satellite id.
+fn epoch_of(ids: &[&str]) -> ObsEpoch {
+    let mut epoch = one_signal_epoch(None);
+    let template = epoch.satellites[0].clone();
+    epoch.satellites = ids
+        .iter()
+        .map(|id| SatObs {
+            satellite: id.parse().unwrap(),
+            ..template.clone()
+        })
+        .collect();
+    epoch
+}
+
+/// An excluded satellite leaves the epoch, also when it is in the list of forced
+/// satellites too. A forced satellite of a system that is not selected stays out.
+#[test]
+fn an_excluded_satellite_leaves_the_epoch() {
+    let options = SppOptions {
+        systems: vec![System::Gps],
+        excluded_satellites: vec![gps(3), gps(4)],
+        included_satellites: vec![gps(4), "E14".parse().unwrap()],
+        ..SppOptions::default()
+    };
+    let spp = Spp::new(options);
+    let epoch = epoch_of(&["G03", "G04", "G05", "E14"]);
+    let nav = Navigation::new(Vec::new(), None);
+    let used: Vec<Satellite> = spp
+        .records(&epoch, &nav)
+        .iter()
+        .map(|sat| sat.satellite)
+        .collect();
+    assert_eq!(used, [gps(5)]);
+    let requested: Vec<Satellite> = spp.state_satellites(&epoch).collect();
+    assert_eq!(requested, [gps(5)]);
+}
