@@ -221,6 +221,16 @@ mask, the SNR mask and a missing ephemeris still remove it.
 - `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
   `snr_max` or `snr_error` uses these values in its single point position too. With the
   default options the results are the same as before.
+- `SignalObs` has the two new public fields `pseudorange_std` and `phase_std`. A full
+  literal or a full pattern of `SignalObs` does not compile. End a literal with
+  `..SignalObs::new(code)`, and a pattern with `..`.
+- A `SignalObs` that the RINEX reader gives can hold deviations, from the digit after a
+  pseudorange or phase value. A comparison with `==` against a record of a receiver
+  decoder can then be false where it was true before.
+- RINEX names that digit the signal strength indicator, and ordinary files hold that
+  indicator there. RTKLIB-EX reads it as a deviation, and so does rtklib2: a digit 7
+  after a pseudorange gives 40.96 m. The column holds real deviations in files that
+  RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
 
 ## Changes for code written against source before version 0.1.0
 

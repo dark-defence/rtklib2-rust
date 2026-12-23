@@ -855,7 +855,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rinex.c`: function `outrnxobsb`, lines 2557-2565.
 - C does: The signal strength digit (flag after a value) is written from the deviations
   `Pstd` and `Lstd`.
-- rtklib2 does: `SignalObs` has no deviation field, so the digit is always blank.
+- rtklib2 does: Writes no digit. `SignalObs::pseudorange_std` and `phase_std` are not
+  written.
 - Effect: The digit is blank in every file.
 
 ### KD-O7
