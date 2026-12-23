@@ -428,6 +428,65 @@ impl SatObs {
         self.value(frequency_index, selection, |signal| signal.snr)
     }
 
+    /// The pseudorange standard deviation (m) of one frequency index: the
+    /// [`SignalObs::pseudorange_std`] of the record whose pseudorange
+    /// [`SatObs::pseudorange`] gives, with the same code selection.
+    ///
+    /// `None` when the index has no pseudorange or its record has no deviation. The
+    /// deviation of another record of the index is never taken.
+    pub fn pseudorange_std(
+        &self,
+        frequency_index: usize,
+        selection: Option<&CodeSelection>,
+    ) -> Option<(Code, f64)> {
+        self.deviation(
+            frequency_index,
+            selection,
+            |signal| signal.pseudorange,
+            |signal| signal.pseudorange_std,
+        )
+    }
+
+    /// The carrier phase standard deviation (cycles) of one frequency index: the
+    /// [`SignalObs::phase_std`] of the record whose phase [`SatObs::phase`] gives, with
+    /// the same code selection.
+    ///
+    /// `None` when the index has no phase or its record has no deviation. The deviation
+    /// of another record of the index is never taken.
+    pub fn phase_std(
+        &self,
+        frequency_index: usize,
+        selection: Option<&CodeSelection>,
+    ) -> Option<(Code, f64)> {
+        self.deviation(
+            frequency_index,
+            selection,
+            |signal| signal.phase,
+            |signal| signal.phase_std,
+        )
+    }
+
+    /// The deviation that `deviation` gives, of the record that gives the slot its value
+    /// `value`.
+    fn deviation(
+        &self,
+        frequency_index: usize,
+        selection: Option<&CodeSelection>,
+        value: impl Fn(&SignalObs) -> Option<f64>,
+        deviation: impl Fn(&SignalObs) -> Option<f64>,
+    ) -> Option<(Code, f64)> {
+        let record = if selection.is_some_and(|s| s.uses_source_slots(self.satellite.system())) {
+            self.primary_source_signal(frequency_index)
+                .filter(|signal| value(signal).is_some())
+        } else {
+            let (code, _) = self.value(frequency_index, selection, &value)?;
+            self.signals
+                .iter()
+                .find(|signal| signal.code == code && value(signal).is_some())
+        }?;
+        deviation(record).map(|found| (record.code, found))
+    }
+
     /// The loss of lock indicator of one frequency index: the bits 0 and 1 of `lli` (0 to
     /// 3), or 0 when the slot has nothing.
     ///
@@ -963,6 +1022,57 @@ mod tests {
         );
         assert_eq!(gps5(vec![c, w]).phase(0, None), Some((Code::L1C, 2.0e8)));
         assert_eq!(gps5(vec![]).phase(0, None), None);
+    }
+
+    /// A deviation is the one of the record that gives the value of the slot, not the
+    /// first one that the frequency index has.
+    #[test]
+    fn deviations_follow_the_record_of_the_slot() {
+        // L1C (priority 14) has a pseudorange and no deviation; only L1W has a phase.
+        let w = SignalObs {
+            pseudorange: Some(2.0e7),
+            phase: Some(1.0e8),
+            pseudorange_std: Some(0.64),
+            phase_std: Some(0.004),
+            source_slot: Some(1),
+            ..SignalObs::new(Code::L1W)
+        };
+        let c = SignalObs {
+            pseudorange: Some(2.1e7),
+            source_slot: Some(0),
+            ..SignalObs::new(Code::L1C)
+        };
+        let sat = gps5(vec![w.clone(), c.clone()]);
+        assert_eq!(sat.pseudorange_std(0, None), None);
+        assert_eq!(sat.phase_std(0, None), Some((Code::L1W, 0.004)));
+        let mut selection = CodeSelection::default();
+        selection.select(System::Gps, &[Code::L1W]);
+        assert_eq!(
+            sat.pseudorange_std(0, Some(&selection)),
+            Some((Code::L1W, 0.64))
+        );
+        assert_eq!(sat.phase_std(1, Some(&selection)), None);
+        // Decoder mode: the record of source slot 0 only, which has no deviation.
+        let decoder = CodeSelection::decoder_slots();
+        assert_eq!(sat.pseudorange_std(0, Some(&decoder)), None);
+        assert_eq!(sat.phase_std(0, Some(&decoder)), None);
+        assert_eq!(sat.phase_std(1, Some(&decoder)), Some((Code::L1W, 0.004)));
+    }
+
+    /// A record with a deviation and no value in the slot gives no deviation.
+    #[test]
+    fn deviation_without_the_value_of_the_slot_is_not_read() {
+        let blank = SignalObs {
+            pseudorange_std: Some(0.64),
+            phase_std: Some(0.004),
+            source_slot: Some(0),
+            ..SignalObs::new(Code::L1C)
+        };
+        let sat = gps5(vec![blank]);
+        for selection in [None, Some(&CodeSelection::decoder_slots())] {
+            assert_eq!(sat.pseudorange_std(0, selection), None);
+            assert_eq!(sat.phase_std(0, selection), None);
+        }
     }
 
     /// `snr` follows the rule of `doppler`.
