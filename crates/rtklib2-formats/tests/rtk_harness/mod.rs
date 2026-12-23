@@ -30,8 +30,9 @@ use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geo
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
-    BaselineConstraint, BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver,
-    ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
+    AmbiguityMode, AmbiguityOptions, BaselineConstraint, BaselineResidual, DoubleDifference,
+    DoubleDifferencePass, GlonassAmbiguity, Receiver, ResidualKind, Rtk, RtkEvent, RtkIonosphere,
+    RtkMode, RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
@@ -1208,6 +1209,8 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase` (`max_innovation_phase`),
 /// `pos2-rejcode` (`max_innovation_code`), `pos2-niter` (`iterations`), `stats-snrmax`
 /// (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv` (`receiver_error`),
+/// `pos2-arthres1` (`position_variance_limit`), `pos2-arlockcnt` (`min_lock`), the keys of
+/// [`ambiguity_options`],
 /// `pos1-snrmask_r` and `_b` (`snr_mask_rover`, `snr_mask_base`), `pos1-snrmask_L1` to `_L6`
 /// (`snr_mask`; a key that a file does not have stands for levels of 0), `pos1-exclsats`
 /// (`excluded_satellites`, `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is
@@ -1218,8 +1221,7 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// other text is `Some` of the length and the sigma as numbers; C reads both, and makes a row
 /// only for a length above 0). Any other text of the keys with a fixed set of words panics.
 /// The keys asserted below have the value that the default of `RtkOptions` stands for, except
-/// `pos1-soltype` (forward) and `pos2-armode` (off), which have no field (the engine runs
-/// forward and has no ambiguity resolution). `systems` is `RtkRun::systems` (`pos1-navsys`,
+/// `pos1-soltype` (forward), which has no field (the engine runs forward). `systems` is `RtkRun::systems` (`pos1-navsys`,
 /// read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3, and `pos2-dopthres` is
 /// `slip_threshold_doppler`: `None` for a value of 0 or below, because C skips the Doppler
 /// test then, else `Some` of the value. The other keys of the file are not checked here.
@@ -1268,9 +1270,6 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     };
     assert_eq!(conf("pos1-soltype"), "forward"); // the engine runs forward
     assert_eq!(conf("pos1-posopt5"), "off"); // raim
-    assert_eq!(conf("pos2-armode"), "off"); // no ambiguity resolution
-    assert_eq!(conf("pos2-arthres1"), "0.25"); // acceleration_variance_limit
-    assert_eq!(conf("pos2-arlockcnt"), "0"); // min_lock
     for key in [
         "stats-eratio1",
         "stats-eratio2",
@@ -1299,6 +1298,11 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     options.troposphere = troposphere;
     options.ionosphere = ionosphere;
     options.elevation_mask = elevation_mask;
+    options.position_variance_limit = number("pos2-arthres1");
+    options.min_lock = conf("pos2-arlockcnt")
+        .parse()
+        .unwrap_or_else(|_| panic!("pos2-arlockcnt {:?}", conf("pos2-arlockcnt")));
+    options.ambiguity = ambiguity_options(&run.conf);
     options.max_outage = count("pos2-aroutcnt");
     options.max_age = number("pos2-maxage");
     options.slip_threshold_gf = Some(number("pos2-slipthres"));
@@ -1325,6 +1329,61 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     options.interpolate_base = flag("misc-timeinterp");
     options.baseline = (conf("pos2-baselen") != "0")
         .then(|| BaselineConstraint::new(number("pos2-baselen"), number("pos2-basesig")));
+    options
+}
+
+/// The options of the integer search of a stored option file. A key that the file does not
+/// have keeps the default. `pos2-armode` is `off` or `continuous`, `pos2-gloarmode` `off` or
+/// `on`; any other text panics with it. The other keys are `pos2-bdsarmode`, `-arfilter`,
+/// `-arthres`, `-arthresmin`, `-arthresmax`, `-arelmask` (degrees), `-minfixsats`,
+/// `-mindropsats` and `-arminfix`.
+pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
+    let text = |key: &str| {
+        conf.iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.trim())
+    };
+    let parsed = |key: &str, value: &str| -> f64 {
+        value
+            .parse()
+            .unwrap_or_else(|_| panic!("{key} {value:?} is not a number"))
+    };
+    let number = |key: &str, default: f64| text(key).map_or(default, |v| parsed(key, v));
+    let count = |key: &str, default: u32| {
+        text(key).map_or(default, |v| {
+            v.parse()
+                .unwrap_or_else(|_| panic!("{key} {v:?} is not a count"))
+        })
+    };
+    let flag = |key: &str, default: bool| {
+        text(key).map_or(default, |v| match v {
+            "on" => true,
+            "off" => false,
+            other => panic!("{key} {other:?}"),
+        })
+    };
+    let mut options = AmbiguityOptions::default();
+    options.mode = match text("pos2-armode") {
+        None | Some("off") => AmbiguityMode::Off,
+        Some("continuous") => AmbiguityMode::Continuous,
+        Some(other) => panic!("pos2-armode {other:?}"),
+    };
+    options.glonass = match text("pos2-gloarmode") {
+        None | Some("on") => GlonassAmbiguity::On,
+        Some("off") => GlonassAmbiguity::Off,
+        Some(other) => panic!("pos2-gloarmode {other:?}"),
+    };
+    options.beidou = flag("pos2-bdsarmode", options.beidou);
+    options.filter_new_satellites = flag("pos2-arfilter", options.filter_new_satellites);
+    options.ratio_threshold = number("pos2-arthres", options.ratio_threshold);
+    options.ratio_threshold_min = number("pos2-arthresmin", options.ratio_threshold_min);
+    options.ratio_threshold_max = number("pos2-arthresmax", options.ratio_threshold_max);
+    if let Some(degrees) = text("pos2-arelmask") {
+        options.elevation_mask = parsed("pos2-arelmask", degrees).to_radians();
+    }
+    options.min_fixed_satellites = count("pos2-minfixsats", options.min_fixed_satellites);
+    options.min_drop_pairs = count("pos2-mindropsats", options.min_drop_pairs);
+    options.min_fixed_epochs = count("pos2-arminfix", options.min_fixed_epochs);
     options
 }
 
