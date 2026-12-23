@@ -554,6 +554,7 @@ impl Rtk {
     /// [always-on differences]: crate::rtk#known-differences-from-c
     /// [`SolutionStatus::Float`]: crate::spp::SolutionStatus::Float
     /// [`SolutionStatus::Dgps`]: crate::spp::SolutionStatus::Dgps
+    /// [`SolutionStatus::Fix`]: crate::spp::SolutionStatus::Fix
     /// [`SolutionStatus::Single`]: crate::spp::SolutionStatus::Single
     pub fn solve(
         &mut self,
