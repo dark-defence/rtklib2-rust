@@ -140,6 +140,32 @@ Other protocol parts: NMEA GGA output (`rtklib2::nmea::gga`), time tag files
 (`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and receiver
 command files (`rtklib2::stream::command`).
 
+Solution files:
+
+- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`.
+- Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
+  and height, XYZ, or east, north and up from a base station, with velocity columns, in
+  GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
+  hours is taken as GPS time, as RTKLIB-EX does, and only made-up lines check this form.
+  NMEA sentences and solution status lines give an error.
+
+This program prints the status and the position of each record.
+
+```rust
+use rtklib2::pos::PosReader;
+
+fn main() -> Result<(), rtklib2::FormatsError> {
+    for record in PosReader::open("rover.pos")? {
+        let record = record?;
+        println!("{:?} {:?}", record.status(), record.position);
+    }
+    Ok(())
+}
+```
+
+The memory does not grow with the file. `?` stops at the first line that cannot be read;
+use `filter_map` to skip such lines.
+
 ## Convert receiver logs
 
 `rtklib2::convert::scan::scan` reads the inputs and collects the header values.
