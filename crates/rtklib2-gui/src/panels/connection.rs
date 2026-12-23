@@ -200,6 +200,22 @@ impl ConnectionPanel {
 }
 
 #[cfg(test)]
+impl ConnectionPanel {
+    /// A panel with the one port and file name of the caller: it lists no port of this
+    /// computer and reads no clock. The pictures of the guide use it.
+    pub(crate) fn with_texts(port: &str, record_file: &str) -> ConnectionPanel {
+        ConnectionPanel {
+            ports: vec![port.to_owned()],
+            path: port.to_owned(),
+            baud_text: SerialSettings::default().baud_rate.to_string(),
+            record_path: record_file.to_owned(),
+            auto_record_path: record_file.to_owned(),
+            list_error: None,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

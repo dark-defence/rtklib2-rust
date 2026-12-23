@@ -702,6 +702,9 @@ impl App {
 #[cfg(all(test, debug_assertions))]
 mod draw_tests;
 
+#[cfg(all(test, debug_assertions))]
+mod guide_images;
+
 #[cfg(test)]
 mod tests {
     use super::*;
