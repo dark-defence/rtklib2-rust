@@ -3,7 +3,7 @@
 use super::{COMMENT, SECS_PER_WEEK};
 use crate::Error;
 use crate::rinex::{LineEnd, Lines, is_blank, label_has, parse_number};
-use rtklib2_core::coord::{EcefPosition, EnuVector, Geodetic};
+use rtklib2_core::coord::{EcefPosition, EnuVector, Geodetic, geodetic_to_ecef};
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::Time;
 use std::f64::consts::PI;
@@ -18,10 +18,21 @@ const MAX_LINE_LENGTH: usize = 4096;
 /// The position columns of the column line: the first name, the second name and the form.
 /// `None`: a form that is not read.
 /// RTKLIB-EX value.
-const COLUMNS: [(&str, &str, Option<Form>); 2] = [
+const COLUMNS: [(&str, &str, Option<Form>); 4] = [
+    ("x-ecef(m)", "y-ecef(m)", Some(Form::Ecef)),
+    ("e-baseline(m)", "n-baseline(m)", Some(Form::Baseline)),
     ("latitude(deg)", "longitude(deg)", Some(Form::Degrees)),
     ("latitude(d'\")", "longitude(d'\")", None),
 ];
+
+/// The words of a comment line that names the base station.
+/// RTKLIB-EX value.
+const BASE_WORDS: [&str; 2] = ["ref pos", "slave pos"];
+
+/// Numbers of a base station line, and of one with degrees-minutes-seconds.
+/// RTKLIB-EX value.
+const BASE_NUMBERS: usize = 3;
+const BASE_DMS_NUMBERS: usize = 7;
 
 /// The time label of GPS time.
 /// RTKLIB-EX value.
@@ -67,6 +78,8 @@ const REASON_GEOID: &str = "heights above the geoid are not read";
 const REASON_GSI: &str = "GSI daily coordinates are not read";
 const REASON_NMEA: &str = "NMEA sentence, not a solution line";
 const REASON_STATUS: &str = "solution status line, not a solution line";
+const REASON_BASE: &str = "base station line does not parse";
+const REASON_BASE_DMS: &str = "base station in degrees-minutes-seconds is not read";
 const REASON_CALENDAR: &str = "calendar time is not read";
 const REASON_TIME: &str = "week and time of week do not parse";
 const REASON_POSITION: &str = "position does not parse";
@@ -80,6 +93,8 @@ const REASON_GROUP: &str = "line ends inside a group of three fields";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
     Degrees,
+    Ecef,
+    Baseline,
 }
 
 /// One solution line of a `.pos` file: the values that the file holds, in the form of the
@@ -172,6 +187,10 @@ pub struct PosReader<R> {
     form: Option<Result<Form, &'static str>>,
     /// A legend line says that the heights of the next columns are above the geoid.
     above_geoid: bool,
+    /// Base station of the last column line.
+    base: Option<EcefPosition>,
+    /// Number and text of a base station line that waits for its column line.
+    base_line: Option<(usize, Vec<u8>)>,
     /// The item that [`PosReader::new`] read ahead.
     first: Option<Result<PosRecord, Error>>,
     /// The line in `buffer` is still to be read.
@@ -204,6 +223,8 @@ impl<R: BufRead> PosReader<R> {
             buffer: Vec::new(),
             form: None,
             above_geoid: false,
+            base: None,
+            base_line: None,
             first: None,
             replay: false,
             done: false,
@@ -213,6 +234,13 @@ impl<R: BufRead> PosReader<R> {
             item => item,
         };
         Ok(reader)
+    }
+
+    /// The base station position of the header whose column line was read last: after
+    /// [`PosReader::new`] the one of the first header. `None` when that header names no
+    /// base station, or its line does not parse.
+    pub fn base_position(&self) -> Option<EcefPosition> {
+        self.base
     }
 
     fn read_item(&mut self) -> Option<Result<PosRecord, Error>> {
@@ -274,25 +302,28 @@ impl<R: BufRead> PosReader<R> {
             }
         };
         Some(
-            form.and_then(|form| parse_record(&self.buffer, form))
+            form.and_then(|form| parse_record(&self.buffer, form, self.base))
                 .map_err(|reason| Error::Record { line, reason }),
         )
     }
 
-    /// Reads a comment line: column line or legend. The error of a header line that
+    /// Reads a comment line: column line, base station line or legend. The error of a header line that
     /// cannot be read.
     fn read_comment(&mut self, end: LineEnd) -> Option<Error> {
         let line = self.lines.number();
         let text = self.buffer.as_slice();
         let column = COLUMNS.iter().find(|column| label_has(text, column.0));
+        let is_base = BASE_WORDS.iter().any(|word| label_has(text, word));
         if end != LineEnd::Newline {
             let reason = match end {
-                LineEnd::TooLong if column.is_none() => return None,
+                LineEnd::TooLong if column.is_none() && !is_base => return None,
                 LineEnd::TooLong => REASON_TOO_LONG,
                 _ => REASON_NO_END,
             };
             if column.is_some() {
                 self.form = Some(Err(reason));
+                self.base = None;
+                self.base_line = None;
             }
             return Some(Error::Header { line, reason });
         }
@@ -300,9 +331,24 @@ impl<R: BufRead> PosReader<R> {
             let form = column_form(text, first, second, form, self.above_geoid);
             self.form = Some(form);
             self.above_geoid = false;
-            return form.err().map(|reason| Error::Header { line, reason });
+            self.base = None;
+            let base_line = self.base_line.take();
+            let form = match form {
+                Ok(form) => form,
+                Err(reason) => return Some(Error::Header { line, reason }),
+            };
+            let (line, text) = base_line?;
+            return match parse_base(&text, form) {
+                Ok(base) => {
+                    self.base = Some(base);
+                    None
+                }
+                Err(reason) => Some(Error::Header { line, reason }),
+            };
         }
-        if text.starts_with(LEGEND_START) && label_has(text, GEOID_WORD) {
+        if is_base {
+            self.base_line = Some((line, text.to_vec()));
+        } else if text.starts_with(LEGEND_START) && label_has(text, GEOID_WORD) {
             self.above_geoid = true;
         }
         None
@@ -350,6 +396,25 @@ fn column_form(
         return Err(REASON_GEOID);
     }
     Ok(form)
+}
+
+/// The base station of the line `text`: the numbers after its first `:`, in the form of
+/// the column line.
+fn parse_base(text: &[u8], form: Form) -> Result<EcefPosition, &'static str> {
+    let colon = text.iter().position(|&b| b == b':').ok_or(REASON_BASE)?;
+    let numbers: Vec<f64> = split_fields(text.get(colon + 1..).unwrap_or_default())
+        .take(BASE_DMS_NUMBERS + 1)
+        .map(|field| finite(field).ok_or(REASON_BASE))
+        .collect::<Result<_, _>>()?;
+    if form != Form::Ecef && numbers.len() == BASE_DMS_NUMBERS {
+        return Err(REASON_BASE_DMS);
+    }
+    let values = <[f64; BASE_NUMBERS]>::try_from(numbers).map_err(|_| REASON_BASE)?;
+    if form == Form::Ecef {
+        Ok(EcefPosition::from_raw(values))
+    } else {
+        geodetic(values).map(|position| geodetic_to_ecef(&position))
+    }
 }
 
 /// The fields of a line with a blank separator.
@@ -400,26 +465,40 @@ fn group<'a>(
     Ok(Some(values))
 }
 
+/// Values of the file in the order of the axes of the record: the degree form has north
+/// before east.
+fn axes([a, b, c]: [f64; 3], form: Form) -> [f64; 3] {
+    match form {
+        Form::Degrees => [b, a, c],
+        Form::Ecef | Form::Baseline => [a, b, c],
+    }
+}
+
 /// Three deviations and their three roots, in the order of the axes of the record.
 fn deviations<'a>(
     fields: &mut impl Iterator<Item = &'a [u8]>,
     form: Form,
 ) -> Result<Option<PosDeviations>, &'static str> {
-    let Some(axes) = group(fields)? else {
+    let Some(values) = group(fields)? else {
         return Ok(None);
     };
-    let cross = group(fields)?;
-    Ok(Some(match form {
-        // The file has north, east, up and the roots ne, eu, un.
-        Form::Degrees => PosDeviations {
-            axes: [axes[1], axes[0], axes[2]],
-            cross: cross.map(|c| [c[0], c[2], c[1]]),
-        },
+    // The roots of the degree form are ne, eu, un; the axes need en, nu, ue.
+    let cross = group(fields)?.map(|c| match form {
+        Form::Degrees => [c[0], c[2], c[1]],
+        Form::Ecef | Form::Baseline => c,
+    });
+    Ok(Some(PosDeviations {
+        axes: axes(values, form),
+        cross,
     }))
 }
 
 /// The record of a data line.
-fn parse_record(line: &[u8], form: Form) -> Result<PosRecord, &'static str> {
+fn parse_record(
+    line: &[u8],
+    form: Form,
+    base: Option<EcefPosition>,
+) -> Result<PosRecord, &'static str> {
     let mut fields = split_fields(line);
     let week = fields.next().ok_or(REASON_TIME)?;
     if week.contains(&b'/') {
@@ -437,6 +516,11 @@ fn parse_record(line: &[u8], form: Form) -> Result<PosRecord, &'static str> {
     let values = [axis()?, axis()?, axis()?];
     let position = match form {
         Form::Degrees => PosPosition::Geodetic(geodetic(values)?),
+        Form::Ecef => PosPosition::Ecef(EcefPosition::from_raw(values)),
+        Form::Baseline => PosPosition::Baseline {
+            vector: EnuVector::from_raw(values),
+            base,
+        },
     };
     let quality = fields
         .next()
@@ -446,15 +530,25 @@ fn parse_record(line: &[u8], form: Form) -> Result<PosRecord, &'static str> {
         .next()
         .map(|field| whole(field, f64::from(u32::MAX)).ok_or(REASON_SATELLITES))
         .transpose()?;
+    let deviations_of_position = deviations(&mut fields, form)?;
+    let age = optional(&mut fields)?;
+    let ratio = optional(&mut fields)?;
+    let velocity = match group(&mut fields)? {
+        Some(values) => Some(PosVelocity {
+            components: axes(values, form),
+            deviations: deviations(&mut fields, form)?,
+        }),
+        None => None,
+    };
     Ok(PosRecord {
         time,
         position,
         quality: quality.map(|q| q as u8),
         satellites: satellites.map(|n| n as usize),
-        deviations: deviations(&mut fields, form)?,
-        age: optional(&mut fields)?,
-        ratio: optional(&mut fields)?,
-        velocity: None,
+        deviations: deviations_of_position,
+        age,
+        ratio,
+        velocity,
     })
 }
 
