@@ -1324,7 +1324,7 @@ mod tests {
         let samples: Vec<_> = model.history.differences(now).collect();
         assert_eq!(samples.len(), 1);
         // The point is 1e-5 deg north of the fix: 1.1057 m (test
-        // `difference_of_a_point_north_at_the_equator` of `history.rs`).
+        // `difference_of_a_point_north_at_the_equator` of `compare.rs`).
         assert!((samples[0].1.north - 1.1057).abs() < 1e-3, "{samples:?}");
         assert_eq!(model.status, status);
         // The solution first.
