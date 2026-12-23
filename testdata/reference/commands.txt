@@ -10467,3 +10467,94 @@ _events.pos after its header, and the size of the .pos file.
 
 The script gives the two files post_key_<rover>_3040_2005040200.pos in one command.
 
+(e) What the runs show
+
+Backward and combined runs:
+* back_float moves the solution by up to 8.20 m in height against rtk_gps_nodyn.pos (first epochs
+  of one direction are the last ones of the other). The lines of a backward run go back in time.
+* A line of a combined run with equal Q in both directions is the weighted mean of the two
+  lines: P = inv(inv(Pf) + inv(Pb)), x = P (inv(Pf) xf + inv(Pb) xb) (smoother, src/rtkcmn.c
+  line 1520). Computed from the printed lines of rtk_gps_nodyn.pos and post_back_float.pos, the
+  115 lines of post_comb_float.pos agree within 0.0008 m in position and in deviation; the 105
+  such lines of comb_fix within 0.0001 m; the 115 of comb_intp within 0.0004 m.
+* With unequal Q the better one is taken whole (order 1, 2, 3, 4, 5; src/postpos.c lines 576
+  to 583): 10 lines of comb_fix, 60 of comb_mixed.
+* comb_valid: at 00:15:30 both directions are fixed and 0.052 m apart in north, more than four
+  times the common deviation. C writes the mean with Q 2 (valcomb, lines 527 to 551, only in
+  kinematic and moving base mode).
+* comb_gap: the forward run has 87 epochs, the backward run 92, together 98. The combined run
+  has 92: the six epochs 175860 to 176010 that only the forward run has are missing. The loop
+  ends as soon as one direction has no epoch left (line 565).
+* comb_enu: the epochs 172800 and 172830 are missing. For a mean of both directions C does not
+  set the base position (lines 584 to 637), so it keeps the one of an earlier line; at the start
+  it is zero, and a line east/north/up with a zero base is not written (src/solution.c line
+  1745). With the options of comb_float and out-solformat=enu the file has no solution line.
+* keep_float, keep_fix, keep_intp: with combined-nophasereset the backward pass starts from the
+  whole filter of the forward pass (lines 1195 to 1199): 115 of 115 lines differ from the runs
+  with combined. keep_float and keep_intp differ by up to 0.057 m in north, east or height;
+  keep_fix has the positions of comb_fix and differs in the deviations (up to 0.031 m) and in
+  the ratio.
+* fore_tie, back_tie: of two base epochs at the same distance the forward run takes the one after
+  the rover epoch (age -30.00), the backward run the one before it (age 30.00) (lines 290 and 337).
+* one_fore, one_back, one_comb: one line, with the earliest time of the run and the values of the
+  last epoch of the best Q that was computed.
+Status file: stat_comb and flags have the forward pass and then the backward pass in one file; no
+line says where the second one starts. Lines of each kind:
+  stat_state   $POS 12, $VELACC 12, $CLK 12, $ION 423, $TROP 24, $HWBIAS 24 (level 1: no $SAT)
+  stat_comb    $POS 24, $VELACC 24, $CLK 24, $SAT 304
+  stat_single  $POS 6, $VELACC 6, $CLK 6, $SAT 212
+  flags        $POS 8, $VELACC 8, $CLK 8
+Base position: base_file takes the full match 3040, not the earlier line 3040-OLD; base_prefix
+takes the first line that starts with STR2 (getstapos, src/rtkcmn.c line 4185); base_sinex the
+block SOLUTION/ESTIMATE; base_header the header position without the antenna height 0.0040 m of
+STR1; base_header_star adds this height in the antenna model (0.0040 m in height).
+Antennas: a type matches when each of its first two words is part of the type in the file, else
+the first type that starts with the first word is taken (searchpcv, src/rtkcmn.c lines 2671 to
+2687): OLGA is not in the cut file, so ant_name uses ASH701945C_M NONE. ant_star has no antenna
+file: only the height of the header changes the result (0.0041 m).
+Time marks: the marks of ubx_20080526_tm2_304.obs are made up (section 25: no receiver sent
+them). A mark belongs to its place in the file, not to its time. C draws a line through the
+epoch before and the epoch after the place, also when the time of the mark lies outside
+(107987.500 in mark_single: height 979.41 m, the three marks between their epochs 990.91 m to
+993.31 m). These three marks lie within 0.0001 m of the line through the two printed epochs;
+the deviations are those of the first one.
+mark_bad and mark_comb_bad: a mark whose epoch has no solution gives the line "Q=0, Time mark is
+not valid", which ends with LF. mark_comb_bad has 4 of the 5 marks: a combined run writes at most
+one such line for each epoch (src/postpos.c line 652), and 05:59:22.600 is lost;
+05:59:33.500 comes after 05:59:46.500. form_vel_enu: no mark is written, because the base
+position is zero there too (line 495).
+Files: wild reads two files for the base (30 s and 60 s); equal records are dropped, and the
+solution lines are those of base_llh. Without %r in the output name the second rover writes over
+the file of the first one (measured, not stored).
+Option files: unusual.conf gives these three lines on stderr and no other sign:
+  invalid option value pos1-dynamics (testdata/options/unusual.conf:7)
+  invalid option this line has no equal sign (testdata/options/unusual.conf:11)
+  invalid option value pos2-armode (testdata/options/unusual.conf:14)
+An unknown key gives no message. A key matches when it is part of a key name, a value of a list
+when it is the start of a list entry; the last line counts (src/options.c, searchopt, str2enum).
+opt_ppk: -r and -y after -k change what the file says; the place of -k in the line does not matter.
+flags_none: without -k the program runs kinematic, L1 and L2, dynamics on, fix-and-hold, with the
+mean of single point positions as base.
+
+(f) Texts and exit codes
+
+Measured with post_base_llh.conf and the files of base_llh, changed as said. "files": output files
+that exist after the run.
+
+  no input file                         1  "error : no input file"
+  -k with a file that is not there      1  no text
+  file-rcvantfile that is not there     1  "error : no rec ant pcv in none.atx"
+  file-satantfile that is not there     1  "error : no sat ant pcv in none.atx"
+  -te before -ts                        0  "error : no period", no files
+  span outside the data                 0  "error : no obs data", no files
+  no navigation file                    0  "error : no nav data", no files
+  base not in the station file          0  "error : no position of 3040 in <file>", no files
+  rinexhead, base file ubx_20080526_tm2_304.obs (its header position is zero)
+                                        0  "error : no position in rinex header", no files
+  no single point position of the base  0  "error : station pos computation", no files
+  no base file, or no rover file        0  no text, files with a header and no solution line
+  unknown option, or value missing      0  the help text on stderr
+  --version                             0  "rnx2rtkp RTKLIB EX 2.5.1" on stderr
+  no -o                                 0  the .pos text on stdout; a file _events.pos is made in
+                                           the working folder
+
