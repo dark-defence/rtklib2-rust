@@ -38,7 +38,8 @@ effort.
 
 - **Checked against C.** Tests compare results epoch by epoch with stored output of
   RTKLIB-EX. In release builds on macOS ARM64, every solution line of all stored RTK
-  runs but two must equal the C text. See [the checks](#checks-against-the-c-program).
+  float runs but two must equal the C text. See
+  [the checks](#checks-against-the-c-program).
 - **C defects fixed.** [A list][guide-fixed-c-defects] names each defect of the C code
   that rtklib2 fixes, and its effect.
 - **One library entry.** Add `rtklib2` and get RINEX, UBX, RTCM 3, positioning and
@@ -329,9 +330,9 @@ x86-64, this reading has no check from a run of C.
 NavIC follows the C rules, but no stored data set checks it. Last bits can differ
 between targets and, on macOS and iOS, between debug and release. In the RTK filter
 such differences can grow. With default `std` math on macOS ARM64, release tests
-require every solution line of all stored RTK runs but two to equal the whole stored C
-`.pos` text. This covers 2672 lines and excludes the headers. Two runs have separate
-checks.
+require every solution line of all stored RTK float runs but two to equal the whole
+stored C `.pos` text. This covers 2672 lines and excludes the headers. Two runs have
+separate checks.
 
 - In `multi_dop`, the changed choice of reference satellite can alter deviation digits.
 - In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
