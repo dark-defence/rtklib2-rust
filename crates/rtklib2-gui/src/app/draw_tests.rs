@@ -1787,3 +1787,57 @@ fn the_tracks_stay_within_their_vertices() {
         }
     }
 }
+
+/// The middles of the filled diamonds of one frame in the colour of the rtklib2 track,
+/// on the map: the row of the list has one too.
+fn diamonds(app: &mut App) -> Vec<egui::Pos2> {
+    let orange = egui::Color32::from_rgb(0xe7, 0x66, 0x24);
+    let shapes = map_shapes(app);
+    let map = app.map.rect().expect("a frame was drawn");
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Path(path) if path.fill == orange && path.points.len() == 4 => {
+                let sum = path
+                    .points
+                    .iter()
+                    .fold(egui::Vec2::ZERO, |s, p| s + p.to_vec2());
+                Some((sum / 4.0).to_pos2()).filter(|&middle| map.contains(middle))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// A run of rtklib2 is drawn, the user looks at another view while a new run starts, and
+// back on the map only the marks of the new run are there.
+#[test]
+fn the_map_shows_the_new_run_only() {
+    let mut app = window_with_data();
+    app.ctx.set_theme(egui::Theme::Dark);
+    let run = |app: &mut App, number, north: f64| {
+        app.model.start_spp(SppRun::test(number));
+        let events = vec![solved(1.0, ecef(north, 0.0, 10.0))];
+        app.model
+            .apply(Event::Spp(update(number, events, Instant::now())));
+    };
+    run(&mut app, 1, 0.0);
+    app.view = View::Map;
+    map_frame(&mut app, Vec::new());
+    app.map.camera = map_window(0.0, 0.0, 100.0).map.camera;
+    let first = diamonds(&mut app);
+    assert!(!first.is_empty());
+    app.view = View::Rtklib2;
+    map_frame(&mut app, Vec::new());
+    // 2e-4 deg of latitude are 22 m: a fifth of the view.
+    run(&mut app, 2, 2e-4);
+    app.view = View::Map;
+    let second = diamonds(&mut app);
+    assert!(!second.is_empty());
+    for new in &second {
+        assert!(
+            first.iter().all(|old| old.y - new.y > 100.0),
+            "{first:?} {second:?}"
+        );
+    }
+}
