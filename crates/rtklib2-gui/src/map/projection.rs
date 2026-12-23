@@ -201,3 +201,205 @@ impl Projection {
         Some(on_ground(std::array::from_fn(|i| self.eye[i] + ray[i] * t)))
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use rtklib2_core::coord::{EnuVector, enu_to_ecef};
+
+    use super::*;
+
+    /// The size of the made-up view in points.
+    const SIZE: Vec2 = Vec2::new(1000.0, 620.0);
+
+    fn view_rect() -> Rect {
+        Rect::from_min_size(Pos2::new(100.0, 50.0), SIZE)
+    }
+
+    fn camera(lat_deg: f64, lon_deg: f64, width_m: f64) -> Camera {
+        Camera {
+            lat: lat_deg.to_radians(),
+            lon: lon_deg.to_radians(),
+            width_m,
+        }
+    }
+
+    fn ecef(lat_deg: f64, lon_deg: f64, height_m: f64) -> [f64; 3] {
+        let place = [lat_deg.to_radians(), lon_deg.to_radians(), height_m];
+        geodetic_to_ecef(&Geodetic::from_raw(place)).into_array()
+    }
+
+    fn dms(degrees: f64, minutes: f64, seconds: f64) -> f64 {
+        degrees + minutes / 60.0 + seconds / 3600.0
+    }
+
+    // The worked example of IOGP 373-7-2 (September 2019, page 86): origin 55 N, 5 E,
+    // height 200 m, view height 5,900 km; the point 53 deg 48' 33.82" N,
+    // 2 deg 07' 46.38" E, height 73 m has E -188878.767 and N -128550.090.
+    #[test]
+    fn the_plane_holds_the_example_of_the_projection_standard() {
+        let place = [55f64.to_radians(), 5f64.to_radians(), 200.0];
+        let projection = Projection::from_eye(
+            Geodetic::from_raw(place),
+            5_900_000.0,
+            5_900_000.0,
+            view_rect(),
+        );
+        let point = ecef(dms(53.0, 48.0, 33.82), dms(2.0, 7.0, 46.38), 73.0);
+        let [east, north] = projection.plane(point).expect("in front of the eye");
+        assert!((east + 188_878.767).abs() < 0.001, "{east}");
+        assert!((north + 128_550.090).abs() < 0.001, "{north}");
+    }
+
+    // 1,000 points stand for 0.5 m, so 1 cm is 20 points.
+    #[test]
+    fn a_centimetre_at_the_smallest_width_is_twenty_points() {
+        let projection = Projection::new(camera(10.0, 20.0, 0.5), view_rect());
+        let place = Geodetic::from_raw([10f64.to_radians(), 20f64.to_radians(), 0.0]);
+        let offset = enu_to_ecef(&place, &EnuVector::from_raw([0.01, 0.01, 0.0])).into_array();
+        let target = geodetic_to_ecef(&place).into_array();
+        let point = std::array::from_fn(|i| target[i] + offset[i]);
+        let [x, y] = projection.plane(point).expect("in front of the eye");
+        assert!(
+            (x - 20.0).abs() < 0.01 && (y - 20.0).abs() < 0.01,
+            "{x} {y}"
+        );
+    }
+
+    // Only differences of longitude count.
+    #[test]
+    fn the_date_line_is_no_seam() {
+        let across = Projection::new(camera(0.0, 179.9, 100_000.0), view_rect());
+        let plain = Projection::new(camera(0.0, 0.0, 100_000.0), view_rect());
+        let a = across.plane(ecef(0.0, -179.9, 0.0)).expect("seen");
+        let b = plain.plane(ecef(0.0, 0.2, 0.0)).expect("seen");
+        assert!(
+            (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01,
+            "{a:?} {b:?}"
+        );
+    }
+
+    // With the target at the pole and longitude 0, the top of the view points to 180.
+    #[test]
+    fn the_pole_keeps_the_north_of_its_longitude() {
+        let projection = Projection::new(camera(90.0, 0.0, 100_000.0), view_rect());
+        let east = projection.plane(ecef(89.9, 90.0, 0.0)).expect("seen");
+        let far = projection.plane(ecef(89.9, 180.0, 0.0)).expect("seen");
+        assert!(east[0] > 1.0 && east[1].abs() < 0.01, "{east:?}");
+        assert!(far[1] > 1.0 && far[0].abs() < 0.01, "{far:?}");
+    }
+
+    #[test]
+    fn a_ground_point_projects_back_onto_its_screen_point() {
+        for width in [0.5, 20.0, 10_000.0, 1_000_000.0, 20_000_000.0, WIDTH_MAX_M] {
+            for lat in [0.0, 45.0, 89.9, -90.0] {
+                let projection = Projection::new(camera(lat, -20.0, width), view_rect());
+                let mut seen = 0;
+                for i in 0..100u8 {
+                    let across = f32::from(i % 10) / 9.0 - 0.5;
+                    let down = f32::from(i / 10) / 9.0 - 0.5;
+                    let pos = view_rect().center() + Vec2::new(across * 990.0, down * 610.0);
+                    let pos = if i == 0 { view_rect().center() } else { pos };
+                    let Some(place) = projection.ground_at(pos) else {
+                        continue;
+                    };
+                    let back = projection
+                        .to_screen(geodetic_to_ecef(&place).into_array())
+                        .expect("seen");
+                    assert!(back.distance(pos) < 0.01, "{width} {lat}: {pos:?} {back:?}");
+                    seen += 1;
+                }
+                assert!(seen > 0, "{width} {lat}");
+                if width >= 20_000_000.0 {
+                    let corner = view_rect().min;
+                    assert!(projection.ground_at(corner).is_none(), "{width} {lat}");
+                }
+            }
+        }
+    }
+
+    // A satellite at the orbit radius of IS-GPS-200. Seen from an eye on the x axis, the
+    // Earth hides it when the line from the eye meets the ground before the satellite.
+    // The shadow of the Earth at the far side of the orbit has a radius of 8,145 km.
+    #[test]
+    fn a_point_of_any_height_is_hidden_only_behind_the_earth() {
+        const ORBIT_M: f64 = 26_559_710.0;
+        let projection = Projection::new(camera(0.0, 0.0, 92_000_000.0), view_rect());
+        let eye = projection.eye();
+        let hidden = |p: [f64; 3]| {
+            let ray = std::array::from_fn(|i| p[i] - eye[i]);
+            first_ground(&eye, &ray).is_some_and(|t| t < 1.0)
+        };
+        assert!(!hidden([ORBIT_M, 0.0, 0.0]), "before the Earth");
+        assert!(hidden([-ORBIT_M, 0.0, 0.0]), "behind, on the axis");
+        assert!(
+            hidden([-ORBIT_M, 7_000_000.0, 0.0]),
+            "behind, inside the shadow"
+        );
+        assert!(
+            !hidden([-ORBIT_M, 9_000_000.0, 0.0]),
+            "behind, outside the shadow"
+        );
+        assert!(
+            projection.plane([eye[0] + 1_000_000.0, 0.0, 0.0]).is_none(),
+            "behind the eye"
+        );
+        assert!(
+            projection.plane([-ORBIT_M, 0.0, 0.0]).is_some(),
+            "behind the Earth"
+        );
+    }
+
+    // The same test written out: the normal of the ellipsoid at P against eye - P.
+    #[test]
+    fn the_horizon_value_has_the_sign_of_the_normal_test() {
+        let projection = Projection::new(camera(30.0, 40.0, 5_000_000.0), view_rect());
+        let eye = projection.eye();
+        let mut seen = [0u32; 2];
+        for i in 0..200u32 {
+            let lat = f64::from(i % 20) * 9.0 - 85.5;
+            let lon = f64::from(i / 20) * 36.0 - 180.0;
+            let p = ecef(lat, lon, 0.0);
+            let (sin_lat, cos_lat) = lat.to_radians().sin_cos();
+            let (sin_lon, cos_lon) = lon.to_radians().sin_cos();
+            let normal = [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat];
+            let to_eye: [f64; 3] = std::array::from_fn(|k| eye[k] - p[k]);
+            let visible = dot(&normal, &to_eye) > 0.0;
+            assert_eq!(projection.horizon(p) > 0.0, visible, "{lat} {lon}");
+            seen[usize::from(visible)] += 1;
+        }
+        assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+    }
+
+    /// The distance from the middle of the view to the edge of the globe along `step`.
+    fn disc_radius(projection: &Projection, step: Vec2) -> f32 {
+        let middle = projection.rect().center();
+        let (mut inside, mut outside) = (0.0f32, 2000.0f32);
+        for _ in 0..40 {
+            let half = (inside + outside) / 2.0;
+            if projection.ground_at(middle + step * half).is_some() {
+                inside = half;
+            } else {
+                outside = half;
+            }
+        }
+        inside
+    }
+
+    // Seen from above the equator the edge lies at the equatorial radius to the sides
+    // and, 0.3% nearer, at the polar radius up and down.
+    #[test]
+    fn the_whole_earth_takes_nine_tenths_of_the_shorter_side() {
+        for size in [SIZE, Vec2::new(560.0, 430.0)] {
+            let rect = Rect::from_min_size(Pos2::ZERO, size);
+            let projection = Projection::new(Camera::whole_earth(0.0, 0.17, size), rect);
+            let expected = 0.45 * size.x.min(size.y);
+            for step in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+                let radius = disc_radius(&projection, step);
+                assert!(
+                    (radius - expected).abs() < 1.0,
+                    "{size:?} {step:?} {radius}"
+                );
+            }
+        }
+    }
+}
