@@ -2042,11 +2042,13 @@ pub const RTK_OPTION_RUNS: [&str; 5] = [
 
 /// The names of the runs with integer ambiguities that the engine can run, of
 /// `testdata/reference/commands.txt`, section 38.
-pub const RTK_FIX_RUNS: [&str; 4] = [
+pub const RTK_FIX_RUNS: [&str; 6] = [
     "gps_ar_cont",
     "gps_ar_iono",
     "multi_ar_cont",
     "multi_ar_part",
+    "gps_ar_inst",
+    "multi_ar_inst",
 ];
 
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.

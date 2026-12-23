@@ -146,6 +146,16 @@ fn multi_ar_part_agrees_with_the_stored_c_run() {
     check_stored_run("multi_ar_part", 120, 105, [118, 3, 0, 7, 5, 10]);
 }
 
+#[test]
+fn gps_ar_inst_agrees_with_the_stored_c_run() {
+    check_stored_run("gps_ar_inst", 115, 114, [114, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn multi_ar_inst_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_inst", 120, 86, [128, 0, 15, 34, 22, 41]);
+}
+
 /// The options of the integer search of the stored option file of the run `name`.
 fn file_options(name: &str) -> AmbiguityOptions {
     ambiguity_options(&conf_entries(&read_rtk_run_file(name, ".conf")))
@@ -180,9 +190,9 @@ fn harness_gives_mode_off_for_a_float_run() {
 
 /// A mode that the engine does not have stops the harness with its name.
 #[test]
-#[should_panic(expected = "pos2-armode \"instantaneous\"")]
+#[should_panic(expected = "pos2-armode \"fix-and-hold\"")]
 fn harness_refuses_a_mode_that_the_engine_does_not_have() {
-    file_options("gps_ar_inst");
+    file_options("gps_ar_hold");
 }
 
 /// Half a print step of a value of the trace with 2 decimals.
