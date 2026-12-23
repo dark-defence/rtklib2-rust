@@ -398,7 +398,9 @@ impl Pictures {
         }
     }
 
-    /// The picture of `tile`, or of the nearest coarser tile that has one.
+    /// The picture of `tile`, or of the nearest coarser tile that has one. Called in
+    /// every frame for each tile that is shown, also when its shapes are kept from the
+    /// frame before: a picture that no frame asks for is forgotten first.
     pub(crate) fn best(
         &mut self,
         source: &'static Source,
@@ -462,6 +464,41 @@ impl Pictures {
 
     pub(crate) fn state(&self, source: &'static Source, now: Instant) -> SourceState {
         self.shared.lock().queue.state(source, now)
+    }
+
+    /// Whether a picture of `source` waits, is asked for, or arrived and is not taken
+    /// yet.
+    pub(crate) fn waits(&self, source: &'static Source) -> bool {
+        let state = self.shared.lock();
+        let queued = state.queue.waiting.iter().chain(&state.queue.running);
+        let arrived = state.arrived.iter().map(|(job, ..)| job);
+        queued.chain(arrived).any(|job| job.source == source)
+    }
+
+    /// Does what a thread does, without one: takes the next picture that may be asked
+    /// at `now`, and lets `answer` answer for it.
+    #[cfg(test)]
+    pub(crate) fn serve(
+        &self,
+        now: Instant,
+        answer: impl FnOnce(&'static Source, TileId) -> Answer,
+    ) -> Option<(&'static Source, TileId)> {
+        let Next::Job(job) = self.shared.lock().queue.next(now) else {
+            return None;
+        };
+        let answer = answer(job.source, job.tile);
+        let mut state = self.shared.lock();
+        state.queue.report(job, &answer, now);
+        state.arrived.push_back((job, answer, now));
+        Some((job.source, job.tile))
+    }
+
+    /// What waits to be asked for, in order.
+    #[cfg(test)]
+    pub(crate) fn wishes(&self) -> Vec<(&'static Source, TileId)> {
+        let state = self.shared.lock();
+        let jobs = state.queue.waiting.iter();
+        jobs.map(|job| (job.source, job.tile)).collect()
     }
 
     /// A number that grows with each answer that was taken.
@@ -724,6 +761,77 @@ mod tests {
         arrive(&pictures, job(source, 2, 2), Answer::NoAnswer, now);
         pictures.begin_frame();
         assert!(pictures.memory.wanted(job(source, 2, 2), now));
+    }
+
+    #[test]
+    fn a_source_waits_until_its_answer_is_taken() {
+        let (source, other) = (silent("a"), silent("b"));
+        let now = Instant::now();
+        let mut pictures = Pictures::offline();
+        let view = [(source, vec![tile(0, 0)])];
+        let waits = |pictures: &Pictures| {
+            assert!(!pictures.waits(other));
+            pictures.waits(source)
+        };
+        assert!(!waits(&pictures));
+        pictures.wish(&view, now);
+        assert_eq!(pictures.wishes(), [(source, tile(0, 0))]);
+        assert!(waits(&pictures));
+        // The answer is made while the picture is asked for.
+        let served = pictures.serve(now, |asked, asked_tile| {
+            assert_eq!((asked, asked_tile), (source, tile(0, 0)));
+            assert!(waits(&pictures));
+            picture()
+        });
+        assert_eq!(served, Some((source, tile(0, 0))));
+        assert_eq!(pictures.serve(now, |_, _| picture()), None);
+        assert!(waits(&pictures));
+        pictures.begin_frame();
+        assert!(!waits(&pictures));
+        // A tile without a picture, with the coarser one there, waits for nothing.
+        let fine = job(source, 1, 0);
+        arrive(&pictures, fine, Answer::Missing, now);
+        pictures.begin_frame();
+        pictures.wish(&[(source, vec![fine.tile])], now);
+        assert!(!waits(&pictures));
+    }
+
+    #[test]
+    fn a_busy_source_is_busy_until_a_picture_comes() {
+        let source = silent("a");
+        let now = Instant::now();
+        let mut pictures = Pictures::offline();
+        let view = [(source, vec![tile(0, 0)])];
+        pictures.wish(&view, now);
+        pictures.serve(now, |_, _| Answer::Busy(None));
+        pictures.begin_frame();
+        pictures.wish(&view, now);
+        assert_eq!(pictures.state(source, now), SourceState::Busy);
+        assert_eq!(pictures.serve(now, |_, _| picture()), None);
+        let later = now + PAUSE_FIRST;
+        assert!(pictures.serve(later, |_, _| picture()).is_some());
+        assert_eq!(pictures.state(source, later), SourceState::Working);
+    }
+
+    #[test]
+    fn pictures_that_are_left_ask_for_one_more_frame() {
+        let source = silent("a");
+        for (arrived, frames) in [(8, 0), (9, 1)] {
+            let mut pictures = Pictures::offline();
+            let asked = Arc::new(AtomicUsize::new(0));
+            let counted = asked.clone();
+            pictures.ctx.set_request_repaint_callback(move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            for x in 0..arrived {
+                arrive(&pictures, job(source, 23, x), picture(), Instant::now());
+            }
+            pictures.begin_frame();
+            assert_eq!(textures(&pictures), 8);
+            assert_eq!(asked.load(Ordering::SeqCst), frames, "{arrived}");
+            pictures.begin_frame();
+            assert_eq!(textures(&pictures), arrived as usize);
+        }
     }
 
     #[test]
