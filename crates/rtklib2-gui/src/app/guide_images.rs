@@ -19,9 +19,7 @@ use eframe::icon_data::IconDataExt;
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::TimeOffset;
 use rtklib2_core::time::Time;
-use rtklib2_formats::ubx::cfg::{
-    AckOutcome, KeyId, KeyInfo, Layer, RawValue, ValGet, ValGetResult, ValueKind, keys,
-};
+use rtklib2_formats::ubx::cfg::{KeyInfo, Layer, RawValue, ValueKind, keys};
 use rtklib2_formats::ubx::mon::{AntennaPower, AntennaStatus, JammingState, MonRf, RfBlockId};
 use rtklib2_formats::ubx::nav::{
     CarrierSolution, FixType, HpPosition, NavDop, NavHpPosLlh, NavPvt, UtcDate, UtcTime,
@@ -32,10 +30,11 @@ use rtklib2_stream::session::SessionEvent;
 
 use super::draw_tests::collect_text;
 use super::*;
+use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
 use crate::live_spp::{SppRun, StoreSummary};
 use crate::message::Decoded;
-use crate::session::{RequestOutcome, RequestReport, StreamStats, TagIssuer};
+use crate::session::{StreamStats, TagIssuer};
 
 /// The variable that names the folder of the pictures.
 const OUTPUT_VARIABLE: &str = "RTKLIB2_GUIDE_IMAGES";
@@ -320,38 +319,17 @@ fn value(info: &KeyInfo, layer: Layer) -> RawValue {
 
 /// A configuration that has read all four layers: BBR and Flash hold nothing.
 fn configuration() -> ConfigModel {
-    let mut model = ConfigModel::new();
-    let mut tags = TagIssuer::default();
-    for (tag, request) in model.press_read(&mut tags) {
-        let Request::Read(read) = request else {
-            panic!("a read is a poll");
-        };
-        let items: Vec<(KeyId, RawValue)> = if matches!(read.layer, Layer::Ram | Layer::Default) {
+    loaded_with(|layer| {
+        if matches!(layer, Layer::Ram | Layer::Default) {
             keys::ALL
                 .iter()
-                .filter(|info| read.keys.contains(&info.id))
-                .map(|info| (info.id, value(info, read.layer)))
+                .map(|info| (info.id, value(info, layer)))
                 .collect()
         } else {
             Vec::new()
-        };
-        let outcome = RequestOutcome::Read(ValGetResult {
-            answer: Some(ValGet {
-                layer: read.layer,
-                position: 0,
-                items,
-            }),
-            outcome: AckOutcome::Acked,
-        });
-        let report = RequestReport {
-            tag,
-            class_id: None,
-            outcome,
-            uncertain: false,
-        };
-        model.on_report(&mut tags, &report).expect("an own tag");
-    }
-    model
+        }
+    })
+    .0
 }
 
 /// The rtklib2 solution of epoch `k`, at `at`.
