@@ -395,12 +395,30 @@ pub fn parse_pos_lines(text: &str) -> Vec<PosLine> {
         .collect()
 }
 
+/// The text of the stored C output or option file `testdata/reference/<name>`.
+pub fn read_reference_text(name: &str) -> String {
+    let path = testdata("reference").join(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+}
+
 /// Reads `testdata/reference/spp_gps_0759.pos` and parses its solution lines.
 pub fn read_pos_lines() -> Vec<PosLine> {
-    let path = testdata("reference").join("spp_gps_0759.pos");
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
-    parse_pos_lines(&text)
+    parse_pos_lines(&read_reference_text("spp_gps_0759.pos"))
+}
+
+/// Epochs of the observation file of station STR1 (`testdata/reference/commands.txt`,
+/// run `spp_multi_str1`).
+pub fn str1_epochs() -> Vec<ObsEpoch> {
+    read_obs_file(testdata("rinex").join("STR100AUS_R_20263000000_01H_30S_MO.rnx"))
+        .expect("stored observation file")
+        .epochs
+}
+
+/// Navigation data of the navigation file of station STR1.
+pub fn str1_nav() -> Navigation {
+    read_nav_file(testdata("rinex").join("STR100AUS_R_20263000000_01D_MN.rnx"))
+        .expect("stored navigation file")
 }
 
 /// Epochs of the observation file of run `spp_gps_0759` (`testdata/reference/commands.txt`).
