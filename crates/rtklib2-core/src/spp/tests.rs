@@ -439,6 +439,17 @@ fn status_numbers_are_those_of_c() {
     assert_eq!(SolutionStatus::Ppp.q(), 6);
 }
 
+/// Each of the numbers 1 to 6 gives the status with that number; other numbers give none.
+#[test]
+fn status_from_quality_number() {
+    for q in 1..=6 {
+        assert_eq!(SolutionStatus::from_q(q).map(SolutionStatus::q), Some(q));
+    }
+    for q in [0, 7, u8::MAX] {
+        assert_eq!(SolutionStatus::from_q(q), None);
+    }
+}
+
 /// The default mask is 15 degrees.
 #[test]
 fn default_mask_is_fifteen_degrees() {
