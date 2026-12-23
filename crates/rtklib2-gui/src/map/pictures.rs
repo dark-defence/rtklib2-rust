@@ -60,6 +60,8 @@ pub(crate) enum SourceState {
     Busy,
     NoAnswer,
     Refused,
+    /// A proxy is set that cannot be read, so nobody is asked.
+    UnreadableProxy,
 }
 
 /// A source that failed is left alone for a time, then asked for one picture.
@@ -329,13 +331,23 @@ pub(crate) struct Pictures {
     shared: Arc<Shared>,
     /// The client of the threads; without one nobody is asked.
     client: Option<ureq::Agent>,
+    /// There is no client because of the proxy setting.
+    unreadable_proxy: bool,
     started: bool,
 }
 
 impl Pictures {
     /// A store that asks the services. Its threads start at the first wish.
     pub(crate) fn online(ctx: &egui::Context) -> Pictures {
-        Pictures::new(ctx.clone(), Some(net::client()))
+        Pictures::with_client(ctx, net::client())
+    }
+
+    /// A store that asks with `client`; none stands for an unreadable proxy.
+    pub(crate) fn with_client(ctx: &egui::Context, client: Option<ureq::Agent>) -> Pictures {
+        let unreadable_proxy = client.is_none();
+        let mut pictures = Pictures::new(ctx.clone(), client);
+        pictures.unreadable_proxy = unreadable_proxy;
+        pictures
     }
 
     /// A store that keeps wishes and asks nobody.
@@ -358,6 +370,7 @@ impl Pictures {
             revision: 0,
             shared: Arc::default(),
             client,
+            unreadable_proxy: false,
             started: false,
         }
     }
@@ -470,6 +483,9 @@ impl Pictures {
     }
 
     pub(crate) fn state(&self, source: &'static Source, now: Instant) -> SourceState {
+        if self.unreadable_proxy {
+            return SourceState::UnreadableProxy;
+        }
         self.shared.lock().queue.state(source, now)
     }
 
@@ -804,6 +820,28 @@ mod tests {
     }
 
     #[test]
+    fn without_a_readable_proxy_every_source_says_so() {
+        let (source, other) = (silent("a"), silent("b"));
+        let now = Instant::now();
+        let ctx = egui::Context::default();
+        let stores = [
+            (
+                Pictures::with_client(&ctx, None),
+                SourceState::UnreadableProxy,
+            ),
+            (Pictures::offline(), SourceState::Working),
+        ];
+        for (mut pictures, state) in stores {
+            pictures.wish(&[(source, vec![tile(0, 0)])], now);
+            assert_eq!(pictures.state(source, now), state);
+            assert_eq!(pictures.state(other, now), state);
+            assert!(pictures.waits(source));
+            // No thread holds the queue.
+            assert_eq!(Arc::strong_count(&pictures.shared), 1);
+        }
+    }
+
+    #[test]
     fn a_busy_source_is_busy_until_a_picture_comes() {
         let source = silent("a");
         let now = Instant::now();
@@ -1027,5 +1065,31 @@ mod tests {
         assert!(start.elapsed() < seconds(1));
         wait_until("the end of the threads", || shared.strong_count() == 0);
         assert!(start.elapsed() < seconds(5));
+    }
+
+    // Two sources name the same tile: a source shows its own picture of the tile or of
+    // a coarser one, and never that of the other.
+    #[test]
+    fn a_source_shows_no_picture_of_another_source() {
+        let (one, two) = (silent("one"), silent("two"));
+        let mut pictures = Pictures::offline();
+        let (coarse, fine) = (tile(3, 0), tile(4, 0));
+        let load = |pictures: &mut Pictures, source, z| {
+            arrive(pictures, job(source, z, 0), picture(), Instant::now());
+            pictures.begin_frame();
+        };
+        load(&mut pictures, one, 4);
+        let (shown, first) = pictures.best(one, fine).expect("loaded");
+        assert_eq!(shown, fine);
+        assert_eq!(pictures.best(two, fine), None);
+        load(&mut pictures, two, 3);
+        let (shown, parent) = pictures.best(two, fine).expect("its own parent");
+        assert_eq!(shown, coarse);
+        assert_ne!(parent, first);
+        load(&mut pictures, two, 4);
+        let (shown, second) = pictures.best(two, fine).expect("loaded");
+        assert_eq!(shown, fine);
+        assert_ne!(second, first);
+        assert_eq!(pictures.best(one, fine), Some((fine, first)));
     }
 }

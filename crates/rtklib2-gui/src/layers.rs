@@ -709,7 +709,7 @@ mod tests {
         assert_eq!(revision(&mut list, &store, true, 4_001), Some(100_002));
     }
 
-    /// The names, marks and origins of the tracks that the map gets, from the top.
+    /// The names and marks of the tracks that the map gets, from the top.
     fn looks(list: &LayerList, store: &TrackStore) -> Vec<(&'static str, Mark)> {
         let shown = list.shown(store, true);
         shown.iter().map(|s| (s.name, s.mark)).collect()

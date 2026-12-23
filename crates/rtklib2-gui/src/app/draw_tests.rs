@@ -1798,7 +1798,7 @@ fn vertices(app: &mut App, camera: Option<Camera>) -> usize {
         .sum()
 }
 
-/// Adds `count` points to both tracks of `app`, `step` metres apart in a zigzag way
+/// Adds `count` points to both tracks of `app`, 0.05 m apart to the east in a zigzag way
 /// (`way`) or scattered within 8 m, around latitude -10, longitude -20.
 fn push_many(app: &mut App, count: u32, way: bool) {
     let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
@@ -2905,4 +2905,114 @@ fn the_link_moves_up_where_it_does_not_fit() {
         let link = bottom(&|text| text == "Powered by Esri");
         assert_eq!(link < scale, above, "{width}");
     }
+}
+
+/// The paths of two or more points in `shape`: their points, width and colour.
+fn paths(shape: &egui::Shape, out: &mut Vec<(Vec<egui::Pos2>, f32, egui::Color32)>) {
+    match shape {
+        egui::Shape::Path(path) => {
+            if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                out.push((path.points.clone(), path.stroke.width, color));
+            }
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| paths(shape, out)),
+        _ => (),
+    }
+}
+
+// Old values far from the new ones, and a change between them: no painted line joins the
+// two sides, and a plot whose newest point is older than 3 s is grey on both sides, as
+// painted. The mark keeps the colour of the text.
+#[test]
+fn the_painted_lines_of_the_difference_plot_end_at_the_mark() {
+    let series = [
+        egui::Color32::from_rgb(66, 133, 244),
+        egui::Color32::from_rgb(244, 160, 0),
+    ];
+    let grey = egui::Color32::GRAY;
+    let old = crate::compare::Difference {
+        east: 100.0,
+        north: 0.0,
+        up: 60.0,
+    };
+    let new = crate::compare::Difference {
+        east: 1.0,
+        north: 0.0,
+        up: -40.0,
+    };
+    // Age in s of the first of the new samples, the colours of the lines and the
+    // pieces of each.
+    for (new_age, colors, pieces) in [
+        (Some(3), series, 2),
+        (Some(30), [grey; 2], 2),
+        (None, [grey; 2], 1),
+    ] {
+        let mut app = spp_app(true, true);
+        let now = Instant::now();
+        let ago = |s| {
+            now.checked_sub(Duration::from_secs(s))
+                .expect("the clock is older than 300 s")
+        };
+        for age in [300, 299, 298] {
+            app.model.history.push_difference(ago(age), old);
+        }
+        app.model.history.mark_weight(ago(150), true);
+        if let Some(first) = new_age {
+            for age in [first, first - 1, first - 2] {
+                app.model.history.push_difference(ago(age), new);
+            }
+        }
+        map_shapes(&mut app);
+        let text = app.ctx.global_style().visuals.text_color();
+        let mut painted = Vec::new();
+        for shape in map_shapes(&mut app) {
+            paths(&shape, &mut painted);
+        }
+        let marks: Vec<f32> = painted
+            .iter()
+            .filter(|(p, _, color)| *color == text && p.len() == 2 && p[0].x == p[1].x)
+            .map(|(p, ..)| p[0].x)
+            .collect();
+        assert_eq!(marks.len(), 1, "{new_age:?}: the line of the mark");
+        let lines: Vec<_> = painted
+            .iter()
+            .filter(|(_, _, color)| *color == grey || series.contains(color))
+            .collect();
+        for (points, ..) in &lines {
+            let left = points.iter().filter(|p| p.x < marks[0]).count();
+            assert!(
+                left == 0 || left == points.len(),
+                "{new_age:?}: a line crosses the mark"
+            );
+        }
+        let count = |color| lines.iter().filter(|line| line.2 == color).count();
+        for color in colors {
+            let shared = colors.iter().filter(|&&other| other == color).count();
+            assert_eq!(count(color), pieces * shared, "{new_age:?} {color:?}");
+        }
+        assert_eq!(lines.len(), 2 * pieces, "{new_age:?}");
+    }
+}
+
+// Tracks on the far side of the globe have neither a newest point nor a ring.
+#[test]
+fn tracks_behind_the_earth_have_no_newest_point_and_no_ring() {
+    let seen_from = |lon: f64| {
+        let mut app = map_window(0.0, lon, 17_000_000.0);
+        app.map.stay();
+        let place = Geodetic::from_raw([0.0, 0.0, 0.0]);
+        let ecef = geodetic_to_ecef(&place).into_array();
+        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+            let point = TrackPoint::new(None, ecef, SolutionKind::Single);
+            app.model.tracks.push(origin, point, Instant::now());
+        }
+        map_frame(&mut app, Vec::new());
+        // The rows of the left panel have the same names, so only one text of both counts.
+        let names = map_shapes(&mut app).iter().any(
+            |shape| matches!(shape, egui::Shape::Text(text) if text.galley.text() == RING_NAMES),
+        );
+        (names, !circles(&mut app, 6.0).is_empty())
+    };
+    assert_eq!(seen_from(0.0), (true, true));
+    assert_eq!(seen_from(180.0), (false, false));
 }

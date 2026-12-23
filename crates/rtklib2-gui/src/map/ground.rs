@@ -120,6 +120,7 @@ fn failure_text(state: SourceState, provider: &str) -> Option<String> {
         SourceState::NoAnswer => Some(format!("No answer from the {service}.")),
         SourceState::Refused => Some(format!("The {service} refuses the request.")),
         SourceState::Busy => Some(format!("The {service} is busy.")),
+        SourceState::UnreadableProxy => Some("The proxy setting cannot be read.".to_owned()),
     }
 }
 
