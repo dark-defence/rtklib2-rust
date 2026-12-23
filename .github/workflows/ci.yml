@@ -48,11 +48,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux, macOS and Windows, each on x86-64 and on ARM64.
+        # Linux and Windows on x86-64 and on ARM64, macOS on x86-64. For macOS on
+        # ARM64 see the job check-macos-arm64.
         os:
           - ubuntu-latest
           - ubuntu-24.04-arm
-          - macos-26
           - macos-15-intel
           - windows-2025
           - windows-11-arm
@@ -82,13 +82,10 @@ jobs:
             toolchain: stable
             desktop_target: aarch64-unknown-linux-gnu
             desktop_ext: tar.gz
-          - os: macos-26
-            desktop_target: aarch64-apple-darwin
-            desktop_ext: tar.gz
-            targets: aarch64-apple-ios
           - os: macos-15-intel
             desktop_target: x86_64-apple-darwin
             desktop_ext: tar.gz
+            targets: aarch64-apple-ios
           - os: windows-2025
             desktop_target: x86_64-pc-windows-msvc
             desktop_ext: zip
@@ -101,7 +98,8 @@ jobs:
           # crate too. Cargo.toml of the GUI crate says rust-version 1.95.
           - toolchain: "1.89"
             exclude_gui: --exclude rtklib2-gui
-    steps:
+    # Why the anchor: the job check-macos-arm64 runs the same steps.
+    steps: &check_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
@@ -192,6 +190,8 @@ jobs:
       # Separate checks cover multi_dop (changed reference satellite choice) and
       # gps_iflc (changed ionosphere-free variance and bias units). The rtklib2-gui
       # draw tests need debug assertions, so they do not run in this step.
+      # No run on a pull request or a push has macOS ARM64: see the job
+      # check-macos-arm64.
       - run: cargo test --locked --workspace ${{ matrix.exclude_gui }} --release
       - name: Build temporary desktop archives
         if: >-
@@ -221,6 +221,27 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           overwrite: false
+
+  # Why: GitHub can take very long to give a macOS ARM64 machine. So no run on a
+  # pull request or a push waits for one: the same checks run for that system on a
+  # Mac of this project before a change is merged. This job builds the archive of
+  # macOS ARM64, after the steps of the job "check". It runs only by hand, with
+  # desktop_archives.
+  check-macos-arm64:
+    name: check (macos-26, stable)
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true &&
+      inputs.fuzz_seconds == '0'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        # Why a matrix of one row: the steps read their values from it.
+        include:
+          - os: macos-26
+            toolchain: stable
+            desktop_target: aarch64-apple-darwin
+            desktop_ext: tar.gz
+    steps: *check_steps
 
   # Why: checks every package of Cargo.lock against RustSec advisory database
   # (https://rustsec.org). Vulnerability: job fails. Warning (unmaintained,
