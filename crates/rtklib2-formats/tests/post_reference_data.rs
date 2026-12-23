@@ -13,7 +13,8 @@
 mod common;
 
 use common::{
-    conf_entries, read_reference_text, read_stable_or_original_text, stable_file_names, testdata,
+    BASE_LINE_DEVIATION_BOUND, RTK_RATIO_BOUND, conf_entries, read_reference_text,
+    read_stable_or_original_text, stable_file_names, testdata,
 };
 use std::collections::BTreeSet;
 
@@ -831,4 +832,131 @@ fn files_have_the_listed_sizes() {
     for name in post_files("") {
         assert!(listed.contains(&name), "{name}: no line in commands.txt");
     }
+}
+
+/// Number of files of the changed program for the post-processing runs.
+const STABLE_POST_FILES: usize = 29;
+
+/// The one line whose Q differs: file, time of week (s), old Q and new Q.
+const CHANGED_Q: (&str, &str, &str, &str) = ("post_comb_valid.pos", "173760.000", "1", "2");
+
+/// The files whose positions are equal as numbers: east, north and up, or degrees, minutes and
+/// seconds.
+const EQUAL_POSITIONS: [&str; 3] = [
+    "post_comb_enu.pos",
+    "post_form_vel_enu.pos",
+    "post_flags_over.pos",
+];
+
+/// Largest difference of a position on one axis (m). Largest measured: 0.00036. A line of a
+/// combined run is the weighted mean of two directions that can be far apart, so a small change
+/// of a weight moves it more than one print step.
+const POSITION_DIFFERENCE_BOUND: f64 = 5e-4;
+
+/// The same for the run `comb_valid` (m). Largest measured: 0.0095, where the two directions
+/// are 4.6 deviations apart.
+const VALIDATED_POSITION_BOUND: f64 = 0.01;
+
+/// Largest difference of a velocity and of its deviation (m/s), with a float margin. Largest
+/// measured: 1e-5.
+const VELOCITY_BOUND: f64 = 2e-5 + 1e-9;
+
+/// The header lines of a stored file.
+fn header(name: &str) -> Vec<String> {
+    read_reference_text(name)
+        .lines()
+        .filter(|line| line.starts_with('%'))
+        .map(String::from)
+        .collect()
+}
+
+/// The word `index` as a number.
+fn value(words: &[&str], index: usize) -> f64 {
+    words[index]
+        .parse()
+        .unwrap_or_else(|_| panic!("not a number: {}", words[index]))
+}
+
+/// The distances of the positions of two solution lines on north, east and up (m).
+fn distances(old: &[&str], new: &[&str]) -> [f64; 3] {
+    let radius = rtklib2_core::consts::RE_WGS84;
+    let latitude = value(old, 2).to_radians();
+    [
+        (value(new, 2) - value(old, 2)).to_radians() * radius,
+        (value(new, 3) - value(old, 3)).to_radians() * radius * latitude.cos(),
+        value(new, 4) - value(old, 4),
+    ]
+    .map(f64::abs)
+}
+
+/// Compares one line of a file of the changed program with the line of the unchanged one.
+/// Returns whether it is the line of `CHANGED_Q`.
+fn check_line(file: &str, old: &str, new: &str) -> bool {
+    let at = format!("{file}: {new}");
+    if new.ends_with("Q=0, Time mark is not valid") {
+        assert_eq!(new, old, "{at}");
+        return false;
+    }
+    let (old, new) = (words(old), words(new));
+    assert_eq!(new.len(), old.len(), "{at}: words");
+    let name = file.trim_start_matches("post_").trim_end_matches(".pos");
+    let q = q_index(name);
+    // Degrees, minutes and seconds take the words 2 to 7 in place of 2 and 3.
+    let shift = q - 5;
+    assert_eq!(new[..2], old[..2], "{at}: time");
+    assert_eq!(new[q + 1], old[q + 1], "{at}: satellites");
+    assert_eq!(new[q + 8], old[q + 8], "{at}: age");
+    let changed = new[q] != old[q];
+    if changed {
+        assert_eq!((file, new[1], old[q], new[q]), CHANGED_Q, "{at}: Q");
+    }
+    for index in q + 2..q + 8 {
+        let difference = (value(&new, index) - value(&old, index)).abs();
+        assert!(
+            difference <= BASE_LINE_DEVIATION_BOUND,
+            "{at}: deviation {index}"
+        );
+    }
+    let ratio = (value(&new, q + 9) - value(&old, q + 9)).abs();
+    assert!(ratio <= RTK_RATIO_BOUND, "{at}: ratio");
+    for index in q + 10..new.len() {
+        let difference = (value(&new, index) - value(&old, index)).abs();
+        assert!(difference <= VELOCITY_BOUND, "{at}: velocity {index}");
+    }
+    if EQUAL_POSITIONS.contains(&file) {
+        for index in 2..5 + shift {
+            assert_eq!(value(&new, index), value(&old, index), "{at}: position");
+        }
+    } else {
+        let bound = if file == CHANGED_Q.0 {
+            VALIDATED_POSITION_BOUND
+        } else {
+            POSITION_DIFFERENCE_BOUND
+        };
+        for distance in distances(&old, &new) {
+            assert!(distance <= bound, "{at}: position {distance}");
+        }
+    }
+    changed
+}
+
+#[test]
+fn stable_files_are_near_the_files_of_the_unchanged_program() {
+    let files: Vec<String> = stable_file_names()
+        .into_iter()
+        .filter(|name| name.starts_with("post_"))
+        .collect();
+    assert_eq!(files.len(), STABLE_POST_FILES);
+    let mut changed_q = 0;
+    for file in files {
+        let stable = format!("stable/{file}");
+        assert_eq!(header(&stable), header(&file), "{file}: header");
+        let (old, new) = (body(&file), body(&stable));
+        assert_eq!(new.len(), old.len(), "{file}: lines");
+        assert_ne!(new, old, "{file}: equal");
+        for (old, new) in old.iter().zip(&new) {
+            changed_q += usize::from(check_line(&file, old, new));
+        }
+    }
+    assert_eq!(changed_q, 1, "lines with another Q");
 }
