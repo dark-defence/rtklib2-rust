@@ -823,3 +823,90 @@ fn texts(painter: &egui::Painter, projection: &Projection, colour: egui::Color32
         label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, colour);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use rtklib2_core::coord::EcefPosition;
+
+    use super::*;
+
+    // The 1, 2 and 5 steps that are at least 60 points wide, worked out by hand.
+    #[test]
+    fn the_grid_step_is_the_next_round_number() {
+        for (metres_per_point, step) in [
+            (0.000_01, 0.001),
+            (0.000_5, 0.05),
+            (0.02, 2.0),
+            (0.2, 20.0),
+            (8.4, 1_000.0),
+            (105.0, 10_000.0),
+        ] {
+            let got = grid_step(metres_per_point);
+            assert!(
+                (got / step - 1.0).abs() < 1e-12,
+                "{metres_per_point}: {got}"
+            );
+        }
+        for (metres_per_point, length) in [(0.000_5, 0.05), (1.0, 100.0), (130.0, 20_000.0)] {
+            let got = scale_length(metres_per_point);
+            assert!(
+                (got / length - 1.0).abs() < 1e-12,
+                "{metres_per_point}: {got}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_round_distance_has_no_zeros_after_its_point() {
+        for (m, text) in [
+            (0.001, "1 mm"),
+            (0.05, "50 mm"),
+            (0.1, "0.1 m"),
+            (1.0, "1 m"),
+            (10.0, "10 m"),
+            (500.0, "500 m"),
+            (1_000.0, "1 km"),
+            (20_000.0, "20 km"),
+            (100_000.0, "100 km"),
+            (5_000_000.0, "5000 km"),
+        ] {
+            assert_eq!(round_text(m), text, "{m}");
+        }
+    }
+
+    #[test]
+    fn the_anchor_stays_until_the_target_is_far_from_it() {
+        let degrees = |lat: f64, lon: f64| (lat.to_radians(), lon.to_radians());
+        let (lat, lon) = degrees(10.02, -179.99);
+        let first = anchor_for(None, lat, lon);
+        let expected = [10f64.to_radians(), -180f64.to_radians()];
+        assert!((first[0] - expected[0]).abs() < 1e-12 && (first[1] - expected[1]).abs() < 1e-12);
+        for (lat, lon) in [degrees(10.07, -180.0), degrees(10.0, 179.93)] {
+            assert_eq!(anchor_for(Some(first), lat, lon), first);
+        }
+        let (lat, lon) = degrees(10.08, -180.0);
+        assert_ne!(anchor_for(Some(first), lat, lon), first);
+    }
+
+    // A point of the plane of the anchor lies above the ground by about 9.5 m at 11 km.
+    #[test]
+    fn a_grid_point_lies_on_the_ground() {
+        let anchor = Geodetic::from_raw([0.9, 0.2, 0.0]);
+        let point = grid_point(&anchor, 11_000.0, 0.0);
+        let height = rtklib2_core::coord::ecef_to_geodetic(&EcefPosition::from_raw(point));
+        assert!(height.height_m().abs() < 0.001, "{}", height.height_m());
+    }
+
+    #[test]
+    fn the_world_map_fades_between_a_hundred_and_thirty_kilometres() {
+        for (width, alpha) in [
+            (2_000_000.0, 1.0),
+            (100_000.0, 1.0),
+            (65_000.0, 0.5),
+            (30_000.0, 0.0),
+            (20.0, 0.0),
+        ] {
+            assert!((world_alpha(width) - alpha).abs() < 1e-6, "{width}");
+        }
+    }
+}
