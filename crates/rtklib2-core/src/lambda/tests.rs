@@ -262,3 +262,85 @@ fn the_candidates_are_the_best_of_all_integer_vectors() {
         }
     }
 }
+
+/// The errors of the three functions for one input.
+fn errors(ambiguities: &[f64], covariance: &[f64], candidates: usize) -> [Option<Error>; 3] {
+    [
+        integer_least_squares(ambiguities, covariance, candidates).err(),
+        integer_search(ambiguities, covariance, candidates).err(),
+        decorrelation(covariance).err(),
+    ]
+}
+
+#[test]
+fn a_wrong_size_is_refused() {
+    let invalid = Some(Error::InvalidSize);
+    let same = [invalid.clone(), invalid.clone(), invalid.clone()];
+    assert_eq!(errors(&[], &[], 2), same);
+    assert_eq!(errors(&[1.0, 2.0], &[1.0; 3], 2), same);
+    // no candidate asked for: the reduction alone has no such number
+    let found = errors(&[1.0], &[1.0], 0);
+    assert_eq!(found, [invalid.clone(), invalid, None]);
+}
+
+#[test]
+fn a_value_that_is_not_finite_is_refused() {
+    let error = Some(Error::NotFinite);
+    let same = [error.clone(), error.clone(), error.clone()];
+    let q = [1.0, 0.0, 0.0, 1.0];
+    for bad in [f64::NAN, f64::INFINITY] {
+        let found = errors(&[bad, 1.0], &q, 2);
+        assert_eq!(found, [error.clone(), error.clone(), None]);
+        // above the diagonal too
+        assert_eq!(errors(&[1.0, 1.0], &[1.0, bad, 0.0, 1.0], 2), same);
+    }
+    // the factorization overflows
+    assert_eq!(errors(&[1.0, 1.0], &[1.0, 1e200, 1e200, 1.0], 2), same);
+    // the transformed ambiguities overflow
+    let found = integer_least_squares(&[1e308, -1e308], &[5.0, 2.0, 2.0, 1.0], 2);
+    assert_eq!(found, Err(Error::NotFinite));
+}
+
+#[test]
+fn a_covariance_that_is_not_positive_definite_is_refused() {
+    let error = Some(Error::NotPositiveDefinite);
+    let same = [error.clone(), error.clone(), error];
+    assert_eq!(errors(&[0.1, 0.2], &[1.0, 2.0, 2.0, 1.0], 2), same);
+    assert_eq!(errors(&[0.1, 0.2], &[1.0, 0.0, 0.0, 0.0], 2), same);
+}
+
+/// One ambiguity: each step gives one candidate, then one step sets the bound and one ends.
+/// So 9998 candidates need the 10000 steps of the limit, and 9999 need one more.
+#[test]
+fn the_search_stops_after_its_steps() {
+    let found = integer_search(&[0.2], &[1.0], 9998).expect("10000 steps");
+    assert_eq!(found.len(), 9998);
+    let over = integer_search(&[0.2], &[1.0], 9999);
+    assert_eq!(over, Err(Error::NotConverged));
+    let over = integer_least_squares(&[0.2], &[1.0], 9999);
+    assert_eq!(over, Err(Error::NotConverged));
+}
+
+/// A squared norm of 1e99 or more is outside the bound of the search: fewer candidates than
+/// asked. With the variance 1e-100 the norm of the nearest integer of 0.2 is 4e98 and the
+/// one of the next integer 6.4e99; for 0.5 the nearest is 2.5e99.
+#[test]
+fn fewer_candidates_than_asked_are_an_error() {
+    assert_eq!(integer_search(&[0.2], &[1e-100], 1).map(|f| f.len()), Ok(1));
+    let fewer = integer_search(&[0.2], &[1e-100], 2);
+    assert_eq!(fewer, Err(Error::NotConverged));
+    let none = integer_search(&[0.5], &[1e-100], 1);
+    assert_eq!(none, Err(Error::NotConverged));
+}
+
+/// The diagonal covariance with the variances 1 and 4 needs one exchange.
+#[test]
+fn the_reduction_stops_after_its_exchanges() {
+    let covariance = [1.0, 0.0, 0.0, 4.0];
+    let reduced = |exchanges| {
+        let mut factors = factorize(2, &covariance)?;
+        reduce(&mut factors, exchanges)
+    };
+    assert_eq!(reduced(1), Ok(alloc::vec![0.0, 1.0, 1.0, 0.0]));
+    assert_eq!(reduced(0), Err(Error::NotConverged));
+}
