@@ -552,12 +552,13 @@ mod tests {
     }
 
     // A block on both sides of the horizon: the ball test keeps it, and each point is
-    // tested. From 17,000 km the horizon lies 73.97 degrees from the target.
+    // tested. From 17,000 km the horizon lies 73.97 degrees from the target. The hidden
+    // point would fall into a cell of its own, apart from the seen one.
     #[test]
     fn a_point_behind_the_horizon_has_no_mark() {
         let now = Instant::now();
         let mut store = TrackStore::default();
-        for lon in [70.0, 80.0f64] {
+        for lon in [70.0, 100.0f64] {
             let place = Geodetic::from_raw([0.0, lon.to_radians(), 0.0]);
             let ecef = geodetic_to_ecef(&place).into_array();
             let point = TrackPoint::new(None, ecef, SolutionKind::Single);
