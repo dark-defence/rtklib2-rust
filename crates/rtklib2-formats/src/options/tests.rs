@@ -540,3 +540,21 @@ fn set_refuses_a_value_that_is_not_exact_and_changes_nothing() {
     let error = set.set("pos1-elmask", "secret").unwrap_err();
     assert_eq!(error.to_string(), "option pos1-elmask: value is not exact");
 }
+
+#[test]
+fn a_number_has_the_fewest_digits() {
+    for (number, text) in [
+        (0.0, "0"),
+        (-0.0, "-0"),
+        (38.5, "38.5"),
+        (0.0001, "0.0001"),
+        (0.000_01, "1e-05"),
+        (5e-12, "5e-12"),
+        (100_000_000_000_000.0, "100000000000000"),
+        (1e15, "1e+15"),
+        (-1.5e100, "-1.5e+100"),
+        (0.1 + 0.2, "0.30000000000000004"),
+    ] {
+        assert_eq!(OptionValue::Number(number).to_string(), text);
+    }
+}
