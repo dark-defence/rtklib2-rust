@@ -350,6 +350,12 @@ impl LayerList {
             .filter_map(|origin| tracks.tracks().iter().find(|t| t.origin() == origin))
     }
 
+    /// Hides the track of `origin`, as the box of its row does.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn hide(&mut self, origin: TrackOrigin) {
+        self.rows[origin as usize].shown = false;
+    }
+
     fn apply(&mut self, origin: TrackOrigin, change: RowChange) -> Option<LayerAction> {
         match change {
             RowChange::Toggle => self.rows[origin as usize].shown ^= true,

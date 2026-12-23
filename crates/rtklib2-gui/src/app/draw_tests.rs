@@ -1490,3 +1490,220 @@ fn every_tab_is_reached_in_a_small_window() {
         assert!(window.contains_rect(rect), "{title}: {rect:?}");
     }
 }
+
+// ---- tracks on the view Map ----------------------------------------------------------
+
+/// [`window_with_two_tracks`] on the view Map, `width_m` wide over its tracks, which lie
+/// at latitude 0 and longitude 0 to 2e-5 deg.
+fn map_with_two_tracks(width_m: f64) -> App {
+    let mut app = window_with_two_tracks();
+    app.view = View::Map;
+    app.map.camera = map_window(0.0, 0.0, width_m).map.camera;
+    // The first frame goes to the tracks; the camera of the test is set after it.
+    map_frame(&mut app, Vec::new());
+    app.map.camera = map_window(0.0, 0.0, width_m).map.camera;
+    app
+}
+
+/// The text of the ring around two tracks that are far.
+const RING_NAMES: &str = "receiver\nrtklib2 single";
+
+/// The shapes of one frame of `app`.
+fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    output.shapes.into_iter().map(|c| c.shape).collect()
+}
+
+/// The colours of the filled circles of `radius` points in a frame.
+fn circles(app: &mut App, radius: f32) -> Vec<egui::Color32> {
+    map_shapes(app)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Circle(circle) if circle.radius == radius => Some(circle.fill),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_map_draws_tracks_near_and_far_in_both_themes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for (width, far) in [(20.0, false), (1_000_000.0, true), (17_000_000.0, true)] {
+            let mut app = map_with_two_tracks(width);
+            app.ctx.set_theme(theme);
+            app.ctx.enable_accesskit();
+            let ctx = app.ctx.clone();
+            let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+            assert_eq!(drawn.has(RING_NAMES), far, "{width}: {}", drawn.text);
+            assert!(drawn.has("Go to tracks") && drawn.accesskit);
+            assert!(app.session.is_none() && app.model.take_outbox().is_empty());
+        }
+    }
+    let mut app = map_with_two_tracks(17_000_000.0);
+    app.layers.hide(TrackOrigin::Rtklib2);
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(!drawn.has(RING_NAMES), "{}", drawn.text);
+    assert!(drawn.has("rtklib2 single"), "the row stays: {}", drawn.text);
+
+    let mut app = map_window(0.0, 0.0, 17_000_000.0);
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(drawn.has("Go to tracks"), "{}", drawn.text);
+}
+
+// The newest point of the receiver is a larger circle: in the colour of the track while
+// points come, grey when they stop or the connection ends.
+#[test]
+fn the_newest_point_turns_grey_when_no_new_point_comes() {
+    let grey = crate::panels::STALE_COLOR;
+    let mut app = map_with_two_tracks(20.0);
+    let blue = egui::Color32::from_rgb(0x33, 0x8c, 0xed);
+    app.ctx.set_theme(egui::Theme::Dark);
+    assert_eq!(circles(&mut app, 6.0), [blue]);
+    app.model
+        .apply(Event::Disconnected("Disconnected: gone".to_owned()));
+    assert_eq!(circles(&mut app, 6.0), [grey]);
+
+    let mut app = map_with_two_tracks(20.0);
+    app.ctx.set_theme(egui::Theme::Dark);
+    let point = *app.model.tracks.tracks()[0]
+        .points()
+        .last()
+        .expect("a point");
+    let long_ago = Instant::now() - Duration::from_secs(10);
+    app.model.tracks.clear(TrackOrigin::Receiver);
+    app.model
+        .tracks
+        .push(TrackOrigin::Receiver, point, long_ago);
+    assert_eq!(circles(&mut app, 6.0), [grey]);
+}
+
+/// The middle of the widget that a screen reader calls `label`.
+fn spoken(app: &mut App, label: &str) -> egui::Pos2 {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let bounds = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(label))
+        .and_then(|(_, node)| node.bounds())
+        .unwrap_or_else(|| panic!("no widget {label}"));
+    let scale = f64::from(output.pixels_per_point);
+    egui::pos2(
+        ((bounds.x0 + bounds.x1) / 2.0 / scale) as f32,
+        ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
+    )
+}
+
+fn click(app: &mut App, at: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    map_frame(app, vec![egui::Event::PointerMoved(at)]);
+    map_frame(app, vec![button(true)]);
+    map_frame(app, vec![button(false)]);
+}
+
+// The box of a row hides its track, and "Go to" of its menu opens the view Map on it.
+#[test]
+fn the_box_and_the_menu_of_a_row_work() {
+    let mut app = window_with_two_tracks();
+    app.view = View::Dashboard;
+    let at = spoken(&mut app, "Show rtklib2 single");
+    click(&mut app, at);
+    let names: Vec<_> = app
+        .layers
+        .shown(&app.model.tracks, true)
+        .iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(names, ["receiver"]);
+
+    let at = spoken(&mut app, "Menu of receiver");
+    click(&mut app, at);
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    for item in ["Go to\n", "Colour", "Move up", "Move down"] {
+        assert!(drawn.has(item), "{item}: {}", drawn.text);
+    }
+    app.map.camera = map_window(40.0, 40.0, 5_000_000.0).map.camera;
+    let at = place_of(&mut app, "Go to");
+    click(&mut app, at);
+    assert!(app.view == View::Map);
+    let camera = app.map.camera.expect("drawn");
+    assert!(camera.width_m < 100.0, "{camera:?}");
+    assert!(
+        camera.lat.abs() < 1e-6 && camera.lon.abs() < 1e-6,
+        "{camera:?}"
+    );
+    assert!(app.session.is_none() && app.model.take_outbox().is_empty());
+}
+
+// The place under the pointer is drawn and goes nowhere else. It touches no other text
+// of the map, and beside the globe there is none.
+#[test]
+fn the_place_under_the_pointer_is_drawn_apart_from_the_other_texts() {
+    for size in [SCREEN, egui::vec2(800.0, 500.0)] {
+        for width in [20.0, 60_000.0, 17_000_000.0] {
+            let mut app = map_window(-10.0, -20.0, width);
+            let ctx = app.ctx.clone();
+            let status = app.model.status.clone();
+            frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+            let rect = app.map.rect().expect("drawn");
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events: vec![egui::Event::PointerMoved(rect.center())],
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+            output.textures_delta.clear();
+            let texts: Vec<(String, egui::Rect)> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => {
+                        Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .filter(|(_, at)| rect.intersects(*at))
+                .collect();
+            let place = texts
+                .iter()
+                .find(|(text, _)| text.starts_with("lat "))
+                .unwrap_or_else(|| panic!("{width}: {texts:?}"));
+            assert!(place.0.starts_with("lat -10.0"), "{}", place.0);
+            assert!(place.0.contains(", lon -20.0"), "{}", place.0);
+            assert!(rect.contains_rect(place.1), "{width} {size:?}: {place:?}");
+            for other in texts.iter().filter(|(text, _)| *text != place.0) {
+                assert!(!other.1.intersects(place.1), "{width} {size:?}: {other:?}");
+            }
+            assert_eq!(app.model.status, status);
+        }
+    }
+    let mut app = map_window(0.0, 0.0, 17_000_000.0);
+    map_frame(&mut app, Vec::new());
+    let corner = app.map.rect().expect("drawn").left_top() + egui::vec2(30.0, 30.0);
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, vec![egui::Event::PointerMoved(corner)], |ui| {
+        app.draw(ui)
+    });
+    assert!(!drawn.has("lat "), "{}", drawn.text);
+}
