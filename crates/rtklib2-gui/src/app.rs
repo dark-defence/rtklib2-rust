@@ -215,10 +215,12 @@ impl Model {
         self.status = "Disconnected: the connection thread ended".to_owned();
     }
 
-    /// Starts `run` of rtklib2: its data and its track of an earlier run go.
+    /// Starts `run` of rtklib2: its data, its track and its differences of an earlier
+    /// run go.
     fn start_spp(&mut self, run: SppRun) {
         self.spp.start(run);
         self.tracks.clear(TrackOrigin::Rtklib2);
+        self.history.clear_differences();
     }
 
     /// Takes the samples of the newest messages: the history, and the track of the
@@ -1041,6 +1043,49 @@ mod tests {
         assert_eq!(track_lengths(&model), both, "thread ended");
         model.begin_connect("/dev/x", TagIssuer::default(), &[]);
         assert_eq!(track_lengths(&model), [], "connect");
+    }
+
+    // A new run has its own differences, counts and track of rtklib2: after a change of
+    // the weight, and after the switch off and on. The receiver track, the status text
+    // and the requests stay as they were.
+    #[test]
+    fn a_new_run_starts_the_values_of_rtklib2_again() {
+        let mut app = App::new(egui::Context::default());
+        app.model = connected_model(Vec::new());
+        assert!(app.spp_switch.set(true, false).is_empty());
+        let filled = |app: &mut App| {
+            let run = app.model.spp.run().expect("a run");
+            receiver_epoch(&mut app.model, 1000, true);
+            let mut update =
+                crate::live_spp::tests::update(1, vec![solved_epoch()], Instant::now());
+            update.run = run;
+            app.model.apply(Event::Spp(update));
+            assert_eq!(app.model.history.differences(Instant::now()).count(), 1);
+            assert_eq!(app.model.spp.counts().paired, 1);
+        };
+        let steps = app.spp_switch.on_connect();
+        app.do_spp_steps(steps);
+        filled(&mut app);
+        let status = app.model.status.clone();
+        let weighted = !app.spp_switch.is_weighted();
+        let steps = app.spp_switch.set_weight(weighted, true);
+        app.do_spp_steps(steps);
+        assert_eq!(app.model.spp.run().map(SppRun::is_weighted), Some(weighted));
+        let empty = |app: &App| {
+            assert_eq!(app.model.history.differences(Instant::now()).count(), 0);
+            assert_eq!(app.model.spp.counts(), Default::default());
+            assert!(app.model.spp.newest().is_none());
+        };
+        empty(&app);
+        assert_eq!(track_lengths(&app.model), [(TrackOrigin::Receiver, 1)]);
+        assert_eq!(app.model.status, status);
+        assert!(app.model.take_outbox().is_empty());
+        filled(&mut app);
+        for on in [false, true] {
+            let steps = app.spp_switch.set(on, true);
+            app.do_spp_steps(steps);
+        }
+        empty(&app);
     }
 
     fn hand_made_options() -> [DeviceOptions; 4] {

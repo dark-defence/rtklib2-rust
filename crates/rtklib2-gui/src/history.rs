@@ -206,6 +206,12 @@ impl History {
         self.differences.push(at, difference);
     }
 
+    /// Removes the difference samples: they belong to one run of the live solution. The
+    /// series of the receiver stay.
+    pub(crate) fn clear_differences(&mut self) {
+        self.differences = Series::default();
+    }
+
     /// The difference samples inside the window at `view_time`.
     pub(crate) fn differences(
         &self,
