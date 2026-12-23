@@ -14,7 +14,10 @@ use super::residuals::system_group;
 use super::slip::{LLI_HALFC, state_frequencies};
 use super::state::{MAX_FREQUENCIES, SatTrack, StateKey, States, Tracks};
 use super::{RtkEvent, RtkOptions};
+use crate::coord::sum_products;
 use crate::error::Error;
+use crate::geometry::invert_finite;
+use crate::lambda::integer_least_squares;
 use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
 
@@ -225,14 +228,113 @@ impl Default for AmbiguityOptions {
     }
 }
 
+/// What the search keeps between the epochs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct AmbiguityState {
+    /// The number of epochs in a row with a fixed solution.
+    pub(super) fixed_epochs: u32,
+    /// The position, velocity, acceleration and atmosphere states of the last search that
+    /// passed the ratio test (the float values when its covariance could not be inverted).
+    pub(super) fixed: Vec<(StateKey, f64)>,
+}
+
+impl AmbiguityState {
+    /// Whether every value is finite.
+    pub(super) fn is_finite(&self) -> bool {
+        self.fixed.iter().all(|(_, value)| value.is_finite())
+    }
+
+    /// The value of a state of [`AmbiguityState::fixed`].
+    pub(super) fn value(&self, key: StateKey) -> Option<f64> {
+        self.fixed
+            .iter()
+            .find(|(held, _)| *held == key)
+            .map(|&(_, value)| value)
+    }
+}
+
 /// The engine parts that one epoch of the search reads and writes.
 pub(super) struct Search<'a> {
     pub(super) options: &'a RtkOptions,
     /// The float states after the update.
     pub(super) states: &'a States,
     pub(super) tracks: &'a mut Tracks,
+    pub(super) state: &'a mut AmbiguityState,
     pub(super) events: &'a mut Vec<RtkEvent>,
     pub(super) attempts: &'a mut Vec<AmbiguityAttempt>,
+}
+
+/// The result of the search of an epoch.
+#[derive(Debug, Default)]
+pub(super) struct Resolution {
+    /// The ratio of the solution; `None` when no ratio test ran.
+    pub(super) ratio: Option<f32>,
+    /// The fixed values of the epoch; `None` when the epoch stays float.
+    pub(super) fixed: Option<Fixed>,
+}
+
+/// The fixed values of an epoch: the states with the fixed integers.
+#[derive(Debug)]
+pub(super) struct Fixed {
+    /// The phase biases that follow from the integers: that of the reference satellite stays
+    /// float, the others are the reference minus the integer.
+    pub(super) biases: Vec<(StateKey, f64)>,
+    /// The states before the biases, in the order of the rows of `qab` and `qq`.
+    keys: Vec<StateKey>,
+    /// The covariance of `keys` with the pairs, `keys.len()` rows of one value a pair.
+    qab: Vec<f64>,
+    /// `qab` times the inverse of the covariance of the pairs, the same shape.
+    qq: Vec<f64>,
+    /// The number of pairs.
+    pairs: usize,
+}
+
+impl Fixed {
+    /// The covariance of the fixed states `a` and `b`: the float one minus what the integers
+    /// explain.
+    pub(super) fn covariance(&self, states: &States, a: StateKey, b: StateKey) -> f64 {
+        let float = states.covariance(a, b);
+        let row = |key: StateKey| self.keys.iter().position(|held| *held == key);
+        let (Some(i), Some(j)) = (row(a), row(b)) else {
+            return float;
+        };
+        let n = self.pairs;
+        let (qq, qab) = (&self.qq[i * n..(i + 1) * n], &self.qab[j * n..(j + 1) * n]);
+        float - sum_products(qq.iter().zip(qab).map(|(x, y)| x * y))
+    }
+}
+
+/// The search of one epoch with a float solution. It writes the flags of the tracks, the
+/// attempts, the events and the fixed states.
+pub(super) fn resolve(search: &mut Search) -> Resolution {
+    let options = search.options;
+    let ambiguity = &options.ambiguity;
+    if ambiguity.mode == AmbiguityMode::Off {
+        return Resolution::default();
+    }
+    // the mean variance of the position, summed in single precision
+    let mut sum = 0.0_f32;
+    for i in 0..3 {
+        let key = StateKey::Position(i);
+        sum = (f64::from(sum) + search.states.variance(key)) as f32;
+    }
+    let position_variance = f64::from((f64::from(sum) / 3.0) as f32);
+    if ambiguity.ratio_threshold < SMALLEST_RATIO_THRESHOLD
+        || position_variance > options.position_variance_limit
+    {
+        search
+            .events
+            .push(RtkEvent::AmbiguitySearchSkipped { position_variance });
+        return Resolution::default();
+    }
+    let glonass =
+        options.systems.contains(&System::Glonass) && ambiguity.glonass != GlonassAmbiguity::Off;
+    let sbas = if options.systems.contains(&System::Glonass) {
+        glonass
+    } else {
+        options.systems.contains(&System::Sbas)
+    };
+    attempt(search, Systems { glonass, sbas })
 }
 
 /// The systems of one search besides the others: GPS is always in it.
@@ -303,6 +405,161 @@ fn pairs(search: &mut Search, systems: Systems) -> Vec<Pair> {
         }
     }
     pairs
+}
+
+/// One search: the pairs, the integer least squares step, the ratio test and the fixed values.
+fn attempt(search: &mut Search, systems: Systems) -> Resolution {
+    let ambiguity = &search.options.ambiguity;
+    let list = pairs(search, systems);
+    let n = list.len();
+    let states = search.states;
+    let p = |a: StateKey, b: StateKey| states.covariance(a, b);
+    let ambiguity_keys: Vec<(StateKey, StateKey)> = list
+        .iter()
+        .map(|&(f, reference, satellite)| {
+            (StateKey::Bias(f, reference), StateKey::Bias(f, satellite))
+        })
+        .collect();
+    let values: Vec<f64> = ambiguity_keys
+        .iter()
+        .map(|&(r, s)| states.value(r) - states.value(s))
+        .collect();
+    // row after row; the order of the two subtractions gives the last bits of RTKLIB-EX
+    let covariance: Vec<f64> = ambiguity_keys
+        .iter()
+        .flat_map(|&(ri, si)| {
+            ambiguity_keys
+                .iter()
+                .map(move |&(rj, sj)| (p(ri, rj) - p(si, rj)) - (p(ri, sj) - p(si, sj)))
+        })
+        .collect();
+    let mut report = AmbiguityAttempt {
+        pairs: list
+            .iter()
+            .zip(&values)
+            .enumerate()
+            .map(|(i, (&(f, reference, satellite), &value))| AmbiguityPair {
+                reference,
+                satellite,
+                frequency: f,
+                value,
+                variance: covariance[i * n + i],
+                integer: None,
+            })
+            .collect(),
+        ratio: None,
+        threshold: None,
+        squared_norms: None,
+        outcome: AmbiguityOutcome::TooFewPairs,
+    };
+    // a count of 0 minimum satellites asks for -1 pairs
+    if (n as u64) + 1 < u64::from(ambiguity.min_fixed_satellites) {
+        search.events.push(RtkEvent::TooFewAmbiguities { count: n });
+        search.attempts.push(report);
+        return Resolution::default();
+    }
+    let found = match integer_least_squares(&values, &covariance, CANDIDATES) {
+        Ok(found) => found,
+        Err(error) => {
+            search.events.push(RtkEvent::AmbiguitySearchFailed {
+                error: error.clone(),
+            });
+            report.outcome = AmbiguityOutcome::SearchFailed(error);
+            search.attempts.push(report);
+            return Resolution::default();
+        }
+    };
+    let (best, second) = (&found[0], &found[1]);
+    for (pair, &integer) in report.pairs.iter_mut().zip(&best.ambiguities) {
+        pair.integer = Some(integer);
+    }
+    let norms = [best.squared_norm, second.squared_norm];
+    let ratio = solution_ratio(norms);
+    let threshold = ratio_threshold(ambiguity, n);
+    report.ratio = Some(f64::from(ratio));
+    report.threshold = Some(f64::from(threshold));
+    report.squared_norms = Some(norms);
+    let resolution = |fixed| Resolution {
+        ratio: Some(ratio),
+        fixed,
+    };
+    if !passes(norms, threshold) {
+        search.events.push(RtkEvent::AmbiguityValidationFailed {
+            pairs: n,
+            ratio: f64::from(ratio),
+            threshold: f64::from(threshold),
+        });
+        report.outcome = AmbiguityOutcome::RatioTooLow;
+        search.attempts.push(report);
+        return resolution(None);
+    }
+    let keys: Vec<StateKey> = states
+        .keys()
+        .iter()
+        .copied()
+        .filter(|key| !matches!(key, StateKey::Bias(..)))
+        .collect();
+    // the float values first: they stay when the covariance cannot be inverted
+    search.state.fixed = keys.iter().map(|&key| (key, states.value(key))).collect();
+    let Some(inverse) = invert_finite(n, &covariance) else {
+        search.events.push(RtkEvent::AmbiguitySearchFailed {
+            error: Error::SingularMatrix,
+        });
+        report.outcome = AmbiguityOutcome::NotInvertible;
+        search.attempts.push(report);
+        return resolution(None);
+    };
+    let qab: Vec<f64> = keys
+        .iter()
+        .flat_map(|&key| {
+            ambiguity_keys
+                .iter()
+                .map(move |&(r, s)| p(key, r) - p(key, s))
+        })
+        .collect();
+    let residuals: Vec<f64> = values
+        .iter()
+        .zip(&best.ambiguities)
+        .map(|(y, b)| y - b)
+        .collect();
+    let solved: Vec<f64> = inverse
+        .chunks_exact(n)
+        .map(|row| sum_products(row.iter().zip(&residuals).map(|(q, d)| q * d)))
+        .collect();
+    for ((_, value), row) in search.state.fixed.iter_mut().zip(qab.chunks_exact(n)) {
+        *value -= sum_products(row.iter().zip(&solved).map(|(q, d)| q * d));
+    }
+    let qq: Vec<f64> = qab
+        .chunks_exact(n)
+        .flat_map(|row| {
+            let inverse = &inverse;
+            (0..n).map(move |j| {
+                sum_products(
+                    row.iter()
+                        .zip(inverse.iter().skip(j).step_by(n))
+                        .map(|(q, i)| q * i),
+                )
+            })
+        })
+        .collect();
+    let biases = ambiguity_keys
+        .iter()
+        .zip(&best.ambiguities)
+        .flat_map(|(&(r, s), b)| {
+            let reference = states.value(r);
+            [(r, reference), (s, reference - b)]
+        })
+        .collect();
+    report.outcome = AmbiguityOutcome::Fixed;
+    search.attempts.push(report);
+    // one pair alone passes the test, but the epoch stays float
+    resolution((n > 1).then_some(Fixed {
+        biases,
+        keys,
+        qab,
+        qq,
+        pairs: n,
+    }))
 }
 
 /// The ratio that the solution shows, from the squared norms of the two candidates.
