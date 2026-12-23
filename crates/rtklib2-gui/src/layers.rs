@@ -40,18 +40,85 @@ pub(crate) enum Mark {
     Circle,
     /// A filled square that stands on a corner.
     Diamond,
+    /// A filled triangle that points up.
+    TriangleUp,
+    /// A filled square.
+    Square,
+    /// A filled triangle that points down.
+    TriangleDown,
+    /// Two thick lines across each other.
+    Cross,
 }
 
-/// The mark and the colour of the track of `origin`, for a dark or a light theme. The
-/// colours were checked for people who do not see all colours.
-fn style(origin: TrackOrigin, dark: bool) -> (Mark, egui::Color32) {
-    let color = egui::Color32::from_rgb;
-    match (origin, dark) {
-        (TrackOrigin::Receiver, true) => (Mark::Circle, color(0x33, 0x8c, 0xed)),
-        (TrackOrigin::Receiver, false) => (Mark::Circle, color(0x25, 0x7d, 0xe0)),
-        (TrackOrigin::Rtklib2, true) => (Mark::Diamond, color(0xe7, 0x66, 0x24)),
-        (TrackOrigin::Rtklib2, false) => (Mark::Diamond, color(0xf4, 0x72, 0x30)),
+impl Mark {
+    /// How much larger the radius of the mark under this one is, so that the edge it
+    /// leaves is one point wide for each point that is asked for.
+    pub(crate) fn rim_factor(self) -> f32 {
+        match self {
+            Mark::Circle => 1.0,
+            Mark::Diamond | Mark::Cross => std::f32::consts::SQRT_2,
+            // The sides of a triangle lie half a radius from its middle.
+            Mark::TriangleUp | Mark::TriangleDown => 2.0,
+            Mark::Square => 1.25,
+        }
     }
+}
+
+/// A look that a track can have: a shape and a colour for the dark and the light theme.
+/// Shape and colour go together, so that tracks differ also without colour.
+struct Slot {
+    mark: Mark,
+    name: &'static str,
+    dark: (u8, u8, u8),
+    light: (u8, u8, u8),
+}
+
+/// The colours of the first three slots were checked for people who do not see all
+/// colours; those of the others are start values, `untested`.
+const SLOTS: [Slot; 6] = [
+    Slot {
+        mark: Mark::Circle,
+        name: "blue circle",
+        dark: (0x33, 0x8c, 0xed),
+        light: (0x25, 0x7d, 0xe0),
+    },
+    Slot {
+        mark: Mark::Diamond,
+        name: "orange diamond",
+        dark: (0xe7, 0x66, 0x24),
+        light: (0xf4, 0x72, 0x30),
+    },
+    Slot {
+        mark: Mark::TriangleUp,
+        name: "green triangle up",
+        dark: (0x00, 0xa8, 0x88),
+        light: (0x00, 0xb8, 0x94),
+    },
+    Slot {
+        mark: Mark::Square,
+        name: "magenta square",
+        dark: (0xd5, 0x5b, 0xb5),
+        light: (0xb8, 0x39, 0x8f),
+    },
+    Slot {
+        mark: Mark::TriangleDown,
+        name: "violet triangle down",
+        dark: (0x9a, 0x7b, 0xea),
+        light: (0x73, 0x50, 0xd0),
+    },
+    Slot {
+        mark: Mark::Cross,
+        name: "yellow cross",
+        dark: (0xd9, 0xc0, 0x2a),
+        light: (0x8f, 0x7a, 0x00),
+    },
+];
+
+/// The mark and the colour of a slot, for a dark or a light theme.
+fn style(slot: usize, dark: bool) -> (Mark, egui::Color32) {
+    let slot = &SLOTS[slot];
+    let (r, g, b) = if dark { slot.dark } else { slot.light };
+    (slot.mark, egui::Color32::from_rgb(r, g, b))
 }
 
 /// The name of the track of `origin` in the list and on the map.
@@ -84,13 +151,43 @@ pub(crate) fn paint_mark(
         }
         Mark::Diamond => {
             let corners = [(0.0, -radius), (radius, 0.0), (0.0, radius), (-radius, 0.0)];
-            painter.add(egui::Shape::convex_polygon(
-                corners.map(|(x, y)| center + egui::vec2(x, y)).to_vec(),
-                color,
-                egui::Stroke::NONE,
-            ));
+            polygon(painter, center, &corners, color);
+        }
+        Mark::TriangleUp | Mark::TriangleDown => {
+            let up = if mark == Mark::TriangleUp { 1.0 } else { -1.0 };
+            // The corners of an equal-sided triangle on a circle of `radius`.
+            let (side, base) = (0.866 * radius, 0.5 * radius * up);
+            let corners = [(0.0, -radius * up), (side, base), (-side, base)];
+            polygon(painter, center, &corners, color);
+        }
+        Mark::Square => {
+            let side = egui::Vec2::splat(1.6 * radius);
+            let square = egui::Rect::from_center_size(center, side);
+            painter.rect_filled(square, 0.0, color);
+        }
+        Mark::Cross => {
+            let stroke = egui::Stroke::new(0.6 * radius, color);
+            for reach in [egui::vec2(0.7, 0.7), egui::vec2(0.7, -0.7)] {
+                let reach = reach * radius;
+                painter.line_segment([center - reach, center + reach], stroke);
+            }
         }
     }
+}
+
+/// A filled convex shape with its corners around `center`.
+fn polygon(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    corners: &[(f32, f32)],
+    color: egui::Color32,
+) {
+    let corners = corners.iter().map(|&(x, y)| center + egui::vec2(x, y));
+    painter.add(egui::Shape::convex_polygon(
+        corners.collect(),
+        color,
+        egui::Stroke::NONE,
+    ));
 }
 
 /// The texts of one row.
@@ -156,23 +253,63 @@ struct Spread {
     at: Instant,
 }
 
-/// What the list keeps between two frames.
-#[derive(Default)]
+/// How the list and the map show the track of one origin.
+#[derive(Clone, Copy)]
+struct RowState {
+    shown: bool,
+    slot: usize,
+}
+
+/// What a row asks the program to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayerAction {
+    /// Show the track on the view Map.
+    GoTo(TrackOrigin),
+}
+
+/// What the user did with a row.
+#[derive(Clone, Copy)]
+enum RowChange {
+    Toggle,
+    GoTo,
+    Colour(usize),
+    Up,
+    Down,
+}
+
+/// The state of the rows. It stays when a connection starts or ends; it is not stored.
 pub(crate) struct LayerList {
     /// One entry for each origin, in the order of [`TrackOrigin`].
     spreads: [Option<Spread>; 2],
+    /// One entry for each origin, in the order of [`TrackOrigin`].
+    rows: [RowState; 2],
+    /// The order of the rows, from the top.
+    order: [TrackOrigin; 2],
+}
+
+impl Default for LayerList {
+    fn default() -> LayerList {
+        LayerList {
+            spreads: [None; 2],
+            rows: [0, 1].map(|slot| RowState { shown: true, slot }),
+            order: [TrackOrigin::Receiver, TrackOrigin::Rtklib2],
+        }
+    }
 }
 
 impl LayerList {
     /// The spread of `track`. A sort of all points costs time, so a track that grows
     /// while `connected` gets a new value only after [`SPREAD_PERIOD`] for each started
-    /// [`SPREAD_STEP_POINTS`] points. The first value comes at once.
-    fn spread(&mut self, track: &Track, connected: bool, now: Instant) -> Option<f64> {
+    /// [`SPREAD_STEP_POINTS`] points, and a track with more than that many points gets
+    /// none while the user is `busy` with the pointer or the wheel. The first value
+    /// comes at once.
+    fn spread(&mut self, track: &Track, connected: bool, busy: bool, now: Instant) -> Option<f64> {
         let slot = &mut self.spreads[track.origin() as usize];
         let due = slot.is_none_or(|old| {
             let steps = track.len().div_ceil(SPREAD_STEP_POINTS) as u32;
             old.id != track.id()
                 || old.revision != track.revision()
+                    && !(busy && track.len() > SPREAD_STEP_POINTS)
                     && (!connected
                         || old.value.is_none()
                         || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
@@ -192,11 +329,10 @@ impl LayerList {
     /// The tracks that the map shows, in the order of the list: the first one lies on
     /// top.
     pub(crate) fn shown<'a>(&self, tracks: &'a TrackStore, dark: bool) -> Vec<Shown<'a>> {
-        tracks
-            .tracks()
-            .iter()
+        self.present(tracks)
+            .filter(|track| self.rows[track.origin() as usize].shown)
             .map(|track| {
-                let (mark, color) = style(track.origin(), dark);
+                let (mark, color) = style(self.rows[track.origin() as usize].slot, dark);
                 Shown {
                     track,
                     name: name_of(track.origin()),
@@ -207,14 +343,42 @@ impl LayerList {
             .collect()
     }
 
-    /// Draws the heading and one row for each track of `tracks`.
+    /// The tracks in the order of the rows.
+    fn present<'a>(&self, tracks: &'a TrackStore) -> impl Iterator<Item = &'a Track> {
+        self.order
+            .into_iter()
+            .filter_map(|origin| tracks.tracks().iter().find(|t| t.origin() == origin))
+    }
+
+    fn apply(&mut self, origin: TrackOrigin, change: RowChange) -> Option<LayerAction> {
+        match change {
+            RowChange::Toggle => self.rows[origin as usize].shown ^= true,
+            RowChange::GoTo => return Some(LayerAction::GoTo(origin)),
+            RowChange::Colour(slot) => {
+                // Two tracks never have the same look: they swap.
+                let old = self.rows[origin as usize].slot;
+                for row in &mut self.rows {
+                    if row.slot == slot {
+                        row.slot = old;
+                    }
+                }
+                self.rows[origin as usize].slot = slot;
+            }
+            // There are two origins: a move swaps them.
+            RowChange::Up | RowChange::Down => self.order.swap(0, 1),
+        }
+        None
+    }
+
+    /// Draws the heading and one row for each track of `tracks`, and returns what the
+    /// user asks the program to do.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         tracks: &TrackStore,
         connected: bool,
         now: Instant,
-    ) {
+    ) -> Option<LayerAction> {
         for (index, slot) in self.spreads.iter_mut().enumerate() {
             if tracks.tracks().iter().all(|t| t.origin() as usize != index) {
                 *slot = None;
@@ -223,48 +387,136 @@ impl LayerList {
         ui.heading(HEADING);
         if tracks.tracks().is_empty() {
             ui.label(EMPTY_TEXT);
-            return;
+            return None;
         }
         ui.label(if connected {
             "receiver, live"
         } else {
             "receiver, last connection"
         });
-        for track in tracks.tracks() {
-            let spread = self.spread(track, connected, now);
-            row(ui, track.origin(), &row_texts(track, spread));
+        let busy = ui.input(|i| {
+            i.pointer.any_down()
+                || i.smooth_scroll_delta() != egui::Vec2::ZERO
+                || i.zoom_delta() != 1.0
+        });
+        let dark = ui.visuals().dark_mode;
+        let present: Vec<&Track> = self.present(tracks).collect();
+        let mut change = None;
+        for (index, track) in present.iter().enumerate() {
+            let origin = track.origin();
+            let spread = self.spread(track, connected, busy, now);
+            let state = self.rows[origin as usize];
+            let (mark, color) = style(state.slot, dark);
+            let look = RowLook {
+                mark,
+                color,
+                state,
+                first: index == 0,
+                last: index + 1 == present.len(),
+            };
+            if let Some(asked) = row(ui, &row_texts(track, spread), &look) {
+                change = Some((origin, asked));
+            }
         }
         ui.label(SPREAD_NOTE);
+        change.and_then(|(origin, asked)| self.apply(origin, asked))
     }
 }
 
-/// Draws one row: the mark, the name and the number at the right edge.
-fn row(ui: &mut egui::Ui, origin: TrackOrigin, texts: &RowTexts) {
-    let label = |text: egui::RichText| egui::Label::new(text).selectable(false);
+/// How a row looks besides its texts.
+struct RowLook {
+    mark: Mark,
+    color: egui::Color32,
+    state: RowState,
+    first: bool,
+    last: bool,
+}
+
+/// Draws one row: the box, the mark, the name, the number and the menu. Returns what the
+/// user did with it.
+fn row(ui: &mut egui::Ui, texts: &RowTexts, look: &RowLook) -> Option<RowChange> {
+    let mut change = None;
+    let shown = look.state.shown;
+    let label = |text: &str| {
+        let text = egui::RichText::new(text);
+        let text = if shown { text } else { text.weak() };
+        egui::Label::new(text).selectable(false)
+    };
     let response = ui
         .vertical(|ui| {
             ui.horizontal(|ui| {
+                let mut on = shown;
+                let tick = ui.add(egui::Checkbox::without_text(&mut on));
+                if tick.changed() {
+                    change = Some(RowChange::Toggle);
+                }
+                let name = format!("Show {}", texts.name);
+                tick.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name)
+                });
                 let size = egui::Vec2::splat(2.0 * MARK_RADIUS);
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let (mark, color) = style(origin, ui.visuals().dark_mode);
-                paint_mark(ui.painter(), rect.center(), MARK_RADIUS, mark, color);
+                paint_mark(
+                    ui.painter(),
+                    rect.center(),
+                    MARK_RADIUS,
+                    look.mark,
+                    look.color,
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    change = row_menu(ui, texts.name, look).or(change);
                     if let Some(number) = &texts.number {
-                        ui.add(label(number.into()));
+                        ui.add(label(number));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(label(texts.name.into()).truncate());
+                        ui.add(label(texts.name).truncate());
                     });
                 });
             });
             if let Some(note) = texts.note {
-                ui.add(label(egui::RichText::new(note).small()));
+                ui.add(egui::Label::new(egui::RichText::new(note).small()).selectable(false));
             }
         })
         .response;
     response
         .interact(egui::Sense::hover())
         .on_hover_text(&texts.hover);
+    change
+}
+
+/// The menu of the row of the track `name`.
+fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> {
+    let mut change = None;
+    let menu = ui.menu_button("...", |ui| {
+        let item = |ui: &mut egui::Ui, enabled: bool, text: &str| {
+            let clicked = ui.add_enabled(enabled, egui::Button::new(text)).clicked();
+            if clicked {
+                ui.close();
+            }
+            clicked
+        };
+        if item(ui, look.state.shown, "Go to") {
+            change = Some(RowChange::GoTo);
+        }
+        ui.menu_button("Colour", |ui| {
+            for (slot, choice) in SLOTS.iter().enumerate() {
+                if ui.radio(slot == look.state.slot, choice.name).clicked() {
+                    change = Some(RowChange::Colour(slot));
+                    ui.close();
+                }
+            }
+        });
+        if item(ui, !look.first, "Move up") {
+            change = Some(RowChange::Up);
+        }
+        if item(ui, !look.last, "Move down") {
+            change = Some(RowChange::Down);
+        }
+    });
+    let spoken = format!("Menu of {name}");
+    menu.response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &spoken));
+    change
 }
 
 #[cfg(test)]
@@ -336,7 +588,7 @@ mod tests {
         ms: u64,
     ) -> Option<f64> {
         let now = base + Duration::from_millis(ms);
-        let value = list.spread(&store.tracks()[0], connected, now);
+        let value = list.spread(&store.tracks()[0], connected, false, now);
         value.map(|m| (m * 1000.0).round() / 1000.0)
     }
 

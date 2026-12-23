@@ -15,13 +15,13 @@ use rtklib2_formats::ubx::mon::MonVer;
 use crate::compare::Reference;
 use crate::config_model::ConfigModel;
 use crate::history::History;
-use crate::layers::LayerList;
+use crate::layers::{LayerAction, LayerList};
 use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
-use crate::panels::left::{self, LeftPanel};
+use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{MapView, Tracks};
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
@@ -634,7 +634,7 @@ impl App {
     /// Draws the window and does the actions of the user. `App::ui` calls it; tests call
     /// it without an `eframe::Frame`.
     fn draw(&mut self, ui: &mut egui::Ui) {
-        let mut action = None;
+        let mut asked = Asked::default();
         let mut config_button = None;
         let mut spp_change = None;
         egui::Panel::bottom("status_bar").show(ui, |ui| {
@@ -659,7 +659,7 @@ impl App {
         egui::Panel::left("connection")
             .resizable(false)
             .show(ui, |ui| {
-                action = left::show(
+                asked = left::show(
                     ui,
                     LeftPanel {
                         connection: &mut self.connection,
@@ -671,6 +671,10 @@ impl App {
                     },
                 );
             });
+        if let Some(LayerAction::GoTo(origin)) = asked.layer {
+            self.view = View::Map;
+            self.map.go_to(origin);
+        }
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {
@@ -739,7 +743,7 @@ impl App {
                 }
             }
         });
-        if let Some(action) = action {
+        if let Some(action) = asked.connection {
             self.do_action(action);
         }
         if let Some(button) = config_button {

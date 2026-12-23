@@ -7,7 +7,7 @@ use std::time::Instant;
 use eframe::egui;
 
 use crate::app::{DeviceOptions, OUTPUTS_STAY_TEXT};
-use crate::layers::LayerList;
+use crate::layers::{LayerAction, LayerList};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView, FIELD_WIDTH};
 use crate::track::TrackStore;
 
@@ -27,8 +27,17 @@ pub(crate) struct LeftPanel<'a> {
     pub(crate) now: Instant,
 }
 
+/// What the user asked for in the panel.
+#[derive(Default)]
+pub(crate) struct Asked {
+    /// By the connection part.
+    pub(crate) connection: Option<Action>,
+    /// By a row of the list of the tracks.
+    pub(crate) layer: Option<LayerAction>,
+}
+
 /// Draws the panel and returns what the user asked for.
-pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Option<Action> {
+pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
     let LeftPanel {
         connection,
         view,
@@ -55,8 +64,10 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Option<Action> {
             )
             .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
             ui.separator();
-            layers.show(ui, tracks, view.connected, now);
-            action
+            Asked {
+                connection: action,
+                layer: layers.show(ui, tracks, view.connected, now),
+            }
         })
         .inner
 }

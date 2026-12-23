@@ -244,7 +244,6 @@ impl MapView {
     }
 
     /// Makes the next frame show the track of `origin`.
-    #[allow(dead_code, reason = "for the menu of a row")]
     pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
         self.wanted = Some(origin);
     }
@@ -458,7 +457,8 @@ fn edged_mark(
     color: egui::Color32,
     edge: egui::Color32,
 ) {
-    paint_mark(painter, pos, radius + TRACK_EDGE, shown.mark, edge);
+    let under = radius + TRACK_EDGE * shown.mark.rim_factor();
+    paint_mark(painter, pos, under, shown.mark, edge);
     paint_mark(painter, pos, radius, shown.mark, color);
 }
 
