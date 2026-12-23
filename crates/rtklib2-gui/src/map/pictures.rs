@@ -60,6 +60,8 @@ pub(crate) enum SourceState {
     Busy,
     NoAnswer,
     Refused,
+    /// A proxy is set that cannot be read, so nobody is asked.
+    UnreadableProxy,
 }
 
 /// A source that failed is left alone for a time, then asked for one picture.
@@ -329,13 +331,23 @@ pub(crate) struct Pictures {
     shared: Arc<Shared>,
     /// The client of the threads; without one nobody is asked.
     client: Option<ureq::Agent>,
+    /// There is no client because of the proxy setting.
+    unreadable_proxy: bool,
     started: bool,
 }
 
 impl Pictures {
     /// A store that asks the services. Its threads start at the first wish.
     pub(crate) fn online(ctx: &egui::Context) -> Pictures {
-        Pictures::new(ctx.clone(), Some(net::client()))
+        Pictures::with_client(ctx, net::client())
+    }
+
+    /// A store that asks with `client`; none stands for an unreadable proxy.
+    pub(crate) fn with_client(ctx: &egui::Context, client: Option<ureq::Agent>) -> Pictures {
+        let unreadable_proxy = client.is_none();
+        let mut pictures = Pictures::new(ctx.clone(), client);
+        pictures.unreadable_proxy = unreadable_proxy;
+        pictures
     }
 
     /// A store that keeps wishes and asks nobody.
@@ -351,6 +363,7 @@ impl Pictures {
             revision: 0,
             shared: Arc::default(),
             client,
+            unreadable_proxy: false,
             started: false,
         }
     }
@@ -463,6 +476,9 @@ impl Pictures {
     }
 
     pub(crate) fn state(&self, source: &'static Source, now: Instant) -> SourceState {
+        if self.unreadable_proxy {
+            return SourceState::UnreadableProxy;
+        }
         self.shared.lock().queue.state(source, now)
     }
 
@@ -794,6 +810,28 @@ mod tests {
         pictures.begin_frame();
         pictures.wish(&[(source, vec![fine.tile])], now);
         assert!(!waits(&pictures));
+    }
+
+    #[test]
+    fn without_a_readable_proxy_every_source_says_so() {
+        let (source, other) = (silent("a"), silent("b"));
+        let now = Instant::now();
+        let ctx = egui::Context::default();
+        let stores = [
+            (
+                Pictures::with_client(&ctx, None),
+                SourceState::UnreadableProxy,
+            ),
+            (Pictures::offline(), SourceState::Working),
+        ];
+        for (mut pictures, state) in stores {
+            pictures.wish(&[(source, vec![tile(0, 0)])], now);
+            assert_eq!(pictures.state(source, now), state);
+            assert_eq!(pictures.state(other, now), state);
+            assert!(pictures.waits(source));
+            // No thread holds the queue.
+            assert_eq!(Arc::strong_count(&pictures.shared), 1);
+        }
     }
 
     #[test]

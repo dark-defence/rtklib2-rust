@@ -24,6 +24,17 @@ const DECODE_BYTE_LIMIT: u64 = 4 * 1024 * 1024;
 /// Name and version of the program, all that it says about itself.
 const USER_AGENT: &str = concat!("rtklib2-gui/", env!("CARGO_PKG_VERSION"));
 
+/// The environment variables that can name a proxy, in the order in which `ureq`
+/// reads them.
+const PROXY_VARIABLES: [&str; 6] = [
+    "ALL_PROXY",
+    "all_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+];
+
 /// What a request for one map picture gave.
 #[derive(Debug, PartialEq)]
 #[expect(
@@ -45,9 +56,19 @@ pub(crate) enum Answer {
 }
 
 /// The client for requests to a map service. It takes a proxy from the usual
-/// environment variables, as `ureq` does by default.
-pub(crate) fn client() -> ureq::Agent {
-    build_client(true, ureq::Proxy::try_from_env(), REQUEST_TIME_LIMIT)
+/// environment variables, as `ureq` does by default. There is none when a proxy is
+/// set and no text of it can be read: a request without the proxy would show the
+/// service the address of this computer next to the place that is viewed.
+pub(crate) fn client() -> Option<ureq::Agent> {
+    let proxy = ureq::Proxy::try_from_env();
+    // An empty variable counts as not set.
+    let set = PROXY_VARIABLES
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|text| !text.is_empty()));
+    if proxy.is_none() && set {
+        return None;
+    }
+    Some(build_client(true, proxy, REQUEST_TIME_LIMIT))
 }
 
 // "ring" is marked deprecated because it has no post-quantum key exchange. The
@@ -560,7 +581,8 @@ mod tests {
     fn the_client_of_the_program_sends_nothing_over_plain_http() {
         let server = Server::start(answer("404 Not Found", &[], b""));
         let address = server.address("/tile");
-        assert_eq!(fetch(&client(), &address), Answer::NoAnswer);
+        let client = client().expect("no proxy, or one that can be read");
+        assert_eq!(fetch(&client, &address), Answer::NoAnswer);
         assert_eq!(server.heads(), Vec::<String>::new());
     }
 }
