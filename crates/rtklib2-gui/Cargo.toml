@@ -12,9 +12,14 @@ publish = false
 [dependencies]
 eframe = "0.38.0"
 egui_plot = "0.39.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 rtklib2-core = { path = "../rtklib2-core", version = "0.1.1" }
 rtklib2-formats = { path = "../rtklib2-formats", version = "0.1.1" }
 rtklib2-stream = { path = "../rtklib2-stream", version = "0.1.1" }
+# Named only to set the "ring" provider of ureq. Feature "rustls" of ureq would
+# pull in a second provider and a cmake build.
+rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [lints]
 workspace = true
