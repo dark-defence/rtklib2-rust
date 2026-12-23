@@ -10,9 +10,9 @@
 //!
 //! The baseline length constraint is a row and a group of its own after the double
 //! differences: see [`double_differences`]. Not implemented here: the antenna correction (it
-//! is 0 without antenna data), the SNR mask, the satellites excluded by the options, the
-//! receiver standard deviation term of the variance, the inter-channel bias terms of GLONASS
-//! and SBAS, and the earth tide.
+//! is 0 without antenna data), the receiver standard deviation term of the variance, the
+//! inter-channel bias terms of GLONASS and SBAS, and the earth tide. The satellites excluded
+//! by the options are dropped by the caller before the records come here.
 //!
 //! # Look angles
 //!
@@ -126,8 +126,8 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// code residual in slot 0, from slot 0 and the second slot of the combination: see
 /// [`IonoFreeCombination`]. A record with no carrier frequency in one of the two slots gets
 /// no residual and no `frequency`; a phase or a pseudorange of one of the two slots
-/// that is missing or 0.0 leaves that residual out, and `frequency[0]` is 1.0. The SNR mask
-/// and the antenna term are not implemented; the antenna term is 0.0.
+/// that is missing or 0.0 leaves that residual out, and `frequency[0]` is 1.0. The antenna
+/// term is not implemented; it is 0.0.
 ///
 /// `states[i]` is the satellite state of `records[i]` (`None` when the satellite has none);
 /// `position` is the receiver position (ECEF, m); `receiver` names the receiver in the
@@ -137,15 +137,21 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// `position` is not above half the earth radius. For each record, the function skips in this
 /// order, and the record keeps no residual: no state or the geometric distance is not above 0
 /// (no look angles either); the elevation is below the mask (look angles are set); the
-/// satellite is excluded ([`is_excluded`], look angles are set). The range is
+/// satellite is excluded ([`is_excluded`], look angles are set), unless it is in
+/// [`RtkOptions::included_satellites`]. The range is
 /// `distance - CLIGHT*clock_bias + mapfh*zhd` with the Saastamoinen delay of the zenith and
 /// the dry Niell mapping. Without the ionosphere-free combination, for each slot below
 /// `frequencies` with a carrier frequency, the phase residual is `L*CLIGHT/freq-r-dant` and
 /// the code residual `P-r-dant`, with the operations in this order.
 ///
+/// With the switch of `receiver` on ([`RtkOptions::snr_mask`]), a slot whose signal strength
+/// is below the level of the elevation gets no residual, and keeps its frequency. With the
+/// ionosphere-free combination a masked slot 0 or second slot leaves the record without
+/// residual and frequency. A record without signal strength counts as 0.0.
+///
 /// The system test is not made here: the caller drops the records of systems that are not
-/// used before it calls this function, as `rnx2rtkp` does; the engine does it. The test of
-/// [`is_excluded`] here is the health and variance test only.
+/// used and of excluded satellites before it calls this function, as `rnx2rtkp` does; the
+/// engine does it. The test of [`is_excluded`] here is the health and variance test only.
 pub(crate) fn zero_difference(
     receiver: Receiver,
     records: &[ObsRecord],
@@ -169,6 +175,7 @@ pub(crate) fn zero_difference(
         .zip(states)
         .map(|(record, state)| {
             let site = Site {
+                receiver,
                 position,
                 geodetic: &geodetic,
                 zhd,
@@ -180,9 +187,26 @@ pub(crate) fn zero_difference(
 
 /// What the residual computation knows about the receiver.
 struct Site<'a> {
+    receiver: Receiver,
     position: &'a EcefPosition,
     geodetic: &'a Geodetic,
     zhd: f64,
+}
+
+/// Whether the SNR mask removes the slot `slot` of a record of `receiver`.
+fn masked(
+    options: &RtkOptions,
+    receiver: Receiver,
+    record: &ObsRecord,
+    slot: usize,
+    elevation: f64,
+) -> bool {
+    let on = match receiver {
+        Receiver::Rover => options.snr_mask_rover,
+        Receiver::Base => options.snr_mask_base,
+    };
+    let snr = record.snr[slot].map_or(0.0, f64::from);
+    on && options.snr_mask.rejects(slot, elevation, snr)
 }
 
 /// The residuals of one record.
@@ -207,7 +231,13 @@ fn record_difference(
         azimuth,
         elevation,
     });
-    if elevation < options.elevation_mask || is_excluded(record.satellite.system(), state) {
+    if elevation < options.elevation_mask {
+        return out;
+    }
+    // an included satellite skips the health and variance tests
+    if !options.included_satellites.contains(&record.satellite)
+        && is_excluded(record.satellite.system(), state)
+    {
         return out;
     }
     let mut r = distance;
@@ -220,9 +250,14 @@ fn record_difference(
         let Some(combination) = IonoFreeCombination::for_record(record, options, nav) else {
             return out;
         };
-        // No SNR mask of the two slots.
-        let dant_if = combination.combine(dant, dant);
         let slot = combination.slot();
+        if [0, slot]
+            .into_iter()
+            .any(|slot| masked(options, site.receiver, record, slot, elevation))
+        {
+            return out;
+        }
+        let dant_if = combination.combine(dant, dant);
         // Both values of the two slots, not 0.0.
         let both = |values: &[Option<f64>; MAX_FREQUENCIES]| match (values[0], values[slot]) {
             (Some(a), Some(b)) if a != 0.0 && b != 0.0 => Some((a, b)),
@@ -238,13 +273,15 @@ fn record_difference(
         return out;
     }
     let slots = state_frequencies(options);
-    // No SNR mask.
     let values = record.phase.iter().zip(&record.pseudorange);
     for (slot, (phase, pseudorange)) in values.enumerate().take(slots) {
         let Some(frequency) = slot_frequency(record, slot, nav) else {
             continue;
         };
         out.frequency[slot] = Some(frequency);
+        if masked(options, site.receiver, record, slot, elevation) {
+            continue;
+        }
         if let Some(l) = phase.filter(|l| *l != 0.0) {
             // Order of the operations: L*CLIGHT/freq-r-dant
             out.phase[slot] = nonzero(l * CLIGHT / frequency - r - dant);
