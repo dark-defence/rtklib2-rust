@@ -123,8 +123,8 @@ pub(crate) struct History {
 impl History {
     /// Takes the samples that the newest messages of `live` give. Call it after each
     /// message that `LiveData::take` kept; a second call for the same `iTOW` adds
-    /// nothing.
-    pub(crate) fn observe(&mut self, live: &LiveData) {
+    /// nothing. Returns the position sample that this call added.
+    pub(crate) fn observe(&mut self, live: &LiveData) -> Option<GeoPoint> {
         if let Some(pvt) = &live.pvt
             && self.last_epoch_itow != Some(pvt.value.itow_ms)
         {
@@ -175,7 +175,9 @@ impl History {
             };
             self.positions.push(pvt.at.max(hp.at), point);
             self.first_position.get_or_insert(point);
+            return Some(point);
         }
+        None
     }
 
     /// The epoch samples inside the window at `view_time`.
@@ -450,25 +452,30 @@ mod tests {
             },
         )];
         let mut pvt_first = History::default();
-        pvt_first.observe(&live_with(Some((pvt(7, true, 9, 47.0), early)), None, None));
+        let added = pvt_first.observe(&live_with(Some((pvt(7, true, 9, 47.0), early)), None, None));
+        assert_eq!(added, None);
         assert!(positions_of(&pvt_first, late).is_empty());
-        pvt_first.observe(&live_with(
+        let both = live_with(
             Some((pvt(7, true, 9, 47.0), early)),
             Some((hp(7, Some(hp_position(47.25))), late)),
             None,
-        ));
+        );
+        assert_eq!(pvt_first.observe(&both), Some(expected[0].1));
+        assert_eq!(pvt_first.observe(&both), None, "the same iTOW again");
         assert_eq!(positions_of(&pvt_first, late), expected);
         let mut hp_first = History::default();
-        hp_first.observe(&live_with(
+        let added = hp_first.observe(&live_with(
             None,
             Some((hp(7, Some(hp_position(47.25))), early)),
             None,
         ));
-        hp_first.observe(&live_with(
+        assert_eq!(added, None);
+        let added = hp_first.observe(&live_with(
             Some((pvt(7, true, 9, 47.0), late)),
             Some((hp(7, Some(hp_position(47.25))), early)),
             None,
         ));
+        assert_eq!(added, Some(expected[0].1));
         assert_eq!(positions_of(&hp_first, late), expected);
     }
 
@@ -482,7 +489,8 @@ mod tests {
         ];
         for (pvt, hp) in cases {
             let mut history = History::default();
-            history.observe(&live_with(Some((pvt, base)), Some((hp, base)), None));
+            let added = history.observe(&live_with(Some((pvt, base)), Some((hp, base)), None));
+            assert_eq!(added, None);
             assert_eq!(history.positions(base).count(), 0);
             assert_eq!(history.first_position(), None);
         }
