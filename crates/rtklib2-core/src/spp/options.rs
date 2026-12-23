@@ -23,6 +23,9 @@ const DEFAULT_SNR_MAX: f64 = 52.0;
 /// Default factor of the SNR error term (m): off. RTKLIB-EX value.
 const DEFAULT_SNR_ERROR: f64 = 0.0;
 
+/// Default factor of the receiver error term: off. RTKLIB-EX value.
+const DEFAULT_RECEIVER_ERROR: f64 = 0.0;
+
 /// Options of the single point positioning.
 ///
 /// The struct is `non_exhaustive`: start from [`SppOptions::default`] and set the
@@ -78,7 +81,8 @@ pub struct SppOptions {
     /// The variance of a pseudorange is, in this order: `phase_error^2 +
     /// phase_error_elevation^2 / sin(el)`, plus the SNR term when
     /// [`SppOptions::snr_error`] is above 0, times [`SppOptions::error_ratio`] squared,
-    /// times the square of the factor of the satellite system. An elevation below
+    /// plus the receiver error term when [`SppOptions::receiver_error`] is above 0, times
+    /// the square of the factor of the satellite system. An elevation below
     /// 5 degrees counts as 5 degrees.
     ///
     /// The options are not checked. A value that is not finite gives
@@ -129,12 +133,28 @@ pub struct SppOptions {
     /// ephemeris still remove the satellite, and a satellite of a system that is not in
     /// [`SppOptions::systems`] is not used.
     pub included_satellites: Vec<Satellite>,
+    /// Factor of the receiver error term (no unit), RTKLIB-EX option `stats-errrcv`.
+    /// Default: 0, which turns the term off; a value below 0 or not a number turns it off
+    /// too.
+    ///
+    /// Above 0, the variance gets `(receiver_error * std)^2`, where `std` (m) is the
+    /// pseudorange standard deviation of the first frequency of the record
+    /// ([`SignalObs::pseudorange_std`]) as a 32-bit value, and 0 when the record has
+    /// none. The error ratio does not scale this term.
+    ///
+    /// Ordinary RINEX files hold a signal strength indicator in the column after a
+    /// pseudorange, and the RINEX reader, as RTKLIB-EX does, reads it as a deviation:
+    /// the digit 7 gives 40.96 m. Turn the term on only for data whose deviations are
+    /// real.
+    ///
+    /// [`SignalObs::pseudorange_std`]: crate::obs::SignalObs::pseudorange_std
+    pub receiver_error: f64,
 }
 
 impl Default for SppOptions {
     /// The defaults of `rnx2rtkp`: an elevation mask of 15 degrees and the systems GPS,
-    /// GLONASS, Galileo and BeiDou, with RAIM off, no signal strength weight, no SNR mask
-    /// and no excluded or included satellites.
+    /// GLONASS, Galileo and BeiDou, with RAIM off, no signal strength weight, no SNR mask,
+    /// no excluded or included satellites and no receiver error term.
     fn default() -> SppOptions {
         SppOptions {
             elevation_mask: DEFAULT_ELEVATION_MASK_DEG.to_radians(),
@@ -153,6 +173,7 @@ impl Default for SppOptions {
             snr_mask: None,
             excluded_satellites: Vec::new(),
             included_satellites: Vec::new(),
+            receiver_error: DEFAULT_RECEIVER_ERROR,
         }
     }
 }

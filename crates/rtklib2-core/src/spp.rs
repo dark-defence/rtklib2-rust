@@ -149,6 +149,10 @@ struct SatData {
     /// Signal strength (dB-Hz) of the first frequency as a 32-bit value, from
     /// [`SatObs::snr`](crate::obs::SatObs::snr); 0.0 when the record has none.
     snr: f32,
+    /// Pseudorange standard deviation (m) of the first frequency as a 32-bit value, from
+    /// [`SatObs::pseudorange_std`](crate::obs::SatObs::pseudorange_std); 0.0 when the
+    /// record has none.
+    pseudorange_std: f32,
 }
 
 /// One row of the least squares problem, from [`rescode_with_looks`].
@@ -426,6 +430,9 @@ impl Spp {
                 channel: nav.glonass_channel(obs.satellite),
                 doppler: obs.doppler(0, selection).map(|(_, doppler)| doppler),
                 snr: obs.snr(0, selection).map_or(0.0, |(_, snr)| snr as f32),
+                pseudorange_std: obs
+                    .pseudorange_std(0, selection)
+                    .map_or(0.0, |(_, std)| std as f32),
             });
         }
         sats

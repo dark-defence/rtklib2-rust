@@ -99,19 +99,23 @@ fn clock_group(system: System) -> usize {
         .map_or(0, |index| index + 1)
 }
 
-/// Variance of the pseudorange error from the elevation and the signal strength (m2).
+/// Variance of the pseudorange error from the elevation, the signal strength and the
+/// deviation of the receiver (m2).
 ///
 /// The terms and the ratio are those of `options`, see
 /// [`SppOptions::phase_error`](crate::spp::SppOptions::phase_error). An elevation below
 /// 5 degrees counts as 5 degrees. As in RTKLIB-EX, the elevation term is divided by the
 /// sine, not by the square of the sine. `snr` (dB-Hz) is the 32-bit signal strength of
-/// the record, 0.0 when it has none; it acts only when `snr_error` is above 0. The error
-/// factor depends on the system, see [`error_factor`].
+/// the record, 0.0 when it has none; it acts only when `snr_error` is above 0. `std` (m)
+/// is the 32-bit pseudorange standard deviation of the record, 0.0 when it has none; it
+/// acts only when `receiver_error` is above 0 and the ratio does not scale it. The error
+/// factor depends on the system, see [`error_factor`], and scales every term.
 pub(super) fn pseudorange_variance(
     options: &SppOptions,
     elevation: f64,
     system: System,
     snr: f32,
+    std: f32,
 ) -> f64 {
     let fact = error_factor(system);
     let min_el = MIN_ELEVATION_DEG.to_radians();
@@ -124,6 +128,9 @@ pub(super) fn pseudorange_variance(
         varr += sqr(options.snr_error) * snr_power_term(options.snr_max, snr);
     }
     varr *= sqr(options.error_ratio);
+    if options.receiver_error > 0.0 {
+        varr += sqr(options.receiver_error * f64::from(std));
+    }
     sqr(fact) * varr
 }
 
@@ -320,7 +327,7 @@ pub(super) fn rescode_with_looks(
             h[column] = 1.0;
         }
         let mut var = state.variance + vmeas + vion + vtrp;
-        var += pseudorange_variance(options, el, system, sat.snr);
+        var += pseudorange_variance(options, el, system, sat.snr, sat.pseudorange_std);
         rows.push(Row {
             v,
             h,

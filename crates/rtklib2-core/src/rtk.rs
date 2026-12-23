@@ -420,6 +420,7 @@ impl Rtk {
             snr_mask: options.snr_mask_rover.then(|| options.snr_mask.clone()),
             excluded_satellites: options.excluded_satellites.clone(),
             included_satellites: options.included_satellites.clone(),
+            receiver_error: 0.0,
         });
         Ok(Rtk {
             options,

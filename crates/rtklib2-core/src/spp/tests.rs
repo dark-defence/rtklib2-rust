@@ -48,6 +48,7 @@ fn sat_data(prn: u8, state: Option<SatState>, pr: Option<f64>) -> SatData {
         channel: None,
         doppler: None,
         snr: 0.0,
+        pseudorange_std: 0.0,
     }
 }
 
@@ -84,7 +85,7 @@ const MASK: f64 = 15.0 * (PI / 180.0);
 
 /// The variance of a record without signal strength, with the default options.
 fn default_variance(elevation: f64, system: System) -> f64 {
-    pseudorange_variance(&SppOptions::default(), elevation, system, 0.0)
+    pseudorange_variance(&SppOptions::default(), elevation, system, 0.0, 0.0)
 }
 
 fn one_row(iteration: usize, sat: SatData, rr: [f64; 3], dtr: f64, time: Time) -> Vec<Row> {
@@ -303,6 +304,7 @@ fn code_without_frequency_is_skipped_after_iteration_zero() {
         channel: None,
         doppler: None,
         snr: 0.0,
+        pseudorange_std: 0.0,
     };
     assert_eq!(one_row(0, make(), rr, 0.0, epoch_time()).len(), 1);
     assert_eq!(one_row(1, make(), rr, 0.0, epoch_time()).len(), 0);
@@ -532,6 +534,7 @@ fn sat_in(system: System, number: u8, state: Option<SatState>, pr: Option<f64>) 
         channel: (system == System::Glonass).then_some(0),
         doppler: None,
         snr: 0.0,
+        pseudorange_std: 0.0,
     }
 }
 
@@ -2443,7 +2446,7 @@ fn the_signal_strength_enters_as_a_32_bit_value() {
     let el = 30f64.to_radians();
     let expected = snr_formula(el, SNR_44_1_AS_32_BIT);
     assert_ne!(expected.to_bits(), snr_formula(el, 44.1).to_bits());
-    let got = pseudorange_variance(&snr_options(), el, System::Gps, sats[0].snr);
+    let got = pseudorange_variance(&snr_options(), el, System::Gps, sats[0].snr, 0.0);
     assert_eq!(got.to_bits(), expected.to_bits());
 }
 
@@ -2455,7 +2458,7 @@ fn a_record_without_signal_strength_counts_as_zero() {
     let sats = spp.records(&one_signal_epoch(None), &nav);
     assert_eq!(sats[0].snr, 0.0);
     let el = 30f64.to_radians();
-    let got = pseudorange_variance(&snr_options(), el, System::Gps, sats[0].snr);
+    let got = pseudorange_variance(&snr_options(), el, System::Gps, sats[0].snr, 0.0);
     assert_eq!(got.to_bits(), snr_formula(el, 0.0).to_bits());
 }
 
@@ -2471,7 +2474,7 @@ fn a_row_uses_the_signal_strength_of_its_record() {
     sat.snr = 40.0;
     let options = snr_options();
     let rows = rescode_with_looks(0, &[sat], &x, epoch_time(), None, &options, &mut []).0;
-    let expected = 5.76 + 0.09 + pseudorange_variance(&options, el, System::Gps, 40.0);
+    let expected = 5.76 + 0.09 + pseudorange_variance(&options, el, System::Gps, 40.0, 0.0);
     assert_eq!(rows[0].var, expected);
     assert_ne!(rows[0].var, 5.76 + 0.09 + default_variance(el, System::Gps));
 }
@@ -2485,7 +2488,7 @@ fn the_signal_strength_term_needs_an_error_above_zero() {
             snr_error,
             ..SppOptions::default()
         };
-        let got = pseudorange_variance(&options, el, System::Gps, 20.0);
+        let got = pseudorange_variance(&options, el, System::Gps, 20.0, 0.0);
         assert_eq!(
             got.to_bits(),
             default_variance(el, System::Gps).to_bits(),
@@ -2508,7 +2511,7 @@ fn the_default_weight_is_the_one_of_the_constant_terms() {
     let base: f64 = 0.003 * 0.003;
     let expected = (base + base / el.sin()) * 90000.0;
     assert_eq!(
-        pseudorange_variance(&options, el, System::Gps, 40.0).to_bits(),
+        pseudorange_variance(&options, el, System::Gps, 40.0, 0.0).to_bits(),
         expected.to_bits()
     );
 }
@@ -2523,7 +2526,7 @@ fn the_error_terms_come_from_the_options() {
         error_ratio: 100.0,
         ..SppOptions::default()
     };
-    let v = pseudorange_variance(&options, 30f64.to_radians(), System::Gps, 0.0);
+    let v = pseudorange_variance(&options, 30f64.to_radians(), System::Gps, 0.0, 0.0);
     assert!((v - 0.33).abs() < 1e-9, "{v}");
 }
 
@@ -2544,6 +2547,66 @@ fn an_error_term_that_is_not_finite_gives_an_error() {
     let result = Spp::new(options).solve_records(epoch_time(), synthetic(&plan), None);
     assert!(result.is_err(), "{result:?}");
     assert!(solve_plan(&plan).is_ok());
+}
+
+// ---- receiver error term ----
+
+/// The 32-bit value of 40.96, as a 64-bit number: the deviation that the RINEX digit 7
+/// gives.
+const STD_40_96_AS_32_BIT: f64 = 40.959999084472656;
+
+/// Options with the receiver error term on with the factor 2.
+fn receiver_error_options() -> SppOptions {
+    SppOptions {
+        receiver_error: 2.0,
+        ..SppOptions::default()
+    }
+}
+
+/// The deviation of a record enters as a 32-bit value; a record without one counts as 0.
+#[test]
+fn the_deviation_enters_as_a_32_bit_value() {
+    let nav = Navigation::new(Vec::new(), None);
+    let spp = Spp::new(receiver_error_options());
+    let mut epoch = one_signal_epoch(None);
+    let sats = spp.records(&epoch, &nav);
+    assert_eq!(sats[0].pseudorange_std, 0.0);
+    epoch.satellites[0].signals[0].pseudorange_std = Some(40.96);
+    let sats = spp.records(&epoch, &nav);
+    assert_eq!(
+        f64::from(sats[0].pseudorange_std).to_bits(),
+        STD_40_96_AS_32_BIT.to_bits()
+    );
+}
+
+/// The term `(factor * std)^2` is added after the error ratio, so the ratio does not scale
+/// it, and before the square of the factor of the system (1.5 for GLONASS).
+#[test]
+fn the_receiver_error_term_follows_the_ratio() {
+    let options = receiver_error_options();
+    let el = 30f64.to_radians();
+    for (system, factor) in [(System::Gps, 1.0), (System::Glonass, 1.5)] {
+        let base: f64 = 0.003 * 0.003;
+        let term = (2.0 * STD_40_96_AS_32_BIT).powi(2);
+        let expected = factor * factor * ((base + base / el.sin()) * 90000.0 + term);
+        let got = pseudorange_variance(&options, el, system, 0.0, 40.96);
+        assert_eq!(got.to_bits(), expected.to_bits(), "{system:?}");
+    }
+}
+
+/// A factor of 0, below 0 or not a number, or a record without a deviation, gives no term.
+#[test]
+fn the_receiver_error_term_needs_a_factor_and_a_deviation() {
+    let el = 30f64.to_radians();
+    let plain = default_variance(el, System::Gps);
+    for (receiver_error, std) in [(0.0, 40.96), (-1.0, 40.96), (f64::NAN, 40.96), (1.0, 0.0)] {
+        let options = SppOptions {
+            receiver_error,
+            ..SppOptions::default()
+        };
+        let got = pseudorange_variance(&options, el, System::Gps, 0.0, std);
+        assert_eq!(got.to_bits(), plain.to_bits(), "{receiver_error} {std}");
+    }
 }
 
 // ---- SNR mask and satellite lists ----
