@@ -296,9 +296,25 @@ fn a_value_that_is_not_finite_is_refused() {
     }
     // the factorization overflows
     assert_eq!(errors(&[1.0, 1.0], &[1.0, 1e200, 1e200, 1.0], 2), same);
+    // the transformation overflows: it multiplies two factors of 2^513
+    let p = |exponent: i32| 2.0_f64.powi(exponent);
+    let q = [
+        [p(1002) + p(952), p(489), 0.0],
+        [p(489), p(26) + p(-24), p(-487)],
+        [0.0, p(-487), p(-1000)],
+    ];
+    assert_eq!(decorrelation(q.as_flattened()), Err(Error::NotFinite));
     // the transformed ambiguities overflow
     let found = integer_least_squares(&[1e308, -1e308], &[5.0, 2.0, 2.0, 1.0], 2);
     assert_eq!(found, Err(Error::NotFinite));
+}
+
+/// KD-LA3 of the module documentation: a factor of 2^40 is outside a 32-bit integer.
+#[test]
+fn a_large_factor_stays_exact() {
+    let p = |exponent: i32| 2.0_f64.powi(exponent);
+    let z = decorrelation(&[p(80) + p(40), p(40), p(40), 1.0]);
+    assert_eq!(z, Ok(alloc::vec![1.0, 0.0, -p(40), 1.0]));
 }
 
 #[test]
