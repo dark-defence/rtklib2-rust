@@ -10,7 +10,8 @@ pub enum Error {
     InvalidCoordinate,
     /// A satellite system, PRN number or satellite id is not valid.
     InvalidSatellite,
-    /// The epoch has no observation of a system that the engine uses.
+    /// The epoch has no observation of a satellite that the engine uses: its system is in
+    /// the options and it is not excluded.
     NoObservations,
     /// Too few satellites are usable: fewer than 3 plus one clock state for each system
     /// group with a used satellite (GPS and SBAS are one group). `used` is the number of
@@ -32,8 +33,9 @@ pub enum Error {
     /// An option of the RTK engine is not valid: for example the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, or a number is not finite or is negative
     /// where it must not be. Also a level of an SNR mask that is not finite
-    /// ([`SnrMask::try_new`](crate::spp::SnrMask::try_new)). RTKLIB-EX does not check these
-    /// values (known difference K15 of the module documentation of `rtklib2_core::rtk`).
+    /// ([`SnrMask::try_new`](crate::spp::SnrMask::try_new)). RTKLIB-EX does not check
+    /// these values (known difference K15 of the module documentation of
+    /// `rtklib2_core::rtk`).
     InvalidOptions,
     /// The base station has no observation for the epoch.
     NoBaseObservations,

@@ -12,7 +12,8 @@ const SNR_BASE: f64 = 10.0;
 /// Exponent factor per dB of the signal strength term (decibel definition).
 const SNR_EXPONENT: f64 = 0.1;
 
-/// Number of frequency indexes of an SNR mask table. RTKLIB-EX value.
+/// Number of frequency indexes of an SNR mask table: one for each of the RTKLIB-EX options
+/// `pos1-snrmask_L1`, `_L2`, `_L5` and `_L6`.
 const MASK_FREQUENCIES: usize = 4;
 
 /// Number of elevation levels of an SNR mask, one each 10 degrees. RTKLIB-EX value.

@@ -2,16 +2,16 @@
 
 //! Single point positioning (SPP) with the pseudoranges of all satellite systems.
 //!
-//! The engine follows the single point positioning of RTKLIB-EX. With the default options
-//! of `rnx2rtkp` it uses the first frequency pseudorange, the broadcast ionosphere model,
-//! the Saastamoinen troposphere model and the broadcast ephemeris. Which systems are used
-//! is the option [`SppOptions::systems`]. The weight of a pseudorange follows the error
-//! terms of the options ([`SppOptions::phase_error`]), also the signal strength term
-//! ([`SppOptions::snr_error`], off by default). An SNR mask ([`SppOptions::snr_mask`]) and
-//! lists of excluded and included satellites ([`SppOptions::excluded_satellites`],
-//! [`SppOptions::included_satellites`]) select the satellites, all off by default. Code bias
-//! files are not supported.
-//! Explicit SBAS selection uses type 9 satellite positions, without SBAS corrections.
+//! The engine follows the single point positioning of RTKLIB-EX. It always uses what
+//! the default options of `rnx2rtkp` select: the first frequency pseudorange, the broadcast
+//! ionosphere model, the Saastamoinen troposphere model and the broadcast ephemeris. Which
+//! systems are used is the option [`SppOptions::systems`]. The weight of a pseudorange
+//! follows the error terms of the options ([`SppOptions::phase_error`]), also the signal
+//! strength term ([`SppOptions::snr_error`], off by default). An SNR mask
+//! ([`SppOptions::snr_mask`]) and lists of excluded and included satellites
+//! ([`SppOptions::excluded_satellites`], [`SppOptions::included_satellites`]) select the
+//! satellites, all off by default. Code bias files are not supported. Explicit SBAS
+//! selection uses type 9 satellite positions, without SBAS corrections.
 //!
 //! The states are the receiver position and clock values in m. RTKLIB-EX estimates nine
 //! states: the position, the clock of GPS and SBAS, and one clock offset for each of
@@ -255,8 +255,9 @@ impl Spp {
     /// satellites of [`SppOptions::systems`].
     ///
     /// Records of other systems and of [`SppOptions::excluded_satellites`] are dropped
-    /// first, also before the rule for duplicated records. The satellite states come from [`Navigation::satellite_state`] at the
-    /// observation time with the transmission pseudorange.
+    /// first, also before the rule for duplicated records. The satellite states come from
+    /// [`Navigation::satellite_state`] at the observation time with the transmission
+    /// pseudorange.
     ///
     /// The pseudorange of a satellite and its code are those of the slot 0, and the
     /// transmission time uses the first slot that has a value: with a code selection of the
@@ -275,8 +276,8 @@ impl Spp {
     /// with a bad geometry still moves the start of the next epoch.
     ///
     /// RAIM ([`SppOptions::raim`]) runs only when the first solve fails with any error and
-    /// the epoch has 6 or more records of the systems of the options. The records without a
-    /// satellite state count; the number 6 changes no result, because a trial has one
+    /// the epoch has 6 or more records that are not dropped (see above). The records without
+    /// a satellite state count; the number 6 changes no result, because a trial has one
     /// record less and needs 5 used satellites. Trial `i` solves again without the record
     /// `i` (one record, not one satellite), in the order of the records, with the same
     /// satellite states and clock values 0. The first trial starts at (0, 0, 0), and each
@@ -311,12 +312,11 @@ impl Spp {
     /// observation time, and each value of [`Solution::time_offsets`] is the whole receiver
     /// clock bias of its system.
     ///
-    /// Errors: [`Error::NoObservations`] when the epoch has no record of a system of the
-    /// options whose satellite is not excluded; [`Error::TooFewSatellites`] when an iteration has fewer used satellites
-    /// than 3 plus the number of groups with a used satellite (in RTKLIB-EX the constraint
-    /// rows count); [`Error::SingularMatrix`]; [`Error::NotConverged`];
-    /// [`Error::BadGeometry`] when the GDOP of the used satellites is not above 0 or is above
-    /// 30.
+    /// Errors: [`Error::NoObservations`] when every record of the epoch is dropped (see
+    /// above); [`Error::TooFewSatellites`] when an iteration has fewer used satellites than 3
+    /// plus the number of groups with a used satellite (in RTKLIB-EX the constraint rows
+    /// count); [`Error::SingularMatrix`]; [`Error::NotConverged`]; [`Error::BadGeometry`]
+    /// when the GDOP of the used satellites is not above 0 or is above 30.
     ///
     /// The group delay of a satellite is the one of `SatState::group_delay` (the first
     /// record); see the module text for the rules of each system. The ionosphere model is

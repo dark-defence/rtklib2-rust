@@ -36,8 +36,9 @@ version agrees on those targets.
   measurement variance, no inter-channel bias of GLONASS and SBAS, and no static start.
   Its ionosphere options are off, ionosphere-free combination and estimate only.
 - The single point solution uses the broadcast ionosphere and ephemeris and the
-  Saastamoinen troposphere, with no other choice. It has no code bias files, and its
-  Doppler error option is fixed at its default value.
+  Saastamoinen troposphere, with no other choice. It has no receiver standard deviation
+  term in the measurement variance and no code bias files, and its Doppler error option
+  is fixed at its default value.
 - The position writer has no velocity columns.
 - No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
   rover epoch with a base epoch and calls the engines (see the

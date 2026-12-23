@@ -66,9 +66,9 @@ pub struct SppOptions {
     /// `pos1-posopt5` of RTKLIB-EX). Default: `false`.
     ///
     /// It runs only when the first solve of an epoch fails and the epoch has 6 or more
-    /// records of [`SppOptions::systems`] (records without a satellite state count): see
-    /// [`Spp::solve`]. A large chi-square value does not start it (RTKLIB-EX only writes a
-    /// warning).
+    /// records of [`SppOptions::systems`] without the excluded satellites (records without a
+    /// satellite state count): see [`Spp::solve`]. A large chi-square value does not start it
+    /// (RTKLIB-EX only writes a warning).
     ///
     /// [`Spp::solve`]: crate::spp::Spp::solve
     pub raim: bool,
@@ -82,8 +82,8 @@ pub struct SppOptions {
     /// 5 degrees counts as 5 degrees.
     ///
     /// The options are not checked. A value that is not finite gives
-    /// [`Error::SingularMatrix`](crate::Error::SingularMatrix) (the same holds for the
-    /// other error terms and the ratio).
+    /// [`Error::SingularMatrix`](crate::Error::SingularMatrix) (the same holds for
+    /// [`SppOptions::phase_error_elevation`] and [`SppOptions::error_ratio`]).
     pub phase_error: f64,
     /// Elevation part of the phase error (m), RTKLIB-EX option `stats-errphaseel`.
     /// Default: 0.003. See [`SppOptions::phase_error`].
@@ -92,10 +92,9 @@ pub struct SppOptions {
     /// Default: 300. It scales the sum of the error terms, also the SNR term. See
     /// [`SppOptions::phase_error`].
     pub error_ratio: f64,
-    /// SNR (dB-Hz) at and above which the SNR term has its smallest value,
-    /// RTKLIB-EX option `stats-snrmax`. Default: 52. It acts only when
-    /// [`SppOptions::snr_error`] is above 0. A value that is not a number counts as 0
-    /// for the difference to the SNR.
+    /// SNR (dB-Hz) at and above which the SNR term has its smallest value, RTKLIB-EX option
+    /// `stats-snrmax`. Default: 52. It acts only when [`SppOptions::snr_error`] is above 0.
+    /// A value that is not a number counts as 0 for the difference to the SNR.
     pub snr_max: f64,
     /// Factor of the SNR error term (m), RTKLIB-EX option `stats-errsnr`. Default: 0,
     /// which turns the term off; a value below 0 or not a number turns it off too.
@@ -103,7 +102,8 @@ pub struct SppOptions {
     /// Above 0, the variance gets `snr_error^2 * 10^(0.1 * max(snr_max - snr, 0))`,
     /// where `snr` (dB-Hz) is the signal strength of the first frequency of the record
     /// as a 32-bit value, and 0 when the record has none. A weak or missing signal
-    /// strength gives a large variance.
+    /// strength gives a large variance. As in RTKLIB-EX, a signal strength that is NaN
+    /// counts as `snr_max` here, and the SNR mask does not reject it.
     pub snr_error: f64,
     /// SNR mask of the receiver, RTKLIB-EX option `pos1-snrmask_r` with the levels of
     /// `pos1-snrmask_L1`; unit of the levels: dB-Hz. Default: `None`, no mask.

@@ -8,10 +8,9 @@
 //! `RTKLIB2_LOCAL_TESTDATA`. `local_live_spp` uses the options of run 3 (GPS only).
 //! `local_live_spp_gre` and `local_live_spp_all` use the systems of runs 4 and 5 of the
 //! local data set; `local_live_spp_all_weighted` uses those of run 5 with the signal
-//! strength weight on; all four share the function `check_live`.
-//! The long public-data check compares the bounded store with unbounded navigation.
-//! Each assert message starts with the id of its check; search the id in this file
-//! to find the check.
+//! strength weight on; all four share the function `check_live`. The long public-data
+//! check compares the bounded store with unbounded navigation. Each assert message starts
+//! with the id of its check; search the id in this file to find the check.
 //!
 //! The local tests show no data. A failing check writes only its location (see
 //! `quiet_panics`), so no value of the local files reaches the output. They compare with
