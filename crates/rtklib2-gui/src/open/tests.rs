@@ -247,3 +247,53 @@ fn the_shares_of_the_kinds_of_a_file() {
     assert_eq!(shares([1, 0, 0, 199, 0]), "single 100 %, fix < 1 %");
     assert_eq!(shares([0, 0, 2, 2, 0]), "corrected 50 %, single 50 %");
 }
+
+/// The answer of a dialog that is there at once.
+fn answered(paths: Option<Vec<PathBuf>>) -> Answer {
+    Box::pin(std::future::ready(paths))
+}
+
+#[test]
+fn the_files_of_the_dialog_join_the_list() {
+    let ctx = egui::Context::default();
+    let mut files = Files::default();
+    files.wait_for(answered(Some(vec![
+        stored("rtk_gps_age"),
+        stored("rtk_gps_kin"),
+    ])));
+    assert!(files.asking());
+    settle(&mut files, &ctx);
+    assert!(!files.asking());
+    assert_eq!(files.points(), 235);
+    assert_eq!(files.note(), None);
+}
+
+#[test]
+fn a_dialog_that_gives_no_file_says_why_only_on_linux() {
+    let ctx = egui::Context::default();
+    for nothing in [None, Some(Vec::new())] {
+        for (linux, note) in [(true, Some(NO_DIALOG_TEXT)), (false, None)] {
+            let mut files = Files::default();
+            files.wait_for(answered(nothing.clone()));
+            files.poll_dialog(&ctx, linux);
+            assert!(!files.asking());
+            assert_eq!(rows(&files), []);
+            assert_eq!(files.note(), note);
+            // The text goes at the next try.
+            files.wait_for(Box::pin(std::future::pending()));
+            files.poll_dialog(&ctx, linux);
+            assert!(files.asking());
+            assert_eq!(files.note(), None);
+        }
+    }
+}
+
+// The text of the record, in one line.
+#[test]
+fn the_text_about_a_missing_dialog() {
+    assert_eq!(
+        NO_DIALOG_TEXT,
+        "No file chosen. If no window opened, install xdg-desktop-portal with a backend \
+         for your desktop, or zenity, or start the program with the file name."
+    );
+}

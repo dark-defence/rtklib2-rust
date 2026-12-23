@@ -1,10 +1,14 @@
 //! The solution files that are open: the files that wait, the one that is read in a
 //! thread of its own, the open ones and those that were not read, in the order in which
 //! they were added. It has no drawing code. A path lives only here and in the thread that
-//! reads the file: it goes into no name, text or log.
+//! reads the file: it goes into no name, text or log. The files can come from the "open
+//! file" dialog of the system.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use eframe::egui;
@@ -20,6 +24,15 @@ pub(crate) mod tests;
 
 /// Said of a file whose reading ended without a result.
 const FAILED_TEXT: &str = "The file was not read: an error in the program.";
+
+/// The title of the dialog.
+const DIALOG_TITLE: &str = "Open solution files";
+
+/// Said on Linux when the dialog gave no file: a dialog that cannot start gives the same
+/// as one that the user closed.
+pub(crate) const NO_DIALOG_TEXT: &str = "No file chosen. If no window opened, install \
+    xdg-desktop-portal with a backend for your desktop, or zenity, or start the program \
+    with the file name.";
 
 /// The time to the next frame while a file is read, for the progress bar.
 const REPAINT_PERIOD: Duration = Duration::from_millis(100);
@@ -85,6 +98,18 @@ pub(crate) enum Row<'a> {
 /// What the thread that reads a file gives.
 type Loaded = Result<(SolutionFile, Series), Failure>;
 
+/// The answer of the dialog: the chosen paths, or `None`.
+type Answer = Pin<Box<dyn Future<Output = Option<Vec<PathBuf>>> + Send>>;
+
+/// Draws the next frame of the program when a future can go on.
+struct Repaint(egui::Context);
+
+impl Wake for Repaint {
+    fn wake(self: Arc<Self>) {
+        self.0.request_repaint();
+    }
+}
+
 /// Reads one file.
 type Reader = Arc<dyn Fn(&Path, Limits, &Progress) -> Result<SolutionFile, Failure> + Send + Sync>;
 
@@ -108,6 +133,10 @@ pub(crate) struct Files {
     /// The number of the next file.
     next: u64,
     reader: Reader,
+    /// The dialog that is open.
+    dialog: Option<Answer>,
+    /// The last dialog gave no file, on Linux.
+    nothing_chosen: bool,
 }
 
 impl Default for Files {
@@ -116,6 +145,8 @@ impl Default for Files {
             entries: Vec::new(),
             next: 0,
             reader: Arc::new(solution_file::open),
+            dialog: None,
+            nothing_chosen: false,
         }
     }
 }
@@ -124,6 +155,7 @@ impl Files {
     /// Puts the files at `paths` at the end of the list. They are read one at a time, in
     /// [`Files::poll`].
     pub(crate) fn add(&mut self, paths: Vec<PathBuf>) {
+        self.nothing_chosen = false;
         for path in paths {
             let name = self.free_name(solution_file::file_name(&path));
             self.entries.push(Entry {
@@ -132,6 +164,58 @@ impl Files {
                 state: State::Waiting(path),
             });
             self.next += 1;
+        }
+    }
+
+    /// Opens the dialog of the system over the window `parent`; the files that the user
+    /// chooses join the list in [`Files::poll`]. Call it on the main thread. While a
+    /// dialog is open it does nothing. There is no filter of endings: the content of a
+    /// file says whether it is a solution.
+    #[cfg_attr(test, expect(dead_code, reason = "a test opens no dialog"))]
+    pub(crate) fn ask(&mut self, parent: &eframe::Frame) {
+        if self.asking() {
+            return;
+        }
+        let chosen = rfd::AsyncFileDialog::new()
+            .set_title(DIALOG_TITLE)
+            .set_parent(parent)
+            .pick_files();
+        self.wait_for(Box::pin(async move {
+            let files = chosen.await?;
+            Some(files.iter().map(|file| file.path().to_path_buf()).collect())
+        }));
+    }
+
+    /// Takes the answer of a dialog in [`Files::poll`].
+    fn wait_for(&mut self, answer: Answer) {
+        self.nothing_chosen = false;
+        self.dialog = Some(answer);
+    }
+
+    /// Whether a dialog is open: then no other one can be opened.
+    pub(crate) fn asking(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    /// [`NO_DIALOG_TEXT`] when it is to be said.
+    pub(crate) fn note(&self) -> Option<&'static str> {
+        self.nothing_chosen.then_some(NO_DIALOG_TEXT)
+    }
+
+    /// Takes the answer of the dialog when it is there. `linux` says on which system the
+    /// program runs.
+    fn poll_dialog(&mut self, ctx: &egui::Context, linux: bool) {
+        let Some(answer) = &mut self.dialog else {
+            return;
+        };
+        let waker = Waker::from(Arc::new(Repaint(ctx.clone())));
+        let Poll::Ready(chosen) = answer.as_mut().poll(&mut Context::from_waker(&waker)) else {
+            return;
+        };
+        self.dialog = None;
+        match chosen.filter(|paths| !paths.is_empty()) {
+            Some(paths) => self.add(paths),
+            None => self.nothing_chosen = linux,
         }
     }
 
@@ -151,9 +235,10 @@ impl Files {
         }
     }
 
-    /// Takes the result of the file that was read and starts the next one. It never
-    /// waits. While a file is read, `ctx` draws again soon.
+    /// Takes the answer of the dialog and the result of the file that was read, and
+    /// starts the next one. It never waits. While a file is read, `ctx` draws again soon.
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_dialog(ctx, cfg!(target_os = "linux"));
         for entry in &mut self.entries {
             let State::Reading(job) = &mut entry.state else {
                 continue;
