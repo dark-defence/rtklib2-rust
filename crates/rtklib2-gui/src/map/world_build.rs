@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::world::UNITS_PER_DEGREE;
+use super::world::{MAGIC, UNITS_PER_DEGREE, checksum};
 
 /// A place in units of the file, `(longitude, latitude)`.
 pub(super) type P = (i64, i64);
@@ -582,6 +582,160 @@ pub(super) fn coast(blocks: &Blocks) -> HashSet<Edge> {
         .filter(|&(&edge, &n)| n > reverse(edge))
         .map(|(&edge, _)| edge)
         .collect()
+}
+
+/// Appends `value` in groups of 7 bits, the low group first.
+fn varint(out: &mut Vec<u8>, mut value: u64) {
+    while value > 127 {
+        out.push(value as u8 | 128);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+/// A signed value as an unsigned one with small values for small sizes.
+fn zigzag(value: i64) -> u64 {
+    ((value << 1) ^ (value >> 63)) as u64
+}
+
+/// Appends a place as its difference to `last`, which becomes the place.
+fn put_place(out: &mut Vec<u8>, last: &mut P, place: P) {
+    varint(out, zigzag(place.0 - last.0));
+    varint(out, zigzag(place.1 - last.1));
+    *last = place;
+}
+
+/// Appends one area: its blocks, each with its vertices, triangles and coast chains.
+pub(super) fn put_area(out: &mut Vec<u8>, blocks: &Blocks) {
+    let coast = coast(blocks);
+    varint(out, blocks.len() as u64);
+    for list in blocks.values() {
+        let mut index: HashMap<P, i64> = HashMap::new();
+        let mut places = Vec::new();
+        let mut corners = Vec::new();
+        for &place in list.iter().flatten() {
+            let next = places.len() as i64;
+            let i = *index.entry(place).or_insert_with(|| {
+                places.push(place);
+                next
+            });
+            varint(&mut corners, (next - i) as u64);
+        }
+        varint(out, places.len() as u64);
+        let mut last = (0, 0);
+        for &place in &places {
+            put_place(out, &mut last, place);
+        }
+        varint(out, list.len() as u64);
+        out.extend(corners);
+        put_chains(out, list, &coast, &index);
+    }
+}
+
+/// Appends the coast edges of a block as chains of vertex indices.
+fn put_chains(out: &mut Vec<u8>, list: &[[P; 3]], coast: &HashSet<Edge>, index: &HashMap<P, i64>) {
+    let mut next: BTreeMap<P, Vec<P>> = BTreeMap::new();
+    for (a, b) in list.iter().flat_map(|t| edges(t)) {
+        if coast.contains(&(on_earth(a), on_earth(b))) {
+            next.entry(a).or_default().push(b);
+        }
+    }
+    let into: HashSet<P> = next.values().flatten().copied().collect();
+    let mut chains = Vec::new();
+    let mut count = 0u64;
+    // An open chain starts at a place that no edge leads to.
+    while let Some(start) = next
+        .iter()
+        .filter(|(_, to)| !to.is_empty())
+        .map(|(&from, _)| from)
+        .min_by_key(|from| into.contains(from))
+    {
+        let mut at = start;
+        let mut current = index[&at];
+        varint(&mut chains, current as u64);
+        count += 1;
+        while let Some(place) = next.get_mut(&at).and_then(Vec::pop) {
+            let i = index[&place];
+            varint(&mut chains, zigzag(i - current) + 1);
+            current = i;
+            at = place;
+        }
+        chains.push(0);
+    }
+    varint(out, count);
+    out.extend(chains);
+}
+
+/// Appends the river lines.
+fn put_rivers(out: &mut Vec<u8>, records: &[Vec<Vec<[f64; 2]>>]) {
+    let lines: Vec<Vec<P>> = records
+        .iter()
+        .flatten()
+        .map(|part| {
+            let mut line: Vec<P> = part
+                .iter()
+                .map(|place| {
+                    let [x, y] = place.map(|v| (v * UNITS_PER_DEGREE).round() as i64);
+                    (x, y)
+                })
+                .collect();
+            line.dedup();
+            line
+        })
+        .collect();
+    varint(out, lines.len() as u64);
+    for line in lines {
+        varint(out, line.len() as u64);
+        let mut last = (0, 0);
+        for place in line {
+            put_place(out, &mut last, place);
+        }
+    }
+}
+
+/// Appends the cities up to scale rank [`CITY_RANK_MAX`], in the order of the file. The
+/// name has its runs of white space made one space; no other field is read.
+fn put_cities(out: &mut Vec<u8>, points: &[Vec<Vec<[f64; 2]>>], rows: &[Vec<String>]) {
+    let cities: Vec<(P, u8, String)> = points
+        .iter()
+        .zip(rows)
+        .filter_map(|(point, row)| {
+            let rank: u8 = row[1].parse().expect("a scale rank");
+            let [x, y] = point[0][0].map(|v| (v * UNITS_PER_DEGREE).round() as i64);
+            let name = row[0].split_whitespace().collect::<Vec<_>>().join(" ");
+            (rank <= CITY_RANK_MAX).then_some(((x, y), rank, name))
+        })
+        .collect();
+    varint(out, cities.len() as u64);
+    let mut last = (0, 0);
+    for (place, rank, name) in cities {
+        put_place(out, &mut last, place);
+        out.push(rank);
+        varint(out, name.len() as u64);
+        out.extend(name.as_bytes());
+    }
+}
+
+/// The bytes of the five source files.
+pub(super) struct Sources {
+    pub(super) land: Vec<u8>,
+    pub(super) lakes: Vec<u8>,
+    pub(super) rivers: Vec<u8>,
+    pub(super) cities: Vec<u8>,
+    pub(super) city_table: Vec<u8>,
+}
+
+/// The file of the world map: the magic, the body and its check sum.
+pub(super) fn build(sources: &Sources) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    for area in [&sources.land, &sources.lakes] {
+        put_area(&mut body, &triangles(rings(&shp_records(area)))?);
+    }
+    put_rivers(&mut body, &shp_records(&sources.rivers));
+    let rows = dbf_rows(&sources.city_table, &["name", "scalerank"]);
+    put_cities(&mut body, &shp_records(&sources.cities), &rows);
+    let sum = checksum(&body);
+    Ok([&MAGIC[..], &body, &sum.to_le_bytes()].concat())
 }
 
 #[cfg(test)]
