@@ -812,14 +812,14 @@ fn local_live_spp_all() {
 }
 
 /// Rules L0 to L5 with the systems of run 5 and the signal strength weight on
-/// (`SppOptions::snr_error` 0.003 m): the session and the file path with the same options
+/// (`SppOptions::snr_error` 0.01 m): the session and the file path with the same options
 /// give the same results. It compares the two paths only, not the output of the C program.
 #[test]
 #[ignore = "local data"]
 fn local_live_spp_all_weighted() {
     run_sets(&common::local_testdata_dir(), |set| {
         let mut options = convbin::options_of(&convbin::RUN_5_SYSTEMS);
-        options.snr_error = 0.003;
+        options.snr_error = 0.01;
         check_live(
             set,
             options,
