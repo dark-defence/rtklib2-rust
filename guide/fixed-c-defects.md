@@ -424,11 +424,15 @@ and stream server (9); NTRIP (5); Programs (6).
 - Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
 - C place: `src/solution.c`: function `decode_solopt`, line 742.
 - C does: C takes the separator of a file in degrees, minutes and seconds from one byte
-  after the place where it stands.
+  after the place where it stands. A comma-separated file of `rnx2rtkp` has a blank of
+  padding there, so C splits its lines at blanks.
 - rtklib2 does: Takes the separator from its place.
-- Effect: A comma-separated file of this form gives its lines; C gives none. Read from
-  the C source; the C reader was not run. An option of `rnx2rtkp` writes such a file. No
-  published file of this form was seen.
+- Effect: In the stored comma-separated run of this form, C gives all lines with a wrong
+  time and a wrong position and no message: the time of week is 35 s, the degrees of the
+  latitude, and the position is taken from the longitude and later fields. C also reads
+  no base station. Read from the C source; the C reader was not run. An option of
+  `rnx2rtkp` writes such a file. No published file of this form was seen. A file with
+  another separator or without this padding can give another result; it was not checked.
 
 ### KD-PS6
 
