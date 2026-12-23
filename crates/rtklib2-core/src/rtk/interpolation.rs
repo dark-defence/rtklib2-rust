@@ -275,6 +275,8 @@ mod tests {
             pseudorange: [None; 4],
             doppler: [None; 4],
             snr: [None; 4],
+            pseudorange_std: [0.0; 4],
+            phase_std: [0.0; 4],
             lli,
         }
     }

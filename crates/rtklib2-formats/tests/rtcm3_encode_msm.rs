@@ -282,6 +282,7 @@ fn rule_epoch() -> ObsEpoch {
         doppler: Some(-100.0),
         snr: Some(42.0),
         lli: 0,
+        ..SignalObs::new(Code::L1C)
     };
     ObsEpoch {
         time: Time::from_gps_week(2400, 1000.0).unwrap(),

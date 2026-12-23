@@ -1,14 +1,15 @@
 //! The one reader of a stored RTK run.
 //!
-//! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
-//! 14). [`read_rtk_run`] reads its option file, its three input files, the base position
-//! and the base epoch that C gives to its RTK step with each rover epoch ([`pair_base_epochs`]).
-//! The tests that compare the RTK engine with the stored C output use this module. It also
-//! has `engine_base` and the helper `assert_baseline_residuals`; the argument
-//! `covariance_rule` of `assert_status_views` and `assert_double_differences` (false for the
-//! runs that are not sound); and the rules of the loss-of-lock and Doppler slips of the four
-//! multi-system runs in `assert_events`. A test file uses it as
-//! `mod common; mod rtk_harness;` and reaches the shared helpers as `crate::common`.
+//! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section 14)
+//! or of `RTK_OPTION_RUNS` (section 37). [`read_rtk_run`] reads its option file, its three
+//! input files, the base position and the base epoch that C gives to its RTK step with each
+//! rover epoch ([`pair_base_epochs`]). The tests that compare the RTK engine with the stored
+//! C output use this module. It also has `engine_base` and the helper
+//! `assert_baseline_residuals`; the argument `covariance_rule` of `assert_status_views` and
+//! `assert_double_differences` (false for the runs that are not sound); and the rules of the
+//! loss-of-lock and Doppler slips of the four multi-system runs in `assert_events`. A test
+//! file uses it as `mod common; mod rtk_harness;` and reaches the shared helpers as
+//! `crate::common`.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
@@ -16,23 +17,24 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
-    NANO, PointErrorMessage, PosLine, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine,
-    STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
-    STAT_BIAS_VARIANCE_BOUND, STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND,
-    STAT_VELOCITY_BOUND, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND,
-    TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value,
-    read_rtk_run_file, satellite_of_c_number, testdata,
+    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_OPTION_RUNS, RTK_RUNS, RtkMessage,
+    RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND,
+    STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_BIAS_VARIANCE_BOUND, STAT_CLOCK_BOUND,
+    STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch,
+    TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND,
+    TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file, satellite_lists,
+    satellite_of_c_number, snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
-    BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, Rtk,
-    RtkEvent, RtkIonosphere, RtkMode, RtkTroposphere,
+    BaselineConstraint, BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver,
+    ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::{Solution, SolutionStatus};
+use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosHeader, PosWriter};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
@@ -59,9 +61,12 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// `common::testdata`), in the order rover, base, navigation. Source: `commands.txt`,
 /// section 14.
 ///
-/// Panics when `run` is not a name of `RTK_RUNS`.
+/// Panics when `run` is not a name of `RTK_RUNS` or `RTK_OPTION_RUNS`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
-    assert!(RTK_RUNS.contains(&run), "not a run of RTK_RUNS: {run:?}");
+    assert!(
+        RTK_RUNS.contains(&run) || RTK_OPTION_RUNS.contains(&run),
+        "not a stored RTK run: {run:?}"
+    );
     if run == "gps_intp" {
         [
             "rinex/07590920.05o",
@@ -183,10 +188,9 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS`: the option file, the files of [`rtk_run_inputs`], the base
-/// position, the systems and the pairs. It asserts `ant2-postype=xyz`. It asserts that
-/// `pos1-exclsats` is empty: C drops excluded satellites together with the system filter, and
-/// the harness does not. The pairs use the time interpolation rule when `misc-timeinterp` is
+/// Reads a run of `RTK_RUNS` or `RTK_OPTION_RUNS`: the option file, the files of
+/// [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
+/// `ant2-postype=xyz`. The pairs use the time interpolation rule when `misc-timeinterp` is
 /// `on`.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
@@ -194,11 +198,6 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         conf_value(&conf, "ant2-postype"),
         "xyz",
         "base position of {run}"
-    );
-    assert_eq!(
-        conf_value(&conf, "pos1-exclsats"),
-        "",
-        "the harness ignores excluded satellites of {run}"
     );
     let coordinate = |key: &str| -> f64 {
         conf_value(&conf, key)
@@ -1199,4 +1198,296 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n')
         .filter(|line| !line.starts_with('%'))
         .collect()
+}
+
+/// The options of the engine for a stored run with the C defaults, with a check of each key of
+/// the stored option file that a field stands for. The value of each key is the one that the C
+/// program ran with; the field is named in the comment. These keys are read and give a field:
+/// `pos1-posmode` (`mode`), `pos1-dynamics` (`dynamics`), `pos1-frequency` (`frequencies`),
+/// `pos1-elmask` (`elevation_mask`), `pos2-aroutcnt` (`max_outage`), `pos2-maxage` (`max_age`),
+/// `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase` (`max_innovation_phase`),
+/// `pos2-rejcode` (`max_innovation_code`), `pos2-niter` (`iterations`), `stats-snrmax`
+/// (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv` (`receiver_error`),
+/// `pos1-snrmask_r` and `_b` (`snr_mask_rover`, `snr_mask_base`), `pos1-snrmask_L1` to `_L6`
+/// (`snr_mask`; a key that a file does not have stands for levels of 0), `pos1-exclsats`
+/// (`excluded_satellites`, `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is
+/// `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt`
+/// (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and
+/// `out-outsingle` (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`)
+/// and `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any
+/// other text is `Some` of the length and the sigma as numbers; C reads both, and makes a row
+/// only for a length above 0). Any other text of the keys with a fixed set of words panics.
+/// The keys asserted below have the value that the default of `RtkOptions` stands for, except
+/// `pos1-soltype` (forward) and `pos2-armode` (off), which have no field (the engine runs
+/// forward and has no ambiguity resolution). `systems` is `RtkRun::systems` (`pos1-navsys`,
+/// read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3, and `pos2-dopthres` is
+/// `slip_threshold_doppler`: `None` for a value of 0 or below, because C skips the Doppler
+/// test then, else `Some` of the value. The other keys of the file are not checked here.
+pub fn pair_options(run: &RtkRun) -> RtkOptions {
+    let conf = |key: &str| conf_value(&run.conf, key).trim();
+    let number = |key: &str| -> f64 {
+        conf(key)
+            .parse()
+            .unwrap_or_else(|_| panic!("{key} {:?} is not a number", conf(key)))
+    };
+    let flag = |key: &str| match conf(key) {
+        "on" => true,
+        "off" => false,
+        other => panic!("{key} {other:?}"),
+    };
+    let mode = match conf("pos1-posmode") {
+        "kinematic" => RtkMode::Kinematic,
+        "static" => RtkMode::Static,
+        other => panic!("pos1-posmode {other:?}"),
+    };
+    let troposphere = match conf("pos1-tropopt") {
+        "saas" => RtkTroposphere::Model,
+        "est-ztd" => RtkTroposphere::Estimate,
+        "est-ztdgrad" => RtkTroposphere::EstimateGradient,
+        other => panic!("pos1-tropopt {other:?}"),
+    };
+    let ionosphere = match conf("pos1-ionoopt") {
+        "brdc" => RtkIonosphere::Off,
+        "est-stec" => RtkIonosphere::Estimate,
+        "dual-freq" => RtkIonosphere::IonoFree,
+        other => panic!("pos1-ionoopt {other:?}"),
+    };
+    let frequencies = match conf("pos1-frequency") {
+        "l1" => 1,
+        "l1+l2" => 2,
+        "l1+l2+l5" => 3,
+        other => panic!("pos1-frequency {other:?}"),
+    };
+    // the same bits as the default of `SppOptions::default` (`spp/options.rs`): degrees to
+    // radians
+    let elevation_mask = number("pos1-elmask").to_radians();
+    let count = |key: &str| -> u32 {
+        conf(key)
+            .parse()
+            .unwrap_or_else(|_| panic!("{key} {:?} is not a count", conf(key)))
+    };
+    assert_eq!(conf("pos1-soltype"), "forward"); // the engine runs forward
+    assert_eq!(conf("pos1-posopt5"), "off"); // raim
+    assert_eq!(conf("pos2-armode"), "off"); // no ambiguity resolution
+    assert_eq!(conf("pos2-arthres1"), "0.25"); // acceleration_variance_limit
+    assert_eq!(conf("pos2-arlockcnt"), "0"); // min_lock
+    for key in [
+        "stats-eratio1",
+        "stats-eratio2",
+        "stats-eratio5",
+        "stats-eratio6",
+    ] {
+        assert_eq!(conf(key), "300"); // error_ratio
+    }
+    assert_eq!(conf("stats-errphase"), "0.003"); // phase_error
+    assert_eq!(conf("stats-errphaseel"), "0.003"); // phase_error_elevation
+    assert_eq!(conf("stats-errphasebl"), "0"); // phase_error_baseline
+    assert_eq!(conf("stats-stdbias"), "30"); // bias_std
+    assert_eq!(conf("stats-stdiono"), "0.03"); // ionosphere_std
+    assert_eq!(conf("stats-stdtrop"), "0.3"); // troposphere_std
+    assert_eq!(conf("stats-prnaccelh"), "0.1"); // acceleration_noise_horizontal
+    assert_eq!(conf("stats-prnaccelv"), "0.01"); // acceleration_noise_vertical
+    assert_eq!(conf("stats-prnbias"), "0.0001"); // bias_noise
+    assert_eq!(conf("stats-prniono"), "0.001"); // ionosphere_noise
+    assert_eq!(conf("stats-prntrop"), "0.0001"); // troposphere_noise
+    assert_eq!(conf("stats-clkstab"), "5e-12"); // clock_stability
+    let mut options = RtkOptions::default();
+    options.systems = run.systems.clone();
+    options.mode = mode;
+    options.dynamics = flag("pos1-dynamics");
+    options.frequencies = frequencies;
+    options.troposphere = troposphere;
+    options.ionosphere = ionosphere;
+    options.elevation_mask = elevation_mask;
+    options.max_outage = count("pos2-aroutcnt");
+    options.max_age = number("pos2-maxage");
+    options.slip_threshold_gf = Some(number("pos2-slipthres"));
+    // C skips the Doppler test when the threshold is 0 or below.
+    options.slip_threshold_doppler = Some(number("pos2-dopthres")).filter(|v| *v > 0.0);
+    options.max_innovation_phase = number("pos2-rejphase");
+    options.max_innovation_code = number("pos2-rejcode");
+    options.iterations = count("pos2-niter");
+    options.snr_max = number("stats-snrmax");
+    options.snr_error = number("stats-errsnr");
+    options.receiver_error = number("stats-errrcv");
+    options.snr_mask_rover = flag("pos1-snrmask_r");
+    options.snr_mask_base = flag("pos1-snrmask_b");
+    let mut levels = [[0.0; 9]; 4];
+    for (row, key) in levels.iter_mut().zip(SNR_MASK_KEYS) {
+        if let Some((_, value)) = run.conf.iter().find(|(name, _)| name == key) {
+            *row = snr_mask_row(value);
+        }
+    }
+    options.snr_mask = SnrMask::try_new(levels).expect("finite levels");
+    (options.excluded_satellites, options.included_satellites) =
+        satellite_lists(conf("pos1-exclsats"));
+    options.output_single = flag("out-outsingle");
+    options.interpolate_base = flag("misc-timeinterp");
+    options.baseline = (conf("pos2-baselen") != "0")
+        .then(|| BaselineConstraint::new(number("pos2-baselen"), number("pos2-basesig")));
+    options
+}
+
+/// The number of events of the kinds that the stored trace extract counts: point position
+/// errors, rejected outliers, large residuals, position resets, outage resets, ages of
+/// differential, geometry-free slips, loss-of-lock slips and Doppler slips, in this order of
+/// the 9 slots.
+fn event_counts(events: &[RtkEvent], counts: &mut [usize; 9]) {
+    for event in events {
+        let index = match event {
+            RtkEvent::PointPositionFailed { .. } => 0,
+            RtkEvent::OutlierRejected { .. } => 1,
+            RtkEvent::LargeResidual { .. } => 2,
+            RtkEvent::PositionReset { .. } => 3,
+            RtkEvent::OutageReset { .. } => 4,
+            RtkEvent::AgeOfDifferential { .. } => 5,
+            RtkEvent::SlipGeometryFree { .. } => 6,
+            RtkEvent::SlipLossOfLock { .. } => 7,
+            RtkEvent::SlipDoppler { .. } => 8,
+            _ => continue,
+        };
+        counts[index] += 1;
+    }
+}
+
+/// What the engine gave for each epoch of a run.
+pub struct Outcome {
+    pub results: Vec<Result<Solution, Error>>,
+    /// The events of each call.
+    pub events: Vec<Vec<RtkEvent>>,
+    /// The event counts of the whole run, see [`event_counts`].
+    pub counts: [usize; 9],
+}
+
+/// Runs a new engine over the rover epochs of a run, each with its paired base epoch.
+pub fn run_engine(run: &RtkRun, options: RtkOptions) -> Outcome {
+    let mut rtk = Rtk::new(options).expect("valid options");
+    let mut outcome = Outcome {
+        results: Vec::new(),
+        events: Vec::new(),
+        counts: [0; 9],
+    };
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        outcome
+            .results
+            .push(rtk.solve(epoch, &base, &run.base_position, &run.nav));
+        event_counts(rtk.events(), &mut outcome.counts);
+        outcome.events.push(rtk.events().to_vec());
+    }
+    outcome
+}
+
+/// Rule RT: whether `check_whole_c_text` asserts the whole C text. True only on the host of the
+/// stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build without debug
+/// assertions. The equal text comes from the optimization: from opt-level 1 LLVM joins `sin`
+/// and `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C
+/// program does. A test cannot read the opt-level, so it reads `debug_assertions`: Cargo
+/// turns them off with `--release` and on without it, and no `Cargo.toml` of this workspace
+/// changes a profile. Measured with macOS 27.0.1, stable 1.100.1, release build: every
+/// solution line of the 23 runs of `RTK_RUNS` and `RTK_OPTION_RUNS` that no known difference
+/// reaches, 2672 lines. K10 of `rtklib2_formats::pos` (the port keeps the covariance as
+/// `f64`, C as `float`) could change a last digit of a deviation; on these runs it changes
+/// none.
+pub const WHOLE_C_TEXT_RULE: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+
+/// A stored run that a known difference reaches: rule RT is not applied to it (the number of
+/// lines with the whole C text is only printed), and the position and the six deviations are
+/// held as the entry says. The C files of the run stay the base line.
+pub struct KnownDifferenceRun {
+    /// The name of the run.
+    pub run: &'static str,
+    /// The label of the known difference, defined in the module documentation of
+    /// `rtklib2_core::rtk`.
+    pub label: &'static str,
+    /// The bound of each position axis (m).
+    pub position_bound: f64,
+    /// Whether the six deviations are a rule (within the bound of the test) or information.
+    pub deviations_are_a_rule: bool,
+}
+
+/// The bound of each position axis of `gps_iflc` (m): 0.15 m, 1.6 times the largest axis
+/// difference from C, 0.0934 m (north, first epoch; measured, debug and release build on macOS
+/// ARM64, C as the base line). The bound leaves room for a small change of the filter. The
+/// other differences of this run: 0.0320 m east and 0.0364 m up at most, 0.00037 m at the last
+/// epoch, and at most 0.74 m in the deviations.
+pub const IONOSPHERE_FREE_POSITION_BOUND: f64 = 0.15;
+
+/// The runs that a known difference reaches. `multi_dop`: known difference KD-RK8 of the module
+/// documentation of `rtklib2_core::rtk` (the reference satellite) changes digits of the
+/// deviations, not the position. `gps_iflc`: known differences KD-RK11 (the variance factor of
+/// the ionosphere-free combination) and KD-RK16 (the unit of the bias options with it) of the
+/// same documentation change the weights and the bias variances, so the position moves from C
+/// by up to `IONOSPHERE_FREE_POSITION_BOUND` and the deviations are information.
+pub const KNOWN_DIFFERENCE_RUNS: [KnownDifferenceRun; 2] = [
+    KnownDifferenceRun {
+        run: "multi_dop",
+        label: "KD-RK8",
+        position_bound: POSITION_BOUND,
+        deviations_are_a_rule: true,
+    },
+    KnownDifferenceRun {
+        run: "gps_iflc",
+        label: "KD-RK11 and KD-RK16",
+        position_bound: IONOSPHERE_FREE_POSITION_BOUND,
+        deviations_are_a_rule: false,
+    },
+];
+
+/// The entry of [`KNOWN_DIFFERENCE_RUNS`] for the run `name`.
+pub fn known_difference(name: &str) -> Option<&'static KnownDifferenceRun> {
+    KNOWN_DIFFERENCE_RUNS.iter().find(|entry| entry.run == name)
+}
+
+/// Information (S-R21) on every build and target: prints the number of stored solution lines
+/// of the `.pos` file of `name` whose whole text equals the `PosWriter` text of the `Ok`
+/// solutions, in order (helper `pos_solution_lines`); the header lines (`%`) are not compared.
+/// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal (the panic names
+/// the run and both numbers) and every line is equal (the panic names the run, the first line
+/// that differs, both texts and the printed number). A run of `KNOWN_DIFFERENCE_RUNS` gets a
+/// line with the label of its known difference instead, and nothing is asserted. A debug
+/// build does not give the C text in every run (every line in only 8 of the 25 runs of
+/// `RTK_RUNS` and `RTK_OPTION_RUNS`, macOS ARM64), so there the number is not a rule.
+pub fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
+    let text = read_rtk_run_file(name, ".pos");
+    let stored = pos_solution_text_lines(&text);
+    let written = pos_solution_lines(solutions);
+    let equal = written
+        .iter()
+        .zip(&stored)
+        .filter(|(a, b)| a.as_str() == **b)
+        .count();
+    println!(
+        "{name}: .pos lines with the whole C text (information, S-R21): {equal} of {}",
+        stored.len()
+    );
+    if let Some(KnownDifferenceRun { label, .. }) = known_difference(name) {
+        println!(
+            "{name}: rule RT not applied (known difference {label} of the module documentation \
+             of `rtklib2_core::rtk`)"
+        );
+        return;
+    }
+    if !WHOLE_C_TEXT_RULE {
+        return;
+    }
+    if written.len() != stored.len() {
+        panic!(
+            "{name}: rule RT: number of solution lines: port {}, C {}",
+            written.len(),
+            stored.len()
+        );
+    }
+    let first = written
+        .iter()
+        .zip(&stored)
+        .position(|(a, b)| a.as_str() != *b);
+    if let Some(index) = first {
+        panic!(
+            "{name}: rule RT: line {index} (from 0) differs: port {:?}, C {:?}; {equal} of {}",
+            written[index],
+            stored[index],
+            stored.len()
+        );
+    }
 }

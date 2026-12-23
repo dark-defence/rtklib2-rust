@@ -619,6 +619,7 @@ mod tests {
             doppler: Some(f64::NEG_INFINITY),
             snr: Some(f64::NAN),
             lli: 0,
+            ..SignalObs::new(Code::L1C)
         };
         let actual = generated(1004, [Slot::new(Some(&signal)); 2]);
         assert_eq!(actual.p, 0);
@@ -640,6 +641,7 @@ mod tests {
             doppler: Some(-100.0),
             snr: Some(42.0),
             lli: 2,
+            ..SignalObs::new(Code::L1C)
         };
         let mut extra = signal.clone();
         extra.code = Code::L5Q;

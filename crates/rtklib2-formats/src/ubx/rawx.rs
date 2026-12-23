@@ -611,6 +611,7 @@ impl RawxDecoder {
                 doppler: measured(m.do_hz),
                 snr: measured(f64::from(m.cno_dbhz)),
                 lli,
+                ..SignalObs::new(code)
             };
             // One record for each satellite. With the slot rule a later measurement of
             // the same slot replaces every field and the code; without it, a later

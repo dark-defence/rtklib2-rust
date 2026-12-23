@@ -173,6 +173,7 @@ mod tests {
             doppler: None,
             snr: None,
             lli,
+            ..SignalObs::new(code)
         }
     }
 

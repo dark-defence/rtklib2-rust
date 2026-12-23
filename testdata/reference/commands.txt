@@ -9416,6 +9416,242 @@ Reproduce derivatives, C pairs and field census
         verify()
     # conversion replay end
 
+37. Runs of rnx2rtkp with the weight and selection options
+
+Runs spp_snr_str1 and spp_errors_str1
+  Date of the runs: 2026-12-23. Platform: as section 3. Program: reference/bin/rnx2rtkp,
+  the build of section 14 (SHA-256
+  97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The working folder
+  is the repository root; <bin> is as in section 2, <out> and the line ends are as in
+  section 4. The inputs are the observation and navigation files of run spp_multi_str1
+  (section 9). Each run has an option file, which -k loads after it sets all options to
+  the defaults of the library; the files set tow, as spp_vel.conf (section 9).
+
+  Option files (LF, the column of = as in spp_vel.conf):
+    printf 'out-timeform       =tow\nstats-snrmax       =45\nstats-errsnr       =0.003\n' > testdata/reference/spp_snr.conf
+    printf 'out-timeform       =tow\nstats-eratio1      =100\nstats-errphase     =0.005\nstats-errphaseel   =0.002\nstats-snrmax       =45\nstats-errsnr       =0.004\n' > testdata/reference/spp_errors.conf
+
+  testdata/reference/spp_snr.conf: 73 bytes, SHA-256
+  480b2a92186b4e008b387888b96ab4db3bc69b988b9665e99978fb7375d39ff3.
+  testdata/reference/spp_errors.conf: 149 bytes, SHA-256
+  8d5c02155f4c002ce7134fea69a0e879277929f404c95eaf960132ba7326f9f9.
+
+  Commands, with <obs> =
+  testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx and <nav> =
+  testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx:
+    <bin>/rnx2rtkp -k testdata/reference/spp_snr.conf -p 0 -sys G,R,E,J,C -o <out>/spp_snr_str1.pos <obs> <nav>
+    <bin>/rnx2rtkp -k testdata/reference/spp_errors.conf -p 0 -sys G,R,E,J,C -o <out>/spp_errors_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_snr_str1.pos, 16608 bytes, SHA-256
+              f66e3721b2e64dfaef88a251f165723d42623b5ace3b7a5240a6ce5bbf9219a4;
+              testdata/reference/spp_errors_str1.pos, 16608 bytes, SHA-256
+              9ba4fc7ff2eb413b51c6f97fa1b1880e4b8d30ef48935cac70e666cd3dc35442.
+              Each has one solution line for each of the 120 epochs, all with Q 5. Line
+              template: as spp_gps_0759 of section 6, with the time as GPS week and
+              seconds of the week. A second run gave equal bytes.
+  Not stored: the two <out>/*_events.pos files (header lines only, as in section 6).
+
+  C places of the weight: the single point variance is varerr, src/pntpos.c lines 51 to
+  76. It adds the elevation part, then the signal strength term
+  stats-errsnr^2 * 10^(0.1 * max(stats-snrmax - SNR, 0)) when stats-errsnr is above 0,
+  multiplies the sum by stats-eratio1^2, and then by the square of the system factor.
+  SNR is obs->SNR[0], a float (src/rtklib.h line 597); no value is 0. rtkpos gives its
+  options to pntpos, so the single position of an RTK run uses the same values.
+
+Run spp_mask_str1
+  Date of the run: 2026-12-23. Platform, program, working folder, inputs, <bin>, <out>
+  and line ends: as for spp_snr_str1 above. The mask acts on the rover receiver (the
+  switch pos1-snrmask_r) and frequency L1; the nine levels are those of the elevations
+  5, 15, to 85 degrees.
+
+  Option file (LF):
+    printf 'out-timeform       =tow\npos1-snrmask_r     =on\npos1-snrmask_L1    =30,34,38,41,43,44,45,46,47\n' > testdata/reference/spp_mask.conf
+
+  testdata/reference/spp_mask.conf: 94 bytes, SHA-256
+  dbd3cf64b9883e89a8d228ccaa2b2704177ef6df824e1fea938ca8c80f66b377.
+
+  Command, with <obs> and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/spp_mask.conf -p 0 -sys G,R,E,J,C -o <out>/spp_mask_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_mask_str1.pos, 16608 bytes, SHA-256
+              cab2ca19e45b3d601c6c1a1d82ab0cf0e4a6844bc1f74d5d72b9226c89143ea3.
+              It has one solution line for each of the 120 epochs, all with Q 5. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the mask: testsnr, src/rtkcmn.c lines 567 to 582, rejects a signal
+  strength below the level of its elevation. snrmask, src/pntpos.c lines 96 to 108,
+  uses it for the rover and frequency 0; rescode, lines 277 to 360, calls it after the
+  elevation mask and only from the second iteration on.
+
+Run spp_exclude_str1
+  Date of the run: 2026-12-23. Platform, program, working folder, inputs, <bin>, <out>
+  and line ends: as for spp_snr_str1 above. The option excludes E33 and forces E14 in,
+  whose record in the navigation file has health bits set.
+
+  Option file (LF):
+    printf 'out-timeform       =tow\npos1-exclsats      =E33 +E14\n' > testdata/reference/spp_exclude.conf
+
+  testdata/reference/spp_exclude.conf: 53 bytes, SHA-256
+  35a41b25c62af0a1f6de2d810657c8a02936947d5157f6ab84f9c95dbf14ead6.
+
+  Command, with <obs> and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/spp_exclude.conf -p 0 -sys G,R,E,J,C -o <out>/spp_exclude_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_exclude_str1.pos, 16608 bytes, SHA-256
+              28408582d2cb93cefc17c592f0208c17d202eca6e142de1828a756f67aba29d3.
+              It has one solution line for each of the 120 epochs, all with Q 5. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the lists: the option file reader is src/options.c lines 434 to 444. An id
+  excludes the satellite (value 1), an id with + forces it in (value 2). satexclude,
+  src/rtkcmn.c lines 531 to 557, takes a forced satellite before the system, health and
+  variance tests. src/postpos.c lines 457 to 460 drops the records of excluded satellites
+  and of unselected systems before the engine.
+
+Run rtk_multi_snr
+  Date of the run: 2026-12-23. Platform, program, working folder, <bin>, <out> and line
+  ends: as for spp_snr_str1 above. The runs rtk_multi_* of this section are the run
+  rtk_multi_static of section 14 (rover STR1, base STR2, static) with one option changed.
+  They have no status file and no trace.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  stats-snrmax set to 45 and stats-errsnr set to 0.003 (the column of = kept).
+
+  testdata/reference/rtk_multi_snr.conf: 1987 bytes, SHA-256
+  be9be084e4733958c5dd3dc3edf73090a6ac15cc3709526e179a6ad21575abbb.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_snr.conf -o <out>/rtk_multi_snr.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_snr.pos, 16730 bytes, SHA-256
+              38ab890e6d537944004167bd5269c340dad44b54c2eb54b99f6894c0d11f3c4e.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the weight: varerr, src/rtkpos.c lines 435 to 446, adds the signal strength
+  term of the rover and of the base record to the variance, after the elevation,
+  baseline and clock terms.
+
+Run rtk_multi_mask_rover
+  Date of the run: 2026-12-23. Platform, program and the other rules: as for
+  rtk_multi_snr. The mask is on for the rover (pos1-snrmask_r) with levels on L1 and L2;
+  the nine levels of each are those of the elevations 5, 15, to 85 degrees.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  pos1-snrmask_r set to on and these two lines added after the line pos1-snrmask_b:
+    pos1-snrmask_L1    =30,34,38,41,43,44,45,46,47
+    pos1-snrmask_L2    =28,30,32,34,36,38,40,42,44
+
+  testdata/reference/rtk_multi_mask_rover.conf: 2076 bytes, SHA-256
+  4977f2e693bfd8cc4799a99447c24831008047233b012c47692734e7cb6a5ed5.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_mask_rover.conf -o <out>/rtk_multi_mask_rover.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_mask_rover.pos, 16730 bytes, SHA-256
+              170db16b330c68a9be1e3495de8f605723b78256ac1f2a859ae2976848fa9031.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the mask: zdres_sat, src/rtkpos.c lines 961 to 1005, calls testsnr
+  (src/rtkcmn.c lines 567 to 582) with the switch of the receiver; a masked slot loses
+  its phase and code. The levels are read by src/options.c lines 445 to 453.
+
+Run rtk_multi_mask_base
+  Date of the run: 2026-12-23. Platform, program and the other rules: as for
+  rtk_multi_mask_rover, but the switch of the base (pos1-snrmask_b) is on and the one of
+  the rover is off.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  pos1-snrmask_b set to on and the two lines pos1-snrmask_L1 and pos1-snrmask_L2 of
+  rtk_multi_mask_rover added after it.
+
+  testdata/reference/rtk_multi_mask_base.conf: 2076 bytes, SHA-256
+  dc13df17a4074300ac10aebb1cec35417e51f7ac8c8fdb9a52eb75e2e42e1755.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_mask_base.conf -o <out>/rtk_multi_mask_base.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_mask_base.pos, 16730 bytes, SHA-256
+              f7584dc0630b46d4d9b9e3dac1c747eeb1bbbfef8baefea5be06d9c9cc81101e.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+Run rtk_multi_exclude
+  Date of the run: 2026-12-23. Platform, program and the other rules: as for
+  rtk_multi_snr. The option excludes E33 and forces E14 in, as run spp_exclude_str1.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  pos1-exclsats set to E33 +E14.
+
+  testdata/reference/rtk_multi_exclude.conf: 1991 bytes, SHA-256
+  851e57aef978a174b04b90a43baf78aaa8c37ec99f7d5b88d74b5757c3ea3f6a.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_exclude.conf -o <out>/rtk_multi_exclude.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_exclude.pos, 16730 bytes, SHA-256
+              778e31078484d22278dd5eec15947f05185eb3f109c6030f467c6f5753365a9a.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the lists: as for spp_exclude_str1; zdres, src/rtkpos.c line 1057, calls
+  satexclude for the rover and for the base.
+
+Run spp_std_str1
+  Date of the run: 2026-12-23. Platform, program, working folder, inputs, <bin>, <out>
+  and line ends: as for spp_snr_str1 above. The receiver error term is on with the
+  factor 1. The observation file has ordinary digits after its values, and the C program
+  reads each of them as a standard deviation (see below).
+
+  Option file (LF):
+    printf 'out-timeform       =tow\nstats-errrcv       =1\n' > testdata/reference/spp_std.conf
+
+  testdata/reference/spp_std.conf: 46 bytes, SHA-256
+  11bf001dbc5b3e60e6ddd5838f138d4af4c210d413c05cb9b768b3297d44df9d.
+
+  Command, with <obs> and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/spp_std.conf -p 0 -sys G,R,E,J,C -o <out>/spp_std_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_std_str1.pos, 16608 bytes, SHA-256
+              dbfb695d2dc16f5e3b5fb7f9037236ff3a340ee7a42da9eff38beeea0d198a10.
+              It has one solution line for each of the 120 epochs, all with Q 5. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the term: decode_obsdata, src/rinex.c lines 912 to 926, makes the
+  deviations from the digit after a value: pseudorange 0.01 * 2^(digit+5) m, phase
+  digit * 0.004 cycles, 0 for no digit; they are floats (src/rtklib.h lines 598 and
+  599). varerr, src/pntpos.c lines 71 to 73, adds (stats-errrcv * Pstd[0])^2 after the
+  product with stats-eratio1^2.
+
+Run rtk_multi_std
+  Date of the run: 2026-12-23. Platform, program and the other rules: as for
+  rtk_multi_snr.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  stats-errrcv set to 1.
+
+  testdata/reference/rtk_multi_std.conf: 1983 bytes, SHA-256
+  82b5fa4b062b49ef41142399e5e484c3a7e1ede62cacc8279634de89ff8047aa.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_std.conf -o <out>/rtk_multi_std.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_std.pos, 16730 bytes, SHA-256
+              d1ffd4793fb52980683068600d4a28cff14eafad0460d1a936f66b34a4795085.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
+
+  C places of the term: varerr, src/rtkpos.c lines 440 to 443, adds the square of
+  stats-errrcv * Pstd of the frequency to a code variance, and of
+  stats-errrcv * Lstd * 0.2 to a phase variance, before the ionosphere-free factor. It
+  reads the record of the rover only (lines 1384 to 1391).
+
 38. Runs of rnx2rtkp with integer ambiguities
 
 The working folder is the repository root. <bin>, <out> and the line ends are as in
@@ -9788,6 +10024,110 @@ File sizes (bytes) and SHA-256:
   f19f89378e0e9af1eea8121a7be6c69b6fde73c88503004715842a8a63c8db49  290026  rtk_multi_ar_kin_trace.txt
 
   Total of the 43 files: 4400493 bytes.
+
+39. Runs of rnx2rtkp with each form of the solution file
+
+Date of the runs: 2026-12-23. Platform: as section 3. Program:
+reference/bin/rnx2rtkp, the build of section 14 (SHA-256
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The working folder is
+the repository root; <bin> is as in section 2, given as an absolute path, <out> and the
+line ends are as in section 4. All inputs are files of the sections above. The files hold
+the forms in which the program writes a solution file with a column line (the NMEA
+output of the option -n has none): latitude, longitude and height in degrees and in
+degree-minute-second, ECEF, east-north-up baseline, velocity columns, height above the
+geoid, week and calendar time, GPST, UTC and JST, and three separators.
+They are source files of expected values for a reader and a writer of solution files.
+
+Two new option files (LF, the column of = as in spp_vel.conf). The option -k sets the
+time format to hms (section 9), so the second line sets the week form:
+
+  printf 'out-timesys        =jst\nout-timeform       =tow\n' > testdata/reference/pos_form_jst.conf
+  printf 'out-height         =geodetic\nout-timeform       =tow\n' > testdata/reference/pos_form_geoid.conf
+
+  pos_form_jst.conf: 48 bytes, SHA-256
+  7b027fce84d25bbd867aca5c78e124a15cf69e27b8a7e38c20189afc5f27a310.
+  pos_form_geoid.conf: 53 bytes, SHA-256
+  4c7770ef3debd22099075844f69c6ed362038dbe77e97dca091ccdc47ac8394f.
+
+Commands. Run them with sh, not zsh: the variables must be split into words.
+
+  BIN=<bin>; OUT=<out>; CONF=testdata/reference
+  RTK="-p 2 -sys G -f 2 -r -3978242.4348 3382841.1715 3649902.7667 -ts 2005/04/02 00:00:00 -te 2005/04/02 00:04:30"
+  RTKIN="testdata/rinex/07590920.05o testdata/rinex/30400920_60s.05o testdata/rinex/07590920.05n"
+  OBS=testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx
+  NAV=testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+  SPP="-k testdata/reference/spp_vel.conf -p 0 -sys G,R,E,J,C -te 2026/10/27 00:04:30"
+  r() { n=$1; shift; "$BIN/rnx2rtkp" "$@" -o "$OUT/pos_form_$n.pos" $RTKIN || echo "FAIL $n"; }
+  r llh        $RTK
+  r xyz        $RTK -e
+  r enu        $RTK -a
+  r dms        $RTK -g
+  r hms        $RTK -t
+  r utc        $RTK -u
+  r utc_hms    $RTK -u -t
+  r jst        -k "$CONF/pos_form_jst.conf" $RTK
+  r jst_hms    -k "$CONF/pos_form_jst.conf" $RTK -t
+  r comma      $RTK -s ,
+  r dms_comma  $RTK -g -s ,
+  r tab        $RTK -s '\t'
+  r geoid      -k "$CONF/pos_form_geoid.conf" $RTK
+  r enu_dms    $RTK -a -g
+  r enu_nobase $RTK -a -p 5
+  "$BIN/rnx2rtkp" $SPP -e -o "$OUT/pos_form_vel_xyz.pos" $OBS $NAV || echo FAIL
+  "$BIN/rnx2rtkp" $SPP -g -o "$OUT/pos_form_vel_dms.pos" $OBS $NAV || echo FAIL
+
+Stored under testdata/reference/ (all lines, solution lines, bytes, then SHA-256):
+
+    pos_form_llh.pos            20       10  1922
+      458cffc8c2fc7cc056d8f37de28e9b3fea011c276ce186e17aa53019b0f1b5f8
+    pos_form_xyz.pos            20       10  1955
+      d17de34eeacf1af06f028c86ce3583a1ed225446d8f65855a55e15faaf1bc35e
+    pos_form_enu.pos            20       10  1954
+      8dc3dc3ccc7e01b88a619a26cd1c5bb6185741f1fce03a2c4422e938a717527f
+    pos_form_dms.pos            20       10  1970
+      89b5df4102bf4f1a54ca654e32f913f4344a725f30f5b271f6458dd29fda2c86
+    pos_form_hms.pos            20       10  2010
+      3f763e91c9c974a18b4054a81cf5c05387d0544d230fb438ab690a6190eeada2
+    pos_form_utc.pos            20       10  1920
+      cf7bc2759b72692d909237db183e645822ade633b6dd983d0ba2d96e84ac5885
+    pos_form_utc_hms.pos        20       10  2008
+      35ca9e75e7c0f72b3bf4a20ab98f154130e2810510b8d570749a829ad1d4c755
+    pos_form_jst.pos            20       10  1918
+      da9ced34690615ead969377cb9fe5f27140e4a4c100f623e9fc3ced2cb9489d9
+    pos_form_jst_hms.pos        20       10  2006
+      133ac7e96473bdbc74ad12b0a7680d698b212b38c273926db1174f0015a6246a
+    pos_form_comma.pos          20       10  1922
+      361808373853894c786d451e03c4dc2d24e1e6f9ab32459920688f32e1150067
+    pos_form_dms_comma.pos      20       10  1970
+      a4fbb2b82c059e3a1c6d65405a869c583c2f13167b0673ccbfc7cea9073087e1
+    pos_form_tab.pos            20       10  1922
+      c4e2cd0c6036685f21703ac7fb081a72ee529f529e207fae6dbe72864adc905f
+    pos_form_geoid.pos          20       10  1917
+      d4d9b964d01c5e7116f585c5dd9ae12361d7bf1269111168119fa0cae6ef63ab
+    pos_form_enu_dms.pos        20       10  1958
+      28e8c50a81c8aae36ddc170020a3a10786f4ac772d3e43e46856c0018bf29bbe
+    pos_form_enu_nobase.pos     14        5  1210
+      2a590e3f41f044008c81bcff74bdbc0414b6ec7363fc71d9c8b8b07b0e83b6ea
+    pos_form_vel_xyz.pos        18       10  2864
+      9ceb07a4a3aeb9797a080624cde6743664105fde791bf59bcc00f497346de534
+    pos_form_vel_dms.pos        18       10  2880
+      e70c73a08e5a7b292e2d680a2722541738c1bb72ab50444e38edaea6a7b9d999
+
+  Two runs into two new folders gave the same bytes. Not stored:
+  <out>/pos_form_<name>_events.pos (header lines only).
+
+Comparison of the fields of the solution lines:
+  comma and tab equal llh. dms_comma equals dms. The lines of enu_dms equal those of enu;
+  its base position line is in degree-minute-second. In hms, utc, utc_hms, jst and jst_hms
+  each field after the time equals llh; UTC is GPST minus 13 s, JST is UTC plus 9 h.
+  geoid differs from llh only in the height. From the height on, dms equals llh. The lines
+  of vel_dms equal the first 10 solution lines of spp_vel_str1.pos (section 9) in each
+  field except latitude and longitude, which have another form.
+  enu_nobase has no base position line.
+
+  The covariance fields of the relative positioning runs are odd in places (a deviation of
+  0.0000 beside a covariance root of -41.8013 in the line with Q=1). That is the output of
+  the program; do not turn these covariances from one frame into another in a check.
 
 
 40. Two float solutions with their integer candidates

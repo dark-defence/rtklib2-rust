@@ -1,7 +1,7 @@
 # Use the library
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
-`release/<version>` of the repository.
+This guide describes the source on this branch. The guide of each release stays on
+the branch `release/<version>` of the repository.
 
 Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
@@ -149,6 +149,32 @@ Other protocol parts: NMEA GGA output (`rtklib2::nmea::gga`), time tag files
 (`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and receiver
 command files (`rtklib2::stream::command`).
 
+Solution files:
+
+- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`.
+- Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
+  and height, XYZ, or east, north and up from a base station, with velocity columns, in
+  GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
+  hours is taken as GPS time, as RTKLIB-EX does, and only made-up lines check this form.
+  NMEA sentences and solution status lines give an error.
+
+This program prints the status and the position of each record.
+
+```rust
+use rtklib2::pos::PosReader;
+
+fn main() -> Result<(), rtklib2::FormatsError> {
+    for record in PosReader::open("rover.pos")? {
+        let record = record?;
+        println!("{:?} {:?}", record.status(), record.position);
+    }
+    Ok(())
+}
+```
+
+The memory does not grow with the file. `?` stops at the first line that cannot be read;
+use `filter_map` to skip such lines.
+
 ## Convert receiver logs
 
 `rtklib2::convert::scan::scan` reads the inputs and collects the header values.
@@ -173,6 +199,84 @@ history is missing, when storage is full and nothing can be removed safely, or w
 live input is invalid, the calculation stops with a visible reason. Read
 `UbxSppSession::stopped`, and start a fresh `UbxSppSession` to go on. Ordinary
 positioning errors are separate from this stop.
+
+## Choose weights and satellites
+
+The single point solution and the RTK engine weight each pseudorange with error terms.
+Both can also leave satellites out by their signal strength (C/N0) or by their id, and can
+force satellites in. The defaults are those of RTKLIB-EX. The signal strength weight, the
+receiver error term, the SNR mask and both satellite lists are off.
+
+| RTKLIB-EX option | `SppOptions` | `RtkOptions` | Unit | Default |
+| --- | --- | --- | --- | --- |
+| `stats-errphase` | `phase_error` | `phase_error` | m | 0.003 |
+| `stats-errphaseel` | `phase_error_elevation` | `phase_error_elevation` | m | 0.003 |
+| `stats-eratio1` | `error_ratio` | `error_ratio[0]` | none | 300 |
+| `stats-snrmax` | `snr_max` | `snr_max` | dB-Hz | 52 |
+| `stats-errsnr` | `snr_error` | `snr_error` | m | 0 (off) |
+| `stats-errrcv` | `receiver_error` | `receiver_error` | none | 0 (off) |
+| `pos1-snrmask_r` | `snr_mask` is `Some` | `snr_mask_rover` | none | off |
+| `pos1-snrmask_b` | no field | `snr_mask_base` | none | off |
+| `pos1-snrmask_L1` to `_L6` | `snr_mask` (only `_L1` used) | `snr_mask` | dB-Hz | all 0 |
+| `pos1-exclsats` (ids) | `excluded_satellites` | `excluded_satellites` | none | empty |
+| `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
+
+The RTK engine uses the weight, the receiver error term, the mask of the rover and both
+lists also for the single point position of the rover. It has one mask table for both
+receivers, with a switch for each. A frequency below the mask gives no residual, and the
+other frequencies of the satellite stay. With the ionosphere-free combination a masked
+frequency of the combination removes the satellite. Set the same fields of `RtkOptions` as
+of `SppOptions` in the next example, and set `snr_mask_rover` or `snr_mask_base` for the
+mask.
+
+To turn the signal strength weight on, set `snr_error` above 0. The next example does
+that, sets a mask of 35 dB-Hz on the first frequency, leaves E33 out and forces E14 in:
+
+```rust
+use rtklib2::sat::Satellite;
+use rtklib2::spp::{SnrMask, SppOptions};
+
+let mut options = SppOptions::default();
+// Weight by signal strength: a weak signal gets a larger variance.
+options.snr_error = 0.003;
+// SNR mask: at every elevation at least 35 dB-Hz on the first frequency.
+let mut levels = [[0.0; 9]; 4];
+levels[0] = [35.0; 9];
+options.snr_mask = Some(SnrMask::try_new(levels)?);
+// Leave E33 out, and use E14 although its ephemeris says that it is not healthy.
+options.excluded_satellites = vec!["E33".parse::<Satellite>()?];
+options.included_satellites = vec!["E14".parse::<Satellite>()?];
+```
+
+With the weight on or a mask above 0, a record without a signal strength counts as 0
+dB-Hz: it gets a large variance, and a level above 0 rejects it. A satellite in both lists
+is excluded. A forced satellite skips only the health and variance tests: the elevation
+mask, the SNR mask and a missing ephemeris still remove it.
+
+The receiver error term adds the square of `receiver_error` times the standard deviation
+of the record: `SignalObs::pseudorange_std` in m, and for the phase of the RTK engine also
+`SignalObs::phase_std` in cycles times 0.2. The RTK engine reads the record of the rover
+only. A record without a deviation gets no term. A file holds real deviations when its
+writer put them in the digit after a value, as RTKLIB-EX `convbin` does with the option
+`-RCVSTDS`. Ordinary RINEX files hold the signal strength indicator there, and the reader
+reads it as a deviation (a digit 7 after a pseudorange gives 40.96 m), so leave the factor
+at 0 for them.
+
+## Changes after version 0.1.1
+
+- `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
+  `snr_max` or `snr_error` uses these values in its single point position too. With the
+  default options the results are the same as before.
+- `SignalObs` has the two new public fields `pseudorange_std` and `phase_std`. A full
+  literal or a full pattern of `SignalObs` does not compile. End a literal with
+  `..SignalObs::new(code)`, and a pattern with `..`.
+- A `SignalObs` that the RINEX reader gives can hold deviations, from the digit after a
+  pseudorange or phase value. A comparison with `==` against a record of a receiver
+  decoder can then be false where it was true before.
+- RINEX names that digit the signal strength indicator, and ordinary files hold that
+  indicator there. RTKLIB-EX reads it as a deviation, and so does rtklib2: a digit 7
+  after a pseudorange gives 40.96 m. The column holds real deviations in files that
+  RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
 
 ## Changes for code written against source before version 0.1.0
 

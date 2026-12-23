@@ -2,11 +2,17 @@
 
 //! Single point positioning (SPP) with the pseudoranges of all satellite systems.
 //!
-//! The engine follows the single point positioning of RTKLIB-EX for the default options of
-//! `rnx2rtkp`: the first frequency pseudorange, the broadcast ionosphere model, the
-//! Saastamoinen troposphere model and the broadcast ephemeris. Which systems are used is the
-//! option [`SppOptions::systems`]. The SNR mask and code bias files are not supported.
-//! Explicit SBAS selection uses type 9 satellite positions, without SBAS corrections.
+//! The engine follows the single point positioning of RTKLIB-EX. It always uses what
+//! the default options of `rnx2rtkp` select: the first frequency pseudorange, the broadcast
+//! ionosphere model, the Saastamoinen troposphere model and the broadcast ephemeris. Which
+//! systems are used is the option [`SppOptions::systems`]. The weight of a pseudorange
+//! follows the error terms of the options ([`SppOptions::phase_error`]), also the signal
+//! strength term ([`SppOptions::snr_error`]) and the receiver error term
+//! ([`SppOptions::receiver_error`]), both off by default. An SNR mask
+//! ([`SppOptions::snr_mask`]) and lists of excluded and included satellites
+//! ([`SppOptions::excluded_satellites`], [`SppOptions::included_satellites`]) select the
+//! satellites, all off by default. Code bias files are not supported. Explicit SBAS
+//! selection uses type 9 satellite positions, without SBAS corrections.
 //!
 //! The states are the receiver position and clock values in m. RTKLIB-EX estimates nine
 //! states: the position, the clock of GPS and SBAS, and one clock offset for each of
@@ -71,6 +77,7 @@ mod options;
 mod position;
 mod pseudorange;
 mod raim;
+mod snr;
 mod solution;
 mod velocity;
 use crate::atmos::Klobuchar;
@@ -83,6 +90,8 @@ use crate::time::Time;
 use alloc::vec::Vec;
 pub use options::SppOptions;
 pub(crate) use pseudorange::{error_factor, is_excluded};
+pub use snr::SnrMask;
+pub(crate) use snr::power_term as snr_power_term;
 pub use solution::{EnuDeviations, Solution, SolutionStatus, TimeOffset, Velocity};
 
 /// Number of states of the RTKLIB-EX least squares problem: the position, the clock of GPS
@@ -138,6 +147,13 @@ struct SatData {
     /// The Doppler (Hz) of the first frequency, as stored,
     /// from [`SatObs::doppler`](crate::obs::SatObs::doppler).
     doppler: Option<f64>,
+    /// Signal strength (dB-Hz) of the first frequency as a 32-bit value, from
+    /// [`SatObs::snr`](crate::obs::SatObs::snr); 0.0 when the record has none.
+    snr: f32,
+    /// Pseudorange standard deviation (m) of the first frequency as a 32-bit value, from
+    /// [`SatObs::pseudorange_std`](crate::obs::SatObs::pseudorange_std); 0.0 when the
+    /// record has none.
+    pseudorange_std: f32,
 }
 
 /// One row of the least squares problem, from [`rescode_with_looks`].
@@ -243,9 +259,10 @@ impl Spp {
     /// Computes the position of one epoch from the first frequency pseudoranges of the
     /// satellites of [`SppOptions::systems`].
     ///
-    /// Records of other systems are dropped first, also before the rule for duplicated
-    /// records. The satellite states come from [`Navigation::satellite_state`] at the
-    /// observation time with the transmission pseudorange.
+    /// Records of other systems and of [`SppOptions::excluded_satellites`] are dropped
+    /// first, also before the rule for duplicated records. The satellite states come from
+    /// [`Navigation::satellite_state`] at the observation time with the transmission
+    /// pseudorange.
     ///
     /// The pseudorange of a satellite and its code are those of the slot 0, and the
     /// transmission time uses the first slot that has a value: with a code selection of the
@@ -264,8 +281,8 @@ impl Spp {
     /// with a bad geometry still moves the start of the next epoch.
     ///
     /// RAIM ([`SppOptions::raim`]) runs only when the first solve fails with any error and
-    /// the epoch has 6 or more records of the systems of the options. The records without a
-    /// satellite state count; the number 6 changes no result, because a trial has one
+    /// the epoch has 6 or more records that are not dropped (see above). The records without
+    /// a satellite state count; the number 6 changes no result, because a trial has one
     /// record less and needs 5 used satellites. Trial `i` solves again without the record
     /// `i` (one record, not one satellite), in the order of the records, with the same
     /// satellite states and clock values 0. The first trial starts at (0, 0, 0), and each
@@ -300,12 +317,11 @@ impl Spp {
     /// observation time, and each value of [`Solution::time_offsets`] is the whole receiver
     /// clock bias of its system.
     ///
-    /// Errors: [`Error::NoObservations`] when no record of the epoch belongs to a system of
-    /// the options; [`Error::TooFewSatellites`] when an iteration has fewer used satellites
-    /// than 3 plus the number of groups with a used satellite (in RTKLIB-EX the constraint
-    /// rows count); [`Error::SingularMatrix`]; [`Error::NotConverged`];
-    /// [`Error::BadGeometry`] when the GDOP of the used satellites is not above 0 or is above
-    /// 30.
+    /// Errors: [`Error::NoObservations`] when every record of the epoch is dropped (see
+    /// above); [`Error::TooFewSatellites`] when an iteration has fewer used satellites than 3
+    /// plus the number of groups with a used satellite (in RTKLIB-EX the constraint rows
+    /// count); [`Error::SingularMatrix`]; [`Error::NotConverged`]; [`Error::BadGeometry`]
+    /// when the GDOP of the used satellites is not above 0 or is above 30.
     ///
     /// The group delay of a satellite is the one of `SatState::group_delay` (the first
     /// record); see the module text for the rules of each system. The ionosphere model is
@@ -371,7 +387,8 @@ impl Spp {
 
     /// Satellites whose states this epoch requests, in observation order.
     ///
-    /// Includes only enabled systems with a transmission pseudorange from the epoch's
+    /// Includes only enabled systems, without the excluded satellites
+    /// ([`SppOptions::excluded_satellites`]), with a transmission pseudorange from the epoch's
     /// code selection. A range in another usable primary slot still requests a state.
     /// Missing ranges keep their ordinary solve behavior but request no state.
     /// Use with [`LiveNavigation::set_epoch`](crate::ephemeris::LiveNavigation::set_epoch)
@@ -389,16 +406,19 @@ impl Spp {
         epoch: &'a ObsEpoch,
     ) -> impl Iterator<Item = (&'a SatObs, Option<f64>)> + 'a {
         let systems = &self.options.systems;
+        let excluded = &self.options.excluded_satellites;
         let selection = epoch.code_selection.as_ref();
         epoch
             .satellites
             .iter()
-            .filter(move |obs| systems.contains(&obs.satellite.system()))
+            .filter(move |obs| {
+                systems.contains(&obs.satellite.system()) && !excluded.contains(&obs.satellite)
+            })
             .map(move |obs| (obs, obs.transmission_pseudorange(selection)))
     }
 
-    /// The records of the systems of the options with the satellite state and the first
-    /// frequency observation, in the order of the epoch.
+    /// The records of the systems of the options, without the excluded satellites, with the
+    /// satellite state and the first frequency observation, in the order of the epoch.
     fn records(&self, epoch: &ObsEpoch, nav: &Navigation) -> Vec<SatData> {
         let selection = epoch.code_selection.as_ref();
         let mut sats = Vec::new();
@@ -410,6 +430,10 @@ impl Spp {
                 observation: obs.pseudorange(0, selection),
                 channel: nav.glonass_channel(obs.satellite),
                 doppler: obs.doppler(0, selection).map(|(_, doppler)| doppler),
+                snr: obs.snr(0, selection).map_or(0.0, |(_, snr)| snr as f32),
+                pseudorange_std: obs
+                    .pseudorange_std(0, selection)
+                    .map_or(0.0, |(_, std)| std as f32),
             });
         }
         sats

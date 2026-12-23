@@ -16,7 +16,8 @@ mod common;
 
 use common::{
     Largest, MultiTraceExtract, POSITION_BOUND, PosLine, assert_pos_line, compare_pos_line,
-    parse_pos_lines, print_largest, read_multi_trace_extract, satellite_of_c_number, testdata,
+    parse_pos_lines, print_largest, read_multi_trace_extract, read_reference_text,
+    satellite_of_c_number, str1_epochs, str1_nav,
 };
 use rtklib2_core::Error;
 use rtklib2_core::ephemeris::{Ephemeris, GroupDelay, Navigation};
@@ -24,7 +25,6 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::sync::OnceLock;
 
 /// Number of epochs of the observation file (the trace has 120 `3 satposs` lines).
@@ -49,19 +49,12 @@ const SYSTEMS_WITHOUT_GPS: [System; 4] = [
 
 fn epochs() -> &'static [ObsEpoch] {
     static EPOCHS: OnceLock<Vec<ObsEpoch>> = OnceLock::new();
-    EPOCHS.get_or_init(|| {
-        read_obs_file(testdata("rinex").join("STR100AUS_R_20263000000_01H_30S_MO.rnx"))
-            .expect("stored observation file")
-            .epochs
-    })
+    EPOCHS.get_or_init(str1_epochs)
 }
 
 fn nav() -> &'static Navigation {
     static NAV: OnceLock<Navigation> = OnceLock::new();
-    NAV.get_or_init(|| {
-        read_nav_file(testdata("rinex").join("STR100AUS_R_20263000000_01D_MN.rnx"))
-            .expect("stored navigation file")
-    })
+    NAV.get_or_init(str1_nav)
 }
 
 fn trace() -> &'static MultiTraceExtract {
@@ -70,10 +63,7 @@ fn trace() -> &'static MultiTraceExtract {
 }
 
 fn pos_lines(name: &str) -> Vec<PosLine> {
-    let path = testdata("reference").join(name);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
-    parse_pos_lines(&text)
+    parse_pos_lines(&read_reference_text(name))
 }
 
 fn options(systems: &[System]) -> SppOptions {

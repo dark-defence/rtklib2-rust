@@ -1,13 +1,13 @@
 # Limits and differences from RTKLIB-EX
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
-`release/<version>` of the repository.
+This guide describes the source on this branch. The guide of each release stays on
+the branch `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Solution and text formats (8); RINEX
+Navigation data (18); Positioning (3); RTK (9); Solution and text formats (11); RINEX
 (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (58); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -27,17 +27,16 @@ optimizer can change last bits, and an ill-conditioned filter can amplify them. 
 platform runs in the README that predate the RTK changes do not prove that the current
 version agrees on those targets.
 
-## What version 0.1.1 does not have
+## What this version does not have
 
 - No fixed ambiguity solution, no backward or combined processing, no moving base.
 - No PPP and no positioning with precise products. No antenna models.
-- No RTK SNR mask and no RTK option for excluded satellites.
-- RTK has no earth tide correction, no receiver standard deviation term in the
-  measurement variance, no inter-channel bias of GLONASS and SBAS, and no static start.
-  Its ionosphere options are off, ionosphere-free combination and estimate only.
-- The single point solution uses the default options of `rnx2rtkp` (broadcast
-  ionosphere and ephemeris, Saastamoinen troposphere). It has no SNR mask and no code
-  bias files, and its Doppler error option is fixed at its default value.
+- RTK has no earth tide correction, no inter-channel bias of GLONASS and SBAS, and no
+  static start. Its ionosphere options are off, ionosphere-free combination and estimate
+  only.
+- The single point solution uses the broadcast ionosphere and ephemeris and the
+  Saastamoinen troposphere, with no other choice. It has no code bias files, and its
+  Doppler error option is fixed at its default value.
 - The position writer has no velocity columns.
 - No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
   rover epoch with a base epoch and calls the engines (see the
@@ -729,6 +728,56 @@ Each row below is complete on its own, with the C place at the reference commit.
   The C text is read from the sources and the rules of the C library, not from a run.
   This page does not claim that a solution of a program holds a NaN.
 
+### KD-PS10
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `readsolopt`, lines 765-776.
+- C place: `src/solution.c`: function `decode_solopt`, lines 727-731.
+- C does: C takes the form of the lines from the first 100 lines of a file. It takes the
+  time label from the last header line among them that holds `GPST`, `UTC` or `JST`,
+  also when that line names an input file.
+- rtklib2 does: Takes form, separator and time label from each column line, wherever it
+  stands. The base station line and the legend belong to the next column line.
+- Effect: A file with a long header and two joined files read right. The difference
+  needs a header that `rnx2rtkp` writes only with many input files or after a join. Read
+  from the C source; the C reader was not run.
+
+### KD-PS11
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `inputsol`, lines 801-821.
+- C place: `src/solution.c`: function `tonum`, lines 124-128.
+- C place: `src/postpos.c`: function `outinvalidtm`, line 385.
+- C does: C drops a line that does not decode, with no message. It reads the leading
+  number of a field such as `12ab`, takes a field with no number as 0, moves all later
+  fields for an empty field between two separators, and drops a last line with no line
+  end. The events file of `rnx2rtkp` can hold lines that end with
+  `Q=0, Time mark is not valid`: in the default form C reads such a line as latitude,
+  longitude and height 0 with quality 0.
+- rtklib2 does: Gives one error for each such line, also one for data lines that have no
+  column line.
+- Effect: Nothing is lost in silence, and no text becomes a position. A caller can skip
+  the errors. Read from the C source; the C reader was not run. No line of this kind was
+  seen in real data.
+
+### KD-PS12
+
+- Kind: wider counter.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `covtosol`, lines 160-168; function
+  `covtosol_vel`, lines 180-188.
+- C place: `src/solution.c`: function `decode_solxyz`, lines 449, 461-462 and 483.
+- C place: `src/solution.c`: function `decode_solllh`, lines 511-512, 525-526 and 549;
+  function `decode_solenu`, lines 566-567, 579-580 and 601.
+- C does: C keeps the covariances, the age and the ratio in single precision, sets a
+  quality number above 7 to 0 and keeps the number of satellites in 8 bits.
+- rtklib2 does: Keeps `f64` values, and the quality number and the number of satellites
+  as the file has them.
+- Effect: Values can differ from C in their last bits, and large numbers are not cut.
+  Read from the C source; the C reader was not run.
+
 ## RINEX
 
 ### KD-O1
@@ -866,7 +915,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rinex.c`: function `outrnxobsb`, lines 2557-2565.
 - C does: The signal strength digit (flag after a value) is written from the deviations
   `Pstd` and `Lstd`.
-- rtklib2 does: `SignalObs` has no deviation field, so the digit is always blank.
+- rtklib2 does: Writes no digit. `SignalObs::pseudorange_std` and `phase_std` are not
+  written.
 - Effect: The digit is blank in every file.
 
 ### KD-O7

@@ -26,8 +26,8 @@
 //!   fields of the line move.
 //! * KD-O4: phase shift of every type is 0 (header has no field for it). RTKLIB-EX takes
 //!   the shift from its options; its `convbin` never sets it. Record shift is 0 too.
-//! * KD-O5: strength digit always blank. RTKLIB-EX writes it from the signal deviation;
-//!   [`SignalObs`] has no deviation field.
+//! * KD-O5: writes no digit after a value. RTKLIB-EX writes it from the signal deviation.
+//!   [`SignalObs::pseudorange_std`] and [`SignalObs::phase_std`] are not written.
 //! * KD-O7: no limit of 100 comments, none of 64 chars per comment before cut to 60.
 //! * KD-O8: NaN value prints `NaN`; the C library prints `nan` (or `-nan` on some
 //!   systems). Same rule as `.pos` writer (`crate::pos`). An infinite observation value
@@ -932,12 +932,13 @@ fn obs_index<'a>(
     })
 }
 
-/// One observation field: value, LLI digit, strength digit (always blank, KD-O5). `lli` is
-/// `None` for type that has no LLI; a field with an LLI is a phase. A value that fits
-/// F14.3 prints as it is; from -1e9 up to [`FIELD_MIN`] it prints as [`FIELD_MIN`] (KD-O9
-/// of the module doc), and one unit past [`FIELD_MAX`] as [`FIELD_MAX`]. Further out, a
-/// phase prints as its remainder by 1e9 with bit 0 of the LLI set and any other kind is
-/// missing (KD-O10 of the module doc). NaN and infinity print `NaN` (KD-O8).
+/// One observation field: value, LLI digit, strength digit (always blank, KD-O5 of the
+/// module doc). `lli` is `None` for type that has no LLI; a field with an LLI is a
+/// phase. A value that fits F14.3 prints as it is; from -1e9 up to [`FIELD_MIN`] it
+/// prints as [`FIELD_MIN`] (KD-O9 of the module doc), and one unit past [`FIELD_MAX`] as
+/// [`FIELD_MAX`]. Further out, a phase prints as its remainder by 1e9 with bit 0 of the
+/// LLI set and any other kind is missing (KD-O10 of the module doc). NaN and infinity
+/// print `NaN` (KD-O8).
 fn write_field(out: &mut impl Write, value: Option<f64>, lli: Option<u8>) -> Result<(), Error> {
     let mut digit = lli.map_or(0, |lli| lli & LLI_PRINTED);
     match value.filter(|&value| value != 0.0) {

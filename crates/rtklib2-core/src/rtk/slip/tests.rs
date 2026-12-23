@@ -24,6 +24,8 @@ fn record(prn: u8, receiver: Receiver, tow: f64) -> ObsRecord {
         pseudorange: [None; MAX_FREQUENCIES],
         doppler: [None; MAX_FREQUENCIES],
         snr: [None; MAX_FREQUENCIES],
+        pseudorange_std: [0.0; MAX_FREQUENCIES],
+        phase_std: [0.0; MAX_FREQUENCIES],
         lli: [0; MAX_FREQUENCIES],
     }
 }

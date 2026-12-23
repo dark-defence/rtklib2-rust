@@ -1,4 +1,5 @@
 use super::*;
+use crate::spp::SnrMask;
 use core::f64::consts::PI;
 
 /// Every default is the RTKLIB-EX default. Source: RTKLIB-EX source, read.
@@ -39,6 +40,12 @@ fn default_options_equal_the_c_defaults() {
     assert_eq!(o.phase_error_baseline, 0.0);
     assert_eq!(o.snr_max, 52.0);
     assert_eq!(o.snr_error, 0.0);
+    assert_eq!(o.snr_mask, SnrMask::default());
+    assert!(!o.snr_mask_rover);
+    assert!(!o.snr_mask_base);
+    assert_eq!(o.excluded_satellites, []);
+    assert_eq!(o.included_satellites, []);
+    assert_eq!(o.receiver_error, 0.0);
     assert_eq!(o.clock_stability, 5e-12);
     assert_eq!(o.bias_std, 30.0);
     assert_eq!(o.ionosphere_std, 0.03);
@@ -231,6 +238,13 @@ fn validate_rejects_a_negative_phase_error_baseline() {
 #[test]
 fn validate_rejects_a_negative_snr_error() {
     rejects(|o| o.snr_error = -1.0);
+}
+
+/// A receiver error factor that is below 0 or not a number.
+#[test]
+fn validate_rejects_a_bad_receiver_error() {
+    rejects(|o| o.receiver_error = -1.0);
+    rejects(|o| o.receiver_error = f64::NAN);
 }
 
 /// A negative clock stability.

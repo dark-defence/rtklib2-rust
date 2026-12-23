@@ -185,7 +185,7 @@ jobs:
       # hide it.
       - run: cargo test --locked -p rtklib2-core --no-default-features --features libm --release
       # On macOS ARM64 with default std, release tests require every solution line
-      # in 18 of 20 stored RTK runs to equal the whole C text (rule RT in
+      # in all stored RTK float runs but two to equal the whole C text (rule RT in
       # crates/rtklib2-formats/tests/rtk_reference.rs). This check excludes headers.
       # Separate checks cover multi_dop (changed reference satellite choice) and
       # gps_iflc (changed ionosphere-free variance and bias units). The rtklib2-gui
@@ -309,6 +309,7 @@ jobs:
         include:
           - { target: convbin, seeds: "testdata/raw/*" }
           - { target: ntrip, seeds: "testdata/reference/str2str_ntrip_request_*.txt" }
+          - { target: pos, seeds: "testdata/reference/*.pos" }
           - { target: rinex_nav, seeds: "testdata/rinex/*" }
           - { target: rinex_obs, seeds: "testdata/rinex/*" }
           - { target: rtcm3_messages, seeds: "" }

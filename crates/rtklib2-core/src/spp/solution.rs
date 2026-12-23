@@ -40,6 +40,26 @@ impl SolutionStatus {
             SolutionStatus::Ppp => 6,
         }
     }
+
+    /// The status of the quality number `q`, the reverse of [`SolutionStatus::q`].
+    /// `None` for a number with no status (0, or above 6).
+    ///
+    /// ```
+    /// use rtklib2_core::spp::SolutionStatus;
+    /// assert_eq!(SolutionStatus::from_q(1), Some(SolutionStatus::Fix));
+    /// assert_eq!(SolutionStatus::from_q(0), None);
+    /// ```
+    pub fn from_q(q: u8) -> Option<SolutionStatus> {
+        match q {
+            1 => Some(SolutionStatus::Fix),
+            2 => Some(SolutionStatus::Float),
+            3 => Some(SolutionStatus::Sbas),
+            4 => Some(SolutionStatus::Dgps),
+            5 => Some(SolutionStatus::Single),
+            6 => Some(SolutionStatus::Ppp),
+            _ => None,
+        }
+    }
 }
 
 /// The clock value of a system other than GPS and SBAS, from [`Solution::time_offsets`]: its

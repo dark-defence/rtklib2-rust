@@ -395,12 +395,30 @@ pub fn parse_pos_lines(text: &str) -> Vec<PosLine> {
         .collect()
 }
 
+/// The text of the stored C output or option file `testdata/reference/<name>`.
+pub fn read_reference_text(name: &str) -> String {
+    let path = testdata("reference").join(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+}
+
 /// Reads `testdata/reference/spp_gps_0759.pos` and parses its solution lines.
 pub fn read_pos_lines() -> Vec<PosLine> {
-    let path = testdata("reference").join("spp_gps_0759.pos");
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
-    parse_pos_lines(&text)
+    parse_pos_lines(&read_reference_text("spp_gps_0759.pos"))
+}
+
+/// Epochs of the observation file of station STR1 (`testdata/reference/commands.txt`,
+/// run `spp_multi_str1`).
+pub fn str1_epochs() -> Vec<ObsEpoch> {
+    read_obs_file(testdata("rinex").join("STR100AUS_R_20263000000_01H_30S_MO.rnx"))
+        .expect("stored observation file")
+        .epochs
+}
+
+/// Navigation data of the navigation file of station STR1.
+pub fn str1_nav() -> Navigation {
+    read_nav_file(testdata("rinex").join("STR100AUS_R_20263000000_01D_MN.rnx"))
+        .expect("stored navigation file")
 }
 
 /// Epochs of the observation file of run `spp_gps_0759` (`testdata/reference/commands.txt`).
@@ -1975,6 +1993,52 @@ pub fn conf_value<'a>(entries: &'a [(String, String)], key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no key {key}"))
         .1
 }
+
+/// The option keys of the SNR mask levels, by frequency index.
+pub const SNR_MASK_KEYS: [&str; 4] = [
+    "pos1-snrmask_L1",
+    "pos1-snrmask_L2",
+    "pos1-snrmask_L5",
+    "pos1-snrmask_L6",
+];
+
+/// The 9 levels (dB-Hz) of a value of one of [`SNR_MASK_KEYS`]: a list with commas.
+pub fn snr_mask_row(value: &str) -> [f64; 9] {
+    let row: Vec<f64> = value
+        .split(',')
+        .map(|level| level.trim().parse().expect("a level"))
+        .collect();
+    row.try_into().expect("9 levels")
+}
+
+/// The excluded and the included satellites of a value of the key `pos1-exclsats`: ids with
+/// blanks between them, `+` before an included one.
+pub fn satellite_lists(
+    value: &str,
+) -> (
+    Vec<rtklib2_core::sat::Satellite>,
+    Vec<rtklib2_core::sat::Satellite>,
+) {
+    let (mut excluded, mut included) = (Vec::new(), Vec::new());
+    for id in value.split_whitespace() {
+        let (list, id) = match id.strip_prefix('+') {
+            Some(id) => (&mut included, id),
+            None => (&mut excluded, id),
+        };
+        list.push(id.parse().expect("a satellite id"));
+    }
+    (excluded, included)
+}
+
+/// The names of the runs of `testdata/reference/commands.txt`, section 37, that change one
+/// option of the run `multi_static`. They have the files `rtk_<run>.conf` and `.pos` only.
+pub const RTK_OPTION_RUNS: [&str; 5] = [
+    "multi_snr",
+    "multi_mask_rover",
+    "multi_mask_base",
+    "multi_exclude",
+    "multi_std",
+];
 
 /// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
 /// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last

@@ -405,11 +405,14 @@ pub(crate) struct ObsRecord {
     pub(crate) pseudorange: [Option<f64>; MAX_FREQUENCIES], // (m)
     pub(crate) doppler: [Option<f32>; MAX_FREQUENCIES], // (Hz)
     pub(crate) snr: [Option<f32>; MAX_FREQUENCIES],   // (dB-Hz)
+    pub(crate) pseudorange_std: [f32; MAX_FREQUENCIES], // (m), 0.0 is none
+    pub(crate) phase_std: [f32; MAX_FREQUENCIES],     // (cycles), 0.0 is none
     pub(crate) lli: [u8; MAX_FREQUENCIES],            // bits 0-1
 }
 
 impl ObsRecord {
-    /// Whether the time, the phases, the pseudoranges, the Dopplers and the SNRs are finite.
+    /// Whether the time, the phases, the pseudoranges, the Dopplers, the SNRs and the
+    /// standard deviations are finite.
     pub(crate) fn is_finite(&self) -> bool {
         self.time.frac().is_finite()
             && self
@@ -423,6 +426,8 @@ impl ObsRecord {
                 .iter()
                 .chain(&self.snr)
                 .flatten()
+                .chain(&self.pseudorange_std)
+                .chain(&self.phase_std)
                 .all(|v| v.is_finite())
     }
 }
@@ -706,14 +711,18 @@ mod tests {
             pseudorange: [Some(2.0e7); MAX_FREQUENCIES],
             doppler: [Some(3.0); MAX_FREQUENCIES],
             snr: [Some(40.0); MAX_FREQUENCIES],
+            pseudorange_std: [0.5; MAX_FREQUENCIES],
+            phase_std: [0.02; MAX_FREQUENCIES],
             lli: [0; MAX_FREQUENCIES],
         };
         assert!(record.is_finite());
-        let changes: [fn(&mut ObsRecord); 5] = [
+        let changes: [fn(&mut ObsRecord); 7] = [
             |r| r.phase[1] = Some(f64::NAN),
             |r| r.pseudorange[2] = Some(f64::INFINITY),
             |r| r.doppler[0] = Some(f32::NEG_INFINITY),
             |r| r.snr[3] = Some(f32::NAN),
+            |r| r.pseudorange_std[1] = f32::INFINITY,
+            |r| r.phase_std[2] = f32::NAN,
             |r| r.time = r.time + f64::NAN,
         ];
         for change in changes {

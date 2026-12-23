@@ -1,5 +1,7 @@
 use super::position::MAX_GDOP;
-use super::pseudorange::{corrected_pseudorange, pseudorange_variance, rescode};
+use super::pseudorange::{
+    corrected_pseudorange, pseudorange_variance, rescode, rescode_with_looks,
+};
 use super::raim::{RAIM_MIN_SATELLITES, RAIM_START_RMS, is_not_worse};
 use super::solution::signed_sqrt;
 use super::velocity::DOPPLER_ERROR_HZ;
@@ -45,6 +47,8 @@ fn sat_data(prn: u8, state: Option<SatState>, pr: Option<f64>) -> SatData {
         observation: pr.map(|p| (Code::L1C, p)),
         channel: None,
         doppler: None,
+        snr: 0.0,
+        pseudorange_std: 0.0,
     }
 }
 
@@ -79,6 +83,11 @@ fn look(rr: &[f64; 3], rs: &EcefPosition) -> (f64, f64, f64, f64) {
 
 const MASK: f64 = 15.0 * (PI / 180.0);
 
+/// The variance of a record without signal strength, with the default options.
+fn default_variance(elevation: f64, system: System) -> f64 {
+    pseudorange_variance(&SppOptions::default(), elevation, system, 0.0, 0.0)
+}
+
 fn one_row(iteration: usize, sat: SatData, rr: [f64; 3], dtr: f64, time: Time) -> Vec<Row> {
     let mut x = [0.0; NX];
     x[..4].copy_from_slice(&[rr[0], rr[1], rr[2], dtr]);
@@ -91,7 +100,7 @@ fn one_row(iteration: usize, sat: SatData, rr: [f64; 3], dtr: f64, time: Time) -
 /// would give (9e-6 + 9e-6/0.25) * 90000 = 4.05.
 #[test]
 fn variance_divides_by_the_sine_not_its_square() {
-    let v = pseudorange_variance(30f64.to_radians(), System::Gps);
+    let v = default_variance(30f64.to_radians(), System::Gps);
     assert!((v - 2.43).abs() < 1e-9, "{v}");
     assert!((v - 4.05).abs() > 1.0);
 }
@@ -101,16 +110,13 @@ fn variance_divides_by_the_sine_not_its_square() {
 /// differs, so the clip is not applied to every elevation.
 #[test]
 fn variance_uses_at_least_five_degrees() {
-    let at_five = pseudorange_variance(5f64.to_radians(), System::Gps);
+    let at_five = default_variance(5f64.to_radians(), System::Gps);
     let expected = (9e-6 + 9e-6 / 5f64.to_radians().sin()) * 90000.0;
     assert!((at_five - expected).abs() < 1e-9);
-    assert_eq!(
-        pseudorange_variance(2f64.to_radians(), System::Gps),
-        at_five
-    );
-    assert_eq!(pseudorange_variance(-1.0, System::Gps), at_five);
-    assert!(pseudorange_variance(6f64.to_radians(), System::Gps) < at_five);
-    assert!(pseudorange_variance(f64::NAN, System::Gps).is_nan());
+    assert_eq!(default_variance(2f64.to_radians(), System::Gps), at_five);
+    assert_eq!(default_variance(-1.0, System::Gps), at_five);
+    assert!(default_variance(6f64.to_radians(), System::Gps) < at_five);
+    assert!(default_variance(f64::NAN, System::Gps).is_nan());
 }
 
 /// Iteration 0: no atmosphere. The residual is `p - (r + dtr - CLIGHT * clock_bias)` with
@@ -136,7 +142,7 @@ fn iteration_zero_has_no_atmosphere() {
     assert_eq!(rows.len(), 1);
     let expected_v = pr - (r + 1000.0 - CLIGHT * 1e-4);
     assert_eq!(rows[0].v, expected_v);
-    let expected_var = 5.76 + 0.09 + pseudorange_variance(el, System::Gps);
+    let expected_var = 5.76 + 0.09 + default_variance(el, System::Gps);
     assert_eq!(rows[0].var, expected_var);
     // the design row is [-e, 1] and 0 in the columns of the other groups
     let (_, e) = geometric_distance(&rs, &EcefPosition::from_raw(rr)).unwrap();
@@ -175,7 +181,7 @@ fn later_iterations_add_the_atmosphere_and_its_variances() {
     let vtrp = (0.3 / (el.sin() + 0.1)) * (0.3 / (el.sin() + 0.1));
     assert_eq!(
         rows[0].var,
-        5.76 + 0.09 + vion + vtrp + pseudorange_variance(el, System::Gps)
+        5.76 + 0.09 + vion + vtrp + default_variance(el, System::Gps)
     );
     // The values with the square of `sin(el)` or without the 0.1 are far from the right one.
     let wrong = 5.76 + 0.09 + vion + (0.3 / (el.sin() * el.sin() + 0.1)).powi(2);
@@ -297,6 +303,8 @@ fn code_without_frequency_is_skipped_after_iteration_zero() {
         observation: Some((Code::L7Q, 2.1e7)),
         channel: None,
         doppler: None,
+        snr: 0.0,
+        pseudorange_std: 0.0,
     };
     assert_eq!(one_row(0, make(), rr, 0.0, epoch_time()).len(), 1);
     assert_eq!(one_row(1, make(), rr, 0.0, epoch_time()).len(), 0);
@@ -336,6 +344,7 @@ fn galileo_only_epoch() -> ObsEpoch {
                 doppler: None,
                 snr: None,
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             }],
         }],
         code_selection: None,
@@ -411,6 +420,7 @@ fn satellites_without_ephemeris_are_not_used() {
         doppler: None,
         snr: None,
         lli: 0,
+        ..SignalObs::new(Code::L1C)
     };
     let epoch = ObsEpoch {
         time: epoch_time(),
@@ -437,6 +447,17 @@ fn status_numbers_are_those_of_c() {
     assert_eq!(SolutionStatus::Dgps.q(), 4);
     assert_eq!(SolutionStatus::Single.q(), 5);
     assert_eq!(SolutionStatus::Ppp.q(), 6);
+}
+
+/// Each of the numbers 1 to 6 gives the status with that number; other numbers give none.
+#[test]
+fn status_from_quality_number() {
+    for q in 1..=6 {
+        assert_eq!(SolutionStatus::from_q(q).map(SolutionStatus::q), Some(q));
+    }
+    for q in [0, 7, u8::MAX] {
+        assert_eq!(SolutionStatus::from_q(q), None);
+    }
 }
 
 /// The default mask is 15 degrees.
@@ -523,6 +544,8 @@ fn sat_in(system: System, number: u8, state: Option<SatState>, pr: Option<f64>) 
         observation: pr.map(|p| (code_of(system), p)),
         channel: (system == System::Glonass).then_some(0),
         doppler: None,
+        snr: 0.0,
+        pseudorange_std: 0.0,
     }
 }
 
@@ -557,7 +580,7 @@ fn error_factor_depends_on_the_system() {
         (System::Navic, 5.4675),
         (System::Sbas, 21.87),
     ] {
-        let v = pseudorange_variance(el, system);
+        let v = default_variance(el, system);
         assert!((v - expected).abs() < 1e-9, "{system:?}: {v}");
     }
     // The row of a GLONASS satellite has the variance of the satellite state plus 0.3^2
@@ -573,7 +596,7 @@ fn error_factor_depends_on_the_system() {
         rescode(0, &[sat], &x, epoch_time(), None, MASK).0[0].var
     };
     let gps = var(System::Gps);
-    assert_eq!(gps, 5.76 + 0.09 + pseudorange_variance(el, System::Gps));
+    assert_eq!(gps, 5.76 + 0.09 + default_variance(el, System::Gps));
     let glonass = var(System::Glonass);
     assert!((glonass - (5.76 + 0.09 + 2.25 * (gps - 5.76 - 0.09))).abs() < SUM_BOUND);
     assert!(var(System::Glonass) > gps + 0.1);
@@ -2346,6 +2369,7 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
                     doppler: None,
                     snr: None,
                     lli: 0,
+                    ..SignalObs::new(Code::L1C)
                 }],
             }
         })
@@ -2373,4 +2397,420 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
             .filter(|r| r.used)
             .all(|r| r.azel.is_some() && r.residual != 0.0)
     );
+}
+
+// ---- weight options ----
+
+/// The 32-bit value of 44.1, as a 64-bit number.
+const SNR_44_1_AS_32_BIT: f64 = 44.099998474121094;
+
+/// Options with the signal strength term on: `snr_error` 0.003 m, `snr_max` 52 dB-Hz.
+fn snr_options() -> SppOptions {
+    SppOptions {
+        snr_error: 0.003,
+        ..SppOptions::default()
+    }
+}
+
+/// The formula of the variance with the signal strength term for GPS: the constant part,
+/// the elevation part over `sin(el)`, the term `0.003^2 * 10^(0.1*(52 - snr))`, times the
+/// error ratio 300 squared. `snr` is at most 52.
+fn snr_formula(elevation: f64, snr: f64) -> f64 {
+    let base = 0.003 * 0.003;
+    let mut sum = base + base / elevation.sin();
+    sum += base * 10f64.powf(0.1 * (52.0 - snr));
+    sum * 90000.0
+}
+
+/// An epoch with one GPS satellite that has a pseudorange and the given signal strength.
+fn one_signal_epoch(snr: Option<f64>) -> ObsEpoch {
+    ObsEpoch {
+        time: epoch_time(),
+        satellites: vec![SatObs {
+            satellite: Satellite::new(System::Gps, 3).unwrap(),
+            signals: vec![SignalObs {
+                code: Code::L1C,
+                source_slot: None,
+                pseudorange: Some(2.1e7),
+                phase: None,
+                doppler: None,
+                snr,
+                lli: 0,
+                ..SignalObs::new(Code::L1C)
+            }],
+        }],
+        code_selection: None,
+    }
+}
+
+/// The signal strength enters as a 32-bit value: a record of 44.1 dB-Hz is 44.099998...
+/// and the variance of that value differs from the one of 44.1.
+#[test]
+fn the_signal_strength_enters_as_a_32_bit_value() {
+    let nav = Navigation::new(Vec::new(), None);
+    let spp = Spp::new(snr_options());
+    let sats = spp.records(&one_signal_epoch(Some(44.1)), &nav);
+    assert_eq!(
+        f64::from(sats[0].snr).to_bits(),
+        SNR_44_1_AS_32_BIT.to_bits()
+    );
+    let el = 30f64.to_radians();
+    let expected = snr_formula(el, SNR_44_1_AS_32_BIT);
+    assert_ne!(expected.to_bits(), snr_formula(el, 44.1).to_bits());
+    let got = pseudorange_variance(&snr_options(), el, System::Gps, sats[0].snr, 0.0);
+    assert_eq!(got.to_bits(), expected.to_bits());
+}
+
+/// A record without a signal strength counts as 0 dB-Hz: the largest term.
+#[test]
+fn a_record_without_signal_strength_counts_as_zero() {
+    let nav = Navigation::new(Vec::new(), None);
+    let spp = Spp::new(snr_options());
+    let sats = spp.records(&one_signal_epoch(None), &nav);
+    assert_eq!(sats[0].snr, 0.0);
+    let el = 30f64.to_radians();
+    let got = pseudorange_variance(&snr_options(), el, System::Gps, sats[0].snr, 0.0);
+    assert_eq!(got.to_bits(), snr_formula(el, 0.0).to_bits());
+}
+
+/// The row of a record uses its signal strength.
+#[test]
+fn a_row_uses_the_signal_strength_of_its_record() {
+    let rr = receiver();
+    let rs = satellite_above(37.0, 140.0);
+    let (_, _, el, _) = look(&rr, &rs);
+    let mut x = [0.0; NX];
+    x[..3].copy_from_slice(&rr);
+    let mut sat = sat_data(3, Some(healthy_state(rs)), Some(2.1e7));
+    sat.snr = 40.0;
+    let options = snr_options();
+    let rows = rescode_with_looks(0, &[sat], &x, epoch_time(), None, &options, &mut []).0;
+    let expected = 5.76 + 0.09 + pseudorange_variance(&options, el, System::Gps, 40.0, 0.0);
+    assert_eq!(rows[0].var, expected);
+    assert_ne!(rows[0].var, 5.76 + 0.09 + default_variance(el, System::Gps));
+}
+
+/// `snr_error` 0, below 0 or not a number: there is no signal strength term.
+#[test]
+fn the_signal_strength_term_needs_an_error_above_zero() {
+    let el = 30f64.to_radians();
+    for snr_error in [0.0, -0.003, f64::NAN] {
+        let options = SppOptions {
+            snr_error,
+            ..SppOptions::default()
+        };
+        let got = pseudorange_variance(&options, el, System::Gps, 20.0, 0.0);
+        assert_eq!(
+            got.to_bits(),
+            default_variance(el, System::Gps).to_bits(),
+            "{snr_error}"
+        );
+    }
+}
+
+/// The default options give the variance of the constant terms 0.003 m, 0.003 m and the
+/// ratio 300, without the signal strength; `snr_max` is 52 dB-Hz.
+#[test]
+fn the_default_weight_is_the_one_of_the_constant_terms() {
+    let options = SppOptions::default();
+    assert_eq!(options.phase_error, 0.003);
+    assert_eq!(options.phase_error_elevation, 0.003);
+    assert_eq!(options.error_ratio, 300.0);
+    assert_eq!(options.snr_max, 52.0);
+    assert_eq!(options.snr_error, 0.0);
+    let el = 30f64.to_radians();
+    let base: f64 = 0.003 * 0.003;
+    let expected = (base + base / el.sin()) * 90000.0;
+    assert_eq!(
+        pseudorange_variance(&options, el, System::Gps, 40.0, 0.0).to_bits(),
+        expected.to_bits()
+    );
+}
+
+/// The terms and the ratio come from the options. At 30 degrees, with the constant term
+/// 0.005 m, the elevation term 0.002 m and the ratio 100: (25e-6 + 4e-6/0.5) * 1e4 = 0.33.
+#[test]
+fn the_error_terms_come_from_the_options() {
+    let options = SppOptions {
+        phase_error: 0.005,
+        phase_error_elevation: 0.002,
+        error_ratio: 100.0,
+        ..SppOptions::default()
+    };
+    let v = pseudorange_variance(&options, 30f64.to_radians(), System::Gps, 0.0, 0.0);
+    assert!((v - 0.33).abs() < 1e-9, "{v}");
+}
+
+/// A term that is not finite gives an error, not a value; an engine with the default
+/// options solves the same records.
+#[test]
+fn an_error_term_that_is_not_finite_gives_an_error() {
+    let plan = [
+        (System::Gps, 0, 0.0),
+        (System::Gps, 1, 0.0),
+        (System::Gps, 3, 0.0),
+        (System::Gps, 4, 0.0),
+    ];
+    let options = SppOptions {
+        phase_error: f64::NAN,
+        ..SppOptions::default()
+    };
+    let result = Spp::new(options).solve_records(epoch_time(), synthetic(&plan), None);
+    assert!(result.is_err(), "{result:?}");
+    assert!(solve_plan(&plan).is_ok());
+}
+
+// ---- receiver error term ----
+
+/// The 32-bit value of 40.96, as a 64-bit number: the deviation that the RINEX digit 7
+/// gives.
+const STD_40_96_AS_32_BIT: f64 = 40.959999084472656;
+
+/// Options with the receiver error term on with the factor 2.
+fn receiver_error_options() -> SppOptions {
+    SppOptions {
+        receiver_error: 2.0,
+        ..SppOptions::default()
+    }
+}
+
+/// The deviation of a record enters as a 32-bit value; a record without one counts as 0.
+#[test]
+fn the_deviation_enters_as_a_32_bit_value() {
+    let nav = Navigation::new(Vec::new(), None);
+    let spp = Spp::new(receiver_error_options());
+    let mut epoch = one_signal_epoch(None);
+    let sats = spp.records(&epoch, &nav);
+    assert_eq!(sats[0].pseudorange_std, 0.0);
+    epoch.satellites[0].signals[0].pseudorange_std = Some(40.96);
+    let sats = spp.records(&epoch, &nav);
+    assert_eq!(
+        f64::from(sats[0].pseudorange_std).to_bits(),
+        STD_40_96_AS_32_BIT.to_bits()
+    );
+}
+
+/// The term `(factor * std)^2` is added after the error ratio, so the ratio does not scale
+/// it, and before the square of the factor of the system (1.5 for GLONASS).
+#[test]
+fn the_receiver_error_term_follows_the_ratio() {
+    let options = receiver_error_options();
+    let el = 30f64.to_radians();
+    for (system, factor) in [(System::Gps, 1.0), (System::Glonass, 1.5)] {
+        let base: f64 = 0.003 * 0.003;
+        let term = (2.0 * STD_40_96_AS_32_BIT).powi(2);
+        let expected = factor * factor * ((base + base / el.sin()) * 90000.0 + term);
+        let got = pseudorange_variance(&options, el, system, 0.0, 40.96);
+        assert_eq!(got.to_bits(), expected.to_bits(), "{system:?}");
+    }
+}
+
+/// A factor of 0, below 0 or not a number, or a record without a deviation, gives no term.
+#[test]
+fn the_receiver_error_term_needs_a_factor_and_a_deviation() {
+    let el = 30f64.to_radians();
+    let plain = default_variance(el, System::Gps);
+    for (receiver_error, std) in [(0.0, 40.96), (-1.0, 40.96), (f64::NAN, 40.96), (1.0, 0.0)] {
+        let options = SppOptions {
+            receiver_error,
+            ..SppOptions::default()
+        };
+        let got = pseudorange_variance(&options, el, System::Gps, 0.0, std);
+        assert_eq!(got.to_bits(), plain.to_bits(), "{receiver_error} {std}");
+    }
+}
+
+// ---- SNR mask and satellite lists ----
+
+/// Levels (dB-Hz) of the first frequency index, unlike each other so that the elevation
+/// step and the interpolation show.
+const MASK_ROW: [f64; 9] = [10.0, 22.0, 30.0, 44.0, 50.0, 61.0, 70.0, 83.0, 90.0];
+
+/// A mask with `MASK_ROW` for the first index and the same level for each other index.
+fn test_mask() -> SnrMask {
+    SnrMask::try_new([MASK_ROW, [21.0; 9], [31.0; 9], [41.0; 9]]).unwrap()
+}
+
+/// The level of an elevation: below 5 degrees the first one, from 85 degrees the last one,
+/// linear between the levels at 5, 15, ... 85 degrees. At 10 degrees the level is half
+/// way from 10 to 22, at 80 degrees half way from 83 to 90.
+#[test]
+fn the_mask_level_follows_the_elevation() {
+    let mask = test_mask();
+    for (degrees, level) in [
+        (0.0, 10.0),
+        (5.0, 10.0),
+        (10.0, 16.0),
+        (45.0, 50.0),
+        (80.0, 86.5),
+        (85.0, 90.0),
+        (90.0, 90.0),
+    ] {
+        let el = f64::to_radians(degrees);
+        assert!(mask.rejects(0, el, level - 1e-6), "{degrees}");
+        assert!(!mask.rejects(0, el, level + 1e-6), "{degrees}");
+    }
+}
+
+/// A signal strength equal to the level passes: it is exact below 5 degrees and from 85
+/// degrees.
+#[test]
+fn a_signal_strength_equal_to_the_level_passes() {
+    let mask = test_mask();
+    for (degrees, level) in [(0.0, 10.0), (90.0, 90.0)] {
+        let el = f64::to_radians(degrees);
+        assert!(!mask.rejects(0, el, level), "{degrees}");
+        assert!(mask.rejects(0, el, level - 1e-6), "{degrees}");
+    }
+}
+
+/// Each frequency index has its own levels; an index without levels rejects nothing. A
+/// record without a signal strength (0 dB-Hz) is rejected by every level above 0, and the
+/// default mask rejects nothing.
+#[test]
+fn the_mask_takes_the_levels_of_the_frequency_index() {
+    let mask = test_mask();
+    let el = 45f64.to_radians();
+    for (index, level) in [(1, 21.0), (2, 31.0), (3, 41.0)] {
+        assert!(mask.rejects(index, el, level - 1e-6), "{index}");
+        assert!(!mask.rejects(index, el, level + 1e-6), "{index}");
+        assert!(mask.rejects(index, el, 0.0), "{index}");
+    }
+    assert!(!mask.rejects(4, el, 0.0));
+    for index in 0..4 {
+        assert!(!SnrMask::default().rejects(index, el, 0.0), "{index}");
+    }
+    assert_eq!(mask.levels()[0], MASK_ROW);
+}
+
+/// A level that is not finite is refused in every place.
+#[test]
+fn the_mask_refuses_a_level_that_is_not_finite() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for index in 0..4 {
+            for place in 0..9 {
+                let mut levels = [[0.0; 9]; 4];
+                levels[index][place] = bad;
+                assert_eq!(SnrMask::try_new(levels), Err(Error::InvalidOptions));
+            }
+        }
+    }
+}
+
+/// A mask with the same level at every elevation of the first frequency index.
+fn flat_mask(level: f64) -> SnrMask {
+    let mut levels = [[0.0; 9]; 4];
+    levels[0] = [level; 9];
+    SnrMask::try_new(levels).unwrap()
+}
+
+/// The first iteration has no mask: the position is not known yet. Every later one has it.
+#[test]
+fn the_first_iteration_has_no_snr_mask() {
+    let rr = receiver();
+    let rs = satellite_above(37.0, 140.0);
+    let mut x = [0.0; NX];
+    x[..3].copy_from_slice(&rr);
+    let mut sat = sat_data(3, Some(healthy_state(rs)), Some(2.1e7));
+    sat.snr = 30.0;
+    let sats = [sat];
+    let options = SppOptions {
+        snr_mask: Some(flat_mask(40.0)),
+        ..SppOptions::default()
+    };
+    let rows = |iteration| {
+        rescode_with_looks(iteration, &sats, &x, epoch_time(), None, &options, &mut []).0
+    };
+    assert_eq!(rows(0).len(), 1);
+    assert_eq!(rows(1).len(), 0);
+}
+
+/// Options that force the satellite G03 in.
+fn forced_options() -> SppOptions {
+    SppOptions {
+        included_satellites: vec![gps(3)],
+        ..SppOptions::default()
+    }
+}
+
+/// The number of rows of one satellite with the options, after the first iteration.
+fn rows_of(options: &SppOptions, sat: SatData) -> usize {
+    let mut x = [0.0; NX];
+    x[..3].copy_from_slice(&receiver());
+    rescode_with_looks(1, &[sat], &x, epoch_time(), None, options, &mut [])
+        .0
+        .len()
+}
+
+/// A forced satellite passes the health test and the variance test. The elevation mask,
+/// the SNR mask and a missing ephemeris still remove it.
+#[test]
+fn a_forced_satellite_skips_only_the_health_and_variance_tests() {
+    let above = satellite_above(37.0, 140.0);
+    let unhealthy = SatState {
+        health: 1,
+        ..healthy_state(above)
+    };
+    let inaccurate = SatState {
+        variance: 1e6,
+        ..healthy_state(above)
+    };
+    for state in [unhealthy, inaccurate] {
+        let sat = || sat_data(3, Some(state), Some(2.1e7));
+        assert_eq!(rows_of(&SppOptions::default(), sat()), 0);
+        assert_eq!(rows_of(&forced_options(), sat()), 1);
+        let masked = SppOptions {
+            snr_mask: Some(flat_mask(40.0)),
+            ..forced_options()
+        };
+        assert_eq!(rows_of(&masked, sat()), 0);
+    }
+    // the elevation of a satellite on the other side of the Earth is below the mask
+    let below = SatState {
+        health: 1,
+        ..healthy_state(satellite_above(-35.0, -41.0))
+    };
+    let sat = sat_data(3, Some(below), Some(2.1e7));
+    assert_eq!(rows_of(&forced_options(), sat), 0);
+    assert_eq!(
+        rows_of(&forced_options(), sat_data(3, None, Some(2.1e7))),
+        0
+    );
+}
+
+/// An epoch of one record with a pseudorange for each satellite id.
+fn epoch_of(ids: &[&str]) -> ObsEpoch {
+    let mut epoch = one_signal_epoch(None);
+    let template = epoch.satellites[0].clone();
+    epoch.satellites = ids
+        .iter()
+        .map(|id| SatObs {
+            satellite: id.parse().unwrap(),
+            ..template.clone()
+        })
+        .collect();
+    epoch
+}
+
+/// An excluded satellite leaves the epoch, also when it is in the list of forced
+/// satellites too. A forced satellite of a system that is not selected stays out.
+#[test]
+fn an_excluded_satellite_leaves_the_epoch() {
+    let options = SppOptions {
+        systems: vec![System::Gps],
+        excluded_satellites: vec![gps(3), gps(4)],
+        included_satellites: vec![gps(4), "E14".parse().unwrap()],
+        ..SppOptions::default()
+    };
+    let spp = Spp::new(options);
+    let epoch = epoch_of(&["G03", "G04", "G05", "E14"]);
+    let nav = Navigation::new(Vec::new(), None);
+    let used: Vec<Satellite> = spp
+        .records(&epoch, &nav)
+        .iter()
+        .map(|sat| sat.satellite)
+        .collect();
+    assert_eq!(used, [gps(5)]);
+    let requested: Vec<Satellite> = spp.state_satellites(&epoch).collect();
+    assert_eq!(requested, [gps(5)]);
 }
