@@ -167,10 +167,10 @@ positioning errors are separate from this stop.
 
 ## Choose weights and satellites
 
-The single point solution and the RTK engine weight each pseudorange with error terms. The
-single point solution can also leave satellites out by their signal strength (C/N0) or by
-their id, and can force satellites in. The defaults are those of RTKLIB-EX. The signal
-strength weight, the SNR mask and both satellite lists are off.
+The single point solution and the RTK engine weight each pseudorange with error terms.
+Both can also leave satellites out by their signal strength (C/N0) or by their id, and can
+force satellites in. The defaults are those of RTKLIB-EX. The signal strength weight, the
+SNR mask and both satellite lists are off.
 
 | RTKLIB-EX option | `SppOptions` | `RtkOptions` | Unit | Default |
 | --- | --- | --- | --- | --- |
@@ -179,12 +179,18 @@ strength weight, the SNR mask and both satellite lists are off.
 | `stats-eratio1` | `error_ratio` | `error_ratio[0]` | none | 300 |
 | `stats-snrmax` | `snr_max` | `snr_max` | dB-Hz | 52 |
 | `stats-errsnr` | `snr_error` | `snr_error` | m | 0 (off) |
-| `pos1-snrmask_r`, `pos1-snrmask_L1` | `snr_mask` | no field | dB-Hz | `None` (no mask) |
-| `pos1-exclsats` (ids) | `excluded_satellites` | no field | none | empty |
-| `pos1-exclsats` (ids with `+`) | `included_satellites` | no field | none | empty |
+| `pos1-snrmask_r` | `snr_mask` is `Some` | `snr_mask_rover` | none | off |
+| `pos1-snrmask_b` | no field | `snr_mask_base` | none | off |
+| `pos1-snrmask_L1` to `_L6` | `snr_mask` (only `_L1` used) | `snr_mask` | dB-Hz | all 0 |
+| `pos1-exclsats` (ids) | `excluded_satellites` | `excluded_satellites` | none | empty |
+| `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
 
-The RTK engine uses the values of the weight also for the single point position of the
-rover. It has no SNR mask and no satellite lists.
+The RTK engine uses the weight, the mask of the rover and both lists also for the single
+point position of the rover. It has one mask table for both receivers, with a switch for
+each. A frequency below the mask gives no residual, and the other frequencies of the
+satellite stay. With the ionosphere-free combination a masked frequency of the combination
+removes the satellite. Set the same fields of `RtkOptions` as of `SppOptions` in the next
+example, and set `snr_mask_rover` or `snr_mask_base` for the mask.
 
 To turn the signal strength weight on, set `snr_error` above 0. The next example does
 that, sets a mask of 35 dB-Hz on the first frequency, leaves E33 out and forces E14 in:

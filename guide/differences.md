@@ -31,7 +31,6 @@ version agrees on those targets.
 
 - No fixed ambiguity solution, no backward or combined processing, no moving base.
 - No PPP and no positioning with precise products. No antenna models.
-- No RTK SNR mask and no RTK option for excluded satellites.
 - RTK has no earth tide correction, no receiver standard deviation term in the
   measurement variance, no inter-channel bias of GLONASS and SBAS, and no static start.
   Its ionosphere options are off, ionosphere-free combination and estimate only.
