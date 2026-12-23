@@ -722,3 +722,40 @@ fn unchanged_program_is_far_off_in_the_run_with_dynamics_and_30_s_epochs() {
     let worst = vector_errors(&lines, base).into_iter().fold(0.0, f64::max);
     assert!(worst > 1000.0, "largest error {worst}");
 }
+
+/// Title of the section of `commands.txt` that lists the files of the changed program.
+const STABLE_SECTION: &str = ". Runs of rnx2rtkp with a stable covariance update\n";
+
+/// Number of files and their bytes in the list of that section: the files of `stable/`, the
+/// patch and the two files of the run `multi_ar_dyn`.
+const STABLE_LIST: (usize, u64) = (75, 3_274_937);
+
+#[test]
+fn files_of_the_changed_program_have_the_listed_sizes() {
+    let commands = read_reference_text("commands.txt");
+    let list = commands
+        .split_once(STABLE_SECTION)
+        .and_then(|(_, rest)| rest.split_once("\n(h) Size and SHA-256\n"))
+        .and_then(|(_, rest)| rest.split_once("\nTests: "))
+        .expect("commands.txt: list of sizes")
+        .0;
+    let mut listed = BTreeSet::new();
+    let mut total = 0;
+    for line in list.lines().filter(|line| !line.is_empty()) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [_hash, size, name] = words[..] else {
+            panic!("commands.txt: {line}")
+        };
+        let size: u64 = size.parse().expect("size");
+        let stored = read_bytes(&format!("reference/{name}")).len() as u64;
+        assert_eq!(stored, size, "{name}: size");
+        total += size;
+        listed.insert(name.to_string());
+    }
+    assert_eq!((listed.len(), total), STABLE_LIST, "files and bytes");
+    for entry in std::fs::read_dir(testdata("reference").join("stable")).expect("stable folder") {
+        let name = entry.expect("entry").file_name();
+        let name = format!("stable/{}", name.to_string_lossy());
+        assert!(listed.contains(&name), "{name}: no line in commands.txt");
+    }
+}
