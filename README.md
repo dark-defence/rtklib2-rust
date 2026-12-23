@@ -330,7 +330,7 @@ NavIC follows the C rules, but no stored data set checks it. Last bits can diffe
 between targets and, on macOS and iOS, between debug and release. In the RTK filter
 such differences can grow. With default `std` math on macOS ARM64, release tests
 require every solution line of all stored RTK runs but two to equal the whole stored C
-`.pos` text. This covers 2552 lines and excludes the headers. Two runs have separate
+`.pos` text. This covers 2672 lines and excludes the headers. Two runs have separate
 checks.
 
 - In `multi_dop`, the changed choice of reference satellite can alter deviation digits.

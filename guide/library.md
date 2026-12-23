@@ -170,7 +170,7 @@ positioning errors are separate from this stop.
 The single point solution and the RTK engine weight each pseudorange with error terms.
 Both can also leave satellites out by their signal strength (C/N0) or by their id, and can
 force satellites in. The defaults are those of RTKLIB-EX. The signal strength weight, the
-SNR mask and both satellite lists are off.
+receiver error term, the SNR mask and both satellite lists are off.
 
 | RTKLIB-EX option | `SppOptions` | `RtkOptions` | Unit | Default |
 | --- | --- | --- | --- | --- |
@@ -179,14 +179,15 @@ SNR mask and both satellite lists are off.
 | `stats-eratio1` | `error_ratio` | `error_ratio[0]` | none | 300 |
 | `stats-snrmax` | `snr_max` | `snr_max` | dB-Hz | 52 |
 | `stats-errsnr` | `snr_error` | `snr_error` | m | 0 (off) |
+| `stats-errrcv` | `receiver_error` | `receiver_error` | none | 0 (off) |
 | `pos1-snrmask_r` | `snr_mask` is `Some` | `snr_mask_rover` | none | off |
 | `pos1-snrmask_b` | no field | `snr_mask_base` | none | off |
 | `pos1-snrmask_L1` to `_L6` | `snr_mask` (only `_L1` used) | `snr_mask` | dB-Hz | all 0 |
 | `pos1-exclsats` (ids) | `excluded_satellites` | `excluded_satellites` | none | empty |
 | `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
 
-The RTK engine uses the weight, the mask of the rover and both lists also for the single
-point position of the rover. It has one mask table for both receivers, with a switch for
+The RTK engine uses the weight, the receiver error term, the mask of the rover and both
+lists also for the single point position of the rover. It has one mask table for both receivers, with a switch for
 each. A frequency below the mask gives no residual, and the other frequencies of the
 satellite stay. With the ionosphere-free combination a masked frequency of the combination
 removes the satellite. Set the same fields of `RtkOptions` as of `SppOptions` in the next
@@ -215,6 +216,15 @@ With the weight on or a mask above 0, a record without a signal strength counts 
 dB-Hz: it gets a large variance, and a level above 0 rejects it. A satellite in both lists
 is excluded. A forced satellite skips only the health and variance tests: the elevation
 mask, the SNR mask and a missing ephemeris still remove it.
+
+The receiver error term adds the square of `receiver_error` times the standard deviation
+of the record: `SignalObs::pseudorange_std` in m, and for the phase of the RTK engine also
+`SignalObs::phase_std` in cycles times 0.2. The RTK engine reads the record of the rover
+only. A record without a deviation gets no term. A file holds real deviations when its
+writer put them in the digit after a value, as RTKLIB-EX `convbin` does with the option
+`-RCVSTDS`. Ordinary RINEX files hold the signal strength indicator there, and the reader
+reads it as a deviation (a digit 7 after a pseudorange gives 40.96 m), so leave the factor
+at 0 for them.
 
 ## Changes after version 0.1.1
 
