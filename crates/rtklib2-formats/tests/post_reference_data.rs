@@ -678,15 +678,9 @@ const PRINT_STEP: f64 = 1e-4;
 fn deviations_are_sound() {
     for file in post_files(".pos") {
         // These forms have no latitude and longitude in degrees.
-        if [
-            "comb_enu",
-            "form_vel_enu",
-            "flags.",
-            "flags_events",
-            "flags_over",
-        ]
-        .iter()
-        .any(|form| file.starts_with(&format!("post_{form}")))
+        if ["comb_enu", "form_vel_enu", "flags_over"]
+            .iter()
+            .any(|form| file.starts_with(&format!("post_{form}")))
         {
             continue;
         }

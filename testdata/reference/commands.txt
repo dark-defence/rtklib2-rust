@@ -10654,7 +10654,8 @@ mode single.
 (h) Soundness
 
 Counts (a) and (b) of section 14: 0 and 0 in each .pos file with latitude and longitude in
-degrees. comb_enu, form_vel_enu, flags and flags_over have another form and are not counted.
+degrees; in flags the separator ; was changed to a blank first. comb_enu and form_vel_enu
+(baseline) and flags_over (degrees, minutes, seconds) have another form and are not counted.
 
 (i) Size and SHA-256
 
