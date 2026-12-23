@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::mon::MonRf;
-use rtklib2_formats::ubx::nav::{HpPosition, NavDop, NavHpPosLlh, NavPvt};
+use rtklib2_formats::ubx::nav::{NavDop, NavPvt};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::{Message, ReaderStats};
 
-use super::tests::ver_decoded;
+use super::tests::{hp, ver_decoded};
 use super::*;
 use crate::config_model::tests::loaded;
 use crate::config_model::{Confirm, ItemStatus, confirm_text, reset_name};
@@ -370,19 +370,6 @@ fn pvt(itow: u32, lat_deg: f64) -> NavPvt {
     pvt.v_acc_m = 2.5;
     pvt.pdop = 1.25;
     pvt
-}
-
-fn hp(itow: u32, lat_deg: f64) -> NavHpPosLlh {
-    // 3.15.7: 36 bytes.
-    let mut hp = NavHpPosLlh::from_payload(&[0u8; 36]).expect("36 zero bytes decode");
-    hp.itow_ms = itow;
-    hp.position = Some(HpPosition {
-        lon_deg: 0.0,
-        lat_deg,
-        height_m: 10.0,
-        hmsl_m: 10.0,
-    });
-    hp
 }
 
 fn dop() -> NavDop {

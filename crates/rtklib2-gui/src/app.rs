@@ -741,9 +741,25 @@ mod guide_images;
 mod tests {
     use super::*;
     use crate::session::StreamStats;
+    use rtklib2_core::consts::RE_WGS84;
     use rtklib2_formats::ubx::ack::AckNak;
     use rtklib2_formats::ubx::cfg::ValGetResult;
+    use rtklib2_formats::ubx::nav::{HpPosition, NavHpPosLlh};
     use rtklib2_formats::ubx::{Frame, Message, ReaderStats};
+
+    /// A made-up NAV-HPPOSLLH: longitude 0, height 10 m.
+    pub(super) fn hp(itow: u32, lat_deg: f64) -> NavHpPosLlh {
+        // 3.15.7: 36 bytes.
+        let mut hp = NavHpPosLlh::from_payload(&[0u8; 36]).expect("36 zero bytes decode");
+        hp.itow_ms = itow;
+        hp.position = Some(HpPosition {
+            lon_deg: 0.0,
+            lat_deg,
+            height_m: 10.0,
+            hmsl_m: 10.0,
+        });
+        hp
+    }
 
     pub(super) fn ver_decoded() -> Decoded {
         // 40 fixed bytes and two extensions of 30 bytes (UBX-22008968 R01, 3.14.15).
@@ -947,19 +963,10 @@ mod tests {
 
     /// One epoch of the receiver: NAV-PVT and NAV-HPPOSLLH with this `iTOW`.
     fn receiver_epoch(model: &mut Model, itow_ms: u32, fix_ok: bool) {
-        use rtklib2_formats::ubx::nav::{HpPosition, NavHpPosLlh};
         let now = Instant::now();
         let pvt = crate::live_spp::tests::pvt(itow_ms, fix_ok, Some(1.0));
-        let mut hp = NavHpPosLlh::from_payload(&[0u8; 36]).expect("36 zero bytes decode");
-        hp.itow_ms = itow_ms;
-        hp.position = Some(HpPosition {
-            lon_deg: 0.0,
-            lat_deg: 1.0,
-            height_m: 10.0,
-            hmsl_m: 10.0,
-        });
         model.apply(Event::Message(Decoded::NavPvt(Box::new(pvt)), now));
-        model.apply(Event::Message(Decoded::NavHpPosLlh(hp), now));
+        model.apply(Event::Message(Decoded::NavHpPosLlh(hp(itow_ms, 1.0)), now));
     }
 
     /// An update of `run` with these events.
@@ -968,7 +975,7 @@ mod tests {
     }
 
     fn solved_epoch() -> rtklib2_stream::session::SessionEvent {
-        crate::live_spp::tests::solved(1.0, [6_378_137.0, 0.0, 0.0])
+        crate::live_spp::tests::solved(1.0, [RE_WGS84, 0.0, 0.0])
     }
 
     // An epoch without a fix, a solution of another run, a failed epoch and a solution
