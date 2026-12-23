@@ -1793,7 +1793,7 @@ fn vertices(app: &mut App, camera: Option<Camera>) -> usize {
         .sum()
 }
 
-/// Adds `count` points to both tracks of `app`, `step` metres apart in a zigzag way
+/// Adds `count` points to both tracks of `app`, 0.05 m apart to the east in a zigzag way
 /// (`way`) or scattered within 8 m, around latitude -10, longitude -20.
 fn push_many(app: &mut App, count: u32, way: bool) {
     let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
@@ -2100,4 +2100,27 @@ fn the_painted_lines_of_the_difference_plot_end_at_the_mark() {
         }
         assert_eq!(lines.len(), 2 * pieces, "{new_age:?}");
     }
+}
+
+// Tracks on the far side of the globe have neither a newest point nor a ring.
+#[test]
+fn tracks_behind_the_earth_have_no_newest_point_and_no_ring() {
+    let seen_from = |lon: f64| {
+        let mut app = map_window(0.0, lon, 17_000_000.0);
+        app.map.stay();
+        let place = Geodetic::from_raw([0.0, 0.0, 0.0]);
+        let ecef = geodetic_to_ecef(&place).into_array();
+        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+            let point = TrackPoint::new(None, ecef, SolutionKind::Single);
+            app.model.tracks.push(origin, point, Instant::now());
+        }
+        map_frame(&mut app, Vec::new());
+        // The rows of the left panel have the same names, so only one text of both counts.
+        let names = map_shapes(&mut app).iter().any(
+            |shape| matches!(shape, egui::Shape::Text(text) if text.galley.text() == RING_NAMES),
+        );
+        (names, !circles(&mut app, 6.0).is_empty())
+    };
+    assert_eq!(seen_from(0.0), (true, true));
+    assert_eq!(seen_from(180.0), (false, false));
 }

@@ -1066,7 +1066,7 @@ mod tests {
     }
 
     // No two tracks of one run of the program have the same number: not those of two
-    // connections, of a new run of rtklib2 or of two programs' stores.
+    // connections and not those of a new run of rtklib2.
     #[test]
     fn every_new_track_has_its_own_number() {
         let mut model = Model::new();

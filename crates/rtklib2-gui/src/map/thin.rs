@@ -508,8 +508,8 @@ mod tests {
         assert_eq!(lines(&out_of_view), 1);
     }
 
-    // One full block at one place is at most the two cells of its first and last point; a
-    // block behind the Earth gives nothing.
+    // One full block at one place is at most two cells; a block behind the Earth gives
+    // nothing.
     #[test]
     fn a_small_block_gives_few_marks_and_a_hidden_one_none() {
         let store = track_of((0..256).map(|i| (f64::from(i) * 1e-4, 0.0, None)));
