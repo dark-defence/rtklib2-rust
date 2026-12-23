@@ -10,8 +10,7 @@
 use eframe::egui::{Pos2, Rect, Vec2};
 use rtklib2_core::consts::{FE_WGS84, RE_WGS84};
 use rtklib2_core::coord::{
-    EcefPosition, EcefVector, Geodetic, ecef_to_enu, ecef_to_geodetic, enu_rotation,
-    geodetic_to_ecef,
+    EcefPosition, Geodetic, ecef_to_geodetic, enu_rotation, geodetic_to_ecef,
 };
 
 /// The angle that the height of the view takes, seen from the eye (rad).
@@ -216,8 +215,6 @@ fn focal(size: Vec2) -> f64 {
 
 /// A camera in a view rectangle, made once per frame.
 pub(crate) struct Projection {
-    /// The place of the target.
-    place: Geodetic,
     /// The target in ECEF (m).
     target: [f64; 3],
     /// East, north and up at the target.
@@ -250,7 +247,6 @@ impl Projection {
         let up = frame[2];
         let eye = std::array::from_fn(|i| target[i] + up[i] * height_m);
         Projection {
-            place,
             target,
             frame,
             eye,
@@ -291,14 +287,19 @@ impl Projection {
     /// right and y up. The point may have any height. `None` when it lies beside or
     /// behind the eye.
     pub(crate) fn plane(&self, p: [f64; 3]) -> Option<[f64; 2]> {
-        let d = EcefVector::from_raw(std::array::from_fn(|i| p[i] - self.target[i]));
-        let local = ecef_to_enu(&self.place, &d);
-        let depth = self.height_m - local.up();
+        let [east, north, up] = self.local(p);
+        let depth = self.height_m - up;
         if depth <= 0.0 {
             return None;
         }
         let scale = self.f / depth;
-        Some([local.east() * scale, local.north() * scale])
+        Some([east * scale, north * scale])
+    }
+
+    /// The east, north and up offsets of the ECEF point `p` from the target (m).
+    fn local(&self, p: [f64; 3]) -> [f64; 3] {
+        let d: [f64; 3] = std::array::from_fn(|i| p[i] - self.target[i]);
+        self.frame.map(|axis| dot(&axis, &d))
     }
 
     /// The screen place of the ECEF point `p`; see [`Self::plane`].
@@ -362,9 +363,8 @@ impl Projection {
         if self.horizon(middle) + radius_m * dot(&slope, &slope).sqrt() <= 0.0 {
             return false;
         }
-        let d = EcefVector::from_raw(std::array::from_fn(|i| middle[i] - self.target[i]));
-        let local = ecef_to_enu(&self.place, &d);
-        let depth = self.height_m - local.up();
+        let [east, north, up] = self.local(middle);
+        let depth = self.height_m - up;
         let (near, far) = (depth - radius_m, depth + radius_m);
         if near <= 0.0 {
             return true;
@@ -379,7 +379,7 @@ impl Projection {
             ]
         };
         let half = self.rect.size() / 2.0;
-        let [x, y] = [range(local.east()), range(local.north())];
+        let [x, y] = [range(east), range(north)];
         x[0] <= f64::from(half.x)
             && x[1] >= -f64::from(half.x)
             && y[0] <= f64::from(half.y)
