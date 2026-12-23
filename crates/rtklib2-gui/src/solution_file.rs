@@ -2,8 +2,11 @@
 //! program keeps the name of the file only, never its path, and positions go into no
 //! text, log or file name.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
-use std::io::BufRead;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::Path;
 
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use rtklib2_core::time::Time;
@@ -17,6 +20,91 @@ use crate::track::{Points, SolutionKind, TrackPoint};
 #[cfg(test)]
 mod tests;
 
+/// The most points of all open files together: eight days of 5 points a second.
+pub(crate) const POINTS_MAX: usize = 4_000_000;
+
+/// The bad lines after which a file with no point is given up (start value, `untested`).
+const BAD_LINES_MAX: usize = 1_000;
+
+/// The line numbers that the text about bad lines names.
+const BAD_LINES_NAMED: usize = 5;
+
+/// A place on Earth is farther than this from the middle of the Earth (m): the poles are
+/// 6,356,752 m away and the deepest sea floor lies 11 km below the surface.
+const EARTH_NEAREST_M: f64 = 6_300_000.0;
+
+/// Digits between two commas of a written number.
+const DIGIT_GROUP: usize = 3;
+
+const REASON_NOT_ON_EARTH: &str = "position is not near the Earth";
+const REASON_OTHER_FORM: &str = "position has another form than the first one";
+
+/// The most points that may be open, and the points that are.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limits {
+    pub(crate) points: usize,
+    pub(crate) open: usize,
+}
+
+impl Limits {
+    /// The limit of the program, with `open` points open.
+    pub(crate) fn of_program(open: usize) -> Limits {
+        Limits {
+            points: POINTS_MAX,
+            open,
+        }
+    }
+}
+
+/// The lines that were not read.
+#[derive(Debug, Default)]
+pub(crate) struct BadLines {
+    pub(crate) count: usize,
+    /// The numbers of the first ones.
+    pub(crate) first: Vec<usize>,
+    /// Why the first one was not read.
+    reason: &'static str,
+}
+
+impl BadLines {
+    fn add(&mut self, line: usize, reason: &'static str) {
+        if self.count == 0 {
+            self.reason = reason;
+        }
+        if self.first.len() < BAD_LINES_NAMED {
+            self.first.push(line);
+        }
+        self.count += 1;
+    }
+
+    /// What to say about them; `None` when every line was read.
+    pub(crate) fn text(&self) -> Option<String> {
+        let numbers: Vec<String> = self.first.iter().map(usize::to_string).collect();
+        match self.count {
+            0 => None,
+            1 => Some(format!("1 line not read: line {}", numbers.join(", "))),
+            count => Some(format!(
+                "{} lines not read, first: lines {}",
+                grouped(count),
+                numbers.join(", ")
+            )),
+        }
+    }
+}
+
+/// `number` with a comma before each group of three digits.
+fn grouped(number: usize) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (place, digit) in digits.chars().enumerate() {
+        if place > 0 && (digits.len() - place).is_multiple_of(DIGIT_GROUP) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 /// Why a file was not read.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Failure {
@@ -24,6 +112,20 @@ pub(crate) enum Failure {
     Cancelled,
     /// The text for the user. It holds no path and no content of a line.
     Message(String),
+}
+
+fn message(text: impl Into<String>) -> Failure {
+    Failure::Message(text.into())
+}
+
+/// The text of a failed look at the file or of a failed read. A cancelled read fails too,
+/// and then there is nothing to say.
+fn unreadable(error: &io::Error, progress: &Progress) -> Failure {
+    if progress.is_cancelled() {
+        Failure::Cancelled
+    } else {
+        message(format!("Cannot read the file: {error}"))
+    }
 }
 
 /// What the heights of the points are measured from.
@@ -101,6 +203,9 @@ pub(crate) struct SolutionFile {
     pub(crate) step_s: Option<f64>,
     /// [`compare::horizontal_95`] of places on Earth.
     pub(crate) spread_m: Option<f64>,
+    pub(crate) bad: BadLines,
+    /// The first part of the header that could not be read; no point is lost by it.
+    pub(crate) note: Option<String>,
 }
 
 /// The place of a record, and which form it has.
@@ -108,6 +213,20 @@ pub(crate) struct SolutionFile {
 enum Place {
     Earth([f64; 3], Heights),
     FromBase([f64; 3]),
+}
+
+impl Place {
+    /// Whether the numbers can be a position: finite, and near the surface of the Earth or
+    /// above it.
+    fn is_possible(&self) -> bool {
+        match self {
+            Place::Earth(ecef, _) => {
+                let distance = ecef.iter().map(|v| v * v).sum::<f64>().sqrt();
+                distance.is_finite() && distance >= EARTH_NEAREST_M
+            }
+            Place::FromBase(vector) => vector.iter().all(|v| v.is_finite()),
+        }
+    }
 }
 
 /// The place of a position; a height above the geoid is used as the ellipsoidal one.
@@ -208,14 +327,90 @@ fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
     Some(*step)
 }
 
+/// Counts the lines that the reader took, to name the line of a record.
+struct LineCount<'a, R> {
+    inner: R,
+    lines: &'a Cell<usize>,
+}
+
+impl<R: BufRead> Read for LineCount<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let taken = self.inner.fill_buf()?.read(out)?;
+        self.consume(taken);
+        Ok(taken)
+    }
+}
+
+impl<R: BufRead> BufRead for LineCount<'_, R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.inner.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        // The bytes are still in the buffer, so this reads nothing.
+        if let Ok(chunk) = self.inner.fill_buf() {
+            let ends = chunk.iter().take(amount).filter(|&&b| b == b'\n').count();
+            self.lines.set(self.lines.get() + ends);
+        }
+        self.inner.consume(amount);
+    }
+}
+
+/// Counts the bytes of a file for [`Progress`], and fails when the work shall stop.
+struct Counting<'a, R> {
+    inner: R,
+    progress: &'a Progress,
+}
+
+impl<R: Read> Read for Counting<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.progress.is_cancelled() {
+            return Err(io::Error::other("stopped"));
+        }
+        let read = self.inner.read(out)?;
+        self.progress.add_done(read as u64);
+        Ok(read)
+    }
+}
+
+/// Reads the `.pos` file at `path`. The path goes into no text of the result.
+pub(crate) fn open(
+    path: &Path,
+    limits: Limits,
+    progress: &Progress,
+) -> Result<SolutionFile, Failure> {
+    let failed = |error: io::Error| unreadable(&error, progress);
+    let metadata = std::fs::metadata(path).map_err(failed)?;
+    if !metadata.is_file() {
+        return Err(message("Not a regular file."));
+    }
+    progress.set_total(metadata.len());
+    let inner = File::open(path).map_err(failed)?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let input = BufReader::new(Counting { inner, progress });
+    read(name, input, limits, progress)
+}
+
 /// Reads the `.pos` text `input` of the file `name`.
 pub(crate) fn read(
     name: String,
     input: impl BufRead,
+    limits: Limits,
     progress: &Progress,
 ) -> Result<SolutionFile, Failure> {
-    let failed = |error: Error| Failure::Message(format!("Cannot read the file: {error}"));
-    let mut reader = PosReader::new(input).map_err(failed)?;
+    let failed = |error: Error| match error {
+        Error::Io(error) => unreadable(&error, progress),
+        other => message(format!("Cannot read the file: {other}")),
+    };
+    let lines = Cell::new(0);
+    let counted = LineCount {
+        inner: input,
+        lines: &lines,
+    };
+    let mut reader = PosReader::new(counted).map_err(failed)?;
     let mut base = reader.base_position();
     let mut collected = Collected {
         places: None,
@@ -223,28 +418,52 @@ pub(crate) fn read(
         last: None,
         sorted: true,
     };
+    let mut bad = BadLines::default();
+    let mut note = None;
     while let Some(item) = reader.next() {
         if progress.is_cancelled() {
             return Err(Failure::Cancelled);
         }
         match item {
             Ok(record) => {
-                let kind = record
-                    .status()
-                    .map_or(SolutionKind::Other, SolutionKind::of);
-                let values = Values::of(&record);
-                collected.push(place(&record.position), record.time, kind, values);
+                let place = place(&record.position);
+                if !place.is_possible() {
+                    bad.add(lines.get(), REASON_NOT_ON_EARTH);
+                } else {
+                    let kind = record
+                        .status()
+                        .map_or(SolutionKind::Other, SolutionKind::of);
+                    let values = Values::of(&record);
+                    if !collected.push(place, record.time, kind, values) {
+                        bad.add(lines.get(), REASON_OTHER_FORM);
+                    }
+                    if collected.values.len() + limits.open > limits.points {
+                        return Err(message(format!(
+                            "Too many points: the limit for all open files is {}.",
+                            grouped(limits.points)
+                        )));
+                    }
+                }
             }
-            Err(error @ Error::Io(_)) => return Err(failed(error)),
-            Err(_) => {}
+            Err(Error::Record { line, reason }) => bad.add(line, reason),
+            Err(Error::Header { line, reason }) => {
+                note.get_or_insert_with(|| format!("Line {line}: {reason}"));
+            }
+            Err(error) => return Err(failed(error)),
         }
         if base.is_none() {
             base = reader.base_position();
         }
+        if bad.count >= BAD_LINES_MAX && collected.values.is_empty() {
+            break;
+        }
     }
     collected.sort();
     let Some(places) = collected.places else {
-        return Err(Failure::Message("No solution lines.".to_owned()));
+        return Err(match bad.first.first() {
+            Some(line) => message(format!("Not a solution file. Line {line}: {}", bad.reason)),
+            None => message("No solution lines."),
+        });
     };
     let spread_m = match &places {
         Places::Earth { points, .. } => {
@@ -260,5 +479,7 @@ pub(crate) fn read(
         values: collected.values,
         base,
         spread_m,
+        bad,
+        note,
     })
 }
