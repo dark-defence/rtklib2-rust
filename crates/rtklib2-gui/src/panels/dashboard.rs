@@ -101,6 +101,68 @@ pub(crate) fn newest_text(data: &LineData, decimals: usize, unit: &str) -> Optio
         .map(|(_, value)| format!("{value:.decimals$} {unit}").trim_end().to_owned())
 }
 
+/// Empty space between two labels of one row in points (start value, `untested`).
+const LABEL_GAP: f32 = 6.0;
+/// The most rows of labels above a time plot (start value, `untested`).
+const LABEL_ROWS: usize = 3;
+
+/// The pieces of a line that is cut at the x values of `cuts`, which rise: a point at or
+/// left of a cut is on its left side. No piece is empty, but a line without points is
+/// one empty piece, so that it keeps its legend entry.
+#[cfg_attr(not(test), allow(dead_code, reason = "no caller in this commit"))]
+pub(crate) fn cut_at(points: &[[f64; 2]], cuts: &[f64]) -> Vec<Vec<[f64; 2]>> {
+    let mut pieces = Vec::new();
+    let mut rest = points;
+    for &cut in cuts {
+        let (left, right) = rest.split_at(rest.partition_point(|p| p[0] <= cut));
+        if !left.is_empty() {
+            pieces.push(left.to_vec());
+        }
+        rest = right;
+    }
+    if !rest.is_empty() || pieces.is_empty() {
+        pieces.push(rest.to_vec());
+    }
+    pieces
+}
+
+/// The place of a label above a time plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LabelPlace {
+    /// The row, 0 next to the plot.
+    pub(crate) row: usize,
+    /// The left edge of the box.
+    pub(crate) left: f32,
+}
+
+/// Places the labels `(x of the line, width of the box)`, which come in the order of x,
+/// in the strip from `left` to `right`. A box starts at its line and moves left when it
+/// would leave the strip. The label of the line at the right is placed first; each takes
+/// the lowest row where it is at least [`LABEL_GAP`] from every other box. `None` when
+/// [`LABEL_ROWS`] rows have no room.
+#[cfg_attr(not(test), allow(dead_code, reason = "no caller in this commit"))]
+pub(crate) fn label_places(
+    left: f32,
+    right: f32,
+    labels: &[(f32, f32)],
+) -> Vec<Option<LabelPlace>> {
+    let mut places = vec![None; labels.len()];
+    let mut taken: [Vec<(f32, f32)>; LABEL_ROWS] = Default::default();
+    for (place, &(x, width)) in places.iter_mut().zip(labels).rev() {
+        let start = x.min(right - width).max(left);
+        let end = start + width;
+        let free = taken.iter().position(|row| {
+            row.iter()
+                .all(|&(a, b)| end + LABEL_GAP <= a || b + LABEL_GAP <= start)
+        });
+        if let Some(row) = free {
+            taken[row].push((start, end));
+            *place = Some(LabelPlace { row, left: start });
+        }
+    }
+    places
+}
+
 /// What a time plot says about itself.
 pub(crate) struct PlotSpec<'a> {
     /// Id of the plot.
@@ -440,6 +502,83 @@ mod tests {
         let data = line_data(samples.into_iter(), base + Duration::from_secs(3));
         assert_eq!(data.points, [[-3.0, 1.0], [-1.0, 3.0]]);
         assert_eq!(data.newest, Some((base + Duration::from_secs(2), 3.0)));
+    }
+
+    #[test]
+    fn a_line_is_cut_at_each_mark() {
+        let points = [[-10.0, 1.0], [-8.0, 2.0], [-6.0, 3.0], [-4.0, 4.0]];
+        assert_eq!(
+            cut_at(&points, &[-8.0, -5.0]),
+            [
+                vec![[-10.0, 1.0], [-8.0, 2.0]],
+                vec![[-6.0, 3.0]],
+                vec![[-4.0, 4.0]]
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_without_a_mark_is_one_piece() {
+        let points = [[-10.0, 1.0], [-8.0, 2.0]];
+        assert_eq!(cut_at(&points, &[]), [points.to_vec()]);
+        assert_eq!(cut_at(&[], &[]), [Vec::<[f64; 2]>::new()]);
+        assert_eq!(cut_at(&points, &[-1.0]), [points.to_vec()]);
+    }
+
+    // Strip 0 to 500, boxes of 60. By hand: 495 moves to 440; 160 is row 0 (box 160 to
+    // 220); 140 meets it, row 1; 120 meets both, row 2; 100 (box 100 to 160) is closer
+    // than 6 to 160 and meets the other two: no row.
+    #[test]
+    fn close_labels_take_rows_and_the_newest_comes_first() {
+        let labels = [100.0, 120.0, 140.0, 160.0, 495.0].map(|x| (x, 60.0));
+        let place = |row, left| Some(LabelPlace { row, left });
+        assert_eq!(
+            label_places(0.0, 500.0, &labels),
+            [
+                None,
+                place(2, 120.0),
+                place(1, 140.0),
+                place(0, 160.0),
+                place(0, 440.0)
+            ]
+        );
+    }
+
+    // 300 sets of 1 to 8 lines from a fixed list of steps.
+    #[test]
+    fn placed_labels_never_touch_and_stay_in_the_strip() {
+        const STEPS: [u16; 11] = [3, 71, 12, 0, 58, 29, 133, 7, 44, 1, 90];
+        let (left, right, mut next) = (20.0_f32, 420.0_f32, 0);
+        let mut step = || {
+            next += 1;
+            f32::from(STEPS[next % STEPS.len()])
+        };
+        for set in 0..300 {
+            let mut x = left + step();
+            let labels: Vec<(f32, f32)> = (0..=set % 8)
+                .map(|_| {
+                    x = (x + step()).min(right);
+                    (x, 40.0 + step() / 4.0)
+                })
+                .collect();
+            let places = label_places(left, right, &labels);
+            assert_eq!(places.last().and_then(|p| p.map(|p| p.row)), Some(0));
+            let boxes: Vec<(usize, f32, f32)> = places
+                .iter()
+                .zip(&labels)
+                .filter_map(|(p, (_, w))| p.map(|p| (p.row, p.left, p.left + w)))
+                .collect();
+            for (i, &(row, a, b)) in boxes.iter().enumerate() {
+                assert!(
+                    row < 3 && a >= left && b <= right + 0.001,
+                    "{set}: {labels:?}"
+                );
+                for &(other, c, d) in &boxes[i + 1..] {
+                    let apart = b + LABEL_GAP <= c || d + LABEL_GAP <= a;
+                    assert!(row != other || apart, "{set}: {labels:?}");
+                }
+            }
+        }
     }
 
     #[test]
