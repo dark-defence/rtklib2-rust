@@ -91,8 +91,9 @@ times and the solution types.
 change of the box **Weight by signal strength**. A track keeps
 the newest 1,000,000 points, almost 28 hours at 10 points a second.
 
-The box of a row shows or hides the track on the map. The menu of a row goes to the track,
-changes its colour and mark, and moves it up or down. The first track lies on top.
+The box of a row shows or hides the track on the map. The menu of a row goes to the track
+while it is shown, changes its colour and mark, and moves it up or down. The first track lies
+on top.
 
 ## Views
 
@@ -120,9 +121,9 @@ Earth, which is in the public domain.
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track, it goes there. **Go to tracks** goes there again. Points that fall together on the
-screen share one mark, and a single far point always keeps its own. A track with very many
-points in view is drawn as squares without a line. The newest point of a live track is
-larger, and it turns grey when no new point comes. All points are drawn on the ellipsoid,
+screen share one mark, and a single far point always keeps its own. A line joins the points
+of a way. A track that stays in one place, or has very many points in view, gets no line.
+Very many marks are drawn as small squares. The newest point of a live track is larger, and it turns grey when no new point comes. All points are drawn on the ellipsoid,
 without their height. Distances in the left panel use the full position. Move the pointer
 over the globe to read its latitude and longitude.
 
