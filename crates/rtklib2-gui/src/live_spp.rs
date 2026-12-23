@@ -11,7 +11,8 @@
 //! - [`SppRun`], [`spp_options`], [`WEIGHT_SNR_ERROR`] and [`spp_outputs_request`];
 //! - [`SppFeed`], [`SppUpdate`] and [`StoreSummary`]: the part of the I/O thread;
 //! - [`SppSwitch`] and [`SwitchStep`]: the check boxes of the view and what they cause;
-//! - [`SppModel`]: what the window knows about the live solution.
+//! - [`SppModel`]: what the window knows about the live solution, and in [`SppState`]
+//!   where it stands.
 //!
 //! Receiver rule. The only frame that the SPP switch can cause is the UBX-CFG-VALSET
 //! that turns on RXM-RAWX and RXM-SFRBX on USB, in the RAM layer only. It is the request
@@ -443,6 +444,25 @@ pub(crate) struct NewPair {
     pub(crate) difference: Difference,
 }
 
+/// Where the live solution stands: what it waits for, or what it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SppState {
+    /// The switch is off.
+    Off,
+    /// A fatal error stopped the calculation of the run.
+    Stopped,
+    /// No port is open, or no run exists.
+    NotStarted,
+    /// The run has no epoch yet.
+    WaitsForMeasurements,
+    /// The newest epoch has a solution.
+    Solution,
+    /// The newest epoch has no solution and no orbit of a used system is known.
+    WaitsForOrbits,
+    /// The newest epoch has no solution though orbits are known.
+    NoSolution,
+}
+
 /// What the window knows about the live solution.
 pub(crate) struct SppModel {
     /// The current run; `None` while the switch is off.
@@ -507,6 +527,34 @@ impl SppModel {
     /// The counters of the session.
     pub(crate) fn stats(&self) -> Option<SessionStats> {
         self.stats
+    }
+
+    /// The number of satellites of the used systems that have an orbit.
+    pub(crate) fn orbits(&self) -> usize {
+        LIVE_SYSTEMS
+            .iter()
+            .map(|&system| self.store.count(system))
+            .sum()
+    }
+
+    /// Where the solution stands with the switch `switch_on` and a port open
+    /// (`connected`). The first line that fits wins, in the order of [`SppState`].
+    pub(crate) fn state(&self, switch_on: bool, connected: bool) -> SppState {
+        if !switch_on {
+            return SppState::Off;
+        }
+        if self.stopped.is_some() {
+            return SppState::Stopped;
+        }
+        if !connected || self.run.is_none() {
+            return SppState::NotStarted;
+        }
+        match &self.newest {
+            None => SppState::WaitsForMeasurements,
+            Some(Newest { result: Ok(_), .. }) => SppState::Solution,
+            Some(_) if self.orbits() == 0 => SppState::WaitsForOrbits,
+            Some(_) => SppState::NoSolution,
+        }
     }
 
     /// The newest epoch.
@@ -839,6 +887,35 @@ pub(crate) mod tests {
         let mut model = SppModel::new();
         model.start(SppRun::test(1));
         model
+    }
+
+    // One case for each state, and a stopped run without a port stays stopped.
+    #[test]
+    fn the_state_names_what_the_solution_waits_for() {
+        let at = Instant::now();
+        let mut model = SppModel::new();
+        assert_eq!(model.state(false, true), SppState::Off);
+        assert_eq!(model.state(true, true), SppState::NotStarted);
+        model.start(SppRun::test(1));
+        assert_eq!(model.state(true, false), SppState::NotStarted);
+        assert_eq!(model.state(true, true), SppState::WaitsForMeasurements);
+        let error = |used| failed(1.0, Error::TooFewSatellites { used });
+        model.on_update(update(1, vec![error(0)], at));
+        assert_eq!(model.state(true, true), SppState::WaitsForOrbits);
+        let mut with_orbits = update(1, vec![error(3)], at);
+        with_orbits.store.systems = vec![(System::Galileo, 4)];
+        model.on_update(with_orbits);
+        assert_eq!(
+            (model.state(true, true), model.orbits()),
+            (SppState::NoSolution, 4)
+        );
+        model.on_update(update(1, vec![solved(2.0, north_point())], at));
+        assert_eq!(model.state(true, true), SppState::Solution);
+        assert_eq!(model.state(true, false), SppState::NotStarted);
+        let error = LiveNavigationError::InvalidTime;
+        model.on_update(update(1, vec![SessionEvent::Stopped { error }], at));
+        assert_eq!(model.state(true, false), SppState::Stopped);
+        assert_eq!(model.state(false, false), SppState::Off);
     }
 
     /// A made-up solution at latitude 1e-5 deg, as `solved` takes.

@@ -25,7 +25,7 @@ use crate::app::OUTPUTS_STAY_TEXT;
 use crate::compare::Difference;
 use crate::history::History;
 use crate::live_spp::{
-    Newest, PAIR_GAP, SppModel, SppRun, SppSwitch, WEIGHT_SNR_ERROR, spp_options,
+    Newest, PAIR_GAP, SppModel, SppRun, SppState, SppSwitch, WEIGHT_SNR_ERROR, spp_options,
 };
 
 /// The text of the check box.
@@ -242,26 +242,6 @@ fn no_pair_text() -> String {
     )
 }
 
-/// The state text of the newest epoch. The store has no satellite of a used system and
-/// the epoch has an error: the program waits for ephemerides.
-fn state_text(newest: &Newest, spp: &SppModel, options: &SppOptions) -> String {
-    match &newest.result {
-        Ok(_) => SOLUTION_TEXT.to_owned(),
-        Err(error) => {
-            let has_ephemeris = options
-                .systems
-                .iter()
-                .any(|system: &System| spp.store().count(*system) > 0);
-            if has_ephemeris {
-                // The `Display` text of the library, never `Debug`.
-                format!("No solution: {error}")
-            } else {
-                format!("Waiting for ephemerides ({})", Sfrbx::NAME)
-            }
-        }
-    }
-}
-
 /// The systems other than GPS and SBAS that the solution used (`Solution::time_offsets`),
 /// in the order of `System`: "GLONASS, Galileo, BeiDou", or "none". No field of the
 /// solution names GPS.
@@ -347,7 +327,8 @@ pub(crate) fn spp_view(
         grey: false,
         plot: false,
     };
-    if !switch_on {
+    let state = spp.state(switch_on, connected);
+    if state == SppState::Off {
         return view;
     }
     if spp.run().is_some() {
@@ -370,24 +351,21 @@ pub(crate) fn spp_view(
         view.plot = false;
         return view;
     }
-    match spp.newest() {
-        None => {
-            view.state = if spp.run().is_some() && connected {
-                format!("Waiting for {}", Rawx::NAME)
-            } else {
-                STARTS_TEXT.to_owned()
-            };
-        }
-        Some(newest) => {
-            // Without an open port the text says so; the kept values stay and turn grey.
-            view.state = if connected {
-                state_text(newest, spp, &options)
-            } else {
-                STARTS_TEXT.to_owned()
-            };
-            view.rows = rows_of(newest, spp);
-            view.grey = spp.is_grey(now);
-        }
+    view.state = match state {
+        SppState::WaitsForMeasurements => format!("Waiting for {}", Rawx::NAME),
+        SppState::Solution => SOLUTION_TEXT.to_owned(),
+        SppState::WaitsForOrbits => format!("Waiting for ephemerides ({})", Sfrbx::NAME),
+        // The `Display` text of the library, never `Debug`.
+        SppState::NoSolution => spp
+            .newest()
+            .and_then(|newest| newest.result.as_ref().err())
+            .map_or_else(String::new, |error| format!("No solution: {error}")),
+        SppState::NotStarted | SppState::Off | SppState::Stopped => STARTS_TEXT.to_owned(),
+    };
+    // Without an open port the kept values stay and turn grey.
+    if let Some(newest) = spp.newest() {
+        view.rows = rows_of(newest, spp);
+        view.grey = spp.is_grey(now);
     }
     view
 }
