@@ -2,12 +2,25 @@
 
 //! The `.pos` solution file of RTKLIB.
 //!
-//! [`PosWriter`] writes the file that the RTKLIB-EX program `rnx2rtkp` writes with its
-//! default options: latitude, longitude and ellipsoidal height in degrees and metres
-//! (WGS84), the time as GPS week and time of week with 3 decimals, a single space between
-//! the fields, the header on, no option lines and no velocity. The other formats of that
-//! program (XYZ, ENU, UTC, JST, degrees-minutes-seconds, velocity, option lines) are not
-//! written.
+//! [`PosWriter`] writes the solution file of the RTKLIB-EX program `rnx2rtkp`.
+//! [`PosWriter::new`] gives the file of a run with no option: latitude, longitude and
+//! ellipsoidal height in degrees and metres (WGS84), the time as GPS week and time of
+//! week with 3 decimals, a single space between the fields and the header on.
+//! [`PosWriter::with_options`] takes [`PosOptions`] for the other forms:
+//!
+//! | Field of [`PosOptions`] | Options of RTKLIB | Values |
+//! | --- | --- | --- |
+//! | `form` | `out-solformat` | degrees (`llh`), XYZ (`xyz`), east, north, up from a base station (`enu`) |
+//! | `angle_form` | `out-degform` | degrees (`deg`), degrees-minutes-seconds (`dms`) |
+//! | `time_system` | `out-timesys` | GPS time, UTC, JST |
+//! | `time_form` | `out-timeform` | week and time of week (`tow`), date and time (`hms`) |
+//! | `time_decimals` | `out-timendec` | 0 to 20 |
+//! | `separator` | `out-fieldsep` | a blank, a tab or any text |
+//! | `base` | `-r`, `-l` | the line `ref pos`; origin of the baseline form |
+//! | `option_lines` | `out-outopt` | lines of the header as given |
+//!
+//! The header can be left out (`out-outhead=off`). NMEA sentences, the height above the
+//! geoid, the velocity columns and the limit of the standard deviation are not written.
 //!
 //! The header comes first, then the legend of two lines, then one line for each
 //! solution. The number formats follow the `printf` rule of C11 (7.21.6.1): the value
@@ -17,17 +30,80 @@
 //!
 //! # Line ends
 //!
-//! The header lines end with LF (`\n`). The two legend lines and every solution line
-//! end with CR LF (`\r\n`). The writer writes exactly these bytes on every host.
+//! The header lines end with LF (`\n`). The option lines, the two legend lines and every
+//! solution line end with CR LF (`\r\n`). The writer writes exactly these bytes on every
+//! host.
 //!
 //! # Known difference K10
 //!
-//! C stores the covariance of a solution in single precision. The writer prints
-//! [`Solution::enu_deviations`], which is `f64`, so a standard deviation can differ
-//! from the C file in its last digit (one print step, 0.0001 m).
+//! C stores the covariance of a solution in single precision. The writer prints the
+//! roots of the `f64` covariance, so a standard deviation can differ from the C file
+//! in its last digit (one print step, 0.0001 m).
+//!
+//! # Names that RTKLIB-EX writes as they are
+//!
+//! In the degrees-minutes-seconds form the sixth deviation column is named `sdue(m)`
+//! although it holds the up-north value. The height of the line `ref pos` is above the
+//! ellipsoid in every form.
+//!
+//! # Forms
+//!
+//! XYZ, with the date and time form:
+//!
+//! ```
+//! use rtklib2_formats::pos::{PosForm, PosOptions, PosTimeForm, PosWriter};
+//!
+//! let mut options = PosOptions::default();
+//! options.form = PosForm::Ecef;
+//! options.time_form = PosTimeForm::Calendar;
+//! let writer = PosWriter::with_options(Vec::new(), None, &options)?;
+//! let text = String::from_utf8(writer.into_inner()).unwrap();
+//! assert!(text.starts_with("%  GPST                  "));
+//! assert!(text.contains(" x-ecef(m) "));
+//! # Ok::<(), rtklib2_formats::Error>(())
+//! ```
+//!
+//! East, north and up from a base station, in UTC:
+//!
+//! ```
+//! use rtklib2_core::coord::EcefPosition;
+//! use rtklib2_formats::pos::{PosForm, PosOptions, PosTimeSystem, PosWriter};
+//!
+//! let mut options = PosOptions::default();
+//! options.form = PosForm::Baseline;
+//! options.time_system = PosTimeSystem::Utc;
+//! options.base = Some(EcefPosition::from_raw([-3_978_242.4, 3_382_841.2, 3_649_902.8]));
+//! let writer = PosWriter::with_options(Vec::new(), None, &options)?;
+//! let text = String::from_utf8(writer.into_inner()).unwrap();
+//! assert!(text.starts_with("% ref pos   :  35."));
+//! assert!(text.contains("e-baseline(m)"));
+//! # Ok::<(), rtklib2_formats::Error>(())
+//! ```
+//!
+//! Degrees-minutes-seconds with a comma between the fields:
+//!
+//! ```
+//! use rtklib2_formats::pos::{PosAngleForm, PosOptions, PosWriter};
+//!
+//! let mut options = PosOptions::default();
+//! options.angle_form = PosAngleForm::DegreesMinutesSeconds;
+//! options.separator = ",".to_string();
+//! let writer = PosWriter::with_options(Vec::new(), None, &options)?;
+//! let text = String::from_utf8(writer.into_inner()).unwrap();
+//! assert!(text.contains("latitude(d'\""));
+//! # Ok::<(), rtklib2_formats::Error>(())
+//! ```
 //!
 //! # Values that C prints differently
 //!
+//! - KD-PS13: a time of week exactly half a print step before the week end. RTKLIB-EX
+//!   prints `604800` with the old week; this is possible only with 0 decimals. The
+//!   writer prints 0 of the next week.
+//! - KD-PS14: a separator of more than 16 characters. RTKLIB-EX cuts it between the week
+//!   and the time of week, and with 20 decimals and a separator of 9 or more characters
+//!   it writes past the end of its text buffer. The writer writes the whole separator.
+//! - KD-PS15: east, north, up with no base station. RTKLIB-EX writes the header and no
+//!   solution line, with no message. The writer gives an error and writes nothing.
 //! - KD-PS2: a value that is NaN. The writer prints `NaN`; RTKLIB-EX prints the text of
 //!   the C library, in lower case (`nan`, or `-nan` on some systems). A standard
 //!   deviation on the diagonal is never NaN: it is 0.0 for a NaN. The three signed roots
