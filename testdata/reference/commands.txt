@@ -9415,3 +9415,45 @@ Reproduce derivatives, C pairs and field census
         run_all()
         verify()
     # conversion replay end
+
+37. Runs of the single point solution with the weight options
+
+Runs spp_snr_str1 and spp_errors_str1
+  Date of the runs: 2026-12-23. Platform: as section 3. Program: reference/bin/rnx2rtkp,
+  the build of section 14 (SHA-256
+  97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The working folder
+  is the repository root; <bin> is as in section 2, <out> and the line ends are as in
+  section 4. The inputs are the observation and navigation files of run spp_multi_str1
+  (section 9). Each run has an option file, which -k loads after it sets all options to
+  the defaults of the library; the files set tow, as spp_vel.conf (section 9).
+
+  Option files (LF, the column of = as in spp_vel.conf):
+    printf 'out-timeform       =tow\nstats-snrmax       =45\nstats-errsnr       =0.003\n' > testdata/reference/spp_snr.conf
+    printf 'out-timeform       =tow\nstats-eratio1      =100\nstats-errphase     =0.005\nstats-errphaseel   =0.002\nstats-snrmax       =45\nstats-errsnr       =0.004\n' > testdata/reference/spp_errors.conf
+
+  testdata/reference/spp_snr.conf: 73 bytes, SHA-256
+  480b2a92186b4e008b387888b96ab4db3bc69b988b9665e99978fb7375d39ff3.
+  testdata/reference/spp_errors.conf: 149 bytes, SHA-256
+  8d5c02155f4c002ce7134fea69a0e879277929f404c95eaf960132ba7326f9f9.
+
+  Commands, with <obs> =
+  testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx and <nav> =
+  testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx:
+    <bin>/rnx2rtkp -k testdata/reference/spp_snr.conf -p 0 -sys G,R,E,J,C -o <out>/spp_snr_str1.pos <obs> <nav>
+    <bin>/rnx2rtkp -k testdata/reference/spp_errors.conf -p 0 -sys G,R,E,J,C -o <out>/spp_errors_str1.pos <obs> <nav>
+
+  Stored:     testdata/reference/spp_snr_str1.pos, 16608 bytes, SHA-256
+              f66e3721b2e64dfaef88a251f165723d42623b5ace3b7a5240a6ce5bbf9219a4;
+              testdata/reference/spp_errors_str1.pos, 16608 bytes, SHA-256
+              9ba4fc7ff2eb413b51c6f97fa1b1880e4b8d30ef48935cac70e666cd3dc35442.
+              Each has one solution line for each of the 120 epochs, all with Q 5. Line
+              template: as spp_gps_0759 of section 6, with the time as GPS week and
+              seconds of the week. A second run gave equal bytes.
+  Not stored: the two <out>/*_events.pos files (header lines only, as in section 6).
+
+  C places of the weight: the single point variance is varerr, src/pntpos.c lines 51 to
+  76. It adds the elevation part, then the signal strength term
+  stats-errsnr^2 * 10^(0.1 * max(stats-snrmax - SNR, 0)) when stats-errsnr is above 0,
+  multiplies the sum by stats-eratio1^2, and then by the square of the system factor.
+  SNR is obs->SNR[0], a float (src/rtklib.h line 597); no value is 0. rtkpos gives its
+  options to pntpos, so the single position of an RTK run uses the same values.
