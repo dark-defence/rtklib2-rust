@@ -1056,3 +1056,84 @@ fn the_rtklib2_view_draws_a_solution_with_no_other_system() {
     assert!(drawn.has("\nother systems\n"));
     assert!(drawn.has("\nnone\n"));
 }
+
+// A click on a box changes that box only. Without a port no run starts and nothing is
+// queued.
+#[test]
+fn a_click_on_a_box_of_the_live_view_changes_that_box_only() {
+    for label in ["rtklib2 SPP", "Weight by signal strength"] {
+        let mut app = spp_app(false, false);
+        let ctx = app.ctx.clone();
+        let before = (app.spp_switch.is_on(), app.spp_switch.is_weighted());
+        place_of(&mut app, label);
+        let at = place_of(&mut app, label);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at), button(true)],
+            vec![button(false)],
+        ] {
+            frame(&ctx, events, |ui| app.draw(ui));
+        }
+        let weight_box = label != "rtklib2 SPP";
+        let expected = (before.0 != !weight_box, before.1 != weight_box);
+        let after = (app.spp_switch.is_on(), app.spp_switch.is_weighted());
+        assert_eq!(after, expected, "{label}");
+        assert_eq!(app.model.spp.run(), None, "{label}");
+        assert!(app.model.take_outbox().is_empty(), "{label}");
+    }
+}
+
+/// The boxes, the options text and the state text of the view lie inside their clip
+/// rectangle and inside the window of 800 x 500 points, in both themes.
+#[test]
+fn the_rtklib2_view_shows_the_weight_inside_a_small_window() {
+    let size = egui::vec2(800.0, 500.0);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for weighted in [false, true] {
+            let mut app = spp_app(true, true);
+            app.ctx.set_theme(theme);
+            app.spp_switch.set_weight(weighted, false);
+            app.model.spp.start(SppRun::test_with(1, weighted));
+            let ctx = app.ctx.clone();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..egui::RawInput::default()
+            };
+            let mut shown = Vec::new();
+            for _ in 0..FRAMES {
+                let mut output = ctx.run_ui(input.clone(), |ui| app.draw(ui));
+                output.textures_delta.clear();
+                shown = output.shapes;
+            }
+            let end = if weighted {
+                "weight by elevation and signal strength (0.01 m at 52 dB-Hz)"
+            } else {
+                "RAIM off, weight by elevation"
+            };
+            for part in [
+                "rtklib2 SPP",
+                "Weight by signal strength",
+                end,
+                "Waiting for RXM-RAWX",
+            ] {
+                let (rect, clip) = shown
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::epaint::Shape::Text(text) if text.galley.text().contains(part) => {
+                            Some((text.visual_bounding_rect(), clipped.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{part} is not drawn"));
+                let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                assert!(clip.contains_rect(rect), "{part}: {rect:?} {clip:?}");
+                assert!(window.contains_rect(rect), "{part}: {rect:?}");
+            }
+        }
+    }
+}
