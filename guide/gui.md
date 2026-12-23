@@ -123,9 +123,10 @@ The tracks of the left panel lie on the map. When the view opens for the first t
 track, it goes there. **Go to tracks** goes there again. Points that fall together on the
 screen share one mark, and a single far point always keeps its own. A line joins the points
 of a way. A track that stays in one place, or has very many points in view, gets no line.
-Very many marks are drawn as small squares. The newest point of a live track is larger, and it turns grey when no new point comes. All points are drawn on the ellipsoid,
-without their height. Distances in the left panel use the full position. Move the pointer
-over the globe to read its latitude and longitude.
+Very many marks are drawn as small squares. The newest point of a live track is larger, and
+it turns grey when no new point comes. All points are drawn on the ellipsoid, without their
+height. Distances in the left panel use the full position. Move the pointer over the globe
+to read its latitude and longitude.
 
 ## The live single point solution
 
