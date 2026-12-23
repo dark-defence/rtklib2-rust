@@ -243,3 +243,7 @@ pub use rtklib2_formats::{
 pub use rtklib2_stream as stream;
 #[doc(no_inline)]
 pub use rtklib2_stream::Error as StreamError;
+
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct ReadmeExamples;

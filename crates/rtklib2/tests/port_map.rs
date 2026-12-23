@@ -106,10 +106,10 @@ const README_FILE: &str = "README.md";
 const README_BEGIN: &str = "<!-- port-map:begin -->";
 const README_END: &str = "<!-- port-map:end -->";
 const README_STATUS_HEADING: &str = "## Status";
-/// Line (counted from 1) of the Status heading; lines 1 to 6 are the start of the README (PM-R1).
-const README_STATUS_LINE: usize = 7;
 /// The heading that follows the block (PM-R1).
 const README_NEXT_HEADING: &str = "## Checks against the C program";
+/// Summary line of the folded table.
+const README_TABLE_SUMMARY: &str = "<summary>Table by area</summary>";
 /// Summary line of the folded status text.
 const README_SUMMARY: &str = "<summary>Status meaning</summary>";
 /// Folded block tags.
@@ -141,11 +141,13 @@ const README_OPEN_START: &str = "Table counts public C API of RTKLIB-EX v2.5.1 "
 /// The open paragraph of the block; `{counted}`, `{public}`, `{left_out}`, `{all}` and
 /// `{data_file}` are filled in.
 const README_OPEN_TEMPLATE: &str = "Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): {counted} of {public} functions of `src/rtklib.h`. Left out {left_out}: Rust or its standard library replaces them, or they are dead code or stubs in C. All {all} C functions: `{data_file}`.";
+/// The open count line of the block; `{bar}` is the bar of all areas.
+const README_COUNT_TEMPLATE: &str = "{bar} {ported} ported, {partly} partly, {not_yet} not yet.";
 /// The legend line of the block; `{ported}`, `{partly}`, `{not_yet}` are the three squares
 /// and `{cells}` is the number of squares of a bar.
 const README_LEGEND_TEMPLATE: &str =
     "{ported} ported, {partly} partly, {not_yet} not yet. Bar: {cells} squares per row.";
-/// The open text of the block (paragraph and legend) has at most this many lines (PM-R5).
+/// The open text of the block (paragraph and count line) has at most this many lines (PM-R5).
 const README_OPEN_LINES_MAX: usize = 4;
 
 // ---------------------------------------------------------------------------------
@@ -829,6 +831,16 @@ fn readme_block(rows: &[Row]) -> String {
         .replace("{data_file}", DATA_FILE);
     s.push_str(&wrap(&open, README_WRAP, "", ""));
     s.push('\n');
+    let count = README_COUNT_TEMPLATE
+        .replace("{bar}", &bar(&counted))
+        .replace("{ported}", &counted.ported.to_string())
+        .replace("{partly}", &counted.partly.to_string())
+        .replace("{not_yet}", &counted.not_yet.to_string());
+    let _ = writeln!(s, "{count}");
+    s.push('\n');
+    let _ = writeln!(s, "{README_DETAILS_OPEN}");
+    let _ = writeln!(s, "{README_TABLE_SUMMARY}");
+    s.push('\n');
     let legend = README_LEGEND_TEMPLATE
         .replace("{ported}", &SQUARE_PORTED.to_string())
         .replace("{partly}", &SQUARE_PARTLY.to_string())
@@ -898,11 +910,12 @@ fn readme_block(rows: &[Row]) -> String {
     s.push_str(&wrap(README_CRATE_DOC_TEXT, README_WRAP, "", ""));
     s.push('\n');
     let _ = writeln!(s, "{README_DETAILS_CLOSE}");
+    let _ = writeln!(s, "{README_DETAILS_CLOSE}");
     s
 }
 
-/// PM-R5: the open text of the block (paragraph and legend, not the table) has at most
-/// `README_OPEN_LINES_MAX` lines, each at most `README_WRAP` bytes.
+/// PM-R5: the open text of the block (paragraph and count line, not the folded part) has
+/// at most `README_OPEN_LINES_MAX` lines, each at most `README_WRAP` bytes.
 fn check_open_text(block: &str) -> Vec<String> {
     let open: Vec<&str> = block
         .lines()
@@ -947,30 +960,31 @@ fn check_characters(readme: &str) -> Vec<String> {
     bad
 }
 
-/// PM-R1: the Status heading is line 7, line 8 is empty, line 9 is the begin marker and line 10
-/// starts the open paragraph; after the end marker stands exactly one empty line, then the
+/// PM-R1: the Status heading stands once; after it come one empty line, the begin marker
+/// and the open paragraph. After the end marker stands exactly one empty line, then the
 /// heading of the next section.
 fn check_block_lines(readme: &str) -> Result<(), String> {
     let lines: Vec<&str> = readme.lines().collect();
-    let at = |n: usize| lines.get(n - 1).copied();
-    if at(README_STATUS_LINE) != Some(README_STATUS_HEADING) {
+    let headings: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i] == README_STATUS_HEADING)
+        .collect();
+    let [status] = headings[..] else {
         return Err(format!(
-            "line {README_STATUS_LINE} must be `{README_STATUS_HEADING}`"
+            "`{README_STATUS_HEADING}` must stand once, found {}",
+            headings.len()
+        ));
+    };
+    if lines.get(status + 1) != Some(&"") || lines.get(status + 2) != Some(&README_BEGIN) {
+        return Err(format!(
+            "after `{README_STATUS_HEADING}` must stand one empty line, then `{README_BEGIN}`"
         ));
     }
-    if at(README_STATUS_LINE + 1) != Some("") {
-        return Err(format!("line {} must be empty", README_STATUS_LINE + 1));
-    }
-    if at(README_STATUS_LINE + 2) != Some(README_BEGIN) {
+    if !lines
+        .get(status + 3)
+        .is_some_and(|l| l.starts_with(README_OPEN_START))
+    {
         return Err(format!(
-            "line {} must be `{README_BEGIN}`",
-            README_STATUS_LINE + 2
-        ));
-    }
-    if !at(README_STATUS_LINE + 3).is_some_and(|l| l.starts_with(README_OPEN_START)) {
-        return Err(format!(
-            "line {} must start with `{README_OPEN_START}`",
-            README_STATUS_LINE + 3
+            "after `{README_BEGIN}` must stand a line that starts with `{README_OPEN_START}`"
         ));
     }
     let end = lines

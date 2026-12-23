@@ -59,6 +59,9 @@ pub(crate) const INTERRUPTED_TEXT: &str = "disconnected before the answer: the r
 /// Default; 6.3).
 pub(crate) const LAYERS: [Layer; 4] = [Layer::Ram, Layer::Bbr, Layer::Flash, Layer::Default];
 
+/// The note while the layers are read.
+const READING_NOTE: &str = "Reading all layers";
+
 /// The name of a layer for the screen.
 pub(crate) fn layer_name(layer: Layer) -> &'static str {
     match layer {
@@ -730,7 +733,7 @@ impl ConfigModel {
         for layer in LAYERS {
             requests.extend(self.start_column_read(tags, layer, &screen_keys()));
         }
-        self.note = "Reading all layers".to_owned();
+        self.note = READING_NOTE.to_owned();
         requests
     }
 
@@ -871,6 +874,10 @@ impl ConfigModel {
                 "Read at connect".to_owned()
             }
         };
+        // Every request has its report, so nothing is read now. A newer note stays.
+        if self.note == READING_NOTE && !self.busy() {
+            self.note.clear();
+        }
         Some(ReportEffect { follow_up, what })
     }
 

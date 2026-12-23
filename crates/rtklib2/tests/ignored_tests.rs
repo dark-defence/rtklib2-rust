@@ -70,7 +70,7 @@ struct Kind {
 }
 
 /// The kinds of ignored tests.
-const KINDS: [Kind; 2] = [
+const KINDS: [Kind; 3] = [
     Kind {
         reason: "local data",
         name_start: LOCAL_TEST_NAME,
@@ -91,6 +91,14 @@ const KINDS: [Kind; 2] = [
         needs: "a u-blox receiver on the serial port that the variable names",
         run: "RTKLIB2_RECEIVER_PORT=<port> cargo test -p rtklib2-stream --test receiver -- \
               --ignored",
+    },
+    Kind {
+        reason: "draws pictures for the guide",
+        name_start: "picture_",
+        places: &["crates/rtklib2-gui/src/app/guide_images.rs"],
+        variable: "RTKLIB2_GUIDE_IMAGES",
+        needs: "a graphics adapter and an output folder that the variable names",
+        run: "RTKLIB2_GUIDE_IMAGES=<folder> cargo test -p rtklib2-gui -- --ignored picture_",
     },
 ];
 
@@ -254,19 +262,23 @@ fn ignored_tests_follow_the_registry() {
     );
 }
 
-/// Path of a made-up local data test and of a made-up receiver test.
+/// Path of a made-up local data test, of a made-up receiver test and of a made-up picture
+/// test.
 const LOCAL_PATH: &str = "crates/rtklib2-formats/tests/a.rs";
 const RECEIVER_PATH: &str = "crates/rtklib2-stream/tests/receiver.rs";
+const PICTURE_PATH: &str = "crates/rtklib2-gui/src/app/guide_images.rs";
 
-/// Made-up sources that follow the registry: one test of each kind, and both variables.
+/// Made-up sources that follow the registry: one test of each kind, and its variable.
 fn good_sources() -> Vec<(String, String)> {
     let local = format!(
         "const VARIABLE: &str = \"RTKLIB2_LOCAL_TESTDATA\";\n#[test]\n#[ignore = \"local data\"]\nfn {LOCAL_TEST_NAME}one() {{}}\n"
     );
     let receiver = "const PORT: &str = \"RTKLIB2_RECEIVER_PORT\";\n#[ignore = \"needs a receiver on a serial port\"]\n// A comment between.\n#[test]\nfn receiver_one() {}\n";
+    let picture = "const OUTPUT: &str = \"RTKLIB2_GUIDE_IMAGES\";\n#[test]\n#[ignore = \"draws pictures for the guide\"]\nfn picture_one() {}\n";
     vec![
         (LOCAL_PATH.to_string(), local),
         (RECEIVER_PATH.to_string(), receiver.to_string()),
+        (PICTURE_PATH.to_string(), picture.to_string()),
     ]
 }
 
@@ -279,7 +291,7 @@ fn tags(hits: &[Hit]) -> Vec<&'static str> {
 fn good_test_gives_no_hit() {
     let (hits, counts) = check(&good_sources(), &KINDS);
     assert_eq!(hits, Vec::new());
-    assert_eq!(counts, vec![1, 1]);
+    assert_eq!(counts, vec![1, 1, 1]);
 }
 
 #[test]
@@ -326,9 +338,9 @@ fn wrong_place_is_refused() {
 #[test]
 fn unused_kind_is_reported() {
     let mut sources = good_sources();
-    sources.truncate(1);
+    sources.remove(1);
     let (hits, counts) = check(&sources, &KINDS);
-    assert_eq!(counts, vec![1, 0]);
+    assert_eq!(counts, vec![1, 0, 1]);
     assert_eq!(
         hits[0],
         Hit::new("", 0, "I5", "needs a receiver on a serial port")
@@ -353,7 +365,7 @@ fn attribute_inside_a_string_is_not_read() {
         .push_str("let text = \"#[ignore] and #[ignore = \\\"slow\\\"]\";\n");
     let (hits, counts) = check(&sources, &KINDS);
     assert_eq!(hits, Vec::new());
-    assert_eq!(counts, vec![1, 1]);
+    assert_eq!(counts, vec![1, 1, 1]);
 }
 
 #[test]
@@ -382,7 +394,7 @@ fn ignore_inside_cfg_attr_is_refused() {
         let first = form.lines().next().expect("first line");
         assert_eq!(hits[0], Hit::new(LOCAL_PATH, 3, "I1", first), "{form}");
         assert_eq!(tags(&hits), ["I1", "I5"], "{form}");
-        assert_eq!(counts, vec![0, 1], "{form}");
+        assert_eq!(counts, vec![0, 1, 1], "{form}");
     }
 }
 
@@ -395,7 +407,7 @@ fn cfg_attr_without_ignore_gives_no_hit() {
     );
     let (hits, counts) = check(&sources, &KINDS);
     assert_eq!(hits, Vec::new());
-    assert_eq!(counts, vec![1, 1]);
+    assert_eq!(counts, vec![1, 1, 1]);
 }
 
 #[test]

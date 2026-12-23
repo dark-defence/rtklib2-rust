@@ -56,7 +56,7 @@ impl Drawn {
 }
 
 /// Collects the texts of the shapes.
-fn collect_text(shape: &egui::epaint::Shape, out: &mut String) {
+pub(super) fn collect_text(shape: &egui::epaint::Shape, out: &mut String) {
     match shape {
         egui::epaint::Shape::Text(text) => {
             out.push_str(text.galley.text());

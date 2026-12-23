@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="rtklib2-rust">
+  <rect x="6" y="6" width="244" height="244" rx="54" fill="#000"/>
+  <g transform="translate(174 82) rotate(45)">
+    <rect x="-34" y="-4" width="68" height="8" fill="#fff"/>
+    <rect x="-22" y="-22" width="44" height="44" rx="9" fill="#fff"/>
+    <rect x="-72" y="-17" width="40" height="34" rx="5" fill="#fff"/>
+    <rect x="32" y="-17" width="40" height="34" rx="5" fill="#fff"/>
+  </g>
+  <g fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round">
+    <path d="M155.8 134.9 A56 56 0 0 1 121.1 100.2"/>
+    <path d="M152.8 161.2 A82 82 0 0 1 94.8 103.2"/>
+    <path d="M151.5 187.6 A108 108 0 0 1 68.4 104.5"/>
+  </g>
+  <circle cx="64" cy="192" r="19" fill="#fff"/>
+</svg>
