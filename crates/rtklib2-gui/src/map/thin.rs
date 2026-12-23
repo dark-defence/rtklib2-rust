@@ -364,7 +364,7 @@ mod tests {
 
     use super::*;
     use crate::map::projection::Camera;
-    use crate::track::{SolutionKind, TrackOrigin, TrackStore};
+    use crate::track::{LIVE_POINTS_MAX, SolutionKind, TrackOrigin, TrackStore};
 
     /// The made-up place of the tracks (deg).
     const LAT: f64 = -10.0;
@@ -575,5 +575,72 @@ mod tests {
         let out = seen_from(0.0);
         assert_eq!((out.marks.len(), out.lines.len()), (1, 0));
         assert_eq!(seen_from(80.0).marks.len(), 2);
+    }
+
+    /// The camera of [`view`].
+    fn camera_of(width_m: f64, lat_deg: f64) -> (Camera, Projection) {
+        let camera = Camera {
+            lat: lat_deg.to_radians(),
+            lon: LON.to_radians(),
+            width_m,
+        };
+        (camera, Projection::new(camera, view(1.0).rect()))
+    }
+
+    fn push(store: &mut TrackStore, i: u32) {
+        let (east, north) = scattered(i, 4.0 + f64::from(i % 7));
+        let time = Time::from_gps_week(2399, f64::from(i)).expect("a time");
+        let point = TrackPoint::new(Some(time), position(east, north), SolutionKind::Single);
+        store.push(TrackOrigin::Receiver, point, Instant::now());
+    }
+
+    // The points are added one at a time, and after each step the kept result is that of
+    // a drawing made at once: also when the camera moves, when the limits change and
+    // when the oldest block leaves the track.
+    #[test]
+    fn added_points_give_what_a_new_drawing_gives() {
+        let mut store = TrackStore::default();
+        push(&mut store, 0);
+        let mut slot = None;
+        let mut check = |store: &TrackStore, width: f64, limits: Limits| {
+            let (camera, projection) = camera_of(width, LAT);
+            let track = &store.tracks()[0];
+            let kept = Kept::update(&mut slot, camera, &projection, track, limits);
+            assert_eq!(*kept, Drawing::new(&projection, track, limits).thinned());
+        };
+        for i in 1..1_000 {
+            push(&mut store, i);
+            let width = if i < 700 { 100.0 } else { 40.0 };
+            let limits = Limits::shared(if i < 900 { 1 } else { 3 });
+            check(&store, width, limits);
+        }
+        for i in 1_000..=LIVE_POINTS_MAX as u32 {
+            push(&mut store, i);
+        }
+        assert!(store.tracks()[0].dropped() > 0);
+        check(&store, 40.0, Limits::shared(3));
+    }
+
+    // A still camera costs only the new points.
+    #[test]
+    fn a_still_view_puts_only_new_points_on_the_screen() {
+        let mut store = TrackStore::default();
+        for i in 0..10_000 {
+            push(&mut store, i);
+        }
+        let mut slot = None;
+        let mut projected = |store: &TrackStore, width: f64| {
+            let (camera, projection) = camera_of(width, LAT);
+            let track = &store.tracks()[0];
+            Kept::update(&mut slot, camera, &projection, track, Limits::shared(1));
+            slot.as_ref().expect("kept").projected()
+        };
+        assert_eq!(projected(&store, 100.0), 10_000);
+        for i in 10_000..10_010 {
+            push(&mut store, i);
+        }
+        assert_eq!(projected(&store, 100.0), 10);
+        assert_eq!(projected(&store, 100.0), 0);
+        assert!(projected(&store, 90.0) <= 10_010);
     }
 }
