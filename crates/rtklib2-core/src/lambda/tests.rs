@@ -39,6 +39,66 @@ const SECOND_COVARIANCE: [f64; 100] = [
     0.367531, 0.367531, 0.367531, 0.367531, 0.735063,
 ];
 
+/// Float ambiguities of the first upstream case (cycles).
+#[rustfmt::skip]
+const FIRST_AMBIGUITIES: [f64; 6] = [
+    1585184.171, -6716599.430, 3915742.905,
+    7627233.455, 9565990.879, 989457273.200,
+];
+
+/// Float ambiguities of the second upstream case (cycles).
+#[rustfmt::skip]
+const SECOND_AMBIGUITIES: [f64; 10] = [
+    -13324172.755747, -10668894.713608, -7157225.010770,
+    -6149367.974367, -7454133.571066, -5969200.494550,
+    8336734.058423, 6186974.084502, -17549093.883655,
+    -13970158.922370,
+];
+
+/// Best integer vector of the first upstream case.
+#[rustfmt::skip]
+const FIRST_BEST: [f64; 6] = [
+    1585184.000000, -6716599.000000, 3915743.000000, 7627234.000000, 9565991.000000, 989457273.000000,
+];
+
+/// Second best integer vector of the first upstream case.
+#[rustfmt::skip]
+const FIRST_NEXT: [f64; 6] = [
+    1585184.000000, -6716600.000000, 3915743.000000, 7627233.000000, 9565991.000000, 989457273.000000,
+];
+
+/// Squared norms of the two vectors of the first upstream case.
+#[rustfmt::skip]
+const FIRST_NORMS: [f64; 2] = [
+    3.507984, 3.708456,
+];
+
+/// The bound of the upstream test.
+const UPSTREAM_BOUND: f64 = 1e-4;
+
+/// Compares two candidates with the vectors and the squared norms of an upstream case.
+fn assert_upstream(found: &[IntegerCandidate], vectors: [&[f64]; 2], norms: &[f64; 2]) {
+    assert_eq!(found.len(), 2);
+    for ((candidate, vector), norm) in found.iter().zip(vectors).zip(norms) {
+        assert_eq!(candidate.ambiguities.len(), vector.len());
+        for (got, want) in candidate.ambiguities.iter().zip(vector) {
+            assert!((got - want).abs() < UPSTREAM_BOUND, "{got} {want}");
+        }
+        let got = candidate.squared_norm;
+        assert!((got - norm).abs() < UPSTREAM_BOUND, "{got} {norm}");
+    }
+}
+
+/// The search without the reduction finds the first upstream case. The second one is too
+/// correlated: it needs more than 10000 steps.
+#[test]
+fn the_search_alone_agrees_with_the_upstream_test() {
+    let found = integer_search(&FIRST_AMBIGUITIES, &FIRST_COVARIANCE, 2).expect("ends");
+    assert_upstream(&found, [&FIRST_BEST, &FIRST_NEXT], &FIRST_NORMS);
+    let second = integer_search(&SECOND_AMBIGUITIES, &SECOND_COVARIANCE, 2);
+    assert_eq!(second, Err(Error::NotConverged));
+}
+
 #[test]
 fn the_reduction_gives_an_integer_matrix() {
     for covariance in [&FIRST_COVARIANCE[..], &SECOND_COVARIANCE[..]] {

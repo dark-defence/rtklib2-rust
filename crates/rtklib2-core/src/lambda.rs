@@ -31,11 +31,26 @@ use crate::error::Error;
 use crate::math;
 use alloc::vec::Vec;
 
+/// The largest number of steps of the search. RTKLIB-EX value.
+const SEARCH_STEPS: usize = 10_000;
+/// The bound of the squared norm while the search has not met more candidates than asked.
+/// RTKLIB-EX value.
+const START_BOUND: f64 = 1e99;
 /// The margin of the exchange test (cycles^2): an exchange must lower the conditional
 /// variance by more than this. RTKLIB-EX value.
 const EXCHANGE_MARGIN: f64 = 1e-6;
 /// The largest number of exchanges of the reduction (KD-LA2 of the module documentation).
 const EXCHANGES: usize = 100_000;
+
+/// One integer candidate.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntegerCandidate {
+    /// The ambiguities (cycles). [`integer_search`] gives integers.
+    pub ambiguities: Vec<f64>,
+    /// The squared norm `(z - a)' Q^-1 (z - a)`; it has no unit.
+    pub squared_norm: f64,
+}
 
 /// The factors of a covariance, `Q = L' D L`.
 struct Factors {
@@ -65,6 +80,40 @@ pub fn decorrelation(covariance: &[f64]) -> Result<Vec<f64>, Error> {
     Ok(transpose(n, &z))
 }
 
+/// The search alone, without the reduction: finds the `candidates` integer vectors with the
+/// smallest squared norms, the smallest first. `ambiguities` are the float ambiguities
+/// (cycles) and `covariance` is their covariance (cycles^2, `n * n` values). The ambiguities
+/// of a short time span are strongly correlated, and then the search can need more than its
+/// 10000 steps: transform them with [`decorrelation`] first.
+///
+/// # Errors
+///
+/// * [`Error::InvalidSize`]: no ambiguity, no candidate asked for, or `covariance` does not
+///   have `n * n` values;
+/// * [`Error::NotFinite`]: a value of the input or of a factor is NaN or infinite;
+/// * [`Error::NotPositiveDefinite`]: `covariance` is not positive definite;
+/// * [`Error::NotConverged`]: the search does not end within 10000 steps, or it ends with
+///   fewer candidates than asked (squared norms of 1e99 or more).
+pub fn integer_search(
+    ambiguities: &[f64],
+    covariance: &[f64],
+    candidates: usize,
+) -> Result<Vec<IntegerCandidate>, Error> {
+    let n = check_input(ambiguities, covariance, candidates)?;
+    search(&factorize(n, covariance)?, ambiguities, candidates)
+}
+
+/// The number of ambiguities of an input that is complete and finite.
+fn check_input(ambiguities: &[f64], covariance: &[f64], candidates: usize) -> Result<usize, Error> {
+    let n = ambiguities.len();
+    if n == 0 || candidates == 0 || n.checked_mul(n) != Some(covariance.len()) {
+        return Err(Error::InvalidSize);
+    }
+    check_finite(ambiguities)?;
+    check_finite(covariance)?;
+    Ok(n)
+}
+
 /// [`Error::NotFinite`] when a value is NaN or infinite.
 fn check_finite(values: &[f64]) -> Result<(), Error> {
     if values.iter().all(|value| value.is_finite()) {
@@ -82,6 +131,11 @@ fn transpose(n: usize, matrix: &[f64]) -> Vec<f64> {
 /// The nearest integer; a half goes up.
 fn round(value: f64) -> f64 {
     math::floor(value + 0.5)
+}
+
+/// -1.0 for a value that is not above 0.0, else 1.0.
+fn sign(value: f64) -> f64 {
+    if value <= 0.0 { -1.0 } else { 1.0 }
 }
 
 /// The factors of the covariance `q` (`n` rows). The order of every operation is the one of
@@ -191,6 +245,97 @@ fn exchange(factors: &mut Factors, z: &mut [f64], j: usize, variance: f64) {
     for k in 0..n {
         z.swap(k + j * n, k + (j + 1) * n);
     }
+}
+
+/// The search: depth first from the last ambiguity to the first, each one from the nearest
+/// integer outwards, inside a bound. The bound is the squared norm of the worst candidate
+/// once there are more integer vectors than asked. The order of every operation is the one of
+/// RTKLIB-EX.
+fn search(
+    factors: &Factors,
+    ambiguities: &[f64],
+    candidates: usize,
+) -> Result<Vec<IntegerCandidate>, Error> {
+    let Factors { l, d } = factors;
+    let n = d.len();
+    let mut found: Vec<IntegerCandidate> = Vec::new();
+    // the index of the largest squared norm in `found`
+    let mut worst = 0;
+    let mut bound = START_BOUND;
+    // for each level (ambiguity): the sums of the conditioning (the rows one after the
+    // other), the squared norm of the levels above, the conditional ambiguity, the integer
+    // tried and the step to the next one
+    let mut sums = alloc::vec![0.0; n * n];
+    let mut above = alloc::vec![0.0; n];
+    let mut center = alloc::vec![0.0; n];
+    let mut z = alloc::vec![0.0; n];
+    let mut step = alloc::vec![0.0; n];
+    let mut k = n - 1;
+    center[k] = ambiguities[k];
+    z[k] = round(center[k]);
+    step[k] = sign(center[k] - z[k]);
+    let mut ended = false;
+    for _ in 0..SEARCH_STEPS {
+        let residual = center[k] - z[k];
+        let squared_norm = above[k] + residual * residual / d[k];
+        if squared_norm < bound {
+            if k > 0 {
+                // one level down
+                let offset = z[k] - center[k];
+                k -= 1;
+                for i in 0..=k {
+                    sums[k * n + i] = sums[(k + 1) * n + i] + offset * l[k + 1 + i * n];
+                }
+                above[k] = squared_norm;
+                center[k] = ambiguities[k] + sums[k * n + k];
+                z[k] = round(center[k]);
+                step[k] = sign(center[k] - z[k]);
+                continue;
+            }
+            // a candidate
+            if found.len() < candidates {
+                if found.is_empty() || squared_norm > found[worst].squared_norm {
+                    worst = found.len();
+                }
+                found.push(IntegerCandidate {
+                    ambiguities: z.clone(),
+                    squared_norm,
+                });
+            } else {
+                if squared_norm < found[worst].squared_norm {
+                    found[worst].ambiguities.copy_from_slice(&z);
+                    found[worst].squared_norm = squared_norm;
+                    worst = 0;
+                    for (i, candidate) in found.iter().enumerate() {
+                        if found[worst].squared_norm < candidate.squared_norm {
+                            worst = i;
+                        }
+                    }
+                }
+                bound = found[worst].squared_norm;
+            }
+        } else if k == n - 1 {
+            ended = true;
+            break;
+        } else {
+            k += 1; // one level up
+        }
+        // the next integer of the level
+        z[k] += step[k];
+        step[k] = -step[k] - sign(step[k]);
+    }
+    if !ended || found.len() < candidates {
+        return Err(Error::NotConverged);
+    }
+    // the sort of RTKLIB-EX: also two equal squared norms change their places
+    for i in 0..candidates {
+        for j in i + 1..candidates {
+            if found[i].squared_norm >= found[j].squared_norm {
+                found.swap(i, j);
+            }
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]
