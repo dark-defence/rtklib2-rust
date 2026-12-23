@@ -17,6 +17,7 @@
 //! `fix` of the tracks stays 0), the status output, the moving base and the single and PPP
 //! modes.
 
+use super::ambiguity::{self, Fixed, Search};
 use super::filter;
 use super::interpolation::{BaseInterpolation, interpolate_base};
 use super::residuals::{
@@ -101,6 +102,8 @@ pub(super) struct SolutionCopy {
     ns: usize,
     /// The age of the solution (s), an `f32`.
     age: f32,
+    /// The ratio of the integer search, `None` when no ratio test ran.
+    ratio: Option<f32>,
     /// The status.
     status: Option<SolutionStatus>,
     /// The satellite that RAIM left out in this epoch. `None` when RAIM did not run, when the
@@ -135,6 +138,7 @@ impl SolutionCopy {
             && self.clock_bias.is_finite()
             && self.time_offsets.iter().all(|o| o.offset.is_finite())
             && self.age.is_finite()
+            && self.ratio.is_none_or(f32::is_finite)
     }
 
     /// The solution of the epoch: `Some` exactly when there is a status (RTKLIB-EX prints a
@@ -160,7 +164,7 @@ impl SolutionCopy {
             status,
             satellites: self.ns,
             age: Some(f64::from(self.age)),
-            ratio: None,
+            ratio: self.ratio.map(f64::from),
             raim_excluded: self.raim_excluded,
             velocity,
         })
@@ -260,6 +264,7 @@ pub(super) fn solve(
     rtk.events.clear();
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
+    rtk.attempts.clear();
     // an epoch without records is skipped (known difference D15)
     let excluded = &rtk.options.excluded_satellites;
     let rover = prepare(rover, &rtk.options.systems, excluded);
@@ -297,6 +302,7 @@ fn engine_is_finite(rtk: &Rtk) -> bool {
     rtk.states.is_finite()
         && rtk.tracks.is_finite()
         && rtk.solution.is_finite()
+        && rtk.ambiguity.is_finite()
         && rtk.tt.is_finite()
 }
 
@@ -394,6 +400,7 @@ fn single_point(
         solution.time_offsets = estimate.time_offsets.clone();
         solution.ns = estimate.satellites;
         solution.age = 0.0;
+        solution.ratio = None;
         solution.writer = VelocityWriter::Zero;
     }
     let mut failure = None;
@@ -449,9 +456,14 @@ fn single_point(
 /// `(5,3)`. `yz` is the pair `(row, column)` in the block, `(1, 2)` for the position and
 /// `(2, 1)` for the velocity.
 fn covariance_block(states: &States, first: usize, yz: (usize, usize)) -> [[f64; 3]; 3] {
-    let p = |a: usize, b: usize| {
-        states.covariance(StateKey::Position(first + a), StateKey::Position(first + b))
-    };
+    block_of(
+        |a, b| states.covariance(StateKey::Position(first + a), StateKey::Position(first + b)),
+        yz,
+    )
+}
+
+/// The block of [`covariance_block`] from its elements `p(row, column)`.
+fn block_of(p: impl Fn(usize, usize) -> f64, yz: (usize, usize)) -> [[f64; 3]; 3] {
     let (xy, yz, zx) = (p(1, 0), p(yz.0, yz.1), p(2, 0));
     [[p(0, 0), xy, zx], [xy, p(1, 1), yz], [zx, yz, p(2, 2)]]
 }
@@ -484,6 +496,8 @@ fn relative_position(
         double_differences: trace,
         baseline_residuals,
         base_epochs,
+        ambiguity: ambiguity_state,
+        attempts,
         ..
     } = rtk;
     let options: &RtkOptions = options;
@@ -705,6 +719,68 @@ fn relative_position(
         solution.velocity_covariance = covariance_block(states, VELOCITY_STATE, VELOCITY_YZ);
         solution.writer = VelocityWriter::Filter;
     }
+    // the integer search, only after a float solution
+    let mut fixed = None;
+    if stat == Some(SolutionStatus::Float) {
+        let resolution = ambiguity::resolve(&mut Search {
+            options,
+            states,
+            tracks,
+            state: ambiguity_state,
+            events,
+            attempts,
+        });
+        solution.ratio = resolution.ratio;
+        fixed = resolution.fixed;
+    }
+    // the residuals with the fixed values, then the fixed solution
+    let fixed_pass = fixed.and_then(|fixed| {
+        let float = replace_values(states, &ambiguity_state.fixed, &fixed.biases);
+        let rover_differences = zero_difference(
+            Receiver::Rover,
+            rover_records,
+            &rover_states,
+            &EcefPosition::from_raw(position(states)),
+            options,
+            nav,
+        )
+        .ok();
+        let done = rover_differences.map(|rover_differences| {
+            let dd = double_differences(
+                &DoubleDifferenceInput {
+                    records: rover_records,
+                    base_records,
+                    rover: &rover_differences,
+                    base: &base_differences,
+                    pairs: &pairs,
+                    states,
+                    base_position,
+                    time: solution_time,
+                    dt,
+                    options,
+                    nav,
+                },
+                tracks,
+                events,
+                DoubleDifferencePass::Fixed,
+            );
+            post_fit_test(&dd.trace, dd.baseline.as_ref(), events);
+            trace.extend(dd.trace);
+            baseline_residuals.extend(dd.baseline);
+        });
+        for (key, value) in float {
+            states.set_value(key, value);
+        }
+        done.map(|()| fixed)
+    });
+    match fixed_pass {
+        Some(fixed) => {
+            ambiguity_state.fixed_epochs = ambiguity_state.fixed_epochs.saturating_add(1);
+            write_fixed(solution, states, ambiguity_state, &fixed, options.dynamics);
+            stat = Some(SolutionStatus::Fix);
+        }
+        None => ambiguity_state.fixed_epochs = 0,
+    }
     // save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
     save_phases(tracks, obs, options);
     for (_, track) in tracks.iter_mut() {
@@ -712,8 +788,11 @@ fn relative_position(
             if track.slip[f] & LLI_SLIP != 0 {
                 track.slip_count[f] = track.slip_count[f].wrapping_add(1);
             }
-            if track.valid[f] && track.lock[f] < 0 {
-                track.lock[f] += 1; // with no fixed solution only a negative count grows
+            // a negative count grows; a count of 0 or more grows when the satellite is
+            // used in a fixed solution
+            let used = ambiguity_state.fixed_epochs > 0 && track.fix[f] >= ambiguity::USED;
+            if track.valid[f] && (track.lock[f] < 0 || used) {
+                track.lock[f] = track.lock[f].saturating_add(1);
             }
         }
     }
@@ -721,6 +800,58 @@ fn relative_position(
         solution.status = Some(stat);
     }
     failure.map_or(Ok(()), Err)
+}
+
+/// Writes the fixed biases and states into the float states and gives back the float
+/// values; keys that are not held stay as they are.
+fn replace_values(
+    states: &mut States,
+    fixed: &[(StateKey, f64)],
+    biases: &[(StateKey, f64)],
+) -> Vec<(StateKey, f64)> {
+    let changes = fixed.iter().chain(biases);
+    let float = changes
+        .clone()
+        .map(|&(key, _)| (key, states.value(key)))
+        .collect();
+    for &(key, value) in changes {
+        states.set_value(key, value);
+    }
+    float
+}
+
+/// Writes the position, its covariance and, with dynamics, the velocity of the fixed states
+/// into the solution.
+fn write_fixed(
+    solution: &mut SolutionCopy,
+    states: &States,
+    state: &ambiguity::AmbiguityState,
+    fixed: &Fixed,
+    dynamics: bool,
+) {
+    let value = |i: usize| state.value(StateKey::Position(i)).unwrap_or(0.0);
+    let block = |first: usize, yz| {
+        block_of(
+            |a, b| {
+                let (a, b) = (StateKey::Position(first + a), StateKey::Position(first + b));
+                fixed.covariance(states, a, b)
+            },
+            yz,
+        )
+    };
+    let count = if dynamics {
+        solution.rr.len()
+    } else {
+        POSITION_STATES
+    };
+    for (i, out) in solution.rr.iter_mut().take(count).enumerate() {
+        *out = value(i);
+    }
+    solution.covariance = block(0, POSITION_YZ);
+    if dynamics {
+        solution.velocity_covariance = block(VELOCITY_STATE, VELOCITY_YZ);
+        solution.writer = VelocityWriter::Filter;
+    }
 }
 
 /// The post-fit residual test: for each row whose squared residual is above the squared

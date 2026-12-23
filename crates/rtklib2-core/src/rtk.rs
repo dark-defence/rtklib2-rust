@@ -400,6 +400,10 @@ pub struct Rtk {
     /// The base epochs that the interpolation keeps: the latest and the one before it
     /// (RTKLIB-EX keeps one epoch; the second one is KD-RK1 of the module documentation).
     base_epochs: interpolation::BaseEpochs,
+    /// What the integer search keeps between the epochs.
+    ambiguity: ambiguity::AmbiguityState,
+    /// The searches of the last call.
+    attempts: Vec<AmbiguityAttempt>,
 }
 
 impl Rtk {
@@ -440,6 +444,8 @@ impl Rtk {
             double_differences: Vec::new(),
             baseline_residuals: Vec::new(),
             base_epochs: interpolation::BaseEpochs::default(),
+            ambiguity: ambiguity::AmbiguityState::default(),
+            attempts: Vec::new(),
         })
     }
 
@@ -573,6 +579,7 @@ impl Rtk {
                             snr_rover: nonzero(f64::from(track.snr_rover[f])),
                             slip: track.slip[f] & (LLI_SLIP | LLI_HALFC),
                             lock: track.lock[f],
+                            ambiguity: AmbiguityUse::from_flag(track.fix[f]),
                             outage: track.outage[f],
                             slip_count: track.slip_count[f],
                             reject_count: track.reject_count[f],
@@ -588,6 +595,10 @@ impl Rtk {
                     elevation: track.azel.map(|azel| azel[1]),
                     frequencies,
                     ionosphere: nonzero(self.states.value(StateKey::Ionosphere(satellite))),
+                    fixed_ionosphere: self
+                        .ambiguity
+                        .value(StateKey::Ionosphere(satellite))
+                        .and_then(nonzero),
                 }
             })
             .collect()
@@ -601,22 +612,21 @@ impl Rtk {
     /// is `Some` when its zenith wet delay state is held: the zenith wet delay and the two
     /// gradients (0.0 for a gradient that is not held).
     pub fn states(&self) -> RtkStates {
-        let block = |first: usize| {
-            self.states
-                .contains(StateKey::Position(first))
-                .then(|| array::from_fn(|i| self.states.value(StateKey::Position(first + i))))
-        };
-        RtkStates {
-            position: block(0).map(EcefPosition::from_raw),
-            velocity: block(3),
-            acceleration: block(6),
-            troposphere: [Receiver::Rover, Receiver::Base].map(|receiver| {
-                let value = |k: usize| self.states.value(StateKey::Troposphere(receiver, k));
-                self.states
-                    .contains(StateKey::Troposphere(receiver, 0))
-                    .then(|| [value(0), value(1), value(2)])
-            }),
-        }
+        rtk_states(|key| self.states.contains(key).then(|| self.states.value(key)))
+    }
+
+    /// The states with the fixed integers: those of the last search that passed the ratio
+    /// test, also in the float epochs after it. `None` before the first one. The blocks are
+    /// those of [`Rtk::states`]. When the covariance of that search could not be inverted,
+    /// these are its float values, as in RTKLIB-EX.
+    pub fn fixed_states(&self) -> Option<RtkStates> {
+        (!self.ambiguity.fixed.is_empty()).then(|| rtk_states(|key| self.ambiguity.value(key)))
+    }
+
+    /// The integer searches of the last call of [`Rtk::solve`], in their order. Empty when
+    /// no search ran.
+    pub fn ambiguity_attempts(&self) -> &[AmbiguityAttempt] {
+        &self.attempts
     }
 
     /// The double differences of every pass of the last call of [`Rtk::solve`]: the passes
@@ -635,6 +645,24 @@ impl Rtk {
     }
 }
 
+/// The blocks of [`RtkStates`] from a lookup of the held states.
+fn rtk_states(held: impl Fn(StateKey) -> Option<f64>) -> RtkStates {
+    let value = |key: StateKey| held(key).unwrap_or(0.0);
+    let block = |first: usize| {
+        held(StateKey::Position(first))
+            .map(|_| array::from_fn(|i| value(StateKey::Position(first + i))))
+    };
+    RtkStates {
+        position: block(0).map(EcefPosition::from_raw),
+        velocity: block(3),
+        acceleration: block(6),
+        troposphere: [Receiver::Rover, Receiver::Base].map(|receiver| {
+            held(StateKey::Troposphere(receiver, 0))
+                .map(|_| array::from_fn(|k| value(StateKey::Troposphere(receiver, k))))
+        }),
+    }
+}
+
 /// The pass of the double difference computation that made a double difference.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -643,6 +671,8 @@ pub enum DoubleDifferencePass {
     Iteration(u32),
     /// The pass after the measurement update.
     PostFit,
+    /// The pass with the fixed states, after an integer search that passed.
+    Fixed,
 }
 
 /// One double difference, as the engine writes it to its trace.
@@ -1272,8 +1302,13 @@ pub struct FrequencyStatus {
     /// The slip flags of the epoch: bit 0 a cycle slip, bit 1 a half cycle that is not
     /// resolved.
     pub slip: u8,
-    /// Lock count of the phase.
+    /// Lock count of the phase. A negative count keeps the satellite out of the integer
+    /// search; it counts up in each epoch with a valid phase. A count of 0 or more counts up
+    /// when the satellite is used in a fixed epoch.
     pub lock: i32,
+    /// What the last integer search did with this satellite and frequency. It stays until
+    /// the next search, also over epochs without one.
+    pub ambiguity: AmbiguityUse,
     /// Epochs without observation.
     pub outage: u32,
     /// Number of cycle slips.
@@ -1305,6 +1340,8 @@ pub struct SatelliteStatus {
     /// The engine maps it to each satellite with the ionosphere mapping function and scales
     /// it by `(FREQL1/freq)^2`.
     pub ionosphere: Option<f64>,
+    /// That state with the fixed integers, as in [`Rtk::fixed_states`]; `None` without it.
+    pub fixed_ionosphere: Option<f64>,
 }
 
 /// The position, velocity, acceleration and troposphere states.
