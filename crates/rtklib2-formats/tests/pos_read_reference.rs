@@ -226,7 +226,8 @@ fn every_field_equals_its_text() {
                 columns: &columns,
                 fields: line.split_whitespace().collect(),
             };
-            // The test of the time forms compares calendar times.
+            // Calendar times are not compared here. The test of the time forms compares
+            // those of the `pos_form_*` files.
             if !line.contains('/') {
                 let time = Time::from_gps_week(
                     row.fields[0].parse().unwrap(),

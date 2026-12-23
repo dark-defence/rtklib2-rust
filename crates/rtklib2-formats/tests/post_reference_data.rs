@@ -4,7 +4,7 @@
 //! Source of every expected number: the C program `rnx2rtkp` built from the reference commit,
 //! run as `testdata/reference/commands.txt` says (section 42: option files, commands, counts,
 //! sizes; section 14: the soundness counts). The test reads stored files only; it does not run
-//! the engine.
+//! the engine. The expected parts of the input files are those of section 42, part (a).
 
 mod common;
 
@@ -488,7 +488,8 @@ fn status_files_have_the_stored_line_kinds_and_passes() {
     assert_eq!(post_files(".stat"), listed, "post_*.stat: files and rows");
 }
 /// The largest difference of position and of deviation between a combined line and the
-/// weighted mean of the printed forward and backward lines (m).
+/// weighted mean of the printed forward and backward lines (m). In `comb_fix` the two directions
+/// agree within 0.0001 m in position, so only the deviations show the mean there.
 const MEAN_TOLERANCE: f64 = 0.001;
 
 /// A 3x3 matrix in north, east and up.
