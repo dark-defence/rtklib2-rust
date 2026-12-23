@@ -9659,6 +9659,7 @@ section 4. Date of the runs: 2026-12-23. Platform: as section 3. The program is 
 section 14 (SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6,
 918984 bytes). The input files GPS_ROVER, GPS_BASE, GPS_NAV, STR1_OBS, STR2_OBS and STR_NAV
 are the ones of section 14. Each run asks for integer ambiguities (pos2-armode is not off).
+Section 43 has the files of these runs that a stable covariance update writes.
 
 (a) Option files
 
@@ -10227,6 +10228,7 @@ The working folder is the repository root. <bin>, <out> and the line ends are as
 Date of the runs: 2026-12-23. Platform: as section 3. The program is the one of section 14
 (SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6, 918984 bytes). Each
 stored file of this section in testdata/reference has a name that starts with post_.
+Section 43 has the files of these runs that a stable covariance update writes.
 
 (a) New input files
 
@@ -10789,3 +10791,90 @@ b54add5e95b6de16512edac6cb27340c66de30992ae0314ea6377517e29cbd5f   27612 post_st
 74b47652aabd0ff0c083106af8fd545ac9005ba800fa960d11b0005f401f7ecf    1107 post_wild.pos
 
 Test: crates/rtklib2-formats/tests/post_reference_data.rs.
+
+
+43. Runs of rnx2rtkp with a stable covariance update
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
+Date of the runs: 2026-12-24. Platform: as section 3.
+
+The program of the reference commit computes the covariance after a measurement update as
+P - K H' P, with the gain K from a matrix inverse (src/rtkcmn.c, filter_, lines 1459 to 1478).
+With variances before the update that are far above those of the measurements, as with
+receiver dynamics and 30 s epochs, rounding removes the digits of the result: variances become
+zero or negative, a state leaves the filter and later positions jump. The files of this section
+are the output of the same program with this one function changed. All other code is the one of
+the reference commit. The files of the unchanged program (sections 13, 14, 38 and 42) stay as
+they are, as the base line.
+
+The changed function takes the gain from the factors L D L' of Q = R + H' P H (lower triangle,
+no square root) and computes (I - K H') P (I - K H')' + K R K', one triangle, which is copied to
+the other one. It returns an error when a pivot of D is not above 0 or not finite.
+
+(a) Build
+
+testdata/reference/stable/filter_update.patch holds the change of src/rtkcmn.c (2438 bytes,
+SHA-256 306d1df12a34931c0c356de1a9e7d785fb7f8983598143542fb65e6b87170c70). The commands, from
+the repository root; <ref2> and <bin> are new folders under reference/:
+
+  git -C reference/RTKLIB-EX archive 62d4677ed8425a4e2748c6d390b500d1afb493fc | tar -x -C <ref2>
+  patch -d <ref2> -p1 < testdata/reference/stable/filter_update.patch
+
+Then the build command of section 2 with <ref2> as <ref>. SHA-256 of src/rtkcmn.c after the
+patch: 07dc715c1c31e8443b5f54d5c2f08bc3f59377a922bcba75c85eb5d20dd6251e. The program has
+918984 bytes; its own bytes depend on the folder of the sources.
+
+(b) Commands
+
+Two shell scripts (sh), both with the working folder at the repository root. Their arguments
+are <bin>, the folder of the changed program, and <out>, a new empty folder. Run both into the
+same <out>: 72 files are left, the ones of stable/ without the patch. A script keeps a file
+only when it differs from the file of the unchanged program in testdata/reference/.
+
+The first script makes the files of the RTK runs (option files rtk_*.conf):
+
+  # make_stable.sh <folder of the changed rnx2rtkp> <output folder>; working folder: repository root
+  set -eu
+  bin=$1; out=$2; mkdir -p "$out"; r=testdata/rinex
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  GPS60="$r/07590920.05o $r/30400920_60s.05o $r/07590920.05n"
+  STR="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  A='^(2 [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{2}: |2 reset rtk position|3 rtkpos  : time=|3 udbias : obs outage counter overflow)'
+  D='^(2 [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{2}: |2 reset rtk position|3 rtkpos  : time=|3 udbias : obs outage counter overflow|3 posvar=|3 prevRatios= |3 num ambiguities used last AR: |3 Skip AR|3 ddidx: |3 refSats=|3 fixSats=|3 N\([012]\)=|3 Qb\*1000=|3 resamb : |3 AR: |3 low ratio: |3 remove sat |3 rerun AR |3 holdamb|3 Fix and hold complete|3 No data for > 5 min)'
+  for conf in testdata/reference/rtk_*.conf; do
+    run=$(basename "$conf" .conf); run=${run#rtk_}; o=$out/rtk_$run.pos; step=
+    case $run in gps_intp) f=$GPS60;; gps_*) f=$GPS;; *) f=$STR;; esac
+    case $run in gps_ar_gap) step='-ti 330';; esac
+    "$bin/rnx2rtkp" -k "$conf" -y 2 -x 3 $step -o "$o" $f 2> /dev/null
+    case $run in *_ar_dyn) ;; *_ar_*) LC_ALL=C grep -E "$D" "$o.trace" > "$out/rtk_${run}_trace.txt";; gps_kin) LC_ALL=C grep -E "$A" "$o.trace" > "$out/rtk_${run}_trace.txt";; esac
+    # traces are cut; status files and empty files of time marks are not stored
+    rm -f "$o.trace" "$o.stat" "$out/rtk_${run}_events.pos" rnx2rtkp.trace
+    # a file that is equal to the stored one of the unchanged program is not kept
+    for g in rtk_$run.pos rtk_${run}_trace.txt; do if [ -f "$out/$g" ] && cmp -s "$out/$g" "testdata/reference/$g"; then rm "$out/$g"; fi; done
+  done
+
+The second script makes the files of the post-processing runs. It takes the commands of
+section 42, part (c), from this file:
+
+  # make_stable_post.sh <folder of the changed rnx2rtkp> <output folder>; working folder: repository root
+  # Runs the script of section 42 (c) of testdata/reference/commands.txt, taken from that file.
+  set -eu
+  bin=$1; out=$2; ref=testdata/reference; mkdir -p "$out"
+  sed -n '/^  # run_post.sh <rnx2rtkp>/,/post_flags_none\.pos/s/^  //p' "$ref/commands.txt" > "$out/run_post.sh"
+  sh "$out/run_post.sh" "$bin/rnx2rtkp" "$ref" "$out"
+  rm "$out/run_post.sh"
+  for f in "$out"/post_*; do
+    g=$ref/$(basename "$f")
+    if [ ! -f "$g" ]; then
+      # section 42 stores a file of time marks only when it has a line after the header
+      if grep -qv '^%' "$f"; then echo "new content: $f" >&2; exit 1; fi
+      rm "$f"
+    elif cmp -s "$f" "$g"; then rm "$f"
+    fi
+  done
+
+A second run into another folder gives equal bytes in each file (cmp). With the unchanged
+program the second script leaves no file. The first one leaves only rtk_gps_kin_trace.txt:
+it cuts the extract of this run to fewer line kinds than the stored extract of section 14 has
+(extract A, pattern A of the script), and the lines are equal to those of the stored extract.
+
