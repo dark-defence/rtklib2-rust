@@ -140,7 +140,9 @@ pub struct SppOptions {
     /// Above 0, the variance gets `(receiver_error * std)^2`, where `std` (m) is the
     /// pseudorange standard deviation of the first frequency of the record
     /// ([`SignalObs::pseudorange_std`]) as a 32-bit value, and 0 when the record has
-    /// none. The error ratio does not scale this term.
+    /// none. The error ratio does not scale this term. A deviation that is NaN gives
+    /// [`Error::SingularMatrix`](crate::Error::SingularMatrix). An infinite one gives the
+    /// satellite the weight 0, and the satellite still counts as used, as in RTKLIB-EX.
     ///
     /// Ordinary RINEX files hold a signal strength indicator in the column after a
     /// pseudorange, and the RINEX reader, as RTKLIB-EX does, reads it as a deviation:

@@ -9416,7 +9416,7 @@ Reproduce derivatives, C pairs and field census
         verify()
     # conversion replay end
 
-37. Runs of the single point solution with the weight and selection options
+37. Runs of rnx2rtkp with the weight and selection options
 
 Runs spp_snr_str1 and spp_errors_str1
   Date of the runs: 2026-12-23. Platform: as section 3. Program: reference/bin/rnx2rtkp,
@@ -9650,7 +9650,7 @@ Run rtk_multi_std
   C places of the term: varerr, src/rtkpos.c lines 440 to 443, adds the square of
   stats-errrcv * Pstd of the frequency to a code variance, and of
   stats-errrcv * Lstd * 0.2 to a phase variance, before the ionosphere-free factor. It
-  reads the record of the rover only (lines 1384 to 1390).
+  reads the record of the rover only (lines 1384 to 1391).
 
 38. Runs of rnx2rtkp with integer ambiguities
 

@@ -248,7 +248,8 @@ and stream server (9); NTRIP (5); Programs (6).
   input or final state and restores the state from before the call. The single point
   solution gives an error for such an epoch (a normal matrix that is not finite gives
   `Error::SingularMatrix`), or with RAIM the solution of a trial without that record,
-  and moves its start position only at convergence.
+  and moves its start position only at convergence. An infinite pseudorange deviation is
+  the exception: with the receiver error term on, the satellite gets the weight 0.
 - Effect: A NaN does not spread into the filter state. On data where every value is
   finite this adds no difference. This page does not claim that real data holds a
   non-finite value.

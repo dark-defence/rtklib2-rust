@@ -1,11 +1,11 @@
 //! Comparison of the RTK engine with the signal strength weight, the receiver error term,
-//! the SNR mask and the satellite lists against the stored output of the C program `rnx2rtkp` built from the
-//! reference commit.
+//! the SNR mask and the satellite lists against the stored output of the C program
+//! `rnx2rtkp` built from the reference commit.
 //!
 //! Source of the expected values: `testdata/reference/rtk_multi_snr.pos`,
 //! `rtk_multi_mask_rover.pos`, `rtk_multi_mask_base.pos`, `rtk_multi_exclude.pos` and
-//! `rtk_multi_std.pos`, each made with the option file of the same name, and the run `rtk_multi_static` with the
-//! option file that they change. The runs are described in
+//! `rtk_multi_std.pos`, each made with the option file of the same name, and the run
+//! `rtk_multi_static` with the option file that they change. The runs are described in
 //! `testdata/reference/commands.txt`, sections 14 and 37.
 //!
 //! Rule RT: on macOS on ARM64 in a build without debug assertions every solution line must
