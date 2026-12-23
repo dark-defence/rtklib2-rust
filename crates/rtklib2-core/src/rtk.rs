@@ -150,6 +150,13 @@
 //! bytes. 40 satellites of four systems (n = 89, m = 144): the first is again the largest,
 //! 75114 values, 600912 bytes.
 //!
+//! The integer search adds, with `p` satellite pairs and `k` states before the phase biases:
+//! the covariance of the pairs and its inverse (`p x p` each), some more `p x p` matrices
+//! inside [`crate::lambda`], two `k x p` matrices of the fixed solution (also held while the
+//! rows of the fixed pass are made, and while a second search of the epoch runs), and those
+//! rows. It keeps the `k` fixed states and the pairs of each search of the last call. This
+//! too is counted from the code, not measured.
+//!
 //! # Known differences from C
 //!
 //! K11: an inverse of the measurement update with a value that is not finite gives an error;

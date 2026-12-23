@@ -171,7 +171,8 @@ pub enum AmbiguityMode {
     /// [`AmbiguityOptions::filter_new_satellites`].
     ///
     /// With [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) no search runs
-    /// (KD-RK17), but the phase biases still start new in each epoch.
+    /// (known difference KD-RK17 of the module documentation of `rtklib2_core::rtk`), but
+    /// the phase biases still start new in each epoch.
     Instantaneous,
 }
 
