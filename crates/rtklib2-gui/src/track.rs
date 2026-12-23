@@ -4,7 +4,13 @@
 
 use std::collections::VecDeque;
 
-use rtklib2_core::time::Time;
+use rtklib2_core::spp::SolutionStatus;
+use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::ubx::nav::{CarrierSolution, FixType, NavPvt};
+use rtklib2_stream::session::SessionEvent;
+
+use crate::history::GeoPoint;
+use crate::live_spp::SppUpdate;
 
 /// Points of one block. Old points leave a track one whole block at a time.
 pub(crate) const BLOCK_POINTS: usize = 256;
@@ -57,6 +63,81 @@ pub(crate) struct TrackPoint {
     pub(crate) ecef: [f64; 3],
     /// Kind of the solution.
     pub(crate) kind: SolutionKind,
+}
+
+/// The kind of a NAV-PVT solution.
+fn receiver_kind(pvt: &NavPvt) -> SolutionKind {
+    match pvt.fix_type {
+        FixType::NoFix | FixType::DeadReckoning | FixType::TimeOnly | FixType::Other(_) => {
+            SolutionKind::Other
+        }
+        _ => match pvt.carrier_solution {
+            CarrierSolution::Fixed => SolutionKind::Fix,
+            CarrierSolution::Float => SolutionKind::Float,
+            _ if pvt.diff_soln => SolutionKind::Corrected,
+            _ => SolutionKind::Single,
+        },
+    }
+}
+
+/// Milliseconds of one second, for `iTOW`.
+const MS_PER_SECOND: f64 = 1000.0;
+
+/// The GPST of a NAV-PVT: `iTOW` gives the moment, the UTC date and time give only the
+/// week. `None` when one of them is missing or wrong.
+fn receiver_time(pvt: &NavPvt) -> Option<Time> {
+    let (date, clock) = (pvt.utc_date?, pvt.utc_time?);
+    let utc = Time::from_calendar(CalendarFields::from_raw([
+        f64::from(date.year),
+        f64::from(date.month),
+        f64::from(date.day),
+        f64::from(clock.hour),
+        f64::from(clock.minute),
+        f64::from(clock.second) + clock.fraction_s,
+    ]))
+    .ok()?;
+    let near = utc.utc_to_gps();
+    let (week, _) = near.to_gps_week();
+    let time = Time::from_gps_week(week, f64::from(pvt.itow_ms) / MS_PER_SECOND).ok()?;
+    Some(time.adjust_week(near))
+}
+
+/// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
+/// same epoch as `pvt`.
+pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
+    TrackPoint {
+        time: receiver_time(pvt),
+        ecef: position.ecef(),
+        kind: receiver_kind(pvt),
+    }
+}
+
+/// The points of the solutions of an update, up to the first stop of the calculation.
+pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackPoint> {
+    update
+        .events
+        .iter()
+        .take_while(|event| !matches!(event, SessionEvent::Stopped { .. }))
+        .filter_map(|event| match event {
+            SessionEvent::Epoch {
+                result: Ok(solution),
+                ..
+            } => Some(TrackPoint {
+                time: Some(solution.time),
+                ecef: solution.position.into_array(),
+                kind: match solution.status {
+                    SolutionStatus::Fix => SolutionKind::Fix,
+                    SolutionStatus::Float => SolutionKind::Float,
+                    SolutionStatus::Single => SolutionKind::Single,
+                    SolutionStatus::Sbas | SolutionStatus::Dgps | SolutionStatus::Ppp => {
+                        SolutionKind::Corrected
+                    }
+                    // `SolutionStatus` is `#[non_exhaustive]`.
+                    _ => SolutionKind::Other,
+                },
+            }),
+            _ => None,
+        })
 }
 
 /// The points of one origin, oldest first.
