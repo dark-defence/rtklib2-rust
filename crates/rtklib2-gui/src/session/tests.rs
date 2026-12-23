@@ -917,6 +917,16 @@ fn s1_cases() -> Vec<Request> {
         Request::User(UserRequest::Delete {
             bbr: true,
             flash: false,
+            keys: SCREEN_KEY_IDS.map(KeyId::new).to_vec(),
+        }),
+        Request::User(UserRequest::Delete {
+            bbr: false,
+            flash: true,
+            keys: SCREEN_KEY_IDS.map(KeyId::new).to_vec(),
+        }),
+        Request::User(UserRequest::Delete {
+            bbr: true,
+            flash: false,
             keys: keys::ALL.iter().map(|info| info.id).collect(),
         }),
         Request::User(UserRequest::Delete {
@@ -944,7 +954,7 @@ fn fletcher(body: &[u8]) -> [u8; 2] {
 #[test]
 fn s1_every_request_gives_its_hand_written_bytes_and_checksum() {
     let cases = s1_cases();
-    assert_eq!(cases.len(), 21);
+    assert_eq!(cases.len(), 23);
     for request in &cases {
         let expected = hand_written_bytes(request);
         let frame = request_frame(request).unwrap();

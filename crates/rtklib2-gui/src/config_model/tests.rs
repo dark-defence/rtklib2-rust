@@ -140,6 +140,11 @@ fn report(tag: Tag, outcome: RequestOutcome, uncertain: bool) -> RequestReport {
     }
 }
 
+/// The keys that the screen reads and deletes, in the order of the list.
+fn screen_ids() -> Vec<KeyId> {
+    keys::ALL.iter().map(|info| info.id).collect()
+}
+
 /// A model that has read all four layers: RAM holds the fixture, the others hold
 /// nothing (an empty answer).
 pub(crate) fn loaded() -> (ConfigModel, TagIssuer) {
@@ -175,22 +180,16 @@ pub(crate) fn loaded_with(
 // ---- groups ----------------------------------------------------------------------
 
 #[test]
-fn every_key_is_in_exactly_one_row_and_the_screen_has_41_keys() {
+fn every_key_of_the_screen_is_in_exactly_one_row() {
     let mut seen = Vec::new();
     for group in Group::ALL {
         for row in group_rows(group) {
             seen.push(row.info.id);
         }
     }
-    assert_eq!(seen.len(), keys::ALL.len());
     assert_eq!(seen.len(), 41);
-    for info in keys::ALL {
-        assert_eq!(
-            seen.iter().filter(|id| **id == info.id).count(),
-            1,
-            "{}",
-            info.name
-        );
+    for id in screen_ids() {
+        assert_eq!(seen.iter().filter(|seen| **seen == id).count(), 1, "{id:?}");
     }
     // Group sizes (a screen choice): 2, 18, 4, 1, 1, 1, 6, 8.
     let sizes: Vec<usize> = Group::ALL.iter().map(|g| group_rows(*g).len()).collect();
@@ -212,12 +211,12 @@ fn signals_stand_under_their_constellation() {
 // ---- read ------------------------------------------------------------------------
 
 #[test]
-fn read_gives_four_polls_with_all_keys_in_the_order_of_the_layers() {
+fn read_gives_four_polls_with_all_keys_of_the_screen_in_the_order_of_the_layers() {
     let mut model = ConfigModel::new();
     let mut tags = TagIssuer::default();
     let requests = model.press_read(&mut tags);
     assert_eq!(requests.len(), 4);
-    let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let all = screen_ids();
     let layers: Vec<u8> = requests
         .iter()
         .map(|(_, request)| match request {
@@ -657,7 +656,7 @@ fn two_items_of_different_sizes_go_out_in_one_frame_in_the_order_of_the_keys() {
 #[test]
 fn back_to_defaults_with_flash_builds_exactly_the_flash_delete_and_its_read() {
     let (mut model, mut tags) = loaded();
-    let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let all = screen_ids();
     model.ask_defaults();
     model.set_defaults_layers(false, true);
     let requests = model.confirm_ok(&mut tags);
@@ -1142,9 +1141,9 @@ fn back_to_defaults_with_no_layer_builds_nothing() {
 }
 
 #[test]
-fn back_to_defaults_builds_one_delete_per_layer_with_all_keys_and_then_reads_it() {
+fn back_to_defaults_builds_one_delete_per_layer_with_the_keys_of_the_screen_and_then_reads_it() {
     let (mut model, mut tags) = loaded();
-    let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let all = screen_ids();
     assert_eq!(all.len(), 41);
     model.ask_defaults();
     model.set_defaults_layers(true, false);
@@ -1227,7 +1226,7 @@ fn a_rejected_delete_starts_no_read_and_says_so() {
 // that was not sent, or a certain rejection, is not.
 #[test]
 fn the_delete_notes_and_follow_ups_after_every_end() {
-    let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let all = screen_ids();
     let ack = |outcome| RequestOutcome::Ack(outcome);
     let cases: Vec<(RequestOutcome, bool, String, bool)> = vec![
         (
