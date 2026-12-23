@@ -523,4 +523,157 @@ pub(crate) mod tests {
             }
         }
     }
+
+    /// A small made-up sequence of numbers from 0 to 1.
+    struct Random(u64);
+
+    impl Random {
+        fn next(&mut self) -> f32 {
+            // The constants of the generator of Knuth (MMIX).
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 40) as f32 / (1u32 << 24) as f32
+        }
+
+        /// A place inside the circle of `radius` around `middle`.
+        fn inside(&mut self, middle: Pos2, radius: f32) -> Pos2 {
+            let angle = self.next() * std::f32::consts::TAU;
+            middle + Vec2::angled(angle) * radius * self.next().sqrt()
+        }
+    }
+
+    /// The radius of the middle part of the view that lies well on the globe.
+    fn inner_radius(projection: &Projection) -> f32 {
+        let disc = disc_radius(projection, Vec2::X).min(disc_radius(projection, -Vec2::Y));
+        0.6 * disc.min(SIZE.y / 2.0)
+    }
+
+    // The ground point that was under the pointer at the press is under it again.
+    // Ground points above 70 deg are left out: a view with north up can not reach every
+    // place with them.
+    #[test]
+    fn a_drag_keeps_the_ground_point_under_the_pointer() {
+        let rect = view_rect();
+        let mut random = Random(1);
+        let mut checked = 0;
+        for width in [0.5, 20.0, 10_000.0, 1_000_000.0, 5_000_000.0, 20_000_000.0] {
+            for lat in [0.0, 30.0, -45.0, 60.0] {
+                for _ in 0..50 {
+                    let start = camera(lat, 8.0, width);
+                    let projection = Projection::new(start, rect);
+                    let radius = inner_radius(&projection);
+                    let from = random.inside(rect.center(), radius);
+                    let step = random.inside(Pos2::ZERO, 15.0).to_vec2();
+                    let to = from + step;
+                    if to.distance(rect.center()) > radius {
+                        continue;
+                    }
+                    let grab = projection.ground_at(from).expect("on the globe");
+                    if grab.latitude_rad().to_degrees().abs() > 70.0 {
+                        continue;
+                    }
+                    let grab = geodetic_to_ecef(&grab).into_array();
+                    let mut camera = start;
+                    camera.keep_under(grab, to, rect);
+                    let now = Projection::new(camera, rect).to_screen(grab).expect("seen");
+                    assert!(
+                        now.distance(to) < 0.02,
+                        "{width} {lat} {from:?} {to:?} {now:?}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 500, "{checked}");
+    }
+
+    #[test]
+    fn a_drag_at_a_pole_or_at_the_edge_never_makes_the_miss_larger() {
+        let rect = view_rect();
+        let mut random = Random(2);
+        for width in [1_000.0, 2_000_000.0, 20_000_000.0] {
+            for lat in [89.99, -90.0, 80.0] {
+                for _ in 0..30 {
+                    let start = camera(lat, 0.0, width);
+                    let projection = Projection::new(start, rect);
+                    let from = random.inside(rect.center(), 250.0);
+                    let to = random.inside(rect.center(), 300.0);
+                    let Some(grab) = projection.ground_at(from) else {
+                        continue;
+                    };
+                    let grab = geodetic_to_ecef(&grab).into_array();
+                    let mut camera = start;
+                    camera.keep_under(grab, to, rect);
+                    assert!(
+                        camera.lat.is_finite() && camera.lon.is_finite(),
+                        "{camera:?}"
+                    );
+                    assert!(
+                        camera.lat.abs() <= std::f64::consts::FRAC_PI_2,
+                        "{camera:?}"
+                    );
+                    assert!(camera.lon.abs() <= std::f64::consts::PI, "{camera:?}");
+                    let now = Projection::new(camera, rect).to_screen(grab).expect("seen");
+                    assert!(
+                        now.distance(to) <= from.distance(to) + 0.01,
+                        "{width} {lat}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_free_drag_turns_at_most_three_tenths_of_a_degree_for_a_point() {
+        for width in [40_000_000.0, WIDTH_MAX_M] {
+            let start = camera(0.0, 0.0, width);
+            let mut turned = start;
+            turned.turn_by(Vec2::new(10.0, 10.0), view_rect());
+            // Right and down turns the globe: the target goes west and north.
+            assert!(turned.lon < 0.0 && turned.lat > 0.0, "{turned:?}");
+            for angle in [turned.lon, turned.lat] {
+                assert!(angle.abs().to_degrees() <= 3.0 + 1e-9, "{width} {turned:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_zoom_keeps_the_ground_point_and_stops_at_the_limits() {
+        let rect = view_rect();
+        let mut random = Random(3);
+        for width in [20.0, 10_000.0, 1_000_000.0, 10_000_000.0] {
+            for factor in [0.5, 0.9, 1.1, 2.0] {
+                let start = camera(40.0, 12.0, width);
+                let projection = Projection::new(start, rect);
+                let pos = random.inside(rect.center(), inner_radius(&projection) / 2.0);
+                let grab = projection.ground_at(pos).expect("on the globe");
+                let grab = geodetic_to_ecef(&grab).into_array();
+                let mut camera = start;
+                camera.zoom(factor, pos, rect);
+                assert!((camera.width_m - width * factor).abs() < 1e-6, "{camera:?}");
+                let now = Projection::new(camera, rect).to_screen(grab).expect("seen");
+                assert!(now.distance(pos) < 0.02, "{width} {factor} {pos:?} {now:?}");
+            }
+        }
+        for (factor, limit) in [(1e-30, WIDTH_MIN_M), (1e30, WIDTH_MAX_M)] {
+            let mut camera = camera(40.0, 12.0, 1_000.0);
+            camera.zoom(factor, rect.center(), rect);
+            assert_eq!(camera.width_m, limit);
+        }
+    }
+
+    // Above the free turn width the target stays.
+    #[test]
+    fn a_zoom_far_out_keeps_the_target() {
+        let start = camera(40.0, 12.0, FREE_TURN_WIDTH_M);
+        let mut camera = start;
+        camera.zoom(
+            2.0,
+            view_rect().center() + Vec2::new(30.0, 30.0),
+            view_rect(),
+        );
+        assert_eq!((camera.lat, camera.lon), (start.lat, start.lon));
+    }
 }
