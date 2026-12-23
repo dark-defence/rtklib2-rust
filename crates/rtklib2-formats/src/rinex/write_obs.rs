@@ -932,12 +932,13 @@ fn obs_index<'a>(
     })
 }
 
-/// One observation field: value, LLI digit, strength digit (always blank, KD-O5 of the module doc). `lli` is
-/// `None` for type that has no LLI; a field with an LLI is a phase. A value that fits
-/// F14.3 prints as it is; from -1e9 up to [`FIELD_MIN`] it prints as [`FIELD_MIN`] (KD-O9
-/// of the module doc), and one unit past [`FIELD_MAX`] as [`FIELD_MAX`]. Further out, a
-/// phase prints as its remainder by 1e9 with bit 0 of the LLI set and any other kind is
-/// missing (KD-O10 of the module doc). NaN and infinity print `NaN` (KD-O8).
+/// One observation field: value, LLI digit, strength digit (always blank, KD-O5 of the
+/// module doc). `lli` is `None` for type that has no LLI; a field with an LLI is a
+/// phase. A value that fits F14.3 prints as it is; from -1e9 up to [`FIELD_MIN`] it
+/// prints as [`FIELD_MIN`] (KD-O9 of the module doc), and one unit past [`FIELD_MAX`] as
+/// [`FIELD_MAX`]. Further out, a phase prints as its remainder by 1e9 with bit 0 of the
+/// LLI set and any other kind is missing (KD-O10 of the module doc). NaN and infinity
+/// print `NaN` (KD-O8).
 fn write_field(out: &mut impl Write, value: Option<f64>, lli: Option<u8>) -> Result<(), Error> {
     let mut digit = lli.map_or(0, |lli| lli & LLI_PRINTED);
     match value.filter(|&value| value != 0.0) {

@@ -173,19 +173,20 @@
 //! in the double difference: the float position is the same except in the last bits, but the
 //! bias values and the events can differ.
 //!
-//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase, Doppler,
-//! SNR or standard deviation of a record of the systems (not of an excluded satellite), a record time or a base
-//! position that is not finite gives [`Error::NotFinite`] before any step. A call that ends
-//! with a value that is not finite in the states, their covariance, the satellite tracks, the
-//! solution or the time since the last epoch gives [`Error::NotFinite`] in place of its
-//! result, and the engine goes back to the state of before the call. C tests no value: a NaN
-//! phase gives a NaN bias in the bias update, whose offset adds it to every phase bias of the
-//! frequency, the filter and the copy of the states store NaN states, C prints a solution line
-//! with NaN values, and the single point solution of the next epoch starts from that position
-//! and fails. On data where every value is finite this guard adds no difference. The other
-//! known differences below still apply. A refused value can also be one that C does not keep.
-//! For example, the velocity solution of C gives no velocity for a nonfinite Doppler, and the
-//! Doppler slip test skips a NaN Doppler. C can then write its usual solution line.
+//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase,
+//! Doppler, SNR or standard deviation of a record of the systems (not of an excluded
+//! satellite), a record time or a base position that is not finite gives
+//! [`Error::NotFinite`] before any step. A call that ends with a value that is not finite in
+//! the states, their covariance, the satellite tracks, the solution or the time since the
+//! last epoch gives [`Error::NotFinite`] in place of its result, and the engine goes back to
+//! the state of before the call. C tests no value: a NaN phase gives a NaN bias in the bias
+//! update, whose offset adds it to every phase bias of the frequency, the filter and the
+//! copy of the states store NaN states, C prints a solution line with NaN values, and the
+//! single point solution of the next epoch starts from that position and fails. On data
+//! where every value is finite this guard adds no difference. The other known differences
+//! below still apply. A refused value can also be one that C does not keep. For example, the
+//! velocity solution of C gives no velocity for a nonfinite Doppler, and the Doppler slip
+//! test skips a NaN Doppler. C can then write its usual solution line.
 //!
 //! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
 //! keeps the last two base epochs that it got and interpolates between the current one and the
@@ -496,12 +497,12 @@ impl Rtk {
     /// are empty (known difference D15 of this engine). A value that is not finite (NaN or
     /// infinity) in a record of the systems (not of an excluded satellite; pseudorange,
     /// phase, Doppler, SNR, standard deviation, time) or in `base_position` gives
-    /// [`Error::NotFinite`] before any step. A call that would end with a value that is not finite in the states, the
-    /// satellite tracks, the solution or the time since the last epoch gives
-    /// [`Error::NotFinite`] in place of its result. In both cases the engine keeps the state
-    /// of before the call, the events are [`RtkEvent::NotFinite`] alone, and there is no
-    /// double difference and no baseline row (known difference D20). [`Rtk::events`] lists
-    /// what happened in the call, also after an `Err`.
+    /// [`Error::NotFinite`] before any step. A call that would end with a value that is not
+    /// finite in the states, the satellite tracks, the solution or the time since the last
+    /// epoch gives [`Error::NotFinite`] in place of its result. In both cases the engine
+    /// keeps the state of before the call, the events are [`RtkEvent::NotFinite`] alone, and
+    /// there is no double difference and no baseline row (known difference D20).
+    /// [`Rtk::events`] lists what happened in the call, also after an `Err`.
     ///
     /// The static start of RTKLIB-EX is not implemented.
     ///

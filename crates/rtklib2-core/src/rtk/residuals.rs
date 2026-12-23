@@ -10,8 +10,9 @@
 //!
 //! The baseline length constraint is a row and a group of its own after the double
 //! differences: see [`double_differences`]. Not implemented here: the antenna correction (it
-//! is 0 without antenna data), the inter-channel bias terms of GLONASS and SBAS, and the earth tide. The satellites excluded
-//! by the options are dropped by the caller before the records come here.
+//! is 0 without antenna data), the inter-channel bias terms of GLONASS and SBAS, and the
+//! earth tide. The satellites excluded by the options are dropped by the caller before the
+//! records come here.
 //!
 //! # Look angles
 //!
@@ -372,10 +373,10 @@ pub(crate) struct VarianceTerms {
 /// The variance of the single difference (rover minus base) of one satellite and one
 /// measurement (m^2): the factor 2.0 and the two SNR terms (rover and base) count both
 /// receivers. With [`RtkOptions::receiver_error`] above 0 the term of the deviation of the
-/// rover record is added: `(receiver_error*std)^2` for code and
-/// `(receiver_error*std*0.2)^2` for phase. With [`RtkIonosphere::IonoFree`] the variance is
-/// multiplied by `iono_free_factor` as the last step. RTKLIB-EX multiplies by 9 for every satellite: known difference KD-RK11 of the
-/// module documentation of `rtklib2_core::rtk`.
+/// rover record is added: `(receiver_error*std)^2` for code and `(receiver_error*std*0.2)^2`
+/// for phase. With [`RtkIonosphere::IonoFree`] the variance is multiplied by
+/// `iono_free_factor` as the last step. RTKLIB-EX multiplies by 9 for every satellite: known
+/// difference KD-RK11 of the module documentation of `rtklib2_core::rtk`.
 ///
 /// The factor `fact` is the code error ratio of the frequency for code, and for phase the
 /// ratio of the frequency to the ratio of the first frequency. The options check

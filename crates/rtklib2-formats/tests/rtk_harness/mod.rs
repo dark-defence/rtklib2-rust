@@ -1208,20 +1208,19 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase` (`max_innovation_phase`),
 /// `pos2-rejcode` (`max_innovation_code`), `pos2-niter` (`iterations`), `stats-snrmax`
 /// (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv` (`receiver_error`),
-/// `pos1-snrmask_r` and `_b` (`snr_mask_rover`,
-/// `snr_mask_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a file does not have
-/// stands for levels of 0), `pos1-exclsats` (`excluded_satellites`, `included_satellites`),
-/// `pos1-tropopt` (`troposphere`: `saas` is `Model`, `est-ztd` is `Estimate`, `est-ztdgrad`
-/// is `EstimateGradient`), `pos1-ionoopt` (`ionosphere`: `brdc` is `Off`, `est-stec` is
-/// `Estimate`, `dual-freq` is `IonoFree`) and `out-outsingle` (`output_single`),
-/// `misc-timeinterp` (`interpolate_base`: `on` or `off`) and `pos2-baselen` with
-/// `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any other text is `Some` of
-/// the length and the sigma as numbers; C reads both, and makes a row only for a length above
-/// 0). Any other text of the keys with a fixed set of words panics. The keys asserted below
-/// have the value that the default of `RtkOptions` stands for, except `pos1-soltype`
-/// (forward) and `pos2-armode` (off), which have no field (the engine runs forward and has no
-/// ambiguity resolution). `systems` is `RtkRun::systems` (`pos1-navsys`, read by
-/// `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3, and `pos2-dopthres` is
+/// `pos1-snrmask_r` and `_b` (`snr_mask_rover`, `snr_mask_base`), `pos1-snrmask_L1` to `_L6`
+/// (`snr_mask`; a key that a file does not have stands for levels of 0), `pos1-exclsats`
+/// (`excluded_satellites`, `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is
+/// `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt`
+/// (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and
+/// `out-outsingle` (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`)
+/// and `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any
+/// other text is `Some` of the length and the sigma as numbers; C reads both, and makes a row
+/// only for a length above 0). Any other text of the keys with a fixed set of words panics.
+/// The keys asserted below have the value that the default of `RtkOptions` stands for, except
+/// `pos1-soltype` (forward) and `pos2-armode` (off), which have no field (the engine runs
+/// forward and has no ambiguity resolution). `systems` is `RtkRun::systems` (`pos1-navsys`,
+/// read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3, and `pos2-dopthres` is
 /// `slip_threshold_doppler`: `None` for a value of 0 or below, because C skips the Doppler
 /// test then, else `Some` of the value. The other keys of the file are not checked here.
 pub fn pair_options(run: &RtkRun) -> RtkOptions {
