@@ -88,13 +88,130 @@ fn pause(headers: &ureq::http::HeaderMap) -> Option<Duration> {
     Some(Duration::from_secs(seconds))
 }
 
+/// A server on this computer that gives made answers, for tests.
+#[cfg(test)]
+pub(crate) mod test_server {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc;
+    use std::thread;
+
+    /// What the server does with a request.
+    #[derive(Clone)]
+    pub(crate) enum Reply {
+        /// Writes these bytes and closes.
+        Bytes(Vec<u8>),
+        /// Writes nothing and waits for the client to give up.
+        Silence,
+    }
+
+    pub(crate) struct Server {
+        port: u16,
+        heads: mpsc::Receiver<String>,
+    }
+
+    impl Server {
+        /// Serves each connection with `reply` until the test process ends.
+        pub(crate) fn start(reply: Reply) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("address").port();
+            let (sender, heads) = mpsc::channel();
+            thread::spawn(move || {
+                for stream in listener.incoming().map_while(Result::ok) {
+                    serve(stream, &reply, &sender);
+                }
+            });
+            Self { port, heads }
+        }
+
+        pub(crate) fn address(&self, path: &str) -> String {
+            format!("http://127.0.0.1:{}{path}", self.port)
+        }
+
+        /// The request heads that came in until now.
+        pub(crate) fn heads(&self) -> Vec<String> {
+            self.heads.try_iter().collect()
+        }
+    }
+
+    fn serve(mut stream: TcpStream, reply: &Reply, heads: &mpsc::Sender<String>) {
+        let mut head = Vec::new();
+        let mut byte = [0];
+        while !head.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+            head.push(byte[0]);
+        }
+        // Before the answer, so the test sees the head when the client has it.
+        let _ = heads.send(String::from_utf8_lossy(&head).into_owned());
+        match reply {
+            // The client may close before it has read all.
+            Reply::Bytes(bytes) => drop(stream.write_all(bytes)),
+            Reply::Silence => drop(stream.read(&mut byte)),
+        }
+    }
+
+    /// An answer with this status line, these header lines and this body.
+    pub(crate) fn answer(status: &str, headers: &[&str], body: &[u8]) -> Reply {
+        let mut bytes = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
+        for header in headers {
+            bytes += &format!("{header}\r\n");
+        }
+        bytes += &format!("Content-Length: {}\r\n\r\n", body.len());
+        Reply::Bytes([bytes.as_bytes(), body].concat())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Answer, client, fetch};
+    use std::time::Duration;
+
+    use super::test_server::{Reply, Server, answer};
+    use super::{Answer, USER_AGENT, build_client, client, fetch};
+
+    /// Total time of a request of the test client.
+    const TEST_TIME_LIMIT: Duration = Duration::from_millis(300);
+
+    /// The settings of the program, but for plain HTTP, no proxy and less time.
+    fn test_client() -> ureq::Agent {
+        build_client(false, None, TEST_TIME_LIMIT)
+    }
+
+    #[test]
+    fn a_request_says_only_path_host_and_program() {
+        let server = Server::start(answer("404 Not Found", &[], b""));
+        let address = server.address("/tile/3/2/1?blankTile=false");
+        fetch(&test_client(), &address);
+        let heads = server.heads();
+        assert_eq!(heads.len(), 1);
+        let mut lines = heads[0].trim_end().split("\r\n");
+        assert_eq!(
+            lines.next(),
+            Some("GET /tile/3/2/1?blankTile=false HTTP/1.1")
+        );
+        let headers: Vec<(String, &str)> = lines
+            .map(|line| line.split_once(": ").expect("header"))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value))
+            .collect();
+        let agent = format!("rtklib2-gui/{}", env!("CARGO_PKG_VERSION"));
+        assert!(headers.contains(&("user-agent".into(), agent.as_str())));
+        assert_eq!(USER_AGENT, agent);
+        for (name, _) in &headers {
+            assert!(["host", "user-agent", "accept"].contains(&name.as_str()));
+        }
+    }
+
+    #[test]
+    fn an_https_request_has_a_tls_provider() {
+        // A client without a provider panics here.
+        let server = Server::start(Reply::Silence);
+        let address = server.address("/tile").replacen("http", "https", 1);
+        assert_eq!(fetch(&test_client(), &address), Answer::NoAnswer);
+    }
 
     #[test]
     fn the_client_of_the_program_sends_nothing_over_plain_http() {
-        let address = "http://127.0.0.1:9/tile";
-        assert_eq!(fetch(&client(), address), Answer::NoAnswer);
+        let server = Server::start(answer("404 Not Found", &[], b""));
+        let address = server.address("/tile");
+        assert_eq!(fetch(&client(), &address), Answer::NoAnswer);
+        assert_eq!(server.heads(), Vec::<String>::new());
     }
 }
