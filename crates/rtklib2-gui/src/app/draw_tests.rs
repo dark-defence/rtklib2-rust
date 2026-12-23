@@ -2460,6 +2460,69 @@ fn copy_puts_the_place_on_the_clipboard_and_nowhere_else() {
     assert!(!drawn.has("10.0000"), "{}", drawn.text);
 }
 
+// Go to of a row and a double click on the mark of the other position end the follow; a
+// double click on the followed mark keeps it.
+#[test]
+fn a_move_to_another_position_ends_the_follow() {
+    let mut app = following_map();
+    app.map.go_to(TrackOrigin::Rtklib2);
+    map_frame(&mut app, Vec::new());
+    assert!(!app.map.follows(), "Go to");
+
+    for (other, follows) in [(false, true), (true, false)] {
+        let mut app = following_map();
+        // A point of rtklib2 100 m east of the receiver.
+        let place = Geodetic::from_raw([0.0, 2.0 * EAST_50_M_DEG.to_radians(), 0.0]);
+        let place = geodetic_to_ecef(&place).into_array();
+        let point = TrackPoint::new(None, place, SolutionKind::Single);
+        app.model
+            .tracks
+            .push(TrackOrigin::Rtklib2, point, Instant::now());
+        map_frame(&mut app, Vec::new());
+        let at = if other {
+            map_projection(&app).to_screen(place).expect("seen")
+        } else {
+            receiver_on_screen(&app)
+        };
+        // Past the time in which a third click would count with those of Follow.
+        for _ in 0..60 {
+            map_frame(&mut app, Vec::new());
+        }
+        let before = camera_of(&app);
+        double_click(&mut app, at);
+        assert_eq!(app.map.follows(), follows, "{other}");
+        assert_eq!(camera_of(&app) != before, other, "{other}");
+    }
+}
+
+// A low window: each button over the map and the row Raw are whole.
+#[test]
+fn a_low_window_shows_the_buttons_of_the_map_whole() {
+    let size = egui::vec2(800.0, 500.0);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let mut app = window_with_two_tracks();
+        app.view = View::Map;
+        app.ctx.set_theme(theme);
+        clipped_of(&mut app, size, Vec::new());
+        let texts = placed_texts(&clipped_of(&mut app, size, Vec::new()));
+        for label in [
+            "Go to receiver",
+            "Follow",
+            "Show all",
+            "Whole Earth",
+            "Back",
+            "+",
+            "-",
+            "Raw",
+        ] {
+            assert_in_view(&texts, size, |text| text == label, label);
+        }
+        let ctx = app.ctx.clone();
+        // No two widgets share an id.
+        frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+    }
+}
+
 // The box of a row hides its track, and "Go to" of its menu opens the view Map on it.
 #[test]
 fn the_box_and_the_menu_of_a_row_work() {
