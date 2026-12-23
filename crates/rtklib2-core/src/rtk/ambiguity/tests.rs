@@ -343,3 +343,80 @@ fn the_fixed_pass_writes_the_valid_flags() {
     }
     assert_eq!(parts.track(gps(2)).reject_count[0], 1);
 }
+
+/// Five satellites whose ratio test fails.
+fn poor_integers() -> Parts {
+    let biases = [(1, 10.0), (2, 6.5), (3, 4.6), (4, 2.45), (5, 0.55)];
+    Parts::new(&[System::Gps], &biases.map(|(prn, bias)| (gps(prn), bias)))
+}
+
+/// The satellite that is left out in turn, after `before`, with the pairs and the ratio of
+/// the epoch before.
+fn left_out_after(before: Option<u8>, pair_count: u32, last_ratio: f32) -> Option<Satellite> {
+    let mut parts = poor_integers();
+    parts.options.elevation_mask = 0.5;
+    // satellite 1 is below the elevation mask of the run
+    parts.track(gps(1)).azel = Some([0.0, 0.1]);
+    parts.state.left_out = before.map(gps);
+    (parts.state.pair_count, parts.state.last_ratio) = (pair_count, last_ratio);
+    leave_one_out(&mut parts.search()).map(|(satellite, _)| satellite)
+}
+
+/// One satellite is left out in turn after a failed ratio test with enough pairs: the next
+/// one above the elevation mask of the run, the first one again after the last.
+#[test]
+fn one_satellite_is_left_out_in_turn() {
+    assert_eq!(left_out_after(None, 10, 1.0), Some(gps(2)));
+    assert_eq!(left_out_after(Some(2), 10, 1.0), Some(gps(3)));
+    assert_eq!(left_out_after(Some(5), 10, 1.0), Some(gps(2)));
+    assert_eq!(left_out_after(None, 9, 1.0), None);
+    assert_eq!(left_out_after(None, 10, 3.0), None);
+}
+
+/// A left-out satellite comes back below the threshold and below 1.5 times the ratio of the
+/// epoch before.
+#[test]
+fn a_left_out_satellite_comes_back_below_one_and_a_half_times_the_ratio() {
+    for (ratio, back) in [(1.49, true), (1.5, false), (3.0, false)] {
+        let mut parts = poor_integers();
+        parts.state.last_ratio = 1.0;
+        parts.track(gps(2)).lock[0] = -12;
+        let locks = [7; MAX_FREQUENCIES];
+        give_back(&mut parts.search(), gps(2), locks, ratio);
+        let lock = parts.track(gps(2)).lock[0];
+        assert_eq!(lock, if back { 7 } else { -12 }, "{ratio}");
+        assert_eq!(parts.events.len(), usize::from(back), "{ratio}");
+    }
+}
+
+/// The new satellites wait 2, 4, 6 and so on epochs more than the least lock count, and the
+/// search runs again. A first search with too few pairs starts no second one.
+#[test]
+fn new_satellites_wait_when_the_ratio_becomes_much_worse() {
+    let mut parts = poor_integers();
+    parts.options.min_lock = 1;
+    parts.state.last_ratio = 5.0;
+    parts.resolve();
+    let locks = [1, 2, 3, 4, 5].map(|prn| parts.track(gps(prn)).lock[0]);
+    assert_eq!(locks, [-3, -5, -7, -9, -11]);
+    assert_eq!(parts.attempts.len(), 2);
+    let mut parts = poor_integers();
+    parts.options.ambiguity.min_fixed_satellites = 6;
+    parts.state.last_ratio = 5.0;
+    parts.resolve();
+    assert_eq!(parts.attempts.len(), 1);
+    assert_eq!(parts.events, [RtkEvent::TooFewAmbiguities { count: 4 }]);
+}
+
+/// A skipped epoch forgets the ratios and the number of pairs of the epoch before.
+#[test]
+fn a_skipped_epoch_forgets_the_ratios() {
+    let mut parts = poor_integers();
+    (parts.state.first_ratio, parts.state.last_ratio) = (4.0, 5.0);
+    parts.state.pair_count = 20;
+    parts.options.position_variance_limit = 0.005;
+    parts.resolve();
+    let state = &parts.state;
+    let kept = (state.first_ratio, state.last_ratio, state.pair_count);
+    assert_eq!(kept, (0.0, 0.0, 0));
+}
