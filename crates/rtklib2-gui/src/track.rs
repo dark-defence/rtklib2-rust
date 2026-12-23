@@ -24,7 +24,7 @@ pub(crate) const BLOCK_POINTS: usize = 256;
 pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
 
 /// Where the points of a track come from. The list shows the receiver first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum TrackOrigin {
     /// The position that the receiver sends.
     Receiver,

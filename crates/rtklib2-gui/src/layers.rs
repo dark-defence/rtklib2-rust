@@ -1,5 +1,6 @@
-//! The list of the tracks under "Layers" in the left panel: for each track its mark, its
-//! name and how much its points spread.
+//! The list under "Layers" in the left panel: the two positions of the receiver, each with
+//! its mark, its name and how much its points spread, and the open solution files, each
+//! with its name, its mark and the shares of its solution types.
 
 use std::time::{Duration, Instant};
 
@@ -8,16 +9,36 @@ use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 
 use crate::compare::horizontal_95;
 use crate::live_spp::{SppModel, SppState};
-use crate::open::Files;
+use crate::open::{Files, OpenFile, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
+use crate::solution_file::{Heights, Places};
 use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
 /// The heading of the list.
 const HEADING: &str = "Layers";
 
-/// Said while there is no track.
-const EMPTY_TEXT: &str = "Tracks of the receiver and of rtklib2 appear here after Connect.";
+/// Said while there is no track and no file.
+const EMPTY_TEXT: &str = "Open a solution file, or connect a receiver.";
+
+/// The button that opens the dialog of the system.
+pub(crate) const OPEN_TEXT: &str = "Open files...";
+
+/// The words of the rows of files that are not open.
+const WAITING_FILE: &str = "waiting";
+const COMPUTING_FILE: &str = "computing";
+const CANCEL_TEXT: &str = "Cancel";
+const REMOVE_TEXT: &str = "Remove";
+
+/// What a file says below its row.
+const NO_PLACE_NOTE: &str = "No place on the map: the file names no base station.";
+const GEOID_NOTE: &str = "Heights above the geoid.";
+
+/// Why **Go to** of a file without a place is off.
+const NO_PLACE_HOVER: &str = "The file names no base station, so its place is not known.";
+
+/// Put in place of the middle of a name that is too wide.
+const CUT_MARK: &str = "...";
 
 /// What the two rows are.
 const WORDS_NOTE: &str = "Raw: position that the receiver reports. Processed: position that rtklib2 \
@@ -448,6 +469,10 @@ pub(crate) enum LayerAction {
     StartCalculation,
     /// Put [`place_to_copy`] of the track on the clipboard.
     Copy(TrackOrigin),
+    /// Take the file with this number out: stop one that waits or is read, or remove it.
+    Remove(u64),
+    /// Open the dialog of the system.
+    OpenFiles,
 }
 
 /// What the user did with a row.
@@ -459,6 +484,7 @@ enum RowChange {
     Colour(usize),
     Up,
     Down,
+    Remove,
 }
 
 /// The place of the spread of a track of the receiver, by its origin; `None` for a file.
@@ -523,7 +549,6 @@ impl LayerList {
     /// Makes the rows follow the files: a new file gets a row at the end, a removed one
     /// loses its row, and a file that is open gets the first free look. A look stays when
     /// other rows come or go. `listed`: the rows of the receiver are on the screen.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view lists open files"))]
     pub(crate) fn sync(&mut self, files: &Files, listed: bool) {
         let numbers: Vec<u64> = files.rows().map(|row| row.number()).collect();
         self.rows.retain(|&(origin, _)| match origin {
@@ -692,34 +717,46 @@ impl LayerList {
                 }
                 self.state_mut(origin)?.look = Some(Look::Slot(slot));
             }
+            RowChange::Remove => {
+                if let TrackOrigin::File(number) = origin {
+                    return Some(LayerAction::Remove(number));
+                }
+            }
             RowChange::Up => self.move_row(origin, -1),
             RowChange::Down => self.move_row(origin, 1),
         }
         None
     }
 
-    /// Moves the row of `origin` by `step` places; at an end it stays.
+    /// Moves the row of `origin` by `step` places among the rows on the screen; at an end
+    /// it stays.
     fn move_row(&mut self, origin: TrackOrigin, step: isize) {
-        let Some(from) = self.rows.iter().position(|(of, _)| *of == origin) else {
+        let on_screen: Vec<usize> = (0..self.rows.len())
+            .filter(|&i| self.listed(self.rows[i].0))
+            .collect();
+        let Some(from) = on_screen.iter().position(|&i| self.rows[i].0 == origin) else {
             return;
         };
-        if let Some(to) = from
+        if let Some(&to) = from
             .checked_add_signed(step)
-            .filter(|&to| to < self.rows.len())
+            .and_then(|to| on_screen.get(to))
         {
-            self.rows.swap(from, to);
+            self.rows.swap(on_screen[from], to);
         }
     }
 
-    /// Draws the heading, the two rows of the receiver and what they mean, and returns
-    /// what the user asks the program to do.
+    /// Draws the heading with its button, the rows of the receiver and of the files, and
+    /// what the rows of the receiver mean. Returns what the user asks the program to do.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         tracks: &TrackStore,
+        files: &Files,
         state: ListState<'_>,
         now: Instant,
     ) -> Option<LayerAction> {
+        let receiver = state.listed || state.connected || !tracks.tracks().is_empty();
+        self.sync(files, receiver);
         for (index, slot) in self.spreads.iter_mut().enumerate() {
             if tracks
                 .tracks()
@@ -729,16 +766,11 @@ impl LayerList {
                 *slot = None;
             }
         }
-        ui.heading(HEADING);
-        if tracks.tracks().is_empty() && !state.listed && !state.connected {
+        let mut asked = heading(ui, files);
+        if !receiver && files.rows().next().is_none() {
             ui.label(EMPTY_TEXT);
-            return None;
+            return asked;
         }
-        ui.label(if state.connected {
-            "receiver, live"
-        } else {
-            "receiver, last connection"
-        });
         let busy = ui.input(|i| {
             i.pointer.any_down()
                 || i.smooth_scroll_delta() != egui::Vec2::ZERO
@@ -749,19 +781,17 @@ impl LayerList {
             .rows
             .iter()
             .map(|&(origin, _)| origin)
-            .filter(|&origin| receiver_index(origin).is_some())
+            .filter(|&origin| receiver || receiver_index(origin).is_none())
             .collect();
         let mut change = None;
+        let mut of_receiver = false;
         for (index, &origin) in order.iter().enumerate() {
-            let track = tracks.tracks().iter().find(|t| t.origin() == origin);
-            let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
-            let texts = row_of(origin, track, spread, state);
             let Some(row_state) = self.state(origin) else {
                 continue;
             };
             let row_look = row_state.look.unwrap_or(Look::Grey);
             let (mark, color) = look_style(row_look, dark);
-            let look = RowLook {
+            let mut look = RowLook {
                 mark,
                 color,
                 slot: match row_look {
@@ -770,18 +800,204 @@ impl LayerList {
                 },
                 on: row_state.shown && !state.off(origin),
                 off: state.off(origin),
-                has_point: track.is_some(),
+                has_point: false,
+                file: false,
                 first: index == 0,
                 last: index + 1 == order.len(),
             };
-            if let Some(asked) = row(ui, &texts, &look) {
-                change = Some((origin, asked));
+            let chosen = ui.push_id(origin, |ui| match origin {
+                TrackOrigin::File(number) => {
+                    of_receiver = false;
+                    look.file = true;
+                    file_row(ui, files, number, &mut look)
+                }
+                _ => {
+                    // The word over each run of rows of the receiver.
+                    if !std::mem::replace(&mut of_receiver, true) {
+                        ui.label(if state.connected {
+                            "receiver, live"
+                        } else {
+                            "receiver, last connection"
+                        });
+                    }
+                    let track = tracks.tracks().iter().find(|t| t.origin() == origin);
+                    let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
+                    look.has_point = track.is_some();
+                    row(ui, &row_of(origin, track, spread, state), &look)
+                }
+            });
+            if let Some(chosen) = chosen.inner {
+                change = Some((origin, chosen));
             }
         }
-        ui.label(SPREAD_NOTE);
-        ui.label(WORDS_NOTE);
-        change.and_then(|(origin, asked)| self.apply(origin, asked, state.off(origin)))
+        if receiver {
+            ui.label(SPREAD_NOTE);
+            ui.label(WORDS_NOTE);
+        }
+        if let Some((origin, chosen)) = change {
+            asked = self.apply(origin, chosen, state.off(origin)).or(asked);
+        }
+        asked
     }
+}
+
+/// The heading of the list with the button that opens files, and below it what is said
+/// when no dialog came.
+fn heading(ui: &mut egui::Ui, files: &Files) -> Option<LayerAction> {
+    let mut asked = None;
+    ui.horizontal(|ui| {
+        ui.heading(HEADING);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let button = egui::Button::new(OPEN_TEXT);
+            if ui.add_enabled(!files.asking(), button).clicked() {
+                asked = Some(LayerAction::OpenFiles);
+            }
+        });
+    });
+    if let Some(note) = files.note() {
+        ui.label(egui::RichText::new(note).small());
+    }
+    asked
+}
+
+/// `name`, or its ends around [`CUT_MARK`] with as much of it as `fits` allows.
+fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(name) {
+        return name.to_owned();
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let kept = |count: usize| {
+        let tail = count / 2;
+        let head: String = chars[..count - tail].iter().collect();
+        let tail: String = chars[chars.len() - tail..].iter().collect();
+        format!("{head}{CUT_MARK}{tail}")
+    };
+    let (mut low, mut high) = (0, chars.len().saturating_sub(1));
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if fits(&kept(middle)) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    kept(low)
+}
+
+/// The name of a file on a line of its own; the whole name shows on the pointer.
+fn name_line(ui: &mut egui::Ui, name: &str, weak: bool) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width = ui.available_width();
+    let shown = cut_middle(name, |text| {
+        let galley =
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::GRAY);
+        galley.size().x <= width
+    });
+    let text = egui::RichText::new(&shown);
+    let text = if weak { text.weak() } else { text };
+    ui.add(egui::Label::new(text).selectable(false))
+        .on_hover_text(name);
+}
+
+/// Draws the row of the file `number` and returns what the user did with it.
+fn file_row(
+    ui: &mut egui::Ui,
+    files: &Files,
+    number: u64,
+    look: &mut RowLook,
+) -> Option<RowChange> {
+    let found = files.rows().find(|row| row.number() == number)?;
+    match found {
+        Row::Open(open) => {
+            look.has_point = open.track().is_some();
+            open_row(ui, open, look)
+        }
+        Row::Waiting { name, .. } => {
+            name_line(ui, name, false);
+            ui.horizontal(|ui| {
+                ui.label(WAITING_FILE);
+                ui.button(CANCEL_TEXT)
+                    .clicked()
+                    .then_some(RowChange::Remove)
+            })
+            .inner
+        }
+        Row::Reading {
+            name, done, total, ..
+        } => {
+            name_line(ui, name, false);
+            ui.horizontal(|ui| {
+                let cancel = ui.button(CANCEL_TEXT).clicked();
+                if total > 0 && done >= total {
+                    ui.label(COMPUTING_FILE);
+                } else {
+                    let part = done as f32 / total.max(1) as f32;
+                    ui.add(egui::ProgressBar::new(part).show_percentage());
+                }
+                cancel.then_some(RowChange::Remove)
+            })
+            .inner
+        }
+        Row::Failed { name, text, .. } => {
+            name_line(ui, name, false);
+            ui.add(egui::Label::new(egui::RichText::new(text).small()).selectable(false));
+            ui.button(REMOVE_TEXT)
+                .clicked()
+                .then_some(RowChange::Remove)
+        }
+    }
+}
+
+/// What a file says below its row.
+fn file_notes(open: &OpenFile) -> Vec<String> {
+    let file = open.file();
+    let mut notes: Vec<String> = file.bad.text().into_iter().collect();
+    notes.extend(file.note.iter().map(|note| format!("Header: {note}")));
+    match &file.places {
+        Places::FromBase(_) => notes.push(NO_PLACE_NOTE.to_owned()),
+        Places::Earth {
+            heights: Heights::Geoid,
+            ..
+        } => notes.push(GEOID_NOTE.to_owned()),
+        Places::Earth { .. } => (),
+    }
+    notes
+}
+
+/// Draws the row of an open file: its name, then its box, mark, shares and menu, then what
+/// there is to say about it.
+fn open_row(ui: &mut egui::Ui, open: &OpenFile, look: &RowLook) -> Option<RowChange> {
+    let mut change = None;
+    let response = ui
+        .vertical(|ui| {
+            name_line(ui, open.name(), !look.on);
+            ui.horizontal(|ui| {
+                box_and_mark(ui, open.name(), look, &mut change);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    change = row_menu(ui, open.name(), look).or(change);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(row_label(open.kinds(), look.on).truncate());
+                    });
+                });
+            });
+            for note in file_notes(open) {
+                let text = egui::RichText::new(note).small().weak();
+                ui.add(egui::Label::new(text).selectable(false));
+            }
+        })
+        .response;
+    let response = response.interact(egui::Sense::click());
+    if response.double_clicked() && look.on && look.has_point {
+        change = Some(RowChange::GoTo);
+    }
+    if let Some(spread) = open.file().spread_m {
+        response.on_hover_text(format!(
+            "95% of the points are at most {} away from the mean place of the file.",
+            distance_text(spread)
+        ));
+    }
+    change
 }
 
 /// How a row looks besides its texts.
@@ -795,53 +1011,59 @@ struct RowLook {
     has_point: bool,
     /// The calculation of the track is off.
     off: bool,
+    /// The row of a file.
+    file: bool,
     first: bool,
     last: bool,
 }
 
-/// Draws one row: the box, the mark, the name, the number and the menu. Returns what the
-/// user did with it.
+/// A text of a row, weak while its track is not shown.
+fn row_label(text: &str, shown: bool) -> egui::Label {
+    let text = egui::RichText::new(text);
+    let text = if shown { text } else { text.weak() };
+    egui::Label::new(text).selectable(false)
+}
+
+/// Draws the box of the row `name` and its mark.
+fn box_and_mark(ui: &mut egui::Ui, name: &str, look: &RowLook, change: &mut Option<RowChange>) {
+    let mut on = look.on;
+    let tick = ui.add(egui::Checkbox::without_text(&mut on));
+    if tick.changed() {
+        *change = Some(RowChange::Show(on));
+    }
+    let tick = if look.off {
+        tick.on_hover_text(BOX_HOVER)
+    } else {
+        tick
+    };
+    let spoken = format!("Show {name}");
+    tick.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &spoken));
+    let size = egui::Vec2::splat(2.0 * MARK_RADIUS);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    paint_mark(
+        ui.painter(),
+        rect.center(),
+        MARK_RADIUS,
+        look.mark,
+        look.color,
+    );
+}
+
+/// Draws one row of the receiver: the box, the mark, the name, the number and the menu.
+/// Returns what the user did with it.
 fn row(ui: &mut egui::Ui, texts: &RowTexts, look: &RowLook) -> Option<RowChange> {
     let mut change = None;
-    let shown = look.on;
-    let label = |text: &str| {
-        let text = egui::RichText::new(text);
-        let text = if shown { text } else { text.weak() };
-        egui::Label::new(text).selectable(false)
-    };
     let response = ui
         .vertical(|ui| {
             ui.horizontal(|ui| {
-                let mut on = shown;
-                let tick = ui.add(egui::Checkbox::without_text(&mut on));
-                if tick.changed() {
-                    change = Some(RowChange::Show(on));
-                }
-                let tick = if look.off {
-                    tick.on_hover_text(BOX_HOVER)
-                } else {
-                    tick
-                };
-                let name = format!("Show {}", texts.name);
-                tick.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name)
-                });
-                let size = egui::Vec2::splat(2.0 * MARK_RADIUS);
-                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                paint_mark(
-                    ui.painter(),
-                    rect.center(),
-                    MARK_RADIUS,
-                    look.mark,
-                    look.color,
-                );
+                box_and_mark(ui, texts.name, look, &mut change);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     change = row_menu(ui, texts.name, look).or(change);
                     if let Some(number) = &texts.number {
-                        ui.add(label(number));
+                        ui.add(row_label(number, look.on));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(label(texts.name).truncate());
+                        ui.add(row_label(texts.name, look.on).truncate());
                     });
                 });
             });
@@ -871,10 +1093,17 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
             }
             clicked
         };
-        if item(ui, look.on && look.has_point, "Go to") {
+        let go_to = ui.add_enabled(look.on && look.has_point, egui::Button::new("Go to"));
+        let go_to = if look.file && !look.has_point {
+            go_to.on_disabled_hover_text(NO_PLACE_HOVER)
+        } else {
+            go_to
+        };
+        if go_to.clicked() {
+            ui.close();
             change = Some(RowChange::GoTo);
         }
-        if item(ui, look.has_point && !look.off, "Copy latitude, longitude") {
+        if !look.file && item(ui, look.has_point && !look.off, "Copy latitude, longitude") {
             change = Some(RowChange::Copy);
         }
         ui.menu_button("Colour", |ui| {
@@ -890,6 +1119,9 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
         }
         if item(ui, !look.last, "Move down") {
             change = Some(RowChange::Down);
+        }
+        if look.file && item(ui, true, REMOVE_TEXT) {
+            change = Some(RowChange::Remove);
         }
     });
     let spoken = format!("Menu of {name}");
@@ -1240,6 +1472,7 @@ mod tests {
         let receiver = |mark| ("receiver, raw".to_owned(), mark);
         let rtklib2 = |mark| ("receiver, processed".to_owned(), mark);
         let mut list = LayerList::default();
+        list.sync(&Files::default(), true);
         assert_eq!(
             looks(&list, &store),
             [receiver(Mark::Circle), rtklib2(Mark::Diamond)]
@@ -1396,5 +1629,19 @@ mod tests {
             plotted,
             [row(&first, Mark::Circle), row(&second, Mark::TriangleUp)]
         );
+    }
+
+    // A width of 11 letters keeps the first 4 and the last 4 around the mark.
+    #[test]
+    fn a_name_that_is_too_wide_is_cut_in_its_middle() {
+        let fits = |text: &str| text.chars().count() <= 11;
+        for (name, shown) in [
+            ("short.pos", "short.pos"),
+            ("abcdefghijkl.pos", "abcd....pos"),
+            ("0123456789ab", "0123...89ab"),
+        ] {
+            assert_eq!(cut_middle(name, fits), shown, "{name}");
+        }
+        assert_eq!(cut_middle("abcdef", |_| false), CUT_MARK);
     }
 }

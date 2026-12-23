@@ -707,6 +707,7 @@ impl App {
                         options: &mut self.options,
                         tracks: &self.model.tracks,
                         layers: &mut self.layers,
+                        files: &self.files,
                         listed: self.session.is_some() || self.model.has_ended(),
                         calculating: self.spp_switch.is_on(),
                         spp: &self.model.spp,
@@ -733,6 +734,8 @@ impl App {
                     self.model.status = COPIED_TEXT.to_owned();
                 }
             }
+            Some(LayerAction::Remove(number)) => self.files.stop(number),
+            Some(LayerAction::OpenFiles) => (),
             None => {}
         }
         let view_time = self.model.view_time(now);

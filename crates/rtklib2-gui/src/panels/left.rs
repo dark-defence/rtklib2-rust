@@ -1,5 +1,5 @@
 //! The left panel: the connection, the recording, the two switches of the message
-//! outputs and the list of the tracks. It scrolls, so that a low window reaches all of
+//! outputs and the list of the tracks and files. It scrolls, so that a low window reaches all of
 //! it. The choice of the ground map stands below it and stays in view.
 
 use std::time::Instant;
@@ -11,6 +11,7 @@ use crate::layers::{LayerAction, LayerList, ListState};
 use crate::live_spp::SppModel;
 use crate::map::ground::{self, Base, Ground};
 use crate::map::source::{NAMES, ROADS};
+use crate::open::Files;
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView, FIELD_WIDTH};
 use crate::track::TrackStore;
 
@@ -26,6 +27,8 @@ pub(crate) struct LeftPanel<'a> {
     pub(crate) tracks: &'a TrackStore,
     /// The list of the tracks.
     pub(crate) layers: &'a mut LayerList,
+    /// The open solution files.
+    pub(crate) files: &'a Files,
     /// A port was asked for once, so the list has its rows.
     pub(crate) listed: bool,
     /// The calculation of rtklib2 is on.
@@ -55,6 +58,7 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         options,
         tracks,
         layers,
+        files,
         listed,
         calculating,
         spp,
@@ -90,6 +94,7 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
                 layer: layers.show(
                     ui,
                     tracks,
+                    files,
                     ListState {
                         connected: view.connected,
                         listed,
