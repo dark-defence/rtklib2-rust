@@ -1,7 +1,7 @@
 //! The one reader of a stored RTK run.
 //!
 //! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
-//! 14). [`read_rtk_run`] reads its option file, its three input files, the base position
+//! 14) or of `RTK_OPTION_RUNS` (section 37). [`read_rtk_run`] reads its option file, its three input files, the base position
 //! and the base epoch that C gives to its RTK step with each rover epoch ([`pair_base_epochs`]).
 //! The tests that compare the RTK engine with the stored C output use this module. It also
 //! has `engine_base` and the helper `assert_baseline_residuals`; the argument
@@ -16,12 +16,13 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
-    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_RUNS, RtkMessage, RtkTraceEpoch,
-    RtkTraceLine, STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND,
-    STAT_BIAS_BOUND, STAT_BIAS_VARIANCE_BOUND, STAT_CLOCK_BOUND, STAT_POSITION_BOUND,
-    STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND,
-    TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND,
-    conf_entries, conf_value, read_rtk_run_file, satellite_of_c_number, testdata,
+    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_OPTION_RUNS, RTK_RUNS, RtkMessage,
+    RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND,
+    STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_BIAS_VARIANCE_BOUND, STAT_CLOCK_BOUND,
+    STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch,
+    TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND,
+    TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file, satellite_lists,
+    satellite_of_c_number, snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
@@ -32,7 +33,7 @@ use rtklib2_core::rtk::{
     ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::{Solution, SolutionStatus};
+use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosHeader, PosWriter};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
@@ -59,9 +60,12 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// `common::testdata`), in the order rover, base, navigation. Source: `commands.txt`,
 /// section 14.
 ///
-/// Panics when `run` is not a name of `RTK_RUNS`.
+/// Panics when `run` is not a name of `RTK_RUNS` or `RTK_OPTION_RUNS`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
-    assert!(RTK_RUNS.contains(&run), "not a run of RTK_RUNS: {run:?}");
+    assert!(
+        RTK_RUNS.contains(&run) || RTK_OPTION_RUNS.contains(&run),
+        "not a stored RTK run: {run:?}"
+    );
     if run == "gps_intp" {
         [
             "rinex/07590920.05o",
@@ -183,10 +187,9 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS`: the option file, the files of [`rtk_run_inputs`], the base
-/// position, the systems and the pairs. It asserts `ant2-postype=xyz`. It asserts that
-/// `pos1-exclsats` is empty: C drops excluded satellites together with the system filter, and
-/// the harness does not. The pairs use the time interpolation rule when `misc-timeinterp` is
+/// Reads a run of `RTK_RUNS` or `RTK_OPTION_RUNS`: the option file, the files of
+/// [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
+/// `ant2-postype=xyz`. The pairs use the time interpolation rule when `misc-timeinterp` is
 /// `on`.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
@@ -194,11 +197,6 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         conf_value(&conf, "ant2-postype"),
         "xyz",
         "base position of {run}"
-    );
-    assert_eq!(
-        conf_value(&conf, "pos1-exclsats"),
-        "",
-        "the harness ignores excluded satellites of {run}"
     );
     let coordinate = |key: &str| -> f64 {
         conf_value(&conf, key)
@@ -1207,7 +1205,11 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// `pos1-posmode` (`mode`), `pos1-dynamics` (`dynamics`), `pos1-frequency` (`frequencies`),
 /// `pos1-elmask` (`elevation_mask`), `pos2-aroutcnt` (`max_outage`), `pos2-maxage` (`max_age`),
 /// `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase` (`max_innovation_phase`),
-/// `pos2-rejcode` (`max_innovation_code`), `pos2-niter` (`iterations`), `pos1-tropopt`
+/// `pos2-rejcode` (`max_innovation_code`), `pos2-niter` (`iterations`), `stats-snrmax`
+/// (`snr_max`), `stats-errsnr` (`snr_error`), `pos1-snrmask_r` and `_b` (`snr_mask_rover`,
+/// `snr_mask_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a file does not have
+/// stands for levels of 0), `pos1-exclsats` (`excluded_satellites`,
+/// `included_satellites`), `pos1-tropopt`
 /// (`troposphere`: `saas` is `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is
 /// `EstimateGradient`), `pos1-ionoopt` (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`,
 /// `dual-freq` is `IonoFree`) and `out-outsingle` (`output_single`), `misc-timeinterp`
@@ -1279,8 +1281,6 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     assert_eq!(conf("stats-errphase"), "0.003"); // phase_error
     assert_eq!(conf("stats-errphaseel"), "0.003"); // phase_error_elevation
     assert_eq!(conf("stats-errphasebl"), "0"); // phase_error_baseline
-    assert_eq!(conf("stats-snrmax"), "52"); // snr_max
-    assert_eq!(conf("stats-errsnr"), "0"); // snr_error
     assert_eq!(conf("stats-stdbias"), "30"); // bias_std
     assert_eq!(conf("stats-stdiono"), "0.03"); // ionosphere_std
     assert_eq!(conf("stats-stdtrop"), "0.3"); // troposphere_std
@@ -1306,6 +1306,19 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     options.max_innovation_phase = number("pos2-rejphase");
     options.max_innovation_code = number("pos2-rejcode");
     options.iterations = count("pos2-niter");
+    options.snr_max = number("stats-snrmax");
+    options.snr_error = number("stats-errsnr");
+    options.snr_mask_rover = flag("pos1-snrmask_r");
+    options.snr_mask_base = flag("pos1-snrmask_b");
+    let mut levels = [[0.0; 9]; 4];
+    for (row, key) in levels.iter_mut().zip(SNR_MASK_KEYS) {
+        if let Some((_, value)) = run.conf.iter().find(|(name, _)| name == key) {
+            *row = snr_mask_row(value);
+        }
+    }
+    options.snr_mask = SnrMask::try_new(levels).expect("finite levels");
+    (options.excluded_satellites, options.included_satellites) =
+        satellite_lists(conf("pos1-exclsats"));
     options.output_single = flag("out-outsingle");
     options.interpolate_base = flag("misc-timeinterp");
     options.baseline = (conf("pos2-baselen") != "0")
