@@ -1,0 +1,197 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
+//! Integer least squares for carrier phase ambiguities (LAMBDA with the MLAMBDA search).
+//!
+//! A float solution gives ambiguities `a` (cycles) that are not integers, and their
+//! covariance `Q` (cycles^2). The integer least squares solution is the integer vector `z`
+//! with the smallest squared norm `(z - a)' Q^-1 (z - a)`.
+//!
+//! The reduction finds an integer transformation that makes the ambiguities less correlated
+//! (LAMBDA: P.J.G. Teunissen, The least-square ambiguity decorrelation adjustment: a method
+//! for fast GPS ambiguity estimation, J. Geodesy 70, 65-82, 1995). The search then finds the
+//! best integer vectors (MLAMBDA: X.-W. Chang, X. Yang, T. Zhou, MLAMBDA: A modified LAMBDA
+//! method for integer least-squares estimation, J. Geodesy 79, 552-565, 2005).
+//!
+//! Matrices are slices with the rows one after the other. Only the lower triangle of a
+//! covariance (column not above the row) has an effect; the other values must be finite.
+//!
+//! # Known differences from RTKLIB-EX
+//!
+//! * KD-LA1: values that are not finite. RTKLIB-EX does not test for NaN and infinity and
+//!   can report success with values that nothing wrote. This module gives
+//!   [`Error::NotFinite`] for such an input or result, and [`Error::NotConverged`] when the
+//!   search ends with fewer candidates than asked.
+//! * KD-LA2: limit of the reduction. RTKLIB-EX has no limit for the number of exchanges.
+//!   This module stops after 100000 exchanges with [`Error::NotConverged`].
+//! * KD-LA3: large factors. RTKLIB-EX converts a rounded factor of the reduction to a 32-bit
+//!   integer, which has no defined result outside that range. This module keeps the factor as
+//!   `f64`.
+
+use crate::error::Error;
+use crate::math;
+use alloc::vec::Vec;
+
+/// The margin of the exchange test (cycles^2): an exchange must lower the conditional
+/// variance by more than this. RTKLIB-EX value.
+const EXCHANGE_MARGIN: f64 = 1e-6;
+/// The largest number of exchanges of the reduction (KD-LA2 of the module documentation).
+const EXCHANGES: usize = 100_000;
+
+/// The factors of a covariance, `Q = L' D L`.
+struct Factors {
+    /// The unit lower triangle `L`, the columns one after the other.
+    l: Vec<f64>,
+    /// The diagonal of `D`: the conditional variances (cycles^2).
+    d: Vec<f64>,
+}
+
+/// The reduction alone: gives the integer matrix `Z` (`n * n` values, the rows one after the
+/// other) that makes the ambiguities `Z' a`, with the covariance `Z' Q Z`, less correlated.
+/// `covariance` is `Q` (cycles^2). `Z` and its inverse have only integer values.
+///
+/// # Errors
+///
+/// * [`Error::InvalidSize`]: `covariance` has no value, or not the size of a square matrix;
+/// * [`Error::NotFinite`]: a value of the input or of the result is NaN or infinite;
+/// * [`Error::NotPositiveDefinite`]: `covariance` is not positive definite;
+/// * [`Error::NotConverged`]: the reduction needs more than 100000 exchanges.
+pub fn decorrelation(covariance: &[f64]) -> Result<Vec<f64>, Error> {
+    let n = covariance.len().isqrt();
+    if n == 0 || n * n != covariance.len() {
+        return Err(Error::InvalidSize);
+    }
+    check_finite(covariance)?;
+    let z = reduce(&mut factorize(n, covariance)?, EXCHANGES)?;
+    Ok(transpose(n, &z))
+}
+
+/// [`Error::NotFinite`] when a value is NaN or infinite.
+fn check_finite(values: &[f64]) -> Result<(), Error> {
+    if values.iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(Error::NotFinite)
+    }
+}
+
+/// The same `n * n` matrix with rows and columns exchanged.
+fn transpose(n: usize, matrix: &[f64]) -> Vec<f64> {
+    (0..n * n).map(|at| matrix[at / n + at % n * n]).collect()
+}
+
+/// The nearest integer; a half goes up.
+fn round(value: f64) -> f64 {
+    math::floor(value + 0.5)
+}
+
+/// The factors of the covariance `q` (`n` rows). The order of every operation is the one of
+/// RTKLIB-EX.
+fn factorize(n: usize, q: &[f64]) -> Result<Factors, Error> {
+    // the columns one after the other; only the lower triangle is read
+    let mut a = transpose(n, q);
+    let mut l = alloc::vec![0.0; n * n];
+    let mut d = alloc::vec![0.0; n];
+    for i in (0..n).rev() {
+        d[i] = a[i + i * n];
+        check_finite(&d[i..=i])?;
+        if d[i] <= 0.0 {
+            return Err(Error::NotPositiveDefinite);
+        }
+        let root = math::sqrt(d[i]);
+        for j in 0..=i {
+            l[i + j * n] = a[i + j * n] / root;
+        }
+        for j in 0..i {
+            for k in 0..=j {
+                a[j + k * n] -= l[i + k * n] * l[i + j * n];
+            }
+        }
+        let diagonal = l[i + i * n];
+        for j in 0..=i {
+            l[i + j * n] /= diagonal;
+        }
+    }
+    check_finite(&l)?;
+    Ok(Factors { l, d })
+}
+
+/// Makes the ambiguities of the factors less correlated, with integer steps and exchanges of
+/// neighbours from the last column to the first. Gives the transformation `Z`, the columns
+/// one after the other. `exchanges` is the largest number of exchanges.
+fn reduce(factors: &mut Factors, exchanges: usize) -> Result<Vec<f64>, Error> {
+    let n = factors.d.len();
+    let mut z = alloc::vec![0.0; n * n];
+    for i in 0..n {
+        z[i + i * n] = 1.0;
+    }
+    let last = n.saturating_sub(2);
+    let mut next = n.checked_sub(2);
+    // the columns after this one have their integer steps already
+    let mut open = last;
+    let mut left = exchanges;
+    while let Some(j) = next {
+        if j <= open {
+            for i in j + 1..n {
+                subtract_multiple(factors, &mut z, i, j);
+            }
+        }
+        let factor = factors.l[j + 1 + j * n];
+        let variance = factors.d[j] + factor * factor * factors.d[j + 1];
+        if variance + EXCHANGE_MARGIN < factors.d[j + 1] {
+            left = left.checked_sub(1).ok_or(Error::NotConverged)?;
+            exchange(factors, &mut z, j, variance);
+            open = j;
+            next = Some(last);
+        } else {
+            next = j.checked_sub(1);
+        }
+    }
+    check_finite(&z)?;
+    check_finite(&factors.l)?;
+    check_finite(&factors.d)?;
+    Ok(z)
+}
+
+/// Subtracts from column `j` of `L` and `Z` the integer multiple of column `i` (`i > j`) that
+/// makes the element `(i, j)` of `L` smallest.
+fn subtract_multiple(factors: &mut Factors, z: &mut [f64], i: usize, j: usize) {
+    let n = factors.d.len();
+    // KD-LA3 of the module documentation: the factor stays `f64`.
+    let multiple = round(factors.l[i + j * n]);
+    if multiple == 0.0 {
+        return;
+    }
+    for k in i..n {
+        factors.l[k + j * n] -= multiple * factors.l[k + i * n];
+    }
+    for k in 0..n {
+        z[k + j * n] -= multiple * z[k + i * n];
+    }
+}
+
+/// Exchanges the ambiguities `j` and `j + 1`. `variance` is the conditional variance that
+/// `j + 1` gets.
+fn exchange(factors: &mut Factors, z: &mut [f64], j: usize, variance: f64) {
+    let Factors { l, d } = factors;
+    let n = d.len();
+    let factor = l[j + 1 + j * n];
+    let eta = d[j] / variance;
+    let lambda = d[j + 1] * factor / variance;
+    d[j] = eta * d[j + 1];
+    d[j + 1] = variance;
+    for column in l.chunks_exact_mut(n).take(j) {
+        let (upper, lower) = (column[j], column[j + 1]);
+        column[j] = -factor * upper + lower;
+        column[j + 1] = eta * upper + lambda * lower;
+    }
+    l[j + 1 + j * n] = lambda;
+    for k in j + 2..n {
+        l.swap(k + j * n, k + (j + 1) * n);
+    }
+    for k in 0..n {
+        z.swap(k + j * n, k + (j + 1) * n);
+    }
+}
+
+#[cfg(test)]
+mod tests;
