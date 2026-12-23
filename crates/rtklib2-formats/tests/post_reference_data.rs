@@ -430,3 +430,60 @@ fn each_run_has_the_stored_counts() {
     stored.retain(|file| !file.ends_with("_events.pos"));
     assert_eq!(stored, listed, "post_*.pos: files and rows");
 }
+/// The kinds of the lines of the status files, in the order of `STATUS_FILES`.
+const STATUS_KINDS: [&str; 7] = [
+    "$POS", "$VELACC", "$CLK", "$SAT", "$ION", "$TROP", "$HWBIAS",
+];
+
+/// Lines of each kind of the four status files (section 42, part (e)), and whether the file
+/// has two passes.
+const STATUS_FILES: [(&str, [usize; 7], bool); 4] = [
+    ("stat_state", [12, 12, 12, 0, 423, 24, 24], false),
+    ("stat_comb", [24, 24, 24, 304, 0, 0, 0], true),
+    ("stat_single", [6, 6, 6, 212, 0, 0, 0], false),
+    ("flags", [8, 8, 8, 0, 0, 0, 0], true),
+];
+
+#[test]
+fn status_files_have_the_stored_line_kinds_and_passes() {
+    for (name, expected, two_passes) in STATUS_FILES {
+        let file = format!("post_{name}.pos.stat");
+        let text = read_reference_text(&file);
+        let mut counts = [0; 7];
+        let mut times = Vec::new();
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split(',').collect();
+            let kind = STATUS_KINDS
+                .iter()
+                .position(|k| *k == fields[0])
+                .unwrap_or_else(|| panic!("{file}: kind of {line:?}"));
+            counts[kind] += 1;
+            if fields[0] == "$POS" {
+                times.push(fields[2].parse::<f64>().expect("time of week"));
+            }
+        }
+        assert_eq!(counts, expected, "{file}: lines per kind");
+        if two_passes {
+            // The forward pass, then the backward pass: one time is there twice in a row.
+            let turn = times.len() / 2;
+            assert_eq!(
+                times[turn - 1],
+                times[turn],
+                "{file}: start of the second pass"
+            );
+            assert!(
+                times[..turn].is_sorted_by(|a, b| a < b),
+                "{file}: forward times"
+            );
+            assert!(
+                times[turn..].is_sorted_by(|a, b| a > b),
+                "{file}: backward times"
+            );
+        }
+    }
+    let listed: BTreeSet<String> = STATUS_FILES
+        .iter()
+        .map(|(name, ..)| format!("post_{name}.pos.stat"))
+        .collect();
+    assert_eq!(post_files(".stat"), listed, "post_*.stat: files and rows");
+}
