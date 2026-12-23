@@ -9415,3 +9415,107 @@ Reproduce derivatives, C pairs and field census
         run_all()
         verify()
     # conversion replay end
+
+
+39. Runs of rnx2rtkp with each form of the solution file
+
+Date of the runs: 2026-12-23. Platform: as section 3. Program:
+reference/bin/rnx2rtkp, the build of section 14 (SHA-256
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The working folder is
+the repository root; <bin> is as in section 2, given as an absolute path, <out> and the
+line ends are as in section 4. All inputs are files of the sections above. The files hold
+each form in which the program writes a solution file: latitude, longitude and height in
+degrees and in degree-minute-second, ECEF, east-north-up baseline, velocity columns,
+height above the geoid, week and calendar time, GPST, UTC and JST, and three separators.
+They are source files of expected values for a reader and a writer of solution files.
+
+Two new option files (LF, the column of = as in spp_vel.conf). The option -k sets the
+time format to hms (section 9), so the second line sets the week form:
+
+  printf 'out-timesys        =jst\nout-timeform       =tow\n' > testdata/reference/pos_form_jst.conf
+  printf 'out-height         =geodetic\nout-timeform       =tow\n' > testdata/reference/pos_form_geoid.conf
+
+  pos_form_jst.conf: 48 bytes, SHA-256
+  7b027fce84d25bbd867aca5c78e124a15cf69e27b8a7e38c20189afc5f27a310.
+  pos_form_geoid.conf: 53 bytes, SHA-256
+  4c7770ef3debd22099075844f69c6ed362038dbe77e97dca091ccdc47ac8394f.
+
+Commands. Run them with sh, not zsh: the variables must be split into words.
+
+  BIN=<bin>; OUT=<out>; CONF=testdata/reference
+  RTK="-p 2 -sys G -f 2 -r -3978242.4348 3382841.1715 3649902.7667 -ts 2005/04/02 00:00:00 -te 2005/04/02 00:04:30"
+  RTKIN="testdata/rinex/07590920.05o testdata/rinex/30400920_60s.05o testdata/rinex/07590920.05n"
+  OBS=testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx
+  NAV=testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+  SPP="-k testdata/reference/spp_vel.conf -p 0 -sys G,R,E,J,C -te 2026/10/27 00:04:30"
+  r() { n=$1; shift; "$BIN/rnx2rtkp" "$@" -o "$OUT/pos_form_$n.pos" $RTKIN || echo "FAIL $n"; }
+  r llh        $RTK
+  r xyz        $RTK -e
+  r enu        $RTK -a
+  r dms        $RTK -g
+  r hms        $RTK -t
+  r utc        $RTK -u
+  r utc_hms    $RTK -u -t
+  r jst        -k "$CONF/pos_form_jst.conf" $RTK
+  r jst_hms    -k "$CONF/pos_form_jst.conf" $RTK -t
+  r comma      $RTK -s ,
+  r dms_comma  $RTK -g -s ,
+  r tab        $RTK -s '\t'
+  r geoid      -k "$CONF/pos_form_geoid.conf" $RTK
+  r enu_dms    $RTK -a -g
+  r enu_nobase $RTK -a -p 5
+  "$BIN/rnx2rtkp" $SPP -e -o "$OUT/pos_form_vel_xyz.pos" $OBS $NAV || echo FAIL
+  "$BIN/rnx2rtkp" $SPP -g -o "$OUT/pos_form_vel_dms.pos" $OBS $NAV || echo FAIL
+
+Stored under testdata/reference/ (all lines, solution lines, bytes, then SHA-256):
+
+    pos_form_llh.pos            20       10  1922
+      458cffc8c2fc7cc056d8f37de28e9b3fea011c276ce186e17aa53019b0f1b5f8
+    pos_form_xyz.pos            20       10  1955
+      d17de34eeacf1af06f028c86ce3583a1ed225446d8f65855a55e15faaf1bc35e
+    pos_form_enu.pos            20       10  1954
+      8dc3dc3ccc7e01b88a619a26cd1c5bb6185741f1fce03a2c4422e938a717527f
+    pos_form_dms.pos            20       10  1970
+      89b5df4102bf4f1a54ca654e32f913f4344a725f30f5b271f6458dd29fda2c86
+    pos_form_hms.pos            20       10  2010
+      3f763e91c9c974a18b4054a81cf5c05387d0544d230fb438ab690a6190eeada2
+    pos_form_utc.pos            20       10  1920
+      cf7bc2759b72692d909237db183e645822ade633b6dd983d0ba2d96e84ac5885
+    pos_form_utc_hms.pos        20       10  2008
+      35ca9e75e7c0f72b3bf4a20ab98f154130e2810510b8d570749a829ad1d4c755
+    pos_form_jst.pos            20       10  1918
+      da9ced34690615ead969377cb9fe5f27140e4a4c100f623e9fc3ced2cb9489d9
+    pos_form_jst_hms.pos        20       10  2006
+      133ac7e96473bdbc74ad12b0a7680d698b212b38c273926db1174f0015a6246a
+    pos_form_comma.pos          20       10  1922
+      361808373853894c786d451e03c4dc2d24e1e6f9ab32459920688f32e1150067
+    pos_form_dms_comma.pos      20       10  1970
+      a4fbb2b82c059e3a1c6d65405a869c583c2f13167b0673ccbfc7cea9073087e1
+    pos_form_tab.pos            20       10  1922
+      c4e2cd0c6036685f21703ac7fb081a72ee529f529e207fae6dbe72864adc905f
+    pos_form_geoid.pos          20       10  1917
+      d4d9b964d01c5e7116f585c5dd9ae12361d7bf1269111168119fa0cae6ef63ab
+    pos_form_enu_dms.pos        20       10  1958
+      28e8c50a81c8aae36ddc170020a3a10786f4ac772d3e43e46856c0018bf29bbe
+    pos_form_enu_nobase.pos     14        5  1210
+      2a590e3f41f044008c81bcff74bdbc0414b6ec7363fc71d9c8b8b07b0e83b6ea
+    pos_form_vel_xyz.pos        18       10  2864
+      9ceb07a4a3aeb9797a080624cde6743664105fde791bf59bcc00f497346de534
+    pos_form_vel_dms.pos        18       10  2880
+      e70c73a08e5a7b292e2d680a2722541738c1bb72ab50444e38edaea6a7b9d999
+
+  Two runs into two new folders gave the same bytes. Not stored:
+  <out>/pos_form_<name>_events.pos (header lines only).
+
+Comparison of the fields of the solution lines:
+  comma and tab equal llh. dms_comma equals dms. The lines of enu_dms equal those of enu;
+  its base position line is in degree-minute-second. In hms, utc, utc_hms, jst and jst_hms
+  each field after the time equals llh; UTC is GPST minus 13 s, JST is UTC plus 9 h.
+  geoid differs from llh only in the height. From the height on, dms equals llh. The lines
+  of vel_dms equal the first 10 solution lines of spp_vel_str1.pos (section 9) in each
+  field except latitude and longitude, which have another form.
+  enu_nobase has no base position line.
+
+  The covariance fields of the relative positioning runs are odd in places (a deviation of
+  0.0000 beside a covariance root of -41.8013 in the line with Q=1). That is the output of
+  the program; do not turn these covariances from one frame into another in a check.
