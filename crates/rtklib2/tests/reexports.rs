@@ -477,5 +477,8 @@ fn option_files() -> Result<(), rtklib2::FormatsError> {
     assert_eq!(set.get("pos1-elmask"), Some(&OptionValue::Number(10.0)));
     set.set("pos1-elmask", "15")?;
     assert_eq!(set, OptionSet::default());
+    let mut file = Vec::new();
+    set.write(&mut file, "")?;
+    assert_eq!(read_options(&file[..])?.0, set);
     Ok(())
 }

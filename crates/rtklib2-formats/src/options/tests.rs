@@ -618,3 +618,102 @@ fn a_number_has_the_fewest_digits() {
         assert_eq!(OptionValue::Number(number).to_string(), text);
     }
 }
+
+fn written(set: &OptionSet, comment: &str) -> Vec<u8> {
+    let mut file = Vec::new();
+    set.write(&mut file, comment).unwrap();
+    file
+}
+
+/// Writes a set and reads the file: the same set and no note.
+fn assert_reads_back(set: &OptionSet, comment: &str) {
+    let (read, notes) = read(&written(set, comment));
+    assert_eq!(notes, []);
+    assert_eq!(&read, set);
+}
+
+/// The line of a key in the written file of a set.
+fn line_of(set: &OptionSet, key: &str) -> String {
+    let file = String::from_utf8(written(set, "c")).unwrap();
+    let start = format!("{key} ");
+    let line = file.lines().find(|line| line.starts_with(&start));
+    line.unwrap().to_owned()
+}
+
+#[test]
+fn kd_of5_a_mask_level_keeps_its_digits() {
+    let mut set = OptionSet::default();
+    set.set("pos1-snrmask_L1", "38.5,40.25,41,0,43,0,0,0,0")
+        .unwrap();
+    assert_eq!(
+        line_of(&set, "pos1-snrmask_L1"),
+        "pos1-snrmask_L1    =38.5,40.25,41,0,43,0,0,0,0"
+    );
+    assert_reads_back(&set, "c");
+}
+
+#[test]
+fn kd_of8_a_number_keeps_all_digits() {
+    let mut set = OptionSet::default();
+    // 17 digits; 15 digits give 0.3, another number.
+    set.set("pos1-elmask", "0.30000000000000004").unwrap();
+    assert_eq!(
+        line_of(&set, "pos1-elmask"),
+        "pos1-elmask        =0.30000000000000004 # (deg)"
+    );
+    assert_reads_back(&set, "c");
+}
+
+#[test]
+fn a_long_text_and_control_characters_are_written_and_read() {
+    let mut set = OptionSet::default();
+    let long = "a".repeat(MAX_VALUE_BYTES);
+    set.set("misc-pppopt", &long).unwrap();
+    set.set("misc-rnxopt1", " a\rb\x1bc=d").unwrap();
+    set.set("file-tracefile", "\u{e9} x").unwrap();
+    assert_reads_back(&set, "c");
+}
+
+#[test]
+fn the_comment_is_one_line_that_fits() {
+    let set = OptionSet::default();
+    let head = |comment: &str| {
+        let file = written(&set, comment);
+        let end = file.windows(2).position(|pair| pair == b"\n\n").unwrap();
+        file[..end].to_vec()
+    };
+    assert_eq!(head("a\r\nb"), b"# a  b");
+    assert_eq!(head(""), b"#");
+    // Two bytes for each character: the cut falls between characters.
+    let long = "\u{e9}".repeat(MAX_LINE_BYTES);
+    assert_eq!(head(&long).len(), MAX_LINE_BYTES);
+    assert_eq!(head(&format!("x{long}")).len(), MAX_LINE_BYTES - 1);
+    assert_reads_back(&set, &long);
+    assert_reads_back(&set, "a\npos1-elmask =1");
+}
+
+/// A sink that fails at the write or only at the flush.
+struct Failing {
+    write: bool,
+}
+
+impl std::io::Write for Failing {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.write {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[test]
+fn an_error_of_the_sink_is_returned() {
+    for write in [true, false] {
+        let result = OptionSet::default().write(Failing { write }, "");
+        assert!(matches!(result, Err(crate::Error::Io(_))), "write: {write}");
+    }
+}
