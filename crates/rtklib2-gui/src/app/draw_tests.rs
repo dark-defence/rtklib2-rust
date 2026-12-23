@@ -2349,7 +2349,15 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
                     "{width}"
                 );
                 assert!(!texts.iter().any(|t| t.0.contains("receiver, processed")));
-                for row in ["base point", "stored in the receiver, not measured"] {
+                // In the low window the row Processed lies below the block Ground map
+                // until the panel is scrolled.
+                let below: &[&str] = if size == SCREEN {
+                    &["waiting", "for satellite orbits, about a minute"]
+                } else {
+                    &[]
+                };
+                let raw = ["base point", "stored in the receiver, not measured"];
+                for &row in raw.iter().chain(below) {
                     let (_, rect) = texts.iter().find(|t| t.0 == row).expect(row);
                     assert!(rect.right() <= 237.0, "{row}: {rect:?}");
                 }
