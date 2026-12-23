@@ -21,7 +21,7 @@ use rtk_harness::{
 };
 use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
-    GlonassAmbiguity, Rtk, RtkEvent,
+    GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere,
 };
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
@@ -418,6 +418,33 @@ fn the_mode_off_gives_no_search() {
             )
         });
         assert!(!search, "epoch {index}");
+    }
+    assert_eq!(solved, 115);
+}
+
+/// With the ionosphere-free combination and the mode continuous, every value equals that of
+/// the same run with the mode off (known difference KD-RK17). The expected values come from
+/// the float run of this engine: a property, no value of RTKLIB-EX.
+#[test]
+fn the_ionosphere_free_combination_stays_float() {
+    let run = read_rtk_run("gps_ar_cont");
+    let mut options = pair_options(&run);
+    options.ionosphere = RtkIonosphere::IonoFree;
+    let mut float_options = options.clone();
+    float_options.ambiguity.mode = AmbiguityMode::Off;
+    let mut rtk = Rtk::new(options).expect("valid options");
+    let mut float = Rtk::new(float_options).expect("valid options");
+    let mut solved = 0;
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        let result = rtk.solve(epoch, &base, &run.base_position, &run.nav);
+        let wanted = float.solve(epoch, &base, &run.base_position, &run.nav);
+        assert_eq!(result, wanted, "epoch {index}");
+        assert_eq!(rtk.events(), float.events(), "epoch {index}");
+        assert_eq!(rtk.states(), float.states(), "epoch {index}");
+        assert_eq!(rtk.satellites(), float.satellites(), "epoch {index}");
+        assert!(rtk.ambiguity_attempts().is_empty(), "epoch {index}");
+        solved += usize::from(result.is_ok());
     }
     assert_eq!(solved, 115);
 }

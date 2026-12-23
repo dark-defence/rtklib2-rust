@@ -13,7 +13,7 @@
 use super::residuals::system_group;
 use super::slip::{LLI_HALFC, state_frequencies};
 use super::state::{MAX_FREQUENCIES, SatTrack, StateKey, States, Tracks};
-use super::{RtkEvent, RtkOptions};
+use super::{RtkEvent, RtkIonosphere, RtkOptions};
 use crate::coord::sum_products;
 use crate::error::Error;
 use crate::geometry::invert_finite;
@@ -157,6 +157,10 @@ pub enum AmbiguityMode {
     Off,
     /// A search in every epoch, on the float ambiguities that the filter carries from epoch
     /// to epoch.
+    ///
+    /// With [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) no search runs and
+    /// the run stays float (known difference KD-RK17 of the module documentation of
+    /// `rtklib2_core::rtk`).
     Continuous,
 }
 
@@ -335,7 +339,8 @@ impl Fixed {
 pub(super) fn resolve(search: &mut Search) -> Resolution {
     let options = search.options;
     let ambiguity = &options.ambiguity;
-    if ambiguity.mode == AmbiguityMode::Off {
+    // KD-RK17: the biases of the combination are not cycles, so their integers mean nothing
+    if ambiguity.mode == AmbiguityMode::Off || options.ionosphere == RtkIonosphere::IonoFree {
         return Resolution::default();
     }
     // the mean variance of the position, summed in single precision

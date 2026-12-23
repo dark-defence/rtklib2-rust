@@ -29,7 +29,7 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (16);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (17);
 Solution and text formats (12); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (6).
 
@@ -221,6 +221,20 @@ and stream server (9); NTRIP (5); Programs (6).
   for GPS L1/L2).
 - Effect: Positions and deviations of a run with the combination change. A stored run
   (`gps_iflc`) reaches this case.
+
+### KD-RK17
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `ddidx`, lines 1505-1570; function `resamb_LAMBDA`,
+  lines 1700-1822; function `relpos`, lines 2139-2141.
+- C does: With the ionosphere-free combination the bias states are in metres. C searches
+  integers of these numbers and marks an epoch as fixed when the ratio test passes.
+- rtklib2 does: No integer search runs with the combination. A run that asks for both
+  stays float.
+- Effect: No epoch is marked as fixed with the combination. In trial runs of RTKLIB-EX on
+  stored test data, epochs that it marked as fixed lay 0.3 m to 4.9 m from the position of
+  a fixed run without the combination.
 
 ### D20
 

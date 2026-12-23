@@ -4,7 +4,7 @@
 
 use super::super::residuals::{DoubleDifferenceInput, Look, ZeroDifference, double_differences};
 use super::super::state::ObsRecord;
-use super::super::{DoubleDifferencePass, Receiver};
+use super::super::{DoubleDifferencePass, Receiver, RtkIonosphere};
 use super::*;
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
@@ -419,4 +419,14 @@ fn a_skipped_epoch_forgets_the_ratios() {
     let state = &parts.state;
     let kept = (state.first_ratio, state.last_ratio, state.pair_count);
     assert_eq!(kept, (0.0, 0.0, 0));
+}
+
+/// The ionosphere-free combination: no search, no event and no ratio.
+#[test]
+fn the_ionosphere_free_combination_searches_nothing() {
+    let mut parts = near_integers();
+    parts.options.ionosphere = RtkIonosphere::IonoFree;
+    assert_eq!(parts.resolve().ratio, None);
+    assert_eq!(parts.events, []);
+    assert_eq!(parts.attempts, []);
 }
