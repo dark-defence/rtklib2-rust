@@ -9710,9 +9710,9 @@ values of the two squared norms: 0.0017 (multi_ar_inst), 0.0018 (multi_ar_auto),
 
 (h) What each option does to the output
 
-Each value of part (a) was set back to the value of the start file or of the list, one at a
-time, without -y and -x, and the .pos file was compared with the stored one (lines that differ,
-of all lines):
+Each value of part (a), except pos2-armode, was set back to the value of the start file or
+of the list, one at a time, without -y and -x, and the .pos file was compared with the stored
+one (lines that differ, of all lines):
 
   gps_ar_inst     pos2-arthres1 114 of 115 (then no line is fixed)
   gps_ar_start    pos1-posmode 114 of 115
