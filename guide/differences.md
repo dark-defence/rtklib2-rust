@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (8); Solution and text formats (8); RINEX
+Navigation data (18); Positioning (3); RTK (9); Solution and text formats (8); RINEX
 (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (58); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -620,6 +620,16 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Starts no state until the baseline length is above 0, then starts it
   with the start variance.
 - Effect: The ionosphere state has its start variance after a zero baseline.
+
+### KD-LA2
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_core::lambda` (file `crates/rtklib2-core/src/lambda.rs`).
+- C place: `src/lambda.c`: function `reduction`, lines 80-88.
+- C does: The reduction has no limit for the number of exchanges.
+- rtklib2 does: The reduction stops after 100000 exchanges with `Error::NotConverged`.
+- Effect: None is known. The largest number in the stored runs with integer ambiguities is
+  792, with 51 ambiguities.
 
 ## Solution and text formats
 

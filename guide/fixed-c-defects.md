@@ -29,7 +29,7 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (14);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (16);
 Solution and text formats (5); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (6).
 
@@ -321,6 +321,33 @@ and stream server (9); NTRIP (5); Programs (6).
   deviation, noise, ratio, limit or threshold is below 0.
 - Effect: Options that pass the checks give the same engine. This page does not claim
   that real use gives options that fail them.
+
+### KD-LA1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::lambda` (file `crates/rtklib2-core/src/lambda.rs`).
+- C place: `src/lambda.c`: function `LD`, line 35; function `search`, lines 111 and 144;
+  function `lambda`, lines 187-201.
+- C does: C tests no value for NaN or infinity. A NaN in the input can pass the test of the
+  factorization. The search then ends in its first step with success, and the candidates
+  and the squared norms are memory that nothing wrote. The same happens when a squared
+  norm is not below 1E99.
+- rtklib2 does: `integer_least_squares`, `decorrelation` and `integer_search` give
+  `Error::NotFinite` for an input or a result that is not finite, and
+  `Error::NotConverged` when the search ends with fewer candidates than asked.
+- Effect: An error in place of undefined values. This page does not claim that real data
+  reaches the case.
+
+### KD-LA3
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_core::lambda` (file `crates/rtklib2-core/src/lambda.rs`).
+- C place: `src/lambda.c`: function `gauss`, line 50.
+- C does: A rounded factor of the reduction is converted to `int`. A factor outside the
+  range of `int` has no defined result.
+- rtklib2 does: The factor stays a 64-bit float.
+- Effect: A factor inside the range gives the same bits. This page does not claim that
+  real data reaches a factor outside it.
 
 ## Solution and text formats
 

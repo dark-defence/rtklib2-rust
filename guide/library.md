@@ -94,6 +94,15 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 
 Check both the result and the status that the solution returns.
 
+## Integer least squares for your own filter
+
+`rtklib2::lambda` gives the integer least squares step of carrier phase ambiguities alone
+(LAMBDA with the MLAMBDA search), for a program with its own filter. Give it the float
+ambiguities and their covariance to `integer_least_squares`; it gives the best integer
+vectors with their squared norms. The ratio test on the two best norms is the work of the
+caller. The RTK engine of this version does not use this module. Its full documentation
+is the rustdoc of `rtklib2::lambda`.
+
 ## What the libraries read and write
 
 RINEX files:
