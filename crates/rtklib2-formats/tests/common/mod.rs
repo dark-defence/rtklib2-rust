@@ -2040,6 +2040,19 @@ pub const RTK_OPTION_RUNS: [&str; 5] = [
     "multi_std",
 ];
 
+/// The names of the runs with integer ambiguities that the engine can run, of
+/// `testdata/reference/commands.txt`, section 38.
+pub const RTK_FIX_RUNS: [&str; 2] = ["gps_ar_cont", "gps_ar_iono"];
+
+/// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
+pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
+
+/// Bound of the six deviations of a fixed line of a run with integer ambiguities (m). The
+/// fixed covariance is the difference of nearly equal numbers: without dynamics the position
+/// variance of an epoch starts at 900 m^2. Twice the largest change that a last bit of the
+/// input made (2.8e-3 m, measured on macOS ARM64, release build), rounded up.
+pub const RTK_FIXED_DEVIATION_BOUND: f64 = 6e-3;
+
 /// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
 /// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last
 /// place 1.71e-4. With the exact C inverse, macOS ARM64, local stable: debug build 1.833e-4

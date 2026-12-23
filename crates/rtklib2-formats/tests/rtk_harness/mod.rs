@@ -17,13 +17,13 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
-    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_OPTION_RUNS, RTK_RUNS, RtkMessage,
-    RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND,
-    STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_BIAS_VARIANCE_BOUND, STAT_CLOCK_BOUND,
-    STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch,
-    TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND,
-    TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file, satellite_lists,
-    satellite_of_c_number, snr_mask_row, testdata,
+    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_FIX_RUNS, RTK_OPTION_RUNS, RTK_RUNS,
+    RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND,
+    STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_BIAS_VARIANCE_BOUND,
+    STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND,
+    STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND,
+    TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file,
+    satellite_lists, satellite_of_c_number, snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
@@ -65,7 +65,7 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// Panics when `run` is not a name of `RTK_RUNS` or `RTK_OPTION_RUNS`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     assert!(
-        RTK_RUNS.contains(&run) || RTK_OPTION_RUNS.contains(&run),
+        RTK_RUNS.contains(&run) || RTK_OPTION_RUNS.contains(&run) || RTK_FIX_RUNS.contains(&run),
         "not a stored RTK run: {run:?}"
     );
     if run == "gps_intp" {

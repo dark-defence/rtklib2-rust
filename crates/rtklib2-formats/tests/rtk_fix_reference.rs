@@ -9,9 +9,75 @@ mod common;
 
 mod rtk_harness;
 
-use common::{conf_entries, read_rtk_run_file};
-use rtk_harness::ambiguity_options;
+use common::{
+    Largest, POSITION_BOUND, RTK_FIX_RUNS, RTK_FIXED_DEVIATION_BOUND,
+    RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND, assert_pos_values, conf_entries,
+    parse_pos_lines, print_largest, read_rtk_run_file,
+};
+use rtk_harness::{ambiguity_options, check_whole_c_text, pair_options, read_rtk_run, run_engine};
 use rtklib2_core::rtk::{AmbiguityMode, AmbiguityOptions, GlonassAmbiguity};
+use rtklib2_core::spp::{Solution, SolutionStatus};
+
+/// Number of solution lines of each run of `RTK_FIX_RUNS`, and how many of them are fixed.
+const LINES: [(usize, usize); 2] = [(115, 111), (115, 111)];
+
+/// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
+/// position and deviations within their bounds, and the whole text where rule RT holds.
+fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
+    let run = read_rtk_run(name);
+    let lines = parse_pos_lines(&read_rtk_run_file(name, ".pos"));
+    let outcome = run_engine(&run, pair_options(&run));
+    let solutions: Vec<&Solution> = outcome
+        .results
+        .iter()
+        .filter_map(|r| r.as_ref().ok())
+        .collect();
+    assert_eq!(lines.len(), lines_wanted, "{name}");
+    assert_eq!(solutions.len(), lines_wanted, "{name}");
+    let (mut fixed, mut largest, mut largest_ratio) = (0, Largest::default(), 0.0_f64);
+    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+        let is_fixed = solution.status == SolutionStatus::Fix;
+        fixed += usize::from(is_fixed);
+        let deviation_bound = if is_fixed {
+            RTK_FIXED_DEVIATION_BOUND
+        } else {
+            RTK_KINEMATIC_DEVIATION_BOUND
+        };
+        assert_pos_values(
+            &format!("{name}: "),
+            index,
+            solution,
+            line,
+            &mut largest,
+            POSITION_BOUND,
+            deviation_bound,
+        );
+        let age = solution.age.expect("an age");
+        assert_eq!(
+            format!("{age:.2}"),
+            format!("{:.2}", line.age),
+            "{name}: {index}"
+        );
+        let ratio = solution.ratio.unwrap_or(0.0);
+        let difference = (ratio - line.ratio).abs();
+        largest_ratio = largest_ratio.max(difference);
+        assert!(
+            difference <= RTK_RATIO_BOUND,
+            "{name}: epoch {index}: ratio {ratio}"
+        );
+    }
+    print_largest(&largest);
+    println!("{name}: largest ratio difference {largest_ratio:.3}");
+    assert_eq!(fixed, fixed_wanted, "{name}: fixed epochs");
+    check_whole_c_text(name, &solutions);
+}
+
+#[test]
+fn fixed_solutions_agree_with_the_stored_lines() {
+    for (name, (lines, fixed)) in RTK_FIX_RUNS.iter().zip(LINES) {
+        check_run(name, lines, fixed);
+    }
+}
 
 /// The options of the integer search of the stored option file of the run `name`.
 fn file_options(name: &str) -> AmbiguityOptions {
