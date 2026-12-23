@@ -96,7 +96,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. Forward float RTK with a fixed base, static or kinematic, one to three frequencies. |
+| Positions | Single point from code, velocity from Doppler. Forward RTK with a fixed base, static or kinematic, one to three frequencies. Integer ambiguity search in each epoch (off by default; BeiDou left float unless switched on). |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
@@ -200,7 +200,7 @@ The [API docs][docs] have more examples, also for RTK.
 | Crate | What it holds |
 | --- | --- |
 | `rtklib2` | One public entry to the three libraries below. Most users add only this. |
-| `rtklib2-core` | Time, coordinates, broadcast orbits, single point and float RTK. No file or network access. |
+| `rtklib2-core` | Time, coordinates, broadcast orbits, single point and RTK. No file or network access. |
 | `rtklib2-formats` | RINEX, UBX, RTCM 3, conversion, protocol text. |
 | `rtklib2-stream` | Serial, files, TCP, UDP, NTRIP, stream server. |
 | `rtklib2-cli` | Program `rtklib2` with `convbin` and `str2str`. |
@@ -264,8 +264,8 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 330, `Partly`
-218, `Planned` 90, `New` 846, `Out` 245.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 333, `Partly`
+219, `Planned` 90, `New` 842, `Out` 245.
 
 - Ported (82, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
