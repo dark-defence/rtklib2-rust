@@ -2,9 +2,35 @@
 
 //! The options of the writer of solution files.
 
+use rtklib2_core::coord::EcefPosition;
+
 /// Decimals of the seconds of a solution line when nothing else is set.
 /// RTKLIB-EX value.
 const DEFAULT_TIME_DECIMALS: usize = 3;
+
+/// The position columns of a `.pos` file (option `out-solformat` of RTKLIB).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PosForm {
+    /// Latitude, longitude and ellipsoidal height, WGS84 (value `llh`).
+    #[default]
+    Geodetic,
+    /// X, y and z in ECEF (value `xyz`).
+    Ecef,
+    /// East, north and up from the base station (value `enu`).
+    Baseline,
+}
+
+/// How latitude and longitude print (option `out-degform` of RTKLIB).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PosAngleForm {
+    /// Degrees with 9 decimals (value `deg`).
+    #[default]
+    Degrees,
+    /// Degrees, minutes and seconds with 5 decimals (value `dms`).
+    DegreesMinutesSeconds,
+}
 
 /// The time system of the times of a `.pos` file (option `out-timesys` of RTKLIB).
 #[non_exhaustive]
@@ -38,6 +64,13 @@ pub enum PosTimeForm {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PosOptions {
+    /// Position columns (option `out-solformat`; its values `nmea` and the height
+    /// above the geoid, `out-height=geodetic`, are not written).
+    pub form: PosForm,
+    /// Degrees with decimals, or degrees, minutes and seconds (option `out-degform`).
+    /// It acts on the latitude and longitude of [`PosForm::Geodetic`] and of the base
+    /// station line.
+    pub angle_form: PosAngleForm,
     /// Time system of the times (option `out-timesys`). The week and the time of week in
     /// the header lines `obs start` and `obs end` stay GPS time.
     pub time_system: PosTimeSystem,
@@ -54,15 +87,26 @@ pub struct PosOptions {
     /// A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line end
     /// can give a file that no reader can read back. The writer does not check this.
     pub separator: String,
+    /// The base station (ECEF, m; options `-r` and `-l` of `rnx2rtkp`): the header line
+    /// `ref pos` and the origin of [`PosForm::Baseline`]. The line is written when a
+    /// base is set, also without a header. Its height is above the ellipsoid.
+    pub base: Option<EcefPosition>,
+    /// Lines after the input files, each written after `% ` (option `out-outopt`: the
+    /// lines that RTKLIB writes there; this writer takes them as given).
+    pub option_lines: Vec<String>,
 }
 
 impl Default for PosOptions {
     fn default() -> PosOptions {
         PosOptions {
+            form: PosForm::default(),
+            angle_form: PosAngleForm::default(),
             time_system: PosTimeSystem::default(),
             time_form: PosTimeForm::default(),
             time_decimals: DEFAULT_TIME_DECIMALS,
             separator: String::new(),
+            base: None,
+            option_lines: Vec::new(),
         }
     }
 }

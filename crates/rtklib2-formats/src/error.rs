@@ -98,6 +98,11 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// The options of the writer of solution files do not fit together.
+    PosOptions {
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// A text is not an observation type that the RINEX observation writer can
     /// write: RINEX 3 needs `C`, `L`, `D` or `S` and a RINEX 3.04 code (`C1C`);
     /// RINEX 2 needs `C`, `P`, `L`, `D` or `S` and a band digit `1` to `9` or a
@@ -148,6 +153,7 @@ impl fmt::Display for Error {
             }
             Error::SignalMask { token } => write!(f, "signal mask token '{token}' is not valid"),
             Error::Rtcm3 { number, reason } => write!(f, "RTCM 3 message {number}: {reason}"),
+            Error::PosOptions { reason } => write!(f, "solution file options: {reason}"),
             Error::NavFileKind { reason } => write!(f, "navigation file kind: {reason}"),
             Error::ObservationType { text } => {
                 write!(f, "observation type '{text}' is not valid")

@@ -194,13 +194,15 @@
 //!   sets a quality number above 7 to 0 and keeps the number of satellites in 8 bits.
 //!   rtklib2 keeps `f64` values and both numbers as the file has them.
 
+mod columns;
 mod options;
 mod read;
 
-pub use options::{PosOptions, PosTimeForm, PosTimeSystem};
+pub use options::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
 pub use read::{PosDeviations, PosPosition, PosReader, PosRecord, PosVelocity};
 
 use crate::Error;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use std::io::Write;
@@ -260,12 +262,18 @@ const OBS_START_LABEL: &str = "obs start :";
 /// RTKLIB-EX value.
 const OBS_END_LABEL: &str = "obs end   :";
 
-/// The first legend line: the text `% (`, then `lat/lon/height=WGS84/ellipsoidal` (the
-/// datum and the height), then the legends of the quality flag and of the number of
-/// satellites.
+/// The first legend line after `% (` and the word of the position form: the legends of
+/// the quality flag and of the number of satellites.
 ///
 /// RTKLIB-EX value.
-const LEGEND_FIRST: &str = "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)";
+const LEGEND_FLAGS: &str = ",Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)";
+
+/// The label of the base station line.
+/// RTKLIB-EX value.
+const BASE_LABEL: &str = "ref pos   :";
+
+/// Why a baseline form has no base station to start from.
+const REASON_NO_BASE: &str = "the baseline form needs a base station position";
 
 /// Width of the week of a solution line.
 /// RTKLIB-EX value.
@@ -283,53 +291,6 @@ const CALENDAR_LABEL_WIDTH: usize = 16;
 
 /// Seconds of a week.
 const SECS_PER_WEEK: f64 = 86400.0 * 7.0;
-
-/// Width and decimals of latitude and longitude.
-/// RTKLIB-EX value.
-const ANGLE_WIDTH: usize = 14;
-const ANGLE_DECIMALS: usize = 9;
-
-/// Width and decimals of the height.
-/// RTKLIB-EX value.
-const HEIGHT_WIDTH: usize = 10;
-const HEIGHT_DECIMALS: usize = 4;
-
-/// Width of Q and of the number of satellites.
-/// RTKLIB-EX value.
-const COUNT_WIDTH: usize = 3;
-
-/// Width and decimals of a standard deviation.
-/// RTKLIB-EX value.
-const DEVIATION_WIDTH: usize = 8;
-const DEVIATION_DECIMALS: usize = 4;
-
-/// Width and decimals of the age.
-/// RTKLIB-EX value.
-const AGE_WIDTH: usize = 6;
-const AGE_DECIMALS: usize = 2;
-
-/// Width and decimals of the ratio.
-/// RTKLIB-EX value.
-const RATIO_WIDTH: usize = 6;
-const RATIO_DECIMALS: usize = 1;
-
-/// The names of the columns after the time, with the width of each column.
-/// RTKLIB-EX value.
-const LEGEND_COLUMNS: [(&str, usize); 13] = [
-    ("latitude(deg)", ANGLE_WIDTH),
-    ("longitude(deg)", ANGLE_WIDTH),
-    ("height(m)", HEIGHT_WIDTH),
-    ("Q", COUNT_WIDTH),
-    ("ns", COUNT_WIDTH),
-    ("sdn(m)", DEVIATION_WIDTH),
-    ("sde(m)", DEVIATION_WIDTH),
-    ("sdu(m)", DEVIATION_WIDTH),
-    ("sdne(m)", DEVIATION_WIDTH),
-    ("sdeu(m)", DEVIATION_WIDTH),
-    ("sdun(m)", DEVIATION_WIDTH),
-    ("age(s)", AGE_WIDTH),
-    ("ratio", RATIO_WIDTH),
-];
 
 /// The values of the header of a `.pos` file.
 ///
@@ -373,19 +334,31 @@ impl<W: Write> PosWriter<W> {
     /// Writes the lines before the solutions to `out` and returns the writer.
     ///
     /// With a header: the program, input and observation time lines, the legend and the
-    /// column line. With `None` (option `out-outhead=off`) only the column line, which
-    /// readers of the file need. The header lines end with LF, the legend and the column
-    /// line with CR LF. The lines `obs start` and `obs end`: known difference KD-PS1,
-    /// module doc.
+    /// column line. With `None` (option `out-outhead=off`) no header lines; the column
+    /// line stays, readers of the file need it. The option lines and the base station
+    /// line are written in both cases, when the options have them. The header lines end
+    /// with LF; the option lines, the legend and the column line with CR LF. The lines
+    /// `obs start` and `obs end`: known difference KD-PS1, module doc.
     ///
     /// # Errors
     ///
-    /// [`Error::Io`] when `out` cannot be written.
+    /// [`Error::PosOptions`] when the form is [`PosForm::Baseline`] and
+    /// [`PosOptions::base`] is missing, all zero or not finite (known difference
+    /// KD-PS15); nothing is written. [`Error::Io`] when `out` cannot be written.
     pub fn with_options(
         out: W,
         header: Option<&PosHeader>,
         options: &PosOptions,
     ) -> Result<PosWriter<W>, Error> {
+        let usable = |base: EcefPosition| {
+            let values = base.into_array();
+            values.iter().all(|v| v.is_finite()) && values != [0.0; 3]
+        };
+        if options.form == PosForm::Baseline && !options.base.is_some_and(usable) {
+            return Err(Error::PosOptions {
+                reason: REASON_NO_BASE,
+            });
+        }
         let mut writer = PosWriter {
             out,
             options: options.clone(),
@@ -393,6 +366,14 @@ impl<W: Write> PosWriter<W> {
         let mut text = String::new();
         if let Some(header) = header {
             text.push_str(&header_text(header, writer.options.time_system));
+        }
+        for line in &options.option_lines {
+            text.push_str(&format!("{COMMENT} {line}{SOLUTION_LINE_END}"));
+        }
+        if let Some(base) = &options.base {
+            text.push_str(&base_line(base, options));
+        }
+        if header.is_some() || !options.option_lines.is_empty() {
             text.push_str(&format!("{COMMENT}{HEADER_LINE_END}"));
         }
         if !text.is_empty() {
@@ -511,11 +492,23 @@ fn time_text(time: Time, options: &PosOptions) -> String {
     }
 }
 
+/// The base station line (LF line end).
+fn base_line(base: &EcefPosition, options: &PosOptions) -> String {
+    let fields = columns::base_fields(base, options);
+    format!(
+        "{COMMENT} {BASE_LABEL} {}{HEADER_LINE_END}",
+        fields.join(separator_of(&options.separator))
+    )
+}
+
 /// The legend line, when `legend` is set, and the column line (CR LF line ends).
 fn legend_text(legend: bool, options: &PosOptions) -> String {
     let mut text = String::new();
     if legend {
-        text.push_str(&format!("{LEGEND_FIRST}{SOLUTION_LINE_END}"));
+        let word = columns::legend_word(options.form);
+        text.push_str(&format!(
+            "{COMMENT} ({word}{LEGEND_FLAGS}{SOLUTION_LINE_END}"
+        ));
     }
     let label = match options.time_system {
         PosTimeSystem::Gps => "GPST",
@@ -529,48 +522,15 @@ fn legend_text(legend: bool, options: &PosOptions) -> String {
         + 1;
     let separator = separator_of(&options.separator);
     text.push_str(&format!("{COMMENT}  {label:<width$}{separator}"));
-    let names: Vec<String> = LEGEND_COLUMNS
-        .iter()
-        .map(|(name, width)| format!("{name:>width$}"))
-        .collect();
-    text.push_str(&names.join(separator));
+    text.push_str(&columns::names(options).join(separator));
     text.push_str(SOLUTION_LINE_END);
     text
 }
 
-/// A number with a width and decimals, as the `printf` conversion `%<width>.<decimals>f`.
-fn number(value: f64, width: usize, decimals: usize) -> String {
-    format!("{value:width$.decimals$}")
-}
-
 /// One solution line: the time, then the other fields.
 fn solution_text(solution: &Solution, options: &PosOptions) -> String {
-    let position = rtklib2_core::coord::ecef_to_geodetic(&solution.position);
-    let deviations = solution.enu_deviations();
-    let fields = [
-        time_text(solution.time, options),
-        number(
-            position.latitude_rad().to_degrees(),
-            ANGLE_WIDTH,
-            ANGLE_DECIMALS,
-        ),
-        number(
-            position.longitude_rad().to_degrees(),
-            ANGLE_WIDTH,
-            ANGLE_DECIMALS,
-        ),
-        number(position.height_m(), HEIGHT_WIDTH, HEIGHT_DECIMALS),
-        format!("{:COUNT_WIDTH$}", solution.status.q()),
-        format!("{:COUNT_WIDTH$}", solution.satellites),
-        number(deviations.north, DEVIATION_WIDTH, DEVIATION_DECIMALS),
-        number(deviations.east, DEVIATION_WIDTH, DEVIATION_DECIMALS),
-        number(deviations.up, DEVIATION_WIDTH, DEVIATION_DECIMALS),
-        number(deviations.north_east, DEVIATION_WIDTH, DEVIATION_DECIMALS),
-        number(deviations.east_up, DEVIATION_WIDTH, DEVIATION_DECIMALS),
-        number(deviations.up_north, DEVIATION_WIDTH, DEVIATION_DECIMALS),
-        number(solution.age.unwrap_or(0.0), AGE_WIDTH, AGE_DECIMALS),
-        number(solution.ratio.unwrap_or(0.0), RATIO_WIDTH, RATIO_DECIMALS),
-    ];
+    let mut fields = vec![time_text(solution.time, options)];
+    fields.extend(columns::values(solution, options));
     let mut text = fields.join(separator_of(&options.separator));
     text.push_str(SOLUTION_LINE_END);
     text
@@ -580,7 +540,7 @@ fn solution_text(solution: &Solution, options: &PosOptions) -> String {
 mod tests {
     use super::*;
     use rtklib2_core::consts::RE_WGS84;
-    use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
+    use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
     use rtklib2_core::spp::SolutionStatus;
 
     fn header() -> PosHeader {
@@ -887,6 +847,29 @@ mod tests {
             let line = lines_with(&options, time);
             let start = format!("1316{used}518400.000{used}");
             assert!(last_line(&line).starts_with(&start), "{line:?}");
+        }
+    }
+
+    /// Source: the module documentation, known difference KD-PS15; not a stored result.
+    /// A baseline with no usable base station gives an error and writes nothing.
+    #[test]
+    fn a_baseline_with_no_base_station_writes_nothing() {
+        let bad = [
+            None,
+            Some([0.0; 3]),
+            Some([f64::NAN, 1.0, 1.0]),
+            Some([1.0, f64::INFINITY, 1.0]),
+        ];
+        for base in bad {
+            let options = PosOptions {
+                form: PosForm::Baseline,
+                base: base.map(EcefPosition::from_raw),
+                ..PosOptions::default()
+            };
+            let mut out = Vec::new();
+            let result = PosWriter::with_options(&mut out, Some(&header()), &options);
+            assert!(matches!(result, Err(Error::PosOptions { .. })), "{base:?}");
+            assert!(out.is_empty(), "{base:?}");
         }
     }
 
