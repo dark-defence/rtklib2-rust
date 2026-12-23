@@ -1403,9 +1403,8 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
 /// The options of the integer search of a stored option file. A key that the file does not
 /// have keeps the default. `pos2-armode` is `off`, `continuous` or `instantaneous`,
 /// `pos2-gloarmode` `off` or `on`; any other text panics with it. The other keys are
-/// `pos2-bdsarmode`, `-arfilter`,
-/// `-arthres`, `-arthresmin`, `-arthresmax`, `-arelmask` (degrees), `-minfixsats`,
-/// `-mindropsats`, `-arminfix`.
+/// `pos2-bdsarmode`, `-arfilter`, `-arthres`, `-arthresmin`, `-arthresmax`, `-arelmask`
+/// (degrees), `-minfixsats`, `-mindropsats`, `-arminfix`.
 pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     let text = |key: &str| {
         conf.iter()
