@@ -115,7 +115,8 @@ A `Fix` solution has the position of the fixed integers. `Solution::ratio` is th
 the second best integer candidate over the best one; it is also there in a float epoch whose
 ratio was below the threshold. `Rtk::ambiguity_attempts` gives each search of the last
 call: its satellite pairs, ratio, threshold and outcome. `Rtk::events` says why a search
-did not run or did not pass.
+did not run or did not pass; with the ionosphere-free combination there is no such
+event.
 
 An epoch stays float, for example:
 

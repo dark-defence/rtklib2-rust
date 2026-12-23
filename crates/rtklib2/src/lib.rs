@@ -118,7 +118,7 @@
 //! of the math library cause this. NavIC follows the rules of the C program, but no
 //! stored data set checks it. The module [`rtk`] names the known differences of the
 //! RTK engine from C. The RTK engine does not hold fixed integers and has no backward or
-//! combined run, no moving base and no antenna models. Stored runs with the integer
+//! combined run, no moving base and no antenna models. Eight stored runs with the integer
 //! search are compared too: on macOS ARM64 in release all their 831 solution lines must
 //! equal the C text, and on every target each search has the satellite pairs, integers and
 //! verdict of the C trace. Results can differ in the last bits between targets and, on
