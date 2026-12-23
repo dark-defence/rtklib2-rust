@@ -563,3 +563,6 @@ fn geodetic([latitude, longitude, height]: [f64; 3]) -> Result<Geodetic, &'stati
         height,
     ]))
 }
+
+#[cfg(test)]
+mod tests;
