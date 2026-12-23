@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (8); Solution and text formats (8); RINEX
+Navigation data (18); Positioning (3); RTK (8); Solution and text formats (11); RINEX
 (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (58); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -718,6 +718,51 @@ Each row below is complete on its own, with the C place at the reference commit.
   `-nan`). The column keeps its width. The same choice as in the rows KD-O8 and KD-NW3.
   The C text is read from the sources and the rules of the C library, not from a run.
   This page does not claim that a solution of a program holds a NaN.
+
+### KD-PS10
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `readsolopt`, lines 765-776.
+- C place: `src/solution.c`: function `decode_solopt`, lines 727-731.
+- C does: C takes the form of the lines from the first 100 lines of a file. It takes the
+  time label from the last header line among them that holds `GPST`, `UTC` or `JST`,
+  also when that line names an input file.
+- rtklib2 does: Takes form, separator and time label from each column line, wherever it
+  stands. The base station line and the legend belong to the next column line.
+- Effect: A file with a long header and two joined files read right. The difference
+  needs a header that `rnx2rtkp` writes only with many input files or after a join. Read
+  from the C source; the C reader was not run.
+
+### KD-PS11
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `inputsol`, lines 801-821.
+- C place: `src/solution.c`: function `tonum`, lines 124-128.
+- C does: C drops a line that does not decode, with no message. It reads the leading
+  number of a field such as `12ab`, moves all later fields for an empty field between
+  two separators, and drops a last line with no line end.
+- rtklib2 does: Gives one error for each such line, also one for data lines that have no
+  column line.
+- Effect: Nothing is lost in silence. A caller can skip the errors. Read from the C
+  source; the C reader was not run.
+
+### KD-PS12
+
+- Kind: wider counter.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `covtosol`, lines 160-168; function
+  `covtosol_vel`, lines 180-188.
+- C place: `src/solution.c`: function `decode_solxyz`, lines 449, 461-462 and 483.
+- C place: `src/solution.c`: function `decode_solllh`, lines 511-512, 525-526 and 549;
+  function `decode_solenu`, lines 566-567, 579-580 and 601.
+- C does: C keeps the covariances, the age and the ratio in single precision, sets a
+  quality number above 7 to 0 and keeps the number of satellites in 8 bits.
+- rtklib2 does: Keeps `f64` values, and the quality number and the number of satellites
+  as the file has them.
+- Effect: Values can differ from C in their last bits, and large numbers are not cut.
+  Read from the C source; the C reader was not run.
 
 ## RINEX
 
