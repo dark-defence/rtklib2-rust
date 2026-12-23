@@ -64,6 +64,7 @@ extern crate alloc;
 /// build for 100 Hz observations).
 pub(crate) const DTTOL: f64 = 0.025;
 
+mod angle;
 mod error;
 
 pub mod pos;
