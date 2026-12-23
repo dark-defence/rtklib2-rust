@@ -20,7 +20,7 @@ use rtklib2_stream::session::SessionStats;
 
 use super::dashboard::{LineData, Mark, PlotSpec, line_data, time_plot, x_seconds};
 use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
-use super::{place_text, system_name, value_label, yes_no};
+use super::{STALE_COLOR, place_text, system_name, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
 use crate::compare::Difference;
 use crate::history::History;
@@ -411,6 +411,14 @@ fn hover_text() -> String {
     )
 }
 
+/// A value of the grid. It wraps: a value on one line would make the view wider than the
+/// window.
+fn wrapped_value(ui: &mut egui::Ui, value: &str, grey: bool) {
+    let text = egui::RichText::new(value);
+    let text = if grey { text.color(STALE_COLOR) } else { text };
+    ui.add(egui::Label::new(text).wrap());
+}
+
 /// What the difference plot shows: the lines and the marks of the weight.
 struct DifferencePlot {
     horizontal: LineData,
@@ -456,62 +464,67 @@ pub(crate) fn show(
 ) -> Option<SwitchChange> {
     let view = spp_view(spp, switch, connected, now);
     let mut change = None;
-    ui.horizontal_wrapped(|ui| {
-        let mut on = switch.is_on();
-        let response = ui
-            .checkbox(&mut on, SWITCH_LABEL)
-            .on_hover_text(hover_text());
-        if response.changed() {
-            change = Some(SwitchChange::Run(on));
-        }
-        let mut weighted = switch.is_weighted();
-        let response = ui
-            .checkbox(&mut weighted, WEIGHT_LABEL)
-            .on_hover_text(weight_hover_text());
-        if response.changed() {
-            change = Some(SwitchChange::Weight(weighted));
-        }
-    });
-    ui.label(&view.options);
-    if view.ephemerides.is_some() {
-        ui.horizontal_wrapped(|ui| {
-            for text in [&view.ephemerides, &view.klobuchar].into_iter().flatten() {
-                ui.label(text);
-            }
-        });
-    }
-    ui.label(&view.state);
-    if !view.rows.is_empty() {
-        egui::Grid::new(GRID_ID)
-            .num_columns(2)
-            .striped(true)
-            .show(ui, |ui| {
-                for (name, value) in &view.rows {
-                    ui.label(*name);
-                    value_label(ui, value.clone(), view.grey);
-                    ui.end_row();
+    // A low window scrolls the view: the plot lies below the rows.
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let mut on = switch.is_on();
+                let response = ui
+                    .checkbox(&mut on, SWITCH_LABEL)
+                    .on_hover_text(hover_text());
+                if response.changed() {
+                    change = Some(SwitchChange::Run(on));
+                }
+                let mut weighted = switch.is_weighted();
+                let response = ui
+                    .checkbox(&mut weighted, WEIGHT_LABEL)
+                    .on_hover_text(weight_hover_text());
+                if response.changed() {
+                    change = Some(SwitchChange::Weight(weighted));
                 }
             });
-    }
-    if view.plot {
-        let plot = difference_plot(history, view_time);
-        time_plot(
-            ui,
-            &PlotSpec {
-                id: PLOT_ID,
-                title: PLOT_TITLE,
-                decimals: PVT_METRE_DECIMALS,
-                unit: UNIT,
-                empty_text: PLOT_EMPTY_TEXT,
-                marks: &plot.marks,
-            },
-            &[
-                (HORIZONTAL_NAME, &plot.horizontal, HORIZONTAL_COLOR),
-                (UP_NAME, &plot.up, UP_COLOR),
-            ],
-            now,
-        );
-    }
+            ui.label(&view.options);
+            if view.ephemerides.is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    for text in [&view.ephemerides, &view.klobuchar].into_iter().flatten() {
+                        ui.label(text);
+                    }
+                });
+            }
+            ui.label(&view.state);
+            if !view.rows.is_empty() {
+                egui::Grid::new(GRID_ID)
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (name, value) in &view.rows {
+                            ui.label(*name);
+                            wrapped_value(ui, value, view.grey);
+                            ui.end_row();
+                        }
+                    });
+            }
+            if view.plot {
+                let plot = difference_plot(history, view_time);
+                time_plot(
+                    ui,
+                    &PlotSpec {
+                        id: PLOT_ID,
+                        title: PLOT_TITLE,
+                        decimals: PVT_METRE_DECIMALS,
+                        unit: UNIT,
+                        empty_text: PLOT_EMPTY_TEXT,
+                        marks: &plot.marks,
+                    },
+                    &[
+                        (HORIZONTAL_NAME, &plot.horizontal, HORIZONTAL_COLOR),
+                        (UP_NAME, &plot.up, UP_COLOR),
+                    ],
+                    now,
+                );
+            }
+        });
     change
 }
 

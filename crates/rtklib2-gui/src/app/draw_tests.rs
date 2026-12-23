@@ -1209,6 +1209,167 @@ fn the_rtklib2_view_shows_the_weight_inside_a_small_window() {
     }
 }
 
+/// The clip rectangles and shapes of one frame of `app` in a window of `size`.
+fn clipped_of(
+    app: &mut App,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    output.shapes
+}
+
+/// The texts of a frame with their rectangle and their clip rectangle.
+fn placed_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect, egui::Rect)> {
+    shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some((
+                text.galley.text().to_owned(),
+                text.visual_bounding_rect(),
+                clipped.clip_rect,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The text that `wanted` picks lies whole in its clip rectangle and in the window.
+fn assert_in_view(
+    texts: &[(String, egui::Rect, egui::Rect)],
+    size: egui::Vec2,
+    wanted: impl Fn(&str) -> bool,
+    name: &str,
+) {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let (_, rect, clip) = texts
+        .iter()
+        .find(|(text, ..)| wanted(text))
+        .unwrap_or_else(|| panic!("{name} is not drawn"));
+    assert!(clip.contains_rect(*rect), "{name}: {rect:?} {clip:?}");
+    assert!(window.contains_rect(*rect), "{name}: {rect:?}");
+}
+
+/// The view "rtklib2" with a solution, a pair, 600 s of differences and three marks of
+/// the weight, the newest 100 s old.
+fn long_difference_view() -> App {
+    let mut app = spp_app(true, true);
+    let now = Instant::now();
+    let ago = |s| {
+        now.checked_sub(Duration::from_secs(s))
+            .expect("the clock is older than 600 s")
+    };
+    let difference = crate::compare::Difference {
+        east: 1.0,
+        north: 1.0,
+        up: 1.0,
+    };
+    for age in (1..600).rev() {
+        app.model.history.push_difference(ago(age), difference);
+    }
+    for (age, on) in [(300, false), (280, false), (100, true)] {
+        app.model.history.mark_weight(ago(age), on);
+    }
+    app.model.apply(spp_fix(now));
+    app.model.apply(spp_solution(now, five_system_store()));
+    app
+}
+
+/// The plot of the view "rtklib2" lies whole in view: title, legend, label and line of the
+/// newest mark, and the name of the time axis.
+fn assert_plot_in_view(app: &mut App, shapes: &[egui::epaint::ClippedShape], size: egui::Vec2) {
+    let texts = placed_texts(shapes);
+    let title = |text: &str| text.starts_with("rtklib2 minus receiver: H");
+    assert_in_view(&texts, size, title, "title");
+    for name in ["H", "U", "weight on", "s before now"] {
+        assert_in_view(&texts, size, |text| text == name, name);
+    }
+    let color = app.ctx.global_style().visuals.text_color();
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let mut lines = Vec::new();
+    for clipped in shapes {
+        let mut painted = Vec::new();
+        paths(&clipped.shape, &mut painted);
+        lines.extend(
+            painted
+                .into_iter()
+                .filter(|(p, _, c)| *c == color && p.len() == 2 && p[0].x == p[1].x)
+                .map(|(p, ..)| (p, clipped.clip_rect)),
+        );
+    }
+    let (points, clip) = lines
+        .iter()
+        .max_by(|a, b| a.0[0].x.total_cmp(&b.0[0].x))
+        .expect("the line of a mark");
+    for point in points {
+        assert!(window.contains(*point), "newest mark: {point:?}");
+        assert!(clip.contains(*point), "newest mark: {point:?} {clip:?}");
+    }
+}
+
+// A low window: each text ends left of the right edge, and the wheel brings the whole
+// plot into view.
+#[test]
+fn a_low_window_keeps_the_difference_view_inside_and_scrolls_to_the_plot() {
+    let size = egui::vec2(800.0, 500.0);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let mut app = long_difference_view();
+        app.ctx.set_theme(theme);
+        clipped_of(&mut app, size, Vec::new());
+        let shapes = clipped_of(&mut app, size, Vec::new());
+        for (text, rect, _) in placed_texts(&shapes) {
+            assert!(rect.right() <= size.x, "{theme:?} {text}: {rect:?}");
+        }
+        let pointer = egui::Event::PointerMoved(egui::pos2(500.0, 150.0));
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -4000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        clipped_of(&mut app, size, vec![pointer.clone(), wheel]);
+        // The scroll is smoothed over several frames.
+        for _ in 0..60 {
+            clipped_of(&mut app, size, Vec::new());
+        }
+        clipped_of(&mut app, size, vec![egui::Event::PointerGone]);
+        let shapes = clipped_of(&mut app, size, Vec::new());
+        assert_plot_in_view(&mut app, &shapes, size);
+    }
+}
+
+// A wide window: each value of the rows stays on one line and the plot is in view.
+#[test]
+fn a_wide_window_shows_each_value_of_the_difference_view_on_one_line() {
+    let mut app = long_difference_view();
+    clipped_of(&mut app, SCREEN, Vec::new());
+    let shapes = clipped_of(&mut app, SCREEN, Vec::new());
+    let view =
+        crate::panels::rtklib2::spp_view(&app.model.spp, &app.spp_switch, true, Instant::now());
+    assert!(!view.rows.is_empty());
+    for (name, value) in &view.rows {
+        let lines = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == value => {
+                    Some(text.galley.rows.len())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} is not drawn"));
+        assert_eq!(lines, 1, "{name}: {value}");
+    }
+    assert_plot_in_view(&mut app, &shapes, SCREEN);
+}
+
 // ---- the view Map --------------------------------------------------------------------
 
 /// A window on the view Map with the camera over `lat`, `lon` (deg), `width_m` wide.
