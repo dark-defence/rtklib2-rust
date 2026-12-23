@@ -124,8 +124,8 @@ fn solution() -> impl Strategy<Value = Solution> {
     )
 }
 
-/// The writer and the reader of this crate agree. This says nothing about the values of
-/// the file format itself.
+/// The writer and the reader of this crate agree. This does not show that their values
+/// are those of RTKLIB-EX.
 #[test]
 fn written_solutions_are_read_back_within_half_a_step() {
     let header = |first_epoch| PosHeader {
