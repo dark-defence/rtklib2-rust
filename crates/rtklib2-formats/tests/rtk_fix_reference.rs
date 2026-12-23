@@ -26,7 +26,7 @@ use rtklib2_core::rtk::{
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
 /// Number of solution lines of each run of `RTK_FIX_RUNS`, and how many of them are fixed.
-const LINES: [(usize, usize); 2] = [(115, 111), (115, 111)];
+const LINES: [(usize, usize); 4] = [(115, 111), (115, 111), (120, 118), (120, 105)];
 
 /// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
 /// position and deviations within their bounds, and the whole text where rule RT holds.
@@ -270,18 +270,46 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
     for (name, port, wanted) in pairs {
         assert_eq!(port, wanted, "{what}: {name}");
     }
+    let satellite = |number: u8| satellite_of_c_number(number).expect("a satellite");
+    let (mut excluded, mut restored, mut delayed) = (Vec::new(), Vec::new(), Vec::new());
+    for event in events {
+        match event {
+            RtkEvent::AmbiguityExcluded { satellite } => excluded.push(*satellite),
+            RtkEvent::AmbiguityRestored { satellite } => restored.push(*satellite),
+            RtkEvent::AmbiguityDelayed {
+                satellite,
+                frequency,
+            } => delayed.push((*satellite, *frequency)),
+            _ => {}
+        }
+    }
+    let wanted: Vec<_> = c.excluded.iter().map(|&n| satellite(n)).collect();
+    assert_eq!(excluded, wanted, "{what}: excluded");
+    let wanted: Vec<_> = c.restored.iter().map(|&n| satellite(n)).collect();
+    assert_eq!(restored, wanted, "{what}: restored");
+    let wanted: Vec<_> = c.delayed.iter().map(|&(n, f)| (satellite(n), f)).collect();
+    assert_eq!(delayed, wanted, "{what}: delayed");
 }
+
+/// The counts of each run of `RTK_FIX_RUNS`: searches, searches with too few pairs, delayed,
+/// left out, given back, failed ratio tests.
+const COUNTS: [[usize; 6]; 4] = [
+    [111, 0, 0, 0, 0, 0],
+    [111, 0, 0, 0, 0, 0],
+    [149, 0, 53, 0, 0, 31],
+    [118, 3, 0, 7, 5, 10],
+];
 
 /// Every search, verdict and event of each epoch of the runs against the trace of the C
 /// program.
 #[test]
 fn searches_and_events_agree_with_the_c_trace() {
-    for (name, (_, fixed)) in RTK_FIX_RUNS.iter().zip(LINES) {
+    for (name, wanted) in RTK_FIX_RUNS.iter().zip(COUNTS) {
         let run = read_rtk_run(name);
         let trace = parse_fix_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
         assert_eq!(trace.len(), run.rover.len(), "{name}");
         let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-        let (mut searches, mut skips, mut above) = (0, 0, Above::default());
+        let (mut counts, mut skips, mut above) = ([0_usize; 6], 0, Above::default());
         for (index, (epoch, c)) in run.rover.iter().zip(&trace).enumerate() {
             let what = format!("{name}: epoch {index}");
             let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
@@ -291,7 +319,20 @@ fn searches_and_events_agree_with_the_c_trace() {
                 assert_search(&what, port, c, &mut above);
             }
             assert_events(&what, rtk.events(), c);
-            searches += attempts.len();
+            counts[0] += attempts.len();
+            counts[1] += attempts
+                .iter()
+                .filter(|a| a.outcome == AmbiguityOutcome::TooFewPairs)
+                .count();
+            for event in rtk.events() {
+                match event {
+                    RtkEvent::AmbiguityDelayed { .. } => counts[2] += 1,
+                    RtkEvent::AmbiguityExcluded { .. } => counts[3] += 1,
+                    RtkEvent::AmbiguityRestored { .. } => counts[4] += 1,
+                    RtkEvent::AmbiguityValidationFailed { .. } => counts[5] += 1,
+                    _ => {}
+                }
+            }
             skips += usize::from(c.skipped);
         }
         println!(
@@ -299,7 +340,8 @@ fn searches_and_events_agree_with_the_c_trace() {
              {:.1e}, ratio and norms {:.1e}",
             above.float, above.variance, above.ratio
         );
-        assert_eq!((searches, skips), (fixed, 4), "{name}");
+        assert_eq!(counts, wanted, "{name}");
+        println!("{name}: {skips} epochs without search");
     }
 }
 

@@ -2042,7 +2042,12 @@ pub const RTK_OPTION_RUNS: [&str; 5] = [
 
 /// The names of the runs with integer ambiguities that the engine can run, of
 /// `testdata/reference/commands.txt`, section 38.
-pub const RTK_FIX_RUNS: [&str; 2] = ["gps_ar_cont", "gps_ar_iono"];
+pub const RTK_FIX_RUNS: [&str; 4] = [
+    "gps_ar_cont",
+    "gps_ar_iono",
+    "multi_ar_cont",
+    "multi_ar_part",
+];
 
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
 pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
@@ -2131,6 +2136,12 @@ pub struct FixTraceEpoch {
     pub messages: Vec<String>,
     /// Lines `3 udbias : obs outage counter overflow`.
     pub outages: usize,
+    /// The satellites of the lines `3 AR: exclude sat`.
+    pub excluded: Vec<u8>,
+    /// The satellites of the lines `3 AR: restore sat`.
+    pub restored: Vec<u8>,
+    /// Satellite and frequency index of the lines `3 remove sat`.
+    pub delayed: Vec<(u8, usize)>,
 }
 
 fn parse_verdict(passed: bool, text: &str) -> FixTraceVerdict {
@@ -2179,6 +2190,15 @@ pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
             search.expect("a search").variance = numbers(rest);
         } else if let Some(rest) = list("3 N(1)=") {
             search.expect("a search").best = numbers(rest);
+        } else if let Some(rest) = list("3 AR: exclude sat ") {
+            epoch.excluded.push(number(rest));
+        } else if let Some(rest) = list("3 AR: restore sat ") {
+            epoch.restored.push(number(rest));
+        } else if let Some(rest) = list("3 remove sat ") {
+            // 3 remove sat 18:1 lock=0
+            let (satellite, rest) = rest.split_once(':').expect("a frequency");
+            let (frequency, _) = rest.split_once(' ').expect("a lock");
+            epoch.delayed.push((number(satellite), number(frequency)));
         } else if let Some(rest) = list("3 resamb : validation ok ") {
             search.expect("a search").verdict = Some(parse_verdict(true, rest));
         } else if let Some(rest) = list("2 ") {
@@ -2195,6 +2215,8 @@ pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
                 "3 prevRatios= ",
                 "3 num ambiguities ",
                 "3 N(2)=",
+                "3 low ratio: ",
+                "3 rerun AR ",
             ];
             assert!(
                 known.iter().any(|key| line.starts_with(key)),
