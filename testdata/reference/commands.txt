@@ -10775,3 +10775,87 @@ b54add5e95b6de16512edac6cb27340c66de30992ae0314ea6377517e29cbd5f   27612 post_st
 74b47652aabd0ff0c083106af8fd545ac9005ba800fa960d11b0005f401f7ecf    1107 post_wild.pos
 
 Test: crates/rtklib2-formats/tests/post_reference_data.rs.
+
+43. Option files: reading and writing
+-------------------------------------
+
+The working folder is the repository root. The program is the one of section 14 (SHA-256
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6, 918984 bytes). Date of the
+runs: 2026-12-23 and 2026-12-24. Platform: as section 3.
+
+(a) Input files
+
+  testdata/options/lists.conf (made by hand): satellite lists, a mask and numbers in forms
+      that a person may write.
+  testdata/options/lists_written.conf: the values of lists.conf in the written form. Made with a
+      separate model of the writer in Python, not with the code under test. The program reads it
+      to the same output as lists.conf (run of (b)).
+  testdata/options/rtknavi_example.conf: data/config/rtknavi_example.conf of the C repository
+      at the reference commit, no byte changed. BSD 2-Clause license.
+  testdata/options/opts1.conf: app/consapp/rnx2rtkp/test/opts1.conf of the C repository at the
+      reference commit, no byte changed. BSD 2-Clause license.
+
+(b) The run of options_lists.pos
+
+  r=testdata/rinex
+  reference/bin/rnx2rtkp -k testdata/options/lists.conf -ti 300 -o options_lists.pos \
+    $r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx \
+    $r/STR100AUS_R_20263000000_01D_MN.rnx
+
+Stored as testdata/reference/options_lists.pos: 12 solution lines, one for each 300 s, time in
+UTC, fields separated by ";". Two runs gave equal bytes; exit code 0; stderr holds only the
+progress text. With lists_written.conf in place of lists.conf the bytes are the same.
+
+(c) The program reads the files that the library writes
+
+The test each_stored_file_is_read_back_from_its_written_form of
+crates/rtklib2-formats/tests/option_file_reference.rs writes each stored option file again and
+prints the folder of the written files. This script, stored here as compare_conf.sh, gives the
+program each stored file and the written one, in three runs:
+
+  # compare_conf.sh <rnx2rtkp> <folder of written option files> <empty work folder> <option file>...
+  # Working folder: the repository root. Run it with sh, not zsh.
+  # Each option file and the file of the same name in the folder give the same .pos text.
+  bin=$1; written=$2; work=$3; shift 3; r=testdata/rinex; bad=0; lines=0; pairs=0; none=0
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  one() { # <option file> <name> <arguments>
+    file=$1; name=$2; shift 2; rm -f "$work/out.pos" "$work/$name"
+    "$bin" -k "$file" "$@" -o "$work/out.pos" 2>/dev/null; echo "exit $?" > "$work/$name"
+    [ -f "$work/out.pos" ] && cat "$work/out.pos" >> "$work/$name"
+  }
+  for conf in "$@"; do
+    for run in "-ti 300 $GPS" "-ti 300 $MULTI" "-ti 300 -p 0 $MULTI"; do
+      one "$conf" a $run
+      one "$written/$(basename "$conf")" b $run
+      n=$(grep -c '^ *[0-9]' "$work/a"); pairs=$((pairs+1)); lines=$((lines+n))
+      [ "$n" = 0 ] && none=$((none+1))
+      cmp -s "$work/a" "$work/b" || { bad=$((bad+1)); echo "DIFFERENT $conf $run"; }
+    done
+  done
+  echo "pairs $pairs different $bad solution lines $lines pairs without a line $none"
+
+  sh compare_conf.sh <bin> <written folder> <empty work folder> \
+    testdata/options/*.conf testdata/reference/*.conf
+
+Result for the 105 stored files: "pairs 315 different 0 solution lines 2358 pairs without a
+line 114". In a pair without a solution line the file and the data do not fit; only header and
+exit code are compared there. With the mask level 41 of the written lists.conf changed to 46,
+two of the three pairs of that file differ.
+
+The program uses some keys in none of these runs, so this check says nothing on their meaning:
+pos1-posopt1, pos1-posopt3 to pos1-posopt6, pos2-gainholdamb, pos2-armaxiter, pos2-syncsol,
+out-geoid, out-nmeaintv1, out-nmeaintv2, stats-prnpos, ant1-pos2, ant1-pos3, ant2-maxaveep,
+ant2-initrst, misc-sbasatsel, misc-pppopt and the file- keys but file-rcvantfile and
+file-staposfile. Their names, order, words and text forms are checked by the two files that
+RTKLIB programs wrote (testdata/options/f9p_ppk.conf, rtknavi_example.conf).
+
+(d) Size and SHA-256
+
+05946f96be998ea2a0feeee75e5ab991010bf4f6ddb238448c521215538b2e73     424 testdata/options/lists.conf
+21624500e5062129dc4e99d70d48fc26b137b11203aef6b9f2325387a48ab08e    5216 testdata/options/lists_written.conf
+57ddd493ed2bb95b2c2b4894323935cbad7f30dad5b651e5f11de206b450e7cf    5119 testdata/options/rtknavi_example.conf
+eb73ac7160033c6974d545566d1b08afe8def8db463c016250d3395615cd517c    3744 testdata/options/opts1.conf
+795bd658918778dd9cd9965944a93f622c7338fd2964107d70021ff0244e3cb5    2658 testdata/reference/options_lists.pos
+
+Test: crates/rtklib2-formats/tests/option_file_reference.rs.
