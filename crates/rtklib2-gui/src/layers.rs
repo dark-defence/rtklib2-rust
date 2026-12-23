@@ -7,7 +7,7 @@ use eframe::egui;
 
 use crate::compare::horizontal_95;
 use crate::panels::distance_text;
-use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackStore};
+use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
 /// The heading of the list.
 const HEADING: &str = "Layers";
@@ -109,8 +109,8 @@ pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
     };
     let points = if track.len() == 1 { "point" } else { "points" };
     let mut lines = vec![format!("{} {points}", track.len())];
-    let first = track.points().find_map(|point| point.time);
-    let last = track.points().rev().find_map(|point| point.time);
+    let first = track.points().find_map(TrackPoint::time);
+    let last = track.points().rev().find_map(TrackPoint::time);
     if let (Some(first), Some(last)) = (first, last) {
         lines.push(format!("{} to {} GPST", first.format(0), last.format(0)));
     }
@@ -138,6 +138,7 @@ pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
 #[derive(Clone, Copy, Debug)]
 struct Spread {
     value: Option<f64>,
+    id: u64,
     revision: u64,
     at: Instant,
 }
@@ -157,17 +158,17 @@ impl LayerList {
         let slot = &mut self.spreads[track.origin() as usize];
         let due = slot.is_none_or(|old| {
             let steps = track.len().div_ceil(SPREAD_STEP_POINTS) as u32;
-            old.revision != track.revision()
-                && (!connected
-                    || old.value.is_none()
-                    // A smaller revision is a new track.
-                    || track.revision() < old.revision
-                    || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
+            old.id != track.id()
+                || old.revision != track.revision()
+                    && (!connected
+                        || old.value.is_none()
+                        || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
         });
         if due {
-            let points: Vec<[f64; 3]> = track.points().map(|point| point.ecef).collect();
+            let points: Vec<[f64; 3]> = track.points().map(TrackPoint::ecef).collect();
             *slot = Some(Spread {
                 value: horizontal_95(&points),
+                id: track.id(),
                 revision: track.revision(),
                 at: now,
             });
@@ -238,16 +239,11 @@ fn row(ui: &mut egui::Ui, origin: TrackOrigin, texts: &RowTexts) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::track::TrackPoint;
     use rtklib2_core::consts::RE_WGS84;
     use rtklib2_core::time::Time;
 
     fn push(store: &mut TrackStore, y: f64, kind: SolutionKind, time: Option<Time>) {
-        let point = TrackPoint {
-            time,
-            ecef: [RE_WGS84, y, 0.0],
-            kind,
-        };
+        let point = TrackPoint::new(time, [RE_WGS84, y, 0.0], kind);
         store.push(TrackOrigin::Receiver, point);
     }
 
@@ -349,6 +345,25 @@ mod tests {
             push(&mut new, y, SolutionKind::Single, None);
         }
         assert_eq!(spread_at(&mut list, &new, true, base, 2), Some(2.0));
+    }
+
+    // A new store has a new track of the same origin, with more points than the old one.
+    #[test]
+    fn the_spread_of_a_new_track_of_the_same_origin_comes_at_once() {
+        let base = Instant::now();
+        let mut list = LayerList::default();
+        let track_of = |count: u8, metres: f64| {
+            let mut store = TrackStore::default();
+            for i in 0..count {
+                let y = if i % 2 == 0 { metres } else { -metres };
+                push(&mut store, y, SolutionKind::Single, None);
+            }
+            store
+        };
+        let old = track_of(4, 1.0);
+        assert_eq!(spread_at(&mut list, &old, true, base, 0), Some(1.0));
+        let new = track_of(10, 3.0);
+        assert_eq!(spread_at(&mut list, &new, true, base, 100), Some(3.0));
     }
 
     // 100,001 points are two steps of 100,000, so the next value comes after 2 s.

@@ -3,6 +3,7 @@
 //! log or file name.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::{CalendarFields, Time};
@@ -54,15 +55,33 @@ impl SolutionKind {
     ];
 }
 
+/// The number that the next track gets. It counts for the whole program, so that no two
+/// tracks of one run ever have the same number.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
 /// One position of a track.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TrackPoint {
+    time: Option<Time>,
+    ecef: [f64; 3],
+    kind: SolutionKind,
+}
+
+impl TrackPoint {
+    /// The point at `ecef` (m) with its time and the kind of its solution.
+    pub(crate) fn new(time: Option<Time>, ecef: [f64; 3], kind: SolutionKind) -> TrackPoint {
+        TrackPoint { time, ecef, kind }
+    }
+
     /// Time in GPST; `None` when the source gave no valid date.
-    pub(crate) time: Option<Time>,
+    pub(crate) fn time(&self) -> Option<Time> {
+        self.time
+    }
+
     /// Position in ECEF (m).
-    pub(crate) ecef: [f64; 3],
-    /// Kind of the solution.
-    pub(crate) kind: SolutionKind,
+    pub(crate) fn ecef(&self) -> [f64; 3] {
+        self.ecef
+    }
 }
 
 /// The kind of a NAV-PVT solution.
@@ -105,11 +124,7 @@ fn receiver_time(pvt: &NavPvt) -> Option<Time> {
 /// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
 /// same epoch as `pvt`.
 pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
-    TrackPoint {
-        time: receiver_time(pvt),
-        ecef: position.ecef(),
-        kind: receiver_kind(pvt),
-    }
+    TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt))
 }
 
 /// The points of the solutions of an update, up to the first stop of the calculation.
@@ -122,10 +137,10 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
             SessionEvent::Epoch {
                 result: Ok(solution),
                 ..
-            } => Some(TrackPoint {
-                time: Some(solution.time),
-                ecef: solution.position.into_array(),
-                kind: match solution.status {
+            } => Some(TrackPoint::new(
+                Some(solution.time),
+                solution.position.into_array(),
+                match solution.status {
                     SolutionStatus::Fix => SolutionKind::Fix,
                     SolutionStatus::Float => SolutionKind::Float,
                     SolutionStatus::Single => SolutionKind::Single,
@@ -135,15 +150,16 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
                     // `SolutionStatus` is `#[non_exhaustive]`.
                     _ => SolutionKind::Other,
                 },
-            }),
+            )),
             _ => None,
         })
 }
 
 /// The points of one origin, oldest first.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Track {
     origin: TrackOrigin,
+    id: u64,
     blocks: VecDeque<Vec<TrackPoint>>,
     len: usize,
     /// Points of each kind, in the order of [`SolutionKind::ALL`].
@@ -156,6 +172,7 @@ impl Track {
     fn new(origin: TrackOrigin) -> Track {
         Track {
             origin,
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             blocks: VecDeque::new(),
             len: 0,
             kinds: [0; SolutionKind::ALL.len()],
@@ -194,6 +211,12 @@ impl Track {
         self.origin
     }
 
+    /// The number of this track. It stays while points are added and old points leave;
+    /// a new track gets another one. It is for the program only.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
     /// The number of points that the track holds.
     pub(crate) fn len(&self) -> usize {
         self.len
@@ -210,6 +233,7 @@ impl Track {
     }
 
     /// Grows by 1 with each point, so that a reader knows that the track changed.
+    /// Compare it only between two looks at a track with the same [`Self::id`].
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -221,7 +245,7 @@ impl Track {
 }
 
 /// The tracks of one connection.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TrackStore {
     /// In the order of [`TrackOrigin`]; no track is empty.
     tracks: Vec<Track>,
@@ -262,11 +286,7 @@ pub(crate) mod tests {
 
     /// A made-up point without a time.
     pub(crate) fn point(x: f64, kind: SolutionKind) -> TrackPoint {
-        TrackPoint {
-            time: None,
-            ecef: [x, 0.0, 0.0],
-            kind,
-        }
+        TrackPoint::new(None, [x, 0.0, 0.0], kind)
     }
 
     // 1,000,001 points: the 256 oldest leave, so 999,745 stay and point 256 (from 0) is
@@ -274,7 +294,9 @@ pub(crate) mod tests {
     #[test]
     fn a_full_track_drops_its_oldest_block() {
         let mut store = TrackStore::default();
-        for i in 0..1_000_001u32 {
+        store.push(TrackOrigin::Receiver, point(0.0, SolutionKind::Fix));
+        let first_id = store.tracks()[0].id();
+        for i in 1..1_000_001u32 {
             let kind = if i < 300 {
                 SolutionKind::Fix
             } else {
@@ -283,6 +305,7 @@ pub(crate) mod tests {
             store.push(TrackOrigin::Receiver, point(f64::from(i), kind));
         }
         let track = &store.tracks()[0];
+        assert_eq!(track.id(), first_id);
         assert_eq!(track.len(), 999_745);
         assert_eq!(track.dropped(), 256);
         assert_eq!(track.revision(), 1_000_001);

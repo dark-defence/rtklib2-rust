@@ -765,6 +765,7 @@ mod guide_images;
 mod tests {
     use super::*;
     use crate::session::StreamStats;
+    use crate::track::{SolutionKind, Track, TrackPoint};
     use rtklib2_core::consts::RE_WGS84;
     use rtklib2_formats::ubx::ack::AckNak;
     use rtklib2_formats::ubx::cfg::ValGetResult;
@@ -1032,6 +1033,33 @@ mod tests {
             track_lengths(&model),
             [(TrackOrigin::Receiver, 1), (TrackOrigin::Rtklib2, 3)]
         );
+    }
+
+    // No two tracks of one run of the program have the same number: not those of two
+    // connections, of a new run of rtklib2 or of two programs' stores.
+    #[test]
+    fn every_new_track_has_its_own_number() {
+        let mut model = Model::new();
+        let mut seen = Vec::new();
+        for round in 0..3 {
+            match round {
+                0 => (),
+                1 => {
+                    model.start_spp(SppRun::test(2));
+                    model.tracks.clear(TrackOrigin::Receiver);
+                }
+                _ => model.begin_connect("/dev/x", TagIssuer::default(), &[]),
+            }
+            for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+                let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
+                model.tracks.push(origin, point);
+            }
+            seen.extend(model.tracks.tracks().iter().map(Track::id));
+        }
+        let count = seen.len();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!((count, seen.len()), (6, 6));
     }
 
     // The life of the tracks: a new run starts a new track of rtklib2; a switch off, a
