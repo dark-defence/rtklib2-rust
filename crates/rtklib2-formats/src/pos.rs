@@ -820,6 +820,76 @@ mod tests {
         assert!(!writer.into_inner().is_empty());
     }
 
+    /// The lines of a writer with `options` and no header: the column line and one
+    /// solution line at `time`.
+    fn lines_with(options: &PosOptions, time: Time) -> String {
+        let mut solution = equator_solution(DISTINCT);
+        solution.time = time;
+        let mut writer = PosWriter::with_options(Vec::new(), None, options).unwrap();
+        writer.write(&solution).unwrap();
+        String::from_utf8(writer.into_inner()).unwrap()
+    }
+
+    /// Worked by hand: GPS week 1316, 518400 s is 2005/04/02 00:00:00. UTC is 13 leap
+    /// seconds earlier and JST 9 hours later than UTC. A week and time of week line
+    /// takes the shifted time too.
+    #[test]
+    fn utc_and_jst_move_the_time() {
+        let time = Time::from_gps_week(1316, 518400.0).unwrap();
+        let mut options = PosOptions {
+            time_system: PosTimeSystem::Utc,
+            ..PosOptions::default()
+        };
+        let text = lines_with(&options, time);
+        assert!(text.starts_with("%  UTC           latitude(deg)"), "{text}");
+        assert!(last_line(&text).starts_with("1316 518387.000 "), "{text}");
+        options.time_system = PosTimeSystem::Jst;
+        options.time_form = PosTimeForm::Calendar;
+        options.time_decimals = 1;
+        let text = lines_with(&options, time);
+        assert!(
+            text.starts_with("%  JST                 latitude(deg)"),
+            "{text}"
+        );
+        assert!(
+            last_line(&text).starts_with("2005/04/02 08:59:47.0 "),
+            "{text}"
+        );
+    }
+
+    /// Source: the module documentation, known difference KD-PS13; not a stored result.
+    /// With 0 decimals a time exactly half a second before the week end goes to the next
+    /// week, one that is 0.6 s before it stays.
+    #[test]
+    fn a_tie_at_the_week_end_goes_to_the_next_week() {
+        let options = PosOptions {
+            time_decimals: 0,
+            ..PosOptions::default()
+        };
+        let at = |tow| lines_with(&options, Time::from_gps_week(1316, tow).unwrap());
+        assert!(last_line(&at(604799.5)).starts_with("1317      0 "));
+        assert!(last_line(&at(604799.4)).starts_with("1316 604799 "));
+    }
+
+    /// By hand: an empty separator is a blank, `\t` as two characters is a tab, and a
+    /// separator of 20 characters stands whole between the week and the time of week
+    /// (known difference KD-PS14).
+    #[test]
+    fn the_separator_is_written_whole() {
+        let time = Time::from_gps_week(1316, 518400.0).unwrap();
+        let mut options = PosOptions::default();
+        for (given, used) in [
+            ("", " "),
+            ("\\t", "\t"),
+            ("ABCDEFGHIJKLMNOPQRST", "ABCDEFGHIJKLMNOPQRST"),
+        ] {
+            options.separator = given.to_string();
+            let line = lines_with(&options, time);
+            let start = format!("1316{used}518400.000{used}");
+            assert!(last_line(&line).starts_with(&start), "{line:?}");
+        }
+    }
+
     struct FailingWriter {
         accept: usize,
     }
