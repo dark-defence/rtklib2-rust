@@ -2411,6 +2411,55 @@ fn the_box_of_processed_starts_the_calculation() {
     assert!(app.spp_switch.is_on() && app.model.spp.run().is_none());
 }
 
+/// The texts that one frame with `events` puts on the clipboard.
+fn copied(app: &mut App, events: Vec<egui::Event>) -> Vec<String> {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let commands = output.platform_output.commands.into_iter();
+    commands
+        .filter_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+// Copy puts the newest place on the clipboard, with a click only, and the program shows
+// it nowhere.
+#[test]
+fn copy_puts_the_place_on_the_clipboard_and_nowhere_else() {
+    let mut app = App::offline();
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    push_receiver(&mut app, -10.0, -20.0);
+    let at = spoken(&mut app, "Menu of Raw");
+    click(&mut app, at);
+    let at = place_of(&mut app, "Copy latitude, longitude");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    assert!(copied(&mut app, vec![egui::Event::PointerMoved(at)]).is_empty());
+    assert!(copied(&mut app, vec![button(true)]).is_empty());
+    assert_eq!(
+        copied(&mut app, vec![button(false)]),
+        ["-10.000000000, -20.000000000"]
+    );
+    assert_eq!(app.model.status, "Latitude and longitude copied.");
+    let ctx = app.ctx.clone();
+    let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    assert!(drawn.has("Latitude and longitude copied."));
+    assert!(!drawn.has("10.0000"), "{}", drawn.text);
+}
+
 // The box of a row hides its track, and "Go to" of its menu opens the view Map on it.
 #[test]
 fn the_box_and_the_menu_of_a_row_work() {

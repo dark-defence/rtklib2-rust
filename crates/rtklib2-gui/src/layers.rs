@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 
 use crate::compare::horizontal_95;
 use crate::live_spp::{SppModel, SppState};
@@ -304,6 +305,18 @@ impl RowTexts {
     }
 }
 
+/// The latitude and longitude of the newest point of `track` in degrees, as text for the
+/// clipboard: 9 decimals are 0.1 mm. `None` without a point.
+pub(crate) fn place_to_copy(track: &Track) -> Option<String> {
+    let point = track.points().next_back()?;
+    let place = ecef_to_geodetic(&EcefPosition::from_raw(point.ecef()));
+    Some(format!(
+        "{:.9}, {:.9}",
+        place.latitude_rad().to_degrees(),
+        place.longitude_rad().to_degrees()
+    ))
+}
+
 /// True when the newest point of `track` is one that the receiver holds as a base.
 fn is_base(track: &Track) -> bool {
     track.points().next_back().is_some_and(TrackPoint::is_base)
@@ -410,6 +423,8 @@ pub(crate) enum LayerAction {
     GoTo(TrackOrigin),
     /// Start the calculation of rtklib2, as its box in the view of rtklib2 does.
     StartCalculation,
+    /// Put [`place_to_copy`] of the track on the clipboard.
+    Copy(TrackOrigin),
 }
 
 /// What the user did with a row.
@@ -417,6 +432,7 @@ pub(crate) enum LayerAction {
 enum RowChange {
     Show(bool),
     GoTo,
+    Copy,
     Colour(usize),
     Up,
     Down,
@@ -523,6 +539,7 @@ impl LayerList {
                 return (on && off).then_some(LayerAction::StartCalculation);
             }
             RowChange::GoTo => return Some(LayerAction::GoTo(origin)),
+            RowChange::Copy => return Some(LayerAction::Copy(origin)),
             RowChange::Colour(slot) => {
                 // Two tracks never have the same look: they swap.
                 let old = self.rows[origin as usize].slot;
@@ -685,6 +702,9 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
         };
         if item(ui, look.on && look.has_point, "Go to") {
             change = Some(RowChange::GoTo);
+        }
+        if item(ui, look.has_point && !look.off, "Copy latitude, longitude") {
+            change = Some(RowChange::Copy);
         }
         ui.menu_button("Colour", |ui| {
             for (slot, choice) in SLOTS.iter().enumerate() {
