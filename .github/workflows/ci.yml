@@ -309,6 +309,7 @@ jobs:
         include:
           - { target: convbin, seeds: "testdata/raw/*" }
           - { target: ntrip, seeds: "testdata/reference/str2str_ntrip_request_*.txt" }
+          - { target: pos, seeds: "testdata/reference/*.pos" }
           - { target: rinex_nav, seeds: "testdata/rinex/*" }
           - { target: rinex_obs, seeds: "testdata/rinex/*" }
           - { target: rtcm3_messages, seeds: "" }
