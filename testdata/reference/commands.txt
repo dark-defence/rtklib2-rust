@@ -10775,3 +10775,130 @@ b54add5e95b6de16512edac6cb27340c66de30992ae0314ea6377517e29cbd5f   27612 post_st
 74b47652aabd0ff0c083106af8fd545ac9005ba800fa960d11b0005f401f7ecf    1107 post_wild.pos
 
 Test: crates/rtklib2-formats/tests/post_reference_data.rs.
+
+43. Runs of rnx2rtkp with further forms of the solution file
+
+The working folder is the repository root. <bin> and the line ends are as in section 4. Date of
+the runs: 2026-12-23. Platform: as section 3. The program is the one of section 14
+(SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). Each stored file of
+this section in testdata/reference has a name that starts with pos_write_. They are source files
+of expected values for the writer of solution files. All inputs are public files that the
+repository holds (sections 2, 14, 39 and 42). Each run was done twice with equal bytes and exit
+code 0. The files _events.pos of these runs are not stored. Runs with 0 solutions prove header
+text only: C prints these words also for modes that find no solution here.
+
+(a) Option files
+
+This script makes the 13 files pos_write_*.conf:
+
+  # usage: python3 -I mkwrite.py <testdata/reference> <output folder>
+  # makes the option files pos_write_*.conf
+  import sys
+  src,out=sys.argv[1:3]
+  GPS='pos1-navsys=1,pos1-frequency=l1+l2'
+  BASE='ant2-postype=xyz,ant2-pos1=-3978242.4348,ant2-pos2=3382841.1715,ant2-pos3=3649902.7667'
+  SOUTH='ant2-postype=xyz,ant2-pos1=-4467075.2351,ant2-pos2=2683011.8470,ant2-pos3=-3667007.0409'
+  F={
+   'enu_dms':f'pos1-posmode=kinematic,{GPS},out-solformat=enu,out-degform=dms,out-outvel=on,out-timesys=jst,{BASE}',
+   'dms_south':f'pos1-posmode=static,pos1-navsys=45,pos1-frequency=l1+l2,out-degform=dms,out-fieldsep=;,out-outvel=on,out-timeform=tow,{SOUTH}',
+   'opts':f'pos1-posmode=kinematic,{GPS},pos1-tidecorr=1,out-solformat=xyz,out-timeform=tow,out-outhead=off,out-outopt=on,{BASE}',
+   'moving':f'pos1-posmode=movingbase,{GPS},pos1-tidecorr=7,pos2-baselen=3335.4,pos2-basesig=0.01,out-solformat=enu,out-timeform=tow,out-outopt=on',
+   'single_enu':f'pos1-posmode=single,{GPS},out-solformat=enu,out-timeform=tow,out-outopt=on',
+   'systems':f'pos1-posmode=static,pos1-frequency=l1+l2,pos1-elmask=10.25,pos1-ionoopt=off,pos1-navsys=127,out-solformat=xyz,out-timeform=tow,out-outopt=on,{SOUTH}',
+   'fixed':f'pos1-posmode=fixed,{GPS},pos1-tidecorr=3,pos1-ionoopt=sbas,pos1-tropopt=sbas,pos1-sateph=brdc+sbas,out-timeform=tow,out-outopt=on,{BASE}',
+   'ppp_kine':f'pos1-posmode=ppp-kine,{GPS},pos1-ionoopt=dual-freq,pos1-tropopt=off,pos1-sateph=precise,out-timeform=tow,out-outopt=on',
+   'ppp_static':f'pos1-posmode=ppp-static,{GPS},pos1-tidecorr=4,pos1-ionoopt=ionex-tec,pos1-sateph=brdc+ssrapc,out-timeform=tow,out-outopt=on',
+   'ppp_fixed':f'pos1-posmode=ppp-fixed,{GPS},pos1-ionoopt=qzs-brdc,pos1-tropopt=est-ztd,pos1-sateph=brdc+ssrcom,out-timeform=tow,out-outopt=on',
+  }
+  for n,v in F.items():
+      open(f'{out}/pos_write_{n}.conf','w',newline='').write(''.join('%-19s=%s\n'%tuple(kv.split('=',1)) for kv in v.split(',')))
+  # two more forms of the run post_form_vel_enu
+  t=open(f'{src}/post_form_vel_enu.conf',newline='').read()
+  assert t.count('=enu')==1
+  for form in ('llh','xyz'): open(f'{out}/pos_write_vel_{form}.conf','w',newline='').write(t.replace('=enu','='+form))
+  # the run no_limit with a limit of the deviation
+  t=open(f'{src}/rtk_gps_nodyn.conf',newline='').read()
+  L=t.split('\n'); i=[k for k,l in enumerate(L) if l.startswith('out-maxsolstd')]
+  line='%-19s=%s'%('out-maxsolstd','0.34')
+  if i: L[i[0]]=line
+  else: L.insert(len(L)-1,line)
+  open(f'{out}/pos_write_limit.conf','w',newline='').write('\n'.join(L))
+
+(b) Runs
+
+  # run_write.sh <rnx2rtkp> <folder of the option files> <output folder>
+  # working folder: the repository root. Run it with sh, not zsh.
+  bin=$1; conf=$2; out=$3; r=testdata/rinex; u=testdata/reference
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  UBXPAIR="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.obs $u/ubx_20080526_304.nav"
+  RTK="-p 2 -sys G -f 2 -r -3978242.4348 3382841.1715 3649902.7667"
+  w() { n=$1; shift; "$bin" "$@" -o "$out/pos_write_$n.pos" || echo "FAIL $n"; }
+  c() { n=$1; shift; w $n -k $conf/pos_write_$n.conf "$@"; }
+  w xyz_utc  $RTK -e -u -t -d 2 -s , -ti 1800 $GPS
+  w enu_jst  -k $u/pos_form_jst.conf $RTK -a -d 0 -s '\t' -ti 1800 $GPS
+  w dec20    $RTK -d 20 -ti 1800 $GPS
+  w dec20_hms $RTK -d 20 -t -ti 1800 $GPS
+  w long_sep $RTK -s ABCDEFGHIJKLMNOPQRST -ti 1800 $GPS
+  w no_limit -k $u/rtk_gps_nodyn.conf -ti 300 $GPS
+  c limit -ti 300 $GPS
+  for n in enu_dms opts moving single_enu fixed ppp_kine ppp_static ppp_fixed; do c $n -ti 1800 $GPS; done
+  for n in dms_south systems; do c $n -ti 1800 $MULTI; done
+  for n in vel_llh vel_xyz; do c $n $UBXPAIR; done
+
+(c) Table of the runs (all lines, solution lines)
+
+  xyz_utc        12    2  XYZ, UTC, calendar, comma, 2 decimals
+  enu_jst        12    2  east, north, up, JST, week, tab, 0 decimals
+  enu_dms        12    2  east, north, up, base in degrees, minutes and seconds, JST, velocity names
+  dms_south      12    2  degrees, minutes and seconds with -35, separator ;, velocity
+  dec20          12    2  20 decimals, week
+  dec20_hms      12    2  20 decimals asked, 12 printed, column name wide for 20
+  long_sep       12    2  separator of 20 characters, cut after the week only
+  opts           19    2  header off, option lines on, XYZ, base line, tide solid
+  no_limit       22   12  input of the next row and of post_form_maxstd
+  limit          17    7  limit 0.34 m; tells the XYZ rule from a north, east, up and a 3D rule
+  vel_xyz        34   24  data of post_form_vel_enu, XYZ with velocity
+  vel_llh        34   24  the same, velocity in north, east, up
+  single_enu     16    0  east, north, up with no base: header only; words of mode single
+  moving         26    2  words of moving base, tide solid otl spole, line baseline
+  systems        28    2  all seven system words; elevation mask 10.25 prints 10.2
+  fixed          24    0  words Fixed, SBAS, Broadcast+SBAS, solid otl
+  ppp_kine       20    0  words PPP Kinematic, Precise, troposphere OFF, one antenna line
+  ppp_static     20    0  words PPP Static, IONEX TEC, Broadcast+SSR APC, spole
+  ppp_fixed      20    0  words PPP Fixed, QZSS Broadcast, Estimate ZTD, Broadcast+SSR CoM
+
+(d) SHA-256, bytes and name of each stored file (39314 bytes in all)
+
+  196b50fa854e090f7cf955907f4fba78349f1099e18a3f13db8fae251004ad7d    905 pos_write_dec20_hms.pos
+  3ea8760b095e06f5cd1f1a174fe7609562cd614e528f91eb1f102d106c2caa12    897 pos_write_dec20.pos
+  39c5baf8292fcfbcfd3a4227e9d02e54b7b2ff30f56d53117425ad28fe01c25c   1198 pos_write_dms_south.pos
+  6b882181fdd91429d6cd04499312e28343f1257542fbe8e3cdc5c32705165414    958 pos_write_enu_dms.pos
+  36dec6f71274b14164a8daa1b95ace23e70e20f5e947f029d38fd9f9e0ebdc97    831 pos_write_enu_jst.pos
+  f9bb32bb95975a35dd31c5438edac6136eef3cc86b5af082964f31fed02b3ddb    974 pos_write_fixed.pos
+  f22c03b63dbfeee1975af1970201d5fc90bc08667ca18c03d409ab7fab2e81d5   1514 pos_write_limit.pos
+  312a284de649d5cec47f3da3045c58a8c33bfc06f2909bca71a5d7722e2296e3   1655 pos_write_long_sep.pos
+  ac046169883e8e07f767b7adfdd281810a298a6df16b8bc154d3c2fb9c2a79b2   1244 pos_write_moving.pos
+  abfed59a008fdded08ceab2918f942b69e8fe7e55017b7002e7eea03efd03eef   2184 pos_write_no_limit.pos
+  13a67b47064582a8d8b59b341dea594998c790976711b0cd88bbdcd5bad33f86    883 pos_write_opts.pos
+  c2adf71311b8b226035a5a17fb9eaef744832087d73b930d89baf9965d448d8e    825 pos_write_ppp_fixed.pos
+  951966da8b8d6eab12a84a939b352f8c0842632f7fa9254d8290476d7ee98eda    808 pos_write_ppp_kine.pos
+  1dbfc1aecb53e7a6a8fea3ccd7a437c1958472ae9aba2b7bf8387bf0008b2b08    827 pos_write_ppp_static.pos
+  4a66b2b41e4df5ef427fcd197e4f10e812cf17f800a7cea9b3590e3431dc0c49    672 pos_write_single_enu.pos
+  4dfd9af2c6c747948555801e9dd3ba7d38a1983d52bfa2c4832482e69147f098   1393 pos_write_systems.pos
+  6aa62fbc8abcfec9862bbeaeab38589e1a60330c295e8e76bf98328fc22665e6   6032 pos_write_vel_llh.pos
+  b101a3d80e5a896a0cb811fea7f338fe31e93420a34391bfd16a58603e77e7a3   6121 pos_write_vel_xyz.pos
+  7850f49184e529bef202a2c32cb4ea74f704b1feba16a1eb745f93ecce45eaa0    867 pos_write_xyz_utc.pos
+  f8c5743213a8d9e436a2f9932cc52f07a04fc821f235b2fd6f42c38ba5a79957    294 pos_write_dms_south.conf
+  282c06ee6b26ee40e0d9584c348a28fce9823687274dee7f4447d13fa45becbf    297 pos_write_enu_dms.conf
+  63af3d3f3503889affdc6a3eaf1624a2ac925cad5a566ea0064d2299619fce70    347 pos_write_fixed.conf
+  b63c81d2dee15f63e3b6b0729f7aa6b5534f23f6f40be998fd54a989a04ff52c   2010 pos_write_limit.conf
+  15df7d78505717a36bad9fc59c7a22657b37dfaff60a83e1dba97108ae36634b    224 pos_write_moving.conf
+  05e9a71c6e5874bd6792c1fd420dcf6f732e2d3aa10fd75e4a4598581faadcce    319 pos_write_opts.conf
+  46481e2a877f424da9ac56bc24197174e62b6ccb0edae3322c03dd28c23483a2    214 pos_write_ppp_fixed.conf
+  a1c76267937c854241aed3ce6e1fa6cc4bef1cbae432e46a81478d9d31812808    206 pos_write_ppp_kine.conf
+  df1005a94a53023a62654ec159371435a7b135161d36e45a1e3d11b6e1fb9e40    210 pos_write_ppp_static.conf
+  d818bc3b1560e75d84d526725095eca1c839b7dc109d4271d5c1ff6ad5cc36a2    146 pos_write_single_enu.conf
+  e15be62027cbc015a3c1b465cd694c369d053ecae3f11933b3dafcbe0866f1df    323 pos_write_systems.conf
+  8410d46c05ad41490e69b4ebd6d5a95cd0eb6aed7a72a9acc61f96a5c76cf24d   1968 pos_write_vel_llh.conf
+  ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168   1968 pos_write_vel_xyz.conf

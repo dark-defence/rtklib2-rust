@@ -20,8 +20,8 @@ const REFERENCE_DIR: &str = "../../testdata/reference";
 /// Stored files whose records the field test only counts: other separators,
 /// degrees-minutes-seconds, calendar time, UTC, JST and the height above the geoid. Other
 /// tests compare the `pos_form_*` files with the same run in degrees and GPS time; the
-/// two `post_flags*` files have no such second file.
-const OTHER_FORMS: [&str; 14] = [
+/// `post_flags*` and `pos_write_*` files have no such second file.
+const OTHER_FORMS: [&str; 18] = [
     "pos_form_hms.pos",
     "pos_form_utc.pos",
     "pos_form_utc_hms.pos",
@@ -36,7 +36,16 @@ const OTHER_FORMS: [&str; 14] = [
     "pos_form_vel_dms.pos",
     "post_flags.pos",
     "post_flags_over.pos",
+    "pos_write_xyz_utc.pos",
+    "pos_write_enu_jst.pos",
+    "pos_write_enu_dms.pos",
+    "pos_write_dms_south.pos",
 ];
+
+/// A stored file whose lines the reader refuses: its separator has 20 characters, and
+/// the program that wrote it cut the separator after the week. So the lines do not hold
+/// the separator of the column line.
+const CUT_SEPARATOR: &str = "pos_write_long_sep.pos";
 
 /// End of the line of a time mark that has no position. RTKLIB-EX value.
 const NO_POSITION_MARK: &str = "Q=0, Time mark is not valid";
@@ -194,6 +203,14 @@ fn every_field_equals_its_text() {
     for path in files() {
         let file = path.display();
         let text = fs::read_to_string(&path).unwrap();
+        if name_of(&path) == CUT_SEPARATOR {
+            let items: Vec<_> = PosReader::open(&path).unwrap().collect();
+            assert!(
+                !items.is_empty() && items.iter().all(Result::is_err),
+                "{file}"
+            );
+            continue;
+        }
         let data: Vec<&str> = text.lines().filter(|l| !l.starts_with('%')).collect();
         let items: Vec<_> = PosReader::open(&path).unwrap().collect();
         assert_eq!(items.len(), data.len(), "{file}");
