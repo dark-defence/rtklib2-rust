@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{conf_entries, parse_pos_lines, read_rtk_run_file};
+use common::{conf_entries, parse_pos_lines, parse_stat, read_rtk_run_file};
 
 /// The 14 keys that each option file has after `pos2-bdsarmode`, with the default values of
 /// the C program (section 38, part (a)).
@@ -68,6 +68,8 @@ struct RunFacts {
     q: [usize; 2],
     /// Lines of the extract for each kind of `KINDS`.
     kinds: [usize; 24],
+    /// Soundness counts (a) and (b) of section 14.
+    unsound: [usize; 2],
 }
 
 const RUNS: [RunFacts; 13] = [
@@ -80,6 +82,7 @@ const RUNS: [RunFacts; 13] = [
             5, 120, 2, 115, 115, 115, 4, 111, 111, 111, 111, 111, 111, 111, 111, 0, 0, 0, 0, 0, 0,
             0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "gps_ar_inst",
@@ -90,6 +93,7 @@ const RUNS: [RunFacts; 13] = [
             5, 120, 0, 115, 115, 115, 1, 114, 114, 114, 114, 114, 114, 114, 114, 0, 0, 0, 0, 0, 0,
             0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "gps_ar_hold",
@@ -100,6 +104,7 @@ const RUNS: [RunFacts; 13] = [
             5, 120, 2, 115, 115, 115, 4, 111, 111, 111, 111, 111, 111, 111, 111, 0, 0, 0, 0, 0, 92,
             0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "gps_ar_iono",
@@ -110,6 +115,7 @@ const RUNS: [RunFacts; 13] = [
             5, 120, 2, 115, 115, 115, 4, 111, 111, 111, 111, 111, 111, 111, 111, 0, 0, 0, 0, 0, 0,
             0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "gps_ar_start",
@@ -120,6 +126,7 @@ const RUNS: [RunFacts; 13] = [
             5, 120, 2, 115, 115, 115, 3, 112, 112, 112, 112, 112, 112, 112, 112, 0, 0, 0, 0, 0, 0,
             0, 1, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "gps_ar_gap",
@@ -133,6 +140,7 @@ const RUNS: [RunFacts; 13] = [
         kinds: [
             0, 11, 0, 11, 11, 11, 1, 10, 10, 10, 10, 10, 10, 10, 10, 0, 0, 0, 0, 0, 0, 0, 10, 10,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "multi_ar_cont",
@@ -147,6 +155,7 @@ const RUNS: [RunFacts; 13] = [
             50, 120, 21, 120, 120, 120, 2, 149, 149, 149, 149, 149, 149, 149, 118, 0, 0, 31, 53,
             31, 0, 0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "multi_ar_inst",
@@ -161,6 +170,7 @@ const RUNS: [RunFacts; 13] = [
             1795, 120, 0, 120, 120, 120, 0, 128, 128, 128, 128, 128, 128, 128, 87, 34, 22, 20, 15,
             8, 0, 0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "multi_ar_part",
@@ -183,6 +193,7 @@ const RUNS: [RunFacts; 13] = [
             29, 120, 21, 120, 120, 120, 2, 118, 118, 118, 115, 115, 115, 115, 105, 7, 5, 0, 0, 0,
             0, 0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "multi_ar_hold",
@@ -202,6 +213,7 @@ const RUNS: [RunFacts; 13] = [
             56, 120, 21, 120, 120, 120, 2, 136, 136, 136, 136, 136, 136, 136, 118, 0, 0, 18, 34,
             18, 99, 21, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "multi_ar_glo",
@@ -217,6 +229,7 @@ const RUNS: [RunFacts; 13] = [
             72, 120, 21, 120, 120, 120, 2, 134, 134, 134, 134, 134, 134, 134, 97, 21, 16, 0, 0, 0,
             22, 0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "multi_ar_auto",
@@ -235,6 +248,7 @@ const RUNS: [RunFacts; 13] = [
             44, 120, 21, 120, 120, 120, 2, 143, 143, 143, 143, 143, 143, 143, 118, 0, 0, 25, 44,
             25, 109, 0, 0, 0,
         ],
+        unsound: [0, 0],
     },
     RunFacts {
         name: "multi_ar_kin",
@@ -249,8 +263,48 @@ const RUNS: [RunFacts; 13] = [
             42, 120, 21, 120, 120, 120, 2, 132, 132, 132, 132, 132, 132, 132, 119, 0, 0, 14, 29,
             14, 99, 0, 0, 0,
         ],
+        unsound: [37, 51],
     },
 ];
+
+/// The runs with a stored status file, the number of `$SAT` lines with fix 0, 1, 2, 3, with a
+/// negative lock count, and the number of lines `$HWBIAS` (section 38, part (f)).
+const STATUS_FILES: [(&str, [usize; 4], usize, usize); 4] = [
+    ("gps_ar_cont", [56, 0, 1394, 0], 0, 0),
+    ("gps_ar_hold", [56, 0, 266, 1128], 0, 0),
+    ("gps_ar_gap", [14, 0, 126, 0], 0, 0),
+    ("multi_ar_auto", [1731, 145, 490, 6098], 104, 240),
+];
+
+/// Half a step of the ratio in the `.pos` file (1 decimal) plus half a step of the ratio in
+/// the trace line (2 decimals), with a float margin.
+const RATIO_BOUND: f64 = 0.055 + 1e-9;
+
+/// The upper limit of the ratio in the `.pos` file.
+const RATIO_LIMIT: f64 = 999.9;
+
+/// The print step of the deviations of a solution line (m), as section 14 uses it.
+const DEVIATION_STEP: f64 = 1e-4;
+
+/// The epochs of an extract: each starts at a line `3 rtkpos`.
+fn epochs(text: &str) -> Vec<Vec<&str>> {
+    let mut epochs: Vec<Vec<&str>> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("3 rtkpos") {
+            epochs.push(Vec::new());
+        }
+        epochs.last_mut().expect("epoch line first").push(line);
+    }
+    epochs
+}
+
+/// Whether a line says how an attempt of an epoch ends, or that there is none.
+fn ends_attempt(line: &str) -> bool {
+    line.starts_with("3 resamb : ")
+        || line.starts_with("3 Skip AR")
+        || line.contains("ambiguity validation failed")
+        || line.contains("not enough valid double-differences")
+}
 
 #[test]
 fn option_files_differ_from_the_start_file_as_section_38_says() {
@@ -293,5 +347,73 @@ fn trace_extracts_have_the_line_kinds_of_section_38() {
             counts[kind.unwrap_or_else(|| panic!("{}: unknown line {line:?}", run.name))] += 1;
         }
         assert_eq!(counts, run.kinds, "{} line kinds", run.name);
+    }
+}
+
+#[test]
+fn last_attempt_of_each_epoch_gives_q_and_ratio_of_the_solution_line() {
+    for run in &RUNS {
+        let text = read_rtk_run_file(run.name, "_trace.txt");
+        let lines = parse_pos_lines(&read_rtk_run_file(run.name, ".pos"));
+        // An epoch without a single point solution writes no solution line.
+        let solved: Vec<Vec<&str>> = epochs(&text)
+            .into_iter()
+            .filter(|epoch| !epoch.iter().any(|line| line.contains("point pos error")))
+            .collect();
+        assert_eq!(solved.len(), lines.len(), "{} epochs", run.name);
+        for (epoch, line) in solved.iter().zip(&lines) {
+            let last = epoch.iter().rev().find(|text| ends_attempt(text));
+            let last = last.unwrap_or_else(|| panic!("{}: epoch with no end", run.name));
+            let fixed = last.starts_with("3 resamb : ");
+            assert_eq!(line.q == 1, fixed, "{} Q, {last:?}", run.name);
+            let ratio = last.split_once("ratio=").map_or(0.0, |(_, rest)| {
+                let value = rest.split(' ').next().expect("ratio value");
+                value.parse::<f64>().expect("ratio").min(RATIO_LIMIT)
+            });
+            let difference = (line.ratio - ratio).abs();
+            assert!(difference <= RATIO_BOUND, "{} ratio, {last:?}", run.name);
+        }
+    }
+}
+
+#[test]
+fn solution_files_have_the_soundness_counts_of_section_38() {
+    for run in &RUNS {
+        let lines = parse_pos_lines(&read_rtk_run_file(run.name, ".pos"));
+        let zero = lines
+            .iter()
+            .filter(|l| l.sdn == 0.0 || l.sde == 0.0 || l.sdu == 0.0)
+            .count();
+        let over = lines
+            .iter()
+            .filter(|l| {
+                let [a, b, c] = [l.sdn, l.sde, l.sdu].map(|sd| sd + DEVIATION_STEP);
+                l.sdne * l.sdne > a * b || l.sdeu * l.sdeu > b * c || l.sdun * l.sdun > c * a
+            })
+            .count();
+        assert_eq!([zero, over], run.unsound, "{} soundness", run.name);
+    }
+}
+
+#[test]
+fn status_files_have_the_fix_flags_of_section_38() {
+    for (name, flags, negative_locks, biases) in STATUS_FILES {
+        let text = read_rtk_run_file(name, ".pos.stat");
+        let (bias_lines, rest): (Vec<&str>, Vec<&str>) =
+            text.lines().partition(|line| line.starts_with("$HWBIAS,"));
+        assert_eq!(bias_lines.len(), biases, "{name} $HWBIAS");
+        let satellites: Vec<_> = parse_stat(&rest.join("\n"))
+            .into_iter()
+            .flat_map(|epoch| epoch.satellites)
+            .collect();
+        let count = |fix| satellites.iter().filter(|s| s.fix == fix).count();
+        assert_eq!(
+            [count(0), count(1), count(2), count(3)],
+            flags,
+            "{name} fix"
+        );
+        assert_eq!(satellites.len(), flags.iter().sum::<usize>(), "{name} $SAT");
+        let negative = satellites.iter().filter(|s| s.lock < 0).count();
+        assert_eq!(negative, negative_locks, "{name} negative lock");
     }
 }
