@@ -27,8 +27,8 @@
 //!   also an error. Before the solve, the satellites of the epoch are sorted by
 //!   [`Satellite`] (the order of the satellite numbers of RTKLIB-EX), as the real-time
 //!   server of RTKLIB-EX does. RTKLIB-EX also removes a satellite that comes twice; the
-//!   decoder never gives one. One [`Spp`] lives as long as the session, so it starts each
-//!   epoch at the last converged position.
+//!   decoder never gives one. One [`Spp`] lives until [`UbxSppSession::set_options`], so
+//!   it starts each epoch at the last converged position.
 //! * A navigation result of a kind that this version does not know is ignored.
 //! * A time mark event (UBX-TIM-TM2) is ignored: the session solves epochs and keeps no
 //!   event records.
@@ -200,7 +200,7 @@ pub struct UbxSppSession {
 }
 
 impl UbxSppSession {
-    /// A session with an empty store. `options` go to the one [`Spp`] of the session.
+    /// A session with an empty store. `options` go to the [`Spp`] of the session.
     pub fn new(options: SppOptions) -> UbxSppSession {
         UbxSppSession {
             reader: FrameReader::new(),
@@ -209,6 +209,16 @@ impl UbxSppSession {
             sbas: SbasNav::new(),
             spp: Spp::new(options),
         }
+    }
+
+    /// Solves the following epochs with `options`.
+    ///
+    /// The navigation data, the SBAS records, the decoder with its waiting subframes,
+    /// the bytes of the reader and the counters stay. The engine is new, so the first
+    /// epoch after the call starts from no position, as in a new session. The call
+    /// gives no event. A stopped session stays stopped.
+    pub fn set_options(&mut self, options: SppOptions) {
+        self.spp = Spp::new(options);
     }
 
     /// Appends the events of the frames that are complete now to `out`; `out` is not
@@ -1156,6 +1166,69 @@ mod tests {
             session.apply_nav_event(NavEvent::GlonassEphemeris(record.clone()), &mut events);
         }
         (session, events)
+    }
+
+    /// New options act from the next epoch and keep the navigation data. Expected values:
+    /// an own `Spp` with the new options on the same epochs and the store of the session,
+    /// on the public files of the station STR1.
+    #[test]
+    fn set_options_keeps_the_store_and_starts_a_new_engine() {
+        let obs = read_obs_file(testdata("STR100AUS_R_20263000000_01H_30S_MO.rnx")).unwrap();
+        let nav = read_nav_file(testdata("STR100AUS_R_20263000000_01D_MN.rnx")).unwrap();
+        let mut old = SppOptions::default();
+        old.systems = RUN_5_SYSTEMS.to_vec();
+        let mut new = old.clone();
+        new.snr_error = 0.01;
+
+        let last_time = obs.epochs.last().unwrap().time;
+        let (mut session, mut events) = daily_navigation(&nav, old.clone(), Some(last_time));
+        assert_eq!(session.stopped(), None);
+        events.clear();
+        let (first, second) = obs.epochs.split_at(HOUR_EPOCHS / 2);
+        for epoch in first {
+            session.solve_epoch(epoch.clone(), &mut events);
+        }
+        assert!(epoch_results(&events).iter().any(Result::is_ok), "premise");
+
+        let store = session.navigation().clone();
+        let stats = session.stats();
+        events.clear();
+        session.set_options(new.clone());
+        assert!(events.is_empty());
+        assert_eq!(session.navigation(), &store);
+        assert_eq!(session.stats(), stats);
+
+        let mut own = Spp::new(new);
+        let mut unchanged = Spp::new(old);
+        let (mut expected, mut without_change) = (Vec::new(), Vec::new());
+        for epoch in second {
+            session.solve_epoch(epoch.clone(), &mut events);
+            let mut sorted = epoch.clone();
+            sort_satellites(&mut sorted);
+            expected.push(own.solve(&sorted, session.navigation()));
+            without_change.push(unchanged.solve(&sorted, session.navigation()));
+        }
+        assert!(expected.iter().any(Result::is_ok), "premise");
+        assert_ne!(expected, without_change, "premise: the options matter");
+        assert_eq!(epoch_results(&events), expected);
+    }
+
+    /// A stopped session stays stopped with new options.
+    #[test]
+    fn set_options_does_not_resume_a_stopped_session() {
+        let nav = read_nav_file(testdata("STR100AUS_R_20263000000_01D_MN.rnx")).unwrap();
+        let mut options = SppOptions::default();
+        options.systems = RUN_5_SYSTEMS.to_vec();
+        let (mut session, mut events) = daily_navigation(&nav, options.clone(), None);
+        let error = session.stopped().expect("premise: full storage");
+        let store = session.navigation().clone();
+        let before = events.clone();
+        options.snr_error = 0.01;
+        session.set_options(options);
+        session.push_frame(&rawx_frame(TEST_WEEK, TEST_TOW), &mut events);
+        assert_eq!(events, before);
+        assert_eq!(session.stopped(), Some(error));
+        assert_eq!(session.navigation(), &store);
     }
 
     // Checks known difference LD3 of `rtklib2_stream::session`: full storage stops this
