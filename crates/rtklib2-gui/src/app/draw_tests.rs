@@ -76,8 +76,18 @@ pub(super) fn collect_text(shape: &egui::epaint::Shape, out: &mut String) {
 /// (`epaint-0.38.0/src/textures.rs:335-343`). The shapes are tessellated and the list
 /// must not be empty. No text of an id clash may be drawn (see [`ID_CLASH_TEXTS`]).
 fn frame(ctx: &egui::Context, events: Vec<egui::Event>, draw: impl FnMut(&mut egui::Ui)) -> Drawn {
+    frame_of(ctx, SCREEN, events, draw)
+}
+
+/// [`frame`] in a window of `size` points.
+fn frame_of(
+    ctx: &egui::Context,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+    draw: impl FnMut(&mut egui::Ui),
+) -> Drawn {
     let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         events,
         ..egui::RawInput::default()
     };
@@ -517,6 +527,133 @@ fn every_view_draws_before_any_data() {
     assert!(view(&drawn, "Configuration").has("Read all layers"));
     assert!(view(&drawn, "Messages").has("No data yet"));
     assert_eq!(app.model.status, STATUS_NOT_CONNECTED);
+    for (title, drawn) in &drawn {
+        assert!(drawn.has("\nLayers\n"), "{title}");
+        assert!(drawn.has("appear here after Connect."), "{title}");
+    }
+}
+
+/// [`window_with_data`] with two solutions of rtklib2, 2e-5 deg apart in latitude.
+fn window_with_two_tracks() -> App {
+    let mut app = window_with_data();
+    app.model.start_spp(SppRun::test(1));
+    let events = vec![
+        solved(1.0, ecef(0.0, 0.0, 10.0)),
+        solved(2.0, ecef(2e-5, 0.0, 10.0)),
+    ];
+    app.model
+        .apply(Event::Spp(update(1, events, Instant::now())));
+    app
+}
+
+// The receiver points lie at latitude 0 and 1e-5 deg, so each is 0.55 m from their mean;
+// those of rtklib2 are 2e-5 deg apart, 1.11 m from their mean (1 deg of latitude is
+// 110,574 m at the equator).
+fn assert_two_tracks(drawn: &[(&'static str, Drawn)], title: &str) {
+    for (view, drawn) in drawn {
+        for text in [title, "\nreceiver\n", "rtklib2 single", "0.55 m", "1.11 m"] {
+            assert!(drawn.has(text), "{view}: {text}: {}", drawn.text);
+        }
+    }
+}
+
+#[test]
+fn every_view_lists_the_two_tracks_in_both_themes_and_after_the_end() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let mut app = window_with_two_tracks();
+        app.ctx.set_theme(theme);
+        assert_two_tracks(&draw_every_view(&mut app), "receiver, live");
+        app.model
+            .apply(Event::Disconnected("Disconnected: gone".to_owned()));
+        assert_two_tracks(&draw_every_view(&mut app), "receiver, last connection");
+    }
+}
+
+// The pictures of the guide rest on a left panel of 237 points.
+#[test]
+fn the_left_panel_keeps_its_width_with_tracks() {
+    let mut app = window_with_two_tracks();
+    let ctx = app.ctx.clone();
+    let mut width = 0.0;
+    for _ in 0..4 {
+        frame_of(&ctx, egui::vec2(1180.0, 727.0), Vec::new(), |ui| {
+            app.draw(ui);
+            let id = ui.scope_id().with("connection");
+            if let Some(panel) = egui::containers::panel::PanelState::load(ui, id) {
+                width = panel.outer_rect.width();
+            }
+        });
+    }
+    assert_eq!(width.round(), 237.0);
+}
+
+/// The centre of the first drawn text that equals `text` in one frame of `app`.
+fn place_of(app: &mut App, text: &str) -> egui::Pos2 {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::epaint::Shape::Text(shape) if shape.galley.text() == text => {
+                Some(shape.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{text} is not drawn"))
+}
+
+#[test]
+fn the_pointer_on_a_row_shows_the_points_of_its_track() {
+    let mut app = window_with_two_tracks();
+    let ctx = app.ctx.clone();
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    place_of(&mut app, "rtklib2 single");
+    let row = place_of(&mut app, "rtklib2 single");
+    let mut drawn = frame(&ctx, vec![egui::Event::PointerMoved(row)], |ui| {
+        app.draw(ui)
+    });
+    for _ in 0..FRAMES {
+        drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    }
+    assert!(drawn.has("2 points\n"), "{}", drawn.text);
+    assert!(drawn.has("GPST\nsingle 2"), "{}", drawn.text);
+}
+
+// A low window scrolls its left panel down to the list. At 500 points the whole panel
+// fits; at 300 points the list is below the edge until the wheel moves.
+#[test]
+fn a_low_window_scrolls_to_the_list_of_tracks() {
+    for (height, hidden_before) in [(500.0, false), (300.0, true)] {
+        let size = egui::vec2(800.0, height);
+        let mut app = window_with_two_tracks();
+        let ctx = app.ctx.clone();
+        let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let first = frame_of(&ctx, size, vec![pointer.clone()], |ui| app.draw(ui));
+        assert_eq!(first.has("horizontal distance"), !hidden_before, "{height}");
+        let mut last = frame_of(&ctx, size, vec![pointer, wheel], |ui| app.draw(ui));
+        // The scroll is smoothed over several frames.
+        for _ in 0..60 {
+            last = frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+        }
+        assert!(last.has("\nLayers\n"), "{}", last.text);
+        assert!(last.has("horizontal distance"), "{}", last.text);
+    }
 }
 
 /// What the seven views draw for the made-up data of `window_with_data`.
