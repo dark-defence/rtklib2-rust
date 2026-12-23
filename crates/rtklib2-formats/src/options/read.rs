@@ -98,3 +98,147 @@ impl fmt::Display for OptionNote {
     }
 }
 
+/// Reads an option file. Each read starts from [`OptionSet::default`], so a key that the
+/// file does not hold has its default value.
+///
+/// The notes are in the order of the lines.
+///
+/// # Errors
+///
+/// [`Error::Io`] only: a line that cannot be used gives a note.
+pub fn read_options<R: BufRead>(mut reader: R) -> Result<(OptionSet, Vec<OptionNote>), Error> {
+    let mut state = State {
+        set: OptionSet::default(),
+        seen: [false; TABLE.len()],
+        notes: Vec::new(),
+        line: 0,
+    };
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        // One byte more than the limit: the line end, or the proof of a long line.
+        let limit = MAX_LINE_BYTES as u64 + 1;
+        if reader.by_ref().take(limit).read_until(b'\n', &mut buffer)? == 0 {
+            break;
+        }
+        state.line += 1;
+        if buffer.last() == Some(&b'\n') {
+            buffer.pop();
+        } else if buffer.len() > MAX_LINE_BYTES {
+            reader.skip_until(b'\n')?;
+            state.note(OptionNoteKind::LineTooLong);
+            continue;
+        }
+        state.apply(&buffer);
+    }
+    Ok((state.set, state.notes))
+}
+
+/// Reads the option file at `path`, as [`read_options`].
+///
+/// # Errors
+///
+/// [`Error::Io`] when the file cannot be opened or read.
+pub fn read_options_file<P: AsRef<Path>>(path: P) -> Result<(OptionSet, Vec<OptionNote>), Error> {
+    read_options(BufReader::new(File::open(path)?))
+}
+
+/// Cuts the bytes at the end that are blanks or control characters.
+fn cut_end(mut text: &[u8]) -> &[u8] {
+    while let [head @ .., byte] = text {
+        if !(*byte <= b' ' || *byte == 0x7f) {
+            break;
+        }
+        text = head;
+    }
+    text
+}
+
+fn lossy(text: &[u8]) -> String {
+    String::from_utf8_lossy(text).into_owned()
+}
+
+/// The reader between two lines.
+struct State {
+    set: OptionSet,
+    /// Rows of the table whose key stood on an earlier line.
+    seen: [bool; TABLE.len()],
+    notes: Vec<OptionNote>,
+    /// Number of the current line.
+    line: usize,
+}
+
+impl State {
+    fn note(&mut self, kind: OptionNoteKind) {
+        self.notes.push(OptionNote {
+            line: self.line,
+            kind,
+        });
+    }
+
+    /// Takes one line without its line end.
+    fn apply(&mut self, line: &[u8]) {
+        // A NUL byte ends a line, and `#` starts a comment.
+        let end = line.iter().position(|byte| matches!(byte, 0 | b'#'));
+        let line = cut_end(&line[..end.unwrap_or(line.len())]);
+        if line.is_empty() {
+            return;
+        }
+        let Some(equal) = line.iter().position(|byte| *byte == b'=') else {
+            return self.note(OptionNoteKind::NoEqualSign);
+        };
+        let name = cut_end(&line[..equal]);
+        if name.is_empty() {
+            return self.note(OptionNoteKind::EmptyKey);
+        }
+        let holds = |key: &str| key.as_bytes().windows(name.len()).any(|part| part == name);
+        let Some(row) = TABLE.iter().position(|entry| holds(entry.name)) else {
+            return self.note(OptionNoteKind::UnknownKey { name: lossy(name) });
+        };
+        let key = TABLE[row].name;
+        if key.as_bytes() != name {
+            self.note(OptionNoteKind::PartOfKey {
+                name: lossy(name),
+                key,
+            });
+        }
+        self.value(row, &line[equal + 1..]);
+    }
+
+    /// Takes the value of the key of a row.
+    fn value(&mut self, row: usize, text: &[u8]) {
+        let key = TABLE[row].name;
+        let reading = read_value(&TABLE[row], text);
+        let used = match &reading {
+            Reading::Plain(value) | Reading::Guessed(value) => Some(value),
+            Reading::Refused => None,
+        };
+        // A row that shares its slot and the row that it shares with.
+        let twin = (0..TABLE.len()).find(|&other| other != row && slot(other) == slot(row));
+        let changes_twin = twin.is_some_and(|other| {
+            self.seen[other] && used.is_some_and(|value| *value != self.set.values[slot(row)])
+        });
+        if self.seen[row] || changes_twin {
+            self.note(OptionNoteKind::Repeated { key });
+        }
+        self.seen[row] = true;
+        match &reading {
+            Reading::Plain(_) => {}
+            Reading::Guessed(value) => self.note(OptionNoteKind::ValueReadAs {
+                key,
+                written: lossy(text),
+                used: value.to_string(),
+            }),
+            Reading::Refused => self.note(OptionNoteKind::ValueNotUsed {
+                key,
+                value: lossy(text),
+            }),
+        }
+        if is_text(row) && str::from_utf8(text).is_err() {
+            self.note(OptionNoteKind::NotUtf8 { key });
+        }
+        if let Reading::Plain(value) | Reading::Guessed(value) = reading {
+            self.set.values[slot(row)] = value;
+        }
+    }
+}
