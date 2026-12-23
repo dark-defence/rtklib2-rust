@@ -66,6 +66,8 @@ const VAR_VEL: f64 = 10.0 * 10.0;
 const VAR_ACC: f64 = 10.0 * 10.0;
 /// Initial value of the acceleration (m/s^2). RTKLIB-EX value.
 const INITIAL_ACCELERATION: f64 = 1E-6;
+/// Value of the velocity at the restart of a static start (m/s). RTKLIB-EX value.
+const INITIAL_VELOCITY: f64 = 1E-6;
 /// Number of the position states, of the velocity states ends at 6 and of the
 /// acceleration states at 9.
 pub(super) const POSITION_STATES: usize = 3;
@@ -147,9 +149,28 @@ fn set_motion(states: &mut States, solution: &[f64; 6]) {
     for (i, value) in solution.iter().enumerate().skip(POSITION_STATES) {
         states.init(StateKey::Position(i), *value, VAR_VEL);
     }
+    set_acceleration(states);
+}
+
+/// Sets the acceleration to 1E-6.
+fn set_acceleration(states: &mut States) {
     for i in VELOCITY_END..ACCELERATION_END {
         states.init(StateKey::Position(i), INITIAL_ACCELERATION, VAR_ACC);
     }
+}
+
+/// Starts the states again for the static phase of a static start: the position from the
+/// single point solution and, with dynamics, a velocity and an acceleration of 1E-6, not the
+/// velocity of the single point solution.
+pub(super) fn restart_static_states(states: &mut States, solution: &[f64; 6], dynamics: bool) {
+    set_position(states, solution);
+    if !dynamics {
+        return;
+    }
+    for i in POSITION_STATES..VELOCITY_END {
+        states.init(StateKey::Position(i), INITIAL_VELOCITY, VAR_VEL);
+    }
+    set_acceleration(states);
 }
 
 /// The columns of the row `key` of the transition matrix `F`, in the order of the columns:
@@ -176,8 +197,8 @@ fn transition_row(key: StateKey, tt: f64, acceleration_term: Option<f64>) -> Vec
 ///
 /// With the first call (the norm of the position state is at most half of the earth radius)
 /// the position is set from `solution` with the variance `VAR_POS`, and with dynamics
-/// the velocity and the acceleration too. A static solution (`mode` is the mode in use)
-/// returns then; a kinematic
+/// the velocity and the acceleration too. A static solution (also the static phase of a
+/// static start: `mode` is the mode in use) returns then; a kinematic
 /// one without dynamics sets the position again at every call. With dynamics the
 /// states are reset when the mean variance of the position is above `VAR_POS` (event
 /// `PositionReset`), else the transition `x=F*x`, `P=F*P*F'` runs with the added
@@ -198,7 +219,7 @@ pub(super) fn update_position(
         }
     }
     // static mode
-    if mode == RtkMode::Static {
+    if matches!(mode, RtkMode::Static | RtkMode::StaticStart) {
         return;
     }
     // kinematic mode without dynamics

@@ -16,8 +16,11 @@
 //! The integer search (module `ambiguity`) runs after a float solution; its fixed values
 //! are those of this epoch only.
 //!
-//! Not part of this engine: the static start, holding the integers and the instantaneous
-//! search, the status output, the moving base and the single and PPP modes.
+//! A static start is static until enough epochs in a row are fixed, and static again after
+//! a long time without rover data.
+//!
+//! Not part of this engine: holding the integers, the status output, the moving base and the
+//! single and PPP modes.
 
 use super::ambiguity::{self, Fixed, Search};
 use super::filter;
@@ -28,10 +31,10 @@ use super::residuals::{
 };
 use super::slip::{LLI_SLIP, save_phases, state_frequencies, track_for};
 use super::state::{MAX_FREQUENCIES, ObsRecord, SatTrack, StateKey, States};
-use super::update::{POSITION_STATES, TimeUpdate, position, update_states};
+use super::update::{POSITION_STATES, TimeUpdate, position, restart_static_states, update_states};
 use super::{
     BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, Rtk,
-    RtkEvent, RtkOptions,
+    RtkEvent, RtkMode, RtkOptions,
 };
 use crate::coord::EcefPosition;
 use crate::ephemeris::{Navigation, SatState};
@@ -57,6 +60,9 @@ const MIN_DOUBLE_DIFFERENCES: usize = 4;
 /// The least number of satellites with a valid phase for a `Float` solution; below it the
 /// status is `Dgps`. RTKLIB-EX value.
 const MIN_VALID_SATELLITES: usize = 4;
+/// A time since the last epoch above this (s) leads a static start back to its static phase.
+/// RTKLIB-EX value.
+const STATIC_START_GAP: f64 = 300.0;
 /// The index of the first velocity state.
 const VELOCITY_STATE: usize = POSITION_STATES;
 /// The element `yz` of the position block.
@@ -339,8 +345,9 @@ fn solve_epoch(
     if let (Some(previous), Some(time)) = (previous, rtk.solution.time) {
         rtk.tt = time - previous;
     }
-    // The static start is not part of the engine. With `RtkMode::Static` the time update of
-    // the position keeps the position (`update_position`).
+    restart_static_start(rtk);
+    // with a static mode in use the time update of the position keeps the position
+    // (`update_position`)
     if !rtk.options.output_single {
         rtk.solution.status = None;
     }
@@ -371,6 +378,18 @@ fn solve_epoch(
             Err(Error::NoObservations)
         }
     }
+}
+
+/// Goes back to the static phase of a static start after a long time without rover data:
+/// the position and, with dynamics, the velocity and acceleration start again. The number of
+/// fixed epochs in a row stays, as in RTKLIB-EX.
+fn restart_static_start(rtk: &mut Rtk) {
+    if rtk.options.mode != RtkMode::StaticStart || rtk.tt.abs() <= STATIC_START_GAP {
+        return;
+    }
+    rtk.mode = RtkMode::StaticStart;
+    restart_static_states(&mut rtk.states, &rtk.solution.rr, rtk.options.dynamics);
+    rtk.events.push(RtkEvent::StaticStartAgain { gap: rtk.tt });
 }
 
 /// The single point position of the rover, and the writes into the solution and the satellite
@@ -500,6 +519,7 @@ fn relative_position(
         base_epochs,
         ambiguity: ambiguity_state,
         attempts,
+        mode,
         ..
     } = rtk;
     let options: &RtkOptions = options;
@@ -574,7 +594,7 @@ fn relative_position(
         &TimeUpdate {
             tt: *tt,
             solution: &solution.rr,
-            mode: options.mode,
+            mode: *mode,
             base_position,
             obs,
             rover: &rover_index,
@@ -782,6 +802,15 @@ fn relative_position(
         done.map(|()| fixed)
     });
     ambiguity_state.count_epoch(fixed_pass.is_some());
+    // a static start ends with enough fixed epochs in a row
+    let fixed_epochs = ambiguity_state.fixed_epochs;
+    if *mode == RtkMode::StaticStart
+        && fixed_pass.is_some()
+        && fixed_epochs >= options.ambiguity.min_fixed_epochs
+    {
+        *mode = RtkMode::Kinematic;
+        events.push(RtkEvent::StaticStartFinished { fixed_epochs });
+    }
     if let Some(fixed) = fixed_pass {
         write_fixed(solution, states, ambiguity_state, &fixed, options.dynamics);
         stat = Some(SolutionStatus::Fix);
@@ -1408,6 +1437,54 @@ mod tests {
             events[1],
             RtkEvent::LargeResidual { sigma, .. } if sigma == 0.0
         ));
+    }
+
+    /// A static start returns to its static phase after more than 300 s without rover data,
+    /// also when the time went back: the position is that of the single point solution,
+    /// velocity and acceleration are 1E-6, the number of fixed epochs stays and so do the
+    /// options. Exactly 300 s is no return.
+    #[test]
+    fn a_gap_above_300_s_returns_a_static_start_to_its_static_phase() {
+        let options = RtkOptions {
+            mode: RtkMode::StaticStart,
+            ..gps_only()
+        };
+        for (tt, returns) in [(300.0, false), (300.001, true), (-300.001, true)] {
+            let mut rtk = Rtk::new(options.clone()).unwrap();
+            assert_eq!(rtk.mode(), RtkMode::StaticStart);
+            (rtk.mode, rtk.tt) = (RtkMode::Kinematic, tt);
+            rtk.ambiguity.fixed_epochs = 7;
+            rtk.solution.rr = [4.0e6, 3.0e6, 3.0e6, 1.0, 2.0, 3.0];
+            restart_static_start(&mut rtk);
+            let states = rtk.states();
+            assert_eq!(rtk.mode() == RtkMode::StaticStart, returns, "{tt}");
+            assert_eq!(rtk.events().len(), usize::from(returns), "{tt}");
+            let position = returns.then(|| EcefPosition::from_raw(BASE));
+            assert_eq!(states.position, position, "{tt}");
+            assert_eq!(states.velocity, returns.then_some([1e-6; 3]), "{tt}");
+            assert_eq!(states.acceleration, returns.then_some([1e-6; 3]), "{tt}");
+            assert_eq!(rtk.ambiguity.fixed_epochs, 7);
+            assert_eq!(rtk.options(), &options);
+        }
+    }
+
+    /// Without dynamics the return sets the position only; another mode has no return.
+    #[test]
+    fn a_gap_changes_only_a_static_start() {
+        for (mode, returns) in [(RtkMode::StaticStart, true), (RtkMode::Kinematic, false)] {
+            let options = RtkOptions {
+                mode,
+                dynamics: false,
+                ..gps_only()
+            };
+            let mut rtk = Rtk::new(options).unwrap();
+            rtk.tt = 301.0;
+            rtk.solution.rr = [4.0e6, 3.0e6, 3.0e6, 1.0, 2.0, 3.0];
+            restart_static_start(&mut rtk);
+            assert_eq!(rtk.states().position.is_some(), returns, "{mode:?}");
+            assert_eq!(rtk.states().velocity, None);
+            assert_eq!(rtk.mode(), mode);
+        }
     }
 
     /// A record with every measured value of the first frequency.

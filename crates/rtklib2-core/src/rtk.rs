@@ -18,8 +18,10 @@
 //! search that passes the ratio test gives a `Fix` solution. The search can leave one
 //! satellite out in turn and can be repeated without new satellites. BeiDou satellites are
 //! searched only when [`AmbiguityOptions::beidou`] is on, as in RTKLIB-EX it is off by
-//! default. Not there: holding the integers for later epochs, the instantaneous mode and the
-//! static start. A fixed solution is not proof that the integers are right.
+//! default. With [`AmbiguityMode::Instantaneous`] the phase biases start new in each epoch,
+//! and with [`RtkMode::StaticStart`] the rover is static until enough epochs are fixed. Not
+//! there: holding the integers for later epochs. A fixed solution is not proof that the
+//! integers are right.
 //!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
 //! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
@@ -395,6 +397,8 @@ const DEFAULT_POSITION_VARIANCE_LIMIT: f64 = 0.25;
 #[derive(Clone, Debug)]
 pub struct Rtk {
     options: RtkOptions,
+    /// The mode in use: that of the options, or kinematic after a static start.
+    mode: RtkMode,
     /// The single point position of the rover.
     spp: Spp,
     /// The states.
@@ -447,8 +451,10 @@ impl Rtk {
             included_satellites: options.included_satellites.clone(),
             receiver_error: options.receiver_error,
         });
+        let mode = options.mode;
         Ok(Rtk {
             options,
+            mode,
             spp,
             states: state::States::new(),
             tracks: state::Tracks::new(),
@@ -536,8 +542,6 @@ impl Rtk {
     /// there is no double difference and no baseline row (known difference D20).
     /// [`Rtk::events`] lists what happened in the call, also after an `Err`.
     ///
-    /// The static start of RTKLIB-EX is not implemented.
-    ///
     /// The views [`Rtk::satellites`], [`Rtk::states`], [`Rtk::double_differences`] and
     /// [`Rtk::baseline_residuals`] show the state after the call.
     ///
@@ -572,9 +576,16 @@ impl Rtk {
         &self.events
     }
 
-    /// The options of the engine.
+    /// The options of the engine, as given to [`Rtk::new`].
     pub fn options(&self) -> &RtkOptions {
         &self.options
+    }
+
+    /// The mode in use after the last call of [`Rtk::solve`]. It is the mode of the options,
+    /// except with [`RtkMode::StaticStart`]: [`RtkMode::Kinematic`] once the static phase
+    /// is over.
+    pub fn mode(&self) -> RtkMode {
+        self.mode
     }
 
     /// The satellites that the engine has seen, after the last call of [`Rtk::solve`].
@@ -750,6 +761,17 @@ pub enum RtkMode {
     /// The rover stands still: the position state is set once and is not changed by the
     /// time update.
     Static,
+    /// The rover stands still at the start of the run. The position is treated as with
+    /// [`RtkMode::Static`] until [`AmbiguityOptions::min_fixed_epochs`] epochs in a row are
+    /// fixed; from then on the rover is kinematic. Without a fix (the search off, or the
+    /// ionosphere-free combination) it stays static.
+    ///
+    /// More than 300 s without rover data lead back to the static phase: the position starts
+    /// again from the single point position, with dynamics the velocity and acceleration
+    /// too. The number of fixed epochs in a row is not set to 0 then, so a first epoch
+    /// after the gap that is fixed at once can end the static phase in that epoch, as in
+    /// RTKLIB-EX. [`Rtk::mode`] gives the phase.
+    StaticStart,
 }
 
 /// How the ionosphere is treated (RTKLIB-EX option `pos1-ionoopt`).
@@ -835,7 +857,7 @@ pub enum ResidualKind {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtkOptions {
-    /// Kinematic or static.
+    /// Kinematic, static or static start.
     /// RTKLIB-EX option `pos1-posmode`, default kinematic.
     pub mode: RtkMode,
     /// Number of frequencies, 1 to 4.
@@ -1327,6 +1349,19 @@ pub enum RtkEvent {
     AmbiguitySearchFailed {
         /// The error.
         error: Error,
+    },
+    /// The static phase of [`RtkMode::StaticStart`] is over: the rover is kinematic from the
+    /// next epoch on (message "Fix and hold complete: switch to kinematic mode").
+    StaticStartFinished {
+        /// The number of fixed epochs in a row.
+        fixed_epochs: u32,
+    },
+    /// More than 300 s passed without rover data, so a run with [`RtkMode::StaticStart`]
+    /// starts its static phase again (message "No data for > 5 min: switch back to static
+    /// mode").
+    StaticStartAgain {
+        /// The time since the last epoch (s), negative when the time went back.
+        gap: f64,
     },
 }
 

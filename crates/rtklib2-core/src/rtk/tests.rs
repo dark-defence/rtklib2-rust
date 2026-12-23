@@ -213,6 +213,7 @@ fn default_ambiguity_options() {
     assert_eq!(a.elevation_mask, 0.0);
     assert_eq!(a.min_fixed_satellites, 4);
     assert_eq!(a.min_drop_pairs, 10);
+    assert_eq!(a.min_fixed_epochs, 20);
 }
 
 /// NaN, infinity and a negative number are refused in each ratio; the mask of the search
