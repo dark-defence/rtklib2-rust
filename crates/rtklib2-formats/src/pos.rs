@@ -99,6 +99,43 @@
 //! assert!(text.contains("\n1316 518400.000 "));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! # Reading
+//!
+//! [`PosReader`] reads a solution file record by record, so the memory does not grow with
+//! the file. A record holds the values in the form of the file: latitude, longitude and
+//! height in degrees, XYZ, or east, north and up from a base station, with the velocity
+//! columns when the line has them. Latitude and longitude become radians. The reader reads
+//! the time as GPS week and time of week.
+//!
+//! - A column line (it names the position columns) sets the form of all lines after it,
+//!   until the next column line. A base station line belongs to the next column line.
+//! - Without a column line the lines are read as latitude, longitude and height in degrees
+//!   and GPS time; the reader gives one error for this.
+//! - Each line that cannot be read gives one error with its line number, and the next call
+//!   reads on. A last line with no line end is an error: the file can be cut inside a
+//!   number. A line of more than 4096 bytes is an error. `collect` into a `Result` stops
+//!   at the first error; `filter_map` skips the bad lines.
+//! - A line may end after the position or after any group of fields. The fields after the
+//!   last known one are not read.
+//! - The reader gives errors, not values, for the lines of these forms: calendar time, UTC
+//!   and JST, degrees-minutes-seconds, a separator other than blanks, heights above the
+//!   geoid, GSI daily coordinates, NMEA sentences and solution status lines.
+//!
+//! ```
+//! use rtklib2_formats::pos::{PosPosition, PosReader};
+//!
+//! let text = "%  GPST  x-ecef(m)  y-ecef(m)  z-ecef(m)   Q  ns\r\n\
+//!             1316 518400.000  -3976219.9514   3382373.1614   3652513.4082   2   7\r\n";
+//! for record in PosReader::new(text.as_bytes())? {
+//!     let record = record?;
+//!     assert_eq!(record.quality, Some(2));
+//!     assert!(matches!(record.position, PosPosition::Ecef(_)));
+//! }
+//! # Ok::<(), rtklib2_formats::Error>(())
+//! ```
+//!
+//! [`PosReader::open`] reads a file by its path.
 
 mod read;
 
