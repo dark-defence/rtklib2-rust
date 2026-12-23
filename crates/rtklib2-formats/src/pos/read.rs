@@ -260,7 +260,8 @@ impl PosRecord {
 /// The position of a record, in the form that the file holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PosPosition {
-    /// Latitude, longitude (radians) and ellipsoidal height (m), WGS84.
+    /// Latitude, longitude (radians) and ellipsoidal height (m), WGS84. Also for a file
+    /// with no legend line, which does not say which heights it has.
     Geodetic(Geodetic),
     /// The same, with the height above the geoid.
     AboveGeoid {
