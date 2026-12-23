@@ -245,7 +245,7 @@ impl MapView {
 
     /// Keeps the camera where a test put it: the view does not go to the tracks by
     /// itself.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn stay(&mut self) {
         self.placed = true;
     }

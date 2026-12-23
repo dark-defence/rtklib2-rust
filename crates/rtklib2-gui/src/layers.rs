@@ -675,7 +675,8 @@ mod tests {
     }
 
     // A long track keeps its number while the user is busy with the pointer, and gets
-    // the new one in the first frame without input. A short or a new track does not wait.
+    // the new one in the first frame without input. A short or a new track does not
+    // wait.
     #[test]
     fn a_long_track_waits_for_its_spread_while_the_user_is_busy() {
         let base = Instant::now();
