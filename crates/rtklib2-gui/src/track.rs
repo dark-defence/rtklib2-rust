@@ -1,0 +1,438 @@
+//! The tracks of a connection: every position of the receiver and of rtklib2, kept in
+//! blocks. It has no drawing code. A position is drawn only: it goes into no status text,
+//! log or file name.
+
+use std::collections::VecDeque;
+
+use rtklib2_core::spp::SolutionStatus;
+use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::ubx::nav::{CarrierSolution, FixType, NavPvt};
+use rtklib2_stream::session::SessionEvent;
+
+use crate::history::GeoPoint;
+use crate::live_spp::SppUpdate;
+
+/// Points of one block. Old points leave a track one whole block at a time.
+pub(crate) const BLOCK_POINTS: usize = 256;
+
+/// The most points of a track (start value, `untested`): almost 28 hours at 10 points a
+/// second.
+pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
+
+/// Where the points of a track come from, in the order of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TrackOrigin {
+    /// The position that the receiver sends.
+    Receiver,
+    /// The position that rtklib2 computes.
+    Rtklib2,
+}
+
+/// The kind of the solution of a point, in the order of the lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SolutionKind {
+    /// Fixed carrier phase ambiguities.
+    Fix,
+    /// Float carrier phase ambiguities.
+    Float,
+    /// Code solution with corrections.
+    Corrected,
+    /// Single point solution.
+    Single,
+    /// No position fix of these kinds.
+    Other,
+}
+
+impl SolutionKind {
+    /// Every kind, in the order of the lists.
+    pub(crate) const ALL: [SolutionKind; 5] = [
+        SolutionKind::Fix,
+        SolutionKind::Float,
+        SolutionKind::Corrected,
+        SolutionKind::Single,
+        SolutionKind::Other,
+    ];
+}
+
+/// One position of a track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TrackPoint {
+    /// Time in GPST; `None` when the source gave no valid date.
+    pub(crate) time: Option<Time>,
+    /// Position in ECEF (m).
+    pub(crate) ecef: [f64; 3],
+    /// Kind of the solution.
+    pub(crate) kind: SolutionKind,
+}
+
+/// The kind of a NAV-PVT solution.
+fn receiver_kind(pvt: &NavPvt) -> SolutionKind {
+    match pvt.fix_type {
+        FixType::NoFix | FixType::DeadReckoning | FixType::TimeOnly | FixType::Other(_) => {
+            SolutionKind::Other
+        }
+        _ => match pvt.carrier_solution {
+            CarrierSolution::Fixed => SolutionKind::Fix,
+            CarrierSolution::Float => SolutionKind::Float,
+            _ if pvt.diff_soln => SolutionKind::Corrected,
+            _ => SolutionKind::Single,
+        },
+    }
+}
+
+/// Milliseconds of one second, for `iTOW`.
+const MS_PER_SECOND: f64 = 1000.0;
+
+/// The GPST of a NAV-PVT: `iTOW` gives the moment, the UTC date and time give only the
+/// week. `None` when one of them is missing or wrong.
+fn receiver_time(pvt: &NavPvt) -> Option<Time> {
+    let (date, clock) = (pvt.utc_date?, pvt.utc_time?);
+    let utc = Time::from_calendar(CalendarFields::from_raw([
+        f64::from(date.year),
+        f64::from(date.month),
+        f64::from(date.day),
+        f64::from(clock.hour),
+        f64::from(clock.minute),
+        f64::from(clock.second) + clock.fraction_s,
+    ]))
+    .ok()?;
+    let near = utc.utc_to_gps();
+    let (week, _) = near.to_gps_week();
+    let time = Time::from_gps_week(week, f64::from(pvt.itow_ms) / MS_PER_SECOND).ok()?;
+    Some(time.adjust_week(near))
+}
+
+/// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
+/// same epoch as `pvt`.
+pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
+    TrackPoint {
+        time: receiver_time(pvt),
+        ecef: position.ecef(),
+        kind: receiver_kind(pvt),
+    }
+}
+
+/// The points of the solutions of an update, up to the first stop of the calculation.
+pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackPoint> {
+    update
+        .events
+        .iter()
+        .take_while(|event| !matches!(event, SessionEvent::Stopped { .. }))
+        .filter_map(|event| match event {
+            SessionEvent::Epoch {
+                result: Ok(solution),
+                ..
+            } => Some(TrackPoint {
+                time: Some(solution.time),
+                ecef: solution.position.into_array(),
+                kind: match solution.status {
+                    SolutionStatus::Fix => SolutionKind::Fix,
+                    SolutionStatus::Float => SolutionKind::Float,
+                    SolutionStatus::Single => SolutionKind::Single,
+                    SolutionStatus::Sbas | SolutionStatus::Dgps | SolutionStatus::Ppp => {
+                        SolutionKind::Corrected
+                    }
+                    // `SolutionStatus` is `#[non_exhaustive]`.
+                    _ => SolutionKind::Other,
+                },
+            }),
+            _ => None,
+        })
+}
+
+/// The points of one origin, oldest first.
+#[derive(Clone, Debug)]
+pub(crate) struct Track {
+    origin: TrackOrigin,
+    blocks: VecDeque<Vec<TrackPoint>>,
+    len: usize,
+    /// Points of each kind, in the order of [`SolutionKind::ALL`].
+    kinds: [usize; SolutionKind::ALL.len()],
+    revision: u64,
+    dropped: u64,
+}
+
+impl Track {
+    fn new(origin: TrackOrigin) -> Track {
+        Track {
+            origin,
+            blocks: VecDeque::new(),
+            len: 0,
+            kinds: [0; SolutionKind::ALL.len()],
+            revision: 0,
+            dropped: 0,
+        }
+    }
+
+    /// Adds a point. When the track then holds more than [`LIVE_POINTS_MAX`] points, the
+    /// oldest whole block leaves.
+    fn push(&mut self, point: TrackPoint) {
+        match self.blocks.back_mut() {
+            Some(block) if block.len() < BLOCK_POINTS => block.push(point),
+            _ => {
+                let mut block = Vec::with_capacity(BLOCK_POINTS);
+                block.push(point);
+                self.blocks.push_back(block);
+            }
+        }
+        self.len += 1;
+        self.kinds[point.kind as usize] += 1;
+        self.revision += 1;
+        if self.len > LIVE_POINTS_MAX
+            && let Some(old) = self.blocks.pop_front()
+        {
+            self.len -= old.len();
+            self.dropped += old.len() as u64;
+            for point in old {
+                self.kinds[point.kind as usize] -= 1;
+            }
+        }
+    }
+
+    /// Where the points come from.
+    pub(crate) fn origin(&self) -> TrackOrigin {
+        self.origin
+    }
+
+    /// The number of points that the track holds.
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// The points, oldest first.
+    pub(crate) fn points(&self) -> impl DoubleEndedIterator<Item = &TrackPoint> {
+        self.blocks.iter().flatten()
+    }
+
+    /// The number of points of `kind`.
+    pub(crate) fn count(&self, kind: SolutionKind) -> usize {
+        self.kinds[kind as usize]
+    }
+
+    /// Grows by 1 with each point, so that a reader knows that the track changed.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The number of old points that left the track.
+    pub(crate) fn dropped(&self) -> u64 {
+        self.dropped
+    }
+}
+
+/// The tracks of one connection.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TrackStore {
+    /// In the order of [`TrackOrigin`]; no track is empty.
+    tracks: Vec<Track>,
+}
+
+impl TrackStore {
+    /// Adds a point to the track of `origin`, which starts with its first point.
+    pub(crate) fn push(&mut self, origin: TrackOrigin, point: TrackPoint) {
+        let index = match self.tracks.binary_search_by_key(&origin, Track::origin) {
+            Ok(index) => index,
+            Err(index) => {
+                self.tracks.insert(index, Track::new(origin));
+                index
+            }
+        };
+        self.tracks[index].push(point);
+    }
+
+    /// Removes the track of `origin`.
+    pub(crate) fn clear(&mut self, origin: TrackOrigin) {
+        self.tracks.retain(|track| track.origin != origin);
+    }
+
+    /// The tracks: the receiver first, then rtklib2.
+    pub(crate) fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::live_spp::tests::{failed, pvt, solution, update};
+    use rtklib2_core::Error;
+    use rtklib2_core::ephemeris::LiveNavigationError;
+    use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
+    use std::time::Instant;
+
+    /// A made-up point without a time.
+    pub(crate) fn point(x: f64, kind: SolutionKind) -> TrackPoint {
+        TrackPoint {
+            time: None,
+            ecef: [x, 0.0, 0.0],
+            kind,
+        }
+    }
+
+    // 1,000,001 points: the 256 oldest leave, so 999,745 stay and point 256 (from 0) is
+    // the first one. The first 300 points are of the kind Fix, so 44 of them stay.
+    #[test]
+    fn a_full_track_drops_its_oldest_block() {
+        let mut store = TrackStore::default();
+        for i in 0..1_000_001u32 {
+            let kind = if i < 300 {
+                SolutionKind::Fix
+            } else {
+                SolutionKind::Single
+            };
+            store.push(TrackOrigin::Receiver, point(f64::from(i), kind));
+        }
+        let track = &store.tracks()[0];
+        assert_eq!(track.len(), 999_745);
+        assert_eq!(track.dropped(), 256);
+        assert_eq!(track.revision(), 1_000_001);
+        assert_eq!(track.points().next().map(|p| p.ecef[0]), Some(256.0));
+        assert_eq!(track.points().count(), 999_745);
+        assert_eq!(track.count(SolutionKind::Fix), 44);
+        let sum: usize = SolutionKind::ALL.iter().map(|&k| track.count(k)).sum();
+        assert_eq!(sum, track.len());
+    }
+
+    #[test]
+    fn the_receiver_track_comes_first_and_each_track_clears_alone() {
+        let mut store = TrackStore::default();
+        store.push(TrackOrigin::Rtklib2, point(1.0, SolutionKind::Single));
+        store.push(TrackOrigin::Receiver, point(2.0, SolutionKind::Fix));
+        store.push(TrackOrigin::Rtklib2, point(3.0, SolutionKind::Float));
+        let of = |store: &TrackStore| -> Vec<(TrackOrigin, usize, u64)> {
+            store
+                .tracks()
+                .iter()
+                .map(|t| (t.origin(), t.len(), t.revision()))
+                .collect()
+        };
+        assert_eq!(
+            of(&store),
+            [(TrackOrigin::Receiver, 1, 1), (TrackOrigin::Rtklib2, 2, 2)]
+        );
+        store.clear(TrackOrigin::Rtklib2);
+        assert_eq!(of(&store), [(TrackOrigin::Receiver, 1, 1)]);
+    }
+
+    // The rows of the table: the fix types without a position fix, then the carrier
+    // solution, then the flag of corrections.
+    #[test]
+    fn the_kind_of_a_receiver_point() {
+        use CarrierSolution as Carrier;
+        use SolutionKind as Kind;
+        for fix in [
+            FixType::NoFix,
+            FixType::DeadReckoning,
+            FixType::TimeOnly,
+            FixType::Other(9),
+        ] {
+            let mut pvt = pvt(0, true, None);
+            pvt.fix_type = fix;
+            pvt.carrier_solution = Carrier::Fixed;
+            assert_eq!(receiver_kind(&pvt), Kind::Other, "{fix:?}");
+        }
+        for fix in [FixType::Fix2D, FixType::Fix3D, FixType::GnssDeadReckoning] {
+            for (carrier, diff, kind) in [
+                (Carrier::Fixed, true, Kind::Fix),
+                (Carrier::Float, true, Kind::Float),
+                (Carrier::None, true, Kind::Corrected),
+                (Carrier::None, false, Kind::Single),
+                (Carrier::Other(3), true, Kind::Corrected),
+                (Carrier::Other(3), false, Kind::Single),
+            ] {
+                let mut pvt = pvt(0, true, None);
+                pvt.fix_type = fix;
+                pvt.carrier_solution = carrier;
+                pvt.diff_soln = diff;
+                assert_eq!(receiver_kind(&pvt), kind, "{fix:?} {carrier:?} {diff}");
+            }
+        }
+    }
+
+    /// A NAV-PVT with this `iTOW` and UTC date and time.
+    fn timed(itow_ms: u32, day: u8, clock: (u8, u8, u8), fraction_s: f64) -> NavPvt {
+        let mut pvt = pvt(itow_ms, true, None);
+        pvt.utc_date = Some(UtcDate {
+            year: 2026,
+            month: 1,
+            day,
+        });
+        pvt.utc_time = Some(UtcTime {
+            hour: clock.0,
+            minute: clock.1,
+            second: clock.2,
+            fraction_s,
+        });
+        pvt
+    }
+
+    // 2026-01-01 is day 16,797 = 2399 x 7 + 4 after 1980-01-06, and GPST is 18 s ahead
+    // of UTC (IERS): 12:00:00 UTC is week 2399, 4 x 86,400 + 43,218 = 388,818 s.
+    #[test]
+    fn the_time_of_a_receiver_point_comes_from_itow() {
+        let pvt = timed(388_818_000, 1, (12, 0, 0), 0.0);
+        let time = receiver_time(&pvt).expect("a date and a time");
+        assert_eq!(time.to_gps_week(), (2399, 388_818.0));
+    }
+
+    // Saturday 2026-01-03 23:59:41.9999 UTC is 23:59:59.9999 GPST, still week 2399;
+    // `iTOW` 0 is the start of week 2400.
+    #[test]
+    fn the_week_of_a_receiver_point_follows_itow_over_the_week_edge() {
+        let pvt = timed(0, 3, (23, 59, 41), 0.9999);
+        let time = receiver_time(&pvt).expect("a date and a time");
+        assert_eq!(time.to_gps_week(), (2400, 0.0));
+    }
+
+    #[test]
+    fn a_receiver_point_without_date_or_time_has_no_time() {
+        let mut no_date = timed(0, 3, (1, 0, 0), 0.0);
+        no_date.utc_date = None;
+        assert_eq!(receiver_time(&no_date), None);
+        let mut no_time = timed(0, 3, (1, 0, 0), 0.0);
+        no_time.utc_time = None;
+        assert_eq!(receiver_time(&no_time), None);
+    }
+
+    // Each status of the library, a failed epoch and a solution after the stop.
+    #[test]
+    fn the_points_of_an_update_are_the_solutions_before_the_stop() {
+        let time = Time::from_gps_week(2399, 1.0).expect("a time");
+        let epoch = |status, x| {
+            let mut made = solution(time, [x, 0.0, 0.0]);
+            made.status = status;
+            SessionEvent::Epoch {
+                time,
+                result: Ok(made),
+            }
+        };
+        let satellite = "G01".parse().expect("a satellite");
+        let events = vec![
+            epoch(SolutionStatus::Fix, 1.0),
+            epoch(SolutionStatus::Float, 2.0),
+            epoch(SolutionStatus::Sbas, 3.0),
+            failed(2.0, Error::NoObservations),
+            epoch(SolutionStatus::Dgps, 4.0),
+            epoch(SolutionStatus::Ppp, 5.0),
+            epoch(SolutionStatus::Single, 6.0),
+            SessionEvent::Stopped {
+                error: LiveNavigationError::HistoryFull { satellite },
+            },
+            epoch(SolutionStatus::Single, 7.0),
+        ];
+        let made: Vec<TrackPoint> = solution_points(&update(1, events, Instant::now())).collect();
+        use SolutionKind as Kind;
+        let kinds = [
+            Kind::Fix,
+            Kind::Float,
+            Kind::Corrected,
+            Kind::Corrected,
+            Kind::Corrected,
+            Kind::Single,
+        ];
+        assert_eq!(made.iter().map(|p| p.kind).collect::<Vec<_>>(), kinds);
+        let x: Vec<f64> = made.iter().map(|p| p.ecef[0]).collect();
+        assert_eq!(x, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert!(made.iter().all(|p| p.time == Some(time)));
+    }
+}

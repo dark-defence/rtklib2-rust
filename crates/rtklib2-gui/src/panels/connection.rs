@@ -14,7 +14,7 @@ const MACOS_USB_MARK: &str = "usbmodem";
 const LINUX_USB_MARK: &str = "ttyACM";
 
 /// Width of the text fields.
-const FIELD_WIDTH: f32 = 220.0;
+pub(crate) const FIELD_WIDTH: f32 = 220.0;
 
 /// What the user asked for in the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
