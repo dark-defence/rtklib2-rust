@@ -115,12 +115,11 @@
 //! of the math library cause this. NavIC follows the rules of the C program, but no
 //! stored data set checks it. The module [`rtk`] names the known differences of the
 //! RTK engine from C. The RTK engine has no ambiguity resolution (no fixed solution),
-//! no backward or combined run, no moving base, no antenna models, no SNR mask and no
-//! excluded satellites. Results can differ in the last bits between targets and, on
+//! no backward or combined run, no moving base and no antenna models. Results can differ in the last bits between targets and, on
 //! macOS and iOS, between a debug and a release build. In the RTK filter such
 //! differences can grow. With default `std` math on macOS ARM64, release tests require
-//! every solution line of 18 of 20 stored RTK runs to equal the whole stored C `.pos`
-//! text. This check excludes the headers. Two runs use separate checks. In
+//! every solution line of all stored RTK runs but two to equal the whole stored C
+//! `.pos` text. This check excludes the headers. Two runs use separate checks. In
 //! `multi_dop`, the changed choice of reference satellite can alter deviation digits.
 //! In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
 //! and deviations. The position check for this run allows 0.15 m per axis from C. Its
