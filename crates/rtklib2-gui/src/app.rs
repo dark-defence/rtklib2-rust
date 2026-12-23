@@ -20,6 +20,7 @@ use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outp
 use crate::map::ground::Ground;
 use crate::map::pictures::Pictures;
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
+use crate::open::Files;
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
@@ -478,6 +479,8 @@ pub(crate) struct App {
     reference: Reference,
     /// The list of the tracks in the left panel. It stays across connections.
     layers: LayerList,
+    /// The open solution files. They stay across connections.
+    files: Files,
     /// The ground map that the user chose. It stays until the program ends.
     ground: Ground,
     /// The view Map: its camera stays across connections.
@@ -501,6 +504,7 @@ impl App {
             view: View::Receiver,
             reference: START_REFERENCE,
             layers: LayerList::default(),
+            files: Files::default(),
             ground: Ground::default(),
             map: MapView::default(),
             pictures,
@@ -753,7 +757,9 @@ impl App {
                 View::Map => {
                     let dark = self.ground.dark(ui.visuals().dark_mode);
                     let calculating = self.spp_switch.is_on();
-                    let shown = self.layers.shown(&self.model.tracks, dark, calculating);
+                    let shown =
+                        self.layers
+                            .shown(&self.model.tracks, &self.files, dark, calculating);
                     let tracks = Tracks {
                         shown: &shown,
                         known: !self.model.tracks.tracks().is_empty(),

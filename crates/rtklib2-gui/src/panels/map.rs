@@ -705,6 +705,8 @@ impl MapView {
         let mark = shown
             .iter()
             .filter_map(|one| {
+                // A track of a file has no mark of a newest point.
+                one.track.newest_at()?;
                 let ground = one.track.points().next_back()?.ground();
                 let at = seen_at(&projection, ground).filter(|&at| rect.contains(at))?;
                 let away = at.distance(pos);
@@ -835,7 +837,8 @@ fn newest_point(
     tracks: Tracks<'_>,
     edge: egui::Color32,
 ) {
-    let Some(point) = shown.track.points().next_back() else {
+    let (Some(at), Some(point)) = (shown.track.newest_at(), shown.track.points().next_back())
+    else {
         return;
     };
     let ground = point.ground();
@@ -849,7 +852,7 @@ fn newest_point(
     else {
         return;
     };
-    let stale = !tracks.connected || is_stale(shown.track.newest_at(), tracks.now, STALE_LIMIT);
+    let stale = !tracks.connected || is_stale(at, tracks.now, STALE_LIMIT);
     let color = if stale { STALE_COLOR } else { shown.color };
     edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, edge);
 }
@@ -1869,7 +1872,8 @@ mod tests {
             let point = TrackPoint::new(None, ground(lat, lon), SolutionKind::Single);
             store.push(TrackOrigin::Receiver, point, Instant::now());
         }
-        let shown = LayerList::default().shown(&store, true, true);
+        let files = crate::open::Files::default();
+        let shown = LayerList::default().shown(&store, &files, true, true);
         let size = egui::vec2(1000.0, 620.0);
         let start = Camera {
             lat: 0.4,

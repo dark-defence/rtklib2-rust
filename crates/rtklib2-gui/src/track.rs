@@ -1,8 +1,9 @@
-//! The tracks of a connection: every position of the receiver and of rtklib2, kept in
-//! blocks. It has no drawing code. A position is drawn only: it goes into no status text,
-//! log or file name.
+//! Tracks: every position of the receiver and of rtklib2 of a connection, and the points
+//! of each open solution file, kept in blocks. It has no drawing code. A position is drawn
+//! only: it goes into no status text, log or file name.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -22,13 +23,15 @@ pub(crate) const BLOCK_POINTS: usize = 256;
 /// second.
 pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
 
-/// Where the points of a track come from, in the order of the list.
+/// Where the points of a track come from. The list shows the receiver first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TrackOrigin {
     /// The position that the receiver sends.
     Receiver,
     /// The position that rtklib2 computes.
     Rtklib2,
+    /// The solution file with this number. The track is not in a [`TrackStore`].
+    File(u64),
 }
 
 /// The kind of the solution of a point, in the order of the lists.
@@ -321,15 +324,17 @@ impl Points {
     }
 }
 
-/// The points of one origin, oldest first.
+/// The points of one origin, oldest first. A live track grows; a track of a file does
+/// not.
 #[derive(Debug)]
 pub(crate) struct Track {
     origin: TrackOrigin,
     id: u64,
-    points: Points,
+    points: Arc<Points>,
     revision: u64,
     dropped: u64,
-    newest_at: Instant,
+    /// `None` for a track of a file.
+    newest_at: Option<Instant>,
 }
 
 impl Track {
@@ -337,21 +342,36 @@ impl Track {
         Track {
             origin,
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            points: Points::default(),
+            points: Arc::default(),
             revision: 0,
             dropped: 0,
-            newest_at: at,
+            newest_at: Some(at),
+        }
+    }
+
+    /// A track of a file: it takes `points` as they are and never grows, so the limit of
+    /// a live track does not apply.
+    pub(crate) fn of_points(origin: TrackOrigin, points: Arc<Points>) -> Track {
+        Track {
+            origin,
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            points,
+            revision: 0,
+            dropped: 0,
+            newest_at: None,
         }
     }
 
     /// Adds a point. When the track then holds more than [`LIVE_POINTS_MAX`] points, the
     /// oldest whole block leaves.
     fn push(&mut self, point: TrackPoint, at: Instant) {
-        self.points.push(point);
-        self.newest_at = at;
+        // A live track gives its points to nobody, so this copies nothing.
+        let points = Arc::make_mut(&mut self.points);
+        points.push(point);
+        self.newest_at = Some(at);
         self.revision += 1;
-        if self.points.len() > LIVE_POINTS_MAX {
-            self.dropped += self.points.drop_oldest_block() as u64;
+        if points.len() > LIVE_POINTS_MAX {
+            self.dropped += points.drop_oldest_block() as u64;
         }
     }
 
@@ -381,8 +401,8 @@ impl Track {
         self.points.blocks()
     }
 
-    /// When the newest point arrived.
-    pub(crate) fn newest_at(&self) -> Instant {
+    /// When the newest point arrived; `None` for a track of a file.
+    pub(crate) fn newest_at(&self) -> Option<Instant> {
         self.newest_at
     }
 

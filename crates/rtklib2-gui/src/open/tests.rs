@@ -40,15 +40,7 @@ pub(crate) fn opened(names: &[&str]) -> Files {
 
 /// The numbers of the rows.
 fn numbers(files: &Files) -> Vec<u64> {
-    files
-        .rows()
-        .map(|row| match row {
-            Row::Waiting { number, .. }
-            | Row::Reading { number, .. }
-            | Row::Failed { number, .. } => number,
-            Row::Open(open) => open.number(),
-        })
-        .collect()
+    files.rows().map(|row| row.number()).collect()
 }
 
 // Only the draw tests use these, and they are built with debug assertions.

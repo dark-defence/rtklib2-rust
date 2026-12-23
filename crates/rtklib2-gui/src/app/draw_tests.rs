@@ -2293,7 +2293,8 @@ fn a_low_window_scrolls_to_the_words_of_the_rows() {
         assert_in_view(&texts, size, words, "words");
         assert_in_view(&texts, size, |text| text == "Ground map", "ground map");
         click_spoken(&mut app, size, "Show Processed");
-        assert_eq!(app.layers.shown(&app.model.tracks, true, true).len(), 1);
+        let shown = app.layers.shown(&app.model.tracks, &app.files, true, true);
+        assert_eq!(shown.len(), 1);
     }
 }
 
@@ -2543,7 +2544,7 @@ fn the_box_and_the_menu_of_a_row_work() {
     click(&mut app, at);
     let names: Vec<_> = app
         .layers
-        .shown(&app.model.tracks, true, true)
+        .shown(&app.model.tracks, &app.files, true, true)
         .iter()
         .map(|s| s.name)
         .collect();

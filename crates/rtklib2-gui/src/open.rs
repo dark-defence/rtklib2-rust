@@ -17,7 +17,7 @@ use crate::job::{Job, Polled, Progress};
 use crate::layers::kind_name;
 use crate::series::Series;
 use crate::solution_file::{self, Failure, Limits, Places, SolutionFile};
-use crate::track::SolutionKind;
+use crate::track::{SolutionKind, Track, TrackOrigin};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -44,6 +44,8 @@ pub(crate) struct OpenFile {
     file: Arc<SolutionFile>,
     series: Arc<Series>,
     kinds: String,
+    /// The points on the map; `None` for a file whose points have no place.
+    track: Option<Track>,
 }
 
 impl OpenFile {
@@ -66,6 +68,11 @@ impl OpenFile {
     /// East, north and up of the points about their mean.
     pub(crate) fn series(&self) -> &Series {
         &self.series
+    }
+
+    /// The track of the file, for the map.
+    pub(crate) fn track(&self) -> Option<&Track> {
+        self.track.as_ref()
     }
 
     /// The share of each kind of solution, for example `fix 98 %, float 2 %`.
@@ -249,6 +256,13 @@ impl Files {
                     number: entry.number,
                     name: entry.name.clone(),
                     kinds: shares(kind_counts(&file.places)),
+                    track: match &file.places {
+                        Places::Earth { points, .. } => Some(Track::of_points(
+                            TrackOrigin::File(entry.number),
+                            Arc::clone(points),
+                        )),
+                        Places::FromBase(_) => None,
+                    },
                     file: Arc::new(file),
                     series: Arc::new(series),
                 }),
@@ -303,6 +317,11 @@ impl Files {
         self.open_files().map(|open| open.file.places.len()).sum()
     }
 
+    /// The open file with `number`.
+    pub(crate) fn open_file(&self, number: u64) -> Option<&OpenFile> {
+        self.open_files().find(|open| open.number == number)
+    }
+
     /// The open files, in the order of the list.
     pub(crate) fn open_files(&self) -> impl Iterator<Item = &OpenFile> {
         self.entries.iter().filter_map(|entry| match &entry.state {
@@ -327,6 +346,18 @@ impl Files {
                 State::Failed(text) => Row::Failed { number, name, text },
             }
         })
+    }
+}
+
+impl Row<'_> {
+    /// The number of the file of the row.
+    pub(crate) fn number(&self) -> u64 {
+        match self {
+            Row::Waiting { number, .. }
+            | Row::Reading { number, .. }
+            | Row::Failed { number, .. } => *number,
+            Row::Open(open) => open.number,
+        }
     }
 }
 
