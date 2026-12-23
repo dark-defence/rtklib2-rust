@@ -1505,3 +1505,107 @@ fn g13_reads_bytes_next_to_non_ascii_text() {
         assert!(g13_hit(&line), "{line:?}");
     }
 }
+
+/// A made-up PNG chunk: length, type, data and four bytes of CRC.
+fn chunk(kind: &str, data: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(data.len()).expect("small chunk");
+    let mut out = length.to_be_bytes().to_vec();
+    out.extend(kind.as_bytes());
+    out.extend(data);
+    out.extend([0; PNG_FIELD]);
+    out
+}
+
+/// A made-up PNG file with these chunks between the header and the end.
+fn picture(middle: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = PNG_SIGNATURE.to_vec();
+    out.extend(chunk("IHDR", &[0; 13]));
+    for (kind, data) in middle {
+        out.extend(chunk(kind, data));
+    }
+    out.extend(chunk("IEND", &[]));
+    out
+}
+
+/// The G14 hit of a made-up file of the picture folder, or nothing.
+fn picture_hit(name: &str, bytes: &[u8]) -> Option<String> {
+    let hits = scan_file(&format!("{IMAGE_DIR_PREFIX}{name}"), bytes);
+    assert!(hits.iter().all(|h| h.rule == "G14" && h.line == 0));
+    hits.into_iter().next().map(|h| h.text)
+}
+
+#[test]
+fn whole_picture_gives_no_hit() {
+    let file = picture(&[("PLTE", &[1, 2, 3]), ("tRNS", &[0]), ("IDAT", b"RR-0")]);
+    assert_eq!(picture_hit("a.png", &file), None);
+}
+
+#[test]
+fn other_chunk_is_a_hit() {
+    let file = picture(&[("IDAT", &[0]), ("tEXt", b"note")]);
+    assert_eq!(
+        picture_hit("a.png", &file).as_deref(),
+        Some("chunk tEXt is not allowed")
+    );
+    let mut late = PNG_SIGNATURE.to_vec();
+    late.extend(chunk("IDAT", &[0]));
+    late.extend(chunk("IEND", &[]));
+    assert_eq!(
+        picture_hit("a.png", &late).as_deref(),
+        Some("first chunk is IDAT, not the header")
+    );
+}
+
+#[test]
+fn bytes_after_the_end_are_a_hit() {
+    let mut file = picture(&[("IDAT", &[0])]);
+    file.push(0);
+    assert_eq!(
+        picture_hit("a.png", &file).as_deref(),
+        Some("1 bytes after the end")
+    );
+}
+
+#[test]
+fn cut_picture_is_a_hit() {
+    let file = picture(&[("IDAT", &[0; 8])]);
+    let cut = Some("the file ends inside a chunk or before the end chunk");
+    for length in PNG_SIGNATURE.len()..file.len() {
+        assert_eq!(
+            picture_hit("a.png", &file[..length]).as_deref(),
+            cut,
+            "{length}"
+        );
+    }
+    let mut long = PNG_SIGNATURE.to_vec();
+    long.extend(u32::MAX.to_be_bytes());
+    long.extend(PNG_FIRST_CHUNK);
+    assert_eq!(picture_hit("a.png", &long).as_deref(), cut);
+    assert_eq!(
+        picture_hit("a.png", b"GIF89a").as_deref(),
+        Some("no PNG signature")
+    );
+}
+
+#[test]
+fn large_picture_is_a_hit() {
+    let data = vec![0; PICTURE_LIMIT - picture(&[("IDAT", &[])]).len()];
+    assert_eq!(picture_hit("a.png", &picture(&[("IDAT", &data)])), None);
+    let mut more = data;
+    more.push(0);
+    let text = picture_hit("a.png", &picture(&[("IDAT", &more)]));
+    assert_eq!(text.as_deref(), Some("600001 bytes, limit 600000"));
+}
+
+#[test]
+fn picture_folder_takes_png_and_svg_only() {
+    let file = picture(&[("IDAT", &[0])]);
+    for name in ["a.jpg", "a.PNG", "a", "notes.md"] {
+        let text = picture_hit(name, &file);
+        assert_eq!(text.as_deref(), Some("not a .png or .svg file"), "{name}");
+    }
+    let svg = scan_file("guide/images/a.svg", b"<svg>RR-0</svg>");
+    assert_eq!(svg.iter().map(|h| h.rule).collect::<Vec<_>>(), ["G1"]);
+    let page = scan_file("guide/a.png", b"RR-0");
+    assert_eq!(page.iter().map(|h| h.rule).collect::<Vec<_>>(), ["G1"]);
+}
