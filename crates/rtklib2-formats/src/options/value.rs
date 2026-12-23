@@ -1,5 +1,6 @@
 //! The value of a key from the bytes of an option file, and the text of a number.
 
+use super::read::{before_comment, cut_end};
 use super::table::{Kind, Row};
 use super::{MAX_LINE_BYTES, OptionValue};
 use rtklib2_core::sat::Satellite;
@@ -13,6 +14,10 @@ const MASK_SEPARATOR: u8 = b',';
 
 /// Width of the name column of a written line; the name of each key fits.
 const NAME_WIDTH: usize = 18;
+
+/// Longest value (bytes as UTF-8): what a written line with the longest key column
+/// leaves of the longest line. A limit of this library.
+pub(super) const MAX_VALUE_BYTES: usize = MAX_LINE_BYTES - NAME_WIDTH - " =".len();
 
 /// Smallest decimal exponent that a number is written without an exponent.
 const PLAIN_FIRST_EXPONENT: i32 = -4;
@@ -61,6 +66,9 @@ pub(super) fn default_value(row: &Row) -> OptionValue {
 /// The value of a row from the bytes after `=`, with no byte at the end that the
 /// reader cuts.
 pub(super) fn read_value(row: &Row, text: &[u8]) -> Reading {
+    if String::from_utf8_lossy(text).len() > MAX_VALUE_BYTES {
+        return Reading::Refused;
+    }
     match row.kind {
         Kind::Integer(_) => {
             // Many files hold `off` as the sum of tide corrections.
@@ -85,22 +93,18 @@ pub(super) fn read_value(row: &Row, text: &[u8]) -> Reading {
 /// The value of a row from a text that [`super::OptionSet::set`] takes, or the reason
 /// why it does not.
 pub(super) fn strict_value(row: &Row, text: &str) -> Result<OptionValue, &'static str> {
-    if text.contains('#') {
-        return Err("value holds '#'");
+    // Only what a line of a file cannot give back is refused.
+    let bytes = text.as_bytes();
+    if bytes.contains(&b'\n') {
+        return Err("value holds a line end");
     }
-    if text.chars().any(|c| c.is_control() && c != '\t') {
-        return Err("value holds a control character");
+    if before_comment(bytes).len() != bytes.len() {
+        return Err("value holds '#' or a NUL byte");
     }
-    if text.ends_with([' ', '\t']) {
-        return Err("value ends with a blank");
-    }
-    if row.name.len().max(NAME_WIDTH) + " =".len() + text.len() > MAX_LINE_BYTES {
-        return Err("value is too long");
+    if cut_end(bytes).len() != bytes.len() {
+        return Err("value ends with a byte that a file loses");
     }
     let number_kind = matches!(row.kind, Kind::Integer(_) | Kind::Number(_));
-    if number_kind && text.starts_with([' ', '\t']) {
-        return Err("value starts with a blank");
-    }
     match read_value(row, text.as_bytes()) {
         // `off` is a guess for a number that `set` does not take.
         Reading::Plain(_) if number_kind && text.parse::<f64>().is_err() => {
@@ -252,9 +256,10 @@ fn mask(text: &[u8]) -> Option<(String, bool)> {
     let mut used = 0;
     for field in fields.filter(|field| !field.is_empty()) {
         let trimmed = field.trim_ascii_end();
-        let (level, whole) = number(trimmed)?;
-        plain &= whole;
+        // A later field is no level, so it is not judged.
         if used < MASK_LEVELS {
+            let (level, whole) = number(trimmed)?;
+            plain &= whole;
             levels[used] = level;
             used += 1;
         }

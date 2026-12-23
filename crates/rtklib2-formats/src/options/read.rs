@@ -143,8 +143,15 @@ pub fn read_options_file<P: AsRef<Path>>(path: P) -> Result<(OptionSet, Vec<Opti
     read_options(BufReader::new(File::open(path)?))
 }
 
+/// The part of a line before its end: a NUL byte ends a line, and `#` starts a
+/// comment.
+pub(super) fn before_comment(line: &[u8]) -> &[u8] {
+    let end = line.iter().position(|byte| matches!(byte, 0 | b'#'));
+    &line[..end.unwrap_or(line.len())]
+}
+
 /// Cuts the bytes at the end that are blanks or control characters.
-fn cut_end(mut text: &[u8]) -> &[u8] {
+pub(super) fn cut_end(mut text: &[u8]) -> &[u8] {
     while let [head @ .., byte] = text {
         if !(*byte <= b' ' || *byte == 0x7f) {
             break;
@@ -178,9 +185,7 @@ impl State {
 
     /// Takes one line without its line end.
     fn apply(&mut self, line: &[u8]) {
-        // A NUL byte ends a line, and `#` starts a comment.
-        let end = line.iter().position(|byte| matches!(byte, 0 | b'#'));
-        let line = cut_end(&line[..end.unwrap_or(line.len())]);
+        let line = cut_end(before_comment(line));
         if line.is_empty() {
             return;
         }

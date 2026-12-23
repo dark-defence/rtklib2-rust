@@ -1,5 +1,6 @@
 use super::OptionNoteKind as Kind;
 use super::table::{Kind as RowKind, TABLE};
+use super::value::MAX_VALUE_BYTES;
 use super::*;
 
 fn read(text: &[u8]) -> (OptionSet, Vec<OptionNote>) {
@@ -247,23 +248,34 @@ fn the_two_names_of_the_reject_limit_share_one_value() {
     assert_eq!(both, ["6", "6"]);
 }
 
+/// The line `misc-pppopt =` with a value of `length` bytes and a comment that fills the
+/// line up to `total` bytes.
+fn text_line(byte: u8, length: usize, total: usize) -> Vec<u8> {
+    let mut line = b"misc-pppopt =".to_vec();
+    line.resize(line.len() + length, byte);
+    if total > line.len() {
+        line.push(b'#');
+        line.resize(total, b'c');
+    }
+    line.push(b'\n');
+    line
+}
+
 /// KD-OF4: RTKLIB-EX reads a long line as two lines.
 #[test]
 fn kd_of4_a_long_line_is_read_whole_or_skipped() {
-    let line = |length: usize| {
-        let mut line = b"misc-pppopt =".to_vec();
-        line.resize(length, b'a');
-        line.push(b'\n');
-        line
-    };
-    let long = line(2100);
+    let long = text_line(b'a', 2087, 0);
     assert_eq!(kinds(&long), []);
-    assert_eq!(value(&long, "misc-pppopt").len(), 2100 - 13);
-    let longest = line(MAX_LINE_BYTES);
+    assert_eq!(value(&long, "misc-pppopt").len(), 2087);
+    let longest = text_line(b'a', MAX_VALUE_BYTES, MAX_LINE_BYTES);
     assert_eq!(kinds(&longest), []);
-    assert_eq!(value(&longest, "misc-pppopt").len(), MAX_LINE_BYTES - 13);
-    for length in [MAX_LINE_BYTES + 1, 3 * MAX_LINE_BYTES] {
-        let mut file = line(length);
+    assert_eq!(value(&longest, "misc-pppopt").len(), MAX_VALUE_BYTES);
+    // At the limit with no line end.
+    let mut last = longest.clone();
+    last.pop();
+    assert_eq!(kinds(&last), []);
+    for total in [MAX_LINE_BYTES + 1, 3 * MAX_LINE_BYTES] {
+        let mut file = text_line(b'a', MAX_VALUE_BYTES, total);
         file.extend_from_slice(b"pos1-elmask =3\nfoo\n");
         let notes = read(&file).1;
         let lines: Vec<_> = notes.iter().map(|note| (note.line, &note.kind)).collect();
@@ -271,10 +283,33 @@ fn kd_of4_a_long_line_is_read_whole_or_skipped() {
         assert_eq!(value(&file, "pos1-elmask"), "3");
         assert_eq!(value(&file, "misc-pppopt"), "");
     }
-    // At the limit with no line end.
-    let mut last = line(MAX_LINE_BYTES);
-    last.pop();
-    assert_eq!(kinds(&last), []);
+}
+
+/// The limit of a value counts the bytes as UTF-8, where a byte that is not UTF-8
+/// takes three.
+#[test]
+fn a_value_has_a_limit_as_utf_8() {
+    let key = "misc-pppopt";
+    let taken = text_line(b'a', MAX_VALUE_BYTES, 0);
+    assert_eq!(kinds(&taken), []);
+    let mut set = read(&taken).0;
+    let text = set.get(key).unwrap().to_string();
+    assert_eq!(text.len(), MAX_VALUE_BYTES);
+    set.set(key, &text).unwrap();
+    assert!(set.set(key, &format!("{text}a")).is_err());
+
+    let replaced = text_line(0xff, 21_838, 0);
+    assert_eq!(kinds(&replaced), [Kind::NotUtf8 { key }]);
+    assert_eq!(value(&replaced, key).len(), 3 * 21_838);
+
+    for file in [
+        text_line(b'a', MAX_VALUE_BYTES + 1, 0),
+        text_line(0xff, 21_839, 0),
+    ] {
+        let found = kinds(&file);
+        assert!(matches!(&found[0], Kind::ValueNotUsed { key: at, .. } if *at == key));
+        assert_eq!(value(&file, key), "");
+    }
 }
 
 #[test]
@@ -371,6 +406,15 @@ fn kd_of7_a_value_that_is_no_finite_number_or_word_is_not_used() {
     let mask = b"pos1-snrmask_L1 =1,nan,3\n";
     assert_eq!(kinds(mask), [not_used("pos1-snrmask_L1", "1,nan,3")]);
     assert_eq!(value(mask, "pos1-snrmask_L1"), "0,0,0,0,0,0,0,0,0");
+    // Only the first nine fields are levels.
+    let ninth = b"pos1-snrmask_L1 =1,2,3,4,5,6,7,8,nan\n";
+    let refused = [not_used("pos1-snrmask_L1", "1,2,3,4,5,6,7,8,nan")];
+    assert_eq!(kinds(ninth), refused);
+    let tenth = b"pos1-snrmask_L1 =1,2,3,4,5,6,7,8,9,nan\n";
+    let used = "1,2,3,4,5,6,7,8,9";
+    let guessed = read_as("pos1-snrmask_L1", "1,2,3,4,5,6,7,8,9,nan", used);
+    assert_eq!(kinds(tenth), [guessed]);
+    assert_eq!(value(tenth, "pos1-snrmask_L1"), used);
 }
 
 /// KD-OF1: RTKLIB-EX writes over other data.
@@ -508,6 +552,10 @@ fn set_takes_an_exact_value() {
         ("out-fieldsep", " ", ""),
         ("out-fieldsep", "\\t", "\\t"),
         ("file-dcbfile", " a b", " a b"),
+        ("file-dcbfile", "a\rb", "a\rb"),
+        ("file-dcbfile", "a\x1bb", "a\x1bb"),
+        ("file-dcbfile", "a\tb", "a\tb"),
+        ("file-dcbfile", "a\u{85}", "a\u{85}"),
     ] {
         set.set(key, text).unwrap();
         assert_eq!(set.get(key).unwrap().to_string(), stored, "{key} {text}");
@@ -536,6 +584,11 @@ fn set_refuses_a_value_that_is_not_exact_and_changes_nothing() {
         ("pos1-snrmask_L1", "35,35"),
         ("file-dcbfile", "a#b"),
         ("file-dcbfile", "a\nb"),
+        ("file-dcbfile", "a\0b"),
+        ("file-dcbfile", "a\x07"),
+        ("file-dcbfile", "a\x7f"),
+        ("file-dcbfile", "a\r"),
+        ("pos1-elmask", "\r1"),
         ("file-dcbfile", "a "),
         ("file-dcbfile", "a\t"),
         ("file-dcbfile", &long),

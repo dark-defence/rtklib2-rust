@@ -42,18 +42,21 @@
 //!
 //! # Differences from RTKLIB-EX
 //!
-//! - KD-OF1: a text value has any length. RTKLIB-EX copies it into a buffer of fixed
-//!   size with no check, so a long value writes over other data or ends the program.
+//! - KD-OF1: a text value has up to 65,516 bytes. RTKLIB-EX copies it into a buffer of
+//!   fixed size with no check, so a long value writes over other data or ends the
+//!   program.
 //! - KD-OF2: each read starts from the defaults. RTKLIB-EX keeps the mask levels of the
 //!   file that it read before.
 //! - KD-OF3: a line with an empty key is ignored. RTKLIB-EX sets the first key,
 //!   `pos1-posmode`.
-//! - KD-OF4: a long line is read whole, up to 65,536 bytes; a longer line is skipped.
+//! - KD-OF4: a long line is read whole: a line has up to 65,536 bytes, and a longer
+//!   line is skipped. A value of more than 65,516 bytes, counted as UTF-8, is not used.
 //!   RTKLIB-EX reads a line above 2047 bytes as two lines.
 //! - KD-OF6: a byte above 127 at the end of a value stays. RTKLIB-EX cuts it.
-//! - KD-OF7: `nan`, an infinite or hexadecimal number (also in a mask), a whole number
-//!   out of range and a word that runs over the list of words are not used: the earlier
-//!   value stays. RTKLIB-EX takes them.
+//! - KD-OF7: `nan`, an infinite or hexadecimal number (also in one of the nine levels of
+//!   a mask; the whole mask is not used then), a whole number out of range and a word
+//!   that runs over the list of words are not used: the earlier value stays. RTKLIB-EX
+//!   takes them.
 
 mod read;
 mod table;
@@ -140,12 +143,15 @@ impl OptionSet {
 
     /// Sets the value of a key from its text in an option file.
     ///
-    /// This is stricter than reading a file. The key is the whole name. A number has
-    /// nothing after it and is finite. A word is a whole word of the list or its number.
-    /// A text is one that a file gives back unchanged: it holds no `#` and no control
-    /// character but a tab, it does not end with a blank, its satellites are all
-    /// readable and given once, and its mask levels are nine. One blank is the
-    /// default separator of `out-fieldsep`.
+    /// This is stricter than reading a file. The key is the whole name. A number is
+    /// finite and has nothing before or after it. A word is a whole word of the list or
+    /// its number. Satellites are all readable and given once, and a mask has nine
+    /// levels or is empty.
+    ///
+    /// Each other text is taken when a line of a file gives it back unchanged. Refused
+    /// are a `#`, a NUL byte, a line feed, a blank or control byte at the end (0x01 to
+    /// 0x20 and 0x7f) and a value of more than 65,516 bytes. One blank is the default
+    /// separator of `out-fieldsep`.
     ///
     /// # Errors
     ///

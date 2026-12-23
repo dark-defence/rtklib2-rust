@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 /// Pieces of option files, so that the made-up input reaches more than the first
 /// check of a line.
-const PIECES: [&str; 26] = [
+const PIECES: [&str; 27] = [
     "\npos1-elmask=",
     "\npos1-exclsats=",
     "\npos1-snrmask_L1=",
@@ -34,6 +34,7 @@ const PIECES: [&str; 26] = [
     "1e999",
     "38.5",
     "\u{e9}",
+    "\u{85}",
 ];
 
 fn part() -> impl Strategy<Value = Vec<u8>> {
@@ -56,11 +57,8 @@ fn any_bytes_give_a_set_that_takes_its_own_texts() {
         let mut set = read.clone();
         for (key, value) in read.iter() {
             let text = value.to_string();
-            // A file can give a control character in a text, which `set` refuses.
-            if let Err(error) = set.set(key, &text) {
-                let control = text.chars().any(|c| c.is_control() && c != '\t');
-                prop_assert!(control, "{key}: {error}");
-            }
+            let taken = set.set(key, &text);
+            prop_assert!(taken.is_ok(), "{}: {:?}", key, taken);
         }
         prop_assert_eq!(&set, &read);
         Ok(())
