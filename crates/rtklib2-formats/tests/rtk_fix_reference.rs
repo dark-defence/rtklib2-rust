@@ -110,7 +110,6 @@ fn harness_reads_the_keys_of_the_option_files() {
     assert_eq!(part.elevation_mask, 15.5_f64.to_radians());
     assert_eq!(part.min_fixed_satellites, 45);
     assert_eq!(part.min_drop_pairs, 46);
-    assert_eq!(part.min_fixed_epochs, 20);
 }
 
 /// An option file of a float run gives the mode off.

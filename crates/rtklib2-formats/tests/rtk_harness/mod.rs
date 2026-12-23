@@ -1361,7 +1361,7 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
 /// have keeps the default. `pos2-armode` is `off` or `continuous`, `pos2-gloarmode` `off` or
 /// `on`; any other text panics with it. The other keys are `pos2-bdsarmode`, `-arfilter`,
 /// `-arthres`, `-arthresmin`, `-arthresmax`, `-arelmask` (degrees), `-minfixsats`,
-/// `-mindropsats` and `-arminfix`.
+/// `-mindropsats`.
 pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     let text = |key: &str| {
         conf.iter()
@@ -1408,7 +1408,6 @@ pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     }
     options.min_fixed_satellites = count("pos2-minfixsats", options.min_fixed_satellites);
     options.min_drop_pairs = count("pos2-mindropsats", options.min_drop_pairs);
-    options.min_fixed_epochs = count("pos2-arminfix", options.min_fixed_epochs);
     options
 }
 

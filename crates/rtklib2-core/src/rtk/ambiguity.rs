@@ -31,8 +31,6 @@ const DEFAULT_MIN_FIXED_SATELLITES: u32 = 4;
 /// RTKLIB-EX default of the least number of pairs of a search after which one satellite is
 /// left out.
 const DEFAULT_MIN_DROP_PAIRS: u32 = 10;
-/// RTKLIB-EX default of the number of fixed epochs before the integers are held.
-const DEFAULT_MIN_FIXED_EPOCHS: u32 = 20;
 /// The largest ratio that a solution shows (no unit). RTKLIB-EX value.
 const RATIO_CAP: f64 = 999.9;
 /// A threshold below this turns the search off: the second best candidate is never better
@@ -205,9 +203,6 @@ pub struct AmbiguityOptions {
     /// Least number of pairs of the last search after which one satellite is left out in
     /// turn, when that search failed. RTKLIB-EX option `pos2-mindropsats`, default 10.
     pub min_drop_pairs: u32,
-    /// Number of fixed epochs in a row after which the integers count as held. RTKLIB-EX
-    /// option `pos2-arminfix`, default 20.
-    pub min_fixed_epochs: u32,
 }
 
 impl Default for AmbiguityOptions {
@@ -223,7 +218,6 @@ impl Default for AmbiguityOptions {
             elevation_mask: DEFAULT_ELEVATION_MASK,
             min_fixed_satellites: DEFAULT_MIN_FIXED_SATELLITES,
             min_drop_pairs: DEFAULT_MIN_DROP_PAIRS,
-            min_fixed_epochs: DEFAULT_MIN_FIXED_EPOCHS,
         }
     }
 }
