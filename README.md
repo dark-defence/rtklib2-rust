@@ -212,7 +212,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 297 of 334 funct
 `src/rtklib.h`. Left out 37: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 76 ported, 61 partly, 160 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 80 ported, 61 partly, 156 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -221,7 +221,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 76 | 61 | 160 | 297 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 80 | 61 | 156 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -236,7 +236,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | RTCM 3 decoding | 🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨 | 2 | 1 | 0 | 3 |
 | RTCM 3 encoding | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 1 | 0 | 0 | 1 |
-| RTK fix, ambiguity resolution | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| RTK fix, ambiguity resolution | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 4 | 0 | 0 | 4 |
 | RTK float and RTK modes | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 2 | 0 | 2 |
 | Real-time server, rtkrcv | 🟩🟨⬜⬜⬜⬜⬜⬜⬜⬜ | 1 | 1 | 13 | 15 |
 | Receiver: NovAtel, Unicore | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
@@ -263,10 +263,10 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 315, `Partly`
-222, `Planned` 90, `New` 857, `Out` 245.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 324, `Partly`
+222, `Planned` 90, `New` 848, `Out` 245.
 
-- Ported (76, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (80, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
@@ -274,7 +274,7 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 315, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (61, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (160, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (156, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts
