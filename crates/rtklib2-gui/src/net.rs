@@ -175,6 +175,10 @@ mod tests {
         build_client(false, None, TEST_TIME_LIMIT)
     }
 
+    fn ask(reply: Reply) -> Answer {
+        fetch(&test_client(), &Server::start(reply).address("/tile"))
+    }
+
     #[test]
     fn a_request_says_only_path_host_and_program() {
         let server = Server::start(answer("404 Not Found", &[], b""));
@@ -196,6 +200,40 @@ mod tests {
         assert_eq!(USER_AGENT, agent);
         for (name, _) in &headers {
             assert!(["host", "user-agent", "accept"].contains(&name.as_str()));
+        }
+    }
+
+    #[test]
+    fn a_tile_that_the_service_lacks_is_missing() {
+        let page = &["Content-Type: text/html"];
+        let not_found = answer("404 Not Found", page, b"<html></html>");
+        assert_eq!(ask(not_found), Answer::Missing);
+        assert_eq!(ask(answer("410 Gone", &[], b"")), Answer::Missing);
+    }
+
+    #[test]
+    fn a_refusal_or_a_redirect_is_not_followed() {
+        for status in ["403 Forbidden", "401 Unauthorized", "204 No Content"] {
+            assert_eq!(ask(answer(status, &[], b"")), Answer::Refused);
+        }
+        let other = Server::start(answer("404 Not Found", &[], b""));
+        let location = format!("Location: {}", other.address("/tile"));
+        let moved = answer("302 Found", &[&location], b"");
+        assert_eq!(ask(moved), Answer::Refused);
+        assert_eq!(other.heads(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_busy_service_names_a_pause_or_none() {
+        let limited = answer("429 Too Many Requests", &["Retry-After: 7"], b"");
+        assert_eq!(ask(limited), Answer::Busy(Some(Duration::from_secs(7))));
+        let date = "Retry-After: Wed, 21 Oct 2015 07:28:00 GMT";
+        for reply in [
+            answer("429 Too Many Requests", &[date], b""),
+            answer("500 Internal Server Error", &[], b""),
+            answer("503 Service Unavailable", &[], b""),
+        ] {
+            assert_eq!(ask(reply), Answer::Busy(None));
         }
     }
 
