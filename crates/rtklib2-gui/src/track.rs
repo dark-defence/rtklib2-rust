@@ -55,6 +55,20 @@ impl SolutionKind {
         SolutionKind::Single,
         SolutionKind::Other,
     ];
+
+    /// The kind of a solution with `status`.
+    pub(crate) fn of(status: SolutionStatus) -> SolutionKind {
+        match status {
+            SolutionStatus::Fix => SolutionKind::Fix,
+            SolutionStatus::Float => SolutionKind::Float,
+            SolutionStatus::Single => SolutionKind::Single,
+            SolutionStatus::Sbas | SolutionStatus::Dgps | SolutionStatus::Ppp => {
+                SolutionKind::Corrected
+            }
+            // `SolutionStatus` is `#[non_exhaustive]`.
+            _ => SolutionKind::Other,
+        }
+    }
 }
 
 /// The number that the next track gets. It counts for the whole program, so that no two
@@ -195,19 +209,63 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
             } => Some(TrackPoint::new(
                 Some(solution.time),
                 solution.position.into_array(),
-                match solution.status {
-                    SolutionStatus::Fix => SolutionKind::Fix,
-                    SolutionStatus::Float => SolutionKind::Float,
-                    SolutionStatus::Single => SolutionKind::Single,
-                    SolutionStatus::Sbas | SolutionStatus::Dgps | SolutionStatus::Ppp => {
-                        SolutionKind::Corrected
-                    }
-                    // `SolutionStatus` is `#[non_exhaustive]`.
-                    _ => SolutionKind::Other,
-                },
+                SolutionKind::of(solution.status),
             )),
             _ => None,
         })
+}
+
+/// Points in blocks, oldest first: of a track that grows, or of a file.
+#[derive(Debug, Default)]
+pub(crate) struct Points {
+    blocks: VecDeque<Block>,
+    len: usize,
+    /// Points of each kind, in the order of [`SolutionKind::ALL`].
+    kinds: [usize; SolutionKind::ALL.len()],
+}
+
+impl Points {
+    /// Adds a point at the end.
+    pub(crate) fn push(&mut self, point: TrackPoint) {
+        match self.blocks.back_mut() {
+            Some(block) if block.points.len() < BLOCK_POINTS => block.push(point),
+            _ => self.blocks.push_back(Block::new(point)),
+        }
+        self.len += 1;
+        self.kinds[point.kind as usize] += 1;
+    }
+
+    /// Removes the oldest block and gives the number of its points.
+    fn drop_oldest_block(&mut self) -> usize {
+        let Some(old) = self.blocks.pop_front() else {
+            return 0;
+        };
+        self.len -= old.points.len();
+        for point in &old.points {
+            self.kinds[point.kind as usize] -= 1;
+        }
+        old.points.len()
+    }
+
+    /// The number of points.
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// The points, oldest first.
+    pub(crate) fn points(&self) -> impl DoubleEndedIterator<Item = &TrackPoint> {
+        self.blocks.iter().flat_map(|block| &block.points)
+    }
+
+    /// The blocks, oldest first. Every block but the newest is full.
+    pub(crate) fn blocks(&self) -> impl ExactSizeIterator<Item = &Block> {
+        self.blocks.iter()
+    }
+
+    /// The number of points of `kind`.
+    pub(crate) fn count(&self, kind: SolutionKind) -> usize {
+        self.kinds[kind as usize]
+    }
 }
 
 /// The points of one origin, oldest first.
@@ -215,10 +273,7 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
 pub(crate) struct Track {
     origin: TrackOrigin,
     id: u64,
-    blocks: VecDeque<Block>,
-    len: usize,
-    /// Points of each kind, in the order of [`SolutionKind::ALL`].
-    kinds: [usize; SolutionKind::ALL.len()],
+    points: Points,
     revision: u64,
     dropped: u64,
     newest_at: Instant,
@@ -229,9 +284,7 @@ impl Track {
         Track {
             origin,
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            blocks: VecDeque::new(),
-            len: 0,
-            kinds: [0; SolutionKind::ALL.len()],
+            points: Points::default(),
             revision: 0,
             dropped: 0,
             newest_at: at,
@@ -241,22 +294,11 @@ impl Track {
     /// Adds a point. When the track then holds more than [`LIVE_POINTS_MAX`] points, the
     /// oldest whole block leaves.
     fn push(&mut self, point: TrackPoint, at: Instant) {
-        match self.blocks.back_mut() {
-            Some(block) if block.points.len() < BLOCK_POINTS => block.push(point),
-            _ => self.blocks.push_back(Block::new(point)),
-        }
+        self.points.push(point);
         self.newest_at = at;
-        self.len += 1;
-        self.kinds[point.kind as usize] += 1;
         self.revision += 1;
-        if self.len > LIVE_POINTS_MAX
-            && let Some(old) = self.blocks.pop_front()
-        {
-            self.len -= old.points.len();
-            self.dropped += old.points.len() as u64;
-            for point in old.points {
-                self.kinds[point.kind as usize] -= 1;
-            }
+        if self.points.len() > LIVE_POINTS_MAX {
+            self.dropped += self.points.drop_oldest_block() as u64;
         }
     }
 
@@ -273,17 +315,17 @@ impl Track {
 
     /// The number of points that the track holds.
     pub(crate) fn len(&self) -> usize {
-        self.len
+        self.points.len()
     }
 
     /// The points, oldest first.
     pub(crate) fn points(&self) -> impl DoubleEndedIterator<Item = &TrackPoint> {
-        self.blocks.iter().flat_map(|block| &block.points)
+        self.points.points()
     }
 
     /// The blocks, oldest first. Every block but the newest is full.
     pub(crate) fn blocks(&self) -> impl ExactSizeIterator<Item = &Block> {
-        self.blocks.iter()
+        self.points.blocks()
     }
 
     /// When the newest point arrived.
@@ -293,7 +335,7 @@ impl Track {
 
     /// The number of points of `kind`.
     pub(crate) fn count(&self, kind: SolutionKind) -> usize {
-        self.kinds[kind as usize]
+        self.points.count(kind)
     }
 
     /// Grows by 1 with each point, so that a reader knows that the track changed.
