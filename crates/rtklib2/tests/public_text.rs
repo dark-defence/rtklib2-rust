@@ -27,6 +27,12 @@
 //! a quoted C name or a C pointer access. These places live in the two guide pages, in
 //! `testdata/reference/commands.txt` and in the port map data file; this rule does not
 //! read them.
+//!
+//! Rule G14 holds the folder of the guide pictures, `guide/images/`. A PNG picture there
+//! is not read by rules G1 to G9 (its bytes are no text). It must be a whole PNG file
+//! that holds only the chunks of the picture itself, so no text or time goes along, with
+//! nothing after its end, and at most `PICTURE_LIMIT` bytes. A SVG picture is text and
+//! stays under rules G1 to G9. Any other file there is a hit. A G14 hit has line 0.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -78,6 +84,37 @@ const MADE_UP_CREDENTIAL: &str = "dXNlcjpwdw==";
 
 /// Name of a manifest file.
 const MANIFEST: &str = "Cargo.toml";
+
+/// Folder of the guide pictures, as the start of a path.
+const IMAGE_DIR_PREFIX: &str = "guide/images/";
+
+/// End of the name of a picture that is bytes (rule G14).
+const PNG_EXTENSION: &str = ".png";
+
+/// End of the name of a picture that is text (rules G1 to G9).
+const SVG_EXTENSION: &str = ".svg";
+
+/// Largest size of a PNG picture, bytes. A larger one slows the front page.
+const PICTURE_LIMIT: usize = 600_000;
+
+/// First bytes of a PNG file (W3C PNG, third edition, section 5.2).
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// Size of the length field and of the type field of a PNG chunk, bytes (W3C PNG, third
+/// edition, section 5.3).
+const PNG_FIELD: usize = 4;
+
+/// Bytes of a PNG chunk around its data: length, type and CRC (W3C PNG, third edition,
+/// section 5.3).
+const PNG_CHUNK_OVERHEAD: usize = 3 * PNG_FIELD;
+
+/// The chunk that starts a PNG file and the chunk that ends it.
+const PNG_FIRST_CHUNK: &[u8] = b"IHDR";
+const PNG_LAST_CHUNK: &[u8] = b"IEND";
+
+/// The chunks that a picture may hold: the header, the palette and its transparency, the
+/// image data and the end.
+const PNG_CHUNKS: [&[u8]; 5] = [PNG_FIRST_CHUNK, b"PLTE", b"tRNS", b"IDAT", PNG_LAST_CHUNK];
 
 /// Every name is kept.
 fn keep_all(_name: &str) -> bool {
@@ -612,6 +649,65 @@ fn scan_text(path: &str, text: &str) -> Vec<Hit> {
     hits
 }
 
+/// What is wrong with the bytes of a PNG picture, or `None`. The CRC is not checked.
+fn png_fault(bytes: &[u8]) -> Option<String> {
+    if bytes.len() > PICTURE_LIMIT {
+        return Some(format!("{} bytes, limit {PICTURE_LIMIT}", bytes.len()));
+    }
+    let Some(mut rest) = bytes.strip_prefix(&PNG_SIGNATURE) else {
+        return Some("no PNG signature".to_string());
+    };
+    let cut = || Some("the file ends inside a chunk or before the end chunk".to_string());
+    let mut first = true;
+    loop {
+        let (Some(length), Some(kind)) = (
+            rest.first_chunk::<PNG_FIELD>(),
+            rest.get(PNG_FIELD..2 * PNG_FIELD),
+        ) else {
+            return cut();
+        };
+        let size = usize::try_from(u32::from_be_bytes(*length))
+            .ok()
+            .and_then(|length| length.checked_add(PNG_CHUNK_OVERHEAD));
+        let Some(after) = size.and_then(|size| rest.get(size..)) else {
+            return cut();
+        };
+        let name = String::from_utf8_lossy(kind);
+        if first && kind != PNG_FIRST_CHUNK {
+            return Some(format!("first chunk is {name}, not the header"));
+        }
+        if !PNG_CHUNKS.contains(&kind) {
+            return Some(format!("chunk {name} is not allowed"));
+        }
+        if kind == PNG_LAST_CHUNK {
+            return (!after.is_empty()).then(|| format!("{} bytes after the end", after.len()));
+        }
+        first = false;
+        rest = after;
+    }
+}
+
+/// Hits of one file of rules G1 to G9, G13 and G14.
+fn scan_file(path: &str, bytes: &[u8]) -> Vec<Hit> {
+    if !path.starts_with(IMAGE_DIR_PREFIX) || path.ends_with(SVG_EXTENSION) {
+        return scan_text(path, &String::from_utf8_lossy(bytes));
+    }
+    let fault = if path.ends_with(PNG_EXTENSION) {
+        png_fault(bytes)
+    } else {
+        Some("not a .png or .svg file".to_string())
+    };
+    fault
+        .map(|text| Hit {
+            path: path.to_string(),
+            line: 0,
+            rule: "G14",
+            text,
+        })
+        .into_iter()
+        .collect()
+}
+
 /// Allowed hits: (path, rule id, exact number of hits). A pair passes only with exactly
 /// that number, so an entry that is no longer needed fails the test. An entry holds no
 /// text of a line. The two files of the port map tool hold C paths as test data.
@@ -805,7 +901,7 @@ fn files_of_the_repository_hold_no_internal_text() {
     let mut hits = Vec::new();
     for rel in &files {
         let bytes = fs::read(root.join(rel)).unwrap_or_else(|e| panic!("cannot read {rel}: {e}"));
-        hits.extend(scan_text(rel, &String::from_utf8_lossy(&bytes)));
+        hits.extend(scan_file(rel, &bytes));
     }
     let lines = report(hits, ALLOWED);
     assert!(
