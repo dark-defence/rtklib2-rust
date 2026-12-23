@@ -9,9 +9,11 @@
 mod common;
 
 use common::{
-    RTK_MESSAGE_KINDS, RTK_RUNS, RtkMessage, RtkMessageKind, RtkTraceLine, conf_entries,
-    conf_value, parse_pos_lines, parse_rtk_message, parse_rtk_trace_extract, parse_stat,
-    read_original_run_file, testdata,
+    BASE_LINE_DEVIATION_BOUND, POSITION_BOUND, RTK_MESSAGE_KINDS, RTK_RATIO_BOUND, RTK_RUNS,
+    RtkMessage, RtkMessageKind, RtkTraceLine, conf_entries, conf_value, parse_pos_lines,
+    parse_rtk_message, parse_rtk_trace_extract, parse_stat, read_bytes, read_original_run_file,
+    read_reference_text, read_stable_or_original_text, soundness_counts, stable_file_names,
+    testdata, vector_errors,
 };
 use rtklib2_core::sat::System;
 use rtklib2_formats::rinex::read_obs_file;
@@ -620,4 +622,103 @@ fn code_change_message_with_a_blank_name_has_an_empty_name() {
 #[should_panic(expected = "not a number")]
 fn code_change_message_that_cannot_be_parsed_panics() {
     let _ = parse_rtk_message(CODE_CHANGE_BAD_NUMBER);
+}
+
+/// The runs of `stable/` that the base line test leaves out: in the run of 30 s epochs with
+/// dynamics the unchanged program is far off.
+const NO_BASE_LINE: [&str; 2] = ["rtk_gps_kin.pos", "rtk_multi_ar_dyn.pos"];
+
+/// Number of solution files of `stable/` that the base line test compares.
+const BASE_LINE_RUNS: usize = 28;
+
+/// Largest difference of latitude and longitude in the base line test (deg): one print step of
+/// 9 decimals, with a float margin.
+const ANGLE_STEP_BOUND: f64 = 1e-9 + 1e-12;
+
+/// The solution files of the RTK runs in `stable/`.
+fn stable_solution_files() -> Vec<String> {
+    stable_file_names()
+        .into_iter()
+        .filter(|name| name.starts_with("rtk_") && name.ends_with(".pos"))
+        .collect()
+}
+
+#[test]
+fn every_stable_file_has_a_file_of_the_unchanged_program_and_differs_from_it() {
+    let names = stable_file_names();
+    assert_eq!(names.len(), 72, "files of stable/");
+    for name in names {
+        let stable = read_bytes(&format!("reference/stable/{name}"));
+        assert_ne!(stable, read_bytes(&format!("reference/{name}")), "{name}");
+    }
+}
+
+#[test]
+fn stable_solution_files_are_near_the_files_of_the_unchanged_program() {
+    let mut runs = 0;
+    for name in stable_solution_files() {
+        if NO_BASE_LINE.contains(&name.as_str()) {
+            continue;
+        }
+        runs += 1;
+        let base = parse_pos_lines(&read_reference_text(&name));
+        let lines = parse_pos_lines(&read_stable_or_original_text(&name));
+        assert_eq!(lines.len(), base.len(), "{name}: lines");
+        for (line, old) in lines.iter().zip(&base) {
+            let at = format!("{name}: time {}", old.tow);
+            assert_eq!(
+                (line.week, line.tow, line.q, line.ns, line.age),
+                (old.week, old.tow, old.q, old.ns, old.age),
+                "{at}: time, Q, ns, age"
+            );
+            // The file prints 4 decimals of the height, so its step is POSITION_BOUND.
+            assert!(
+                (line.latitude - old.latitude).abs() <= ANGLE_STEP_BOUND
+                    && (line.longitude - old.longitude).abs() <= ANGLE_STEP_BOUND
+                    && (line.height - old.height).abs() <= POSITION_BOUND + 1e-9,
+                "{at}: position"
+            );
+            for (a, b) in [
+                (line.sdn, old.sdn),
+                (line.sde, old.sde),
+                (line.sdu, old.sdu),
+                (line.sdne, old.sdne),
+                (line.sdeu, old.sdeu),
+                (line.sdun, old.sdun),
+            ] {
+                assert!(
+                    (a - b).abs() <= BASE_LINE_DEVIATION_BOUND,
+                    "{at}: deviation {a} {b}"
+                );
+            }
+            assert!(
+                (line.ratio - old.ratio).abs() <= RTK_RATIO_BOUND,
+                "{at}: ratio"
+            );
+        }
+    }
+    assert_eq!(runs, BASE_LINE_RUNS, "compared runs");
+}
+
+#[test]
+fn stable_solution_files_are_sound() {
+    let files = stable_solution_files();
+    assert_eq!(files.len(), BASE_LINE_RUNS + NO_BASE_LINE.len());
+    for name in files {
+        let lines = parse_pos_lines(&read_stable_or_original_text(&name));
+        assert_eq!(soundness_counts(&lines), [0, 0], "{name}");
+    }
+}
+
+#[test]
+fn unchanged_program_is_far_off_in_the_run_with_dynamics_and_30_s_epochs() {
+    let conf = conf_entries(&read_original_run_file("multi_ar_dyn", ".conf"));
+    let base = [1, 2, 3].map(|axis| {
+        let value = conf_value(&conf, &format!("ant2-pos{axis}"));
+        value.parse::<f64>().expect("base position")
+    });
+    let lines = parse_pos_lines(&read_original_run_file("multi_ar_dyn", ".pos"));
+    assert_eq!(lines.len(), 26, "lines");
+    let worst = vector_errors(&lines, base).into_iter().fold(0.0, f64::max);
+    assert!(worst > 1000.0, "largest error {worst}");
 }
