@@ -585,6 +585,8 @@ fn doppler_strength_and_two_lines_of_types() {
         doppler: Some(-3.5),
         snr: Some(45.0),
         lli: 1,
+        // The digit 5 after the L1 value: 5 * 0.004 cycles.
+        phase_std: Some(5.0 * 0.004),
         ..SignalObs::new(Code::L1C)
     };
     let l2w = SignalObs {
@@ -608,6 +610,96 @@ fn doppler_strength_and_two_lines_of_types() {
         ..SignalObs::new(Code::L5X)
     };
     assert_eq!(sat.signals, vec![l1c, l2w, l5x]);
+}
+
+/// The deviations of the digits 1 to 9: 0.01 * 2^(digit + 5) m for a pseudorange and
+/// digit * 0.004 cycles for a phase (the rule of RTKLIB-EX). Any other character, also
+/// 0 and a blank, gives no deviation and no error. The digit after a Doppler or a signal
+/// strength value is not read.
+#[test]
+fn digit_after_a_value_gives_the_deviation() {
+    let code_std = [0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92, 163.84];
+    let mut cases: Vec<(char, Option<f64>, Option<f64>)> = (1..=9u8)
+        .zip(code_std)
+        .map(|(digit, code)| {
+            (
+                char::from(b'0' + digit),
+                Some(code),
+                Some(f64::from(digit) * 0.004),
+            )
+        })
+        .collect();
+    cases.extend(['0', ' ', 'A', 'd', '.', '-'].map(|other| (other, None, None)));
+    for (digit, code, phase) in cases {
+        let text = header_with_types("2.11", &["C1", "L1", "D1", "S1"]);
+        let data = [
+            obs_field("200.000", ' ', digit),
+            obs_field("100.000", ' ', digit),
+            obs_field("-3.500", ' ', digit),
+            obs_field("45.000", ' ', digit),
+        ]
+        .concat();
+        let text = format!("{text}{}  0  1G 3\n{data}\n", epoch_time("0.0000000"));
+        let obs = parse(&text).unwrap();
+        let expected = SignalObs {
+            pseudorange: Some(200.0),
+            phase: Some(100.0),
+            doppler: Some(-3.5),
+            snr: Some(45.0),
+            pseudorange_std: code,
+            phase_std: phase,
+            ..SignalObs::new(Code::L1C)
+        };
+        assert_eq!(
+            obs.epochs[0].satellites[0].signals,
+            vec![expected],
+            "digit {digit:?}"
+        );
+    }
+}
+
+/// C1 and P1 of one satellite are two records, and each keeps the digit of its own field.
+#[test]
+fn deviation_stays_with_the_record_of_its_field() {
+    let text = header_with_types("2.11", &["C1", "P1"]);
+    let data = [
+        obs_field("200.000", ' ', '3'),
+        obs_field("201.000", ' ', '7'),
+    ]
+    .concat();
+    let text = format!("{text}{}  0  1G 3\n{data}\n", epoch_time("0.0000000"));
+    let obs = parse(&text).unwrap();
+    let sat = &obs.epochs[0].satellites[0];
+    // C1 (code 1C) has the higher priority.
+    assert_eq!(sat.pseudorange_std(0, None), Some((Code::L1C, 2.56)));
+    assert_eq!(sat.signals[1].code, Code::L1W);
+    assert_eq!(sat.signals[1].pseudorange_std, Some(40.96));
+}
+
+/// A blank value gives no deviation, except a phase with a loss of lock indicator:
+/// RTKLIB-EX keeps that field with its digit. A field that ends before the digit has no
+/// deviation.
+#[test]
+fn deviation_of_a_field_with_a_blank_value() {
+    let text = header_with_types("2.11", &["C1", "L1", "P2"]);
+    let data = [
+        obs_field("", ' ', '7'),
+        obs_field("", '1', '7'),
+        format!("{:>14}", "300.000"),
+    ]
+    .concat();
+    let text = format!("{text}{}  0  1G 3\n{data}\n", epoch_time("0.0000000"));
+    let obs = parse(&text).unwrap();
+    let l1 = SignalObs {
+        lli: 1,
+        phase_std: Some(7.0 * 0.004),
+        ..SignalObs::new(Code::L1C)
+    };
+    let l2 = SignalObs {
+        pseudorange: Some(300.0),
+        ..SignalObs::new(Code::L2W)
+    };
+    assert_eq!(obs.epochs[0].satellites[0].signals, vec![l1, l2]);
 }
 
 #[test]

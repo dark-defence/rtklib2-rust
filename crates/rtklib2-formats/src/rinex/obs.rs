@@ -143,6 +143,20 @@ const VALUE_WIDTH: usize = 14;
 /// Position of the LLI inside an observation field.
 const LLI_OFFSET: usize = 14;
 
+/// Position of the deviation digit inside an observation field. RINEX names this column
+/// the signal strength indicator.
+const DEVIATION_OFFSET: usize = 15;
+
+/// Scale (m) of the pseudorange deviation of a digit: scale * 2^(digit + exponent)
+/// (RTKLIB-EX value).
+const PSEUDORANGE_STD_SCALE: f64 = 0.01;
+
+/// Added to the digit in the exponent of the pseudorange deviation (RTKLIB-EX value).
+const PSEUDORANGE_STD_EXPONENT: u8 = 5;
+
+/// Carrier phase deviation (cycles) of one step of the digit (RTKLIB-EX value).
+const PHASE_STD_STEP: f64 = 0.004;
+
 /// Observation fields on one data line: 80 columns of 16.
 const FIELDS_PER_LINE: usize = 5;
 
@@ -251,8 +265,14 @@ pub struct RinexObs {
 /// value that is blank or 0.0 is `None`, so the choice of [`SatObs::best_pseudorange`]
 /// never takes a 0.0. A field that starts after the end of a short line is blank. The
 /// LLI is the digit of the file, not only its low two bits (known difference K20). A
-/// field with a blank value and an LLI digit whose low two bits are 0 is empty. The
-/// signal strength digit after the value is not stored.
+/// field with a blank value and an LLI digit whose low two bits are 0 is empty.
+///
+/// The digit after a pseudorange or phase value gives [`SignalObs::pseudorange_std`] or
+/// [`SignalObs::phase_std`] by the rule of RTKLIB-EX: 1 to 9 give a deviation, and 0, a
+/// blank or another character give `None`, never an error. It comes with the value that
+/// is kept. RINEX names this column the signal strength indicator, so in an ordinary
+/// file the number is no measured deviation. The digit after a Doppler or a signal
+/// strength value is not read.
 ///
 /// # Code selection
 ///
@@ -566,6 +586,19 @@ fn listed_codes_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Code> {
         .collect()
 }
 
+/// The digit 1 to 9 of a deviation column, or `None` for any other content.
+fn parse_deviation_digit(column: &[u8]) -> Option<u8> {
+    match column.first() {
+        Some(&digit @ b'1'..=b'9') => Some(digit - b'0'),
+        _ => None,
+    }
+}
+
+/// The pseudorange deviation (m) of a digit 1 to 9.
+fn pseudorange_std_of(digit: u8) -> f64 {
+    PSEUDORANGE_STD_SCALE * f64::from(1_u32 << (digit + PSEUDORANGE_STD_EXPONENT))
+}
+
 /// A signal with no value yet.
 fn empty_signal(code: Code) -> SignalObs {
     SignalObs {
@@ -625,15 +658,24 @@ fn decode_line(
         let Some(target) = signals.get_mut(index) else {
             continue;
         };
+        let digit = parse_deviation_digit(field(
+            &current.bytes,
+            begin.saturating_add(DEVIATION_OFFSET),
+            1,
+        ));
         // Two types of one kind and one code: the last non-empty value wins. Up to
         // version 2.11 the first pseudorange wins.
         match column.kind() {
             ObservationKind::Pseudorange
                 if first_pseudorange_wins && target.pseudorange.is_some() => {}
-            ObservationKind::Pseudorange => target.pseudorange = value,
+            ObservationKind::Pseudorange => {
+                target.pseudorange = value;
+                target.pseudorange_std = digit.map(pseudorange_std_of);
+            }
             ObservationKind::Phase => {
                 target.phase = value;
                 target.lli = lli;
+                target.phase_std = digit.map(|digit| f64::from(digit) * PHASE_STD_STEP);
             }
             ObservationKind::Doppler => target.doppler = value,
             ObservationKind::Strength => target.snr = value,
