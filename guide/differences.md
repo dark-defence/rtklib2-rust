@@ -628,8 +628,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/lambda.c`: function `reduction`, lines 80-88.
 - C does: The reduction has no limit for the number of exchanges.
 - rtklib2 does: The reduction stops after 100000 exchanges with `Error::NotConverged`.
-- Effect: None is known. The largest number in the stored runs with integer ambiguities is
-  792, with 51 ambiguities.
+- Effect: None is known. The largest number seen with real data is 792 (1169 calls, up to 51
+  ambiguities).
 
 ## Solution and text formats
 
