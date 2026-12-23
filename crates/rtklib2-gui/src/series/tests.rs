@@ -1,14 +1,67 @@
-//! Tests of the series of a solution file and of its thinning, on made-up lines and
-//! numbers.
+//! Tests of the series of a solution file and of its thinning. The expected numbers of the
+//! stored files of RTKLIB-EX in `testdata/reference/` are computed from the text of each
+//! stored file with 50-digit arithmetic.
+
+use std::path::PathBuf;
 
 use super::*;
 use crate::job::Progress;
-use crate::solution_file::{Limits, read};
+use crate::solution_file::{Limits, SolutionFile, open, read};
+
+fn file(name: &str) -> SolutionFile {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference");
+    let path = folder.join(format!("{name}.pos"));
+    open(&path, Limits::of_program(0), &Progress::default()).expect("a solution file")
+}
 
 fn series(text: &str) -> Series {
     let all = Limits::of_program(0);
     let file = read("x".to_owned(), text.as_bytes(), all, &Progress::default());
     Series::of(&file.expect("a solution file").places).expect("points")
+}
+
+// Standard deviations with the divisor n - 1, and the horizontal distance from the mean
+// with the rank `ceil(0.95 n)`, all in m.
+#[test]
+fn the_series_of_a_file_has_the_spread_of_its_points() {
+    for (name, std, h95) in [
+        ("spp_multi_str1", [0.117850, 0.106603, 0.278673], 0.272199),
+        (
+            "rtk_multi_ar_cont",
+            [0.047843, 0.003073, 0.012457],
+            0.006787,
+        ),
+        ("rtk_gps_age", [0.157901, 0.540696, 1.428456], 0.562777),
+        ("rtk_gps_ar_cont", [0.032779, 0.012854, 0.068396], 0.014025),
+        ("pos_form_geoid", [0.078125, 0.071534, 0.252311], 0.245847),
+        ("pos_form_llh", [0.078125, 0.071534, 0.252308], 0.245848),
+        (
+            "pos_form_enu_nobase",
+            [0.123751, 0.033279, 0.330479],
+            0.223662,
+        ),
+    ] {
+        let file = file(name);
+        let series = Series::of(&file.places).expect("points");
+        let points: Vec<[f64; 3]> = (0..series.times.len())
+            .map(|i| [series.east[i], series.north[i], series.up[i]])
+            .collect();
+        let statistics = compare::statistics(&points).expect("points");
+        let n = statistics.n as f64;
+        for (got, expected) in statistics.std_dev.iter().zip(std) {
+            let got = got * (n / (n - 1.0)).sqrt();
+            assert!((got - expected).abs() < 1e-6, "{name}: {got} {expected}");
+        }
+        assert!(statistics.mean.iter().all(|m| m.abs() < 1e-6), "{name}");
+        let mut distances: Vec<f64> = points.iter().map(|p| p[0].hypot(p[1])).collect();
+        distances.sort_by(f64::total_cmp);
+        let rank = (95 * distances.len()).div_ceil(100);
+        let got = distances[rank - 1];
+        assert!((got - h95).abs() < 1e-6, "{name}: {got} {h95}");
+        if let Some(spread) = file.spread_m {
+            assert!((spread - h95).abs() < 1e-6, "{name}: {spread} {h95}");
+        }
+    }
 }
 
 // Week 100 starts on a Sunday, and 90,000 s are one day and 3,600 s. On the equator at
