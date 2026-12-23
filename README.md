@@ -85,11 +85,12 @@ Crate doc of `rtklib2` (`crates/rtklib2/src/lib.rs`) says what the library does 
 
 ## Checks against the C program
 
-The Cargo checks run on GitHub Actions on Linux, macOS and Windows, each on x86-64 and
-ARM64; the tests run there in a debug and in a release build. The libraries build for
-Android and iOS; nothing is linked or run there. The crate `rtklib2-core` also builds
-without `std` (feature `libm`) for the bare-metal target `thumbv7em-none-eabihf`;
-nothing runs there.
+GitHub Actions runs the Cargo checks on Linux and Windows, each on x86-64 and ARM64, and
+on macOS x86-64. On macOS ARM64 the same checks run on a Mac of this project before a
+change is merged; that run has no public log. The tests run in a debug and in a release
+build. The libraries build for Android and iOS; nothing is linked or run there. The
+crate `rtklib2-core` also builds without `std` (feature `libm`) for the bare-metal
+target `thumbv7em-none-eabihf`; nothing runs there.
 
 <details>
 <summary>How tests compare with C</summary>
@@ -101,7 +102,7 @@ holds within a tolerance and the values that it only prints. The single point `.
 file written for the GPS data is compared with the stored C file line by line (a
 standard deviation can differ in the last digit, because C stores it as `float`). The
 stored C output was made on macOS on ARM64. Where tests check RTK phase bias variance,
-other CI targets use the C trace print step (0.001 m^2). The C status file print step
+other targets use the C trace print step (0.001 m^2). The C status file print step
 is 0.000001 m^2. Earlier CI measurements found differences from the stored output up
 to 0.0000094 m^2. One reading is that the last bits of the system math library cause
 this.
