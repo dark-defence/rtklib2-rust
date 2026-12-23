@@ -282,6 +282,7 @@ impl Projection {
     }
 
     /// The eye in ECEF (m).
+    #[cfg(test)]
     pub(crate) fn eye(&self) -> [f64; 3] {
         self.eye
     }

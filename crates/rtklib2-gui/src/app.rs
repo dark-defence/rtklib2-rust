@@ -22,6 +22,7 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, LeftPanel};
+use crate::panels::map::MapView;
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky};
 use crate::session::{
@@ -417,6 +418,8 @@ fn wants_idle_repaint(has_session: bool, live: &LiveData, now: Instant) -> bool 
 /// The views of the central panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
+    /// The globe.
+    Map,
     /// The fix panel and the sky view.
     Receiver,
     /// The signal panel.
@@ -434,7 +437,8 @@ enum View {
 }
 
 impl View {
-    const ALL: [(View, &'static str); 7] = [
+    const ALL: [(View, &'static str); 8] = [
+        (View::Map, "Map"),
         (View::Receiver, "Fix and sky"),
         (View::Signals, "Signals"),
         (View::Dashboard, "Dashboard"),
@@ -454,6 +458,8 @@ pub(crate) struct App {
     reference: Reference,
     /// The list of the tracks in the left panel. It stays across connections.
     layers: LayerList,
+    /// The view Map: its camera stays across connections.
+    map: MapView,
     /// The switch "rtklib2 SPP". It stays across connections.
     spp_switch: SppSwitch,
     session: Option<SessionHandle>,
@@ -470,6 +476,7 @@ impl App {
             view: View::Receiver,
             reference: START_REFERENCE,
             layers: LayerList::default(),
+            map: MapView::default(),
             spp_switch: SppSwitch::new(),
             session: None,
             model: Model::new(),
@@ -666,14 +673,20 @@ impl App {
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // Wraps, so that every tab is reached in a narrow window.
+            ui.horizontal_wrapped(|ui| {
                 for (view, title) in View::ALL {
                     ui.selectable_value(&mut self.view, view, title);
+                    // The map stands apart from the views of the receiver.
+                    if view == View::Map {
+                        ui.separator();
+                    }
                 }
             });
             ui.separator();
             let live = &self.model.live;
             match self.view {
+                View::Map => self.map.show(ui),
                 View::Receiver => {
                     ui.columns(2, |columns| {
                         fix::show(&mut columns[0], live, now);
