@@ -476,12 +476,13 @@ impl Rtk {
     ///
     /// Returns `Ok` with [`SolutionStatus::Float`], with [`SolutionStatus::Fix`] when the
     /// integer search passes (see [`RtkOptions::ambiguity`]), or [`SolutionStatus::Dgps`]
-    /// when fewer than 4 satellites have a valid phase. The [always-on differences] can change success
-    /// or failure relative to RTKLIB-EX. With [`RtkOptions::output_single`] it can also be
-    /// [`SolutionStatus::Single`]: RTKLIB-EX then keeps the status of the single point
-    /// position when the relative step ends early or its iteration fails; on these paths,
-    /// when the single point position was skipped, the status is the one that an earlier call
-    /// left. The values of the solution depend on how far the call came:
+    /// when fewer than 4 satellites have a valid phase. The [always-on differences] can
+    /// change success or failure relative to RTKLIB-EX. With
+    /// [`RtkOptions::output_single`] it can also be [`SolutionStatus::Single`]: RTKLIB-EX
+    /// then keeps the status of the single point position when the relative step ends
+    /// early or its iteration fails; on these paths, when the single point position was
+    /// skipped, the status is the one that an earlier call left. The values of the
+    /// solution depend on how far the call came:
     ///
     /// * The relative step reached the float solution (also after
     ///   a failed iteration): `position` and `covariance` are those of the states
@@ -502,16 +503,17 @@ impl Rtk {
     /// the count of the post-fit step; when there was no post-fit step (an early end, a
     /// failed iteration, or post-fit residuals of the rover that failed) the count that the
     /// single point position of this call left, or that of an earlier call when that step
-    /// failed or was skipped. `ratio` is that of the last search of this call when its ratio
-    /// test ran, fixed or not, at most 999.9; `None` when the search is off, skipped, had too
-    /// few pairs or failed. After a call that ended before the search and skipped the single
-    /// point position, it is the value of an earlier call. `velocity` is the last one written: by the filter, by the single point position, or
-    /// `None` after the zero velocity of a position without a velocity. `time` is the
+    /// failed or was skipped. `ratio` is that of the last search of this call when its
+    /// ratio test ran, fixed or not, at most 999.9; `None` when the search is off,
+    /// skipped, had too few pairs or failed. After a call that ended before the search
+    /// and skipped the single point position, it is the value of an earlier call.
+    /// `velocity` is the last one written: by the filter, by the single point position,
+    /// or `None` after the zero velocity of a position without a velocity. `time` is the
     /// observation time minus the clock bias when the single point position of this call
     /// converged, the observation time when it did not or was skipped. `clock_bias` and
     /// `time_offsets` are those of the last single point position that converged, in this
-    /// call or an earlier one. `raim_excluded` is `None` when the single point position of
-    /// this call did not run RAIM, failed, or was skipped.
+    /// call or an earlier one. `raim_excluded` is `None` when the single point position
+    /// of this call did not run RAIM, failed, or was skipped.
     ///
     /// Else the call gives `Err` with the error of the step that ended the epoch, in the
     /// order of the steps: the error of the single point position (without dynamics, the call

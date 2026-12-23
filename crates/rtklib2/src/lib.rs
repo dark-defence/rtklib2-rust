@@ -119,7 +119,8 @@
 //! RTK engine from C. The RTK engine does not hold fixed integers and has no
 //! instantaneous search, no static start, no backward or combined run, no moving base
 //! and no antenna models. Results can differ in the last bits between targets and, on
-//! macOS and iOS, between a debug and a release build. In the RTK filter such differences can grow. With default `std`
+//! macOS and iOS, between a debug and a release build. In the RTK filter such
+//! differences can grow. With default `std`
 //! math on macOS ARM64, release tests require every solution line of all stored RTK
 //! float runs but two to equal the whole stored C `.pos` text. This check excludes the
 //! headers. Two runs use separate checks. In `multi_dop`, the changed choice of
