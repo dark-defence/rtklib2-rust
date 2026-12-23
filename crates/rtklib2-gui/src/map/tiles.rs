@@ -7,7 +7,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use eframe::egui::Vec2;
+use eframe::egui::{Color32, Mesh, Pos2, TextureId, Vec2, epaint::Vertex};
 use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 
@@ -232,6 +232,108 @@ fn cells(z: u8) -> u64 {
     cells
 }
 
+/// A corner of the grid of a tile.
+#[derive(Clone, Copy)]
+struct Point {
+    place: [f64; 3],
+    horizon: f64,
+    /// The part of the picture, from 0 to 1, across and down.
+    uv: [f64; 2],
+}
+
+/// The grid of `tile` by rows, with the columns of each row, and the count of columns.
+/// The picture is the one of `picture`, the tile itself or a coarser one that holds it.
+/// Service pictures end near 85 degrees: from there to each pole one more row of cells
+/// repeats the edge of the picture, so there is no hole.
+fn grid(projection: &Projection, tile: TileId, picture: TileId) -> (Vec<Point>, usize) {
+    let parts = cells(tile.z);
+    let levels_up = tile.z - picture.z;
+    let span = 1.0 / f64::from(1_u32 << levels_up);
+    let start = [tile.x, tile.y].map(|v| f64::from(v % (1 << levels_up)) * span);
+    let point = |lat: f64, i: u64, down: f64| {
+        let den = parts << tile.z;
+        let place = ecef(lat, longitude(u64::from(tile.x) * parts + i, den));
+        let across = i as f64 / parts as f64;
+        Point {
+            place,
+            horizon: projection.horizon(place),
+            uv: [start[0] + across * span, start[1] + down * span],
+        }
+    };
+    let north = (tile.y == 0).then_some((FRAC_PI_2, 0.0));
+    let south = (tile.y == (1 << tile.z) - 1).then_some((-FRAC_PI_2, 1.0));
+    let rows = (0..=parts).map(|j| {
+        let lat = latitude(u64::from(tile.y) * parts + j, parts << tile.z);
+        (lat, j as f64 / parts as f64)
+    });
+    let points = north
+        .into_iter()
+        .chain(rows)
+        .chain(south)
+        .flat_map(|(lat, down)| (0..=parts).map(move |i| point(lat, i, down)))
+        .collect();
+    (points, parts as usize + 1)
+}
+
+/// The seen part of `tile` as triangles that carry the picture of `picture` in the
+/// texture `texture`, with the opacity `alpha`.
+pub(crate) fn mesh(
+    projection: &Projection,
+    tile: TileId,
+    picture: TileId,
+    texture: TextureId,
+    alpha: u8,
+) -> Mesh {
+    let (points, columns) = grid(projection, tile, picture);
+    let colour = Color32::from_white_alpha(alpha);
+    let mut mesh = Mesh::with_texture(texture);
+    let add = |mesh: &mut Mesh, pos: Pos2, uv: [f64; 2]| {
+        mesh.vertices.push(Vertex {
+            pos,
+            uv: Pos2::new(uv[0] as f32, uv[1] as f32),
+            color: colour,
+        });
+        mesh.vertices.len() as u32 - 1
+    };
+    // The vertex of each corner of the grid, made at its first use.
+    let mut vertex: Vec<Option<u32>> = vec![None; points.len()];
+    let rows = points.len() / columns;
+    let cells = (0..rows - 1).flat_map(|j| (0..columns - 1).map(move |i| j * columns + i));
+    let triangles = cells.flat_map(|a| {
+        let (b, c, d) = (a + 1, a + columns + 1, a + columns);
+        [[a, b, c], [a, c, d]]
+    });
+    for triangle in triangles {
+        let corners = triangle.map(|k| points[k]);
+        let (ring, len) = cut(corners.map(|p| p.place), corners.map(|p| p.horizon));
+        let mut made = [0; 4];
+        let mut count = 0;
+        for corner in &ring[..len] {
+            let kept = corner.from == corner.to;
+            let index = match vertex[triangle[corner.from]] {
+                Some(index) if kept => Some(index),
+                _ => projection.to_screen(corner.place).map(|pos| {
+                    let (a, b) = (corners[corner.from].uv, corners[corner.to].uv);
+                    let uv = [0, 1].map(|n| a[n] + (b[n] - a[n]) * corner.t);
+                    let index = add(&mut mesh, pos, uv);
+                    if kept {
+                        vertex[triangle[corner.from]] = Some(index);
+                    }
+                    index
+                }),
+            };
+            if let Some(index) = index {
+                made[count] = index;
+                count += 1;
+            }
+        }
+        for k in 2..count {
+            mesh.add_triangle(made[0], made[k - 1], made[k]);
+        }
+    }
+    mesh
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{Pos2, Rect};
@@ -409,6 +511,21 @@ mod tests {
         assert_eq!(ring([1.0, 1.0, 3.0]).len(), 3);
     }
 
+    /// The mesh of `tile` with its own picture.
+    fn own_mesh(view: &Projection, tile: TileId) -> Mesh {
+        mesh(view, tile, tile, TextureId::User(1), 200)
+    }
+
+    /// The tiles and meshes of the view, at the level of a screen with two pixels for a
+    /// point.
+    fn meshes(view_of: &Projection) -> Vec<(TileId, Mesh)> {
+        let (_, tiles) = view(view_of, &SATELLITE, 2.0, None);
+        tiles
+            .into_iter()
+            .map(|tile| (tile, own_mesh(view_of, tile)))
+            .collect()
+    }
+
     #[test]
     fn a_coarse_tile_has_more_cells() {
         for (z, expected) in [(0, 32), (1, 32), (2, 16), (3, 16), (4, 8), (5, 8)] {
@@ -417,5 +534,134 @@ mod tests {
         for (z, expected) in [(6, 4), (7, 4), (8, 2), (9, 2), (10, 1), (23, 1)] {
             assert_eq!(cells(z), expected, "{z}");
         }
+    }
+
+    /// The screen places of a vertex and of the middle between two vertices.
+    fn on_screen(view: &Projection, tile: TileId, uv: Pos2) -> Option<Pos2> {
+        let den = f64::from(1_u32 << tile.z);
+        let x = f64::from(tile.x) + f64::from(uv.x);
+        let y = f64::from(tile.y) + f64::from(uv.y);
+        let lat = (PI * (1.0 - 2.0 * y / den)).sinh().atan();
+        let place = ecef(lat, TAU * x / den - PI);
+        (view.horizon(place) > 0.0).then(|| view.to_screen(place))?
+    }
+
+    #[test]
+    fn flat_triangles_stay_within_half_a_point_of_the_globe() {
+        let widths = [17_000, 8_900, 5_000, 2_400, 1_200, 600, 300, 150];
+        for lat in [0.0, 45.0, 70.0] {
+            for width in widths {
+                let view = projection(lat, 0.0, f64::from(width) * 1000.0);
+                let mut checked = 0;
+                for (tile, mesh) in meshes(&view) {
+                    for triangle in mesh.indices.as_chunks::<3>().0 {
+                        for k in 0..3 {
+                            let [a, b] =
+                                [k, (k + 1) % 3].map(|n| mesh.vertices[triangle[n] as usize]);
+                            // A vertex at a pole or on the edge of the globe is not
+                            // at the place that its picture point names.
+                            let exact = |v: Vertex| {
+                                on_screen(&view, tile, v.uv)
+                                    .is_some_and(|p| p.distance(v.pos) < 0.05)
+                            };
+                            let middle = a.pos + (b.pos - a.pos) / 2.0;
+                            if !exact(a) || !exact(b) || !view.rect().contains(middle) {
+                                continue;
+                            }
+                            let uv = a.uv + (b.uv - a.uv) / 2.0;
+                            let Some(true_place) = on_screen(&view, tile, uv) else {
+                                continue;
+                            };
+                            let off = middle.distance(true_place);
+                            assert!(off < 0.5, "{lat} {width} {tile:?}: {off}");
+                            checked += 1;
+                        }
+                    }
+                }
+                assert!(checked > 100, "{lat} {width}: {checked}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tile_is_cut_at_the_edge_of_the_globe() {
+        let view = projection(0.0, 0.0, 17_000_000.0);
+        let of = |x| own_mesh(&view, TileId { z: 4, x, y: 7 });
+        let mesh = of(11);
+        let right = |v: &Vertex| v.pos.x - MIDDLE.x;
+        let farthest = mesh.vertices.iter().map(right).fold(0.0, f32::max);
+        assert!(farthest < 282.8, "{farthest}");
+        // The equator is the bottom edge of the row.
+        assert!(
+            mesh.vertices.iter().any(|v| (right(v) - 282.5).abs() < 0.2
+                && (v.pos.y - MIDDLE.y).abs() < 0.01
+                && (v.uv.x - 0.287).abs() < 0.002),
+            "{farthest}"
+        );
+        assert!(of(12).indices.is_empty() && of(12).vertices.is_empty());
+        assert_eq!(mesh.texture_id, TextureId::User(1));
+        let white = Color32::from_white_alpha(200);
+        assert!(mesh.vertices.iter().all(|v| v.color == white));
+    }
+
+    #[test]
+    fn a_view_over_a_pole_has_no_hole() {
+        let view = projection(90.0, 0.0, 3_000_000.0);
+        let mut edges = std::collections::HashMap::new();
+        let mut at_middle = false;
+        for (_, mesh) in meshes(&view) {
+            // Corners at the same place to a hundredth of a point are one corner.
+            let key = |i: u32| {
+                let pos = mesh.vertices[i as usize].pos;
+                [pos.x, pos.y].map(|v| (f64::from(v) * 100.0).round() as i64)
+            };
+            at_middle |= mesh.vertices.iter().any(|v| v.pos.distance(MIDDLE) < 0.01);
+            for triangle in mesh.indices.as_chunks::<3>().0 {
+                for k in 0..3 {
+                    let mut edge = [key(triangle[k]), key(triangle[(k + 1) % 3])];
+                    if edge[0] == edge[1] {
+                        continue;
+                    }
+                    edge.sort_unstable();
+                    *edges.entry(edge).or_insert(0) += 1;
+                }
+            }
+        }
+        assert!(at_middle);
+        let inside = view.rect();
+        let mut single = 0;
+        for (edge, _) in edges.iter().filter(|&(_, &uses)| uses == 1) {
+            let [a, b] = edge.map(|p| Pos2::new(p[0] as f32 / 100.0, p[1] as f32 / 100.0));
+            for step in 0..=100u8 {
+                let at = a + (b - a) * (f32::from(step) / 100.0);
+                assert!(!inside.contains(at), "{a:?} {b:?}");
+            }
+            single += 1;
+        }
+        assert!(single > 0 && edges.len() > 1000, "{single} {}", edges.len());
+    }
+
+    #[test]
+    fn a_coarser_picture_gives_its_part_to_a_tile() {
+        let tile = TileId {
+            z: 15,
+            x: 16593,
+            y: 11275,
+        };
+        let coarse = TileId {
+            z: 13,
+            x: 4148,
+            y: 2818,
+        };
+        let mesh = mesh(&paris(), tile, coarse, TextureId::User(2), 255);
+        let span = |pick: fn(&Vertex) -> f32| {
+            let values = mesh.vertices.iter().map(pick);
+            [
+                values.clone().fold(1.0, f32::min),
+                values.fold(0.0, f32::max),
+            ]
+        };
+        assert_eq!(span(|v| v.uv.x), [0.25, 0.5]);
+        assert_eq!(span(|v| v.uv.y), [0.75, 1.0]);
     }
 }
