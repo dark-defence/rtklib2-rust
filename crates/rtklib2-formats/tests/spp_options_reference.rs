@@ -1,9 +1,11 @@
-//! Comparison of the weight options of the single point positioning with the stored output
-//! of the C program `rnx2rtkp` built from the reference commit.
+//! Comparison of the weight and satellite selection options of the single point
+//! positioning with the stored output of the C program `rnx2rtkp` built from the reference
+//! commit.
 //!
-//! Source of the expected values: `testdata/reference/spp_snr_str1.pos` and
-//! `testdata/reference/spp_errors_str1.pos`, each made with the option file of the same
-//! name (`spp_snr.conf`, `spp_errors.conf`), and the run with the default options,
+//! Source of the expected values: `testdata/reference/spp_snr_str1.pos`,
+//! `spp_errors_str1.pos`, `spp_mask_str1.pos` and `spp_exclude_str1.pos`, each made with
+//! the option file of the same name without `_str1` (`spp_snr.conf`, `spp_errors.conf`,
+//! `spp_mask.conf`, `spp_exclude.conf`), and the run with the default options,
 //! `testdata/reference/spp_multi_str1.pos`. The runs are described in
 //! `testdata/reference/commands.txt`, sections 9 and 37. The data is the station STR1 and
 //! the systems of `-sys G,R,E,J,C`.
@@ -20,7 +22,7 @@ use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{Rtk, RtkOptions};
 use rtklib2_core::sat::System;
-use rtklib2_core::spp::{Solution, SolutionStatus, Spp, SppOptions};
+use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus, Spp, SppOptions};
 
 /// Number of epochs of the observation file.
 const EPOCHS: usize = 120;
@@ -34,10 +36,16 @@ const SYSTEMS: [System; 5] = [
     System::BeiDou,
 ];
 
-/// The option runs: the option file and the `.pos` file of each.
-const RUNS: [(&str, &str); 2] = [
+/// The weight option runs: the option file and the `.pos` file of each.
+const WEIGHT_RUNS: [(&str, &str); 2] = [
     ("spp_snr.conf", "spp_snr_str1.pos"),
     ("spp_errors.conf", "spp_errors_str1.pos"),
+];
+
+/// The SNR mask and satellite list runs.
+const SELECTION_RUNS: [(&str, &str); 2] = [
+    ("spp_mask.conf", "spp_mask_str1.pos"),
+    ("spp_exclude.conf", "spp_exclude_str1.pos"),
 ];
 
 /// The options of a stored option file over the defaults, with the systems of the runs. A
@@ -45,6 +53,8 @@ const RUNS: [(&str, &str); 2] = [
 fn options_of(conf: &str) -> SppOptions {
     let mut options = SppOptions::default();
     options.systems = SYSTEMS.to_vec();
+    let mut mask_on = false;
+    let mut levels = [[0.0; 9]; 4];
     for (key, value) in conf_entries(&read_reference_text(conf)) {
         let number = || -> f64 {
             value
@@ -59,8 +69,28 @@ fn options_of(conf: &str) -> SppOptions {
             "stats-errphaseel" => options.phase_error_elevation = number(),
             "stats-snrmax" => options.snr_max = number(),
             "stats-errsnr" => options.snr_error = number(),
+            "pos1-snrmask_r" => mask_on = value == "on",
+            "pos1-snrmask_L1" => {
+                let row: Vec<f64> = value
+                    .split(',')
+                    .map(|level| level.parse().expect("a level"))
+                    .collect();
+                levels[0] = row.try_into().expect("9 levels");
+            }
+            "pos1-exclsats" => {
+                for id in value.split_whitespace() {
+                    let (list, id) = match id.strip_prefix('+') {
+                        Some(id) => (&mut options.included_satellites, id),
+                        None => (&mut options.excluded_satellites, id),
+                    };
+                    list.push(id.parse().expect("a satellite id"));
+                }
+            }
             other => panic!("unknown key {other:?} in {conf}"),
         }
+    }
+    if mask_on {
+        options.snr_mask = Some(SnrMask::try_new(levels).expect("finite levels"));
     }
     options
 }
@@ -117,6 +147,21 @@ fn error_model_equals_c() {
     assert_all_lines("spp_errors_str1.pos", &solve_all(options), None);
 }
 
+#[test]
+fn snr_mask_equals_c() {
+    let options = options_of("spp_mask.conf");
+    assert!(options.snr_mask.is_some());
+    assert_all_lines("spp_mask_str1.pos", &solve_all(options), None);
+}
+
+#[test]
+fn excluded_and_forced_satellites_equal_c() {
+    let options = options_of("spp_exclude.conf");
+    assert!(!options.excluded_satellites.is_empty());
+    assert!(!options.included_satellites.is_empty());
+    assert_all_lines("spp_exclude_str1.pos", &solve_all(options), None);
+}
+
 /// The single point position of the RTK engine takes the error model of its options. With
 /// no base record and `output_single` every epoch is the single point solution, and
 /// without dynamics the engine does not smooth it, so the lines of the runs with `-p 0`
@@ -124,7 +169,7 @@ fn error_model_equals_c() {
 #[test]
 fn rtk_gives_the_error_model_to_its_single_position() {
     let nav = str1_nav();
-    for (conf, pos) in RUNS {
+    for (conf, pos) in WEIGHT_RUNS {
         let single = options_of(conf);
         let mut options = RtkOptions::default();
         options.systems = single.systems.clone();
@@ -172,7 +217,7 @@ fn option_runs_change_every_line() {
     };
     let default = solution_lines("spp_multi_str1.pos");
     assert_eq!(default.len(), EPOCHS);
-    for (_, pos) in RUNS {
+    for (_, pos) in WEIGHT_RUNS.into_iter().chain(SELECTION_RUNS) {
         let changed = solution_lines(pos);
         assert_eq!(changed.len(), EPOCHS, "{pos}");
         let differing = default.iter().zip(&changed).filter(|(a, b)| a != b).count();
