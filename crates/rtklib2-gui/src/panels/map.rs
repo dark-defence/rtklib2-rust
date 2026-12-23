@@ -1871,7 +1871,7 @@ mod tests {
             let point = TrackPoint::new(None, ground(lat, lon), SolutionKind::Single);
             store.push(TrackOrigin::Receiver, point, Instant::now());
         }
-        let shown = LayerList::default().shown(&store, true);
+        let shown = LayerList::default().shown(&store, true, true);
         let size = egui::vec2(1000.0, 620.0);
         let start = Camera {
             lat: 0.4,

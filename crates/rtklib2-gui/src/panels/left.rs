@@ -7,7 +7,8 @@ use std::time::Instant;
 use eframe::egui;
 
 use crate::app::{DeviceOptions, OUTPUTS_STAY_TEXT};
-use crate::layers::{LayerAction, LayerList};
+use crate::layers::{LayerAction, LayerList, ListState};
+use crate::live_spp::SppModel;
 use crate::map::ground::{self, Base, Ground};
 use crate::map::source::{NAMES, ROADS};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView, FIELD_WIDTH};
@@ -25,6 +26,12 @@ pub(crate) struct LeftPanel<'a> {
     pub(crate) tracks: &'a TrackStore,
     /// The list of the tracks.
     pub(crate) layers: &'a mut LayerList,
+    /// A port was asked for once, so the list has its rows.
+    pub(crate) listed: bool,
+    /// The calculation of rtklib2 is on.
+    pub(crate) calculating: bool,
+    /// What is known about the live solution.
+    pub(crate) spp: &'a SppModel,
     /// The choice of the ground map.
     pub(crate) ground: &'a mut Ground,
     /// The time of this frame.
@@ -48,6 +55,9 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         options,
         tracks,
         layers,
+        listed,
+        calculating,
+        spp,
         ground,
         now,
     } = input;
@@ -77,7 +87,17 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
             ui.separator();
             Asked {
                 connection: action,
-                layer: layers.show(ui, tracks, view.connected, now),
+                layer: layers.show(
+                    ui,
+                    tracks,
+                    ListState {
+                        connected: view.connected,
+                        listed,
+                        calculating,
+                        spp,
+                    },
+                    now,
+                ),
             }
         })
         .inner

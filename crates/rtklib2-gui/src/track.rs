@@ -82,6 +82,7 @@ pub(crate) struct TrackPoint {
     ecef: [f64; 3],
     ground: [f64; 3],
     kind: SolutionKind,
+    base: bool,
 }
 
 impl TrackPoint {
@@ -94,7 +95,23 @@ impl TrackPoint {
             ecef,
             ground: geodetic_to_ecef(&flat).into_array(),
             kind,
+            base: false,
         }
+    }
+
+    /// The point as one that the receiver holds as a base, when `base` is true.
+    pub(crate) fn with_base(mut self, base: bool) -> TrackPoint {
+        self.base = base;
+        self
+    }
+
+    /// True for a point that the receiver holds as a base and does not measure. A
+    /// receiver in time mode is a stationary base station in a fixed position and
+    /// estimates only the time (integration manual of the ZED-F9P, UBX-18010802 R12,
+    /// 3.1.5.5), and its NAV-PVT then has `fixType` 5, "time only fix" (UBX-22008968
+    /// R01, 3.15.13).
+    pub(crate) fn is_base(&self) -> bool {
+        self.base
     }
 
     /// Time in GPST; `None` when the source gave no valid date.
@@ -193,7 +210,8 @@ fn receiver_time(pvt: &NavPvt) -> Option<Time> {
 /// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
 /// same epoch as `pvt`.
 pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
-    TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt))
+    let point = TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt));
+    point.with_base(pvt.fix_type == FixType::TimeOnly)
 }
 
 /// The points of the solutions of an update, up to the first stop of the calculation.
@@ -496,6 +514,33 @@ pub(crate) mod tests {
         );
         store.clear(TrackOrigin::Rtklib2);
         assert_eq!(of(&store), [(TrackOrigin::Receiver, 1, 1)]);
+    }
+
+    // fixType 5 is the time only fix of a base (UBX-22008968 R01, 3.15.13).
+    #[test]
+    fn only_a_time_only_fix_is_a_base_point() {
+        for fix in [
+            FixType::NoFix,
+            FixType::DeadReckoning,
+            FixType::Fix2D,
+            FixType::Fix3D,
+            FixType::GnssDeadReckoning,
+            FixType::TimeOnly,
+            FixType::Other(9),
+        ] {
+            let mut pvt = pvt(0, true, None);
+            pvt.fix_type = fix;
+            let position = GeoPoint {
+                lat_deg: 0.0,
+                lon_deg: 0.0,
+                height_m: 0.0,
+            };
+            let point = receiver_point(&pvt, position);
+            assert_eq!(point.is_base(), fix == FixType::TimeOnly, "{fix:?}");
+            if fix == FixType::TimeOnly {
+                assert_eq!(point.kind, SolutionKind::Other);
+            }
+        }
     }
 
     // The rows of the table: the fix types without a position fix, then the carrier

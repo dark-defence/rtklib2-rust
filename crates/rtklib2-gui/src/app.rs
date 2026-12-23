@@ -699,6 +699,9 @@ impl App {
                         options: &mut self.options,
                         tracks: &self.model.tracks,
                         layers: &mut self.layers,
+                        listed: self.session.is_some() || self.model.has_ended(),
+                        calculating: self.spp_switch.is_on(),
+                        spp: &self.model.spp,
                         ground: &mut self.ground,
                         now,
                     },
@@ -729,7 +732,8 @@ impl App {
             match self.view {
                 View::Map => {
                     let dark = self.ground.dark(ui.visuals().dark_mode);
-                    let shown = self.layers.shown(&self.model.tracks, dark);
+                    let calculating = self.spp_switch.is_on();
+                    let shown = self.layers.shown(&self.model.tracks, dark, calculating);
                     let tracks = Tracks {
                         shown: &shown,
                         known: !self.model.tracks.tracks().is_empty(),
