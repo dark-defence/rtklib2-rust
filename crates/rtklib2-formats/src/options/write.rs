@@ -32,7 +32,8 @@ impl OptionSet {
     /// set.set("pos1-elmask", "10")?;
     /// let mut file = Vec::new();
     /// set.write(&mut file, "my program")?;
-    /// assert!(file.starts_with(b"# my program\n\npos1-posmode       =kinematic  # (0:"));
+    /// let start = b"# my program\n\npos1-posmode       =kinematic  # (0:";
+    /// assert!(file.starts_with(start));
     ///
     /// let (read, notes) = read_options(&file[..])?;
     /// assert!(notes.is_empty());

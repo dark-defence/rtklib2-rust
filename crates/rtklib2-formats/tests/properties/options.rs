@@ -1,5 +1,5 @@
-//! Option files: the reader on any bytes, `set` with the text of each value, and the
-//! writer with sets of both.
+//! Option files: the reader on any bytes, `set` with the text of each value, and
+//! the writer with sets of both.
 
 use super::runner::check;
 use proptest::prelude::*;
@@ -82,8 +82,8 @@ const CHARACTERS: [char; 12] = [
     'a', ' ', '=', ':', ',', '\t', '\r', '\x1b', '"', '\u{85}', '\u{e9}', '\u{fffd}',
 ];
 
-/// Values to offer to `set` for one key: each kind of value once. `set` takes those
-/// that fit the kind of the key.
+/// Values to offer to `set` for one key, each kind of value once. `set` takes
+/// those that fit the kind of the key.
 fn values() -> impl Strategy<Value = Vec<String>> {
     // Any finite bits; the harness takes no rejected value.
     let number = any::<u64>().prop_map(|bits| {
