@@ -1925,6 +1925,14 @@ fn a_change_keeps_the_store_and_starts_a_run() {
     assert!(!before.store.systems.is_empty(), "premise: ephemerides");
     // Events of the old run that wait.
     core.push_bytes(&bytes, Duration::ZERO);
+    // Without a change the same two pushes give events to the second update.
+    let mut twin = SessionCore::new();
+    twin.start_spp(SppRun::test(1));
+    twin.push_bytes(&bytes, Duration::ZERO);
+    twin.take_spp_update(arrived).expect("an update");
+    twin.push_bytes(&bytes, Duration::ZERO);
+    let waiting = twin.take_spp_update(arrived).expect("an update");
+    assert!(!waiting.events.is_empty(), "premise: events that wait");
     let run = SppRun::test_with(2, true);
     core.change_spp(run);
     assert!(
