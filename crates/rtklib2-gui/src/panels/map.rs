@@ -13,6 +13,7 @@ use rtklib2_core::coord::{
 use crate::layers::{Shown, paint_mark};
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
+use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::message::{STALE_LIMIT, is_stale};
 use crate::panels::{STALE_COLOR, distance_text, place_text};
@@ -738,30 +739,29 @@ fn area(
         };
         for triangle in &block.triangles {
             let corners = triangle.map(|i| i as usize);
-            let seen = corners.map(|i| horizon[i] > 0.0);
-            let mut ring = [0; 4];
-            let mut len = 0;
-            for k in 0..3 {
-                let (a, b) = (corners[k], corners[(k + 1) % 3]);
-                if seen[k] {
-                    vertex[a] = vertex[a].or_else(|| add(&mut mesh, block.places[a]));
-                    if let Some(index) = vertex[a] {
-                        ring[len] = index;
-                        len += 1;
-                    }
-                }
-                if seen[k] != seen[(k + 1) % 3] {
-                    let t = horizon[a] / (horizon[a] - horizon[b]);
-                    let (p, q) = (block.places[a], block.places[b]);
-                    let cut = std::array::from_fn(|n| p[n] + (q[n] - p[n]) * t);
-                    if let Some(index) = add(&mut mesh, cut) {
-                        ring[len] = index;
-                        len += 1;
-                    }
+            let (ring, len) = tiles::cut(
+                corners.map(|i| block.places[i]),
+                corners.map(|i| horizon[i]),
+            );
+            let mut made = [0; 4];
+            let mut count = 0;
+            for corner in &ring[..len] {
+                // A corner of the triangle makes one vertex for all its triangles.
+                let kept = corner.from == corner.to;
+                let index = if kept {
+                    let at = corners[corner.from];
+                    vertex[at] = vertex[at].or_else(|| add(&mut mesh, corner.place));
+                    vertex[at]
+                } else {
+                    add(&mut mesh, corner.place)
+                };
+                if let Some(index) = index {
+                    made[count] = index;
+                    count += 1;
                 }
             }
-            for k in 2..len {
-                mesh.add_triangle(ring[0], ring[k - 1], ring[k]);
+            for k in 2..count {
+                mesh.add_triangle(made[0], made[k - 1], made[k]);
             }
         }
     }
