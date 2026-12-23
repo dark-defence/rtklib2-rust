@@ -2654,6 +2654,26 @@ fn a_silent_service_near_the_ground_is_not_called_too_coarse() {
     assert!(!drawn.has("No closer picture here."), "{}", drawn.text);
 }
 
+// Pictures that are too coarse to show give way to the built-in map, not to bare ground.
+#[test]
+fn faded_pictures_leave_the_built_in_land_in_view() {
+    let mut bench = after_the_whole_earth();
+    bench.look_at(PARIS.0, PARIS.1, 200_000.0);
+    bench.frame();
+    bench.after(200);
+    bench.answer(|| Answer::NoAnswer);
+    let drawn = bench.after(10);
+    let land = egui::Color32::from_rgb(58, 68, 60);
+    let has_land = drawn.shapes.iter().any(|shape| match shape {
+        egui::Shape::Mesh(mesh) => mesh.vertices.iter().any(|v| v.color == land),
+        _ => false,
+    });
+    assert!(has_land, "{}", drawn.text);
+    assert!(!drawn.has("Grid "), "{}", drawn.text);
+    let sentence = "No answer from the map service of Esri.";
+    assert!(drawn.has(sentence), "{}", drawn.text);
+}
+
 // Names that end at a coarser level than the pictures under them fade by their own size.
 #[test]
 fn names_fade_by_their_own_pictures() {

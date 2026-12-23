@@ -746,7 +746,7 @@ fn globe_shapes(
             fade(palette.sea_middle),
             fade(palette.sea_edge),
         );
-        if !pictures.covered {
+        if cover.is_none_or(|(strength, _)| strength < 1.0) {
             area(&mut shapes, projection, &world.land, fade(palette.land));
             area(&mut shapes, projection, &world.lakes, fade(palette.lake));
             rivers(&mut shapes, projection, world, fade(palette.river));
