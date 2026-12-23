@@ -43,6 +43,9 @@ const FIRST_SKIP_LEVEL: u8 = 3;
 /// within half a point of the globe.
 const CELLS_ACROSS_WORLD: u64 = 800;
 
+/// The places of the last latitude with pictures that are looked up in the view.
+const CAP_EDGE_PLACES: u32 = 72;
+
 /// The latitude (rad) of the place `num / den` of the way from the top of the tile
 /// numbers to their bottom.
 fn latitude(num: u64, den: u64) -> f64 {
@@ -70,6 +73,19 @@ fn tile_place(tile: TileId, i: u64, j: u64, parts: u64) -> [f64; 3] {
     )
 }
 
+/// The ground under places of the view: corners, edges and places between them. A
+/// place beside the globe gives none.
+fn view_ground(projection: &Projection) -> impl Iterator<Item = Geodetic> {
+    let rect = projection.rect();
+    let steps = f32::from(VIEW_SAMPLES - 1);
+    (0..VIEW_SAMPLES * VIEW_SAMPLES).filter_map(move |k| {
+        let across = f32::from(k % VIEW_SAMPLES) / steps;
+        let down = f32::from(k / VIEW_SAMPLES) / steps;
+        let pos = rect.min + Vec2::new(across * rect.width(), down * rect.height());
+        projection.ground_at(pos)
+    })
+}
+
 /// The level that the view asks for, as a number with a fraction: the middle value over
 /// places of the view of the level whose pixels are as large as the pixels that are
 /// wanted there.
@@ -78,19 +94,13 @@ pub(crate) fn need(projection: &Projection, detail: Detail, pixels_per_point: f3
         Detail::Pixels => 1.0 / f64::from(pixels_per_point),
         Detail::Text => TEXT_POINTS_PER_PIXEL,
     };
-    let rect = projection.rect();
-    let steps = f32::from(VIEW_SAMPLES - 1);
-    let mut needs: Vec<f64> = (0..VIEW_SAMPLES * VIEW_SAMPLES)
-        .filter_map(|k| {
-            let across = f32::from(k % VIEW_SAMPLES) / steps;
-            let down = f32::from(k / VIEW_SAMPLES) / steps;
-            let pos = rect.min + Vec2::new(across * rect.width(), down * rect.height());
-            let ground = projection.ground_at(pos)?;
+    let mut needs: Vec<f64> = view_ground(projection)
+        .map(|ground| {
             let metres = projection.metres_per_point_at(geodetic_to_ecef(&ground).into_array());
             let lat = ground.latitude_rad().abs().min(latitude(0, 1));
             // The size on the ground of one pixel of level 0.
             let pixel = TAU * RE_WGS84 * lat.cos() / TILE_PIXELS;
-            Some((pixel / (metres * points_per_pixel)).log2())
+            (pixel / (metres * points_per_pixel)).log2()
         })
         .collect();
     needs.sort_by(f64::total_cmp);
@@ -108,33 +118,66 @@ pub(crate) fn level(need: f64, old: Option<u8>, level_max: u8) -> u8 {
     }
 }
 
-/// The ball around places of `tile`. The first and the last row also reach to a pole.
-fn ball_of(tile: TileId) -> Ball {
-    let last = (1_u32 << tile.z) - 1;
-    let pole = [(0, FRAC_PI_2), (last, -FRAC_PI_2)]
-        .into_iter()
-        .filter(|&(row, _)| tile.y == row)
-        .map(|(_, lat)| ecef(lat, 0.0));
+/// The ball around places of `tile`, and with `pole` also around the pole that the first
+/// or the last row reaches.
+fn ball_of(tile: TileId, pole: Option<f64>) -> Ball {
     let places: Vec<[f64; 3]> = (0..=BALL_PARTS)
         .flat_map(|j| (0..=BALL_PARTS).map(move |i| tile_place(tile, i, j, BALL_PARTS)))
-        .chain(pole)
+        .chain(pole.map(|lat| ecef(lat, 0.0)))
         .collect();
     Ball::around(places.iter().copied())
 }
 
+/// Whether the view shows ground between the pole at latitude `pole` and the last
+/// latitude that has pictures: a place of that circle is in the view, or the view lies
+/// past it.
+fn shows_cap(projection: &Projection, pole: f64) -> bool {
+    let edge = latitude(0, 1);
+    let circle = (0..CAP_EDGE_PLACES).any(|k| {
+        let lon = TAU * f64::from(k) / f64::from(CAP_EDGE_PLACES);
+        let place = ecef(edge.copysign(pole), lon);
+        projection.horizon(place) > 0.0
+            && projection
+                .to_screen(place)
+                .is_some_and(|pos| projection.rect().contains(pos))
+    });
+    circle || view_ground(projection).any(|g| g.latitude_rad() * pole.signum() > edge)
+}
+
+/// The ball of `tile` when the view may show the tile. A tile of the first or the last
+/// row also reaches to a pole. The ball around all of it is far larger than its part
+/// with a picture, so it counts only when `caps`, north and south, say that the view
+/// shows the ground near that pole.
+fn seen(projection: &Projection, caps: [bool; 2], tile: TileId) -> Option<Ball> {
+    let shows = |ball: Ball| projection.shows(ball.middle, ball.radius_m);
+    let body = ball_of(tile, None);
+    if shows(body) {
+        return Some(body);
+    }
+    let last = (1_u32 << tile.z) - 1;
+    let north = tile.y == 0 && caps[0] && shows(ball_of(tile, Some(FRAC_PI_2)));
+    let south = tile.y == last && caps[1] && shows(ball_of(tile, Some(-FRAC_PI_2)));
+    (north || south).then_some(body)
+}
+
 /// Adds the tiles of `level` below `tile` that the view may show. `false` when there are
 /// more than [`TILES_MAX`] then.
-fn walk(projection: &Projection, tile: TileId, level: u8, found: &mut Vec<(f64, TileId)>) -> bool {
+fn walk(
+    projection: &Projection,
+    caps: [bool; 2],
+    tile: TileId,
+    level: u8,
+    found: &mut Vec<(f64, TileId)>,
+) -> bool {
     let mut ball = None;
     if tile.z >= FIRST_SKIP_LEVEL {
-        let around = ball_of(tile);
-        if !projection.shows(around.middle, around.radius_m) {
+        ball = seen(projection, caps, tile);
+        if ball.is_none() {
             return true;
         }
-        ball = Some(around);
     }
     if tile.z == level {
-        let middle = ball.unwrap_or_else(|| ball_of(tile)).middle;
+        let middle = ball.unwrap_or_else(|| ball_of(tile, None)).middle;
         let target = projection.target();
         let away = (0..3).map(|i| (middle[i] - target[i]).powi(2)).sum();
         found.push((away, tile));
@@ -146,7 +189,7 @@ fn walk(projection: &Projection, tile: TileId, level: u8, found: &mut Vec<(f64, 
             x: 2 * tile.x + k % 2,
             y: 2 * tile.y + k / 2,
         };
-        walk(projection, child, level, found)
+        walk(projection, caps, child, level, found)
     })
 }
 
@@ -154,7 +197,14 @@ fn walk(projection: &Projection, tile: TileId, level: u8, found: &mut Vec<(f64, 
 /// they are more than [`TILES_MAX`].
 pub(crate) fn tiles_at(projection: &Projection, level: u8) -> Option<Vec<TileId>> {
     let mut found = Vec::new();
-    if !walk(projection, TileId { z: 0, x: 0, y: 0 }, level, &mut found) {
+    let caps = [FRAC_PI_2, -FRAC_PI_2].map(|pole| shows_cap(projection, pole));
+    if !walk(
+        projection,
+        caps,
+        TileId { z: 0, x: 0, y: 0 },
+        level,
+        &mut found,
+    ) {
         return None;
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -474,6 +524,21 @@ mod tests {
         assert!(tiles_at(&wide, level + 1).is_none(), "{level}");
         // Names need no finer level on a finer screen.
         assert_eq!(view(&wide, &NAMES, 16.0, None).0, 16);
+    }
+
+    // The pictures end north of these views, 560 km and 120 km away: no tile of the row
+    // at the pole is near them.
+    #[test]
+    fn a_view_near_the_last_latitude_keeps_its_level() {
+        for (lat, width, expected) in [(80.0, 2_862.5, 14), (-80.0, 2_862.5, 14), (84.0, 152.0, 18)]
+        {
+            let view_of = projection(lat, 0.0, width);
+            let (level, tiles) = view(&view_of, &SATELLITE, 2.0, None);
+            assert_eq!(level, expected, "{lat}");
+            let last = (1 << level) - 1;
+            let inner = tiles.iter().all(|t| t.y > 0 && t.y < last);
+            assert!(tiles.len() < 100 && inner, "{}", tiles.len());
+        }
     }
 
     #[test]
