@@ -47,6 +47,15 @@ const THRESHOLD_POLYNOMIALS: [[f64; 5]; 3] = [
     [6.42237302e-01, -8.39813962e+00, 2.92107285e+01, -2.37577308e+01, -1.14307128e+00],
     [-2.22600390e-02, 3.23169103e-01, -1.39837429e+00, 2.19282996e+00, -5.34583971e-02],
 ];
+/// Epochs that the first delayed satellite and frequency waits above the least lock count,
+/// and the step by which each next one waits longer. RTKLIB-EX value.
+const DELAY_STEP: i32 = 2;
+/// A ratio below this many times the ratio threshold and below half of the ratio of the
+/// epoch before counts as much worse (no unit). RTKLIB-EX value.
+const LOW_RATIO_FACTOR: f64 = 1.1;
+/// A left-out satellite comes back when the ratio stays below this many times the ratio of
+/// the epoch before (no unit). RTKLIB-EX value.
+const GIVE_BACK_FACTOR: f64 = 1.5;
 /// The number of the best candidates that the search gives.
 const CANDIDATES: usize = 2;
 /// The number of groups of systems, see `system_group`.
@@ -180,9 +189,12 @@ pub struct AmbiguityOptions {
     /// Whether BeiDou satellites are searched. RTKLIB-EX option `pos2-bdsarmode`, default
     /// off: BeiDou satellites stay float until this is switched on.
     pub beidou: bool,
-    /// Whether satellites that are new in the search are left out again and the search is
-    /// repeated, when the ratio is much worse than before. RTKLIB-EX option
-    /// `pos2-arfilter`, default on.
+    /// Whether satellites that are new in the search (lock count 0) are left out again and
+    /// the search is repeated, when the ratio test passed in the epoch before and the ratio
+    /// now is below the threshold, or below 1.1 times
+    /// [`AmbiguityOptions::ratio_threshold`] and half of the ratio before. Each of them
+    /// waits [`RtkOptions::min_lock`](super::RtkOptions::min_lock) epochs and 2, 4, 6 and so
+    /// on more. RTKLIB-EX option `pos2-arfilter`, default on.
     pub filter_new_satellites: bool,
     /// The ratio of the second best candidate over the best one that accepts a fix (no
     /// unit). Below 1 no search runs. RTKLIB-EX option `pos2-arthres`, default 3.
@@ -200,8 +212,11 @@ pub struct AmbiguityOptions {
     /// Least number of satellites of a fix: a search needs this number minus 1 pairs.
     /// RTKLIB-EX option `pos2-minfixsats`, default 4.
     pub min_fixed_satellites: u32,
-    /// Least number of pairs of the last search after which one satellite is left out in
-    /// turn, when that search failed. RTKLIB-EX option `pos2-mindropsats`, default 10.
+    /// When the ratio test failed in the epoch before and its last search had at least this
+    /// number of pairs (not satellites), one satellite is left out of the search, in turn.
+    /// It stays out for as many epochs as there were pairs, or comes back at once when the
+    /// new ratio is below the threshold and below 1.5 times the old one. RTKLIB-EX option
+    /// `pos2-mindropsats`, default 10.
     pub min_drop_pairs: u32,
 }
 
@@ -230,12 +245,26 @@ pub(super) struct AmbiguityState {
     /// The position, velocity, acceleration and atmosphere states of the last search that
     /// passed the ratio test (the float values when its covariance could not be inverted).
     pub(super) fixed: Vec<(StateKey, f64)>,
+    /// The ratio of the first search of the epoch before, or its last ratio when the first
+    /// one had none; 0 after an epoch without search.
+    first_ratio: f32,
+    /// The ratio of the last search of the epoch before; 0 after an epoch without search.
+    last_ratio: f32,
+    /// The threshold of the last search that gave candidates; `None` before the first one.
+    threshold: Option<f32>,
+    /// The number of pairs of the last search; 0 when it had too few and after an epoch
+    /// without search.
+    pair_count: u32,
+    /// The satellite that was last left out in turn.
+    left_out: Option<Satellite>,
 }
 
 impl AmbiguityState {
     /// Whether every value is finite.
     pub(super) fn is_finite(&self) -> bool {
-        self.fixed.iter().all(|(_, value)| value.is_finite())
+        self.first_ratio.is_finite()
+            && self.last_ratio.is_finite()
+            && self.fixed.iter().all(|(_, value)| value.is_finite())
     }
 
     /// The value of a state of [`AmbiguityState::fixed`].
@@ -253,6 +282,8 @@ pub(super) struct Search<'a> {
     /// The float states after the update.
     pub(super) states: &'a States,
     pub(super) tracks: &'a mut Tracks,
+    /// The satellites that both receivers have, in the order of their numbers.
+    pub(super) satellites: &'a [Satellite],
     pub(super) state: &'a mut AmbiguityState,
     pub(super) events: &'a mut Vec<RtkEvent>,
     pub(super) attempts: &'a mut Vec<AmbiguityAttempt>,
@@ -298,8 +329,9 @@ impl Fixed {
     }
 }
 
-/// The search of one epoch with a float solution. It writes the flags of the tracks, the
-/// attempts, the events and the fixed states.
+/// The searches of one epoch with a float solution: one satellite can be left out in turn,
+/// and the search can be repeated without the new satellites. It writes the flags and lock
+/// counts of the tracks, the attempts, the events and the fixed states.
 pub(super) fn resolve(search: &mut Search) -> Resolution {
     let options = search.options;
     let ambiguity = &options.ambiguity;
@@ -319,6 +351,8 @@ pub(super) fn resolve(search: &mut Search) -> Resolution {
         search
             .events
             .push(RtkEvent::AmbiguitySearchSkipped { position_variance });
+        (search.state.first_ratio, search.state.last_ratio) = (0.0, 0.0);
+        search.state.pair_count = 0;
         return Resolution::default();
     }
     let glonass =
@@ -328,7 +362,128 @@ pub(super) fn resolve(search: &mut Search) -> Resolution {
     } else {
         options.systems.contains(&System::Sbas)
     };
-    attempt(search, Systems { glonass, sbas })
+    let systems = Systems { glonass, sbas };
+    let left_out = leave_one_out(search);
+    let mut resolution = attempt(search, systems);
+    let first = resolution.ratio.unwrap_or(0.0);
+    if ambiguity.filter_new_satellites && much_worse(search, first) && delay_new(search) {
+        resolution = attempt(search, systems);
+    }
+    let last = resolution.ratio.unwrap_or(0.0);
+    if let Some((satellite, locks)) = left_out {
+        give_back(search, satellite, locks, last);
+    }
+    search.state.first_ratio = if first > 0.0 { first } else { last };
+    search.state.last_ratio = last;
+    resolution
+}
+
+/// The threshold that the ratios of the epoch before are read against: that of the last
+/// search with candidates.
+fn last_threshold(search: &Search) -> f32 {
+    let option = search.options.ambiguity.ratio_threshold as f32;
+    search.state.threshold.unwrap_or(option)
+}
+
+/// The track of a satellite of the search.
+fn track_of(tracks: &mut Tracks, satellite: Satellite) -> Option<&mut SatTrack> {
+    tracks
+        .iter_mut()
+        .find(|(held, _)| **held == satellite)
+        .map(|(_, track)| track)
+}
+
+/// When the ratio test of the epoch before failed with enough pairs: leaves out the next
+/// satellite after the one left out last, by giving it a negative lock count. Gives it with
+/// its lock counts of before.
+fn leave_one_out(search: &mut Search) -> Option<(Satellite, [i32; MAX_FREQUENCIES])> {
+    let options = search.options;
+    let pair_count = search.state.pair_count;
+    if search.state.last_ratio >= last_threshold(search)
+        || pair_count < options.ambiguity.min_drop_pairs
+    {
+        return None;
+    }
+    let count = state_frequencies(options);
+    let satellites = search.satellites;
+    // the next satellite, the first one again after the last
+    let next = search
+        .state
+        .left_out
+        .and_then(|last| satellites.iter().position(|&s| s == last))
+        .map_or(0, |at| (at + 1) % satellites.len());
+    let tracks = &search.tracks;
+    let found = satellites.iter().skip(next).copied().find(|&satellite| {
+        tracks.get(satellite).is_some_and(|track| {
+            let elevation = track.azel.map_or(0.0, |azel| azel[1]);
+            (0..count).any(|f| {
+                track.valid[f] && track.lock[f] >= 0 && elevation >= options.elevation_mask
+            })
+        })
+    });
+    search.state.left_out = found;
+    let satellite = found?;
+    let lock = i32::try_from(pair_count).map_or(i32::MIN, |count| -count);
+    let track = track_of(search.tracks, satellite)?;
+    let before = track.lock;
+    for value in track.lock.iter_mut().take(count) {
+        *value = lock;
+    }
+    search
+        .events
+        .push(RtkEvent::AmbiguityExcluded { satellite });
+    Some((satellite, before))
+}
+
+/// Whether the first search of the epoch, with enough pairs, gave a ratio much worse than
+/// the epoch before.
+fn much_worse(search: &Search, ratio: f32) -> bool {
+    let enough = search
+        .attempts
+        .last()
+        .is_some_and(|attempt| attempt.outcome != AmbiguityOutcome::TooFewPairs);
+    let threshold = last_threshold(search);
+    let low = f64::from(ratio) < search.options.ambiguity.ratio_threshold * LOW_RATIO_FACTOR
+        && f64::from(ratio) < f64::from(search.state.first_ratio) / 2.0;
+    enough && search.state.last_ratio >= threshold && (ratio < threshold || low)
+}
+
+/// Delays each satellite and frequency of the last search that has the lock count 0, each
+/// one longer than the one before. Whether it delayed any.
+fn delay_new(search: &mut Search) -> bool {
+    let options = search.options;
+    let count = state_frequencies(options);
+    let mut delay = 0_i32;
+    for &satellite in search.satellites {
+        let Some(track) = track_of(search.tracks, satellite) else {
+            continue;
+        };
+        for f in 0..count {
+            if track.fix[f] == USED && track.lock[f] == 0 {
+                delay = delay.saturating_add(DELAY_STEP);
+                track.lock[f] = options.min_lock.saturating_neg().saturating_sub(delay);
+                search.events.push(RtkEvent::AmbiguityDelayed {
+                    satellite,
+                    frequency: f,
+                });
+            }
+        }
+    }
+    delay > 0
+}
+
+/// Gives a left-out satellite its lock counts back when the ratio did not rise enough.
+fn give_back(search: &mut Search, satellite: Satellite, locks: [i32; MAX_FREQUENCIES], ratio: f32) {
+    let limit = GIVE_BACK_FACTOR * f64::from(search.state.last_ratio);
+    if ratio >= last_threshold(search) || f64::from(ratio) >= limit {
+        return;
+    }
+    if let Some(track) = track_of(search.tracks, satellite) {
+        track.lock = locks;
+        search
+            .events
+            .push(RtkEvent::AmbiguityRestored { satellite });
+    }
 }
 
 /// The systems of one search besides the others: GPS is always in it.
@@ -447,11 +602,13 @@ fn attempt(search: &mut Search, systems: Systems) -> Resolution {
         outcome: AmbiguityOutcome::TooFewPairs,
     };
     // a count of 0 minimum satellites asks for -1 pairs
+    search.state.pair_count = 0;
     if (n as u64) + 1 < u64::from(ambiguity.min_fixed_satellites) {
         search.events.push(RtkEvent::TooFewAmbiguities { count: n });
         search.attempts.push(report);
         return Resolution::default();
     }
+    search.state.pair_count = u32::try_from(n).unwrap_or(u32::MAX);
     let found = match integer_least_squares(&values, &covariance, CANDIDATES) {
         Ok(found) => found,
         Err(error) => {
@@ -470,6 +627,7 @@ fn attempt(search: &mut Search, systems: Systems) -> Resolution {
     let norms = [best.squared_norm, second.squared_norm];
     let ratio = solution_ratio(norms);
     let threshold = ratio_threshold(ambiguity, n);
+    search.state.threshold = Some(threshold);
     report.ratio = Some(f64::from(ratio));
     report.threshold = Some(f64::from(threshold));
     report.squared_norms = Some(norms);

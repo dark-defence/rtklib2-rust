@@ -722,10 +722,15 @@ fn relative_position(
     // the integer search, only after a float solution
     let mut fixed = None;
     if stat == Some(SolutionStatus::Float) {
+        let common: Vec<Satellite> = pairs
+            .iter()
+            .map(|&(u, _)| rover_records[u].satellite)
+            .collect();
         let resolution = ambiguity::resolve(&mut Search {
             options,
             states,
             tracks,
+            satellites: &common,
             state: ambiguity_state,
             events,
             attempts,

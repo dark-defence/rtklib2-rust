@@ -1,5 +1,6 @@
 //! Unit tests of the integer search. The expected values are worked out by hand from the
-//! rules of RTKLIB-EX (source read): what no stored C run holds.
+//! rules of RTKLIB-EX (source read): what no stored C run holds. The tests call the search
+//! itself. It gives no error by its type, so a failed search cannot make `solve` fail.
 
 use super::super::residuals::{DoubleDifferenceInput, Look, ZeroDifference, double_differences};
 use super::super::state::ObsRecord;
@@ -22,6 +23,7 @@ struct Parts {
     options: RtkOptions,
     states: States,
     tracks: Tracks,
+    satellites: Vec<Satellite>,
     state: AmbiguityState,
     events: Vec<RtkEvent>,
     attempts: Vec<AmbiguityAttempt>,
@@ -58,6 +60,7 @@ impl Parts {
             options,
             states,
             tracks,
+            satellites: biases.iter().map(|&(satellite, _)| satellite).collect(),
             state: AmbiguityState::default(),
             events: Vec::new(),
             attempts: Vec::new(),
@@ -68,15 +71,20 @@ impl Parts {
         self.tracks.track_mut(satellite, 1, 20, 0)
     }
 
-    fn resolve(&mut self) -> Resolution {
-        resolve(&mut Search {
+    fn search(&mut self) -> Search<'_> {
+        Search {
             options: &self.options,
             states: &self.states,
             tracks: &mut self.tracks,
+            satellites: &self.satellites,
             state: &mut self.state,
             events: &mut self.events,
             attempts: &mut self.attempts,
-        })
+        }
+    }
+
+    fn resolve(&mut self) -> Resolution {
+        resolve(&mut self.search())
     }
 
     /// The other satellite of each pair of the one search.

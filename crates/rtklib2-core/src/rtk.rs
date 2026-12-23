@@ -1279,6 +1279,25 @@ pub enum RtkEvent {
         /// The threshold.
         threshold: f64,
     },
+    /// One satellite is left out of the integer search, in turn
+    /// ([`AmbiguityOptions::min_drop_pairs`]).
+    AmbiguityExcluded {
+        /// The satellite.
+        satellite: Satellite,
+    },
+    /// The left-out satellite has its lock counts back.
+    AmbiguityRestored {
+        /// The satellite.
+        satellite: Satellite,
+    },
+    /// A new satellite and frequency waits before it takes part in the search again
+    /// ([`AmbiguityOptions::filter_new_satellites`]).
+    AmbiguityDelayed {
+        /// The satellite.
+        satellite: Satellite,
+        /// The frequency index from 0.
+        frequency: usize,
+    },
     /// The integer least squares step failed (message "lambda error"), or the covariance of
     /// the pairs cannot be inverted. The epoch stays float.
     AmbiguitySearchFailed {
