@@ -27,6 +27,9 @@ mod legacy;
 #[path = "properties/msm.rs"]
 mod msm;
 
+#[path = "properties/pos.rs"]
+mod pos;
+
 #[path = "properties/position.rs"]
 mod position;
 
