@@ -59,6 +59,9 @@ mod read;
 mod table;
 mod value;
 
+#[cfg(test)]
+mod tests;
+
 pub use read::{OptionNote, OptionNoteKind, read_options, read_options_file};
 
 use crate::Error;
