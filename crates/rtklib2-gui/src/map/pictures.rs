@@ -1021,4 +1021,30 @@ mod tests {
         wait_until("the end of the threads", || shared.strong_count() == 0);
         assert!(start.elapsed() < seconds(5));
     }
+
+    // Two sources name the same tile: a source shows its own picture of the tile or of
+    // a coarser one, and never that of the other.
+    #[test]
+    fn a_source_shows_no_picture_of_another_source() {
+        let (one, two) = (silent("one"), silent("two"));
+        let mut pictures = Pictures::offline();
+        let (coarse, fine) = (tile(3, 0), tile(4, 0));
+        let load = |pictures: &mut Pictures, source, z| {
+            arrive(pictures, job(source, z, 0), picture(), Instant::now());
+            pictures.begin_frame();
+        };
+        load(&mut pictures, one, 4);
+        let (shown, first) = pictures.best(one, fine).expect("loaded");
+        assert_eq!(shown, fine);
+        assert_eq!(pictures.best(two, fine), None);
+        load(&mut pictures, two, 3);
+        let (shown, parent) = pictures.best(two, fine).expect("its own parent");
+        assert_eq!(shown, coarse);
+        assert_ne!(parent, first);
+        load(&mut pictures, two, 4);
+        let (shown, second) = pictures.best(two, fine).expect("loaded");
+        assert_eq!(shown, fine);
+        assert_ne!(second, first);
+        assert_eq!(pictures.best(one, fine), Some((fine, first)));
+    }
 }
