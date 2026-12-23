@@ -432,9 +432,12 @@ mod tests {
     #[test]
     fn the_areas_are_those_of_the_source() {
         let raw = asset();
-        for (blocks, expected) in [(&raw.land, 146_631_266.6), (&raw.lakes, 1_033_206.1)] {
+        for (blocks, expected, bound) in [
+            (&raw.land, 146_631_266.6, 1e-6),
+            (&raw.lakes, 1_033_206.1, 1e-5),
+        ] {
             let area = area_km2(blocks);
-            assert!((area / expected - 1.0).abs() < 1e-5, "{area} {expected}");
+            assert!((area / expected - 1.0).abs() < bound, "{area} {expected}");
         }
     }
 
