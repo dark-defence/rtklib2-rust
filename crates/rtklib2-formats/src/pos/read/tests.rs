@@ -214,6 +214,20 @@ fn the_legend_word_geodetic_means_heights_above_the_geoid() {
 }
 
 #[test]
+fn a_column_line_counts_after_more_than_100_header_lines() {
+    let text = format!(
+        "{}{XYZ}100 5 1 2 3\n",
+        "% inp file  : made up\n".repeat(150)
+    );
+    let items = read(text.as_bytes());
+    assert_eq!(items.len(), 1);
+    assert!(matches!(
+        items[0].as_ref().unwrap().position,
+        PosPosition::Ecef(_)
+    ));
+}
+
+#[test]
 fn a_line_may_end_after_each_group() {
     let full = format!("100 5 1 2 3 1 4 {REST}");
     let all: Vec<&str> = full.split(' ').collect();
