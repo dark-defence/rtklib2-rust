@@ -1,8 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
+use crate::coord::covariance_roots;
 use crate::coord::{EcefPosition, EcefVector, covariance_to_enu, ecef_to_enu, ecef_to_geodetic};
-use crate::geometry::sqrt_or_zero;
-use crate::math;
+#[cfg(test)]
+pub(super) use crate::geometry::signed_sqrt;
 use crate::sat::{Satellite, System};
 use crate::time::Time;
 use alloc::vec::Vec;
@@ -210,15 +211,6 @@ pub struct EnuDeviations {
     pub up_north: f64,
 }
 
-/// Signed square root: the root of the absolute value with the sign of the number.
-pub(super) fn signed_sqrt(covar: f64) -> f64 {
-    if covar < 0.0 {
-        -math::sqrt(-covar)
-    } else {
-        math::sqrt(covar)
-    }
-}
-
 impl Solution {
     /// The six values of the `.pos` file of RTKLIB (columns `sdn`, `sde`, `sdu`,
     /// `sdne`, `sdeu`, `sdun`) in the local frame of the solution position, in m.
@@ -254,12 +246,13 @@ impl Solution {
 fn enu_deviations_of(position: &EcefPosition, covariance: &[[f64; 3]; 3]) -> EnuDeviations {
     let pos = ecef_to_geodetic(position);
     let q = covariance_to_enu(&pos, covariance);
+    let ([east, north, up], [north_east, up_north, east_up]) = covariance_roots(&q);
     EnuDeviations {
-        north: sqrt_or_zero(q[1][1]),
-        east: sqrt_or_zero(q[0][0]),
-        up: sqrt_or_zero(q[2][2]),
-        north_east: signed_sqrt(q[1][0]),
-        east_up: signed_sqrt(q[2][0]),
-        up_north: signed_sqrt(q[2][1]),
+        north,
+        east,
+        up,
+        north_east,
+        east_up,
+        up_north,
     }
 }

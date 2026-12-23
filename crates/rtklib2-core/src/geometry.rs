@@ -101,6 +101,15 @@ pub(crate) fn sqrt_or_zero(x: f64) -> f64 {
     }
 }
 
+/// Signed square root: the root of the absolute value with the sign of the number.
+pub(crate) fn signed_sqrt(covar: f64) -> f64 {
+    if covar < 0.0 {
+        -math::sqrt(-covar)
+    } else {
+        math::sqrt(covar)
+    }
+}
+
 /// Inverse of a square matrix of `n` rows (`m` holds the rows one after the other), or
 /// `None` when it cannot be inverted or when `m` does not have `n * n` values. The
 /// inverse has the same layout.
