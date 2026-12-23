@@ -9558,3 +9558,24 @@ Run rtk_multi_mask_rover
   C places of the mask: zdres_sat, src/rtkpos.c lines 961 to 1005, calls testsnr
   (src/rtkcmn.c lines 567 to 582) with the switch of the receiver; a masked slot loses
   its phase and code. The levels are read by src/options.c lines 445 to 453.
+
+Run rtk_multi_mask_base
+  Date of the run: 2026-12-23. Platform, program and the other rules: as for
+  rtk_multi_mask_rover, but the switch of the base (pos1-snrmask_b) is on and the one of
+  the rover is off.
+
+  Option file: a copy of testdata/reference/rtk_multi_static.conf (section 14) with
+  pos1-snrmask_b set to on and the two lines pos1-snrmask_L1 and pos1-snrmask_L2 of
+  rtk_multi_mask_rover added after it.
+
+  testdata/reference/rtk_multi_mask_base.conf: 2076 bytes, SHA-256
+  dc13df17a4074300ac10aebb1cec35417e51f7ac8c8fdb9a52eb75e2e42e1755.
+
+  Command, with <obs1> = testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, <obs2> =
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and <nav> as above:
+    <bin>/rnx2rtkp -k testdata/reference/rtk_multi_mask_base.conf -o <out>/rtk_multi_mask_base.pos <obs1> <obs2> <nav>
+
+  Stored:     testdata/reference/rtk_multi_mask_base.pos, 16730 bytes, SHA-256
+              f7584dc0630b46d4d9b9e3dac1c747eeb1bbbfef8baefea5be06d9c9cc81101e.
+              It has one solution line for each of the 120 epochs, all with Q 2. A second
+              run gave equal bytes. The *_events.pos file is not stored.
