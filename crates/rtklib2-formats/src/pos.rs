@@ -194,8 +194,10 @@
 //!   sets a quality number above 7 to 0 and keeps the number of satellites in 8 bits.
 //!   rtklib2 keeps `f64` values and both numbers as the file has them.
 
+mod options;
 mod read;
 
+pub use options::{PosOptions, PosTimeForm, PosTimeSystem};
 pub use read::{PosDeviations, PosPosition, PosReader, PosRecord, PosVelocity};
 
 use crate::Error;
