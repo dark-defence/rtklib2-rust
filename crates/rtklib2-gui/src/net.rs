@@ -209,7 +209,7 @@ pub(crate) mod test_server {
         }
     }
 
-    /// The client of the program, but for plain HTTP, no proxy and `time_limit`.
+    /// The client of the program for plain HTTP, no proxy and `time_limit`.
     pub(crate) fn client(time_limit: std::time::Duration) -> ureq::Agent {
         super::build_client(false, None, time_limit)
     }
