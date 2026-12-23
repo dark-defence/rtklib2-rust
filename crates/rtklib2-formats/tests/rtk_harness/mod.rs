@@ -1382,10 +1382,10 @@ pub fn run_engine(run: &RtkRun, options: RtkOptions) -> Outcome {
 /// `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C program does.
 /// A test cannot read the opt-level, so it reads `debug_assertions`: Cargo turns them off with
 /// `--release` and on without it, and no `Cargo.toml` of this workspace changes a profile. Measured
-/// with macOS 27.0.1, stable 1.100.1, release build: every solution line of the 18 runs that no
-/// known difference reaches, 2072 lines. K10 of `rtklib2_formats::pos` (the port keeps the
-/// covariance as `f64`, C as `float`) could change a last digit of a deviation; on these runs it
-/// changes none.
+/// with macOS 27.0.1, stable 1.100.1, release build: every solution line of the 22 runs of
+/// `RTK_RUNS` and `RTK_OPTION_RUNS` that no known difference reaches, 2552 lines. K10 of
+/// `rtklib2_formats::pos` (the port keeps the covariance as `f64`, C as `float`) could change a
+/// last digit of a deviation; on these runs it changes none.
 pub const WHOLE_C_TEXT_RULE: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
 /// A stored run that a known difference reaches: rule RT is not applied to it (the number of
@@ -1443,8 +1443,8 @@ pub fn known_difference(name: &str) -> Option<&'static KnownDifferenceRun> {
 /// and both numbers) and every line is equal (the panic names the run, the first line that
 /// differs, both texts and the printed number). A run of `KNOWN_DIFFERENCE_RUNS` gets a line
 /// with the label of its known difference instead, and nothing is asserted. A debug build does
-/// not give the C text (every line in only 3 of the 20 runs, macOS ARM64), so there the number
-/// is not a rule.
+/// not give the C text in every run (every line in only 7 of the 24 runs of `RTK_RUNS` and
+/// `RTK_OPTION_RUNS`, macOS ARM64), so there the number is not a rule.
 pub fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let text = read_rtk_run_file(name, ".pos");
     let stored = pos_solution_text_lines(&text);
