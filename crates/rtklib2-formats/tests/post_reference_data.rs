@@ -317,3 +317,116 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
     }
     assert_eq!(post_files(".conf"), listed, "post_*.conf: files and rows");
 }
+/// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
+/// each run of section 42, part (d).
+const RESULTS: [(&str, [usize; 6]); 60] = [
+    ("back_float", [115, 0, 115, 0, 0, 0]),
+    ("back_fix", [115, 109, 6, 0, 0, 0]),
+    ("back_intp", [115, 0, 115, 0, 0, 0]),
+    ("fore_tie", [21, 0, 21, 0, 0, 0]),
+    ("back_tie", [21, 0, 21, 0, 0, 0]),
+    ("comb_float", [115, 0, 115, 0, 0, 0]),
+    ("comb_fix", [115, 115, 0, 0, 0, 0]),
+    ("comb_valid", [120, 119, 1, 0, 0, 0]),
+    ("comb_mixed", [115, 0, 71, 44, 0, 0]),
+    ("comb_gap", [92, 0, 92, 0, 0, 0]),
+    ("comb_intp", [115, 0, 115, 0, 0, 0]),
+    ("comb_enu", [118, 118, 0, 0, 0, 0]),
+    ("keep_float", [115, 0, 115, 0, 0, 0]),
+    ("keep_fix", [115, 115, 0, 0, 0, 0]),
+    ("keep_intp", [115, 0, 115, 0, 0, 0]),
+    ("one_fore", [1, 0, 1, 0, 0, 0]),
+    ("one_back", [1, 0, 1, 0, 0, 0]),
+    ("one_comb", [1, 0, 1, 0, 0, 0]),
+    ("stat_state", [12, 3, 9, 0, 0, 0]),
+    ("stat_comb", [12, 12, 0, 0, 0, 0]),
+    ("stat_single", [6, 0, 0, 0, 6, 0]),
+    ("form_rtk", [2, 0, 2, 0, 0, 0]),
+    ("form_single", [2, 0, 0, 0, 2, 0]),
+    ("form_dgps", [2, 0, 0, 2, 0, 0]),
+    ("form_lc", [2, 0, 2, 0, 0, 0]),
+    ("form_ztd", [2, 0, 2, 0, 0, 0]),
+    ("form_bare", [2, 0, 2, 0, 0, 0]),
+    ("form_only_opts", [2, 0, 2, 0, 0, 0]),
+    ("form_dec0", [2, 0, 2, 0, 0, 0]),
+    ("form_dec12", [2, 0, 2, 0, 0, 0]),
+    ("form_maxstd", [10, 0, 10, 0, 0, 0]),
+    ("form_vel_enu", [24, 0, 24, 0, 0, 0]),
+    ("ant_offset", [120, 0, 120, 0, 0, 0]),
+    ("ant_pcv", [120, 118, 2, 0, 0, 0]),
+    ("ant_star", [120, 0, 120, 0, 0, 0]),
+    ("ant_name", [120, 0, 120, 0, 0, 0]),
+    ("ant_ngs", [120, 0, 120, 0, 0, 0]),
+    ("base_single", [4, 0, 4, 0, 0, 0]),
+    ("base_file", [4, 0, 4, 0, 0, 0]),
+    ("base_prefix", [4, 0, 4, 0, 0, 0]),
+    ("base_sinex", [4, 0, 4, 0, 0, 0]),
+    ("base_header", [4, 0, 4, 0, 0, 0]),
+    ("base_header_star", [4, 0, 4, 0, 0, 0]),
+    ("base_llh", [4, 0, 4, 0, 0, 0]),
+    ("mark_single", [24, 0, 0, 0, 24, 5]),
+    ("mark_bad", [8, 0, 0, 0, 8, 5]),
+    ("mark_back", [24, 0, 24, 0, 0, 5]),
+    ("mark_comb", [24, 0, 24, 0, 0, 5]),
+    ("mark_comb_bad", [8, 0, 8, 0, 0, 4]),
+    ("span", [5, 0, 5, 0, 0, 0]),
+    ("start", [3, 0, 3, 0, 0, 0]),
+    ("end", [5, 0, 5, 0, 0, 0]),
+    ("wild", [4, 0, 4, 0, 0, 0]),
+    ("key_0759_3040_2005040200", [4, 0, 4, 0, 0, 0]),
+    ("key_3040_3040_2005040200", [4, 0, 4, 0, 0, 0]),
+    ("opt_unusual", [3, 0, 3, 0, 0, 0]),
+    ("opt_ppk", [24, 0, 24, 0, 0, 5]),
+    ("flags", [4, 0, 4, 0, 0, 0]),
+    ("flags_over", [21, 8, 13, 0, 0, 0]),
+    ("flags_none", [24, 0, 24, 0, 0, 5]),
+];
+
+/// The lines of a stored file that are no header lines, without the line ends.
+fn body(name: &str) -> Vec<String> {
+    read_reference_text(name)
+        .lines()
+        .filter(|line| !line.starts_with('%'))
+        .map(|line| line.trim_end_matches('\r').to_string())
+        .collect()
+}
+
+/// The words of a solution line. The separator `;` of the run `flags` counts as a blank.
+fn words(line: &str) -> Vec<&str> {
+    line.split([' ', ';']).filter(|w| !w.is_empty()).collect()
+}
+
+/// The index of the word Q in a solution line of run `name`. The form of `flags_over` has
+/// latitude and longitude in degrees, minutes and seconds.
+fn q_index(name: &str) -> usize {
+    if name == "flags_over" { 9 } else { 5 }
+}
+
+#[test]
+fn each_run_has_the_stored_counts() {
+    let mut listed = BTreeSet::new();
+    for (name, expected) in RESULTS {
+        let file = format!("post_{name}.pos");
+        let lines = body(&file);
+        let mut counts = [lines.len(), 0, 0, 0, 0, 0];
+        for line in &lines {
+            let slot = match words(line)[q_index(name)] {
+                "1" => 1,
+                "2" => 2,
+                "4" => 3,
+                "5" => 4,
+                q => panic!("{file}: Q {q}"),
+            };
+            counts[slot] += 1;
+        }
+        let events = format!("post_{name}_events.pos");
+        if testdata("reference").join(&events).exists() {
+            counts[5] = body(&events).len();
+        }
+        assert_eq!(counts, expected, "{file}: lines, Q 1, 2, 4, 5, events");
+        listed.insert(file);
+    }
+    let mut stored = post_files(".pos");
+    stored.retain(|file| !file.ends_with("_events.pos"));
+    assert_eq!(stored, listed, "post_*.pos: files and rows");
+}
