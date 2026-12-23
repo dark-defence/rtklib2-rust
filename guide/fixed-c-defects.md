@@ -457,9 +457,11 @@ and stream server (9); NTRIP (5); Programs (6).
 - Effect: In the stored comma-separated run of this form, C gives all lines with a wrong
   time and a wrong position and no message: the time of week is 35 s, the degrees of the
   latitude, and the position is taken from the longitude and later fields. C also reads
-  no base station. Read from the C source; the C reader was not run. An option of
-  `rnx2rtkp` writes such a file. No published file of this form was seen. A file with
-  another separator or without this padding can give another result; it was not checked.
+  no base station. Where the latitude is -1 degree or less, C leaves the line out, also
+  with no message (no stored run has such a latitude in this form). Read from the C
+  source; the C reader was not run. An option of `rnx2rtkp` writes such a file. No
+  published file of this form was seen. A file with another separator or without this
+  padding can give another result; it was not checked.
 
 ### KD-PS6
 

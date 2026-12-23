@@ -157,9 +157,10 @@
 //!   The same holds for the roots of the position covariances of a line in degrees that
 //!   ends with them; a file of RTKLIB-EX has age and ratio after them.
 //! - KD-PS5: a separator after columns of degrees, minutes and seconds. RTKLIB-EX reads it
-//!   one byte too far. In a comma-separated file of `rnx2rtkp` a blank stands there, so
-//!   RTKLIB-EX splits the lines at blanks and gives them with a wrong time and a wrong
-//!   position, with no message. rtklib2 reads the separator from its place.
+//!   one byte too far. In a comma-separated file of `rnx2rtkp` a blank stands there, so it
+//!   splits the lines at blanks. A line then has a wrong time and a wrong position, or is
+//!   left out where the latitude is -1 degree or less. There is no message. rtklib2 reads
+//!   the separator from its place.
 //! - KD-PS6: an angle of `-0` degrees with minutes or seconds. RTKLIB-EX takes it as
 //!   positive, so the point is on the wrong side of the equator or of the meridian.
 //!   rtklib2 takes it as south or west.
