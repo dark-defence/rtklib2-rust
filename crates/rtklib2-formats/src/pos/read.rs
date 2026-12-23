@@ -421,10 +421,7 @@ impl<R: BufRead> PosReader<R> {
             self.base = None;
             let base_line = self.base_line.take();
             let error = match &columns {
-                Err(reason) => Some(Error::Header {
-                    line,
-                    reason: *reason,
-                }),
+                Err(reason) => Some(Error::Header { line, reason }),
                 Ok(columns) => {
                     base_line.and_then(|(line, text)| match parse_base(&text, columns) {
                         Ok(base) => {
