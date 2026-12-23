@@ -10222,8 +10222,10 @@ stored file of this section in testdata/reference has a name that starts with po
       an azimuth stay only in ASH701945C_M NONE; they are left out in the other blocks. No
       number is changed.
   testdata/antenna/ngs_abs_cut.pcv (cut) from data/ant/ngs_abs.pcv of the C repository: antenna
-      values of the National Geodetic Survey of the USA. The 12 header lines and the entries of
-      ASH701945C_M and TRM29659.00 with each radome (7 lines each).
+      values of the National Geodetic Survey of the USA. Lines 1 to 12 of the source and the
+      entries of ASH701945C_M and TRM29659.00 with each radome (7 lines each). Line 12 is the
+      first line of the entry NONE; its other 6 lines are left out, so the program reads no
+      antenna from it.
   testdata/station/igs20P2131_cut.snx (cut) from data/pos/igs20P2131_wocov.snx of the C
       repository: the weekly station solution of the IGS made by IGN. First and last line and
       the lines of four stations in the blocks SOLUTION/APRIORI and SOLUTION/ESTIMATE.
@@ -10231,6 +10233,8 @@ stored file of this section in testdata/reference has a name that starts with po
       position file of RTKLIB. The positions are round numbers or those of section 14.
   testdata/rinex/STR200AUS_60s_gps.rnx (changed copy) from STR2_OBS of section 14: the GPS lines
       of 11 epochs, one a minute from 00:00 to 00:10, with the count of satellites changed. The
+      header is not changed, so it still lists the other systems. License: the source is data of
+      Geoscience Australia, CC BY 4.0; the attribution of section 13, part (b), applies. The
       epoch times are whole seconds, so a rover epoch at 30 s is as far from the base epoch
       before it as from the one after it. (The times of 30400920_60s.05o are not.)
   testdata/options/f9p_ppk.conf: data/config/f9p_ppk.conf of the C repository, no byte changed.
