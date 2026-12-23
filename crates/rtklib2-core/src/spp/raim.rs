@@ -36,10 +36,10 @@ impl Spp {
         klobuchar: Option<&Klobuchar>,
         mut kept: Option<&mut Kept>,
     ) -> Result<Solution, Error> {
-        let mask = self.options.elevation_mask;
+        let options = &self.options;
         let first = Self::estimate_into(
             &mut self.position,
-            mask,
+            options,
             time,
             sats,
             klobuchar,
@@ -65,8 +65,14 @@ impl Spp {
             // The trial drops the record i.
             let dropped = sats.remove(i);
             let mut trial_kept = kept.is_some().then(Kept::default);
-            let trial =
-                Self::estimate_into(&mut chain, mask, time, sats, klobuchar, trial_kept.as_mut());
+            let trial = Self::estimate_into(
+                &mut chain,
+                options,
+                time,
+                sats,
+                klobuchar,
+                trial_kept.as_mut(),
+            );
             sats.insert(i, dropped);
             let Ok((mut solution, residuals, mut used)) = trial else {
                 continue;

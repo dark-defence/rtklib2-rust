@@ -2,10 +2,13 @@
 
 //! Single point positioning (SPP) with the pseudoranges of all satellite systems.
 //!
-//! The engine follows the single point positioning of RTKLIB-EX for the default options of
-//! `rnx2rtkp`: the first frequency pseudorange, the broadcast ionosphere model, the
-//! Saastamoinen troposphere model and the broadcast ephemeris. Which systems are used is the
-//! option [`SppOptions::systems`]. The SNR mask and code bias files are not supported.
+//! The engine follows the single point positioning of RTKLIB-EX. With the default options
+//! of `rnx2rtkp` it uses the first frequency pseudorange, the broadcast ionosphere model,
+//! the Saastamoinen troposphere model and the broadcast ephemeris. Which systems are used
+//! is the option [`SppOptions::systems`]. The weight of a pseudorange follows the error
+//! terms of the options ([`SppOptions::phase_error`]), also the signal strength term
+//! ([`SppOptions::snr_error`], off by default). The SNR mask and code bias files are not
+//! supported.
 //! Explicit SBAS selection uses type 9 satellite positions, without SBAS corrections.
 //!
 //! The states are the receiver position and clock values in m. RTKLIB-EX estimates nine
@@ -140,6 +143,9 @@ struct SatData {
     /// The Doppler (Hz) of the first frequency, as stored,
     /// from [`SatObs::doppler`](crate::obs::SatObs::doppler).
     doppler: Option<f64>,
+    /// Signal strength (dB-Hz) of the first frequency as a 32-bit value, from
+    /// [`SatObs::snr`](crate::obs::SatObs::snr); 0.0 when the record has none.
+    snr: f32,
 }
 
 /// One row of the least squares problem, from [`rescode_with_looks`].
@@ -412,6 +418,7 @@ impl Spp {
                 observation: obs.pseudorange(0, selection),
                 channel: nav.glonass_channel(obs.satellite),
                 doppler: obs.doppler(0, selection).map(|(_, doppler)| doppler),
+                snr: obs.snr(0, selection).map_or(0.0, |(_, snr)| snr as f32),
             });
         }
         sats

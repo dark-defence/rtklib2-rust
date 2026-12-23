@@ -45,6 +45,7 @@ fn sat_data(prn: u8, state: Option<SatState>, pr: Option<f64>) -> SatData {
         observation: pr.map(|p| (Code::L1C, p)),
         channel: None,
         doppler: None,
+        snr: 0.0,
     }
 }
 
@@ -79,6 +80,11 @@ fn look(rr: &[f64; 3], rs: &EcefPosition) -> (f64, f64, f64, f64) {
 
 const MASK: f64 = 15.0 * (PI / 180.0);
 
+/// The variance of a record without signal strength, with the default options.
+fn default_variance(elevation: f64, system: System) -> f64 {
+    pseudorange_variance(&SppOptions::default(), elevation, system, 0.0)
+}
+
 fn one_row(iteration: usize, sat: SatData, rr: [f64; 3], dtr: f64, time: Time) -> Vec<Row> {
     let mut x = [0.0; NX];
     x[..4].copy_from_slice(&[rr[0], rr[1], rr[2], dtr]);
@@ -91,7 +97,7 @@ fn one_row(iteration: usize, sat: SatData, rr: [f64; 3], dtr: f64, time: Time) -
 /// would give (9e-6 + 9e-6/0.25) * 90000 = 4.05.
 #[test]
 fn variance_divides_by_the_sine_not_its_square() {
-    let v = pseudorange_variance(30f64.to_radians(), System::Gps);
+    let v = default_variance(30f64.to_radians(), System::Gps);
     assert!((v - 2.43).abs() < 1e-9, "{v}");
     assert!((v - 4.05).abs() > 1.0);
 }
@@ -101,16 +107,13 @@ fn variance_divides_by_the_sine_not_its_square() {
 /// differs, so the clip is not applied to every elevation.
 #[test]
 fn variance_uses_at_least_five_degrees() {
-    let at_five = pseudorange_variance(5f64.to_radians(), System::Gps);
+    let at_five = default_variance(5f64.to_radians(), System::Gps);
     let expected = (9e-6 + 9e-6 / 5f64.to_radians().sin()) * 90000.0;
     assert!((at_five - expected).abs() < 1e-9);
-    assert_eq!(
-        pseudorange_variance(2f64.to_radians(), System::Gps),
-        at_five
-    );
-    assert_eq!(pseudorange_variance(-1.0, System::Gps), at_five);
-    assert!(pseudorange_variance(6f64.to_radians(), System::Gps) < at_five);
-    assert!(pseudorange_variance(f64::NAN, System::Gps).is_nan());
+    assert_eq!(default_variance(2f64.to_radians(), System::Gps), at_five);
+    assert_eq!(default_variance(-1.0, System::Gps), at_five);
+    assert!(default_variance(6f64.to_radians(), System::Gps) < at_five);
+    assert!(default_variance(f64::NAN, System::Gps).is_nan());
 }
 
 /// Iteration 0: no atmosphere. The residual is `p - (r + dtr - CLIGHT * clock_bias)` with
@@ -136,7 +139,7 @@ fn iteration_zero_has_no_atmosphere() {
     assert_eq!(rows.len(), 1);
     let expected_v = pr - (r + 1000.0 - CLIGHT * 1e-4);
     assert_eq!(rows[0].v, expected_v);
-    let expected_var = 5.76 + 0.09 + pseudorange_variance(el, System::Gps);
+    let expected_var = 5.76 + 0.09 + default_variance(el, System::Gps);
     assert_eq!(rows[0].var, expected_var);
     // the design row is [-e, 1] and 0 in the columns of the other groups
     let (_, e) = geometric_distance(&rs, &EcefPosition::from_raw(rr)).unwrap();
@@ -175,7 +178,7 @@ fn later_iterations_add_the_atmosphere_and_its_variances() {
     let vtrp = (0.3 / (el.sin() + 0.1)) * (0.3 / (el.sin() + 0.1));
     assert_eq!(
         rows[0].var,
-        5.76 + 0.09 + vion + vtrp + pseudorange_variance(el, System::Gps)
+        5.76 + 0.09 + vion + vtrp + default_variance(el, System::Gps)
     );
     // The values with the square of `sin(el)` or without the 0.1 are far from the right one.
     let wrong = 5.76 + 0.09 + vion + (0.3 / (el.sin() * el.sin() + 0.1)).powi(2);
@@ -297,6 +300,7 @@ fn code_without_frequency_is_skipped_after_iteration_zero() {
         observation: Some((Code::L7Q, 2.1e7)),
         channel: None,
         doppler: None,
+        snr: 0.0,
     };
     assert_eq!(one_row(0, make(), rr, 0.0, epoch_time()).len(), 1);
     assert_eq!(one_row(1, make(), rr, 0.0, epoch_time()).len(), 0);
@@ -523,6 +527,7 @@ fn sat_in(system: System, number: u8, state: Option<SatState>, pr: Option<f64>) 
         observation: pr.map(|p| (code_of(system), p)),
         channel: (system == System::Glonass).then_some(0),
         doppler: None,
+        snr: 0.0,
     }
 }
 
@@ -557,7 +562,7 @@ fn error_factor_depends_on_the_system() {
         (System::Navic, 5.4675),
         (System::Sbas, 21.87),
     ] {
-        let v = pseudorange_variance(el, system);
+        let v = default_variance(el, system);
         assert!((v - expected).abs() < 1e-9, "{system:?}: {v}");
     }
     // The row of a GLONASS satellite has the variance of the satellite state plus 0.3^2
@@ -573,7 +578,7 @@ fn error_factor_depends_on_the_system() {
         rescode(0, &[sat], &x, epoch_time(), None, MASK).0[0].var
     };
     let gps = var(System::Gps);
-    assert_eq!(gps, 5.76 + 0.09 + pseudorange_variance(el, System::Gps));
+    assert_eq!(gps, 5.76 + 0.09 + default_variance(el, System::Gps));
     let glonass = var(System::Glonass);
     assert!((glonass - (5.76 + 0.09 + 2.25 * (gps - 5.76 - 0.09))).abs() < SUM_BOUND);
     assert!(var(System::Glonass) > gps + 0.1);

@@ -312,12 +312,7 @@ const DEFAULT_SLIP_THRESHOLD_GF: f64 = 0.05;
 const DEFAULT_MAX_INNOVATION_PHASE: f64 = 5.0;
 const DEFAULT_MAX_INNOVATION_CODE: f64 = 30.0;
 const DEFAULT_ITERATIONS: u32 = 1;
-const DEFAULT_ERROR_RATIO: f64 = 300.0;
-const DEFAULT_PHASE_ERROR: f64 = 0.003;
-const DEFAULT_PHASE_ERROR_ELEVATION: f64 = 0.003;
 const DEFAULT_PHASE_ERROR_BASELINE: f64 = 0.0;
-const DEFAULT_SNR_MAX: f64 = 52.0;
-const DEFAULT_SNR_ERROR: f64 = 0.0;
 const DEFAULT_CLOCK_STABILITY: f64 = 5e-12;
 const DEFAULT_BIAS_STD: f64 = 30.0;
 const DEFAULT_IONOSPHERE_STD: f64 = 0.03;
@@ -412,6 +407,11 @@ impl Rtk {
             elevation_mask: options.elevation_mask,
             systems: options.systems.clone(),
             raim: options.raim,
+            phase_error: options.phase_error,
+            phase_error_elevation: options.phase_error_elevation,
+            error_ratio: options.error_ratio[0],
+            snr_max: options.snr_max,
+            snr_error: options.snr_error,
         });
         Ok(Rtk {
             options,
@@ -845,19 +845,26 @@ pub struct RtkOptions {
     /// `pos2-basesig`, default none (0).
     pub baseline: Option<BaselineConstraint>,
     /// Code to phase error ratio of each frequency; the keys are `stats-eratio1`, `-eratio2`,
-    /// `-eratio5`, `-eratio6`. RTKLIB-EX option `stats-eratio1`, default 300 each.
+    /// `-eratio5`, `-eratio6`. RTKLIB-EX option `stats-eratio1`, default 300 each. The
+    /// first value also weights the single point position of the rover
+    /// ([`SppOptions::error_ratio`]).
     pub error_ratio: [f64; 4],
     /// Phase error, constant part (m). RTKLIB-EX option `stats-errphase`, default 0.003.
+    /// The single point position of the rover uses it too ([`SppOptions::phase_error`]).
     pub phase_error: f64,
     /// Phase error, elevation part (m). RTKLIB-EX option `stats-errphaseel`, default 0.003.
+    /// The single point position of the rover uses it too
+    /// ([`SppOptions::phase_error_elevation`]).
     pub phase_error_elevation: f64,
     /// Phase error, baseline part (m per 10 km).
     /// RTKLIB-EX option `stats-errphasebl`, default 0.
     pub phase_error_baseline: f64,
     /// SNR (dB-Hz) at and above which the SNR term of the variance has its smallest value,
-    /// the factor 1 for each receiver. RTKLIB-EX option `stats-snrmax`, default 52.
+    /// the factor 1 for each receiver. RTKLIB-EX option `stats-snrmax`, default 52. The
+    /// single point position of the rover uses it too ([`SppOptions::snr_max`]).
     pub snr_max: f64,
-    /// Factor of the SNR error term (m). RTKLIB-EX option `stats-errsnr`, default 0.
+    /// Factor of the SNR error term (m). RTKLIB-EX option `stats-errsnr`, default 0. The
+    /// single point position of the rover uses it too ([`SppOptions::snr_error`]).
     pub snr_error: f64,
     /// Stability of the satellite clock (s/s).
     /// RTKLIB-EX option `stats-clkstab`, default 5e-12.
@@ -904,8 +911,8 @@ pub struct RtkOptions {
 }
 
 impl Default for RtkOptions {
-    /// The RTKLIB-EX defaults. The systems, the elevation mask and `raim` come from
-    /// [`SppOptions::default`].
+    /// The RTKLIB-EX defaults. The systems, the elevation mask, `raim`, the error ratio,
+    /// the phase error terms and the SNR values come from [`SppOptions::default`].
     fn default() -> RtkOptions {
         let spp = SppOptions::default();
         RtkOptions {
@@ -928,12 +935,12 @@ impl Default for RtkOptions {
             output_single: false,
             interpolate_base: false,
             baseline: None,
-            error_ratio: [DEFAULT_ERROR_RATIO; 4],
-            phase_error: DEFAULT_PHASE_ERROR,
-            phase_error_elevation: DEFAULT_PHASE_ERROR_ELEVATION,
+            error_ratio: [spp.error_ratio; 4],
+            phase_error: spp.phase_error,
+            phase_error_elevation: spp.phase_error_elevation,
             phase_error_baseline: DEFAULT_PHASE_ERROR_BASELINE,
-            snr_max: DEFAULT_SNR_MAX,
-            snr_error: DEFAULT_SNR_ERROR,
+            snr_max: spp.snr_max,
+            snr_error: spp.snr_error,
             clock_stability: DEFAULT_CLOCK_STABILITY,
             bias_std: DEFAULT_BIAS_STD,
             ionosphere_std: DEFAULT_IONOSPHERE_STD,
