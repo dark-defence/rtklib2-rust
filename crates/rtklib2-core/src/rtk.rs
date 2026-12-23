@@ -294,7 +294,10 @@ use slip::{LLI_HALFC, LLI_SLIP, state_frequencies};
 use state::StateKey;
 
 mod ambiguity;
-pub use ambiguity::{AmbiguityMode, AmbiguityOptions, GlonassAmbiguity};
+pub use ambiguity::{
+    AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityPair,
+    AmbiguityUse, GlonassAmbiguity,
+};
 
 mod atmosphere;
 
@@ -1225,6 +1228,33 @@ pub enum RtkEvent {
     /// call gives [`Error::NotFinite`] and the engine keeps the state of before the call (D20).
     /// RTKLIB-EX has no such message.
     NotFinite,
+    /// No integer search in this epoch: the position variance is above
+    /// [`RtkOptions::position_variance_limit`], or the ratio threshold is below 1.
+    AmbiguitySearchSkipped {
+        /// Mean variance of the three position states (m^2).
+        position_variance: f64,
+    },
+    /// Fewer pairs than the integer search needs (message "not enough valid
+    /// double-differences").
+    TooFewAmbiguities {
+        /// Number of pairs.
+        count: usize,
+    },
+    /// The ratio test failed (message "ambiguity validation failed").
+    AmbiguityValidationFailed {
+        /// Number of pairs.
+        pairs: usize,
+        /// The ratio, see [`AmbiguityAttempt::ratio`].
+        ratio: f64,
+        /// The threshold.
+        threshold: f64,
+    },
+    /// The integer least squares step failed (message "lambda error"), or the covariance of
+    /// the pairs cannot be inverted. The epoch stays float.
+    AmbiguitySearchFailed {
+        /// The error.
+        error: Error,
+    },
 }
 
 /// The state of one frequency of a satellite.
