@@ -7,7 +7,8 @@
 //! record (`run_sets`). They are ignored and run only with `--ignored` and the variable
 //! `RTKLIB2_LOCAL_TESTDATA`. `local_live_spp` uses the options of run 3 (GPS only).
 //! `local_live_spp_gre` and `local_live_spp_all` use the systems of runs 4 and 5 of the
-//! local data set; all three share the function `check_live`.
+//! local data set; `local_live_spp_all_weighted` uses those of run 5 with the signal
+//! strength weight on; all four share the function `check_live`.
 //! The long public-data check compares the bounded store with unbounded navigation.
 //! Each assert message starts with the id of its check; search the id in this file
 //! to find the check.
@@ -806,6 +807,23 @@ fn local_live_spp_all() {
         check_live(
             set,
             convbin::options_of(&convbin::RUN_5_SYSTEMS),
+            &[System::Glonass, System::Galileo, System::BeiDou],
+        )
+    });
+}
+
+/// Rules L0 to L5 with the systems of run 5 and the signal strength weight on
+/// (`SppOptions::snr_error` 0.003 m): the session and the file path with the same options
+/// give the same results. It compares the two paths only, not the output of the C program.
+#[test]
+#[ignore = "local data"]
+fn local_live_spp_all_weighted() {
+    run_sets(&common::local_testdata_dir(), |set| {
+        let mut options = convbin::options_of(&convbin::RUN_5_SYSTEMS);
+        options.snr_error = 0.003;
+        check_live(
+            set,
+            options,
             &[System::Glonass, System::Galileo, System::BeiDou],
         )
     });
