@@ -13,7 +13,8 @@ It needs desktop graphics and access to a serial port.
 ## Start the program
 
 Use the program from the archive of your system, or build it from a source checkout. The
-build needs Rust 1.95 or newer.
+build needs Rust 1.95 or newer and a C compiler. On Windows on ARM64 the program `clang`
+must also be on your PATH.
 
 ```sh
 rtklib2-gui
@@ -114,10 +115,36 @@ stops at the poles. Use the wheel or a pinch to zoom at the pointer, or the butt
 and **-**. **Whole Earth** zooms out until the whole globe is visible. The view goes from
 the whole Earth to a width of half a metre.
 
-The map is part of the program and needs no internet. It shows land, lakes, rivers and
-large cities, and no country borders. Below a width of about 100 km a grid in metres takes
-its place. The scale bar is true in the middle of the view. The map is made from Natural
-Earth, which is in the public domain.
+**Ground map** at the bottom of the left panel chooses what lies under the tracks:
+
+- **Satellite pictures**, with the boxes **Names and borders** and **Roads** for what
+  lies on them. This is the choice at the start, with names and borders.
+- **Streets**.
+- **Topographic**.
+- **World, built in**.
+
+The first three come from the map services of Esri over the internet. The program asks
+for their pictures only while the view **Map** is open. **The map service sees which
+place you look at.** The pictures stay in memory until the program ends, and nothing is
+stored on disk. The line at the bottom right names the sources of the pictures; click it
+to read the whole texts. rtklib2 does not check where a picture lies: it is drawn where
+the service says.
+
+When the environment names a proxy, all requests go through it: `ALL_PROXY` comes first,
+then `HTTPS_PROXY`, then `HTTP_PROXY`, and `NO_PROXY` names the hosts that need none. The
+proxy can be of the kind `http`, `https`, `socks4`, `socks4a`, `socks5` or `socks5h`.
+With `socks4` and `socks5` this computer looks up the name of the map service, with the
+others the proxy does. If the text of the proxy cannot be read, the program asks for no
+picture. It does not read the proxy settings of the operating system.
+
+**World, built in** is part of the program, sends no request and needs no internet. It
+shows land, lakes, rivers and large cities, and no country borders, and is made from
+Natural Earth, which is in the public domain. It is also shown while the service gives no
+answer; a line at the top then says why.
+
+Close to the ground there may be no closer picture. A grid in metres then takes its
+place, as it does for the built-in map below a width of about 100 km. The scale bar is
+true in the middle of the view.
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track, it goes there. **Go to tracks** goes there again. Points that fall together on the
