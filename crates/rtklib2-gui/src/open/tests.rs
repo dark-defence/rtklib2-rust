@@ -349,3 +349,73 @@ fn the_text_about_a_missing_dialog() {
          for your desktop, or zenity, or start the program with the file name."
     );
 }
+
+/// Polls until `count` files are open or failed.
+fn finish(files: &mut Files, ctx: &egui::Context, count: usize) {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        files.poll(ctx);
+        let finished = rows(files)
+            .iter()
+            .filter(|row| row.0 == "open" || row.0 == "failed")
+            .count();
+        if finished >= count {
+            return;
+        }
+        assert!(Instant::now() < end, "no file ends");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+// Each read waits for a word, so that each end is seen on its own.
+#[test]
+fn the_rows_keep_the_order_of_the_added_files_while_they_end() {
+    let ctx = egui::Context::default();
+    let folder = stored("x").parent().expect("a folder").to_path_buf();
+    let age = ("open", "rtk_gps_age.pos", "115");
+    let bad = ("failed", "reference", "Not a regular file.");
+    for [first, second] in [[bad, age], [age, bad]] {
+        let (go, wait) = channel::<()>();
+        let wait = Mutex::new(wait);
+        let mut files = Files {
+            reader: Arc::new(move |path, limits, progress| {
+                wait.lock().expect("one reader").recv().expect("a word");
+                solution_file::open(path, limits, progress)
+            }),
+            ..Files::default()
+        };
+        let path = |row: (&str, &str, &str)| match row.0 {
+            "open" => stored("rtk_gps_age"),
+            _ => folder.clone(),
+        };
+        files.add(vec![path(first), path(second), stored("rtk_gps_kin")]);
+        let first = row(first.0, first.1, first.2);
+        let second = row(second.0, second.1, second.2);
+        go.send(()).expect("the work waits");
+        finish(&mut files, &ctx, 1);
+        assert_eq!(
+            rows(&files),
+            [
+                first.clone(),
+                row("reading", &second.1, ""),
+                row("waiting", "rtk_gps_kin.pos", ""),
+            ]
+        );
+        go.send(()).expect("the work waits");
+        finish(&mut files, &ctx, 2);
+        assert_eq!(
+            rows(&files),
+            [
+                first.clone(),
+                second.clone(),
+                row("reading", "rtk_gps_kin.pos", ""),
+            ]
+        );
+        go.send(()).expect("the work waits");
+        finish(&mut files, &ctx, 3);
+        assert_eq!(
+            rows(&files),
+            [first, second, row("open", "rtk_gps_kin.pos", "120")]
+        );
+    }
+}

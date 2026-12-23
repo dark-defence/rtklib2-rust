@@ -304,6 +304,91 @@ fn files_of_two_days_share_one_time_axis() {
     );
 }
 
+/// One file of two runs of 4,000 points, a second apart, with 3,000 s between them.
+fn made_with_a_gap() -> Files {
+    let lines: String = (0..8_000)
+        .map(|i| {
+            let second = if i < 4_000 { i } else { i + 3_000 };
+            format!("100 {second} {} {} {} 1\n", 6_400_000 + i % 7, i % 5, i % 3)
+        })
+        .collect();
+    let folder = std::env::temp_dir().join(format!("rtklib2-gui-gap-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let path = folder.join("gap.pos");
+    std::fs::write(
+        &path,
+        format!("%  GPST x-ecef(m) y-ecef(m) z-ecef(m) Q\n{lines}"),
+    )
+    .expect("a file");
+    let mut files = Files::default();
+    files.add(vec![path]);
+    settle(&mut files, &egui::Context::default());
+    std::fs::remove_dir_all(folder).expect("removed");
+    files
+}
+
+/// The plot, and the left and right end on screen, of each line in the first colour.
+fn line_ends(shape: &Shape, clip: egui::Rect, out: &mut Vec<(i32, f32, f32)>) {
+    match shape {
+        Shape::Path(path) if path.points.len() > 1 => {
+            if matches!(path.stroke.color, ColorMode::Solid(color) if color == COLORS[0]) {
+                let x = path.points.iter().map(|p| p.x);
+                out.push((
+                    clip.top() as i32,
+                    x.clone().fold(f32::INFINITY, f32::min),
+                    x.fold(f32::NEG_INFINITY, f32::max),
+                ));
+            }
+        }
+        // A line with many points in each pixel column is painted as a band.
+        Shape::Band(band) if band.fill == COLORS[0] => {
+            let x = band.points.iter().map(|p| p.x);
+            out.push((
+                clip.top() as i32,
+                x.clone().fold(f32::INFINITY, f32::min),
+                x.fold(f32::NEG_INFINITY, f32::max),
+            ));
+        }
+        Shape::LineSegment { points, stroke } if stroke.color == COLORS[0] => {
+            let [a, b] = [points[0].x, points[1].x];
+            out.push((clip.top() as i32, a.min(b), a.max(b)));
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| line_ends(shape, clip, out)),
+        _ => (),
+    }
+}
+
+// The gap is 3,000 of 11,000 s: no line may lie over that part of the width.
+#[test]
+fn no_line_crosses_a_long_step_in_time() {
+    let files = made_with_a_gap();
+    let (view, frame) = drawn(&plotted(&files), true, SCREEN);
+    let mut lines = Vec::new();
+    for clipped in &frame.shapes {
+        line_ends(&clipped.shape, clipped.clip_rect, &mut lines);
+    }
+    lines.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let plots: Vec<_> = lines.chunk_by(|a, b| a.0 == b.0).collect();
+    assert_eq!(plots.len(), AXES.len(), "{lines:?}");
+    for plot in plots {
+        let [(_, left, end), (_, start, right)] = plot else {
+            panic!("{plot:?}");
+        };
+        assert!((start - end) / (right - left) > 0.25, "{plot:?}");
+    }
+    let kept = view.kept.as_ref().expect("lines");
+    for drawing in &kept.files[0] {
+        let [before, after] = &drawing.pieces[..] else {
+            panic!("{} pieces", drawing.pieces.len());
+        };
+        // Thinned, and from the first to the last point of each run.
+        for (piece, ends) in [(before, [0.0, 3_999.0]), (after, [7_000.0, 10_999.0])] {
+            assert!(piece.len() < 4_000, "{}", piece.len());
+            assert_eq!([piece[0].x, piece[piece.len() - 1].x], ends);
+        }
+    }
+}
+
 /// The middle of the plot of East in a window of [`SCREEN`].
 const ON_A_PLOT: egui::Pos2 = egui::pos2(640.0, 150.0);
 
