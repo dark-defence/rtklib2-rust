@@ -9416,6 +9416,379 @@ Reproduce derivatives, C pairs and field census
         verify()
     # conversion replay end
 
+38. Runs of rnx2rtkp with integer ambiguities
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in
+section 4. Date of the runs: 2026-12-23. Platform: as section 3. The program is the one of
+section 14 (SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6,
+918984 bytes). The input files GPS_ROVER, GPS_BASE, GPS_NAV, STR1_OBS, STR2_OBS and STR_NAV
+are the ones of section 14. Each run asks for integer ambiguities (pos2-armode is not off).
+
+(a) Option files
+
+Each option file is a copy of an option file of section 13 or 14 with 14 more lines after the
+line pos2-bdsarmode. The 14 keys have the default values of the C program
+(src/rtkcmn.c, prcopt_default, and src/options.c), unless the table below says something else:
+
+  pos2-arfilter=on, pos2-arthresmin=3, pos2-arthresmax=3, pos2-arthres2=0,
+  pos2-arthres3=1e-09, pos2-arthres4=1e-05, pos2-varholdamb=0.1, pos2-gainholdamb=0.01,
+  pos2-minfixsats=4, pos2-minholdsats=5, pos2-mindropsats=10, pos2-arelmask=0,
+  pos2-arminfix=20, pos2-elmaskhold=0
+
+The start file and the values that differ from it or from the list above:
+
+  gps_ar_cont   rtk_gps_nodyn.conf: pos2-armode=continuous
+  gps_ar_inst   rtk_gps_nodyn.conf: pos2-armode=instantaneous, pos2-arthres1=10
+  gps_ar_hold   rtk_gps_nodyn.conf: pos2-armode=fix-and-hold
+  gps_ar_iono   rtk_gps_iono.conf: pos2-armode=continuous
+  gps_ar_start  rtk_gps_nodyn.conf: pos1-posmode=static-start, pos2-armode=continuous
+  gps_ar_gap    rtk_gps_static.conf: pos1-posmode=static-start, pos2-armode=continuous,
+                pos2-arminfix=1
+  multi_ar_cont rtk_multi_static.conf: pos2-armode=continuous, pos2-gloarmode=on,
+                pos2-bdsarmode=on
+  multi_ar_inst rtk_multi_l3.conf: pos2-armode=instantaneous, pos2-gloarmode=on,
+                pos2-arthres1=1000
+  multi_ar_part rtk_multi_static.conf: pos2-armode=continuous, pos2-gloarmode=on,
+                pos2-bdsarmode=on, pos2-arfilter=off, pos2-arthres=5.7, pos2-arthresmin=2,
+                pos2-arthresmax=2.17, pos2-arlockcnt=2, pos2-minfixsats=45,
+                pos2-mindropsats=46, pos2-arelmask=15.5
+  multi_ar_hold rtk_multi_static.conf: pos2-armode=fix-and-hold,
+                pos2-gloarmode=fix-and-hold, pos2-bdsarmode=on, pos2-arthresmin=2.5,
+                pos2-minholdsats=34, pos2-varholdamb=0.01, pos2-gainholdamb=0.1,
+                pos2-elmaskhold=20
+  multi_ar_glo  rtk_multi_static.conf: pos2-armode=fix-and-hold,
+                pos2-gloarmode=fix-and-hold, pos2-bdsarmode=on, pos2-arfilter=off
+  multi_ar_auto rtk_multi_static.conf: pos2-armode=fix-and-hold, pos2-gloarmode=autocal,
+                pos2-bdsarmode=on, pos2-arminfix=10, pos2-arthres2=0.01,
+                pos2-arthres3=1e-06, pos2-arthres4=0.001
+  multi_ar_kin  rtk_multi_kin.conf: pos2-armode=fix-and-hold, pos2-gloarmode=off,
+                pos2-bdsarmode=on
+
+Keys and C: pos2-armaxiter is not in the list. src/options.c reads the key into armaxiter
+(src/rtklib.h), and no code of src/ reads the field. Runs with pos2-armaxiter=1 and =7 give
+equal .pos files (measured on the options of multi_ar_cont).
+
+(b) Commands
+
+The block is a shell script (sh). Its first argument is <bin>, the second the folder of the
+option files (testdata/reference), the third <out>. gps_ar_gap has -ti 330: one epoch in 330 s,
+so each epoch comes more than 300 s after the last one.
+
+  set -eu
+  bin=$1; conf=$2; out=$3
+  mkdir -p "$out"
+  GPS='testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n'
+  STR='testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx'
+  D='^(2 [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{2}: |2 reset rtk position|3 rtkpos  : time=|3 udbias : obs outage counter overflow|3 posvar=|3 prevRatios= |3 num ambiguities used last AR: |3 Skip AR|3 ddidx: |3 refSats=|3 fixSats=|3 N\([012]\)=|3 Qb\*1000=|3 resamb : |3 AR: |3 low ratio: |3 remove sat |3 rerun AR |3 holdamb|3 Fix and hold complete|3 No data for > 5 min)'
+  for run in gps_ar_cont gps_ar_inst gps_ar_hold gps_ar_iono gps_ar_start gps_ar_gap multi_ar_cont multi_ar_inst multi_ar_part multi_ar_hold multi_ar_glo multi_ar_auto multi_ar_kin; do
+    case $run in gps*) files=$GPS;; *) files=$STR;; esac
+    case $run in gps_ar_gap) step='-ti 330';; *) step='';; esac
+    "$bin/rnx2rtkp" -k "$conf/rtk_$run.conf" -y 2 -x 3 $step -o "$out/rtk_$run.pos" $files 2> "$out/$run.err"
+    rm -f rnx2rtkp.trace
+    LC_ALL=C grep -E "$D" "$out/rtk_$run.pos.trace" > "$out/rtk_${run}_trace.txt"
+  done
+
+Results: every run ends with exit code 0. A second run into another folder gives equal bytes
+in the 13 .pos files, the 13 .pos.stat files and the 13 extracts (cmp). Each run was made once
+more without -y and -x: the 13 .pos files are equal (cmp). No run prints "lambda error" (src/
+rtkpos.c line 1816) and none prints a message of src/lambda.c on stderr.
+
+Stored: the option file, the .pos file and the extract of each run, and the status file of
+gps_ar_cont, gps_ar_hold, gps_ar_gap and multi_ar_auto. The other nine status files are not
+stored (6 MB).
+
+(c) Result of each run
+
+lines: solution lines. Q 1, Q 2: lines with a fixed and with a float solution; no line has
+another Q. changed: lines that differ from the float run of the start file; for gps_ar_start
+and gps_ar_gap also the mode differs. moved: the largest change of north, east or height (m,
+radii of curvature of WGS 84) in these lines.
+
+  run             lines   Q 1   Q 2  changed   moved
+  gps_ar_cont       115   111     4      111   0.164
+  gps_ar_inst       115   114     1      115   8.195
+  gps_ar_hold       115   111     4      111   0.164
+  gps_ar_iono       115   111     4      111   0.090
+  gps_ar_start      115   112     3      114   0.201
+  gps_ar_gap         11    10     1       11   0.254
+  multi_ar_cont     120   118     2      118   0.234
+  multi_ar_inst     120    86    34      120   0.801
+  multi_ar_part     120   105    15      115   0.234
+  multi_ar_hold     120   118     2      118   0.233
+  multi_ar_glo      120    97    23      118   0.233
+  multi_ar_auto     120   118     2      120   0.233
+  multi_ar_kin      120   118     2      118   0.243
+
+gps_ar_inst and multi_ar_inst use a larger pos2-arthres1 than the default 0.25: in kinematic
+mode without dynamics the position variance of one epoch is above 0.25 m2 and C then skips the
+search (src/rtkpos.c line 1840), so with the default no line is fixed.
+
+(d) Lines of each extract
+
+The kinds are the starts in the pattern D, in the order of the table; part (e) gives the format.
+
+                g_cont   g_inst   g_hold   g_iono  g_start    g_gap   m_cont
+  message            5        5        5        5        5        0       50
+  rtkpos           120      120      120      120      120       11      120
+  outage             2        0        2        2        2        0       21
+  posvar           115      115      115      115      115       11      120
+  prevRatios       115      115      115      115      115       11      120
+  num amb          115      115      115      115      115       11      120
+  Skip AR            4        1        4        4        3        1        2
+  ddidx            111      114      111      111      112       10      149
+  refSats          111      114      111      111      112       10      149
+  fixSats          111      114      111      111      112       10      149
+  N(0)             111      114      111      111      112       10      149
+  Qb               111      114      111      111      112       10      149
+  N(1)             111      114      111      111      112       10      149
+  N(2)             111      114      111      111      112       10      149
+  valid            111      114      111      111      112       10      118
+  exclude            0        0        0        0        0        0        0
+  restore            0        0        0        0        0        0        0
+  low ratio          0        0        0        0        0        0       31
+  remove             0        0        0        0        0        0       53
+  rerun              0        0        0        0        0        0       31
+  hold               0        0       92        0        0        0        0
+  few                0        0        0        0        0        0        0
+  switch             0        0        0        0        1       10        0
+  back               0        0        0        0        0       10        0
+  all             1364     1383     1456     1364     1372      145     1829
+
+                m_inst   m_part   m_hold    m_glo   m_auto    m_kin
+  message         1795       29       56       72       44       42
+  rtkpos           120      120      120      120      120      120
+  outage             0       21       21       21       21       21
+  posvar           120      120      120      120      120      120
+  prevRatios       120      120      120      120      120      120
+  num amb          120      120      120      120      120      120
+  Skip AR            0        2        2        2        2        2
+  ddidx            128      118      136      134      143      132
+  refSats          128      118      136      134      143      132
+  fixSats          128      118      136      134      143      132
+  N(0)             128      115      136      134      143      132
+  Qb               128      115      136      134      143      132
+  N(1)             128      115      136      134      143      132
+  N(2)             128      115      136      134      143      132
+  valid             87      105      118       97      118      119
+  exclude           34        7        0       21        0        0
+  restore           22        5        0       16        0        0
+  low ratio         20        0       18        0       25       14
+  remove            15        0       34        0       44       29
+  rerun              8        0       18        0       25       14
+  hold               0        0       99       22      109       99
+  few                0        0       21        0        0        0
+  switch             0        0        0        0        0        0
+  back               0        0        0        0        0        0
+  all             3357     1463     1819     1669     1869     1744
+
+g_ is gps_ar_, m_ is multi_ar_. Messages ("2 hh:mm:ss.ss: "), besides the kinds of section 15:
+"ambiguity validation failed" and "not enough valid double-differences". Counts:
+
+  gps_ar_cont   "point pos error" 5
+  gps_ar_inst   "point pos error" 5
+  gps_ar_hold   "point pos error" 5
+  gps_ar_iono   "point pos error" 5
+  gps_ar_start  "point pos error" 5
+  gps_ar_gap    none
+  multi_ar_cont "ambiguity validation failed" 31, "large residual" 6,
+                "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_inst "ambiguity validation failed" 41, "large residual" 1735,
+                "slip detected forward" 11, "slip detected GF jump" 8
+  multi_ar_part "ambiguity validation failed" 10, "not enough valid double-differences" 3,
+                "large residual" 3, "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_hold "ambiguity validation failed" 18, "large residual" 25,
+                "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_glo  "ambiguity validation failed" 37, "large residual" 22,
+                "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_auto "ambiguity validation failed" 25, "large residual" 6,
+                "slip detected forward" 9, "slip detected GF jump" 4
+  multi_ar_kin  "ambiguity validation failed" 13, "large residual" 16,
+                "slip detected forward" 9, "slip detected GF jump" 4
+
+(e) Line formats of the extracts
+
+Line ends: LF. The kinds that section 15 describes keep their format. The other kinds, in the
+order in which C writes them in one epoch (all lines of src/rtkpos.c; the first character is the
+trace level):
+
+  3 No data for > 5 min: switch back to static mode:
+      line 2393. Mode static-start, and more than 300 s since the last epoch.
+  3 posvar=<%.6f>
+      line 1835. Mean of the three variances of the float position (m2).
+  3 prevRatios= <%.3f> <%.3f>
+      line 1836. The ratio of the last epoch after its first attempt and after its last
+      attempt (no unit).
+  3 num ambiguities used last AR: <%d>
+      line 1837. Double differences of the last attempt before this epoch.
+  3 Skip AR
+      line 1842. No attempt in this epoch; in these runs because posvar is above pos2-arthres1.
+  3 AR: exclude sat <%d>
+      line 1880. C satellite number that this epoch leaves out: the ratio of the last epoch was
+      below the threshold, and its last attempt had at least pos2-mindropsats double
+      differences.
+  3 ddidx: gps=<%d>/<%d> glo=<%d>/<%d> sbs=<%d>
+      line 1510. Start of an attempt. For GPS and GLONASS: used in this attempt / the mode of
+      the option (0 off, 1 on, 2 autocal, 3 fix-and-hold); for SBAS only the first.
+  3 refSats=<list %7.0f>   and   3 fixSats=<list %7.0f>
+      lines 1569 and 1570. For each double difference the C satellite number of the reference
+      and of the other satellite, each number after one more blank (matfprint, src/rtkcmn.c
+      line 1553). The list goes through the systems GPS with SBAS, GLONASS, Galileo, BeiDou,
+      QZSS, NavIC, and in each system through the frequencies. The frequency is not printed.
+  3 N(0)=     <list %7.2f>
+      line 1743. The float double differences of the ambiguities (cycles), same order.
+  3 Qb*1000=  <list %7.4f>
+      line 1744. The variances of these values (0.001 cycles2).
+  3 N(1)=     <list %7.2f>   and   3 N(2)=     <list %7.2f>
+      lines 1751 and 1752. The best and the second best integer candidate (cycles).
+  3 resamb : validation ok (nb=<%d> ratio=<%.2f> thresh=<%.2f> s=<%.2f>/<%.2f>)
+      line 1800. nb: double differences. ratio: s of the second best over s of the best
+      candidate. This line has no upper limit (one line of gps_ar_hold has 1932.69); the ratio
+      of the .pos file is at most 999.9. thresh: the threshold of the ratio. s: the squared
+      norms of the two candidates (no unit).
+  2 <hh:mm:ss.ss>: ambiguity validation failed (nb=<%d> ratio=<%.2f> thresh=<%.2f> s=<%.2f>/<%.2f>)
+      line 1810. The same values; the ratio is below the threshold. The time is the time of the
+      solution, as in the other messages (section 15).
+  2 <hh:mm:ss.ss>: not enough valid double-differences
+      line 1716. Fewer double differences than pos2-minfixsats minus 1. lambda is not called, and
+      no line N(0) follows.
+  3 low ratio: check for new sat
+      line 1901. All of these hold (lines 1896 to 1900): pos2-arfilter is on; the first attempt
+      of this epoch had enough double differences (it did not end with "not enough valid
+      double-differences"); the ratio of the last epoch reached the threshold; and the ratio
+      now is below the threshold, or below 1.1 times pos2-arthres and below half of the first
+      ratio of the last epoch.
+  3 remove sat <%d>:<%d> lock=<%d>
+      line 1907. C satellite number, frequency counted from 0, lock count (always 0 here).
+  3 rerun AR with new sats removed
+      line 1916. One more attempt follows (a line ddidx).
+  3 AR: restore sat <%d>
+      line 1938. The satellite of the line exclude is in use again: the ratio is below the
+      threshold and below 1.5 times the ratio of the last epoch.
+  3 holdamb :
+      line 1609. A hold step starts, after a fix (modes fix-and-hold).
+  3 holdamb: not enough sats to hold ambiguity
+      line 1637. The step stops: fewer rows than pos2-minholdsats.
+  3 Fix and hold complete: switch to kinematic mode
+      line 2163. Mode static-start, after pos2-arminfix fixed epochs in a row.
+
+An attempt with GLONASS switched off after an attempt with GLONASS (pos2-gloarmode=fix-and-hold)
+has no line of its own: it is a second line ddidx with glo=0 in the same epoch. multi_ar_glo has
+16 such epochs, the other runs none.
+
+The last attempt of an epoch gives its solution line: Q is 1 when the attempt is a line
+"validation ok", else 2, and the ratio of the .pos file is the ratio of that attempt with one
+decimal, at most 999.9 (0.0 after "Skip AR" and after "not enough valid double-differences"). This holds in all
+1426 solution lines of the 13 runs.
+
+(f) Status files
+
+The formats are the ones of section 15. In a line $SAT the field fix is 0 (no attempt with this
+satellite and frequency), 1 (float), 2 (fixed) or 3 (held), and the field lock can be negative:
+the satellite stays out of the attempts until the count is 0. Lines $SAT with fix 0, 1, 2, 3 and
+with a negative lock:
+
+  gps_ar_cont       56     0  1394     0     0
+  gps_ar_hold       56     0   266  1128     0
+  gps_ar_gap        14     0   126     0     0
+  multi_ar_auto   1731   145   490  6098   104
+
+With pos2-gloarmode=autocal each epoch has one more line for each frequency, before the lines
+$SAT (src/rtkpos.c line 299; multi_ar_auto: 240 lines):
+
+  $HWBIAS,<week>,<tow %.3f>,<stat>,<frequency from 1>,<bias %.4f>,<bias of the fixed solution %.4f>
+
+The bias is the inter-channel bias of GLONASS (m for each step of the channel number).
+
+(g) Soundness
+
+The commands and the rules (a) and (b) of section 14 give 0 and 0 for 12 runs, and 37 and 51 for
+multi_ar_kin (kinematic without dynamics, as multi_kin of section 14). In multi_ar_kin the six
+deviations are information. The other columns of all 13 runs are usable.
+
+The smallest distance of a ratio from its threshold, relative to the threshold, from the printed
+values of the two squared norms: 0.0017 (multi_ar_inst), 0.0018 (multi_ar_auto), 0.0081
+(multi_ar_hold), 0.0086 (multi_ar_glo), 0.0093 (multi_ar_part), 0.0144 (multi_ar_kin), 0.0189
+(multi_ar_cont), above 0.6 in the six GPS runs.
+
+(h) What each option does to the output
+
+Each value of part (a), except pos2-armode, was set back to the value of the start file or
+of the list, one at a time, without -y and -x, and the .pos file was compared with the stored
+one (lines that differ, of all lines):
+
+  gps_ar_inst     pos2-arthres1 114 of 115 (then no line is fixed)
+  gps_ar_start    pos1-posmode 114 of 115
+  gps_ar_gap      pos1-posmode 10 of 11; pos2-arminfix 0 (seen in the extract: with 20 there is
+                  no line "Fix and hold complete")
+  multi_ar_cont   pos2-gloarmode 118, pos2-bdsarmode 118 of 120
+  multi_ar_inst   pos2-gloarmode 120, pos2-arthres1 120 of 120 (then no line is fixed)
+  multi_ar_part   pos2-gloarmode 115, pos2-bdsarmode 115, pos2-arfilter 59, pos2-arthresmax 44,
+                  pos2-arlockcnt 84, pos2-minfixsats 3, pos2-mindropsats 49, pos2-arelmask 94
+                  of 120; pos2-arthres 0 and pos2-arthresmin 0 (seen only in the field thresh of
+                  the extract)
+  multi_ar_hold   pos2-gloarmode 77, pos2-bdsarmode 118, pos2-arthresmin 79, pos2-minholdsats 97,
+                  pos2-varholdamb 77, pos2-gainholdamb 77, pos2-elmaskhold 97 of 120
+  multi_ar_glo    pos2-gloarmode 40, pos2-bdsarmode 116, pos2-arfilter 101 of 120
+  multi_ar_auto   pos2-gloarmode 120, pos2-bdsarmode 118, pos2-arminfix 72, pos2-arthres2 120,
+                  pos2-arthres3 63, pos2-arthres4 104 of 120
+  multi_ar_kin    pos2-bdsarmode 118 of 120
+
+(i) Other systems
+
+The runs were made on macOS on ARM64 only. Sections 16 and 17 have no run with integer
+ambiguities. There the C program on Linux and on Windows on ARM64 differs from the stored files
+of section 14 in last digits, so the same is to be expected here.
+
+(j) Files
+
+File sizes (bytes) and SHA-256:
+
+  a4715fa234f54b02ed5fb34254079eaa39a0ac78204bc7918251ef232ee32973    2316  rtk_gps_ar_cont.conf
+  c5d9190baaa05977af5d011c85c5d645a5dc2de350de1053bb5c4f008488cf0b   15986  rtk_gps_ar_cont.pos
+  4b0b68dac03acde2ceaba29f5baea45f13706bcf62231f41caaa8f8daa6d1fdb  178410  rtk_gps_ar_cont.pos.stat
+  eff2c9ccc68540f469ea09c2baccdb13655a447b46e3b65ac7125f50d0d2b330  109758  rtk_gps_ar_cont_trace.txt
+  f29269916ff0e396d3c692bb7e77965efb8bae467af46a64e677500b7bbf91b1    2317  rtk_gps_ar_inst.conf
+  0d2932cd65a3052e2971eada29755bd0998a3d3825b0c03413ae8fbfc4a10cd8   15986  rtk_gps_ar_inst.pos
+  7bff886dc9c71abbdb575698ebeb62d4b4041178e096cf8e0bceb614c04bf6e0  115011  rtk_gps_ar_inst_trace.txt
+  6f9faba94b2ca205f61aaa453c31f8469f6204363664bbfd4672459e7fd637eb    2318  rtk_gps_ar_hold.conf
+  e83a6a603d18171dc997cef412ee6e67f7e1f758b2693ec84268b8cf1a03cf2f   15986  rtk_gps_ar_hold.pos
+  2db0e6bb2eca4ad6a6ad96c2c96c1a0d43cef0ff87da4801b39e69d62dd43463  178410  rtk_gps_ar_hold.pos.stat
+  56e6b0414844d1bc1fbc630b0076f8a9680f75b35eb4d50f574e5e7739ab768a  110278  rtk_gps_ar_hold_trace.txt
+  bb5dd17da4165a3fe6471db471ef1fa59dce92f3b397f8e6793a2bb60ee8f487    2320  rtk_gps_ar_iono.conf
+  4c42c48cab7655187dd156e535f3f54dda5ddb6c855bc7b3d0315aa317cd480a   15986  rtk_gps_ar_iono.pos
+  35c7247ca4134edf94907c809972c1371697383851269b2fbc424609a2a38f41  109684  rtk_gps_ar_iono_trace.txt
+  5530b3ff4a85804aca30b9db05522d29725893436983036480cce26263dffca4    2319  rtk_gps_ar_start.conf
+  2aca278c794846ad3ccce7e44be51110d7e600e89a352f6d0cfab770301a04bc   15986  rtk_gps_ar_start.pos
+  253d58cbdb5cb2e9634a802010b72f29a16452856bfc3061b1c0fe401e24b723  110532  rtk_gps_ar_start_trace.txt
+  916d7e9fd77476514b4357b6c099d0afec9097e40db9bddc6983309727278d5d    2317  rtk_gps_ar_gap.conf
+  377a4a9a12b969fd61bed77390e04a6c3cb86186c2de9353129b27dbfa805ddf    2050  rtk_gps_ar_gap.pos
+  d7b1eff51e15b638e1b04eba8119cab98addfc5251028a3688ab7328a6b45ed7   17112  rtk_gps_ar_gap.pos.stat
+  149ba7bc414c616198c1309643c6d131f5ccc413eff948c99ee9b31c40e70efb   11010  rtk_gps_ar_gap_trace.txt
+  749b0ef56f61375bf51ed52fb9586a7c7ad1899961fef9b7c3ab18975615947a    2312  rtk_multi_ar_cont.conf
+  f4c57546d0057b8481791f836d9be001222643b8dc5f59872f711beafc529163   16730  rtk_multi_ar_cont.pos
+  10ac712ce696bc787244fe4695f26640cd286ad747a24aff945e10af412a6e63  383410  rtk_multi_ar_cont_trace.txt
+  d6abc72c3f7dfef839a42ee4beaeeab57e89c84646a3acdd78e796150335a12a    2323  rtk_multi_ar_inst.conf
+  76e47a5f38c01f2c05167cbdb2cb2eb87e37cb1fcf8678fe2e6d30527e7f31fb   16730  rtk_multi_ar_inst.pos
+  63cb8fc80b515a22c34cd06b563a2104984efe13185e778285b0965e32348e0c  407696  rtk_multi_ar_inst_trace.txt
+  adad50179413872a7b8a19b76668fd3e7ae070e1ab3799a3161687c58f27288a    2322  rtk_multi_ar_part.conf
+  1e4cfb537cb3cf63a687e91db58e2542007223e3ed35a47862bb5937f5d79856   16730  rtk_multi_ar_part.pos
+  100853d0e7c279886e1c1b475ab687007631a2c12815e8b4619e6cf806888ef7  293689  rtk_multi_ar_part_trace.txt
+  d7cd430ea6a2df718d99feb0d51bff6abec4d26cc668618b34f6711c28fcf312    2328  rtk_multi_ar_hold.conf
+  de70e64a9639c5918b4501423da6adb395eaecd596e5057454d4c63d23785a96   16730  rtk_multi_ar_hold.pos
+  318758bb87e3b0b5f0bd4ffe6761003426f5aca06b6d0e6ee8f9782c5ebbc770  333408  rtk_multi_ar_hold_trace.txt
+  a9240277e88de3cfd1cd518b77a5b40a992e1e45ddf6d85508e08034f0609ed6    2325  rtk_multi_ar_glo.conf
+  ee1393d2ab33b380aef90574b9f794535d1bb5d506c16d420f54cbc91ba13069   16730  rtk_multi_ar_glo.pos
+  fe4ce616f2b1850c6044aa9526f01d71ab3106e6983908a280a16aef696913ff  308753  rtk_multi_ar_glo_trace.txt
+  080f6e3e903334b2fe9bc0aac6228caf3708988d11423b6ea1e4335211532e0f    2322  rtk_multi_ar_auto.conf
+  c4033e3dc113123f99cf275c6b0a1c8e79cc3f64ad040372760d20d456525a1e   16730  rtk_multi_ar_auto.pos
+  f12c727921145273df80c06da6ba6b8b5c4d5783e23bc1b4a53cee154b44df2f  843769  rtk_multi_ar_auto.pos.stat
+  e087834e6c94aaa10894174a16e8c3ea7f183e038becf129bbb7baa18534cd22  370289  rtk_multi_ar_auto_trace.txt
+  623a6e89d0ff4951df9ac756442729512d1c62377fb11b081a0d3bd18873796e    2319  rtk_multi_ar_kin.conf
+  4ce25890fca0abb1c44d7266fd3fd2557a67102c5795d85cde041b1d8242e9a5   16730  rtk_multi_ar_kin.pos
+  f19f89378e0e9af1eea8121a7be6c69b6fde73c88503004715842a8a63c8db49  290026  rtk_multi_ar_kin_trace.txt
+
+  Total of the 43 files: 4400493 bytes.
+
 
 40. Two float solutions with their integer candidates
 
