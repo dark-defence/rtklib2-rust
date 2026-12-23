@@ -6,6 +6,7 @@ use std::io::{self, BufRead, Read};
 use std::path::PathBuf;
 
 use super::*;
+use rtklib2_core::coord::ecef_to_geodetic;
 
 /// The folder of the stored solution files.
 fn stored() -> PathBuf {
@@ -85,11 +86,26 @@ fn every_stored_file_gives_a_point_for_each_solution_line() {
 // The counts of the quality column, the range of the column `ns` and the largest `ratio`.
 #[test]
 fn stored_files_give_their_kinds_satellites_ratio_and_base() {
-    for (name, expected, satellites, ratio) in [
-        ("rtk_gps_age", [0, 73, 0, 42, 0], (5.0, 7.0), 0.0),
-        ("rtk_gps_ar_cont", [111, 4, 0, 0, 0], (5.0, 7.0), 419.1),
-        ("rtk_multi_ar_cont", [118, 2, 0, 0, 0], (33.0, 37.0), 8.3),
-        ("rtk_gps_kin", [0, 119, 1, 0, 0], (3.0, 7.0), 0.0),
+    // The line `ref pos` of each header: latitude and longitude in degrees, height in m.
+    let japan = [35.132_066_140_f64, 139.624_302_130, 75.8027];
+    let australia = [-35.316_153_519_f64, 149.010_157_631, 802.4500];
+    for (name, expected, satellites, ratio, station) in [
+        ("rtk_gps_age", [0, 73, 0, 42, 0], (5.0, 7.0), 0.0, japan),
+        (
+            "rtk_gps_ar_cont",
+            [111, 4, 0, 0, 0],
+            (5.0, 7.0),
+            419.1,
+            japan,
+        ),
+        (
+            "rtk_multi_ar_cont",
+            [118, 2, 0, 0, 0],
+            (33.0, 37.0),
+            8.3,
+            australia,
+        ),
+        ("rtk_gps_kin", [0, 119, 1, 0, 0], (3.0, 7.0), 0.0, japan),
     ] {
         let file = file(name);
         assert_eq!(kinds(&file), expected, "{name}");
@@ -101,7 +117,14 @@ fn stored_files_give_their_kinds_satellites_ratio_and_base() {
         assert_eq!(range, satellites, "{name}");
         let largest = file.values.iter().map(|v| v.ratio).fold(0.0, f32::max);
         assert_eq!(largest, ratio, "{name}");
-        assert!(file.base.is_some(), "{name}");
+        let base = ecef_to_geodetic(&file.base.expect("a base station"));
+        for (got, expected) in [
+            (base.latitude_rad(), station[0].to_radians()),
+            (base.longitude_rad(), station[1].to_radians()),
+        ] {
+            assert!((got - expected).abs() < 1e-10, "{name}: {got} {expected}");
+        }
+        assert!((base.height_m() - station[2]).abs() < 1e-4, "{name}");
     }
 }
 
