@@ -101,6 +101,31 @@ fn mean(points: &[[f64; 3]]) -> Option<[f64; 3]> {
     Some(sum.map(|total| total / n))
 }
 
+/// The share of the points (percent) that [`horizontal_95`] covers.
+const SHARE_PERCENT: usize = 95;
+
+/// Smallest horizontal distance (m) from the mean place that at least 95 of 100 points
+/// do not exceed; `None` for fewer than two points. The points are ECEF in m; the
+/// horizontal plane is the one at the mean place.
+pub(crate) fn horizontal_95(points: &[[f64; 3]]) -> Option<f64> {
+    if points.len() < 2 {
+        return None;
+    }
+    let center = mean(points)?;
+    let frame = ecef_to_geodetic(&EcefPosition::from_raw(center));
+    let mut distances: Vec<f64> = points
+        .iter()
+        .map(|point| {
+            let [east, north, _] = enu_offset(point, &center, &frame);
+            east.hypot(north)
+        })
+        .collect();
+    // The rank counts from 1, so that no point between two ranks is made up.
+    let rank = (SHARE_PERCENT * distances.len()).div_ceil(100);
+    let (_, value, _) = distances.select_nth_unstable_by(rank - 1, f64::total_cmp);
+    Some(*value)
+}
+
 /// Number, mean and standard deviation of local points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Statistics {
@@ -246,5 +271,30 @@ mod tests {
             (one.n, one.mean, one.std_dev),
             (1, [4.0, 5.0, 6.0], [0.0; 3])
         );
+    }
+
+    /// The semi-major axis of WGS84 in m: the point at latitude 0 and longitude 0 at
+    /// height 0 has this ECEF x. East is y there, north is z, up is x.
+    const EQUATOR_X: f64 = 6_378_137.0;
+
+    // Distances sorted: 1, 1, 2, 2, ... 20, 20. The number ceil(0.95 * 40) = 38 is 19.
+    #[test]
+    fn the_95_percent_distance_takes_the_rank_without_interpolation() {
+        let points: Vec<[f64; 3]> = (1..=20)
+            .flat_map(|k| [f64::from(k), -f64::from(k)])
+            .map(|y| [EQUATOR_X, y, 0.0])
+            .collect();
+        let got = horizontal_95(&points).unwrap();
+        assert!((got - 19.0).abs() < 1e-9, "{got}");
+    }
+
+    // Two points 2 m apart east, and 10 m apart in height: only the 1 m east counts.
+    #[test]
+    fn the_95_percent_distance_is_horizontal_and_needs_two_points() {
+        let pair = [[EQUATOR_X - 5.0, -1.0, 0.0], [EQUATOR_X + 5.0, 1.0, 0.0]];
+        let got = horizontal_95(&pair).unwrap();
+        assert!((got - 1.0).abs() < 1e-9, "{got}");
+        assert_eq!(horizontal_95(&pair[..1]), None);
+        assert_eq!(horizontal_95(&[]), None);
     }
 }
