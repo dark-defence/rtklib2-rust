@@ -574,6 +574,7 @@ fn relative_position(
         &TimeUpdate {
             tt: *tt,
             solution: &solution.rr,
+            mode: options.mode,
             base_position,
             obs,
             rover: &rover_index,

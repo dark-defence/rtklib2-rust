@@ -85,6 +85,8 @@ pub(super) struct TimeUpdate<'a> {
     pub(super) tt: f64,
     /// The single point solution of the rover, position then velocity (ECEF).
     pub(super) solution: &'a [f64; 6],
+    /// The mode in use.
+    pub(super) mode: RtkMode,
     /// The base position (ECEF).
     pub(super) base_position: &'a EcefPosition,
     /// The observation records of the rover and the base.
@@ -174,7 +176,8 @@ fn transition_row(key: StateKey, tt: f64, acceleration_term: Option<f64>) -> Vec
 ///
 /// With the first call (the norm of the position state is at most half of the earth radius)
 /// the position is set from `solution` with the variance `VAR_POS`, and with dynamics
-/// the velocity and the acceleration too. A static solution returns then; a kinematic
+/// the velocity and the acceleration too. A static solution (`mode` is the mode in use)
+/// returns then; a kinematic
 /// one without dynamics sets the position again at every call. With dynamics the
 /// states are reset when the mean variance of the position is above `VAR_POS` (event
 /// `PositionReset`), else the transition `x=F*x`, `P=F*P*F'` runs with the added
@@ -183,6 +186,7 @@ pub(super) fn update_position(
     states: &mut States,
     tt: f64,
     solution: &[f64; 6],
+    mode: RtkMode,
     options: &RtkOptions,
     events: &mut Vec<RtkEvent>,
 ) {
@@ -194,7 +198,7 @@ pub(super) fn update_position(
         }
     }
     // static mode
-    if options.mode == RtkMode::Static {
+    if mode == RtkMode::Static {
         return;
     }
     // kinematic mode without dynamics
@@ -489,7 +493,14 @@ pub(super) fn update_states(
     events: &mut Vec<RtkEvent>,
 ) {
     // temporal update of the position, velocity and acceleration
-    update_position(states, input.tt, input.solution, input.options, events);
+    update_position(
+        states,
+        input.tt,
+        input.solution,
+        input.mode,
+        input.options,
+        events,
+    );
     // the update of the ionosphere with the baseline length of the position states and the
     // base position; then the update of the troposphere, which does not read the baseline.
     // The update of the receiver bias of GLONASS is not part of the engine.
