@@ -127,6 +127,7 @@ fn input(family: &Family, domain: &Domain, count: u8, kind: u16) -> ObsEpoch {
                             }),
                             snr: present.then_some(cnr),
                             lli: if domain.half { 2 } else { 0 },
+                            ..SignalObs::new(code)
                         }
                     })
                     .collect(),

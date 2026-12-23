@@ -80,9 +80,10 @@
 //!     });
 //!     for (epoch, range) in [(&mut base, base_range), (&mut rover, rover_range)] {
 //!         epoch.satellites.push(SatObs { satellite, signals: vec![SignalObs {
-//!             source_slot: None, code: Code::L1C, pseudorange: Some(range),
+//!             pseudorange: Some(range),
 //!             phase: Some(range / wavelength + 100.0 + index as f64),
-//!             doppler: None, snr: Some(45.0), lli: 0,
+//!             snr: Some(45.0),
+//!             ..SignalObs::new(Code::L1C)
 //!         }] });
 //!     }
 //! }

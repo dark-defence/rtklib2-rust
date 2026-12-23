@@ -59,6 +59,7 @@ fn observation_files_keep_decimal_projection_and_missing_fields() {
                                             Some(value(40_000 + q))
                                         },
                                         lli: if id == 4 { 1 } else { lli },
+                                        ..SignalObs::new(Code::L1C)
                                     };
                                     SatObs {
                                         satellite: Satellite::new(System::Gps, id).unwrap(),

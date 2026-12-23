@@ -222,6 +222,7 @@ impl RxmRaw {
                 doppler: measured(record.doppler_hz),
                 snr: measured(f64::from(record.snr_dbhz)),
                 lli: record.lli,
+                ..SignalObs::new(Code::L1C)
             };
             let signals = alloc::vec![signal];
             match satellites.iter_mut().find(|s| s.satellite == satellite) {
@@ -364,6 +365,7 @@ pub(crate) mod tests {
                 doppler: Some(-242.5),
                 snr: Some(49.0),
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             }]
         );
     }

@@ -576,6 +576,7 @@ fn empty_signal(code: Code) -> SignalObs {
         doppler: None,
         snr: None,
         lli: 0,
+        ..SignalObs::new(code)
     }
 }
 

@@ -166,6 +166,20 @@ pub struct SatObs {
 }
 
 /// The observation of one signal. A value that is not in the data is `None`.
+///
+/// [`SignalObs::new`] makes a record with every value empty. End a literal with
+/// `..SignalObs::new(code)` to set only the values that you have.
+///
+/// ```
+/// use rtklib2_core::obs::SignalObs;
+/// use rtklib2_core::signal::Code;
+///
+/// let signal = SignalObs {
+///     pseudorange: Some(2.0e7),
+///     ..SignalObs::new(Code::L1C)
+/// };
+/// assert_eq!(signal.phase, None);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignalObs {
     /// The observation code of the signal.
@@ -189,6 +203,41 @@ pub struct SignalObs {
     /// of receiver data sets the bits as RTKLIB-EX does: UBX-RXM-RAWX sets 0x01, 0x02
     /// and 0x40.
     pub lli: u8,
+    /// Standard deviation of the pseudorange (m), as the receiver gave it.
+    ///
+    /// The RINEX reader of `rtklib2-formats` takes it from the digit after the value, as
+    /// RTKLIB-EX does: a digit 1 to 9 gives 0.01 * 2^(digit + 5) m. RINEX names this
+    /// column the signal strength indicator, and ordinary files hold that indicator
+    /// there: a digit 7 is then read as a deviation of 40.96 m. The column holds a real
+    /// deviation in files that RTKLIB-EX `convbin` writes with the option `-RCVSTDS`. The
+    /// receiver decoders of this library give `None`.
+    pub pseudorange_std: Option<f64>,
+    /// Standard deviation of the carrier phase (cycles), as the receiver gave it.
+    ///
+    /// The RINEX reader of `rtklib2-formats` takes it from the digit after the value, as
+    /// RTKLIB-EX does: a digit 1 to 9 gives digit * 0.004 cycles. RINEX names this column
+    /// the signal strength indicator, and ordinary files hold that indicator there, so
+    /// read [`SignalObs::pseudorange_std`] before you use the value. The receiver
+    /// decoders of this library give `None`.
+    pub phase_std: Option<f64>,
+}
+
+impl SignalObs {
+    /// A record of one signal with no value: every optional value is `None` and `lli`
+    /// is 0.
+    pub const fn new(code: Code) -> SignalObs {
+        SignalObs {
+            code,
+            source_slot: None,
+            pseudorange: None,
+            phase: None,
+            doppler: None,
+            snr: None,
+            lli: 0,
+            pseudorange_std: None,
+            phase_std: None,
+        }
+    }
 }
 
 impl SatObs {
@@ -247,6 +296,7 @@ impl SatObs {
     ///     doppler: None,
     ///     snr: None,
     ///     lli: 0,
+    ///     ..SignalObs::new(code)
     /// };
     /// let sat = SatObs {
     ///     satellite: Satellite::new(System::Gps, 5)?,
@@ -339,6 +389,7 @@ impl SatObs {
     ///         doppler: Some(-1200.5),
     ///         snr: None,
     ///         lli: 0,
+    ///         ..SignalObs::new(Code::L1C)
     ///     }],
     /// };
     /// assert_eq!(sat.doppler(0, None), Some((Code::L1C, -1200.5)));
@@ -475,6 +526,7 @@ mod tests {
             doppler: None,
             snr: None,
             lli: 0,
+            ..SignalObs::new(code)
         }
     }
 

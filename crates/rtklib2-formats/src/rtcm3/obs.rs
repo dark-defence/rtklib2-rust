@@ -282,6 +282,7 @@ impl Rtcm3Decoder {
                             doppler: value(record.doppler[slot]),
                             snr: value(record.snr[slot]),
                             lli: record.lli[slot],
+                            ..SignalObs::new(record.code[slot]?)
                         })
                     })
                     .collect(),

@@ -1082,6 +1082,7 @@ mod tests {
                 doppler: None,
                 snr: None,
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             }],
         }
     }

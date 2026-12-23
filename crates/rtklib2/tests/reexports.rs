@@ -421,6 +421,7 @@ fn live_state_requests_follow_enabled_selected_ranges() {
             doppler: None,
             snr: None,
             lli: 0,
+            ..SignalObs::new(code)
         }],
     };
     let mut epoch = ObsEpoch {

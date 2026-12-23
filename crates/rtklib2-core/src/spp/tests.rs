@@ -342,6 +342,7 @@ fn galileo_only_epoch() -> ObsEpoch {
                 doppler: None,
                 snr: None,
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             }],
         }],
         code_selection: None,
@@ -417,6 +418,7 @@ fn satellites_without_ephemeris_are_not_used() {
         doppler: None,
         snr: None,
         lli: 0,
+        ..SignalObs::new(Code::L1C)
     };
     let epoch = ObsEpoch {
         time: epoch_time(),
@@ -2353,6 +2355,7 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
                     doppler: None,
                     snr: None,
                     lli: 0,
+                    ..SignalObs::new(Code::L1C)
                 }],
             }
         })
@@ -2419,6 +2422,7 @@ fn one_signal_epoch(snr: Option<f64>) -> ObsEpoch {
                 doppler: None,
                 snr,
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             }],
         }],
         code_selection: None,

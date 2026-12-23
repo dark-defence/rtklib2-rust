@@ -534,6 +534,7 @@ pub(crate) mod tests {
             doppler: None,
             snr: None,
             lli,
+            ..SignalObs::new(code)
         }
     }
 

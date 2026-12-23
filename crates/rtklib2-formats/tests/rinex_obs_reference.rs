@@ -115,6 +115,7 @@ fn signal(code: Code, pseudorange: f64, phase: f64, lli: u8) -> SignalObs {
         doppler: None,
         snr: None,
         lli,
+        ..SignalObs::new(code)
     }
 }
 
@@ -197,6 +198,7 @@ fn a_zero_field_is_none() {
             doppler: None,
             snr: None,
             lli: 0,
+            ..SignalObs::new(Code::L2W)
         }]
     );
     assert_eq!(sat.best_pseudorange(0), None);
@@ -583,6 +585,7 @@ fn doppler_strength_and_two_lines_of_types() {
         doppler: Some(-3.5),
         snr: Some(45.0),
         lli: 1,
+        ..SignalObs::new(Code::L1C)
     };
     let l2w = SignalObs {
         source_slot: None,
@@ -592,6 +595,7 @@ fn doppler_strength_and_two_lines_of_types() {
         doppler: Some(-4.5),
         snr: Some(46.0),
         lli: 4,
+        ..SignalObs::new(Code::L2W)
     };
     let l5x = SignalObs {
         source_slot: None,
@@ -601,6 +605,7 @@ fn doppler_strength_and_two_lines_of_types() {
         doppler: None,
         snr: None,
         lli: 2,
+        ..SignalObs::new(Code::L5X)
     };
     assert_eq!(sat.signals, vec![l1c, l2w, l5x]);
 }
@@ -646,6 +651,7 @@ fn type_names_are_converted_by_version_and_system() {
                 doppler: None,
                 snr: None,
                 lli: 0,
+                ..SignalObs::new(Code::L1W)
             },
             SignalObs {
                 source_slot: None,
@@ -655,6 +661,7 @@ fn type_names_are_converted_by_version_and_system() {
                 doppler: None,
                 snr: None,
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             },
         ]
     );

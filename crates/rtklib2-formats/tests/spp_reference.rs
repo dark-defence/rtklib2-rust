@@ -141,6 +141,7 @@ fn signal(pseudorange: Option<f64>) -> SignalObs {
         doppler: None,
         snr: None,
         lli: 0,
+        ..SignalObs::new(Code::L1C)
     }
 }
 

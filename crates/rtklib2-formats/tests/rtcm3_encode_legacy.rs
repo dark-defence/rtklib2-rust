@@ -73,6 +73,7 @@ fn rule_epoch(seconds: f64) -> ObsEpoch {
         doppler: Some(-100.0),
         snr: Some(42.0),
         lli: 0,
+        ..SignalObs::new(code)
     })
     .collect();
     ObsEpoch {
@@ -1401,6 +1402,7 @@ fn phase_beyond_the_field_reads_back_in_whole_rollovers() {
         doppler: None,
         snr: Some(40.0),
         lli: 0,
+        ..SignalObs::new(code)
     };
     let start =
         Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0])).unwrap();

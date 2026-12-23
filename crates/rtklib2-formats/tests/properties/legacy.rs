@@ -74,6 +74,7 @@ fn every_legacy_message_keeps_header_and_representable_data() {
                                     doppler: None,
                                     snr: Some(f64::from(cnr) * CNR_STEP),
                                     lli: 0,
+                                    ..SignalObs::new(code)
                                 })
                                 .collect(),
                         }
