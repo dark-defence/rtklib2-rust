@@ -478,7 +478,7 @@ pub(crate) struct App {
     ground: Ground,
     /// The view Map: its camera stays across connections.
     map: MapView,
-    /// The pictures of the map service. They stay in memory until the program ends.
+    /// The pictures of the map service. Those used last are kept, in memory only.
     pictures: Pictures,
     /// The switch "rtklib2 SPP". It stays across connections.
     spp_switch: SppSwitch,

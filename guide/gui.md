@@ -125,10 +125,10 @@ the whole Earth to a width of half a metre.
 
 The first three come from the map services of Esri over the internet. The program asks
 for their pictures only while the view **Map** is open. **The map service sees which
-place you look at.** The pictures stay in memory until the program ends, and nothing is
-stored on disk. The line at the bottom right names the sources of the pictures; click it
-to read the whole texts. rtklib2 does not check where a picture lies: it is drawn where
-the service says.
+place you look at.** The program keeps the pictures it used last in memory only and
+writes none of them to disk. The line at the bottom right names the sources of the
+pictures; click it to read the whole texts. rtklib2 does not check where a picture lies:
+it is drawn where the service says.
 
 When the environment names a proxy, all requests go through it: `ALL_PROXY` comes first,
 then `HTTPS_PROXY`, then `HTTP_PROXY`, and `NO_PROXY` names the hosts that need none. The
