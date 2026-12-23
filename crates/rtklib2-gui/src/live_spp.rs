@@ -84,8 +84,9 @@ impl SppRun {
 /// the option `stats-errsnr` of RTKLIB-EX. The default of the library is 0 (off).
 pub(crate) const WEIGHT_SNR_ERROR: f64 = 0.01;
 
-/// The state of the signal strength weight when the program starts.
-pub(crate) const WEIGHT_AT_START: bool = false;
+/// The state of the signal strength weight when the program starts: on. RTKLIB-EX and the
+/// library have the term off by default.
+pub(crate) const WEIGHT_AT_START: bool = true;
 
 /// The systems of the live SPP, in the order of `System`: the five systems of the option
 /// `-sys G,R,E,J,C` of `rnx2rtkp -p 0`.
@@ -1329,10 +1330,10 @@ pub(crate) mod tests {
         assert_eq!(PAIR_GAP, Duration::from_micros(12_500));
     }
 
-    // The weight is off when the program starts.
+    // The weight is on when the program starts.
     #[test]
-    fn the_weight_is_off_at_the_start() {
-        assert!(!SppSwitch::new().is_weighted());
+    fn the_weight_is_on_at_the_start() {
+        assert!(SppSwitch::new().is_weighted());
     }
 
     // With the weight the options are those of the stored run `spp_live_weight_str1`,

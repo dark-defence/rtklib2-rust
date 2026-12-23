@@ -118,8 +118,9 @@ The box **Weight by signal strength** gives weak signals less weight. It adds a 
 part of the variance of a pseudorange that depends on the elevation, before the ratio of
 code to phase errors is applied. The term is 0.01 m at a signal strength (C/N0) of 52 dB-Hz
 and above, and ten times larger for each 20 dB-Hz less. It leaves no satellite out. The
-standard deviations that the view shows get larger. The box is off when the program starts.
-The option behind it, `stats-errsnr`, is off by default in RTKLIB-EX and in the library.
+standard deviations that the view shows get larger. The box is on when the program starts.
+The option behind it, `stats-errsnr`, is off by default in RTKLIB-EX and in the library:
+switch the box off for that default.
 A change of the box during a run starts a new run: the track, the difference plot and the
 counts start again, and the navigation data stays. The line below the boxes names the
 active weight.
