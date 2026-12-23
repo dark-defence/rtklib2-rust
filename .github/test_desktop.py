@@ -192,6 +192,22 @@ class WorkflowTests(unittest.TestCase):
                 self.assertRegex(record["sha256"], r"^[a-f0-9]{64}$")
             self.assertTrue(set(pin["upstream"]) <= catalog["upstream"].keys())
 
+    def test_every_linked_package_has_a_license_text(self):
+        # Only an archive run packs the texts, so a missing one would show late.
+        catalog = desktop.json.loads((desktop.ROOT / ".github/notices.json").read_bytes())
+        base, locked = ["cargo"], ["--locked"]
+        for target in desktop.TARGETS:
+            metadata = desktop.json.loads(desktop.command(
+                [*base, "metadata", *locked, "--format-version", "1", "--filter-platform", target]).stdout)
+            for program in ["rtklib2-gui", "rtklib2-cli"]:
+                linked = desktop.linked_packages(base, locked, program, target, metadata["packages"])
+                missing = sorted(f"{p['name']}@{p['version']}" for p in linked
+                                 if p["source"] == desktop.REGISTRY
+                                 and f"{p['name']}@{p['version']}" not in catalog["packages"])
+                with self.subTest(program=program, target=target):
+                    self.assertTrue(linked)
+                    self.assertEqual(missing, [])
+
 
 class ProgramTests(unittest.TestCase):
     def test_command_specific_help_outputs(self):
