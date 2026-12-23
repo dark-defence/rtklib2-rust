@@ -10558,3 +10558,86 @@ that exist after the run.
   no -o                                 0  the .pos text on stdout; a file _events.pos is made in
                                            the working folder
 
+(g) Effect of each option
+
+One key at a time was set back to the value of the start file (or left out). x/y: of the y lines
+of the stored run, x are not among the lines of the run with that key set back. Lines are those of
+the .pos file, of the status file (status) and of the file _events.pos (marks); "head": only
+header lines differ; form_maxstd: the run without the key has two lines more.
+
+  back_float       pos1-soltype 115/115
+  back_fix         pos1-soltype 115/115
+  back_intp        pos1-soltype 115/115
+  fore_tie         pos1-navsys 21/21
+  back_tie         pos1-soltype 21/21, pos1-navsys 21/21
+  comb_float       pos1-soltype 115/115
+  comb_fix         pos1-soltype 109/115
+  comb_valid       pos1-soltype 116/120, pos1-navsys 120/120
+  comb_mixed       pos1-soltype 89/115
+  comb_gap         pos1-soltype 92/92, pos1-elmask 92/92, pos1-navsys 92/92
+  comb_intp        pos1-soltype 115/115
+  comb_enu         pos1-soltype 102/118, out-solformat 118/118
+  keep_float       pos1-soltype 115/115
+  keep_fix         pos1-soltype 115/115
+  keep_intp        pos1-soltype 115/115
+  one_fore         out-solstatic 1/1
+  one_back         pos1-soltype 1/1, out-solstatic 0/1
+  one_comb         pos1-soltype 1/1, out-solstatic 1/1
+  stat_state       pos1-ionoopt status 450/507 11/12, pos1-tropopt status 245/507 12/12,
+                   out-outstat no status file, pos2-armode status 269/507 11/12,
+                   pos2-gloarmode status 256/507 11/12
+  stat_comb        pos1-soltype 10/12 status 170/376, out-outstat no status file
+  stat_single      pos1-posmode status 230/230 6/6, out-outstat no status file
+  form_rtk         out-outopt head
+  form_single      pos1-posmode 2/2, out-outopt head
+  form_dgps        pos1-posmode 2/2, pos1-frequency 2/2, out-outopt head
+  form_lc          pos1-soltype 2/2, pos1-posmode 1/2, pos1-tropopt 2/2, out-outopt head
+  form_ztd         pos1-soltype 2/2, pos1-posmode 2/2, pos1-frequency 2/2, pos1-ionoopt 1/2,
+                   pos1-tropopt 2/2, pos2-armode 2/2, pos2-gloarmode head, pos2-arthres head,
+                   out-outopt head
+  form_bare        out-outhead head
+  form_only_opts   out-outhead head, out-outopt head
+  form_dec0        out-timendec 2/2
+  form_dec12       out-timendec 2/2, out-timeform 2/2
+  form_maxstd      out-maxsolstd 0/10
+  form_vel_enu     ant2-pos1 24/24, ant2-pos2 24/24, ant2-pos3 24/24, pos1-dynamics 23/24,
+                   out-outvel head, out-solformat marks 0/0 24/24
+  ant_offset       ant1-anttype 120/120, ant2-anttype 120/120, file-rcvantfile 120/120
+  ant_pcv          pos1-posopt2 120/120, ant1-anttype 120/120, ant2-anttype 120/120,
+                   file-rcvantfile 120/120
+  ant_star         ant1-anttype 120/120
+  ant_name         pos1-frequency 120/120, pos1-posopt2 120/120, out-outopt head,
+                   ant1-anttype 120/120, ant2-anttype 120/120, ant1-antdele 120/120,
+                   ant1-antdeln 120/120, ant1-antdelu 120/120, ant2-antdele 120/120,
+                   ant2-antdeln 120/120, ant2-antdelu 120/120, file-rcvantfile 120/120
+  ant_ngs          pos1-posopt2 120/120, ant1-anttype 120/120, ant2-anttype 120/120,
+                   file-rcvantfile 120/120
+  base_single      ant2-postype 4/4
+  base_file        ant2-postype 4/4, file-staposfile no output
+  base_prefix      ant2-postype 4/4, file-staposfile no output
+  base_sinex       ant2-postype 4/4, file-staposfile no output
+  base_header      ant2-postype 4/4
+  base_header_star ant2-postype 4/4, ant2-anttype 4/4
+  base_llh         ant2-postype 4/4, ant2-pos1 4/4, ant2-pos2 4/4, ant2-pos3 4/4
+  mark_single      pos1-posmode marks 5/5 24/24
+  mark_bad         pos1-posmode marks 1/5 8/8, pos1-elmask marks 5/5 8/8
+  mark_back        pos1-soltype 11/24 marks 5/5, ant2-pos1 24/24 marks 5/5,
+                   ant2-pos2 24/24 marks 5/5, ant2-pos3 24/24 marks 5/5
+  mark_comb        pos1-soltype 24/24 marks 5/5, ant2-pos1 24/24 marks 5/5,
+                   ant2-pos2 24/24 marks 5/5, ant2-pos3 24/24 marks 5/5,
+                   pos1-dynamics 24/24 marks 5/5, out-outvel 24/24 marks 5/5
+  mark_comb_bad    pos1-soltype marks 1/4 8/8, ant2-pos1 marks 1/4 8/8, ant2-pos2 marks 1/4 8/8,
+                   ant2-pos3 marks 1/4 8/8, pos1-elmask marks 4/4 8/8,
+                   out-timeform marks 4/4 8/8, out-timesys marks 4/4 8/8
+
+Command line: each option of flags and flags_over left out changes the solution lines, -y leaves
+out the status file. No effect in any run: ant2-maxaveep and ant2-initrst (read only by
+src/rtksvr.c), file-solstatfile, file-tempdir, pos2-armaxiter (read by no code of this path),
+ant1-postype (read only in mode fixed), file-satantfile with broadcast ephemerides, -b and -c in
+mode single.
+
+(h) Soundness
+
+Counts (a) and (b) of section 14: 0 and 0 in each .pos file with latitude and longitude in
+degrees. comb_enu, form_vel_enu, flags and flags_over have another form and are not counted.
+
