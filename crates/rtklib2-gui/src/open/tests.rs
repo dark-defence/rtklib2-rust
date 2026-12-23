@@ -340,7 +340,7 @@ fn a_dialog_that_gives_no_file_says_why_only_on_linux() {
     }
 }
 
-// The text of the record, in one line.
+// The whole text, as one line without the line breaks of the code.
 #[test]
 fn the_text_about_a_missing_dialog() {
     assert_eq!(
