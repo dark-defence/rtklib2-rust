@@ -89,6 +89,37 @@ fn columns_go_to_the_axes_of_each_form() {
     );
 }
 
+const DMS: &str = "%  GPST latitude(d'\") longitude(d'\") height(m) Q\n";
+
+#[test]
+fn minus_zero_degrees_are_south_and_west() {
+    let line = "100 5 -0 07 30.00000 -0 07 30.00000 3 1";
+    // 7 minutes 30 seconds are 0.125 degrees.
+    let angle = -0.125 * (PI / 180.0);
+    assert_eq!(
+        record(DMS, line).position,
+        PosPosition::Geodetic(Geodetic::from_raw([angle, angle, 3.0]))
+    );
+    let base = format!("% ref pos : -0 07 30 -0 07 30 3\n{ENU}");
+    let reader = PosReader::new(base.as_bytes()).unwrap();
+    let decimal = format!("% ref pos : -0.125 -0.125 3\n{ENU}");
+    assert_eq!(
+        reader.base_position(),
+        PosReader::new(decimal.as_bytes()).unwrap().base_position()
+    );
+    assert!(reader.base_position().is_some());
+    for line in [
+        "100 5 1.5 0 0 1 0 0 3",
+        "100 5 1 60 0 1 0 0 3",
+        "100 5 1 0 -1 1 0 0 3",
+        "100 5 1 0 0 1 0 0",
+        "100 5 1 0 x 1 0 0 3",
+    ] {
+        let kind = kinds(format!("{DMS}{line}\n").as_bytes());
+        assert_eq!(kind, [format!("record 2 {REASON_POSITION}")], "{line}");
+    }
+}
+
 #[test]
 fn a_line_may_end_after_each_group() {
     let full = format!("100 5 1 2 3 1 4 {REST}");
@@ -234,7 +265,8 @@ fn a_base_line_that_does_not_parse_is_a_header_error() {
         ("% ref pos : 1 2 x", XYZ, REASON_BASE),
         ("% ref pos 1 2 3", XYZ, REASON_BASE),
         ("% ref pos : 91 2 3", ENU, REASON_ANGLE_RANGE),
-        ("% ref pos : 35 7 55 139 37 27 55", ENU, REASON_BASE_DMS),
+        ("% ref pos : 35 7 55 139 37 60 55", ENU, REASON_BASE),
+        ("% ref pos : 35 7 55 139 37 27 55", XYZ, REASON_BASE),
     ] {
         let text = format!("{line}\n{header}100 5 1 2 3\n");
         let reader = PosReader::new(text.as_bytes()).unwrap();
@@ -250,13 +282,8 @@ fn a_base_line_that_does_not_parse_is_a_header_error() {
 #[test]
 fn a_form_that_is_not_read_gives_errors_and_no_values() {
     let column = |from: &str, to: &str| LLH.replace(from, to);
-    let dms = column(
-        "latitude(deg) longitude(deg)",
-        "latitude(d'\") longitude(d'\")",
-    );
     let geoid = format!("% (lat/lon/height=WGS84/geodetic,Q=1:fix)\n{LLH}");
     for (header, at, reason) in [
-        (dms, 1, REASON_DMS),
         (
             column("longitude(deg)", "east(deg)"),
             1,

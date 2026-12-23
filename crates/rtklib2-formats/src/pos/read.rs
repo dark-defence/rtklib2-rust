@@ -16,23 +16,23 @@ use std::path::Path;
 const MAX_LINE_LENGTH: usize = 4096;
 
 /// The position columns of the column line: the first name, the second name and the form.
-/// `None`: a form that is not read.
+/// The last value says that latitude and longitude are degrees, minutes and seconds.
 /// RTKLIB-EX value.
-const COLUMNS: [(&str, &str, Option<Form>); 4] = [
-    ("x-ecef(m)", "y-ecef(m)", Some(Form::Ecef)),
-    ("e-baseline(m)", "n-baseline(m)", Some(Form::Baseline)),
-    ("latitude(deg)", "longitude(deg)", Some(Form::Degrees)),
-    ("latitude(d'\")", "longitude(d'\")", None),
+const COLUMNS: [(&str, &str, Form, bool); 4] = [
+    ("x-ecef(m)", "y-ecef(m)", Form::Ecef, false),
+    ("e-baseline(m)", "n-baseline(m)", Form::Baseline, false),
+    ("latitude(deg)", "longitude(deg)", Form::Degrees, false),
+    ("latitude(d'\")", "longitude(d'\")", Form::Degrees, true),
 ];
 
 /// The words of a comment line that names the base station.
 /// RTKLIB-EX value.
 const BASE_WORDS: [&str; 2] = ["ref pos", "slave pos"];
 
-/// Numbers of a base station line, and of one with degrees-minutes-seconds.
+/// Numbers of a position, and of one with degrees-minutes-seconds.
 /// RTKLIB-EX value.
-const BASE_NUMBERS: usize = 3;
-const BASE_DMS_NUMBERS: usize = 7;
+const POSITION_NUMBERS: usize = 3;
+const DMS_NUMBERS: usize = 7;
 
 /// The time label of GPS time.
 /// RTKLIB-EX value.
@@ -63,6 +63,10 @@ const MAX_LONGITUDE_DEG: f64 = 180.0;
 
 const RADIANS_PER_DEGREE: f64 = PI / 180.0;
 
+/// Limit (not included) of minutes and seconds of an angle, and the units of a degree.
+const SEXAGESIMAL: f64 = 60.0;
+const SECONDS_PER_DEGREE: f64 = SEXAGESIMAL * SEXAGESIMAL;
+
 /// The words of a value that is not finite, as the C library and Rust print them.
 const NOT_FINITE_WORDS: [&[u8]; 4] = [b"nan", b"-nan", b"inf", b"-inf"];
 
@@ -70,7 +74,6 @@ const REASON_TOO_LONG: &str = "line is longer than 4096 bytes";
 const REASON_NO_END: &str = "last line has no line end";
 const REASON_NO_COLUMN_LINE: &str =
     "no column line; lines are read as latitude, longitude and height in degrees and GPS time";
-const REASON_DMS: &str = "degree-minute-second columns are not read";
 const REASON_SECOND_COLUMN: &str = "the column line has no second position column";
 const REASON_TIME_SYSTEM: &str = "only the time label GPST is read";
 const REASON_GEOID: &str = "heights above the geoid are not read";
@@ -78,7 +81,6 @@ const REASON_GSI: &str = "GSI daily coordinates are not read";
 const REASON_NMEA: &str = "NMEA sentence, not a solution line";
 const REASON_STATUS: &str = "solution status line, not a solution line";
 const REASON_BASE: &str = "base station line does not parse";
-const REASON_BASE_DMS: &str = "base station in degrees-minutes-seconds is not read";
 const REASON_CALENDAR: &str = "calendar time is not read";
 const REASON_TIME: &str = "week and time of week do not parse";
 const REASON_POSITION: &str = "position does not parse";
@@ -92,6 +94,8 @@ const REASON_GROUP: &str = "line ends inside a group of three fields";
 #[derive(Debug)]
 struct Columns {
     form: Form,
+    /// Latitude and longitude are degrees, minutes and seconds.
+    dms: bool,
     /// The bytes between two fields; empty for blanks.
     separator: Vec<u8>,
 }
@@ -301,6 +305,7 @@ impl<R: BufRead> PosReader<R> {
         if self.columns.is_none() && !self.above_geoid {
             self.columns = Some(Ok(Columns {
                 form: Form::Degrees,
+                dms: false,
                 separator: Vec::new(),
             }));
             self.replay = true;
@@ -338,8 +343,9 @@ impl<R: BufRead> PosReader<R> {
             }
             return Some(Error::Header { line, reason });
         }
-        if let Some(&(first, second, form)) = column {
-            let columns = column_line(text, first, second, form, self.above_geoid);
+        if let Some(&(first, second, form, dms)) = column {
+            let columns = column_line(text, first, second, form, self.above_geoid)
+                .map(|columns| Columns { dms, ..columns });
             self.above_geoid = false;
             self.base = None;
             let base_line = self.base_line.take();
@@ -386,10 +392,9 @@ fn column_line(
     text: &[u8],
     first: &str,
     second: &str,
-    form: Option<Form>,
+    form: Form,
     above_geoid: bool,
 ) -> Result<Columns, &'static str> {
-    let form = form.ok_or(REASON_DMS)?;
     let start = find(text, first.as_bytes()).map(|place| place + first.len());
     let after = start
         .and_then(|start| text.get(start..))
@@ -408,7 +413,11 @@ fn column_line(
     if above_geoid {
         return Err(REASON_GEOID);
     }
-    Ok(Columns { form, separator })
+    Ok(Columns {
+        form,
+        dms: false,
+        separator,
+    })
 }
 
 /// The place of the first `name` in `text`; `None` also for an empty name.
@@ -437,19 +446,41 @@ fn parse_base(text: &[u8], columns: &Columns) -> Result<EcefPosition, &'static s
         text.get(colon + 1..).unwrap_or_default(),
         &columns.separator,
     )
-    .take(BASE_DMS_NUMBERS + 1)
+    .take(DMS_NUMBERS + 1)
     .map(|field| finite(field).ok_or(REASON_BASE))
     .collect::<Result<_, _>>()?;
-    let form = columns.form;
-    if form != Form::Ecef && numbers.len() == BASE_DMS_NUMBERS {
-        return Err(REASON_BASE_DMS);
-    }
-    let values = <[f64; BASE_NUMBERS]>::try_from(numbers).map_err(|_| REASON_BASE)?;
-    if form == Form::Ecef {
+    let ecef = columns.form == Form::Ecef;
+    let values = match <[f64; DMS_NUMBERS]>::try_from(numbers.as_slice()) {
+        // The count tells the form of the angles, also for a baseline column line.
+        Ok(numbers) if !ecef => degrees_of(numbers).ok_or(REASON_BASE)?,
+        _ => <[f64; POSITION_NUMBERS]>::try_from(numbers).map_err(|_| REASON_BASE)?,
+    };
+    if ecef {
         Ok(EcefPosition::from_raw(values))
     } else {
         geodetic(values).map(|position| geodetic_to_ecef(&position))
     }
+}
+
+/// Latitude, longitude (degrees) and height of the seven numbers of a position in
+/// degrees, minutes and seconds.
+fn degrees_of([d1, m1, s1, d2, m2, s2, height]: [f64; DMS_NUMBERS]) -> Option<[f64; 3]> {
+    Some([angle(d1, m1, s1)?, angle(d2, m2, s2)?, height])
+}
+
+/// An angle in degrees. The degrees are whole and carry the sign, also `-0`; minutes and
+/// seconds are from 0 to below 60.
+fn angle(degrees: f64, minutes: f64, seconds: f64) -> Option<f64> {
+    let range = 0.0..SEXAGESIMAL;
+    if degrees.fract() != 0.0 || !range.contains(&minutes) || !range.contains(&seconds) {
+        return None;
+    }
+    let sign = if degrees.is_sign_negative() {
+        -1.0
+    } else {
+        1.0
+    };
+    Some(sign * (degrees.abs() + minutes / SEXAGESIMAL + seconds / SECONDS_PER_DEGREE))
 }
 
 /// The fields of a line. With an empty `separator` they are separated by blanks. Else
@@ -564,7 +595,20 @@ fn parse_record(
     let time = Time::from_gps_week(week as i32, tow).map_err(|_| REASON_TIME)?;
 
     let mut axis = || fields.next().and_then(finite).ok_or(REASON_POSITION);
-    let values = [axis()?, axis()?, axis()?];
+    let values = if columns.dms {
+        let numbers = [
+            axis()?,
+            axis()?,
+            axis()?,
+            axis()?,
+            axis()?,
+            axis()?,
+            axis()?,
+        ];
+        degrees_of(numbers).ok_or(REASON_POSITION)?
+    } else {
+        [axis()?, axis()?, axis()?]
+    };
     let position = match form {
         Form::Degrees => PosPosition::Geodetic(geodetic(values)?),
         Form::Ecef => PosPosition::Ecef(EcefPosition::from_raw(values)),
