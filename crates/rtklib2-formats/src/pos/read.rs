@@ -71,7 +71,6 @@ const REASON_NO_END: &str = "last line has no line end";
 const REASON_NO_COLUMN_LINE: &str =
     "no column line; lines are read as latitude, longitude and height in degrees and GPS time";
 const REASON_DMS: &str = "degree-minute-second columns are not read";
-const REASON_SEPARATOR: &str = "only a blank separator is read";
 const REASON_SECOND_COLUMN: &str = "the column line has no second position column";
 const REASON_TIME_SYSTEM: &str = "only the time label GPST is read";
 const REASON_GEOID: &str = "heights above the geoid are not read";
@@ -88,6 +87,14 @@ const REASON_QUALITY: &str = "quality is not a whole number from 0 to 255";
 const REASON_SATELLITES: &str = "number of satellites is not a whole number";
 const REASON_NUMBER: &str = "a field is not a number";
 const REASON_GROUP: &str = "line ends inside a group of three fields";
+
+/// How the data lines after a column line are read.
+#[derive(Debug)]
+struct Columns {
+    form: Form,
+    /// The bytes between two fields; empty for blanks.
+    separator: Vec<u8>,
+}
 
 /// The form of the position columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,8 +190,8 @@ pub struct PosVelocity {
 pub struct PosReader<R> {
     lines: Lines<R>,
     buffer: Vec<u8>,
-    /// Form of the last column line, or why its lines are not read.
-    form: Option<Result<Form, &'static str>>,
+    /// Columns of the last column line, or why its lines are not read.
+    columns: Option<Result<Columns, &'static str>>,
     /// A legend line says that the heights of the next columns are above the geoid.
     above_geoid: bool,
     /// Base station of the last column line.
@@ -221,7 +228,7 @@ impl<R: BufRead> PosReader<R> {
         let mut reader = PosReader {
             lines: Lines::new(reader),
             buffer: Vec::new(),
-            form: None,
+            columns: None,
             above_geoid: false,
             base: None,
             base_line: None,
@@ -283,7 +290,7 @@ impl<R: BufRead> PosReader<R> {
             LineEnd::Newline => {}
         }
         if self.buffer.starts_with(GSI_START) {
-            self.form = Some(Err(REASON_GSI));
+            self.columns = Some(Err(REASON_GSI));
             let reason = REASON_GSI;
             return Some(Err(Error::Header { line, reason }));
         }
@@ -291,18 +298,22 @@ impl<R: BufRead> PosReader<R> {
             let nmea = NMEA_TALKERS.iter().any(|talker| rest.starts_with(talker));
             return record(if nmea { REASON_NMEA } else { REASON_STATUS });
         }
-        let form = match self.form {
-            Some(form) => form,
-            None if self.above_geoid => Err(REASON_GEOID),
-            None => {
-                self.form = Some(Ok(Form::Degrees));
-                self.replay = true;
-                let reason = REASON_NO_COLUMN_LINE;
-                return Some(Err(Error::Header { line, reason }));
-            }
+        if self.columns.is_none() && !self.above_geoid {
+            self.columns = Some(Ok(Columns {
+                form: Form::Degrees,
+                separator: Vec::new(),
+            }));
+            self.replay = true;
+            let reason = REASON_NO_COLUMN_LINE;
+            return Some(Err(Error::Header { line, reason }));
+        }
+        let columns = match &self.columns {
+            Some(columns) => columns.as_ref().map_err(|&reason| reason),
+            None => Err(REASON_GEOID),
         };
         Some(
-            form.and_then(|form| parse_record(&self.buffer, form, self.base))
+            columns
+                .and_then(|columns| parse_record(&self.buffer, columns, self.base))
                 .map_err(|reason| Error::Record { line, reason }),
         )
     }
@@ -321,30 +332,34 @@ impl<R: BufRead> PosReader<R> {
                 _ => REASON_NO_END,
             };
             if column.is_some() {
-                self.form = Some(Err(reason));
+                self.columns = Some(Err(reason));
                 self.base = None;
                 self.base_line = None;
             }
             return Some(Error::Header { line, reason });
         }
         if let Some(&(first, second, form)) = column {
-            let form = column_form(text, first, second, form, self.above_geoid);
-            self.form = Some(form);
+            let columns = column_line(text, first, second, form, self.above_geoid);
             self.above_geoid = false;
             self.base = None;
             let base_line = self.base_line.take();
-            let form = match form {
-                Ok(form) => form,
-                Err(reason) => return Some(Error::Header { line, reason }),
-            };
-            let (line, text) = base_line?;
-            return match parse_base(&text, form) {
-                Ok(base) => {
-                    self.base = Some(base);
-                    None
+            let error = match &columns {
+                Err(reason) => Some(Error::Header {
+                    line,
+                    reason: *reason,
+                }),
+                Ok(columns) => {
+                    base_line.and_then(|(line, text)| match parse_base(&text, columns) {
+                        Ok(base) => {
+                            self.base = Some(base);
+                            None
+                        }
+                        Err(reason) => Some(Error::Header { line, reason }),
+                    })
                 }
-                Err(reason) => Some(Error::Header { line, reason }),
             };
+            self.columns = Some(columns);
+            return error;
         }
         if is_base {
             self.base_line = Some((line, text.to_vec()));
@@ -365,47 +380,67 @@ impl<R: BufRead> Iterator for PosReader<R> {
 
 impl<R: BufRead> FusedIterator for PosReader<R> {}
 
-/// The form of a column line with the position names `first` and `second`.
-fn column_form(
+/// The columns of a column line with the position names `first` and `second`. The
+/// separator is the text between these two names, without the blanks at its ends.
+fn column_line(
     text: &[u8],
     first: &str,
     second: &str,
     form: Option<Form>,
     above_geoid: bool,
-) -> Result<Form, &'static str> {
+) -> Result<Columns, &'static str> {
     let form = form.ok_or(REASON_DMS)?;
-    let find =
-        |text: &[u8], name: &str| text.windows(name.len()).position(|w| w == name.as_bytes());
-    let start = find(text, first).map(|place| place + first.len());
+    let start = find(text, first.as_bytes()).map(|place| place + first.len());
     let after = start
         .and_then(|start| text.get(start..))
         .unwrap_or_default();
-    let separator = find(after, second).and_then(|end| after.get(..end));
-    if separator
-        .ok_or(REASON_SECOND_COLUMN)?
-        .iter()
-        .any(|&b| b != b' ')
-    {
-        return Err(REASON_SEPARATOR);
-    }
+    let between = find(after, second.as_bytes()).and_then(|end| after.get(..end));
+    let separator = trim_blanks(between.ok_or(REASON_SECOND_COLUMN)?).to_vec();
     let after_mark = text.get(COMMENT.len()..).unwrap_or_default();
-    if split_fields(after_mark).next() != Some(GPS_LABEL) {
+    // With no blank after the label the separator ends it.
+    let label = split_fields(after_mark, b"").next().unwrap_or_default();
+    let label = find(label, &separator)
+        .and_then(|end| label.get(..end))
+        .unwrap_or(label);
+    if label != GPS_LABEL {
         return Err(REASON_TIME_SYSTEM);
     }
     if above_geoid {
         return Err(REASON_GEOID);
     }
-    Ok(form)
+    Ok(Columns { form, separator })
+}
+
+/// The place of the first `name` in `text`; `None` also for an empty name.
+fn find(text: &[u8], name: &[u8]) -> Option<usize> {
+    if name.is_empty() {
+        return None;
+    }
+    text.windows(name.len()).position(|w| w == name)
+}
+
+/// The bytes without the blanks (0x20) at both ends.
+fn trim_blanks(text: &[u8]) -> &[u8] {
+    let start = text.iter().position(|&b| b != b' ').unwrap_or(text.len());
+    let end = text
+        .iter()
+        .rposition(|&b| b != b' ')
+        .map_or(start, |i| i + 1);
+    text.get(start..end).unwrap_or_default()
 }
 
 /// The base station of the line `text`: the numbers after its first `:`, in the form of
 /// the column line.
-fn parse_base(text: &[u8], form: Form) -> Result<EcefPosition, &'static str> {
+fn parse_base(text: &[u8], columns: &Columns) -> Result<EcefPosition, &'static str> {
     let colon = text.iter().position(|&b| b == b':').ok_or(REASON_BASE)?;
-    let numbers: Vec<f64> = split_fields(text.get(colon + 1..).unwrap_or_default())
-        .take(BASE_DMS_NUMBERS + 1)
-        .map(|field| finite(field).ok_or(REASON_BASE))
-        .collect::<Result<_, _>>()?;
+    let numbers: Vec<f64> = split_fields(
+        text.get(colon + 1..).unwrap_or_default(),
+        &columns.separator,
+    )
+    .take(BASE_DMS_NUMBERS + 1)
+    .map(|field| finite(field).ok_or(REASON_BASE))
+    .collect::<Result<_, _>>()?;
+    let form = columns.form;
     if form != Form::Ecef && numbers.len() == BASE_DMS_NUMBERS {
         return Err(REASON_BASE_DMS);
     }
@@ -417,9 +452,24 @@ fn parse_base(text: &[u8], form: Form) -> Result<EcefPosition, &'static str> {
     }
 }
 
-/// The fields of a line with a blank separator.
-fn split_fields(line: &[u8]) -> impl Iterator<Item = &[u8]> {
-    line.split(|&b| b == b' ').filter(|field| !field.is_empty())
+/// The fields of a line. With an empty `separator` they are separated by blanks. Else
+/// each field loses its outer blanks, two separators in a row make an empty field, and a
+/// separator at the end of the line makes none.
+fn split_fields<'a>(line: &'a [u8], separator: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
+    let blank = separator.is_empty();
+    let cut: &[u8] = if blank { b" " } else { separator };
+    let mut rest = Some(line);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        if let Some(at) = find(text, cut) {
+            rest = text.get(at + cut.len()..);
+            text.get(..at).map(trim_blanks)
+        } else {
+            rest = None;
+            Some(trim_blanks(text)).filter(|last| !last.is_empty())
+        }
+    })
+    .filter(move |field| !(blank && field.is_empty()))
 }
 
 /// A finite number that is the whole field.
@@ -496,10 +546,11 @@ fn deviations<'a>(
 /// The record of a data line.
 fn parse_record(
     line: &[u8],
-    form: Form,
+    columns: &Columns,
     base: Option<EcefPosition>,
 ) -> Result<PosRecord, &'static str> {
-    let mut fields = split_fields(line);
+    let form = columns.form;
+    let mut fields = split_fields(line, &columns.separator);
     let week = fields.next().ok_or(REASON_TIME)?;
     if week.contains(&b'/') {
         return Err(REASON_CALENDAR);

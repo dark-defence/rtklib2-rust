@@ -257,8 +257,6 @@ fn a_form_that_is_not_read_gives_errors_and_no_values() {
     let geoid = format!("% (lat/lon/height=WGS84/geodetic,Q=1:fix)\n{LLH}");
     for (header, at, reason) in [
         (dms, 1, REASON_DMS),
-        (column(" longitude", ",longitude"), 1, REASON_SEPARATOR),
-        (column(" longitude", "\tlongitude"), 1, REASON_SEPARATOR),
         (
             column("longitude(deg)", "east(deg)"),
             1,
@@ -289,6 +287,36 @@ fn a_form_that_is_not_read_gives_errors_and_no_values() {
             format!("header 1 {REASON_GSI}"),
             format!("record 2 {REASON_GSI}")
         ]
+    );
+}
+
+#[test]
+fn the_column_line_gives_the_separator() {
+    let blank = record(LLH, "100 5 1 2 3 1 4 1 2 3");
+    for separator in [",", "\t", " ; ", "::"] {
+        let header = LLH.replace(" longitude", &format!("{separator}longitude"));
+        let line = ["100", " 5", "1", "  2", "3", "1", "4 ", "1", "2", "3"].join(separator);
+        assert_eq!(record(&header, &line), blank, "{separator:?}");
+        // A separator at the end of the line adds no field.
+        assert_eq!(record(&header, &format!("{line}{separator}")), blank);
+    }
+    let comma = LLH.replace(" longitude", ",longitude");
+    for (line, reason) in [
+        ("100,5,1,,3", REASON_POSITION),
+        ("100,5,1,2,3,1,,1,2,3", REASON_SATELLITES),
+        ("100,5,1,2,3,,4", REASON_QUALITY),
+        ("100,5,1,2,3,1,4,1,,3", REASON_NUMBER),
+        ("100 5 1 2 3", REASON_TIME),
+    ] {
+        let kind = kinds(format!("{comma}{line}\n").as_bytes());
+        assert_eq!(kind, [format!("record 2 {reason}")], "{line}");
+    }
+    // The base station line has the separator of the column line after it.
+    let text = format!("% ref pos : 1,  2,3\n{}", XYZ.replace(" y-ecef", ",y-ecef"));
+    let reader = PosReader::new(text.as_bytes()).unwrap();
+    assert_eq!(
+        reader.base_position(),
+        Some(EcefPosition::from_raw([1.0, 2.0, 3.0]))
     );
 }
 
