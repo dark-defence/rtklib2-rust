@@ -582,20 +582,35 @@ pub(crate) mod tests {
         inside
     }
 
-    // Seen from above the equator the edge lies at the equatorial radius to the sides
-    // and, 0.3% nearer, at the polar radius up and down.
+    // The radius of the whole Earth is worked out for the equatorial radius. The
+    // ellipsoid is flatter, so the edge on the screen lies a little off it. The values are
+    // the distances where a ray from the eye only touches the ellipsoid, to the sides, up
+    // (north on the screen) and down.
     #[test]
     fn the_whole_earth_takes_nine_tenths_of_the_shorter_side() {
-        for size in [SIZE, Vec2::new(560.0, 430.0)] {
-            let rect = Rect::from_min_size(Pos2::ZERO, size);
-            let projection = Projection::new(Camera::whole_earth(0.0, 0.17, size), rect);
-            let expected = 0.45 * size.x.min(size.y);
-            for step in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
-                let radius = disc_radius(&projection, step);
-                assert!(
-                    (radius - expected).abs() < 1.0,
-                    "{size:?} {step:?} {radius}"
-                );
+        let sizes = [SIZE, Vec2::new(560.0, 430.0)];
+        for (lat, expected) in [
+            (0.0, [[279.00, 278.06, 278.06], [193.50, 192.85, 192.85]]),
+            (20.0, [[279.02, 278.65, 277.74], [193.52, 193.26, 192.63]]),
+            (-45.0, [[279.10, 277.92, 279.34], [193.57, 192.75, 193.74]]),
+            (90.0, [[279.20, 279.20, 279.20], [193.64, 193.64, 193.64]]),
+        ] {
+            for (size, [sides, up, down]) in sizes.into_iter().zip(expected) {
+                let rect = Rect::from_min_size(Pos2::ZERO, size);
+                let camera = Camera::whole_earth(f64::to_radians(lat), 0.17, size);
+                let projection = Projection::new(camera, rect);
+                for (step, expected) in [
+                    (Vec2::X, sides),
+                    (-Vec2::X, sides),
+                    (-Vec2::Y, up),
+                    (Vec2::Y, down),
+                ] {
+                    let radius = disc_radius(&projection, step);
+                    assert!(
+                        (radius - expected).abs() < 0.1,
+                        "{lat} {size:?} {step:?} {radius}"
+                    );
+                }
             }
         }
     }
@@ -626,14 +641,15 @@ pub(crate) mod tests {
         0.6 * disc.min(SIZE.y / 2.0)
     }
 
-    // The ground point that was under the pointer at the press is under it again.
-    // Ground points above 70 deg are left out: a view with north up can not reach every
-    // place with them.
+    // The ground point that was under the pointer at the press is under it again. North
+    // stays up, so a ground point can stand east or west of the middle by at most its
+    // distance from the axis of the Earth. A pointer that asks for more can be served by
+    // no view: the camera then only must not move the point away from the pointer.
     #[test]
     fn a_drag_keeps_the_ground_point_under_the_pointer() {
         let rect = view_rect();
         let mut random = Random(1);
-        let mut checked = 0;
+        let (mut reachable, mut beyond) = (0, 0);
         for width in [0.5, 20.0, 10_000.0, 1_000_000.0, 5_000_000.0, 20_000_000.0] {
             for lat in [0.0, 30.0, -45.0, 60.0] {
                 for _ in 0..50 {
@@ -646,23 +662,33 @@ pub(crate) mod tests {
                     if to.distance(rect.center()) > radius {
                         continue;
                     }
-                    let grab = projection.ground_at(from).expect("on the globe");
-                    if grab.latitude_rad().to_degrees().abs() > 70.0 {
-                        continue;
-                    }
-                    let grab = geodetic_to_ecef(&grab).into_array();
+                    let ground = |pos| {
+                        let place = projection.ground_at(pos).expect("on the globe");
+                        geodetic_to_ecef(&place).into_array()
+                    };
+                    let (grab, there) = (ground(from), ground(to));
+                    let place = Geodetic::from_raw([start.lat, start.lon, 0.0]);
+                    let needed = dot(&there, &enu_rotation(&place)[0]).abs();
+                    let axis = grab[0].hypot(grab[1]);
                     let mut camera = start;
                     camera.keep_under(grab, to, rect);
                     let now = Projection::new(camera, rect).to_screen(grab).expect("seen");
+                    let bound = if needed > 0.99 * axis {
+                        beyond += 1;
+                        from.distance(to) + 0.01
+                    } else {
+                        reachable += 1;
+                        0.02
+                    };
                     assert!(
-                        now.distance(to) < 0.02,
+                        now.distance(to) <= bound,
                         "{width} {lat} {from:?} {to:?} {now:?}"
                     );
-                    checked += 1;
                 }
             }
         }
-        assert!(checked > 500, "{checked}");
+        assert!(reachable >= 1_150 && beyond <= 10, "{reachable} {beyond}");
+        println!("{reachable} pairs within reach, {beyond} beyond");
     }
 
     #[test]
