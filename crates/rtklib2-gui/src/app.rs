@@ -220,9 +220,22 @@ impl Model {
     /// Starts `run` of rtklib2: its data, its track and its differences of an earlier
     /// run go.
     fn start_spp(&mut self, run: SppRun) {
+        self.restart_spp(run);
+        self.history.clear_differences();
+    }
+
+    /// Goes on with `run`, which has another signal strength weight, after a change at
+    /// `at`: the data and the track of the run before go, its differences stay and get
+    /// a mark.
+    fn change_spp(&mut self, run: SppRun, at: Instant) {
+        self.restart_spp(run);
+        self.history.mark_weight(at, run.is_weighted());
+    }
+
+    /// What every new run clears: its data and its track.
+    fn restart_spp(&mut self, run: SppRun) {
         self.spp.start(run);
         self.tracks.clear(TrackOrigin::Rtklib2);
-        self.history.clear_differences();
     }
 
     /// Takes the samples of the newest messages: the history, and the track of the
@@ -545,7 +558,7 @@ impl App {
                 }
                 SwitchStep::RawOutputsOn => self.queue_automatic(spp_outputs_request()),
                 SwitchStep::Change(run) => {
-                    self.model.start_spp(run);
+                    self.model.change_spp(run, Instant::now());
                     self.send(Command::ChangeSpp(run));
                 }
             }
@@ -1169,8 +1182,9 @@ mod tests {
         assert_eq!(track_lengths(&model), [], "connect");
     }
 
-    // A new run has its own differences, counts and track of rtklib2: after a change of
-    // the weight, and after the switch off and on. The receiver track and the status
+    // A new run has its own counts and track of rtklib2: after a change of the weight,
+    // and after the switch off and on. A change of the weight keeps the differences and
+    // marks the change; off and on removes both. The receiver track and the status
     // text stay. With a session open a change of the weight sends the command of the
     // change and no request to the receiver.
     #[test]
@@ -1180,19 +1194,20 @@ mod tests {
         let (session, commands) = SessionHandle::without_thread();
         app.session = Some(session);
         assert!(app.spp_switch.set(true, false).is_empty());
-        let filled = |app: &mut App| {
+        let filled = |app: &mut App, differences: usize| {
             let run = app.model.spp.run().expect("a run");
             receiver_epoch(&mut app.model, 1000, true);
             let mut update =
                 crate::live_spp::tests::update(1, vec![solved_epoch()], Instant::now());
             update.run = run;
             app.model.apply(Event::Spp(update));
-            assert_eq!(app.model.history.differences(Instant::now()).count(), 1);
+            let kept = app.model.history.differences(Instant::now()).count();
+            assert_eq!(kept, differences);
             assert_eq!(app.model.spp.counts().paired, 1);
         };
         let steps = app.spp_switch.on_connect();
         app.do_spp_steps(steps);
-        filled(&mut app);
+        filled(&mut app, 1);
         let status = app.model.status.clone();
         // The commands of the start.
         assert!(commands.try_iter().count() > 0);
@@ -1203,21 +1218,24 @@ mod tests {
         assert_eq!(run.is_weighted(), weighted);
         let sent: Vec<Command> = commands.try_iter().collect();
         assert_eq!(sent, [Command::ChangeSpp(run)]);
-        let empty = |app: &App| {
-            assert_eq!(app.model.history.differences(Instant::now()).count(), 0);
+        let empty = |app: &App, differences: usize, states: &[bool]| {
+            let history = &app.model.history;
+            assert_eq!(history.differences(Instant::now()).count(), differences);
+            let marks = history.weight_marks(Instant::now());
+            assert_eq!(marks.map(|mark| mark.1).collect::<Vec<_>>(), states);
             assert_eq!(app.model.spp.counts(), Default::default());
             assert!(app.model.spp.newest().is_none());
         };
-        empty(&app);
+        empty(&app, 1, &[weighted]);
         assert_eq!(track_lengths(&app.model), [(TrackOrigin::Receiver, 1)]);
         assert_eq!(app.model.status, status);
         assert!(app.model.take_outbox().is_empty());
-        filled(&mut app);
+        filled(&mut app, 2);
         for on in [false, true] {
             let steps = app.spp_switch.set(on, true);
             app.do_spp_steps(steps);
         }
-        empty(&app);
+        empty(&app, 0, &[]);
     }
 
     fn hand_made_options() -> [DeviceOptions; 4] {

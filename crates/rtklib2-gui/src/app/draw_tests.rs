@@ -928,6 +928,67 @@ fn the_rtklib2_view_draws_a_solution_with_a_pair() {
     assert_eq!(app.model.history.differences(at).count(), 1);
 }
 
+// A change of the weight keeps the old points under a mark; the values of the title are
+// those of the pair of the new run, which comes 1 ms after the click.
+#[test]
+fn the_rtklib2_view_draws_a_mark_at_a_change_of_the_weight() {
+    let mut app = spp_app(true, true);
+    let at = Instant::now();
+    app.model.apply(spp_fix(at));
+    app.model.apply(spp_solution(at, gps_store()));
+    let steps = app.spp_switch.set_weight(false, true);
+    app.do_spp_steps(steps);
+    let run = app.model.spp.run().expect("a run");
+    let later = Instant::now() + Duration::from_millis(1);
+    app.model.apply(spp_fix(later));
+    let mut new = update(1, vec![solved(1.0, ecef(1e-5, 0.0, 10.0))], later);
+    new.run = run;
+    app.model.apply(Event::Spp(new));
+    assert_eq!(app.model.history.differences(later).count(), 2);
+    let drawn = draw_spp(&mut app);
+    assert!(drawn.has("weight off"), "{}", drawn.text);
+    assert!(drawn.has("rtklib2 minus receiver: H"), "{}", drawn.text);
+    assert!(!drawn.has("weight on"), "{}", drawn.text);
+}
+
+// Four changes 1 s apart lie on about one place of a plot of 10 minutes: three labels
+// have a row, the oldest has none.
+#[test]
+fn close_marks_of_the_rtklib2_view_get_three_labels_in_both_themes() {
+    let base = Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .expect("the clock is older than 10 s");
+    let difference = crate::compare::Difference {
+        east: 1.0,
+        north: 1.0,
+        up: 1.0,
+    };
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for size in [SCREEN, egui::vec2(800.0, 500.0)] {
+            let mut app = spp_app(true, true);
+            app.ctx.set_theme(theme);
+            for second in 0..5 {
+                let at = base + Duration::from_secs(second);
+                app.model.history.push_difference(at, difference);
+                if second < 4 {
+                    let click = at + Duration::from_millis(500);
+                    app.model.history.mark_weight(click, second % 2 == 1);
+                }
+            }
+            let ctx = app.ctx.clone();
+            let mut text = String::new();
+            for _ in 0..FRAMES {
+                text = frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui)).text;
+            }
+            let labels = text
+                .lines()
+                .filter(|line| ["weight on", "weight off"].contains(line))
+                .count();
+            assert_eq!(labels, 3, "{theme:?} {size}: {text}");
+        }
+    }
+}
+
 #[test]
 fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
     use rtklib2_core::ephemeris::LiveNavigationError;

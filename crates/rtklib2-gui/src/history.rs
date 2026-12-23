@@ -224,7 +224,6 @@ impl History {
     /// difference sample there is nothing to separate. Without a sample since the last
     /// mark no value was computed in the state between, so that mark goes and no new
     /// one comes.
-    #[cfg_attr(not(test), allow(dead_code, reason = "no caller in this commit"))]
     pub(crate) fn mark_weight(&mut self, at: Instant, on: bool) {
         let Some(&(newest, _)) = self.differences.samples.back() else {
             return;
