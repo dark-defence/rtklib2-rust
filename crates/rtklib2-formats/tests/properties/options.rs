@@ -5,8 +5,8 @@ use proptest::prelude::*;
 use rtklib2_formats::options::{OptionSet, read_options};
 use std::cell::Cell;
 
-/// Pieces of option files, so that the made-up input reaches more than the first check
-/// of a line.
+/// Pieces of option files, so that the made-up input reaches more than the first
+/// check of a line.
 const PIECES: [&str; 26] = [
     "\npos1-elmask=",
     "\npos1-exclsats=",
