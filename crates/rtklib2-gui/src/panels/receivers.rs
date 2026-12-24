@@ -35,6 +35,10 @@ const HEAD_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
 /// The word of a receiver whose connection records.
 const RECORDING_TEXT: &str = "recording";
 
+/// The text of the button that opens the menu of an entry.
+const MENU_TEXT: &str = "...";
+/// The widest field of a name, points.
+const FIELD_MOST: f32 = 150.0;
 /// The label of the line at the head of a view.
 const VIEW_LINE_TEXT: &str = "Receiver";
 
@@ -193,30 +197,44 @@ impl ReceiversPanel {
         asked: &mut Vec<EntryAction>,
     ) {
         let id = one.id();
+        let state = state_text(one, now);
         ui.horizontal(|ui| {
-            if let Some(renaming) = self.renaming.as_mut().filter(|r| r.id == id) {
-                let field = egui::TextEdit::singleline(&mut renaming.text).desired_width(150.0);
-                let field = ui.add(field);
-                if std::mem::take(&mut renaming.new) {
-                    field.request_focus();
-                } else if field.lost_focus() {
-                    // Escape leaves the old name; Enter and a click elsewhere take.
-                    let left = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    let text = std::mem::take(&mut renaming.text);
-                    asked.extend((!left).then_some(EntryAction::Rename(id, text)));
-                    self.renaming = None;
-                }
+            // The name is cut before the state word and the button of the menu.
+            let room = (ui.available_width() - tail_width(ui, &state)).max(0.0);
+            if self.renaming.as_ref().is_some_and(|r| r.id == id) {
+                asked.extend(self.field(ui, id, room));
             } else {
-                ui.add(egui::Label::new(one.name()).selectable(false).truncate());
+                ui.scope(|ui| {
+                    ui.set_max_width(room);
+                    ui.add(egui::Label::new(one.name()).selectable(false).truncate());
+                });
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 asked.extend(self.menu(ui, one, edges));
-                ui.add(
-                    egui::Label::new(egui::RichText::new(state_text(one, now)).weak())
-                        .selectable(false),
-                );
+                let state = egui::RichText::new(state).weak();
+                ui.add(egui::Label::new(state).selectable(false));
             });
         });
+    }
+
+    /// The field that renames the entry `id`; the new name when the user is done with
+    /// it. Escape leaves the old name; Enter and a click elsewhere take.
+    fn field(&mut self, ui: &mut egui::Ui, id: ReceiverId, room: f32) -> Option<EntryAction> {
+        let renaming = self.renaming.as_mut().filter(|r| r.id == id)?;
+        let field = egui::TextEdit::singleline(&mut renaming.text)
+            .desired_width(FIELD_MOST.min(room - ui.spacing().button_padding.x * 2.0));
+        let field = ui.add(field);
+        if std::mem::take(&mut renaming.new) {
+            field.request_focus();
+            return None;
+        }
+        if !field.lost_focus() {
+            return None;
+        }
+        let left = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let text = std::mem::take(&mut renaming.text);
+        self.renaming = None;
+        (!left).then_some(EntryAction::Rename(id, text))
     }
 
     fn menu(&mut self, ui: &mut egui::Ui, one: &Receiver, edges: &Edges) -> Option<EntryAction> {
@@ -226,7 +244,7 @@ impl ReceiversPanel {
                 || !matches!(track.origin(), crate::track::TrackOrigin::Processed(_))
         });
         let mut asked = None;
-        let menu = ui.menu_button("...", |ui| {
+        let menu = ui.menu_button(MENU_TEXT, |ui| {
             let item = |ui: &mut egui::Ui, enabled: bool, text: &str| {
                 let button = ui.add_enabled(enabled, egui::Button::new(text));
                 if button.clicked() {
@@ -268,6 +286,22 @@ impl ReceiversPanel {
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &spoken));
         asked
     }
+}
+
+/// The width that the state word `state` and the button of the menu take at the right
+/// of the first line, with the space before each, in points.
+fn tail_width(ui: &egui::Ui, state: &str) -> f32 {
+    let width = |text: &str| {
+        let galley = egui::WidgetText::from(text).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Button,
+        );
+        galley.size().x
+    };
+    let spacing = ui.spacing();
+    width(state) + width(MENU_TEXT) + 2.0 * (spacing.button_padding.x + spacing.item_spacing.x)
 }
 
 /// Where an entry stands in the list and how it is drawn.
