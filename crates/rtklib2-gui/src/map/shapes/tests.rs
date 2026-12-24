@@ -578,3 +578,114 @@ fn too_many_dots_share_larger_cells() {
         assert!(near, "{at:?}");
     }
 }
+
+/// The place on the ground under a point of the screen of the view.
+fn ground(projection: &Projection, at: [f64; 2]) -> [f64; 2] {
+    let at = Pos2::new(at[0] as f32, at[1] as f32);
+    let ground = projection.ground_at(at).expect("on the ground");
+    [ground.longitude_rad(), ground.latitude_rad()].map(f64::to_degrees)
+}
+
+#[test]
+fn a_long_line_is_thinned_until_it_fits() {
+    let projection = near();
+    let places: Vec<_> = (0..500_000)
+        .map(|i| {
+            let x = 100.0 + 800.0 * f64::from(i) / 499_999.0;
+            ground(&projection, [x, if i % 2 == 0 { 300.0 } else { 310.0 }])
+        })
+        .collect();
+    let drawing = drawn(&projection, &prepared(&placemark(&line_string(&places))));
+    assert_eq!(drawing.missing, 0);
+    let paths = paths(&drawing.lines);
+    let points = paths[1].0;
+    assert!(points.len() <= 20_000, "{}", points.len());
+    assert_at(points[0], [100.0, 300.0]);
+    assert_at(*points.last().expect("an end"), [900.0, 310.0]);
+}
+
+/// The number of vertices of the meshes.
+fn vertices(shapes: &[Shape]) -> usize {
+    meshes(shapes).iter().map(|mesh| mesh.vertices.len()).sum()
+}
+
+// Two points each: 10,000 lines fill the limit of 20,000 points.
+#[test]
+fn lines_past_the_limit_are_small_dots_and_counted() {
+    let projection = near();
+    let body: String = (0..30_000)
+        .map(|i| {
+            let [x, y] = [
+                f64::from(i % 150) * 6.0 + 20.0,
+                f64::from(i / 150) * 3.0 + 5.0,
+            ];
+            let ends = [x, x + 5.0].map(|x| ground(&projection, [x, y]));
+            placemark(&line_string(&ends))
+        })
+        .collect();
+    let drawing = drawn(&projection, &prepared(&body));
+    assert_eq!(paths(&drawing.lines).len(), 2 * 10_000);
+    assert_eq!(drawing.missing, 20_000);
+    assert_eq!(vertices(&drawing.dots), 20_000 * 4);
+}
+
+// A rectangle of 8 by 6 points has a diameter of 10, so its step stays 1.5 points and
+// its corners stay.
+#[test]
+fn areas_past_the_limit_are_small_dots_and_the_others_keep_their_corners() {
+    let projection = near();
+    let body: String = (0..5_000)
+        .map(|i| {
+            let [x, y] = [
+                f64::from(i % 100) * 10.0 + 1.0,
+                f64::from(i / 100) * 12.0 + 7.0,
+            ];
+            let corners = [[x, y], [x + 8.0, y], [x + 8.0, y + 6.0], [x, y + 6.0]];
+            let corners = corners.map(|at| ground(&projection, at));
+            placemark(&polygon(&corners, &[]))
+        })
+        .collect();
+    let drawing = drawn(&projection, &prepared(&body));
+    let drawn = meshes(&drawing.areas).len();
+    let outlines = paths(&drawing.areas);
+    assert_eq!(outlines.len(), drawn);
+    assert!(outlines.iter().all(|(points, _, _)| points.len() == 5));
+    let points: usize = outlines.iter().map(|(points, _, _)| points.len()).sum();
+    assert!(vertices(&drawing.areas) / 4 + points <= 20_000);
+    assert!(drawn > 2_000, "{drawn}");
+    assert_eq!(drawn + drawing.missing, 5_000);
+    assert_eq!(vertices(&drawing.dots), drawing.missing * 4);
+}
+
+// A star of 2,001 points drawn in one line crosses itself millions of times, more than
+// the fill takes on. Its outline is drawn though the file switches it off, and the
+// square after it is filled.
+#[test]
+fn a_tangled_area_keeps_its_outline_and_the_next_one_is_filled() {
+    let projection = view([0.0, 0.0], 2_000.0);
+    let star: Vec<_> = (0..2_001)
+        .map(|i| {
+            let angle = std::f64::consts::TAU * f64::from(i * 1_000 % 2_001) / 2_001.0;
+            ground(
+                &projection,
+                [500.0 + 450.0 * angle.cos(), 310.0 + 300.0 * angle.sin()],
+            )
+        })
+        .collect();
+    let square = [[20.0, 20.0], [60.0, 20.0], [60.0, 60.0], [20.0, 60.0]];
+    let square = square.map(|at| ground(&projection, at));
+    let no_outline = "<Style><PolyStyle><outline>0</outline></PolyStyle></Style>";
+    let body = format!(
+        "{}{}",
+        placemark(&format!("{no_outline}{}", polygon(&star, &[]))),
+        placemark(&polygon(&square, &[])),
+    );
+    let drawing = drawn(&projection, &prepared(&body));
+    assert_eq!(drawing.missing, 1);
+    let meshes = meshes(&drawing.areas);
+    assert_eq!(meshes.len(), 1);
+    assert_eq!(covering(&meshes, Pos2::new(41.0, 33.0)), 1);
+    let outlines = paths(&drawing.areas);
+    assert_eq!(outlines.len(), 2);
+    assert!(outlines[0].0.len() > 2_000, "{}", outlines[0].0.len());
+}
