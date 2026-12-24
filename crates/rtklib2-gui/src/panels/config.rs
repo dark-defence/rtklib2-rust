@@ -110,6 +110,30 @@ fn link_color(visuals: &egui::Visuals) -> egui::Color32 {
     visuals.selection.stroke.color
 }
 
+/// The words of an error in the dark and in the light theme, and of a warning in the
+/// light one. The colours of egui have less than 4.5 to 1 there.
+const ERROR_ON_DARK: egui::Color32 = egui::Color32::from_rgb(255, 110, 110);
+const ERROR_ON_LIGHT: egui::Color32 = egui::Color32::from_rgb(170, 0, 0);
+const WARNING_ON_LIGHT: egui::Color32 = egui::Color32::from_rgb(140, 70, 0);
+
+/// The colour of the words of an error.
+fn error_color(visuals: &egui::Visuals) -> egui::Color32 {
+    if visuals.dark_mode {
+        ERROR_ON_DARK
+    } else {
+        ERROR_ON_LIGHT
+    }
+}
+
+/// The colour of the words of a warning.
+fn warn_color(visuals: &egui::Visuals) -> egui::Color32 {
+    if visuals.dark_mode {
+        visuals.warn_fg_color
+    } else {
+        WARNING_ON_LIGHT
+    }
+}
+
 /// A link of this view.
 fn link(visuals: &egui::Visuals, text: &str) -> egui::Link {
     egui::Link::new(egui::RichText::new(text).color(link_color(visuals)))
@@ -280,7 +304,7 @@ fn bar(
     let line = model.bar();
     ui.horizontal(|ui| {
         if line.wrong {
-            ui.colored_label(ui.visuals().error_fg_color, &line.text);
+            ui.colored_label(error_color(ui.visuals()), &line.text);
         } else {
             ui.label(&line.text);
         }
@@ -385,19 +409,19 @@ fn undo(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
 fn state(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
     let id = entry.key.id;
     if let Some(hint) = model.hint(id) {
-        ui.colored_label(ui.visuals().warn_fg_color, hint);
+        ui.colored_label(warn_color(ui.visuals()), hint);
     }
     match model.row_state(&entry.key) {
         RowState::Nothing => (),
         RowState::Wrong(reason) => {
-            ui.colored_label(ui.visuals().error_fg_color, reason);
+            ui.colored_label(error_color(ui.visuals()), reason);
             undo(ui, model, entry);
         }
         RowState::Writing(text) => {
             ui.label(quiet_text(ui, text));
         }
         RowState::Problem(text) => {
-            ui.colored_label(ui.visuals().warn_fg_color, text);
+            ui.colored_label(warn_color(ui.visuals()), text);
             if model.is_changed(id) {
                 undo(ui, model, entry);
             }
@@ -556,7 +580,7 @@ fn row(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected: boo
     let wrong =
         model.field_error(id).is_some() || model.refused(id).is_some() && model.is_editable(id);
     let color = if wrong {
-        Some(ui.visuals().error_fg_color)
+        Some(error_color(ui.visuals()))
     } else {
         model.is_changed(id).then(|| ui.visuals().hyperlink_color)
     };
@@ -699,7 +723,7 @@ fn base_field(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, editabl
         let error = model.field_error(id);
         speak(ui, response.id, entry.name, None, error.as_deref());
         if error.is_some() {
-            let stroke = egui::Stroke::new(1.0, ui.visuals().error_fg_color);
+            let stroke = egui::Stroke::new(1.0, error_color(ui.visuals()));
             ui.painter()
                 .rect_stroke(response.rect, 2.0, stroke, egui::StrokeKind::Outside);
         }
@@ -789,7 +813,7 @@ fn number_field(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, edita
         let error = model.refused(id).filter(|_| model.is_editable(id));
         speak(ui, response.id, entry.name, None, error);
         if error.is_some() {
-            let stroke = egui::Stroke::new(1.0, ui.visuals().error_fg_color);
+            let stroke = egui::Stroke::new(1.0, error_color(ui.visuals()));
             ui.painter()
                 .rect_stroke(response.rect, 2.0, stroke, egui::StrokeKind::Outside);
         }

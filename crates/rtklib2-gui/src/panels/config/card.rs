@@ -6,8 +6,8 @@ use rtklib2_formats::ubx::cfg::keys;
 
 use super::{
     BAR_INDENT, CONTROL_WIDTH, NARROW_CONTROL_WIDTH, NARROW_WIDTH, STATE_WIDTH, about, card_fill,
-    column, details, heading, key_line, link, quiet_text, row, search, small, speak, state, switch,
-    undo,
+    column, details, error_color, heading, key_line, link, quiet_text, row, search, small, speak,
+    state, switch, undo, warn_color,
 };
 use crate::config_base::{KNOWN, ROVER, SURVEY};
 use crate::config_model::{ConfigModel, RowState};
@@ -177,11 +177,11 @@ fn base(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool, mode: u64, 
         row(ui, model, entry, connected);
     }
     if let Some(error) = model.point_error() {
-        ui.colored_label(ui.visuals().error_fg_color, error);
+        ui.colored_label(error_color(ui.visuals()), error);
     }
     if mode == SURVEY {
         ui.colored_label(
-            ui.visuals().warn_fg_color,
+            warn_color(ui.visuals()),
             "After each start the receiver measures again and gets a slightly different point. For a base that stays, use Known point.",
         );
     }

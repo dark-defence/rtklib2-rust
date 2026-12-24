@@ -645,7 +645,12 @@ fn the_words_of_the_second_rank_have_a_contrast_of_4_5_in_both_themes() {
             visuals.window_fill,
             over(card_fill(&visuals)),
         ] {
-            for color in [quiet(&visuals), link_color(&visuals)] {
+            for color in [
+                quiet(&visuals),
+                link_color(&visuals),
+                error_color(&visuals),
+                warn_color(&visuals),
+            ] {
                 let ratio = contrast(color, back);
                 assert!(ratio >= 4.5, "{theme:?}: {ratio} on {back:?}");
             }
