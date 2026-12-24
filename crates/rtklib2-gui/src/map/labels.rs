@@ -143,3 +143,169 @@ pub(crate) fn receiver_names(
         (raw, processed) => [raw, processed].into_iter().flatten().map(own).collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn groups_of(xs: &[f32]) -> Vec<Vec<usize>> {
+        let middles: Vec<Pos2> = xs.iter().map(|&x| pos2(x, 0.0)).collect();
+        groups(&middles)
+    }
+
+    fn newest(x: f32, name: &str, state: PositionState) -> Option<Newest<'_>> {
+        let at = pos2(x, 0.0);
+        Some(Newest { at, name, state })
+    }
+
+    fn names(raw: Option<Newest<'_>>, processed: Option<Newest<'_>>) -> Vec<String> {
+        let found = receiver_names(raw, processed);
+        found.into_iter().map(|(_, name)| name).collect()
+    }
+
+    #[test]
+    fn m1_near_positions_share_the_name_of_the_receiver() {
+        use PositionState::{BasePoint, Live, NoFix, NoSolution};
+        let raw = |state| newest(0.0, "Receiver, raw", state);
+        let base = newest(0.0, "Receiver, base point", BasePoint);
+        let processed = |x, state| newest(x, "Receiver, processed", state);
+        let two = ["Receiver, raw", "Receiver, processed"];
+        assert_eq!(names(raw(Live), processed(39.0, Live)), ["Receiver"]);
+        assert_eq!(names(raw(Live), processed(41.0, Live)), two);
+        let station = ["Receiver, base point", "Receiver, processed"];
+        assert_eq!(names(base, processed(10.0, Live)), station);
+        assert_eq!(names(base, None), station[..1]);
+        assert_eq!(names(raw(Live), None), two[..1]);
+        assert_eq!(names(None, processed(0.0, Live)), two[1..]);
+        assert_eq!(
+            names(raw(NoFix), processed(9.0, Live)),
+            ["Receiver, no fix"]
+        );
+        assert_eq!(
+            names(raw(NoFix), processed(50.0, NoSolution)),
+            ["Receiver, raw, no fix", "Receiver, processed, no solution"]
+        );
+    }
+
+    #[test]
+    fn g3_middles_join_under_24_points() {
+        assert_eq!(groups_of(&[0.0, 23.0]), [vec![0, 1]]);
+        assert_eq!(groups_of(&[0.0, 25.0]), [vec![0], vec![1]]);
+    }
+
+    // C is 40 points from the first one of the group, though only 20 from B.
+    #[test]
+    fn g4_a_group_keeps_the_place_of_its_first_one() {
+        assert_eq!(groups_of(&[0.0, 20.0, 40.0]), [vec![0, 1], vec![2]]);
+    }
+
+    #[test]
+    fn g2_more_than_four_names_are_counted() {
+        assert_eq!(ring_text(&["a", "b", "c", "d"]), "a\nb\nc\nd");
+        assert_eq!(ring_text(&["a", "b", "c", "d", "e"]), "a\nb\nc\n+ 2 more");
+        let six = ["a", "b", "c", "d", "e", "f"];
+        assert_eq!(ring_text(&six), "a\nb\nc\n+ 3 more");
+    }
+
+    /// The view of a small window.
+    fn view() -> Rect {
+        Rect::from_min_size(Pos2::ZERO, vec2(547.0, 380.0))
+    }
+
+    /// A name 80 by 15 points, 14 points from its point.
+    fn wish(x: f32, y: f32) -> Wish {
+        Wish {
+            at: pos2(x, y),
+            keep: 14.0,
+            size: vec2(80.0, 15.0),
+        }
+    }
+
+    /// Asserts that the boxes lie in the view and that no two touch, nor one of `taken`.
+    fn apart(placed: &[Option<Placed>], taken: &[Rect]) {
+        let mut all = taken.to_vec();
+        for one in placed.iter().flatten() {
+            assert!(view().contains_rect(one.rect), "{one:?}");
+            for &other in &all {
+                assert!(!touch(one.rect, other), "{one:?} {other:?}");
+                assert!(!one.rect.shrink(ROUNDING).intersects(other), "{one:?}");
+            }
+            all.push(one.rect);
+        }
+    }
+
+    #[test]
+    fn l1_a_name_stands_right_of_its_point() {
+        let placed = place(view(), &[], &[wish(270.0, 190.0)])[0].expect("placed");
+        assert_eq!(placed.rect.left_center(), pos2(284.0, 190.0));
+        assert!(!placed.moved);
+    }
+
+    #[test]
+    fn l2_near_the_right_edge_it_stands_left() {
+        let placed = place(view(), &[], &[wish(527.0, 190.0)])[0].expect("placed");
+        assert_eq!(placed.rect.right_center(), pos2(513.0, 190.0));
+        assert!(!placed.moved);
+    }
+
+    // Steps of 18 points: in the middle two names fit at the point and four at each step,
+    // at a side one and two, in a corner one at each step.
+    #[test]
+    fn l3_eight_names_at_one_point_are_all_placed() {
+        for x in [0.0, 20.0, 273.0, 527.0, 547.0] {
+            for y in [0.0, 20.0, 190.0, 360.0, 380.0] {
+                // A point at the edge itself still has whole boxes beside it.
+                let y = f32::clamp(y, 7.5, 372.5);
+                let placed = place(view(), &[], &[wish(x, y); 8]);
+                assert_eq!(placed.iter().flatten().count(), 8, "{x} {y}");
+                apart(&placed, &[]);
+            }
+        }
+    }
+
+    /// Numbers that look random and are the same in each run.
+    struct Numbers(u64);
+
+    impl Numbers {
+        fn below(&mut self, limit: u64) -> u64 {
+            // A linear congruential generator; its high bits are taken.
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (self.0 >> 33) % limit
+        }
+    }
+
+    #[test]
+    fn l4_made_up_names_never_touch() {
+        let mut numbers = Numbers(7);
+        for _ in 0..300 {
+            let count = 1 + numbers.below(16);
+            let wishes: Vec<Wish> = (0..count)
+                .map(|_| {
+                    let mut wish = wish(numbers.below(547) as f32, numbers.below(380) as f32);
+                    wish.size.x = 30.0 + numbers.below(150) as f32;
+                    wish
+                })
+                .collect();
+            let placed = place(view(), &[], &wishes);
+            apart(&placed, &[]);
+            assert_eq!(placed[0], place(view(), &[], &wishes[..1])[0]);
+        }
+    }
+
+    // The scale bar at the bottom left and the sources at the bottom right: a name
+    // beside them goes up.
+    #[test]
+    fn l5_names_stay_off_the_taken_boxes() {
+        let scale = Rect::from_min_max(pos2(10.0, 345.0), pos2(170.0, 370.0));
+        let sources = Rect::from_min_max(pos2(380.0, 355.0), pos2(537.0, 370.0));
+        let taken = [scale, sources];
+        let wishes = [wish(90.0, 360.0), wish(450.0, 362.0)];
+        let placed = place(view(), &taken, &wishes);
+        assert_eq!(placed.iter().flatten().count(), 2);
+        assert!(placed.iter().flatten().all(|one| one.moved), "{placed:?}");
+        apart(&placed, &taken);
+    }
+}
