@@ -4,7 +4,7 @@
 //!
 //! Column positions are the ones of the RINEX 2.11 and 3.04 documents.
 
-use super::obs_select::{ObsReadOptions, SlipHold};
+use super::obs_select::{ObsReadOptions, SlipHold, keep_engine_signals};
 use super::obs_type::{ObservationKind, ObservationType};
 use super::{
     EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, LABEL_COLUMN, Line, Lines, field, field_text,
@@ -445,8 +445,8 @@ pub fn read_obs<R: BufRead>(reader: R) -> Result<RinexObs, Error> {
     read_obs_with(reader, &ObsReadOptions::default())
 }
 
-/// Reads a RINEX 2 or RINEX 3 observation file and keeps what `options` say: a time span and
-/// a step. The other rules are those of [`read_obs`], which is
+/// Reads a RINEX 2 or RINEX 3 observation file and keeps what `options` say: a time span, a
+/// step, the signals of the engines. The other rules are those of [`read_obs`], which is
 /// this function with the default options.
 ///
 /// Epochs that are left out are not held in memory.
@@ -1250,11 +1250,15 @@ impl<R: BufRead> Decoder<R> {
             return;
         }
         self.slips.restore(&mut satellites);
-        self.epochs.push(ObsEpoch {
+        let mut epoch = ObsEpoch {
             time,
             satellites,
             code_selection: self.selection,
-        });
+        };
+        if self.options.engine_signals_only {
+            keep_engine_signals(&mut epoch);
+        }
+        self.epochs.push(epoch);
     }
 
     /// The satellite records of a RINEX 2 epoch: the ids on the epoch line (and the

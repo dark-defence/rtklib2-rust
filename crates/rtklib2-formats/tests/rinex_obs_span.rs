@@ -1,9 +1,10 @@
 //! The observation reader with options: time span and step, slip flags of the epochs that
-//! are left out. The hand made cases take their expected values
+//! are left out, the signals of the engines. The hand made cases take their expected values
 //! from the rules of `rtklib2_formats::rinex::read_obs_with` and the RINEX 2.11 and 3.04
 //! columns.
 
 use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use rtklib2_formats::rinex::{ObsReadOptions, RinexObs, read_obs_with};
 
@@ -120,4 +121,44 @@ fn start_and_end_have_the_tolerance_of_c() {
         assert!((got - want).abs() < 1e-6, "{got} {want}");
     }
     assert_eq!(got.len(), 3);
+}
+
+#[test]
+fn engine_signals_only_keeps_the_selected_codes() {
+    let text = [
+        labelled(
+            "     3.04           OBSERVATION DATA    G (GPS)",
+            "RINEX VERSION / TYPE",
+        ),
+        labelled("G    3 C1W C1C L1C", "SYS / # / OBS TYPES"),
+        labelled("", "END OF HEADER"),
+        "> 2005 04 02 00 00  0.0000000  0  1\n".to_owned(),
+        format!(
+            "G03{:>14}  {:>14}  {:>14}\n",
+            "24767686.375", "24767687.000", "1.000"
+        ),
+    ]
+    .concat();
+    let codes = |options: &ObsReadOptions| -> Vec<Code> {
+        read(&text, options).epochs[0].satellites[0]
+            .signals
+            .iter()
+            .map(|s| s.code)
+            .collect()
+    };
+    let mut options = ObsReadOptions::default();
+    assert_eq!(codes(&options), [Code::L1W, Code::L1C]);
+    options.engine_signals_only = true;
+    assert_eq!(codes(&options), [Code::L1C]);
+}
+
+#[test]
+fn engine_signals_only_keeps_all_signals_without_a_selection() {
+    let text = file(&[(0.0, Some(0))]);
+    let mut options = ObsReadOptions::default();
+    options.engine_signals_only = true;
+    assert_eq!(
+        read(&text, &options).epochs,
+        read(&text, &Default::default()).epochs
+    );
 }

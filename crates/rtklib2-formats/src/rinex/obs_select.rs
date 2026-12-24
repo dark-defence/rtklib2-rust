@@ -1,12 +1,10 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! What the observation reader keeps: the time span and step, the slip flags of the epochs
-//! that are left out .
+//! that are left out, and the signals for the positioning engines.
 
 use crate::convert::screen::screent;
-#[cfg(doc)]
-use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::obs::SatObs;
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs};
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
@@ -17,7 +15,7 @@ const LLI_SLIP: u8 = 0x01;
 
 /// What [`read_obs_with`](super::read_obs_with) keeps of a file.
 ///
-/// The default keeps every epoch. An epoch is kept when its time is
+/// The default keeps every epoch and every signal. An epoch is kept when its time is
 /// `start` minus 0.025 s or later, earlier than `end` plus 0.025 s, and, with an
 /// `interval`, its second of the GPS week plus 0.025 s is at most 0.05 s above a multiple
 /// of `interval` (the RTKLIB-EX rule).
@@ -38,6 +36,10 @@ pub struct ObsReadOptions {
     pub end: Option<Time>,
     /// Step of the epochs (s). `None`, or 0 or less: every epoch.
     pub interval: Option<f64>,
+    /// Keep only the signals that the positioning engines can use: those whose code is in
+    /// the [`ObsEpoch::code_selection`] of the epoch. An epoch with no selection (RINEX
+    /// 2.11 and lower) keeps all. The results of the engines do not change.
+    pub engine_signals_only: bool,
 }
 
 impl ObsReadOptions {
@@ -76,4 +78,22 @@ impl SlipHold {
             }
         }
     }
+}
+
+/// Drops the signals that the code selection of the epoch does not hold and gives back the
+/// unused space.
+pub(super) fn keep_engine_signals(epoch: &mut ObsEpoch) {
+    if let Some(selection) = epoch.code_selection {
+        for sat in &mut epoch.satellites {
+            let system = sat.satellite.system();
+            sat.signals.retain(|signal| {
+                (0..CodeSelection::FREQUENCY_INDEXES)
+                    .any(|index| selection.code(system, index) == Some(signal.code))
+            });
+        }
+    }
+    for sat in &mut epoch.satellites {
+        sat.signals.shrink_to_fit();
+    }
+    epoch.satellites.shrink_to_fit();
 }
