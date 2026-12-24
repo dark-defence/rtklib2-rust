@@ -325,9 +325,13 @@ impl Projection {
 
     /// The screen place of the ECEF point `p`; see [`Self::plane`].
     pub(crate) fn to_screen(&self, p: [f64; 3]) -> Option<Pos2> {
-        let [x, y] = self.plane(p)?;
+        Some(self.screen(self.plane(p)?))
+    }
+
+    /// The screen place of a point of the plane of the view; see [`Self::plane`].
+    pub(crate) fn screen(&self, [x, y]: [f64; 2]) -> Pos2 {
         let middle = self.rect.center();
-        Some(Pos2::new(middle.x + x as f32, middle.y - y as f32))
+        Pos2::new(middle.x + x as f32, middle.y - y as f32)
     }
 
     /// For a point on the ellipsoid: above 0 when the eye sees it. The value is linear
@@ -375,7 +379,6 @@ impl Projection {
     /// ellipsoid in angle, seen from the middle of the Earth in the space where the
     /// ellipsoid is a sphere. The axis of that angle is the direction of the eye, turned
     /// by [`AXIS_TURN_RAD`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws shapes"))]
     pub(crate) fn at_edge(&self, p: [f64; 3]) -> [f64; 3] {
         let eye = unit_space(&self.eye);
         let square = dot(&eye, &eye);
@@ -398,7 +401,6 @@ impl Projection {
 
     /// The place opposite to the camera, at height 0: where the axis of
     /// [`Self::at_edge`] leaves the Earth at the far side.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws shapes"))]
     pub(crate) fn behind(&self) -> Geodetic {
         let (axis, _) = self.turned_axis();
         on_ground(from_unit(axis.map(|c| -c)))

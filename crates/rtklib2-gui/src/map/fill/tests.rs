@@ -128,7 +128,8 @@ fn a_ring_from_end_to_end_of_a_parallel_fills_no_cap() {
 /// The sum of the areas of the trapezoids of flat rings.
 fn covered(rings: &[&[[f64; 2]]]) -> f64 {
     let rings: Vec<_> = rings.iter().map(|ring| ring.to_vec()).collect();
-    sweep(&rings)
+    sweep(&rings, &mut Budget::default())
+        .expect("swept")
         .iter()
         .map(|s| {
             let width = (s.right[0] - s.left[0] + s.right[1] - s.left[1]) / 2.0;
@@ -190,11 +191,12 @@ fn a_flat_ring_and_a_ring_twice_cover_nothing() {
     assert_covered(&[&[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]], 0.0);
     let ring = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
     assert_covered(&[&ring, &ring], 0.0);
-    assert!(sweep(&[]).is_empty());
+    assert_covered(&[], 0.0);
 }
 
 // 2,000 sides that run nearly across each other have millions of crossings: the sweep
-// ends at its limit of work with nothing.
+// ends at its limit of work with no answer. So does the fill of an area with such a
+// border, and a square that lies out of the view gives an empty answer.
 #[test]
 fn a_border_with_too_many_crossings_is_not_filled() {
     let ring: Vec<_> = (0..2_001)
@@ -203,7 +205,42 @@ fn a_border_with_too_many_crossings_is_not_filled() {
             [500.0 * angle.cos(), 300.0 * angle.sin()]
         })
         .collect();
-    assert!(sweep(&[ring]).is_empty());
+    assert!(sweep(&[ring], &mut Budget::default()).is_none());
+    let square = area(&rectangle(10.0, 40.0, 20.0, 50.0), &[]);
+    let out_of_view = view([-90.0, 0.0], 1_000.0);
+    assert!(filled(&out_of_view, &square).is_empty());
+}
+
+// Seen from far above (0, 0), the places 100 E on the equator and 100 W at 10 N are
+// both hidden, 170 degrees of the edge apart: atan2(sin 10, -cos 10 sin 100) is 169.8
+// degrees. Each side between them adds 169 points at a degree each, so 500 sides fit
+// into the 100,000 points and 1,200 sides do not.
+#[test]
+fn a_border_to_and_fro_behind_the_earth_is_not_filled() {
+    let projection = view([0.0, 0.0], 22_000.0);
+    let ends = [[100.0, 0.0], [-100.0, 10.0]].map(on_ellipsoid);
+    for (sides, fits) in [(500, true), (1_200, false)] {
+        let area = Area {
+            borders: vec![(0..sides).map(|i| ends[i % 2]).collect()],
+            rings: Vec::new(),
+        };
+        let slabs = fill(&projection, &area, 1.5, &mut Budget::default());
+        assert_eq!(slabs.is_some(), fits, "{sides}");
+    }
+}
+
+// Two areas share one budget that holds the work of the first one and half of it.
+#[test]
+fn a_used_up_budget_leaves_the_next_area_unfilled() {
+    let square = area(&rectangle(10.0, 40.0, 20.0, 50.0), &[]);
+    let projection = view([15.0, 45.0], 3_000.0);
+    let mut budget = Budget::default();
+    assert!(fill(&projection, &square, 1.5, &mut budget).is_some());
+    let used = DRAWING_WORK_MAX - budget.work;
+    budget.work = used + used / 2;
+    assert!(fill(&projection, &square, 1.5, &mut budget).is_some_and(|s| !s.is_empty()));
+    assert!(fill(&projection, &square, 1.5, &mut budget).is_none());
+    assert!(fill(&projection, &square, 1.5, &mut budget).is_none());
 }
 
 /// The size of the made-up view in points.
@@ -231,15 +268,15 @@ fn covering(slabs: &[Slab], [x, y]: [f64; 2]) -> usize {
         .count()
 }
 
-/// The screen place of a point of the plane.
-fn screen(projection: &Projection, [x, y]: [f64; 2]) -> Pos2 {
-    projection.rect().center() + Vec2::new(x as f32, -y as f32)
+/// The trapezoids of an area that has a whole budget for itself.
+fn filled(projection: &Projection, area: &Area) -> Vec<Slab> {
+    fill(projection, area, 1.5, &mut Budget::default()).expect("filled")
 }
 
 /// Asserts which places the fill of `area` covers in a view, each named by longitude
 /// and latitude and seen from there, and that no trapezoid goes past the globe.
 fn assert_drawn(area: &Area, projection: &Projection, drawn: &[[f64; 2]], empty: &[[f64; 2]]) {
-    let slabs = fill(projection, area, 1.5);
+    let slabs = filled(projection, area);
     for (places, expected) in [(drawn, 1), (empty, 0)] {
         for &at in places {
             let p = on_ellipsoid(at);
@@ -253,7 +290,7 @@ fn assert_drawn(area: &Area, projection: &Projection, drawn: &[[f64; 2]], empty:
             for x in [slab.left[i], slab.right[i]] {
                 // A little inside: a corner on the edge of the globe rounds either way.
                 let corner = [x * 0.999, slab.y[i] * 0.999];
-                let ground = projection.ground_at(screen(projection, corner));
+                let ground = projection.ground_at(projection.screen(corner));
                 assert!(ground.is_some(), "{slab:?}");
             }
         }
@@ -380,7 +417,7 @@ const NEAR_BORDER_PT: f64 = 2.0;
 /// globe.
 fn on_area(area: &Area, projection: &Projection, at: [f64; 2]) -> bool {
     projection
-        .ground_at(screen(projection, at))
+        .ground_at(projection.screen(at))
         .is_some_and(|g| area.contains([g.longitude_rad(), g.latitude_rad()].map(f64::to_degrees)))
 }
 
@@ -406,7 +443,7 @@ fn made_up_point(random: &mut Random) -> [f64; 2] {
 /// longitude. So the places named by hand above are needed too. No place may lie in two
 /// trapezoids. Returns how many places were inside and far from every border.
 fn check_places(area: &Area, projection: &Projection, random: &mut Random, count: usize) -> usize {
-    let slabs = fill(projection, area, 1.5);
+    let slabs = filled(projection, area);
     assert!(slabs.iter().all(|s| {
         let numbers = [s.y, s.left, s.right];
         numbers.iter().flatten().all(|v| v.is_finite())
@@ -435,7 +472,7 @@ fn the_whole_world_fills_the_globe_and_not_the_sky() {
     let mut random = Random(1);
     let inside = check_places(&whole, &projection, &mut random, 5_000);
     assert!(inside > 1_500, "{inside}");
-    let slabs = fill(&projection, &whole, 1.5);
+    let slabs = filled(&projection, &whole);
     let corner = [-490.0, 300.0];
     assert!(!on_area(&whole, &projection, corner));
     assert_eq!(covering(&slabs, corner), 0);
@@ -506,12 +543,29 @@ fn made_up_rings_are_filled_as_they_count() {
         let width = 1_000.0 * 22f64.powf(f64::from(random.next()));
         let projection = view(at, width);
         inside += check_places(&area, &projection, &mut random, 40);
-        let points: usize = screen_rings(&projection, &area, 1.5)
+        let mut steps = EDGE_STEPS_MAX;
+        let points: usize = screen_rings(&projection, &area, 1.5, &mut steps)
+            .expect("few steps")
             .iter()
             .map(Vec::len)
             .sum();
-        let slabs = fill(&projection, &area, 1.5).len();
+        let slabs = filled(&projection, &area).len();
         assert!(slabs <= 8 * points, "{slabs} {points}");
     }
     assert!(inside > 1_000, "{inside}");
+}
+
+// With nothing left of the budget an area out of the view still gets its empty answer,
+// and one in the view gets none.
+#[test]
+fn a_used_up_budget_still_answers_for_an_area_out_of_view() {
+    let square = area(&rectangle(10.0, 40.0, 20.0, 50.0), &[]);
+    let mut budget = Budget {
+        work: 0,
+        edge_steps: EDGE_STEPS_MAX,
+    };
+    let away = view([-90.0, 0.0], 1_000.0);
+    assert!(fill(&away, &square, 1.5, &mut budget).is_some_and(|s| s.is_empty()));
+    let over = view([15.0, 45.0], 3_000.0);
+    assert!(fill(&over, &square, 1.5, &mut budget).is_none());
 }
