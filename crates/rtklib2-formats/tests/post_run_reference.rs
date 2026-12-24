@@ -268,3 +268,76 @@ fn backward_run_with_a_high_mask_is_that_of_c() {
     let solutions = check_run(&COMB_GAP_BACK);
     assert_times_fall(&solutions);
 }
+
+/// The forward pass of the library gives the solutions of the loop of the harness, which the
+/// stored runs of C prove, bit for bit.
+#[test]
+fn forward_pass_equals_the_loop_of_the_harness() {
+    for name in ["gps_nodyn", "gps_intp", "gps_ar_cont", "multi_kin"] {
+        let run = read_rtk_run(name);
+        let outcome = run_engine(&run, pair_options(&run));
+        let expected: Vec<Solution> = outcome.results.into_iter().flatten().collect();
+        assert_eq!(solve_run(&run, Direction::Forward), expected, "{name}");
+    }
+}
+
+/// The single point run is a loop over one solver, and the direction changes nothing: the
+/// same list as the single point solver gives, which the runs `spp_*` compare with C.
+#[test]
+fn single_run_is_the_loop_over_the_single_point_solver() {
+    let run = read_rtk_run("gps_nodyn");
+    let mut spp = Spp::new(SppOptions::default());
+    let expected: Vec<Solution> = run
+        .rover
+        .iter()
+        .filter_map(|epoch| spp.solve(epoch, &run.nav).ok())
+        .collect();
+    assert!(!expected.is_empty());
+    let mut options = PostOptions::new(PostMethod::Single(SppOptions::default()));
+    for direction in [Direction::Forward, Direction::Backward] {
+        options.direction = direction;
+        let mut passes = Vec::new();
+        let result = process(
+            &PostInput::single(&run.rover, &run.nav),
+            &options,
+            &mut |step| {
+                assert!(step.rtk.is_none());
+                passes.push((step.pass, step.index));
+                ControlFlow::Continue(())
+            },
+        )
+        .expect("options");
+        assert_eq!(result.solutions, expected);
+        let forward: Vec<_> = (0..run.rover.len())
+            .map(|i| (PostPass::Forward, i))
+            .collect();
+        assert_eq!(passes, forward);
+    }
+}
+
+/// The observer stops a run at its fifth epoch: the result holds the first five solutions.
+#[test]
+fn a_stopped_run_holds_the_solutions_so_far() {
+    let (run, direction) = read_post_case(&BACK_FLOAT);
+    let all = solve_run(&run, direction);
+    let mut options = PostOptions::new(PostMethod::Relative(pair_options(&run)));
+    options.direction = direction;
+    let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
+    let mut seen = Vec::new();
+    let result = process(&input, &options, &mut |step| {
+        seen.push((step.pass, step.index));
+        if seen.len() == 5 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
+    .expect("options");
+    assert!(result.stopped);
+    assert_eq!(result.solutions, all[..5]);
+    let last = run.rover.len() - 1;
+    assert_eq!(
+        seen,
+        [0, 1, 2, 3, 4].map(|n| (PostPass::Backward, last - n))
+    );
+}
