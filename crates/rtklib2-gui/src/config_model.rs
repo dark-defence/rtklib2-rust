@@ -1317,10 +1317,8 @@ impl ConfigModel {
         items: Vec<(KeyId, RawValue)>,
         with_base: &WithBase,
     ) -> Vec<(Tag, Request)> {
-        // The write goes out: "Keep" is back to "Until power off", and what the switch
-        // set is now an edit like any other.
+        // The write goes out: "Keep" is back to "Until power off".
         self.forget_keep();
-        self.card.made.clear();
         let mut requests = Vec::new();
         // The count of changes leaves out what is only kept with them.
         let changes = items

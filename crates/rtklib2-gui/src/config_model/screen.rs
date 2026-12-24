@@ -434,7 +434,10 @@ impl ConfigModel {
         let listed = !self.only
             || self.drafts.contains_key(&id)
             || if self.bar().edits {
-                self.is_changed(id) || self.refused(id).is_some() && self.is_editable(id)
+                self.is_changed(id)
+                    || self.refused(id).is_some() && self.is_editable(id)
+                    // A field of the card that stops the write.
+                    || self.field_error(id).is_some()
             } else {
                 self.is_lost(id)
             };
@@ -603,7 +606,28 @@ impl ConfigModel {
         } else {
             "Kept: until power off. After power off the receiver works as before."
         };
-        let mut lines = vec![kept.to_owned()];
+        // A memory gets a new point of a base and keeps the type of a rover.
+        let new_point = items
+            .iter()
+            .any(|(id, _)| config_base::of_time_mode(*id) && !with_base.contains(id));
+        let stays_rover = (bbr || flash)
+            && new_point
+            && bits(mode).is_none()
+            && self.mode() != Some(ROVER)
+            && self
+                .after_power_off(mode)
+                .is_some_and(|raw| raw.bits() == ROVER);
+        let kept = if stays_rover {
+            let prefix = if flash {
+                "Kept: for good."
+            } else {
+                "Kept: with backup battery."
+            };
+            format!("{prefix} {ROVER_AFTER_RESTART}")
+        } else {
+            kept.to_owned()
+        };
+        let mut lines = vec![kept];
         lines.extend(self.without_bbr_line());
         let (title, points, ok) = if to_rover {
             let mut points = vec![
@@ -644,6 +668,11 @@ impl ConfigModel {
         }
     }
 }
+
+/// In place of "After a restart the receiver starts with these values", when the
+/// point is kept and the type of a base is not.
+const ROVER_AFTER_RESTART: &str = "After a restart the receiver is a rover: its type is kept until \
+power off only. To keep the type too, use \"Keep for good...\" in the details of Receiver type.";
 
 fn reset_dialog(kind: ResetKind) -> Dialog {
     let (title, line, ok) = match kind {
