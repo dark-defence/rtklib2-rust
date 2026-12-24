@@ -15,6 +15,7 @@ use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::pos::PosHeader;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
 use std::collections::BTreeSet;
@@ -35,6 +36,43 @@ pub fn stored_pos_files(folder: &std::path::Path, out: &mut Vec<PathBuf>) {
         }
     }
     out.sort();
+}
+
+/// The time of the line `obs start` or `obs end`, from its week and time of week.
+fn header_time(line: &str) -> Time {
+    let after = line.split("(week").nth(1).unwrap();
+    let mut words = after.trim_end_matches("s)").split_whitespace();
+    let week = words.next().unwrap().parse().unwrap();
+    let tow = words.next().unwrap().parse().unwrap();
+    Time::from_gps_week(week, tow).unwrap()
+}
+
+/// The header of a stored file, when it has one.
+pub fn header_of(text: &str) -> Option<PosHeader> {
+    let value = |line: &str, label: &str| line.strip_prefix(label).map(str::to_string);
+    let mut lines = text.split('\n');
+    let program = value(lines.next()?, "% program   : ")?;
+    let inputs = lines
+        .clone()
+        .filter_map(|line| value(line, "% inp file  : "))
+        .collect();
+    let time = |label: &str| header_time(text.split('\n').find(|l| l.starts_with(label)).unwrap());
+    Some(PosHeader {
+        program,
+        inputs,
+        first_epoch: time("% obs start :"),
+        last_epoch: time("% obs end   :"),
+    })
+}
+
+/// The option lines of a stored file: header lines with CR LF that are not the legend
+/// or the column line.
+pub fn option_lines_of(text: &str) -> Vec<String> {
+    text.split('\n')
+        .filter(|line| line.starts_with("% ") && !line.starts_with("% (") && line.ends_with('\r'))
+        .filter(|line| !line.starts_with("%  "))
+        .map(|line| line[2..].trim_end_matches('\r').to_string())
+        .collect()
 }
 
 /// The path of a file in the folder `testdata/` of the workspace root.
