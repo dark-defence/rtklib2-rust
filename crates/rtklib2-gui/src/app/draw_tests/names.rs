@@ -683,3 +683,25 @@ fn go_to_receiver_and_follow_take_the_selected_one() {
     map_frame(&mut app, Vec::new());
     assert!(at(&app, LISBON), "{:?}", camera_of(&app));
 }
+
+#[test]
+fn the_selected_receiver_has_the_first_name_of_its_ring() {
+    let mut app = map_over(38.7, -9.1, 2_000_000.0);
+    let mut ids = vec![app.entry().id()];
+    for _ in 0..4 {
+        ids.push(app.receivers.add_selected());
+    }
+    let (_, lat, lon) = LISBON;
+    let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
+    let place = geodetic_to_ecef(&place).into_array();
+    for &id in &ids {
+        let point = TrackPoint::new(None, place, SolutionKind::Single);
+        app.receivers.select(id);
+        let tracks = &mut app.entry_mut().model.tracks;
+        tracks.push(TrackOrigin::Raw(id), point, test_now());
+    }
+    assert_eq!(rings(&mut app), 1);
+    let said = [5, 1, 2].map(|number| format!("Receiver {number}, not connected"));
+    let said = format!("{}\n+ 2 more", said.join("\n"));
+    assert_eq!(words_with(&mut app, "Receiver"), [said]);
+}

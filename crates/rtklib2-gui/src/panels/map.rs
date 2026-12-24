@@ -1262,12 +1262,16 @@ fn names(
     let mut rings: Vec<(egui::Pos2, String)> = Vec::new();
     // The names at points, each with its point.
     let mut texts: Vec<(egui::Pos2, String)> = Vec::new();
-    // The receivers in the order of their tracks, each with its own ring or names.
+    // The selected receiver first, the others in the order of their tracks, each with
+    // its own ring or names.
     let mut ids: Vec<_> = shown
         .iter()
         .filter_map(|one| one.track.origin().receiver())
         .collect();
     ids.dedup();
+    let selected = shown.iter().find(|one| one.selected);
+    let selected = selected.and_then(|one| one.track.origin().receiver());
+    ids.sort_by_key(|&id| Some(id) != selected);
     for id in ids {
         let receiver = || {
             shown
