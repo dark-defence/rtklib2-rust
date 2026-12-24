@@ -1,10 +1,14 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! Model of a receiver antenna: the correction of a range from the phase center offset,
 //! the antenna delta and the phase center variation.
 //!
 //! The vectors are in the local east, north, up frame of the station (m). The offset
 //! and the variation belong to one antenna type and one frequency slot; the delta goes
 //! from the station mark to the antenna reference point. The variation depends on the
-//! zenith angle only: there are no values that depend on the azimuth.
+//! zenith angle only: there are no values that depend on the azimuth. The engines
+//! [`crate::spp`] and [`crate::rtk`] do not use this model: the caller applies the
+//! correction.
 //!
 //! The definitions of the offset and the variation are those of the ANTEX format
 //! (format description ANTEX 1.4): range = distance to the mean phase center plus variation.

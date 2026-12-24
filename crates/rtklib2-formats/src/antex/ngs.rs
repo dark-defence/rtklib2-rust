@@ -1,8 +1,11 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! Reader of NGS antenna files (the form of the file `ngs_abs.pcv` of the US National
 //! Geodetic Survey).
 
 use std::io::BufRead;
 
+use rtklib2_core::antenna::VARIATION_VALUES;
 use rtklib2_core::coord::EnuVector;
 
 use super::{
@@ -20,6 +23,19 @@ const HEAD_MARK: u8 = b'|';
 /// Width of the name of an entry: type, radome and description.
 const NAME_WIDTH: usize = 61;
 
+/// Lines of one entry: the name, then offset and two rows of variation for L1 and for
+/// L2 (NGS antenna file form).
+const ENTRY_LINES: usize = 7;
+
+/// The last line of the values of L1, counted from the name as 1.
+const L1_LAST_LINE: usize = 4;
+
+/// Numbers of the first row of the variation (NGS antenna file form).
+const FIRST_ROW_VALUES: usize = 10;
+
+/// Numbers of the second row of the variation: the rest of the grid.
+const SECOND_ROW_VALUES: usize = VARIATION_VALUES - FIRST_ROW_VALUES;
+
 /// Reads an NGS antenna file. The file has no serial numbers, and its slots are 0 (L1)
 /// and 1 (L2).
 ///
@@ -28,6 +44,9 @@ const NAME_WIDTH: usize = 61;
 /// variation (10 and 9 numbers, zenith angle 0 to 90 degrees), and the same for L2.
 /// Lines with `|` in column 62 are head lines. A name with a blank line or with the
 /// next name after it has no entry and no note. More numbers on a line are not read.
+///
+/// The file `ngs_abs.pcv` has 0 at 85 and 90 degrees in nearly every entry, so with
+/// it the variation goes to 0 below 10 degrees of elevation, as in RTKLIB-EX.
 ///
 /// The only error is [`Error::Io`]. See the [module documentation](super) for bad
 /// entries.
@@ -81,18 +100,18 @@ impl Entry {
     fn row(&mut self, line: &[u8], number: usize, file: &mut AntennaFile) -> bool {
         self.lines += 1;
         // Lines 2 to 4 are L1, lines 5 to 7 are L2.
-        let slot = usize::from(self.lines > 4);
+        let slot = usize::from(self.lines > L1_LAST_LINE);
         let center = &mut self.antenna.phase_centers[slot];
         let read = match self.lines {
             2 if line.iter().all(u8::is_ascii_whitespace) => return true,
             2 | 5 => numbers::<3>(line).map(|[north, east, up]| {
                 center.offset = EnuVector::from_raw([east, north, up]);
             }),
-            3 | 6 => numbers::<10>(line).map(|values| {
-                center.variation[..10].copy_from_slice(&values);
+            3 | 6 => numbers::<FIRST_ROW_VALUES>(line).map(|values| {
+                center.variation[..FIRST_ROW_VALUES].copy_from_slice(&values);
             }),
-            _ => numbers::<9>(line).map(|values| {
-                center.variation[10..].copy_from_slice(&values);
+            _ => numbers::<SECOND_ROW_VALUES>(line).map(|values| {
+                center.variation[FIRST_ROW_VALUES..].copy_from_slice(&values);
             }),
         };
         if read.is_none() {
@@ -102,7 +121,7 @@ impl Entry {
             });
             return true;
         }
-        if self.lines < 7 {
+        if self.lines < ENTRY_LINES {
             return false;
         }
         file.antennas.push(CalibratedAntenna {
