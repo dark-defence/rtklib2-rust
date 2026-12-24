@@ -1386,9 +1386,11 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
 
 /// The options of the integer search of a stored option file. A key that the file does not
 /// have keeps the default. `pos2-armode` is `off`, `continuous`, `instantaneous` or
-/// `fix-and-hold`, `pos2-gloarmode` `off` or `on`; any other text panics with it. The other
+/// `fix-and-hold`, `pos2-gloarmode` `off`, `on` or `fix-and-hold`; any other text panics with
+/// it. The other
 /// keys are `pos2-bdsarmode`, `-arfilter`, `-arthres`, `-arthresmin`, `-arthresmax`,
 /// `-arelmask` (degrees), `-minfixsats`, `-mindropsats`, `-arminfix`, `-varholdamb`,
+/// `-gainholdamb`,
 /// `-minholdsats`, `-elmaskhold` (degrees).
 pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     let text = |key: &str| {
@@ -1426,6 +1428,7 @@ pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     options.glonass = match text("pos2-gloarmode") {
         None | Some("on") => GlonassAmbiguity::On,
         Some("off") => GlonassAmbiguity::Off,
+        Some("fix-and-hold") => GlonassAmbiguity::FixAndHold,
         Some(other) => panic!("pos2-gloarmode {other:?}"),
     };
     options.beidou = flag("pos2-bdsarmode", options.beidou);
@@ -1440,6 +1443,7 @@ pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     options.min_drop_pairs = count("pos2-mindropsats", options.min_drop_pairs);
     options.min_fixed_epochs = count("pos2-arminfix", options.min_fixed_epochs);
     options.hold_variance = number("pos2-varholdamb", options.hold_variance);
+    options.hold_gain = number("pos2-gainholdamb", options.hold_gain);
     options.min_hold_pairs = count("pos2-minholdsats", options.min_hold_pairs);
     if let Some(degrees) = text("pos2-elmaskhold") {
         options.hold_elevation_mask = parsed("pos2-elmaskhold", degrees).to_radians();

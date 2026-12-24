@@ -20,9 +20,8 @@ use std::fmt::{self, Write as _};
 /// asks.
 ///
 /// The list depends on the values, not on the lines of a file. A key that the file does
-/// not have counts with its RTKLIB default. So a file without `pos2-gloarmode` asks for
-/// `fix-and-hold`. In the options, the field that such a key has holds the default of
-/// the engine, not a near value.
+/// not have counts with its RTKLIB default. In the options, the field that such a key has
+/// holds the default of the engine, not a near value.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsupportedOption {
@@ -138,7 +137,7 @@ const NOT_READ: &str = "RTKLIB-EX does not read it";
 const REAL_TIME: &str = "for real time programs only";
 const PPP: &str = "precise point positioning and tides only: the mode or pos1-tidecorr is listed";
 const ANTENNA: &str = "acts with an antenna type only, which is listed";
-const HOLD: &str = "acts with GLONASS autocal or fix-and-hold only, which are listed";
+const HOLD: &str = "acts with GLONASS autocal only, which is listed";
 const BEHIND: &str = "acts only with a value of another key that is listed";
 const NO_SOLUTION: &str = "no effect on a solution";
 
@@ -178,14 +177,9 @@ fn solution_type(set: &OptionSet, run: Run) -> bool {
     }
 }
 
-/// GLONASS ambiguities: `autocal` also changes a float solution, `fix-and-hold` acts
-/// with a search only.
+/// GLONASS ambiguities: `autocal` also changes a float solution.
 fn glonass_ambiguity(set: &OptionSet, run: Run) -> bool {
-    let asked = match set.word("pos2-gloarmode") {
-        "autocal" => true,
-        "fix-and-hold" => set.word("pos2-armode") != "off",
-        _ => false,
-    };
+    let asked = set.word("pos2-gloarmode") == "autocal";
     run != Run::Single && asked && set.systems().contains(&System::Glonass)
 }
 
@@ -235,7 +229,7 @@ const STATES: [(&str, State); 128] = [
     ("pos2-arthres3", NoEffect(HOLD)),
     ("pos2-arthres4", NoEffect(HOLD)),
     ("pos2-varholdamb", Field),
-    ("pos2-gainholdamb", NoEffect(HOLD)),
+    ("pos2-gainholdamb", Field),
     ("pos2-arlockcnt", Field),
     ("pos2-minfixsats", Judged(|s, r| relative_negative(s, r, "pos2-minfixsats"))),
     ("pos2-minholdsats", Judged(|s, r| relative_negative(s, r, "pos2-minholdsats"))),
@@ -514,6 +508,7 @@ impl OptionSet {
         };
         ambiguity.glonass = match self.word("pos2-gloarmode") {
             "off" => GlonassAmbiguity::Off,
+            "fix-and-hold" => GlonassAmbiguity::FixAndHold,
             _ => GlonassAmbiguity::On,
         };
         ambiguity.beidou = self.on("pos2-bdsarmode");
@@ -529,6 +524,7 @@ impl OptionSet {
         let epochs = self.whole("pos2-arminfix");
         ambiguity.min_fixed_epochs = count(epochs, ambiguity.min_fixed_epochs);
         ambiguity.hold_variance = self.real("pos2-varholdamb");
+        ambiguity.hold_gain = self.real("pos2-gainholdamb");
         let pairs = self.whole("pos2-minholdsats");
         ambiguity.min_hold_pairs = count(pairs, ambiguity.min_hold_pairs);
         ambiguity.hold_elevation_mask = self.real("pos2-elmaskhold").to_radians();

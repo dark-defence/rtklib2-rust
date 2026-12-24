@@ -326,11 +326,11 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 31);
+    assert_eq!(values, 30);
 }
 
-/// The defaults of the file ask for `fix-and-hold` for both keys. The mode has it; for
-/// GLONASS it is listed, and the field holds the default of the engine.
+/// The defaults of the file ask for `fix-and-hold` for both keys, and the engine has both.
+/// `autocal` is listed, and its field holds the default of the engine.
 #[test]
 fn defaults_of_the_file_ask_for_an_integer_search() {
     use AmbiguityMode::{Continuous, FixAndHold, Instantaneous, Off};
@@ -341,22 +341,13 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
         GlonassAmbiguity,
     );
     let on = GlonassAmbiguity::On;
+    let held = GlonassAmbiguity::FixAndHold;
     let cases: [SearchCase; 8] = [
-        (&[], "pos2-gloarmode", FixAndHold, on),
-        (&[("pos1-navsys", "1")], "", FixAndHold, on),
-        (&[("pos2-armode", "off")], "", Off, on),
-        (
-            &[("pos2-armode", "continuous")],
-            "pos2-gloarmode",
-            Continuous,
-            on,
-        ),
-        (
-            &[("pos2-armode", "instantaneous")],
-            "pos2-gloarmode",
-            Instantaneous,
-            on,
-        ),
+        (&[], "", FixAndHold, held),
+        (&[("pos1-navsys", "1")], "", FixAndHold, held),
+        (&[("pos2-armode", "off")], "", Off, held),
+        (&[("pos2-armode", "continuous")], "", Continuous, held),
+        (&[("pos2-gloarmode", "on")], "", FixAndHold, on),
         (
             &[("pos2-armode", "off"), ("pos2-gloarmode", "autocal")],
             "pos2-gloarmode",
@@ -365,12 +356,12 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
         ),
         (
             &[
-                ("pos2-armode", "off"),
+                ("pos2-armode", "instantaneous"),
                 ("pos2-gloarmode", "autocal"),
                 ("pos1-navsys", "1"),
             ],
             "",
-            Off,
+            Instantaneous,
             on,
         ),
         (
@@ -426,6 +417,7 @@ fn each_field_takes_the_value_of_its_key() {
         ("pos2-arelmask", "12"),
         ("pos2-arminfix", "13"),
         ("pos2-varholdamb", "0.25"),
+        ("pos2-gainholdamb", "0.125"),
         ("pos2-minholdsats", "6"),
         ("pos2-elmaskhold", "21"),
         ("pos2-aroutcnt", "14"),
@@ -544,6 +536,7 @@ fn each_field_takes_the_value_of_its_key() {
     rtk.ambiguity.min_drop_pairs = 9;
     rtk.ambiguity.min_fixed_epochs = 13;
     rtk.ambiguity.hold_variance = 0.25;
+    rtk.ambiguity.hold_gain = 0.125;
     rtk.ambiguity.min_hold_pairs = 6;
     rtk.ambiguity.hold_elevation_mask = 21.0_f64.to_radians();
     assert_eq!(set.rtk_options().0, rtk);
@@ -569,8 +562,9 @@ fn values_without_a_field_keep_the_default_of_the_engine() {
     assert_eq!(options.max_outage, default.max_outage);
     assert_eq!(options.iterations, default.iterations);
     let mut ambiguity = default.ambiguity;
-    // the default of a file, not of the engine
+    // the defaults of a file, not of the engine
     ambiguity.mode = AmbiguityMode::FixAndHold;
+    ambiguity.glonass = GlonassAmbiguity::FixAndHold;
     assert_eq!(options.ambiguity, ambiguity);
     let off = set_of(&[("pos2-dopthres", "-1"), ("pos2-baselen", "-1")])
         .rtk_options()

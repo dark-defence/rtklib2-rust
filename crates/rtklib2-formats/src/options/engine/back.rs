@@ -236,6 +236,7 @@ impl OptionSet {
         match ambiguity.glonass {
             GlonassAmbiguity::Off => self.put("pos2-gloarmode", "off"),
             GlonassAmbiguity::On => self.put("pos2-gloarmode", "on"),
+            GlonassAmbiguity::FixAndHold => self.put("pos2-gloarmode", "fix-and-hold"),
             _ => {}
         }
         self.switch("pos2-bdsarmode", ambiguity.beidou);
@@ -248,6 +249,7 @@ impl OptionSet {
         self.put("pos2-mindropsats", ambiguity.min_drop_pairs);
         self.put("pos2-arminfix", ambiguity.min_fixed_epochs);
         self.put("pos2-varholdamb", ambiguity.hold_variance);
+        self.put("pos2-gainholdamb", ambiguity.hold_gain);
         self.put("pos2-minholdsats", ambiguity.min_hold_pairs);
         self.put("pos2-elmaskhold", degrees(ambiguity.hold_elevation_mask));
     }
