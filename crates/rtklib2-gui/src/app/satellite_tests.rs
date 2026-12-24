@@ -26,6 +26,7 @@ use crate::map::orbits;
 use crate::map::projection::{Camera, Projection, on_ground};
 use crate::map::world;
 use crate::message::Decoded;
+use crate::panels::satellites::Choice;
 use crate::panels::{STALE_COLOR, satellite_label, system_color, system_of};
 use crate::satellites::tests::{
     at_clock, c_angles, day_records, distance, receiver, satellite_of, traced,
@@ -1282,4 +1283,89 @@ fn x7_the_pointer_tells_signal_and_direction() {
     // The place under the pointer is not told over a satellite.
     let beside = rest_at(&mut app, at + vec2(0.0, 40.0));
     assert!(!words(&beside).contains("G05, "), "x7 beside");
+}
+
+/// A click at `at`, long after the click before.
+fn single_click(app: &mut App, at: Pos2) {
+    for _ in 0..30 {
+        one(app, WIDE, Vec::new());
+    }
+    click_at(app, WIDE, at);
+}
+
+fn button_at(at: Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Two clicks at `at`, one right after the other.
+fn double_click(app: &mut App, at: Pos2) {
+    for _ in 0..30 {
+        one(app, WIDE, Vec::new());
+    }
+    one(app, WIDE, vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false, true, false] {
+        one(app, WIDE, vec![button_at(at, pressed)]);
+    }
+    one(app, WIDE, vec![egui::Event::PointerGone]);
+}
+
+#[test]
+fn x8_a_click_chooses_and_a_second_one_ends_it() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let g05 = key_of("G05");
+    let at = mark_of(&app, "G05");
+    let map = app.map.rect().expect("a map");
+    let shapes = drawn(&mut app, WIDE);
+    let near = marks(&app, &shapes);
+    // A place of the map that is far from every mark and from the card.
+    let beside = (1..30)
+        .map(|i| map.left_top() + vec2(30.0, 20.0 * i as f32))
+        .find(|&p| near.iter().all(|m| m.at.distance(p) > 20.0))
+        .expect("x8");
+    let chosen = |app: &App| app.satellites.chosen.holds(g05);
+    let none = |app: &App| app.satellites.chosen == Choice::default();
+    single_click(&mut app, at);
+    assert!(chosen(&app), "x8 click");
+    single_click(&mut app, at);
+    assert!(none(&app), "x8 again");
+    single_click(&mut app, at);
+    single_click(&mut app, beside);
+    assert!(none(&app), "x8 beside");
+    // A drag from the satellite turns the globe and chooses nothing.
+    let before = app.map.camera;
+    one(&mut app, WIDE, vec![egui::Event::PointerMoved(at)]);
+    one(&mut app, WIDE, vec![button_at(at, true)]);
+    let far = at + vec2(60.0, 0.0);
+    one(&mut app, WIDE, vec![egui::Event::PointerMoved(far)]);
+    one(&mut app, WIDE, vec![button_at(far, false)]);
+    assert!(none(&app) && app.map.camera != before, "x8 drag");
+    press(&mut app, WIDE, "Satellites");
+    let at = mark_of(&app, "G05");
+    let camera = app.map.camera;
+    for round in ["first", "of a chosen one"] {
+        double_click(&mut app, at);
+        assert!(chosen(&app), "x8 double {round}");
+        assert_eq!(app.map.camera, camera, "x8 view {round}");
+    }
+    // The ring stands around the chosen one, and its id comes first.
+    let shapes = drawn(&mut app, WIDE);
+    let mut all = Vec::new();
+    flat(&shapes, &mut all);
+    let rings = all.iter().filter_map(|shape| match shape {
+        Shape::Circle(c) if c.radius == 11.0 => Some(c.center),
+        _ => None,
+    });
+    let rings: Vec<Pos2> = rings.collect();
+    assert_eq!(rings.len(), 1, "x8 ring");
+    assert!(rings[0].distance(at) <= 1.0, "x8 ring place");
+    // A map with no satellite drawn keeps the choice.
+    app.satellites.shown = false;
+    single_click(&mut app, beside);
+    assert!(chosen(&app), "x8 box off");
 }
