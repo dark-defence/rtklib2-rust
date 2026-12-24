@@ -15,6 +15,9 @@ use crate::map::projection::Camera;
 use crate::open::Row;
 use crate::open::tests::{settle, stored, waiting_reader};
 
+/// Right of this lies the central panel, not the left one (points).
+const LEFT_PANEL_RIGHT: f32 = 236.0;
+
 /// A dropped file, as the window system gives it.
 #[derive(Debug)]
 struct Given(PathBuf);
@@ -317,23 +320,94 @@ fn the_map_takes_the_look_of_its_ground_and_the_plots_that_of_the_program() {
     );
 }
 
+/// The texts of the left panel and of the tooltips of all its texts: the pointer goes
+/// to each of them in turn.
+fn left_texts_and_tooltips(app: &mut App) -> String {
+    app.ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    window_frame(app, egui::RawInput::default(), SCREEN);
+    let output = window_frame(app, egui::RawInput::default(), SCREEN);
+    let places: Vec<egui::Pos2> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) => Some(text.visual_bounding_rect().center()),
+            _ => None,
+        })
+        .filter(|at| at.x < LEFT_PANEL_RIGHT)
+        .collect();
+    let mut all = String::new();
+    for at in places {
+        let ctx = app.ctx.clone();
+        let moved = vec![egui::Event::PointerMoved(at)];
+        all += &frame(&ctx, moved, |ui| app.draw(ui)).text;
+        all += &frame(&ctx, Vec::new(), |ui| app.draw(ui)).text;
+    }
+    all
+}
+
+/// The names of the rows of files, before a row cuts them.
+fn row_names(app: &App) -> Vec<String> {
+    app.files
+        .rows()
+        .map(|row| match row {
+            Row::Open(open) => open.name().to_owned(),
+            Row::Waiting { name, .. } | Row::Reading { name, .. } | Row::Failed { name, .. } => {
+                name.to_owned()
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn the_folder_of_a_file_is_in_no_text_of_the_window() {
     let folder = std::env::temp_dir().join(format!("rtklib2-secretfolder-{}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("a folder");
     std::fs::copy(stored("rtk_gps_age"), folder.join("a.pos")).expect("a copy");
     std::fs::write(folder.join("b.pos"), "nothing\n").expect("a file");
+
+    // Waiting and read rows.
+    let mut app = App::offline();
+    let (files, begun, go, seen) = waiting_reader();
+    app.files = files;
+    app.open(
+        ["wait.pos", "next.pos"]
+            .map(|name| folder.join(name))
+            .into(),
+    );
+    let ctx = app.ctx.clone();
+    app.poll_files(&ctx);
+    begun.recv().expect("the work reads");
+    app.view = View::Dashboard;
+    assert_eq!(row_names(&app), ["wait.pos", "next.pos"]);
+    let mut texts = left_texts_and_tooltips(&mut app);
+    app.files.stop(0);
+    go.send(()).expect("the work waits");
+    assert_eq!(seen.recv(), Ok(true));
+
+    // Open and failed rows.
     let mut app = App::offline();
     let paths = ["a.pos", "b.pos", "gone.pos"].map(|name| folder.join(name));
     app.open(paths.into());
-    let mut texts = all_text(&mut app);
+    texts += &all_text(&mut app);
     settle(&mut app.files, &app.ctx);
+    assert_eq!(row_names(&app), ["a.pos", "b.pos", "gone.pos"]);
     for (_, drawn) in draw_every_view(&mut app) {
         texts += &drawn.text;
     }
+    app.view = View::Dashboard;
+    texts += &left_texts_and_tooltips(&mut app);
     std::fs::remove_dir_all(&folder).expect("removed");
-    assert!(texts.contains("Not a solution file."), "{texts}");
-    assert!(texts.contains("Cannot read the file: "), "{texts}");
+    for part in [
+        "Not a solution file.",
+        "Cannot read the file: ",
+        "95% of the points",
+        "waiting",
+    ] {
+        assert!(texts.contains(part), "{part}: {texts}");
+    }
     assert!(!texts.contains("secretfolder"), "{texts}");
 }
 
