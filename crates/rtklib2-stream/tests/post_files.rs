@@ -20,7 +20,7 @@ use std::sync::Once;
 
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::post::{Direction, PostOptions};
+use rtklib2_core::post::{Direction, PostMethod, PostOptions};
 use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::pos::PosForm;
@@ -947,5 +947,118 @@ fn two_navigation_files_give_the_lines_of_one_in_both_orders() {
             );
         }
         assert_lines("two-nav", &text, &c);
+    }
+}
+
+#[test]
+fn a_relative_run_with_no_solution_writes_the_header_only() {
+    at_root();
+    let temp = Temp::new("none-relative");
+    let name = temp.name("out.pos");
+    let (mut options, conf) = options("post_base_llh.conf");
+    if let PostMethod::Relative(rtk) = &mut options.method {
+        rtk.elevation_mask = 89.0_f64.to_radians();
+    }
+    let report = run_to_files(
+        &files(&GPS),
+        &PostSpan::default(),
+        &BasePosition::Given(base_position(&conf)),
+        &output(),
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!(report.solutions, 0);
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert!(text.starts_with("% program"));
+    assert!(text.lines().all(|line| line.starts_with('%')), "{text}");
+}
+
+#[test]
+fn an_empty_cut_or_wrong_file_is_named_and_no_file_is_made() {
+    at_root();
+    let temp = Temp::new("broken");
+    let empty = temp.name("empty.obs");
+    std::fs::write(&empty, "").expect("empty file");
+    let cut = temp.name("cut.obs");
+    let whole = std::fs::read(GPS[0]).expect("rover file");
+    // Ends inside the header.
+    std::fs::write(&cut, &whole[..200]).expect("cut file");
+    let all = (PostSpan::default(), output());
+    for bad in [&empty, &cut] {
+        let mut inputs = gps_lists();
+        inputs.rover = vec![bad.clone()];
+        match failure(&temp, &inputs, &all.0, &all.1) {
+            PostError::Read { name, .. } => assert_eq!(&name, bad),
+            other => panic!("{other}"),
+        }
+    }
+    let sorted = PostFiles::from_arguments(std::slice::from_ref(&empty));
+    assert!(matches!(sorted, Err(PostError::FileKind { name }) if name == empty));
+    let mut inputs = gps_lists();
+    inputs.navigation = inputs.base.clone();
+    let error = failure(&temp, &inputs, &all.0, &all.1);
+    assert!(matches!(error, PostError::FileKind { name } if name == GPS[1]));
+    let reversed = span(
+        Some(time(0.0, 20.0, 0.0)),
+        Some(time(0.0, 10.0, 0.0)),
+        30.0,
+    );
+    let error = failure(&temp, &gps_lists(), &reversed, &all.1);
+    assert!(matches!(error, PostError::NoRoverData), "{error}");
+}
+
+#[test]
+fn a_stop_of_a_run_with_a_status_file_keeps_both_files_up_to_that_epoch() {
+    at_root();
+    let temp = Temp::new("stop-status");
+    let name = temp.name("out.pos");
+    let (options, conf) = options("rtk_gps_ar_gap.conf");
+    let mut output = output();
+    output.status = Some(StatusLevel::Residual);
+    let mut seen = 0;
+    let report = run_to_files(
+        &files(&GPS),
+        &span(None, None, 330.0),
+        &BasePosition::Given(base_position(&conf)),
+        &output,
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| {
+            seen += 1;
+            if seen == 2 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .expect("run");
+    assert!(report.stopped);
+    assert_eq!(report.solutions, 2);
+    // The first two solution lines of C, and its status lines of the first two times.
+    let c = read_stable_or_original_text("rtk_gps_ar_gap.pos");
+    let kept = header_of(&c).len() + 2;
+    let expected: String = c.split_inclusive('\n').take(kept).collect();
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert_file("stop-status", &text, &expected);
+    let c = read_reference_text("rtk_gps_ar_gap.pos.stat");
+    let mut times = Vec::new();
+    let expected: String = c
+        .split_inclusive('\n')
+        .take_while(|line| {
+            let time = line.split(',').nth(2);
+            if !times.contains(&time) {
+                times.push(time);
+            }
+            times.len() <= 2
+        })
+        .collect();
+    let status = std::fs::read_to_string(format!("{name}.stat")).expect("status file");
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(status, expected);
+    } else {
+        assert_eq!(status_keys(&status), status_keys(&expected));
     }
 }
