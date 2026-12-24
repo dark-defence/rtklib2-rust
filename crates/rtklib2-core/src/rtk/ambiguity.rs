@@ -243,8 +243,8 @@ pub enum GlonassAmbiguity {
     /// of phase and code of a pair of GLONASS satellites use it, and
     /// [`RtkStates::glonass_bias`](super::RtkStates::glonass_bias) shows it. It is
     /// estimated in every [`AmbiguityMode`], also off, and with
-    /// [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) too: there the combined rows
-    /// use the bias of the first frequency, as in RTKLIB-EX.
+    /// [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) too: there the combined
+    /// rows use the bias of the first frequency, as in RTKLIB-EX.
     ///
     /// The start value is [`AmbiguityOptions::glonass_bias`], the start variance
     /// [`AmbiguityOptions::glonass_bias_variance`], and from
