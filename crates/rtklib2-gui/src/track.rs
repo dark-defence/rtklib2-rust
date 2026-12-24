@@ -135,6 +135,11 @@ impl TrackPoint {
         self.base
     }
 
+    /// The kind of the solution of the point.
+    pub(crate) fn kind(&self) -> SolutionKind {
+        self.kind
+    }
+
     /// Time in GPST; `None` when the source gave no valid date.
     pub(crate) fn time(&self) -> Option<Time> {
         self.time
