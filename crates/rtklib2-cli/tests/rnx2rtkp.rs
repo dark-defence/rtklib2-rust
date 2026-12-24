@@ -8,9 +8,9 @@
 //! solution line must have the time, Q and ns of C and positions and deviations
 //! within the bounds of the library tests.
 //!
-//! Two single point runs are held within the bounds in every build: known difference
-//! K10 of `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in single precision)
-//! changes the last digit of a few deviations of those runs.
+//! Two single point runs are held within the bounds in every build: known
+//! difference K10 of `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in
+//! single precision) changes the last digit of a few deviations of those runs.
 //!
 //! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6
 //! of `../src/rnx2rtkp/mod.rs`.
@@ -667,8 +667,8 @@ fn a_run_with_the_ionosphere_of_qzss_gives_the_file_of_c() {
     check("qzss", &args, "spp_qzss_str1.pos");
 }
 
-/// A status file that the library can write is no output of this command: the run is
-/// refused and no file is made, also for a single point run.
+/// A status file that the library can write is no output of this command: the run
+/// is refused and no file is made, also for a single point run.
 #[test]
 fn a_status_file_of_an_option_file_or_of_the_command_line_is_refused() {
     let folder = TempDir::new("status");
