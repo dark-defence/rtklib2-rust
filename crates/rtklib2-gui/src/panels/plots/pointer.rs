@@ -8,9 +8,12 @@ use rtklib2_core::time::Time;
 use super::time_plot::Shown;
 use super::{MARK_RADIUS, PlotFile, PlotsView};
 use crate::compare;
-use crate::cursor;
+use crate::cursor::{self, Epochs, FileEpochs};
 use crate::layers::{Mark, kind_name, paint_mark};
-use crate::series::difference::LONGEST_APART_S;
+
+/// The moment of the cursor, and for each shown file the index of its epoch of that
+/// moment.
+pub(super) use crate::cursor::Moment as Pointed;
 
 /// The room of a value at the top right of a plot, and of its mark, in points.
 const VALUE_ROOM: f32 = 6.0;
@@ -18,13 +21,6 @@ const VALUE_MARK_RADIUS: f32 = 5.0;
 
 /// The factor of the radius of the mark at the cursor on a line.
 const POINTED_FACTOR: f32 = 2.0;
-
-/// The moment of the cursor, and for each shown file the index of its epoch of that
-/// moment.
-pub(super) struct Pointed {
-    pub(super) time: Time,
-    pub(super) epochs: Vec<Option<usize>>,
-}
 
 /// What stands before a value.
 #[derive(Clone, Copy)]
@@ -85,6 +81,10 @@ pub(super) fn values(ui: &egui::Ui, frame: egui::Rect, values: &[(Sign, String)]
     }
 }
 
+fn as_epochs<'a>(layers: &'a [FileEpochs<'_>]) -> Vec<&'a dyn Epochs> {
+    layers.iter().map(|layer| layer as &dyn Epochs).collect()
+}
+
 impl PlotsView {
     /// The usual step of the file, counted once.
     fn step_of(&mut self, plotted: &PlotFile<'_>) -> Option<f64> {
@@ -97,44 +97,28 @@ impl PlotsView {
         step
     }
 
+    /// The shown files as layers of epochs.
+    fn layers<'a>(&mut self, files: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
+        files
+            .iter()
+            .map(|plotted| {
+                let step_s = self.step_of(plotted);
+                let series = plotted.file.series();
+                FileEpochs {
+                    midnight: series.midnight,
+                    times: &series.times,
+                    step_s,
+                }
+            })
+            .collect()
+    }
+
     /// The moment of the cursor and the epochs of it; `None` when there is no cursor or
     /// its moment is outside the times of all shown files.
     pub(super) fn pointed(&mut self, files: &[PlotFile<'_>]) -> Option<Pointed> {
-        let time = self.cursor.at()?;
-        // The distance of the moment to each epoch of a file that is nearest to it.
-        let nearest: Vec<Option<(usize, f64, bool)>> = files
-            .iter()
-            .map(|plotted| {
-                let series = plotted.file.series();
-                let at = time - series.midnight;
-                let i = cursor::nearest(&series.times, at)?;
-                let slack = compare::longest_apart(None, None, 0.0);
-                let inside = at >= series.times[0] - slack
-                    && at <= series.times[series.times.len() - 1] + slack;
-                Some((i, (series.times[i] - at).abs(), inside))
-            })
-            .collect();
-        if !nearest.iter().flatten().any(|&(_, _, inside)| inside) {
-            return None;
-        }
-        let steps: Vec<Option<f64>> = files.iter().map(|f| self.step_of(f)).collect();
-        // The file that has the epoch of the moment, when it is still shown.
-        let slack = compare::longest_apart(None, None, 0.0);
-        let owner = nearest
-            .iter()
-            .position(|n| n.is_some_and(|(_, apart, _)| apart <= slack));
-        let epochs = nearest
-            .iter()
-            .zip(&steps)
-            .map(|(found, &step)| {
-                let other = owner.map_or(step, |owner| steps[owner]);
-                let longest = compare::longest_apart(step, other, LONGEST_APART_S);
-                found
-                    .filter(|&(_, apart, _)| apart <= longest)
-                    .map(|(i, ..)| i)
-            })
-            .collect();
-        Some(Pointed { time, epochs })
+        let at = self.cursor.at()?;
+        let layers = self.layers(files);
+        cursor::moment(&as_epochs(&layers), at)
     }
 
     /// Takes what the user did with a time plot: the range of time and the moment under
@@ -147,11 +131,8 @@ impl PlotsView {
         let (Some(at), Some(origin)) = (shown.pointer, self.origin) else {
             return;
         };
-        let all = files.iter().map(|plotted| {
-            let series = plotted.file.series();
-            (series.midnight, series.times.as_slice())
-        });
-        if let Some(epoch) = cursor::snap(all, origin + at)
+        let layers = self.layers(files);
+        if let Some(epoch) = cursor::snap(&as_epochs(&layers), origin + at)
             && self.cursor.set(epoch)
         {
             ctx.request_repaint();

@@ -9,8 +9,16 @@ fn midnight() -> Time {
 // Epochs each 30 s, then a gap of 600 s.
 const TIMES: [f64; 5] = [0.0, 30.0, 60.0, 660.0, 690.0];
 
+fn file(times: &[f64]) -> FileEpochs<'_> {
+    FileEpochs {
+        midnight: midnight(),
+        times,
+        step_s: None,
+    }
+}
+
 fn snapped(at: f64) -> f64 {
-    let got = snap(std::iter::once((midnight(), &TIMES[..])), midnight() + at);
+    let got = snap(&[&file(&TIMES)], midnight() + at);
     got.expect("an epoch") - midnight()
 }
 
@@ -29,11 +37,10 @@ fn the_moment_is_the_nearest_epoch() {
 
 #[test]
 fn the_epoch_of_two_files_is_the_nearest_of_both() {
-    let other = [44.0];
-    let files = [(midnight(), &TIMES[..]), (midnight(), &other[..])];
-    let got = snap(files.into_iter(), midnight() + 45.0).expect("an epoch");
+    let (one, other) = (file(&TIMES), file(&[44.0]));
+    let got = snap(&[&one, &other], midnight() + 45.0).expect("an epoch");
     assert_eq!(got - midnight(), 44.0);
-    assert!(snap(std::iter::empty(), midnight()).is_none());
+    assert!(snap(&[], midnight()).is_none());
     assert_eq!(nearest(&[], 1.0), None);
 }
 

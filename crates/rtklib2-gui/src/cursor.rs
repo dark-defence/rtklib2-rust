@@ -63,10 +63,6 @@ pub(crate) struct Near {
 
 /// A moment and the epoch of each layer that is of it. `epochs` has one entry for each
 /// layer, in the given order: the index of the epoch, or `None` for no epoch.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the plots have their own copy of the rule")
-)]
 pub(crate) struct Moment {
     pub(crate) time: Time,
     pub(crate) epochs: Vec<Option<usize>>,
@@ -74,10 +70,6 @@ pub(crate) struct Moment {
 
 /// The layer of a file: its midnight, its times from there (s, rising order) and its
 /// usual step.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the plots have their own copy of the rule")
-)]
 pub(crate) struct FileEpochs<'a> {
     pub(crate) midnight: Time,
     pub(crate) times: &'a [f64],
@@ -128,10 +120,6 @@ fn in_time(a: &Time, b: &Time) -> Ordering {
 /// `at`. A layer has the moment when its nearest epoch is at most half of the shorter
 /// usual step of the layer and the owner away, and at most [`LONGEST_APART_S`]. Without an
 /// owner the step of the layer alone counts.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the plots have their own copy of the rule")
-)]
 pub(crate) fn moment(layers: &[&dyn Epochs], at: Time) -> Option<Moment> {
     let slack = same_time_s();
     let inside = layers.iter().any(|layer| {
@@ -213,14 +201,14 @@ pub(crate) fn nearest(times: &[f64], at: f64) -> Option<usize> {
     }
 }
 
-/// The time of the epoch of all `files` that is nearest to `at`, the earlier one of two at
-/// one distance. Each file is its midnight and its times from there (s, rising order). So
-/// in a gap of all files it is the epoch at an edge of the gap.
-pub(crate) fn snap<'a>(files: impl Iterator<Item = (Time, &'a [f64])>, at: Time) -> Option<Time> {
-    files
-        .filter_map(|(midnight, times)| nearest(times, at - midnight).map(|i| midnight + times[i]))
-        .min_by(|&a, &b| {
-            let (one, other) = ((a - at).abs(), (b - at).abs());
-            one.total_cmp(&other).then((a - b).total_cmp(&0.0))
+/// The time of the epoch of all `layers` that is nearest to `at`, the earlier one of two
+/// at one distance. So in a gap of all layers it is the epoch at an edge of the gap.
+pub(crate) fn snap(layers: &[&dyn Epochs], at: Time) -> Option<Time> {
+    layers
+        .iter()
+        .filter_map(|layer| Some(layer.nearest(at)?.time))
+        .min_by(|a, b| {
+            let (one, other) = ((*a - at).abs(), (*b - at).abs());
+            one.total_cmp(&other).then_with(|| in_time(a, b))
         })
 }
