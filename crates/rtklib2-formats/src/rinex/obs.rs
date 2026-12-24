@@ -418,7 +418,8 @@ pub struct RinexObs {
 ///   6. The epoch time of a record with flag 2 to 5 may be blank. RTKLIB-EX agrees for
 ///      flags 3 to 5 and skips the line for flag 2.
 ///   7. The Doppler and the signal strength are kept as `f64`; RTKLIB-EX stores a
-///      single-precision number.
+///      single-precision number. So the last printed digit of a velocity from the Doppler can
+///      differ.
 ///   8. An epoch has no limit of satellites. RTKLIB-EX reads at most 96 and drops the
 ///      rest.
 ///   9. For version 2.11 or lower, two pseudorange types of one code in the frequency

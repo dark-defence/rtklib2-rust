@@ -528,3 +528,29 @@ fn reading_with_options_and_joining() {
     let joined = join_obs(Vec::new());
     assert!(joined.epochs.is_empty() && joined.marks.is_empty());
 }
+
+#[test]
+fn post_processing_types_and_function() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::ephemeris::Navigation;
+    use rtklib2::post::{
+        Direction, PostInput, PostMethod, PostOptions, PostPass, PostSolution, PostStep, process,
+    };
+
+    let _: Option<(Direction, PostMethod, PostPass, PostStep<'static>)> = None;
+    let navigation = Navigation::new(Vec::new(), None);
+    let options = PostOptions::single(rtklib2::spp::SppOptions::default());
+    let result: PostSolution =
+        process(&PostInput::single(&[], &navigation), &options, &mut |_| {
+            core::ops::ControlFlow::Continue(())
+        })?;
+    assert!(result.solutions.is_empty() && !result.stopped);
+    Ok(())
+}
+
+#[test]
+fn status_writer() {
+    use rtklib2::status::{StatusLevel, StatusWriter};
+
+    let writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
+    assert!(writer.into_inner().is_empty());
+}

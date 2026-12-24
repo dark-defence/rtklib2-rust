@@ -54,6 +54,7 @@
 //! Use [`time`] and [`coord`] for time scales and coordinate values, [`sat`], [`signal`]
 //! and [`obs`] for measurements, then [`ephemeris::Navigation`] for broadcast records.
 //! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
+//! [`post::process`] runs one of these engines over all epochs, forward or backward.
 //! [`atmos`] supplies atmosphere models. [`geometry`] gives range, look angles and DOP.
 //! [`lambda`] solves the integer least squares step of carrier phase ambiguities.
 //! [`consts`] defines physical constants. [`Error`] describes failed inputs and solves.
@@ -103,6 +104,7 @@ pub mod geometry;
 pub mod lambda;
 
 pub mod obs;
+pub mod post;
 pub mod sat;
 pub mod signal;
 pub mod spp;
