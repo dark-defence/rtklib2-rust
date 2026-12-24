@@ -856,8 +856,6 @@ mod tests {
         }
     }
 
-    // A value of one receiver that is not stale asks for the next frame; the others are
-    // polled all the same.
     // 3,000 events wait in A and one in B: A gives 1,024 in each of two frames and the
     // rest in the third, and B is taken in the first one.
     #[test]
@@ -919,6 +917,8 @@ mod tests {
         assert_eq!(*saw.lock().expect("not poisoned"), [3, 3, 3]);
     }
 
+    // A value of one receiver that is not stale asks for the next frame; the others are
+    // polled all the same.
     #[test]
     fn a_fresh_value_of_any_receiver_asks_for_a_new_frame() {
         let now = Instant::now();

@@ -774,7 +774,7 @@ impl LayerList {
     /// costs time, so a track that grows while `connected` gets a new value only after
     /// [`SPREAD_PERIOD`] for each started [`SPREAD_STEP_POINTS`] points, and a track
     /// with more than that many points gets none while the user is `busy` with the
-    /// pointer or the wheel. The first value comes at once. A base point has no spread.
+    /// pointer or the wheel. The first value is due at once. A base point has no spread.
     fn spread_is_due(&self, track: &Track, connected: bool, busy: bool, now: Instant) -> bool {
         let Some(index) = receiver_index(track.origin()) else {
             return false;
