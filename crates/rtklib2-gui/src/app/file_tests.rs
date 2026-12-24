@@ -1,0 +1,396 @@
+//! Tests of solution files in the window: opening, rows, views, map and plots. A frame
+//! runs through `egui::Context::run_ui`, as in the program. The files are the stored
+//! output of RTKLIB-EX in `testdata/reference/`, or made up.
+
+use std::future::{pending, ready};
+use std::path::{Path, PathBuf};
+
+use eframe::egui::epaint::{ColorMode, Shape};
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
+
+use super::draw_tests::{SCREEN, click, draw_every_view, frame, map_window, place_of, spoken};
+use super::*;
+use crate::map::ground::Base;
+use crate::map::projection::Camera;
+use crate::open::Row;
+use crate::open::tests::{settle, stored, waiting_reader};
+
+/// A dropped file, as the window system gives it.
+#[derive(Debug)]
+struct Given(PathBuf);
+
+impl egui::DroppedFile for Given {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("a test reads no bytes of a dropped file".to_owned())
+    }
+}
+
+/// Opens the stored files of `names` and reads them.
+fn open(app: &mut App, names: &[&str]) {
+    app.open(names.iter().map(|name| stored(name)).collect());
+    settle(&mut app.files, &app.ctx);
+}
+
+/// The number of the first file of the list.
+fn first_number(app: &App) -> u64 {
+    app.files.rows().next().expect("a row").number()
+}
+
+/// A frame of the whole window, of `size` points.
+fn window_frame(app: &mut App, input: egui::RawInput, size: egui::Vec2) -> egui::FullOutput {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        ..input
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    output
+}
+
+fn all_text(app: &mut App) -> String {
+    let ctx = app.ctx.clone();
+    frame(&ctx, Vec::new(), |ui| app.draw(ui)).text
+}
+
+/// The colours of the strokes of the lines that the window draws.
+fn line_colors(app: &mut App) -> Vec<egui::Color32> {
+    fn walk(shape: &Shape, out: &mut Vec<egui::Color32>) {
+        match shape {
+            Shape::Path(path) => {
+                if let ColorMode::Solid(color) = path.stroke.color {
+                    out.push(color);
+                }
+            }
+            Shape::LineSegment { stroke, .. } => out.push(stroke.color),
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+            _ => (),
+        }
+    }
+    window_frame(app, egui::RawInput::default(), SCREEN);
+    let output = window_frame(app, egui::RawInput::default(), SCREEN);
+    let mut out = Vec::new();
+    for clipped in &output.shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// A camera over the first point of the first file, `width_m` wide.
+fn over_first_file(app: &App, width_m: f64) -> Camera {
+    let open = app.files.open_files().next().expect("an open file");
+    let point = open
+        .track()
+        .expect("a track")
+        .points()
+        .next()
+        .expect("a point");
+    let place = ecef_to_geodetic(&EcefPosition::from_raw(point.ecef()));
+    Camera {
+        lat: place.latitude_rad(),
+        lon: place.longitude_rad(),
+        width_m,
+    }
+}
+
+#[test]
+fn the_start_view_has_no_tab_and_gives_way_to_a_connection_or_a_file() {
+    let mut app = App::offline();
+    assert_eq!(app.view, View::Start);
+    assert!(View::ALL.iter().all(|&(view, _)| view != View::Start));
+    let text = all_text(&mut app);
+    for part in ["Look at files", "Use a receiver", "Drop files here", ".pos"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    app.connected("/dev/x", TagIssuer::default(), &[]);
+    assert_eq!(app.view, View::Receiver);
+    for view in [View::Map, View::Configuration] {
+        app.view = view;
+        app.connected("/dev/x", TagIssuer::default(), &[]);
+        assert_eq!(app.view, view);
+    }
+
+    for (before, after) in [
+        (View::Start, View::Plots),
+        (View::Map, View::Map),
+        (View::Plots, View::Plots),
+        (View::Configuration, View::Plots),
+    ] {
+        let mut app = App::offline();
+        app.view = before;
+        app.open(vec![stored("pos_form_llh")]);
+        assert_eq!(app.view, after, "{before:?}");
+        app.files.stop(first_number(&app));
+        all_text(&mut app);
+        assert_eq!(app.view, after, "{before:?}");
+    }
+    let mut app = App::offline();
+    app.open(Vec::new());
+    assert_eq!(app.view, View::Start);
+}
+
+#[test]
+fn a_tab_leaves_the_start_view() {
+    let mut app = App::offline();
+    let at = place_of(&mut app, "Plots");
+    click(&mut app, at);
+    assert_eq!(app.view, View::Plots);
+    assert!(all_text(&mut app).contains("Open a solution file to see its plots."));
+}
+
+#[test]
+fn the_button_asks_for_the_dialog_and_is_off_while_it_is_open() {
+    let mut app = App::offline();
+    app.view = View::Messages;
+    let at = spoken(&mut app, "Open files...");
+    click(&mut app, at);
+    assert!(std::mem::take(&mut app.dialog_wish));
+    app.files.wait_for(Box::pin(pending()));
+    click(&mut app, at);
+    assert!(!app.dialog_wish);
+
+    let mut app = App::offline();
+    let answer = Some(vec![stored("pos_form_llh")]);
+    app.files.wait_for(Box::pin(ready(answer)));
+    let ctx = app.ctx.clone();
+    app.poll_files(&ctx);
+    assert_eq!(app.view, View::Plots);
+    assert_eq!(app.files.rows().count(), 1);
+
+    let mut app = App::offline();
+    app.files.wait_for(Box::pin(ready(None)));
+    app.poll_files(&ctx);
+    assert_eq!((app.view, app.files.rows().count()), (View::Start, 0));
+}
+
+#[test]
+fn files_held_over_the_window_say_so_and_a_dropped_one_opens() {
+    let mut app = App::offline();
+    app.view = View::Dashboard;
+    let hovering = egui::RawInput {
+        hovered_files: vec![egui::HoveredFile::default()],
+        ..egui::RawInput::default()
+    };
+    let output = window_frame(&mut app, hovering, SCREEN);
+    let mut text = String::new();
+    for clipped in &output.shapes {
+        super::draw_tests::collect_text(&clipped.shape, &mut text);
+    }
+    assert!(text.contains(DROP_TEXT), "{text}");
+    assert!(!all_text(&mut app).contains(DROP_TEXT));
+
+    let dropped = egui::RawInput {
+        dropped_files: vec![std::sync::Arc::new(Given(stored("pos_form_llh")))],
+        ..egui::RawInput::default()
+    };
+    window_frame(&mut app, dropped, SCREEN);
+    settle(&mut app.files, &app.ctx);
+    assert_eq!(app.view, View::Plots);
+    assert_eq!(app.files.rows().count(), 1);
+}
+
+#[test]
+fn a_folder_given_to_the_program_is_no_solution_file() {
+    let mut app = App::offline();
+    app.open(vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))]);
+    settle(&mut app.files, &app.ctx);
+    assert!(all_text(&mut app).contains("Not a regular file."));
+}
+
+#[test]
+fn the_status_bar_counts_the_open_files_and_their_points() {
+    assert_eq!(files_text(1, 1), "1 file, 1 point");
+    assert_eq!(files_text(2, 230), "2 files, 230 points");
+    let mut app = App::offline();
+    assert!(!all_text(&mut app).contains(" files, "));
+    open(&mut app, &["rtk_gps_age", "rtk_gps_ar_cont"]);
+    assert!(all_text(&mut app).contains("2 files, 230 points"));
+    assert_eq!(app.model.status, STATUS_NOT_CONNECTED);
+}
+
+#[test]
+fn a_connection_keeps_the_files_and_starts_the_tracks_anew() {
+    let mut app = App::offline();
+    open(&mut app, &["rtk_gps_age"]);
+    app.connected("/dev/x", TagIssuer::default(), &[]);
+    assert_eq!(app.files.open_files().count(), 1);
+    all_text(&mut app);
+    let shown = app.layers.shown(&app.model.tracks, &app.files, true, true);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].name, "rtk_gps_age.pos");
+}
+
+#[test]
+fn go_to_of_a_file_shows_its_track_and_is_off_without_a_place() {
+    let mut app = App::offline();
+    open(&mut app, &["rtk_gps_age"]);
+    app.view = View::Dashboard;
+    let at = spoken(&mut app, "Menu of rtk_gps_age.pos");
+    click(&mut app, at);
+    let at = place_of(&mut app, "Go to");
+    click(&mut app, at);
+    assert_eq!(app.view, View::Map);
+    let camera = app.map.camera.expect("a camera");
+    let want = over_first_file(&app, 1.0);
+    assert!((camera.lat - want.lat).abs() < 1e-4, "{camera:?}");
+    assert!((camera.lon - want.lon).abs() < 1e-4, "{camera:?}");
+    assert!(camera.width_m < 1000.0, "{camera:?}");
+
+    let mut app = App::offline();
+    open(&mut app, &["pos_form_enu_nobase"]);
+    app.view = View::Dashboard;
+    let text = all_text(&mut app);
+    assert!(text.contains("No place on the map: the file names no base station."));
+    let at = spoken(&mut app, "Menu of pos_form_enu_nobase.pos");
+    click(&mut app, at);
+    let at = place_of(&mut app, "Go to");
+    click(&mut app, at);
+    assert_eq!(app.view, View::Dashboard);
+}
+
+#[test]
+fn files_count_for_show_all_and_not_for_the_receiver_buttons() {
+    let mut app = map_window(20.0, 10.0, 17_000_000.0);
+    open(&mut app, &["rtk_gps_age"]);
+    app.map.stay();
+    let at = spoken(&mut app, "Go to receiver");
+    click(&mut app, at);
+    let before = app.map.camera.expect("a camera");
+    assert_eq!(before.width_m, 17_000_000.0);
+    let at = spoken(&mut app, "Show all");
+    click(&mut app, at);
+    let camera = app.map.camera.expect("a camera");
+    assert!(camera.width_m < 1000.0, "{camera:?}");
+}
+
+// The second file has as many points as the first one: the drawing of the first one
+// must not stay.
+#[test]
+fn a_file_after_a_removed_one_is_drawn_with_its_own_places() {
+    let view_of = |names: &[&str]| {
+        let mut app = map_window(0.0, 0.0, 100.0);
+        open(&mut app, names);
+        app.map.stay();
+        app
+    };
+    let mut app = view_of(&["rtk_gps_age"]);
+    app.map.camera = Some(over_first_file(&app, 100.0));
+    all_text(&mut app);
+    let first = app.map.marks_of(TrackOrigin::File(first_number(&app)));
+    assert!(!first.is_empty());
+    app.files.stop(first_number(&app));
+    open(&mut app, &["rtk_gps_ar_cont"]);
+    all_text(&mut app);
+    let second = app.map.marks_of(TrackOrigin::File(first_number(&app)));
+
+    let mut fresh = view_of(&["rtk_gps_ar_cont"]);
+    fresh.map.camera = app.map.camera;
+    all_text(&mut fresh);
+    let alone = fresh.map.marks_of(TrackOrigin::File(first_number(&fresh)));
+    assert_eq!(second, alone);
+    assert_ne!(first, second);
+}
+
+// A dark program over the light map of streets: the plot has the colour of the dark
+// theme, the track on the map that of the light one.
+#[test]
+fn the_map_takes_the_look_of_its_ground_and_the_plots_that_of_the_program() {
+    let dark = egui::Color32::from_rgb(0x33, 0x8c, 0xed);
+    let light = egui::Color32::from_rgb(0x25, 0x7d, 0xe0);
+    let mut app = map_window(0.0, 0.0, 100.0);
+    app.ctx.set_theme(egui::Theme::Dark);
+    open(&mut app, &["rtk_gps_age"]);
+    app.map.camera = Some(over_first_file(&app, 100.0));
+    app.map.stay();
+    app.ground.base = Base::Streets;
+    let map = line_colors(&mut app);
+    assert!(map.contains(&light) && !map.contains(&dark), "{map:?}");
+    app.view = View::Plots;
+    let plots = line_colors(&mut app);
+    assert!(
+        plots.contains(&dark) && !plots.contains(&light),
+        "{plots:?}"
+    );
+}
+
+#[test]
+fn the_folder_of_a_file_is_in_no_text_of_the_window() {
+    let folder = std::env::temp_dir().join(format!("rtklib2-secretfolder-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    std::fs::copy(stored("rtk_gps_age"), folder.join("a.pos")).expect("a copy");
+    std::fs::write(folder.join("b.pos"), "nothing\n").expect("a file");
+    let mut app = App::offline();
+    let paths = ["a.pos", "b.pos", "gone.pos"].map(|name| folder.join(name));
+    app.open(paths.into());
+    let mut texts = all_text(&mut app);
+    settle(&mut app.files, &app.ctx);
+    for (_, drawn) in draw_every_view(&mut app) {
+        texts += &drawn.text;
+    }
+    std::fs::remove_dir_all(&folder).expect("removed");
+    assert!(texts.contains("Not a solution file."), "{texts}");
+    assert!(texts.contains("Cannot read the file: "), "{texts}");
+    assert!(!texts.contains("secretfolder"), "{texts}");
+}
+
+#[test]
+fn rows_of_files_that_are_not_open_stop_and_remove() {
+    let mut app = App::offline();
+    let (files, begun, go, seen) = waiting_reader();
+    app.files = files;
+    app.open(vec![PathBuf::from("wait.pos"), PathBuf::from("next.pos")]);
+    let ctx = app.ctx.clone();
+    app.poll_files(&ctx);
+    begun.recv().expect("the work reads");
+    app.view = View::Dashboard;
+    let text = all_text(&mut app);
+    for part in ["wait.pos", "next.pos", "waiting", "Cancel", "40%"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let at = place_of(&mut app, "Cancel");
+    click(&mut app, at);
+    assert_eq!(app.files.rows().count(), 1);
+    go.send(()).expect("the work waits");
+    assert_eq!(seen.recv(), Ok(true));
+    settle(&mut app.files, &ctx);
+    assert!(
+        app.files
+            .rows()
+            .all(|row| matches!(row, Row::Failed { .. }))
+    );
+    let at = place_of(&mut app, "Remove");
+    click(&mut app, at);
+    assert_eq!(app.files.rows().count(), 0);
+}
+
+#[test]
+fn the_plots_and_the_tabs_fit_a_low_window() {
+    for size in [SCREEN, egui::vec2(800.0, 500.0)] {
+        let mut app = App::offline();
+        open(&mut app, &["rtk_gps_age", "rtk_gps_ar_cont"]);
+        window_frame(&mut app, egui::RawInput::default(), size);
+        let output = window_frame(&mut app, egui::RawInput::default(), size);
+        assert!(app.plots.heights().iter().all(|&h| h >= 90.0), "{size:?}");
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let labels = View::ALL.map(|(_, title)| title);
+        let mut found = Vec::new();
+        for clipped in &output.shapes {
+            if let Shape::Text(text) = &clipped.shape
+                && (labels.contains(&text.galley.text()) || text.galley.text() == "Open files...")
+            {
+                assert!(
+                    screen.contains_rect(text.visual_bounding_rect()),
+                    "{size:?}"
+                );
+                found.push(text.galley.text().to_owned());
+            }
+        }
+        for label in labels.iter().chain(&["Open files..."]) {
+            assert!(found.iter().any(|f| f == label), "{size:?}: {label}");
+        }
+    }
+}

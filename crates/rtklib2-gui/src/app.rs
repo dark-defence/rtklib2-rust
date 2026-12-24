@@ -966,6 +966,9 @@ impl App {
 mod draw_tests;
 
 #[cfg(all(test, debug_assertions))]
+mod file_tests;
+
+#[cfg(all(test, debug_assertions))]
 mod guide_images;
 
 #[cfg(test)]

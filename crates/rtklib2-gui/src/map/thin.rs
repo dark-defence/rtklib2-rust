@@ -138,6 +138,12 @@ impl Kept {
         &kept.thinned
     }
 
+    /// The marks of the last call.
+    #[cfg(test)]
+    pub(crate) fn marks(&self) -> &[eframe::egui::Pos2] {
+        &self.thinned.marks
+    }
+
     /// The points that the last call put on the screen.
     #[cfg(test)]
     pub(crate) fn projected(&self) -> usize {

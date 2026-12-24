@@ -446,6 +446,13 @@ impl MapView {
         self.moves.follow
     }
 
+    /// The marks of the track of `origin` as drawn in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn marks_of(&self, origin: TrackOrigin) -> Vec<egui::Pos2> {
+        let kept = self.drawn.get(&origin).and_then(Option::as_ref);
+        kept.map_or_else(Vec::new, |kept| kept.marks().to_vec())
+    }
+
     /// Makes the next frame show the track of `origin`.
     pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
         self.wanted = Some(origin);

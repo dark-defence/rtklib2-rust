@@ -176,6 +176,12 @@ pub(crate) struct PlotsView {
 }
 
 impl PlotsView {
+    /// The heights of the plots of the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn heights(&self) -> [f32; AXES.len()] {
+        self.heights
+    }
+
     /// Draws the view for the shown `files`; `any_open` says whether a file is open, also
     /// a hidden one. True: the user pressed "Open files...".
     pub(crate) fn show(

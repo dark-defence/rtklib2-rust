@@ -169,7 +169,7 @@ fn a_bad_file_keeps_its_row_and_the_next_one_opens() {
 
 /// A list whose reader of `wait.pos` reads 4 of 10 bytes, says so, waits until the
 /// sender sends, and then says how the job stood.
-fn waiting_reader() -> (Files, Receiver<()>, Sender<()>, Receiver<bool>) {
+pub(crate) fn waiting_reader() -> (Files, Receiver<()>, Sender<()>, Receiver<bool>) {
     let (read, begun) = channel();
     let (go, wait) = channel::<()>();
     let (saw, seen) = channel();

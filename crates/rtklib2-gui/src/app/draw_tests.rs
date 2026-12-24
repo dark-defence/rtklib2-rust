@@ -41,14 +41,14 @@ use crate::track::{SolutionKind, TrackPoint};
 use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
 /// The size of the made-up screen in points.
-const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
+pub(super) const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
 
 /// How many frames each state is drawn.
 const FRAMES: usize = 2;
 
 /// What a frame left: the texts that it drew, and whether it made an AccessKit update.
-struct Drawn {
-    text: String,
+pub(super) struct Drawn {
+    pub(super) text: String,
     accesskit: bool,
 }
 
@@ -59,7 +59,7 @@ struct Drawn {
 const ID_CLASH_TEXTS: [&str; 3] = ["Double use of", "First use of", "Second use of"];
 
 impl Drawn {
-    fn has(&self, part: &str) -> bool {
+    pub(super) fn has(&self, part: &str) -> bool {
         self.text.contains(part)
     }
 }
@@ -84,7 +84,11 @@ pub(super) fn collect_text(shape: &egui::epaint::Shape, out: &mut String) {
 /// panics in a debug build when a delta that is not empty is dropped
 /// (`epaint-0.38.0/src/textures.rs:335-343`). The shapes are tessellated and the list
 /// must not be empty. No text of an id clash may be drawn (see [`ID_CLASH_TEXTS`]).
-fn frame(ctx: &egui::Context, events: Vec<egui::Event>, draw: impl FnMut(&mut egui::Ui)) -> Drawn {
+pub(super) fn frame(
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+    draw: impl FnMut(&mut egui::Ui),
+) -> Drawn {
     frame_of(ctx, SCREEN, events, draw)
 }
 
@@ -471,7 +475,7 @@ fn window_with_data() -> App {
 
 /// Draws every view for `FRAMES` frames. Returns the last frame of each view with its
 /// title. The window must not open a session and must not change its status.
-fn draw_every_view(app: &mut App) -> Vec<(&'static str, Drawn)> {
+pub(super) fn draw_every_view(app: &mut App) -> Vec<(&'static str, Drawn)> {
     // The context of the app, as in the program: a lock call on it inside `draw` is seen.
     let ctx = app.ctx.clone();
     let status = app.model.status.clone();
@@ -534,7 +538,7 @@ fn every_view_draws_before_any_data() {
 }
 
 /// [`window_with_data`] with two solutions of rtklib2, 2e-5 deg apart in latitude.
-fn window_with_two_tracks() -> App {
+pub(super) fn window_with_two_tracks() -> App {
     let mut app = window_with_data();
     app.spp_switch.set(true, false);
     app.model.start_spp(SppRun::test(1));
@@ -604,7 +608,7 @@ fn the_left_panel_keeps_its_width_with_tracks() {
 }
 
 /// The centre of the first drawn text that equals `text` in one frame of `app`.
-fn place_of(app: &mut App, text: &str) -> egui::Pos2 {
+pub(super) fn place_of(app: &mut App, text: &str) -> egui::Pos2 {
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
@@ -1377,7 +1381,7 @@ fn a_wide_window_shows_each_value_of_the_difference_view_on_one_line() {
 // ---- the view Map --------------------------------------------------------------------
 
 /// A window on the view Map with the camera over `lat`, `lon` (deg), `width_m` wide.
-fn map_window(lat: f64, lon: f64, width_m: f64) -> App {
+pub(super) fn map_window(lat: f64, lon: f64, width_m: f64) -> App {
     let mut app = App::offline();
     app.view = View::Map;
     app.spp_switch.set(true, false);
@@ -1519,7 +1523,7 @@ fn a_city_name_is_drawn_whole_or_not_at_all() {
 }
 
 /// One frame of `app` with `events`.
-fn map_frame(app: &mut App, events: Vec<egui::Event>) {
+pub(super) fn map_frame(app: &mut App, events: Vec<egui::Event>) {
     let ctx = app.ctx.clone();
     frame(&ctx, events, |ui| app.draw(ui));
 }
@@ -1819,7 +1823,7 @@ fn the_newest_point_turns_grey_when_no_new_point_comes() {
 }
 
 /// The middle of the widget that a screen reader calls `label`.
-fn spoken(app: &mut App, label: &str) -> egui::Pos2 {
+pub(super) fn spoken(app: &mut App, label: &str) -> egui::Pos2 {
     app.ctx.enable_accesskit();
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
@@ -1842,7 +1846,7 @@ fn spoken(app: &mut App, label: &str) -> egui::Pos2 {
     )
 }
 
-fn click(app: &mut App, at: egui::Pos2) {
+pub(super) fn click(app: &mut App, at: egui::Pos2) {
     let button = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
