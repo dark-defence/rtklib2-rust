@@ -2,6 +2,7 @@
 //! moments that both have. The difference is taken in a thread; its result keeps the
 //! names of its two files, so that its texts stay right until the next result is there.
 
+use crate::panels::keep_together;
 use std::sync::Arc;
 
 use eframe::egui;
@@ -204,33 +205,39 @@ impl DifferenceTab {
                 return;
             };
             for (side, label) in ["First", "Second"].into_iter().enumerate() {
-                ui.label(label);
                 let chosen = files.iter().find(|f| f.file.number() == selected[side]);
-                egui::ComboBox::from_id_salt(("plots_difference", side))
-                    .selected_text(chosen.map_or("", |f| f.file.name()))
-                    .show_ui(ui, |ui| {
-                        for plotted in files {
-                            let number = plotted.file.number();
-                            let picked = number == selected[side];
-                            if ui.selectable_label(picked, plotted.file.name()).clicked() {
-                                self.picked = selected.map(Some);
-                                self.picked[side] = Some(number);
+                keep_together(ui, label, |ui| {
+                    let word = ui.label(label);
+                    let list = egui::ComboBox::from_id_salt(("plots_difference", side))
+                        .selected_text(chosen.map_or("", |f| f.file.name()))
+                        .show_ui(ui, |ui| {
+                            for plotted in files {
+                                let number = plotted.file.number();
+                                let picked = number == selected[side];
+                                if ui.selectable_label(picked, plotted.file.name()).clicked() {
+                                    self.picked = selected.map(Some);
+                                    self.picked[side] = Some(number);
+                                }
                             }
-                        }
-                    });
+                        });
+                    [word, list.response]
+                });
             }
             if ui.button("Swap").clicked() {
                 self.picked = [Some(selected[1]), Some(selected[0])];
             }
-            ui.label("Relative to");
             let chosen = RELATIVE_TO[usize::from(self.about_mean)].1;
-            egui::ComboBox::from_id_salt("plots_difference_relative")
-                .selected_text(chosen)
-                .show_ui(ui, |ui| {
-                    for (choice, text) in RELATIVE_TO {
-                        ui.selectable_value(&mut self.about_mean, choice, text);
-                    }
-                });
+            keep_together(ui, "relative", |ui| {
+                let word = ui.label("Relative to");
+                let list = egui::ComboBox::from_id_salt("plots_difference_relative")
+                    .selected_text(chosen)
+                    .show_ui(ui, |ui| {
+                        for (choice, text) in RELATIVE_TO {
+                            ui.selectable_value(&mut self.about_mean, choice, text);
+                        }
+                    });
+                [word, list.response]
+            });
             if self.job.is_some() {
                 ui.weak("computing");
             }
