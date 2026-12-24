@@ -525,15 +525,15 @@ fn squares(mesh: &Mesh) -> Vec<(Pos2, Color32)> {
         .collect()
 }
 
-/// 86,400 places along 900 points of the equator, green but for one in the middle of
-/// the file.
+// 86,400 places along 900 points of the equator, green but for one near the middle of
+// the file, which shares its cell with green places before it in the file.
 #[test]
 fn one_dot_of_another_colour_is_not_lost() {
     let style =
         |colour: &str| format!("<Style><IconStyle><color>{colour}</color></IconStyle></Style>");
     let body: String = (0..86_400)
         .map(|i| {
-            let colour = if i == 43_200 { "ff0080ff" } else { "ff008800" };
+            let colour = if i == 43_296 { "ff0080ff" } else { "ff008800" };
             let lon = (f64::from(i) / 86_400.0 - 0.5) * 9.0 * EAST_2_KM;
             placemark(&format!("{}{}", style(colour), point([lon, 0.0])))
         })
