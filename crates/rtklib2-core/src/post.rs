@@ -3,9 +3,10 @@
 //! Post-processing: solve all epochs of a rover, and of a base, that are in memory.
 //!
 //! [`process`] runs the single point engine ([`Spp`]) or the RTK engine ([`Rtk`]) over the
-//! rover epochs. An RTK run goes from the first to the last one or back from the last to the
-//! first one; a single point run is always forward. It pairs each rover epoch with a base
-//! epoch and calls an observer for each epoch. The module reads and writes no file.
+//! rover epochs. An RTK run goes from the first to the last one or back from the last to
+//! the first one; a single point run is always forward. [`process`] pairs each rover epoch
+//! of an RTK run with a base epoch, and calls an observer for each epoch of any run. The
+//! module reads and writes no file.
 //!
 //! # Input
 //!
@@ -30,8 +31,8 @@
 //!
 //! # Memory
 //!
-//! [`process`] does not copy the input lists. The result holds one [`Solution`] for each
-//! solved epoch, about 300 bytes each: about 26 MB for a day at 1 Hz, 0.9 MB at 30 s.
+//! [`process`] does not copy the input lists. It reserves room for one [`Solution`] for
+//! each rover epoch, about 300 bytes each: about 26 MB for a day at 1 Hz, 0.9 MB at 30 s.
 //!
 //! # Stop
 //!
@@ -289,7 +290,7 @@ pub fn process(
         Direction::Forward => PostPass::Forward,
         Direction::Backward => PostPass::Backward,
     };
-    let mut solutions = Vec::new();
+    let mut solutions = Vec::with_capacity(input.rover.len());
     for step in 0..input.rover.len() {
         let index = match pass {
             PostPass::Forward => step,
