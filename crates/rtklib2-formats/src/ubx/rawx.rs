@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.
 
 //! UBX-RXM-RAWX (3.17.6 of UBX-22008968 R01): the raw measurements of the receiver.
 //!

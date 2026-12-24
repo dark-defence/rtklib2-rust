@@ -84,13 +84,17 @@
 //!   estimated, with gradients), the slip checks, a known baseline length and the
 //!   time interpolation of the base.
 //! - Run the single point or the relative engine over all epochs of a rover and a base
-//!   that are in memory ([`post::process`]): a relative run forward or backward, a single
-//!   point run always forward.
+//!   that are in memory ([`post::process`]): a relative run forward, backward or
+//!   combined, a single point run always forward.
 //! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
-//!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).
+//!   JST times, with the velocity columns and a limit of the standard deviation
+//!   ([`pos::PosWriter`], [`pos::PosOptions`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
-//! - Write the solution status file (`.stat`) of an RTK run ([`status::StatusWriter`]).
+//! - Write the solution status file (`.stat`) of an RTK or single point run
+//!   ([`status::StatusWriter`]).
+//! - Find the position of a station by its name in a station position file or a SINEX
+//!   file ([`station::find_station`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],
@@ -128,8 +132,8 @@
 //! this one function changed, and for the run with GLONASS auto calibration also with
 //! one line, the channel step (KD-RK20). NavIC follows the rules of the C program,
 //! but no stored data set checks it. The module [`rtk`] names the known differences
-//! of the RTK engine from C. The RTK engine has no combined run, no moving base and
-//! applies no antenna corrections. For GLONASS receivers of different types it
+//! of the RTK engine from C. The RTK engine has no moving base and applies no
+//! antenna corrections. For GLONASS receivers of different types it
 //! estimates one bias between the channels of each frequency (auto calibration), or
 //! learns a channel bias of each GLONASS and SBAS satellite at a hold of fixed
 //! integers (GLONASS mode fix-and-hold). Fifteen stored runs with the integer search
@@ -269,8 +273,8 @@ pub use rtklib2_core::{
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    antex, convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, status,
-    timetag, ubx,
+    antex, convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, station,
+    status, timetag, ubx,
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;

@@ -1,6 +1,6 @@
 [package]
 name = "rtklib2-cli"
-description = "The program rtklib2 of a Rust rewrite of RTKLIB: the command str2str relays a stream to up to four streams; the command convbin converts a receiver raw data log to RINEX."
+description = "The program rtklib2 of a Rust rewrite of RTKLIB: the command str2str relays a stream to up to four streams; the command convbin converts a receiver raw data log to RINEX; the command rnx2rtkp computes receiver positions from RINEX files."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

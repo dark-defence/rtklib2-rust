@@ -123,9 +123,10 @@ fn values_of_the_engines_are_listed() {
     }
     check_values(
         "ant2-postype",
-        &["single", "posfile", "rinexhead", "rtcm"],
-        relative("ant2-postype"),
+        &["single", "posfile", "rinexhead"],
+        ["ant2-postype", "", "", ""],
     );
+    check_values("ant2-postype", &["rtcm"], relative("ant2-postype"));
     check_values("ant2-postype", &["xyz"], ["", "", "", ""]);
     for key in ["misc-rnxopt1", "misc-rnxopt2", "file-dcbfile"] {
         check_values(key, &["x"], both(key));
@@ -225,8 +226,6 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
     for (key, value) in [
         ("out-solformat", "nmea"),
         ("out-outopt", "on"),
-        ("out-outvel", "on"),
-        ("out-maxsolstd", "1"),
         ("out-height", "geodetic"),
     ] {
         check(&[(&[(key, value)], ["", "", "", key])]);
@@ -234,7 +233,6 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
         check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
         assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), [key]);
     }
-    check_values("out-maxsolstd", &["-1"], ["", "", "", ""]);
     // No list names the status file: a program reads the key itself.
     check_values("out-outstat", &["state", "residual"], ["", "", "", ""]);
 }
@@ -252,6 +250,9 @@ fn values_of_the_writer_are_not_listed() {
         ("out-timendec", "-1"),
         ("out-degform", "dms"),
         ("out-fieldsep", ";"),
+        ("out-outvel", "on"),
+        ("out-maxsolstd", "-1"),
+        ("out-maxsolstd", "1"),
     ] {
         check_values(key, &[value], ["", "", "", ""]);
         assert_eq!(set_of(&[(key, value)]).pos_options().1, [], "{key}={value}");
@@ -297,6 +298,15 @@ fn each_writer_field_takes_the_value_of_its_key() {
     ] {
         assert_eq!(options(&[("out-timesys", word)]).time_system, system);
     }
+    for (form, velocity) in [("llh", true), ("xyz", true), ("enu", true)] {
+        let read = options(&[("out-outvel", "on"), ("out-solformat", form)]);
+        assert_eq!(read.velocity, velocity, "{form}");
+    }
+    assert!(!options(&[("out-outvel", "off")]).velocity);
+    for (value, limit) in [("-1", None), ("0", None), ("0.34", Some(0.34))] {
+        let read = options(&[("out-maxsolstd", value)]);
+        assert_eq!(read.max_deviation, limit, "{value}");
+    }
     let week = options(&[("out-timeform", "tow")]);
     assert_eq!(week.time_form, PosTimeForm::Week);
     for (value, decimals) in [("-1", 0), ("0", 0), ("12", 12), ("25", 25)] {
@@ -324,7 +334,7 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 27);
+    assert_eq!(values, 26);
 }
 
 /// The defaults of the file ask for `fix-and-hold` for both keys, and the engine has

@@ -106,6 +106,27 @@ const BASELINE_DEVIATIONS: [&str; 6] = [
     "sde(m)", "sdn(m)", "sdu(m)", "sden(m)", "sdnu(m)", "sdue(m)",
 ];
 
+/// The names of the nine velocity columns in north, east, up, in XYZ and of the
+/// baseline form (east, north, up). RTKLIB-EX value.
+const ENU_VELOCITY_NAMES: [&str; 9] = [
+    "vn(m/s)", "ve(m/s)", "vu(m/s)", "sdvn", "sdve", "sdvu", "sdvne", "sdveu", "sdvun",
+];
+const ECEF_VELOCITY_NAMES: [&str; 9] = [
+    "vx(m/s)", "vy(m/s)", "vz(m/s)", "sdvx", "sdvy", "sdvz", "sdvxy", "sdvyz", "sdvzx",
+];
+
+const BASELINE_VELOCITY_NAMES: [&str; 9] = [
+    "ve(m/s)", "vn(m/s)", "vu(m/s)", "sdve", "sdvn", "sdvu", "sdven", "sdvnu", "sdvue",
+];
+
+/// Width of each of the nine velocity columns and of their names.
+/// RTKLIB-EX value.
+const VELOCITY_WIDTHS: [usize; 9] = [10, 10, 10, 9, 8, 8, 8, 8, 8];
+
+/// Decimals of the velocity and of its deviations.
+/// RTKLIB-EX value.
+const VELOCITY_DECIMALS: usize = 5;
+
 /// The word of the legend line that names the position form.
 /// RTKLIB-EX value.
 pub(super) fn legend_word(form: PosForm) -> &'static str {
@@ -124,11 +145,18 @@ pub(super) fn names(options: &PosOptions) -> Vec<String> {
         (PosForm::Ecef, _) => (ECEF_NAMES, ECEF_DEVIATIONS),
         (PosForm::Baseline, _) => (BASELINE_NAMES, BASELINE_DEVIATIONS),
     };
+    let velocity = match options.form {
+        PosForm::Geodetic => ENU_VELOCITY_NAMES,
+        PosForm::Ecef => ECEF_VELOCITY_NAMES,
+        PosForm::Baseline => BASELINE_VELOCITY_NAMES,
+    };
+    let velocity = velocity.into_iter().zip(VELOCITY_WIDTHS);
     position
         .into_iter()
         .chain([("Q", COUNT_WIDTH), ("ns", COUNT_WIDTH)])
         .chain(deviations.map(|name| (name, DEVIATION_WIDTH)))
         .chain([("age(s)", AGE_WIDTH), ("ratio", RATIO_WIDTH)])
+        .chain(velocity.filter(|_| options.velocity))
         .map(|(name, width)| format!("{name:>width$}"))
         .collect()
 }
@@ -239,6 +267,39 @@ fn position_and_deviations(solution: &Solution, options: &PosOptions) -> (Vec<St
     }
 }
 
+/// The velocity and its six deviations in the axes of the position columns: XYZ, or
+/// east, north, up of the base station for the baseline form, or else north, east, up at
+/// the solution position. All zero for a solution without a velocity.
+fn velocity_values(solution: &Solution, options: &PosOptions) -> [f64; 9] {
+    let six = |a: [f64; 3], [d, e, f]: [f64; 3], [g, h, i]: [f64; 3]| {
+        [a[0], a[1], a[2], d, e, f, g, h, i]
+    };
+    let values = match (options.form, options.base) {
+        (PosForm::Ecef, _) => solution.velocity.map(|velocity| {
+            let (axes, cross) = covariance_roots(&velocity.covariance);
+            six(velocity.ecef, axes, cross)
+        }),
+        (PosForm::Baseline, Some(base)) => solution.velocity.map(|velocity| {
+            let place = ecef_to_geodetic(&base);
+            let enu = ecef_to_enu(&place, &EcefVector::from_raw(velocity.ecef));
+            let covariance = covariance_to_enu(&place, &velocity.covariance);
+            let (axes, cross) = covariance_roots(&covariance);
+            six(enu.into_array(), axes, cross)
+        }),
+        // A writer of a baseline has a base station.
+        (PosForm::Geodetic | PosForm::Baseline, _) => {
+            let parts = solution
+                .velocity_enu()
+                .zip(solution.velocity_enu_deviations());
+            parts.map(|([east, north, up], d)| {
+                let cross = [d.north_east, d.east_up, d.up_north];
+                six([north, east, up], [d.north, d.east, d.up], cross)
+            })
+        }
+    };
+    values.unwrap_or([0.0; 9])
+}
+
 /// The fields after the time of one solution line.
 pub(super) fn values(solution: &Solution, options: &PosOptions) -> Vec<String> {
     let (mut fields, deviations) = position_and_deviations(solution, options);
@@ -251,6 +312,11 @@ pub(super) fn values(solution: &Solution, options: &PosOptions) -> Vec<String> {
         RATIO_WIDTH,
         RATIO_DECIMALS,
     ));
+    if options.velocity {
+        let velocity = velocity_values(solution, options);
+        let columns = velocity.into_iter().zip(VELOCITY_WIDTHS);
+        fields.extend(columns.map(|(value, width)| number(value, width, VELOCITY_DECIMALS)));
+    }
     fields
 }
 

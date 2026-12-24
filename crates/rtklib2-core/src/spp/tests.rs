@@ -391,6 +391,22 @@ fn epoch_without_records_of_the_systems_has_no_observations() {
     );
 }
 
+/// The entry with satellites gives the error of `solve` and no list.
+#[test]
+fn solve_with_satellites_gives_the_error_of_solve() {
+    let nav = Navigation::new(Vec::new(), None);
+    let epoch = galileo_only_epoch();
+    let empty = ObsEpoch {
+        satellites: Vec::new(),
+        ..epoch.clone()
+    };
+    for epoch in [epoch, empty] {
+        let expected = Spp::new(SppOptions::default()).solve(&epoch, &nav);
+        let detail = Spp::new(SppOptions::default()).solve_with_satellites(&epoch, &nav);
+        assert_eq!(detail.map(|(solution, _)| solution), expected);
+    }
+}
+
 /// The default systems of `rnx2rtkp` are GPS, GLONASS, Galileo and BeiDou: QZSS, NavIC and
 /// SBAS are not in it.
 #[test]

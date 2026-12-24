@@ -177,6 +177,17 @@ fn solution_type(set: &OptionSet, run: Run) -> bool {
     }
 }
 
+/// The source of the base position. A run over whole files finds it in the data for
+/// each word but `rtcm`; the engine alone needs a position, so `llh` or `xyz`.
+fn base_position_type(set: &OptionSet, run: Run) -> bool {
+    let word = set.word("ant2-postype");
+    match run {
+        Run::Single => false,
+        Run::Rtk => !["llh", "xyz"].contains(&word),
+        Run::Post => word == "rtcm",
+    }
+}
+
 /// One solution for a static run.
 fn single_static(set: &OptionSet, run: Run) -> bool {
     let fixed = ["static", "static-start"].contains(&set.word("pos1-posmode"));
@@ -246,14 +257,14 @@ const STATES: [(&str, State); 128] = [
     ("out-solformat", Output(|s| s.word("out-solformat") == "nmea")),
     ("out-outhead", Field),
     ("out-outopt", Output(|s| s.word("out-outopt") != "off")),
-    ("out-outvel", Output(|s| s.word("out-outvel") != "off")),
+    ("out-outvel", Field),
     ("out-timesys", Field),
     ("out-timeform", Field),
     ("out-timendec", Field),
     ("out-degform", Field),
     ("out-fieldsep", Field),
     ("out-outsingle", Field),
-    ("out-maxsolstd", Output(|s| s.real("out-maxsolstd") > 0.0)),
+    ("out-maxsolstd", Field),
     ("out-height", Output(|s| s.word("out-height") == "geodetic")),
     ("out-geoid", NoEffect(BEHIND)),
     ("out-solstatic", Judged(single_static)),
@@ -289,7 +300,7 @@ const STATES: [(&str, State); 128] = [
     ("ant1-antdele", NoField(|s, r| relative_offset(s, r, "ant1-antdele"))),
     ("ant1-antdeln", NoField(|s, r| relative_offset(s, r, "ant1-antdeln"))),
     ("ant1-antdelu", NoField(|s, r| relative_offset(s, r, "ant1-antdelu"))),
-    ("ant2-postype", Judged(|s, r| r != Run::Single && !["llh", "xyz"].contains(&s.word("ant2-postype")))),
+    ("ant2-postype", Judged(base_position_type)),
     ("ant2-pos1", Judged(|s, r| bad_angle(s, r, "ant2-postype", "ant2-pos1", true))),
     ("ant2-pos2", Judged(|s, r| bad_angle(s, r, "ant2-postype", "ant2-pos2", false))),
     ("ant2-pos3", Field),
@@ -306,7 +317,7 @@ const STATES: [(&str, State); 128] = [
     ("misc-pppopt", NoEffect(PPP)),
     ("file-satantfile", NoEffect(BEHIND)),
     ("file-rcvantfile", NoEffect(ANTENNA)),
-    ("file-staposfile", NoEffect(BEHIND)),
+    ("file-staposfile", Field),
     ("file-geoidfile", NoEffect(BEHIND)),
     ("file-ionofile", NoEffect(BEHIND)),
     ("file-dcbfile", NoField(|s, _| !s.text("file-dcbfile").is_empty())),
@@ -413,8 +424,9 @@ impl OptionSet {
     ///
     /// An angle of the file is in degrees, the options hold radians. A key in the list
     /// leaves its field, if it has one, at the default of the engine. The engine runs
-    /// forward, so each other `pos1-soltype` is in the list; see
-    /// [`OptionSet::post_options`] for a run over whole files. A value that the engine
+    /// forward, so each other `pos1-soltype` is in the list, and it takes no position of
+    /// the base from data, so each `ant2-postype` but `llh` and `xyz` is in the list too;
+    /// see [`OptionSet::post_options`] for a run over whole files. A value that the engine
     /// refuses, as `pos2-niter` 0, is passed on: [`Rtk::new`] gives the error.
     /// `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution.
     ///
@@ -557,7 +569,8 @@ impl OptionSet {
     ///
     /// `None` when the three numbers are 0, when the form is another one (the position
     /// then comes from data that this set does not hold), and for a latitude or a
-    /// longitude out of range.
+    /// longitude out of range. For `single`, `posfile` and `rinexhead` a run over files
+    /// (`post_files` of the crate `rtklib2-stream`) finds the position.
     pub fn base_position(&self) -> Option<EcefPosition> {
         self.position(&BASE)
     }
@@ -585,8 +598,11 @@ impl OptionSet {
     /// With `pos1-posmode` `single` the options are those of
     /// [`OptionSet::spp_options`] and the run is forward; `pos1-soltype` and
     /// `out-solstatic` then change nothing. In each other case the options are those of
-    /// [`OptionSet::rtk_options`]. A value of `pos1-soltype` that the library cannot do
-    /// is in the list, and the direction is forward.
+    /// [`OptionSet::rtk_options`]. A combined `pos1-soltype` is in the list, and the
+    /// direction is forward; for a combined run set [`PostOptions::direction`]. With the
+    /// `ant2-postype` `single`, `posfile` or `rinexhead`, [`OptionSet::base_position`]
+    /// gives `None`: the run over files (`post_files` of the crate `rtklib2-stream`) finds
+    /// the position.
     pub fn post_options(&self) -> (PostOptions, Vec<UnsupportedOption>) {
         if self.word("pos1-posmode") == "single" {
             let (options, unsupported) = self.spp_options();

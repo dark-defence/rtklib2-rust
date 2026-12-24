@@ -3,8 +3,9 @@
 This guide describes the source on this branch. The guide of each release stays on the
 branch `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
-[limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
+[str2str](str2str.md), [limits and differences](differences.md),
+[fixed C defects](fixed-c-defects.md).
 
 `rtklib2-gui` is a desktop program for u-blox receivers and for solution files. It is a
 program, not part of the library, and it is not published on crates.io. It runs on Linux,

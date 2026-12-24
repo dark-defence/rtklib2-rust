@@ -24,10 +24,10 @@ mod float_doppler;
 
 use common::Largest;
 use common::{
-    PosLine, RaimEpochBlock, VELOCITY_BOUND, VELOCITY_DEVIATION_BOUND, VelocityLargest,
-    VelocityLine, assert_pos_line, compare_velocity_line, parse_pos_lines, print_largest,
-    read_raim_trace_extract, read_reference_text, read_velocity_lines, rounding_steps,
-    rtk_single_positions, testdata,
+    PosLine, RaimEpochBlock, STORED_OUTPUT_HOST, VELOCITY_BOUND, VELOCITY_DEVIATION_BOUND,
+    VelocityLargest, VelocityLine, assert_pos_line, compare_velocity_line, header_of,
+    parse_pos_lines, print_largest, read_raim_trace_extract, read_reference_text,
+    read_velocity_lines, rounding_steps, rtk_single_positions, testdata,
 };
 use float_doppler::cast_dopplers;
 use rtklib2_core::Error;
@@ -37,6 +37,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_formats::options::read_options_file;
+use rtklib2_formats::pos::{PosAngleForm, PosForm, PosOptions, PosWriter};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::sync::OnceLock;
 
@@ -317,6 +318,67 @@ fn doppler_runs_change_every_line() {
         let differing = default.iter().zip(&changed).filter(|(a, b)| a != b).count();
         assert_eq!(differing, CLEAN_EPOCHS, "{pos}");
     }
+}
+
+/// Number of epochs of the runs of the velocity in XYZ and in degrees, minutes and
+/// seconds: up to 00:04:30 (`commands.txt`, section 39).
+const FORM_EPOCHS: usize = 10;
+
+/// The solutions of the first epochs written with the velocity in XYZ and in degrees,
+/// minutes and seconds, against `pos_form_vel_xyz.pos` and `pos_form_vel_dms.pos`: the
+/// whole text in a release build on macOS ARM64. Elsewhere the header lines are equal and
+/// each field with decimals is at most one print step away.
+#[test]
+fn the_written_velocity_columns_are_those_of_c() {
+    let results = run(false, &clean_epochs()[..FORM_EPOCHS]);
+    let solutions: Vec<Solution> = results.into_iter().map(|result| result.unwrap()).collect();
+    let mut xyz = PosOptions::default();
+    (xyz.form, xyz.velocity) = (PosForm::Ecef, true);
+    let mut dms = PosOptions::default();
+    (dms.angle_form, dms.velocity) = (PosAngleForm::DegreesMinutesSeconds, true);
+    for (name, options) in [("pos_form_vel_xyz.pos", xyz), ("pos_form_vel_dms.pos", dms)] {
+        let path = testdata("reference").join(name);
+        let text = std::fs::read_to_string(path).unwrap();
+        let header = header_of(&text);
+        let mut writer = PosWriter::with_options(Vec::new(), header.as_ref(), &options).unwrap();
+        for solution in &solutions {
+            writer.write(solution).unwrap();
+        }
+        let ours = String::from_utf8(writer.into_inner()).unwrap();
+        assert_eq!(ours.lines().count(), text.lines().count(), "{name}");
+        let lines = || ours.lines().zip(text.lines());
+        let equal = lines().filter(|(a, b)| a == b).count();
+        println!("{name}: equal lines: {equal} of {}", text.lines().count());
+        if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+            assert_eq!(ours, text, "{name}");
+        }
+        for (ours, theirs) in lines() {
+            assert!(
+                ours == theirs || !theirs.starts_with('%') && within_one_step(ours, theirs),
+                "{name}:\nours   {ours:?}\ntheirs {theirs:?}"
+            );
+        }
+    }
+}
+
+/// Whether two solution lines have the same fields, where a field with decimals may be
+/// one print step of the second line away.
+fn within_one_step(ours: &str, theirs: &str) -> bool {
+    let fields =
+        |line: &str| -> Vec<String> { line.split_whitespace().map(str::to_string).collect() };
+    let (ours, theirs) = (fields(ours), fields(theirs));
+    ours.len() == theirs.len()
+        && ours.iter().zip(&theirs).all(|(ours, theirs)| {
+            let Some((_, decimals)) = theirs.split_once('.') else {
+                return ours == theirs;
+            };
+            // Half a step more covers the rounding of the parse.
+            let bound = 1.5 * 10_f64.powi(-(decimals.len() as i32));
+            match (ours.parse::<f64>(), theirs.parse::<f64>()) {
+                (Ok(a), Ok(b)) => (a - b).abs() < bound,
+                _ => ours == theirs,
+            }
+        })
 }
 
 /// The error that the Doppler of the other code gets (Hz): 1000 Hz is about 190 m/s at the GPS

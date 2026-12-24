@@ -1,9 +1,10 @@
-//! The status file of RTK runs against the C program.
+//! The status file of RTK runs and of a single point run against the C program.
 //!
 //! Source of the expected values: the stored status files of the C program
 //! (`testdata/reference/rtk_*.pos.stat`) with the lines of the C program with one changed
 //! function (`testdata/reference/stable_status/`), described in
-//! `testdata/reference/commands.txt`, sections 14, 45 and 46.
+//! `testdata/reference/commands.txt`, sections 14, 45 and 46. The single point run is
+//! `post_stat_single.pos.stat` with the options of `post_stat_single.conf` (section 42).
 
 mod common;
 
@@ -15,14 +16,21 @@ mod status_text;
 
 use std::collections::BTreeSet;
 
-use common::{read_original_run_file, read_reference_text, testdata};
+use common::{read_original_run_file, read_reference_text, str1_epochs, str1_nav, testdata};
 use float_doppler::cast_dopplers;
 use rtk_harness::{pair_options, read_rtk_run};
+use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::Rtk;
+use rtklib2_core::sat::Satellite;
+use rtklib2_core::spp::{Spp, SppIonosphere, SppOptions, SppSatellite};
+use rtklib2_formats::options::read_options_file;
+use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 use status_text::{
     STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_status_text, check_writers,
-    expected_status, information_of, lines_file_name, writers,
+    expected_status, information_of, lines_file_name, without_satellite_lines, writers,
 };
 
 /// The fields that name a status line: the kind, the week and the time of week, and for a
@@ -222,4 +230,201 @@ fn the_doppler_of_the_reader_changes_only_the_velocity() {
         }
         assert!(velocity_differs > 0, "{name}: the velocity is the same");
     }
+}
+
+/// The run of single point positioning with a stored status file.
+const SINGLE_RUN: &str = "post_stat_single";
+
+/// The interval (s) of the epochs of [`SINGLE_RUN`]: its option `-ti`.
+const SINGLE_INTERVAL: f64 = 600.0;
+
+/// The options of [`SINGLE_RUN`], from its option file.
+fn single_options() -> SppOptions {
+    let path = testdata("reference").join(format!("{SINGLE_RUN}.conf"));
+    let (set, notes) = read_options_file(path).expect("option file");
+    assert!(notes.is_empty(), "{notes:?}");
+    let (options, unsupported) = set.spp_options();
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    options
+}
+
+/// The epochs of [`SINGLE_RUN`].
+fn single_epochs() -> Vec<ObsEpoch> {
+    let mut epochs = str1_epochs();
+    epochs.retain(|epoch| epoch.time.to_gps_week().1 % SINGLE_INTERVAL == 0.0);
+    epochs
+}
+
+/// The status text of the single point solution of `epochs`, at both levels.
+fn single_status(epochs: &[ObsEpoch]) -> [String; 2] {
+    let nav = str1_nav();
+    let mut spp = Spp::new(single_options());
+    let mut writers = writers();
+    for epoch in epochs {
+        let (solution, satellites) = spp.solve_with_satellites(epoch, &nav).expect("a solution");
+        for writer in &mut writers {
+            writer
+                .write_single(&solution, &satellites)
+                .expect("written");
+        }
+    }
+    writers.map(|writer| String::from_utf8(writer.into_inner()).expect("text"))
+}
+
+/// The status file of a single point run is that of C with the Doppler as C holds it, and
+/// with the Doppler of the reader the velocity is at most one unit apart (known difference
+/// K8, point 7, of `rtklib2_formats::rinex::obs`).
+#[test]
+fn the_status_text_of_a_single_point_run_is_that_of_c() {
+    let expected = read_reference_text(&format!("{SINGLE_RUN}.pos.stat"));
+    assert_eq!(expected.lines().count(), 230);
+    let mut epochs = single_epochs();
+    assert_eq!(epochs.len(), 6);
+    let [real, _] = single_status(&epochs);
+    let (_, differ) = check_status_text(SINGLE_RUN, &real, &expected, &[], &VELOCITY_FIELDS);
+    println!("{SINGLE_RUN}: velocity lines that differ with the Doppler of the reader: {differ}");
+
+    assert!(
+        cast_dopplers(&mut epochs) > 0,
+        "the cast changes no Doppler"
+    );
+    let [residual, state] = single_status(&epochs);
+    check_status_text(SINGLE_RUN, &residual, &expected, &[], &[]);
+    let expected = without_satellite_lines(&expected);
+    check_status_text(SINGLE_RUN, &state, &expected, &[], &[]);
+}
+
+/// One change of the single point options, or none.
+type OptionChange = (&'static str, fn(&mut SppOptions));
+
+/// The option sets of the comparison of the two solve entries.
+const OPTION_CHANGES: [OptionChange; 4] = [
+    ("default", |_| {}),
+    ("QZSS ionosphere", |options| {
+        options.ionosphere = SppIonosphere::BroadcastQzss;
+    }),
+    ("Doppler error", |options| options.doppler_error = 0.5),
+    ("RAIM", |options| options.raim = true),
+];
+
+/// The results of both entries over `epochs` are equal, and the entries of the list fit the
+/// solution and the epoch. Returns the text of the results and the number of epochs with a
+/// record that RAIM left out. The text of a number holds every bit of it.
+fn compare_entries(
+    name: &str,
+    options: &SppOptions,
+    epochs: &[ObsEpoch],
+    nav: &Navigation,
+) -> (String, usize) {
+    let mut plain = Spp::new(options.clone());
+    let mut with_list = Spp::new(options.clone());
+    let (mut text, mut excluded) = (String::new(), 0);
+    for (index, epoch) in epochs.iter().enumerate() {
+        let expected = plain.solve(epoch, nav);
+        let detail = with_list.solve_with_satellites(epoch, nav);
+        let result = detail
+            .as_ref()
+            .map(|(solution, _)| solution)
+            .map_err(Clone::clone);
+        let expected_text = format!("{:?}", expected.as_ref().map_err(Clone::clone));
+        assert_eq!(
+            format!("{result:?}"),
+            expected_text,
+            "{name}: epoch {index}"
+        );
+        text.push_str(&expected_text);
+        let Ok((solution, satellites)) = detail else {
+            continue;
+        };
+        let records: Vec<Satellite> = epoch
+            .satellites
+            .iter()
+            .map(|record| record.satellite)
+            .filter(|satellite| options.systems.contains(&satellite.system()))
+            .collect();
+        let listed: Vec<Satellite> = satellites.iter().map(|entry| entry.satellite).collect();
+        assert_eq!(listed, records, "{name}: epoch {index}: order");
+        let used = satellites.iter().filter(|entry| entry.used).count();
+        assert_eq!(used, solution.satellites, "{name}: epoch {index}: used");
+        for entry in &satellites {
+            assert_eq!(
+                entry.residual.is_some(),
+                entry.used,
+                "{name}: {index}: {entry:?}"
+            );
+        }
+        if let Some(dropped) = solution.raim_excluded {
+            let is_left = |entry: &SppSatellite| entry.satellite == dropped && !entry.used;
+            assert!(satellites.iter().any(is_left), "{name}: epoch {index}");
+            excluded += 1;
+        }
+    }
+    (text, excluded)
+}
+
+/// `solve_with_satellites` gives the result of `solve`, bit by bit, over the hour of STR1
+/// and over the fault file with RAIM. Each option that is switched on changes a result, so
+/// that the comparison covers it.
+#[test]
+fn solve_with_satellites_gives_the_result_of_solve() {
+    let clean = str1_epochs();
+    let fault = read_obs_file(testdata("rinex").join("str1_raim_fault.rnx"))
+        .expect("stored observation file")
+        .epochs;
+    let mut default_text = String::new();
+    for (name, change) in OPTION_CHANGES {
+        let mut options = single_options();
+        change(&mut options);
+        let epochs = if options.raim { &fault } else { &clean };
+        let (text, excluded) = compare_entries(name, &options, epochs, &str1_nav());
+        if name == "default" {
+            default_text = text;
+        } else {
+            assert_ne!(text, default_text, "{name}: the option changes nothing");
+        }
+        assert_eq!(excluded > 0, options.raim, "{name}: {excluded} epochs");
+    }
+}
+
+/// The two solve entries take the same ionosphere values when the values of GPS and those
+/// of QZSS differ: with no values of QZSS, and with both sets. The values of GPS are the
+/// default ones of RTKLIB-EX, those of QZSS come from a stored navigation header.
+#[test]
+fn solve_with_satellites_takes_the_ionosphere_of_the_option() {
+    let epochs = str1_epochs();
+    let mut broadcast = single_options();
+    broadcast.ionosphere = SppIonosphere::Broadcast;
+    let mut quasi_zenith = single_options();
+    quasi_zenith.ionosphere = SppIonosphere::BroadcastQzss;
+    for with_qzss in [false, true] {
+        let mut nav = str1_nav();
+        nav.merge(Navigation::new(Vec::new(), Some(Klobuchar::DEFAULT)));
+        if with_qzss {
+            let header = testdata("rinex").join("brdc3050_header.12q");
+            nav.merge(read_nav_file(header).expect("stored header"));
+        }
+        assert_eq!(nav.qzss_klobuchar().is_some(), with_qzss);
+        assert_ne!(nav.klobuchar(), nav.qzss_klobuchar());
+        let name = format!("QZSS values: {with_qzss}");
+        let (gps_text, _) = compare_entries(&name, &broadcast, &epochs, &nav);
+        let (text, _) = compare_entries(&name, &quasi_zenith, &epochs, &nav);
+        assert_ne!(text, gps_text, "{name}: the option changes nothing");
+    }
+}
+
+/// The satellite lines come in the order of `Satellite`, also for an epoch whose records
+/// come in another order.
+#[test]
+fn the_satellite_lines_of_single_point_are_sorted() {
+    let mut epochs = single_epochs();
+    epochs.truncate(1);
+    epochs[0].satellites.reverse();
+    let [residual, _] = single_status(&epochs);
+    let written: Vec<Satellite> = residual
+        .lines()
+        .filter(|line| line.starts_with("$SAT,"))
+        .map(|line| line.split(',').nth(3).expect("field").parse().expect("id"))
+        .collect();
+    assert!(written.len() > 1);
+    assert!(written.is_sorted(), "{written:?}");
 }
