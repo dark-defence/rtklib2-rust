@@ -1,14 +1,16 @@
 //! One plot over the shared time axis: its marks of time, the zoom by the wheel, the line
 //! of the cursor and what the user did with it.
 
+use std::cell::Cell;
 use std::ops::RangeInclusive;
+use std::rc::Rc;
 
 use eframe::egui;
 use egui_plot::{AxisHints, GridInput, GridMark, Plot, PlotBounds, PlotUi, VLine};
 
 use super::{
     Axis, GRID_SPACING_POINTS, LABEL_WIDTH_POINTS, SAME_RANGE, TITLE_HEIGHT, Y_AXIS_WIDTH,
-    step_for, time_label, time_marks, time_title, value_axis, zoom_with_wheel,
+    over_the_corner, step_for, time_label, time_marks, time_title, value_axis, zoom_with_wheel,
 };
 
 /// What a plot shows.
@@ -60,6 +62,9 @@ pub(super) fn show<'a>(
         ..
     } = *spec;
     let title = if lowest { TITLE_HEIGHT } else { 0.0 };
+    // The time of one spacing of the grid, known from the call of the spacer on.
+    let spacing = Rc::new(Cell::new(0.0));
+    let seen = Rc::clone(&spacing);
     let mut plot = Plot::new(spec.id)
         .height(spec.height + title)
         .allow_zoom([true, false])
@@ -71,11 +76,18 @@ pub(super) fn show<'a>(
         .show_y(false)
         .label_formatter(|_| None)
         .x_grid_spacer(move |input: GridInput| {
+            seen.set(input.base_step_size);
             let least = input.base_step_size * LABEL_WIDTH_POINTS / GRID_SPACING_POINTS;
             time_marks(input.bounds, step_for(least))
         })
-        .x_axis_formatter(move |mark: GridMark, _: &RangeInclusive<f64>| {
-            time_label(mark.value, mark.step_size, axis.days)
+        .x_axis_formatter(move |mark: GridMark, shown: &RangeInclusive<f64>| {
+            let label = time_label(mark.value, mark.step_size, axis.days);
+            let point = spacing.get() / GRID_SPACING_POINTS;
+            if over_the_corner(label.len(), (mark.value - shown.start()) / point) {
+                String::new()
+            } else {
+                label
+            }
         });
     let values = AxisHints::new_y()
         .label(spec.label)

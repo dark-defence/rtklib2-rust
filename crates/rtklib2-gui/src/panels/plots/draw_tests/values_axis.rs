@@ -4,29 +4,37 @@ use std::fmt::Write as _;
 
 use super::*;
 
-/// The values of the labels left of the plot with the area `area`.
-fn labels(frame: &Frame, area: egui::Rect) -> Vec<f64> {
+/// The labels left of the plot with the area `area`: the value and the box of each.
+fn labels(frame: &Frame, area: egui::Rect) -> Vec<(f64, egui::Rect)> {
     let mut all = Vec::new();
     for clipped in &frame.shapes {
         texts(&clipped.shape, &mut all);
     }
-    all.iter()
+    all.into_iter()
         .filter(|(_, rect)| {
             let y = rect.center().y;
             rect.center().x < area.left() && y >= area.top() && y <= area.bottom()
         })
-        .filter_map(|(text, _)| text.parse().ok())
+        .filter_map(|(text, rect)| Some((text.parse().ok()?, rect)))
         .collect()
 }
 
-/// Every plot has `least` different labels inside its range, and none is written over
-/// another one.
+/// Every plot has `least` different labels inside its range, each at the height of its
+/// value.
 fn assert_readable(view: &PlotsView, last: &Frame, least: usize) {
     for index in 0..AXES.len() {
-        let mut found = labels(last, view.frames[index].expect("a plot"));
+        let area = view.frames[index].expect("a plot");
+        let [low, high] = view.y_seen[index];
+        let labels = labels(last, area);
+        for &(value, rect) in &labels {
+            let share = ((value - low) / (high - low)) as f32;
+            let wanted = area.bottom() - share * area.height();
+            let apart = rect.center().y - wanted;
+            assert!(apart.abs() < 1.5, "plot {index}: {value} {apart}");
+        }
+        let mut found: Vec<f64> = labels.iter().map(|(value, _)| *value).collect();
         found.sort_by(f64::total_cmp);
         found.dedup();
-        let [low, high] = view.y_seen[index];
         assert!(found.iter().all(|v| (low..=high).contains(v)), "{found:?}");
         assert!(
             found.len() >= least,
@@ -80,5 +88,28 @@ fn small_and_large_values_fit_beside_the_plots() {
         let [east, north, up] = view.frames.map(|frame| frame.expect("a plot"));
         assert_eq!(east.left(), north.left(), "{half_range}");
         assert_eq!(east.left(), up.left(), "{half_range}");
+    }
+}
+
+// Equal positions from 00:00:00 on: the lowest value label and the first time label
+// meet in the corner under the plot.
+#[test]
+fn no_time_label_is_written_over_a_value_label() {
+    let files = file_of_latitudes(&[35.0; 5]);
+    let (view, last) = drawn(&plotted(&files), true, SCREEN);
+    assert_readable(&view, &last, 2);
+    let mut all = Vec::new();
+    for clipped in &last.shapes {
+        texts(&clipped.shape, &mut all);
+    }
+    let times: Vec<_> = all.iter().filter(|(text, _)| text.contains(':')).collect();
+    assert!(!times.is_empty(), "{}", last.text);
+    for index in 0..AXES.len() {
+        let area = view.frames[index].expect("a plot");
+        for (value, rect) in labels(&last, area) {
+            for (time, other) in &times {
+                assert!(!rect.intersects(*other), "plot {index}: {value} {time}");
+            }
+        }
     }
 }

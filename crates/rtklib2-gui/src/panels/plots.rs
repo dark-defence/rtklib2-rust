@@ -106,6 +106,11 @@ const SAME_RANGE: f64 = 1e-9;
 /// The room on screen that one label of the time axis has, in points.
 const LABEL_WIDTH_POINTS: f64 = 96.0;
 
+/// Half of the width of a character of a time label, and the room that egui_plot leaves
+/// between a label of the value axis and its plot, in points.
+const HALF_CHAR_POINTS: f64 = 3.3;
+const VALUE_LABEL_MARGIN_POINTS: f64 = 4.0;
+
 /// The room on screen that egui_plot asks of `GridInput::base_step_size`, in points.
 const GRID_SPACING_POINTS: f64 = 8.0;
 
@@ -257,6 +262,12 @@ fn time_marks(bounds: (f64, f64), step: f64) -> Vec<GridMark> {
             step_size: step,
         })
         .collect()
+}
+
+/// Whether a time label of `length` characters, centred `points` right of the left edge
+/// of its plot, would be written over the lowest label of the value axis.
+fn over_the_corner(length: usize, points: f64) -> bool {
+    points < length as f64 * HALF_CHAR_POINTS - VALUE_LABEL_MARGIN_POINTS
 }
 
 /// The label of `seconds` after midnight of the first day on an axis with marks `step`
