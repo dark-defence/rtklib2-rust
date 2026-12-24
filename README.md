@@ -97,7 +97,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward or backward over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (off by default; BeiDou left float unless switched on). |
+| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward or backward over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (off by default; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold. |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
@@ -265,8 +265,8 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 355, `Partly`
-225, `Planned` 90, `New` 812, `Out` 247.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 357, `Partly`
+224, `Planned` 90, `New` 811, `Out` 247.
 
 - Ported (91, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -346,13 +346,15 @@ and 1717 lines of 15 runs the text of the changed one. Two runs have separate ch
   and deviations. The position check allows 0.15 m per axis from C. The deviations
   are only printed as information.
 
-Fourteen stored runs with integer ambiguity search (continuous, instantaneous,
-fix-and-hold, also for GLONASS, static start, and one with dynamics and 30 s between the
-epochs) are compared too. In release builds on macOS ARM64 all their 1546 solution lines
-must equal the C text; 115 of them are text of the unchanged program. On every target the
-tests require the time, status and satellite count of C, ratio, position and deviations
-within stated bounds, and for each search of twelve runs the satellite pairs, integers and
-verdict of the C trace. These
+Fifteen stored runs with integer ambiguity search (continuous, instantaneous,
+fix-and-hold, also for GLONASS, GLONASS auto calibration, static start, and one with dynamics and 30 s between the
+epochs) are compared too. In release builds on macOS ARM64 the 1546 solution lines
+of fourteen of them must equal the C text; 115 of them are text of the unchanged program.
+The run with auto calibration takes the channel step of the own frequency (KD-RK20 in the
+[list of fixed defects](guide/fixed-c-defects.md)), so its positions are within 0.002 m of
+C. On every target the tests require the time, status and satellite count of C, ratio,
+position and deviations within stated bounds, and for each search of thirteen runs the
+satellite pairs, integers and verdict of the C trace. These
 checks compare with C only; no test measures the rate of wrong fixes. The run with
 dynamics is also checked against surveyed marks, as a guard against jumps, not as a
 claim of accuracy. See the
