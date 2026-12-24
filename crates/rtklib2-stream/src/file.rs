@@ -465,9 +465,9 @@ pub fn create_distinct_outputs(
     prepare_outputs(inputs, outputs, false)
 }
 
-/// As [`create_distinct_outputs`], for outputs that are made together or not at all: old
-/// files are cut only after every output is open, and an open failure removes all new
-/// files and folders.
+/// As [`create_distinct_outputs`], for outputs that are made together or not at all:
+/// old files are cut only after every output is open, and an open failure removes all
+/// new files and folders.
 pub(crate) fn create_distinct_outputs_together(
     inputs: &[&str],
     outputs: &[&str],
