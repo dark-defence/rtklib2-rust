@@ -14,7 +14,8 @@
 //! The module [`keywords`] replaces date, time and station keywords in file paths.
 //! The module [`ntrip`] builds and judges the NTRIP 1.0 texts and base64, with no I/O.
 //! The module [`options`] reads and writes the option files (`.conf`) of RTKLIB.
-//! The module [`status`] writes the solution status file (`.stat`) of RTK runs.
+//! The module [`status`] writes the status file (`.stat`) of RTK and single point runs.
+//! The module [`station`] finds the position of a station in a station list or SINEX file.
 //! Module [`rinex`] also writes RINEX 2 and RINEX 3 observation and navigation text
 //! ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`], [`rinex::write_nav_header`],
 //! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`],
@@ -97,5 +98,7 @@ pub mod raw;
 pub mod convert;
 
 pub mod status;
+
+pub mod station;
 
 pub use error::Error;

@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.
 
 //! UBX-NAV-SOL and UBX-NAV-TIMEGPS as RTKLIB-EX reads them: the GPS time of the receiver.
 //!

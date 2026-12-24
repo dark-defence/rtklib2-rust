@@ -11019,8 +11019,8 @@ This script makes the 13 files pos_write_*.conf:
   8410d46c05ad41490e69b4ebd6d5a95cd0eb6aed7a72a9acc61f96a5c76cf24d   1968 pos_write_vel_llh.conf
   ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168   1968 pos_write_vel_xyz.conf
 
-Tests: crates/rtklib2-formats/tests/pos_write_reference.rs (the writer; without moving,
-vel_xyz and vel_llh) and crates/rtklib2-formats/tests/pos_read_reference.rs (the reader).
+Tests: crates/rtklib2-formats/tests/pos_write_reference.rs (the writer; without moving) and
+crates/rtklib2-formats/tests/pos_read_reference.rs (the reader).
 
 
 45. Runs of rnx2rtkp with a stable covariance update
@@ -11424,6 +11424,92 @@ trace has one pair of values of the base and then, two or three times, one pair 
 Test: crates/rtklib2-formats/tests/antenna_reference.rs, function
 range_corrections_agree_with_the_c_program.
 
+49. Run of rnx2rtkp with observation files of two RINEX versions
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the
+run: 2026-12-24. Platform: as section 3. The files are made for this run: the systems of one
+station file are split over two versions on purpose. No claim is made that receivers or
+archives give such a pair.
+
+  testdata/reference/post_mix_a_211.obs: the GPS records of STR1_OBS of section 14, one epoch
+      in 900 s, RINEX 2.11, written by convbin of the reference commit.
+  testdata/reference/post_mix_b_304.obs: the records of the other systems of the same file,
+      one epoch in 900 s, RINEX 3.04, written by the same program.
+
+The source is data of Geoscience Australia, CC BY 4.0; the attribution of section 13, part
+(b), applies. A header of these files holds the time of the run, so another run gives other
+bytes: the files are stored as they were made.
+
+Commands (sh):
+
+  r=testdata/rinex; R=$r/STR100AUS_R_20263000000_01H_30S_MO.rnx
+  convbin -r rinex -v 2.11 -ti 900 -y R -y E -y J -y S -y C -y I -o <out>/mix_a_211.obs $R
+  convbin -r rinex -v 3.04 -ti 900 -y G -o <out>/mix_b_304.obs $R
+  <bin> -k testdata/reference/post_base_prefix.conf -ti 900 -o <out>/f_small.pos "<out>/mix_*.obs" $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
+
+The solution lines of f_small.pos equal those of post_base_prefix.pos, with the program of
+section 14 and with the one of section 45; f_small.pos is not stored.
+
+Size and SHA-256:
+
+66360c621b56129628a34848adc8fe43ed914616e6eadda1024c121bef35cc5d    7361  post_mix_a_211.obs
+58ad89180ef2122bc5cb910ef7865c8fd6d9e0c2e77e50be688c798a6e06344d   33118  post_mix_b_304.obs
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and
+crates/rtklib2-stream/tests/post_files.rs.
+
+50. Runs of rnx2rtkp with options alone
+---------------------------------------
+
+The working folder is the repository root. <out> and the line ends are as in section 4. Date of
+the runs: 2026-12-24. Platform: as section 3. Program: the one of section 42 for
+post_flags_xyz.pos and post_flags_enu.pos, the one of section 45 for stable/post_flags_enu.pos.
+No option file: the options of the command line are the only ones.
+
+  GPS="testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n"
+  r=testdata/rinex
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  rnx2rtkp -o <out>/post_flags_xyz.pos -p 3 -m 20 -sys G,R,E -f 1 -i -r -4467075.2351 2683011.8470 -3667007.0409 -e -t -u -d 1 -s ';' -ti 900 $MULTI
+  rnx2rtkp -o <out>/post_flags_enu.pos -p 2 -m 12.5 -sys G -f 2 -i -v 60 -l 35.132066140 139.624302130 75.8027 -a -g -d 2 -ts 2005/4/2 0:10:00 -te 2005/4/2 0:40:00 -ti 300 $GPS
+
+Each command ends with exit code 0; with the program of section 42 a second run gives equal
+bytes. The program of section 45 gives the bytes of post_flags_xyz.pos for the first command, so
+no file of it is stored. The program also writes a file _events.pos with the header only in each
+run; these are not stored. All solution lines are float (Q 2). In post_flags_enu.pos of the
+unchanged program the covariance collapses: lines with variances of 0 and deviations of
+thousands of metres.
+
+The two runs write 4 and 7 solution lines.
+
+Size and SHA-256:
+
+1cb93abb47ffd46565ac5424a7750ca1dc4d9ba69528a4cce56261b6e46b683d    1225  post_flags_xyz.pos
+4665f54dcd91aa6ab764770eeeac7ce84bb8b386cc02d0b1e131f8a74221a0dd    1544  post_flags_enu.pos
+3f6641307a33e6912862e3f0070ad6d43501f208aacbe56cd2923a4b5ae6539c    1532  stable/post_flags_enu.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and
+crates/rtklib2-cli/tests/rnx2rtkp.rs.
+
+Values of the command line that the program of section 42 reads in another way than it looks
+(each a single run, exit code 0 in each):
+
+  text                              what the program does
+  -ts 2005-04-02 0:10:00            reads the year only: the start is 2005-01-01, the whole
+                                    file is solved, no message
+  -sys GR (no comma)                GPS only: 8 satellites in the last epoch, with G,R 13
+  -sys S                            no letter is known: runs with G,R,E,C (33 satellites)
+  -p kinematic                      reads 0: a single point run, the base is not used
+  -ti 5m                            reads 5 seconds
+  -q (unknown)                      the help text, nothing is solved
+  -o with the name of a folder      "error : open output file isdir"
+  -te before -ts                    "error : no period", no file
+  elevation mask 89                 a file with a header and no solution line
+  -y 1 without -o                   the solution on standard output, the status in a file
+                                    named .stat in the working folder
+  -n                                per epoch $GPRMC, $GPGGA and $GPGST
+  17 input names, the navigation    the last name is dropped: "error : no nav data", no output;
+  file last                         with 16 names 4 lines
+
 51. Runs of rnx2rtkp with the QZSS ionosphere option and with other Doppler errors
 
 Date of the runs: 2026-12-24. Platform, program, <bin>, <out> and line ends: as for
@@ -11485,6 +11571,64 @@ out-outsingle=on and pos1-dynamics=off gives the lines of the runs with -p 0 but
 column age, for the Doppler errors 1, 10 and 0.
 
 Tests: crates/rtklib2-formats/tests/spp_options_reference.rs and spp_velocity_reference.rs.
+
+52. Runs of rnx2rtkp with a base position from the data and with parts of files
+-------------------------------------------------------------------------------
+
+The working folder is the repository root. <out> and the line ends are as in section 4. Date of
+the runs: 2026-12-24. Platform: as section 3. Program: the one of section 42; the one of section
+45 for stable/post_base_mask.pos.
+
+testdata/rinex/3040_part_0920.05o holds the lines 1 to 17 (header) and 218 to 257 (4 epochs) of
+testdata/rinex/30400920.05o, not changed. Origin and license as that file: test data of RTKLIB-EX
+at the reference commit, BSD 2-Clause license. The file is cut for this test; no claim is made
+that a receiver gave it.
+
+  r=testdata/rinex; u=testdata/reference
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  sed -n '1,17p;218,257p' $r/30400920.05o > $r/3040_part_0920.05o
+  rnx2rtkp -k $u/post_base_llh.conf -o <out>/post_part_near.pos $r/07590920.05o $r/3040_part_0920.05o $r/07590920.05n
+  rnx2rtkp -k $u/rtk_gps_intp.conf -o <out>/post_part_intp.pos $r/07590920.05o $r/3040_part_0920.05o $r/07590920.05n
+  rnx2rtkp -k $u/post_base_single.conf -m 20 -ti 900 -o <out>/post_base_mask.pos $GPS
+
+Each command ends with exit code 0, and a second run gives equal bytes. The program of section 45
+gives the same bytes for the first two runs, so no file of it is stored for them. The program
+also writes a file _events.pos with the header only in each run; these are not stored. The three
+runs write 5, 6 and 4 solution lines, all float (Q 2). The base position of post_base_mask.pos is
+the mean of the single point solutions with the elevation mask of the command line.
+
+Files cut before the last satellite of an epoch, not stored:
+
+  head -n 247 $r/07590920.05o > <out>/cut.05o
+  rnx2rtkp -k $u/post_base_llh.conf -ti 150 -o <out>/cut_2.pos <out>/cut.05o $r/30400920.05o $r/07590920.05n
+  R=$r/STR100AUS_R_20263000000_01H_30S_MO.rnx; head -n 4872 $R > <out>/cut.rnx
+  rnx2rtkp -k $u/post_base_prefix.conf -ti 900 -o <out>/cut_3.pos <out>/cut.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
+
+The program leaves out the cut epoch: cut_2.pos has the 5 solution lines of post_end.pos, and
+cut_3.pos the first 3 of post_base_prefix.pos.
+
+Further single runs with changed copies, exit code 0 in each, not stored:
+
+  change                                     what the program does
+  no marker name in the base file, run       takes the first 4 characters of the file name:
+  of post_base_file.pos                      ref pos and solution lines are the same
+  option -i alone, files of                  the header lines of post_flags_none.pos
+  post_flags_none.pos
+  ant2-postype=rtcm                          base position 0, 0, 0; no solution line
+  station list with latitude 95              ref pos 85.0 -41.0 70.0; no solution line
+  SINEX line STAX without a number           reads 0 for X; no solution line
+  SINEX file without its first line          "error : no position of STR2", no file
+
+Size and SHA-256:
+
+91a55c41c00a50b56d12fd32cf2173fcebd2c95b32dd919a8820a7bc09a41761    3823  testdata/rinex/3040_part_0920.05o
+e01644a665b0897f1c2348b40d20eeccadbcf003a3ce11720df16d340f7c6169    1252  post_part_near.pos
+4b8b23de6ea6eb787086eada5e965d7c0f78086764445eaf0906400e9794efea    1386  post_part_intp.pos
+cc89e2ad312923d7733a4959b780cc37a78fe98f915a33d06be7d85a54ab6d16    1112  post_base_mask.pos
+c2d3136ff9a5dad322abb1c7a89b305fea16f26dcebdb5d3576b84edf3a4c171    1112  stable/post_base_mask.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs,
+crates/rtklib2-stream/tests/post_files.rs and crates/rtklib2-cli/tests/rnx2rtkp.rs.
 
 56. KML and KMZ files: ten files of libkml and one of pos2kml
 
@@ -11553,9 +11697,9 @@ once, in a folder with a copy of testdata/reference/pos_form_llh.pos (section 39
     <bin>/pos2kml -o pos_form_llh.kml pos_form_llh.pos
 
 The file has one line of 10 places, a folder with the 10 places of the solution and one place
-for the base. The numbers of the 21 places are those of the .pos file, digit by digit: its ten
-solution lines and the line "ref pos". All latitudes are above 10 degrees, so no number is
-padded with a blank.
+for the base. The longitudes and latitudes of the 21 places are those of the .pos file, digit
+by digit: its ten solution lines and the line "ref pos". Every height is 0.000. All longitudes
+are above 100 degrees and all latitudes above 10 degrees, so no number is padded with a blank.
 
 Test: crates/rtklib2-gui/src/kml/tests/real.rs and the test of the open files in
 crates/rtklib2-gui/src/open/tests.rs.

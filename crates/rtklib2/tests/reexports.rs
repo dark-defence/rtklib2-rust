@@ -492,14 +492,18 @@ fn option_files() -> Result<(), rtklib2::FormatsError> {
 fn antenna_types_and_readers() -> Result<(), rtklib2::FormatsError> {
     use rtklib2::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_STEP_DEG, VARIATION_VALUES};
     use rtklib2::antex::{
-        AntennaFile, AntennaNote, AntennaNoteKind, CalibratedAntenna, read_antenna_file,
-        read_antex, read_ngs,
+        AntennaFile, AntennaMatch, AntennaNote, AntennaNoteKind, AntennaSetup, CalibratedAntenna,
+        read_antenna_file, read_antex, read_ngs, set_up_antenna,
     };
+    use rtklib2::coord::EnuVector;
+    use rtklib2::rinex::ObsStation;
 
     let _: fn(&ReceiverAntenna, f64, f64, bool) -> [f64; 4] = ReceiverAntenna::range_corrections;
     let _: fn(&'static str) -> Result<AntennaFile, rtklib2::FormatsError> =
         read_antenna_file::<&str>;
     let _: Option<(PhaseCenter, AntennaNote, AntennaNoteKind, CalibratedAntenna)> = None;
+    let _: fn(&str, EnuVector, &ObsStation, &AntennaFile) -> AntennaSetup = set_up_antenna;
+    assert_eq!(AntennaFile::default().find("A"), None::<(_, AntennaMatch)>);
     assert_eq!(VARIATION_VALUES, 19);
     assert_eq!(VARIATION_STEP_DEG, 5.0);
     for read in [read_antex::<&[u8]>, read_ngs::<&[u8]>] {
@@ -517,9 +521,22 @@ fn station_of_an_observation_file() {
     use rtklib2::rinex::{ObsStation, RinexObs};
 
     let _: fn(&RinexObs) -> &ObsStation = |obs| &obs.station;
+    let _ = rtklib2::station::find_station::<&[u8]>;
     let station = ObsStation::default();
     assert!(station.antenna_type.is_empty());
     assert_eq!(station.antenna_delta.into_array(), [0.0; 3]);
+}
+
+#[test]
+fn reading_with_options_and_joining() {
+    use rtklib2::obs::TimeMark;
+    use rtklib2::rinex::{ObsReadOptions, RinexObs, join_obs, read_obs_with};
+
+    let read = read_obs_with(&[][..], &ObsReadOptions::default());
+    let _: Result<RinexObs, rtklib2::FormatsError> = read;
+    let _: fn(&RinexObs) -> &[TimeMark] = |obs| &obs.marks;
+    let joined = join_obs(Vec::new());
+    assert!(joined.epochs.is_empty() && joined.marks.is_empty());
 }
 
 #[test]
@@ -546,4 +563,14 @@ fn status_writer() {
 
     let writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
     assert!(writer.into_inner().is_empty());
+}
+
+#[test]
+fn post_processing_over_files() -> std::io::Result<()> {
+    use rtklib2::stream::post_files::{PostFiles, PostOutput, PostSpan, run_to_writer};
+    let _ = run_to_writer;
+    assert!(PostFiles::default().rover.is_empty());
+    assert!(PostSpan::default().start.is_none() && PostOutput::default().header);
+    assert_eq!(rtklib2::rinex::read_file_type(&b""[..])?, None);
+    Ok(())
 }

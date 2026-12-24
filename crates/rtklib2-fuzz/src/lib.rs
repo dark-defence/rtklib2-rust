@@ -10,7 +10,7 @@
 //! | --- | --- |
 //! | `convbin` | A UBX log, through both passes of the converter to RINEX, in memory. |
 //! | `ntrip` | A request or an answer; after a 0 byte, the caster's mountpoint and login. |
-//! | `pos` | A solution file (`.pos`); each record is also turned into a solution. |
+//! | `pos` | A solution file (`.pos`) and its solutions; also a station file. |
 //! | `rtcm3_stream` | A byte stream, pushed in chunks into the RTCM 3 reader and decoder. |
 //! | `rtcm3_messages` | Payloads packed into valid RTCM 3 frames (CRC passes). |
 //! | `ubx_stream` | A byte stream, pushed in chunks into the UBX reader and decoders. |
@@ -67,6 +67,7 @@ use rtklib2_formats::ntrip::{Answer, CasterDecision};
 use rtklib2_formats::pos::PosReader;
 use rtklib2_formats::rinex::NavFileKind;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
+use rtklib2_formats::station::find_station;
 use rtklib2_formats::timetag::{self, PositionSize};
 use rtklib2_formats::ubx::ack::{AckAck, AckNak};
 use rtklib2_formats::ubx::cfg::ValGet;
@@ -441,9 +442,16 @@ pub fn ntrip(data: &[u8]) -> usize {
     usize::from(matches!(decision, CasterDecision::Accept { .. })) + rows
 }
 
+/// The names of the stations that are searched in the bytes of the target `pos`;
+/// those of the stored station files, and an empty one.
+const STATION_NAMES: [&str; 3] = ["3040", "STR200AUS", ""];
+
 /// Solution file reader. Gives the number of records; each one is also turned into
-/// the common solution.
+/// the common solution. The bytes are also searched as a station position file.
 pub fn pos(data: &[u8]) -> usize {
+    for name in STATION_NAMES {
+        let _ = find_station(data, name);
+    }
     let Ok(reader) = PosReader::new(data) else {
         return 0;
     };
@@ -560,8 +568,18 @@ pub fn ubx_messages(data: &[u8]) -> usize {
     results
 }
 
-/// RINEX observation file reader. Gives 1 when the file is read.
+/// RINEX observation file reader, also with a time span, a step and the engine
+/// signals only, and the joining of what it reads. Gives 1 when the file is read.
 pub fn rinex_obs(data: &[u8]) -> usize {
+    let mut options = rinex::ObsReadOptions::default();
+    options.start = Time::from_gps_week(1300, 0.0).ok();
+    options.end = Time::from_gps_week(2500, 0.0).ok();
+    options.interval = Some(30.0);
+    options.engine_signals_only = true;
+    if let Ok(obs) = rinex::read_obs_with(data, &options) {
+        let joined = rinex::join_obs(vec![obs.clone(), obs]);
+        debug_assert!(joined.marks.iter().all(|m| m.epoch <= joined.epochs.len()));
+    }
     usize::from(rinex::read_obs(data).is_ok())
 }
 

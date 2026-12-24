@@ -3,7 +3,7 @@
 This guide is for version 0.1.1. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
-Pages: [library](library.md), [str2str](str2str.md), [GUI](gui.md),
+Pages: [library](library.md), [str2str](str2str.md), [rnx2rtkp](rnx2rtkp.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 `rtklib2 convbin` converts a receiver raw data log to RINEX files and an SBAS message

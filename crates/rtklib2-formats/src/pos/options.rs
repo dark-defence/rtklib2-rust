@@ -87,6 +87,18 @@ pub struct PosOptions {
     /// A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line end
     /// can give a file that no reader can read back. The writer does not check this.
     pub separator: String,
+    /// Velocity columns after the ratio (option `out-outvel`): north, east, up, or x, y,
+    /// z with [`PosForm::Ecef`], or east, north, up of the base station with
+    /// [`PosForm::Baseline`], and their six deviations. A solution without a velocity
+    /// prints nine zeros.
+    pub velocity: bool,
+    /// Largest standard deviation of a solution line, m (option `out-maxsolstd`). A
+    /// solution whose largest deviation of x, y and z is above it gives no line. The
+    /// comparison is made before the rounding to the printed decimals and with the `f64`
+    /// covariance (known difference K10 of the module `rtklib2_formats::pos`), so a
+    /// deviation that equals the limit within single precision can fall on the other side
+    /// than in RTKLIB-EX. `None`, 0, a negative number and NaN are no limit.
+    pub max_deviation: Option<f64>,
     /// The base station (ECEF, m; options `-r` and `-l` of `rnx2rtkp`): the header line
     /// `ref pos` and the origin of [`PosForm::Baseline`]. The line is written when a
     /// base is set, also without a header. RTKLIB writes it for DGPS, kinematic, static,
@@ -107,6 +119,8 @@ impl Default for PosOptions {
             time_form: PosTimeForm::default(),
             time_decimals: DEFAULT_TIME_DECIMALS,
             separator: String::new(),
+            velocity: false,
+            max_deviation: None,
             base: None,
             option_lines: Vec::new(),
         }

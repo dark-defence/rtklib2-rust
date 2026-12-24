@@ -915,7 +915,7 @@ fn left_out(name: &str) -> Option<usize> {
 }
 
 /// The element name that a `Schema` with the parent `Placemark` gives to its places, as
-/// KML 2.0 and 2.1 did it.
+/// Google Earth Pro 5.1 wrote it.
 fn placemark_name<'a>(node: Node<'a, '_>) -> Option<&'a str> {
     let schema =
         node.tag_name().name() == "Schema" && node.attribute("parent") == Some("Placemark");

@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.
+
 //! One decoder from UBX bytes to observation epochs and navigation data.
 //!
 //! [`UbxDecoder`] is the one owner of the routing of a UBX log or stream: frames from
