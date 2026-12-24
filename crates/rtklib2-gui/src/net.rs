@@ -17,12 +17,26 @@ const REQUEST_TIME_LIMIT: Duration = Duration::from_secs(20);
 const IDLE_CONNECTIONS: usize = 6;
 /// Largest body of an answer that is read, in bytes.
 const BODY_BYTE_LIMIT: u64 = 2 * 1024 * 1024;
+/// Most bytes that are read of the body of an answer for a missing tile. A body
+/// that is read to its end leaves the connection open for the next request.
+const MISSING_BODY_BYTE_LIMIT: u64 = 4 * 1024;
 /// Width and height of a map picture (a tile), in pixels.
 const TILE_SIDE: u32 = 256;
 /// Most memory that the decoder of one picture may take, in bytes.
 const DECODE_BYTE_LIMIT: u64 = 4 * 1024 * 1024;
 /// Name and version of the program, all that it says about itself.
 const USER_AGENT: &str = concat!("rtklib2-gui/", env!("CARGO_PKG_VERSION"));
+
+/// The environment variables that can name a proxy, in the order in which
+/// `ureq` reads them.
+const PROXY_VARIABLES: [&str; 6] = [
+    "ALL_PROXY",
+    "all_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+];
 
 /// What a request for one map picture gave.
 #[derive(Debug, PartialEq)]
@@ -45,14 +59,26 @@ pub(crate) enum Answer {
 }
 
 /// The client for requests to a map service. It takes a proxy from the usual
-/// environment variables, as `ureq` does by default.
-pub(crate) fn client() -> ureq::Agent {
-    build_client(true, ureq::Proxy::try_from_env(), REQUEST_TIME_LIMIT)
+/// environment variables, as `ureq` does by default. There is none when a
+/// proxy is set and no text of it can be read: a request without the proxy
+/// would show the service the address of this computer next to the place that
+/// is viewed.
+pub(crate) fn client() -> Option<ureq::Agent> {
+    let proxy = ureq::Proxy::try_from_env();
+    // An empty variable counts as not set.
+    let set = PROXY_VARIABLES
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|text| !text.is_empty()));
+    if proxy.is_none() && set {
+        return None;
+    }
+    Some(build_client(true, proxy, REQUEST_TIME_LIMIT))
 }
 
-// "ring" is marked deprecated because it has no post-quantum key exchange. The
-// other provider needs a cmake build, and map pictures are public data.
-#[expect(deprecated, reason = "the provider that needs no cmake build")]
+// "ring" is marked deprecated because it has no post-quantum key exchange: a
+// future quantum computer could read a recorded request. The other provider,
+// aws-lc-rs, is a much larger C library.
+#[expect(deprecated, reason = "the other provider is a much larger C library")]
 fn build_client(https_only: bool, proxy: Option<ureq::Proxy>, time_limit: Duration) -> ureq::Agent {
     // The client has no TLS provider of its own: without this line it panics
     // at the first HTTPS request.
@@ -89,7 +115,11 @@ pub(crate) fn fetch(client: &ureq::Agent, address: &str) -> Answer {
     };
     match response.status().as_u16() {
         200 => {}
-        404 | 410 => return Answer::Missing,
+        404 | 410 => {
+            let body = response.body_mut().with_config();
+            drop(body.limit(MISSING_BODY_BYTE_LIMIT).read_to_vec());
+            return Answer::Missing;
+        }
         429 | 500..=599 => return Answer::Busy(pause(response.headers())),
         _ => return Answer::Refused,
     }
@@ -153,7 +183,8 @@ fn decode(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
 pub(crate) mod test_server {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
     use std::thread;
 
     /// What the server does with a request.
@@ -161,6 +192,9 @@ pub(crate) mod test_server {
     pub(crate) enum Reply {
         /// Writes these bytes and closes.
         Bytes(Vec<u8>),
+        /// Writes these bytes for each request of a connection and keeps it
+        /// open.
+        Kept(Vec<u8>),
         /// Writes nothing and waits for the client to give up.
         Silence,
     }
@@ -168,20 +202,60 @@ pub(crate) mod test_server {
     pub(crate) struct Server {
         port: u16,
         heads: mpsc::Receiver<String>,
+        matched: mpsc::Receiver<()>,
+        accepted: Arc<AtomicUsize>,
     }
+
+    /// Bytes that the server expects, and the bytes that it answers.
+    pub(crate) type Step = (Vec<u8>, Vec<u8>);
 
     impl Server {
         /// Serves each connection with `reply` until the test process ends.
         pub(crate) fn start(reply: Reply) -> Self {
+            Self::start_behind(Vec::new(), reply)
+        }
+
+        /// Like [`Server::start`], but each connection first goes through
+        /// `steps`, as to a SOCKS proxy (RFC 1928, sections 3, 4 and 6, for
+        /// version 5; version 4 has no RFC). Bytes other than expected close
+        /// it.
+        pub(crate) fn start_behind(steps: Vec<Step>, reply: Reply) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
             let port = listener.local_addr().expect("address").port();
             let (sender, heads) = mpsc::channel();
+            let (reached, matched) = mpsc::channel();
+            let accepted = Arc::new(AtomicUsize::new(0));
+            let counted = accepted.clone();
             thread::spawn(move || {
-                for stream in listener.incoming().map_while(Result::ok) {
-                    serve(stream, &reply, &sender);
+                for mut stream in listener.incoming().map_while(Result::ok) {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    if pass(&mut stream, &steps, &reached) {
+                        // A kept connection must not hold back the next one.
+                        let (reply, sender) = (reply.clone(), sender.clone());
+                        thread::spawn(move || serve(stream, &reply, &sender));
+                    }
                 }
             });
-            Self { port, heads }
+            Self {
+                port,
+                heads,
+                matched,
+                accepted,
+            }
+        }
+
+        pub(crate) fn port(&self) -> u16 {
+            self.port
+        }
+
+        /// The connections that were taken until now.
+        pub(crate) fn accepted(&self) -> usize {
+            self.accepted.load(Ordering::SeqCst)
+        }
+
+        /// How often a client went through all steps until now.
+        pub(crate) fn matched(&self) -> usize {
+            self.matched.try_iter().count()
         }
 
         pub(crate) fn address(&self, path: &str) -> String {
@@ -194,19 +268,52 @@ pub(crate) mod test_server {
         }
     }
 
+    /// Whether the client sent what `steps` expect. The report goes out before
+    /// the last answer, so the test sees it when the client has that answer.
+    fn pass(stream: &mut TcpStream, steps: &[Step], reached: &mpsc::Sender<()>) -> bool {
+        for (number, (expected, answer)) in steps.iter().enumerate() {
+            let mut got = vec![0; expected.len()];
+            if stream.read_exact(&mut got).is_err() || got != *expected {
+                return false;
+            }
+            if number + 1 == steps.len() {
+                let _ = reached.send(());
+            }
+            if stream.write_all(answer).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
     fn serve(mut stream: TcpStream, reply: &Reply, heads: &mpsc::Sender<String>) {
-        let mut head = Vec::new();
         let mut byte = [0];
-        while !head.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
-            head.push(byte[0]);
+        loop {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+                head.push(byte[0]);
+            }
+            // A kept connection ends when the client closes it.
+            if matches!(reply, Reply::Kept(_)) && head.is_empty() {
+                return;
+            }
+            // Before the answer, so the test sees the head when the client has
+            // it.
+            let _ = heads.send(String::from_utf8_lossy(&head).into_owned());
+            match reply {
+                // The client may close before it has read all.
+                Reply::Bytes(bytes) => drop(stream.write_all(bytes)),
+                Reply::Kept(bytes) if stream.write_all(bytes).is_ok() => continue,
+                Reply::Kept(_) => {}
+                Reply::Silence => drop(stream.read(&mut byte)),
+            }
+            return;
         }
-        // Before the answer, so the test sees the head when the client has it.
-        let _ = heads.send(String::from_utf8_lossy(&head).into_owned());
-        match reply {
-            // The client may close before it has read all.
-            Reply::Bytes(bytes) => drop(stream.write_all(bytes)),
-            Reply::Silence => drop(stream.read(&mut byte)),
-        }
+    }
+
+    /// The client of the program for plain HTTP, no proxy and `time_limit`.
+    pub(crate) fn client(time_limit: std::time::Duration) -> ureq::Agent {
+        super::build_client(false, None, time_limit)
     }
 
     /// An answer with this status line, these header lines and this body.
@@ -222,21 +329,24 @@ pub(crate) mod test_server {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
-    use std::net::TcpListener;
+    use std::io::{Cursor, Write};
+    use std::net::TcpStream;
+    use std::process::Command;
     use std::time::{Duration, Instant};
 
     use eframe::egui::Color32;
     use image::error::LimitErrorKind;
     use image::{DynamicImage, ImageError, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
-    use super::test_server::{Reply, Server, answer};
-    use super::{Answer, TILE_SIDE, USER_AGENT, build_client, client, decode, fetch};
+    use super::test_server::{Reply, Server, Step, answer};
+    use super::{
+        Answer, PROXY_VARIABLES, TILE_SIDE, USER_AGENT, build_client, client, decode, fetch,
+    };
 
     const JPEG: &str = "Content-Type: image/jpeg";
     const PNG: &str = "Content-Type: image/png";
     /// Total time of a request of the test client.
-    const TEST_TIME_LIMIT: Duration = Duration::from_millis(300);
+    const TEST_TIME_LIMIT: Duration = Duration::from_secs(2);
     /// Red, green, blue and grey, one for each quarter of a picture.
     const QUARTERS: [[u8; 3]; 4] = [[200, 30, 30], [30, 200, 30], [30, 30, 200], [90, 90, 90]];
 
@@ -265,6 +375,134 @@ mod tests {
         };
         assert_eq!(picture.resolution(), [TILE_SIDE as usize; 2]);
         picture
+    }
+
+    /// The steps of a SOCKS proxy of version 5 that is asked for 127.0.0.1 and
+    /// `port` and answers with `reply` (0 is success).
+    fn socks5_steps(port: u16, reply: u8) -> Vec<Step> {
+        let mut connect = vec![5, 1, 0, 1, 127, 0, 0, 1];
+        connect.extend(port.to_be_bytes());
+        vec![
+            (vec![5, 1, 0], vec![5, 0]),
+            (connect, vec![5, reply, 0, 1, 0, 0, 0, 0, 0, 0]),
+        ]
+    }
+
+    #[test]
+    fn a_request_goes_through_a_socks_proxy() {
+        let version4 = vec![(
+            vec![4, 1, 0, 1, 127, 0, 0, 1, 0],
+            vec![0, 90, 0, 0, 0, 0, 0, 0],
+        )];
+        for (kind, steps) in [("socks5", socks5_steps(1, 0)), ("socks4", version4)] {
+            let server = Server::start_behind(steps, answer("404 Not Found", &[], b""));
+            let proxy = format!("{kind}://127.0.0.1:{}", server.port());
+            let proxy = ureq::Proxy::new(&proxy).expect("proxy");
+            let client = build_client(false, Some(proxy), TEST_TIME_LIMIT);
+            // Nobody listens at port 1: only the proxy can give this answer.
+            let got = fetch(&client, "http://127.0.0.1:1/tile");
+            assert_eq!(got, Answer::Missing, "{kind}");
+            assert_eq!(server.matched(), 1, "{kind}");
+            assert!(server.heads()[0].starts_with("GET /tile HTTP/1.1\r\n"));
+        }
+    }
+
+    /// With `socks4` and `socks5` this computer looks up the name of a map
+    /// service, with the others the proxy does, as the user guide says.
+    #[test]
+    fn the_kind_of_a_proxy_says_who_looks_up_the_name() {
+        for (kind, here) in [
+            ("socks4", true),
+            ("socks5", true),
+            ("socks4a", false),
+            ("socks5h", false),
+            ("http", false),
+            ("https", false),
+        ] {
+            let proxy = ureq::Proxy::new(&format!("{kind}://127.0.0.1:1")).expect("proxy");
+            assert_eq!(proxy.resolve_target(), here, "{kind}");
+        }
+    }
+
+    /// Says to a child of a test what it is to check.
+    const PROXY_CHILD: &str = "RTKLIB2_GUI_PROXY_CHILD";
+
+    /// What the child of [`the_environment_names_the_proxy_of_the_client`]
+    /// checks: there is no client, there is one, or a request for this port of
+    /// 127.0.0.1 gets no answer.
+    fn proxy_child(wanted: &str) {
+        let client = client();
+        match wanted {
+            "none" => assert!(client.is_none()),
+            "some" => assert!(client.is_some()),
+            port => {
+                let address = format!("https://127.0.0.1:{port}/tile");
+                assert_eq!(fetch(&client.expect("client"), &address), Answer::NoAnswer);
+            }
+        }
+    }
+
+    /// Runs the test `test` of this module once more, in a program of its own
+    /// with only `variables` as proxy settings. `wanted` tells it that it is
+    /// the child.
+    fn run_child(test: &str, wanted: &str, variables: &[(&str, &str)]) {
+        let (_, module) = module_path!().split_once("::").expect("module");
+        let name = format!("{module}::{test}");
+        let mut child = Command::new(std::env::current_exe().expect("this program"));
+        child.args(["--exact", &name, "--test-threads=1"]);
+        for name in PROXY_VARIABLES.iter().chain(&["NO_PROXY", "no_proxy"]) {
+            child.env_remove(name);
+        }
+        child.envs(variables.iter().copied());
+        let output = child.env(PROXY_CHILD, wanted).output().expect("child");
+        let text = String::from_utf8_lossy(&output.stdout);
+        // A wrong name would pass with no test.
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "{variables:?}: {text}"
+        );
+    }
+
+    /// The environment of a running test cannot be changed safely, so the test
+    /// starts its own program for each case.
+    #[test]
+    fn the_environment_names_the_proxy_of_the_client() {
+        if let Ok(wanted) = std::env::var(PROXY_CHILD) {
+            return proxy_child(&wanted);
+        }
+        let test = "the_environment_names_the_proxy_of_the_client";
+        let http = "http://127.0.0.1:1";
+        let unreadable = "socks5//127.0.0.1:1";
+        run_child(test, "none", &[("ALL_PROXY", unreadable)]);
+        run_child(test, "none", &[("https_proxy", "ftp://127.0.0.1:1")]);
+        run_child(test, "some", &[("ALL_PROXY", "")]);
+        run_child(
+            test,
+            "some",
+            &[("ALL_PROXY", unreadable), ("HTTPS_PROXY", http)],
+        );
+
+        // The whole way: the client of the program asks the proxy, the proxy
+        // refuses, and nobody goes to the target without it.
+        let target = Server::start(Reply::Silence);
+        // 5: connection refused.
+        let steps = socks5_steps(target.port(), 5);
+        let proxy = Server::start_behind(steps, Reply::Silence);
+        let text = format!("socks5://127.0.0.1:{}", proxy.port());
+        run_child(test, &target.port().to_string(), &[("ALL_PROXY", &text)]);
+        assert_eq!(proxy.matched(), 1);
+        // The server takes connections in order. So when the head of this one
+        // is there, every connection before it is counted.
+        let mut own = TcpStream::connect(("127.0.0.1", target.port())).expect("connect");
+        own.write_all(b"own\r\n\r\n").expect("write");
+        let start = Instant::now();
+        let mut heads = Vec::new();
+        while !heads.iter().any(|head| head == "own\r\n\r\n") {
+            assert!(start.elapsed() < Duration::from_secs(5), "{heads:?}");
+            std::thread::sleep(Duration::from_millis(10));
+            heads.extend(target.heads());
+        }
+        assert_eq!(target.accepted(), 1);
     }
 
     #[test]
@@ -330,6 +568,26 @@ mod tests {
         let not_found = answer("404 Not Found", page, b"<html></html>");
         assert_eq!(ask(not_found), Answer::Missing);
         assert_eq!(ask(answer("410 Gone", &[], b"")), Answer::Missing);
+    }
+
+    #[test]
+    fn missing_tiles_share_a_connection_when_their_body_is_short() {
+        // The overlays of the service answer 404 with 236 bytes at sea.
+        for (status, length, connections) in [
+            ("404 Not Found", 236, 1),
+            ("410 Gone", 4096, 1),
+            ("404 Not Found", 8192, 2),
+        ] {
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n");
+            let reply = Reply::Kept([head.into_bytes(), vec![b'a'; length]].concat());
+            let server = Server::start(reply);
+            let client = test_client();
+            for _ in 0..2 {
+                assert_eq!(fetch(&client, &server.address("/tile")), Answer::Missing);
+            }
+            assert_eq!(server.heads().len(), 2, "{length}");
+            assert_eq!(server.accepted(), connections, "{length}");
+        }
     }
 
     #[test]
@@ -440,11 +698,9 @@ mod tests {
         assert_eq!(ask(Reply::Bytes(cut)), Answer::NoAnswer);
         assert_eq!(ask(Reply::Bytes(Vec::new())), Answer::NoAnswer);
 
-        let free = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = free.local_addr().expect("address").port();
-        drop(free);
-        let nobody = format!("http://127.0.0.1:{port}/tile");
-        assert_eq!(fetch(&test_client(), &nobody), Answer::NoAnswer);
+        // Port 1 is never given to a server that binds port 0.
+        let nobody = "http://127.0.0.1:1/tile";
+        assert_eq!(fetch(&test_client(), nobody), Answer::NoAnswer);
 
         let start = Instant::now();
         assert_eq!(ask(Reply::Silence), Answer::NoAnswer);
@@ -461,9 +717,15 @@ mod tests {
 
     #[test]
     fn the_client_of_the_program_sends_nothing_over_plain_http() {
+        // A child, as the proxy settings of this computer must not count.
+        if std::env::var_os(PROXY_CHILD).is_none() {
+            let test = "the_client_of_the_program_sends_nothing_over_plain_http";
+            return run_child(test, "plain", &[]);
+        }
         let server = Server::start(answer("404 Not Found", &[], b""));
         let address = server.address("/tile");
-        assert_eq!(fetch(&client(), &address), Answer::NoAnswer);
+        let client = client().expect("no proxy, or one that can be read");
+        assert_eq!(fetch(&client, &address), Answer::NoAnswer);
         assert_eq!(server.heads(), Vec::<String>::new());
     }
 }

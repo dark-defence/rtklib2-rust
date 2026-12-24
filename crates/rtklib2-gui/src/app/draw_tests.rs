@@ -928,6 +928,67 @@ fn the_rtklib2_view_draws_a_solution_with_a_pair() {
     assert_eq!(app.model.history.differences(at).count(), 1);
 }
 
+// A change of the weight keeps the old points under a mark; the values of the title are
+// those of the pair of the new run, which comes 1 ms after the click.
+#[test]
+fn the_rtklib2_view_draws_a_mark_at_a_change_of_the_weight() {
+    let mut app = spp_app(true, true);
+    let at = Instant::now();
+    app.model.apply(spp_fix(at));
+    app.model.apply(spp_solution(at, gps_store()));
+    let steps = app.spp_switch.set_weight(false, true);
+    app.do_spp_steps(steps);
+    let run = app.model.spp.run().expect("a run");
+    let later = Instant::now() + Duration::from_millis(1);
+    app.model.apply(spp_fix(later));
+    let mut new = update(1, vec![solved(1.0, ecef(1e-5, 0.0, 10.0))], later);
+    new.run = run;
+    app.model.apply(Event::Spp(new));
+    assert_eq!(app.model.history.differences(later).count(), 2);
+    let drawn = draw_spp(&mut app);
+    assert!(drawn.has("weight off"), "{}", drawn.text);
+    assert!(drawn.has("rtklib2 minus receiver: H"), "{}", drawn.text);
+    assert!(!drawn.has("weight on"), "{}", drawn.text);
+}
+
+// Four changes 1 s apart lie on about one place of a plot of 10 minutes: three labels
+// have a row, the oldest has none.
+#[test]
+fn close_marks_of_the_rtklib2_view_get_three_labels_in_both_themes() {
+    let base = Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .expect("the clock is older than 10 s");
+    let difference = crate::compare::Difference {
+        east: 1.0,
+        north: 1.0,
+        up: 1.0,
+    };
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for size in [SCREEN, egui::vec2(800.0, 500.0)] {
+            let mut app = spp_app(true, true);
+            app.ctx.set_theme(theme);
+            for second in 0..5 {
+                let at = base + Duration::from_secs(second);
+                app.model.history.push_difference(at, difference);
+                if second < 4 {
+                    let click = at + Duration::from_millis(500);
+                    app.model.history.mark_weight(click, second % 2 == 1);
+                }
+            }
+            let ctx = app.ctx.clone();
+            let mut text = String::new();
+            for _ in 0..FRAMES {
+                text = frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui)).text;
+            }
+            let labels = text
+                .lines()
+                .filter(|line| ["weight on", "weight off"].contains(line))
+                .count();
+            assert_eq!(labels, 3, "{theme:?} {size}: {text}");
+        }
+    }
+}
+
 #[test]
 fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
     use rtklib2_core::ephemeris::LiveNavigationError;
@@ -1952,6 +2013,93 @@ fn go_to_tracks_is_off_while_no_track_is_shown() {
     assert!(!is_off(&mut app, "Go to tracks"));
     app.layers.hide(TrackOrigin::Rtklib2);
     assert!(is_off(&mut app, "Go to tracks"));
+}
+
+/// The paths of two or more points in `shape`: their points, width and colour.
+fn paths(shape: &egui::Shape, out: &mut Vec<(Vec<egui::Pos2>, f32, egui::Color32)>) {
+    match shape {
+        egui::Shape::Path(path) => {
+            if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                out.push((path.points.clone(), path.stroke.width, color));
+            }
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| paths(shape, out)),
+        _ => (),
+    }
+}
+
+// Old values far from the new ones, and a change between them: no painted line joins the
+// two sides, and a plot whose newest point is older than 3 s is grey on both sides, as
+// painted. The mark keeps the colour of the text.
+#[test]
+fn the_painted_lines_of_the_difference_plot_end_at_the_mark() {
+    let series = [
+        egui::Color32::from_rgb(66, 133, 244),
+        egui::Color32::from_rgb(244, 160, 0),
+    ];
+    let grey = egui::Color32::GRAY;
+    let old = crate::compare::Difference {
+        east: 100.0,
+        north: 0.0,
+        up: 60.0,
+    };
+    let new = crate::compare::Difference {
+        east: 1.0,
+        north: 0.0,
+        up: -40.0,
+    };
+    // Age in s of the first of the new samples, the colours of the lines and the
+    // pieces of each.
+    for (new_age, colors, pieces) in [
+        (Some(3), series, 2),
+        (Some(30), [grey; 2], 2),
+        (None, [grey; 2], 1),
+    ] {
+        let mut app = spp_app(true, true);
+        let now = Instant::now();
+        let ago = |s| {
+            now.checked_sub(Duration::from_secs(s))
+                .expect("the clock is older than 300 s")
+        };
+        for age in [300, 299, 298] {
+            app.model.history.push_difference(ago(age), old);
+        }
+        app.model.history.mark_weight(ago(150), true);
+        if let Some(first) = new_age {
+            for age in [first, first - 1, first - 2] {
+                app.model.history.push_difference(ago(age), new);
+            }
+        }
+        map_shapes(&mut app);
+        let text = app.ctx.global_style().visuals.text_color();
+        let mut painted = Vec::new();
+        for shape in map_shapes(&mut app) {
+            paths(&shape, &mut painted);
+        }
+        let marks: Vec<f32> = painted
+            .iter()
+            .filter(|(p, _, color)| *color == text && p.len() == 2 && p[0].x == p[1].x)
+            .map(|(p, ..)| p[0].x)
+            .collect();
+        assert_eq!(marks.len(), 1, "{new_age:?}: the line of the mark");
+        let lines: Vec<_> = painted
+            .iter()
+            .filter(|(_, _, color)| *color == grey || series.contains(color))
+            .collect();
+        for (points, ..) in &lines {
+            let left = points.iter().filter(|p| p.x < marks[0]).count();
+            assert!(
+                left == 0 || left == points.len(),
+                "{new_age:?}: a line crosses the mark"
+            );
+        }
+        let count = |color| lines.iter().filter(|line| line.2 == color).count();
+        for color in colors {
+            let shared = colors.iter().filter(|&&other| other == color).count();
+            assert_eq!(count(color), pieces * shared, "{new_age:?} {color:?}");
+        }
+        assert_eq!(lines.len(), 2 * pieces, "{new_age:?}");
+    }
 }
 
 // Tracks on the far side of the globe have neither a newest point nor a ring.
