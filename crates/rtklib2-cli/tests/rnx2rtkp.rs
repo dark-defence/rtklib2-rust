@@ -577,3 +577,80 @@ fn a_wrong_command_line_ends_with_exit_code_two() {
         (Some(1), "error : no input file\n")
     );
 }
+
+/// Runs `args` in `folder` with the GPS files by their absolute names after them.
+/// The run is refused with exit code 1; gives stderr. `base` adds the base file.
+fn refused_in(folder: &Path, args: &[&str], base: bool) -> String {
+    let files = GPS.map(|name| utf8(&workspace().join(name)));
+    let mut all = args.to_vec();
+    all.push(&files[0]);
+    if base {
+        all.push(&files[1]);
+    }
+    all.push(&files[2]);
+    let (code, stdout, stderr) = run_in(folder, &all);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}: {stderr}");
+    stderr
+}
+
+#[test]
+fn key_words_in_the_output_name_are_refused() {
+    let folder = TempDir::new("key-words");
+    for name in ["out_%Y.pos", "out_%r.pos", "out_%b.pos"] {
+        let stderr = refused_in(&folder.0, &["-p", "0", "-o", name], false);
+        assert_eq!(
+            stderr,
+            format!("key words in names are not supported: {name}\n")
+        );
+        assert!(contents(&folder.0).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn an_output_that_names_a_data_file_of_the_options_is_refused() {
+    let folder = TempDir::new("data-file");
+    std::fs::write(folder.file("ant.atx"), "antenna data").unwrap();
+    let options = "pos1-posmode=single\nfile-rcvantfile=ant.atx\n";
+    std::fs::write(folder.file("o.conf"), options).unwrap();
+    let before = contents(&folder.0);
+    let stderr = refused_in(&folder.0, &["-k", "o.conf", "-o", "ant.atx"], false);
+    assert_eq!(stderr, "output names an input file: ant.atx\n");
+    assert_eq!(contents(&folder.0), before);
+}
+
+/// A note names the file, the line and the key, never the value of an unknown key.
+#[test]
+fn a_note_of_the_option_file_goes_to_standard_error() {
+    let folder = TempDir::new("note");
+    let conf = utf8(&folder.file("o.conf"));
+    std::fs::write(&conf, "pos1-posmode=single\nmy-password=hunter2\n").unwrap();
+    let args = join(&[&["-k", &conf], &[GPS[0], GPS[2]]]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let note = format!("{conf}: line 2: unknown key \"my-password\"\n");
+    assert!(stderr.starts_with(&note), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+}
+
+#[test]
+fn a_relative_run_with_no_base_position_is_refused() {
+    let folder = TempDir::new("no-base");
+    let args = ["-p", "2", "-i", "-r", "0", "0", "0", "-o", "out.pos"];
+    assert_eq!(
+        refused_in(&folder.0, &args, true),
+        "no base position: ant2-pos1, ant2-pos2 and ant2-pos3 give none\n"
+    );
+    assert!(contents(&folder.0).is_empty());
+}
+
+#[test]
+fn the_help_says_that_some_options_are_refused() {
+    let (_, _, help) = run_in(&workspace(), &["--help"]);
+    assert!(
+        help.ends_with(
+            "\n Some options and values are refused by this version; the program names them. The\n \
+             list is in guide/rnx2rtkp.md.\n"
+        ),
+        "{help}"
+    );
+}
