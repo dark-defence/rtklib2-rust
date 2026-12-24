@@ -4,6 +4,7 @@
 //!
 //! Column positions are the ones of the RINEX 2.11 and 3.04 documents.
 
+use super::obs_select::ObsReadOptions;
 use super::obs_type::{ObservationKind, ObservationType};
 use super::{
     EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, LABEL_COLUMN, Line, Lines, field, field_text,
@@ -17,6 +18,7 @@ use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
+use rtklib2_core::time::Time;
 use std::cmp::Ordering;
 use std::io::BufRead;
 use std::path::Path;
@@ -440,7 +442,35 @@ pub struct RinexObs {
 /// # Ok::<(), rtklib2_formats::Error>(())
 /// ```
 pub fn read_obs<R: BufRead>(reader: R) -> Result<RinexObs, Error> {
-    let mut decoder = Decoder::new(reader);
+    read_obs_with(reader, &ObsReadOptions::default())
+}
+
+/// Reads a RINEX 2 or RINEX 3 observation file and keeps what `options` say: a time span and
+/// a step. The other rules are those of [`read_obs`], which is
+/// this function with the default options.
+///
+/// Epochs that are left out are not held in memory.
+///
+/// ```
+/// use rtklib2_formats::rinex::{ObsReadOptions, read_obs_with};
+///
+/// let header = |content: &str, label: &str| format!("{content:<60}{label}\n");
+/// let epoch = |second: u32| format!(" 05  4  2  0  0 {second:>2}.0000000  0  1G 3\n  24767686.375\n");
+/// let text = [
+///     header("     2.10           OBSERVATION DATA    G (GPS)", "RINEX VERSION / TYPE"),
+///     header("     1    C1", "# / TYPES OF OBSERV"),
+///     header("", "END OF HEADER"),
+///     epoch(0),
+///     epoch(1),
+/// ]
+/// .concat();
+/// let mut options = ObsReadOptions::default();
+/// options.interval = Some(2.0);
+/// assert_eq!(read_obs_with(text.as_bytes(), &options)?.epochs.len(), 1);
+/// # Ok::<(), rtklib2_formats::Error>(())
+/// ```
+pub fn read_obs_with<R: BufRead>(reader: R, options: &ObsReadOptions) -> Result<RinexObs, Error> {
+    let mut decoder = Decoder::new(reader, options.clone());
     decoder.read_header()?;
     decoder.read_body()?;
     Ok(decoder.finish())
@@ -836,10 +866,12 @@ struct Decoder<R> {
     selection: Option<CodeSelection>,
     epochs: Vec<ObsEpoch>,
     station: ObsStation,
+    /// What to keep.
+    options: ObsReadOptions,
 }
 
 impl<R: BufRead> Decoder<R> {
-    fn new(reader: R) -> Decoder<R> {
+    fn new(reader: R, options: ObsReadOptions) -> Decoder<R> {
         Decoder {
             lines: Lines::new(reader),
             version: FIRST_VERSION,
@@ -853,6 +885,7 @@ impl<R: BufRead> Decoder<R> {
             selection: None,
             epochs: Vec::new(),
             station: ObsStation::default(),
+            options,
         }
     }
 
@@ -1181,19 +1214,29 @@ impl<R: BufRead> Decoder<R> {
             (time, self.read_records_2(head, count, keep)?)
         };
         if keep && !records.is_empty() {
-            // Only UTC is converted.
-            let time = if self.time_system == TimeSystem::Utc {
-                time.utc_to_gps()
-            } else {
-                time
-            };
+            self.add_epoch(self.to_gpst(time), records);
+        }
+        Ok(())
+    }
+
+    /// A time of the file in GPST. Only UTC is converted.
+    fn to_gpst(&self, time: Time) -> Time {
+        if self.time_system == TimeSystem::Utc {
+            time.utc_to_gps()
+        } else {
+            time
+        }
+    }
+
+    /// Adds an epoch, unless the options leave it out.
+    fn add_epoch(&mut self, time: Time, satellites: Vec<SatObs>) {
+        if self.options.keeps(time) {
             self.epochs.push(ObsEpoch {
                 time,
-                satellites: records,
+                satellites,
                 code_selection: self.selection,
             });
         }
-        Ok(())
     }
 
     /// The satellite records of a RINEX 2 epoch: the ids on the epoch line (and the

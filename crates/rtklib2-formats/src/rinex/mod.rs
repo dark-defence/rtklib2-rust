@@ -8,6 +8,7 @@
 
 mod nav;
 mod obs;
+mod obs_select;
 mod obs_type;
 
 pub(crate) mod header_text;
@@ -17,7 +18,8 @@ pub mod write_nav;
 
 pub use header_text::run_date_text;
 pub use nav::{read_nav, read_nav_file};
-pub use obs::{ObsStation, RinexObs, read_obs, read_obs_file};
+pub use obs::{ObsStation, RinexObs, read_obs, read_obs_file, read_obs_with};
+pub use obs_select::ObsReadOptions;
 pub use obs_type::{ObservationKind, ObservationType, ObservationTypeV2};
 pub use write_nav::{
     NavFileKind, NavHeader, NavIonosphere, write_ephemeris, write_glonass_ephemeris,
