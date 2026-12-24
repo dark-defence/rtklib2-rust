@@ -227,8 +227,8 @@ pub(crate) fn file_id(path: &str) -> Option<FileId> {
     resolve_path(path).ok()?.id
 }
 
-/// Whether the two paths name one regular file, with symbolic links followed. Nothing on
-/// disk changes. A program that puts a file in place by a rename asks this about its
+/// Whether the two paths name one regular file, with symbolic links followed. Nothing
+/// on disk changes. A program that puts a file in place by a rename asks this about its
 /// input first.
 ///
 /// Two names with no file yet match only when their texts are equal after `.` and `..`
