@@ -187,3 +187,152 @@ fn the_first_file_of_the_list_lies_on_top() {
     click(&mut app, up);
     check(&mut app, GREEN, RED);
 }
+
+#[test]
+fn the_shapes_are_made_again_only_when_something_changes() {
+    let files = [("a.kml", place(0.0, RED) + &line(0.2, GREEN))];
+    let mut app = kml_app("m2", &files);
+    let made = |app: &mut App| {
+        for _ in 0..10 {
+            shapes(app);
+        }
+        app.map.kml_made
+    };
+    assert_eq!(made(&mut app), 1);
+    let tick = spoken(&mut app, "Show route of a.kml");
+    click(&mut app, tick);
+    assert_eq!(made(&mut app), 2);
+    app.ctx.set_theme(egui::Theme::Light);
+    let light = made(&mut app);
+    app.ctx.set_theme(egui::Theme::Dark);
+    assert_eq!(made(&mut app), light + 1);
+    add(&mut app, "m2", &[("b.kml", place(0.3, BLUE))]);
+    let two = made(&mut app);
+    assert_eq!(two, light + 2);
+    // The other file takes the place of one with the same boxes, in one frame.
+    let number = app.files.rows().nth(1).expect("the second file").number();
+    app.files.stop(number);
+    add(&mut app, "m2", &[("c.kml", place(-0.3, GREEN))]);
+    assert_eq!(made(&mut app), two + 1);
+    let colours: Vec<Color32> = dots(&mut app).iter().map(|dot| dot.0).collect();
+    assert_eq!(colours, [GREEN.1, RED.1]);
+}
+
+#[test]
+fn a_box_takes_its_shapes_from_the_map_and_gives_them_back() {
+    let body = [place(0.0, RED), place(0.3, RED), line(0.2, GREEN)].concat();
+    let mut app = kml_app("r4", &[("a.kml", body)]);
+    let drawn = |app: &mut App| {
+        let lines = shapes(app)
+            .iter()
+            .filter(|shape| path_of(shape, 5.0, GREEN.1))
+            .count();
+        (dots(app).len(), lines)
+    };
+    assert_eq!(drawn(&mut app), (2, 1));
+    for (label, off) in [
+        ("Show places of a.kml", (0, 1)),
+        ("Show route of a.kml", (2, 0)),
+        ("Show a.kml", (0, 0)),
+    ] {
+        let tick = spoken(&mut app, label);
+        click(&mut app, tick);
+        assert_eq!(drawn(&mut app), off, "{label}");
+        click(&mut app, tick);
+        assert_eq!(drawn(&mut app), (2, 1), "{label}");
+    }
+}
+
+#[test]
+fn boxes_stay_when_another_file_goes_and_a_new_file_starts_fresh() {
+    let files = [("a.kml", place(0.0, RED)), ("b.kml", place(0.3, GREEN))];
+    let mut app = kml_app("r5", &files);
+    let tick = spoken(&mut app, "Show place of b.kml");
+    click(&mut app, tick);
+    let first = app.files.rows().next().expect("a row").number();
+    app.files.stop(first);
+    assert!(dots(&mut app).is_empty());
+    let second = app.files.rows().next().expect("a row").number();
+    app.files.stop(second);
+    shapes(&mut app);
+    add(&mut app, "r5", &files[1..]);
+    assert_eq!(dots(&mut app).len(), 1);
+}
+
+#[test]
+fn folders_past_thirty_are_on_the_map_and_go_with_their_one_box() {
+    // 33 folders; the file hides the 32nd.
+    let body: String = (1..=33)
+        .map(|i| {
+            let hidden = match i {
+                32 => "<visibility>0</visibility>",
+                _ => "",
+            };
+            let colour = match i {
+                31.. => GREEN,
+                _ => RED,
+            };
+            let east = f64::from(i) / 10.0 - 1.7;
+            format!("<Folder>{hidden}{}</Folder>", place(east, colour))
+        })
+        .collect();
+    let mut app = kml_app("r8", &[("a.kml", body)]);
+    let green = |app: &mut App| {
+        let dots = dots(app);
+        let count = |colour| dots.iter().filter(|dot| dot.0 == colour).count();
+        (count(RED.1), count(GREEN.1))
+    };
+    assert_eq!(green(&mut app), (30, 2));
+    // The rows do not fit a window of the usual height.
+    let tick = spoken_tall(&mut app, "Show 3 more folders, 1 off of a.kml");
+    for on in [0, 3] {
+        click_tall(&mut app, tick);
+        assert_eq!(green(&mut app), (30, on));
+    }
+}
+
+/// A window that holds all rows of a long list.
+const TALL: egui::Vec2 = egui::vec2(SCREEN.x, 2_000.0);
+
+fn tall_frame(app: &mut App, events: Vec<egui::Event>) -> egui::FullOutput {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, TALL)),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    output
+}
+
+/// The centre of the widget that says `label` in the tall window.
+fn spoken_tall(app: &mut App, label: &str) -> Pos2 {
+    app.ctx.enable_accesskit();
+    tall_frame(app, Vec::new());
+    let output = tall_frame(app, Vec::new());
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let bounds = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(label))
+        .and_then(|(_, node)| node.bounds())
+        .unwrap_or_else(|| panic!("no widget {label}"));
+    let scale = f64::from(output.pixels_per_point);
+    egui::pos2(
+        ((bounds.x0 + bounds.x1) / 2.0 / scale) as f32,
+        ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
+    )
+}
+
+fn click_tall(app: &mut App, at: Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    tall_frame(app, vec![egui::Event::PointerMoved(at)]);
+    tall_frame(app, vec![button(true)]);
+    tall_frame(app, vec![button(false)]);
+}
