@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, Read};
 use std::path::{Component, Path};
 use std::sync::Arc;
 
@@ -65,6 +65,7 @@ pub(crate) struct Limits {
 
 impl Limits {
     /// The limit of the program, with `open` points open.
+    #[cfg(test)]
     pub(crate) fn of_program(open: usize) -> Limits {
         Limits {
             points: POINTS_MAX,
@@ -460,13 +461,14 @@ pub(crate) fn regular_file(path: &Path, progress: &Progress) -> Result<File, Fai
 }
 
 /// Reads the `.pos` file at `path`. The path goes into no text of the result.
+#[cfg(test)]
 pub(crate) fn open(
     path: &Path,
     limits: Limits,
     progress: &Progress,
 ) -> Result<SolutionFile, Failure> {
     let file = regular_file(path, progress)?;
-    let input = BufReader::new(Counting {
+    let input = io::BufReader::new(Counting {
         inner: file,
         progress,
     });
