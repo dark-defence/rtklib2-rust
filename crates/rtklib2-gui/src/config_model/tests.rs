@@ -2176,105 +2176,78 @@ fn a_value_that_was_kept_says_where() {
     }
 }
 
-// ---- keys that the receiver does not have ------------------------------------------
+// ---- search and "Show" -------------------------------------------------------------
 
-/// A made-up receiver that refuses each poll with a key of `missing` (3.10.25) and
-/// answers the others from the fixture. Returns the model and the polls per layer.
-fn poll_receiver(missing: &[KeyId]) -> (ConfigModel, TagIssuer, Vec<Layer>) {
-    let mut model = ConfigModel::new();
-    let mut tags = TagIssuer::default();
-    let mut queue: std::collections::VecDeque<_> = model.press_read(&mut tags).into();
-    let mut polls = Vec::new();
-    while let Some((tag, request)) = queue.pop_front() {
-        let Request::Read(read) = request else {
-            panic!("only polls go out: {request:?}");
-        };
-        polls.push(read.layer);
-        let outcome = if read.keys.iter().any(|id| missing.contains(id)) {
-            read_end(AckOutcome::Rejected)
-        } else {
-            let mut items = ram_fixture();
-            items.retain(|(id, _)| read.keys.contains(id));
-            answer(read.layer, items)
-        };
-        let effect = model.on_report(&mut tags, &report(tag, outcome, false));
-        queue.extend(effect.expect("the tag is open").follow_up);
-    }
-    (model, tags, polls)
+fn entry(info: KeyInfo) -> &'static config_text::Entry {
+    config_text::entry_of(info.id).expect("a setting of the view")
+}
+
+fn shown_names(model: &ConfigModel) -> Vec<&'static str> {
+    all_groups()
+        .flat_map(group_rows)
+        .filter(|row| model.shows(row))
+        .map(|row| row.name)
+        .collect()
 }
 
 #[test]
-fn a_refused_read_is_split_until_the_unknown_key_is_found() {
-    let all = screen_ids();
-    let one = vec![keys::NAVSPG_DYNMODEL.id];
-    let two = vec![keys::RATE_MEAS.id, keys::ITFM_ENABLE.id];
-    for missing in [Vec::new(), one, two, all.clone()] {
-        let (model, _, polls) = poll_receiver(&missing);
-        assert!(!model.busy());
-        let count = |layer| polls.iter().filter(|poll| **poll == layer).count();
-        assert!(count(Layer::Ram) <= 2 * all.len(), "{}", missing.len());
-        let known: Vec<KeyId> = all
-            .iter()
-            .copied()
-            .filter(|id| !missing.contains(id))
-            .collect();
-        assert_eq!(model.known_keys(), known);
-        for layer in LAYERS {
-            // With no known key there is nothing to read again.
-            if known.is_empty() && layer != Layer::Ram {
-                continue;
-            }
-            let Column::Values { values, .. } = model.column(layer) else {
-                panic!("{layer:?} of {}: {:?}", missing.len(), model.column(layer));
-            };
-            let mut read: Vec<KeyId> = values.keys().copied().collect();
-            read.sort();
-            let mut wanted = known.clone();
-            wanted.sort();
-            assert_eq!(read, wanted, "{layer:?}");
-        }
-        // Each other layer is read once, and once more after a refusal.
-        let again = usize::from(!missing.is_empty() && !known.is_empty());
-        for layer in [Layer::Bbr, Layer::Flash, Layer::Default] {
-            if !known.is_empty() {
-                assert_eq!(count(layer), 1 + again, "{layer:?}");
-            }
-        }
-    }
+fn the_search_finds_name_help_and_key_name() {
+    let (mut model, _) = loaded();
+    let mut found = |query: &str| {
+        model.set_search(query.to_owned());
+        shown_names(&model)
+    };
+    assert_eq!(found("sbas"), ["SBAS", "SBAS L1 C/A"]);
+    // The name, the help line and the u-blox name, without regard to case.
+    assert_eq!(found("MEASUREMENT RATE"), ["Measurement rate"]);
+    assert_eq!(found("above the horizon"), ["Lowest satellite angle"]);
+    assert_eq!(found("itfm-enable"), ["Watch for interference"]);
+    assert!(found("no such words").is_empty());
+    assert_eq!(found("  ").len(), 41);
+    // The long text is not searched.
+    assert!(found("reflections").is_empty());
 }
 
 #[test]
-fn no_answer_ends_the_split() {
-    let mut model = ConfigModel::new();
-    let mut tags = TagIssuer::default();
-    let requests = model.press_read(&mut tags);
-    let ram = requests[0].0;
-    let halves = model
-        .on_report(
-            &mut tags,
-            &report(ram, read_end(AckOutcome::Rejected), false),
-        )
-        .unwrap()
-        .follow_up;
-    assert_eq!(halves.len(), 2);
-    let silent = report(halves[0].0, read_end(AckOutcome::NoAnswer), false);
+fn show_lists_only_changed_or_only_lost_settings() {
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => ram_fixture(),
+        Layer::Flash => vec![(keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, 0))],
+        _ => Vec::new(),
+    });
+    assert!(model.bar().lost);
+    model.set_only(true);
+    assert_eq!(shown_names(&model), ["Kind of movement"]);
+    // With an edit, the changed and the wrong ones.
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
     assert!(
         model
-            .on_report(&mut tags, &silent)
-            .unwrap()
-            .follow_up
-            .is_empty()
+            .set_number_text(keys::NAVSPG_INFIL_MINCNO.id, "x")
+            .is_err()
     );
-    let refused = report(halves[1].0, read_end(AckOutcome::Rejected), false);
-    assert!(
-        model
-            .on_report(&mut tags, &refused)
-            .unwrap()
-            .follow_up
-            .is_empty()
+    assert_eq!(
+        shown_names(&model),
+        ["Measurement rate", "Weakest signal to use"]
     );
-    assert_eq!(model.cell_text(Layer::Ram, &keys::RATE_MEAS), "no answer");
+    assert!(!model.bar().lost);
+    // With nothing to show, "Show" ends.
+    let (mut clean, _) = loaded();
+    clean.set_only(true);
+    clean.end_empty_show();
+    assert!(!clean.only());
 }
+
+#[test]
+fn a_change_outside_the_search_still_counts_in_the_bar() {
+    let (mut model, _) = loaded();
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    model.set_search("sbas".to_owned());
+    assert!(!model.shows(entry(keys::RATE_MEAS)));
+    assert_eq!(model.bar().text, "1 change not written");
+    assert_eq!(model.changes().len(), 1);
+}
+
+// ---- keep for good -----------------------------------------------------------------
 
 /// RAM with a rate of 200 ms, a movement of 2 and no message NAV-PVT; Flash and
 /// Default hold 1000 ms, 0 and 1, so all three differ after power off.
@@ -2316,6 +2289,17 @@ fn lost_model(bbr: bool) -> (ConfigModel, TagIssuer) {
     (model, tags)
 }
 
+/// RATE_MEAS = 200 and NAVSPG_DYNMODEL = 2 to RAM, BBR and Flash (layers 0x07), and
+/// to RAM and Flash (0x05); the sums were worked out with a separate script.
+const KEEP_ALL_LAYERS_BYTES: [u8; 23] = [
+    0xb5, 0x62, 0x06, 0x8a, 0x0f, 0x00, 0x00, 0x07, 0x00, 0x00, 0x01, 0x00, 0x21, 0x30, 0xc8, 0x00,
+    0x21, 0x00, 0x11, 0x20, 0x02, 0x14, 0xcd,
+];
+const KEEP_WITHOUT_BBR_BYTES: [u8; 23] = [
+    0xb5, 0x62, 0x06, 0x8a, 0x0f, 0x00, 0x00, 0x05, 0x00, 0x00, 0x01, 0x00, 0x21, 0x30, 0xc8, 0x00,
+    0x21, 0x00, 0x11, 0x20, 0x02, 0x12, 0xb1,
+];
+
 /// The keys of the one write request.
 fn written_keys(requests: &[(Tag, Request)]) -> Vec<u32> {
     match requests {
@@ -2324,6 +2308,91 @@ fn written_keys(requests: &[(Tag, Request)]) -> Vec<u32> {
         }
         other => panic!("not one write: {other:?}"),
     }
+}
+
+#[test]
+fn keep_for_good_writes_the_values_of_now_and_asks_first() {
+    let (mut model, mut tags) = lost_model(true);
+    // An edit is no value of now.
+    model.set_number(keys::RATE_MEAS.id, 0.5).unwrap();
+    model.ask_keep(None);
+    let dialog = model.dialog().unwrap();
+    assert_eq!(dialog.title, "Keep these settings for good?");
+    assert_eq!(dialog.ok, "Keep 2 settings");
+    // The message of the program is not in the list.
+    assert_eq!(
+        dialog.rows,
+        [
+            [
+                "Measurement rate",
+                "5 per second",
+                "else 1 per second after power off"
+            ],
+            [
+                "Kind of movement",
+                "Not moving",
+                "else General use after power off"
+            ],
+        ]
+    );
+    assert_eq!(
+        dialog.lines,
+        ["The receiver keeps the values that it has now and starts with them after a restart."]
+    );
+    let requests = model.confirm_ok(&mut tags);
+    // CFG-RATE-MEAS and CFG-NAVSPG-DYNMODEL.
+    assert_eq!(written_keys(&requests), [0x3021_0001, 0x2011_0021]);
+    assert_eq!(
+        request_frame(&requests[0].1).unwrap().to_bytes(),
+        KEEP_ALL_LAYERS_BYTES
+    );
+}
+
+#[test]
+fn keep_for_good_without_bbr_leaves_it_out_and_says_so() {
+    let (mut model, mut tags) = lost_model(false);
+    model.ask_keep(None);
+    let dialog = model.dialog().unwrap();
+    assert_eq!(
+        dialog.lines[1],
+        "The receiver does not show the values of its backup battery. An older value there would win after a restart."
+    );
+    let requests = model.confirm_ok(&mut tags);
+    assert_eq!(
+        request_frame(&requests[0].1).unwrap().to_bytes(),
+        KEEP_WITHOUT_BBR_BYTES
+    );
+}
+
+#[test]
+fn keep_for_good_of_one_setting_writes_only_it() {
+    let (mut model, mut tags) = lost_model(true);
+    model.ask_keep(Some(keys::NAVSPG_DYNMODEL.id));
+    assert_eq!(model.dialog().unwrap().ok, "Keep 1 setting");
+    let requests = model.confirm_ok(&mut tags);
+    assert_eq!(written_keys(&requests), [0x2011_0021]);
+}
+
+#[test]
+fn keep_for_good_asks_nothing_when_nothing_is_lost_or_busy() {
+    let (mut model, _) = loaded();
+    model.ask_keep(None);
+    assert!(model.confirm().is_none());
+    let (mut model, mut tags) = lost_model(true);
+    model.ask_keep(Some(keys::MSGOUT_UBX_NAV_PVT_USB.id));
+    assert!(model.confirm().is_none(), "a message of the program");
+    model.press_read(&mut tags);
+    model.ask_keep(None);
+    assert!(model.confirm().is_none(), "busy");
+}
+
+#[test]
+fn cancel_of_keep_for_good_writes_nothing() {
+    let (mut model, mut tags) = lost_model(true);
+    model.ask_keep(None);
+    model.confirm_cancel();
+    assert!(model.confirm_ok(&mut tags).is_empty());
+    assert!(!model.busy());
 }
 
 // ---- back to factory settings ------------------------------------------------------
@@ -2431,6 +2500,106 @@ fn an_empty_memory_cannot_be_ticked() {
         model.dialog().unwrap().lines,
         ["The receiver holds no kept settings."]
     );
+}
+
+// ---- keys that the receiver does not have ------------------------------------------
+
+/// A made-up receiver that refuses each poll with a key of `missing` (3.10.25) and
+/// answers the others from the fixture. Returns the model and the polls per layer.
+fn poll_receiver(missing: &[KeyId]) -> (ConfigModel, TagIssuer, Vec<Layer>) {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    let mut queue: std::collections::VecDeque<_> = model.press_read(&mut tags).into();
+    let mut polls = Vec::new();
+    while let Some((tag, request)) = queue.pop_front() {
+        let Request::Read(read) = request else {
+            panic!("only polls go out: {request:?}");
+        };
+        polls.push(read.layer);
+        let outcome = if read.keys.iter().any(|id| missing.contains(id)) {
+            read_end(AckOutcome::Rejected)
+        } else {
+            let mut items = ram_fixture();
+            items.retain(|(id, _)| read.keys.contains(id));
+            answer(read.layer, items)
+        };
+        let effect = model.on_report(&mut tags, &report(tag, outcome, false));
+        queue.extend(effect.expect("the tag is open").follow_up);
+    }
+    (model, tags, polls)
+}
+
+#[test]
+fn a_refused_read_is_split_until_the_unknown_key_is_found() {
+    let all = screen_ids();
+    let one = vec![keys::NAVSPG_DYNMODEL.id];
+    let two = vec![keys::RATE_MEAS.id, keys::ITFM_ENABLE.id];
+    for missing in [Vec::new(), one, two, all.clone()] {
+        let (model, _, polls) = poll_receiver(&missing);
+        assert!(!model.busy());
+        let count = |layer| polls.iter().filter(|poll| **poll == layer).count();
+        assert!(count(Layer::Ram) <= 2 * all.len(), "{}", missing.len());
+        let known: Vec<KeyId> = all
+            .iter()
+            .copied()
+            .filter(|id| !missing.contains(id))
+            .collect();
+        assert_eq!(model.known_keys(), known);
+        for layer in LAYERS {
+            // With no known key there is nothing to read again.
+            if known.is_empty() && layer != Layer::Ram {
+                continue;
+            }
+            let Column::Values { values, .. } = model.column(layer) else {
+                panic!("{layer:?} of {}: {:?}", missing.len(), model.column(layer));
+            };
+            let mut read: Vec<KeyId> = values.keys().copied().collect();
+            read.sort();
+            let mut wanted = known.clone();
+            wanted.sort();
+            assert_eq!(read, wanted, "{layer:?}");
+        }
+        // Each other layer is read once, and once more after a refusal.
+        let again = usize::from(!missing.is_empty() && !known.is_empty());
+        for layer in [Layer::Bbr, Layer::Flash, Layer::Default] {
+            if !known.is_empty() {
+                assert_eq!(count(layer), 1 + again, "{layer:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn no_answer_ends_the_split() {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    let requests = model.press_read(&mut tags);
+    let ram = requests[0].0;
+    let halves = model
+        .on_report(
+            &mut tags,
+            &report(ram, read_end(AckOutcome::Rejected), false),
+        )
+        .unwrap()
+        .follow_up;
+    assert_eq!(halves.len(), 2);
+    let silent = report(halves[0].0, read_end(AckOutcome::NoAnswer), false);
+    assert!(
+        model
+            .on_report(&mut tags, &silent)
+            .unwrap()
+            .follow_up
+            .is_empty()
+    );
+    let refused = report(halves[1].0, read_end(AckOutcome::Rejected), false);
+    assert!(
+        model
+            .on_report(&mut tags, &refused)
+            .unwrap()
+            .follow_up
+            .is_empty()
+    );
+    assert_eq!(model.cell_text(Layer::Ram, &keys::RATE_MEAS), "no answer");
 }
 
 #[test]
