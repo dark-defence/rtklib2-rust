@@ -395,14 +395,18 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - Kind: a field read from or written to the wrong place.
 - Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
 - C place: `src/rtkcmn.c`: function `readantex`, lines 2566-2571 and 2579-2595; function
-  `satid2no`, lines 475-501.
+  `satid2no`, lines 475-501; function `searchpcv`, lines 2667-2687.
 - C does: Reads a serial number of 3 characters as a satellite number. For a receiver
   antenna with the serial number `012` or `123` the north and east offsets change places,
-  and the sections of all systems are read, so the last one counts.
-- rtklib2 does: A serial number never makes a receiver a satellite. A satellite antenna
-  has a system letter and two digits in this field.
+  and the sections of all systems are read, so the last one counts. A satellite above the
+  numbers of RTKLIB-EX stays in the list as a receiver antenna with no offset.
+- rtklib2 does: An entry is a satellite antenna only when this field is a system letter
+  and two digits, with any number. A receiver with such a serial number (for example
+  `G12`) is left out without a note.
 - Effect: An individual calibration with a numeric serial number keeps its GPS offsets.
-  The IGS file `igs14.atx` has 382 receiver antennas and none with a serial number.
+  The IGS file `igs14.atx` has 382 receiver antennas, none with a serial number, and 326
+  satellite antennas; 8 of these (`E51`, `E52`, `C56` to `C61`) are above the numbers of
+  RTKLIB-EX.
 
 ### KD-AN3
 
