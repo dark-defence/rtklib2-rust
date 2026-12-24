@@ -558,7 +558,7 @@ fn drag(
         pressed,
         modifiers: egui::Modifiers::NONE,
     };
-    let mut step = |view: &mut PlotsView, events| {
+    let step = |view: &mut PlotsView, events| {
         frame(ctx, view, shown, true, SCREEN, events);
     };
     step(view, vec![egui::Event::PointerMoved(from)]);
