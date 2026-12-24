@@ -10,14 +10,32 @@
 
 use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
-use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::coord::{Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+
+/// End of the line of a time mark that has no position in a stored `.pos` file.
+/// RTKLIB-EX value. The writer does not write these lines.
+pub const NO_POSITION_MARK: &str = "Q=0, Time mark is not valid";
+
+/// The `.pos` files below `folder`, sorted.
+pub fn stored_pos_files(folder: &std::path::Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            stored_pos_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "pos") {
+            out.push(path);
+        }
+    }
+    out.sort();
+}
 
 /// The path of a file in the folder `testdata/` of the workspace root.
 pub fn testdata(relative: &str) -> PathBuf {
@@ -402,6 +420,104 @@ pub fn read_reference_text(name: &str) -> String {
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
 }
 
+/// The text of the file that the unchanged C program wrote for the run `run`:
+/// `testdata/reference/rtk_<run><suffix>`.
+pub fn read_original_run_file(run: &str, suffix: &str) -> String {
+    read_reference_text(&format!("rtk_{run}{suffix}"))
+}
+
+/// The text of `testdata/reference/stable/<name>` when that file is there, else of
+/// `testdata/reference/<name>`. The folder `stable` holds the files of the C program with one
+/// changed function, only where they differ (`testdata/reference/commands.txt`, "Runs of
+/// rnx2rtkp with a stable covariance update").
+pub fn read_stable_or_original_text(name: &str) -> String {
+    let stable = format!("stable/{name}");
+    if testdata("reference").join(&stable).exists() {
+        read_reference_text(&stable)
+    } else {
+        read_reference_text(name)
+    }
+}
+
+/// The names of the files of `testdata/reference/stable`, without the patch of the C program.
+pub fn stable_file_names() -> BTreeSet<String> {
+    std::fs::read_dir(testdata("reference").join("stable"))
+        .expect("stable folder")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("name")
+        })
+        .filter(|name| !name.ends_with(".patch"))
+        .collect()
+}
+
+/// The print step of a deviation of a solution line (m).
+const DEVIATION_PRINT_STEP: f64 = 1e-4;
+
+/// The number of lines with a deviation that is printed as 0, and the number of lines with a
+/// covariance above the product of its two deviations, each one step larger. A sound file gives
+/// 0 and 0.
+pub fn soundness_counts(lines: &[PosLine]) -> [usize; 2] {
+    let zero = lines
+        .iter()
+        .filter(|l| l.sdn == 0.0 || l.sde == 0.0 || l.sdu == 0.0)
+        .count();
+    let over = lines
+        .iter()
+        .filter(|l| {
+            let [n, e, u] = [l.sdn, l.sde, l.sdu].map(|sd| sd + DEVIATION_PRINT_STEP);
+            l.sdne * l.sdne > n * e || l.sdeu * l.sdeu > e * u || l.sdun * l.sdun > u * n
+        })
+        .count();
+    [zero, over]
+}
+
+/// The position of the mark `code` in the block `SOLUTION/ESTIMATE` of
+/// `testdata/station/igs20P2131_cut.snx` (m, ECEF), the weekly station solution of the IGS.
+pub fn station_mark(code: &str) -> [f64; 3] {
+    let text = String::from_utf8(read_bytes("station/igs20P2131_cut.snx")).expect("text");
+    let block: Vec<Vec<&str>> = text
+        .lines()
+        .skip_while(|line| *line != "+SOLUTION/ESTIMATE")
+        .take_while(|line| *line != "-SOLUTION/ESTIMATE")
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    ["STAX", "STAY", "STAZ"].map(|kind| {
+        let words = block
+            .iter()
+            .find(|words| words.get(1..3) == Some(&[kind, code]))
+            .unwrap_or_else(|| panic!("no {kind} of {code}"));
+        number(words[8])
+    })
+}
+
+/// The distance (m) of each line from the position that the surveyed marks give: STR1 plus the
+/// base position `base` of the run (m, ECEF) minus STR2.
+pub fn vector_errors(lines: &[PosLine], base: [f64; 3]) -> Vec<f64> {
+    let (rover_mark, base_mark) = (station_mark("STR1"), station_mark("STR2"));
+    let expected: [f64; 3] = std::array::from_fn(|i| rover_mark[i] + base[i] - base_mark[i]);
+    lines
+        .iter()
+        .map(|line| {
+            let position = Geodetic::try_new(
+                line.latitude.to_radians(),
+                line.longitude.to_radians(),
+                line.height,
+            )
+            .expect("position");
+            let got = geodetic_to_ecef(&position).into_array();
+            got.iter()
+                .zip(expected)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f64>()
+                .sqrt()
+        })
+        .collect()
+}
+
 /// Reads `testdata/reference/spp_gps_0759.pos` and parses its solution lines.
 pub fn read_pos_lines() -> Vec<PosLine> {
     parse_pos_lines(&read_reference_text("spp_gps_0759.pos"))
@@ -639,6 +755,10 @@ pub const TIME_BOUND: f64 = 0.0005 + 1e-6;
 /// 5.55e-5, 4.53e-5 and 4.98e-5 m (north, east, up), that is the print rounding. The
 /// bound is 1e-4 m, a little below twice the largest print rounding. `untested`.
 pub const POSITION_BOUND: f64 = 1e-4;
+
+/// Largest difference of a deviation between the files of the unchanged and of the changed C
+/// program (m). Largest measured: 0.0054 (RTK runs), 0.0033 (post-processing runs).
+pub const BASE_LINE_DEVIATION_BOUND: f64 = 6e-3 + 1e-9;
 
 /// Start value of the bound of the GDOP of a rejected epoch: the trace prints 1
 /// decimal (at most 0.05). `untested`.
@@ -1252,10 +1372,10 @@ pub const RTK_RUNS: [&str; 20] = [
 ];
 
 /// Reads a stored file of a run: `suffix` is `.conf`, `.pos`, `.pos.stat` or `_trace.txt`.
+/// It is the file of the C program with one changed function where the folder `stable` has it
+/// ([`read_stable_or_original_text`]); [`read_original_run_file`] gives the unchanged one.
 pub fn read_rtk_run_file(run: &str, suffix: &str) -> String {
-    let path = testdata("reference").join(format!("rtk_{run}{suffix}"));
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+    read_stable_or_original_text(&format!("rtk_{run}{suffix}"))
 }
 
 /// Reads the satellite id of a line `$ION` or `$SAT`: the text of the satellite id of C
@@ -2053,23 +2173,12 @@ pub const RTK_FIX_RUNS: [&str; 8] = [
     "gps_ar_gap",
 ];
 
+/// The stored run of `commands.txt`, the section on the stable covariance update, with
+/// dynamics on and 30 s between the epochs. It has no trace and no status file.
+pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
+
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
 pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
-
-/// Bound of the six deviations of a fixed line of the runs `gps_ar_cont`, `gps_ar_iono`,
-/// `gps_ar_start` and `gps_ar_gap` (m). The fixed covariance is the difference of nearly
-/// equal numbers: without dynamics the position variance of an epoch starts at 900 m^2.
-/// Twice the largest change that a last bit of the input made (2.8e-3 m, measured on macOS
-/// ARM64, release build), rounded up.
-pub const RTK_FIXED_DEVIATION_BOUND: f64 = 6e-3;
-
-/// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
-/// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last
-/// place 1.71e-4. With the exact C inverse, macOS ARM64, local stable: debug build 1.833e-4
-/// (sdn, epoch 97), release build 4.999e-5. The check passes inside 1e-3 on Linux, macOS and
-/// Windows in CI (the values are not printed there). The filter of a kinematic run is
-/// ill-conditioned, so a last bit of the input moves the print by more than one print step.
-pub const RTK_KINEMATIC_DEVIATION_BOUND: f64 = 1e-3;
 
 /// Bound of the Doppler difference and of its mean in the trace line "slip detected doppler"
 /// (cycles/s): one print step of the `%.3f` format of RTKLIB-EX plus 1e-9.
@@ -2084,20 +2193,6 @@ pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;
 /// library as the C program. On another target the last bits of `sin`, `cos` and the other
 /// functions of the system math library can differ.
 pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
-
-/// Bound of the variance of the phase bias of `$SAT` (m^2). On the host of the stored C
-/// output it is `STAT_VARIANCE_BOUND`, one print step of `%.6f`. On another target it is
-/// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
-/// the trace line "3 sat=", and the test `rtk_double_differences_agree_with_the_c_trace`
-/// holds that print on every target. Reason, a reading: at the first epochs of a static run
-/// the value can move by more than one step of `%.6f` when the last bits of the math library
-/// change. Runs of the C program on other targets that check this reading are in
-/// `testdata/reference/commands.txt`, section 16 and later.
-pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
-    STAT_VARIANCE_BOUND
-} else {
-    TRACE_STATE_BOUND
-};
 
 /// The line `resamb : validation ok` or the message "ambiguity validation failed" of one
 /// search.

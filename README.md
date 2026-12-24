@@ -38,8 +38,9 @@ effort.
 
 - **Checked against C.** Tests compare results epoch by epoch with stored output of
   RTKLIB-EX. In release builds on macOS ARM64, every solution line of all stored RTK
-  float runs but two, and of eight stored runs with integer ambiguity search, must equal
-  the C text. See [the checks](#checks-against-the-c-program).
+  float runs but two, and of nine stored runs with integer ambiguity search, must equal
+  the stored text. Where fix KD-RK18 changes a run, that text comes from RTKLIB-EX with
+  one function changed. See [the checks](#checks-against-the-c-program).
 - **C defects fixed.** [A list][guide-fixed-c-defects] names each defect of the C code
   that rtklib2 fixes, and its effect.
 - **One library entry.** Add `rtklib2` and get RINEX, UBX, RTCM 3, positioning and
@@ -101,7 +102,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
-| Results | Writes `.pos` text of RTKLIB without velocity columns. Reads `.pos` text, with velocity columns, and GSI daily coordinates. |
+| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), without velocity columns. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
 | Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
 
@@ -213,7 +214,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 297 of 334 funct
 `src/rtklib.h`. Left out 37: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 82 ported, 60 partly, 155 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 82 ported, 70 partly, 145 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -222,13 +223,13 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 82 | 60 | 155 | 297 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 82 | 70 | 145 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
 | Earth models, geoid, datums | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
-| Option files | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 9 | 9 |
+| Option files | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 9 | 0 | 9 |
 | PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | Post-processing (rnx2rtkp) | 🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜ | 1 | 0 | 4 | 5 |
 | Precise products and antennas | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 15 | 15 |
@@ -247,7 +248,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | SBAS | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 5 | 2 | 5 | 12 |
 | Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟩🟨🟨⬜ | 11 | 4 | 1 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
-| Solution output | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 5 | 10 | 15 |
+| Solution output | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 6 | 9 | 15 |
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Stream server (str2str) | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 2 | 3 | 0 | 5 |
 | Streams, NTRIP, downloads | 🟩🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 1 | 8 | 7 | 16 |
@@ -264,8 +265,8 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 333, `Partly`
-219, `Planned` 90, `New` 842, `Out` 245.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 337, `Partly`
+234, `Planned` 90, `New` 823, `Out` 245.
 
 - Ported (82, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -273,9 +274,9 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 333, 
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (60, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (70, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (155, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (145, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts
@@ -309,42 +310,51 @@ stations STR1 and STR2 of Geoscience Australia); each test names the values that
 holds within a tolerance and the values that it only prints. The single point `.pos`
 file written for the GPS data is compared with the stored C file line by line (a
 standard deviation can differ in the last digit, because C stores it as `float`). The
-stored C output was made on macOS on ARM64. Where tests check RTK phase bias variance,
-other targets use the C trace print step (0.001 m^2). The C status file print step
-is 0.000001 m^2. Earlier CI measurements found differences from the stored output up
-to 0.0000094 m^2. One reading is that the last bits of the system math library cause
-this.
+stored C output was made on macOS on ARM64.
 
-Historical runs on 2026-12-07 support this reading for Linux ARM64 (GCC, Ubuntu 24.04
+The expected text of the RTK tests is the output of RTKLIB-EX at the named commit. In
+the runs where the covariance form of the filter changes that output (known difference
+KD-RK18), it is the output of RTKLIB-EX with this one function changed; the patch is in
+`testdata/reference/stable/`, and the output of the unchanged program stays beside it.
+In one trial run on Linux ARM64 (GCC), with 38 of the option files, the C text of the
+changed function differed from the macOS text in 13 of 4333 solution lines; with the
+unchanged one, in 1538. The output of that run is not stored. See
+`testdata/reference/commands.txt`.
+
+Historical runs on 2026-12-07 support the reading that the last bits of the system math
+library cause differences between targets: for Linux ARM64 (GCC, Ubuntu 24.04
 container) and Windows 11 ARM64 (MSVC, virtual machine). On each target the C output
 differed from the stored macOS output, including the phase bias variance. The port of
 that date agreed with the same-target C output within the bounds used by tests then.
 In `rtk_gps_kin` (kinematic, with dynamics), C also had another solution status than
-the stored output in 1 of 120 epochs on each target. This filter is ill-conditioned,
-so a last bit can change later epochs. That port gave the whole C solution text in
-every line of all 20 RTK runs, in debug and release. See `testdata/reference/commands.txt`,
+the stored output in 1 of 120 epochs on each target. In this run the covariance form of
+RTKLIB-EX depends on the last bits. That port gave the whole C solution text in every
+line of all 20 RTK runs, in debug and release. See `testdata/reference/commands.txt`,
 sections 16 and 17. These measurements predate the RTK changes. They do not show that
 the current port repeats those results. On Windows x86-64, macOS Intel and Linux
 x86-64, this reading has no check from a run of C.
 
 NavIC follows the C rules, but no stored data set checks it. Last bits can differ
-between targets and, on macOS and iOS, between debug and release. In the RTK filter
-such differences can grow. With default `std` math on macOS ARM64, release tests
-require every solution line of all stored RTK float runs but two to equal the whole
-stored C `.pos` text. This covers 2672 lines and excludes the headers. Two runs have
-separate checks.
+between targets and, on macOS and iOS, between debug and release. With default `std`
+math on macOS ARM64, release tests require every solution line of all stored RTK float
+runs but two to equal the whole stored C `.pos` text. This covers 2672 lines of 23 runs
+and excludes the headers: 955 lines of 8 runs equal the text of the unchanged program,
+and 1717 lines of 15 runs the text of the changed one. Two runs have separate checks.
 
 - In `multi_dop`, the changed choice of reference satellite can alter deviation digits.
 - In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
   and deviations. The position check allows 0.15 m per axis from C. The deviations
   are only printed as information.
 
-Eight stored runs with integer ambiguity search (continuous, instantaneous and static
-start) are compared too. In release builds on macOS ARM64 all their 831 solution lines
-must equal the C text. On every target the tests require the time, status and satellite
-count of C, ratio, position and deviations within stated bounds, and for each search the
-satellite pairs, integers and verdict of the C trace. These checks compare with C only; no
-test measures the rate of wrong fixes. See the
+Nine stored runs with integer ambiguity search (continuous, instantaneous, static
+start, and one with dynamics and 30 s between the epochs) are compared too. In release
+builds on macOS ARM64 all their 951 solution lines must equal the C text; 115 of them are
+text of the unchanged program. On every target the tests require the time, status and
+satellite count of C, ratio, position and deviations within stated bounds, and for each
+search of eight runs the satellite pairs, integers and verdict of the C trace. These
+checks compare with C only; no test measures the rate of wrong fixes. The run with
+dynamics is also checked against surveyed marks, as a guard against jumps, not as a
+claim of accuracy. See the
 [tests of fixed solutions](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_fix_reference.rs).
 
 See the [RTK reference tests](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_reference.rs) for current
@@ -352,10 +362,7 @@ checks and bounds. The module doc of [`rtklib2_core::rtk`](https://github.com/da
 describes the known differences. These tests check how closely the port agrees with C.
 They do not measure position accuracy.
 
-On 2026-12-20, measured on macOS ARM64 with default `std` math, release matched 2143 of
-2307 whole C solution lines. Debug matched 1305 of 2307, with every line equal in 3
-runs. The release counts include 71 of 120 lines in `multi_dop` and 0 of 115 in
-`gps_iflc`. Matching-line counts in debug and on other targets are printed as
+Matching-line counts in debug and on other targets are printed as
 information. No whole-line assertion applies there.
 
 </details>

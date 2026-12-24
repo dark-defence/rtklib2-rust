@@ -467,3 +467,18 @@ fn live_state_requests_follow_enabled_selected_ranges() {
         Err(rtklib2::CoreError::NoObservations)
     );
 }
+
+#[test]
+fn option_files() -> Result<(), rtklib2::FormatsError> {
+    use rtklib2::options::{OptionSet, OptionValue, read_options};
+
+    let (mut set, notes) = read_options(&b"pos1-elmask =10\n"[..])?;
+    assert!(notes.is_empty());
+    assert_eq!(set.get("pos1-elmask"), Some(&OptionValue::Number(10.0)));
+    set.set("pos1-elmask", "15")?;
+    assert_eq!(set, OptionSet::default());
+    let mut file = Vec::new();
+    set.write(&mut file, "")?;
+    assert_eq!(read_options(&file[..])?.0, set);
+    Ok(())
+}

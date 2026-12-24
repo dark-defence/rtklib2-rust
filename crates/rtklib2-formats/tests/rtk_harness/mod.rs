@@ -5,11 +5,9 @@
 //! reads its option file, its three input files, the base position and the base epoch that C
 //! gives to its RTK step with each rover epoch ([`pair_base_epochs`]). The tests that compare
 //! the RTK engine with the stored C output use this module. It also has `engine_base` and the
-//! helper `assert_baseline_residuals`; the argument `covariance_rule` of
-//! `assert_status_views` and `assert_double_differences` (false for the runs that are not
-//! sound); and the rules of the loss-of-lock and Doppler slips of the four multi-system runs
-//! in `assert_events`. A test file uses it as `mod common; mod rtk_harness;` and reaches the
-//! shared helpers as `crate::common`.
+//! helper `assert_baseline_residuals`, and the rules of the loss-of-lock and Doppler slips of
+//! the four multi-system runs in `assert_events`. A test file uses it as `mod common; mod
+//! rtk_harness;` and reaches the shared helpers as `crate::common`.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
@@ -17,9 +15,9 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
-    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_FIX_RUNS, RTK_OPTION_RUNS, RTK_RUNS,
-    RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND,
-    STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_BIAS_VARIANCE_BOUND,
+    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
+    RTK_OPTION_RUNS, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS,
+    STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
     STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND,
     STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND,
     TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file,
@@ -62,10 +60,14 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// `common::testdata`), in the order rover, base, navigation. Source: `commands.txt`,
 /// section 14.
 ///
-/// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`.
+/// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`, and is
+/// not `RTK_DYNAMICS_RUN`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     assert!(
-        RTK_RUNS.contains(&run) || RTK_OPTION_RUNS.contains(&run) || RTK_FIX_RUNS.contains(&run),
+        RTK_RUNS.contains(&run)
+            || RTK_OPTION_RUNS.contains(&run)
+            || RTK_FIX_RUNS.contains(&run)
+            || run == RTK_DYNAMICS_RUN,
         "not a stored RTK run: {run:?}"
     );
     if run == "gps_intp" {
@@ -201,11 +203,11 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`: the option file, the
-/// files of [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
-/// `ant2-postype=xyz`. The pairs use the time interpolation rule when `misc-timeinterp` is
-/// `on`. A run with a time step ([`run_time_step`]) keeps only the epochs of that step, of
-/// both receivers.
+/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS` or `RTK_DYNAMICS_RUN`: the
+/// option file, the files of [`rtk_run_inputs`], the base position, the systems and the
+/// pairs. It asserts `ant2-postype=xyz`. The pairs use the time interpolation rule when
+/// `misc-timeinterp` is `on`. A run with a time step ([`run_time_step`]) keeps only the
+/// epochs of that step, of both receivers.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(
@@ -354,11 +356,7 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 /// that C prints as the constant 0.0 (bullets c, g and h), and within the `STAT_*` bounds for
 /// the other printed numbers. Panics on a difference; `largest` gets every difference.
 ///
-/// `covariance_rule`: with `false` the field "$SAT variance" is information only (it goes to
-/// `largest` and is not asserted), for a run that is not sound, whose C covariance is not a
-/// covariance (`UNSOUND_RUNS`); every other field stays a rule. With `true` the field is
-/// within `STAT_BIAS_VARIANCE_BOUND`: one print step of `%.6f` on the host of the stored C
-/// output (macOS on ARM64), one print step of `%.3f` on another target.
+/// `variance_bound`: the bound of the field "$SAT variance" (m^2).
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed the state update of C; the `Single`
@@ -399,7 +397,7 @@ pub fn assert_status_views(
     solution: &Solution,
     c: &StatEpoch,
     largest: &mut FieldLargest,
-    covariance_rule: bool,
+    variance_bound: f64,
 ) {
     let place = (context, index);
     let options = rtk.options();
@@ -709,20 +707,15 @@ pub fn assert_status_views(
             assert_optional(place, field, port, wanted, bound, largest);
         }
         let field = "$SAT variance";
-        if covariance_rule {
-            let variance = (status.bias_variance, c.bias_variance);
-            assert_optional(
-                place,
-                field,
-                variance.0,
-                variance.1,
-                STAT_BIAS_VARIANCE_BOUND,
-                largest,
-            );
-        } else {
-            let difference = optional_difference(status.bias_variance, c.bias_variance);
-            largest.add(field, index, difference);
-        }
+        let variance = (status.bias_variance, c.bias_variance);
+        assert_optional(
+            place,
+            field,
+            variance.0,
+            variance.1,
+            variance_bound,
+            largest,
+        );
     }
 }
 
@@ -735,10 +728,6 @@ pub fn assert_status_views(
 /// 4 lines, then 8), or when the epoch ends inside the iteration loop or after a pass with
 /// rows; the helper panics on such an epoch. An epoch without rows passes when C has no line.
 /// Panics on a difference; `largest` gets every difference.
-///
-/// `covariance_rule`: with `false` the field "P" (the variance of the bias state) is
-/// information only, for a run that is not sound (`UNSOUND_RUNS`); "R reference", "R
-/// satellite", "v" and "x" stay rules, as they are not a covariance of the filter.
 pub fn assert_double_differences(
     context: &str,
     index: usize,
@@ -746,7 +735,6 @@ pub fn assert_double_differences(
     iterations: u32,
     c: &RtkTraceEpoch,
     largest: &mut FieldLargest,
-    covariance_rule: bool,
 ) {
     let place = (context, index);
     let lines: Vec<_> = c
@@ -825,20 +813,15 @@ pub fn assert_double_differences(
         let other = (row.satellite_variance - line.satellite_variance).abs();
         assert_within(place, "R satellite", other, TRACE_VARIANCE_BOUND, largest);
         assert_optional(place, "x", row.bias, line.bias, TRACE_STATE_BOUND, largest);
-        if covariance_rule {
-            let variance = (row.bias_variance, line.bias_variance);
-            assert_optional(
-                place,
-                "P",
-                variance.0,
-                variance.1,
-                TRACE_STATE_BOUND,
-                largest,
-            );
-        } else {
-            let difference = optional_difference(row.bias_variance, line.bias_variance);
-            largest.add("P", index, difference);
-        }
+        let variance = (row.bias_variance, line.bias_variance);
+        assert_optional(
+            place,
+            "P",
+            variance.0,
+            variance.1,
+            TRACE_STATE_BOUND,
+            largest,
+        );
     }
 }
 
@@ -1506,17 +1489,17 @@ pub fn run_engine(run: &RtkRun, options: RtkOptions) -> Outcome {
     outcome
 }
 
-/// Rule RT: whether `check_whole_c_text` asserts the whole C text. True only on the host of the
-/// stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build without debug
-/// assertions. The equal text comes from the optimization: from opt-level 1 LLVM joins `sin`
-/// and `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C
-/// program does. A test cannot read the opt-level, so it reads `debug_assertions`: Cargo
+/// Rule RT: whether `check_whole_c_text` asserts the whole C text. True only on the host of
+/// the stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build without
+/// debug assertions. The equal text comes from the optimization: from opt-level 1 LLVM joins
+/// `sin` and `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the
+/// C program does. A test cannot read the opt-level, so it reads `debug_assertions`: Cargo
 /// turns them off with `--release` and on without it, and no `Cargo.toml` of this workspace
 /// changes a profile. Measured with macOS 27.0.1, stable 1.100.1, release build: every
-/// solution line of the 23 runs of `RTK_RUNS` and `RTK_OPTION_RUNS` that no known difference
-/// reaches, 2672 lines. K10 of `rtklib2_formats::pos` (the port keeps the covariance as
-/// `f64`, C as `float`) could change a last digit of a deviation; on these runs it changes
-/// none.
+/// solution line of the 23 runs of `RTK_RUNS` and `RTK_OPTION_RUNS` outside
+/// `KNOWN_DIFFERENCE_RUNS`, 2672 lines. K10 of `rtklib2_formats::pos` (the port keeps the
+/// covariance as `f64`, C as `float`) could change a last digit of a deviation; on these runs
+/// it changes none.
 pub const WHOLE_C_TEXT_RULE: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
 /// A stored run that a known difference reaches: rule RT is not applied to it (the number of
@@ -1574,8 +1557,7 @@ pub fn known_difference(name: &str) -> Option<&'static KnownDifferenceRun> {
 /// the run and both numbers) and every line is equal (the panic names the run, the first line
 /// that differs, both texts and the printed number). A run of `KNOWN_DIFFERENCE_RUNS` gets a
 /// line with the label of its known difference instead, and nothing is asserted. A debug
-/// build does not give the C text in every run (every line in only 8 of the 25 runs of
-/// `RTK_RUNS` and `RTK_OPTION_RUNS`, macOS ARM64), so there the number is not a rule.
+/// build does not give the C text in every run, so there the number is not a rule.
 pub fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let text = read_rtk_run_file(name, ".pos");
     let stored = pos_solution_text_lines(&text);

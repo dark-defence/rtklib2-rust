@@ -5,21 +5,24 @@
 //! column line of the same file. The test finds a column by its name, the reader takes
 //! it by its position.
 
+mod common;
+
+use common::{NO_POSITION_MARK, stored_pos_files, testdata};
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::{Solution, Velocity};
 use rtklib2_core::time::Time;
+use rtklib2_formats::Error;
 use rtklib2_formats::pos::{PosPosition, PosReader, PosRecord};
 use std::f64::consts::PI;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Folder of the stored files, from the folder of this crate.
-const REFERENCE_DIR: &str = "../../testdata/reference";
-
-/// Stored files whose text the field test cannot take apart: calendar time, UTC, JST,
-/// degrees-minutes-seconds, other separators and the height above the geoid. Other tests
-/// compare their records with the records of the same run in degrees and GPS time.
-const OTHER_FORMS: [&str; 12] = [
+/// Stored files whose records the field test only counts: other separators,
+/// degrees-minutes-seconds, calendar time, UTC, JST and the height above the geoid. Other
+/// tests compare the `pos_form_*` files with the same run in degrees and GPS time; the
+/// two `post_flags*` files, the `pos_write_*` files and `options_lists.pos` (separator
+/// `;`, UTC) have no such second file.
+const OTHER_FORMS: [&str; 19] = [
     "pos_form_hms.pos",
     "pos_form_utc.pos",
     "pos_form_utc_hms.pos",
@@ -32,30 +35,26 @@ const OTHER_FORMS: [&str; 12] = [
     "pos_form_geoid.pos",
     "pos_form_enu_dms.pos",
     "pos_form_vel_dms.pos",
+    "post_flags.pos",
+    "post_flags_over.pos",
+    "pos_write_xyz_utc.pos",
+    "pos_write_enu_jst.pos",
+    "pos_write_enu_dms.pos",
+    "pos_write_dms_south.pos",
+    "options_lists.pos",
 ];
+
+/// A stored file whose lines the reader refuses: its separator has 20 characters, and
+/// the program that wrote it cut the separator after the week. So the lines do not hold
+/// the separator of the column line.
+const CUT_SEPARATOR: &str = "pos_write_long_sep.pos";
 
 /// Number of stored files that the walk must find at least, so an empty walk fails.
 const FILES_AT_LEAST: usize = 48;
 
-/// The `.pos` files below `folder`, sorted.
-fn stored_files(folder: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            stored_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "pos") {
-            out.push(path);
-        }
-    }
-    out.sort();
-}
-
 fn files() -> Vec<PathBuf> {
     let mut files = Vec::new();
-    stored_files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR),
-        &mut files,
-    );
+    stored_pos_files(&testdata("reference"), &mut files);
     assert!(files.len() >= FILES_AT_LEAST, "{} files", files.len());
     files
 }
@@ -110,10 +109,11 @@ struct Row<'a> {
 
 impl Row<'_> {
     /// The text of the column as a number. The time takes the first two fields, so a
-    /// later column is one field to the right of its place in the column line.
+    /// later column is one field to the right of its place in the column line. `None`
+    /// when the line ends before it: a baseline file can name the velocity and have none.
     fn number(&self, column: &str) -> Option<f64> {
         let place = self.columns.iter().position(|name| *name == column)?;
-        Some(self.fields[place + 1].parse().unwrap())
+        Some(self.fields.get(place + 1)?.parse().unwrap())
     }
 
     fn three(&self, columns: [&str; 3]) -> Option<[u64; 3]> {
@@ -186,12 +186,26 @@ fn every_field_equals_its_text() {
     for path in files() {
         let file = path.display();
         let text = fs::read_to_string(&path).unwrap();
+        if name_of(&path) == CUT_SEPARATOR {
+            let items: Vec<_> = PosReader::open(&path).unwrap().collect();
+            assert!(
+                !items.is_empty() && items.iter().all(Result::is_err),
+                "{file}"
+            );
+            continue;
+        }
         let data: Vec<&str> = text.lines().filter(|l| !l.starts_with('%')).collect();
-        let records: Vec<PosRecord> = PosReader::open(&path)
-            .unwrap()
-            .map(|record| record.unwrap_or_else(|e| panic!("{file}: {e}")))
-            .collect();
-        assert_eq!(records.len(), data.len(), "{file}");
+        let items: Vec<_> = PosReader::open(&path).unwrap().collect();
+        assert_eq!(items.len(), data.len(), "{file}");
+        // Only a time mark without a position gives an error.
+        let mut records = Vec::new();
+        for (item, line) in items.into_iter().zip(data) {
+            match (item, line.ends_with(NO_POSITION_MARK)) {
+                (Ok(record), false) => records.push((record, line)),
+                (Err(Error::Record { .. }), true) => {}
+                (item, _) => panic!("{file}: {line}: {item:?}"),
+            }
+        }
         if OTHER_FORMS.contains(&name_of(&path)) {
             continue;
         }
@@ -207,17 +221,21 @@ fn every_field_equals_its_text() {
             .into_iter()
             .find(|names| columns.contains(&names.position[0]))
             .unwrap();
-        for (record, line) in records.iter().zip(data) {
+        for (record, line) in &records {
             let row = Row {
                 columns: &columns,
                 fields: line.split_whitespace().collect(),
             };
-            let time = Time::from_gps_week(
-                row.fields[0].parse().unwrap(),
-                row.fields[1].parse().unwrap(),
-            )
-            .unwrap();
-            assert_eq!(record.time, time, "{file}: {line}");
+            // Calendar times are not compared here. The test of the time forms compares
+            // those of the `pos_form_*` files.
+            if !line.contains('/') {
+                let time = Time::from_gps_week(
+                    row.fields[0].parse().unwrap(),
+                    row.fields[1].parse().unwrap(),
+                )
+                .unwrap();
+                assert_eq!(record.time, time, "{file}: {line}");
+            }
             assert_eq!(read_values(record), expected(&row, names), "{file}: {line}");
         }
     }
@@ -243,7 +261,7 @@ fn base_position_is_the_ref_pos_line() {
         }
     }
     let base = |name: &str| {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR);
+        let folder = testdata("reference");
         let reader = PosReader::open(folder.join(name)).unwrap();
         reader.base_position().unwrap().into_array()
     };
@@ -257,7 +275,7 @@ fn base_position_is_the_ref_pos_line() {
 
 /// The records of a stored file and its base station position.
 fn read_file(name: &str) -> (Vec<PosRecord>, Option<EcefPosition>) {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR);
+    let folder = testdata("reference");
     let reader = PosReader::open(folder.join(name)).unwrap();
     let base = reader.base_position();
     let records = reader.map(|record| record.unwrap_or_else(|e| panic!("{name}: {e}")));
@@ -366,7 +384,7 @@ fn heights_above_the_geoid_are_read_as_such() {
     let (geoid, geoid_base) = read_file("pos_form_geoid.pos");
     assert_eq!(geoid_base, base);
     assert_eq!(geoid.len(), degrees.len());
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR);
+    let folder = testdata("reference");
     let text = fs::read_to_string(folder.join("pos_form_geoid.pos")).unwrap();
     let lines = text.lines().filter(|l| !l.starts_with('%'));
     for ((record, plain), line) in geoid.iter().zip(&degrees).zip(lines) {

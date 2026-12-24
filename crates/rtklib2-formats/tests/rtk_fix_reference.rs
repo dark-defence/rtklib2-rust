@@ -3,30 +3,33 @@
 //!
 //! Source of the expected values: the stored files of the runs with integer ambiguities in
 //! `testdata/reference` (option file, `.pos` file, trace extract, status file), described in
-//! `testdata/reference/commands.txt`, section 38, and the input files of section 14.
+//! `testdata/reference/commands.txt`, section 38, and the input files of section 14; the
+//! folder `stable` has the files of the C program with one changed function, where they
+//! differ. The run with dynamics and 30 s epochs is also checked against the surveyed marks
+//! of `testdata/station/igs20P2131_cut.snx`.
 
 mod common;
 
 mod rtk_harness;
 
 use common::{
-    FixTraceEpoch, Largest, POSITION_BOUND, RTK_FIX_RUNS, RTK_FIXED_DEVIATION_BOUND,
-    RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND, assert_pos_values, conf_entries,
-    parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest, read_rtk_run_file,
-    satellite_of_c_number,
+    DEVIATION_BOUND, FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DYNAMICS_RUN,
+    RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_VARIANCE_BOUND, assert_pos_values, conf_entries,
+    conf_value, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
+    read_original_run_file, read_rtk_run_file, satellite_of_c_number, soundness_counts,
+    vector_errors,
 };
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
-    pair_options, read_rtk_run, run_engine,
+    pair_options, pos_solution_lines, read_rtk_run, run_engine,
 };
+use rtklib2_core::Error;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
     GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere, RtkMode,
 };
 use rtklib2_core::spp::{Solution, SolutionStatus};
-
-/// The runs whose fixed lines have the bound `RTK_FIXED_DEVIATION_BOUND`.
-const WIDE_DEVIATION_RUNS: [&str; 4] = ["gps_ar_cont", "gps_ar_iono", "gps_ar_start", "gps_ar_gap"];
 
 /// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
 /// position and deviations within their bounds, and the whole text where rule RT holds.
@@ -45,11 +48,6 @@ fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
     for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
         let is_fixed = solution.status == SolutionStatus::Fix;
         fixed += usize::from(is_fixed);
-        let deviation_bound = if is_fixed && WIDE_DEVIATION_RUNS.contains(&name) {
-            RTK_FIXED_DEVIATION_BOUND
-        } else {
-            RTK_KINEMATIC_DEVIATION_BOUND
-        };
         assert_pos_values(
             &format!("{name}: "),
             index,
@@ -57,7 +55,7 @@ fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
             line,
             &mut largest,
             POSITION_BOUND,
-            deviation_bound,
+            DEVIATION_BOUND,
         );
         let age = solution.age.expect("an age");
         assert_eq!(
@@ -87,7 +85,6 @@ fn check_searches(name: &str, wanted: [usize; 6]) {
     let trace = parse_fix_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
     assert_eq!(trace.len(), run.rover.len(), "{name}");
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-    let bounds = trace_bounds(name);
     let (mut counts, mut skips, mut above) = ([0_usize; 6], 0, Above::default());
     for (index, (epoch, c)) in run.rover.iter().zip(&trace).enumerate() {
         let what = format!("{name}: epoch {index}");
@@ -95,7 +92,7 @@ fn check_searches(name: &str, wanted: [usize; 6]) {
         let attempts = rtk.ambiguity_attempts();
         assert_eq!(attempts.len(), c.searches.len(), "{what}: searches");
         for (port, c) in attempts.iter().zip(&c.searches) {
-            assert_search(&what, port, c, bounds, &mut above);
+            assert_search(&what, port, c, &mut above);
         }
         assert_events(&what, rtk.events(), c);
         counts[0] += attempts.len();
@@ -243,11 +240,10 @@ fn harness_refuses_a_mode_that_the_engine_does_not_have() {
 }
 
 /// Bounds of the trace values where the build does not give the stored text
-/// (`WHOLE_C_TEXT_RULE`): the part of a difference above half a print step. RTKLIB-EX itself
-/// gives other last digits with another math library (`testdata/reference/commands.txt`,
-/// section 38, part (i)). Each bound is at least 2.5 times the largest difference of 150 runs
-/// of this engine with the last bits of the input changed, and at least 6 times the largest
-/// difference between two math libraries.
+/// (`WHOLE_C_TEXT_RULE`): the part of a difference above half a print step, as a share of
+/// the C value. A variance within `variance`, a squared norm and the ratio within `norm`.
+/// The other last digits come from the math library (`testdata/reference/commands.txt`,
+/// section 38, part (i)).
 struct TraceBounds {
     /// Of a variance, as a share of the value.
     variance: f64,
@@ -255,30 +251,14 @@ struct TraceBounds {
     norm: f64,
 }
 
-/// The bounds of the runs without a static position.
+/// The bounds of every run.
 const TRACE_BOUNDS: TraceBounds = TraceBounds {
     variance: 1e-6,
     norm: 3e-5,
 };
 
-/// The bounds of a run with a static position: in its first epochs the position comes only
-/// from the small change of the satellite directions, and the covariance update loses digits
-/// there.
-const STATIC_TRACE_BOUNDS: TraceBounds = TraceBounds {
-    variance: 1e-5,
-    norm: 3e-3,
-};
-
 /// The bound of a float value (cycles), as the bounds of [`TraceBounds`].
 const FLOAT_BOUND: f64 = 3e-5;
-
-/// The bounds of the run `name`.
-fn trace_bounds(name: &str) -> &'static TraceBounds {
-    match name {
-        "multi_ar_cont" | "multi_ar_part" | "gps_ar_start" => &STATIC_TRACE_BOUNDS,
-        _ => &TRACE_BOUNDS,
-    }
-}
 
 /// The value of one kind with the largest share of its bound above half a print step.
 #[derive(Default)]
@@ -321,7 +301,6 @@ fn assert_search(
     what: &str,
     port: &AmbiguityAttempt,
     c: &common::FixTraceAttempt,
-    bounds: &TraceBounds,
     above: &mut Above,
 ) {
     let satellites = |numbers: &[u8]| -> Vec<_> {
@@ -355,7 +334,7 @@ fn assert_search(
             pair.variance * 1000.0,
             c.variance[i],
             4,
-            bounds.variance * c.variance[i],
+            TRACE_BOUNDS.variance * c.variance[i],
             &mut above.variance,
         );
         let integer = pair.integer.expect("an integer");
@@ -375,7 +354,7 @@ fn assert_search(
     );
     let norms = port.squared_norms.expect("norms");
     for (port, c) in norms.iter().zip(&verdict.norms) {
-        check_printed(what, *port, *c, 2, bounds.norm * c, &mut above.ratio);
+        check_printed(what, *port, *c, 2, TRACE_BOUNDS.norm * c, &mut above.ratio);
     }
     let ratio = norms[1] / norms[0];
     check_printed(
@@ -383,7 +362,7 @@ fn assert_search(
         ratio,
         verdict.ratio,
         2,
-        bounds.norm * verdict.ratio,
+        TRACE_BOUNDS.norm * verdict.ratio,
         &mut above.ratio,
     );
 }
@@ -488,7 +467,7 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
             &solution,
             c,
             &mut largest,
-            true,
+            STAT_VARIANCE_BOUND,
         );
         for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
             for status in &view.frequencies {
@@ -575,4 +554,146 @@ fn the_ionosphere_free_combination_stays_float() {
         solved += usize::from(result.is_ok());
     }
     assert_eq!(solved, 115);
+}
+
+/// The lines and the fixed lines of the run with dynamics.
+const DYNAMICS_LINES: usize = 120;
+const DYNAMICS_FIXED: usize = 118;
+
+/// The largest distance (m) of a line and of a fixed line of the run with dynamics from the
+/// position of the surveyed marks: a guard against jumps (the form that RTKLIB-EX uses is
+/// off by metres to kilometres), not a claim of accuracy. The distance of the fixed lines is
+/// about the offset of the two antennas, which the engine does not model.
+const DYNAMICS_LINE_ERROR: f64 = 1.0;
+const DYNAMICS_FIXED_ERROR: f64 = 0.15;
+
+/// The largest distance (m) of the unmoved run from the surveyed position (the first line,
+/// code only), as the guide page of the fixed defects states it.
+const DYNAMICS_LARGEST_ERROR: f64 = 0.46;
+
+/// The base position (m, ECEF) of the option file of the run with dynamics.
+fn dynamics_base() -> [f64; 3] {
+    let conf = conf_entries(&read_rtk_run_file(RTK_DYNAMICS_RUN, ".conf"));
+    [1, 2, 3].map(|axis| {
+        let value = conf_value(&conf, &format!("ant2-pos{axis}"));
+        value.parse::<f64>().expect("base position")
+    })
+}
+
+/// Whether `lines` of the run with dynamics, with the base position `base`, have the counts
+/// of the run and lie within the distances above from the surveyed position; the reason when
+/// not.
+fn check_truth(lines: &[PosLine], base: [f64; 3]) -> Result<(), String> {
+    let fixed = lines.iter().filter(|line| line.q == 1).count();
+    if (lines.len(), fixed) != (DYNAMICS_LINES, DYNAMICS_FIXED) {
+        return Err(format!("{} lines, {fixed} fixed", lines.len()));
+    }
+    check_distances(lines, base)
+}
+
+/// Whether each line of `lines` lies within its distance above from the surveyed position of
+/// the base position `base`; the first one that does not when not.
+fn check_distances(lines: &[PosLine], base: [f64; 3]) -> Result<(), String> {
+    for (index, (line, error)) in lines.iter().zip(vector_errors(lines, base)).enumerate() {
+        let bound = if line.q == 1 {
+            DYNAMICS_FIXED_ERROR
+        } else {
+            DYNAMICS_LINE_ERROR
+        };
+        // negated so that a value that is not a number fails
+        let within = error <= bound;
+        if !within {
+            return Err(format!("line {index}: {error} m, bound {bound} m"));
+        }
+    }
+    Ok(())
+}
+
+/// The solution lines of the engine for the run with dynamics, with the base position `base`.
+fn dynamics_lines(base: [f64; 3]) -> Vec<PosLine> {
+    let mut run = read_rtk_run(RTK_DYNAMICS_RUN);
+    run.base_position = EcefPosition::try_from(base).expect("base position");
+    let outcome = run_engine(&run, pair_options(&run));
+    let solutions: Vec<&Solution> = outcome.results.iter().flatten().collect();
+    parse_pos_lines(&pos_solution_lines(&solutions).join("\n"))
+}
+
+/// The run with dynamics and 30 s epochs (known difference KD-RK18 of the module
+/// documentation of `rtklib2_core::rtk`): 120 lines, 118 fixed, each against the line of the
+/// changed C program, with the whole text where rule RT holds, and no deviation printed as
+/// 0. The run has no trace, so it is not checked by searches and events.
+#[test]
+fn multi_ar_dyn_agrees_with_the_changed_c_program() {
+    check_run(RTK_DYNAMICS_RUN, DYNAMICS_LINES, DYNAMICS_FIXED);
+    let lines = dynamics_lines(dynamics_base());
+    assert_eq!(soundness_counts(&lines), [0, 0], "zero and over");
+}
+
+/// The same run against the surveyed marks: see [`check_truth`]; the largest distance of any
+/// line is 0.457 m.
+#[test]
+fn multi_ar_dyn_lies_at_the_surveyed_position() {
+    let base = dynamics_base();
+    let lines = dynamics_lines(base);
+    check_truth(&lines, base).unwrap();
+    let largest = vector_errors(&lines, base).into_iter().fold(0.0, f64::max);
+    println!("multi_ar_dyn: largest distance from the surveyed position {largest:.4} m");
+    assert!(largest <= DYNAMICS_LARGEST_ERROR, "{largest} m");
+}
+
+/// The check of the surveyed position can fail: the stored file of the unchanged C program,
+/// which writes 26 lines that are up to 40 km off, does not pass it.
+#[test]
+fn the_unchanged_program_fails_the_check_of_the_surveyed_position() {
+    let base = dynamics_base();
+    let lines = parse_pos_lines(&read_original_run_file(RTK_DYNAMICS_RUN, ".pos"));
+    assert_eq!(lines.len(), 26);
+    // the count of the lines and their distances fail, each on its own
+    assert!(check_truth(&lines, base).is_err());
+    assert!(check_distances(&lines, base).is_err());
+    let largest = vector_errors(&lines, base).into_iter().fold(0.0, f64::max);
+    assert!((40_000.0..41_000.0).contains(&largest), "{largest} m");
+}
+
+/// The result does not hang on the last digits of the input: the base position is moved by 0
+/// to 7 um along X, and each move gives the counts and the distances of [`check_truth`].
+/// Only in a release build, as the eight runs take minutes in a debug build.
+#[cfg(not(debug_assertions))]
+#[test]
+fn multi_ar_dyn_lies_at_the_surveyed_position_for_moved_base_positions() {
+    let stored = dynamics_base();
+    for microns in 0..8 {
+        let mut base = stored;
+        base[0] += f64::from(microns) * 1e-6;
+        check_truth(&dynamics_lines(base), base)
+            .unwrap_or_else(|error| panic!("{microns} um: {error}"));
+    }
+}
+
+/// Each tenth epoch of the run with dynamics: 300 s between the epochs.
+const LONG_STEP: usize = 10;
+
+/// With 300 s between the epochs and dynamics on the precision of `f64` is at its limit.
+/// Each epoch gives a position within the bounds of [`check_truth`], or
+/// [`Error::SingularMatrix`]: never a wrong position without an error. How many epochs give
+/// the error depends on the last bits and is only printed.
+#[test]
+fn multi_ar_dyn_with_300_s_epochs_gives_a_right_position_or_an_error() {
+    let run = read_rtk_run(RTK_DYNAMICS_RUN);
+    let base = dynamics_base();
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let (mut solutions, mut errors) = (Vec::new(), 0);
+    for index in (0..run.rover.len()).step_by(LONG_STEP) {
+        let epoch = &run.rover[index];
+        match rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav) {
+            Ok(solution) => solutions.push(solution),
+            Err(Error::SingularMatrix) => errors += 1,
+            Err(error) => panic!("epoch {index}: {error}"),
+        }
+    }
+    let lines: Vec<&Solution> = solutions.iter().collect();
+    let lines = parse_pos_lines(&pos_solution_lines(&lines).join("\n"));
+    println!("{} positions, {errors} errors", lines.len());
+    assert!(!lines.is_empty(), "{errors} errors");
+    check_distances(&lines, base).unwrap();
 }

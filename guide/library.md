@@ -95,6 +95,14 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 
 Check both the result and the status that the solution returns.
 
+With dynamics (`options.dynamics`, on by default) the RTK filter also carries the velocity
+and acceleration of the rover. With long epochs RTKLIB-EX can then be wrong by kilometres;
+rtklib2 fixes this (KD-RK18 in the [list of fixed defects](fixed-c-defects.md)). In the
+stored run with 30 s epochs and surveyed marks, rtklib2 stays within 0.46 m of the
+surveyed position. With 300 s or more between the epochs and dynamics on, the precision
+of `f64` is at its limit and some epochs can give an error (`Error::SingularMatrix`):
+then set `options.dynamics` to `false`.
+
 ## Fixed ambiguities
 
 The integer ambiguity search of RTK is off by default. To turn it on, set
@@ -195,12 +203,39 @@ command files (`rtklib2::stream::command`).
 
 Solution files:
 
-- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`.
+- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`: latitude and longitude
+  in degrees or degrees-minutes-seconds, XYZ, or east, north and up from a base station;
+  GPST, UTC or JST; week or date and time; 0 to 20 decimals; any separator; the header on
+  or off.
 - Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
   and height, XYZ, or east, north and up from a base station, with velocity columns, in
   GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
   hours is taken as GPS time, as RTKLIB-EX does, and only made-up lines check this form.
   NMEA sentences and solution status lines give an error.
+
+`PosWriter::new` gives the default form of `rnx2rtkp`. `PosWriter::with_options` takes
+`PosOptions` for the others. A baseline needs the base station; an error tells when it is
+missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line
+end can give a file that no reader can read back.
+
+This program writes an XYZ file and a file of east, north and up from a base station.
+
+```rust
+use rtklib2::coord::EcefPosition;
+use rtklib2::pos::{PosForm, PosOptions, PosWriter};
+
+fn main() -> Result<(), rtklib2::FormatsError> {
+    let base = EcefPosition::from_raw([-3_978_242.4, 3_382_841.2, 3_649_902.8]);
+    for form in [PosForm::Ecef, PosForm::Baseline] {
+        let mut options = PosOptions::default();
+        options.form = form;
+        options.base = Some(base);
+        let writer = PosWriter::with_options(Vec::new(), None, &options)?;
+        print!("{}", String::from_utf8_lossy(&writer.into_inner()));
+    }
+    Ok(())
+}
+```
 
 This program prints the status and the position of each record.
 
@@ -246,6 +281,43 @@ positioning errors are separate from this stop.
 
 `UbxSppSession::set_options` changes the options of a running session. The navigation data
 stays, and the next epoch starts from no position. A stopped session stays stopped.
+
+## Read an option file
+
+`rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
+all 128 keys under their RTKLIB names, also the keys that this library does not use. The
+set does not go into the engines by itself: read the values that you need with `get`.
+A value keeps the unit of the file: `pos1-elmask` is in degrees, while `elevation_mask`
+of the engine options is in radians.
+
+```rust
+use rtklib2::options::read_options_file;
+use std::fs::File;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut set, notes) = read_options_file("survey.conf")?;
+    for note in &notes {
+        eprintln!("survey.conf: {note}");
+    }
+    if let Some(mask) = set.get("pos1-elmask") {
+        println!("elevation mask: {mask} deg");
+    }
+    set.set("pos1-elmask", "10")?;
+    set.write(File::create("again.conf")?, "my program")?;
+    Ok(())
+}
+```
+
+- Notes: the reader takes a value as RTKLIB-EX takes it. Where it guesses or ignores
+  something, it gives a note with the line number. Only a file that cannot be read is an
+  error. A note never holds the value of an unknown key: an option file can hold
+  passwords.
+- `set` is stricter than the reader: it takes the whole key and an exact value only.
+- Writing: all 128 keys are written, in the order of RTKLIB-EX. This library reads the
+  file back into the same set. RTKLIB-EX reads at most 2047 bytes of a line and shorter
+  texts; the documentation of `OptionSet::write` names the limits.
+- Differences: see [option files](differences.md#option-files) and the
+  [fixed C defects](fixed-c-defects.md#option-files).
 
 ## Choose weights and satellites
 
@@ -313,7 +385,12 @@ at 0 for them.
 
 - `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
   `snr_max` or `snr_error` uses these values in its single point position too. With the
-  default options the results are the same as before.
+  default values of these options this changes nothing.
+- `Rtk` computes the covariance after a measurement update in another form (KD-RK18 in
+  the [list of fixed defects](fixed-c-defects.md)). With dynamics on (the default) and
+  long epochs, positions and deviations change. In the stored runs of one direction
+  without dynamics, deviations change by at most 0.006 m. A matrix that is not positive
+  definite gives `Error::SingularMatrix`.
 - `SignalObs` has the two new public fields `pseudorange_std` and `phase_std`. A full
   literal or a full pattern of `SignalObs` does not compile. End a literal with
   `..SignalObs::new(code)`, and a pattern with `..`.
@@ -324,6 +401,9 @@ at 0 for them.
   indicator there. RTKLIB-EX reads it as a deviation, and so does rtklib2: a digit 7
   after a pseudorange gives 40.96 m. The column holds real deviations in files that
   RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
+- The new module `rtklib2::options` reads and writes option files of RTKLIB.
+- `PosWriter::with_options` writes the further forms of a solution file from
+  `PosOptions`. `PosWriter::new` writes the same text as before.
 
 ## Changes for code written against source before version 0.1.0
 

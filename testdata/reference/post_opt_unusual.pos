@@ -1,0 +1,29 @@
+% program   : RTKLIB ver.EX 2.5.1
+% inp file  : testdata/rinex/07590920.05o
+% inp file  : testdata/rinex/30400920.05o
+% inp file  : testdata/rinex/07590920.05n
+% obs start : 2005/04/02 00:00:00.0 GPST (week1316 518400.0s)
+% obs end   : 2005/04/02 00:40:00.0 GPST (week1316 520800.0s)
+% pos mode  : Static
+% freqs     : L1+L2/E5b
+% solution  : Forward
+% elev mask : 17.5 deg
+% dynamics  : on
+% tidecorr  :
+% ionos opt : Broadcast
+% tropo opt : Saastamoinen
+% ephemeris : Broadcast
+% navi sys  : GPS GLONASS Galileo BDS
+% amb res   : OFF
+% amb glo   : Fix and Hold
+% amb bds   : off
+% val thres : 2.5
+% antenna1  :                       ( 0.0000  0.0000  0.0000)
+% antenna2  :                       ( 0.0000  0.0000  0.0000)
+% ref pos   :  35.132057068  139.624306577    73.9077
+%
+% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)
+%  GPST                  latitude(deg) longitude(deg)  height(m)   Q  ns   sdn(m)   sde(m)   sdu(m)  sdne(m)  sdeu(m)  sdun(m) age(s)  ratio
+2005/04/02 00:00:00.000   35.160862834  139.613840239    69.9149   2   6   1.8034   1.2283   4.4266   0.5121  -1.1810  -2.0333   0.00    0.0
+2005/04/02 00:20:00.000   35.160865841  139.613842985    68.3821   2   6   0.0382   0.1434   0.0950  -0.0597   0.1093  -0.0496   0.00    0.0
+2005/04/02 00:40:00.000   35.160865893  139.613843395    68.4006   2   6   0.0178   0.0608   0.0428  -0.0257   0.0463  -0.0222   0.01    0.0

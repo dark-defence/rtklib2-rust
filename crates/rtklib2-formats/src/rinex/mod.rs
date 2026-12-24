@@ -105,7 +105,7 @@ pub(crate) fn field(line: &[u8], start: usize, width: usize) -> &[u8] {
 pub(crate) struct BadNumber;
 
 /// True for the blank bytes: space, tab, line feed, vertical tab, form feed, carriage return.
-fn is_space(byte: u8) -> bool {
+pub(crate) fn is_space(byte: u8) -> bool {
     byte == b' ' || (b'\t'..=b'\r').contains(&byte)
 }
 

@@ -66,6 +66,8 @@
 //!
 //! - Read RINEX 2 and RINEX 3 observation and navigation files
 //!   ([`rinex::read_obs_file`], [`rinex::read_nav_file`]).
+//! - Read an option file (`.conf`) of RTKLIB, change its values and write it again
+//!   ([`options::read_options_file`], [`options::OptionSet`]).
 //! - Compute a single point position of each epoch with the pseudoranges of GPS,
 //!   GLONASS, Galileo, BeiDou and QZSS, with an optional RAIM check, and the receiver
 //!   velocity from the Doppler measurements ([`spp::Spp`]).
@@ -77,8 +79,9 @@
 //!   switched on. Options: the ionosphere (off, estimated, or the ionosphere-free
 //!   combination), the troposphere (model, estimated, with gradients), the slip checks,
 //!   a known baseline length and the time interpolation of the base.
-//! - Write the positions as a `.pos` file in the format of RTKLIB, without the velocity
-//!   columns ([`pos::PosWriter`]).
+//! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
+//!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
+//!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
@@ -111,31 +114,29 @@
 //! RTKLIB-EX. The single point tests use GPS data and one hour of station STR1 with
 //! five systems. The RTK tests use the same GPS data with a base receiver and STR1
 //! with the base station STR2. Each test names the values that it holds within a
-//! tolerance and the values that it only prints. The stored C output was made on macOS
-//! on ARM64. On another target one value of the RTK status views, the variance of a
-//! phase bias, is held only to the print step of the C trace (0.001 m^2). The README
-//! gives historical platform comparisons that support the reading that the last bits
-//! of the math library cause this. NavIC follows the rules of the C program, but no
-//! stored data set checks it. The module [`rtk`] names the known differences of the
-//! RTK engine from C. The RTK engine does not hold fixed integers and has no backward or
-//! combined run, no moving base and no antenna models. Eight stored runs with the integer
-//! search are compared too: on macOS ARM64 in release all their 831 solution lines must
-//! equal the C text, and on every target each search has the satellite pairs, integers and
-//! verdict of the C trace. Results can differ in the last bits between targets and, on
-//! macOS and iOS, between a debug and a release build. In the RTK filter such
-//! differences can grow. With default `std` math on macOS ARM64, release tests
-//! require every solution line of all stored RTK float runs but two to equal the
-//! whole stored C `.pos` text. This check excludes the headers. Two runs use separate
-//! checks. In `multi_dop`, the changed choice of reference satellite can alter
-//! deviation digits. In `gps_iflc`, the changed ionosphere-free variance and bias
-//! units move positions and deviations. The position check for this run allows 0.15 m
-//! per axis from C. Its deviations are only printed as information. See [`rtk`] for
-//! the known differences and `crates/rtklib2-formats/tests/rtk_reference.rs` for
-//! current checks and bounds. These tests check how closely the port agrees with C.
-//! They do not measure position accuracy. Matching-line counts in debug and on other
-//! targets are printed as information. No whole-line assertion applies there. See the
-//! feature `std` of `rtklib2-core` and the README for measured counts and dated
-//! platform comparisons.
+//! tolerance and the values that it only prints. The stored C output was made on
+//! macOS on ARM64. Where the covariance form of the RTK filter changes the output
+//! (known difference KD-RK18 of [`rtk`]), the expected text is that of RTKLIB-EX with
+//! this one function changed. NavIC follows the rules of the C program, but no stored
+//! data set checks it. The module [`rtk`] names the known differences of the RTK
+//! engine from C. The RTK engine does not hold fixed integers and has no backward or
+//! combined run, no moving base and no antenna models. Nine stored runs with the
+//! integer search are compared too: on macOS ARM64 in release all their 951 solution
+//! lines must equal the C text, and on every target each search of eight runs has the
+//! satellite pairs, integers and verdict of the C trace. Results can differ in the
+//! last bits between targets and, on macOS and iOS, between a debug and a release
+//! build. With default `std` math on macOS ARM64, release tests require every
+//! solution line of all stored RTK float runs but two to equal the whole stored C
+//! `.pos` text. This check excludes the headers. Two runs use separate checks. In
+//! `multi_dop`, the changed choice of reference satellite can alter deviation digits.
+//! In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
+//! and deviations. The position check for this run allows 0.15 m per axis from C. Its
+//! deviations are only printed as information. See [`rtk`] for the known differences
+//! and `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
+//! These tests check how closely the port agrees with C. They do not measure position
+//! accuracy. Matching-line counts in debug and on other targets are printed as
+//! information. No whole-line assertion applies there. See the feature `std` of
+//! `rtklib2-core` and the README for measured counts and dated platform comparisons.
 //!
 //! # Errors
 //!
@@ -255,7 +256,7 @@ pub use rtklib2_core::{
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    convert, keywords, navmsg, nmea, ntrip, pos, raw, rinex, rtcm3, timetag, ubx,
+    convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, timetag, ubx,
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;
