@@ -409,6 +409,32 @@ fn a6_a_path_ends_where_the_record_ends() {
     assert_eq!(*path, Path::default(), "A6 no record");
 }
 
+// Two records of one satellite, the second one made up 5,400 s after the first: from
+// 00:45:18 to 01:15:18 no record holds. No path goes on behind such a gap.
+#[test]
+fn a6_a_path_does_not_go_on_behind_a_gap() {
+    let r15 = satellite_of(key(GNSS_GLONASS, 15));
+    let toe = at_clock(0, 15, 18.0);
+    let first = day_records()
+        .glonass_ephemerides()
+        .iter()
+        .find(|r| r.satellite == r15 && r.toe == toe)
+        .cloned()
+        .expect("A6 record");
+    let mut second = first.clone();
+    second.toe = toe + 5_400.0;
+    let mut records = Navigation::new(Vec::new(), None);
+    records.insert_glonass(first);
+    records.insert_glonass(second);
+    let mut satellites = Satellites::new();
+    satellites.on_records(records);
+    let entry = entry(key(GNSS_GLONASS, 15), None);
+    let ahead = satellites.path(&entry, at_clock(0, 40, 0.0)).ahead.len();
+    assert_eq!(ahead, 2, "A6 ahead: 00:42 and 00:44");
+    let past = satellites.path(&entry, at_clock(1, 20, 0.0)).past.len();
+    assert_eq!(past, 3, "A6 past: 01:20, 01:18 and 01:16");
+}
+
 #[test]
 fn a9_old_records_go_and_the_places_stay() {
     let g13 = satellite_of(key(GNSS_GPS, 13));

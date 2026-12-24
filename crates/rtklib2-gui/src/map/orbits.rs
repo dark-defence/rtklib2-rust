@@ -213,7 +213,9 @@ mod tests {
         const ORBIT_M: f64 = 26_560_000.0;
         const EARTH_M: f64 = 6_378_137.0;
         let size = Vec2::new(1000.0, 620.0);
-        let width_m = 92_000_000.0;
+        // At this width the line goes behind the Earth far from the points at which it
+        // is split.
+        let width_m = 66_000_000.0;
         let projection = view(0.0, 0.0, width_m, size);
         let line = [[0.0, ORBIT_M, 0.0], [-ORBIT_M, 0.0, 0.0]];
         let parts = pieces(&projection, &line);
