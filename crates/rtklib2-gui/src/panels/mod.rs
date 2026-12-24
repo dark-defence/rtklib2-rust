@@ -36,9 +36,10 @@ pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
         .allow_boxed_zoom(false)
 }
 
-/// Draws a word and the box that belongs to it in a row that wraps, both in the same row:
-/// a new row starts before the word when the two do not fit beside what stands there.
-/// `add` draws them and gives the two responses; `salt` is unique in `ui`.
+/// Draws a word and the box that belongs to it in a row that wraps, both in the
+/// same row: a new row starts before the word when the two do not fit beside what
+/// stands there. `add` draws them and gives the two responses; `salt` is unique in
+/// `ui`.
 pub(crate) fn keep_together(
     ui: &mut egui::Ui,
     salt: &str,
