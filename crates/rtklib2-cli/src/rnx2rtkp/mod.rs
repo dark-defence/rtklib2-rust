@@ -148,8 +148,8 @@ fn attempt(
 ) -> Result<(usize, PostReport), String> {
     let set = option_set(config, messages).map_err(|error| error.to_string())?;
     let mut refused: Vec<String> = set.unsupported().iter().map(ToString::to_string).collect();
-    // The library writes a status file, so it does not list the key; this command
-    // writes none.
+    // The lists of unsupported values do not name the key; this command writes no
+    // status file.
     if let Some(OptionValue::Choice { name, number }) = set.get(STATUS_KEY)
         && *number > 0
     {

@@ -133,7 +133,8 @@ This version refuses, each with a message:
 - the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
 - combined runs (`-c`) and `fix-and-hold` (`-h`, and an option file that asks for it);
 - a base position from the data (`ant2-postype` `single`, `posfile`, `rinexhead`);
-- a solution status file (`-y`, `out-outstat`), which the library can write;
+- a solution status file (`-y`, `out-outstat`), which the library can write
+  for an RTK run;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example antenna
