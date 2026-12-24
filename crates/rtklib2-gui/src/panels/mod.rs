@@ -14,6 +14,11 @@ pub(crate) mod fix;
 pub(crate) mod left;
 pub(crate) mod map;
 pub(crate) mod messages;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no view opens the window of RINEX files")
+)]
+pub(crate) mod rinex;
 pub(crate) mod rtklib2;
 pub(crate) mod signals;
 pub(crate) mod sky;
