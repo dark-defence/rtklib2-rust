@@ -6,6 +6,9 @@
 //! order; the values here are in metres in east, north and up order. Satellite
 //! antennas are not read.
 //!
+//! [`read_antex`] and [`read_ngs`] read from any buffered reader,
+//! [`read_antenna_file`] reads a file and chooses the reader by the file name.
+//!
 //! The ANTEX reader follows the format description ANTEX 1.4. It reads the sections
 //! `G01`, `G02` and `G05` of a receiver antenna into the slots 0, 1 and 2, and only the
 //! values that do not depend on the azimuth (`NOAZI`). Other systems and frequencies,
@@ -48,7 +51,9 @@
 //! ```
 
 use std::fmt;
-use std::io::BufRead;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
 
 use rtklib2_core::antenna::{PhaseCenter, VARIATION_VALUES};
 use rtklib2_core::coord::EnuVector;
@@ -167,6 +172,21 @@ pub fn read_antex<R: BufRead>(reader: R) -> Result<AntennaFile, Error> {
         block.unfinished(lines.number(), &mut file);
     }
     Ok(file)
+}
+
+/// Reads an antenna file from disk: an ANTEX file when the name ends in `.atx` or
+/// `.ATX`, an NGS antenna file otherwise, as RTKLIB-EX does.
+///
+/// The only error is [`Error::Io`].
+pub fn read_antenna_file<P: AsRef<Path>>(path: P) -> Result<AntennaFile, Error> {
+    let path = path.as_ref();
+    let name = path.as_os_str().as_encoded_bytes();
+    let reader = BufReader::new(File::open(path)?);
+    if name.ends_with(b".atx") || name.ends_with(b".ATX") {
+        read_antex(reader)
+    } else {
+        read_ngs(reader)
+    }
 }
 
 /// The entry between `START OF ANTENNA` and `END OF ANTENNA`.
