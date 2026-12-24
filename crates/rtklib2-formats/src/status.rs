@@ -7,6 +7,9 @@
 //!
 //! # Known differences from RTKLIB-EX
 //!
+//! - KD-ST1: a time less than half a print step before the end of a week. RTKLIB-EX prints
+//!   604800.000 of the old week, while the solution file has 0.000 of the next week. The
+//!   status file has the week and the time of the solution file.
 //! - KD-ST2: the clock line of a system with no used satellite. RTKLIB-EX can print a
 //!   number that is left from an early step of the single point computation. The writer
 //!   prints 0.000.
@@ -22,8 +25,13 @@ use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::rtk::{Rtk, RtkStates};
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::Solution;
+use rtklib2_core::time::Time;
 
 use crate::Error;
+use crate::pos::week_for_text;
+
+/// Decimals of the time of week of every line.
+const TOW_DECIMALS: usize = 3;
 
 /// Nanoseconds in one second.
 const NANOSECONDS_PER_SECOND: f64 = 1e9;
@@ -71,12 +79,7 @@ impl<W: Write> StatusWriter<W> {
     /// the output in one `write_all` call.
     pub fn write_rtk(&mut self, solution: &Solution, rtk: &Rtk) -> Result<(), Error> {
         self.text.clear();
-        let (week, tow) = solution.time.to_gps_week();
-        let stamp = Stamp {
-            week: i64::from(week),
-            tow,
-            status: solution.status.q(),
-        };
+        let stamp = stamp_of(solution.time, solution.status.q());
         let states = rtk.states();
         let fixed = rtk.fixed_states();
         position_line(
@@ -119,6 +122,13 @@ impl<W: Write> StatusWriter<W> {
     pub fn into_inner(self) -> W {
         self.output
     }
+}
+
+/// The first fields of the lines of a solution at `time` (GPST), by the week rule of the
+/// solution file (KD-ST1).
+fn stamp_of(time: Time, status: u8) -> Stamp {
+    let (week, tow) = week_for_text(time, TOW_DECIMALS);
+    Stamp { week, tow, status }
 }
 
 /// The position of `states` (ECEF, m), zero without it.

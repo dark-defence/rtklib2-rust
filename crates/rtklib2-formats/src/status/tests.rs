@@ -10,6 +10,22 @@ const STAMP: Stamp = Stamp {
 };
 
 #[test]
+fn a_time_at_the_end_of_a_week_is_that_of_the_next_week() {
+    let printed = |tow| {
+        let time = Time::from_gps_week(1316, tow).expect("a time");
+        let mut text = String::new();
+        position_line(&mut text, stamp_of(time, 5), [0.0; 3], [0.0; 3]);
+        text.split(',')
+            .skip(1)
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    assert_eq!(printed(604_799.999_6), "1317,0.000");
+    assert_eq!(printed(604_799.999_4), "1316,604799.999");
+}
+
+#[test]
 fn a_position_line_has_four_decimals() {
     let mut text = String::new();
     let float = [-3_978_242.34, 3_382_841.2, 0.000_05];

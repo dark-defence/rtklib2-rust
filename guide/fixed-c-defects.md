@@ -31,7 +31,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (18);
-Solution and text formats (17); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
+Solution and text formats (18); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -587,6 +587,20 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   characters with 20 decimals). A stored run of the tests shows the cut. The C reader
   looks for the whole separator, so it takes the next field as time of week; this and
   the write past the buffer are read from the C source. Not seen in real data.
+
+### KD-ST1
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `rtkoutstat`, line 230 and lines 239-312.
+- C does: A time less than half a print step before the end of a week prints as
+  `604800.000` of the old week. The solution file has `0.000` of the next week for the
+  same epoch.
+- rtklib2 does: Prints the week and the time of week of the solution file.
+- Effect: An epoch at the change of the week when the receiver clock is up to half a
+  millisecond ahead. A program that reads the file takes both forms as one time; a
+  comparison by text does not. Read from the C source, not measured. No stored file has
+  it.
 
 ### KD-ST2
 
