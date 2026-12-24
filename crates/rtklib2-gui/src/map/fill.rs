@@ -99,6 +99,12 @@ impl Area {
         }
     }
 
+    /// The borders on the ground (ECEF, m), outer one first, each without a repeat
+    /// of its first point.
+    pub(crate) fn borders(&self) -> &[Vec<[f64; 3]>] {
+        &self.borders
+    }
+
     /// Whether the place `[longitude, latitude]` (degrees) lies in the area.
     pub(crate) fn contains(&self, at: [f64; 2]) -> bool {
         let [lon, lat] = at;

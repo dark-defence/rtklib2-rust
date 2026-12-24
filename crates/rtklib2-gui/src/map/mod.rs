@@ -11,6 +11,8 @@ pub(crate) mod orbits;
 pub(crate) mod path;
 pub(crate) mod pictures;
 pub(crate) mod projection;
+#[allow(dead_code, reason = "no view draws shapes")]
+pub(crate) mod shapes;
 pub(crate) mod source;
 pub(crate) mod thin;
 pub(crate) mod tiles;
