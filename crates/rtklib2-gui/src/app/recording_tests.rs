@@ -472,3 +472,14 @@ fn the_button_of_the_last_recording_opens_it() {
     click(&mut app, at);
     assert!(app.entry().recording().is_some());
 }
+
+// A recording is a layer of the time bar, but it is not live.
+#[test]
+fn a_recording_has_a_time_bar_without_live() {
+    let (mut app, _file) = opened("bar", &mixed_dated());
+    app.view = View::Map;
+    let text = all(&mut app);
+    assert!(app.bar.slider.is_some(), "{text}");
+    assert!(text.contains(" GPST\n"), "{text}");
+    assert!(!text.contains("\nLive\n"), "{text}");
+}

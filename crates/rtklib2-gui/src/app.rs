@@ -1000,6 +1000,9 @@ mod guide_images;
 #[cfg(all(test, debug_assertions))]
 mod satellite_tests;
 
+#[cfg(all(test, debug_assertions))]
+mod time_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
