@@ -123,7 +123,7 @@
 //! this one function changed. NavIC follows the rules of the C program, but no stored
 //! data set checks it. The module [`rtk`] names the known differences of the RTK
 //! engine from C. The RTK engine does not hold fixed integers and has no combined run,
-//! no moving base and no antenna models. Nine stored runs with the
+//! no moving base and applies no antenna corrections. Nine stored runs with the
 //! integer search are compared too: on macOS ARM64 in release all their 951 solution
 //! lines must equal the C text, and on every target each search of eight runs has the
 //! satellite pairs, integers and verdict of the C trace. Results can differ in the
@@ -255,11 +255,13 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    atmos, consts, coord, ephemeris, geometry, lambda, obs, post, rtk, sat, signal, spp, time,
+    antenna, atmos, consts, coord, ephemeris, geometry, lambda, obs, post, rtk, sat, signal, spp,
+    time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, status, timetag, ubx,
+    antex, convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, status,
+    timetag, ubx,
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;

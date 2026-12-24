@@ -30,7 +30,7 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (18);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
 Solution and text formats (18); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
@@ -389,6 +389,34 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - rtklib2 does: The factor stays a 64-bit float.
 - Effect: A factor inside the range gives the same bits. This page does not claim that
   real data reaches a factor outside it.
+
+### KD-AN2
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `readantex`, lines 2566-2571 and 2579-2595; function
+  `satid2no`, lines 475-501.
+- C does: Reads a serial number of 3 characters as a satellite number. For a receiver
+  antenna with the serial number `012` or `123` the north and east offsets change places,
+  and the sections of all systems are read, so the last one counts.
+- rtklib2 does: A serial number never makes a receiver a satellite. A satellite antenna
+  has a system letter and two digits in this field.
+- Effect: An individual calibration with a numeric serial number keeps its GPS offsets.
+  The IGS file `igs14.atx` has 382 receiver antennas and none with a serial number.
+
+### KD-AN3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `readantex`, lines 2597-2601; function `interpvar`,
+  lines 3902-3908.
+- C does: Does not read the zenith grid of an antenna (`ZEN1 / ZEN2 / DZEN`) and takes
+  the variation values as values at 0, 5, ... 90 degrees. With another step they apply
+  at wrong angles.
+- rtklib2 does: Leaves out a receiver antenna with a grid that does not start at 0 with a
+  step of 5 degrees, and names its line.
+- Effect: No correction with values at wrong angles. All 382 receiver antennas of the
+  IGS file `igs14.atx` start at 0 with a step of 5 degrees.
 
 ## Solution and text formats
 
@@ -826,7 +854,9 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   is an empty `Navigation`. A blank line between records is skipped. The observation
   reader also gives `Error::Header` for a header with no observation type list, a RINEX
   2 type count of 0 or below, and a type count so large that the file ends in the
-  header.
+  header. The antenna delta of an observation header is the exception: a number that is
+  blank or does not parse reads as 0. C reads the start of such a text as far as it is a
+  number.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.

@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (10); Solution and text formats (12); Option
+Navigation data (18); Positioning (3); RTK (11); Solution and text formats (12); Option
 files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server
 (58); NTRIP (20); Programs (6). The group "Kept as in C" follows them.
 
@@ -34,7 +34,8 @@ version agrees on those targets.
 - RTK searches the integer ambiguities anew in each epoch (modes continuous and
   instantaneous). It does not hold them for later epochs (RTKLIB-EX mode `fix-and-hold`,
   its default), and with the ionosphere-free combination it stays float.
-- No PPP and no positioning with precise products. No antenna models.
+- No PPP and no positioning with precise products. The engines apply no antenna
+  corrections.
 - RTK has no earth tide correction and no inter-channel bias of GLONASS and SBAS. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
 - The single point solution uses the broadcast ionosphere and ephemeris and the
@@ -654,6 +655,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The first epoch can get another base epoch, so its age and solution can differ.
   This needs two first base epochs not more than 0.05 s apart. Read from the source; no
   stored data has base epochs that close.
+
+### KD-AN4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `decodef`, lines 2462-2472; function `readngspcv`,
+  lines 2490-2535; function `readantex`, lines 2560-2564.
+- C does: A value of an antenna file that is no number is 0, and the numbers that a row
+  of an NGS file does not have are 0. An entry that has no end is dropped with no word.
+- rtklib2 does: Leaves out an entry with a value that is not a finite number, with a
+  missing number or with no end, and names its line.
+- Effect: A damaged antenna file gives no values of zero. No stored file has such an
+  entry.
 
 ## Solution and text formats
 

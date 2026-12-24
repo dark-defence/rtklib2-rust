@@ -59,6 +59,7 @@
 //! [`lambda`] solves the integer least squares step of carrier phase ambiguities.
 //! [`consts`] defines physical constants. [`Error`] describes failed inputs and solves.
 //! Values retain their source frame and epoch. Caller must supply compatible data.
+//! [`antenna`] corrects ranges for the antenna of a receiver.
 //!
 #![doc(html_root_url = "https://docs.rs/rtklib2-core/0.1.1")]
 #![forbid(unsafe_code)]
@@ -94,6 +95,7 @@ extern crate alloc;
 mod error;
 mod math;
 
+pub mod antenna;
 pub mod atmos;
 pub mod consts;
 pub mod coord;
