@@ -32,6 +32,9 @@ The program starts with two cards. **Look at files** has the button **Open files
 **Use a receiver** has the port list, **Connect** and **Refresh**, the same as the left
 panel. The cards go away with a tab, with **Connect** or when a file is opened.
 
+On Linux under Wayland the task bar shows a general icon in place of the one of the
+program: there a program cannot set its own.
+
 ## Before you connect: what the program changes in the receiver
 
 The program can change the message outputs of the receiver without a further question.
@@ -207,9 +210,10 @@ The program does not show heights (the map is flat), pictures of icons, descript
 names of lines and areas, and times of a `TimeSpan` or `TimeStamp`. It counts network
 links, overlays, models and other things that it leaves out, and names them below the
 file. It opens no address that a file names and loads nothing for it. A shape with bad
-coordinates is left out and counted. A track without usable times is shown as a line. A
-track with a long stop can be drawn as one line across it. Some letters of some scripts
-show as boxes, because the font of the program lacks them.
+coordinates is left out and counted. Coordinates with no blanks between the places are
+read three numbers at a time, as one place each, and the program says so. A track without
+usable times is shown as a line. A track with a long stop can be drawn as one line across
+it. Some letters of some scripts show as boxes, because the font of the program lacks them.
 
 A border of an area is straight in longitude and latitude, and a line is the shortest way
 between its points. A file may hold at most 64 MB of text, 1,000,000 coordinates and 64

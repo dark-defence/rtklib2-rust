@@ -739,3 +739,49 @@ fn the_names_of_the_added_files_say_which_view_fits() {
     assert_eq!(added(&["b.pos"]), Added::Other);
     assert_eq!(added(&["a.ubx", "b.kmz"]), Added::Kml);
 }
+
+/// Each file of other programs under `testdata/kml/` in the order of the names,
+/// with its coordinates or the reason for its refusal.
+#[test]
+fn the_files_of_other_programs_are_rows_with_places_or_a_reason() {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/kml");
+    let cases = [
+        (
+            "libkml/100_nested_folders.kml",
+            "failed",
+            "The KML file is nested deeper than 64 levels.",
+        ),
+        ("libkml/bad-pk-data.kmz", "kml", "1"),
+        ("libkml/badcoords.kml", "kml", "4"),
+        (
+            "libkml/billion.kml",
+            "failed",
+            "The KML file has a document type (DTD), which the program does not read.",
+        ),
+        ("libkml/ge-point.kml", "kml", "1"),
+        ("libkml/gnis-ak-first-101.kml", "kml", "101"),
+        ("libkml/kmlsamples.kml", "kml", "182"),
+        (
+            "libkml/multikml-nodoc.kmz",
+            "failed",
+            "The file is not a KML file.",
+        ),
+        (
+            "libkml/nokml.kmz",
+            "failed",
+            "The KMZ file holds no KML file.",
+        ),
+        ("libkml/old_schema_example.kml", "kml", "1"),
+        ("pos_form_llh.kml", "kml", "21"),
+    ];
+    let mut files = Files::default();
+    files.add(cases.iter().map(|case| folder.join(case.0)).collect());
+    settle(&mut files, &egui::Context::default());
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|&(path, kind, text)| row(kind, path.rsplit('/').next().unwrap_or(path), text))
+        .collect();
+    assert_eq!(rows(&files), expected);
+    let coordinates: usize = files.kml_files().map(|f| f.prepared().coordinates).sum();
+    assert_eq!(coordinates, 311);
+}

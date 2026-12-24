@@ -4,12 +4,14 @@
 //! Elements are known by their local name, so every namespace of KML 2.0 to 2.3, the
 //! `gx` one and none are read alike. Only `kml`, `Document`, `Folder`, `Placemark`,
 //! `MultiGeometry` and `MultiTrack` are gone into: what stands inside `ExtendedData`,
-//! `Update` or a description is no shape. Nothing that the text names is opened.
+//! `Update` or a description is no shape. An element that a `Schema` with the parent
+//! `Placemark` names counts as a `Placemark`. Nothing that the text names is opened.
 //!
 //! The text is a claim of a file. No error and no note holds a name, a place or an
 //! address of it, only numbers of lines and counts.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use roxmltree::{Document, Node};
@@ -43,6 +45,9 @@ pub(crate) const HEIGHTS_TEXT: &str = "Heights are not shown: the map is flat.";
 
 /// The note for text with bytes that are not UTF-8.
 pub(crate) const LETTERS_TEXT: &str = "Some letters cannot be read.";
+
+/// The note for places that only commas part.
+const COMMAS_TEXT: &str = "Some coordinates have no blanks between the places: every three numbers are read as one place.";
 
 /// The elements that are not shown: their names, and the words for one and for more.
 const LEFT_OUT: [(&[&str], &str, &str); 6] = [
@@ -86,6 +91,8 @@ const LOOK_EVERY_ELEMENTS: usize = 1_000;
 
 /// The blanks of KML between numbers and tuples.
 const BLANKS: [char; 4] = [' ', '\t', '\r', '\n'];
+/// The numbers of a place with a height.
+const NUMBERS_MAX: usize = 3;
 
 /// The largest latitude, north or south (degrees).
 const LATITUDE_MAX: f64 = 90.0;
@@ -196,6 +203,7 @@ pub(crate) fn read(
         coordinates: 0,
         elements: 0,
         styles: Styles::default(),
+        placemarks: HashSet::new(),
         tracks: Vec::new(),
         tally: Tally::default(),
     };
@@ -203,6 +211,7 @@ pub(crate) fn read(
     for node in document.descendants() {
         reader.look()?;
         reader.styles.add(node);
+        reader.placemarks.extend(placemark_name(node));
     }
     let mut top = Folder::default();
     reader.container(root, false, &mut top)?;
@@ -224,6 +233,7 @@ pub(crate) fn read(
     }
     let mut notes = Vec::from_iter(not_shown);
     notes.extend(tally.heights.then(|| HEIGHTS_TEXT.to_owned()));
+    notes.extend(tally.commas.then(|| COMMAS_TEXT.to_owned()));
     notes.extend(replaced.then(|| LETTERS_TEXT.to_owned()));
     notes.extend(more_files);
     notes.extend(counted_note(
@@ -327,6 +337,8 @@ struct Tally {
     /// The lines of the first bad shapes.
     bad_lines: Vec<u32>,
     heights: bool,
+    /// Some places are apart by commas only.
+    commas: bool,
     /// Lines that stand for a track without usable times.
     untimed: usize,
 }
@@ -391,7 +403,7 @@ struct Placemark {
 /// The numbers of one place while they are read: longitude, latitude, height.
 #[derive(Default)]
 struct Tuple {
-    numbers: [f64; 3],
+    numbers: [f64; NUMBERS_MAX],
     count: usize,
 }
 
@@ -427,6 +439,8 @@ struct Reader<'a, 'input> {
     coordinates: usize,
     elements: usize,
     styles: Styles<'a>,
+    /// The element names that stand for `Placemark` in this file.
+    placemarks: HashSet<&'a str>,
     tracks: Vec<KmlTrack>,
     tally: Tally,
 }
@@ -462,6 +476,9 @@ impl<'a, 'input> Reader<'a, 'input> {
                     into.folders.push(folder);
                 }
                 "Placemark" => self.placemark(element, hidden, &mut into.shapes)?,
+                other if self.placemarks.contains(other) && left_out(other).is_none() => {
+                    self.placemark(element, hidden, &mut into.shapes)?;
+                }
                 other => self.leave_out(other),
             }
         }
@@ -470,10 +487,7 @@ impl<'a, 'input> Reader<'a, 'input> {
 
     /// Counts an element that is not shown.
     fn leave_out(&mut self, name: &str) {
-        let kind = LEFT_OUT
-            .iter()
-            .position(|(names, ..)| names.contains(&name));
-        if let Some(count) = kind.and_then(|kind| self.tally.left_out.get_mut(kind)) {
+        if let Some(count) = left_out(name).and_then(|kind| self.tally.left_out.get_mut(kind)) {
             *count += 1;
         }
     }
@@ -556,6 +570,10 @@ impl<'a, 'input> Reader<'a, 'input> {
 
     /// The `coordinates` element of `node` and its places. Tuples are apart by blanks,
     /// numbers by a comma (KML 2.2, 16.9); blanks beside a comma belong to the tuple.
+    ///
+    /// Some files hold no blank between places, and every three numbers are one place
+    /// then. A run of numbers that commas join is read so when it has 6, 9, 12 and so
+    /// on; with another count above three it is bad.
     fn places(
         &mut self,
         node: Node<'a, 'input>,
@@ -565,9 +583,14 @@ impl<'a, 'input> Reader<'a, 'input> {
         let text = text_of(element);
         let mut places = Vec::new();
         let mut tuple = Tuple::default();
-        let mut finish = |reader: &mut Self, tuple: &Tuple| {
+        // Whether the run of the tuple was parted, and whether any run was.
+        let (mut parted, mut commas) = (false, false);
+        let mut finish = |reader: &mut Self, tuple: &Tuple, parted: bool| {
             if tuple.count == 0 {
                 return Ok(());
+            }
+            if parted && tuple.count != NUMBERS_MAX {
+                return Err(Fault::Bad(element));
             }
             let (place, height) = tuple.place().ok_or(Fault::Bad(element))?;
             reader.take(height, raised)?;
@@ -583,15 +606,19 @@ impl<'a, 'input> Reader<'a, 'input> {
             for (word_at, word) in words.enumerate() {
                 // The first word behind a comma goes on with the tuple before it.
                 if at == 0 || word_at > 0 {
-                    finish(self, &tuple)?;
-                    tuple = Tuple::default();
+                    finish(self, &tuple, parted)?;
+                    (tuple, parted) = (Tuple::default(), false);
+                } else if tuple.count == NUMBERS_MAX {
+                    finish(self, &tuple, parted)?;
+                    (tuple, parted, commas) = (Tuple::default(), true, true);
                 }
                 if !tuple.push(word) {
                     return Err(Fault::Bad(element));
                 }
             }
         }
-        finish(self, &tuple)?;
+        finish(self, &tuple, parted)?;
+        self.tally.commas |= commas;
         Ok((element, places))
     }
 
@@ -878,6 +905,21 @@ fn shape(placemark: &Placemark, geometry: Geometry) -> Shape {
         geometry,
         look: placemark.look,
     }
+}
+
+/// The place of `name` in [`LEFT_OUT`].
+fn left_out(name: &str) -> Option<usize> {
+    LEFT_OUT
+        .iter()
+        .position(|(names, ..)| names.contains(&name))
+}
+
+/// The element name that a `Schema` with the parent `Placemark` gives to its places, as
+/// KML 2.0 and 2.1 did it.
+fn placemark_name<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    let schema =
+        node.tag_name().name() == "Schema" && node.attribute("parent") == Some("Placemark");
+    node.attribute("name").filter(|_| schema)
 }
 
 /// The first element with the local name `name` right inside `node`.
