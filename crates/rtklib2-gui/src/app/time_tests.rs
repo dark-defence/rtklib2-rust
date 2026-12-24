@@ -10,6 +10,7 @@ use rtklib2_core::time::Time;
 use super::draw_tests::{collect_text, place_of};
 use super::*;
 use crate::open::tests::settle;
+use crate::panels::time_bar::TimeBar;
 use crate::track::{SolutionKind, TrackPoint};
 
 /// The size of the small window of the checks.
@@ -342,4 +343,128 @@ fn a_file_of_another_day_and_a_live_track_are_both_reachable() {
     assert_eq!(moment(&app), Some(200_010.0));
     shown(&mut app, HIGH);
     assert!(app.map.large[0].is_some() && app.map.large[1].is_none());
+}
+
+// B7: there is no step past the ends.
+#[test]
+fn the_steps_stop_at_the_ends() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let (back, on) = (place_of(&mut app, "<"), place_of(&mut app, ">"));
+    click_at(&mut app, on);
+    assert_eq!(moment(&app), None, "no epoch after the newest one");
+    click_at(&mut app, back);
+    assert_eq!(moment(&app), Some(9.0));
+    click_at(&mut app, on);
+    assert_eq!(moment(&app), Some(10.0));
+    click_at(&mut app, on);
+    assert_eq!(moment(&app), Some(10.0));
+    slide(&mut app, 0.0);
+    click_at(&mut app, back);
+    assert_eq!(moment(&app), Some(0.0));
+}
+
+// The arrow keys of the slider that has the focus step as the buttons do, and they do
+// not turn the map.
+#[test]
+fn the_arrow_keys_of_the_slider_step_through_the_epochs() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let id = app.bar.slider.as_ref().expect("a slider").id;
+    app.ctx.memory_mut(|memory| memory.request_focus(id));
+    shown(&mut app, HIGH);
+    let camera = app.map.camera;
+    let key = |key, pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for (pressed, moved) in [(egui::Key::ArrowLeft, 9.0), (egui::Key::ArrowRight, 10.0)] {
+        frame_sized(&mut app, HIGH, vec![key(pressed, true)]);
+        frame_sized(&mut app, HIGH, vec![key(pressed, false)]);
+        shown(&mut app, HIGH);
+        assert_eq!(moment(&app), Some(moved));
+    }
+    assert_eq!(app.map.camera, camera);
+}
+
+// B8: the bar stands only in the views Map and Plots, and only with two moments.
+#[test]
+fn other_views_and_one_moment_have_no_bar() {
+    let mut app = map_app();
+    shown(&mut app, HIGH);
+    assert!(app.bar.slider.is_none(), "no layer");
+    open_files(&mut app, &[("one", &[3.0])]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    assert!(app.bar.slider.is_none(), "one epoch");
+    open_files(&mut app, &[("a", &TEN)]);
+    for (view, _) in View::ALL.into_iter().chain([(View::Start, "Start")]) {
+        app.view = view;
+        shown(&mut app, HIGH);
+        let barred = matches!(view, View::Map | View::Plots);
+        assert_eq!(app.bar.slider.is_some(), barred, "{view:?}");
+    }
+}
+
+// B9: in a small window with eight files the bar, the status line and the map fit and
+// the time stands whole in the window.
+#[test]
+fn the_bar_fits_a_small_window() {
+    let mut app = map_app();
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let made: Vec<(&str, &[f64])> = names.iter().map(|&name| (name, &TEN[..])).collect();
+    open_files(&mut app, &made);
+    app.view = View::Map;
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        app.ctx.set_theme(theme);
+        let (text, shapes) = shown(&mut app, LOW);
+        let slider = app.bar.slider.as_ref().expect("a slider").rect;
+        let map = app.map.rect().expect("a map");
+        assert!(
+            map.height() > 100.0 && map.bottom() <= slider.top(),
+            "{map:?} {slider:?}"
+        );
+        assert!(slider.width() > 200.0, "{slider:?}");
+        assert!(text.contains("00:00:10.0 GPST"), "{text}");
+        fn time_box(shape: &egui::Shape) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == "00:00:10.0 GPST" => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(time_box),
+                _ => None,
+            }
+        }
+        let time = shapes.iter().find_map(time_box).expect("the time");
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+        assert!(
+            window.contains_rect(time) && time.left() > slider.right(),
+            "{time:?}"
+        );
+    }
+}
+
+// B10: a strip of a track that grows is made once a second at most.
+#[test]
+fn a_growing_track_gets_one_strip_a_second() {
+    let mut app = map_app();
+    live(&mut app, 0.0, 1_000_000);
+    shown(&mut app, HIGH);
+    app.bar.made = 0;
+    app.bar = TimeBar::default();
+    for i in 0..10 {
+        add_points(&mut app, 1_000_000.0 + f64::from(i), 1);
+        frame_sized(&mut app, HIGH, Vec::new());
+    }
+    assert_eq!(app.bar.made, 1);
+    app.set_now = Some(test_now() + Duration::from_secs(2));
+    frame_sized(&mut app, HIGH, Vec::new());
+    assert_eq!(app.bar.made, 2);
 }
