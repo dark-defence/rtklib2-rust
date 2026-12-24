@@ -1,0 +1,19 @@
+% pos mode  : Kinematic
+% freqs     : L1+L2/E5b
+% solution  : Forward
+% elev mask : 15.0 deg
+% dynamics  : on
+% tidecorr  : solid
+% ionos opt : Broadcast
+% tropo opt : Saastamoinen
+% ephemeris : Broadcast
+% navi sys  : GPS
+% amb res   : Fix and Hold
+% val thres : 3.0
+% antenna1  :                       ( 0.0000  0.0000  0.0000)
+% antenna2  :                       ( 0.0000  0.0000  0.0000)
+% ref pos   :  -3978242.4348   3382841.1715   3649902.7667
+%
+%  GPST              x-ecef(m)      y-ecef(m)      z-ecef(m)   Q  ns   sdx(m)   sdy(m)   sdz(m)  sdxy(m)  sdyz(m)  sdzx(m) age(s)  ratio
+1316 518400.000  -3976219.9514   3382373.1615   3652513.4083   2   7   2.4253   2.7120   2.0618  -2.3042   1.8475  -1.7252   0.00    0.0
+1316 520200.000  -3976219.6798   3382372.5476   3652513.0414   1   6   0.0000 241.3623   0.0000 155.1352 -132.3031 -343.0512   0.00   55.3

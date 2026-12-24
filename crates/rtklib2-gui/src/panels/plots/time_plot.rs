@@ -40,6 +40,9 @@ pub(super) struct Shown {
     /// The height of the plot with its labels.
     #[cfg(test)]
     pub(super) height: f32,
+    /// The values that the value axis showed, after the input.
+    #[cfg(test)]
+    pub(super) y_seen: [f64; 2],
     /// The range of time that the user asks for: `Some(None)` for all.
     pub(super) range: Option<Option<[f64; 2]>>,
     /// The time of the axis under the pointer.
@@ -63,6 +66,8 @@ pub(super) fn show<'a>(
     let mut plot = Plot::new(spec.id)
         .height(spec.height + title)
         .allow_zoom([true, false])
+        .allow_drag([true, false])
+        .allow_axis_zoom_drag([true, false])
         .allow_scroll(false)
         .show_x(false)
         .show_y(false)
@@ -120,6 +125,8 @@ pub(super) fn show<'a>(
         frame: *response.transform.frame(),
         #[cfg(test)]
         height: response.response.rect.height(),
+        #[cfg(test)]
+        y_seen: [bounds.min()[1], bounds.max()[1]],
         range: asked,
         pointer: response.inner,
     }

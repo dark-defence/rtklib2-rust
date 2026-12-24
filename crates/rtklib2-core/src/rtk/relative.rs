@@ -1,10 +1,10 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! One epoch of the RTK engine: float solution only, forward run.
+//! One epoch of the RTK engine: float solution and integer search, forward run.
 //!
 //! The functions here work on the private parts of [`Rtk`]. The order of the steps is the
 //! order of RTKLIB-EX. The solution that RTKLIB-EX keeps between the epochs is a private
-//! copy of the fields that the float engine writes ([`SolutionCopy`]): the single point
+//! copy of the fields that the engine writes ([`SolutionCopy`]): the single point
 //! position writes some of them, the relative positioning writes the others, and a later
 //! epoch reads what an earlier one left (for example the start position of the single point
 //! position and the time difference `tt`).
@@ -13,10 +13,16 @@
 //! engine. The baseline length constraint is a row of each pass of the double
 //! differences, and its post-fit test is in [`post_fit_test`].
 //!
-//! Not part of this engine: the static start and the ambiguity resolution (the field
-//! `fix` of the tracks stays 0), the status output, the moving base and the single and PPP
-//! modes.
+//! The integer search (module `ambiguity`) runs after a float solution; its fixed values
+//! are those of this epoch only.
+//!
+//! A static start is static until enough epochs in a row are fixed, and static again after
+//! a long time without rover data.
+//!
+//! Not part of this engine: holding the integers, the status output, the moving base and the
+//! single and PPP modes.
 
+use super::ambiguity::{self, Fixed, Search};
 use super::filter;
 use super::interpolation::{BaseInterpolation, interpolate_base};
 use super::residuals::{
@@ -24,11 +30,11 @@ use super::residuals::{
     double_difference_covariance, double_differences, nonzero, zero_difference,
 };
 use super::slip::{LLI_SLIP, save_phases, state_frequencies, track_for};
-use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
-use super::update::{POSITION_STATES, TimeUpdate, position, update_states};
+use super::state::{MAX_FREQUENCIES, ObsRecord, SatTrack, StateKey, States};
+use super::update::{POSITION_STATES, TimeUpdate, position, restart_static_states, update_states};
 use super::{
     BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, Rtk,
-    RtkEvent, RtkOptions,
+    RtkEvent, RtkMode, RtkOptions,
 };
 use crate::coord::EcefPosition;
 use crate::ephemeris::{Navigation, SatState};
@@ -54,6 +60,9 @@ const MIN_DOUBLE_DIFFERENCES: usize = 4;
 /// The least number of satellites with a valid phase for a `Float` solution; below it the
 /// status is `Dgps`. RTKLIB-EX value.
 const MIN_VALID_SATELLITES: usize = 4;
+/// A time since the last epoch above this (s) leads a static start back to its static phase.
+/// RTKLIB-EX value.
+const STATIC_START_GAP: f64 = 300.0;
 /// The index of the first velocity state.
 const VELOCITY_STATE: usize = POSITION_STATES;
 /// The element `yz` of the position block.
@@ -77,10 +86,10 @@ pub(super) enum VelocityWriter {
     Filter,
 }
 
-/// The fields of the solution of the engine that the float engine writes or reads. `None` for
-/// `time` is the time 0 of the start, and `None` for `status` is no solution. The covariances
-/// are `f64` (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single
-/// precision. The age is `f32`.
+/// The fields of the solution that the engine writes or reads. `None` for `time` is the
+/// time 0 of the start, and `None` for `status` is no solution. The covariances are `f64`
+/// (known difference K10 of `rtklib2_core::spp`); RTKLIB-EX stores single precision. The
+/// age is `f32`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SolutionCopy {
     /// The time.
@@ -101,6 +110,8 @@ pub(super) struct SolutionCopy {
     ns: usize,
     /// The age of the solution (s), an `f32`.
     age: f32,
+    /// The ratio of the integer search, `None` when no ratio test ran.
+    ratio: Option<f32>,
     /// The status.
     status: Option<SolutionStatus>,
     /// The satellite that RAIM left out in this epoch. `None` when RAIM did not run, when the
@@ -135,6 +146,7 @@ impl SolutionCopy {
             && self.clock_bias.is_finite()
             && self.time_offsets.iter().all(|o| o.offset.is_finite())
             && self.age.is_finite()
+            && self.ratio.is_none_or(f32::is_finite)
     }
 
     /// The solution of the epoch: `Some` exactly when there is a status (RTKLIB-EX prints a
@@ -160,7 +172,7 @@ impl SolutionCopy {
             status,
             satellites: self.ns,
             age: Some(f64::from(self.age)),
-            ratio: None,
+            ratio: self.ratio.map(f64::from),
             raim_excluded: self.raim_excluded,
             velocity,
         })
@@ -260,6 +272,7 @@ pub(super) fn solve(
     rtk.events.clear();
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
+    rtk.attempts.clear();
     // an epoch without records is skipped (known difference D15)
     let excluded = &rtk.options.excluded_satellites;
     let rover = prepare(rover, &rtk.options.systems, excluded);
@@ -297,6 +310,7 @@ fn engine_is_finite(rtk: &Rtk) -> bool {
     rtk.states.is_finite()
         && rtk.tracks.is_finite()
         && rtk.solution.is_finite()
+        && rtk.ambiguity.is_finite()
         && rtk.tt.is_finite()
 }
 
@@ -331,8 +345,9 @@ fn solve_epoch(
     if let (Some(previous), Some(time)) = (previous, rtk.solution.time) {
         rtk.tt = time - previous;
     }
-    // The static start is not part of the engine. With `RtkMode::Static` the time update of
-    // the position keeps the position (`update_position`).
+    restart_static_start(rtk);
+    // with a static mode in use the time update of the position keeps the position
+    // (`update_position`)
     if !rtk.options.output_single {
         rtk.solution.status = None;
     }
@@ -365,6 +380,18 @@ fn solve_epoch(
     }
 }
 
+/// Goes back to the static phase of a static start after a long time without rover data:
+/// the position and, with dynamics, the velocity and acceleration start again. The number of
+/// fixed epochs in a row stays, as in RTKLIB-EX.
+fn restart_static_start(rtk: &mut Rtk) {
+    if rtk.options.mode != RtkMode::StaticStart || rtk.tt.abs() <= STATIC_START_GAP {
+        return;
+    }
+    rtk.mode = RtkMode::StaticStart;
+    restart_static_states(&mut rtk.states, &rtk.solution.rr, rtk.options.dynamics);
+    rtk.events.push(RtkEvent::StaticStartAgain { gap: rtk.tt });
+}
+
 /// The single point position of the rover, and the writes into the solution and the satellite
 /// tracks. Gives the error of the position, `None` when it is valid.
 fn single_point(
@@ -394,6 +421,7 @@ fn single_point(
         solution.time_offsets = estimate.time_offsets.clone();
         solution.ns = estimate.satellites;
         solution.age = 0.0;
+        solution.ratio = None;
         solution.writer = VelocityWriter::Zero;
     }
     let mut failure = None;
@@ -449,9 +477,14 @@ fn single_point(
 /// `(5,3)`. `yz` is the pair `(row, column)` in the block, `(1, 2)` for the position and
 /// `(2, 1)` for the velocity.
 fn covariance_block(states: &States, first: usize, yz: (usize, usize)) -> [[f64; 3]; 3] {
-    let p = |a: usize, b: usize| {
-        states.covariance(StateKey::Position(first + a), StateKey::Position(first + b))
-    };
+    block_of(
+        |a, b| states.covariance(StateKey::Position(first + a), StateKey::Position(first + b)),
+        yz,
+    )
+}
+
+/// The block of [`covariance_block`] from its elements `p(row, column)`.
+fn block_of(p: impl Fn(usize, usize) -> f64, yz: (usize, usize)) -> [[f64; 3]; 3] {
     let (xy, yz, zx) = (p(1, 0), p(yz.0, yz.1), p(2, 0));
     [[p(0, 0), xy, zx], [xy, p(1, 1), yz], [zx, yz, p(2, 2)]]
 }
@@ -484,6 +517,9 @@ fn relative_position(
         double_differences: trace,
         baseline_residuals,
         base_epochs,
+        ambiguity: ambiguity_state,
+        attempts,
+        mode,
         ..
     } = rtk;
     let options: &RtkOptions = options;
@@ -558,6 +594,7 @@ fn relative_position(
         &TimeUpdate {
             tt: *tt,
             solution: &solution.rr,
+            mode: *mode,
             base_position,
             obs,
             rover: &rover_index,
@@ -705,6 +742,79 @@ fn relative_position(
         solution.velocity_covariance = covariance_block(states, VELOCITY_STATE, VELOCITY_YZ);
         solution.writer = VelocityWriter::Filter;
     }
+    // the integer search, only after a float solution
+    let mut fixed = None;
+    if stat == Some(SolutionStatus::Float) {
+        let common: Vec<Satellite> = pairs
+            .iter()
+            .map(|&(u, _)| rover_records[u].satellite)
+            .collect();
+        let resolution = ambiguity::resolve(&mut Search {
+            options,
+            states,
+            tracks,
+            satellites: &common,
+            state: ambiguity_state,
+            events,
+            attempts,
+        });
+        solution.ratio = resolution.ratio;
+        fixed = resolution.fixed;
+    }
+    // the residuals with the fixed values, then the fixed solution
+    let fixed_pass = fixed.and_then(|fixed| {
+        let float = replace_values(states, &ambiguity_state.fixed, &fixed.biases);
+        let rover_differences = zero_difference(
+            Receiver::Rover,
+            rover_records,
+            &rover_states,
+            &EcefPosition::from_raw(position(states)),
+            options,
+            nav,
+        )
+        .ok();
+        let done = rover_differences.map(|rover_differences| {
+            let dd = double_differences(
+                &DoubleDifferenceInput {
+                    records: rover_records,
+                    base_records,
+                    rover: &rover_differences,
+                    base: &base_differences,
+                    pairs: &pairs,
+                    states,
+                    base_position,
+                    time: solution_time,
+                    dt,
+                    options,
+                    nav,
+                },
+                tracks,
+                events,
+                DoubleDifferencePass::Fixed,
+            );
+            post_fit_test(&dd.trace, dd.baseline.as_ref(), events);
+            trace.extend(dd.trace);
+            baseline_residuals.extend(dd.baseline);
+        });
+        for (key, value) in float {
+            states.set_value(key, value);
+        }
+        done.map(|()| fixed)
+    });
+    ambiguity_state.count_epoch(fixed_pass.is_some());
+    // a static start ends with enough fixed epochs in a row
+    let fixed_epochs = ambiguity_state.fixed_epochs;
+    if *mode == RtkMode::StaticStart
+        && fixed_pass.is_some()
+        && fixed_epochs >= options.ambiguity.min_fixed_epochs
+    {
+        *mode = RtkMode::Kinematic;
+        events.push(RtkEvent::StaticStartFinished { fixed_epochs });
+    }
+    if let Some(fixed) = fixed_pass {
+        write_fixed(solution, states, ambiguity_state, &fixed, options.dynamics);
+        stat = Some(SolutionStatus::Fix);
+    }
     // save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
     save_phases(tracks, obs, options);
     for (_, track) in tracks.iter_mut() {
@@ -712,15 +822,77 @@ fn relative_position(
             if track.slip[f] & LLI_SLIP != 0 {
                 track.slip_count[f] = track.slip_count[f].wrapping_add(1);
             }
-            if track.valid[f] && track.lock[f] < 0 {
-                track.lock[f] += 1; // with no fixed solution only a negative count grows
-            }
         }
+        count_locks(track, nf, ambiguity_state.fixed_epochs);
     }
     if let Some(stat) = stat {
         solution.status = Some(stat);
     }
     failure.map_or(Ok(()), Err)
+}
+
+/// The lock counts of the first `frequencies` frequencies of a satellite after an epoch: a
+/// negative count grows for a valid phase; a count of 0 or more grows only when the epoch is
+/// fixed (`fixed_epochs` above 0) and the search used the satellite and frequency.
+fn count_locks(track: &mut SatTrack, frequencies: usize, fixed_epochs: u32) {
+    for f in 0..frequencies {
+        let used = fixed_epochs > 0 && track.fix[f] >= ambiguity::USED;
+        if track.valid[f] && (track.lock[f] < 0 || used) {
+            track.lock[f] = track.lock[f].saturating_add(1);
+        }
+    }
+}
+
+/// Writes the fixed biases and states into the float states and gives back the float
+/// values; keys that are not held stay as they are.
+fn replace_values(
+    states: &mut States,
+    fixed: &[(StateKey, f64)],
+    biases: &[(StateKey, f64)],
+) -> Vec<(StateKey, f64)> {
+    let changes = fixed.iter().chain(biases);
+    let float = changes
+        .clone()
+        .map(|&(key, _)| (key, states.value(key)))
+        .collect();
+    for &(key, value) in changes {
+        states.set_value(key, value);
+    }
+    float
+}
+
+/// Writes the position, its covariance and, with dynamics, the velocity of the fixed states
+/// into the solution.
+fn write_fixed(
+    solution: &mut SolutionCopy,
+    states: &States,
+    state: &ambiguity::AmbiguityState,
+    fixed: &Fixed,
+    dynamics: bool,
+) {
+    let value = |i: usize| state.value(StateKey::Position(i)).unwrap_or(0.0);
+    let block = |first: usize, yz| {
+        block_of(
+            |a, b| {
+                let (a, b) = (StateKey::Position(first + a), StateKey::Position(first + b));
+                fixed.covariance(states, a, b)
+            },
+            yz,
+        )
+    };
+    let count = if dynamics {
+        solution.rr.len()
+    } else {
+        POSITION_STATES
+    };
+    for (i, out) in solution.rr.iter_mut().take(count).enumerate() {
+        *out = value(i);
+    }
+    solution.covariance = block(0, POSITION_YZ);
+    if dynamics {
+        solution.velocity_covariance = block(VELOCITY_STATE, VELOCITY_YZ);
+        solution.writer = VelocityWriter::Filter;
+    }
 }
 
 /// The post-fit residual test: for each row whose squared residual is above the squared
@@ -777,6 +949,7 @@ fn post_fit_test(
 mod tests {
     use super::*;
     use crate::obs::SignalObs;
+    use crate::rtk::state::Tracks;
     use crate::signal::Code;
 
     // Expected values are worked out by hand from the rules of RTKLIB-EX (source read), with
@@ -1266,6 +1439,54 @@ mod tests {
         ));
     }
 
+    /// A static start returns to its static phase after more than 300 s without rover data,
+    /// also when the time went back: the position is that of the single point solution,
+    /// velocity and acceleration are 1E-6, the number of fixed epochs stays and so do the
+    /// options. Exactly 300 s is no return.
+    #[test]
+    fn a_gap_above_300_s_returns_a_static_start_to_its_static_phase() {
+        let options = RtkOptions {
+            mode: RtkMode::StaticStart,
+            ..gps_only()
+        };
+        for (tt, returns) in [(300.0, false), (300.001, true), (-300.001, true)] {
+            let mut rtk = Rtk::new(options.clone()).unwrap();
+            assert_eq!(rtk.mode(), RtkMode::StaticStart);
+            (rtk.mode, rtk.tt) = (RtkMode::Kinematic, tt);
+            rtk.ambiguity.fixed_epochs = 7;
+            rtk.solution.rr = [4.0e6, 3.0e6, 3.0e6, 1.0, 2.0, 3.0];
+            restart_static_start(&mut rtk);
+            let states = rtk.states();
+            assert_eq!(rtk.mode() == RtkMode::StaticStart, returns, "{tt}");
+            assert_eq!(rtk.events().len(), usize::from(returns), "{tt}");
+            let position = returns.then(|| EcefPosition::from_raw(BASE));
+            assert_eq!(states.position, position, "{tt}");
+            assert_eq!(states.velocity, returns.then_some([1e-6; 3]), "{tt}");
+            assert_eq!(states.acceleration, returns.then_some([1e-6; 3]), "{tt}");
+            assert_eq!(rtk.ambiguity.fixed_epochs, 7);
+            assert_eq!(rtk.options(), &options);
+        }
+    }
+
+    /// Without dynamics the return sets the position only; another mode has no return.
+    #[test]
+    fn a_gap_changes_only_a_static_start() {
+        for (mode, returns) in [(RtkMode::StaticStart, true), (RtkMode::Kinematic, false)] {
+            let options = RtkOptions {
+                mode,
+                dynamics: false,
+                ..gps_only()
+            };
+            let mut rtk = Rtk::new(options).unwrap();
+            rtk.tt = 301.0;
+            rtk.solution.rr = [4.0e6, 3.0e6, 3.0e6, 1.0, 2.0, 3.0];
+            restart_static_start(&mut rtk);
+            assert_eq!(rtk.states().position.is_some(), returns, "{mode:?}");
+            assert_eq!(rtk.states().velocity, None);
+            assert_eq!(rtk.mode(), mode);
+        }
+    }
+
     /// A record with every measured value of the first frequency.
     fn full_record(satellite: Satellite) -> SatObs {
         let mut obs = record(satellite, 2.0e7);
@@ -1447,6 +1668,41 @@ mod tests {
         assert_eq!(rtk.solution.time, None);
     }
 
+    /// Known difference D20: a fixed state that is NaN at the end of the call gives
+    /// `NotFinite`, and the engine is as before the call.
+    #[test]
+    fn a_fixed_state_that_is_not_finite_is_refused() {
+        let mut rtk = used_engine(gps_only());
+        rtk.ambiguity.fixed_epochs = 3;
+        rtk.ambiguity.fixed = alloc::vec![(StateKey::Position(0), f64::NAN)];
+        let before = rtk.clone();
+        let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
+        assert_refused(&rtk, &before, result);
+    }
+
+    /// A negative lock count grows for a valid phase. A count of 0 or more grows only in a
+    /// fixed epoch and only for a satellite and frequency that the search used.
+    #[test]
+    fn a_lock_count_grows_only_for_a_used_pair_of_a_fixed_epoch() {
+        let flags = [0, 1, ambiguity::USED, ambiguity::USED];
+        for (fixed_epochs, lock, valid, wanted) in [
+            (1, 0, true, [0, 0, 1, 1]),
+            (0, 0, true, [0, 0, 0, 0]),
+            (0, -3, true, [-2, -2, -2, -2]),
+            (1, 0, false, [0, 0, 0, 0]),
+        ] {
+            let mut tracks = Tracks::new();
+            let track = tracks.track_mut(sat(System::Gps, 1), 4, 20, 0);
+            track.fix = flags;
+            track.lock = [lock; MAX_FREQUENCIES];
+            track.valid = [valid; MAX_FREQUENCIES];
+            count_locks(track, MAX_FREQUENCIES, fixed_epochs);
+            assert_eq!(track.lock, wanted, "{fixed_epochs} {lock} {valid}");
+        }
+    }
+
     /// Known difference D20: the check of the solution copy reads every value.
     ///
     /// Source: known difference D20 of the module documentation of
@@ -1484,6 +1740,7 @@ mod tests {
             })
         });
         copy(&|c| c.age = f32::NAN);
+        copy(&|c| c.ratio = Some(f32::NAN));
         let single = |velocity: Velocity| SolutionCopy {
             writer: VelocityWriter::SinglePoint(velocity),
             ..SolutionCopy::default()

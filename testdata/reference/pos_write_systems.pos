@@ -1,0 +1,28 @@
+% program   : RTKLIB ver.EX 2.5.1
+% inp file  : testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx
+% inp file  : testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx
+% inp file  : testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+% obs start : 2026/10/27 00:00:00.0 GPST (week2442 172800.0s)
+% obs end   : 2026/10/27 00:30:00.0 GPST (week2442 174600.0s)
+% pos mode  : Static
+% freqs     : L1+L2/E5b
+% solution  : Forward
+% elev mask : 10.2 deg
+% dynamics  : on
+% tidecorr  :
+% ionos opt : OFF
+% tropo opt : Saastamoinen
+% ephemeris : Broadcast
+% navi sys  : GPS GLONASS Galileo QZSS BDS NavIC SBAS
+% amb res   : Fix and Hold
+% amb glo   : Fix and Hold
+% amb bds   : off
+% val thres : 3.0
+% antenna1  :                       ( 0.0000  0.0000  0.0000)
+% antenna2  :                       ( 0.0000  0.0000  0.0000)
+% ref pos   :  -4467075.2351   2683011.8470  -3667007.0409
+%
+% (x/y/z-ecef=WGS84,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)
+%  GPST              x-ecef(m)      y-ecef(m)      z-ecef(m)   Q  ns   sdx(m)   sdy(m)   sdz(m)  sdxy(m)  sdyz(m)  sdzx(m) age(s)  ratio
+2442 172800.000  -4467103.2339   2683038.9250  -3666948.5116   2  37   1.2997   0.9327   1.1076  -0.7990  -0.6898   0.9250   0.00    0.0
+2442 174600.000  -4467103.1795   2683039.4682  -3666948.7581   2  40   0.0226   0.0221   0.0107   0.0124  -0.0080   0.0088   0.00    1.1

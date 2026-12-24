@@ -268,6 +268,21 @@ fn the_screen_leaves_out_keys_of_the_base_point_and_the_corrections() {
     for value in rows {
         assert!(!NOT_ON_SCREEN.contains(&value), "0x{value:08x}");
     }
+    // No edit of one of them is taken after the receiver has answered the polls, which
+    // ask for the keys of the screen only.
+    let (mut model, _) = loaded_with(|layer| {
+        let polled = ram_fixture().into_iter();
+        let polled = polled.filter(|(id, _)| !NOT_ON_SCREEN.contains(&id.value()));
+        polled.filter(|_| layer == Layer::Ram).collect()
+    });
+    assert!(model.has_ram_read());
+    for info in keys::ALL {
+        if NOT_ON_SCREEN.contains(&info.id.value()) {
+            assert!(model.set_number(info.id, 1.0).is_err(), "{:?}", info.id);
+            assert!(model.set_named(info.id, 1).is_err(), "{:?}", info.id);
+        }
+    }
+    assert!(model.changes().is_empty());
 }
 
 #[test]

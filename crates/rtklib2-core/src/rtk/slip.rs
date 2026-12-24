@@ -31,7 +31,7 @@
 //! the end of an epoch.
 
 use super::state::{MAX_FREQUENCIES, ObsRecord, SatTrack, Tracks};
-use super::{Receiver, RtkEvent, RtkIonosphere, RtkOptions};
+use super::{AmbiguityMode, Receiver, RtkEvent, RtkIonosphere, RtkOptions};
 use crate::consts::CLIGHT;
 use crate::ephemeris::Navigation;
 use crate::math::sqrt;
@@ -289,11 +289,17 @@ pub(super) fn track_for<'a>(
     satellite: Satellite,
     options: &RtkOptions,
 ) -> &'a mut SatTrack {
+    // an instantaneous search starts no lock count below 0
+    let min_lock = if options.ambiguity.mode == AmbiguityMode::Instantaneous {
+        0
+    } else {
+        options.min_lock
+    };
     tracks.track_mut(
         satellite,
         state_frequencies(options),
         options.max_outage,
-        options.min_lock,
+        min_lock,
     )
 }
 

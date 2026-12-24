@@ -619,6 +619,9 @@ impl MapView {
         };
         let mut buttons = buttons(ui, &offer);
         keys(ui, &mut buttons);
+        // A key does nothing while its button is off.
+        buttons.show_all &= offer.any;
+        buttons.back &= offer.back;
         if buttons.follow {
             self.moves.follow = !self.moves.follow;
             buttons.go_to_receiver |= self.moves.follow;

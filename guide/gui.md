@@ -7,10 +7,9 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 `rtklib2-gui` is a desktop program for u-blox receivers and for solution files. It is a
-program, not part of
-the library, and it is not published on crates.io. It runs on Linux, macOS and Windows.
-It needs desktop graphics, and access to a serial port when a receiver is used. On macOS it
-needs macOS 11 or newer.
+program, not part of the library, and it is not published on crates.io. It runs on Linux,
+macOS and Windows. It needs desktop graphics, and access to a serial port when a receiver
+is used. On macOS it needs macOS 11 or newer.
 
 ## Start the program
 
@@ -47,11 +46,12 @@ Read this section before you choose **Connect**.
   recording starts successfully, the program requests two message outputs on USB, in
   RAM: RXM-RAWX and RXM-SFRBX. Clear this box before you choose **Record** if you do not
   want this change.
-- The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, the
-  program requests the same two raw outputs in RAM, independently of the two boxes
-  above. If you leave it on, the next connection requests them again. Keep it off if you
-  do not want this change, also when both boxes in the left panel are clear. The box
-  **Weight by signal strength** of that view sends nothing to the receiver.
+- The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, also
+  with the box **Processed** under **Layers**, the program requests the same two raw
+  outputs in RAM, independently of the two boxes above. If you leave it on, the next
+  connection requests them again. Keep it off if you do not want this change, also when
+  both boxes in the left panel are clear. The box **Weight by signal strength** of that
+  view sends nothing to the receiver.
 
 These requests can fail. The status bar shows the outcome of the latest request:
 acknowledged by the receiver, rejected by the receiver, no answer within the time limit,
@@ -182,7 +182,8 @@ The ground plot at the right shows east and north of the times on screen, with a
 the reference. Its grid step stands above it. At the start it shows 99.5 % of the distances
 of the whole files; a double click shows all, and the number of points outside stands below
 it. With colours by solution type, the marks of a file lie on each other in the order other,
-single, corrected, float, fix, the fixed ones on top; a file further down the list lies over those above it.
+single, corrected, float, fix, the fixed ones on top; a file higher in the list lies over those
+below it.
 
 The table counts each whole file, not only the times on screen:
 
@@ -240,20 +241,23 @@ when the pointer leaves, also when you change the tab.
 ## Layers
 
 The left panel lists the two positions of each receiver under it, in the block
-**Receivers**, and the open files under **Layers**. A file row has a box that shows or hides its track, its mark and colour, the
-kinds of its solutions and a menu to change its look, to move it, to go to its track or to
-remove it. A double click on the row goes to its track. A file is added with the first
-mark and colour that no other row has, and after six rows grey.
+**Receivers**, and the open files under **Layers**. A file row has a box that shows or
+hides the file on the map and in the view **Plots**, its mark and colour, the kinds of its
+solutions and a menu to change its look, to move it, to go to its track or to remove it. A
+double click on the row goes to its track. A file is added with the first mark and colour
+that no other row has, and after six rows grey.
 
 - **Raw** is the position that the receiver reports (it needs both NAV-PVT and
   NAV-HPPOSLLH). These are not the raw measurements.
 - **Processed** is the position that rtklib2 computes from the measurements of the
   receiver.
 
-Each row has the mark and the colour of its track, its name and a distance: 95% of the
-points are at most this far from the mean place of the track, in the horizontal plane. It
-says how much the points spread. It is not an error against a known place. Point at a row to
-read the number of points, the times and the solution types.
+Each of these two rows has the mark and the colour of its track, its name and, at the
+right, a distance or words that stand in its place (see below). The distance says that 95%
+of the points are at most this far from the mean place of the track, in the horizontal
+plane. It says how much the points spread. It is not an error against a known place. Point
+at one of these rows to read the number of points, the times and the solution types. For a
+file with a place on the map, the distance shows when you point at its row.
 
 The box of a row shows or hides the track on the map. The box **Processed** also starts the
 calculation of rtklib2: it does what the switch **rtklib2 SPP** of the view **rtklib2**
@@ -263,7 +267,7 @@ the map does not show the track. A click before **Connect** starts the calculati
 next connection.
 
 The rows are there from **Connect**, before the first position. A double click on a row
-goes to its track. The menu of a row goes to the track while it is shown, copies the
+goes to its track. The menu of such a row goes to the track while it is shown, copies the
 latitude and longitude of its newest point to the clipboard, changes its colour and mark,
 and moves it up or down within its receiver. The first track lies on top.
 
@@ -296,10 +300,9 @@ their signals after each start, not from the memory of the receiver. This can ta
 minute. The row says what it waits for, and until then the map shows only **Raw**.
 
 **Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
-disconnect until the next
-**Connect**. Each new run of **rtklib2 SPP** starts a new track of rtklib2, and so does a
-change of the box **Weight by signal strength**. A track keeps the newest 1,000,000 points,
-almost 28 hours at 10 points a second.
+disconnect until the next **Connect**. Each new run of **rtklib2 SPP** starts a new track
+of rtklib2, and so does a change of the box **Weight by signal strength**. A track keeps
+the newest 1,000,000 points, almost 28 hours at 10 points a second.
 
 ## Views
 
@@ -351,8 +354,8 @@ The first three come from the map services of Esri over the internet. The progra
 for their pictures only while the view **Map** is open. **The map service sees which
 place you look at.** The program keeps the pictures it used last in memory only and
 writes none of them to disk. The line at the bottom right names the sources of the
-pictures; click it to read the whole texts. rtklib2 does not check where a picture lies:
-it is drawn where the service says.
+pictures; click the names to read the whole texts. **Powered by Esri** opens the page of
+Esri. rtklib2 does not check where a picture lies: it is drawn where the service says.
 
 When the environment names a proxy, all requests go through it: `ALL_PROXY` comes first,
 then `HTTPS_PROXY`, then `HTTP_PROXY`, and `NO_PROXY` names the hosts that need none. The

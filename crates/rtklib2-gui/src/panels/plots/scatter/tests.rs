@@ -81,7 +81,7 @@ fn only_points_of_the_times_on_screen_have_marks_and_each_kind_its_own() {
 }
 
 #[test]
-fn a_fixed_mark_lies_over_the_others_of_its_file_and_the_last_file_on_top() {
+fn a_fixed_mark_lies_over_the_others_of_its_file_and_the_first_file_on_top() {
     use SolutionKind::{Corrected, Fix, Float, Other, Single};
     let kinds = [Fix, Float, Corrected, Single, Other];
     let times = [0.0, 1.0, 2.0, 3.0, 4.0];
@@ -103,6 +103,7 @@ fn a_fixed_mark_lies_over_the_others_of_its_file_and_the_last_file_on_top() {
         .collect();
     let painted = [Other, Single, Corrected, Float, Fix];
     let expected: Vec<(usize, SolutionKind)> = (0..2)
+        .rev()
         .flat_map(|file| painted.map(|kind| (file, kind)))
         .collect();
     assert_eq!(order, expected);

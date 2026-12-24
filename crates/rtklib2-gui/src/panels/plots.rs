@@ -13,7 +13,7 @@ use egui_plot::{PlotUi, Points};
 use rtklib2_core::time::Time;
 
 use crate::cursor::TimeCursor;
-use crate::layers::{Mark, kind_name};
+use crate::layers::{Mark, OPEN_TEXT, kind_name};
 use crate::open::OpenFile;
 use crate::panels::kind_color;
 use crate::series::{Series, columns, kind_points};
@@ -44,7 +44,6 @@ const AXES: [&str; 3] = ["East (m)", "North (m)", "Up (m)"];
 
 const EMPTY_TEXT: &str = "Open a solution file to see its plots.";
 const HIDDEN_TEXT: &str = "Show a file to see its plots.";
-const BUTTON_TEXT: &str = "Open files...";
 
 /// The least height of the area of one plot, in points; a lower view scrolls.
 const PLOT_HEIGHT_MIN: f32 = 90.0;
@@ -322,6 +321,9 @@ pub(crate) struct PlotsView {
     /// The left and right edge of the area of the East plot of the last frame.
     #[cfg(test)]
     edges: [f32; 2],
+    /// The values that the plots of the last frame showed, after the input.
+    #[cfg(test)]
+    y_seen: [[f64; 2]; AXES.len()],
 }
 
 /// It says what the user chose, and no number of a file and no typed place.
@@ -390,7 +392,7 @@ impl PlotsView {
                 return false;
             }
             ui.label(EMPTY_TEXT);
-            return ui.button(BUTTON_TEXT).clicked();
+            return ui.button(OPEN_TEXT).clicked();
         };
         // The range stays on the same moments when another file starts the axis.
         if let (Some(before), Some(range)) = (self.origin, &mut self.range) {
@@ -631,10 +633,11 @@ impl PlotsView {
             cursor: pointed.map(|pointed| pointed.time - axis.origin),
         };
         let shown = time_plot::show(ui, &spec, |plot_ui| {
-            for (plotted, drawings) in files.iter().zip(&kept.files) {
+            // The first file of the list lies on top, as on the map.
+            for (plotted, drawings) in files.iter().zip(&kept.files).rev() {
                 draw(plot_ui, plotted, &drawings[index], kept.key.by_type);
             }
-            for &(file, time, value) in &at {
+            for &(file, time, value) in at.iter().rev() {
                 let plotted = &files[file];
                 pointer::point(plot_ui, marker(plotted.mark), [time, value], plotted.color);
             }
@@ -653,6 +656,7 @@ impl PlotsView {
             if index == 0 {
                 self.edges = [shown.frame.left(), shown.frame.right()];
             }
+            self.y_seen[index] = shown.y_seen;
         }
         self.take(ui.ctx(), &shown, files);
         Some(shown.frame)

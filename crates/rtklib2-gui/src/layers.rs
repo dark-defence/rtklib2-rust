@@ -1154,7 +1154,8 @@ fn open_row(ui: &mut egui::Ui, open: &OpenFile, look: &RowLook) -> Option<RowCha
     }
     if let Some(spread) = open.file().spread_m {
         response.on_hover_text(format!(
-            "95% of the points are at most {} away from the mean place of the file.",
+            "95% of the points are at most a horizontal distance of {} away from the \
+             mean place of the file.",
             distance_text(spread)
         ));
     }

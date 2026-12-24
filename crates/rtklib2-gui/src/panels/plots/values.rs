@@ -208,10 +208,11 @@ impl PlotsView {
             cursor: pointed.map(|pointed| pointed.time - axis.origin),
         };
         let shown = time_plot::show(ui, &spec, |plot_ui| {
-            for (plotted, drawings) in files.iter().zip(drawn) {
+            // The first file of the list lies on top, as on the map.
+            for (plotted, drawings) in files.iter().zip(drawn).rev() {
                 draw(plot_ui, plotted, &drawings[index], false);
             }
-            for &(file, time, value) in &at {
+            for &(file, time, value) in at.iter().rev() {
                 let plotted = &files[file];
                 pointer::point(plot_ui, marker(plotted.mark), [time, value], plotted.color);
             }

@@ -11,8 +11,12 @@
 //! RTKLIB-EX, with the ionosphere update and the troposphere update of `atmosphere`
 //! between them when the ionosphere or the troposphere is estimated.
 //!
+//! With [`AmbiguityMode::Instantaneous`] every held phase bias is removed before each
+//! epoch and a slip or two rejected double differences reset nothing. No lock count is set
+//! here then.
+//!
 //! Not part of the engine: the fixed mode and the moving base; the
-//! receiver bias of GLONASS and the instantaneous ambiguity resolution.
+//! receiver bias of GLONASS.
 //!
 //! With the ionosphere-free combination ([`RtkIonosphere::IonoFree`]) the bias update has one
 //! frequency, a slip of the second slot of the combination resets the bias, and the
@@ -44,7 +48,7 @@ use super::slip::{
     single_difference, slip_slots, slot_flag, slot_frequency, state_frequencies, track_for,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
-use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
+use super::{AmbiguityMode, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
 use crate::consts::{CLIGHT, RE_WGS84};
 use crate::coord::{EcefPosition, covariance_to_ecef, ecef_to_geodetic, norm, sum_products};
 use crate::ephemeris::Navigation;
@@ -62,6 +66,8 @@ const VAR_VEL: f64 = 10.0 * 10.0;
 const VAR_ACC: f64 = 10.0 * 10.0;
 /// Initial value of the acceleration (m/s^2). RTKLIB-EX value.
 const INITIAL_ACCELERATION: f64 = 1E-6;
+/// Value of the velocity at the restart of a static start (m/s). RTKLIB-EX value.
+const INITIAL_VELOCITY: f64 = 1E-6;
 /// Number of the position states, of the velocity states ends at 6 and of the
 /// acceleration states at 9.
 pub(super) const POSITION_STATES: usize = 3;
@@ -81,6 +87,8 @@ pub(super) struct TimeUpdate<'a> {
     pub(super) tt: f64,
     /// The single point solution of the rover, position then velocity (ECEF).
     pub(super) solution: &'a [f64; 6],
+    /// The mode in use.
+    pub(super) mode: RtkMode,
     /// The base position (ECEF).
     pub(super) base_position: &'a EcefPosition,
     /// The observation records of the rover and the base.
@@ -141,9 +149,28 @@ fn set_motion(states: &mut States, solution: &[f64; 6]) {
     for (i, value) in solution.iter().enumerate().skip(POSITION_STATES) {
         states.init(StateKey::Position(i), *value, VAR_VEL);
     }
+    set_acceleration(states);
+}
+
+/// Sets the acceleration to 1E-6.
+fn set_acceleration(states: &mut States) {
     for i in VELOCITY_END..ACCELERATION_END {
         states.init(StateKey::Position(i), INITIAL_ACCELERATION, VAR_ACC);
     }
+}
+
+/// Starts the states again for the static phase of a static start: the position from the
+/// single point solution and, with dynamics, a velocity and an acceleration of 1E-6, not the
+/// velocity of the single point solution.
+pub(super) fn restart_static_states(states: &mut States, solution: &[f64; 6], dynamics: bool) {
+    set_position(states, solution);
+    if !dynamics {
+        return;
+    }
+    for i in POSITION_STATES..VELOCITY_END {
+        states.init(StateKey::Position(i), INITIAL_VELOCITY, VAR_VEL);
+    }
+    set_acceleration(states);
 }
 
 /// The columns of the row `key` of the transition matrix `F`, in the order of the columns:
@@ -170,15 +197,16 @@ fn transition_row(key: StateKey, tt: f64, acceleration_term: Option<f64>) -> Vec
 ///
 /// With the first call (the norm of the position state is at most half of the earth radius)
 /// the position is set from `solution` with the variance `VAR_POS`, and with dynamics
-/// the velocity and the acceleration too. A static solution returns then; a kinematic
-/// one without dynamics sets the position again at every call. With dynamics the
-/// states are reset when the mean variance of the position is above `VAR_POS` (event
-/// `PositionReset`), else the transition `x=F*x`, `P=F*P*F'` runs with the added
-/// process noise of the acceleration.
+/// the velocity and the acceleration too. A static solution (also the static phase of a
+/// static start: `mode` is the mode in use) returns then; a kinematic one without
+/// dynamics sets the position again at every call. With dynamics the states are reset when
+/// the mean variance of the position is above `VAR_POS` (event `PositionReset`), else the
+/// transition `x=F*x`, `P=F*P*F'` runs with the added process noise of the acceleration.
 pub(super) fn update_position(
     states: &mut States,
     tt: f64,
     solution: &[f64; 6],
+    mode: RtkMode,
     options: &RtkOptions,
     events: &mut Vec<RtkEvent>,
 ) {
@@ -190,7 +218,7 @@ pub(super) fn update_position(
         }
     }
     // static mode
-    if options.mode == RtkMode::Static {
+    if matches!(mode, RtkMode::Static | RtkMode::StaticStart) {
         return;
     }
     // kinematic mode without dynamics
@@ -215,7 +243,7 @@ pub(super) fn update_position(
     let keys = states.transition_keys(ACCELERATION_END);
     // the acceleration term only when the filter is converged; order of the operations:
     // sign(tt) * tt * tt / 2, with the sign +1 for tt >= 0 and -1 else
-    let acceleration_term = (var < options.acceleration_variance_limit).then(|| {
+    let acceleration_term = (var < options.position_variance_limit).then(|| {
         let sign = if tt >= 0.0 { 1.0 } else { -1.0 };
         sign * (tt * tt) / 2.0
     });
@@ -286,8 +314,11 @@ pub(super) fn update_position(
     }
 }
 
-/// Time update of the phase biases and the cycle slip detection, without the ambiguity
-/// resolution.
+/// Time update of the phase biases and the cycle slip detection.
+///
+/// With [`AmbiguityMode::Instantaneous`] the steps below change: every held bias is removed
+/// (no event, the outage counter goes on), no slip and no rejected row resets one, and no
+/// lock count is set.
 ///
 /// The cleared slip slots and the detectors use [`slip_slots`]: the used frequencies
 /// and, with the ionosphere-free combination, also its second slot (KD-RK5 of
@@ -322,6 +353,7 @@ pub(super) fn update_biases(
     // the used frequencies in the slip tests, the state frequencies in the loops of the biases
     let nf = state_frequencies(options);
     let iono_free = options.ionosphere == RtkIonosphere::IonoFree;
+    let instantaneous = options.ambiguity.mode == AmbiguityMode::Instantaneous;
     let tt = input.tt;
     let pairs: Vec<(&ObsRecord, &ObsRecord)> = input
         .rover
@@ -363,7 +395,9 @@ pub(super) fn update_biases(
             track.outage[k] = track.outage[k].wrapping_add(1);
             let reset = track.outage[k] > options.max_outage;
             let key = bias_key(k, *satellite);
-            if reset && states.value(key) != 0.0 {
+            if instantaneous && states.value(key) != 0.0 {
+                states.init(key, 0.0, 0.0);
+            } else if reset && states.value(key) != 0.0 {
                 states.init(key, 0.0, 0.0);
                 events.push(RtkEvent::OutageReset {
                     satellite: *satellite,
@@ -372,7 +406,7 @@ pub(super) fn update_biases(
                 });
                 track.outage[k] = 0;
             }
-            if reset {
+            if reset && !instantaneous {
                 track.lock[k] = options.min_lock.saturating_neg();
             }
         }
@@ -389,7 +423,7 @@ pub(super) fn update_biases(
             let slip = slot_flag(options, satellite.system(), k, LLI_SLIP, |slot| {
                 track.slip[slot]
             });
-            if !slip && track.reject_count[k] < MAX_REJECTS {
+            if instantaneous || (!slip && track.reject_count[k] < MAX_REJECTS) {
                 continue;
             }
             // reset the bias after a slip or an outlier: the value is 0.0, the variance stays
@@ -460,7 +494,10 @@ pub(super) fn update_biases(
                 continue;
             }
             states.init(key, *b, bias_start_variance(rover, options, input.nav));
-            track_for(tracks, rover.satellite, options).lock[k] = options.min_lock.saturating_neg();
+            if !instantaneous {
+                let track = track_for(tracks, rover.satellite, options);
+                track.lock[k] = options.min_lock.saturating_neg();
+            }
         }
     }
     tracks.add_call();
@@ -476,7 +513,14 @@ pub(super) fn update_states(
     events: &mut Vec<RtkEvent>,
 ) {
     // temporal update of the position, velocity and acceleration
-    update_position(states, input.tt, input.solution, input.options, events);
+    update_position(
+        states,
+        input.tt,
+        input.solution,
+        input.mode,
+        input.options,
+        events,
+    );
     // the update of the ionosphere with the baseline length of the position states and the
     // base position; then the update of the troposphere, which does not read the baseline.
     // The update of the receiver bias of GLONASS is not part of the engine.

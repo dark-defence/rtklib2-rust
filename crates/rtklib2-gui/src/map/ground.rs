@@ -4,7 +4,6 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Rect, TextureId};
-use rtklib2_core::consts::RE_WGS84;
 
 use super::pictures::{Pictures, SourceState};
 use super::projection::{Camera, Projection};
@@ -21,9 +20,6 @@ const MOVING_PERIOD: Duration = Duration::from_millis(500);
 
 /// So long are pictures missing before the view says that it loads them.
 const LOADING_AFTER: Duration = Duration::from_secs(1);
-
-/// The width and height of the picture of a tile (pixels).
-const TILE_PIXELS: f64 = 256.0;
 
 /// The map that lies under the tracks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,11 +143,7 @@ pub(crate) fn picture_alpha(points: f64, limits: (f64, f64)) -> f32 {
 
 /// The points of the view that one pixel of a picture of level `level` takes.
 fn points_per_pixel(level: u8, camera: Camera, projection: &Projection) -> f64 {
-    // Pictures end near 85 degrees.
-    let lat = camera.lat.abs().min(85f64.to_radians());
-    let pixels = TILE_PIXELS * f64::from(1_u32 << level);
-    let pixel_m = std::f64::consts::TAU * RE_WGS84 * lat.cos() / pixels;
-    pixel_m / projection.metres_per_point()
+    tiles::pixel_metres(camera.lat) / f64::from(1_u32 << level) / projection.metres_per_point()
 }
 
 /// The tiles of a layer that have a picture: the tile, the tile whose picture it shows,
@@ -340,8 +332,10 @@ impl Sheets {
         let since = |at: Instant| now.saturating_duration_since(at);
         let still = self.moved_at.map_or(REST, since);
         let rested = still >= REST;
+        // The lists or an answer since the last wish were not asked about yet.
+        let open = self.pending || pictures.revision() != self.wished_revision;
         let wish = if rested {
-            self.pending || pictures.revision() != self.wished_revision
+            open
         } else {
             self.pending && self.wished_at.is_none_or(|at| since(at) >= MOVING_PERIOD)
         };
@@ -356,7 +350,7 @@ impl Sheets {
             self.wished_revision = pictures.revision();
             self.pending = false;
         }
-        (self.pending && !rested).then(|| REST - still)
+        (open && !rested && !wish).then(|| REST - still)
     }
 
     /// Another view is open: nothing more is asked for.
@@ -399,7 +393,39 @@ impl Sheets {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::{Pos2, Vec2};
+
     use super::*;
+    use crate::net::Answer;
+
+    // One step on a resting view, and the answers to it come before the view rests again.
+    #[test]
+    fn an_answer_that_comes_before_the_rest_is_over_wants_a_frame_at_its_end() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let mut pictures = Pictures::offline();
+        let mut sheets = Sheets::default();
+        let mut frame = |lon: f64, pictures: &mut Pictures, now| {
+            let camera = Camera {
+                lat: 0.0,
+                lon,
+                width_m: 100_000.0,
+            };
+            let projection = Projection::new(camera, rect);
+            sheets
+                .frame(camera, &projection, Ground::default(), pictures, 1.0, now)
+                .1
+        };
+        frame(0.0, &mut pictures, at(0));
+        frame(0.1, &mut pictures, at(1_000));
+        while pictures.serve(at(1_030), |_, _| Answer::Missing).is_some() {}
+        let wanted = frame(0.1, &mut pictures, at(1_060));
+        assert_eq!(wanted, Some(Duration::from_millis(90)));
+        assert!(pictures.wishes().is_empty());
+        frame(0.1, &mut pictures, at(1_150));
+        assert!(!pictures.wishes().is_empty());
+    }
 
     // The choice of each base, and names and roads that go with the satellite only.
     #[test]

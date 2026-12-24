@@ -113,7 +113,8 @@ pub(super) fn marks(
     } else {
         &SolutionKind::ALL[..1]
     };
-    for (file, grids) in grids.chunks(kinds).enumerate() {
+    // The first file of the list lies on top, so it is painted last.
+    for (file, grids) in grids.chunks(kinds).enumerate().rev() {
         for &kind in order {
             let grid = &grids[if by_kind { kind as usize } else { 0 }];
             for (i, _) in grid.iter().enumerate().filter(|(_, set)| **set) {
@@ -191,7 +192,7 @@ pub(super) fn paint(
             painter.rect_filled(square, 0.0, plotted.color);
         }
     }
-    for &(file, [east, north]) in pointed {
+    for &(file, [east, north]) in pointed.iter().rev() {
         let offset = egui::vec2((east * scale) as f32, (-north * scale) as f32);
         let at = rect.center() + offset;
         if at.is_finite() {

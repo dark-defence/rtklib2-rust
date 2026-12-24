@@ -379,7 +379,7 @@ fn load(reader: &Reader, path: &Path, limits: Limits, progress: &Progress) -> Lo
     let file = reader(path, limits, progress)?;
     // A file that was read has a point.
     let series = Series::of(&file.places)
-        .ok_or_else(|| Failure::Message("No solution lines.".to_owned()))?;
+        .ok_or_else(|| Failure::Message(solution_file::NO_LINES_TEXT.to_owned()))?;
     Ok((file, series))
 }
 

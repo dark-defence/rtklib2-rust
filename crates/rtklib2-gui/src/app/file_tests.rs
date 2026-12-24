@@ -413,7 +413,9 @@ fn the_folder_of_a_file_is_in_no_text_of_the_window() {
     for part in [
         "Not a solution file.",
         "Cannot read the file: ",
-        "95% of the points",
+        // The spread of `rtk_gps_age.pos`, computed apart from its lines: 0.563 m.
+        "95% of the points are at most a horizontal distance of 0.56 m away from the mean \
+         place of the file.",
         "waiting",
     ] {
         assert!(texts.contains(part), "{part}: {texts}");
