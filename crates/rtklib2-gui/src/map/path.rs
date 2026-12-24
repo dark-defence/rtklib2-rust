@@ -21,6 +21,15 @@ use super::projection::{from_unit, unit_space};
 /// most 0.03 m.
 pub(crate) const PIECE_M: f64 = 1_000.0;
 
+/// The most degrees of longitude in one piece of a border.
+const BORDER_PIECE_DEG: f64 = 1.0;
+
+/// The length of one degree of latitude at a pole, the longest one (m, WGS 84).
+const DEGREE_OF_LATITUDE_M: f64 = 111_694.0;
+
+/// The length of one degree of longitude at the equator (m, WGS 84).
+const DEGREE_OF_LONGITUDE_M: f64 = 111_320.0;
+
 /// Two ends of a line are opposite each other when the sum of their vectors in the
 /// space of the unit sphere is shorter than this.
 const OPPOSITE: f64 = 1e-9;
@@ -30,6 +39,8 @@ const OPPOSITE: f64 = 1e-9;
 pub(crate) enum Rule {
     /// The line of table 1.
     Line,
+    /// The border of table 2, a ring that is closed.
+    Border,
 }
 
 /// The ECEF point of `[longitude, latitude]` in degrees, at height 0.
@@ -90,6 +101,64 @@ fn norm(v: [f64; 3]) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
+/// The degrees of longitude from `from` to `to` in a border: a step over 180 and under
+/// 360 degrees goes the other way round, so 170 to -170 is 20 degrees over the date
+/// line. A step of 360 degrees stays: it goes around the whole Earth.
+pub(super) fn longitude_step(from: f64, to: f64) -> f64 {
+    let step = to - from;
+    if step.abs() > 180.0 && step.abs() < 360.0 {
+        step - 360f64.copysign(step)
+    } else {
+        step
+    }
+}
+
+/// The places of a ring without the last one where it repeats the first.
+pub(super) fn open_ring(ring: &[[f64; 2]]) -> &[[f64; 2]] {
+    match ring {
+        [first, .., last] if first == last => &ring[..ring.len() - 1],
+        _ => ring,
+    }
+}
+
+/// Each side of a ring: where it starts, its step in longitude and latitude, and the
+/// number of its pieces. A piece is at most `piece_m` long and at most one degree of
+/// longitude wide. The length is bounded from above with the latitude of the side that
+/// is nearest to the equator.
+fn sides(ring: &[[f64; 2]], piece_m: f64) -> impl Iterator<Item = ([f64; 2], [f64; 2], usize)> {
+    let ring = open_ring(ring);
+    (0..ring.len()).map(move |i| {
+        let from = ring[i];
+        let to = ring[(i + 1) % ring.len()];
+        let step = [longitude_step(from[0], to[0]), to[1] - from[1]];
+        let nearest = if from[1] * to[1] <= 0.0 {
+            0.0
+        } else {
+            from[1].abs().min(to[1].abs())
+        };
+        let length = (step[1] * DEGREE_OF_LATITUDE_M)
+            .hypot(step[0] * DEGREE_OF_LONGITUDE_M * nearest.to_radians().cos());
+        let n = count(length / piece_m).max(count(step[0].abs() / BORDER_PIECE_DEG));
+        (from, step, n)
+    })
+}
+
+/// The border of a polygon through the places of `ring`, closed: the last point is
+/// followed by the first one and is not repeated.
+///
+/// The caller keeps the size of the result within its limit with [`pieces`].
+/// `piece_m` must be above 0.
+pub(crate) fn border(ring: &[[f64; 2]], piece_m: f64) -> Vec<[f64; 3]> {
+    let mut points = Vec::new();
+    for (from, step, n) in sides(ring, piece_m) {
+        points.extend((0..n).map(|i| {
+            let t = i as f64 / n as f64;
+            on_ellipsoid([from[0] + step[0] * t, from[1] + step[1] * t])
+        }));
+    }
+    points
+}
+
 /// The line through `points` with pieces of at most `piece_m`. The result has more than
 /// one part when two places that follow each other lie opposite each other.
 ///
@@ -114,10 +183,12 @@ pub(crate) fn line(points: &[[f64; 2]], piece_m: f64) -> Vec<Vec<[f64; 3]>> {
     parts
 }
 
-/// How many points [`line`] makes of `points`, without making them.
+/// How many points [`line`] or [`border`] makes of `points`, without making them.
 ///
-/// The number grows with the length of the line, so a caller with a limit makes
-/// `piece_m` larger until the number fits. Each pair of places still gives 1 point.
+/// The number grows with the length, so a caller with a limit makes `piece_m` larger
+/// until the number fits. There is a floor that no `piece_m` goes under: each pair of
+/// places gives 1 point in a line, and in a border 1 point for each degree of longitude
+/// between them, so up to 360. A caller with a limit must also handle that case.
 pub(crate) fn pieces(points: &[[f64; 2]], rule: Rule, piece_m: f64) -> usize {
     match rule {
         Rule::Line if points.is_empty() => 0,
@@ -125,6 +196,7 @@ pub(crate) fn pieces(points: &[[f64; 2]], rule: Rule, piece_m: f64) -> usize {
             let n = Arc::new(pair[0], pair[1]).map_or(1, |arc| arc.pieces(piece_m));
             sum.saturating_add(n)
         }),
+        Rule::Border => sides(points, piece_m).fold(0, |sum, (_, _, n)| sum.saturating_add(n)),
     }
 }
 

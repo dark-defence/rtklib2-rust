@@ -75,3 +75,45 @@ fn a_short_line_is_one_piece() {
     assert!(line(&[], PIECE_M).is_empty());
     assert_eq!(pieces(&[], Rule::Line, PIECE_M), 0);
 }
+
+// Table 2 of KML 2.2: the border from (0, 60) to (30, 60) is the parallel of 60, where
+// the great circle would reach 60.85 in the middle. One degree of longitude there is
+// half of 111,320 m, so 30 degrees are 1,669.8 km and 1,670 pieces of 1 km, there and
+// back again.
+#[test]
+fn a_border_stays_on_its_parallel() {
+    let ring = [[0.0, 60.0], [30.0, 60.0]];
+    let points = border(&ring, PIECE_M);
+    assert_eq!(points.len(), 2 * 1_670);
+    assert_eq!(pieces(&ring, Rule::Border, PIECE_M), points.len());
+    for p in points {
+        let [_, lat] = degrees(p);
+        assert!((lat - 60.0).abs() < 1e-9, "{lat}");
+    }
+}
+
+// 170 to -170 is 20 degrees over the date line; -180 to 180 is all 360 degrees. The
+// lengths are those degrees times cos 5 and cos 0 times 111,320 m.
+#[test]
+fn a_border_takes_the_short_step_and_keeps_a_full_turn() {
+    let ring = [[170.0, 5.0], [-170.0, 5.0]];
+    let points = border(&ring, PIECE_M);
+    assert_eq!(points.len(), 2 * 2_218);
+    assert!(points.iter().all(|&p| degrees(p)[0].abs() > 169.999));
+    let ring = [[-180.0, 0.0], [180.0, 0.0]];
+    let points = border(&ring, PIECE_M);
+    assert_eq!(points.len(), 2 * 40_076);
+    for lon in [-90.0, 0.0, 90.0] {
+        assert!(points.iter().any(|&p| (degrees(p)[0] - lon).abs() < 0.01));
+    }
+}
+
+// A ring that repeats its first place gives no point twice, and a ring of no places
+// gives none. With long pieces each degree of longitude still has one.
+#[test]
+fn a_border_has_a_piece_for_each_degree() {
+    let ring = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 0.0]];
+    assert_eq!(border(&ring, 1e12).len(), 10 + 1 + 10);
+    assert_eq!(pieces(&ring, Rule::Border, 1e12), 21);
+    assert!(border(&[], PIECE_M).is_empty());
+}
