@@ -294,6 +294,45 @@ fn a_backward_run_gives_the_file_of_c() {
     assert_eq!(report.solutions, 115);
 }
 
+/// The runs with fix-and-hold and the GLONASS modes, each with the options that
+/// `post_options` takes from its stored option file.
+#[test]
+fn runs_with_hold_and_glonass_modes_of_an_option_file_give_the_files_of_c() {
+    at_root();
+    for (name, inputs) in [
+        ("rtk_gps_ar_hold", GPS),
+        ("rtk_multi_ar_hold", MULTI),
+        ("rtk_multi_ar_glo", MULTI),
+        ("rtk_multi_ar_auto", MULTI),
+        ("rtk_multi_ar_kin", MULTI),
+        ("rtk_multi_ar_slip", MULTI),
+    ] {
+        let path = format!("testdata/reference/{name}.conf");
+        let (set, _) = read_options_file(&path).expect("option file");
+        assert!(set.unsupported().is_empty(), "{name}");
+        let (options, unsupported) = set.post_options();
+        assert!(unsupported.is_empty(), "{name}");
+        let base = set.base_position().expect("a base position");
+        let mut output = output();
+        output.pos = set.pos_options().0;
+        let temp = Temp::new(name);
+        let out = temp.name("out.pos");
+        run_to_files(
+            &files(&inputs),
+            &PostSpan::default(),
+            &BasePosition::Given(base),
+            &output,
+            &out,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .expect("run");
+        let text = std::fs::read_to_string(&out).expect("output file");
+        let c = read_stable_or_original_text(&format!("{name}.pos"));
+        assert_file(name, &text, &c);
+    }
+}
+
 #[test]
 fn a_file_without_a_header_gives_the_file_of_c() {
     let mut output = output();
