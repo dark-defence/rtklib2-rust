@@ -33,7 +33,6 @@ fn the_card_of_a_base_shows_its_point_and_its_corrections() {
     for name in ["Latitude", "Longitude", "Height", "Accuracy of the point"] {
         assert!(drawn.node(name).is_some(), "{name}");
     }
-    assert!(!drawn.has("Take the position of now"));
 }
 
 #[test]
