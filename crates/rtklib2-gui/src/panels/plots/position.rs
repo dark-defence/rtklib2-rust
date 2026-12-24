@@ -288,8 +288,9 @@ impl Position {
     }
 
     /// Fills the fields with the mean of the reference file, so that nobody types from
-    /// nothing, and takes the place of the fields when it is good. The field of the height
-    /// is above the ellipsoid: it stays empty for a file with heights above the geoid.
+    /// nothing, and takes the place of the fields when it is good. The field of the
+    /// height is above the ellipsoid: it stays empty for a file with heights above
+    /// the geoid.
     fn read_fields(&mut self, reference: u64) {
         let mean = self
             .outcome
