@@ -88,7 +88,8 @@
 //!   point run always forward.
 //! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
-//!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).
+//!   JST times, with the velocity columns and a limit of the standard deviation
+//!   ([`pos::PosWriter`], [`pos::PosOptions`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
 //! - Write the solution status file (`.stat`) of an RTK or single point run
 //!   ([`status::StatusWriter`]).

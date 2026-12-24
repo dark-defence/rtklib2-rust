@@ -84,7 +84,7 @@ A usual file run has these steps.
    pairs the epochs. An RTK run goes forward or backward; a single point run is always
    forward.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
-   RTKLIB, without velocity columns.
+   RTKLIB, with velocity columns on request.
 
 Check every solve result. `Rtk::solve` can give these outcomes.
 
@@ -286,7 +286,9 @@ Solution files:
 - Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`: latitude and longitude
   in degrees or degrees-minutes-seconds, XYZ, or east, north and up from a base station;
   GPST, UTC or JST; week or date and time; 0 to 20 decimals; any separator; the header on
-  or off.
+  or off; velocity columns (with east, north and up they are in the frame of the base
+  station, where RTKLIB-EX writes their names and no numbers); a limit of the standard
+  deviation, above which a solution gives no line.
 - Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
   and height, XYZ, or east, north and up from a base station, with velocity columns, in
   GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
@@ -526,9 +528,8 @@ below; the methods that give options list them.
 - For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
   the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
-- Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on`, `out-outvel`
-  `on`, `out-maxsolstd` above 0 and `out-height` `geodetic`. `pos_options` and
-  `unsupported` list them.
+- Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on` and
+  `out-height` `geodetic`. `pos_options` and `unsupported` list them.
 
 The list does not name `out-outstat`, and no method takes it into options. A program that
 wants a status file reads the key with `get` and writes the file with

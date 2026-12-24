@@ -7,11 +7,11 @@ use rtklib2_core::coord::{
     EcefPosition, EcefVector, Geodetic, covariance_roots, covariance_to_enu, ecef_to_enu,
     ecef_to_geodetic, geodetic_to_ecef,
 };
-use rtklib2_core::spp::{Solution, SolutionStatus};
+use rtklib2_core::spp::{Solution, SolutionStatus, Velocity};
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{
     PosAngleForm, PosForm, PosHeader, PosOptions, PosPosition, PosReader, PosTimeForm,
-    PosTimeSystem, PosWriter,
+    PosTimeSystem, PosVelocity, PosWriter,
 };
 use std::cell::Cell;
 use std::io::BufReader;
@@ -209,6 +209,20 @@ fn place() -> impl Strategy<Value = EcefPosition> {
     })
 }
 
+/// A velocity of made-up values, or none. The covariances have both signs.
+fn velocity() -> impl Strategy<Value = Option<Velocity>> {
+    let values = (
+        prop::array::uniform3(-1e3_f64..1e3),
+        prop::array::uniform3(0.0_f64..1e4),
+        prop::array::uniform3(-1e4_f64..1e4),
+    );
+    prop::option::of(values.prop_map(|(ecef, [a, b, c], [ab, bc, ca])| Velocity {
+        ecef,
+        covariance: [[a, ab, ca], [ab, b, bc], [ca, bc, c]],
+        clock_drift: None,
+    }))
+}
+
 /// Every form of the position, the angles and the time, with a base station.
 fn options() -> impl Strategy<Value = PosOptions> {
     let form = prop::sample::select(vec![PosForm::Geodetic, PosForm::Ecef, PosForm::Baseline]);
@@ -225,10 +239,10 @@ fn options() -> impl Strategy<Value = PosOptions> {
     let separator = prop::sample::select(&SEPARATORS[..]);
     (
         (form, angle, system, time),
-        (0_usize..=20, separator, place()),
+        (0_usize..=20, separator, place(), any::<bool>()),
     )
         .prop_map(
-            |((form, angle_form, time_system, time_form), (decimals, separator, base))| {
+            |((form, angle_form, time_system, time_form), (decimals, separator, base, on))| {
                 let mut options = PosOptions::default();
                 options.form = form;
                 options.angle_form = angle_form;
@@ -236,6 +250,7 @@ fn options() -> impl Strategy<Value = PosOptions> {
                 options.time_form = time_form;
                 options.time_decimals = decimals;
                 options.separator = separator.to_string();
+                options.velocity = on;
                 options.base = Some(base);
                 options
             },
@@ -283,6 +298,53 @@ fn printed(options: &PosOptions, solution: &Solution) -> ([f64; 3], [f64; 6], [f
     }
 }
 
+/// Half of the last printed digit of a velocity (m/s).
+const HALF_VELOCITY: f64 = 0.5e-5;
+
+/// The velocity read back is the written one within half a step: in the order of
+/// the columns of the form, all zero for a solution without a velocity.
+fn assert_velocity(
+    options: &PosOptions,
+    solution: &Solution,
+    read: &PosVelocity,
+) -> Result<(), TestCaseError> {
+    let (axes, deviations) = match solution.velocity {
+        None => ([0.0; 3], [0.0; 6]),
+        Some(velocity) if options.form == PosForm::Ecef => {
+            let ([a, b, c], [d, e, f]) = covariance_roots(&velocity.covariance);
+            (velocity.ecef, [a, b, c, d, e, f])
+        }
+        // East, north, up of the base station, not of the place of the solution.
+        Some(velocity) if options.form == PosForm::Baseline => {
+            let place = ecef_to_geodetic(&options.base.unwrap());
+            let enu = ecef_to_enu(&place, &EcefVector::from_raw(velocity.ecef));
+            let q = covariance_to_enu(&place, &velocity.covariance);
+            let ([a, b, c], [d, e, f]) = covariance_roots(&q);
+            (enu.into_array(), [a, b, c, d, e, f])
+        }
+        Some(_) => {
+            let [east, north, up] = solution.velocity_enu().unwrap();
+            let d = solution.velocity_enu_deviations().unwrap();
+            // Record order: east, north, up; east-north, north-up, up-east.
+            (
+                [east, north, up],
+                [d.east, d.north, d.up, d.north_east, d.up_north, d.east_up],
+            )
+        }
+    };
+    let got = read.deviations.unwrap();
+    let got_deviations = got.axes.into_iter().chain(got.cross.unwrap());
+    let pairs = read
+        .components
+        .into_iter()
+        .zip(axes)
+        .chain(got_deviations.zip(deviations));
+    for (read, written) in pairs {
+        prop_assert!((read - written).abs() <= HALF_VELOCITY + SLACK);
+    }
+    Ok(())
+}
+
 /// The writer and the reader of this crate agree in every form: the time within
 /// half a step, or 1 ns when that is more. This does not show that their values
 /// are those of RTKLIB-EX.
@@ -292,14 +354,17 @@ fn every_form_is_read_back_within_half_a_step() {
         options(),
         prop::collection::vec(solution(), 1..4),
         prop::collection::vec((WEEKS_AFTER_LEAPS, 0.0..604_800.0), 3),
+        prop::collection::vec(velocity(), 3),
     );
     check(
         256,
         0x0066_6f72_6d73,
         strategy,
-        |(options, mut solutions, times)| {
-            for (solution, (week, tow)) in solutions.iter_mut().zip(times) {
+        |(options, mut solutions, times, velocities)| {
+            let made = times.into_iter().zip(velocities);
+            for (solution, ((week, tow), velocity)) in solutions.iter_mut().zip(made) {
                 solution.time = Time::from_gps_week(week, tow).unwrap();
+                solution.velocity = velocity;
             }
             let header = PosHeader {
                 program: "property".to_string(),
@@ -346,6 +411,10 @@ fn every_form_is_read_back_within_half_a_step() {
                         "{difference} on axis {axis}"
                     );
                 }
+                prop_assert_eq!(record.velocity.is_some(), options.velocity);
+                if let Some(velocity) = record.velocity {
+                    assert_velocity(&options, solution, &velocity)?;
+                }
                 let read = record.deviations.unwrap();
                 let pairs = read.axes.into_iter().chain(read.cross.unwrap());
                 for (read, written) in pairs.zip(deviations) {
@@ -378,9 +447,16 @@ fn any_solution_and_any_options_are_written_or_refused() {
         prop::option::of(prop::array::uniform3(any_value())),
         (any::<usize>(), ".{0,24}"),
         (1_u8..=6, any::<usize>()),
+        (
+            prop::option::of((any_value(), any_value())),
+            prop::option::of(any_value()),
+        ),
     );
     check(512, 0x0070_616e_6963, strategy, |input| {
-        let (mut options, (a, b, c, shift), base, (decimals, separator), (q, satellites)) = input;
+        let (mut options, (a, b, c, shift), base, (decimals, separator), (q, satellites), more) =
+            input;
+        let (moving, limit) = more;
+        options.max_deviation = limit;
         options.base = base.map(EcefPosition::from_raw);
         options.time_decimals = decimals;
         options.separator = separator;
@@ -395,7 +471,11 @@ fn any_solution_and_any_options_are_written_or_refused() {
             age: Some(a),
             ratio: Some(b),
             raim_excluded: None,
-            velocity: None,
+            velocity: moving.map(|(v, w)| Velocity {
+                ecef: [v, w, v],
+                covariance: [[v, w, v], [w, v, w], [v, w, v]],
+                clock_drift: None,
+            }),
         };
         let header = PosHeader {
             program: String::new(),

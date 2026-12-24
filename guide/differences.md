@@ -42,9 +42,8 @@ version agrees on those targets.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
   choice. It has no code bias files.
-- The position writer has no velocity columns, no limit of the standard deviation, no
-  NMEA sentences and no heights above the geoid. It does not make the lines of options of
-  `out-outopt`; a program can give its own lines.
+- The position writer has no NMEA sentences and no heights above the geoid. It does not
+  make the lines of options of `out-outopt`; a program can give its own lines.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it. It also has no receiver bias lines (`$HWBIAS`): RTKLIB
   writes them only with `pos2-gloarmode=autocal`, an estimate of the GLONASS receiver bias
