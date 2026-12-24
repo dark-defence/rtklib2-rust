@@ -213,8 +213,8 @@ fn sweep(rings: &[Vec<[f64; 2]>]) -> Vec<Slab> {
             let high = next_crossing(&edges, &order, low, top);
             let middle = (low + high) / 2.0;
             sort_by_x(&mut order, &edges, [middle, top]);
-            let now: BTreeSet<(usize, usize)> =
-                order.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+            let (pairs, _) = order.as_chunks::<2>();
+            let now: BTreeSet<(usize, usize)> = pairs.iter().map(|&[a, b]| (a, b)).collect();
             open.retain(|&pair, &mut from| {
                 let stays = now.contains(&pair);
                 if !stays {
