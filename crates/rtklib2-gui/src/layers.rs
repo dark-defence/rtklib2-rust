@@ -2,6 +2,8 @@
 //! its name and how much its points spread, and under "Layers" the open solution files,
 //! each with its name, its mark and the shares of its solution types.
 
+mod kml_rows;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
