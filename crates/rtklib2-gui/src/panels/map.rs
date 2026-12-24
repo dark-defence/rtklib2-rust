@@ -24,7 +24,7 @@ use crate::map::source::Source;
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
-use crate::panels::satellites::{self, Choice, Counts, Sky, chosen_colour};
+use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
 use crate::panels::{STALE_COLOR, distance_text, place_text};
 use crate::position::{PositionState, RECEIVER_NAME};
 use crate::track::TrackOrigin;
@@ -742,14 +742,18 @@ impl MapView {
             .state_text(ground, pictures, tracks.now, over_pictures);
         repaint_after(ui, after);
         let mut taken = vec![scale.area];
-        taken.extend(top_texts(
+        let top = top_texts(
             &painter,
             &projection,
             state,
             notice,
             Ink::new(dark, true),
             ink,
-        ));
+        );
+        // The card stands below the texts at the top.
+        let below = top.iter().map(|text| text.bottom() + TEXT_GAP);
+        let card_top = below.fold(rect.top() + MARGIN, f32::max);
+        taken.extend(top);
         let above = if over_pictures {
             let around = attribution(ui, &painter, &projection, &globe.drawn, scale, ink);
             taken.push(around);
@@ -777,6 +781,17 @@ impl MapView {
             response.clone().on_hover_ui_at_pointer(|ui| {
                 ui.label(text);
             });
+        }
+        if let Some(layer) = &layer
+            && let Some(one) = layer.objects.iter().find(|object| object.chosen)
+        {
+            let state = CardState {
+                receiver: layer.receiver,
+                paths: layer.paths,
+                stale: layer.colours.stale,
+            };
+            let corner = egui::pos2(rect.right() - MARGIN, card_top);
+            satellites::card(ui, rect, corner, one, state);
         }
         if let Some(sky) = sky {
             let counted = sky.view.shown && orbits::in_range(&projection) && !placed.is_empty();
@@ -921,6 +936,7 @@ struct Layer {
     objects: Vec<Object>,
     receiver: Option<[f64; 3]>,
     lines: bool,
+    paths: bool,
     colours: Colours,
     dark: bool,
 }
@@ -950,6 +966,7 @@ fn layer_of(
         objects,
         receiver: sky.receiver,
         lines: sky.view.lines,
+        paths: sky.view.paths,
         colours,
         dark,
     })

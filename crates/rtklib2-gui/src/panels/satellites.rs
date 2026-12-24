@@ -8,6 +8,7 @@ use std::fmt;
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
@@ -100,6 +101,123 @@ pub(crate) fn hover_text(object: &Object) -> String {
         text += &format!("\nelevation {elevation} deg, azimuth {azimuth} deg");
     }
     text
+}
+
+/// The width of the card of the chosen satellite (points).
+const CARD_WIDTH: f32 = 220.0;
+
+/// The height and the distance on the card are rounded to this (m).
+const CARD_STEP_M: f64 = 10_000.0;
+
+/// The last line of the card, for a satellite by orbit data with its path, and for one
+/// placed by the angles of the receiver.
+const PATH_NOTE: &str = "Line behind: past hour. Dots: next hour.";
+const ANGLES_NOTE: &str = "No orbit data: direction from the receiver, mean distance, no path.";
+
+/// What the card of the chosen satellite says beside the satellite itself.
+#[derive(Clone, Copy)]
+pub(crate) struct CardState {
+    /// The position of the receiver in ECEF (m).
+    pub(crate) receiver: Option<[f64; 3]>,
+    /// The paths are shown.
+    pub(crate) paths: bool,
+    /// The newest NAV-SAT is old.
+    pub(crate) stale: bool,
+}
+
+/// A length of the card, rounded; `about` for a satellite placed by angles.
+fn card_length(metres: f64, from: PlaceFrom) -> String {
+    let km = (metres / CARD_STEP_M).round() * CARD_STEP_M / 1000.0;
+    let about = if from == PlaceFrom::Angles {
+        "about "
+    } else {
+        ""
+    };
+    format!("{about}{km} km")
+}
+
+/// The rows of the card of `one`: a name and a value.
+fn card_rows(one: &Object, receiver: Option<[f64; 3]>) -> Vec<(&'static str, String)> {
+    let angle = |angle: Option<i16>| match angle {
+        Some(deg) => format!("{deg} deg"),
+        None => "unknown".to_owned(),
+    };
+    let angles = one.entry.angles;
+    let place = ecef_to_geodetic(&EcefPosition::from_raw(one.place));
+    let mut rows = vec![
+        ("Signal", format!("{} dB-Hz", one.entry.cno_dbhz)),
+        ("Elevation", angle(angles.map(|(_, e)| e.into()))),
+        ("Azimuth", angle(angles.map(|(a, _)| a))),
+        ("Height", card_length(place.height_m(), one.from)),
+    ];
+    if let Some(receiver) = receiver {
+        let apart: [f64; 3] = std::array::from_fn(|i| one.place[i] - receiver[i]);
+        let distance = apart[0].hypot(apart[1]).hypot(apart[2]);
+        rows.push(("Distance", card_length(distance, one.from)));
+    }
+    let used = if one.entry.used { "yes" } else { "no" };
+    rows.push(("Used by receiver", used.to_owned()));
+    let from = match one.from {
+        PlaceFrom::Orbit => "broadcast orbit",
+        PlaceFrom::Angles => "receiver angles",
+    };
+    rows.push(("Position from", from.to_owned()));
+    rows
+}
+
+/// The card of the chosen satellite, with its top right corner at `corner`, kept inside
+/// `view`. It has no button and takes no focus.
+pub(crate) fn card(
+    ui: &egui::Ui,
+    view: egui::Rect,
+    corner: egui::Pos2,
+    one: &Object,
+    state: CardState,
+) {
+    egui::Area::new(egui::Id::unique("satellite_card"))
+        .fixed_pos(corner)
+        .pivot(egui::Align2::RIGHT_TOP)
+        .movable(false)
+        .sense(egui::Sense::CLICK)
+        .constrain_to(view)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(CARD_WIDTH);
+                card_content(ui, one, state);
+            });
+        });
+}
+
+fn card_content(ui: &mut egui::Ui, one: &Object, state: CardState) {
+    ui.horizontal(|ui| {
+        key_mark(ui, one.system, true, system_color(one.system));
+        let system = system_name(one.system);
+        plain(ui, format!("{}, {system}", one.label));
+    });
+    for (name, value) in card_rows(one, state.receiver) {
+        ui.horizontal(|ui| {
+            plain(ui, egui::RichText::new(name).weak());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let value = egui::RichText::new(value);
+                plain(
+                    ui,
+                    if state.stale {
+                        value.color(STALE_COLOR)
+                    } else {
+                        value
+                    },
+                );
+            });
+        });
+    }
+    let note = match one.from {
+        PlaceFrom::Angles => Some(ANGLES_NOTE),
+        PlaceFrom::Orbit => state.paths.then_some(PATH_NOTE),
+    };
+    if let Some(note) = note {
+        let text = egui::RichText::new(note).weak();
+        ui.add(egui::Label::new(text).selectable(false).wrap());
+    }
 }
 
 /// The layer of the view Map, one for the whole program.
