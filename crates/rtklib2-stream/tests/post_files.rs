@@ -20,15 +20,17 @@ use std::sync::Once;
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::post::{Direction, PostOptions};
+use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{
     BasePosition, PostFiles, PostOutput, PostReport, PostSpan, run_to_files,
 };
 
 use common::{
-    BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, Largest, POSITION_BOUND, assert_pos_values,
-    conf_entries, conf_value, parse_pos_lines, read_reference_text, read_stable_or_original_text,
-    testdata,
+    BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_RATIO_BOUND,
+    assert_pos_values, conf_entries, conf_value, parse_pos_lines, read_reference_text,
+    read_stable_or_original_text, testdata,
 };
 use rtk_harness::{
     RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_options, solution_from_pos_line,
@@ -198,15 +200,23 @@ fn assert_file(context: &str, port: &str, c: &str) {
 
 /// The solution lines of `port` against those of `c`, within the bounds.
 fn assert_lines(context: &str, port: &str, c: &str) {
-    let (port, c) = (parse_pos_lines(port), parse_pos_lines(c));
+    let (mut port, c) = (parse_pos_lines(port), parse_pos_lines(c));
     assert_eq!(port.len(), c.len(), "{context}: solution lines");
     let mut largest = Largest::default();
-    for (index, (port, c)) in port.iter().zip(&c).enumerate() {
+    for (index, (port, c)) in port.iter_mut().zip(&c).enumerate() {
         let deviation = if c.q == 1 {
             BASE_LINE_DEVIATION_BOUND
         } else {
             DEVIATION_BOUND
         };
+        // The harness gives a solution for a line without a ratio: compare it here.
+        let ratio = std::mem::take(&mut port.ratio);
+        assert!(
+            (ratio - c.ratio).abs() <= RTK_RATIO_BOUND,
+            "{context}: line {index}: ratio {ratio} against {}",
+            c.ratio
+        );
+        assert_eq!(port.age, c.age, "{context}: line {index}: age");
         let port = solution_from_pos_line(port);
         assert_pos_values(
             context,
@@ -316,4 +326,149 @@ fn files_of_two_versions_give_the_lines_of_one_file() {
     }
     assert_lines("mix", &text, &c);
     assert_eq!(parse_pos_lines(&text).len(), 4);
+}
+
+/// The kind, the week, the time and the satellite of each status line.
+fn status_keys(text: &str) -> Vec<Vec<&str>> {
+    let keys = |line: &str| if line.starts_with("$SAT") { 5 } else { 3 };
+    text.lines()
+        .map(|line| line.split(',').take(keys(line)).collect())
+        .collect()
+}
+
+#[test]
+fn a_run_with_a_status_file_gives_both_files_of_c() {
+    at_root();
+    let temp = Temp::new("status");
+    let name = temp.name("out.pos");
+    let (options, conf) = options("rtk_gps_ar_gap.conf");
+    let mut output = output();
+    output.status = Some(StatusLevel::Residual);
+    let report = run_to_files(
+        &files(&GPS),
+        &span(None, None, 330.0),
+        &BasePosition::Given(base_position(&conf)),
+        &output,
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    let status_name = format!("{name}.stat");
+    assert_eq!(report.files, [name.clone(), status_name.clone()]);
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert_file(
+        "ar_gap",
+        &text,
+        &read_stable_or_original_text("rtk_gps_ar_gap.pos"),
+    );
+    let status = std::fs::read_to_string(&status_name).expect("status file");
+    let c = read_reference_text("rtk_gps_ar_gap.pos.stat");
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(status, c);
+    } else {
+        assert_eq!(status_keys(&status), status_keys(&c));
+    }
+    assert_eq!(status.lines().count(), 173);
+}
+
+#[test]
+fn prepare_sees_the_data_once_and_changes_the_form_of_the_file() {
+    at_root();
+    let temp = Temp::new("prepare");
+    let name = temp.name("out.pos");
+    let (options, conf) = options("post_base_llh.conf");
+    let base = base_position(&conf);
+    let mut wrong = output();
+    wrong.pos.base = Some(EcefPosition::from_raw([1.0, 2.0, 3.0]));
+    let mut calls = 0;
+    let report = run_to_files(
+        &files(&GPS),
+        &span(None, None, 900.0),
+        &BasePosition::Given(base),
+        &wrong,
+        &name,
+        &mut |data, pos| {
+            calls += 1;
+            assert_eq!(data.rover.len(), 4);
+            assert_eq!(data.rover_station.marker_name, "0759");
+            assert_eq!(data.base_station.marker_name, "3040");
+            let header = EcefPosition::from_raw([-3978242.4348, 3382841.1715, 3649902.7667]);
+            assert_eq!(data.base_station.position, Some(header));
+            pos.option_lines = vec!["a".to_string()];
+            Ok(options.clone())
+        },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!(calls, 1);
+    let c = read_stable_or_original_text("post_base_llh.pos");
+    let ref_pos = c.find("% ref pos").expect("base line");
+    let expected = format!("{}% a\r\n{}", &c[..ref_pos], &c[ref_pos..]);
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert_file("prepare", &text, &expected);
+    // The base of the run is in the file and in the report, not that of the caller.
+    assert_eq!((report.rover_epochs, report.solutions), (4, 4));
+    assert!(!report.stopped);
+    assert_eq!(report.base_position, Some(base));
+    assert_eq!(report.files, [name]);
+}
+
+#[test]
+fn a_stop_of_the_observer_keeps_the_solved_epochs() {
+    at_root();
+    let temp = Temp::new("stop");
+    let name = temp.name("out.pos");
+    let (options, conf) = options("post_base_llh.conf");
+    let mut seen = 0;
+    let report = run_to_files(
+        &files(&GPS),
+        &span(None, None, 900.0),
+        &BasePosition::Given(base_position(&conf)),
+        &output(),
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| {
+            seen += 1;
+            if seen == 2 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .expect("run");
+    assert_eq!((report.rover_epochs, report.solutions), (4, 2));
+    assert!(report.stopped);
+    let c = read_stable_or_original_text("post_base_llh.pos");
+    let lines: Vec<&str> = c.split_inclusive('\n').collect();
+    let expected = lines[..lines.len() - 2].concat();
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert_file("stop", &text, &expected);
+}
+
+#[test]
+fn a_run_with_no_solution_writes_the_header_only() {
+    at_root();
+    let temp = Temp::new("none");
+    let name = temp.name("out.pos");
+    let mut spp = SppOptions::default();
+    spp.elevation_mask = 89.0_f64.to_radians();
+    let [rover, _, navigation] = GPS;
+    let report = run_to_files(
+        &files(&[rover, navigation]),
+        &PostSpan::default(),
+        // A single point run does not use the base.
+        &BasePosition::Header,
+        &output(),
+        &name,
+        &mut |_, _| Ok(PostOptions::single(spp.clone())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!((report.solutions, report.base_position), (0, None));
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert!(text.starts_with("% program"));
+    assert!(text.lines().all(|line| line.starts_with('%')), "{text}");
+    assert!(!text.contains("% ref pos"));
 }
