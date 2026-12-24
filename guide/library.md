@@ -338,6 +338,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   `pos2-armode` asks for `fix-and-hold`, which this library does not do.
 - `unsupported` adds the keys of the solution file to that list: use it to check a whole
   file.
+- What is in the list is under [option values that are not
+  supported](#option-values-that-are-not-supported).
 - Notes: the reader takes a value as RTKLIB-EX takes it. Where it guesses or ignores
   something, it gives a note with the line number. Only a file that cannot be read is an
   error. A note never holds the value of an unknown key: an option file can hold
@@ -348,6 +350,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   texts; the documentation of `OptionSet::write` names the limits.
 - Differences: see [option files](differences.md#option-files) and the
   [fixed C defects](fixed-c-defects.md#option-files).
+
+### Write the options of a program as a file
+
+`set_rtk_options` and `set_spp_options` put the options of an engine into a set, and
+`set_base_position` the position of the base. `write` then makes an option file.
+
+```rust
+use rtklib2::coord::EcefPosition;
+use rtklib2::options::OptionSet;
+use rtklib2::rtk::RtkOptions;
+use std::fs::File;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut options = RtkOptions::default();
+    options.elevation_mask = 10.0_f64.to_radians();
+    let base = EcefPosition::try_new(-3_978_242.437, 3_382_841.172, 3_649_902.767)?;
+
+    let mut set = OptionSet::default();
+    set.set_rtk_options(&options);
+    set.set_base_position(&base);
+    set.write(File::create("survey.conf")?, "my program")?;
+    Ok(())
+}
+```
+
+- Start from a set that you read to keep the other keys of a file. The keys that the
+  engine options do not have, such as those of the solution file, stay as they are.
+- A key with no field that decides what an engine can do is set to what the engine
+  does: for example `pos1-soltype` `forward` and empty antenna types. Change
+  `pos1-soltype` with `set` for a backward run.
+- `set_spp_options` sets `pos1-posmode` to `single`.
+- The way back keeps what the engines do, not each detail of the values; the
+  documentation of `OptionSet::set_rtk_options` names the limits.
+
+### Option values that are not supported
+
+The set keeps every value. The engines cannot do the values below; the methods that
+give options list them.
+
+- `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
+  also `single`).
+- `pos1-soltype`: the combined solutions. `rtk_options` also lists `backward`, because
+  the engine alone runs forward; `post_options` runs backward.
+- `out-solstatic` `single` in a static run.
+- `pos2-armode` `fix-and-hold`, and with GLONASS `pos2-gloarmode` `autocal` and
+  `fix-and-hold`. To run such a file, set `pos2-armode` to `continuous` and
+  `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX with
+  `fix-and-hold`.
+- Antenna types and antenna offsets (`ant1-` and `ant2-`).
+- A base position that comes from a single point solution, a position file, the RINEX
+  header or RTCM (`ant2-postype`).
+- Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
+  (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
+  files (`file-dcbfile`).
+- `stats-errdoppler` other than 1, when a single point solution is made.
+- For the single point solution: an ionosphere other than `brdc`, and the troposphere
+  `off` and `sbas`.
+- A latitude or longitude out of range in a position, and a negative count.
+- In the list of `unsupported` only, keys of the solution file, because the set gives
+  no options of the position writer: `out-solformat` other than `llh`, `out-outhead`
+  `off`, `out-outopt` or `out-outvel` `on`, `out-timesys` other than `gpst`,
+  `out-timeform` `hms`, `out-timendec` other than 3, `out-degform` `dms`, an
+  `out-fieldsep` other than one blank, `out-maxsolstd` above 0, `out-height`
+  `geodetic` and `out-outstat` other than `off`. The RTKLIB default of `out-timeform`
+  is `hms`, so it is listed for a file without that key.
 
 ## Choose weights and satellites
 
@@ -431,7 +498,8 @@ at 0 for them.
   indicator there. RTKLIB-EX reads it as a deviation, and so does rtklib2: a digit 7
   after a pseudorange gives 40.96 m. The column holds real deviations in files that
   RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
-- The new module `rtklib2::options` reads and writes option files of RTKLIB.
+- The new module `rtklib2::options` reads and writes option files of RTKLIB, gives the
+  options of the engines from them and writes engine options back into them.
 - `PosWriter::with_options` writes the further forms of a solution file from
   `PosOptions`. `PosWriter::new` writes the same text as before.
 
