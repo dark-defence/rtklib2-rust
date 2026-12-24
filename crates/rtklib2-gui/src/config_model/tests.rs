@@ -1929,9 +1929,12 @@ fn the_reading_note_ends_with_the_last_layer() {
         let mut tags = TagIssuer::default();
         let requests = model.press_read(&mut tags);
         assert_eq!(requests.len(), 4);
-        for (tag, _) in &requests {
+        // A refused poll of RAM is followed by more polls.
+        let mut queue = std::collections::VecDeque::from(requests);
+        while let Some((tag, _)) = queue.pop_front() {
             assert_eq!(model.note(), "Reading the settings");
-            model.on_report(&mut tags, &report(*tag, end.clone(), false));
+            let effect = model.on_report(&mut tags, &report(tag, end.clone(), false));
+            queue.extend(effect.expect("the tag is open").follow_up);
         }
         assert_eq!(model.note(), "", "{end:?}");
     }
@@ -2168,4 +2171,104 @@ fn a_value_that_was_kept_says_where() {
             "The receiver kept 5 per second for after power off."
         );
     }
+}
+
+// ---- keys that the receiver does not have ------------------------------------------
+
+/// A made-up receiver that refuses each poll with a key of `missing` (3.10.25) and
+/// answers the others from the fixture. Returns the model and the polls per layer.
+fn poll_receiver(missing: &[KeyId]) -> (ConfigModel, TagIssuer, Vec<Layer>) {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    let mut queue: std::collections::VecDeque<_> = model.press_read(&mut tags).into();
+    let mut polls = Vec::new();
+    while let Some((tag, request)) = queue.pop_front() {
+        let Request::Read(read) = request else {
+            panic!("only polls go out: {request:?}");
+        };
+        polls.push(read.layer);
+        let outcome = if read.keys.iter().any(|id| missing.contains(id)) {
+            read_end(AckOutcome::Rejected)
+        } else {
+            let mut items = ram_fixture();
+            items.retain(|(id, _)| read.keys.contains(id));
+            answer(read.layer, items)
+        };
+        let effect = model.on_report(&mut tags, &report(tag, outcome, false));
+        queue.extend(effect.expect("the tag is open").follow_up);
+    }
+    (model, tags, polls)
+}
+
+#[test]
+fn a_refused_read_is_split_until_the_unknown_key_is_found() {
+    let all = screen_ids();
+    let one = vec![keys::NAVSPG_DYNMODEL.id];
+    let two = vec![keys::RATE_MEAS.id, keys::ITFM_ENABLE.id];
+    for missing in [Vec::new(), one, two, all.clone()] {
+        let (model, _, polls) = poll_receiver(&missing);
+        assert!(!model.busy());
+        let count = |layer| polls.iter().filter(|poll| **poll == layer).count();
+        assert!(count(Layer::Ram) <= 2 * all.len(), "{}", missing.len());
+        let known: Vec<KeyId> = all
+            .iter()
+            .copied()
+            .filter(|id| !missing.contains(id))
+            .collect();
+        assert_eq!(model.known_keys(), known);
+        for layer in LAYERS {
+            // With no known key there is nothing to read again.
+            if known.is_empty() && layer != Layer::Ram {
+                continue;
+            }
+            let Column::Values { values, .. } = model.column(layer) else {
+                panic!("{layer:?} of {}: {:?}", missing.len(), model.column(layer));
+            };
+            let mut read: Vec<KeyId> = values.keys().copied().collect();
+            read.sort();
+            let mut wanted = known.clone();
+            wanted.sort();
+            assert_eq!(read, wanted, "{layer:?}");
+        }
+        // Each other layer is read once, and once more after a refusal.
+        let again = usize::from(!missing.is_empty() && !known.is_empty());
+        for layer in [Layer::Bbr, Layer::Flash, Layer::Default] {
+            if !known.is_empty() {
+                assert_eq!(count(layer), 1 + again, "{layer:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn no_answer_ends_the_split() {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    let requests = model.press_read(&mut tags);
+    let ram = requests[0].0;
+    let halves = model
+        .on_report(
+            &mut tags,
+            &report(ram, read_end(AckOutcome::Rejected), false),
+        )
+        .unwrap()
+        .follow_up;
+    assert_eq!(halves.len(), 2);
+    let silent = report(halves[0].0, read_end(AckOutcome::NoAnswer), false);
+    assert!(
+        model
+            .on_report(&mut tags, &silent)
+            .unwrap()
+            .follow_up
+            .is_empty()
+    );
+    let refused = report(halves[1].0, read_end(AckOutcome::Rejected), false);
+    assert!(
+        model
+            .on_report(&mut tags, &refused)
+            .unwrap()
+            .follow_up
+            .is_empty()
+    );
+    assert_eq!(model.cell_text(Layer::Ram, &keys::RATE_MEAS), "no answer");
 }
