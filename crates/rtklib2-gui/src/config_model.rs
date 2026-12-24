@@ -11,9 +11,10 @@
 use std::collections::{HashMap, HashSet};
 
 use rtklib2_formats::ubx::cfg::{
-    AckOutcome, KeyId, KeyInfo, Layer, MAX_ITEMS, RawValue, ValGetResult, ValueSize, keys,
+    AckOutcome, KeyId, KeyInfo, Layer, MAX_ITEMS, RawValue, ValGetResult, keys,
 };
 
+use crate::config_base;
 use crate::config_text::{self, Entry, Group, reset_name};
 use crate::session::{
     GUI_MESSAGE_ITEMS, MSGOUT_ON, RAW_MESSAGE_ITEMS, ReadRequest, Request, RequestOutcome,
@@ -54,51 +55,18 @@ const READING_NOTE: &str = "Reading the settings";
 pub(crate) fn group_rows(group: Group) -> Vec<&'static Entry> {
     config_text::ENTRIES
         .iter()
-        .filter(|entry| entry.group == group && has_row(entry.key.id))
+        .filter(|entry| entry.group == group)
         .collect()
 }
 
-/// Keys of the library that the screen has no row for, so it does not read or delete
-/// them either. Without this list the base point would show as raw numbers, and
-/// "Back to factory settings" would delete a stored base point.
-const KEYS_WITHOUT_ROW: [KeyId; 22] = [
-    keys::TMODE_POS_TYPE.id,
-    keys::TMODE_ECEF_X.id,
-    keys::TMODE_ECEF_Y.id,
-    keys::TMODE_ECEF_Z.id,
-    keys::TMODE_ECEF_X_HP.id,
-    keys::TMODE_ECEF_Y_HP.id,
-    keys::TMODE_ECEF_Z_HP.id,
-    keys::TMODE_LAT.id,
-    keys::TMODE_LON.id,
-    keys::TMODE_HEIGHT.id,
-    keys::TMODE_LAT_HP.id,
-    keys::TMODE_LON_HP.id,
-    keys::TMODE_HEIGHT_HP.id,
-    keys::TMODE_FIXED_POS_ACC.id,
-    keys::TMODE_SVIN_MIN_DUR.id,
-    keys::TMODE_SVIN_ACC_LIMIT.id,
-    keys::MSGOUT_RTCM_3X_TYPE1005_USB.id,
-    keys::MSGOUT_RTCM_3X_TYPE1074_USB.id,
-    keys::MSGOUT_RTCM_3X_TYPE1084_USB.id,
-    keys::MSGOUT_RTCM_3X_TYPE1094_USB.id,
-    keys::MSGOUT_RTCM_3X_TYPE1124_USB.id,
-    keys::MSGOUT_RTCM_3X_TYPE1230_USB.id,
-];
-
-/// True when the screen has a row for the key.
-fn has_row(id: KeyId) -> bool {
-    !KEYS_WITHOUT_ROW.contains(&id)
-}
-
-/// The keys that the screen reads and deletes: the keys of the library that have a
-/// row (see [`KEYS_WITHOUT_ROW`]).
+/// The keys that the screen reads and deletes: every key of the library.
 fn screen_keys() -> Vec<KeyId> {
-    keys::ALL
-        .iter()
-        .map(|info| info.id)
-        .filter(|id| has_row(*id))
-        .collect()
+    keys::ALL.iter().map(|info| info.id).collect()
+}
+
+/// The number of settings among keys: a value of two parts is one setting.
+fn fields_of(ids: impl Iterator<Item = KeyId>) -> usize {
+    ids.filter(|id| config_base::main_of(*id) == *id).count()
 }
 
 /// The info of a key of the library (see [`keys::info`]).
@@ -358,18 +326,15 @@ pub(crate) enum Preset {
     NoNmeaOnUsb,
     /// P4: the message outputs as they were before the program connected.
     MessagesBeforeConnect,
-    /// P5: time mode off (rover).
-    TimeModeOff,
 }
 
 impl Preset {
     /// Every preset, in the order of the screen.
-    pub(crate) const ALL: [Preset; 5] = [
+    pub(crate) const ALL: [Preset; 4] = [
         Preset::GuiMessages,
         Preset::RawForRecording,
         Preset::NoNmeaOnUsb,
         Preset::MessagesBeforeConnect,
-        Preset::TimeModeOff,
     ];
 
     /// The name of the preset.
@@ -379,7 +344,6 @@ impl Preset {
             Preset::RawForRecording => "Raw data for recording",
             Preset::NoNmeaOnUsb => "No text (NMEA)",
             Preset::MessagesBeforeConnect => "As before Connect",
-            Preset::TimeModeOff => "Change to rover",
         }
     }
 }
@@ -423,6 +387,8 @@ pub(crate) enum Confirm {
         bbr: bool,
         /// Delete from Flash.
         flash: bool,
+        /// Also the base point.
+        point: bool,
         /// What each memory would lose.
         lists: FactoryLists,
     },
@@ -487,6 +453,8 @@ pub(crate) struct ConfigModel {
     unknown: HashSet<KeyId>,
     /// Columns that were read again without the unknown keys.
     reread: [bool; 4],
+    /// What the card of the receiver type keeps.
+    card: base::Card,
     /// The typed search of the view.
     search: String,
     /// Only changed or only lost settings are shown.
@@ -565,6 +533,14 @@ impl ConfigModel {
 
     /// The text of the value of a key in a layer, or why there is none.
     pub(crate) fn cell_text(&self, layer: Layer, info: &KeyInfo) -> String {
+        if config_base::fine_of(info.id).is_some()
+            && let Column::Values { values, .. } = self.column(layer)
+        {
+            return config_base::steps(info.id, |id| values.get(&id).copied()).map_or_else(
+                || NOT_SET_TEXT.to_owned(),
+                |steps| config_base::plain(info.id, steps),
+            );
+        }
         match self.column(layer) {
             Column::Unread => String::new(),
             Column::Waiting => "reading".to_owned(),
@@ -936,11 +912,16 @@ impl ConfigModel {
     }
 
     /// True when the edited value of the item differs from its RAM value.
+    /// A value of two parts is changed, both of its keys, when one of them is. A
+    /// setting that the card does not show is not changed.
     pub(crate) fn is_changed(&self, id: KeyId) -> bool {
-        match (self.edited.get(&id), self.ram_value(id)) {
-            (Some(edited), Some(ram)) => *edited != ram,
-            _ => false,
-        }
+        let differs = |id| {
+            matches!(
+                (self.edited.get(&id), self.ram_value(id)),
+                (Some(edited), Some(ram)) if *edited != ram
+            )
+        };
+        !self.hidden(id) && (differs(id) || config_base::partner(id).is_some_and(differs))
     }
 
     /// The reason that the last edit of an item was refused.
@@ -966,6 +947,7 @@ impl ConfigModel {
 
     /// A new value of an item: the state of an earlier write is over.
     fn accept(&mut self, id: KeyId, raw: RawValue) {
+        self.card.made.remove(&id);
         self.edited.insert(id, raw);
         self.item_job.remove(&id);
         self.last_write = None;
@@ -1063,6 +1045,17 @@ impl ConfigModel {
 
     /// Takes back every edit of an item: its value, text and state.
     pub(crate) fn undo(&mut self, id: KeyId) {
+        if id == keys::TMODE_MODE.id {
+            if let Some(mode) = self.ram_mode() {
+                self.set_mode(mode);
+            }
+            return;
+        }
+        if base::of_card(id) {
+            self.undo_field(id);
+            return;
+        }
+        self.card.made.remove(&id);
         self.edited.remove(&id);
         self.drafts.remove(&id);
         self.other.remove(&id);
@@ -1121,11 +1114,8 @@ impl ConfigModel {
     pub(crate) fn changes(&self) -> Vec<(KeyId, RawValue)> {
         keys::ALL
             .iter()
-            .filter_map(|info| {
-                let edited = *self.edited.get(&info.id)?;
-                let ram = self.ram_value(info.id)?;
-                (edited != ram && !self.gated_off(info.id)).then_some((info.id, edited))
-            })
+            .filter(|info| self.is_changed(info.id) && !self.gated_off(info.id))
+            .filter_map(|info| Some((info.id, self.current_value(info.id)?)))
             .collect()
     }
 
@@ -1155,20 +1145,15 @@ impl ConfigModel {
     }
 
     /// Sets the edited values of a preset. Returns the number of items set. It sets only
-    /// editable items, except `CFG-TMODE-MODE` for P5. It builds no request and writes
-    /// nothing: the user still presses Write.
+    /// editable items. It builds no request and writes nothing: the user still presses
+    /// Write.
     pub(crate) fn apply_preset(&mut self, preset: Preset) -> usize {
         if !self.preset_active(preset) {
             return 0;
         }
         let mut set = 0;
         for (id, raw) in self.preset_values(preset) {
-            // P5 may set the time mode, which no edit can set.
-            let time_mode = id == keys::TMODE_MODE.id
-                && preset == Preset::TimeModeOff
-                && self.ram_value(id).is_some();
-            let allowed = time_mode || self.is_editable(id);
-            if allowed {
+            if self.is_editable(id) {
                 self.drafts.remove(&id);
                 self.accept(id, raw);
                 set += 1;
@@ -1206,15 +1191,6 @@ impl ConfigModel {
                     .collect(),
                 _ => Vec::new(),
             },
-            Preset::TimeModeOff => {
-                // Table 52 (6.9.28): the listed value named DISABLED.
-                keys::value_names(keys::TMODE_MODE.id)
-                    .iter()
-                    .find(|(_, name)| *name == "DISABLED")
-                    .and_then(|(bits, _)| RawValue::new(ValueSize::One, *bits).ok())
-                    .map(|raw| vec![(keys::TMODE_MODE.id, raw)])
-                    .unwrap_or_default()
-            }
         }
     }
 
@@ -1259,7 +1235,8 @@ impl ConfigModel {
         };
         let bbr = job.layers.contains(&Layer::Bbr);
         let keep = keep_of(bbr, job.layers.contains(&Layer::Flash));
-        config_text::writing_text(job.items.len(), keep)
+        let count = fields_of(job.items.iter().map(|(id, _)| *id));
+        config_text::writing_text(count, keep)
     }
 
     /// USER ACTION: the button Write changes. Builds the VALSET requests for RAM and the
@@ -1322,10 +1299,13 @@ impl ConfigModel {
         if also_flash {
             layers.push(Layer::Flash);
         }
-        // The write goes out: "Keep" is back to "Until power off".
+        // The write goes out: "Keep" is back to "Until power off", and what the switch
+        // set is now an edit like any other.
         self.forget_keep();
+        self.card.made.clear();
         let mut requests = Vec::new();
-        self.last_write = Some((self.writes.len(), items.len()));
+        let count = fields_of(items.iter().map(|(id, _)| *id));
+        self.last_write = Some((self.writes.len(), count));
         for chunk in items.chunks(MAX_ITEMS) {
             let tag = tags.issue();
             let index = self.writes.len();
@@ -1351,7 +1331,7 @@ impl ConfigModel {
             ));
         }
         let keep = keep_of(also_bbr, also_flash);
-        self.note = config_text::writing_text(items.len(), keep);
+        self.note = config_text::writing_text(count, keep);
         requests
     }
 
@@ -1414,11 +1394,16 @@ impl ConfigModel {
             Confirm::KeepForGood { also_bbr, items } => {
                 self.write_requests(tags, also_bbr, true, items)
             }
-            Confirm::Defaults { bbr, flash, lists } => {
+            Confirm::Defaults {
+                bbr,
+                flash,
+                point,
+                lists,
+            } => {
                 let mut requests = Vec::new();
                 for (chosen, layer, keys) in [
-                    (bbr, Layer::Bbr, lists.bbr),
-                    (flash, Layer::Flash, lists.flash),
+                    (bbr, Layer::Bbr, lists.keys(Layer::Bbr, point)),
+                    (flash, Layer::Flash, lists.keys(Layer::Flash, point)),
                 ] {
                     if !chosen {
                         continue;
@@ -1450,9 +1435,10 @@ impl ConfigModel {
 /// The keys whose write asks first also in RAM: the time mode, the point and the
 /// survey (6.9.28) and the correction messages.
 fn asks_first(id: KeyId) -> bool {
-    id == keys::TMODE_MODE.id || !has_row(id)
+    base::of_card(id) || config_base::CORRECTIONS.iter().any(|key| key.id == id)
 }
 
+mod base;
 mod factory;
 mod missing;
 mod screen;

@@ -5,41 +5,41 @@ use eframe::egui;
 use rtklib2_formats::ubx::cfg::{AckOutcome, KeyInfo, Layer, RawValue, ValGet, ValGetResult, keys};
 
 use super::*;
+use crate::config_model::Keep;
 use crate::config_model::tests::loaded;
-use crate::config_model::{Keep, Preset};
 use crate::session::{Request, RequestOutcome, RequestReport, ResetKind, Tag, TagIssuer};
 
 /// The made-up screen in points.
-const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
+pub(super) const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
 
 /// A screen high enough to show every open group.
-const TALL: egui::Vec2 = egui::vec2(1280.0, 4000.0);
+pub(super) const TALL: egui::Vec2 = egui::vec2(1280.0, 4000.0);
 
 /// The small screen of the program.
-const SMALL: egui::Vec2 = egui::vec2(800.0, 500.0);
+pub(super) const SMALL: egui::Vec2 = egui::vec2(800.0, 500.0);
 
 /// The ids of a clash of two widgets, as egui writes them in a debug build.
 const ID_CLASH_TEXTS: [&str; 3] = ["Double use of", "First use of", "Second use of"];
 
 /// The texts of one frame with their rectangles, the button and the AccessKit nodes.
-struct Drawn {
-    texts: Vec<(String, egui::Rect, egui::Rect)>,
+pub(super) struct Drawn {
+    pub(super) texts: Vec<(String, egui::Rect, egui::Rect)>,
     button: Option<ConfigButton>,
-    nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
+    pub(super) nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
     focus: Option<egui::accesskit::NodeId>,
 }
 
 impl Drawn {
-    fn has(&self, part: &str) -> bool {
+    pub(super) fn has(&self, part: &str) -> bool {
         self.texts.iter().any(|(text, ..)| text.contains(part))
     }
 
-    fn rect_of(&self, wanted: &str) -> Option<egui::Rect> {
+    pub(super) fn rect_of(&self, wanted: &str) -> Option<egui::Rect> {
         let found = self.texts.iter().find(|(text, ..)| text == wanted);
         found.map(|(_, rect, _)| *rect)
     }
 
-    fn node(&self, name: &str) -> Option<&egui::accesskit::Node> {
+    pub(super) fn node(&self, name: &str) -> Option<&egui::accesskit::Node> {
         let found = self
             .nodes
             .iter()
@@ -72,15 +72,15 @@ fn collect(shape: &egui::epaint::Shape, clip: egui::Rect, out: &mut Drawn) {
     }
 }
 
-struct Screen {
-    ctx: egui::Context,
+pub(super) struct Screen {
+    pub(super) ctx: egui::Context,
     size: egui::Vec2,
     scale: f32,
     connected: bool,
 }
 
 impl Screen {
-    fn new(size: egui::Vec2) -> Self {
+    pub(super) fn new(size: egui::Vec2) -> Self {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         Screen {
@@ -129,14 +129,14 @@ impl Screen {
     }
 
     /// A few frames without input; the last one.
-    fn settle(&self, model: &mut ConfigModel) -> Drawn {
+    pub(super) fn settle(&self, model: &mut ConfigModel) -> Drawn {
         self.frame(model, Vec::new());
         self.frame(model, Vec::new());
         self.frame(model, Vec::new())
     }
 
     /// A click in the middle of the text `wanted`.
-    fn click(&self, model: &mut ConfigModel, wanted: &str) -> Drawn {
+    pub(super) fn click(&self, model: &mut ConfigModel, wanted: &str) -> Drawn {
         let drawn = self.settle(model);
         let rect = drawn.rect_of(wanted);
         let place = rect.unwrap_or_else(|| panic!("no text {wanted}")).center();
@@ -173,7 +173,7 @@ impl Screen {
     }
 
     /// Opens every closed group.
-    fn open_groups(&self, model: &mut ConfigModel) {
+    pub(super) fn open_groups(&self, model: &mut ConfigModel) {
         for group in &Group::LISTED[1..] {
             self.click(model, group.title());
         }
@@ -262,7 +262,9 @@ fn a_frame_without_input_changes_nothing_and_shows_the_read_values() {
     assert!(model.changes().is_empty());
     for text in [
         "Receiver type",
-        "Base that measures its point",
+        "Base",
+        "Where is the base?",
+        "Measure the point",
         "Everyday settings",
         "Measurement rate",
         "1 per second",
@@ -522,7 +524,7 @@ fn every_dialog_draws_and_focus_starts_on_cancel() {
     assert!(write.press_write(&mut tags).is_empty());
     models.push((write, "Write to the receiver?"));
     let (mut rover, mut tags) = read_model();
-    rover.apply_preset(Preset::TimeModeOff);
+    rover.set_mode(0);
     assert!(rover.press_write(&mut tags).is_empty());
     models.push((rover, "Change from base to rover?"));
     for (kind, title) in [
@@ -836,12 +838,12 @@ fn the_factory_dialog_shows_its_boxes_and_counts() {
         "Delete the settings kept by the backup battery: nothing stored",
         "These settings get their factory value at the next restart:",
         "now 1 per second",
-        "The base point stays in the receiver. This cannot be undone.",
+        "The stored base point stays in the receiver. Deleted settings cannot be brought back.",
         "Delete 2 settings",
     ] {
         assert!(drawn.has(text), "{text}");
     }
-    assert!(!drawn.has("base point too"));
+    assert!(drawn.has("Delete the stored base point too"));
     let drawn = screen.click(&mut model, flash);
     assert!(!model.confirm_ready());
     assert!(drawn.has("Choose what to delete."));

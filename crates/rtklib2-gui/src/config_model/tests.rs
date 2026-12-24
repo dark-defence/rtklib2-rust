@@ -41,8 +41,8 @@ const WRITE_RAM_TWO_ITEMS_BYTES: [u8; 23] = [
     0x21, 0x00, 0x11, 0x20, 0x02, 0x0e, 0x79,
 ];
 /// The VALDEL of the screen for Flash (layers 0x04, 3.10.24.1, page 93): header,
-/// 168-byte payload (version, layers, 2 reserved bytes, 41 keys); the first 10 bytes.
-const DELETE_FLASH_HEAD: [u8; 10] = [0xb5, 0x62, 0x06, 0x8c, 0xa8, 0x00, 0x00, 0x04, 0x00, 0x00];
+/// 200-byte payload (version, layers, 2 reserved bytes, 49 keys); the first 10 bytes.
+const DELETE_FLASH_HEAD: [u8; 10] = [0xb5, 0x62, 0x06, 0x8c, 0xc8, 0x00, 0x00, 0x04, 0x00, 0x00];
 
 const RESET_BYTES: [(ResetKind, [u8; 12]); 4] = [
     (
@@ -141,10 +141,9 @@ fn report(tag: Tag, outcome: RequestOutcome, uncertain: bool) -> RequestReport {
     }
 }
 
-/// The Key IDs of the library that the screen has no row for, typed by hand: the
-/// base point and survey keys of CFG-TMODE (6.9.28) and the six RTCM 3 message
-/// outputs on USB (6.9.11).
-const NOT_ON_SCREEN: [u32; 22] = [
+/// The Key IDs of the base point, typed by hand: the form, the six main and fine
+/// parts of each form and the accuracy (CFG-TMODE, 6.9.28).
+const BASE_POINT_IDS: [u32; 14] = [
     0x2003_0002,
     0x4003_0003,
     0x4003_0004,
@@ -159,23 +158,19 @@ const NOT_ON_SCREEN: [u32; 22] = [
     0x2003_000d,
     0x2003_000e,
     0x4003_000f,
-    0x4003_0010,
-    0x4003_0011,
-    0x2091_02c0,
-    0x2091_0361,
-    0x2091_0366,
-    0x2091_036b,
-    0x2091_0370,
-    0x2091_0306,
 ];
 
-/// The keys that the screen reads and deletes: all others, in the order of the list.
+/// The keys that the screen reads: all of the library, in the order of the list.
 fn screen_ids() -> Vec<KeyId> {
-    keys::ALL
-        .iter()
-        .map(|info| info.id)
-        .filter(|id| !NOT_ON_SCREEN.contains(&id.value()))
-        .collect()
+    keys::ALL.iter().map(|info| info.id).collect()
+}
+
+/// The keys that "Back to factory settings" deletes: all but those of the base
+/// point.
+fn deleted_ids() -> Vec<KeyId> {
+    let mut ids = screen_ids();
+    ids.retain(|id| !BASE_POINT_IDS.contains(&id.value()));
+    ids
 }
 
 /// A model that has read all four layers: RAM holds the fixture, the others hold
@@ -223,15 +218,20 @@ fn every_key_of_the_screen_is_in_exactly_one_row() {
     for group in all_groups() {
         for row in group_rows(group) {
             seen.push(row.key.id);
+            // A value of two parts has one row.
+            let fine = keys::ALL
+                .iter()
+                .find(|key| key.name == format!("{}_HP", row.key.name));
+            seen.extend(fine.map(|key| key.id));
         }
     }
-    assert_eq!(seen.len(), 41);
+    assert_eq!(seen.len(), 63);
     for id in screen_ids() {
         assert_eq!(seen.iter().filter(|seen| **seen == id).count(), 1, "{id:?}");
     }
-    // Group sizes of the screen design: card 1, then 9, 4, 12, 8, 6, 1.
+    // Group sizes of the screen design: card 11, then 9, 4, 12, 8, 6, 6, 1.
     let sizes: Vec<usize> = all_groups().map(|g| group_rows(g).len()).collect();
-    assert_eq!(sizes, [1, 9, 4, 12, 8, 6, 1]);
+    assert_eq!(sizes, [11, 9, 4, 12, 8, 6, 6, 1]);
 }
 
 /// The card and the groups below it.
@@ -239,15 +239,10 @@ fn all_groups() -> impl Iterator<Item = Group> {
     std::iter::once(Group::Receiver).chain(Group::LISTED)
 }
 
-// A stored base point must stay in the receiver: no row shows it, no poll asks for it
-// and "Back to defaults" does not delete it.
+// A stored base point stays in the receiver: the view reads it, and "Back to factory
+// settings" does not delete it.
 #[test]
-fn the_screen_leaves_out_keys_of_the_base_point_and_the_corrections() {
-    let rows: Vec<u32> = all_groups()
-        .flat_map(group_rows)
-        .map(|row| row.key.id.value())
-        .collect();
-    assert_eq!(rows.len(), 41);
+fn the_screen_reads_every_key_and_the_reset_keeps_the_base_point() {
     let (mut model, mut tags) = stored_all();
     model.ask_defaults();
     model.set_defaults_layers(true, true);
@@ -259,40 +254,8 @@ fn the_screen_leaves_out_keys_of_the_base_point_and_the_corrections() {
             other => panic!("not a delete: {other:?}"),
         })
         .collect();
-    assert_eq!(deleted.len(), 2);
-    let polled: Vec<Vec<KeyId>> = ConfigModel::new()
-        .press_read(&mut tags)
-        .into_iter()
-        .map(|(_, request)| match request {
-            Request::Read(read) => read.keys,
-            other => panic!("not a poll: {other:?}"),
-        })
-        .collect();
-    assert_eq!(polled.len(), 4);
-    for list in deleted.iter().chain(&polled) {
-        assert_eq!(list.len(), 41);
-        for id in list {
-            assert!(!NOT_ON_SCREEN.contains(&id.value()), "{id:?}");
-        }
-    }
-    for value in rows {
-        assert!(!NOT_ON_SCREEN.contains(&value), "0x{value:08x}");
-    }
-    // No edit of one of them is taken after the receiver has answered the polls, which
-    // ask for the keys of the screen only.
-    let (mut model, _) = loaded_with(|layer| {
-        let polled = ram_fixture().into_iter();
-        let polled = polled.filter(|(id, _)| !NOT_ON_SCREEN.contains(&id.value()));
-        polled.filter(|_| layer == Layer::Ram).collect()
-    });
-    assert!(model.has_ram_read());
-    for info in keys::ALL {
-        if NOT_ON_SCREEN.contains(&info.id.value()) {
-            assert!(model.set_number(info.id, 1.0).is_err(), "{:?}", info.id);
-            assert!(model.set_named(info.id, 1).is_err(), "{:?}", info.id);
-        }
-    }
-    assert!(model.changes().is_empty());
+    assert_eq!(deleted, [deleted_ids(), deleted_ids()]);
+    assert_eq!(deleted_ids().len(), 49);
 }
 
 #[test]
@@ -749,7 +712,8 @@ fn two_items_of_different_sizes_go_out_in_one_frame_in_the_order_of_the_keys() {
 #[test]
 fn back_to_defaults_with_flash_builds_exactly_the_flash_delete_and_its_read() {
     let (mut model, mut tags) = stored_all();
-    let all = screen_ids();
+    let all = deleted_ids();
+    let read = screen_ids();
     model.ask_defaults();
     model.set_defaults_layers(false, true);
     let requests = model.confirm_ok(&mut tags);
@@ -764,7 +728,7 @@ fn back_to_defaults_with_flash_builds_exactly_the_flash_delete_and_its_read() {
     );
     let bytes = request_frame(&requests[0].1).unwrap().to_bytes();
     assert_eq!(bytes[..10], DELETE_FLASH_HEAD);
-    assert_eq!(bytes.len(), 6 + 168 + 2);
+    assert_eq!(bytes.len(), 6 + 200 + 2);
     let effect = model
         .on_report(
             &mut tags,
@@ -779,7 +743,7 @@ fn back_to_defaults_with_flash_builds_exactly_the_flash_delete_and_its_read() {
             .collect::<Vec<_>>(),
         [Request::Read(ReadRequest {
             layer: Layer::Flash,
-            keys: all
+            keys: read
         })]
     );
 }
@@ -1248,8 +1212,7 @@ fn back_to_defaults_with_no_layer_builds_nothing() {
 #[test]
 fn back_to_defaults_builds_one_delete_per_layer_with_the_keys_of_the_screen_and_then_reads_it() {
     let (mut model, mut tags) = stored_all();
-    let all = screen_ids();
-    assert_eq!(all.len(), 41);
+    let all = deleted_ids();
     model.ask_defaults();
     model.set_defaults_layers(true, false);
     let requests = model.confirm_ok(&mut tags);
@@ -1263,6 +1226,7 @@ fn back_to_defaults_builds_one_delete_per_layer_with_the_keys_of_the_screen_and_
         })
     );
     // The delete is acknowledged: a poll of that layer with all keys follows.
+    let read = screen_ids();
     let effect = model
         .on_report(
             &mut tags,
@@ -1274,7 +1238,7 @@ fn back_to_defaults_builds_one_delete_per_layer_with_the_keys_of_the_screen_and_
         effect.follow_up[0].1,
         Request::Read(ReadRequest {
             layer: Layer::Bbr,
-            keys: all.clone()
+            keys: read
         })
     );
     assert!(model.restart_hint());
@@ -1300,7 +1264,7 @@ fn back_to_defaults_for_bbr_and_flash_builds_two_deletes() {
         .iter()
         .map(|(_, request)| match request {
             Request::User(UserRequest::Delete { bbr, flash, keys }) => {
-                assert_eq!(keys.len(), 41);
+                assert_eq!(keys.len(), 49);
                 (*bbr, *flash)
             }
             other => panic!("not a delete: {other:?}"),
@@ -1411,22 +1375,22 @@ fn the_delete_notes_and_follow_ups_after_every_end() {
 fn the_delete_dialog_names_the_settings() {
     let (mut model, _) = stored_all();
     model.ask_defaults();
-    model.set_defaults_layers(true, false);
+    model.set_defaults_layers(true, true);
     let dialog = model.dialog().unwrap();
     assert_eq!(dialog.title, "Back to factory settings?");
-    assert_eq!(dialog.ok, "Delete 41 settings");
+    assert_eq!(dialog.ok, "Delete 49 settings");
     assert_eq!(
         dialog.intro.as_deref(),
         Some("These settings get their factory value at the next restart:")
     );
-    assert_eq!(dialog.rows.len(), 41);
+    assert_eq!(dialog.rows.len(), 49);
     assert_eq!(
         dialog.rows[0],
         ["Measurement rate", "1 per second", "now 1 per second"]
     );
     assert_eq!(
         dialog.lines,
-        ["The base point stays in the receiver. This cannot be undone."]
+        ["The stored base point stays in the receiver. Deleted settings cannot be brought back."]
     );
 }
 
@@ -1620,10 +1584,10 @@ fn p4_stays_inactive_when_the_connect_read_failed_or_lacks_a_key() {
 }
 
 #[test]
-fn p5_sets_the_time_mode_to_disabled_although_it_is_not_editable() {
+fn the_switch_sets_the_time_mode_to_disabled_although_no_edit_can() {
     let (mut model, _) = loaded();
     assert!(!model.is_editable(keys::TMODE_MODE.id));
-    assert_eq!(model.apply_preset(Preset::TimeModeOff), 1);
+    model.set_mode(0);
     assert_eq!(
         preset_edits(&model),
         vec![(keys::TMODE_MODE.id, raw(&keys::TMODE_MODE, 0))]
@@ -1661,9 +1625,9 @@ fn a_preset_sets_only_editable_items() {
 }
 
 #[test]
-fn a_preset_then_write_sends_the_time_mode_bytes_of_the_record() {
+fn a_switch_then_write_sends_the_time_mode_bytes_of_the_record() {
     let (mut model, mut tags) = loaded();
-    model.apply_preset(Preset::TimeModeOff);
+    model.set_mode(0);
     assert!(
         model.press_write(&mut tags).is_empty(),
         "a change of the receiver type asks first"
@@ -2130,7 +2094,7 @@ fn a_press_that_writes_nothing_keeps_the_keep_choice() {
 #[test]
 fn a_change_of_the_receiver_type_asks_first_also_until_power_off() {
     let (mut model, mut tags) = loaded();
-    model.apply_preset(Preset::TimeModeOff);
+    model.set_mode(0);
     assert!(model.press_write(&mut tags).is_empty());
     let dialog = model.dialog().unwrap();
     assert_eq!(dialog.title, "Change from base to rover?");
@@ -2203,7 +2167,7 @@ fn the_search_finds_name_help_and_key_name() {
     assert_eq!(found("above the horizon"), ["Lowest satellite angle"]);
     assert_eq!(found("itfm-enable"), ["Watch for interference"]);
     assert!(found("no such words").is_empty());
-    assert_eq!(found("  ").len(), 41);
+    assert_eq!(found("  ").len(), 57);
     // The long text is not searched.
     assert!(found("reflections").is_empty());
 }
@@ -2410,8 +2374,8 @@ fn the_factory_list_holds_only_stored_known_keys() {
         [keys::RATE_MEAS.id, keys::NAVSPG_DYNMODEL.id]
     );
     assert!(factory::factory_keys(Some(&stored(&[])), &known, false).is_empty());
-    // A memory that cannot be read: all known keys.
-    assert_eq!(factory::factory_keys(None, &known, false), known);
+    // A memory that cannot be read: all known keys but those of the base point.
+    assert_eq!(factory::factory_keys(None, &known, false), deleted_ids());
 }
 
 #[test]
@@ -2467,7 +2431,7 @@ fn a_memory_that_holds_keys_is_ticked_and_one_that_cannot_be_read_is_not() {
     assert_eq!(model.dialog().unwrap().ok, "Delete 3 settings");
     // Ticked, the unread memory gets every key of the view.
     model.set_defaults_layers(true, true);
-    assert_eq!(model.dialog().unwrap().ok, "Delete 41 settings");
+    assert_eq!(model.dialog().unwrap().ok, "Delete 49 settings");
     let sent: Vec<(bool, Vec<KeyId>)> = model
         .confirm_ok(&mut tags)
         .into_iter()
@@ -2481,7 +2445,7 @@ fn a_memory_that_holds_keys_is_ticked_and_one_that_cannot_be_read_is_not() {
         keys::NAVSPG_DYNMODEL.id,
         keys::MSGOUT_UBX_NAV_PVT_USB.id,
     ];
-    assert_eq!(sent, [(true, screen_ids()), (false, held)]);
+    assert_eq!(sent, [(true, deleted_ids()), (false, held)]);
 }
 
 #[test]
@@ -2619,7 +2583,7 @@ fn an_unknown_key_is_in_no_write_and_no_delete() {
         let Request::User(UserRequest::Delete { keys: deleted, .. }) = request else {
             panic!("a delete");
         };
-        assert_eq!(deleted.len(), 40);
+        assert_eq!(deleted.len(), 48);
         assert!(!deleted.contains(&unknown));
         // The read that follows does not ask for it either.
         let ack = report(tag, RequestOutcome::Ack(AckOutcome::Acked), false);
@@ -2627,6 +2591,6 @@ fn an_unknown_key_is_in_no_write_and_no_delete() {
         let Request::Read(read) = &after[0].1 else {
             panic!("a poll");
         };
-        assert_eq!(read.keys.len(), 40);
+        assert_eq!(read.keys.len(), 62);
     }
 }

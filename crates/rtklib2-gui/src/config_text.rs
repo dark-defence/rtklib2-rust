@@ -7,6 +7,7 @@
 
 use rtklib2_formats::ubx::cfg::{KeyId, KeyInfo, Layer, RawValue, ValueKind, keys};
 
+use crate::config_base;
 use crate::config_model::Keep;
 use crate::history::SHORTEST_MEASUREMENT_PERIOD;
 use crate::session::ResetKind;
@@ -19,17 +20,19 @@ pub(crate) enum Group {
     Position,
     Signals,
     Messages,
+    Corrections,
     UsbData,
     Interference,
 }
 
 impl Group {
     /// The groups below the card.
-    pub(crate) const LISTED: [Group; 6] = [
+    pub(crate) const LISTED: [Group; 7] = [
         Group::Everyday,
         Group::Position,
         Group::Signals,
         Group::Messages,
+        Group::Corrections,
         Group::UsbData,
         Group::Interference,
     ];
@@ -42,6 +45,7 @@ impl Group {
             Group::Position => "Position calculation",
             Group::Signals => "Signals in detail",
             Group::Messages => "Messages to this computer (USB)",
+            Group::Corrections => "Corrections for rovers (USB)",
             Group::UsbData => "Data on the USB port",
             Group::Interference => "Interference watch",
         }
@@ -53,6 +57,10 @@ impl Group {
 pub(crate) enum Control {
     /// The card of the receiver type.
     Type,
+    /// The list of the two forms of a point.
+    Form,
+    /// The text field of a number of the point or of its survey.
+    Field,
     /// The list of measurement rates, with "Other...".
     Rate,
     /// A list of the listed values.
@@ -110,9 +118,9 @@ const fn entry(
 }
 
 /// Every setting of the view, in the order of the screen.
-pub(crate) const ENTRIES: [Entry; 41] = {
-    use Control::{Choice, Messages, Number, Rate, Switch, Type};
-    use Group::{Everyday, Interference, Position, Receiver, Signals, UsbData};
+pub(crate) const ENTRIES: [Entry; 57] = {
+    use Control::{Choice, Field, Form, Messages, Number, Rate, Switch, Type};
+    use Group::{Corrections, Everyday, Interference, Position, Receiver, Signals, UsbData};
     const M: Group = Group::Messages;
     [
         entry(
@@ -121,7 +129,87 @@ pub(crate) const ENTRIES: [Entry; 41] = {
             Type,
             "Receiver type",
             "A rover moves and finds its position. A base stands still at one point and helps rovers.",
-            "Use Rover for a receiver that you carry or drive. A base computes no own position: it takes its point as true.",
+            "Use Rover for a receiver that you carry or drive. Use Base for a receiver whose antenna is fixed in one place. A base computes no own position: it takes its point as true.",
+        ),
+        entry(
+            keys::TMODE_SVIN_MIN_DUR,
+            Receiver,
+            Field,
+            "Shortest time",
+            "The survey takes at least this long.",
+            "The receiver takes the mean of its positions. A longer survey gives a better point: a few minutes for a first try, some hours up to one day for a base that stays.",
+        ),
+        entry(
+            keys::TMODE_SVIN_ACC_LIMIT,
+            Receiver,
+            Field,
+            "Accuracy to reach",
+            "The survey ends when its own estimate is better than this and the shortest time is over.",
+            "With a small number the survey can run without end: even under open sky it seldom gets better than 1 m. Start with 5 m.",
+        ),
+        entry(
+            keys::TMODE_POS_TYPE,
+            Receiver,
+            Form,
+            "Coordinates as",
+            "Choose the form in which you have the coordinates.",
+            "Both forms name the same point. The program converts the numbers when you change the form. X, Y, Z are distances from the center of the Earth.",
+        ),
+        entry(
+            keys::TMODE_LAT,
+            Receiver,
+            Field,
+            "Latitude",
+            "North is positive, south is negative.",
+            "WGS84, or the frame that your rovers should work in. A rover gets its position in the frame of the base point.",
+        ),
+        entry(
+            keys::TMODE_LON,
+            Receiver,
+            Field,
+            "Longitude",
+            "East is positive, west is negative.",
+            "As for latitude.",
+        ),
+        entry(
+            keys::TMODE_HEIGHT,
+            Receiver,
+            Field,
+            "Height",
+            "Height above the ellipsoid, not above sea level.",
+            "Maps and phones often show the height above sea level. The two can differ by tens of metres. The point is the reference point at the bottom of the antenna.",
+        ),
+        entry(
+            keys::TMODE_ECEF_X,
+            Receiver,
+            Field,
+            "X",
+            "Distance from the center of the Earth along this axis.",
+            "WGS84, or the frame that your rovers should work in.",
+        ),
+        entry(
+            keys::TMODE_ECEF_Y,
+            Receiver,
+            Field,
+            "Y",
+            "Distance from the center of the Earth along this axis.",
+            "WGS84, or the frame that your rovers should work in.",
+        ),
+        entry(
+            keys::TMODE_ECEF_Z,
+            Receiver,
+            Field,
+            "Z",
+            "Distance from the center of the Earth along this axis.",
+            "WGS84, or the frame that your rovers should work in.",
+        ),
+        entry(
+            keys::TMODE_FIXED_POS_ACC,
+            Receiver,
+            Field,
+            "Accuracy of the point",
+            "How well you know the point.",
+            "Rovers use this number only to say how good their own position is. It does not repair a wrong point: an error of the point goes into every rover position.",
         ),
         entry(
             keys::RATE_MEAS,
@@ -403,6 +491,54 @@ pub(crate) const ENTRIES: [Entry; 41] = {
             off_text!(),
         ),
         entry(
+            keys::MSGOUT_RTCM_3X_TYPE1005_USB,
+            Corrections,
+            Messages,
+            "Base point",
+            "RTCM 1005: the coordinates of the base.",
+            "A rover cannot work without it. During a survey the receiver does not send it.",
+        ),
+        entry(
+            keys::MSGOUT_RTCM_3X_TYPE1074_USB,
+            Corrections,
+            Messages,
+            "GPS measurements",
+            "RTCM 1074: what the base measures from GPS.",
+            "Needed for RTK with GPS.",
+        ),
+        entry(
+            keys::MSGOUT_RTCM_3X_TYPE1084_USB,
+            Corrections,
+            Messages,
+            "GLONASS measurements",
+            "RTCM 1084: what the base measures from GLONASS.",
+            "Needed for RTK with GLONASS, together with \"GLONASS code delays\".",
+        ),
+        entry(
+            keys::MSGOUT_RTCM_3X_TYPE1094_USB,
+            Corrections,
+            Messages,
+            "Galileo measurements",
+            "RTCM 1094: what the base measures from Galileo.",
+            "Needed for RTK with Galileo.",
+        ),
+        entry(
+            keys::MSGOUT_RTCM_3X_TYPE1124_USB,
+            Corrections,
+            Messages,
+            "BeiDou measurements",
+            "RTCM 1124: what the base measures from BeiDou.",
+            "Needed for RTK with BeiDou.",
+        ),
+        entry(
+            keys::MSGOUT_RTCM_3X_TYPE1230_USB,
+            Corrections,
+            Messages,
+            "GLONASS code delays",
+            "RTCM 1230: small differences between GLONASS channels.",
+            "With it a rover can use GLONASS for centimetres.",
+        ),
+        entry(
             keys::USBINPROT_UBX,
             UsbData,
             Switch,
@@ -448,7 +584,7 @@ pub(crate) const ENTRIES: [Entry; 41] = {
             Switch,
             "Send corrections (RTCM 3)",
             "A base needs it to send corrections through USB.",
-            "Off stops all correction messages on USB.",
+            "Off stops all messages of \"Corrections for rovers\" on USB.",
         ),
         entry(
             keys::ITFM_ENABLE,
@@ -461,8 +597,9 @@ pub(crate) const ENTRIES: [Entry; 41] = {
     ]
 };
 
-/// The entry of a setting.
+/// The entry of a setting. A fine part of a point has the entry of its main part.
 pub(crate) fn entry_of(id: KeyId) -> Option<&'static Entry> {
+    let id = config_base::main_of(id);
     ENTRIES.iter().find(|entry| entry.key.id == id)
 }
 
@@ -573,6 +710,8 @@ pub(crate) fn choices(id: KeyId) -> &'static [(u64, &'static str)] {
         ]
     } else if id == keys::NAVHPG_DGNSSMODE.id {
         &[(3, "Centimetres (fixed)"), (2, "Decimetres (float only)")]
+    } else if id == keys::TMODE_POS_TYPE.id {
+        &[(1, "Latitude, longitude, height"), (0, "X, Y, Z")]
     } else if id == keys::TMODE_MODE.id {
         &[
             (0, "Rover"),
@@ -668,7 +807,12 @@ pub(crate) fn trim_number(number: f64) -> String {
 }
 
 /// The value of a setting in words: what a list shows, or the number with its unit.
+/// A value of two parts is put together by [`config_base::plain`].
 pub(crate) fn plain(key: &KeyInfo, raw: RawValue) -> String {
+    let field = entry_of(key.id).is_some_and(|entry| entry.control == Control::Field);
+    if field && let Some(steps) = config_base::steps(key.id, |_| Some(raw)) {
+        return config_base::plain(key.id, steps);
+    }
     if key.kind == ValueKind::L {
         return match key.to_bool(raw) {
             Ok(true) => "On".to_owned(),
@@ -740,15 +884,12 @@ mod tests {
 
     use super::*;
 
-    /// The keys of the library that the view shows, typed by their groups: every key
-    /// but those of the base point, of its survey and of the correction messages.
+    /// The keys of the library that have an entry of their own, typed by their
+    /// names: every key but the fine parts of a point.
     fn shown_keys() -> Vec<KeyId> {
         keys::ALL
             .iter()
-            .filter(|key| {
-                let base = key.name.starts_with("CFG-TMODE-") && key.name != "CFG-TMODE-MODE";
-                !base && !key.name.starts_with("CFG-MSGOUT-RTCM")
-            })
+            .filter(|key| !key.name.ends_with("_HP"))
             .map(|key| key.id)
             .collect()
     }

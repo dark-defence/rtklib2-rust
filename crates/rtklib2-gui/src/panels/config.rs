@@ -7,10 +7,12 @@
 use eframe::egui::{self, AtomExt as _};
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
+use crate::config_base::{self, Form};
 use crate::config_model::{ConfigModel, Keep, LAYERS, Preset, RowState, group_rows, hit};
 use crate::config_text::{self, Control, Entry, Group, KEEP_CHOICES};
 use crate::panels::keep_together;
 
+mod card;
 mod search;
 mod switch;
 
@@ -48,10 +50,16 @@ const BAR_WIDTH: f32 = 3.0;
 /// The width of an input field of a number, points.
 const NUMBER_FIELD_WIDTH: f32 = 70.0;
 
+/// The width of an input field of a base: a coordinate has up to 14 signs.
+const FIELD_WIDTH: f32 = 132.0;
+
+/// The shortest survey that is also shown in minutes, s.
+const MINUTE_S: u64 = 60;
+
 /// The widest dialog, and the room around it and above and below its list, points.
 const DIALOG_WIDTH: f32 = 560.0;
 const DIALOG_MARGIN: f32 = 48.0;
-const DIALOG_FIXED_HEIGHT: f32 = 220.0;
+const DIALOG_FIXED_HEIGHT: f32 = 270.0;
 
 /// The names of the layers in the details of a setting.
 const LAYER_TITLES: [&str; 4] = [
@@ -188,9 +196,8 @@ pub(crate) fn show_for(
 /// The card and the groups, or the words that the search found nothing.
 fn settings(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
     let mut shown = false;
-    let card_entry = config_text::entry_of(keys::TMODE_MODE.id);
-    if card_entry.is_some_and(|entry| model.shows(entry)) {
-        card(ui, model, connected);
+    if let Some((entry, fields)) = card::shown(model) {
+        card::card(ui, model, connected, entry, &fields);
         shown = true;
     }
     for group in Group::LISTED {
@@ -421,75 +428,6 @@ fn key_line(ui: &mut egui::Ui, model: &ConfigModel, entry: &Entry) {
     }
 }
 
-/// The receiver type: its value of now, and the button to the rover.
-fn card(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
-    let Some(entry) = config_text::entry_of(keys::TMODE_MODE.id) else {
-        return;
-    };
-    let id = entry.key.id;
-    let fill = card_fill(ui.visuals());
-    egui::Frame::group(ui.style()).fill(fill).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let mode = model.current_value(id);
-        ui.horizontal_wrapped(|ui| {
-            let name = search::marked(ui, entry.name, model.search(), false);
-            let style = egui::TextStyle::Heading.resolve(ui.style());
-            ui.add(egui::Label::new(heading(name, style)));
-            about(ui, model, entry);
-            match mode {
-                Some(mode) => {
-                    ui.strong(config_text::plain(&entry.key, mode));
-                }
-                None if model.has_ram_read() => {
-                    ui.strong("Rover");
-                }
-                None => {
-                    ui.label(quiet_text(ui, model.cell_text(Layer::Ram, &entry.key)));
-                }
-            }
-            if mode.is_some_and(|mode| mode.bits() != 0) {
-                let active = connected && model.preset_active(Preset::TimeModeOff);
-                let change = egui::Button::new(Preset::TimeModeOff.name());
-                if ui.add_enabled(active, change).clicked() {
-                    model.apply_preset(Preset::TimeModeOff);
-                }
-            }
-        });
-        key_line(ui, model, entry);
-        match mode.map(|raw| raw.bits()) {
-            Some(0) => {
-                ui.label("The receiver moves and finds its position.");
-            }
-            Some(_) => {
-                ui.label(
-                    "The antenna stands still at one point. The receiver helps rovers with corrections.",
-                );
-            }
-            None if model.has_ram_read() => {
-                ui.label("This receiver cannot work as a base.");
-            }
-            None => (),
-        }
-        if model.is_changed(id) {
-            let still = match model.ram_value(id).map(|raw| raw.bits()) {
-                Some(1) => "as a base that measures its point",
-                Some(2) => "as a base at a known point",
-                _ => "as a rover",
-            };
-            ui.horizontal_wrapped(|ui| {
-                ui.strong("Not written yet.");
-                ui.label(format!("The receiver still works {still}."));
-                undo(ui, model, entry);
-            });
-        } else if model.row_state(&entry.key) != RowState::Nothing {
-            ui.horizontal_wrapped(|ui| state(ui, model, entry));
-        }
-        if model.details_open(id) {
-            details(ui, model, entry, connected);
-        }
-    });
-}
-
 /// One group, open at the start for the everyday settings. A search and "Show" open
 /// every group that has a setting to show. Returns false when nothing was drawn.
 fn show_group(ui: &mut egui::Ui, model: &mut ConfigModel, group: Group, connected: bool) -> bool {
@@ -615,7 +553,9 @@ fn row(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected: boo
         })
         .response
         .rect;
-    let color = if model.refused(id).is_some() && model.is_editable(id) {
+    let wrong =
+        model.field_error(id).is_some() || model.refused(id).is_some() && model.is_editable(id);
+    let color = if wrong {
         Some(ui.visuals().error_fg_color)
     } else {
         model.is_changed(id).then(|| ui.visuals().hyperlink_color)
@@ -656,6 +596,8 @@ fn control(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected:
     let editable = connected && model.is_editable(id);
     match entry.control {
         Control::Type => (),
+        Control::Form => form_list(ui, model, entry, editable),
+        Control::Field => base_field(ui, model, entry, editable),
         Control::Switch => {
             let mut on = current.bits() != 0;
             ui.horizontal(|ui| {
@@ -719,6 +661,57 @@ fn combo(
             .selected_text(text)
             .show_ui(ui, content);
         speak(ui, response.response.id, entry.name, Some(text), None);
+    });
+}
+
+/// The list of the two forms of a point.
+fn form_list(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, editable: bool) {
+    let now = model.form();
+    let mut chosen = now.bits();
+    let listed = config_text::choices(entry.key.id);
+    let text = listed.iter().find(|(bits, _)| *bits == chosen);
+    let text = text.map_or("", |(_, name)| *name);
+    combo(ui, entry, text, editable, |ui| {
+        for (bits, name) in listed {
+            ui.selectable_value(&mut chosen, *bits, *name);
+        }
+    });
+    if chosen != now.bits() {
+        model.set_form(Form::of(chosen));
+    }
+}
+
+/// The text field of a number of the point or of the survey, with its unit.
+fn base_field(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, editable: bool) {
+    let id = entry.key.id;
+    let mut text = model.field_text(id);
+    ui.horizontal(|ui| {
+        let field = egui::TextEdit::singleline(&mut text)
+            .id_salt(("config_number", id.value()))
+            .desired_width(FIELD_WIDTH);
+        let response = ui.add_enabled(editable, field);
+        if response.changed() {
+            model.set_field(id, &text);
+        }
+        if !response.has_focus() {
+            model.leave_field(id);
+        }
+        let error = model.field_error(id);
+        speak(ui, response.id, entry.name, None, error.as_deref());
+        if error.is_some() {
+            let stroke = egui::Stroke::new(1.0, ui.visuals().error_fg_color);
+            ui.painter()
+                .rect_stroke(response.rect, 2.0, stroke, egui::StrokeKind::Outside);
+        }
+        ui.label(quiet_text(ui, config_base::unit(id).0));
+        let time = id == keys::TMODE_SVIN_MIN_DUR.id;
+        if time
+            && let Some(seconds) = model.current_value(id).map(|raw| raw.bits())
+            && seconds >= MINUTE_S
+        {
+            let minutes = config_text::trim_number(seconds as f64 / MINUTE_S as f64);
+            ui.label(quiet_text(ui, format!("= {minutes} min")));
+        }
     });
 }
 
@@ -836,9 +829,14 @@ fn details(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected:
             ui.end_row();
         });
         ui.horizontal_wrapped(|ui| {
+            // The factory value of a part of a base is nothing: no button.
+            let of_card = matches!(
+                entry.control,
+                Control::Type | Control::Form | Control::Field
+            );
             let usable = connected && model.factory_value(id).is_some();
             let factory = egui::Button::new("Use the factory value");
-            if ui.add_enabled(usable, factory).clicked() {
+            if !of_card && ui.add_enabled(usable, factory).clicked() {
                 model.use_factory(id);
             }
             let lost = connected && !model.busy() && model.is_lost(id);
@@ -850,7 +848,12 @@ fn details(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected:
             }
             let constant = current.and_then(|raw| keys::value_name(id, raw.bits()));
             let constant = constant.map(|name| format!(", {name}")).unwrap_or_default();
-            small(ui, format!("u-blox name: {}{constant}", entry.key.name));
+            let fine = config_base::fine_of(id);
+            let fine = fine.map_or_else(String::new, |key| format!(", {}", key.name));
+            small(
+                ui,
+                format!("u-blox name: {}{fine}{constant}", entry.key.name),
+            );
         });
     });
 }
@@ -887,9 +890,18 @@ fn show_dialog(
             }
             let chosen = |layer| boxes.iter().any(|part| part.layer == layer && part.checked);
             model.set_defaults_layers(chosen(Layer::Bbr), chosen(Layer::Flash));
+            if let Some((mut point, held)) = model.factory_point() {
+                let tick = egui::Checkbox::new(&mut point, "Delete the stored base point too");
+                if ui.add_enabled(held, tick).changed() {
+                    model.set_factory_point(point);
+                }
+            }
         }
+        // A long list takes its full height at once, not a row more in each frame.
+        let height = (screen.y - DIALOG_FIXED_HEIGHT).max(DIALOG_MARGIN);
         egui::ScrollArea::vertical()
-            .max_height((screen.y - DIALOG_FIXED_HEIGHT).max(DIALOG_MARGIN))
+            .max_height(height)
+            .min_scrolled_height(height)
             .show(ui, |ui| {
                 if let Some(intro) = &dialog.intro {
                     ui.add(egui::Label::new(intro).wrap());
@@ -905,10 +917,11 @@ fn show_dialog(
                 for point in &dialog.points {
                     ui.add(egui::Label::new(format!("\u{2022} {point}")).wrap());
                 }
-                for line in &dialog.lines {
-                    ui.add(egui::Label::new(line).wrap());
-                }
             });
+        // These lines stay in view, however long the list is.
+        for line in &dialog.lines {
+            ui.add(egui::Label::new(line).wrap());
+        }
         // The action stands at the right, Cancel left of it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
             let ready = connected && model.confirm_ready();
