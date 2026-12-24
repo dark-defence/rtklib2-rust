@@ -24,6 +24,8 @@ const ID_CLASH_TEXTS: [&str; 3] = ["Double use of", "First use of", "Second use 
 /// The texts of one frame with their rectangles, the button and the AccessKit nodes.
 struct Drawn {
     texts: Vec<(String, egui::Rect, egui::Rect)>,
+    /// The colours of each of the texts, part by part.
+    inks: Vec<Vec<egui::Color32>>,
     button: Option<ConfigButton>,
     nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
     focus: Option<egui::accesskit::NodeId>,
@@ -32,6 +34,21 @@ struct Drawn {
 impl Drawn {
     fn has(&self, part: &str) -> bool {
         self.texts.iter().any(|(text, ..)| text.contains(part))
+    }
+
+    /// The colours of the parts of the text `wanted`.
+    fn inks_of(&self, wanted: &str) -> &[egui::Color32] {
+        let found = self.texts.iter().position(|(text, ..)| text == wanted);
+        &self.inks[found.unwrap_or_else(|| panic!("no text {wanted}"))]
+    }
+
+    /// The colours of the "?" on the line of the text `name`.
+    fn mark_inks(&self, name: &str) -> &[egui::Color32] {
+        let line = self.rect_of(name).expect("the name").center().y;
+        let found = self.texts.iter().position(|(text, rect, _)| {
+            text == "?" && (rect.center().y - line).abs() < rect.height()
+        });
+        &self.inks[found.expect("the mark")]
     }
 
     fn rect_of(&self, wanted: &str) -> Option<egui::Rect> {
@@ -61,6 +78,18 @@ fn collect(shape: &egui::epaint::Shape, clip: egui::Rect, out: &mut Drawn) {
             if !words.is_empty() {
                 let rect = text.galley.rect.translate(text.pos.to_vec2());
                 out.texts.push((words, rect, clip));
+                let parts = text.galley.job.sections.iter();
+                out.inks.push(
+                    parts
+                        .map(|part| match text.override_text_color {
+                            Some(color) => color,
+                            None if part.format.color == egui::Color32::PLACEHOLDER => {
+                                text.fallback_color
+                            }
+                            None => part.format.color,
+                        })
+                        .collect(),
+                );
             }
         }
         egui::epaint::Shape::Vec(shapes) => {
@@ -109,6 +138,7 @@ impl Screen {
         output.textures_delta.clear();
         let mut drawn = Drawn {
             texts: Vec::new(),
+            inks: Vec::new(),
             button,
             nodes: Vec::new(),
             focus: None,
@@ -885,5 +915,44 @@ fn a_search_and_the_lost_line_fit_800_by_500() {
                 assert!(rect.bottom() <= SMALL.y, "{part}: {rect:?}");
             }
         }
+    }
+}
+
+#[test]
+fn a_setting_that_the_receiver_lacks_is_quiet_in_both_themes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let screen = Screen::new(TALL);
+        screen.ctx.set_theme(theme);
+        let absent = keys::NAVSPG_DYNMODEL;
+        let (mut model, _) = crate::config_model::tests::loaded_with(|layer| {
+            let mut items = crate::config_model::tests::ram_fixture();
+            items.retain(|(id, _)| layer == Layer::Ram && *id != absent.id);
+            items
+        });
+        let visuals = screen.ctx.global_style().visuals.clone();
+        let (normal, faint) = (visuals.text_color(), dim(&visuals));
+        assert_ne!(faint, normal, "{theme:?}");
+        for back in [visuals.panel_fill, visuals.window_fill] {
+            let ratio = contrast(faint, back);
+            assert!(ratio >= 4.5, "{theme:?}: {ratio}");
+        }
+        let entry = config_text::entry_of(absent.id).expect("a setting");
+        let known = config_text::entry_of(keys::RATE_MEAS.id).expect("a setting");
+        let drawn = screen.settle(&mut model);
+        assert!(drawn.has("not in this receiver"), "{theme:?}");
+        for text in [entry.name, entry.help] {
+            assert_eq!(drawn.inks_of(text), [faint], "{theme:?}: {text}");
+        }
+        assert_eq!(drawn.mark_inks(entry.name), [faint], "{theme:?}");
+        for text in [known.name, known.help] {
+            assert_eq!(drawn.inks_of(text), [normal], "{theme:?}: {text}");
+        }
+        assert_ne!(drawn.mark_inks(known.name), [faint], "{theme:?}");
+        // The words that a search finds keep their colours.
+        model.set_search("movement".to_owned());
+        let drawn = screen.settle(&mut model);
+        let found = visuals.selection.stroke.color;
+        let inks = drawn.inks_of(entry.name);
+        assert!(inks.contains(&found) && inks.contains(&faint), "{inks:?}");
     }
 }

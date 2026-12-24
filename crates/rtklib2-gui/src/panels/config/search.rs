@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use super::{QUIET_SIZE, quiet, quiet_text, speak};
+use super::{QUIET_SIZE, quiet_text, speak};
 use crate::config_model::{ConfigModel, hit};
 
 /// The name and the hint of the search field.
@@ -35,17 +35,19 @@ pub(super) fn escape(ui: &egui::Ui, model: &mut ConfigModel) {
     }
 }
 
-/// `text` with the words that the search found in the accent colours. `small` gives
-/// the size of the lines of the second rank.
-pub(super) fn marked(ui: &egui::Ui, text: &str, query: &str, small: bool) -> egui::text::LayoutJob {
+/// `text` in the colour `ink` with the words that the search found in the accent
+/// colours. `small` gives the size of the lines of the second rank.
+pub(super) fn marked(
+    ui: &egui::Ui,
+    text: &str,
+    query: &str,
+    small: bool,
+    ink: egui::Color32,
+) -> egui::text::LayoutJob {
     let visuals = ui.visuals();
     let plain = |part: &str| {
-        let part = egui::RichText::new(part);
-        if small {
-            part.size(QUIET_SIZE).color(quiet(visuals))
-        } else {
-            part.color(visuals.text_color())
-        }
+        let part = egui::RichText::new(part).color(ink);
+        if small { part.size(QUIET_SIZE) } else { part }
     };
     let found = hit(text, query).unwrap_or(0..0);
     let parts = [
