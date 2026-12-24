@@ -120,10 +120,51 @@ pub(crate) fn horizontal_95(points: &[[f64; 3]]) -> Option<f64> {
             east.hypot(north)
         })
         .collect();
-    // The rank counts from 1, so that no point between two ranks is made up.
-    let rank = (SHARE_PERCENT * distances.len()).div_ceil(100);
-    let (_, value, _) = distances.select_nth_unstable_by(rank - 1, f64::total_cmp);
+    rank_value(&mut distances, SHARE_PERCENT, 100)
+}
+
+/// The smallest of `values` that at least `part` of `of` values do not exceed; `None` for
+/// no value. It changes the order of `values`. The rank counts from 1, so that no value
+/// between two ranks is made up.
+pub(crate) fn rank_value(values: &mut [f64], part: usize, of: usize) -> Option<f64> {
+    let rank = (part * values.len()).div_ceil(of);
+    let index = rank.checked_sub(1)?;
+    let (_, value, _) = values.select_nth_unstable_by(index, f64::total_cmp);
     Some(*value)
+}
+
+/// What the positions of a file say about an origin: east, north and up (m). A value
+/// that is NaN stays NaN.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Summary {
+    pub(crate) mean: [f64; 3],
+    /// Standard deviation about the mean, divisor n - 1; `None` for one point.
+    pub(crate) std_dev: Option<[f64; 3]>,
+    /// Root of the mean square about the origin, divisor n.
+    pub(crate) rms: [f64; 3],
+    /// [`rank_value`] of the horizontal distances from the origin, at 95 %.
+    pub(crate) horizontal_95: f64,
+}
+
+/// The [`Summary`] of `points`, which are offsets from the origin; `None` for no point.
+pub(crate) fn summary(points: &[[f64; 3]]) -> Option<Summary> {
+    let statistics = statistics(points)?;
+    let mut distances: Vec<f64> = points.iter().map(|p| p[0].hypot(p[1])).collect();
+    Some(Summary {
+        mean: statistics.mean,
+        std_dev: statistics.sample_std_dev(),
+        rms: rms(points)?,
+        horizontal_95: rank_value(&mut distances, SHARE_PERCENT, 100)?,
+    })
+}
+
+/// The root of the mean square of each axis about the origin; `None` for no point.
+pub(crate) fn rms(points: &[[f64; 3]]) -> Option<[f64; 3]> {
+    let n = (!points.is_empty()).then_some(points.len() as f64)?;
+    let squares = points.iter().fold([0.0; 3], |sum: [f64; 3], point| {
+        std::array::from_fn(|axis| sum[axis] + point[axis] * point[axis])
+    });
+    Some(squares.map(|sum| (sum / n).sqrt()))
 }
 
 /// Number, mean and standard deviation of local points.
@@ -135,6 +176,17 @@ pub(crate) struct Statistics {
     pub(crate) mean: [f64; 3],
     /// Standard deviation of east, north and up in m; the divisor is `n`.
     pub(crate) std_dev: [f64; 3],
+}
+
+impl Statistics {
+    /// The standard deviation with the divisor n - 1; `None` for one point.
+    pub(crate) fn sample_std_dev(&self) -> Option<[f64; 3]> {
+        (self.n > 1).then(|| {
+            let n = self.n as f64;
+            let factor = (n / (n - 1.0)).sqrt();
+            self.std_dev.map(|value| value * factor)
+        })
+    }
 }
 
 /// The statistics of `points`; `None` for no point.
@@ -272,6 +324,24 @@ mod tests {
             (one.n, one.mean, one.std_dev),
             (1, [4.0, 5.0, 6.0], [0.0; 3])
         );
+    }
+
+    // Hand values: the points (1, 0, 2) and (3, 4, 2). Mean (2, 2, 2). Divisor n - 1:
+    // std sqrt(2), sqrt(8), 0. RMS about 0: sqrt(5), sqrt(8), 2. Distances 1 and 5:
+    // the number ceil(0.95 * 2) = 2 is 5.
+    #[test]
+    fn a_summary_of_two_points() {
+        let got = summary(&[[1.0, 0.0, 2.0], [3.0, 4.0, 2.0]]).unwrap();
+        assert_eq!((got.mean, got.horizontal_95), ([2.0, 2.0, 2.0], 5.0));
+        let std = got.std_dev.unwrap();
+        for (got, want) in std.iter().zip([2.0_f64.sqrt(), 8.0_f64.sqrt(), 0.0]) {
+            assert!((got - want).abs() < 1e-12, "{got} {want}");
+        }
+        for (got, want) in got.rms.iter().zip([5.0_f64.sqrt(), 8.0_f64.sqrt(), 2.0]) {
+            assert!((got - want).abs() < 1e-12, "{got} {want}");
+        }
+        assert_eq!(summary(&[[1.0, 2.0, 3.0]]).unwrap().std_dev, None);
+        assert_eq!(summary(&[]), None);
     }
 
     // The point at latitude 0 and longitude 0 at height 0 has ECEF x = `RE_WGS84`. East is

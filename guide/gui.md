@@ -6,14 +6,16 @@ branch `release/<version>` of the repository.
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
-`rtklib2-gui` is a desktop program for u-blox receivers. It is a program, not part of
-the library, and it is not published on crates.io. It runs on Linux, macOS and Windows.
-It needs desktop graphics and access to a serial port.
+`rtklib2-gui` is a desktop program for u-blox receivers and for solution files. It is a
+program, not part of the library, and it is not published on crates.io. It runs on Linux,
+macOS and Windows. It needs desktop graphics, and access to a serial port when a receiver
+is used. On macOS it needs macOS 11 or newer.
 
 ## Start the program
 
 Use the program from the archive of your system, or build it from a source checkout. The
-build needs Rust 1.95 or newer.
+build needs Rust 1.95 or newer and a C compiler. On Windows on ARM64 the program `clang`
+must also be on your PATH.
 
 ```sh
 rtklib2-gui
@@ -22,6 +24,13 @@ cargo run --locked -p rtklib2-gui --release
 
 The first line starts a program that is on your PATH. The second line builds and starts
 it from a source checkout.
+
+Names of files that follow the program name are opened at the start, for example
+`rtklib2-gui run.pos`. A name that starts with `-` is not read as a file.
+
+The program starts with two cards. **Look at files** has the button **Open files...**.
+**Use a receiver** has the port list, **Connect** and **Refresh**, the same as the left
+panel. The cards go away with a tab, with **Connect** or when a file is opened.
 
 ## Before you connect: what the program changes in the receiver
 
@@ -37,11 +46,12 @@ Read this section before you choose **Connect**.
   recording starts successfully, the program requests two message outputs on USB, in
   RAM: RXM-RAWX and RXM-SFRBX. Clear this box before you choose **Record** if you do not
   want this change.
-- The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, the
-  program requests the same two raw outputs in RAM, independently of the two boxes
-  above. If you leave it on, the next connection requests them again. Keep it off if you
-  do not want this change, also when both boxes in the left panel are clear. The box
-  **Weight by signal strength** of that view sends nothing to the receiver.
+- The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, also
+  with the box **Processed** under **Layers**, the program requests the same two raw
+  outputs in RAM, independently of the two boxes above. If you leave it on, the next
+  connection requests them again. Keep it off if you do not want this change, also when
+  both boxes in the left panel are clear. The box **Weight by signal strength** of that
+  view sends nothing to the receiver.
 
 These requests can fail. The status bar shows the outcome of the latest request:
 acknowledged by the receiver, rejected by the receiver, no answer within the time limit,
@@ -76,29 +86,158 @@ the right headers.
 3. Choose **Record** to save the bytes that the program receives. Choose **Stop
    recording** to close the file.
 
+## Open solution files
+
+The program reads the solution files (`.pos`) that rtklib2 and RTKLIB write. There are
+three ways to open them, and several files can be open side by side:
+
+- the button **Open files...**, on the first card, in the left panel and in the view
+  **Plots**;
+- files dropped on the window (not under Wayland, where the window gets no dropped file);
+- names of files that follow the program name.
+
+On Linux the button needs `xdg-desktop-portal` with a backend for your desktop, or
+`zenity`. When no file comes back from the dialog, a line below the button says so.
+
+The program does not change a file and does not send it anywhere. It shows the name of the
+file, not its folder. A file that cannot be read stays in the list with the reason, and
+**Remove** takes it away. Lines that cannot be read are counted and named; the other lines
+are used. A file of time marks that have no position says so. All open files together hold
+at most 4,000,000 points.
+
+A file of east, north and up values from a base station has a place on the map only when
+the file names the base station; its plots work without it. A height above the geoid is
+used as if it were a height above the ellipsoid, and the row says so.
+
+## Plots
+
+The view **Plots**, tab **Position**, shows the east, north and up of each file against
+time. Times are in GPS time. Drag a plot or use the wheel to move along and to zoom the
+time axis; the three plots move together. A double click shows the whole time again.
+
+Above the plots each shown file has a strip: for each moment on screen the worst kind of
+solution (other, single, corrected, float, fix, in this order). So one bad epoch among many
+good ones stays visible. A gap in time stays empty. With more than 12 files, the first 12
+have a strip.
+
+The list **Relative to** says from where the positions are measured. A value is a distance
+from that reference.
+
+- **mean of each file**, the choice at the start: each file about its own mean.
+- **mean**, **first point** or **last point of reference file**: the same place for all
+  files. With two files or more, the list **Reference file** picks the file; the first
+  shown one is the choice at the start.
+- **straight line of reference file**: a least squares line over time through its points,
+  all with the same weight. The reference moves with time.
+- **base station of reference file**: the base station that its header names.
+- **typed point**: latitude and longitude in degrees and height above the ellipsoid in
+  metres. The fields start with the mean of the reference file, without a height when its
+  heights are above the geoid. The program does not keep the point and writes it into no
+  file.
+
+The program does not change reference frames. It takes the positions as the files give
+them.
+
+Where only one of the file and the reference has heights above the geoid, there is no Up;
+east and north can then move by up to 2 cm for each km from the reference. A file of east,
+north and up values that names no base station has no known place: it shows only about
+itself. A line under the plots says which file lacks what.
+
+The list **Colour** colours the points **by file** or **by solution type**, with a grey line
+below them.
+
+The ground plot at the right shows east and north of the times on screen, with a cross at
+the reference. Its grid step stands in its upper left corner. At the start it shows 99.5 %
+of the distances of the whole files; a double click shows all, and the number of points
+outside stands below it. With colours by solution type, the marks of a file lie on each
+other in the order other, single, corrected, float, fix, the fixed ones on top; a file
+higher in the list lies over those below it.
+
+The table counts each whole file, not only the times on screen:
+
+| Row | Value |
+| --- | --- |
+| Epochs | the solution lines of the file that have a place |
+| Share of fix | the epochs with a fixed solution, in percent of all |
+| Mean E, N, U | the mean offset from the reference |
+| Std E, N, U | the spread about the mean, with the divisor n - 1 |
+| RMS E, N, U | the root of the mean square about the reference, with the divisor n |
+| Horizontal 95% | 95 of 100 epochs are no farther from the reference on the ground |
+
+In a narrow window the ground plot and the table stand below the plots, and the view
+scrolls. The wheel over a plot zooms time, so scroll with the bar at the right.
+
 ## Layers
 
-The left panel lists the tracks of the connection under **Layers**: **receiver** is the
-position that the receiver sends (it needs both NAV-PVT and NAV-HPPOSLLH), **rtklib2
-single** is the position that the view **rtklib2** computes. Each row has the mark and the
-colour of the track, its name and a distance: 95% of the points are at most this far from
-the mean place of the track, in the horizontal plane. It says how much the points spread. It
-is not an error against a known place. Point at a row to read the number of points, the
-times and the solution types.
+The left panel lists the open files and the two positions of the receiver under
+**Layers**. A file row has a box that shows or hides the file on the map and in the view
+**Plots**, its mark and colour, the kinds of its solutions and a menu to change its look,
+to move it, to go to its track or to remove it. A double click on the row goes to its
+track. A file is added with the first mark and colour that no other row has, and after six
+rows grey.
 
-**Connect** starts new tracks. The tracks stay after a disconnect until the next
-**Connect**. Each new run of **rtklib2 SPP** starts a new track of rtklib2, and so does a
-change of the box **Weight by signal strength**. A track keeps
+- **Raw** is the position that the receiver reports (it needs both NAV-PVT and
+  NAV-HPPOSLLH). These are not the raw measurements.
+- **Processed** is the position that rtklib2 computes from the measurements of the
+  receiver.
+
+Each of these two rows has the mark and the colour of its track, its name and, at the
+right, a distance or words that stand in its place (see below). The distance says that 95%
+of the points are at most this far from the mean place of the track, in the horizontal
+plane. It says how much the points spread. It is not an error against a known place. Point
+at one of these rows to read the number of points, the times and the solution types. For a
+file with a place on the map, the distance shows when you point at its row.
+
+The box of a row shows or hides the track on the map. The box **Processed** also starts the
+calculation of rtklib2: it does what the switch **rtklib2 SPP** of the view **rtklib2**
+does, and so turns on raw measurements in the RAM of the receiver. Unticking it only hides
+the track: the calculation goes on. While the calculation is off, the row says **off** and
+the map does not show the track. A click before **Connect** starts the calculation at the
+next connection.
+
+The rows are there from **Connect**, before the first position. A double click on a row
+goes to its track. The menu of such a row goes to the track while it is shown, copies the
+latitude and longitude of its newest point to the clipboard, changes its colour and mark,
+and moves it up or down. The first track lies on top.
+
+The line over the two rows says **Receiver** and, at the right, where the position that the
+receiver reports stands. A position is in one of these states; when several fit, the first
+one counts:
+
+| State | Means |
+| --- | --- |
+| **off** | the calculation of rtklib2 is off |
+| **stopped** | the calculation has stopped; the view **rtklib2** says why |
+| **not connected** | no port is open |
+| **no fix** | the receiver says that it has no fix |
+| **no solution** | rtklib2 had a solution before, but its newest epoch has none |
+| **waiting** | no position since **Connect**, or since the calculation started again |
+| **no data for 12 s** | the newest position is older than 3 seconds; from two minutes on in whole minutes |
+| **base point** | the receiver is in base mode, see below |
+| **live** | new positions come |
+
+The row **Processed** says its own state in place of its distance when it is not **live**
+and differs from the line over the rows.
+
+When the row **Raw** says **base point**, the receiver is in base mode. It holds a fixed
+point, which was entered or found by its own survey, and computes only the time. The mark
+stands still because this position is not measured. The row then shows no distance. The view
+**rtklib2** compares its solution with this point.
+
+**Processed** has no position at first. rtklib2 takes the orbits of the satellites from
+their signals after each start, not from the memory of the receiver. This can take about a
+minute. The row says what it waits for, and until then the map shows only **Raw**.
+
+**Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
+disconnect until the next **Connect**. Each new run of **rtklib2 SPP** starts a new track
+of rtklib2, and so does a change of the box **Weight by signal strength**. A track keeps
 the newest 1,000,000 points, almost 28 hours at 10 points a second.
-
-The box of a row shows or hides the track on the map. The menu of a row goes to the track
-while it is shown, changes its colour and mark, and moves it up or down. The first track lies
-on top.
 
 ## Views
 
-The views are **Map**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
-**Configuration**, **Messages** and **rtklib2**. The program starts with **Fix and sky**.
+The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
+**Configuration**, **Messages** and **rtklib2**. After the cards of the start, **Connect**
+shows **Fix and sky**, and opening a file shows **Plots** unless **Map** is shown.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -110,23 +249,78 @@ The views are **Map**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
 ## Map
 
 The view **Map** shows the Earth as a globe. Drag to turn it. North is always up, so a drag
-stops at the poles. Use the wheel or a pinch to zoom at the pointer, or the buttons **+**
-and **-**. **Whole Earth** zooms out until the whole globe is visible. The view goes from
+stops at the poles. Use the wheel or a pinch to zoom at the pointer. The view goes from
 the whole Earth to a width of half a metre.
 
-The map is part of the program and needs no internet. It shows land, lakes, rivers and
-large cities, and no country borders. Below a width of about 100 km a grid in metres takes
-its place. The scale bar is true in the middle of the view. The map is made from Natural
-Earth, which is in the public domain.
+| Button | Key | Does |
+| --- | --- | --- |
+| **Go to receiver** | F | shows the newest position of the receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
+| **Follow** | | stays with that position while it moves |
+| **Show all** | A | shows all tracks, also those of files |
+| **Whole Earth** | | zooms out until the whole globe is visible |
+| **Back** | Backspace | returns to the view before a jump, up to 10 jumps back |
+| **+**, **-** | + (or =), - | zooms in or out by 2 |
+| | arrow keys | turns the globe by one eighth of the view |
+
+The keys work in the view **Map** while no field or menu takes the keyboard and no Ctrl, Cmd
+or Alt is held. A double click near the newest mark of a live track goes to that position;
+elsewhere on the globe it zooms in by 2.
+
+**Follow** moves the map only when the receiver leaves the middle of the view. A zoom keeps
+it on and then goes around the receiver. A drag, an arrow key, **Show all**,
+**Whole Earth**, **Back**, **Go to** of a row and a double click on the other mark end it.
+
+**Ground map** at the bottom of the left panel chooses what lies under the tracks:
+
+- **Satellite pictures**, with the boxes **Names and borders** and **Roads** for what
+  lies on them. This is the choice at the start, with names and borders.
+- **Streets**.
+- **Topographic**.
+- **World, built in**.
+
+The first three come from the map services of Esri over the internet. The program asks
+for their pictures only while the view **Map** is open. **The map service sees which
+place you look at.** The program keeps the pictures it used last in memory only and
+writes none of them to disk. The line at the bottom right names the sources of the
+pictures; click the names to read the whole texts. **Powered by Esri** opens the page of
+Esri. rtklib2 does not check where a picture lies: it is drawn where the service says.
+
+When the environment names a proxy, all requests go through it: `ALL_PROXY` comes first,
+then `HTTPS_PROXY`, then `HTTP_PROXY`, and `NO_PROXY` names the hosts that need none. The
+proxy can be of the kind `http`, `https`, `socks4`, `socks4a`, `socks5` or `socks5h`.
+With `socks4` and `socks5` this computer looks up the name of the map service, with the
+others the proxy does. If the text of the proxy cannot be read, the program asks for no
+picture. It does not read the proxy settings of the operating system.
+
+**World, built in** is part of the program, sends no request and needs no internet. It
+shows land, lakes, rivers and large cities, and no country borders, and is made from
+Natural Earth, which is in the public domain. It is also shown while the service gives no
+answer; a line at the top then says why.
+
+Close to the ground there may be no closer picture. A grid in metres then takes its
+place, as it does for the built-in map below a width of about 100 km. The scale bar is
+true in the middle of the view.
+
+The receiver and each file is a thing on the map with a name: **Receiver**, or the name of
+the file. The newest position of the receiver carries the name, and its state in words when
+it is not **live**: **Receiver, no fix**. When the newest points of **Raw** and
+**Processed** are far apart on the screen, each has its own name, **Receiver, raw** and
+**Receiver, processed**. From far, where the tracks of a thing are too small to see, a ring
+with the name stands at its place. Things that are near each other share one ring, which
+lists up to four names, or three and **+ n more** for the rest. Names do not cover each
+other, the scale bar or the line of the sources. A name that has no room beside its point
+moves up or down, with a thin line to the point. When there is no room at all, the name is
+left out; the left panel still lists it.
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
-track, it goes there. **Go to tracks** goes there again. Points that fall together on the
+track, it goes there. **Show all** goes there again. Points that fall together on the
 screen share one mark, and a single far point always keeps its own. A line joins the points
 of a way. A track that stays in one place, or has very many points in view, gets no line.
-Very many marks are drawn as small squares. The newest point of a live track is larger, and
-it turns grey when no new point comes. All points are drawn on the ellipsoid, without their
-height. Distances in the left panel use the full position. Move the pointer over the globe
-to read its latitude and longitude.
+Very many marks are drawn as small squares. On a track of the receiver the newest point is
+larger. It keeps its colour while the position is **live** or a **base point**, and it is
+grey in every other state. All points are drawn on the ellipsoid, without their height.
+Distances in the left panel use the full position. Move the pointer over the globe to read
+its latitude and longitude.
 
 ## The live single point solution
 

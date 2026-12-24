@@ -138,6 +138,12 @@ impl Kept {
         &kept.thinned
     }
 
+    /// The marks of the last call.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn marks(&self) -> &[Pos2] {
+        &self.thinned.marks
+    }
+
     /// The points that the last call put on the screen.
     #[cfg(test)]
     pub(crate) fn projected(&self) -> usize {
@@ -370,7 +376,7 @@ mod tests {
         for (east, north, seconds) in points {
             let time = seconds.map(|s| start + s);
             let point = TrackPoint::new(time, position(east, north), SolutionKind::Single);
-            store.push(TrackOrigin::Receiver, point, now);
+            store.push(TrackOrigin::RAW, point, now);
         }
         store
     }
@@ -535,7 +541,7 @@ mod tests {
             let place = Geodetic::from_raw([0.0, lon.to_radians(), 0.0]);
             let ecef = geodetic_to_ecef(&place).into_array();
             let point = TrackPoint::new(None, ecef, SolutionKind::Single);
-            store.push(TrackOrigin::Receiver, point, now);
+            store.push(TrackOrigin::RAW, point, now);
         }
         let seen_from = |lon: f64| {
             let camera = Camera {
@@ -565,7 +571,7 @@ mod tests {
         let (east, north) = scattered(i, 4.0 + f64::from(i % 7));
         let time = Time::from_gps_week(2399, f64::from(i)).expect("a time");
         let point = TrackPoint::new(Some(time), position(east, north), SolutionKind::Single);
-        store.push(TrackOrigin::Receiver, point, Instant::now());
+        store.push(TrackOrigin::RAW, point, Instant::now());
     }
 
     // The points are added one at a time, and after each step the kept result is that of

@@ -6,27 +6,16 @@
 use std::path::MAIN_SEPARATOR;
 
 use rtklib2_core::sat::System;
+use rtklib2_stream::rinex_files::{RINEX_FILES, default_names};
 
 use super::args::OUTPUT_COUNT;
 
 #[cfg(test)]
 use super::temp_dir;
 
-/// Default extensions and station suffixes (RTKLIB-EX values).
-const EXTENSIONS: [(&str, &str); OUTPUT_COUNT] = [
-    ("obs", "O"),
-    ("nav", "N"),
-    ("gnav", "G"),
-    ("hnav", "H"),
-    ("qnav", "Q"),
-    ("lnav", "L"),
-    ("cnav", "C"),
-    ("inav", "I"),
-    ("sbs", "sbs"),
-];
-
-/// Last version with separate default navigation names (RTKLIB-EX value).
-const SEPARATE_NAV_VERSION: u16 = 299;
+/// Station suffixes of the default names (RTKLIB-EX values). The SBAS log, the last
+/// one, takes its extension.
+const STATION_SUFFIXES: [&str; OUTPUT_COUNT] = ["O", "N", "G", "H", "Q", "L", "C", "I", "sbs"];
 
 /// Output names before keywords, including `-d`, as RTKLIB-EX makes them.
 /// Explicit empty names suppress their file and also disable the input defaults.
@@ -39,30 +28,28 @@ pub(super) fn output_names(
     systems: &[System],
 ) -> [String; OUTPUT_COUNT] {
     let default = outputs.iter().all(Option::is_none);
-    let input = input.replace('*', "0");
-    let stem = input
-        .rsplit_once('.')
-        .map_or(input.as_str(), |(stem, _)| stem);
+    let defaults = default_names(input, version);
+    // A version with `None` has one navigation file, for all systems.
+    let mixed_only = defaults.contains(&None);
     std::array::from_fn(|index| {
-        let (extension, suffix) = EXTENSIONS[index];
+        let suffix = STATION_SUFFIXES[index];
         let mut name = if let Some(name) = &outputs[index] {
             name.clone()
-        } else if (2..=7).contains(&index) && version > SEPARATE_NAV_VERSION {
+        } else if defaults[index].is_none() {
             String::new()
         } else if !station.is_empty() {
             if index == OUTPUT_COUNT - 1 {
-                format!("%r%n0_%y.{extension}")
+                format!("%r%n0_%y.{}", RINEX_FILES[index].extension())
             } else {
-                let suffix =
-                    if index == 1 && version > SEPARATE_NAV_VERSION && systems != [System::Gps] {
-                        "P"
-                    } else {
-                        suffix
-                    };
+                let suffix = if index == 1 && mixed_only && systems != [System::Gps] {
+                    "P"
+                } else {
+                    suffix
+                };
                 format!("%r%n0.%y{suffix}")
             }
         } else if default {
-            format!("{stem}.{extension}")
+            defaults[index].clone().unwrap_or_default()
         } else {
             String::new()
         };

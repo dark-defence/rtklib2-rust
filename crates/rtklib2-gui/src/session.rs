@@ -1079,14 +1079,23 @@ impl SessionHandle {
     /// commands that the program sends.
     #[cfg(test)]
     pub(crate) fn without_thread() -> (SessionHandle, Receiver<Command>) {
+        let (handle, commands, _) = SessionHandle::fed();
+        (handle, commands)
+    }
+
+    /// A handle like [`SessionHandle::without_thread`] that a test feeds with events
+    /// through the sender. Drop the sender before the handle: the drop of the handle
+    /// reads events until the channel is closed.
+    #[cfg(test)]
+    pub(crate) fn fed() -> (SessionHandle, Receiver<Command>, SyncSender<Event>) {
         let (commands, command_receiver) = mpsc::channel();
-        let (_, events) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
+        let (sender, events) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
         let handle = SessionHandle {
             commands,
             events,
             thread: None,
         };
-        (handle, command_receiver)
+        (handle, command_receiver, sender)
     }
 
     /// Starts the I/O thread. The thread opens the port at `path`, so the caller does

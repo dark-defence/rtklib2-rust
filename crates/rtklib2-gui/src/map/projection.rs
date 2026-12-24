@@ -51,6 +51,11 @@ const SEARCH_DONE_POINTS: f64 = 0.01;
 /// The polar radius of WGS84 (m).
 const POLAR_RADIUS_M: f64 = RE_WGS84 * (1.0 - FE_WGS84);
 
+/// The line from the eye counts as cut only when it meets the ground before this part of
+/// its length, so that a point on the ground does not hide itself. At 100,000 km this is
+/// 100 m.
+const HIDDEN_BEFORE: f64 = 1.0 - 1e-6;
+
 /// The dot product.
 fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -274,7 +279,6 @@ impl Projection {
 
     /// The metres that one point of the view stands for at the ECEF point `p`, which
     /// lies in front of the eye. At the target this is [`Self::metres_per_point`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view shows map tiles"))]
     pub(crate) fn metres_per_point_at(&self, p: [f64; 3]) -> f64 {
         let [_, _, up] = self.local(p);
         (self.height_m - up) / self.f
@@ -286,7 +290,7 @@ impl Projection {
     }
 
     /// The eye in ECEF (m).
-    #[cfg(test)]
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws these places"))]
     pub(crate) fn eye(&self) -> [f64; 3] {
         self.eye
     }
@@ -356,6 +360,24 @@ impl Projection {
                 [q[0] * RE_WGS84, q[1] * RE_WGS84, q[2] * POLAR_RADIUS_M]
             })
             .collect()
+    }
+
+    /// Whether the Earth hides the ECEF point `p`, which may have any height: the
+    /// ellipsoid cuts the line from the eye to `p` before [`HIDDEN_BEFORE`] of it, so a
+    /// point on the ground does not hide itself.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws these places"))]
+    pub(crate) fn hides(&self, p: [f64; 3]) -> bool {
+        let ray = std::array::from_fn(|i| p[i] - self.eye[i]);
+        first_ground(&self.eye, &ray).is_some_and(|t| t < HIDDEN_BEFORE)
+    }
+
+    /// Whether the disc of the Earth fits into the shorter side of the view.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws these places"))]
+    pub(crate) fn sees_whole_earth(&self) -> bool {
+        let distance = dot(&self.eye, &self.eye).sqrt();
+        // The eye sees a sphere of this radius at this angle from its middle.
+        let radius = self.f * (RE_WGS84 / distance).asin().tan();
+        2.0 * radius <= f64::from(self.rect.width().min(self.rect.height()))
     }
 
     /// Whether a ball of `radius_m` around `middle` may show in the view: `false` when
@@ -529,10 +551,7 @@ pub(crate) mod tests {
         const ORBIT_M: f64 = 26_559_710.0;
         let projection = Projection::new(camera(0.0, 0.0, 92_000_000.0), view_rect());
         let eye = projection.eye();
-        let hidden = |p: [f64; 3]| {
-            let ray = std::array::from_fn(|i| p[i] - eye[i]);
-            first_ground(&eye, &ray).is_some_and(|t| t < 1.0)
-        };
+        let hidden = |p: [f64; 3]| projection.hides(p);
         assert!(!hidden([ORBIT_M, 0.0, 0.0]), "before the Earth");
         assert!(hidden([-ORBIT_M, 0.0, 0.0]), "behind, on the axis");
         assert!(
@@ -551,6 +570,24 @@ pub(crate) mod tests {
             projection.plane([-ORBIT_M, 0.0, 0.0]).is_some(),
             "behind the Earth"
         );
+    }
+
+    // A receiver on the ground, also below the ellipsoid or high above it and then put
+    // on it. The whole Earth is seen from above the receiver; the other eye looks 58
+    // degrees east of it, far inside its horizon.
+    #[test]
+    fn a_receiver_on_the_ground_does_not_hide_itself() {
+        for (lat, lon) in [(0.0, 0.0), (50.0, 10.0), (-65.0, -60.0), (90.0, 0.0)] {
+            let whole = Camera::whole_earth(f64::to_radians(lat), f64::to_radians(lon), SIZE);
+            for height in [-100.0, 0.0, 4_000.0] {
+                let ground = on_ground(ecef(lat, lon, height));
+                let place = geodetic_to_ecef(&ground).into_array();
+                for seen_from in [whole, camera(lat / 2.0, lon + 58.0, 98_000_000.0)] {
+                    let projection = Projection::new(seen_from, view_rect());
+                    assert!(!projection.hides(place), "{lat} {lon} {height}");
+                }
+            }
+        }
     }
 
     // The same test written out: the normal of the ellipsoid at P against eye - P.
@@ -572,6 +609,20 @@ pub(crate) mod tests {
             seen[usize::from(visible)] += 1;
         }
         assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+    }
+
+    // The camera of the whole Earth gives the disc nine tenths of the shorter side; at
+    // 5,000 km of width the disc is far larger than the view.
+    #[test]
+    fn the_whole_earth_fits_and_a_near_view_does_not() {
+        for size in [[1002.0, 619.0], [547.0, 380.0], [400.0, 700.0]] {
+            let size = Vec2::from(size);
+            let rect = Rect::from_min_size(Pos2::ZERO, size);
+            let whole = Camera::whole_earth(0.6, 0.2, size);
+            assert!(Projection::new(whole, rect).sees_whole_earth(), "{size:?}");
+            let near = camera(35.0, 10.0, 5_000_000.0);
+            assert!(!Projection::new(near, rect).sees_whole_earth(), "{size:?}");
+        }
     }
 
     /// The distance from the middle of the view to the edge of the globe along `step`.

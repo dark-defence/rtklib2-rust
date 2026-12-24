@@ -199,3 +199,85 @@ fn a_range_keeps_one_point_on_each_side_of_it() {
     assert!(columns(&[5.0], &[2.0], [6.0, 9.0], 100, &[]).is_empty());
     assert!(columns(&[], &[], [0.0, 9.0], 100, &[]).is_empty());
 }
+
+// A gap before every second point: without a rule, each pair of points is a line of its
+// own and nothing is thinned. 1,000 columns and one on each side keep 4 points each.
+#[test]
+fn gaps_inside_one_column_do_not_stop_the_thinning() {
+    let times: Vec<f64> = (0..864_000).map(f64::from).collect();
+    let values: Vec<f64> = (0..864_000).map(|i| f64::from(i % 7)).collect();
+    let gaps: Vec<usize> = (1..432_000).map(|i| 2 * i).collect();
+    for range in [[0.0, 864_000.0], [1_000.0, 800_000.0]] {
+        let got = columns(&times, &values, range, 1_000, &gaps);
+        let kept: usize = got.iter().map(Vec::len).sum();
+        assert!(kept <= 4_008, "{kept}");
+        assert!(kept > 2_000, "{kept}");
+    }
+}
+
+// Columns of 10 s. A gap whose two neighbours lie in one column is not seen; one between
+// two columns ends the line. A missing value is a gap of the same kind.
+#[test]
+fn a_gap_between_two_columns_ends_the_line() {
+    let times = [1.0, 2.0, 8.0, 12.0, 14.0, 18.0, 25.0];
+    let mut values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+    let x = |values: &[f64], gaps: &[usize]| -> Vec<Vec<f64>> {
+        columns(&times, values, [0.0, 30.0], 3, gaps)
+            .iter()
+            .map(|piece| piece.iter().map(|p| p.x).collect())
+            .collect()
+    };
+    // Of the values that rise, a column keeps the first and the last one.
+    assert_eq!(
+        x(&values, &[2, 6]),
+        [vec![1.0, 8.0, 12.0, 18.0], vec![25.0]]
+    );
+    assert_eq!(x(&values, &[3]), [vec![1.0, 8.0], vec![12.0, 18.0, 25.0]]);
+    values[4] = f64::NAN;
+    assert_eq!(x(&values, &[]), [vec![1.0, 8.0, 12.0, 18.0, 25.0]]);
+    values[3] = f64::NAN;
+    assert_eq!(x(&values, &[]), [vec![1.0, 8.0], vec![18.0, 25.0]]);
+}
+
+/// Times of 10 points a second.
+fn tenths(count: usize) -> Vec<f64> {
+    (0..count).map(|i| i as f64 / 10.0).collect()
+}
+
+#[test]
+fn one_single_epoch_among_fixed_ones_stays_in_the_strip() {
+    let times = tenths(864_000);
+    let mut kinds = vec![SolutionKind::Fix; times.len()];
+    kinds[432_123] = SolutionKind::Single;
+    let columns = strip(&times, &kinds, [0.0, times[times.len() - 1]], 1_000, &[]);
+    let of = |kind| columns.iter().filter(|&&c| c == Some(kind)).count();
+    assert_eq!(of(SolutionKind::Single), 1);
+    assert_eq!(of(SolutionKind::Fix), 999);
+}
+
+#[test]
+fn a_gap_of_one_hour_leaves_columns_empty() {
+    // One point a second for an hour, an hour with nothing, one more hour.
+    let times: Vec<f64> = (0..3_600).chain(7_200..10_800).map(f64::from).collect();
+    let kinds = vec![SolutionKind::Fix; times.len()];
+    let columns = strip(&times, &kinds, [0.0, 10_800.0], 300, &[3_600]);
+    let empty: Vec<usize> = (0..300).filter(|&i| columns[i].is_none()).collect();
+    assert_eq!(empty, (100..200).collect::<Vec<usize>>());
+    // Sparse points without a gap leave no empty column between them.
+    let columns = strip(&[0.0, 50.0, 100.0], &kinds[..3], [0.0, 100.0], 10, &[]);
+    assert!(columns.iter().all(Option::is_some), "{columns:?}");
+}
+
+#[test]
+fn the_points_of_a_kind_are_at_most_four_for_each_column() {
+    let times = tenths(10_000);
+    let values: Vec<f64> = (0..times.len()).map(|i| (i % 13) as f64).collect();
+    let kinds: Vec<SolutionKind> = (0..times.len()).map(|i| SolutionKind::ALL[i % 5]).collect();
+    let points = kind_points(&times, &values, &kinds, [0.0, 999.9], 10);
+    for points in &points {
+        assert!(points.len() > 10 && points.len() <= 40, "{}", points.len());
+        assert!(points.windows(2).all(|p| p[0].x < p[1].x));
+    }
+    let none = kind_points(&times, &[f64::NAN; 10_000], &kinds, [0.0, 999.9], 10);
+    assert!(none.iter().all(Vec::is_empty));
+}
