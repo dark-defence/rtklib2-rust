@@ -149,7 +149,8 @@ The ground plot at the right shows east and north of the times on screen, with a
 the reference. Its grid step stands above it. At the start it shows 99.5 % of the distances
 of the whole files; a double click shows all, and the number of points outside stands below
 it. With colours by solution type, the marks of a file lie on each other in the order other,
-single, corrected, float, fix, the fixed ones on top; a file further down the list lies over those above it.
+single, corrected, float, fix, the fixed ones on top; a file higher in the list lies over those
+below it.
 
 The table counts each whole file, not only the times on screen:
 
@@ -179,8 +180,9 @@ rows grey.
 - **Processed** is the position that rtklib2 computes from the measurements of the
   receiver.
 
-Each of these two rows has the mark and the colour of its track, its name and a distance:
-95% of the points are at most this far from the mean place of the track, in the horizontal
+Each of these two rows has the mark and the colour of its track, its name and, at the
+right, a distance or words that stand in its place (see below). The distance says that 95%
+of the points are at most this far from the mean place of the track, in the horizontal
 plane. It says how much the points spread. It is not an error against a known place. Point
 at one of these rows to read the number of points, the times and the solution types. For a
 file with a place on the map, the distance shows when you point at its row.
