@@ -7,7 +7,7 @@ use super::obs::{RinexObs, sort_epochs};
 use crate::DTTOL;
 use crate::convert::screen::screent;
 use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, TimeMark};
-use rtklib2_core::sat::Satellite;
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use std::cmp::Ordering;
@@ -118,6 +118,11 @@ pub(super) fn keep_engine_signals(epoch: &mut ObsEpoch) {
 ///   time of the first of these files. Two epochs of one file are never joined.
 /// - A satellite that two files give in one epoch: the first file wins (known difference
 ///   K19 of [`read_obs`](super::read_obs)).
+/// - The code selection goes system by system. The first file that gives a satellite of a
+///   system owns it. Satellites of that system from another file are taken only when the
+///   selection of that file for this system is the same. An epoch with a selection (a
+///   version later than 2.11) and one without cannot be mixed: the satellites of the later
+///   file are left out.
 /// - [`RinexObs::station`] is the one of the last file, whole. [`RinexObs::version`] is
 ///   the one of the first file (0.0 for no file). The counts are added up.
 /// - [`RinexObs::marks`] follow their epochs, in the order of the files. A mark with no
@@ -221,20 +226,64 @@ fn merge_epochs(sorted: impl Iterator<Item = (ObsEpoch, usize)>) -> (Vec<ObsEpoc
     (epochs, places)
 }
 
-/// Adds the satellites of the epoch of a later file that the epoch does not have.
+/// Adds the satellites of the epoch of a later file, by the rules of [`join_obs`].
 fn add_file_epoch(epoch: &mut ObsEpoch, other: ObsEpoch) {
+    let owned: BTreeSet<System> = epoch
+        .satellites
+        .iter()
+        .map(|sat| sat.satellite.system())
+        .collect();
     let before = epoch.satellites.len();
     for sat in other.satellites {
-        if !epoch
-            .satellites
-            .iter()
-            .any(|s| s.satellite == sat.satellite)
-        {
+        let system = sat.satellite.system();
+        let taken = if owned.contains(&system) {
+            same_choice(epoch.code_selection, other.code_selection, system)
+                && !epoch
+                    .satellites
+                    .iter()
+                    .any(|s| s.satellite == sat.satellite)
+        } else {
+            take_choice(&mut epoch.code_selection, other.code_selection, system)
+        };
+        if taken {
             epoch.satellites.push(sat);
         }
     }
     if epoch.satellites.len() > before {
         epoch.satellites.sort_by_key(|sat| sat.satellite);
         epoch.satellites.shrink_to_fit();
+    }
+}
+
+/// The selected code of each frequency index of a system.
+fn codes_of(selection: CodeSelection, system: System) -> impl Iterator<Item = Option<Code>> {
+    (0..CodeSelection::FREQUENCY_INDEXES).map(move |index| selection.code(system, index))
+}
+
+/// Whether two epochs choose the codes of a system in the same way.
+fn same_choice(a: Option<CodeSelection>, b: Option<CodeSelection>, system: System) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => codes_of(a, system).eq(codes_of(b, system)),
+        _ => false,
+    }
+}
+
+/// Takes the choice of a system that the epoch has no satellite of. Says whether that can
+/// be done: an epoch with a selection and one without cannot be mixed.
+fn take_choice(
+    mine: &mut Option<CodeSelection>,
+    theirs: Option<CodeSelection>,
+    system: System,
+) -> bool {
+    match (mine, theirs) {
+        (None, None) => true,
+        (Some(mine), Some(theirs)) => {
+            // A list of the chosen codes alone gives the same choice.
+            let codes: Vec<Code> = codes_of(theirs, system).flatten().collect();
+            mine.select(system, &codes);
+            true
+        }
+        _ => false,
     }
 }
