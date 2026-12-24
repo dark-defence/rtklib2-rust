@@ -647,8 +647,8 @@ fn a_key_that_a_field_or_a_window_takes_does_not_play() {
     assert!(!app.cursor.playing());
 }
 
-// With one moment there is no bar, so a kept moment would have no way back: it goes, and
-// the keys do nothing.
+// With one moment there is no bar, so a kept moment would have no way back: it goes,
+// and the keys do nothing.
 #[test]
 fn a_kept_moment_goes_when_one_moment_is_left() {
     let mut app = map_app();

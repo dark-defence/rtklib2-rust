@@ -263,15 +263,16 @@ fn a_time_that_no_layer_has_moves_to_the_nearest_epoch() {
     assert_eq!(at(&cursor), None);
 }
 
-// Play on made-up epochs. The frames are handed in as times of the clock, so no test
-// waits.
+// Play on made-up epochs. The frames are handed in as
+// times of the clock, so no test waits.
 
 /// Seconds after [`midnight`].
 fn after(at: Option<Time>) -> Option<f64> {
     at.map(|at| at - midnight())
 }
 
-/// Layers, their scale, a cursor that plays, and the time of the last frame.
+/// Layers, their scale, a cursor that plays, and the
+/// time of the last frame.
 struct Playing<'a> {
     layers: Vec<&'a dyn Epochs>,
     scale: TimeScale,
@@ -380,7 +381,8 @@ fn play_stops_at_the_end() {
     }
 }
 
-// Two layers 1,000 s apart: the scale draws the empty time short.
+// Two layers 1,000 s apart: the scale draws the empty
+// time short.
 #[test]
 fn play_jumps_over_empty_time_that_the_scale_draws_short() {
     let one: Vec<f64> = (0..=10).map(f64::from).collect();
@@ -395,7 +397,8 @@ fn play_jumps_over_empty_time_that_the_scale_draws_short() {
     assert_eq!(play.at(), Some(1_000.0));
 }
 
-// A short empty time is drawn as long as it is: play goes through it.
+// A short empty time is drawn as long as it is: play
+// goes through it.
 #[test]
 fn play_goes_through_empty_time_that_is_drawn_whole() {
     let one: Vec<f64> = (0..=1_000).map(f64::from).collect();
@@ -411,8 +414,9 @@ fn play_goes_through_empty_time_that_is_drawn_whole() {
     assert_eq!(play.at(), Some(1_005.0), "nearest epoch at 1003 s");
 }
 
-// The next frame is asked for when the nearest epoch changes: in the middle between two,
-// within 16 ms and half a second.
+// The next frame is asked for when the nearest epoch
+// changes: in the middle between two, within 16 ms and
+// half a second.
 #[test]
 fn play_asks_for_its_next_frame_when_the_next_epoch_is_due() {
     let times = [0.0, 1.0, 2.0, 62.0, 122.0];
@@ -441,7 +445,8 @@ fn a_double_click_gives_back_the_moment_of_before() {
     assert_eq!(after(cursor.at()), Some(1.0));
     assert!(!cursor.take_back(), "once");
     cursor.click(at(5.0));
-    // A later click beside all marks ends what can be taken back.
+    // A later click beside all marks ends what can be
+    // taken back.
     cursor.click(None);
     assert!(!cursor.take_back());
     assert_eq!(after(cursor.at()), Some(5.0));
