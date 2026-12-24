@@ -730,10 +730,10 @@ pub(crate) mod tests {
     }
 
     /// A small made-up sequence of numbers from 0 to 1.
-    struct Random(u64);
+    pub(crate) struct Random(pub(crate) u64);
 
     impl Random {
-        fn next(&mut self) -> f32 {
+        pub(crate) fn next(&mut self) -> f32 {
             // The constants of the generator of Knuth (MMIX).
             self.0 = self
                 .0

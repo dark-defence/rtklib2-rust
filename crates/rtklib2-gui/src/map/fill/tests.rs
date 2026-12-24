@@ -3,6 +3,7 @@ use eframe::egui::{Pos2, Rect, Vec2};
 use super::*;
 use crate::map::path::{PIECE_M, on_ellipsoid};
 use crate::map::projection::Camera;
+use crate::map::projection::tests::Random;
 
 /// The area inside a ring, with holes.
 fn area(outer: &[[f64; 2]], holes: &[&[[f64; 2]]]) -> Area {
@@ -192,13 +193,13 @@ fn a_flat_ring_and_a_ring_twice_cover_nothing() {
     assert!(sweep(&[]).is_empty());
 }
 
-// 3,000 sides that run nearly across each other have millions of crossings: the sweep
+// 2,000 sides that run nearly across each other have millions of crossings: the sweep
 // ends at its limit of work with nothing.
 #[test]
 fn a_border_with_too_many_crossings_is_not_filled() {
-    let ring: Vec<_> = (0..3_001)
+    let ring: Vec<_> = (0..2_001)
         .map(|i| {
-            let angle = std::f64::consts::PI * 2.0 * f64::from(i * 1_500 % 3_001) / 3_001.0;
+            let angle = std::f64::consts::PI * 2.0 * f64::from(i * 1_000 % 2_001) / 2_001.0;
             [500.0 * angle.cos(), 300.0 * angle.sin()]
         })
         .collect();
@@ -370,4 +371,147 @@ fn an_area_that_crosses_itself_has_empty_parts() {
         &[[3.0, 10.0], [17.0, 10.0], [9.0, 10.0]],
         &[[10.0, 3.0], [10.0, 17.0], [10.0, 9.0]],
     );
+}
+
+/// The border lies nearer than this to a place that is not checked (points).
+const NEAR_BORDER_PT: f64 = 2.0;
+
+/// Whether the ground under the point of the plane lies in the area; `false` beside the
+/// globe.
+fn on_area(area: &Area, projection: &Projection, at: [f64; 2]) -> bool {
+    projection
+        .ground_at(screen(projection, at))
+        .is_some_and(|g| area.contains([g.longitude_rad(), g.latitude_rad()].map(f64::to_degrees)))
+}
+
+/// Whether a border of the area, or the edge of the globe, lies near the point: the
+/// answer of [`on_area`] changes on a circle of [`NEAR_BORDER_PT`] around it.
+fn near_border(area: &Area, projection: &Projection, [x, y]: [f64; 2]) -> bool {
+    let here = on_area(area, projection, [x, y]);
+    (0..16).any(|i| {
+        let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 16.0).sin_cos();
+        let at = [x + NEAR_BORDER_PT * cos, y + NEAR_BORDER_PT * sin];
+        on_area(area, projection, at) != here
+    })
+}
+
+/// A made-up point of the plane inside the view.
+fn made_up_point(random: &mut Random) -> [f64; 2] {
+    let mut share = || f64::from(random.next()) - 0.5;
+    [share() * f64::from(SIZE.x), share() * f64::from(SIZE.y)]
+}
+
+/// Checks the fill at `count` made-up places against [`Area::contains`] of the ground
+/// there, which shares with the fill the choice of the edge ring and the way round a
+/// longitude. So the places named by hand above are needed too. No place may lie in two
+/// trapezoids. Returns how many places were inside and far from every border.
+fn check_places(area: &Area, projection: &Projection, random: &mut Random, count: usize) -> usize {
+    let slabs = fill(projection, area, 1.5);
+    assert!(slabs.iter().all(|s| {
+        let numbers = [s.y, s.left, s.right];
+        numbers.iter().flatten().all(|v| v.is_finite())
+    }));
+    let mut inside = 0;
+    for _ in 0..count {
+        let at = made_up_point(random);
+        let covered = covering(&slabs, at);
+        assert!(covered <= 1, "{at:?}");
+        if !near_border(area, projection, at) {
+            let expected = on_area(area, projection, at);
+            assert_eq!(covered == 1, expected, "{at:?}");
+            inside += usize::from(expected);
+        }
+    }
+    inside
+}
+
+// G12: seen from near the north pole the whole world is all of the globe; only the sky
+// in the corners is empty. The seam of the border runs right behind the Earth.
+#[test]
+fn the_whole_world_fills_the_globe_and_not_the_sky() {
+    let whole = area(&rectangle(-180.0, -90.0, 180.0, 90.0), &[]);
+    let projection = view([0.0, 89.0], 20_000.0);
+    assert_drawn(&whole, &projection, &[[139.9, 49.9]], &[]);
+    let mut random = Random(1);
+    let inside = check_places(&whole, &projection, &mut random, 5_000);
+    assert!(inside > 1_500, "{inside}");
+    let slabs = fill(&projection, &whole, 1.5);
+    let corner = [-490.0, 300.0];
+    assert!(!on_area(&whole, &projection, corner));
+    assert_eq!(covering(&slabs, corner), 0);
+}
+
+// Made-up places of the areas above and of a strip 0.01 degrees high, in 15 views.
+#[test]
+fn the_fill_agrees_with_the_areas_in_many_views() {
+    let strip = rectangle(0.0, 45.0, 30.0, 45.01);
+    let crossed = [[0.0, 0.0], [20.0, 20.0], [20.0, 0.0], [0.0, 20.0]];
+    let areas = [
+        holed(),
+        area(&rectangle(170.0, -10.0, -170.0, 10.0), &[]),
+        world(-180.0),
+        cap(),
+        area(&rectangle(-90.0, -90.0, 90.0, 90.0), &[]),
+        area(&crossed, &[]),
+        area(&rectangle(-180.0, -90.0, 180.0, 90.0), &[]),
+        area(&strip, &[]),
+    ];
+    let views = [
+        ([8.0, 47.0], 20_000.0),
+        ([10.0, 20.0], 22_000.0),
+        ([8.0, 47.0], 6_000.0),
+        ([179.0, 0.0], 22_000.0),
+        ([175.0, -41.0], 5_000.0),
+        ([0.0, 89.0], 20_000.0),
+        ([30.0, -85.0], 20_000.0),
+        ([8.0, 47.0], 200.0),
+        ([15.0, 45.0], 1_000.0),
+        ([-4.0, -37.0], 22_000.0),
+        ([10.0, 10.0], 3_000.0),
+        ([0.0, 90.0], 20_000.0),
+        ([0.0, -90.0], 20_000.0),
+        ([0.0, 0.0], 22_000.0),
+        ([180.0, 0.0], 22_000.0),
+    ];
+    let mut random = Random(2);
+    let mut inside = 0;
+    for area in &areas {
+        for (at, width) in views {
+            inside += check_places(area, &view(at, width), &mut random, 200);
+        }
+    }
+    assert!(inside > 3_000, "{inside}");
+}
+
+// Rings of 3 to 12 made-up places, with long sides that cross each other and go around
+// the poles, each in one made-up view.
+#[test]
+fn made_up_rings_are_filled_as_they_count() {
+    let mut random = Random(3);
+    let mut inside = 0;
+    for _ in 0..300 {
+        let corners = 3 + (random.next() * 10.0) as usize;
+        let ring: Vec<_> = (0..corners)
+            .map(|_| {
+                let mut share = || f64::from(random.next()) - 0.5;
+                [share() * 360.0, share() * 180.0]
+            })
+            .collect();
+        // Longer pieces than usual: the made-up sides are very long.
+        let area = Area::new(&ring, &[], 100_000.0);
+        let at = [
+            f64::from(random.next()) * 360.0 - 180.0,
+            f64::from(random.next()) * 180.0 - 90.0,
+        ];
+        let width = 1_000.0 * 22f64.powf(f64::from(random.next()));
+        let projection = view(at, width);
+        inside += check_places(&area, &projection, &mut random, 40);
+        let points: usize = screen_rings(&projection, &area, 1.5)
+            .iter()
+            .map(Vec::len)
+            .sum();
+        let slabs = fill(&projection, &area, 1.5).len();
+        assert!(slabs <= 8 * points, "{slabs} {points}");
+    }
+    assert!(inside > 1_000, "{inside}");
 }
