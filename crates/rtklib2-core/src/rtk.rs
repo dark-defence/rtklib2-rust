@@ -19,9 +19,9 @@
 //! satellite out in turn and can be repeated without new satellites. BeiDou satellites are
 //! searched only when [`AmbiguityOptions::beidou`] is on, as in RTKLIB-EX it is off by
 //! default. With [`AmbiguityMode::Instantaneous`] the phase biases start new in each epoch,
-//! and with [`RtkMode::StaticStart`] the rover is static until enough epochs are fixed. Not
-//! there: holding the integers for later epochs. A fixed solution is not proof that the
-//! integers are right.
+//! and with [`RtkMode::StaticStart`] the rover is static until enough epochs are fixed.
+//! With [`AmbiguityMode::FixAndHold`] the integers of the fixed epochs are held for the later
+//! epochs. A fixed solution is not proof that the integers are right.
 //!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
 //! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
@@ -156,7 +156,8 @@
 //! inside [`crate::lambda`], two `k x p` matrices of the fixed solution (also held while the
 //! rows of the fixed pass are made, and while a second search of the epoch runs), and those
 //! rows. It keeps the `k` fixed states and the pairs of each search of the last call. This
-//! too is counted from the code, not measured.
+//! too is counted from the code, not measured. A hold adds one measurement update with at
+//! most `p` rows.
 //!
 //! # Known differences from C
 //!
@@ -1386,6 +1387,18 @@ pub enum RtkEvent {
     AmbiguitySearchFailed {
         /// The error.
         error: Error,
+    },
+    /// The hold of [`AmbiguityMode::FixAndHold`] updated the filter with the integers of
+    /// this epoch.
+    AmbiguitiesHeld {
+        /// Number of pairs.
+        count: usize,
+    },
+    /// The hold had fewer pairs than [`AmbiguityOptions::min_hold_pairs`] and did not change
+    /// the filter (message "not enough sats to hold ambiguity").
+    TooFewToHold {
+        /// Number of pairs.
+        count: usize,
     },
     /// The static phase of [`RtkMode::StaticStart`] is over: the rover is kinematic from the
     /// next epoch on (message "Fix and hold complete: switch to kinematic mode").

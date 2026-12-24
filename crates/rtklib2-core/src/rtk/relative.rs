@@ -14,15 +14,16 @@
 //! differences, and its post-fit test is in [`post_fit_test`].
 //!
 //! The integer search (module `ambiguity`) runs after a float solution; its fixed values
-//! are those of this epoch only.
+//! are those of this epoch only. With the mode fix-and-hold the integers then go back into
+//! the filter after enough fixed epochs in a row.
 //!
 //! A static start is static until enough epochs in a row are fixed, and static again after
 //! a long time without rover data.
 //!
-//! Not part of this engine: holding the integers, the status output, the moving base and the
-//! single and PPP modes.
+//! Not part of this engine: the status output, the moving base and the single and PPP
+//! modes.
 
-use super::ambiguity::{self, Fixed, Search};
+use super::ambiguity::{self, AmbiguityMode, Fixed, Search};
 use super::filter;
 use super::interpolation::{BaseInterpolation, interpolate_base};
 use super::residuals::{
@@ -802,18 +803,27 @@ fn relative_position(
         done.map(|()| fixed)
     });
     ambiguity_state.count_epoch(fixed_pass.is_some());
-    // a static start ends with enough fixed epochs in a row
     let fixed_epochs = ambiguity_state.fixed_epochs;
-    if *mode == RtkMode::StaticStart
-        && fixed_pass.is_some()
-        && fixed_epochs >= options.ambiguity.min_fixed_epochs
-    {
-        *mode = RtkMode::Kinematic;
-        events.push(RtkEvent::StaticStartFinished { fixed_epochs });
-    }
+    let enough = fixed_pass.is_some() && fixed_epochs >= options.ambiguity.min_fixed_epochs;
     if let Some(fixed) = fixed_pass {
+        // the fixed solution first: it reads the covariance of before the hold
         write_fixed(solution, states, ambiguity_state, &fixed, options.dynamics);
         stat = Some(SolutionStatus::Fix);
+        if enough && options.ambiguity.mode == AmbiguityMode::FixAndHold {
+            ambiguity::hold(
+                options,
+                states,
+                tracks,
+                &fixed.biases,
+                ambiguity_state,
+                events,
+            );
+        }
+    }
+    // a static start ends with enough fixed epochs in a row
+    if enough && *mode == RtkMode::StaticStart {
+        *mode = RtkMode::Kinematic;
+        events.push(RtkEvent::StaticStartFinished { fixed_epochs });
     }
     // save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
     save_phases(tracks, obs, options);

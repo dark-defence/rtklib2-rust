@@ -9,7 +9,10 @@
 //! differences ([`crate::lambda`]) and accepts them when the second best candidate is much
 //! worse than the best one. The fixed values then replace the position, velocity and
 //! atmosphere states of this epoch only: the next epoch starts from the float states.
+//! With [`AmbiguityMode::FixAndHold`] the integers can also go back into the filter, as
+//! measurements of the double differences (hold), and so reach the later epochs.
 
+use super::filter::{self, Measurement};
 use super::residuals::system_group;
 use super::slip::{LLI_HALFC, state_frequencies};
 use super::state::{MAX_FREQUENCIES, SatTrack, StateKey, States, Tracks};
@@ -78,6 +81,8 @@ const NOT_USED: u8 = 0;
 const LEFT_OUT: u8 = 1;
 /// Flag: the last search used it.
 pub(super) const USED: u8 = 2;
+/// Flag: the last search used it, and a hold then took it.
+const HELD: u8 = 3;
 
 /// What the last search did with a satellite and frequency.
 #[non_exhaustive]
@@ -90,6 +95,10 @@ pub enum AmbiguityUse {
     LeftOut,
     /// It is the reference or the other satellite of a pair.
     Used,
+    /// As [`AmbiguityUse::Used`], and the hold of [`AmbiguityMode::FixAndHold`] then took
+    /// it: it is at or above [`AmbiguityOptions::hold_elevation_mask`]. Also when the hold
+    /// had too few pairs and changed nothing.
+    Held,
 }
 
 impl AmbiguityUse {
@@ -98,7 +107,8 @@ impl AmbiguityUse {
         match flag {
             NOT_USED => AmbiguityUse::NotUsed,
             LEFT_OUT => AmbiguityUse::LeftOut,
-            _ => AmbiguityUse::Used,
+            USED => AmbiguityUse::Used,
+            _ => AmbiguityUse::Held,
         }
     }
 }
@@ -181,6 +191,22 @@ pub enum AmbiguityMode {
     /// (known difference KD-RK17 of the module documentation of `rtklib2_core::rtk`), but
     /// the phase biases still start new in each epoch.
     Instantaneous,
+    /// As [`AmbiguityMode::Continuous`], and hold: from
+    /// [`AmbiguityOptions::min_fixed_epochs`] fixed epochs in a row on, each fixed epoch
+    /// gives its integers back to the filter as measurements of the double differences,
+    /// with [`AmbiguityOptions::hold_variance`]. The float ambiguities of the later epochs
+    /// are then close to the integers. A wrong integer is held in the same way: a fixed
+    /// solution is not proof that the integers are right.
+    ///
+    /// The hold is a step of the filter after the solution of its epoch: that solution does
+    /// not change, [`Rtk::states`](super::Rtk::states) gives the states after the hold. When
+    /// the step fails, the epoch stays `Fix` with the event
+    /// [`RtkEvent::FilterError`](super::RtkEvent::FilterError).
+    ///
+    /// With [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) no search and so no
+    /// hold runs (known difference KD-RK17 of the module documentation of
+    /// `rtklib2_core::rtk`).
+    FixAndHold,
 }
 
 /// Whether GLONASS satellites take part in the search (RTKLIB-EX option `pos2-gloarmode`).
@@ -287,6 +313,9 @@ impl Default for AmbiguityOptions {
 pub(super) struct AmbiguityState {
     /// The number of epochs in a row with a fixed solution.
     pub(super) fixed_epochs: u32,
+    /// Whether the engine has held integers since it was made. It is set before the filter
+    /// step of the hold and stays set, also when that step fails.
+    pub(super) held: bool,
     /// The position, velocity, acceleration and atmosphere states of the last search that
     /// passed the ratio test (the float values when its covariance could not be inverted).
     pub(super) fixed: Vec<(StateKey, f64)>,
@@ -439,6 +468,69 @@ pub(super) fn resolve(search: &mut Search) -> Resolution {
 fn last_threshold(search: &Search) -> f32 {
     let option = search.options.ambiguity.ratio_threshold as f32;
     search.state.threshold.unwrap_or(option)
+}
+
+/// The hold of a fixed epoch: the integers go back into the filter. Each satellite and
+/// frequency that the search used, at or above the elevation mask of the hold, gets the
+/// flag held. In each group of systems and each frequency the first of them by number is the
+/// reference, and each other one gives one measurement: the fixed double difference of
+/// `biases` minus the float one, with [`AmbiguityOptions::hold_variance`]. With fewer
+/// measurements than [`AmbiguityOptions::min_hold_pairs`] only the flags change.
+pub(super) fn hold(
+    options: &RtkOptions,
+    states: &mut States,
+    tracks: &mut Tracks,
+    biases: &[(StateKey, f64)],
+    state: &mut AmbiguityState,
+    events: &mut Vec<RtkEvent>,
+) {
+    let ambiguity = &options.ambiguity;
+    // the fixed value of a bias: the float one when no pair gave it another
+    let fixed = |key: StateKey| {
+        biases
+            .iter()
+            .find(|(held, _)| *held == key)
+            .map_or_else(|| states.value(key), |&(_, value)| value)
+    };
+    let mut rows = Vec::new();
+    for group in 0..SYSTEM_GROUPS {
+        for f in 0..state_frequencies(options) {
+            let mut reference = None;
+            for (&satellite, track) in tracks.iter_mut() {
+                let elevation = track.azel.map_or(0.0, |azel| azel[1]);
+                if system_group(satellite.system()) != group
+                    || track.fix[f] != USED
+                    || elevation < ambiguity.hold_elevation_mask
+                {
+                    continue;
+                }
+                track.fix[f] = HELD;
+                let key = StateKey::Bias(f, satellite);
+                let Some(first) = reference else {
+                    reference = Some(key);
+                    continue;
+                };
+                rows.push(Measurement {
+                    v: (fixed(first) - fixed(key)) - (states.value(first) - states.value(key)),
+                    h: alloc::vec![(first, 1.0), (key, -1.0)],
+                });
+            }
+        }
+    }
+    let count = rows.len();
+    if (count as u64) < u64::from(ambiguity.min_hold_pairs) {
+        events.push(RtkEvent::TooFewToHold { count });
+        return;
+    }
+    state.held = true;
+    let mut r = alloc::vec![0.0; count * count];
+    r.iter_mut()
+        .step_by(count + 1)
+        .for_each(|variance| *variance = ambiguity.hold_variance);
+    events.push(match filter::update(states, &rows, &r) {
+        Ok(()) => RtkEvent::AmbiguitiesHeld { count },
+        Err(_) => RtkEvent::FilterError,
+    });
 }
 
 /// The track of a satellite of the search.
