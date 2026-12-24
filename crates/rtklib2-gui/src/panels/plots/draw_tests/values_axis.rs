@@ -104,8 +104,8 @@ fn no_time_label_is_written_over_a_value_label() {
     }
     let times: Vec<_> = all.iter().filter(|(text, _)| text.contains(':')).collect();
     assert!(!times.is_empty(), "{}", last.text);
-    for index in 0..AXES.len() {
-        let area = view.frames[index].expect("a plot");
+    for (index, area) in view.frames.iter().take(AXES.len()).enumerate() {
+        let area = area.expect("a plot");
         for (value, rect) in labels(&last, area) {
             for (time, other) in &times {
                 assert!(!rect.intersects(*other), "plot {index}: {value} {time}");
