@@ -182,12 +182,23 @@ impl TrackPoint {
     }
 }
 
-/// The points of one block, and the box of their ground points.
-#[derive(Clone, Debug)]
+/// The points of one block, the box of their ground points and the times that they span.
+#[derive(Debug)]
 pub(crate) struct Block {
     points: Vec<TrackPoint>,
     low: [f64; 3],
     high: [f64; 3],
+    /// The earliest and the latest time of the points; `None` when none has a time.
+    times: Option<[Time; 2]>,
+}
+
+/// The copy has room for a full block, as the block that it copies.
+impl Clone for Block {
+    fn clone(&self) -> Block {
+        let mut points = Vec::with_capacity(BLOCK_POINTS);
+        points.extend_from_slice(&self.points);
+        Block { points, ..*self }
+    }
 }
 
 impl Block {
@@ -198,6 +209,7 @@ impl Block {
             points,
             low: point.ground,
             high: point.ground,
+            times: point.time.map(|time| [time; 2]),
         }
     }
 
@@ -205,6 +217,12 @@ impl Block {
         for (i, v) in point.ground.into_iter().enumerate() {
             self.low[i] = self.low[i].min(v);
             self.high[i] = self.high[i].max(v);
+        }
+        if let Some(time) = point.time {
+            let [first, last] = self.times.unwrap_or([time; 2]);
+            let earlier = if time - first < 0.0 { time } else { first };
+            let later = if time - last > 0.0 { time } else { last };
+            self.times = Some([earlier, later]);
         }
         self.points.push(point);
     }
@@ -336,7 +354,9 @@ impl Gaps {
 /// Points in blocks, oldest first: of a track that grows, or of a file.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Points {
-    blocks: VecDeque<Block>,
+    /// A copy of the points shares the blocks; a point that is added to a shared block
+    /// copies that block first.
+    blocks: VecDeque<Arc<Block>>,
     len: usize,
     /// Points of each kind, in the order of [`SolutionKind::ALL`].
     kinds: [usize; SolutionKind::ALL.len()],
@@ -346,8 +366,8 @@ impl Points {
     /// Adds a point at the end.
     pub(crate) fn push(&mut self, point: TrackPoint) {
         match self.blocks.back_mut() {
-            Some(block) if block.points.len() < BLOCK_POINTS => block.push(point),
-            _ => self.blocks.push_back(Block::new(point)),
+            Some(block) if block.points.len() < BLOCK_POINTS => Arc::make_mut(block).push(point),
+            _ => self.blocks.push_back(Arc::new(Block::new(point))),
         }
         self.len += 1;
         self.kinds[point.kind as usize] += 1;
@@ -372,12 +392,23 @@ impl Points {
 
     /// The points, oldest first.
     pub(crate) fn points(&self) -> impl DoubleEndedIterator<Item = &TrackPoint> {
-        self.blocks.iter().flat_map(|block| &block.points)
+        self.blocks().flat_map(|block| &block.points)
     }
 
     /// The blocks, oldest first. Every block but the newest is full.
-    pub(crate) fn blocks(&self) -> impl ExactSizeIterator<Item = &Block> {
-        self.blocks.iter()
+    pub(crate) fn blocks(&self) -> impl DoubleEndedIterator<Item = &Block> + ExactSizeIterator {
+        self.blocks.iter().map(|block| &**block)
+    }
+
+    /// The point `index` from the first point that is kept. Every block but the newest
+    /// is full.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no view asks for a point by index")
+    )]
+    pub(crate) fn get(&self, index: usize) -> Option<&TrackPoint> {
+        let block = self.blocks.get(index / BLOCK_POINTS)?;
+        block.points.get(index % BLOCK_POINTS)
     }
 
     /// The number of points of `kind`.
@@ -437,7 +468,8 @@ impl Track {
     /// Adds a point. When the track then holds more than `limit` points, the oldest
     /// whole blocks leave.
     fn push(&mut self, point: TrackPoint, at: Instant, limit: usize) {
-        // A live track gives its points to nobody, so this copies nothing.
+        // With a handle on the points elsewhere this copies the list of blocks and the
+        // newest block at most; else it copies nothing.
         Arc::make_mut(&mut self.points).push(point);
         self.newest_at = Some(at);
         self.revision += 1;
@@ -608,6 +640,49 @@ pub(crate) mod tests {
         assert_eq!(track.count(SolutionKind::Fix), 44);
         let sum: usize = SolutionKind::ALL.iter().map(|&k| track.count(k)).sum();
         assert_eq!(sum, track.len());
+    }
+
+    /// Pushes points whose x is their number, from `from` up to `to`.
+    fn numbered(store: &mut TrackStore, from: u32, to: u32) {
+        for i in from..to {
+            let made = point(f64::from(i), SolutionKind::Single);
+            store.push(TrackOrigin::RAW, made, Instant::now());
+        }
+    }
+
+    #[test]
+    fn an_index_counts_from_the_first_point_that_is_kept() {
+        let mut store = TrackStore::default();
+        numbered(&mut store, 0, 1_000);
+        let x = |store: &TrackStore, i| store.tracks[0].points.get(i).map(|p| p.ecef[0]);
+        assert_eq!(x(&store, 300), Some(300.0));
+        assert_eq!(x(&store, 1_000), None);
+        // The blocks of the first 512 points leave.
+        store.limit_to(600);
+        assert_eq!(x(&store, 0), Some(512.0));
+        assert_eq!(x(&store, 300), Some(812.0));
+        assert_eq!(x(&store, 488), None);
+        // A limit that grows brings no point back.
+        store.limit_to(LIVE_POINTS_MAX);
+        assert_eq!(x(&store, 0), Some(512.0));
+    }
+
+    #[test]
+    fn a_handle_keeps_its_points_and_shares_the_full_blocks() {
+        let mut store = TrackStore::default();
+        numbered(&mut store, 0, 600);
+        let handle = Arc::clone(&store.tracks[0].points);
+        numbered(&mut store, 600, 900);
+        let now = &store.tracks[0].points;
+        assert_eq!((handle.len(), now.len()), (600, 900));
+        let last = handle.points().next_back().map(|p| p.ecef[0]);
+        assert_eq!(last, Some(599.0));
+        for i in 0..2 {
+            assert!(Arc::ptr_eq(&handle.blocks[i], &now.blocks[i]), "{i}");
+        }
+        // The newest block of the handle was copied, with room for a full block.
+        assert!(!Arc::ptr_eq(&handle.blocks[2], &now.blocks[2]));
+        assert_eq!(now.blocks[2].points.capacity(), BLOCK_POINTS);
     }
 
     #[test]
