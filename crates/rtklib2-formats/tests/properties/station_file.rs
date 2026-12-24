@@ -5,8 +5,8 @@ use proptest::prelude::*;
 use rtklib2_formats::station::find_station;
 use std::cell::Cell;
 
-/// Pieces of station lists and SINEX files, so that the made-up input reaches more than
-/// the first check of a line.
+/// Pieces of station lists and SINEX files, so that the made-up input reaches more
+/// than the first check of a line.
 const PIECES: [&str; 14] = [
     "35.0 139.0 10.0 BASE\n",
     "95 -1e308 1e308 BASE\n",

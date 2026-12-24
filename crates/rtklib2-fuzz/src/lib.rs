@@ -10,7 +10,7 @@
 //! | --- | --- |
 //! | `convbin` | A UBX log, through both passes of the converter to RINEX, in memory. |
 //! | `ntrip` | A request or an answer; after a 0 byte, the caster's mountpoint and login. |
-//! | `pos` | A solution file (`.pos`) and its solutions; also a station position file. |
+//! | `pos` | A solution file (`.pos`) and its solutions; also a station file. |
 //! | `rtcm3_stream` | A byte stream, pushed in chunks into the RTCM 3 reader and decoder. |
 //! | `rtcm3_messages` | Payloads packed into valid RTCM 3 frames (CRC passes). |
 //! | `ubx_stream` | A byte stream, pushed in chunks into the UBX reader and decoders. |
@@ -442,8 +442,8 @@ pub fn ntrip(data: &[u8]) -> usize {
     usize::from(matches!(decision, CasterDecision::Accept { .. })) + rows
 }
 
-/// The names of the stations that are searched in the bytes of the target `pos`; those
-/// of the stored station files, and an empty one.
+/// The names of the stations that are searched in the bytes of the target `pos`;
+/// those of the stored station files, and an empty one.
 const STATION_NAMES: [&str; 3] = ["3040", "STR200AUS", ""];
 
 /// Solution file reader. Gives the number of records; each one is also turned into

@@ -654,8 +654,8 @@ fn the_help_says_that_some_options_are_refused() {
     );
 }
 
-/// The base position from the header, a station file or the mean of the base: the files
-/// of RTKLIB-EX.
+/// The base position from the header, a station file or the mean of the base: the
+/// files of RTKLIB-EX.
 #[test]
 fn runs_with_a_base_position_from_the_data_give_the_files_of_c() {
     let swapped = [MULTI[1], MULTI[0], MULTI[2]];
@@ -678,9 +678,9 @@ fn runs_with_a_base_position_from_the_data_give_the_files_of_c() {
     }
 }
 
-/// Without an option file the base position is the mean of its single point solutions.
-/// The header lines are those of RTKLIB-EX; its solution lines are of another ambiguity
-/// mode.
+/// Without an option file the base position is the mean of its single point
+/// solutions. The header lines are those of RTKLIB-EX; its solution lines are of
+/// another ambiguity mode.
 #[test]
 fn a_plain_run_without_search_takes_the_mean_of_the_base() {
     let folder = TempDir::new("plain");
@@ -698,8 +698,8 @@ fn a_plain_run_without_search_takes_the_mean_of_the_base() {
     assert_eq!(lines_of(&port, true), lines_of(&c, true));
 }
 
-/// A plain run and a base position of `rtcm` are refused; `posfile` without a station
-/// file is refused before the inputs are read.
+/// A plain run and a base position of `rtcm` are refused; `posfile` without a
+/// station file is refused before the inputs are read.
 #[test]
 fn a_base_position_that_the_command_cannot_take_is_refused() {
     let plain = refused("plain-refused", &GPS);

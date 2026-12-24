@@ -18,12 +18,13 @@
 //! # SINEX
 //!
 //! A line that starts with `%=SN` makes the text a SINEX file (it is the first line of
-//! such a file, `%=SNX`; only these four characters are compared, as in RTKLIB-EX). Only the block `+SOLUTION/ESTIMATE` is read: the kinds `STAX`, `STAY` and
-//! `STAZ` of the site whose code is the first 4 characters of the name, without case. The
-//! position is there when all three kinds are seen; a later line of the same kind before
-//! that replaces the value. Lines that start with `*` are comments. Velocity, epoch and
-//! solution number are not read: the position is the estimate at the epoch of the file. A
-//! value can have `D` for the `E` of its exponent, as a Fortran number.
+//! such a file, `%=SNX`; only these four characters are compared, as in RTKLIB-EX). Only
+//! the block `+SOLUTION/ESTIMATE` is read: the kinds `STAX`, `STAY` and `STAZ` of the site
+//! whose code is the first 4 characters of the name, without case. The position is there
+//! when all three kinds are seen; a later line of the same kind before that replaces the
+//! value. Lines that start with `*` are comments. Velocity, epoch and solution number are
+//! not read: the position is the estimate at the epoch of the file. A value can have `D`
+//! for the `E` of its exponent, as a Fortran number.
 //!
 //! # Differences from RTKLIB-EX
 //!

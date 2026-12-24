@@ -38,8 +38,8 @@ fn word<'a>(set: &'a OptionSet, key: &str) -> &'a str {
 ///
 /// # Errors
 ///
-/// A relative run with a position of `llh` or `xyz` that gives none, or with `posfile`
-/// and no station file.
+/// A relative run with a position of `llh` or `xyz` that gives none, or with
+/// `posfile` and no station file.
 pub(super) fn base_position(set: &OptionSet, single: bool) -> Result<BasePosition, &'static str> {
     Ok(match word(set, "ant2-postype") {
         "llh" | "xyz" => match set.base_position() {
