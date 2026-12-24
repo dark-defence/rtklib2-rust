@@ -780,6 +780,9 @@ mod draw_tests;
 mod file_tests;
 
 #[cfg(all(test, debug_assertions))]
+mod kml_tests;
+
+#[cfg(all(test, debug_assertions))]
 mod guide_images;
 
 #[cfg(all(test, debug_assertions))]
