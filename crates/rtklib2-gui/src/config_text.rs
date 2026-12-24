@@ -153,7 +153,10 @@ pub(crate) const ENTRIES: [Entry; 41] = {
             Switch,
             "GPS",
             "Satellites of the United States.",
-            concat!("Leave it on: QZSS and SBAS work only together with GPS. ", restarts!()),
+            concat!(
+                "Leave it on: QZSS and SBAS work only together with GPS. ",
+                restarts!()
+            ),
         ),
         entry(
             keys::SIGNAL_GAL_ENA,
@@ -639,8 +642,9 @@ pub(crate) fn plain(key: &KeyInfo, raw: RawValue) -> String {
     let control = entry_of(key.id).map(|entry| entry.control);
     match control {
         Some(Control::Rate) => listed(&RATE_LIST).unwrap_or_else(|| number_with_unit(key, raw)),
-        Some(Control::Messages) => listed(&OUTPUT_LIST)
-            .unwrap_or_else(|| format!("Every {} positions", raw.bits())),
+        Some(Control::Messages) => {
+            listed(&OUTPUT_LIST).unwrap_or_else(|| format!("Every {} positions", raw.bits()))
+        }
         _ if key.kind == ValueKind::E1 => listed(choices(key.id)).unwrap_or_else(|| {
             u8::try_from(raw.bits()).map_or_else(|_| raw.bits().to_string(), not_listed_text)
         }),

@@ -1,0 +1,603 @@
+//! Draw tests of the view Configuration, without a window or a receiver. All values
+//! are made up.
+
+use eframe::egui;
+use rtklib2_formats::ubx::cfg::{AckOutcome, KeyInfo, Layer, RawValue, ValGet, ValGetResult, keys};
+
+use super::*;
+use crate::config_model::tests::loaded;
+use crate::config_model::{Keep, Preset};
+use crate::session::{Request, RequestOutcome, RequestReport, ResetKind, Tag, TagIssuer};
+
+/// The made-up screen in points.
+const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+/// A screen high enough to show every open group.
+const TALL: egui::Vec2 = egui::vec2(1280.0, 4000.0);
+
+/// The small screen of the program.
+const SMALL: egui::Vec2 = egui::vec2(800.0, 500.0);
+
+/// The ids of a clash of two widgets, as egui writes them in a debug build.
+const ID_CLASH_TEXTS: [&str; 3] = ["Double use of", "First use of", "Second use of"];
+
+/// The texts of one frame with their rectangles, the button and the AccessKit nodes.
+struct Drawn {
+    texts: Vec<(String, egui::Rect, egui::Rect)>,
+    button: Option<ConfigButton>,
+    nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
+    focus: Option<egui::accesskit::NodeId>,
+}
+
+impl Drawn {
+    fn has(&self, part: &str) -> bool {
+        self.texts.iter().any(|(text, ..)| text.contains(part))
+    }
+
+    fn rect_of(&self, wanted: &str) -> Option<egui::Rect> {
+        let found = self.texts.iter().find(|(text, ..)| text == wanted);
+        found.map(|(_, rect, _)| *rect)
+    }
+
+    fn node(&self, name: &str) -> Option<&egui::accesskit::Node> {
+        let found = self
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(name));
+        found.map(|(_, node)| node)
+    }
+
+    fn focused_name(&self) -> Option<&str> {
+        let focus = self.focus?;
+        let found = self.nodes.iter().find(|(id, _)| *id == focus);
+        found.and_then(|(_, node)| node.label())
+    }
+}
+
+fn collect(shape: &egui::epaint::Shape, clip: egui::Rect, out: &mut Drawn) {
+    match shape {
+        egui::epaint::Shape::Text(text) => {
+            let words = text.galley.text().to_owned();
+            if !words.is_empty() {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                out.texts.push((words, rect, clip));
+            }
+        }
+        egui::epaint::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect(shape, clip, out);
+            }
+        }
+        _ => (),
+    }
+}
+
+struct Screen {
+    ctx: egui::Context,
+    size: egui::Vec2,
+    scale: f32,
+    connected: bool,
+}
+
+impl Screen {
+    fn new(size: egui::Vec2) -> Self {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        Screen {
+            ctx,
+            size,
+            scale: 1.0,
+            connected: true,
+        }
+    }
+
+    fn frame(&self, model: &mut ConfigModel, events: Vec<egui::Event>) -> Drawn {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            events,
+            ..egui::RawInput::default()
+        };
+        input
+            .viewports
+            .entry(input.viewport_id)
+            .or_default()
+            .native_pixels_per_point = Some(self.scale);
+        let mut button = None;
+        let mut output = self.ctx.run_ui(input, |ui| {
+            button = show(ui, model, self.connected);
+        });
+        output.textures_delta.clear();
+        let mut drawn = Drawn {
+            texts: Vec::new(),
+            button,
+            nodes: Vec::new(),
+            focus: None,
+        };
+        for clipped in &output.shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut drawn);
+        }
+        if let Some(update) = output.platform_output.accesskit_update {
+            drawn.nodes = update.nodes;
+            drawn.focus = Some(update.focus);
+        }
+        let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
+        assert!(!primitives.is_empty(), "the frame drew nothing");
+        for clash in ID_CLASH_TEXTS {
+            assert!(!drawn.has(clash), "egui drew an id clash: {clash}");
+        }
+        drawn
+    }
+
+    /// A few frames without input; the last one.
+    fn settle(&self, model: &mut ConfigModel) -> Drawn {
+        self.frame(model, Vec::new());
+        self.frame(model, Vec::new());
+        self.frame(model, Vec::new())
+    }
+
+    /// A click in the middle of the text `wanted`.
+    fn click(&self, model: &mut ConfigModel, wanted: &str) -> Drawn {
+        let drawn = self.settle(model);
+        let rect = drawn.rect_of(wanted);
+        let place = rect.unwrap_or_else(|| panic!("no text {wanted}")).center();
+        self.click_at(model, place);
+        self.settle(model)
+    }
+
+    fn click_at(&self, model: &mut ConfigModel, place: egui::Pos2) {
+        self.frame(model, vec![egui::Event::PointerMoved(place)]);
+        for pressed in [true, false] {
+            let click = egui::Event::PointerButton {
+                pos: place,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(model, vec![click]);
+        }
+        self.frame(model, vec![egui::Event::PointerGone]);
+    }
+
+    fn key(&self, model: &mut ConfigModel, key: egui::Key) -> Drawn {
+        for pressed in [true, false] {
+            let event = egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(model, vec![event]);
+        }
+        self.settle(model)
+    }
+
+    /// Opens every closed group.
+    fn open_groups(&self, model: &mut ConfigModel) {
+        for group in &Group::LISTED[1..] {
+            self.click(model, group.title());
+        }
+    }
+}
+
+fn raw(info: &KeyInfo, bits: u64) -> RawValue {
+    RawValue::new(info.kind.size(), bits).expect("a value of the size of the key")
+}
+
+fn answer(layer: Layer, items: &[(KeyInfo, u64)]) -> RequestOutcome {
+    let values = items.iter().map(|(info, bits)| (info.id, raw(info, *bits)));
+    RequestOutcome::Read(ValGetResult {
+        answer: Some(ValGet {
+            layer,
+            position: 0,
+            items: values.collect(),
+        }),
+        outcome: AckOutcome::Acked,
+    })
+}
+
+fn read_model() -> (ConfigModel, TagIssuer) {
+    loaded()
+}
+
+fn report(model: &mut ConfigModel, tags: &mut TagIssuer, tag: Tag, outcome: RequestOutcome) {
+    let report = RequestReport {
+        tag,
+        class_id: None,
+        outcome,
+        uncertain: false,
+    };
+    model.on_report(tags, &report);
+}
+
+/// Answers a request and returns the tag of the first request that follows.
+fn follow(model: &mut ConfigModel, tags: &mut TagIssuer, tag: Tag, outcome: RequestOutcome) -> Tag {
+    let report = RequestReport {
+        tag,
+        class_id: None,
+        outcome,
+        uncertain: false,
+    };
+    let effect = model
+        .on_report(tags, &report)
+        .expect("a report of this model");
+    effect.follow_up[0].0
+}
+
+#[test]
+fn the_view_reads_once_after_connect() {
+    let screen = Screen::new(SCREEN);
+    let mut model = ConfigModel::new();
+    assert_eq!(
+        screen.frame(&mut model, Vec::new()).button,
+        Some(ConfigButton::Read)
+    );
+    for _ in 0..3 {
+        assert_eq!(screen.frame(&mut model, Vec::new()).button, None);
+    }
+    // A new connection has a new model: it reads again.
+    let mut next = ConfigModel::new();
+    assert_eq!(
+        screen.frame(&mut next, Vec::new()).button,
+        Some(ConfigButton::Read)
+    );
+    // A busy model and one without a connection read nothing.
+    let mut busy = ConfigModel::new();
+    busy.press_read(&mut TagIssuer::default());
+    assert_eq!(screen.frame(&mut busy, Vec::new()).button, None);
+    let mut off = Screen::new(SCREEN);
+    off.connected = false;
+    let mut model = ConfigModel::new();
+    let drawn = off.settle(&mut model);
+    assert_eq!(drawn.button, None);
+    assert!(drawn.has(CONNECT_TEXT));
+}
+
+#[test]
+fn a_frame_without_input_changes_nothing_and_shows_the_read_values() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = read_model();
+    let drawn = screen.settle(&mut model);
+    assert_eq!(drawn.button, None);
+    assert!(model.changes().is_empty());
+    for text in [
+        "Receiver type",
+        "Base that measures its point",
+        "Everyday settings",
+        "Measurement rate",
+        "1 per second",
+        "Car",
+        "Nothing changed",
+        "Write",
+        "4 settings",
+        "8 settings",
+    ] {
+        assert!(drawn.has(text), "{text}");
+    }
+}
+
+#[test]
+fn a_changed_value_shows_what_it_was_and_the_bar_counts_it() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = read_model();
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    let drawn = screen.settle(&mut model);
+    for text in [
+        "Changed, was 1 per second",
+        "Undo",
+        "1 change not written",
+        "Undo all",
+    ] {
+        assert!(drawn.has(text), "{text}");
+    }
+    assert!(drawn.has("Until power off"));
+    let drawn = screen.click(&mut model, "Undo");
+    assert!(model.changes().is_empty());
+    assert!(!drawn.has("Changed, was"));
+}
+
+#[test]
+fn a_wrong_value_shows_its_error_and_write_is_off() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = read_model();
+    assert!(
+        model
+            .set_number_text(keys::NAVSPG_INFIL_MINELEV.id, "95")
+            .is_err()
+    );
+    assert!(
+        model
+            .set_number_text(keys::NAVSPG_INFIL_MINCNO.id, "1,5")
+            .is_err()
+    );
+    screen.settle(&mut model);
+    screen.open_groups(&mut model);
+    let drawn = screen.settle(&mut model);
+    for text in [
+        "From -90 to 90 deg.",
+        "Use a point, not a comma.",
+        "2 changes, 2 wrong",
+        "95",
+    ] {
+        assert!(drawn.has(text), "{text}");
+    }
+    let drawn = screen.click(&mut model, "Write");
+    assert_eq!(drawn.button, None);
+    assert!(model.confirm().is_none());
+}
+
+#[test]
+fn the_values_after_power_off_and_the_signal_hints_show() {
+    let screen = Screen::new(TALL);
+    let (mut model, mut tags) = read_model();
+    let requests = model.press_read(&mut tags);
+    for (tag, request) in requests {
+        let Request::Read(read) = request else {
+            panic!("a poll");
+        };
+        let dynmodel = keys::NAVSPG_DYNMODEL;
+        let items = match read.layer {
+            Layer::Ram => vec![
+                (dynmodel, 4),
+                (keys::SIGNAL_GPS_ENA, 0),
+                (keys::SIGNAL_GPS_L1CA_ENA, 1),
+                (keys::SIGNAL_GAL_E1_ENA, 1),
+                (keys::SIGNAL_GAL_E5B_ENA, 0),
+            ],
+            Layer::Flash => vec![(dynmodel, 3)],
+            _ => Vec::new(),
+        };
+        let outcome = answer(read.layer, &items);
+        report(&mut model, &mut tags, tag, outcome);
+    }
+    screen.open_groups(&mut model);
+    let drawn = screen.settle(&mut model);
+    for text in [
+        "after power off: Walking",
+        "1 setting is lost at power off",
+        "Switch GPS on first.",
+        "Needs the same as Galileo E5b.",
+        "not in this receiver",
+    ] {
+        assert!(drawn.has(text), "{text}");
+    }
+}
+
+#[test]
+fn the_states_of_a_write_show_their_words() {
+    let screen = Screen::new(TALL);
+    let dynmodel = keys::NAVSPG_DYNMODEL;
+    let start = || {
+        let (mut model, mut tags) = read_model();
+        model.set_named(dynmodel.id, 2).unwrap();
+        let requests = model.press_write(&mut tags);
+        let tag = requests[0].0;
+        (model, tags, tag)
+    };
+    let (mut model, _, _) = start();
+    assert!(screen.settle(&mut model).has("writing ..."));
+    assert!(screen.settle(&mut model).has("Waiting for the receiver."));
+
+    let (mut model, mut tags, tag) = start();
+    let refused = RequestOutcome::Ack(AckOutcome::Rejected);
+    report(&mut model, &mut tags, tag, refused);
+    assert!(
+        screen
+            .settle(&mut model)
+            .has("The receiver refused this. Nothing was written.")
+    );
+
+    let (mut model, mut tags, tag) = start();
+    let none = RequestOutcome::Ack(AckOutcome::NoAnswer);
+    let read = follow(&mut model, &mut tags, tag, none);
+    let lost = RequestOutcome::NotSent("lost".to_owned());
+    report(&mut model, &mut tags, read, lost);
+    assert!(
+        screen
+            .settle(&mut model)
+            .has("No answer. Read again to see the value.")
+    );
+
+    let (mut model, mut tags, tag) = start();
+    let acked = RequestOutcome::Ack(AckOutcome::Acked);
+    let read = follow(&mut model, &mut tags, tag, acked.clone());
+    let kept = answer(Layer::Ram, &[(dynmodel, 4)]);
+    report(&mut model, &mut tags, read, kept);
+    assert!(screen.settle(&mut model).has("The receiver kept Car."));
+
+    let (mut model, mut tags, tag) = start();
+    let read = follow(&mut model, &mut tags, tag, acked);
+    let written = answer(Layer::Ram, &[(dynmodel, 2)]);
+    report(&mut model, &mut tags, read, written);
+    assert!(
+        screen
+            .settle(&mut model)
+            .has("1 change written and read back")
+    );
+
+    let (mut model, mut tags, _) = start();
+    model.on_disconnect(&mut tags);
+    let drawn = screen.settle(&mut model);
+    assert!(drawn.has("Connection ended. Read again to see the value."));
+}
+
+#[test]
+fn a_model_that_is_not_the_selected_one_takes_no_draft() {
+    let screen = Screen::new(TALL);
+    let (mut first, _) = read_model();
+    let (mut second, _) = read_model();
+    assert!(
+        first
+            .set_number_text(keys::NAVSPG_INFIL_MINELEV.id, "95")
+            .is_err()
+    );
+    screen.settle(&mut first);
+    // The second receiver is selected: its field shows its own value.
+    let drawn = screen.settle(&mut second);
+    assert!(!drawn.has("95"));
+    assert!(second.changes().is_empty());
+    assert!(second.refused(keys::NAVSPG_INFIL_MINELEV.id).is_none());
+}
+
+#[test]
+fn controls_have_the_name_of_their_setting() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = read_model();
+    screen.open_groups(&mut model);
+    let drawn = screen.settle(&mut model);
+    for name in [
+        "Measurement rate",
+        "Kind of movement",
+        "Lowest satellite angle",
+        "GPS",
+        "Watch for interference",
+        "More about Measurement rate",
+    ] {
+        assert!(drawn.node(name).is_some(), "{name}");
+    }
+    let switch = drawn.node("GPS").expect("the switch of GPS");
+    assert_eq!(switch.role(), egui::accesskit::Role::Switch);
+    assert!(switch.toggled().is_some());
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    assert!(
+        model
+            .set_number_text(keys::NAVSPG_INFIL_MINCNO.id, "x")
+            .is_err()
+    );
+    let drawn = screen.settle(&mut model);
+    assert!(drawn.node("Undo Measurement rate").is_some());
+    let field = drawn.node("Weakest signal to use").expect("the field");
+    assert_eq!(field.description(), Some("This is not a number."));
+}
+
+#[test]
+fn space_turns_a_switch() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = read_model();
+    // Tab goes through the controls in the order of the screen.
+    let mut drawn = screen.settle(&mut model);
+    for _ in 0..60 {
+        if drawn.focused_name() == Some("GPS") {
+            break;
+        }
+        drawn = screen.key(&mut model, egui::Key::Tab);
+    }
+    assert_eq!(drawn.focused_name(), Some("GPS"));
+    let was = model.current_value(keys::SIGNAL_GPS_ENA.id);
+    screen.key(&mut model, egui::Key::Space);
+    assert_ne!(model.current_value(keys::SIGNAL_GPS_ENA.id), was);
+    assert_eq!(model.changes().len(), 1);
+}
+
+#[test]
+fn details_show_the_words_and_the_stored_values() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = read_model();
+    let drawn = screen.settle(&mut model);
+    assert!(!drawn.has("u-blox name:"));
+    model.toggle_details(keys::NAVSPG_DYNMODEL.id);
+    let drawn = screen.settle(&mut model);
+    for text in [
+        "Car: up to 100 m/s, height up to 6 km.",
+        "Now (RAM)",
+        "Backup battery (BBR)",
+        "For good (Flash)",
+        "Factory",
+        "Use the factory value",
+        "u-blox name: CFG-NAVSPG-DYNMODEL, AUTOMOT",
+    ] {
+        assert!(drawn.has(text), "{text}");
+    }
+}
+
+#[test]
+fn every_dialog_draws_and_focus_starts_on_cancel() {
+    let screen = Screen::new(SCREEN);
+    let mut models: Vec<(ConfigModel, &str)> = Vec::new();
+    let (mut write, mut tags) = read_model();
+    write.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    write.set_keep(Keep::ForGood);
+    assert!(write.press_write(&mut tags).is_empty());
+    models.push((write, "Write to the receiver?"));
+    let (mut rover, mut tags) = read_model();
+    rover.apply_preset(Preset::TimeModeOff);
+    assert!(rover.press_write(&mut tags).is_empty());
+    models.push((rover, "Change from base to rover?"));
+    for (kind, title) in [
+        (ResetKind::Hot, "Start again and keep all data?"),
+        (ResetKind::Warm, "Start again and forget the orbits?"),
+        (ResetKind::Cold, "Start again and forget all?"),
+        (ResetKind::Restart, "Restart the receiver?"),
+    ] {
+        let (mut model, _) = read_model();
+        model.ask_reset(kind);
+        models.push((model, title));
+    }
+    let (mut defaults, _) = read_model();
+    defaults.ask_defaults();
+    defaults.set_defaults_layers(true, true);
+    models.push((defaults, "Back to factory settings?"));
+    for (mut model, title) in models {
+        let drawn = screen.settle(&mut model);
+        assert!(drawn.has(title), "{title}");
+        assert!(drawn.has("Cancel"), "{title}");
+        assert_eq!(drawn.focused_name(), Some("Cancel"), "{title}");
+        assert!(model.confirm().is_some(), "{title}");
+    }
+}
+
+#[test]
+fn escape_closes_in_order() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, _) = read_model();
+    model.ask_reset(ResetKind::Restart);
+    screen.settle(&mut model);
+    screen.key(&mut model, egui::Key::Escape);
+    assert!(model.confirm().is_none());
+    // A list first closes itself, and a second Escape changes nothing.
+    screen.click(&mut model, "1 per second");
+    assert!(screen.settle(&mut model).has("4 per second"));
+    let drawn = screen.key(&mut model, egui::Key::Escape);
+    assert!(!drawn.has("4 per second"));
+    assert!(model.changes().is_empty());
+    let drawn = screen.click(&mut model, "Restart and reset");
+    assert!(drawn.has("Back to factory settings..."));
+    let drawn = screen.key(&mut model, egui::Key::Escape);
+    assert!(!drawn.has("Back to factory settings..."));
+}
+
+#[test]
+fn the_view_fits_800_by_500_in_both_themes_at_scale_1_and_2() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for scale in [1.0, 2.0] {
+            let mut screen = Screen::new(SMALL);
+            screen.scale = scale;
+            screen.ctx.set_theme(theme);
+            let (mut model, _) = read_model();
+            model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+            model.toggle_details(keys::NAVSPG_DYNMODEL.id);
+            screen.size = TALL;
+            screen.open_groups(&mut model);
+            screen.size = SMALL;
+            let drawn = screen.settle(&mut model);
+            for (text, rect, clip) in &drawn.texts {
+                if rect.intersects(*clip) {
+                    let inside = rect.left() >= 0.0 && rect.right() <= SMALL.x + 0.5;
+                    assert!(inside, "{text} leaves the view: {rect:?}");
+                }
+            }
+            for part in ["1 change not written", "Write", "Keep"] {
+                let rect = drawn.rect_of(part).unwrap_or_else(|| panic!("no {part}"));
+                assert!(rect.bottom() <= SMALL.y, "{part}: {rect:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_two_receiver_dialog_names_the_receiver() {
+    assert_eq!(
+        named(Some("Base"), "Change from base to rover?"),
+        "Base: change from base to rover?"
+    );
+}

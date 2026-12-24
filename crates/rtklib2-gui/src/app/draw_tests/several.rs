@@ -7,10 +7,11 @@ use rtklib2_formats::ubx::cfg::{AckOutcome, ValGet, ValGetResult};
 
 use super::names::open_places;
 use super::*;
-use crate::config_model::Group;
+use crate::config_text::Group;
 use crate::layers::Source as ListSource;
 use crate::panels::connection::{Action, ConnectionPanel};
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
+use crate::session::ResetKind;
 use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
 
 /// The ends of a connection with no thread, as the test holds them.
@@ -254,7 +255,6 @@ fn an_answer_goes_to_the_receiver_that_asked() {
     let ends = connect(&mut app, MADE_UP_PORT);
     app.view = View::Configuration;
     map_frame(&mut app, Vec::new());
-    press(&mut app, "Read all layers");
     app.receivers.select(first);
     map_frame(&mut app, Vec::new());
     assert!(answer_reads(&ends) > 0);
@@ -279,11 +279,11 @@ fn the_dialog_names_its_receiver_and_ok_goes_to_it() {
     app.view = View::Configuration;
     app.entry_mut().model.config.ask_reset(ResetKind::Restart);
     map_frame(&mut app, Vec::new());
-    let title = format!("{}: Rover", reset_name(ResetKind::Restart));
+    let title = "Rover: restart the receiver?".to_owned();
     assert!(says(&mut app, &title));
     while first_ends.0.try_recv().is_ok() {}
     while second_ends.0.try_recv().is_ok() {}
-    press(&mut app, "OK");
+    press(&mut app, "Restart");
     assert!(second_ends.0.try_recv().is_ok());
     assert!(first_ends.0.try_recv().is_err());
     drop((first_ends, second_ends));
@@ -418,9 +418,14 @@ fn every_count_of_receivers_draws_in_every_view_theme_and_size() {
 fn views_of_two_receivers_keep_their_own_scroll() {
     let mut app = with_receivers(2);
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    for id in [first, second] {
+        app.receivers.select(id);
+        app.entry_mut().model.config = loaded().0;
+    }
+    app.receivers.select(first);
     app.view = View::Configuration;
     let size = egui::vec2(800.0, 500.0);
-    let group = Group::ALL[0].title();
+    let group = Group::Receiver.title();
     let top = |app: &mut App| {
         let texts = texts_of(app, size);
         let found = texts.iter().find(|(t, _)| t == group);
@@ -459,7 +464,7 @@ fn one_receiver_is_not_named_at_the_views_and_the_status() {
     assert!(says(&mut app, "Connected"));
     app.entry_mut().model.config.ask_reset(ResetKind::Restart);
     map_frame(&mut app, Vec::new());
-    assert!(says(&mut app, reset_name(ResetKind::Restart)));
+    assert!(says(&mut app, "Restart the receiver?"));
     drop(ends);
 }
 
