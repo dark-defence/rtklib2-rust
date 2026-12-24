@@ -328,6 +328,33 @@ fn a8_the_clock_runs_on_for_five_seconds() {
 }
 
 #[test]
+fn a13_the_time_stands_still_after_the_given_instant() {
+    let mut satellites = Satellites::new();
+    let at = Instant::now();
+    let after = |s| at + Duration::from_secs(s);
+    assert_eq!(satellites.time_until(at, at), None, "A13 no time");
+    let time = at_clock(1, 0, 0.0);
+    satellites.on_time(time, at);
+    assert_eq!(
+        satellites.time_until(after(2), after(3)),
+        Some(time + 2.0),
+        "A13"
+    );
+    assert_eq!(
+        satellites.time_until(after(60), after(3)),
+        Some(time + 3.0),
+        "A13"
+    );
+    // A time that arrived after the instant: the clock is taken back to it.
+    satellites.on_time(time + 60.0, after(60));
+    assert_eq!(
+        satellites.time_until(after(60), after(3)),
+        Some(time + 3.0),
+        "A13"
+    );
+}
+
+#[test]
 fn a11_without_a_record_a_place_needs_the_receiver_and_the_angles() {
     let satellites = Satellites::new();
     let time = Some(at_clock(1, 0, 0.0));
