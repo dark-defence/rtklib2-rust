@@ -44,8 +44,9 @@ fn the_epoch_of_two_files_is_the_nearest_of_both() {
     assert_eq!(nearest(&[], 1.0), None);
 }
 
-/// Made-up layers: A from 0 to 10 s each second, B the same each 0.1 s, C from 0.4 to
-/// 10.4 s each second and D with one epoch at 5.3 s.
+/// Made-up layers: A from 0 to 10 s each second, B the
+/// same each 0.1 s, C from 0.4 to 10.4 s each second
+/// and D with one epoch at 5.3 s.
 struct Made {
     times: [Vec<f64>; 4],
 }
@@ -74,7 +75,7 @@ impl Made {
     }
 }
 
-/// The time of the epoch of each layer of `which` at `at`.
+/// The epoch time of each layer of `which` at `at`.
 fn of(made: &Made, which: &[usize], at: f64) -> Option<Vec<Option<f64>>> {
     let layers: Vec<FileEpochs<'_>> = which.iter().map(|&i| made.layer(i)).collect();
     let refs: Vec<&dyn Epochs> = layers.iter().map(|l| l as &dyn Epochs).collect();
@@ -107,13 +108,13 @@ fn each_layer_has_its_epoch_near_enough_to_the_owner() {
         of(&made, &all, 5.0),
         &[Some(5.0), Some(5.0), Some(5.4), Some(5.3)],
     );
-    // Only B has an epoch here: its step counts for the others that have one.
+    // Only B has an epoch here: it sets the step.
     is(of(&made, &all, 5.1), &[None, Some(5.1), None, Some(5.3)]);
     assert_eq!(of(&made, &[A, B], 11.0), None);
     assert_eq!(of(&made, &[], 1.0), None);
 }
 
-/// The newest common moment of layers that end at `ends` seconds.
+/// The newest moment of layers that end at `ends`.
 fn newest_of(ends: &[f64]) -> (Option<f64>, Vec<Option<usize>>) {
     let times: Vec<[f64; 2]> = ends.iter().map(|&end| [end - 1.0, end]).collect();
     let layers: Vec<FileEpochs<'_>> = times
