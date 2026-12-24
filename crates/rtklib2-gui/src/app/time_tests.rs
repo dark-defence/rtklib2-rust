@@ -19,7 +19,7 @@ pub(super) const LOW: egui::Vec2 = egui::vec2(800.0, 500.0);
 pub(super) const HIGH: egui::Vec2 = egui::vec2(1280.0, 800.0);
 
 /// Midnight of the first day of the made-up files.
-fn midnight() -> Time {
+pub(super) fn midnight() -> Time {
     Time::from_gps_week(1316, 518_400.0).expect("a time")
 }
 
@@ -819,20 +819,38 @@ fn rest_on_a_plot(app: &mut App) -> (egui::Pos2, f64) {
 fn the_keys_hold_while_the_pointer_rests_on_a_plot() {
     let mut app = App::offline();
     open_files(&mut app, &[("a", &hundred())]);
-    let (_, kept) = rest_on_a_plot(&mut app);
-    hit(&mut app, egui::Key::Period);
-    hit(&mut app, egui::Key::Period);
-    assert_eq!(moment(&app), Some(kept + 2.0));
-    hit(&mut app, egui::Key::Comma);
-    assert_eq!(moment(&app), Some(kept + 1.0));
-    hit(&mut app, egui::Key::Space);
-    pass(&mut app, 10);
-    hit(&mut app, egui::Key::Space);
-    assert_eq!(moment(&app), Some(kept + 11.0));
-    hit(&mut app, egui::Key::Space);
-    pass(&mut app, 100);
+    keys_hold_on_a_resting_pointer(&mut app, 100.0);
+}
+
+/// The steps, Pause and the end of Play in the view Plots, with the pointer on a plot
+/// all the time; `end` is the last moment, in s after [`midnight`]. The moments of the
+/// data are one second apart.
+pub(super) fn keys_hold_on_a_resting_pointer(app: &mut App, end: f64) {
+    let (plot, kept) = rest_on_a_plot(app);
+    let is_at = |app: &App, second: f64| {
+        let moment = moment(app).expect("a moment");
+        assert!((moment - second).abs() < 0.01, "{moment} for {second}");
+    };
+    hit(app, egui::Key::Period);
+    hit(app, egui::Key::Period);
+    is_at(app, kept + 2.0);
+    hit(app, egui::Key::Comma);
+    is_at(app, kept + 1.0);
+    hit(app, egui::Key::Space);
+    pass(app, 10);
+    hit(app, egui::Key::Space);
+    is_at(app, kept + 11.0);
+    // A pointer that moves while Play runs and then rests does not take the pause.
+    hit(app, egui::Key::Space);
+    let to = plot + egui::vec2(40.0, 0.0);
+    frame_sized(app, HIGH, vec![egui::Event::PointerMoved(to)]);
+    pass(app, 10);
+    hit(app, egui::Key::Space);
+    is_at(app, kept + 21.0);
+    hit(app, egui::Key::Space);
+    pass(app, 300);
     assert!(!app.cursor.playing());
-    assert_eq!(moment(&app), Some(100.0), "the end");
+    is_at(app, end);
 }
 
 // A double click in a plot shows all times again and keeps no moment, as on the map.

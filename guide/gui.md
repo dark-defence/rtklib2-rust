@@ -661,9 +661,10 @@ no line.
 
 Point at a time plot to set the cursor. It stands at the epoch that is nearest to the
 pointer, so in a gap of all files it stands at the edge of the gap. A pointer that rests
-leaves the cursor where a step or **Play** put it. All plots of a tab show the line. A file that has an epoch of that moment, by the rule of **Difference**, has
-its value at the top right of each plot and a mark on its line and in the ground plot,
-where the tab has one. A file without such an epoch has neither: beside a file of 10
+leaves the cursor where a step or **Play** put it. All plots of a tab show the line. A
+file that has an epoch of that moment, by the rule of **Difference**, has its value at the
+top right of each plot and a mark on its line and in the ground plot, where the tab has
+one. A file without such an epoch has neither: beside a file of 10
 epochs a second, a file of one epoch a second has a value at one of ten places. In the tab
 **Difference** the value is the difference, at the moments that both files have, and the
 pointer goes to the epochs of its two files only. The time, and the type of solution of

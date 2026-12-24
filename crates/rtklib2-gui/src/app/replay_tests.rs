@@ -7,8 +7,8 @@ use rtklib2_core::time::Time;
 use super::draw_tests::{MADE_UP_PORT, place_of};
 use super::file_tests::open_and_read;
 use super::time_tests::{
-    HIGH, LOW, click_at, east_plot, frame_sized, hit, live, open_files, pass, shown, slide,
-    target_lat, texts_of,
+    HIGH, LOW, click_at, east_plot, frame_sized, hit, keys_hold_on_a_resting_pointer, live,
+    midnight, open_files, pass, shown, slide, target_lat, texts_of,
 };
 use super::*;
 use crate::layers::Position;
@@ -489,4 +489,11 @@ fn play_goes_to_a_later_recording_that_is_selected_while_it_runs() {
     app.receivers.select(later);
     pass(&mut app, 10);
     assert_plays_at_the_start(&app);
+}
+
+#[test]
+fn the_keys_hold_with_a_recording_while_the_pointer_rests_on_a_plot() {
+    let (mut app, _file) = opened("keys-rest");
+    let last = *epochs(&app).last().expect("epochs");
+    keys_hold_on_a_resting_pointer(&mut app, last - midnight());
 }
