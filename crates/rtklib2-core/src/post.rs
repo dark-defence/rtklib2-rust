@@ -36,14 +36,15 @@
 //! observer sees both passes. For the velocity and the check of fixed solutions see
 //! [`CombineOptions`].
 //!
-//! KD-PP1: RTKLIB-EX stops the combination when one of the two passes has no solution left,
-//! so the other pass loses its later epochs. Here each epoch with a solution in at least one
-//! pass is in the result.
+//! KD-PP1: RTKLIB-EX stops the combination when one of the two passes has no epoch left with at
+//! least a single point position, so the other pass loses its later epochs. Here each epoch with
+//! a solution in at least one pass is in the result.
 //!
 //! KD-PP2: in a combined run with east, north, up output, RTKLIB-EX has no base position for
-//! a mean of both passes, so it writes no line for such an epoch before the first epoch that
-//! only one pass solved, and no line at all when there is none. Here the base position is
-//! that of [`PostInput`] for every solution, and no solution is left out for it.
+//! a mean of both passes. It keeps that of the last epoch that it took whole from one pass,
+//! because only that pass solved it or its status is better. So it writes no line for a mean
+//! before the first such epoch, and no line at all when there is none. Here the base position
+//! is that of [`PostInput`] for every solution, and no solution is left out for it.
 //!
 //! # Memory
 //!

@@ -435,10 +435,10 @@ Programs (8).
   It never takes another type, and it searches receiver antennas only. With no entry
   there is no correction, and the caller sees it.
 - Effect: With the IGS file `igs14.atx`, 1 of 382 names (`STXS900 NONE`) got the entry of
-  `STXS900A`, with offsets up to 4 mm off. With the NGS file `ngs_abs.pcv` the types
-  `LEIAT504`, `ASH700936E` and `NOV702` are affected: `LEIAT504` and `ASH700936E` names
-  get their own entry (offsets differ by up to 4 mm), and `NOV702 NONE`, which is not in
-  the file, gets no correction.
+  `STXS900A`, with offsets up to 4 mm off. With the NGS file `ngs_abs.pcv`, `LEIAT504` and
+  `ASH700936E` names get their own entry (offsets differ by up to 4 mm), `LEIAT504GG` and
+  `TPSG3_A1` without a radome get the entry with no radome (up to 4 mm), and `NOV702 NONE`,
+  which is not in the file, gets no correction.
 
 ### KD-AN2
 
@@ -492,8 +492,9 @@ Programs (8).
 - Kind: data loss or damage of a file.
 - Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
 - C place: `src/postpos.c`: function `combres`, line 565.
-- C does: The combination of a forward and a backward run stops when one of the two
-  runs has no solution left. The later epochs of the other run are lost.
+- C does: The combination of a forward and a backward run stops when one of the two runs
+  has no epoch left with at least a single point position. The later epochs of the other run
+  are lost.
 - rtklib2 does: Each epoch with a solution in at least one direction is in the result.
 - Effect: A combined run can have more lines than that of C. A stored run has 98 lines
   where C has 92.
@@ -502,12 +503,13 @@ Programs (8).
 
 - Kind: a value computed from the wrong input.
 - Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
-- C place: `src/postpos.c`: function `combres`, lines 584-640.
+- C place: `src/postpos.c`: function `combres`, lines 566-640.
 - C place: `src/solution.c`: function `outsols`, line 1745.
-- C does: A combined solution of two solutions of the same status gets no base
-  position. With east, north, up output C writes no line without a base position, so
-  such epochs before the first epoch that only one direction solved are lost, or all of
-  them when there is no such epoch.
+- C does: A combined solution of two solutions of the same status gets no base position. C
+  then uses that of the last epoch that it took whole from one run: only this run solved
+  it, or its status is better. With east, north, up output C writes no line without a base
+  position, so the epochs before the first such epoch are lost, or all of them when there
+  is none.
 - rtklib2 does: The base position is that of the input for every solution.
 - Effect: No epoch is lost for the output format. A stored run of C has 118 lines of
   120 epochs.
