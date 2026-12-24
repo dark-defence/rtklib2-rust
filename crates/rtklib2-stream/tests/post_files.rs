@@ -1227,3 +1227,71 @@ fn an_output_that_names_the_navigation_or_station_file_is_refused() {
         assert_eq!(folder(&temp), before);
     }
 }
+
+/// A base file that covers a part of the rover file gives the whole C files, with the age
+/// of each line. A span with no base epoch is an error.
+#[test]
+fn a_base_file_of_a_part_of_the_time_gives_the_files_of_c() {
+    let inputs = [GPS[0], "testdata/rinex/3040_part_0920.05o", GPS[2]];
+    let all = PostSpan::default();
+    let runs = [
+        ("post_base_llh.conf", "post_part_near.pos", 5),
+        ("rtk_gps_intp.conf", "post_part_intp.pos", 6),
+    ];
+    for (conf, expected, lines) in runs {
+        let (report, text) = run("part", &inputs, conf, &all, &output());
+        assert_file(expected, &text, &read_stable_or_original_text(expected));
+        assert_eq!((report.rover_epochs, report.solutions), (120, lines));
+    }
+    at_root();
+    let temp = Temp::new("no-part");
+    let early = span(None, Some(time(0.0, 8.0, 0.0)), 0.0);
+    let error = failure(&temp, &files(&inputs), &early, &output());
+    assert!(matches!(error, PostError::NoBaseData), "{error}");
+}
+
+/// A rover file cut before the last satellite of an epoch gives the lines of the epochs
+/// before it.
+#[test]
+fn a_cut_rover_file_gives_the_lines_of_the_whole_epochs() {
+    at_root();
+    let temp = Temp::new("cut");
+    let cut = |source: &str, name: &str, lines: usize| {
+        let text = std::fs::read_to_string(source).expect("rover file");
+        let part: String = text.split_inclusive('\n').take(lines).collect();
+        std::fs::write(temp.name(name), part).expect("copy");
+        temp.name(name)
+    };
+    let gps = cut(GPS[0], "cut.05o", 247);
+    let step = span(None, None, 150.0);
+    let inputs = [gps.as_str(), GPS[1], GPS[2]];
+    let (report, text) = run("cut-gps", &inputs, "post_base_llh.conf", &step, &output());
+    let c = read_stable_or_original_text("post_end.pos");
+    assert_lines("cut gps", &text, &c);
+    assert_eq!((report.rover_epochs, report.solutions), (5, 5));
+    let multi = cut(MULTI[0], "cut.rnx", 4_872);
+    let name = temp.name("multi.pos");
+    let (options, _) = options("post_base_prefix.conf");
+    let report = run_to_files(
+        &files(&[&multi, MULTI[1], MULTI[2]]),
+        &span(None, None, 900.0),
+        &BasePosition::Given(geodetic_position(PREFIX_BASE)),
+        &output(),
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    let text = std::fs::read_to_string(&name).expect("output");
+    let c = read_stable_or_original_text("post_base_prefix.pos");
+    let c_lines: Vec<&str> = c.split_inclusive('\n').collect();
+    let first_three = c_lines[..c_lines.len() - 1].concat();
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(
+            rtk_harness::pos_solution_text_lines(&text),
+            rtk_harness::pos_solution_text_lines(&first_three)
+        );
+    }
+    assert_lines("cut multi", &text, &first_three);
+    assert_eq!((report.rover_epochs, report.solutions), (3, 3));
+}
