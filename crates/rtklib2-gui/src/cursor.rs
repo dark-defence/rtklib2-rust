@@ -1,6 +1,6 @@
 //! The moment that the user looks at, one for the map and the plots, with Play, and the
-//! epoch of each layer that is of that moment. A layer is a list of epochs: a solution file or a track. The moment is
-//! always the time of an epoch. It has no drawing code.
+//! epoch of each layer that is of that moment. A layer is a list of epochs: a solution
+//! file or a track. The moment is always the time of an epoch. It has no drawing code.
 
 use std::cmp::Ordering;
 use std::time::{Duration, Instant};
@@ -137,8 +137,9 @@ impl TimeCursor {
         self.run.is_some()
     }
 
-    /// Starts Play at the moment of [`TimeCursor::at`], or at the beginning of `scale` when there is none,
-    /// it lies before the beginning or it is not before the end. `now` is the time of this frame.
+    /// Starts Play at the moment of [`TimeCursor::at`], or at the beginning of `scale`
+    /// when there is none, it lies before the beginning or it is not before the end.
+    /// `now` is the time of this frame.
     pub(crate) fn play(&mut self, layers: &[&dyn Epochs], scale: &TimeScale, now: Instant) {
         let pieces = scale.pieces();
         let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
