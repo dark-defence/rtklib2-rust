@@ -1232,12 +1232,12 @@ fn made_up_sky() -> NavSat {
     NavSat::from_payload(&payload).expect("made-up message")
 }
 
-/// The inclination of the made-up orbits (rad).
+/// The inclination of the orbits of the pictures of the satellites (rad).
 const INCLINATION_RAD: f64 = 55.0 * std::f64::consts::PI / 180.0;
 
 /// Circular orbits for the GPS and Galileo satellites of `sat`, each at `now` on the ray
 /// of its angles from `receiver`. A satellite that such an orbit cannot reach gets none.
-fn made_up_orbits(sat: &NavSat, receiver: [f64; 3], now: Time) -> Navigation {
+fn sky_orbits(sat: &NavSat, receiver: [f64; 3], now: Time) -> Navigation {
     let stored = day_records();
     let toes = now.to_gps_week().1;
     let mut records = Vec::new();
@@ -1295,7 +1295,7 @@ fn sky_window(base: Base, age_s: u64) -> App {
     let model = &app.entry().model;
     let receiver = receiver_position(&model.tracks).expect("a position");
     let time = model.satellites.time(Instant::now()).expect("a time");
-    let records = made_up_orbits(&sky, receiver, time);
+    let records = sky_orbits(&sky, receiver, time);
     let message = Decoded::NavSat(sky);
     app.entry_mut().model.apply(Event::Message(message, at));
     let mut computed = update(1, Vec::new(), at);
