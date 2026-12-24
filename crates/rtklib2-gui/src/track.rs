@@ -13,16 +13,35 @@ use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::ubx::nav::{CarrierSolution, FixType, NavPvt};
 use rtklib2_stream::session::SessionEvent;
 
+use crate::cursor::{Epochs, Near, same_time_s};
+use crate::estimate::Estimate;
 use crate::history::GeoPoint;
 use crate::live_spp::SppUpdate;
 use crate::receivers::ReceiverId;
+use crate::solution_file::median_step;
+
+#[cfg(test)]
+mod search_tests;
 
 /// Points of one block. Old points leave a track one whole block at a time.
 pub(crate) const BLOCK_POINTS: usize = 256;
 
+/// The newest time steps that give the usual step of a track that grows (start value,
+/// `untested`).
+const STEPS_COUNTED: usize = 1_000;
+
 /// The most points of a track (start value, `untested`): almost 28 hours at 10 points a
 /// second.
 pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
+
+/// The most points of all live tracks together (start value, `untested`): about 384 MB
+/// at 96 bytes a point.
+pub(crate) const LIVE_POINTS_ALL: usize = 4_000_000;
+
+/// The most points of each live track when `tracks` of them share `all` points.
+pub(crate) fn live_limit(all: usize, tracks: usize) -> usize {
+    LIVE_POINTS_MAX.min(all / tracks.max(1))
+}
 
 /// Where the points of a track come from. The list shows the receiver first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -104,6 +123,7 @@ pub(crate) struct TrackPoint {
     ground: [f64; 3],
     kind: SolutionKind,
     base: bool,
+    estimate: Estimate,
 }
 
 impl TrackPoint {
@@ -117,7 +137,20 @@ impl TrackPoint {
             ground: geodetic_to_ecef(&flat).into_array(),
             kind,
             base: false,
+            estimate: Estimate::None,
         }
+    }
+
+    /// The point with what its source says about its error.
+    pub(crate) fn with_estimate(mut self, estimate: Estimate) -> TrackPoint {
+        self.estimate = estimate;
+        self
+    }
+
+    /// What the source of the point says about its error.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws an estimate"))]
+    pub(crate) fn estimate(&self) -> Estimate {
+        self.estimate
     }
 
     /// The point as one that the receiver holds as a base, when `base` is true.
@@ -158,12 +191,23 @@ impl TrackPoint {
     }
 }
 
-/// The points of one block, and the box of their ground points.
-#[derive(Clone, Debug)]
+/// The points of one block, the box of their ground points and the times that they span.
+#[derive(Debug)]
 pub(crate) struct Block {
     points: Vec<TrackPoint>,
     low: [f64; 3],
     high: [f64; 3],
+    /// The earliest and the latest time of the points; `None` when none has a time.
+    times: Option<[Time; 2]>,
+}
+
+/// The copy has room for a full block, as the block that it copies.
+impl Clone for Block {
+    fn clone(&self) -> Block {
+        let mut points = Vec::with_capacity(BLOCK_POINTS);
+        points.extend_from_slice(&self.points);
+        Block { points, ..*self }
+    }
 }
 
 impl Block {
@@ -174,6 +218,7 @@ impl Block {
             points,
             low: point.ground,
             high: point.ground,
+            times: point.time.map(|time| [time; 2]),
         }
     }
 
@@ -182,7 +227,19 @@ impl Block {
             self.low[i] = self.low[i].min(v);
             self.high[i] = self.high[i].max(v);
         }
+        if let Some(time) = point.time {
+            let [first, last] = self.times.unwrap_or([time; 2]);
+            let earlier = if time - first < 0.0 { time } else { first };
+            let later = if time - last > 0.0 { time } else { last };
+            self.times = Some([earlier, later]);
+        }
         self.points.push(point);
+    }
+
+    /// The time from `at` to the times that the block spans, in s; 0 inside them.
+    fn off(&self, at: Time) -> Option<f64> {
+        let [first, last] = self.times?;
+        Some((first - at).max(at - last).max(0.0))
     }
 
     /// The points, oldest first; never empty.
@@ -234,10 +291,17 @@ pub(crate) fn receiver_time(pvt: &NavPvt) -> Option<Time> {
 }
 
 /// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
-/// same epoch as `pvt`.
+/// same epoch as `pvt`; the reported accuracy is the one of `pvt`. A base position is
+/// not measured, so it has no estimate.
 pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
     let point = TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt));
-    point.with_base(pvt.fix_type == FixType::TimeOnly)
+    let base = pvt.fix_type == FixType::TimeOnly;
+    let estimate = if base {
+        Estimate::None
+    } else {
+        Estimate::reported(pvt.h_acc_m)
+    };
+    point.with_base(base).with_estimate(estimate)
 }
 
 /// The points of the solutions of an update, up to the first stop of the calculation.
@@ -250,11 +314,19 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
             SessionEvent::Epoch {
                 result: Ok(solution),
                 ..
-            } => Some(TrackPoint::new(
-                Some(solution.time),
-                solution.position.into_array(),
-                SolutionKind::of(solution.status),
-            )),
+            } => {
+                let deviations = solution.enu_deviations();
+                let point = TrackPoint::new(
+                    Some(solution.time),
+                    solution.position.into_array(),
+                    SolutionKind::of(solution.status),
+                );
+                Some(point.with_estimate(Estimate::ellipse(
+                    deviations.east,
+                    deviations.north,
+                    deviations.north_east,
+                )))
+            }
             _ => None,
         })
 }
@@ -297,21 +369,43 @@ impl Gaps {
 /// Points in blocks, oldest first: of a track that grows, or of a file.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Points {
-    blocks: VecDeque<Block>,
+    /// A copy of the points shares the blocks; a point that is added to a shared block
+    /// copies that block first.
+    blocks: VecDeque<Arc<Block>>,
     len: usize,
     /// Points of each kind, in the order of [`SolutionKind::ALL`].
     kinds: [usize; SolutionKind::ALL.len()],
+    /// The usual time between two points, in s. While points are added it is the median
+    /// of the newest [`STEPS_COUNTED`] steps, counted again each time a block is full,
+    /// and in the first block at 2, 4, 8 and so on points.
+    step_s: Option<f64>,
 }
 
 impl Points {
     /// Adds a point at the end.
     pub(crate) fn push(&mut self, point: TrackPoint) {
         match self.blocks.back_mut() {
-            Some(block) if block.points.len() < BLOCK_POINTS => block.push(point),
-            _ => self.blocks.push_back(Block::new(point)),
+            Some(block) if block.points.len() < BLOCK_POINTS => Arc::make_mut(block).push(point),
+            _ => self.blocks.push_back(Arc::new(Block::new(point))),
         }
         self.len += 1;
         self.kinds[point.kind as usize] += 1;
+        let newest = self.blocks.back().map_or(0, |block| block.points.len());
+        if newest == BLOCK_POINTS || (self.blocks.len() == 1 && newest.is_power_of_two()) {
+            self.count_step();
+        }
+    }
+
+    fn count_step(&mut self) {
+        let newest = self.points().rev().filter_map(TrackPoint::time);
+        let mut times: Vec<Time> = newest.take(STEPS_COUNTED + 1).collect();
+        times.reverse();
+        self.step_s = median_step(times.into_iter());
+    }
+
+    /// Sets the usual step of points to which no more are added.
+    pub(crate) fn set_step(&mut self, step_s: Option<f64>) {
+        self.step_s = step_s;
     }
 
     /// Removes the oldest block and gives the number of its points.
@@ -333,17 +427,117 @@ impl Points {
 
     /// The points, oldest first.
     pub(crate) fn points(&self) -> impl DoubleEndedIterator<Item = &TrackPoint> {
-        self.blocks.iter().flat_map(|block| &block.points)
+        self.blocks().flat_map(|block| &block.points)
     }
 
     /// The blocks, oldest first. Every block but the newest is full.
-    pub(crate) fn blocks(&self) -> impl ExactSizeIterator<Item = &Block> {
-        self.blocks.iter()
+    pub(crate) fn blocks(&self) -> impl DoubleEndedIterator<Item = &Block> + ExactSizeIterator {
+        self.blocks.iter().map(|block| &**block)
+    }
+
+    /// The point `index` from the first point that is kept. Every block but the newest
+    /// is full.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no view asks for a point by index")
+    )]
+    pub(crate) fn get(&self, index: usize) -> Option<&TrackPoint> {
+        let block = self.blocks.get(index / BLOCK_POINTS)?;
+        block.points.get(index % BLOCK_POINTS)
     }
 
     /// The number of points of `kind`.
     pub(crate) fn count(&self, kind: SolutionKind) -> usize {
         self.kinds[kind as usize]
+    }
+}
+
+/// Whether the epoch `one` is nearer to `at` than `other`: at one distance the earlier
+/// one, and at one time the lower index.
+fn nearer(one: &Near, other: &Near, at: Time) -> bool {
+    let (off, other_off) = ((one.time - at).abs(), (other.time - at).abs());
+    off.total_cmp(&other_off)
+        .then_with(|| (one.time - other.time).total_cmp(&0.0))
+        .then_with(|| one.index.cmp(&other.index))
+        .is_lt()
+}
+
+/// The times of a track that grows may lack or go back, so a search looks at every block
+/// whose times allow a better epoch than the best one found. With overlapping or equal
+/// times that can be every block, and then all points are read.
+impl Epochs for Points {
+    fn nearest(&self, at: Time) -> Option<Near> {
+        // The block that is nearest in time first: its best point rules out most others.
+        let offs = self.blocks().enumerate();
+        let offs = offs.filter_map(|(number, block)| Some((number, block.off(at)?)));
+        let (first, _) = offs.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let others = (0..self.blocks.len()).filter(|&number| number != first);
+        let mut best: Option<Near> = None;
+        for number in std::iter::once(first).chain(others) {
+            let block = &self.blocks[number];
+            let too_far = |off| {
+                best.as_ref()
+                    .is_some_and(|best| off > (best.time - at).abs())
+            };
+            if block.off(at).is_none_or(too_far) {
+                continue;
+            }
+            for (place, point) in block.points.iter().enumerate() {
+                let Some(time) = point.time else { continue };
+                let index = number * BLOCK_POINTS + place;
+                let found = Near { index, time };
+                if best.as_ref().is_none_or(|best| nearer(&found, best, at)) {
+                    best = Some(found);
+                }
+            }
+        }
+        best
+    }
+
+    fn span(&self) -> Option<[Time; 2]> {
+        let spans = self.blocks().filter_map(|block| block.times);
+        spans.reduce(|[first, last], [from, to]| {
+            [
+                if from - first < 0.0 { from } else { first },
+                if to - last > 0.0 { to } else { last },
+            ]
+        })
+    }
+
+    fn step_s(&self) -> Option<f64> {
+        self.step_s
+    }
+
+    fn beside(&self, at: Time, forward: bool) -> Option<Time> {
+        let slack = same_time_s();
+        // How far a time lies from `at` in the asked direction, in s.
+        let ahead = |time: Time| if forward { time - at } else { at - time };
+        let mut best: Option<(f64, Time)> = None;
+        let look = |block: &Block| {
+            let Some([first, last]) = block.times else {
+                return;
+            };
+            let (near, far) = if forward {
+                (first, last)
+            } else {
+                (last, first)
+            };
+            if ahead(far) <= slack || best.is_some_and(|(off, _)| ahead(near) >= off) {
+                return;
+            }
+            for time in block.points.iter().filter_map(TrackPoint::time) {
+                let off = ahead(time);
+                if off > slack && best.is_none_or(|(best, _)| off < best) {
+                    best = Some((off, time));
+                }
+            }
+        };
+        if forward {
+            self.blocks().for_each(look);
+        } else {
+            self.blocks().rev().for_each(look);
+        }
+        best.map(|(_, time)| time)
     }
 }
 
@@ -356,6 +550,8 @@ pub(crate) struct Track {
     points: Arc<Points>,
     revision: u64,
     dropped: u64,
+    /// The most points that the track was last allowed to hold.
+    limit: usize,
     /// `None` for a track of a file.
     newest_at: Option<Instant>,
 }
@@ -368,6 +564,7 @@ impl Track {
             points: Arc::default(),
             revision: 0,
             dropped: 0,
+            limit: LIVE_POINTS_MAX,
             newest_at: Some(at),
         }
     }
@@ -387,21 +584,38 @@ impl Track {
             points,
             revision: 0,
             dropped: 0,
+            limit: LIVE_POINTS_MAX,
             newest_at: None,
         }
     }
 
-    /// Adds a point. When the track then holds more than [`LIVE_POINTS_MAX`] points, the
-    /// oldest whole block leaves.
-    fn push(&mut self, point: TrackPoint, at: Instant) {
-        // A live track gives its points to nobody, so this copies nothing.
-        let points = Arc::make_mut(&mut self.points);
-        points.push(point);
+    /// Adds a point. When the track then holds more than `limit` points, the oldest
+    /// whole blocks leave.
+    fn push(&mut self, point: TrackPoint, at: Instant, limit: usize) {
+        // With a handle on the points elsewhere this copies the list of blocks and the
+        // newest block at most; else it copies nothing.
+        Arc::make_mut(&mut self.points).push(point);
         self.newest_at = Some(at);
         self.revision += 1;
-        if points.len() > LIVE_POINTS_MAX {
+        self.keep(limit);
+    }
+
+    /// Lets the oldest whole blocks leave until at most `limit` points stay. The newest
+    /// block always stays.
+    fn keep(&mut self, limit: usize) {
+        self.limit = limit;
+        if self.points.len() <= limit {
+            return;
+        }
+        let points = Arc::make_mut(&mut self.points);
+        while points.len() > limit && points.blocks().len() > 1 {
             self.dropped += points.drop_oldest_block() as u64;
         }
+    }
+
+    /// The most points that the track holds now.
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
     }
 
     /// Where the points come from.
@@ -440,8 +654,9 @@ impl Track {
         self.points.count(kind)
     }
 
-    /// Grows by 1 with each point, so that a reader knows that the track changed.
-    /// Compare it only between two looks at a track with the same [`Self::id`].
+    /// Grows with each point and when old points leave, so that a reader knows that
+    /// the track changed. Compare it only between two looks at a track with the same
+    /// [`Self::id`].
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -453,10 +668,21 @@ impl Track {
 }
 
 /// The tracks of one connection.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TrackStore {
     /// In the order of [`TrackOrigin`]; no track is empty.
     tracks: Vec<Track>,
+    /// The most points of each track.
+    limit: usize,
+}
+
+impl Default for TrackStore {
+    fn default() -> TrackStore {
+        TrackStore {
+            tracks: Vec::new(),
+            limit: LIVE_POINTS_MAX,
+        }
+    }
 }
 
 impl TrackStore {
@@ -470,7 +696,19 @@ impl TrackStore {
                 index
             }
         };
-        self.tracks[index].push(point, at);
+        self.tracks[index].push(point, at, self.limit);
+    }
+
+    /// Sets the most points of each track. A track that holds more loses its oldest
+    /// blocks at once, also one that gets no points any more.
+    pub(crate) fn limit_to(&mut self, limit: usize) {
+        self.limit = limit;
+        for track in &mut self.tracks {
+            let dropped = track.dropped;
+            track.keep(limit);
+            // Points that left without a new one change the track too.
+            track.revision += u64::from(track.dropped != dropped);
+        }
     }
 
     /// Removes the track of `origin`.
@@ -526,6 +764,82 @@ pub(crate) mod tests {
         assert_eq!(track.count(SolutionKind::Fix), 44);
         let sum: usize = SolutionKind::ALL.iter().map(|&k| track.count(k)).sum();
         assert_eq!(sum, track.len());
+    }
+
+    /// Pushes points whose x is their number, from `from` up to `to`.
+    fn numbered(store: &mut TrackStore, from: u32, to: u32) {
+        for i in from..to {
+            let made = point(f64::from(i), SolutionKind::Single);
+            store.push(TrackOrigin::RAW, made, Instant::now());
+        }
+    }
+
+    #[test]
+    fn an_index_counts_from_the_first_point_that_is_kept() {
+        let mut store = TrackStore::default();
+        numbered(&mut store, 0, 1_000);
+        let x = |store: &TrackStore, i| store.tracks[0].points.get(i).map(|p| p.ecef[0]);
+        assert_eq!(x(&store, 300), Some(300.0));
+        assert_eq!(x(&store, 1_000), None);
+        // The blocks of the first 512 points leave.
+        store.limit_to(600);
+        assert_eq!(x(&store, 0), Some(512.0));
+        assert_eq!(x(&store, 300), Some(812.0));
+        assert_eq!(x(&store, 488), None);
+        // A limit that grows brings no point back.
+        store.limit_to(LIVE_POINTS_MAX);
+        assert_eq!(x(&store, 0), Some(512.0));
+    }
+
+    #[test]
+    fn a_handle_keeps_its_points_and_shares_the_full_blocks() {
+        let mut store = TrackStore::default();
+        numbered(&mut store, 0, 600);
+        let handle = Arc::clone(&store.tracks[0].points);
+        numbered(&mut store, 600, 900);
+        let now = &store.tracks[0].points;
+        assert_eq!((handle.len(), now.len()), (600, 900));
+        let last = handle.points().next_back().map(|p| p.ecef[0]);
+        assert_eq!(last, Some(599.0));
+        for i in 0..2 {
+            assert!(Arc::ptr_eq(&handle.blocks[i], &now.blocks[i]), "{i}");
+        }
+        // The newest block of the handle was copied, with room for a full block.
+        assert!(!Arc::ptr_eq(&handle.blocks[2], &now.blocks[2]));
+        assert_eq!(now.blocks[2].points.capacity(), BLOCK_POINTS);
+    }
+
+    #[test]
+    fn the_limit_of_each_track_is_its_share() {
+        for (tracks, limit) in [
+            (1, 1_000_000),
+            (4, 1_000_000),
+            (5, 800_000),
+            (6, 666_666),
+            (16, 250_000),
+        ] {
+            assert_eq!(live_limit(LIVE_POINTS_ALL, tracks), limit, "{tracks}");
+        }
+    }
+
+    // Blocks of 256 leave whole, so at most 255 points under the limit are lost.
+    #[test]
+    fn a_lower_limit_takes_the_oldest_blocks() {
+        let mut store = TrackStore::default();
+        let push = |store: &mut TrackStore, i: u32| {
+            let made = point(f64::from(i), SolutionKind::Single);
+            store.push(TrackOrigin::RAW, made, Instant::now());
+        };
+        (0..3_000).for_each(|i| push(&mut store, i));
+        let before = store.tracks()[0].revision();
+        store.limit_to(1_000);
+        assert!(store.tracks()[0].revision() > before);
+        push(&mut store, 3_000);
+        let track = &store.tracks()[0];
+        assert!(track.len() <= 1_000 && track.len() > 1_000 - 256);
+        assert_eq!(track.dropped() as usize + track.len(), 3_001);
+        assert_eq!(track.points().next_back().map(|p| p.ecef[0]), Some(3_000.0));
+        assert_eq!(track.limit(), 1_000);
     }
 
     #[test]
@@ -586,6 +900,44 @@ pub(crate) mod tests {
                 assert_eq!(point.kind, SolutionKind::Other);
             }
         }
+    }
+
+    // The accuracy of NAV-PVT is a radius. A base position is not measured.
+    #[test]
+    fn a_receiver_point_keeps_the_reported_radius_unless_it_is_a_base() {
+        let position = GeoPoint {
+            lat_deg: 0.0,
+            lon_deg: 0.0,
+            height_m: 0.0,
+        };
+        let estimate = |fix_type, h_acc_m| {
+            let mut pvt = pvt(0, true, None);
+            (pvt.fix_type, pvt.h_acc_m) = (fix_type, h_acc_m);
+            receiver_point(&pvt, position).estimate()
+        };
+        assert_eq!(estimate(FixType::Fix3D, 1.5), Estimate::Reported(1.5));
+        assert_eq!(estimate(FixType::TimeOnly, 1.5), Estimate::None);
+        assert_eq!(estimate(FixType::Fix3D, 0.0), Estimate::None);
+        assert_eq!(estimate(FixType::Fix3D, f64::NAN), Estimate::None);
+    }
+
+    // At latitude 0 and longitude 0 east is the Earth-fixed y axis, north is z and up
+    // is x. So east has 2 m, north 1 m, and their covariance is the term zy, 1 m^2.
+    #[test]
+    fn a_solution_point_has_the_ellipse_of_its_horizontal_covariance() {
+        let time = Time::from_gps_week(2399, 1.0).expect("a time");
+        let mut made = solution(time, [6_378_137.0, 0.0, 0.0]);
+        made.covariance = [[9.0, 0.0, 0.0], [0.0, 4.0, 1.0], [0.0, 1.0, 1.0]];
+        let events = vec![SessionEvent::Epoch {
+            time,
+            result: Ok(made),
+        }];
+        let points: Vec<TrackPoint> = solution_points(&update(1, events, Instant::now())).collect();
+        let Estimate::Ellipse { east, north, cross } = points[0].estimate() else {
+            panic!("no ellipse");
+        };
+        let off = [east - 2.0, north - 1.0, cross - 1.0];
+        assert!(off.iter().all(|v| v.abs() < 1e-6), "{off:?}");
     }
 
     // The rows of the table: the fix types without a position fix, then the carrier

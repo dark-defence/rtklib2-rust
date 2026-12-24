@@ -105,9 +105,20 @@ pub(crate) fn touch(a: Rect, b: Rect) -> bool {
 /// A place for each wish, in their order: the first box that lies whole in `view` and
 /// touches no box of `taken` and no box placed before. `None` when there is none.
 pub(crate) fn place(view: Rect, taken: &[Rect], wishes: &[Wish]) -> Vec<Option<Placed>> {
+    first_free(view, taken, wishes, usize::MAX)
+}
+
+/// As [`place`], but a box stands right of its point or left of it and is never moved.
+pub(crate) fn level(view: Rect, taken: &[Rect], wishes: &[Wish]) -> Vec<Option<Placed>> {
+    // The first two boxes of [`boxes`] are the ones that are level with the point.
+    first_free(view, taken, wishes, 2)
+}
+
+/// A place for each wish among the first `tries` of its [`boxes`].
+fn first_free(view: Rect, taken: &[Rect], wishes: &[Wish], tries: usize) -> Vec<Option<Placed>> {
     let mut used = taken.to_vec();
     let free = |wish: &Wish| {
-        let placed = boxes(*wish).find(|one| {
+        let placed = boxes(*wish).take(tries).find(|one| {
             view.contains_rect(one.rect) && !used.iter().any(|&other| touch(one.rect, other))
         });
         used.extend(placed.map(|one| one.rect));

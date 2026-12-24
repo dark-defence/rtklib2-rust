@@ -301,10 +301,7 @@ fn every_view_draws_before_any_data() {
     assert_eq!(app.entry().model.status, STATUS_NOT_CONNECTED);
     for (title, drawn) in &drawn {
         assert!(drawn.has("\nLayers\n"), "{title}");
-        assert!(
-            drawn.has("Open a solution file, or connect a receiver."),
-            "{title}"
-        );
+        assert!(drawn.has("Open a file, or connect a receiver."), "{title}");
     }
 }
 
@@ -2933,7 +2930,9 @@ impl Bench {
         let mut output = self.ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
+                    all: None,
                     shown: &[],
+                    kml: &[],
                     known: false,
                     now: self.now,
                 };

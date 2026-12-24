@@ -26,6 +26,28 @@ const DEFAULT_SNR_ERROR: f64 = 0.0;
 /// Default factor of the receiver error term: off. RTKLIB-EX value.
 const DEFAULT_RECEIVER_ERROR: f64 = 0.0;
 
+/// Default standard deviation of a Doppler measurement (Hz). RTKLIB-EX value.
+const DEFAULT_DOPPLER_ERROR: f64 = 1.0;
+
+/// The values of the broadcast ionosphere model of the single point solution (RTKLIB-EX
+/// option `pos1-ionoopt`).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SppIonosphere {
+    /// The values that GPS sends
+    /// ([`Navigation::klobuchar`](crate::ephemeris::Navigation::klobuchar)); without them,
+    /// or when all eight are 0, the default values of RTKLIB-EX. The option value `brdc`.
+    #[default]
+    Broadcast,
+    /// The values that QZSS sends
+    /// ([`Navigation::qzss_klobuchar`](crate::ephemeris::Navigation::qzss_klobuchar)), for
+    /// the satellites of every system. The option value `qzs-brdc`. Without values, or when
+    /// all eight are 0, the ionosphere delay counts as 0 with the variance 0; the values of
+    /// GPS are not taken instead. In a live session that is so until the first ionosphere
+    /// page of a QZSS satellite.
+    BroadcastQzss,
+}
+
 /// Options of the single point positioning.
 ///
 /// The struct is `non_exhaustive`: start from [`SppOptions::default`] and set the
@@ -151,12 +173,30 @@ pub struct SppOptions {
     ///
     /// [`SignalObs::pseudorange_std`]: crate::obs::SignalObs::pseudorange_std
     pub receiver_error: f64,
+    /// Standard deviation of one Doppler measurement (Hz), RTKLIB-EX option
+    /// `stats-errdoppler`. Default: 1. It weights the velocity estimate only.
+    ///
+    /// The deviation of a range rate is this value times the wavelength. Above 0 it
+    /// scales the weights of all satellites alike, so only the deviations of the velocity
+    /// change. A very large value, such as 1e300, or a very small one, such as 1e-300,
+    /// takes the squares of the weights out of the number range: there is no velocity
+    /// then. At 0 or below each range rate has the deviation 1 m/s, whatever its
+    /// wavelength, as in RTKLIB-EX, so the velocity itself changes a little. A value that
+    /// is not finite gives no velocity
+    /// ([`Solution::velocity`](crate::spp::Solution::velocity) is `None`), except minus
+    /// infinity, which counts as a value below 0. The position does not depend on this
+    /// value.
+    pub doppler_error: f64,
+    /// The values of the broadcast ionosphere model. Default: [`SppIonosphere::Broadcast`],
+    /// the values of GPS.
+    pub ionosphere: SppIonosphere,
 }
 
 impl Default for SppOptions {
     /// The defaults of `rnx2rtkp`: an elevation mask of 15 degrees and the systems GPS,
     /// GLONASS, Galileo and BeiDou, with RAIM off, no signal strength weight, no SNR mask,
-    /// no excluded or included satellites and no receiver error term.
+    /// no excluded or included satellites, no receiver error term, a Doppler error of 1 Hz and
+    /// the ionosphere values of GPS.
     fn default() -> SppOptions {
         SppOptions {
             elevation_mask: DEFAULT_ELEVATION_MASK_DEG.to_radians(),
@@ -176,6 +216,8 @@ impl Default for SppOptions {
             excluded_satellites: Vec::new(),
             included_satellites: Vec::new(),
             receiver_error: DEFAULT_RECEIVER_ERROR,
+            doppler_error: DEFAULT_DOPPLER_ERROR,
+            ionosphere: SppIonosphere::default(),
         }
     }
 }

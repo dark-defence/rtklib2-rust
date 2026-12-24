@@ -17,6 +17,13 @@ const DEPTH_MAX: usize = 64;
 const MARKS_MAX: usize = 4_000_000;
 /// The most namespace declarations of a text (start value, `untested`).
 const NAMESPACES_MAX: usize = 1_000;
+/// The most bytes of one namespace address. The XML reader compares whole addresses for
+/// each pair of attributes, so a long address makes a small text run for minutes (start
+/// value, `untested`).
+const NAMESPACE_BYTES_MAX: usize = 200;
+/// The most namespace declarations times bytes `<` and `=`. The XML reader searches the
+/// declarations in scope for each element (start value, `untested`).
+const NAMESPACE_SEARCH_MAX: usize = 400_000_000;
 /// The most attributes of one element, namespace declarations included (start value,
 /// `untested`).
 const ATTRIBUTES_MAX: usize = 100;
@@ -25,6 +32,7 @@ const LOOK_EVERY_BYTES: usize = 1_000_000;
 
 const DEPTH_TEXT: &str = "The KML file is nested deeper than 64 levels.";
 const TOO_MANY_TEXT: &str = "The KML file has too many elements.";
+const LONG_ADDRESS_TEXT: &str = "The KML file has a namespace address that is too long.";
 const DTD_TEXT: &str = "The KML file has a document type (DTD), which the program does not read.";
 
 /// What a walk has seen so far.
@@ -32,6 +40,8 @@ const DTD_TEXT: &str = "The KML file has a document type (DTD), which the progra
 struct Seen {
     depth: usize,
     namespaces: usize,
+    /// The bytes `<` and `=` of the whole text.
+    marks: usize,
 }
 
 /// Refuses text that the XML reader would answer with too much memory or time. Text that
@@ -51,7 +61,7 @@ pub(crate) fn check(text: &str, progress: &Progress) -> Result<(), Failure> {
             return Err(message(TOO_MANY_TEXT));
         }
     }
-    walk(bytes, progress)
+    walk(bytes, marks, progress)
 }
 
 /// The place behind the first `end` at or behind `from`.
@@ -64,8 +74,11 @@ fn behind(bytes: &[u8], from: usize, end: &[u8]) -> Option<usize> {
 /// Markup that the XML reader does not read as elements: how it starts and ends.
 const SKIPPED: [(&[u8], &[u8]); 3] = [(b"<!--", b"-->"), (b"<![CDATA[", b"]]>"), (b"<?", b"?>")];
 
-fn walk(bytes: &[u8], progress: &Progress) -> Result<(), Failure> {
-    let mut seen = Seen::default();
+fn walk(bytes: &[u8], marks: usize, progress: &Progress) -> Result<(), Failure> {
+    let mut seen = Seen {
+        marks,
+        ..Seen::default()
+    };
     let mut at = 0;
     let mut look = 0;
     loop {
@@ -126,8 +139,16 @@ fn element(bytes: &[u8], from: usize, seen: &mut Seen) -> Result<Option<usize>, 
             }
             b'=' => {
                 attributes += 1;
-                seen.namespaces += usize::from(declares_namespace(bytes.get(..at)));
-                if attributes > ATTRIBUTES_MAX || seen.namespaces > NAMESPACES_MAX {
+                let declares = declares_namespace(bytes.get(..at));
+                seen.namespaces += usize::from(declares);
+                if declares && value_bytes(bytes, at + 1) > NAMESPACE_BYTES_MAX {
+                    return Err(message(LONG_ADDRESS_TEXT));
+                }
+                let searched = seen.namespaces.saturating_mul(seen.marks);
+                if attributes > ATTRIBUTES_MAX
+                    || seen.namespaces > NAMESPACES_MAX
+                    || searched > NAMESPACE_SEARCH_MAX
+                {
                     return Err(message(TOO_MANY_TEXT));
                 }
             }
@@ -136,6 +157,16 @@ fn element(bytes: &[u8], from: usize, seen: &mut Seen) -> Result<Option<usize>, 
         at += 1;
     }
     Ok(None)
+}
+
+/// The bytes of the quoted value at `from`, blanks before it aside; 0 when no whole
+/// value stands there.
+fn value_bytes(bytes: &[u8], from: usize) -> usize {
+    let value = bytes.get(from..).unwrap_or_default().trim_ascii_start();
+    let Some((&quote @ (b'"' | b'\''), rest)) = value.split_first() else {
+        return 0;
+    };
+    rest.iter().position(|&byte| byte == quote).unwrap_or(0)
 }
 
 /// Whether the name that `before` ends with, blanks aside, is `xmlns` or `xmlns:...`.

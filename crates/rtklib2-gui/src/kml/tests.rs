@@ -3,6 +3,7 @@
 //! count of days and leap seconds by hand.
 
 use super::*;
+use crate::kmz::Unpacked;
 use crate::kmz::tests::Numbers;
 
 /// A KML text with `body` inside the root; the root stands on the first line of the body.
@@ -10,8 +11,24 @@ fn kml(body: &str) -> String {
     format!("<kml xmlns=\"http://www.opengis.net/kml/2.2\">{body}</kml>")
 }
 
-fn outcome(text: &str) -> Result<KmlFile, Failure> {
+/// Reads `bytes` as a plain file, with room for `most` points.
+fn read_text(bytes: Vec<u8>, most: usize, progress: &Progress) -> Result<KmlFile, Failure> {
+    let limits = Limits {
+        points: most,
+        open: 0,
+    };
     read(
+        Unpacked {
+            text: bytes,
+            more: 0,
+        },
+        limits,
+        progress,
+    )
+}
+
+fn outcome(text: &str) -> Result<KmlFile, Failure> {
+    read_text(
         text.as_bytes().to_vec(),
         COORDINATES_MAX,
         &Progress::default(),
@@ -701,9 +718,9 @@ fn a_hidden_group_is_off_and_hidden_shapes_of_others_are_counted() {
     }
     let mixed = file(&format!("{off_place}{}", place("3,4")));
     assert!(!mixed.groups[0].hidden);
-    assert_eq!(mixed.notes, ["1 shape is hidden by the file."]);
+    assert_eq!(mixed.notes, ["1 shape that the file hides is shown."]);
     let both = file(&format!("{off_place}{off_place}{}", place("3,4")));
-    assert_eq!(both.notes, ["2 shapes are hidden by the file."]);
+    assert_eq!(both.notes, ["2 shapes that the file hides are shown."]);
     let shown = file(&placemark(&format!(
         "<visibility>1</visibility>{}",
         point("1,2")
@@ -760,7 +777,7 @@ fn the_notes_stand_in_their_order() {
     let mut text = kml(&body).into_bytes();
     let at = text.len() - "</kml>".len();
     text.splice(at..at, *b"<name>\xe9</name>");
-    let Ok(file) = read(text, COORDINATES_MAX, &Progress::default()) else {
+    let Ok(file) = read_text(text, COORDINATES_MAX, &Progress::default()) else {
         panic!("not read");
     };
     assert_eq!(
@@ -769,7 +786,7 @@ fn the_notes_stand_in_their_order() {
             "Not shown: 1 network link",
             HEIGHTS_TEXT,
             LETTERS_TEXT,
-            "1 shape is hidden by the file.",
+            "1 shape that the file hides is shown.",
         ]
     );
 }
@@ -825,12 +842,19 @@ fn a_file_with_nothing_to_show_says_why() {
 fn more_coordinates_than_may_come_refuse_the_file() {
     let places = |count: usize| kml(&place("1,2").repeat(count)).into_bytes();
     let progress = Progress::default();
-    let Ok(file) = read(places(1_000), 1_000, &progress) else {
+    let Ok(file) = read_text(places(1_000), 1_000, &progress) else {
         panic!("not read");
     };
     assert_eq!(file.coordinates, 1_000);
     assert_eq!(
-        said(read(places(1_001), 1_000, &progress)),
+        said(read_text(places(1_001), 1_000, &progress)),
+        "Too many points: the limit for all open files is 1,000."
+    );
+    // The limit of one file holds also when there is more room.
+    let tuples = "1,2 ".repeat(COORDINATES_MAX + 1);
+    let text = kml(&placemark(&line_string(&tuples))).into_bytes();
+    assert_eq!(
+        said(read_text(text, 4 * COORDINATES_MAX, &progress)),
         TOO_MANY_COORDINATES_TEXT
     );
     // A shape that is left out counts, and so does a place of a track.
@@ -839,7 +863,8 @@ fn more_coordinates_than_may_come_refuse_the_file() {
         placemark("<Track><coord>1 2</coord><coord>3 4</coord><coord>5 6</coord></Track>"),
     ] {
         let text = kml(&body).into_bytes();
-        assert_eq!(said(read(text, 1, &progress)), TOO_MANY_COORDINATES_TEXT);
+        let limit = "Too many points: the limit for all open files is 1.";
+        assert_eq!(said(read_text(text, 1, &progress)), limit);
     }
 }
 
@@ -868,7 +893,7 @@ fn text_that_cannot_be_read_names_the_line() {
 fn utf16_and_another_root_are_refused() {
     for mark in [[0xff, 0xfe], [0xfe, 0xff]] {
         let text = [&mark[..], b"<\0"].concat();
-        let result = read(text, COORDINATES_MAX, &Progress::default());
+        let result = read_text(text, COORDINATES_MAX, &Progress::default());
         assert_eq!(said(result), "The KML text is in UTF-16; save it as UTF-8.");
     }
     assert_eq!(said(outcome("<gpx/>")), "The file is not a KML file.");
@@ -880,7 +905,7 @@ fn bytes_that_are_not_utf8_keep_the_places() {
         b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><kml><Placemark><name>".to_vec();
     text.push(0xe9);
     text.extend(b"</name><Point><coordinates>8.5,47.4</coordinates></Point></Placemark></kml>");
-    let Ok(file) = read(text, COORDINATES_MAX, &Progress::default()) else {
+    let Ok(file) = read_text(text, COORDINATES_MAX, &Progress::default()) else {
         panic!("not read");
     };
     assert!(geometries(&file) == [&Geometry::Place([8.5, 47.4])]);
@@ -910,14 +935,14 @@ fn work_that_is_told_to_stop_is_cancelled() {
     let progress = Progress::default();
     progress.cancel();
     let text = kml(&place("1,2")).into_bytes();
-    let result = read(text, COORDINATES_MAX, &progress);
+    let result = read_text(text, COORDINATES_MAX, &progress);
     assert!(matches!(result, Err(Failure::Cancelled)));
     // The walk looks at the flag by itself, at the first element and then every so many.
     let document = Document::parse("<kml/>").unwrap();
     let mut reader = Reader {
         document: &document,
         progress: &progress,
-        most: COORDINATES_MAX,
+        limits: Limits::of_program(0),
         coordinates: 0,
         elements: 0,
         styles: Styles::default(),
@@ -986,7 +1011,7 @@ fn changed_bytes_give_a_refusal_or_numbers_in_range() {
             let at = numbers.below(bytes.len());
             bytes[at] ^= 1 + numbers.below(255) as u8;
         }
-        let Ok(file) = read(bytes, COORDINATES_MAX, &Progress::default()) else {
+        let Ok(file) = read_text(bytes, COORDINATES_MAX, &Progress::default()) else {
             continue;
         };
         read_count += 1;
@@ -1010,4 +1035,30 @@ fn changed_bytes_give_a_refusal_or_numbers_in_range() {
     }
     // The test says nothing when every copy is refused.
     assert!(read_count > 0, "no copy was read");
+}
+
+#[test]
+fn further_files_of_an_archive_are_named_after_the_letters() {
+    let read_with = |body: &str, more| {
+        let unpacked = Unpacked {
+            text: kml(body).into_bytes(),
+            more,
+        };
+        read(unpacked, Limits::of_program(0), &Progress::default())
+    };
+    let body = format!("<NetworkLink/>{}", place("1,2"));
+    for (more, line) in [
+        (1, "1 more KML file in the archive is not opened."),
+        (2, "2 more KML files in the archive are not opened."),
+    ] {
+        let Ok(file) = read_with(&body, more) else {
+            panic!("not read");
+        };
+        assert_eq!(file.notes, ["Not shown: 1 network link", line]);
+    }
+    assert_eq!(
+        said(read_with("<NetworkLink/>", 2)),
+        "The KML file holds nothing that the map can show. Not shown: 1 network link \
+         2 more KML files in the archive are not opened."
+    );
 }

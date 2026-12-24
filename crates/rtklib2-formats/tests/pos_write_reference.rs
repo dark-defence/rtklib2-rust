@@ -11,10 +11,9 @@
 
 mod common;
 
-use common::{NO_POSITION_MARK, stored_pos_files, testdata};
+use common::{NO_POSITION_MARK, header_of, option_lines_of, stored_pos_files, testdata};
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::Solution;
-use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
 use rtklib2_formats::pos::{
     PosAngleForm, PosForm, PosHeader, PosOptions, PosReader, PosTimeForm, PosTimeSystem, PosWriter,
@@ -52,8 +51,8 @@ const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
 /// Number of files and of lines that the test compares. A change of the stored files
 /// changes them.
-const FILES_COMPARED: usize = 199;
-const LINES_COMPARED: usize = 15876;
+const FILES_COMPARED: usize = 205;
+const LINES_COMPARED: usize = 16531;
 
 /// The options of the runs that differ from the default. A file not named here is in
 /// degrees, GPS week and time of week with 3 decimals, with blanks.
@@ -138,43 +137,6 @@ const NAMED: [&str; 29] = [
     "post_form_dec0.pos",
     "post_form_dec12.pos",
 ];
-
-/// The time of the line `obs start` or `obs end`, from its week and time of week.
-fn header_time(line: &str) -> Time {
-    let after = line.split("(week").nth(1).unwrap();
-    let mut words = after.trim_end_matches("s)").split_whitespace();
-    let week = words.next().unwrap().parse().unwrap();
-    let tow = words.next().unwrap().parse().unwrap();
-    Time::from_gps_week(week, tow).unwrap()
-}
-
-/// The header of a stored file, when it has one.
-fn header_of(text: &str) -> Option<PosHeader> {
-    let value = |line: &str, label: &str| line.strip_prefix(label).map(str::to_string);
-    let mut lines = text.split('\n');
-    let program = value(lines.next()?, "% program   : ")?;
-    let inputs = lines
-        .clone()
-        .filter_map(|line| value(line, "% inp file  : "))
-        .collect();
-    let time = |label: &str| header_time(text.split('\n').find(|l| l.starts_with(label)).unwrap());
-    Some(PosHeader {
-        program,
-        inputs,
-        first_epoch: time("% obs start :"),
-        last_epoch: time("% obs end   :"),
-    })
-}
-
-/// The option lines of a stored file: header lines with CR LF that are not the legend
-/// or the column line.
-fn option_lines_of(text: &str) -> Vec<String> {
-    text.split('\n')
-        .filter(|line| line.starts_with("% ") && !line.starts_with("% (") && line.ends_with('\r'))
-        .filter(|line| !line.starts_with("%  "))
-        .map(|line| line[2..].trim_end_matches('\r').to_string())
-        .collect()
-}
 
 /// The solutions of a stored file and its base station.
 fn read(path: &Path, text: &str) -> (Vec<Solution>, Option<EcefPosition>) {

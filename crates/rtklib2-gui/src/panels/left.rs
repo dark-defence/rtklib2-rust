@@ -52,6 +52,20 @@ pub(crate) struct Asked {
     pub(crate) layer: Option<LayerAction>,
 }
 
+/// The width of the free strip at the right of the list, where its scroll bar
+/// lies when the list scrolls (points): the right margin of a side panel.
+fn bar_room(style: &egui::Style) -> i8 {
+    egui::Frame::side_top_panel(style).inner_margin.right
+}
+
+/// The frame of the panel. Its right margin is inside the list, under the
+/// scroll bar.
+pub(crate) fn frame(style: &egui::Style) -> egui::Frame {
+    let mut frame = egui::Frame::side_top_panel(style);
+    frame.inner_margin.right = 0;
+    frame
+}
+
 /// Draws the panel and returns what the user asked for.
 pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
     let LeftPanel {
@@ -72,43 +86,58 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         ui.set_max_width(FIELD_WIDTH);
         ground_map(ui, ground);
     });
+    // The strip is there always: no row changes its width when the bar comes
+    // or goes.
+    let room = bar_room(ui.style());
+    ui.spacing_mut().scroll.bar_width = f32::from(room);
+    let strip = egui::Margin {
+        right: room,
+        ..egui::Margin::ZERO
+    };
     egui::ScrollArea::vertical()
         .auto_shrink([true, false])
         .show(ui, |ui| {
-            // Long texts wrap, so that they do not make the panel wider than the fields.
-            ui.set_max_width(FIELD_WIDTH);
-            let entry = receivers_block.show(
-                ui,
-                Block {
-                    receivers,
-                    layers,
-                    satellites,
-                    now,
-                },
-            );
-            ui.separator();
-            // Ids per receiver: a field keeps its undo history by its id.
-            let own = ui.push_id(receivers.selected().id(), |ui| connection.show(ui, view));
-            let action = own.inner;
-            ui.separator();
-            ui.add_enabled(
-                !view.connected,
-                egui::Checkbox::new(&mut options.gui_messages, "Turn on the GUI messages in RAM"),
-            )
-            .on_hover_text(format!("Used when the port opens. {OUTPUTS_STAY_TEXT}"));
-            ui.checkbox(
-                &mut options.raw_measurements,
-                "Turn on raw measurements in RAM",
-            )
-            .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
-            ui.separator();
-            let layer = layers.show_files(ui, files, receivers.iter().any(is_listed));
-            Asked {
-                connection: action,
-                entry,
-                layer,
-            }
+            egui::Frame::NONE.inner_margin(strip).show(ui, |ui| {
+                // Long texts wrap, so that they do not make the panel wider than
+                // the fields.
+                ui.set_max_width(FIELD_WIDTH);
+                let entry = receivers_block.show(
+                    ui,
+                    Block {
+                        receivers,
+                        layers,
+                        satellites,
+                        now,
+                    },
+                );
+                ui.separator();
+                // Ids per receiver: a field keeps its undo history by its id.
+                let own = ui.push_id(receivers.selected().id(), |ui| connection.show(ui, view));
+                let action = own.inner;
+                ui.separator();
+                ui.add_enabled(
+                    !view.connected,
+                    egui::Checkbox::new(
+                        &mut options.gui_messages,
+                        "Turn on the GUI messages in RAM",
+                    ),
+                )
+                .on_hover_text(format!("Used when the port opens. {OUTPUTS_STAY_TEXT}"));
+                ui.checkbox(
+                    &mut options.raw_measurements,
+                    "Turn on raw measurements in RAM",
+                )
+                .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
+                ui.separator();
+                let layer = layers.show_files(ui, files, receivers.iter().any(is_listed));
+                Asked {
+                    connection: action,
+                    entry,
+                    layer,
+                }
+            })
         })
+        .inner
         .inner
 }
 

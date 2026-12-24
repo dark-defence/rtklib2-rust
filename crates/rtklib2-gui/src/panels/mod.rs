@@ -41,27 +41,62 @@ pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
 /// same row: a new row starts before the word when the two do not fit beside what
 /// stands there. `add` draws them and gives the two responses; `salt` is unique in
 /// `ui`.
-pub(crate) fn keep_together(
+pub(crate) fn keep_together<const N: usize>(
     ui: &mut egui::Ui,
     salt: &str,
-    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; 2],
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
 ) {
-    // The width of the two is known from the frame before.
+    kept(ui, salt, false, add);
+}
+
+/// The width of a separator, points: the default of `egui::Separator`.
+const SEPARATOR_WIDTH: f32 = 6.0;
+
+/// [`keep_together`] for a group that a separator sets off from the one before it.
+/// The separator is drawn only when the group stays in that line.
+pub(crate) fn keep_group<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    kept(ui, salt, true, add);
+}
+
+fn kept<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    separated: bool,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    // The width of the parts is known from the frame before.
     let id = ui.make_persistent_id(salt);
     let known: Option<f32> = ui.data(|data| data.get_temp(id));
     let at_start = ui.cursor().left() <= ui.max_rect().left() + 1.0;
-    if !at_start && known.is_some_and(|width| width > ui.available_size_before_wrap().x) {
+    let line = if separated {
+        SEPARATOR_WIDTH + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    let room = ui.available_size_before_wrap().x;
+    if !at_start && known.is_some_and(|width| line + width > room) {
         ui.end_row();
         // The word stands in the middle of a row as high as the box.
         ui.set_row_height(ui.spacing().interact_size.y);
+    } else if separated && !at_start {
+        ui.separator();
     }
-    let [word, boxed] = add(ui);
-    let width = word.rect.width() + ui.spacing().item_spacing.x + boxed.rect.width();
+    let parts = add(ui);
+    let gaps = ui.spacing().item_spacing.x * (N - 1) as f32;
+    let width = parts.iter().map(|part| part.rect.width()).sum::<f32>() + gaps;
     if known != Some(width) {
         ui.data_mut(|data| data.insert_temp(id, width));
         ui.ctx().request_repaint();
-        // Two that were drawn apart are laid out once more, before they are shown.
-        if !word.rect.y_range().intersects(boxed.rect.y_range()) {
+        // Parts that were drawn apart are laid out once more, before they are shown.
+        let row = parts[0].rect.y_range();
+        if parts
+            .iter()
+            .any(|part| !row.intersects(part.rect.y_range()))
+        {
             ui.ctx().request_discard("a word apart from its box");
         }
     }
