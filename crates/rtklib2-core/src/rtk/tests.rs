@@ -571,6 +571,7 @@ fn a_new_engine_has_empty_views() {
         velocity: None,
         acceleration: None,
         troposphere: [None, None],
+        glonass_bias: [None, None],
     };
     assert_eq!(rtk.states(), empty);
     for (i, value) in [1.0, 2.0, 3.0].into_iter().enumerate() {

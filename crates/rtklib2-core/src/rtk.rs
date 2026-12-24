@@ -725,6 +725,7 @@ fn rtk_states(held: impl Fn(StateKey) -> Option<f64>) -> RtkStates {
             held(StateKey::Troposphere(receiver, 0))
                 .map(|_| array::from_fn(|k| value(StateKey::Troposphere(receiver, k))))
         }),
+        glonass_bias: array::from_fn(|f| held(StateKey::GlonassBias(f))),
     }
 }
 
@@ -1181,6 +1182,8 @@ impl RtkOptions {
             self.ambiguity.ratio_threshold_min, self.ambiguity.ratio_threshold_max,
             self.ambiguity.hold_variance,
             self.ambiguity.hold_gain,
+            self.ambiguity.glonass_bias_variance,
+            self.ambiguity.glonass_bias_noise,
         ];
         non_negative.extend(self.error_ratio);
         non_negative.extend(self.slip_threshold_gf);
@@ -1192,7 +1195,8 @@ impl RtkOptions {
             && self.snr_max.is_finite()
             && self.doppler_error.is_finite()
             && self.ambiguity.elevation_mask.is_finite()
-            && self.ambiguity.hold_elevation_mask.is_finite();
+            && self.ambiguity.hold_elevation_mask.is_finite()
+            && self.ambiguity.glonass_bias.is_finite();
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {
             Ok(())
@@ -1510,6 +1514,10 @@ pub struct RtkStates {
     /// (m), then the two gradients (north, east; they have no unit). With `Estimate` the
     /// gradients are not states and the view gives 0.0 for them. `None` without the state.
     pub troposphere: [Option<[f64; 3]>; 2],
+    /// The receiver bias between the GLONASS channels of the first two frequencies (m for each
+    /// step of the channel number), estimated with [`GlonassAmbiguity::AutoCalibration`].
+    /// `None` without the state.
+    pub glonass_bias: [Option<f64>; 2],
 }
 
 #[cfg(test)]

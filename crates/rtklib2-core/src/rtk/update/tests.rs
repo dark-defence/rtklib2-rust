@@ -574,6 +574,7 @@ impl Setup {
             base: &base,
             nav: &nav,
             options: &self.options,
+            fixed_glonass_bias: None,
         };
         update_biases(&mut self.states, &mut self.tracks, &input, &mut self.events);
     }
@@ -869,6 +870,7 @@ fn update_states_sets_the_position_and_the_biases_only() {
         base: &[1],
         nav: &nav,
         options: &s.options,
+        fixed_glonass_bias: None,
     };
     update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
     let mut expected: Vec<StateKey> = (0..9).map(pos).collect();
@@ -902,6 +904,7 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
             base: &[1],
             nav: &nav,
             options: &s.options,
+            fixed_glonass_bias: None,
         };
         update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
         s.states
@@ -956,6 +959,7 @@ fn update_states_starts_the_ionosphere_only_with_an_estimate() {
             base: &[1],
             nav: &nav,
             options: &s.options,
+            fixed_glonass_bias: None,
         };
         update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
         s.states

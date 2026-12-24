@@ -35,7 +35,7 @@ use super::{
     ResidualKind, RtkEvent, RtkIonosphere, RtkOptions,
 };
 use crate::atmos::{niell_mapping, saastamoinen_delay};
-use crate::consts::CLIGHT;
+use crate::consts::{CLIGHT, DFRQ1_GLO, DFRQ2_GLO};
 use crate::coord::{EcefPosition, Geodetic, ecef_to_geodetic, norm};
 use crate::ephemeris::{Navigation, SatState};
 use crate::error::Error;
@@ -519,6 +519,17 @@ pub(crate) struct DoubleDifferences {
     pub(crate) baseline: Option<BaselineResidual>,
 }
 
+/// The step of the GLONASS frequency (Hz for each channel number) that divides the frequency
+/// difference of a pair in a row of the frequency `frq` (0 or 1): the difference of the
+/// channel numbers.
+fn glonass_channel_step(frq: usize, code: bool) -> f64 {
+    if frq == 0 && !code {
+        DFRQ1_GLO
+    } else {
+        DFRQ2_GLO
+    }
+}
+
 /// Whether the pair of a reference and another satellite of these systems takes its channel
 /// biases at the frequency `frq`: a pair of GLONASS satellites on the first two frequencies,
 /// a GPS reference with an SBAS satellite on every one.
@@ -881,6 +892,15 @@ fn pair_row(
             h.push((key_i, CLIGHT / freq_i));
             h.push((key_j, -CLIGHT / freq_j));
         }
+    }
+    if options.ambiguity.glonass == GlonassAmbiguity::AutoCalibration
+        && (sat_i.system(), sat_j.system()) == (System::Glonass, System::Glonass)
+        && frq < GLONASS_BIAS_FREQUENCIES
+    {
+        let key = StateKey::GlonassBias(frq);
+        let df = (freq_i - freq_j) / glonass_channel_step(frq, code);
+        v -= df * input.states.value(key);
+        h.push((key, df));
     }
     if options.ambiguity.glonass == GlonassAmbiguity::FixAndHold
         && has_channel_bias((sat_i.system(), sat_j.system()), frq)

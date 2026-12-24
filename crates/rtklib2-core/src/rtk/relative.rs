@@ -589,6 +589,16 @@ fn relative_position(
     );
     let rover_index: Vec<usize> = pairs.iter().map(|&(u, _)| u).collect();
     let base_index: Vec<usize> = pairs.iter().map(|&(_, r)| rover_count + r).collect();
+    let fixed_enough = ambiguity_state.fixed_epochs >= options.ambiguity.min_fixed_epochs;
+    let fixed_glonass_bias = fixed_enough.then(|| {
+        array::from_fn(|f| {
+            let value = ambiguity_state.value(StateKey::GlonassBias(f));
+            (
+                value.unwrap_or(0.0),
+                ambiguity_state.fixed_glonass_variance[f],
+            )
+        })
+    });
     update_states(
         states,
         tracks,
@@ -602,6 +612,7 @@ fn relative_position(
             base: &base_index,
             nav,
             options,
+            fixed_glonass_bias,
         },
         events,
     );
