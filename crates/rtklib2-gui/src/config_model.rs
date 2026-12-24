@@ -426,6 +426,13 @@ pub(crate) enum Confirm {
         /// What each memory would lose.
         lists: FactoryLists,
     },
+    /// Keep for good the values of now that would be lost at power off.
+    KeepForGood {
+        /// Also BBR.
+        also_bbr: bool,
+        /// The items, in the order they go out.
+        items: Vec<(KeyId, RawValue)>,
+    },
     /// A reset.
     Reset(ResetKind),
 }
@@ -480,6 +487,10 @@ pub(crate) struct ConfigModel {
     unknown: HashSet<KeyId>,
     /// Columns that were read again without the unknown keys.
     reread: [bool; 4],
+    /// The typed search of the view.
+    search: String,
+    /// Only changed or only lost settings are shown.
+    only: bool,
     note: String,
     restart_hint: bool,
 }
@@ -1227,7 +1238,6 @@ impl ConfigModel {
     }
 
     /// The dialog that is open.
-    #[cfg(test)]
     pub(crate) fn confirm(&self) -> Option<&Confirm> {
         self.confirm.as_ref()
     }
@@ -1401,6 +1411,9 @@ impl ConfigModel {
                 also_flash,
                 items,
             } => self.write_requests(tags, also_bbr, also_flash, items),
+            Confirm::KeepForGood { also_bbr, items } => {
+                self.write_requests(tags, also_bbr, true, items)
+            }
             Confirm::Defaults { bbr, flash, lists } => {
                 let mut requests = Vec::new();
                 for (chosen, layer, keys) in [
@@ -1445,7 +1458,7 @@ mod missing;
 mod screen;
 
 pub(crate) use factory::FactoryLists;
-pub(crate) use screen::{BBR_UNREADABLE_TEXT, RowState};
+pub(crate) use screen::{BBR_UNREADABLE_TEXT, RowState, hit};
 
 #[cfg(test)]
 pub(crate) mod tests;
