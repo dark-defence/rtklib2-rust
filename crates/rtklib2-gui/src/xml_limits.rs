@@ -17,6 +17,10 @@ const DEPTH_MAX: usize = 64;
 const MARKS_MAX: usize = 4_000_000;
 /// The most namespace declarations of a text (start value, `untested`).
 const NAMESPACES_MAX: usize = 1_000;
+/// The most bytes of one namespace address. The XML reader compares whole addresses for
+/// each pair of attributes, so a long address makes a small text run for minutes (start
+/// value, `untested`).
+const NAMESPACE_BYTES_MAX: usize = 200;
 /// The most attributes of one element, namespace declarations included (start value,
 /// `untested`).
 const ATTRIBUTES_MAX: usize = 100;
@@ -25,6 +29,7 @@ const LOOK_EVERY_BYTES: usize = 1_000_000;
 
 const DEPTH_TEXT: &str = "The KML file is nested deeper than 64 levels.";
 const TOO_MANY_TEXT: &str = "The KML file has too many elements.";
+const LONG_ADDRESS_TEXT: &str = "The KML file has a namespace address that is too long.";
 const DTD_TEXT: &str = "The KML file has a document type (DTD), which the program does not read.";
 
 /// What a walk has seen so far.
@@ -126,7 +131,11 @@ fn element(bytes: &[u8], from: usize, seen: &mut Seen) -> Result<Option<usize>, 
             }
             b'=' => {
                 attributes += 1;
-                seen.namespaces += usize::from(declares_namespace(bytes.get(..at)));
+                let declares = declares_namespace(bytes.get(..at));
+                seen.namespaces += usize::from(declares);
+                if declares && value_bytes(bytes, at + 1) > NAMESPACE_BYTES_MAX {
+                    return Err(message(LONG_ADDRESS_TEXT));
+                }
                 if attributes > ATTRIBUTES_MAX || seen.namespaces > NAMESPACES_MAX {
                     return Err(message(TOO_MANY_TEXT));
                 }
@@ -136,6 +145,16 @@ fn element(bytes: &[u8], from: usize, seen: &mut Seen) -> Result<Option<usize>, 
         at += 1;
     }
     Ok(None)
+}
+
+/// The bytes of the quoted value at `from`, blanks before it aside; 0 when no whole
+/// value stands there.
+fn value_bytes(bytes: &[u8], from: usize) -> usize {
+    let value = bytes.get(from..).unwrap_or_default().trim_ascii_start();
+    let Some((&quote @ (b'"' | b'\''), rest)) = value.split_first() else {
+        return 0;
+    };
+    rest.iter().position(|&byte| byte == quote).unwrap_or(0)
 }
 
 /// Whether the name that `before` ends with, blanks aside, is `xmlns` or `xmlns:...`.

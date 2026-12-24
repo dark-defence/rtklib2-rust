@@ -5,6 +5,7 @@ use super::*;
 
 const DEEPER: &str = "The KML file is nested deeper than 64 levels.";
 const TOO_MANY: &str = "The KML file has too many elements.";
+const LONG_ADDRESS: &str = "The KML file has a namespace address that is too long.";
 const DTD: &str = "The KML file has a document type (DTD), which the program does not read.";
 
 fn checked(text: &str) -> Result<(), Failure> {
@@ -78,6 +79,17 @@ fn namespaces_and_attributes_are_limited() {
     };
     assert_eq!(checked(&many(100).repeat(2)), Ok(()));
     assert_eq!(refused(&many(101)), TOO_MANY);
+}
+
+#[test]
+fn a_namespace_address_has_at_most_200_bytes() {
+    for name in ["xmlns", "xmlns:p"] {
+        let declared = |bytes| format!("<a {name} = '{}'/>", "u".repeat(bytes));
+        assert_eq!(checked(&declared(200)), Ok(()), "{name}");
+        assert_eq!(refused(&declared(201)), LONG_ADDRESS, "{name}");
+    }
+    // Another attribute may be longer.
+    assert_eq!(checked(&format!("<a b='{}'/>", "u".repeat(201))), Ok(()));
 }
 
 #[test]
