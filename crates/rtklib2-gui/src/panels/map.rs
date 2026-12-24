@@ -21,7 +21,7 @@ use crate::map::orbits::{self, Colours, Object};
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
 use crate::map::shapes::Colours as ShapeColours;
-use crate::map::shapes::{self, Drawing, Shapes, Wanted};
+use crate::map::shapes::{self, Drawing, Name, Shapes, Wanted};
 use crate::map::source::Source;
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
@@ -135,6 +135,12 @@ const SOURCES_WIDTH_MAX: f32 = 420.0;
 /// The source of the built-in map, and what is said when the program can not read it.
 /// What is said when the view holds more of KML files than is drawn.
 const MISSING_TEXT: &str = "Zoom in to see all lines and areas.";
+
+/// The box around the dot of a place that no name covers (points).
+const PLACE_DOT_BOX: f32 = 10.0;
+
+/// The distance between a dot of a place and its name (points).
+const PLACE_NAME_KEEP: f32 = 9.0;
 
 const BUILT_IN_SOURCE: &str = "Made with Natural Earth";
 const UNREADABLE_TEXT: &str = "The built-in map cannot be read.";
@@ -824,7 +830,7 @@ impl MapView {
             },
         });
         painter.extend(globe.shapes);
-        let missing = self.draw_kml(&painter, camera, &projection, tracks.kml, dark);
+        let (missing, places) = self.draw_kml(&painter, camera, &projection, tracks.kml, dark);
         let over_pictures = !globe.drawn.is_empty();
         let ink = Ink::new(dark, over_pictures);
         let notice = orbits::notice(&projection, &objects);
@@ -880,6 +886,7 @@ impl MapView {
             painter.set(over_tracks, egui::Shape::Vec(shapes));
         }
         let used = names(&painter, &projection, tracks, &newest, taken, dark);
+        let used = place_names(&painter, &projection, &places, used, dark);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
         }
@@ -945,7 +952,7 @@ impl MapView {
 
     /// Draws the shapes of the KML files: all areas, then all lines, then all dots. They
     /// are made again only when the view, the look of the map or a box changes. Returns
-    /// how much does not fit.
+    /// how much does not fit, and the names of the places that are dots.
     fn draw_kml(
         &mut self,
         painter: &egui::Painter,
@@ -953,10 +960,10 @@ impl MapView {
         projection: &Projection,
         files: &[KmlShown<'_>],
         dark: bool,
-    ) -> usize {
+    ) -> (usize, Vec<Name>) {
         if files.is_empty() {
             self.kml = None;
-            return 0;
+            return (0, Vec::new());
         }
         let rect = projection.rect();
         let same =
@@ -999,9 +1006,13 @@ impl MapView {
         for shapes in [&drawing.areas, &drawing.lines, &drawing.dots] {
             painter.extend(shapes.iter().cloned());
         }
-        let missing = drawing.missing;
+        let names = drawing.names.iter().map(|one| Name {
+            at: one.at,
+            text: Arc::clone(&one.text),
+        });
+        let told = (drawing.missing, names.collect());
         self.kml = Some(kept);
-        missing
+        told
     }
 
     /// Draws the shown tracks: the last one of the list first, then the newest points.
@@ -1523,6 +1534,49 @@ fn names(
             };
             painter.line_segment([wish.at, end], stroke);
         }
+        let at = placed.rect.shrink(PLATE_MARGIN);
+        plate(painter, at, ink);
+        painter.galley(at.min, galley, ink.colour);
+        taken.push(placed.rect);
+    }
+    taken
+}
+
+/// Draws the names of places beside their dots: right of a dot, else left of it, else
+/// not at all. The names are never moved and cover no box of `taken`, no dot and no
+/// other name; the first of `places` comes first. Returns all boxes that are then taken.
+fn place_names(
+    painter: &egui::Painter,
+    projection: &Projection,
+    places: &[Name],
+    mut taken: Vec<egui::Rect>,
+    dark: bool,
+) -> Vec<egui::Rect> {
+    let ink = Ink::new(dark, true);
+    let dot = egui::Vec2::splat(PLACE_DOT_BOX);
+    taken.extend(
+        places
+            .iter()
+            .map(|one| egui::Rect::from_center_size(one.at, dot)),
+    );
+    let galleys: Vec<_> = places
+        .iter()
+        .map(|one| layout(painter, &one.text, ink))
+        .collect();
+    let wishes: Vec<Wish> = places
+        .iter()
+        .zip(&galleys)
+        .map(|(one, galley)| Wish {
+            at: one.at,
+            keep: PLACE_NAME_KEEP,
+            size: galley.size() + egui::Vec2::splat(2.0 * PLATE_MARGIN),
+        })
+        .collect();
+    let placed = labels::level(projection.rect(), &taken, &wishes);
+    for (galley, placed) in galleys.into_iter().zip(placed) {
+        let Some(placed) = placed else {
+            continue;
+        };
         let at = placed.rect.shrink(PLATE_MARGIN);
         plate(painter, at, ink);
         painter.galley(at.min, galley, ink.colour);
