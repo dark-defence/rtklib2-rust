@@ -170,8 +170,16 @@ fn assert_not_cut(app: &mut App, size: egui::Vec2) {
 }
 
 #[test]
-fn every_state_of_a_file_fits_a_low_window_and_the_list_scrolls() {
-    let small = egui::vec2(800.0, 500.0);
+fn every_state_of_a_file_fits_both_windows_and_themes_and_the_list_scrolls() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for size in [SCREEN, egui::vec2(800.0, 500.0)] {
+            every_state_fits(theme, size);
+        }
+    }
+}
+
+/// Opens files in every state in a window of `size` and scrolls the list to its end.
+fn every_state_fits(theme: egui::Theme, size: egui::Vec2) {
     let folders: String = (0..40)
         .map(|i| {
             let long = "a folder with a very long name indeed";
@@ -184,7 +192,11 @@ fn every_state_of_a_file_fits_a_low_window_and_the_list_scrolls() {
     let (files, begun, go, _seen) = waiting_reader();
     let mut app = map_window(LAT, LON, 1_000.0);
     app.files = files;
-    open_bytes(&mut app, "m8", "all.kml", &noted());
+    app.ctx.set_theme(theme);
+    // An archive with more KML files has the note on the others too.
+    let text = noted();
+    let entries = ["a.kml", "b.kml", "c.kml"].map(|name| stored(name, &text));
+    open_bytes(&mut app, "m8", "all.kmz", &archive(&entries, b""));
     add(
         &mut app,
         "m8",
@@ -199,9 +211,9 @@ fn every_state_of_a_file_fits_a_low_window_and_the_list_scrolls() {
     app.view = View::Map;
     // The panel has its width after the first frames.
     for _ in 0..3 {
-        placed(&mut app, small, Vec::new());
+        placed(&mut app, size, Vec::new());
     }
-    assert_not_cut(&mut app, small);
+    assert_not_cut(&mut app, size);
     let wheel = |delta| {
         vec![
             egui::Event::PointerMoved(egui::pos2(100.0, 300.0)),
@@ -214,22 +226,24 @@ fn every_state_of_a_file_fits_a_low_window_and_the_list_scrolls() {
             },
         ]
     };
-    let window = egui::Rect::from_min_size(Pos2::ZERO, small);
+    let window = egui::Rect::from_min_size(Pos2::ZERO, size);
     let mut seen = std::collections::BTreeSet::new();
     for step in 0..400 {
         let texts = placed(
             &mut app,
-            small,
+            size,
             wheel(if step % 4 == 0 { -200.0 } else { 0.0 }),
         );
         let inside = texts
             .into_iter()
             .filter(|(_, rect, clip)| clip.contains_rect(*rect) && window.contains_rect(*rect));
         seen.extend(inside.map(|(text, ..)| text));
-        assert_not_cut(&mut app, small);
+        assert_not_cut(&mut app, size);
     }
-    for wanted in ["10 more folders", "waiting", "Cancel", "Remove", NOTES[0]] {
-        assert!(seen.iter().any(|text| text.contains(wanted)), "{wanted}");
+    let states = ["10 more folders", "waiting", "Cancel", "Remove"];
+    for wanted in states.into_iter().chain(NOTES) {
+        let found = seen.iter().any(|text| text.contains(wanted));
+        assert!(found, "{wanted}: {theme:?} {size:?}");
     }
     assert!(
         seen.iter()
