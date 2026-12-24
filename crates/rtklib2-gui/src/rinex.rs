@@ -10,10 +10,13 @@
 //! crashed stays in the folder. Another program can change the folder between the last
 //! look at the final names and the rename.
 //!
+//! A file name that is the recording itself, by name or as a file (for example when the
+//! recording is a link), gets `_` at its end. This is checked again before the renames.
+//!
 //! No text of this module holds a folder: only names of files.
 
 use std::cell::{Cell, RefCell};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -24,7 +27,7 @@ use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputForma
 use rtklib2_formats::convert::scan::scan;
 use rtklib2_formats::rinex::run_date_text;
 use rtklib2_stream::clock::system_time;
-use rtklib2_stream::file::OutputFailure;
+use rtklib2_stream::file::{OutputFailure, names_one_file};
 use rtklib2_stream::rinex_files::{
     RINEX_FILES, RinexFile, RinexFileSet, RinexFilesError, default_names,
 };
@@ -131,6 +134,14 @@ pub(crate) mod text {
 
     pub(crate) fn file_refused(name: &str, words: &str) -> String {
         format!("{name} cannot be made: {words}. {UNCHANGED}")
+    }
+
+    /// The recording became the file of this name during the run.
+    pub(crate) fn in_the_way(name: &str) -> String {
+        format!(
+            "The recording was in the way of {name}. No file was changed, and the \
+             recording is kept."
+        )
     }
 
     pub(crate) fn appeared(name: &str) -> String {
@@ -282,6 +293,46 @@ fn taken(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
+/// The names of the files beside the recording `input` in `folder`; empty where the
+/// version has no such file. None of them is the recording.
+fn output_names(
+    input: &str,
+    folder: &Path,
+    name: &str,
+    version: Version,
+) -> [String; RINEX_FILES.len()] {
+    let defaults = default_names(name, version.number());
+    let one_file = |first: &str, second: &str| {
+        let second = folder.join(second);
+        second
+            .to_str()
+            .is_some_and(|second| names_one_file(first, second))
+    };
+    defaults.each_ref().map(|default| {
+        let Some(default) = default else {
+            return String::new();
+        };
+        let mut file = default.clone();
+        let mut marked = false;
+        // With `_` the name can be a link to another output, which is checked too.
+        while file.eq_ignore_ascii_case(name)
+            || one_file(input, &file)
+            || (marked
+                && defaults.iter().flatten().any(|other| {
+                    other != default
+                        && folder
+                            .join(&file)
+                            .to_str()
+                            .is_some_and(|file| one_file(file, other))
+                }))
+        {
+            file.push('_');
+            marked = true;
+        }
+        file
+    })
+}
+
 /// The plan for the recording at `path`. A relative path is made absolute, so a later
 /// change of the working folder does not matter.
 pub(crate) fn plan(path: &Path, choices: Choices) -> Result<Plan, Failure> {
@@ -292,17 +343,7 @@ pub(crate) fn plan(path: &Path, choices: Choices) -> Result<Plan, Failure> {
     let name = name.ok_or_else(not_utf8)?.to_owned();
     let folder: PathBuf = input.parent().map(Path::to_path_buf).unwrap_or_default();
     let input = input.to_str().ok_or_else(not_utf8)?.to_owned();
-    let names = default_names(&name, choices.version.number()).map(|file| {
-        file.map_or_else(String::new, |file| {
-            // The names differ from the recording only in the extension, so this is
-            // the one way to hit it.
-            if file.eq_ignore_ascii_case(&name) {
-                format!("{file}_")
-            } else {
-                file
-            }
-        })
-    });
+    let names = output_names(&input, &folder, &name, choices.version);
     let mut finals: [String; RINEX_FILES.len()] = Default::default();
     for (path, file) in finals.iter_mut().zip(&names) {
         if !file.is_empty() {
@@ -372,6 +413,8 @@ enum Cause<'a> {
     Open(&'a OutputFailure),
     Scan(&'a Error),
     Write(&'a RinexFilesError),
+    /// The recording became the file of this name during the run.
+    InTheWay(&'a str),
     /// A file of this name was made by somebody else during the run.
     Appeared(&'a str),
     Rename {
@@ -410,6 +453,7 @@ fn failure(cause: Cause<'_>, note: Option<&Note>, names: &[String; 9]) -> Failur
             text::file_unwritable(name(*file), &words(error))
         }
         Cause::Write(_) => format!("{}. {}", text::NOT_CONVERTED, text::UNCHANGED),
+        Cause::InTheWay(name) => text::in_the_way(name),
         Cause::Appeared(name) => text::appeared(name),
         Cause::Rename {
             name,
@@ -625,6 +669,11 @@ pub(crate) fn run_with(
     }
 }
 
+/// Writes the file at `path` through to the disk.
+fn sync(path: &str) -> io::Result<()> {
+    OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
 /// Writes the part files and renames them to the final names.
 fn convert(plan: &Plan, recording: &Recording<'_>, parts: &Parts) -> Result<Made, Failure> {
     let names = &plan.names;
@@ -655,6 +704,22 @@ fn convert(plan: &Plan, recording: &Recording<'_>, parts: &Parts) -> Result<Made
     check()?;
     if written.records[0] == 0 {
         return Err(fail(Cause::NoMeasurements));
+    }
+    // Every part file is on the disk before the first rename: a late write error (a
+    // network folder) or a power loss must not leave a short file where the old one was.
+    for (index, part) in parts.paths.iter().enumerate() {
+        if part.is_empty() || written.records[index] == 0 {
+            continue;
+        }
+        sync(part)
+            .map_err(|error| fail(Cause::Write(&RinexFilesError::Flush { file: index, error })))?;
+    }
+    check()?;
+    // A rename replaces what the name leads to, so no rename when one is the recording.
+    for (path, name) in plan.finals.iter().zip(names) {
+        if !path.is_empty() && names_one_file(&plan.input, path) {
+            return Err(fail(Cause::InTheWay(name)));
+        }
     }
     for ((path, name), existing) in plan.finals.iter().zip(names).zip(plan.existing) {
         if !path.is_empty() && !existing && taken(path) {
