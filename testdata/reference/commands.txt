@@ -10540,11 +10540,12 @@ the first type that starts with the first word is taken (searchpcv, src/rtkcmn.c
 2687): OLGA is not in the cut file, so ant_name uses ASH701945C_M NONE. ant_star has no antenna
 file: only the height of the header changes the result (0.0041 m).
 Time marks: the marks of ubx_20080526_tm2_304.obs are made up (section 25: no receiver sent
-them). A mark belongs to its place in the file, not to its time. C draws a line through the
-epoch before and the epoch after the place, also when the time of the mark lies outside
-(107987.500 in mark_single: height 979.41 m, the three marks between their epochs 990.91 m to
-993.31 m). These three marks lie within 0.0001 m of the line through the two printed epochs;
-the deviations are those of the first one.
+them). A mark belongs to its place in the file, not to its time. In a forward or combined run C
+draws a line through the epoch before and the epoch after the place, in a backward run through
+the two epochs after the place (read from the C source), also when the time of the mark lies
+outside (107987.500 in mark_single: height 979.41 m, the three marks between their epochs
+990.91 m to 993.31 m). These three marks lie within 0.0001 m of the line through the two
+printed epochs; the deviations are those of the first one.
 mark_bad and mark_comb_bad: a mark whose epoch has no solution gives the line "Q=0, Time mark is
 not valid", which ends with LF. mark_comb_bad has 4 of the 5 marks: a combined run writes at most
 one such line for each epoch (src/postpos.c line 652), and 05:59:22.600 is lost;
@@ -10555,7 +10556,8 @@ flags_none take ubx_20080526_tm2_304.obs as rover and ubx_20080526_304.obs as ba
 from the same log (sections 19 and 25): the 264 satellite lines of the 24 epochs have the same
 code and phase in both files. So the baseline is zero, and the position of these runs changes by
 less than 0.01 m. They show lines, marks and options, not an accuracy; only the marks of
-mark_single lie between epochs whose positions differ by more than that.
+mark_single and the one valid mark of mark_bad come from epochs whose positions differ by more
+than that.
 Files: wild reads two files for the base (30 s and 60 s); equal records are dropped, and the
 solution lines are those of base_llh. Without %r in the output name the second rover writes over
 the file of the first one (measured, not stored).
