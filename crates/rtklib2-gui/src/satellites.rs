@@ -180,6 +180,7 @@ pub(crate) struct Path {
 }
 
 /// A path that was made, with what it was made for.
+#[derive(Clone)]
 struct KeptPath {
     /// The week and the minute of the week of the time.
     minute: (i32, u32),
@@ -190,6 +191,7 @@ struct KeptPath {
 
 /// What the window holds about the satellites of one receiver: the time of the receiver
 /// and the broadcast records.
+#[derive(Clone)]
 pub(crate) struct Satellites {
     /// The last time of the receiver, and when it arrived.
     clock: Option<(Time, Instant)>,

@@ -48,7 +48,7 @@ pub(crate) enum Step {
 }
 
 /// The clock of one stretch of a recording. Its time never goes back.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct RecordingClock {
     start: Option<Time>,
     time: Option<Time>,
@@ -76,22 +76,34 @@ impl RecordingClock {
         }
     }
 
-    /// Takes the next tick of the log. A time of week before the first full time says
-    /// nothing: it has no week.
-    pub(crate) fn on(&mut self, tick: Tick) -> Step {
-        let time = match tick {
-            Tick::Position(time) | Tick::Raw(time) => time,
+    /// The time that `tick` says, after the ticks so far. A time of week before the
+    /// first full time says nothing: it has no week.
+    pub(crate) fn time_of(&self, tick: Tick) -> Option<Time> {
+        match tick {
+            Tick::Position(time) | Tick::Raw(time) => Some(time),
             Tick::OfWeek(ms) => {
-                let Some(last) = self.time else {
-                    return Step::Same;
-                };
+                let last = self.time?;
                 let tow_s = f64::from(ms) / MS_PER_SECOND;
-                let Ok(time) = Time::from_gps_week(last.to_gps_week().0, tow_s) else {
-                    return Step::Same;
-                };
-                time.adjust_week(last)
+                let time = Time::from_gps_week(last.to_gps_week().0, tow_s).ok()?;
+                Some(time.adjust_week(last))
             }
-            Tick::None => return Step::Same,
+            Tick::None => None,
+        }
+    }
+
+    /// The clock without its lists of epochs, to go on from where this one is.
+    pub(crate) fn brief(&self) -> RecordingClock {
+        RecordingClock {
+            start: self.start,
+            time: self.time,
+            ..RecordingClock::default()
+        }
+    }
+
+    /// Takes the next tick of the log.
+    pub(crate) fn on(&mut self, tick: Tick) -> Step {
+        let Some(time) = self.time_of(tick) else {
+            return Step::Same;
         };
         if let Some(last) = self.time {
             let step_s = time - last;

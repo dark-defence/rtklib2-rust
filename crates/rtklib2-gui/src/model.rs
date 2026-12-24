@@ -111,6 +111,28 @@ impl Model {
         }
     }
 
+    /// What the views of one moment of a recording read, besides the tracks and the
+    /// history: a model of the same entry with only that.
+    pub(crate) fn seen(&self) -> Model {
+        Model {
+            counts: self.counts.clone(),
+            stats: self.stats,
+            live: self.live.clone(),
+            spp: self.spp.clone(),
+            satellites: self.satellites.clone(),
+            ..Model::of(self.id)
+        }
+    }
+
+    /// Takes what [`Model::seen`] gave in place of its own.
+    pub(crate) fn see(&mut self, seen: Model) {
+        self.counts = seen.counts;
+        self.stats = seen.stats;
+        self.live = seen.live;
+        self.spp = seen.spp;
+        self.satellites = seen.satellites;
+    }
+
     /// Notes what a request of the program itself is for. It does not take a read: the
     /// read at connect is noted only by [`Model::begin_connect`]. A request of a user
     /// action is never made here: the configuration model makes its own tags.
