@@ -214,8 +214,16 @@ links, overlays, models and other things that it leaves out, and names them belo
 file. It opens no address that a file names and loads nothing for it. A shape with bad
 coordinates is left out and counted. Coordinates with no blanks between the places are
 read three numbers at a time, as one place each, and the program says so. A track without
-usable times is shown as a line. A track with a long stop can be drawn as one line across
-it. Some letters of some scripts show as boxes, because the font of the program lacks them.
+usable times is shown as a line. Some letters of some scripts show as boxes, because the font of the program lacks them.
+
+A track with a time at every place is drawn as the tracks of a receiver and of a solution
+file are: with a mark and a colour of the program, not the colour of the file. Shape and
+colour tell the tracks apart, and you can change them in the menu of its row. The line
+breaks where a time step is longer than 5.5 times the one before. The parts of a
+`MultiTrack` are one track, so a stop between two parts that is not that long is drawn as a
+line, although KML wants none there. A track has the solution type **other**: the file says
+nothing of it. The first 20 tracks of a file are shown in this way, and further ones as
+lines, which the program says.
 
 A border of an area is straight in longitude and latitude, and a line is the shortest way
 between its points. A file may hold at most 64 MB of text, 1,000,000 coordinates and 64
@@ -337,9 +345,12 @@ their oldest points at once, also those of a receiver that is not connected any 
 A KML file has a box for the whole file and a menu to go to it, to move it or to remove it.
 Below stand rows with a box each: one for each folder, or for places, routes and areas when
 the file has one group, and one for each track. A row starts off when the file hides it.
-A double click on a row goes to its shapes while they are shown. A file shows at most 30
-rows of folders and 20 rows of tracks; one more row stands for the rest, with one box. The
-shapes have the colours of the file, and the colour of the program where it names none.
+A double click on a row goes to its shapes or its track while they are shown. A file shows
+at most 30 rows of folders and 20 rows of tracks; one more row stands for the rest, with
+one box. The shapes have the colours of the file, and the colour of the program where it
+names none. The row of a track with times also has a mark, a colour and a menu to go to it
+and to change them; its mark and colour are the first ones that no other row has, and after
+six rows grey.
 
 ## Views
 
