@@ -10543,6 +10543,7 @@ with a time before the epoch that stands before it goes to that epoch instead (s
 lines 1156 to 1162). Where the step in time from the epoch before the place to the epoch after
 it differs from the step before, C drops the epoch after the place and gives the mark to the
 next one (lines 1152 and 1153); so also for a mark before the first or the second epoch.
+A run is in section 61.
 mark_bad and mark_comb_bad: a mark whose epoch has no solution gives the line "Q=0, Time mark is
 not valid", which ends with LF. mark_comb_bad has 4 of the 5 marks: a combined run writes at most
 one such line for each epoch (src/postpos.c line 652), and 05:59:22.600 is lost;
@@ -11696,3 +11697,80 @@ Size and SHA-256:
 ad4c18fb567aad64214e61b01593766265b4c009499f29c368be6b4599f578ce   16730 stable/rtk_multi_ar_slip.pos
 
 Tests: crates/rtklib2-formats/tests/rtk_fix_reference.rs and rtk_fix_reference_data.rs.
+
+
+61. Runs of rnx2rtkp with time marks in other places
+----------------------------------------------------
+
+The working folder is the repository root. <out> and the line ends are as in section 4. Date of
+the runs: 2026-12-24. Platform: as section 3. Program: the one of section 42, and for
+stable/ the one of section 45. All runs end with exit code 0. The marks of all files here are
+made up (no receiver sent them), set into a converted public receiver log.
+
+  u=testdata/reference; bin=reference/bin/rnx2rtkp
+  UBXPAIR="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.obs $u/ubx_20080526_304.nav"
+  NAV=$u/ubx_20080526_304.nav
+
+(a) Option files: one value differs from a stored file.
+
+  sed 's/^\(pos1-soltype *=\).*/\1forward/' $u/post_mark_comb_bad.conf > $u/post_mark_fore_bad.conf
+  sed 's/^\(out-solformat *=\).*/\1xyz/' $u/post_form_vel_enu.conf > $u/post_vel_xyz.conf
+
+(b) Stored runs. The program of section 45 writes into stable/; a file with no stable/ version
+has equal bytes from both programs.
+
+  for n in mark_fore_bad vel_xyz; do $bin -k $u/post_$n.conf -o <out>/post_$n.pos $UBXPAIR; done
+
+(c) Copies with other made-up marks, not stored; the script marks.py is below. The folders one,
+late and later must exist in <out>.
+
+  python3 -I marks.py $u/ubx_20080526_tm2_304.obs <out>
+  $bin -k $u/post_mark_single.conf -o <out>/gap.pos <out>/gap.obs $NAV
+  for f in one late later; do $bin -k $u/post_mark_single.conf -o <out>/$f.pos "<out>/$f/*.obs" $NAV; done
+
+(d) A limit of the deviation, not stored.
+
+  { cat $u/post_mark_single.conf; echo 'out-maxsolstd=6.821'; } > <out>/max.conf
+  $bin -k <out>/max.conf -o <out>/max.pos $u/ubx_20080526_tm2_304.obs $NAV
+
+(e) A step, not stored.
+
+  $bin -k $u/post_mark_single.conf -ti 5 -o <out>/step.pos $u/ubx_20080526_tm2_304.obs $NAV
+
+marks.py:
+
+  import sys
+  L=open(sys.argv[1],'rb').read().split(b'\n')[:-1]
+  h=next(i for i,l in enumerate(L) if l[60:73]==b'END OF HEADER')+1
+  E=[]
+  for l in L[h:]:
+      if l[:1]==b'>': E.append([l])
+      else: E[-1].append(l)
+  E=[e for e in E if e[0][31:32]!=b'5']                 # the 24 epochs without the marks
+  mark=lambda second: [b'> 2008 05 26 05 59 %10.7f  5  0'%second]
+  def write(name,parts): open(f'{sys.argv[2]}/{name}','wb').write(b'\n'.join(L[:h]+[l for e in parts for l in e])+b'\n')
+  write('gap.obs',[mark(24.5)]+E[:13]+[mark(38.5)]+E[15:])            # two epochs left out
+  write('one/all.obs',E[:10]+[mark(34.5)]+E[10:])                     # one file, mark in its place
+  for folder,place in ('late',1),('later',2):                         # two files, mark behind epoch 1 or 2
+      write(f'{folder}/part_1.obs',E[:10])
+      write(f'{folder}/part_2.obs',E[10:10+place]+[mark(34.5)]+E[10+place:])
+
+Solution lines and lines of the events file (unchanged program):
+
+  gap     20 of 22 (107965.000 and 107980.000 are missing); 1: 107978.500, height 992.7681
+  one     24; 1: height 992.5670
+  late    23 of 24; 1: height 992.5670
+  later   24; 1: 107974.500, 35.872924539, 138.389813055, height 991.9678
+  max     12; 4
+  step    5; 1: 107987.500, height 988.7684
+
+Size and SHA-256:
+ed675f2dd3a5e6e00caabfcdcebd72915aef2d225a3451dc2994de9372cfcc2d    1971  post_mark_fore_bad.conf
+510ff5c202ee2456b6954c5f4a0706cc82a4784eefcda8184a91f23d2f4c5387    1758  post_mark_fore_bad.pos
+c6ae91e3c4349bdf11ad7924b29b986a5be58609703aba023b4939bda7cbfb50    1758  stable/post_mark_fore_bad.pos
+1b2c74b5a5c78403ae1ad3a9e85fd2d4b79a2e19fc5f13e5982d37050a1a00f2     980  post_mark_fore_bad_events.pos
+ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168    1968  post_vel_xyz.conf
+b101a3d80e5a896a0cb811fea7f338fe31e93420a34391bfd16a58603e77e7a3    6121  post_vel_xyz.pos
+c3db6bf810b65289b97a20be6b1477c751394a2884d4fe35cf83cb09e16f0640    1827  post_vel_xyz_events.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_marks_reference.rs.
