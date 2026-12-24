@@ -21,11 +21,13 @@ use crate::kml;
 use crate::kmz::{self, Unpacked};
 use crate::layers::kind_name;
 use crate::map::shapes::{self, Prepared};
+use crate::compare;
 use crate::series::{self, Others, Series};
 use crate::solution_file::{
-    self, Counting, Failure, Limits, POINTS_MAX, Places, SolutionFile, message, unreadable,
+    self, BadLines, Counting, Failure, Heights, Limits, POINTS_MAX, Places, SolutionFile, Values,
+    message, unreadable,
 };
-use crate::track::{SolutionKind, Track, TrackOrigin};
+use crate::track::{Points, SolutionKind, Track, TrackOrigin, TrackPoint};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -108,6 +110,58 @@ impl OpenFile {
     /// The share of each kind of solution, for example `fix 98 %, float 2 %`.
     pub(crate) fn kinds(&self) -> &str {
         &self.kinds
+    }
+
+    /// The points of `track` of a recording as a file, for the plots: it is in no list
+    /// of files. A point without a time has no place in a plot and is left out. `None`
+    /// without a point that has one.
+    pub(crate) fn of_track(number: u64, name: String, track: &Track) -> Option<OpenFile> {
+        let all = track.weak_points().upgrade()?;
+        let mut points = if all.points().all(|point| point.time().is_some()) {
+            all
+        } else {
+            let mut timed = Points::default();
+            all.points()
+                .filter(|point| point.time().is_some())
+                .for_each(|point| timed.push(*point));
+            Arc::new(timed)
+        };
+        let ecef: Vec<[f64; 3]> = points.points().map(TrackPoint::ecef).collect();
+        let spread_m = compare::horizontal_95(&ecef);
+        let times = points.points().filter_map(TrackPoint::time);
+        let step_s = solution_file::median_step(times);
+        // A copy of points that stay shares their blocks.
+        Arc::make_mut(&mut points).set_step(step_s);
+        let values = vec![Values::NONE; points.len()];
+        let places = Places::Earth {
+            points,
+            heights: Heights::Ellipsoid,
+        };
+        let series = Series::of(&places)?;
+        let others = series::others(&values);
+        let kinds = shares(places.kind_counts());
+        Some(OpenFile {
+            number,
+            kinds,
+            file: Arc::new(SolutionFile {
+                name: name.clone(),
+                places,
+                values,
+                base: None,
+                step_s,
+                spread_m,
+                bad: BadLines::default(),
+                note: None,
+            }),
+            name,
+            series: Arc::new(series),
+            others,
+            track: None,
+        })
+    }
+
+    pub(crate) fn rename(&mut self, name: String) {
+        self.name = name;
     }
 }
 
