@@ -269,6 +269,9 @@ pub(crate) struct MapView {
     anchor: Option<[f64; 2]>,
     /// What the colours of the tracks tell. It stays until the program ends.
     pub(crate) colour: Colouring,
+    /// The box of the legend in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) legend: Option<egui::Rect>,
     /// The drawing of each shown track, by its origin.
     drawn: BTreeMap<TrackOrigin, Option<KeptTrack>>,
     /// The view went to the tracks once, or the user moved it: it never moves by itself
@@ -886,6 +889,15 @@ impl MapView {
         // Over a satellite no place on the ground is told.
         if hovered.is_none() {
             taken.extend(pointer_place(&painter, &response, &projection, above, ink));
+        }
+        // Without marks there is no colour to name.
+        let legend = (marks && self.colour == Colouring::Kind)
+            .then(|| legend::draw(&painter, rect, scale.area, &taken, tracks.shown, dark))
+            .flatten();
+        taken.extend(legend);
+        #[cfg(all(test, debug_assertions))]
+        {
+            self.legend = legend;
         }
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
