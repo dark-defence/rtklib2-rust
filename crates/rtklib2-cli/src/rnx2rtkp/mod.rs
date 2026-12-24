@@ -23,7 +23,10 @@
 //!   prints the help and exits 0. The trace option `-x` is not supported.
 //! - KD-RX4: no status line for each epoch. Each note of the option file reader
 //!   goes to standard error as `<file>: <note>`, and one line at the end says how
-//!   many epochs have a solution: `solutions: <n> of <m> epochs`.
+//!   many epochs have a solution: `solutions: <n> of <m> epochs`. A run with
+//!   time marks ends with `time marks: <n>`, the lines of the events file of
+//!   `rtklib2_stream::post_files`; without `-o` no such file is made. A run
+//!   without a mark names an events file of an earlier run that is at its place.
 //! - KD-RX5: `SIGINT` and `SIGTERM` stop a run cleanly once its inputs are read:
 //!   the solutions of the epochs before the stop are written, the last line is
 //!   `stopped: <n> of <m> epochs` and the exit code is 1. A combined run that is
@@ -252,6 +255,12 @@ fn attempt(
         ),
     }
     .map_err(|error| error_text(&error))?;
+    if let Some(name) = &report.earlier_events_file {
+        let _ = writeln!(
+            messages,
+            "events file of an earlier run, not changed: {name}"
+        );
+    }
     Ok((seen, passes, report))
 }
 
@@ -263,13 +272,16 @@ fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop:
             format!("stopped: {seen} of {} epochs", passes * report.rover_epochs),
             EXIT_FAILURE,
         ),
-        Ok((_, _, report)) => (
-            format!(
+        Ok((_, _, report)) => {
+            let mut text = format!(
                 "solutions: {} of {} epochs",
                 report.solutions, report.rover_epochs
-            ),
-            0,
-        ),
+            );
+            if report.marks > 0 {
+                text.push_str(&format!("\ntime marks: {}", report.marks));
+            }
+            (text, 0)
+        }
         Err(text) => (text, EXIT_FAILURE),
     };
     let _ = writeln!(messages, "{text}");
