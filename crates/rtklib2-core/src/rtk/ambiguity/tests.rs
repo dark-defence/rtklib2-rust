@@ -4,10 +4,13 @@
 
 use super::super::residuals::{DoubleDifferenceInput, Look, ZeroDifference, double_differences};
 use super::super::state::ObsRecord;
-use super::super::{DoubleDifferencePass, Receiver, RtkIonosphere};
+use super::super::{DoubleDifferencePass, Receiver, Rtk, RtkIonosphere, RtkMode};
 use super::*;
 use crate::coord::EcefPosition;
-use crate::ephemeris::Navigation;
+use crate::ephemeris::{Ephemeris, GroupDelay, Navigation};
+use crate::obs::{ObsEpoch, SatObs, SignalObs};
+use crate::signal::Code;
+use crate::spp::{Solution, SolutionStatus};
 use crate::time::Time;
 use alloc::vec;
 
@@ -546,4 +549,142 @@ fn too_few_pairs_change_the_flags_only() {
     assert_eq!(parts.states, before);
     assert!(!parts.state.held);
     assert_eq!(parts.flags(&[gps(1), gps(2)]), [HELD, HELD]);
+}
+
+/// Made-up circular GPS orbits and ranges of one time, GPS L1, those of the example of the
+/// module documentation of `rtklib2_core::rtk`, with integer ambiguities: an engine with
+/// the static mode fixes each epoch.
+struct Scene {
+    rover: ObsEpoch,
+    base: ObsEpoch,
+    nav: Navigation,
+}
+
+impl Scene {
+    fn new() -> Scene {
+        let time = Time::from_gps_week(2300, 0.0).unwrap();
+        // ascending node (rad), mean anomaly (rad), base range (m), rover range (m)
+        let inputs = [
+            (0.0, -1.0, 23729004.071619, 23729013.123425),
+            (0.0, 1.0, 23728865.363996, 23728856.312326),
+            (-0.9, -0.5, 25100746.988286, 25100758.100586),
+            (-0.9, 0.5, 22193453.682535, 22193457.568590),
+            (0.9, -0.5, 22193441.582558, 22193437.696777),
+            (0.9, 0.5, 25100636.637409, 25100625.525183),
+            (0.0, 0.0, 20181986.000304, 20181986.000431),
+            (0.5, 0.0, 21184611.715012, 21184605.704349),
+        ];
+        let empty = ObsEpoch {
+            time,
+            satellites: Vec::new(),
+            code_selection: None,
+        };
+        let (mut rover, mut base) = (empty.clone(), empty);
+        let mut records = Vec::new();
+        let wavelength = 299_792_458.0 / 1_575_420_000.0;
+        for (index, (node, anomaly, base_range, rover_range)) in inputs.into_iter().enumerate() {
+            let satellite = gps((index + 1) as u8);
+            records.push(Ephemeris {
+                satellite,
+                iode: 1,
+                iodc: 1,
+                sva: 0,
+                svh: 0,
+                week: 2300,
+                code: 0,
+                flag: 0,
+                toe: time,
+                toc: time,
+                ttr: time,
+                a: 26_560_000.0,
+                e: 0.0,
+                i0: 1.0,
+                omg0: node,
+                omg: 0.0,
+                m0: anomaly,
+                deln: 0.0,
+                omgd: 0.0,
+                idot: 0.0,
+                crc: 0.0,
+                crs: 0.0,
+                cuc: 0.0,
+                cus: 0.0,
+                cic: 0.0,
+                cis: 0.0,
+                toes: 0.0,
+                fit: 0.0,
+                f0: 0.0,
+                f1: 0.0,
+                f2: 0.0,
+                group_delay: GroupDelay::Tgd(0.0),
+            });
+            for (epoch, range) in [(&mut base, base_range), (&mut rover, rover_range)] {
+                epoch.satellites.push(SatObs {
+                    satellite,
+                    signals: vec![SignalObs {
+                        pseudorange: Some(range),
+                        phase: Some(range / wavelength + 100.0 + index as f64),
+                        snr: Some(45.0),
+                        ..SignalObs::new(Code::L1C)
+                    }],
+                });
+            }
+        }
+        Scene {
+            rover,
+            base,
+            nav: Navigation::new(records, None),
+        }
+    }
+
+    /// An engine with `mode` whose hold starts at the third fixed epoch in a row.
+    fn engine(mode: AmbiguityMode) -> Rtk {
+        let mut options = RtkOptions {
+            frequencies: 1,
+            mode: RtkMode::Static,
+            dynamics: false,
+            // one epoch of one frequency is above the default limit
+            position_variance_limit: 100.0,
+            ..RtkOptions::default()
+        };
+        options.ambiguity.mode = mode;
+        options.ambiguity.min_fixed_epochs = 3;
+        Rtk::new(options).unwrap()
+    }
+
+    fn solve(&self, rtk: &mut Rtk) -> Result<Solution, Error> {
+        let base_position = EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]);
+        rtk.solve(&self.rover, &self.base, &base_position, &self.nav)
+    }
+
+    /// Solves one epoch and gives its status and whether a hold ran in it.
+    fn step(&self, rtk: &mut Rtk) -> (SolutionStatus, bool) {
+        let status = self.solve(rtk).unwrap().status;
+        let held = rtk.events().iter().any(is_held);
+        (status, held)
+    }
+}
+
+fn is_held(event: &RtkEvent) -> bool {
+    matches!(event, RtkEvent::AmbiguitiesHeld { .. })
+}
+
+/// The hold starts at the third fixed epoch in a row, and a float epoch starts the count
+/// again. The float epoch comes from a ratio threshold below 1, which turns the search off.
+#[test]
+fn the_hold_waits_for_the_fixed_epochs_in_a_row() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::FixAndHold);
+    let fix = SolutionStatus::Fix;
+    assert_eq!(scene.step(&mut rtk), (fix, false));
+    assert_eq!(scene.step(&mut rtk), (fix, false));
+    assert!(!rtk.ambiguity.held);
+    assert_eq!(scene.step(&mut rtk), (fix, true));
+    assert!(rtk.ambiguity.held);
+    rtk.options.ambiguity.ratio_threshold = 0.5;
+    assert_eq!(scene.step(&mut rtk), (SolutionStatus::Float, false));
+    rtk.options.ambiguity.ratio_threshold = 3.0;
+    assert_eq!(scene.step(&mut rtk), (fix, false));
+    assert_eq!(scene.step(&mut rtk), (fix, false));
+    assert_eq!(scene.step(&mut rtk), (fix, true));
 }
