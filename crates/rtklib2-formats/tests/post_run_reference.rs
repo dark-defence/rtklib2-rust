@@ -19,14 +19,20 @@ mod rtk_harness;
 
 use std::ops::ControlFlow;
 
+use rtklib2_core::coord::{EcefPosition, EcefVector, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::post::{Direction, PostInput, PostMethod, PostOptions, PostPass, process};
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_formats::options::{OptionSet, read_options_file};
+use rtklib2_formats::pos::PosWriter;
+use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
-use common::{BASE_LINE_DEVIATION_BOUND, parse_pos_lines, read_stable_or_original_text, testdata};
+use common::{
+    BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, RTK_RATIO_BOUND, assert_printed_position,
+    parse_pos_lines, read_stable_or_original_text, testdata,
+};
 use rtk_harness::{
-    check_post_lines, pair_options, pos_solution_text_lines, read_post_run, read_rtk_run,
-    run_engine, solve_post_run,
+    WHOLE_C_TEXT_RULE, check_post_lines, pair_options, pos_solution_text_lines, read_post_run,
+    read_rtk_run, run_engine, solve_post_run,
 };
 
 const GPS: [&str; 3] = [
@@ -234,6 +240,144 @@ fn combined_run_that_checks_the_two_directions_is_that_of_c() {
     let solutions = check_run(&COMB_VALID);
     assert_eq!(count_status(&solutions, 1), 118);
     assert_eq!(count_status(&solutions, 2), 2);
+}
+
+/// The solution lines of `solutions` in the form of `set`, with `base` as the origin of a
+/// baseline.
+fn written_lines(set: &OptionSet, base: EcefPosition, solutions: &[Solution]) -> Vec<String> {
+    let mut options = set.pos_options().0;
+    options.base = Some(base);
+    let mut writer = PosWriter::with_options(Vec::new(), None, &options).expect("writer");
+    for solution in solutions {
+        writer.write(solution).expect("line");
+    }
+    let text = String::from_utf8(writer.into_inner()).expect("text");
+    pos_solution_text_lines(&text)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The written lines against those of C, for the forms that the harness does not read: a
+/// baseline and a calendar time. The rule of the module documentation; the position
+/// columns are compared in steps of their last digit.
+fn check_written_lines(name: &str, written: &[String], c: &[&str]) {
+    assert_eq!(written.len(), c.len(), "{name}: lines");
+    let equal = written.iter().zip(c).filter(|(a, b)| a == *b).count();
+    println!(
+        "{name}: lines with the whole C text: {equal} of {}",
+        c.len()
+    );
+    for (index, (port, c)) in written.iter().zip(c).enumerate() {
+        let at = format!("{name}: line {index}");
+        if WHOLE_C_TEXT_RULE {
+            assert_eq!(port, c, "{at}");
+            continue;
+        }
+        let [port, c] = [port.as_str(), *c].map(|line| line.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(port.len(), c.len(), "{at}: words");
+        assert_eq!(port[..2], c[..2], "{at}: time");
+        let q = 2 + assert_printed_position(&at, &port, &c);
+        assert_eq!(port[q..q + 2], c[q..q + 2], "{at}: Q and ns");
+        assert_eq!(port[q + 8], c[q + 8], "{at}: age");
+        let bound = if c[q] == "1" {
+            BASE_LINE_DEVIATION_BOUND
+        } else {
+            DEVIATION_BOUND
+        };
+        let number = |word: &str| word.parse::<f64>().expect("a number");
+        for column in q + 2..q + 8 {
+            let difference = (number(port[column]) - number(c[column])).abs();
+            assert!(difference <= bound, "{at}: deviation {column}");
+        }
+        let ratio = (number(port[q + 9]) - number(c[q + 9])).abs();
+        assert!(ratio <= RTK_RATIO_BOUND, "{at}: ratio");
+    }
+}
+
+/// Largest difference of one axis (m) between a written baseline and the position of the
+/// x/y/z file of C turned into the frame of the base: both are printed with 4 decimals.
+const TURNED_POSITION_BOUND: f64 = 2e-4;
+
+/// The first two epochs have a solution of one direction only. C leaves them out of its
+/// file (KD-PP1 of `rtklib2_core::post`); their positions are those of the same run of C
+/// with positions in the x/y/z form, turned into the frame of the base.
+#[test]
+fn combined_run_with_a_baseline_is_that_of_c() {
+    let (run, _) = read_post_run("comb_enu", MULTI, None);
+    let set = option_set("comb_enu");
+    let base = set.base_position().expect("a base position");
+    let solutions = solve_from_option_set(&case("comb_enu", MULTI, 118));
+    let written = written_lines(&set, base, &solutions);
+    assert_eq!(written.len(), 120);
+    assert_eq!(run.rover.len(), 120);
+
+    let added = ["172800.000", "172830.000"];
+    let tow = |line: &str| line.split_whitespace().nth(1).map(str::to_owned);
+    let is_added = |line: &str| added.iter().any(|&t| tow(line).as_deref() == Some(t));
+    let (only_one, both): (Vec<String>, Vec<String>) =
+        written.into_iter().partition(|line| is_added(line));
+    let c = read_stable_or_original_text("post_comb_enu.pos");
+    let c = pos_solution_text_lines(&c);
+    assert_eq!(c.len(), 118);
+    check_written_lines("comb_enu", &both, &c);
+
+    let xyz = read_stable_or_original_text("post_comb_enu_xyz.pos");
+    let xyz: Vec<&str> = pos_solution_text_lines(&xyz)
+        .into_iter()
+        .filter(|line| is_added(line))
+        .collect();
+    assert_eq!((only_one.len(), xyz.len()), (2, 2));
+    for (port, c) in only_one.iter().zip(xyz) {
+        let [port, c] = [port.as_str(), c].map(|line| line.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(port[..2], c[..2], "time");
+        assert_eq!([port[5], port[6]], ["2", "34"], "Q and ns");
+        assert_eq!(port[5..7], c[5..7], "Q and ns");
+        let number = |word: &str| word.parse::<f64>().expect("a number");
+        let origin = base.into_array();
+        let line = [2, 3, 4].map(|i| number(c[i]) - origin[i - 2]);
+        let turned = ecef_to_enu(&ecef_to_geodetic(&base), &EcefVector::from_raw(line));
+        for (axis, expected) in turned.into_array().into_iter().enumerate() {
+            let difference = (number(port[2 + axis]) - expected).abs();
+            assert!(
+                difference <= TURNED_POSITION_BOUND,
+                "axis {axis}: {expected}"
+            );
+        }
+    }
+}
+
+/// An option file that the program `rtkpost` wrote: a combined run with fix-and-hold, a mask
+/// of the signal strength and four systems. As in the C run, the base position is that of
+/// the command line, and the file has no status lines and no option lines.
+#[test]
+fn combined_run_of_an_option_file_of_rtkpost_is_that_of_c() {
+    let (mut set, _) =
+        read_options_file(testdata("options").join("f9p_ppk.conf")).expect("option file");
+    for (key, value) in [
+        ("ant2-postype", "xyz"),
+        ("ant2-pos1", "-3869317"),
+        ("ant2-pos2", "3436570"),
+        ("ant2-pos3", "3717371"),
+        ("out-outstat", "off"),
+        ("out-outopt", "off"),
+    ] {
+        set.set(key, value).expect("a value");
+    }
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, []);
+    let data = |name: &str| testdata("reference").join(name);
+    let rover = read_obs_file(data("ubx_20080526_tm2_304.obs")).expect("rover file");
+    let base_file = read_obs_file(data("ubx_20080526_304.obs")).expect("base file");
+    let nav = read_nav_file(data("ubx_20080526_304.nav")).expect("navigation file");
+    let base = set.base_position().expect("a base position");
+    let input = PostInput::relative(&rover.epochs, &base_file.epochs, base, &nav);
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
+    let c = read_stable_or_original_text("post_opt_ppk.pos");
+    let c = pos_solution_text_lines(&c);
+    assert_eq!(c.len(), 24);
+    check_written_lines("opt_ppk", &written_lines(&set, base, &result.solutions), &c);
+    assert_eq!(count_status(&result.solutions, 2), 24);
 }
 
 /// The forward pass has no solution after 175830 s and the backward pass solves six later
