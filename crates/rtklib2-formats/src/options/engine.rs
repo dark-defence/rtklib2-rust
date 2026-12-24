@@ -520,3 +520,52 @@ impl OptionSet {
         ambiguity.min_fixed_epochs = count(epochs, ambiguity.min_fixed_epochs);
     }
 }
+
+/// The keys of the position of one antenna: the form and the three numbers.
+struct PositionKeys {
+    form: &'static str,
+    numbers: [&'static str; 3],
+}
+
+const ROVER: PositionKeys = PositionKeys {
+    form: "ant1-postype",
+    numbers: ["ant1-pos1", "ant1-pos2", "ant1-pos3"],
+};
+
+const BASE: PositionKeys = PositionKeys {
+    form: "ant2-postype",
+    numbers: ["ant2-pos1", "ant2-pos2", "ant2-pos3"],
+};
+
+impl OptionSet {
+    /// The ECEF position of the rover antenna (m) from `ant1-postype` and `ant1-pos1`
+    /// to `ant1-pos3`; see [`OptionSet::base_position`].
+    pub fn rover_position(&self) -> Option<EcefPosition> {
+        self.position(&ROVER)
+    }
+
+    /// The ECEF position of the base antenna (m) from `ant2-postype` and `ant2-pos1` to
+    /// `ant2-pos3`: `llh` (latitude and longitude in degrees, height in m, on WGS84) or
+    /// `xyz` (m).
+    ///
+    /// `None` when the three numbers are 0, when the form is another one (the position
+    /// then comes from data that this set does not hold), and for a latitude or a
+    /// longitude out of range.
+    pub fn base_position(&self) -> Option<EcefPosition> {
+        self.position(&BASE)
+    }
+
+    fn position(&self, keys: &PositionKeys) -> Option<EcefPosition> {
+        let [first, second, third] = keys.numbers.map(|key| self.real(key));
+        if [first, second, third] == [0.0; 3] {
+            return None;
+        }
+        match self.word(keys.form) {
+            "llh" => Geodetic::try_new(first.to_radians(), second.to_radians(), third)
+                .ok()
+                .map(|position| geodetic_to_ecef(&position)),
+            "xyz" => EcefPosition::try_new(first, second, third).ok(),
+            _ => None,
+        }
+    }
+}
