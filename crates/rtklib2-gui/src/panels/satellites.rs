@@ -104,7 +104,7 @@ pub(crate) fn hover_text(object: &Object) -> String {
 }
 
 /// The width of the card of the chosen satellite (points).
-const CARD_WIDTH: f32 = 220.0;
+const CARD_WIDTH: f32 = 250.0;
 
 /// The height and the distance on the card are rounded to this (m).
 const CARD_STEP_M: f64 = 10_000.0;
