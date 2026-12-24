@@ -196,6 +196,34 @@ struct Kept {
     rows: Vec<(usize, f64)>,
 }
 
+/// One record of an epoch as [`Spp::solve_with_satellites`] gives it.
+///
+/// Known difference K13: when a kept RAIM trial has two records of one satellite side by
+/// side, RTKLIB-EX never writes the slot of the second one in the residual pass, and still
+/// copies that slot: the angles hold 0 or the value of an earlier trial; the used flag and
+/// the residual hold the value of an earlier trial or memory that was never set. Here that
+/// record has no angles, is not used and has no residual, and so does the second record of
+/// such a pair when no trial is kept.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct SppSatellite {
+    /// The satellite.
+    pub satellite: Satellite,
+    /// Azimuth (rad). `None` when the record did not reach the elevation step of the last
+    /// iteration. After a kept RAIM trial the dropped record has the value that it had
+    /// before that trial.
+    pub azimuth: Option<f64>,
+    /// Elevation (rad), also below the mask; `None` as for the azimuth.
+    pub elevation: Option<f64>,
+    /// The record is used in the last iteration.
+    pub used: bool,
+    /// The pseudorange residual (m) of a used record; `None` when the record is not used.
+    pub residual: Option<f64>,
+    /// Signal strength (dB-Hz) of the first frequency, in single precision as RTKLIB-EX
+    /// holds it; `None` when the record has none.
+    pub snr: Option<f64>,
+}
+
 /// What the RTK engine reads from the SPP of its rover: the solution, the look angles, the
 /// used flags and the residuals.
 pub(crate) struct SppForRtk {
@@ -235,6 +263,8 @@ pub(crate) struct RecordForRtk {
     pub used: bool,
     /// The residual of a used record, else 0.0.
     pub residual: f64,
+    /// Signal strength (dB-Hz), 0.0 when the record has none.
+    pub snr: f32,
 }
 
 /// Square.
@@ -388,6 +418,55 @@ impl Spp {
         self.solve_records(epoch.time, sats, klobuchar)
     }
 
+    /// [`Spp::solve`], and the records of the epoch with their look angles, use, residual
+    /// and signal strength.
+    ///
+    /// The solution and the change of the engine position are those of [`Spp::solve`]. The
+    /// list has one entry for each record of the systems of the options, without the
+    /// excluded satellites, in the order of `epoch.satellites`. The number of used entries
+    /// is [`Solution::satellites`].
+    ///
+    /// Errors: those of [`Spp::solve`]; there is no list then.
+    ///
+    /// ```
+    /// use rtklib2_core::ephemeris::Navigation;
+    /// use rtklib2_core::obs::ObsEpoch;
+    /// use rtklib2_core::spp::{Spp, SppOptions};
+    /// use rtklib2_core::time::Time;
+    /// use rtklib2_core::Error;
+    ///
+    /// let mut spp = Spp::new(SppOptions::default());
+    /// let nav = Navigation::new(Vec::new(), None);
+    /// let epoch = ObsEpoch {
+    ///     time: Time::from_gps_week(1316, 0.0)?,
+    ///     satellites: Vec::new(),
+    ///     code_selection: None,
+    /// };
+    /// assert_eq!(spp.solve_with_satellites(&epoch, &nav), Err(Error::NoObservations));
+    /// # Ok::<(), Error>(())
+    /// ```
+    pub fn solve_with_satellites(
+        &mut self,
+        epoch: &ObsEpoch,
+        nav: &Navigation,
+    ) -> Result<(Solution, Vec<SppSatellite>), Error> {
+        let detail = self.solve_for_rtk(self.position, epoch, nav);
+        let solution = detail.result?;
+        let satellites = detail
+            .records
+            .into_iter()
+            .map(|record| SppSatellite {
+                satellite: record.satellite,
+                azimuth: record.azel.map(|(azimuth, _)| azimuth),
+                elevation: record.azel.map(|(_, elevation)| elevation),
+                used: record.used,
+                residual: record.used.then_some(record.residual),
+                snr: (record.snr > 0.0).then(|| f64::from(record.snr)),
+            })
+            .collect();
+        Ok((solution, satellites))
+    }
+
     /// The Klobuchar values of the store that [`SppOptions::ionosphere`] selects.
     fn ionosphere_values<'a>(&self, nav: &'a Navigation) -> Option<&'a Klobuchar> {
         match self.options.ionosphere {
@@ -453,7 +532,7 @@ impl Spp {
         sats
     }
 
-    /// [`Spp::solve`] for the RTK engine: it sets the start position, runs the same solve
+    /// [`Spp::solve`] for the RTK engine and [`Spp::solve_with_satellites`]: it sets the start position, runs the same solve
     /// and also gives what RTKLIB-EX keeps for the solution (see [`SppForRtk`]). An epoch
     /// without records of the systems gives [`Error::NoObservations`] and no records.
     pub(crate) fn solve_for_rtk(
@@ -519,6 +598,7 @@ impl Spp {
                     azel,
                     used: row.is_some(),
                     residual: row.map_or(0.0, |&(_, residual)| residual),
+                    snr: sat.snr,
                 }
             });
         SppForRtk {
