@@ -16,13 +16,15 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
 use rtklib2_core::sat::System;
+use rtklib2_formats::ubx::cfg::{Layer, keys};
 use rtklib2_formats::ubx::mon::MonRf;
 use rtklib2_formats::ubx::nav::{NavDop, NavPvt};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::{Message, ReaderStats};
 
 use super::*;
-use crate::config_model::tests::loaded;
+use crate::config_base::SURVEY;
+use crate::config_model::tests::{loaded, read_with_mode};
 use crate::live_spp::tests::{ecef, failed, solved, solved_with_offsets, update};
 use crate::live_spp::{SppRun, StoreSummary};
 use crate::map::ground::{Base, Ground};
@@ -34,7 +36,7 @@ use crate::model::tests::{hp, ver_decoded};
 use crate::net::Answer;
 use crate::panels::map::GroundMap;
 use crate::panels::map::MapView;
-use crate::session::{StreamStats, TagIssuer};
+use crate::session::{ReadRequest, StreamStats, TagIssuer};
 use crate::track::{SolutionKind, TrackPoint};
 
 mod colours;
@@ -3951,4 +3953,29 @@ fn tracks_behind_the_earth_have_no_newest_point_and_no_ring() {
     };
     assert_eq!(seen_from(0.0), (true, true));
     assert_eq!(seen_from(180.0), (false, false));
+}
+
+// The view Configuration with the card of a survey asks for the value of the survey
+// output; another view asks nothing.
+#[test]
+fn only_the_configuration_view_of_a_survey_asks_for_the_survey_output() {
+    for (view, asks) in [(View::Configuration, true), (View::Device, false)] {
+        let (mut app, commands) = open_session();
+        app.entry_mut().model.config = read_with_mode(SURVEY);
+        app.view = view;
+        let ctx = app.ctx.clone();
+        for _ in 0..FRAMES {
+            frame(&ctx, Vec::new(), |ui| app.draw(ui));
+            app.poll(&ctx);
+        }
+        let read = Request::Read(ReadRequest {
+            layer: Layer::Ram,
+            keys: vec![keys::MSGOUT_UBX_NAV_SVIN_USB.id],
+        });
+        let asked = commands
+            .try_iter()
+            .filter(|one| matches!(one, Command::Queue(_, request) if *request == read))
+            .count();
+        assert_eq!(asked, usize::from(asks), "{view:?}");
+    }
 }
