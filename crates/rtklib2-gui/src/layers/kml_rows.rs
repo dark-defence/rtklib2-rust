@@ -5,7 +5,7 @@
 use eframe::egui;
 
 use super::{MARK_RADIUS, RowChange, RowLook, box_and_mark, name_line, row_menu};
-use crate::map::shapes::{Colours, Prepared, Shapes};
+use crate::map::shapes::{Colours, Prepared, Shapes, TRACKS_TIMED_MAX};
 use crate::open::OpenKml;
 use crate::solution_file::grouped;
 
@@ -14,9 +14,6 @@ mod tests;
 
 /// The most rows of folders of one file; one more row stands for the rest.
 const GROUP_ROWS_MAX: usize = 30;
-
-/// The most rows of tracks of one file; one more row stands for the rest.
-const TRACK_ROWS_MAX: usize = 20;
 
 /// The boxes of the kinds in a file of one group: places, lines and areas.
 const KIND_BOXES: usize = 3;
@@ -105,13 +102,10 @@ fn rest_row(icon: Icon, rest: Vec<usize>, boxes: &[bool], word: &str) -> KmlRow 
 pub(crate) fn rows(prepared: &Prepared, boxes: &[bool]) -> Vec<KmlRow> {
     let mut rows = group_rows(prepared, boxes);
     let first = group_boxes(prepared);
-    let tracks = prepared.tracks.iter().enumerate().take(TRACK_ROWS_MAX);
+    let tracks = prepared.tracks.iter().enumerate().take(TRACKS_TIMED_MAX);
     rows.extend(tracks.map(|(i, track)| KmlRow {
         icon: Icon::Track,
-        name: match &track.name {
-            Some(name) => name.to_string(),
-            None => format!("Track {}", i + 1),
-        },
+        name: track.name.to_string(),
         count: format!(
             "{} {}",
             grouped(track.points),
@@ -119,8 +113,8 @@ pub(crate) fn rows(prepared: &Prepared, boxes: &[bool]) -> Vec<KmlRow> {
         ),
         boxes: vec![first + i],
     }));
-    if prepared.tracks.len() > TRACK_ROWS_MAX {
-        let rest = (first + TRACK_ROWS_MAX..first + prepared.tracks.len()).collect();
+    if prepared.tracks.len() > TRACKS_TIMED_MAX {
+        let rest = (first + TRACKS_TIMED_MAX..first + prepared.tracks.len()).collect();
         rows.push(rest_row(Icon::Track, rest, boxes, "track"));
     }
     rows

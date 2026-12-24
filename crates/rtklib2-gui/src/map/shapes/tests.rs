@@ -299,7 +299,7 @@ fn a_track_is_a_line_and_a_track_of_one_place_a_dot() {
     assert_eq!(tracks.len(), 2);
     assert_eq!((tracks[0].points, tracks[1].points), (2, 1));
     assert_eq!((tracks[0].hidden, tracks[1].hidden), (false, true));
-    assert_eq!(tracks[0].name.as_deref(), Some("walk"));
+    assert_eq!(&*tracks[0].name, "walk");
     assert!(matches!(tracks[0].shapes.items[0].form, Form::Line(_)));
     assert!(matches!(tracks[1].shapes.items[0].form, Form::Dot(_)));
 }
