@@ -9,7 +9,8 @@ use crate::open::tests::waiting_reader;
 
 /// Writes `bytes` as the file `name` of the test `case`, opens it and reads it.
 fn open_bytes(app: &mut App, case: &str, name: &str, bytes: &[u8]) {
-    let path = folder(case).join(name);
+    let folder = folder(case);
+    let path = folder.join(name);
     std::fs::write(&path, bytes).expect("write the file");
     app.open(vec![path]);
     settle(&mut app.files, &app.ctx);
@@ -191,8 +192,8 @@ fn every_state_of_a_file_fits_a_low_window_and_the_list_scrolls() {
     );
     open_bytes(&mut app, "m8", "bad.kml", b"<gpx/>");
     // One file is read and one waits.
-    let waits = folder("m8").join("wait.pos");
-    app.open(vec![waits, folder("m8").join("behind.kml")]);
+    let folder = folder("m8");
+    app.open(vec![folder.join("wait.pos"), folder.join("behind.kml")]);
     app.files.poll(&app.ctx);
     begun.recv().expect("the reading begins");
     app.view = View::Map;

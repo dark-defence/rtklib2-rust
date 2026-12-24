@@ -28,12 +28,29 @@ const BLUE: (&str, Color32) = ("ffff0000", Color32::from_rgb(0, 0, 255));
 /// The radius of the dot of a place (points).
 const DOT_RADIUS: f32 = 3.6;
 
+/// A folder of this run for the files of one test. It is removed with its files when
+/// the value goes, also when the test fails.
+pub(super) struct Folder(PathBuf);
+
+impl Folder {
+    pub(super) fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // A folder that cannot be removed stays; it does not fail the test.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A new folder of this run for the files of the test `case`.
-pub(super) fn folder(case: &str) -> PathBuf {
+pub(super) fn folder(case: &str) -> Folder {
     let name = format!("rtklib2-kml-{case}-{}", std::process::id());
     let folder = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&folder).expect("make the folder");
-    folder
+    Folder(folder)
 }
 
 /// A place east of the middle of the view by `east` thousandths of a degree.
@@ -141,7 +158,8 @@ fn circle_in(shape: &Shape, colour: Color32) -> bool {
 fn areas_lines_and_places_are_drawn_in_that_order_under_the_tracks() {
     let body = [place(0.0, RED), line(0.2, GREEN), area(BLUE)].concat();
     let mut app = kml_app("m1", &[("a.kml", body)]);
-    let pos = folder("m1").join("track.pos");
+    let folder = folder("m1");
+    let pos = folder.join("track.pos");
     let text = "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n\
                 2026/01/01 12:00:00.000 47.4002 8.4995 10.0 5 8\n\
                 2026/01/01 12:00:01.000 47.4002 8.5005 10.0 5 8\n";
