@@ -4,6 +4,7 @@
 use eframe::egui::{Color32, Pos2, Rect, Shape};
 
 use super::*;
+use crate::layers::kind_name;
 use crate::panels::{STALE_COLOR, kind_color};
 
 /// The radius of the mark of a point and of the newest point (points).
@@ -13,6 +14,8 @@ const NEWEST_RADIUS: f32 = 6.0;
 /// The metres of one degree of longitude and of latitude at the equator of WGS 84.
 const EAST_DEG_M: f64 = 111_319.49;
 const NORTH_DEG_M: f64 = 110_574.0;
+
+const LOW: egui::Vec2 = egui::vec2(800.0, 500.0);
 
 /// The points of a made-up track: metres east and north, and the solution type.
 type Points = [(f64, f64, SolutionKind)];
@@ -305,4 +308,124 @@ fn contrast(a: Color32, b: Color32) -> f64 {
     };
     let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
     a.max(b) / a.min(b)
+}
+
+/// Writes a made-up solution file with a line at each of `points`, with the quality
+/// numbers of the format: 1 fix, 2 float, 4 corrected, 5 single, 6 corrected.
+fn solution_file(path: &std::path::Path, north: f64) {
+    let mut text = "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n".to_owned();
+    for (i, q) in [1, 1, 2, 4, 5].iter().enumerate() {
+        let lat = north / NORTH_DEG_M;
+        let lon = (i as f64 * 60.0 - 120.0) / EAST_DEG_M;
+        text += &format!("2026/01/01 12:00:0{i}.000 {lat:.9} {lon:.9} 0.0 {q} 8\n");
+    }
+    std::fs::write(path, text).expect("write the file");
+}
+
+#[test]
+fn a_low_window_with_eight_layers_keeps_the_legend_apart_and_the_row_whole() {
+    let fixed = fix_then_float();
+    let other = [(0.0, 30.0, SolutionKind::Other); 1];
+    let mut app = map_of(&[(TrackOrigin::RAW, &fixed), (TrackOrigin::PROCESSED, &other)]);
+    let folder = crate::app::kml_tests::folder("colours");
+    let paths = (0..6).map(|i| {
+        let path = folder.join(&format!("file{i}.pos"));
+        solution_file(&path, f64::from(i) * 30.0 - 90.0);
+        path
+    });
+    app.open(paths.collect());
+    crate::open::tests::settle(&mut app.files, &app.ctx);
+    app.view = View::Map;
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        app.ctx.set_theme(theme);
+        for size in [SCREEN, LOW] {
+            app.map.colour = Default::default();
+            let _ = shapes_at(&mut app, size);
+            choose_at(&mut app, size);
+            let shapes = shapes_at(&mut app, size);
+            let legend = app.map.legend.expect("a legend");
+            let map = app.map.rect().expect("drawn");
+            assert!(map.contains_rect(legend), "{size:?}: {legend:?} {map:?}");
+            let texts: Vec<(String, Rect)> = shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Text(t) => Some((
+                        t.galley.text().to_owned(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .filter(|(text, _)| !text.is_empty())
+                .collect();
+            let words: Vec<&str> = SolutionKind::ALL.map(kind_name).to_vec();
+            let inside = |rect: &Rect| legend.contains_rect(*rect);
+            let named: Vec<&str> = texts
+                .iter()
+                .filter(|(_, rect)| inside(rect))
+                .map(|(text, _)| text.as_str())
+                .collect();
+            assert_eq!(named, words, "{size:?}");
+            // The scale bar and the names on the map are clear of the legend.
+            for (text, rect) in texts.iter().filter(|(_, rect)| !inside(rect)) {
+                assert!(
+                    !legend.intersects(*rect),
+                    "{size:?}: {text} {rect:?} {legend:?}"
+                );
+            }
+            // The row of buttons is whole and above the map.
+            for wanted in [
+                "Go to receiver",
+                "Show all",
+                "+",
+                "-",
+                "Colour",
+                "by solution type",
+            ] {
+                let (_, rect) = texts
+                    .iter()
+                    .find(|(text, _)| text == wanted)
+                    .unwrap_or_else(|| panic!("{size:?}: no {wanted}"));
+                assert!(
+                    rect.right() <= size.x && rect.bottom() <= map.top(),
+                    "{wanted} {rect:?}"
+                );
+            }
+        }
+    }
+}
+
+/// [`by_type`] in a window of `size` points.
+fn choose_at(app: &mut App, size: egui::Vec2) {
+    for label in ["by track", "by solution type"] {
+        let shapes = shapes_at(app, size);
+        let at = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {label}"));
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            let ctx = app.ctx.clone();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+            output.textures_delta.clear();
+        }
+    }
 }
