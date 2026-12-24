@@ -10,8 +10,9 @@
 //! other build a line must have the time, status and number of satellites of C and lie
 //! within the bounds of the other RTK tests. Each test prints the number of equal lines.
 //!
-//! The options that an option set gives for a run are compared with those that the test
-//! reads from the same option file by code of its own.
+//! Each run against a C file takes its options and its direction from
+//! `OptionSet::post_options` of the stored option file. These options are also compared with
+//! those that the test reads from the same file by code of its own.
 
 mod common;
 mod rtk_harness;
@@ -88,6 +89,9 @@ const COMB_INTP: PostCase = case("comb_intp", GPS60, 115);
 const COMB_MIXED: PostCase = case("comb_mixed", GPS, 115);
 const KEEP_FLOAT: PostCase = case("keep_float", GPS, 115);
 const KEEP_INTP: PostCase = case("keep_intp", GPS60, 115);
+const KEEP_FIX: PostCase = case("keep_fix", GPS, 115);
+/// The integer search with hold, and the check of the difference of the two directions.
+const COMB_VALID: PostCase = case("comb_valid", MULTI, 120);
 /// The C file has 92 lines; 6 epochs that the forward pass alone solved are lost there.
 const COMB_GAP: PostCase = case("comb_gap", MULTI, 92);
 
@@ -100,10 +104,23 @@ fn check_case(case: &PostCase, solutions: &[Solution]) {
     check_post_lines(name, &text, solutions, BASE_LINE_DEVIATION_BOUND);
 }
 
-/// Runs `case` with the direction of its option file and checks it.
+/// The solutions of `case` with the options and the direction that `post_options` takes
+/// from its option file, and the base position of that file.
+fn solve_from_option_set(case: &PostCase) -> Vec<Solution> {
+    let (run, _) = read_post_run(case.name, case.inputs, case.end);
+    let set = option_set(case.name);
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, [], "{}", case.name);
+    let base_position = set.base_position().expect("a base position");
+    let input = PostInput::relative(&run.rover, &run.base, base_position, &run.nav);
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
+    assert!(!result.stopped);
+    result.solutions
+}
+
+/// Runs `case` with its option file and checks it.
 fn check_run(case: &PostCase) -> Vec<Solution> {
-    let (run, direction) = read_post_run(case.name, case.inputs, case.end);
-    let solutions = solve_post_run(&run, direction);
+    let solutions = solve_from_option_set(case);
     check_case(case, &solutions);
     solutions
 }
@@ -204,13 +221,27 @@ fn interpolated_run_that_keeps_the_filter_is_that_of_c() {
     check_run(&KEEP_INTP);
 }
 
+#[test]
+fn combined_fix_and_hold_run_that_keeps_the_filter_is_that_of_c() {
+    let solutions = check_run(&KEEP_FIX);
+    assert_eq!(count_status(&solutions, 1), 115);
+}
+
+/// The two directions of two epochs are too far apart to be one fixed solution: the lines
+/// of these epochs have the status float.
+#[test]
+fn combined_run_that_checks_the_two_directions_is_that_of_c() {
+    let solutions = check_run(&COMB_VALID);
+    assert_eq!(count_status(&solutions, 1), 118);
+    assert_eq!(count_status(&solutions, 2), 2);
+}
+
 /// The forward pass has no solution after 175830 s and the backward pass solves six later
 /// epochs. The C file ends at 175830 s (KD-PP1 of `rtklib2_core::post`); the lines of these
 /// epochs are those of the run of one direction that has them.
 #[test]
 fn combined_run_keeps_the_epochs_of_one_direction() {
-    let (run, direction) = read_post_run(COMB_GAP.name, COMB_GAP.inputs, COMB_GAP.end);
-    let solutions = solve_post_run(&run, direction);
+    let solutions = solve_from_option_set(&COMB_GAP);
     let combined = read_stable_or_original_text("post_comb_gap.pos");
     assert_eq!(parse_pos_lines(&combined).len(), COMB_GAP.lines);
     let forward = read_stable_or_original_text("post_comb_gap_fore.pos");
@@ -331,6 +362,15 @@ fn option_set_gives_the_options_of_each_run() {
         tie("back_tie"),
         COMB_GAP_FORE,
         COMB_GAP_BACK,
+        COMB_GAP,
+        COMB_FLOAT,
+        COMB_FIX,
+        COMB_INTP,
+        COMB_MIXED,
+        COMB_VALID,
+        KEEP_FLOAT,
+        KEEP_FIX,
+        KEEP_INTP,
     ];
     for case in &cases {
         let (run, direction) = read_post_run(case.name, case.inputs, case.end);
@@ -342,22 +382,6 @@ fn option_set_gives_the_options_of_each_run() {
         };
         assert_eq!(*rtk, pair_options(&run), "{}", case.name);
     }
-}
-
-/// A backward run with integer search, with the options and the base position from the
-/// option set only.
-#[test]
-fn backward_run_from_an_option_set_is_that_of_c() {
-    let (run, _) = read_post_run(BACK_FIX.name, BACK_FIX.inputs, BACK_FIX.end);
-    let set = option_set(BACK_FIX.name);
-    let (options, unsupported) = set.post_options();
-    assert_eq!(unsupported, []);
-    let base_position = set.base_position().expect("a base position");
-    let input = PostInput::relative(&run.rover, &run.base, base_position, &run.nav);
-    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
-    check_case(&BACK_FIX, &result.solutions);
-    assert_eq!(count_status(&result.solutions, 1), 109);
-    assert_eq!(count_status(&result.solutions, 2), 6);
 }
 
 /// A single point run is forward, whatever `pos1-soltype` and `out-solstatic` say:
