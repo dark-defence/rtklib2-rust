@@ -378,7 +378,7 @@ the whole Earth to a width of half a metre.
 
 | Button | Key | Does |
 | --- | --- | --- |
-| **Go to receiver** | F | shows the newest position of the selected receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
+| **Go to receiver** | F | shows the position of the selected receiver, at most 500 m wide: its newest one, or with a moment (see **Time bar**) the one of that moment; **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
 | **Show all** | A | shows all tracks and all files |
 | **Satellites** | | shows the Earth and all satellites of the receiver |
@@ -388,7 +388,7 @@ the whole Earth to a width of half a metre.
 | | arrow keys | turns the globe by one eighth of the view |
 
 The keys work in the view **Map** while no field or menu takes the keyboard and no Ctrl, Cmd
-or Alt is held. A double click near the newest mark of a live track goes to that position;
+or Alt is held. A double click near the large mark of a track goes to that position;
 elsewhere on the globe it zooms in by 2.
 
 **Follow** moves the map only when the receiver leaves the middle of the view. A zoom keeps
@@ -511,6 +511,22 @@ solution file, or of the selected receiver when no file is shown; point at it to
 name. The time at the right is in GPS time, with the date when the layers lie on more than
 one day.
 
+**Play** goes through the epochs, and **Pause** stops it. The list beside it gives the
+speed: 1x, 10x, 60x or 600x of the time of the clock, 10x at the start. **Play** starts at
+the moment, or at the beginning when there is none or it is the end. At the end it stops:
+with a live track the map shows the newest data again, else the last epoch stays. A long
+empty time that the slider draws short is jumped over. The slider and the steps work while
+it plays, and it goes on from there. The pointer over a plot does not move the moment
+while it plays; a click does. It pauses when you leave the views **Map** and **Plots**.
+
+In the views **Map** and **Plots** the key Space plays and pauses, and `,` and `.` step to
+the epoch before and after. The keys work while no field, button or menu has the keyboard,
+the window that makes RINEX files is closed and no Ctrl, Cmd or Alt is held.
+
+On the map, point at a mark of a track to read its name, time and solution type, and click
+it to pick its moment. A double click zooms or goes to a mark as without the bar, and
+keeps the moment. While the satellites are drawn, a click is for them.
+
 With a moment, the map draws a large mark with a name at the epoch of each shown track
 that has one, in place of the newest point. A track without an epoch of that moment, by
 the rule of the tab **Difference**, has no large mark. Receivers go on receiving, and when
@@ -521,7 +537,7 @@ a live track is shown, a line at the top says that the map does not show the new
 | What is shown | What the time bar does |
 | --- | --- |
 | A live receiver, no moment picked | No moment: the newest data, the slider stands at its end |
-| You move the slider, step or click in a plot | That epoch for all, live tracks show the past too |
+| You move the slider, step, play or click in a plot or on a mark | That epoch for all, live tracks show the past too |
 | Solution files only, no moment picked | No moment: the slider stands at its end, no large marks |
 | A live receiver and solution files | The slider goes over all of them |
 
