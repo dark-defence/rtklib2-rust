@@ -429,3 +429,152 @@ fn an_area_around_the_earth_fills_a_near_view() {
         assert_eq!(covering(&meshes, at.into()), 1, "{at:?}");
     }
 }
+
+/// The middles and radii of the circles.
+fn circles(shapes: &[Shape]) -> Vec<(Pos2, f32, Color32)> {
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Circle(c) => Some((c.center, c.radius, c.fill)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_place_is_a_dot_on_its_edge() {
+    let drawing = drawn(&near(), &prepared(&placemark(&point([EAST_2_KM, 0.0]))));
+    let circles = circles(&drawing.dots);
+    let looks: Vec<_> = circles.iter().map(|c| (c.1, c.2)).collect();
+    assert_eq!(looks, [(5.0, COLOURS.edge), (3.6, COLOURS.own)]);
+    for (middle, _, _) in circles {
+        assert_at(middle, [600.0, 310.0]);
+    }
+    let behind = drawn(
+        &near(),
+        &prepared(&placemark(&point([180.0 - EAST_2_KM, 0.0]))),
+    );
+    assert!(behind.dots.is_empty());
+}
+
+// The diameter of the ball of a square is its diagonal: 2.9 and 3.1 points.
+#[test]
+fn an_area_under_3_points_is_a_small_dot() {
+    for (diagonal, small) in [(2.9, true), (3.1, false)] {
+        let side = diagonal / std::f64::consts::SQRT_2;
+        let area = polygon(&rectangle(side, side), &[]);
+        let drawing = drawn(&near(), &prepared(&placemark(&area)));
+        let circles = circles(&drawing.dots);
+        assert_eq!(circles.len(), usize::from(small), "{diagonal}");
+        assert_eq!(drawing.areas.is_empty(), small, "{diagonal}");
+        if small {
+            assert_eq!((circles[0].1, circles[0].2), (2.0, COLOURS.own));
+        }
+    }
+}
+
+// The line from (0, 0) to (180, 0) has two parts of one point each; the one behind the
+// Earth is not seen.
+#[test]
+fn a_line_between_opposite_places_is_two_small_dots() {
+    let line = line_string(&[[0.0, 0.0], [180.0, 0.0]]);
+    let drawing = drawn(&near(), &prepared(&placemark(&line)));
+    let circles = circles(&drawing.dots);
+    assert_eq!(circles.len(), 1);
+    assert_at(circles[0].0, [500.0, 310.0]);
+}
+
+/// `count` places in rows of 60, the columns and rows 10 points apart.
+fn grid(count: u32) -> Prepared {
+    let body: String = (0..count)
+        .map(|i| {
+            let [x, y] = [i % 60, i / 60].map(f64::from);
+            let lon = (x - 30.0) * 10.0 * 20.0 / 111_319.49;
+            let lat = (y - 25.0) * 10.0 * 20.0 / 110_574.0;
+            placemark(&point([lon, lat]))
+        })
+        .collect();
+    prepared(&body)
+}
+
+#[test]
+fn many_places_are_squares_in_one_mesh() {
+    let drawing = drawn(&near(), &grid(1_500));
+    assert_eq!(circles(&drawing.dots).len(), 3_000);
+    let drawing = drawn(&near(), &grid(1_501));
+    assert!(circles(&drawing.dots).is_empty());
+    let drawing = drawn(&near(), &grid(3_000));
+    let meshes = meshes(&drawing.dots);
+    assert_eq!(meshes.len(), 1);
+    assert_eq!(meshes[0].vertices.len(), 3_000 * 8);
+}
+
+/// The middles of the squares of the fill in a mesh of dots: the second half.
+fn squares(mesh: &Mesh) -> Vec<(Pos2, Color32)> {
+    let fills = &mesh.vertices[mesh.vertices.len() / 2..];
+    fills
+        .chunks(4)
+        .map(|c| (c[0].pos.lerp(c[3].pos, 0.5), c[0].color))
+        .collect()
+}
+
+/// 86,400 places along 900 points of the equator, green but for one in the middle of
+/// the file.
+#[test]
+fn one_dot_of_another_colour_is_not_lost() {
+    let style =
+        |colour: &str| format!("<Style><IconStyle><color>{colour}</color></IconStyle></Style>");
+    let body: String = (0..86_400)
+        .map(|i| {
+            let colour = if i == 43_200 { "ff0080ff" } else { "ff008800" };
+            let lon = (f64::from(i) / 86_400.0 - 0.5) * 9.0 * EAST_2_KM;
+            placemark(&format!("{}{}", style(colour), point([lon, 0.0])))
+        })
+        .collect();
+    let drawing = drawn(&near(), &prepared(&body));
+    let circles = circles(&drawing.dots);
+    let dots = &circles[circles.len() / 2..];
+    let orange = Color32::from_rgb(255, 128, 0);
+    assert_eq!(dots.iter().filter(|d| d.2 == orange).count(), 1);
+    assert!(dots.len() <= 1_000, "{}", dots.len());
+}
+
+// 600 by 500 places, all over the view: 8 by 8 points to a cell give 9,750 cells, 4 by
+// 4 give 38,750. A place lies within the diagonal of a cell, 11.3 points, of its dot.
+#[test]
+fn too_many_dots_share_larger_cells() {
+    let place = |i: u32| {
+        let [x, y] = [i % 600, i / 600].map(f64::from);
+        Pos2::new((x * 999.0 / 599.0) as f32, (y * 619.0 / 499.0) as f32)
+    };
+    let projection = near();
+    let body: String = (0..300_000)
+        .map(|i| {
+            let at = projection.ground_at(place(i)).expect("on the ground");
+            placemark(&point(
+                [at.longitude_rad(), at.latitude_rad()].map(f64::to_degrees),
+            ))
+        })
+        .collect();
+    let drawing = drawn(&projection, &prepared(&body));
+    let meshes = meshes(&drawing.dots);
+    assert!(meshes[0].vertices.len() <= 20_000 * 8);
+    let dots = squares(meshes[0]);
+    let mut cells = std::collections::HashMap::<_, Vec<Pos2>>::new();
+    for (at, _) in &dots {
+        cells
+            .entry(((at.x / 16.0) as i32, (at.y / 16.0) as i32))
+            .or_default()
+            .push(*at);
+    }
+    for i in 0..300_000 {
+        let at = place(i);
+        let [x, y] = [(at.x / 16.0) as i32, (at.y / 16.0) as i32];
+        let near = (x - 1..=x + 1)
+            .flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y)))
+            .filter_map(|key| cells.get(&key))
+            .flatten()
+            .any(|dot| dot.distance(at) <= 12.0);
+        assert!(near, "{at:?}");
+    }
+}
