@@ -11423,3 +11423,65 @@ trace has one pair of values of the base and then, two or three times, one pair 
 
 Test: crates/rtklib2-formats/tests/antenna_reference.rs, function
 range_corrections_agree_with_the_c_program.
+
+51. Runs of rnx2rtkp with the QZSS ionosphere option and with other Doppler errors
+
+Date of the runs: 2026-12-24. Platform, program, <bin>, <out> and line ends: as for
+spp_snr_str1 of section 37. The working folder held copies of the inputs under the paths that
+they have in the repository. Each run was made twice with equal bytes and ended with exit
+code 0. The *_events.pos files are not stored.
+
+Ionosphere values of QZSS: testdata/rinex/brdc3050_header.12q, 539 bytes, SHA-256
+112a6603d792ce0073e113fde35168989e1c923d31de26b93f76f9cc2062845b. It is a changed copy of
+test/data/tle/brdc3050.12q of the RTKLIB-EX repository at the reference commit (package
+license BSD 2-Clause; 59099 bytes, SHA-256
+22cbf4394466da2f263417a1ad44f5465cb7ba3a54e4b00fc6369f73999b697f): the seven header lines
+only, cut with
+
+    sed -n '1,/END OF HEADER/p' reference/RTKLIB-EX/test/data/tle/brdc3050.12q > testdata/rinex/brdc3050_header.12q
+
+The whole file gives the same solution lines. Its values are of 2012 and the observations of
+2026, so the run proves the formula and the way of the values, not a good ionosphere.
+
+Option files (LF):
+    printf 'out-timeform       =tow\npos1-ionoopt       =qzs-brdc\n' > testdata/reference/spp_qzss.conf
+    printf 'out-outvel         =on\nout-timeform       =tow\nstats-errdoppler   =10\n' > testdata/reference/spp_doppler.conf
+    printf 'out-outvel         =on\nout-timeform       =tow\nstats-errdoppler   =0\n' > testdata/reference/spp_doppler_zero.conf
+
+Commands, with <obs> and <nav> as in section 37 and <qzss> = testdata/rinex/brdc3050_header.12q:
+    <bin>/rnx2rtkp -k testdata/reference/spp_qzss.conf -p 0 -sys G,R,E,J,C -o <out>/spp_qzss_none_str1.pos <obs> <nav>
+    <bin>/rnx2rtkp -k testdata/reference/spp_qzss.conf -p 0 -sys G,R,E,J,C -o <out>/spp_qzss_str1.pos <obs> <nav> <qzss>
+    <bin>/rnx2rtkp -k testdata/reference/spp_doppler.conf -p 0 -sys G,R,E,J,C -o <out>/spp_doppler_str1.pos <obs> <nav>
+    <bin>/rnx2rtkp -k testdata/reference/spp_doppler_zero.conf -p 0 -sys G,R,E,J,C -o <out>/spp_doppler_zero_str1.pos <obs> <nav>
+
+Size and SHA-256:
+
+dd353d77270c17207e992d999fce8c74490b143df081a1d9d2bde67c4074c0fc      53 spp_qzss.conf
+2161038c6851a327e1111cc094bdf98c3ca2c0583ace73cab62b30ab31fe301f      70 spp_doppler.conf
+8643332ea49c057b4087f875089ca763323f62f4d2a8db7685cf79124ae4d762      69 spp_doppler_zero.conf
+062c42afabfa954923c911806c1ff3c73d3eeb0ef8bd57224628f0c20dfb64f4   16608 spp_qzss_none_str1.pos
+265dc2e206be622bedf30d1f0c9e227d156a88aa3c792aed26e015c64ed9873d   16657 spp_qzss_str1.pos
+49fe5393edb26727c49473909ae8db77101e0b5a45b431c0f07f5449108df79c   27256 spp_doppler_str1.pos
+3b4df506090b84f873f314326071299c3ca822b5e91ac15a13928ba0c1f6a6be   27256 spp_doppler_zero_str1.pos
+
+Results: each file has one solution line for each of the 120 epochs, all with Q 5.
+
+  spp_qzss_none_str1: no input holds ionosphere values of QZSS. The program then takes the
+  delay 0 with the variance 0. All 120 lines differ from spp_multi_str1.pos of section 9.
+  spp_qzss_str1: the values of <qzss> for the satellites of every system. All 120 lines differ
+  from spp_multi_str1.pos and from spp_qzss_none_str1.pos.
+  spp_doppler_str1: all 120 lines differ from spp_vel_str1.pos of section 9, only in the six
+  deviations of the velocity, which are ten times as large within the rounding.
+  spp_doppler_zero_str1: the program gives each range rate the deviation 1 m/s, whatever its
+  wavelength. All 120 lines differ from spp_vel_str1.pos in the deviations of the velocity, and
+  112, 114 and 118 lines in its north, east and up column. The values -1 and -inf give the
+  same bytes.
+
+  In all runs with a Doppler error the columns up to the ratio are those of spp_vel_str1.pos.
+  With the values nan and inf the program prints a velocity of 0 in every line.
+
+Not stored: rnx2rtkp in a relative mode with no base record at the times of the rover,
+out-outsingle=on and pos1-dynamics=off gives the lines of the runs with -p 0 but for the
+column age, for the Doppler errors 1, 10 and 0.
+
+Tests: crates/rtklib2-formats/tests/spp_options_reference.rs and spp_velocity_reference.rs.

@@ -678,6 +678,82 @@ fn klobuchar_none_for_str1_and_values_of_gpsa_and_gpsb() {
     assert!(parse(&glonass).expect("file reads").klobuchar().is_none());
 }
 
+/// A header line `IONOSPHERIC CORR`: the id and the four values.
+fn ion_line(id: &str, values: [&str; 4]) -> String {
+    let [a, b, c, d] = values;
+    header_line(
+        &format!("{id} {a:>12}{b:>12}{c:>12}{d:>12}"),
+        "IONOSPHERIC CORR",
+    )
+}
+
+/// The lines `QZSA` and `QZSB` give the values of QZSS, apart from those of GPS.
+#[test]
+fn qzsa_and_qzsb_give_the_values_of_qzss() {
+    let version = version_line("3.04", "N: GNSS NAV DATA    M: MIXED");
+    let end = header_line("", "END OF HEADER");
+    let gps = [
+        ion_line("GPSA", ["1.0E-08", "2.0E-08", "3.0E-08", "4.0E-08"]),
+        ion_line("GPSB", ["1.0E+05", "2.0E+05", "3.0E+05", "4.0E+05"]),
+    ]
+    .concat();
+    let alpha = ion_line("QZSA", ["5.0E-08", "6.0E-08", "7.0E-08", "8.0E-08"]);
+    let beta = ion_line("QZSB", ["5.0E+05", "6.0E+05", "7.0E+05", "8.0E+05"]);
+    let read = |lines: &[&str]| parse(&format!("{version}{}{end}", lines.concat()));
+
+    let nav = read(&[&gps, &alpha, &beta]).expect("file reads");
+    let qzss = nav.qzss_klobuchar().expect("QZSA and QZSB");
+    assert_eq!(qzss.alpha, [5.0e-8, 6.0e-8, 7.0e-8, 8.0e-8]);
+    assert_eq!(qzss.beta, [5.0e5, 6.0e5, 7.0e5, 8.0e5]);
+    let klobuchar = nav.klobuchar().expect("GPSA and GPSB");
+    assert_eq!(klobuchar.alpha, [1.0e-8, 2.0e-8, 3.0e-8, 4.0e-8]);
+    assert_eq!(klobuchar.beta, [1.0e5, 2.0e5, 3.0e5, 4.0e5]);
+
+    // One of the two lines: the other four values are 0.0. GPS has none.
+    let nav = read(&[&alpha]).expect("file reads");
+    assert_eq!(nav.qzss_klobuchar().expect("QZSA").beta, [0.0; 4]);
+    assert!(nav.klobuchar().is_none());
+    assert!(
+        read(&[&gps])
+            .expect("file reads")
+            .qzss_klobuchar()
+            .is_none()
+    );
+
+    // A value that does not parse is a header error with its line (K7).
+    let bad = beta.replacen("6.0E+05", "6.0E+0x", 1);
+    assert!(matches!(
+        read(&[&alpha, &bad]),
+        Err(Error::Header { line: 3, .. })
+    ));
+
+    // A RINEX 2 GLONASS file (type G) keeps no ionosphere line.
+    let glonass = [
+        version_line("2.01", "GLONASS NAV DATA"),
+        alpha.clone(),
+        end.clone(),
+    ]
+    .concat();
+    assert!(
+        parse(&glonass)
+            .expect("file reads")
+            .qzss_klobuchar()
+            .is_none()
+    );
+}
+
+/// The stored header of a file of the QZSS control station; the values are typed from its
+/// text.
+#[test]
+fn stored_qzss_header_gives_its_eight_values() {
+    let nav = read_nav_file(testdata("rinex").join("brdc3050_header.12q")).expect("file reads");
+    let qzss = nav.qzss_klobuchar().expect("QZSA and QZSB");
+    assert_eq!(qzss.alpha, [4.6566e-8, -1.2095e-7, 6.0392e-8, 4.2292e-8]);
+    assert_eq!(qzss.beta, [1.9251e5, -5.1109e5, 6.6402e5, -1.9868e5]);
+    assert!(nav.klobuchar().is_none());
+    assert!(nav.ephemerides().is_empty());
+}
+
 /// The values of `data[24]` (health) of every Kepler record of a system letter in the text
 /// of the stored file, and `data[6]` of every GLONASS record: for each satellite id a map
 /// from the health to the number of records.

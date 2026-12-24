@@ -48,7 +48,8 @@ impl Spp {
         let error = match first {
             Ok((mut solution, _, used)) => {
                 // the velocity follows a valid position
-                solution.velocity = estimate_velocity(&solution.position, sats, &used);
+                solution.velocity =
+                    estimate_velocity(&solution.position, sats, &used, options.doppler_error);
                 return Ok(solution);
             }
             Err(error) => error,
@@ -117,7 +118,8 @@ impl Spp {
         }
         // the velocity follows the kept trial
         let (mut solution, used) = best.ok_or(error)?;
-        solution.velocity = estimate_velocity(&solution.position, sats, &used);
+        let doppler_error = self.options.doppler_error;
+        solution.velocity = estimate_velocity(&solution.position, sats, &used, doppler_error);
         Ok(solution)
     }
 }
