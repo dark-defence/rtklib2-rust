@@ -267,7 +267,7 @@ fn mask(text: &[u8]) -> Option<(String, bool)> {
 
 /// A satellite list in the order of the satellites, each once, `+` before an included
 /// one. The last word of a satellite counts.
-fn satellites(text: &[u8]) -> (String, bool) {
+pub(super) fn satellites(text: &[u8]) -> (String, bool) {
     let mut list = BTreeMap::new();
     let mut plain = true;
     for word in text

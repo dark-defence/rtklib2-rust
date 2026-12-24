@@ -607,5 +607,7 @@ impl OptionSet {
     }
 }
 
+mod back;
+
 #[cfg(test)]
 mod tests;
