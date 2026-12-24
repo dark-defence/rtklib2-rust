@@ -31,7 +31,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (18);
-Solution and text formats (14); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
+Solution and text formats (16); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -587,6 +587,28 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   characters with 20 decimals). A stored run of the tests shows the cut. The C reader
   looks for the whole separator, so it takes the next field as time of week; this and
   the write past the buffer are read from the C source. Not seen in real data.
+
+### KD-ST3
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `outsolstat`, lines 359-363, with `MAXSOLMSG`,
+  `src/rtklib.h` line 288.
+- C does: The text of one epoch of the status file goes into a buffer of 32769 bytes with
+  no check. A longer text writes past the end of the buffer.
+- rtklib2 does: Has no length limit.
+- Effect: About 70 satellites with four frequencies at level `residual`. Read from the C
+  source, not measured. Not seen in real data.
+
+### KD-ST4
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `outsolstat`, line 363.
+- C does: C does not look at the result of the write of the status file.
+- rtklib2 does: Returns the error to the caller.
+- Effect: On a full disk C leaves a cut file with no message. Read from the C source, not
+  measured.
 
 ## Option files
 

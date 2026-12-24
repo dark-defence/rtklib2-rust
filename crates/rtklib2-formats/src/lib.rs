@@ -92,4 +92,6 @@ pub mod raw;
 
 pub mod convert;
 
+pub mod status;
+
 pub use error::Error;
