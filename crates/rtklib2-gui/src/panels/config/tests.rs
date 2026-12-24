@@ -875,7 +875,7 @@ fn the_factory_dialog_shows_its_boxes_and_counts() {
     for text in [
         flash,
         "Delete the settings kept by the backup battery: nothing stored",
-        "These settings get their factory value at the next restart:",
+        "Values after the next restart:",
         "now 1 per second",
         "The base point stays in the receiver. This cannot be undone.",
         "Delete 2 settings",

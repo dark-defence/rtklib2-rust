@@ -1371,7 +1371,7 @@ fn the_delete_notes_and_follow_ups_after_every_end() {
             ack(AckOutcome::Acked),
             true,
             format!(
-                "Deleted the settings kept by the backup battery. The factory values act after a restart.{CLAUSE}"
+                "Deleted the settings kept by the backup battery. The change acts after a restart.{CLAUSE}"
             ),
             true,
         ),
@@ -1417,13 +1417,12 @@ fn the_delete_dialog_names_the_settings() {
     assert_eq!(dialog.ok, "Delete 41 settings");
     assert_eq!(
         dialog.intro.as_deref(),
-        Some("These settings get their factory value at the next restart:")
+        Some("Values after the next restart:")
     );
     assert_eq!(dialog.rows.len(), 41);
-    assert_eq!(
-        dialog.rows[0],
-        ["Measurement rate", "1 per second", "now 1 per second"]
-    );
+    // The memory kept for good holds the key too and is not ticked.
+    let stays = "stays 1 per second: the memory kept for good holds it";
+    assert_eq!(dialog.rows[0], ["Measurement rate", stays, ""]);
     assert_eq!(
         dialog.lines,
         ["The base point stays in the receiver. This cannot be undone."]
@@ -2521,6 +2520,53 @@ fn an_empty_memory_cannot_be_ticked() {
         model.dialog().unwrap().lines,
         ["The receiver holds no kept settings."]
     );
+}
+
+#[test]
+fn a_key_that_another_memory_holds_keeps_that_value() {
+    let moving = |value| vec![(keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, value))];
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => ram_fixture(),
+        Layer::Bbr => moving(3),
+        Layer::Flash => moving(4),
+        _ => moving(0),
+    });
+    model.ask_defaults();
+    let row = |model: &ConfigModel| model.dialog().unwrap().rows[0].clone();
+    assert_eq!(row(&model), ["Kind of movement", "General use", "now Car"]);
+    model.set_defaults_layers(false, true);
+    let battery = "stays Walking: the backup battery holds it";
+    assert_eq!(row(&model), ["Kind of movement", battery, ""]);
+    model.set_defaults_layers(true, false);
+    let kept = "stays Car: the memory kept for good holds it";
+    assert_eq!(row(&model), ["Kind of movement", kept, ""]);
+}
+
+#[test]
+fn a_memory_that_cannot_be_read_and_stays_has_its_line() {
+    let battery = "The receiver does not show the values of its backup battery. An older value there would win after a restart.";
+    let good = "The receiver does not show the settings kept for good. A value there would act after a restart.";
+    for (unread, line) in [(Layer::Bbr, battery), (Layer::Flash, good)] {
+        let mut model = ConfigModel::new();
+        let mut tags = TagIssuer::default();
+        for (tag, request) in model.press_read(&mut tags) {
+            let Request::Read(read) = request else {
+                panic!("a poll");
+            };
+            let outcome = if read.layer == unread {
+                read_end(AckOutcome::Rejected)
+            } else {
+                answer(read.layer, lost_values(read.layer, true))
+            };
+            model.on_report(&mut tags, &report(tag, outcome, false));
+        }
+        model.ask_defaults();
+        let said = |model: &ConfigModel| model.dialog().unwrap().lines.iter().any(|l| l == line);
+        // The unread memory has its box off, the other one is ticked.
+        assert!(said(&model), "{line}");
+        model.set_defaults_layers(true, true);
+        assert!(!said(&model), "{line}");
+    }
 }
 
 // ---- keys that the receiver does not have ------------------------------------------

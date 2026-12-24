@@ -594,19 +594,20 @@ change to another receiver. **Cancel** keeps your choice. The program asks for a
 confirmation before it writes for good and before it changes the receiver type, also
 until power off.
 
-**Keep for good...** beside the line of the lost settings writes their values of now to
-RAM, BBR and Flash, after a dialog that lists them. The same button in the details of a
+**Keep for good...** beside the line of the lost settings writes their values of now as
+**For good** does, after a dialog that lists them. The same button in the details of a
 setting does this for one setting. The messages to this computer are not part of it: the
 program switches them on at each Connect.
 
 The menu **Restart and reset** restarts the receiver or deletes the kept settings; each
 entry opens a confirmation dialog. **Back to factory settings...** lists what would be
-deleted. You choose the settings kept for good, those of the backup battery, or both.
-Only settings that the receiver holds in that memory are deleted. When a memory cannot be
-read, its box is off, and switching it on deletes all settings of the view there. The
-stored base point stays in the receiver. The factory values act after a restart.
-If the receiver gives no data after **Restart**, also after
-a new connection, take its USB cable out and put it back.
+deleted. You choose the settings kept for good, those of the backup battery, or both. Only
+settings that the receiver holds in that memory are deleted. When a memory cannot be read,
+its box is off, and switching it on deletes all settings of the view there. A setting that
+a memory with its box off also holds keeps that value, and its line says so. The stored
+base point stays in the receiver. The change acts after a restart. If the receiver gives
+no data after **Restart**, also after a new connection, take its USB cable out and put it
+back.
 
 In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
 below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and

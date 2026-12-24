@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
-use super::screen::Dialog;
+use super::screen::{Dialog, bbr_wins_line};
 use super::{Column, ConfigModel, Confirm, NOT_SET_TEXT, POLL_REJECTED_TEXT, info_of};
 use crate::config_text;
 
@@ -43,6 +43,10 @@ pub(crate) fn factory_keys(
         .filter(|id| base_point || !BASE_POINT_KEYS.contains(id))
         .collect()
 }
+
+/// Said when the settings kept for good cannot be read and stay.
+const FLASH_HIDDEN_LINE: &str = "The receiver does not show the settings kept for good. A value \
+    there would act after a restart.";
 
 /// What the dialog would delete, fixed when it opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,23 +157,59 @@ impl ConfigModel {
             dialog.lines.push(line.to_owned());
             return dialog;
         }
-        dialog.intro =
-            Some("These settings get their factory value at the next restart:".to_owned());
+        dialog.intro = Some("Values after the next restart:".to_owned());
         dialog.rows = ids
             .iter()
             .filter_map(|id| info_of(*id))
             .map(|info| {
-                [
-                    config_text::name_of(info.id),
-                    self.cell_text(Layer::Default, &info),
-                    format!("now {}", self.cell_text(Layer::Ram, &info)),
-                ]
+                let name = config_text::name_of(info.id);
+                match self.stays(info.id, bbr, flash) {
+                    Some(stays) => [name, stays, String::new()],
+                    None => [
+                        name,
+                        self.cell_text(Layer::Default, &info),
+                        format!("now {}", self.cell_text(Layer::Ram, &info)),
+                    ],
+                }
             })
             .collect();
         dialog
             .lines
             .push("The base point stays in the receiver. This cannot be undone.".to_owned());
+        // A memory that cannot be read gets no row that could say what it holds.
+        if flash && !bbr && !lists.bbr_read {
+            dialog.lines.push(bbr_wins_line());
+        }
+        if bbr && !flash && !lists.flash_read {
+            dialog.lines.push(FLASH_HIDDEN_LINE.to_owned());
+        }
         dialog.ok = format!("Delete {}", config_text::settings_text(ids.len()));
         dialog
+    }
+
+    /// What a key keeps at the next restart when a memory that is not ticked holds
+    /// it too.
+    fn stays(&self, id: KeyId, bbr: bool, flash: bool) -> Option<String> {
+        let (layer, holds) = self.holder(id, bbr, flash)?;
+        let value = self.cell_text(layer, &info_of(id)?);
+        Some(format!("stays {value}: {holds}"))
+    }
+
+    /// The memory that is not ticked and holds the key: the backup battery wins over
+    /// Flash, Flash over the factory value.
+    fn holder(&self, id: KeyId, bbr: bool, flash: bool) -> Option<(Layer, &'static str)> {
+        [
+            (bbr, Layer::Bbr, "the backup battery holds it"),
+            (flash, Layer::Flash, "the memory kept for good holds it"),
+        ]
+        .into_iter()
+        .find(|(ticked, layer, _)| {
+            !ticked
+                && matches!(
+                    self.column(*layer),
+                    Column::Values { values, .. } if values.contains_key(&id)
+                )
+        })
+        .map(|(_, layer, holds)| (layer, holds))
     }
 }

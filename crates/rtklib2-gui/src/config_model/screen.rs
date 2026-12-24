@@ -11,6 +11,11 @@ use crate::session::ResetKind;
 pub(crate) const BBR_UNREADABLE_TEXT: &str =
     "The receiver does not show the values of its backup battery.";
 
+/// Said when the backup battery cannot be read and is left as it is.
+pub(super) fn bbr_wins_line() -> String {
+    format!("{BBR_UNREADABLE_TEXT} An older value there would win after a restart.")
+}
+
 /// The place of `query` in `text`, without regard to case. The texts of the view and
 /// the u-blox names are ASCII.
 pub(crate) fn hit(text: &str, query: &str) -> Option<std::ops::Range<usize>> {
@@ -448,9 +453,7 @@ impl ConfigModel {
 
     /// The line of a write for good that leaves the backup battery out.
     fn without_bbr_line(&self) -> Option<String> {
-        self.confirm_without_bbr.then(|| {
-            format!("{BBR_UNREADABLE_TEXT} An older value there would win after a restart.")
-        })
+        self.confirm_without_bbr.then(bbr_wins_line)
     }
 
     /// True once after a dialog was opened.

@@ -866,7 +866,7 @@ impl ConfigModel {
         let kept = config_text::kept_text(layer);
         match &report.outcome {
             RequestOutcome::Ack(AckOutcome::Acked) => {
-                self.note = format!("Deleted {kept}. The factory values act after a restart.");
+                self.note = format!("Deleted {kept}. The change acts after a restart.");
                 if report.uncertain {
                     self.note.push_str(UNCERTAIN_CLAUSE);
                 }
