@@ -26,7 +26,7 @@ mod panels;
 mod position;
 mod receivers;
 mod recorder;
-#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a recording"))]
+mod recording;
 mod recording_clock;
 mod rinex;
 mod satellites;

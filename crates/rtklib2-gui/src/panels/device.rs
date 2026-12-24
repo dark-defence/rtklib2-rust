@@ -29,6 +29,9 @@ pub(crate) fn jamming_hover() -> String {
 }
 /// Said while the version values come from a connection that has ended.
 const OLD_VERSION_TEXT: &str = "From the last connection";
+/// Said of a recording that holds no answer to the version poll.
+const NO_RECORDED_VERSION_TEXT: &str = "This recording holds no version message. The \
+    program asks for it at Connect, before a recording starts.";
 
 /// The text of the band of an RF block (3.14.9.1, `blockId`).
 pub(crate) fn band_text(id: RfBlockId) -> String {
@@ -151,14 +154,16 @@ pub(crate) fn rf_rows(rf: &MonRf) -> Vec<(String, Vec<String>)> {
 }
 
 /// Draws the device panel. `ended` is true after a disconnect: the version values are
-/// then grey at once.
+/// then grey at once. `recording`: the values are those of a recording.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     ver: Option<&MonVer>,
     rf: Option<&Latest<MonRf>>,
     ended: bool,
+    recording: bool,
     now: Instant,
 ) {
+    let ended = ended && !recording;
     ui.heading("Version");
     match ver {
         Some(ver) => {
@@ -175,6 +180,9 @@ pub(crate) fn show(
                         ui.end_row();
                     }
                 });
+        }
+        None if recording => {
+            ui.label(NO_RECORDED_VERSION_TEXT);
         }
         None => {
             ui.label(format!(
@@ -203,6 +211,9 @@ pub(crate) fn show(
             if rf.value.blocks.is_empty() {
                 ui.label("The message holds no RF block");
             }
+        }
+        None if recording => {
+            ui.label(format!("This recording holds no {}.", MonRf::NAME));
         }
         None => {
             ui.label(format!(

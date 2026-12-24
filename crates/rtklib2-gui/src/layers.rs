@@ -18,10 +18,8 @@ use crate::map::shapes::Shapes;
 use crate::open::{Files, OpenFile, OpenKml, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
-use crate::panels::rinex::make_rinex_button;
 use crate::position::{Names, PositionState, States};
 use crate::receivers::ReceiverId;
-use crate::rinex;
 use crate::solution_file::{Heights, Places};
 use crate::track::{BLOCK_POINTS, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
@@ -40,7 +38,6 @@ pub(crate) const OPEN_TEXT: &str = "Open files...";
 /// The words of the rows of files that are not open.
 const WAITING_FILE: &str = "waiting";
 const COMPUTING_FILE: &str = "computing";
-const RECORDING_WORD: &str = "Recording";
 const CANCEL_TEXT: &str = "Cancel";
 const REMOVE_TEXT: &str = "Remove";
 
@@ -86,6 +83,8 @@ const STOPPED_NOTE: &str = "reason in view rtklib2";
 const OFF_NUMBER: &str = "off";
 const WAITING_NUMBER: &str = "waiting";
 const NOT_CONNECTED_NUMBER: &str = "not connected";
+/// And of one without a point in a recording.
+const NO_POSITION_NUMBER: &str = "no position";
 
 /// What the numbers of the rows mean.
 const SPREAD_NOTE: &str = "95% of the points are at most this horizontal distance away from the mean \
@@ -430,6 +429,14 @@ fn row_of(
     spread: Option<f64>,
     state: ListState<'_>,
 ) -> RowTexts {
+    if state.recording && track.is_none() {
+        return RowTexts {
+            name: word_of(origin),
+            number: Some(NO_POSITION_NUMBER.to_owned()),
+            note: None,
+            hover: String::new(),
+        };
+    }
     let mut texts = track.map_or_else(
         || RowTexts::without_points(origin, state.connected),
         |track| row_texts(track, spread),
@@ -488,6 +495,8 @@ pub(crate) struct ListState<'a> {
     pub(crate) connected: bool,
     /// A port was asked for once: the rows stay, also without a track.
     pub(crate) listed: bool,
+    /// The entry is a recording: a position with no point stays without one.
+    pub(crate) recording: bool,
     /// The calculation of rtklib2 is on.
     pub(crate) calculating: bool,
     /// What is known about the live solution.
@@ -538,8 +547,6 @@ pub(crate) enum LayerAction {
     StartCalculation,
     /// Put [`place_to_copy`] of the track on the clipboard.
     Copy(TrackOrigin),
-    /// Open the window that makes RINEX files at the recording with this number.
-    MakeRinex(u64),
     /// Take the file with this number out: stop one that waits or is read, or remove it.
     Remove(u64),
     /// Open the dialog of the system.
@@ -587,6 +594,8 @@ pub(crate) struct LayerList {
     listed: BTreeSet<ReceiverId>,
     /// The states of the two positions of each receiver in this frame.
     states: BTreeMap<ReceiverId, States>,
+    /// The entries of recordings: their positions have no state.
+    recordings: BTreeSet<ReceiverId>,
 }
 
 impl Default for LayerList {
@@ -601,6 +610,7 @@ impl Default for LayerList {
             kml: BTreeMap::new(),
             listed: BTreeSet::new(),
             states: BTreeMap::new(),
+            recordings: BTreeSet::new(),
         };
         list.add_receiver(ReceiverId::FIRST);
         list
@@ -743,6 +753,11 @@ impl LayerList {
         self.states.insert(id, states);
     }
 
+    /// Notes that the entry `id` is a recording: its positions are neither live nor old.
+    pub(crate) fn note_recording(&mut self, id: ReceiverId) {
+        self.recordings.insert(id);
+    }
+
     fn states_of(&self, id: ReceiverId) -> States {
         self.states.get(&id).copied().unwrap_or_default()
     }
@@ -760,6 +775,19 @@ impl LayerList {
                 Some(PlotFile { file, mark, color })
             })
             .collect()
+    }
+
+    /// The track of a recording as the view Plots takes it, `file`; `None` while the
+    /// box of the row of `origin` is off.
+    pub(crate) fn plot_of<'a>(
+        &self,
+        origin: TrackOrigin,
+        file: &'a OpenFile,
+        dark: bool,
+    ) -> Option<PlotFile<'a>> {
+        let state = self.state(origin).filter(|state| state.shown)?;
+        let (mark, color) = look_style(state.look.unwrap_or(Look::Grey), dark);
+        Some(PlotFile { file, mark, color })
     }
 
     fn state_mut(&mut self, origin: TrackOrigin) -> Option<&mut RowState> {
@@ -965,7 +993,7 @@ impl LayerList {
                     selected: source.selected,
                     mark,
                     color,
-                    state: Some(if processed {
+                    state: (!self.recordings.contains(&source.id)).then_some(if processed {
                         states.processed
                     } else {
                         states.raw
@@ -1097,6 +1125,7 @@ impl LayerList {
             has_point: false,
             file: false,
             kml: false,
+            bare: false,
             first: place == Some(0),
             last: place.is_some_and(|place| place + 1 == group.len()),
         })
@@ -1126,6 +1155,11 @@ impl LayerList {
                 continue;
             };
             look.has_point = track.is_some();
+            // Nothing of it will ever be shown, so it has no box.
+            if state.recording && track.is_none() {
+                look.bare = true;
+                look.on = false;
+            }
             let mut texts = row_of(origin, track, spread, state);
             if matches!(origin, TrackOrigin::Processed(_))
                 && let Some(said) = states.own_processed()
@@ -1147,14 +1181,12 @@ impl LayerList {
     }
 
     /// Draws the heading "Layers" with its button and the rows of the files.
-    /// `receivers`: a receiver has rows. `busy`: why no RINEX files can be made now.
-    /// Returns what the user asks the program to do.
+    /// `receivers`: a receiver has rows. Returns what the user asks the program to do.
     pub(crate) fn show_files(
         &mut self,
         ui: &mut egui::Ui,
         files: &Files,
         receivers: bool,
-        busy: Option<&'static str>,
     ) -> Option<LayerAction> {
         let mut asked = heading(ui, files);
         if files.rows().next().is_none() {
@@ -1183,7 +1215,7 @@ impl LayerList {
                     asked = action.or(asked);
                     chosen
                 }
-                None => file_row(ui, files, number, &mut look, busy, &mut asked),
+                None => file_row(ui, files, number, &mut look),
             });
             if let Some(chosen) = chosen.inner {
                 change = Some((origin, chosen));
@@ -1354,8 +1386,6 @@ fn file_row(
     files: &Files,
     number: u64,
     look: &mut RowLook,
-    busy: Option<&'static str>,
-    asked: &mut Option<LayerAction>,
 ) -> Option<RowChange> {
     let found = files.rows().find(|row| row.number() == number)?;
     match found {
@@ -1391,19 +1421,6 @@ fn file_row(
         }
         // The list draws these rows itself.
         Row::Kml(_) => None,
-        Row::Recording { name, bytes, .. } => {
-            name_line(ui, name, false);
-            ui.label(format!("{RECORDING_WORD}, {}", rinex::text::size(bytes)));
-            ui.horizontal_wrapped(|ui| {
-                if make_rinex_button(ui, busy) {
-                    *asked = Some(LayerAction::MakeRinex(number));
-                }
-                ui.button(REMOVE_TEXT)
-                    .clicked()
-                    .then_some(RowChange::Remove)
-            })
-            .inner
-        }
         Row::Failed { name, text, .. } => {
             name_line(ui, name, false);
             ui.add(egui::Label::new(egui::RichText::new(text).small()).selectable(false));
@@ -1481,6 +1498,8 @@ struct RowLook {
     file: bool,
     /// The row of a KML file: it has no mark and no colour of its own.
     kml: bool,
+    /// The row has no box and no mark, only their room.
+    bare: bool,
     first: bool,
     last: bool,
 }
@@ -1495,6 +1514,11 @@ fn row_label(text: &str, shown: bool) -> egui::Label {
 /// Draws the box of the row `name` and its mark.
 fn box_and_mark(ui: &mut egui::Ui, name: &str, look: &RowLook, change: &mut Option<RowChange>) {
     let mut on = look.on;
+    if look.bare {
+        ui.add_visible(false, egui::Checkbox::without_text(&mut on));
+        ui.allocate_exact_size(egui::Vec2::splat(2.0 * MARK_RADIUS), egui::Sense::hover());
+        return;
+    }
     let tick = ui.add(egui::Checkbox::without_text(&mut on));
     if tick.changed() {
         *change = Some(RowChange::Show(on));
@@ -1692,6 +1716,7 @@ mod tests {
         ListState {
             connected: true,
             listed: true,
+            recording: false,
             calculating: true,
             spp,
         }

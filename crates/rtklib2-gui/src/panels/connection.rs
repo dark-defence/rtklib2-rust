@@ -23,6 +23,9 @@ const LINUX_USB_MARK: &str = "ttyACM";
 /// Width of the text fields.
 pub(crate) const FIELD_WIDTH: f32 = 220.0;
 
+/// The button of the last recording that opens it.
+const OPEN_LAST_TEXT: &str = "Open";
+
 /// What the user asked for in the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -41,6 +44,8 @@ pub(crate) enum Action {
     StopRecording,
     /// Open the window that makes RINEX files at the last recording of the receiver.
     MakeRinex,
+    /// Open the last recording of the receiver as an entry of the list.
+    OpenRecording(PathBuf),
     /// The input is wrong; the text is for the status bar.
     Invalid(String),
 }
@@ -323,9 +328,14 @@ impl ConnectionPanel {
             let name = solution_file::file_name(&last.path);
             let size = rinex::text::size(last.bytes);
             ui.label(format!("Last recording: {name}, {size}"));
-            if make_rinex_button(ui, view.busy) {
-                action = Some(Action::MakeRinex);
-            }
+            ui.horizontal(|ui| {
+                if ui.button(OPEN_LAST_TEXT).clicked() {
+                    action = Some(Action::OpenRecording(last.path.clone()));
+                }
+                if make_rinex_button(ui, view.busy) {
+                    action = Some(Action::MakeRinex);
+                }
+            });
         }
         action
     }

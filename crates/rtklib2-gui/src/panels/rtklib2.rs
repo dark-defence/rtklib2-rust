@@ -430,38 +430,46 @@ fn difference_plot(history: &History, view_time: Instant) -> DifferencePlot {
 }
 
 /// Draws the view. Returns the check box that the user changed. The program does the
-/// steps; nothing here makes a request.
+/// steps; nothing here makes a request. `connected` is `None` for a recording.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     spp: &SppModel,
     history: &History,
     switch: &SppSwitch,
-    connected: bool,
+    connected: Option<bool>,
     view_time: Instant,
     now: Instant,
 ) -> Option<SwitchChange> {
-    let view = spp_view(spp, switch, connected, now);
+    let recording = connected.is_none();
+    let view = match connected {
+        Some(connected) => spp_view(spp, switch, connected, now),
+        None => recorded_view(spp, switch, now),
+    };
     let mut change = None;
     // A low window scrolls the view: the plot lies below the rows.
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let mut on = switch.is_on();
-                let response = ui
-                    .checkbox(&mut on, SWITCH_LABEL)
-                    .on_hover_text(hover_text());
-                if response.changed() {
-                    change = Some(SwitchChange::Run(on));
-                }
-                let mut weighted = switch.is_weighted();
-                let response = ui
-                    .checkbox(&mut weighted, WEIGHT_LABEL)
-                    .on_hover_text(weight_hover_text());
-                if response.changed() {
-                    change = Some(SwitchChange::Weight(weighted));
-                }
-            });
+            if recording {
+                ui.label(RECORDED_TEXT);
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    let mut on = switch.is_on();
+                    let response = ui
+                        .checkbox(&mut on, SWITCH_LABEL)
+                        .on_hover_text(hover_text());
+                    if response.changed() {
+                        change = Some(SwitchChange::Run(on));
+                    }
+                    let mut weighted = switch.is_weighted();
+                    let response = ui
+                        .checkbox(&mut weighted, WEIGHT_LABEL)
+                        .on_hover_text(weight_hover_text());
+                    if response.changed() {
+                        change = Some(SwitchChange::Weight(weighted));
+                    }
+                });
+            }
             ui.label(&view.options);
             if view.ephemerides.is_some() {
                 ui.horizontal_wrapped(|ui| {
@@ -504,6 +512,24 @@ pub(crate) fn show(
             }
         });
     change
+}
+
+/// Said of a recording in place of the two boxes.
+const RECORDED_TEXT: &str = "Computed when the recording was opened, weight by signal strength on.";
+/// Said of a recording that gave rtklib2 no epoch.
+const NO_RAW_TEXT: &str = "No raw measurements in this recording. Turn on raw \
+    measurements in RAM before you record.";
+
+/// The texts of the view of a recording: as of a run with an open port, but nothing
+/// that waits for more data or asks to start again.
+fn recorded_view(spp: &SppModel, switch: &SppSwitch, now: Instant) -> SppView {
+    let mut view = spp_view(spp, switch, true, now);
+    if spp.newest().is_none() && spp.stopped().is_none() {
+        NO_RAW_TEXT.clone_into(&mut view.state);
+    } else if let Some(reason) = view.state.strip_suffix(RESTART_TEXT) {
+        view.state = reason.trim_end().to_owned();
+    }
+    view
 }
 
 #[cfg(test)]

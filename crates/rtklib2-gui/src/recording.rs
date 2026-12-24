@@ -1,0 +1,357 @@
+//! A recording as an entry of the list of receivers. The file is read once, as a whole,
+//! into the data that a connection fills: the model takes the same events. The times are
+//! those of the messages, moved so that the first one stands at an instant that the
+//! caller gives; the views show the end of the recording. A log whose time jumps is read
+//! as stretches of time, and the one with the most epochs is shown. The file is only
+//! read, and nothing goes to a receiver. It has no drawing code.
+
+use std::io::{ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use rtklib2_core::time::Time;
+use rtklib2_formats::ubx::Frame;
+
+use crate::intake::Intake;
+use crate::job::{Job, Polled, Progress};
+use crate::live_spp::{SppRun, SppSwitch, SppUpdate, SwitchStep};
+use crate::message::Decoded;
+use crate::model::Model;
+use crate::open::OpenFile;
+use crate::receivers::ReceiverId;
+use crate::recording_clock::{RecordingClock, Step};
+use crate::session::{Event, StreamStats};
+use crate::solution_file::{self, Failure};
+use crate::track::{TrackOrigin, TrackStore};
+
+#[cfg(test)]
+pub(crate) mod tests;
+
+/// The bytes that are read at a time.
+const BLOCK_BYTES: usize = 64 * 1024;
+
+/// The status of an entry of a recording.
+pub(crate) const NOTHING_SENT_TEXT: &str = "Nothing is sent to a receiver";
+
+/// Said of a recording whose reading ended without a result.
+const FAILED_TEXT: &str = "The file was not read: an error in the program.";
+
+/// Said of a recording whose messages hold no time.
+pub(crate) const NO_TIME_TEXT: &str = "No time in this recording, so it cannot be shown.";
+
+/// Why a recording gives no data.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unread {
+    /// No message holds a full time.
+    NoTime,
+    /// The file was not read: why.
+    Text(String),
+}
+
+/// What is known of a recording that was read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Facts {
+    /// The first and the last time of what is shown.
+    pub(crate) start: Time,
+    pub(crate) end: Time,
+    /// The bytes of the file that were read.
+    pub(crate) bytes: u64,
+    /// The positions of the longer of the two tracks.
+    pub(crate) positions: usize,
+    /// The time jumps: the epochs of the stretches that are not shown.
+    pub(crate) left_out: Option<usize>,
+}
+
+/// The result of one pass over a recording.
+pub(crate) struct Pass {
+    /// The data as the views show it, with its end as the view time.
+    pub(crate) model: Box<Model>,
+    pub(crate) facts: Facts,
+    /// The tracks as the plots take them, with no name of the entry.
+    pub(crate) plots: Vec<Plot>,
+}
+
+/// The first number of the files that stand for tracks in the plots: no open file ever
+/// gets so large a number.
+const PLOT_NUMBER_FIRST: u64 = 1 << 63;
+
+/// One track of a recording as the view Plots takes it: as a file.
+pub(crate) struct Plot {
+    pub(crate) origin: TrackOrigin,
+    /// The revision of the track that the file was made of.
+    revision: u64,
+    pub(crate) file: OpenFile,
+}
+
+/// What the plots call the track of `origin` of the entry `name`.
+fn plot_name(name: &str, origin: TrackOrigin) -> String {
+    let word = match origin {
+        TrackOrigin::Processed(_) => "processed",
+        _ => "raw",
+    };
+    format!("{name}, {word}")
+}
+
+/// Makes `plots` follow the tracks of the entry `id` with the name `name`: a file is
+/// made again only when its track changed.
+pub(crate) fn follow_plots(plots: &mut Vec<Plot>, tracks: &TrackStore, id: ReceiverId, name: &str) {
+    let mut old = std::mem::take(plots);
+    let numbers = (PLOT_NUMBER_FIRST + 2 * id.number() as u64)..;
+    for (number, origin) in numbers.zip([TrackOrigin::Raw(id), TrackOrigin::Processed(id)]) {
+        let Some(track) = tracks.tracks().iter().find(|t| t.origin() == origin) else {
+            continue;
+        };
+        let kept = old.iter().position(|plot| plot.origin == origin);
+        let kept = kept.map(|at| old.swap_remove(at));
+        let title = plot_name(name, origin);
+        match kept.filter(|plot| plot.revision == track.revision()) {
+            Some(mut plot) => {
+                plot.file.rename(title);
+                plots.push(plot);
+            }
+            None => plots.extend(OpenFile::of_track(number, title, track).map(|file| Plot {
+                origin,
+                revision: track.revision(),
+                file,
+            })),
+        }
+    }
+}
+
+/// The data of one stretch of time, as far as it is read.
+struct Stretch {
+    model: Box<Model>,
+    clock: RecordingClock,
+    /// The instant of the newest message.
+    end_at: Instant,
+}
+
+impl Stretch {
+    fn new(id: ReceiverId, run: SppRun, base: Instant) -> Stretch {
+        let mut model = Box::new(Model::of(id));
+        model.history = crate::history::History::whole();
+        model.start_spp(run);
+        Stretch {
+            model,
+            clock: RecordingClock::default(),
+            end_at: base,
+        }
+    }
+
+    /// Takes one message and what rtklib2 says after it, at the time of the clock.
+    fn take(&mut self, decoded: Decoded, intake: &mut Intake, base: Instant) {
+        self.end_at = self.clock.at(base);
+        self.model.apply(Event::Message(decoded, self.end_at));
+        if let Some(update) = intake.take_spp_update(self.end_at) {
+            self.apply_update(update);
+        }
+    }
+
+    fn apply_update(&mut self, update: SppUpdate) {
+        self.model.apply(Event::Spp(update));
+    }
+
+    fn epochs(&self) -> usize {
+        self.clock.epochs().len()
+    }
+}
+
+/// Keeps `next` when it has more epochs than the best one so far: of equal ones the
+/// earlier stays.
+fn keep_longer(best: &mut Option<Stretch>, next: Stretch) {
+    if best
+        .as_ref()
+        .is_none_or(|best| next.epochs() > best.epochs())
+    {
+        *best = Some(next);
+    }
+}
+
+/// The run of rtklib2 of a recording: with the options of the box as it is at the start
+/// of the program.
+fn first_run() -> SppRun {
+    let steps = SppSwitch::new().set(true, true);
+    let run = steps.into_iter().find_map(|step| match step {
+        SwitchStep::Start(run) => Some(run),
+        _ => None,
+    });
+    run.expect("a switch that goes on starts a run")
+}
+
+fn unread(failure: Failure) -> Unread {
+    match failure {
+        Failure::Message(text) => Unread::Text(text),
+        // Only an entry that is gone cancels the work, so nobody reads this.
+        Failure::Cancelled => Unread::Text(String::new()),
+    }
+}
+
+/// Reads the recording at `path` for the entry `id`. `base` stands for the first time of
+/// its messages.
+pub(crate) fn read(
+    path: &Path,
+    id: ReceiverId,
+    base: Instant,
+    progress: &Progress,
+) -> Result<Pass, Unread> {
+    let file = solution_file::regular_file(path, progress).map_err(unread)?;
+    // The length at the start: a file that grows is read as it was.
+    let mut input = file.take(progress.total());
+    let run = first_run();
+    let mut intake = Intake::new();
+    intake.start_spp(run);
+    let mut current = Stretch::new(id, run, base);
+    let mut best = None;
+    let (mut all_epochs, mut jumped) = (0, false);
+    let mut block = vec![0u8; BLOCK_BYTES];
+    loop {
+        if progress.is_cancelled() {
+            return Err(unread(Failure::Cancelled));
+        }
+        let read = match input.read(&mut block) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(unread(solution_file::unreadable(&error, progress))),
+        };
+        progress.add_done(read as u64);
+        intake.push(&block[..read]);
+        while let Some((frame, decoded)) = intake.next() {
+            let tick = RecordingClock::tick(&frame, &decoded);
+            if current.clock.on(tick) == Step::NewStretch {
+                all_epochs += current.epochs();
+                jumped = true;
+                keep_longer(&mut best, current);
+                current = Stretch::new(id, run, base);
+                restart(&mut intake, run, &frame);
+                // A new clock takes any tick as part of its stretch.
+                current.clock.on(tick);
+            }
+            current.take(decoded, &mut intake, base);
+        }
+    }
+    all_epochs += current.epochs();
+    keep_longer(&mut best, current);
+    let best = best.expect("the last stretch was kept or a longer one");
+    let (Some(start), Some(end)) = (best.clock.start(), best.clock.time()) else {
+        return Err(Unread::NoTime);
+    };
+    let left_out = jumped.then(|| all_epochs - best.epochs());
+    let mut model = best.model;
+    let (bytes_read, reader) = intake.counters();
+    model.apply(Event::Stats(StreamStats {
+        bytes_read,
+        reader,
+        dropped_events: 0,
+        recorded_bytes: 0,
+    }));
+    model.mark_ended(best.end_at);
+    // After the last message: an old answer in the log writes a status.
+    NOTHING_SENT_TEXT.clone_into(&mut model.status);
+    let lengths = [TrackOrigin::Raw(id), TrackOrigin::Processed(id)].map(|origin| {
+        let track = model.tracks.tracks().iter().find(|t| t.origin() == origin);
+        track.map_or(0, |track| track.len())
+    });
+    let facts = Facts {
+        start,
+        end,
+        bytes: bytes_read,
+        positions: lengths[0].max(lengths[1]),
+        left_out,
+    };
+    let mut plots = Vec::new();
+    follow_plots(&mut plots, &model.tracks, id, "");
+    Ok(Pass {
+        model,
+        facts,
+        plots,
+    })
+}
+
+/// Starts rtklib2 again for a new stretch, with the frame that began it: the session of
+/// the stretch before had it already.
+fn restart(intake: &mut Intake, run: SppRun, frame: &Frame) {
+    intake.start_spp(run);
+    if let Some(feed) = intake.spp.as_mut() {
+        feed.push_frame(frame);
+    }
+}
+
+/// The file of a recording and how far the program got with it.
+pub(crate) struct Recording {
+    path: PathBuf,
+    /// The instant that stands for the first time of the messages.
+    base: Instant,
+    pub(crate) state: State,
+}
+
+/// Where the reading of a recording stands.
+pub(crate) enum State {
+    Waiting,
+    Reading(Job<Result<Pass, Unread>>),
+    Ready(Facts),
+    Failed(Unread),
+}
+
+impl Recording {
+    /// The recording at `path`, which waits to be read.
+    pub(crate) fn new(path: PathBuf, base: Instant) -> Recording {
+        Recording {
+            path,
+            base,
+            state: State::Waiting,
+        }
+    }
+
+    pub(crate) fn is_waiting(&self) -> bool {
+        matches!(self.state, State::Waiting)
+    }
+
+    pub(crate) fn is_reading(&self) -> bool {
+        matches!(self.state, State::Reading(_))
+    }
+
+    /// The facts of a recording that was read.
+    pub(crate) fn facts(&self) -> Option<&Facts> {
+        match &self.state {
+            State::Ready(facts) => Some(facts),
+            _ => None,
+        }
+    }
+
+    /// The path of the file.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Starts to read a recording that waits, for the entry `id`.
+    pub(crate) fn start(&mut self, id: ReceiverId) {
+        if !self.is_waiting() {
+            return;
+        }
+        let (path, base) = (self.path.clone(), self.base);
+        let job = Job::start(
+            "open-recording",
+            move |progress| read(&path, id, base, progress),
+            // The window is painted again after a while as long as a recording is read.
+            || {},
+        );
+        self.state = State::Reading(job);
+    }
+
+    /// Takes the result of the reading when it is there: the data of the entry and its
+    /// tracks for the plots. It never waits.
+    pub(crate) fn poll(&mut self) -> Option<(Box<Model>, Vec<Plot>)> {
+        let State::Reading(job) = &mut self.state else {
+            return None;
+        };
+        let (state, data) = match job.poll() {
+            Polled::Running => return None,
+            Polled::Done(Ok(pass)) => (State::Ready(pass.facts), Some((pass.model, pass.plots))),
+            Polled::Done(Err(unread)) => (State::Failed(unread), None),
+            Polled::Failed => (State::Failed(Unread::Text(FAILED_TEXT.to_owned())), None),
+        };
+        self.state = state;
+        data
+    }
+}

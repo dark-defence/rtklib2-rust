@@ -110,7 +110,6 @@ fn rows(files: &Files) -> Vec<(&'static str, String, String)> {
                 open.file().places.len().to_string(),
             ),
             Row::Failed { name, text, .. } => ("failed", name.to_owned(), text.to_owned()),
-            Row::Recording { name, bytes, .. } => ("recording", name.to_owned(), bytes.to_string()),
             Row::Kml(open) => {
                 let prepared = open.prepared();
                 let coordinates = prepared.coordinates.to_string();
@@ -707,9 +706,6 @@ fn a_file_with_a_message_of_a_receiver_is_a_recording() {
     assert_eq!(
         rows(&files),
         [
-            row("recording", "x.pos", &log.len().to_string()),
-            row("recording", "late.ubx", &late.len().to_string()),
-            row("recording", "cut.bin", &cut.len().to_string()),
             row("open", "x.ubx", "115"),
             row("failed", "empty.ubx", NO_FRAME_TEXT),
             row("failed", "text.UBX", NO_FRAME_TEXT),
@@ -722,10 +718,12 @@ fn a_file_with_a_message_of_a_receiver_is_a_recording() {
     );
     // A recording is no open file of the map or of the plots.
     assert_eq!((files.open_count(), files.points()), (1, 115));
-    let numbers = numbers(&files);
-    let of_first = files.recording_path(numbers[0]).expect("a path");
-    assert!(of_first.is_absolute() && of_first.ends_with("x.pos"));
-    assert_eq!(files.recording_path(numbers[3]), None);
+    // The recordings leave the list, in its order and with whole paths.
+    let recordings = files.take_recordings();
+    let expected = ["x.pos", "late.ubx", "cut.bin"].map(|name| folder.join(name));
+    assert_eq!(recordings, expected);
+    assert!(recordings.iter().all(|path| path.is_absolute()));
+    assert!(files.take_recordings().is_empty());
     std::fs::remove_dir_all(&folder).expect("removed");
 }
 

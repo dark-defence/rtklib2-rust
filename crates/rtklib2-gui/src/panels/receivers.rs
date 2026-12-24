@@ -1,15 +1,21 @@
 //! The block "Receivers" at the top of the left panel: each receiver with its name, its
-//! state, its menu and the two rows of its positions. Also the line that chooses the
-//! receiver at the head of the views of one receiver.
+//! state, its menu and the two rows of its positions. A recording is an entry too, with
+//! its own block below the list. Also the line that chooses the receiver at the head of
+//! the views of one receiver.
 
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_core::time::Time;
 
 use crate::layers::{LayerAction, LayerList, ListState};
+use crate::panels::rinex::make_rinex_button;
 use crate::panels::satellites::{self, SatelliteView};
 use crate::position::PositionState;
 use crate::receivers::{RECEIVERS_MAX, Receiver, ReceiverId, Receivers};
+use crate::recording::{Facts, NO_TIME_TEXT, State, Unread};
+use crate::rinex;
+use crate::solution_file::grouped;
 use crate::track::TrackOrigin;
 
 /// The heading of the block and its button.
@@ -17,7 +23,7 @@ const HEADING: &str = "Receivers";
 const ADD_TEXT: &str = "Add";
 
 /// Why the button **Add** is off.
-const FULL_HOVER: &str = "At most 8 receivers.";
+const FULL_HOVER: &str = "At most 8 receivers and recordings.";
 
 /// Why **Remove** of a connected receiver is off.
 const CONNECTED_HOVER: &str = "Disconnect first.";
@@ -29,6 +35,14 @@ const COPY_TEXT: &str = "Copy latitude, longitude";
 const UP_TEXT: &str = "Move up";
 const DOWN_TEXT: &str = "Move down";
 const REMOVE_TEXT: &str = "Remove";
+/// The item and the button that take a recording out of the list.
+const CLOSE_TEXT: &str = "Close";
+
+/// The word of an entry of a recording, and the heading of its block.
+const RECORDING_WORD: &str = "Recording";
+/// Said of a recording that waits for the one before it, and its button.
+const WAITING_TEXT: &str = "Waiting";
+const CANCEL_TEXT: &str = "Cancel";
 
 /// The room between the lines of a receiver and the edge of its background, in points.
 const HEAD_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
@@ -57,6 +71,8 @@ pub(crate) enum EntryAction {
     Remove(ReceiverId),
     /// What a row of a position of this receiver asks for.
     Row(ReceiverId, LayerAction),
+    /// Open the window that makes RINEX files at the file of this recording.
+    MakeRinex(ReceiverId),
 }
 
 /// The name that the user types in place of the old one.
@@ -128,6 +144,7 @@ impl ReceiversPanel {
                 let state = ListState {
                     connected: one.model.connected,
                     listed,
+                    recording: one.recording().is_some(),
                     calculating,
                     spp: &one.model.spp,
                 };
@@ -136,7 +153,8 @@ impl ReceiversPanel {
                 }
                 if id == selected {
                     let sat = one.model.live.sat.as_ref();
-                    satellites::rows(ui, satellites, sat, calculating, now);
+                    let (_, seen_at) = one.times(now);
+                    satellites::rows(ui, satellites, sat, calculating, seen_at);
                 }
             }
         }
@@ -175,6 +193,7 @@ impl ReceiversPanel {
                         let text = egui::RichText::new(text).weak();
                         ui.add(egui::Label::new(text).selectable(false));
                     }
+                    reading(ui, one, asked);
                     if let Some(error) = one.error() {
                         let text = egui::RichText::new(error).weak();
                         ui.add(egui::Label::new(text).selectable(false).truncate())
@@ -270,7 +289,12 @@ impl ReceiversPanel {
             if item(ui, !edges.last, DOWN_TEXT).clicked() {
                 asked = Some(EntryAction::Move(id, 1));
             }
-            let remove = item(ui, edges.removable, REMOVE_TEXT);
+            let remove = if one.recording().is_some() {
+                CLOSE_TEXT
+            } else {
+                REMOVE_TEXT
+            };
+            let remove = item(ui, edges.removable, remove);
             let remove = if one.has_session() {
                 remove.on_disabled_hover_text(CONNECTED_HOVER)
             } else {
@@ -334,8 +358,44 @@ struct Edges {
     go_to: bool,
 }
 
-/// A port was asked for once, so the entry has its rows.
+/// Below the name of a recording that is not read: its progress, or why it is not.
+fn reading(ui: &mut egui::Ui, one: &Receiver, asked: &mut Vec<EntryAction>) {
+    let Some(recording) = one.recording() else {
+        return;
+    };
+    let part = match &recording.state {
+        State::Ready(_) => return,
+        State::Failed(unread) => {
+            let text = match unread {
+                Unread::NoTime => NO_TIME_TEXT,
+                Unread::Text(text) => text,
+            };
+            let text = egui::RichText::new(text).weak();
+            ui.add(egui::Label::new(text).selectable(false).wrap());
+            return;
+        }
+        State::Waiting => None,
+        State::Reading(job) => {
+            let progress = job.progress();
+            Some(progress.done() as f32 / progress.total().max(1) as f32)
+        }
+    };
+    ui.horizontal(|ui| {
+        if ui.button(CANCEL_TEXT).clicked() {
+            asked.push(EntryAction::Remove(one.id()));
+        }
+        match part {
+            Some(part) => ui.add(egui::ProgressBar::new(part).show_percentage()),
+            None => ui.weak(WAITING_TEXT),
+        };
+    });
+}
+
+/// A port was asked for once, or the recording was read, so the entry has its rows.
 pub(crate) fn is_listed(one: &Receiver) -> bool {
+    if let Some(recording) = one.recording() {
+        return recording.facts().is_some();
+    }
     one.has_session()
         || one.model.connected
         || one.model.has_ended()
@@ -345,6 +405,9 @@ pub(crate) fn is_listed(one: &Receiver) -> bool {
 /// The state of the position that the receiver reports, as the head of its lines says
 /// it. The row itself says that a point is one of a base.
 fn state_text(one: &Receiver, now: Instant) -> String {
+    if one.recording().is_some() {
+        return String::new();
+    }
     let states = one.model.position_states(one.spp_switch.is_on(), now);
     match states.raw {
         PositionState::BasePoint => PositionState::Live,
@@ -353,8 +416,16 @@ fn state_text(one: &Receiver, now: Instant) -> String {
     .text()
 }
 
-/// The model of the receiver and whether it records; `None` when there is neither.
+/// The model of the receiver and whether it records; `None` when there is neither. Of a
+/// recording: the word and how long it is.
 fn second_line(one: &Receiver) -> Option<String> {
+    if let Some(recording) = one.recording() {
+        let long = recording.facts().map(|facts| {
+            let seconds = facts.end - facts.start;
+            format!(", {}", duration_text(seconds))
+        });
+        return Some(format!("{RECORDING_WORD}{}", long.unwrap_or_default()));
+    }
     let ver = one.model.mon_ver.as_ref();
     let model = ver.and_then(|ver| ver.extension("MOD"));
     let recording = one.model.recording.is_some().then_some(RECORDING_TEXT);
@@ -380,12 +451,112 @@ pub(crate) fn view_line(
                     ui.selectable_value(&mut chosen, one.id(), one.name());
                 }
             });
-        let mut said: Vec<String> = second_line(selected).into_iter().collect();
-        let states = selected
-            .model
-            .position_states(selected.spp_switch.is_on(), now);
-        said.push(states.raw.text());
-        ui.weak(said.join(", "));
+        ui.weak(view_words(selected, now));
     });
     (chosen != selected.id()).then_some(chosen)
+}
+
+/// What the line at the head of a view says of `one` behind its name: of a recording the
+/// time of what is shown.
+fn view_words(one: &Receiver, now: Instant) -> String {
+    if let Some(recording) = one.recording() {
+        let end = recording.facts().map(|facts| {
+            let (_, clock) = date_and_clock(facts.end, 1);
+            format!(", {clock} GPST")
+        });
+        let word = RECORDING_WORD.to_lowercase();
+        return format!("{word}{}", end.unwrap_or_default());
+    }
+    let mut said: Vec<String> = second_line(one).into_iter().collect();
+    let states = one.model.position_states(one.spp_switch.is_on(), now);
+    said.push(states.raw.text());
+    said.join(", ")
+}
+
+/// The date, as `2026-01-01`, and the time of day of `time` with `decimals`.
+fn date_and_clock(time: Time, decimals: usize) -> (String, String) {
+    let text = time.format(decimals);
+    let (date, clock) = text.split_once(' ').unwrap_or_default();
+    (date.replace('/', "-"), clock.to_owned())
+}
+
+/// The first and the last time, with the date of the last one only when it is another.
+fn span_text(start: Time, end: Time) -> String {
+    let (first_day, first) = date_and_clock(start, 0);
+    let (last_day, last) = date_and_clock(end, 0);
+    let last_day = (last_day != first_day).then(|| format!("{last_day}, "));
+    let last_day = last_day.unwrap_or_default();
+    format!("{first_day}, {first} to {last_day}{last} GPST")
+}
+
+/// How long `seconds` are, in the two largest units that fit.
+fn duration_text(seconds: f64) -> String {
+    let whole = seconds.round() as u64;
+    let (hours, minutes) = (whole / 3600, whole / 60 % 60);
+    if hours > 0 {
+        format!("{hours} h {minutes} min")
+    } else if minutes > 0 {
+        format!("{minutes} min")
+    } else {
+        format!("{whole} s")
+    }
+}
+
+/// `number` with its word, in the plural but for one.
+fn counted(number: usize, word: &str) -> String {
+    let ending = if number == 1 { "" } else { "s" };
+    format!("{} {word}{ending}", grouped(number))
+}
+
+/// The lines of the facts of a recording.
+fn fact_lines(facts: &Facts) -> Vec<String> {
+    let size = rinex::text::size(facts.bytes);
+    let positions = counted(facts.positions, "position");
+    let mut lines = vec![
+        span_text(facts.start, facts.end),
+        format!("{size}, {positions}"),
+    ];
+    if let Some(left_out) = facts.left_out {
+        let (_, first) = date_and_clock(facts.start, 0);
+        let (_, last) = date_and_clock(facts.end, 0);
+        lines.push(format!(
+            "Time jumps in this recording. Shown: {first} to {last}, the longest stretch. \
+             {} left out.",
+            counted(left_out, "epoch")
+        ));
+    }
+    lines
+}
+
+/// The block of a recording, in the place of the connection of a receiver: what
+/// it holds, **Make RINEX...** and **Close**. `busy`: why no RINEX files can be
+/// made now.
+pub(crate) fn recording_block(
+    ui: &mut egui::Ui,
+    one: &Receiver,
+    busy: Option<&'static str>,
+) -> Option<EntryAction> {
+    let recording = one.recording()?;
+    ui.label(RECORDING_WORD);
+    // While it is read, the entry has the progress and Cancel.
+    let rinex = match &recording.state {
+        State::Waiting | State::Reading(_) => return None,
+        State::Ready(facts) => {
+            for line in fact_lines(facts) {
+                ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap());
+            }
+            true
+        }
+        State::Failed(unread) => *unread == Unread::NoTime,
+    };
+    let mut asked = None;
+    ui.horizontal_wrapped(|ui| {
+        if rinex && make_rinex_button(ui, busy) {
+            asked = Some(EntryAction::MakeRinex(one.id()));
+        }
+        if ui.button(CLOSE_TEXT).clicked() {
+            asked = Some(EntryAction::Remove(one.id()));
+        }
+    });
+    asked
 }
