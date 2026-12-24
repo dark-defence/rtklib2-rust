@@ -69,6 +69,20 @@ fn a_clock_line_prints_zero_for_a_system_without_an_offset() {
 }
 
 #[test]
+fn the_atmosphere_lines_print_the_receiver_and_the_satellite() {
+    let mut text = String::new();
+    let satellite = "G01".parse().expect("a satellite");
+    let look = [Some(0.1), Some(0.5)];
+    delay_line(&mut text, STAMP, satellite, look, [Some(2.34567), None]);
+    troposphere_line(&mut text, STAMP, 2, 0.123_456, 0.0);
+    assert_eq!(
+        text,
+        "$ION,2442,172800.000,5,G01,5.7,28.6,2.3457,0.0000\n\
+         $TROP,2442,172800.000,5,2,0.1235,0.0000\n"
+    );
+}
+
+#[test]
 fn a_value_that_is_not_finite_is_printed() {
     let mut text = String::new();
     let float = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];

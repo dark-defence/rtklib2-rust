@@ -22,8 +22,8 @@ use std::fmt::Write as _;
 use std::io::Write;
 
 use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, ecef_to_geodetic};
-use rtklib2_core::rtk::{Rtk, RtkStates};
-use rtklib2_core::sat::System;
+use rtklib2_core::rtk::{Rtk, RtkIonosphere, RtkStates, RtkTroposphere, SatelliteStatus};
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 
@@ -114,6 +114,19 @@ impl<W: Write> StatusWriter<W> {
             entry.map(|entry| entry.offset)
         });
         clock_line(&mut self.text, stamp, solution.clock_bias, offsets);
+        let views = rtk.satellites();
+        if rtk.options().ionosphere == RtkIonosphere::Estimate {
+            for view in views.iter().filter(|view| view.spp_valid) {
+                ionosphere_line(&mut self.text, stamp, view);
+            }
+        }
+        if rtk.options().troposphere != RtkTroposphere::Model {
+            for (index, number) in [(0, 1), (1, 2)] {
+                let delay = zenith_delay(Some(&states), index);
+                let fixed_delay = zenith_delay(fixed.as_ref(), index);
+                troposphere_line(&mut self.text, stamp, number, delay, fixed_delay);
+            }
+        }
         self.output.write_all(self.text.as_bytes())?;
         Ok(())
     }
@@ -136,6 +149,49 @@ fn position_of(states: Option<&RtkStates>) -> [f64; 3] {
     states
         .and_then(|states| states.position)
         .map_or([0.0; 3], |position| position.into_array())
+}
+
+/// The zenith delay of receiver `index` (0 rover, 1 base) in `states` (m), zero without it.
+fn zenith_delay(states: Option<&RtkStates>, index: usize) -> f64 {
+    states
+        .and_then(|states| states.troposphere[index])
+        .map_or(0.0, |troposphere| troposphere[0])
+}
+
+/// The line `$ION` of one satellite: azimuth and elevation (deg), then the vertical
+/// ionosphere delay at L1 of the float states and of the fixed states (m).
+fn ionosphere_line(text: &mut String, stamp: Stamp, view: &SatelliteStatus) {
+    let delays = [view.ionosphere, view.fixed_ionosphere];
+    let look = [view.azimuth, view.elevation];
+    delay_line(text, stamp, view.satellite, look, delays);
+}
+
+/// The text of a `$ION` line from plain values.
+fn delay_line(
+    text: &mut String,
+    stamp: Stamp,
+    satellite: Satellite,
+    look: [Option<f64>; 2],
+    delays: [Option<f64>; 2],
+) {
+    let Stamp { week, tow, status } = stamp;
+    let [azimuth, elevation] = look.map(|angle| angle.unwrap_or(0.0).to_degrees());
+    let [delay, fixed] = delays.map(|delay| delay.unwrap_or(0.0));
+    let _ = writeln!(
+        text,
+        "$ION,{week},{tow:.3},{status},{satellite},{azimuth:.1},{elevation:.1},\
+         {delay:.4},{fixed:.4}"
+    );
+}
+
+/// The line `$TROP` of receiver `number` (1 rover, 2 base): the zenith delay of the float
+/// states and of the fixed states (m).
+fn troposphere_line(text: &mut String, stamp: Stamp, number: u8, delay: f64, fixed: f64) {
+    let Stamp { week, tow, status } = stamp;
+    let _ = writeln!(
+        text,
+        "$TROP,{week},{tow:.3},{status},{number},{delay:.4},{fixed:.4}"
+    );
 }
 
 /// An ECEF vector as east, north, up at `frame`; zero without the vector.
