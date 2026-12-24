@@ -159,8 +159,8 @@ fn assert_c_lines(context: &str, port: &str, c: &str) {
 }
 
 /// One step of the last printed digit of a position column passes, two steps fail.
-/// The lines are made by hand. With degrees, minutes and seconds a step over a full
-/// minute is one step.
+/// The lines are made by hand. With degrees, minutes and seconds a step over a
+/// full minute is one step.
 #[test]
 fn a_printed_position_passes_one_step_and_fails_two() {
     let decimal = "1316 0.000 35.132066140 139.624302130 75.8027 2";
