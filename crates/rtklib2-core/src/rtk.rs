@@ -1178,12 +1178,12 @@ impl RtkOptions {
     /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
     /// threshold is below 0.
     ///
-    /// Six fields may be negative: `elevation_mask` and the two masks of [`AmbiguityOptions`]
-    /// (rad, a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
-    /// is used), `min_lock` (the lock count of a new bias is `-min_lock`) and
-    /// `doppler_error` (0 or below gives each range rate one deviation, see
-    /// [`SppOptions::doppler_error`]). A value of 0 passes for the ratios, factors and
-    /// standard deviations.
+    /// Seven fields may be negative: `elevation_mask` and the two masks of [`AmbiguityOptions`]
+    /// (rad, a mask below the horizon is valid), `glonass_bias` of [`AmbiguityOptions`] (a start
+    /// value), `snr_max` (dB-Hz, only its difference to the SNR is used), `min_lock` (the lock
+    /// count of a new bias is `-min_lock`) and `doppler_error` (0 or below gives each range rate
+    /// one deviation, see [`SppOptions::doppler_error`]). A value of 0 passes for the ratios,
+    /// factors and standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1222,10 +1222,11 @@ impl RtkOptions {
     }
 }
 
-/// A message of the RTK engine: one variant for each message of the RTK engine of RTKLIB-EX
-/// (and two of its trace lines), and [`RtkEvent::NotFinite`] (known difference D20), which
-/// RTKLIB-EX does not have. Frequency indexes start at 0; RTKLIB-EX prints them from 1 in
-/// most messages. The events of a call are in the order of the processing.
+/// A message of the RTK engine: the messages of the RTK engine of RTKLIB-EX and some of its
+/// trace lines, and events that RTKLIB-EX does not report, as [`RtkEvent::AmbiguitiesHeld`]
+/// and [`RtkEvent::NotFinite`] (known difference D20). Frequency indexes start at 0;
+/// RTKLIB-EX prints them from 1 in most messages. The events of a call are in the order of
+/// the processing.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RtkEvent {
@@ -1346,7 +1347,9 @@ pub enum RtkEvent {
         /// Number of double differences, without the baseline length row.
         count: usize,
     },
-    /// The filter update failed (message "filter error").
+    /// A filter update failed (message "filter error"). When it is the measurement update, the
+    /// epoch has no RTK solution. When it is the hold of [`AmbiguityMode::FixAndHold`], the
+    /// solution of the epoch stays `Fix`.
     FilterError,
     /// The base has no observations (message "no base station observation data for rtk").
     NoBaseObservations,
