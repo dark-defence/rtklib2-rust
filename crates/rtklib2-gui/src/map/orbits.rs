@@ -316,10 +316,6 @@ mod tests {
         assert_eq!(camera(None, &[], before, SIZE), None, "B5 no places");
     }
 
-    // With the whole Earth in a view that is wider than high the eye is 23,364 km from
-    // the middle of the Earth, too near for the satellites. In the view of 400 x 700 it
-    // stands 39,840 km from there, because the view angle goes with the height and the
-    // disc with the width: the satellites are then in range.
     // The eye would have to stand 1.35 million km from the middle of the Earth.
     #[test]
     fn b5_the_camera_is_never_wider_than_the_widest_view() {
@@ -333,6 +329,10 @@ mod tests {
         assert_eq!(found.width_m, WIDTH_MAX_M, "B5 limit");
     }
 
+    // With the whole Earth in a view that is wider than high the eye is 23,364 km from
+    // the middle of the Earth, too near for the satellites. In the view of 400 x 700 it
+    // stands 39,840 km from there, because the view angle goes with the height and the
+    // disc with the width: the satellites are then in range.
     #[test]
     fn b6_satellites_are_in_range_only_from_far() {
         for size in [SIZE, Vec2::new(547.0, 380.0), Vec2::new(400.0, 700.0)] {
