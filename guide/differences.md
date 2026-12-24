@@ -42,6 +42,8 @@ version agrees on those targets.
   Doppler error option is fixed at its default value.
 - The position writer has no velocity columns, no limit of the standard deviation, no
   NMEA sentences and no heights above the geoid.
+- The solution status file is written for RTK runs only: it has no lines of single point
+  positioning or PPP, and there is no reader of it.
 - No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
   rover epoch with a base epoch and calls the engines (see the
   [library guide](library.md)).
@@ -2587,3 +2589,17 @@ These behaviors of the C code are kept on purpose.
 - rtklib2 does: Does the same.
 - Effect: The receiver velocity can differ from C by more than the last bits. The
   reference test compares it within one print step of the `.pos` file.
+
+### Old values in the solution status file
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_formats::status` (file
+  `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323.
+- C does: The position and velocity lines print the states of the filter also when the
+  status of the epoch is single point. The fields of the fixed states keep the last fix in
+  the float epochs after it. The ambiguity number of a satellite stays until the next
+  integer search. No mark stands between two passes over the data.
+- rtklib2 does: Does the same.
+- Effect: The status file has the values that C writes. A reader must not take them all
+  as values of the epoch.

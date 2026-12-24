@@ -102,6 +102,26 @@ kilometres there, and this library is not (KD-RK18 in the
 dynamics on, the precision of `f64` is at its limit and some epochs can give an error
 (`Error::SingularMatrix`): then set `options.dynamics` to `false`.
 
+## Solution status files
+
+`rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB for an RTK
+run: the states of the filter in each epoch, and with the level `Residual` one line for
+each satellite and frequency. Call it right after each `Ok` of `Rtk::solve`.
+
+```rust,ignore
+let file = BufWriter::new(File::create("run.pos.stat")?);
+let mut writer = StatusWriter::new(file, StatusLevel::Residual);
+for (rover, base) in &pairs {
+    if let Ok(solution) = rtk.solve(rover, base, &base_position, &nav) {
+        writer.write_rtk(&solution, &rtk)?;
+    }
+}
+writer.into_inner().flush()?;
+```
+
+The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
+line with its fields and units.
+
 ## Fixed ambiguities
 
 The integer ambiguity search of RTK is off by default. To turn it on, set
