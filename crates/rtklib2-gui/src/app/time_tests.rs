@@ -529,6 +529,26 @@ fn a_growing_track_gets_one_strip_a_second() {
     assert_eq!(app.bar.made, 2);
 }
 
+// A file beside a live receiver: new epochs move the end of the slider, and the strip of
+// the file is still made once a second only.
+#[test]
+fn the_strip_of_a_file_beside_a_live_track_is_made_once_a_second() {
+    let mut app = map_app();
+    live(&mut app, 100.0, 11);
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    app.bar = TimeBar::default();
+    for i in 0..10 {
+        add_points(&mut app, 111.0 + f64::from(i), 1);
+        frame_sized(&mut app, HIGH, Vec::new());
+    }
+    assert_eq!(app.bar.made, 1);
+    app.set_now = Some(test_now() + Duration::from_secs(2));
+    frame_sized(&mut app, HIGH, Vec::new());
+    assert_eq!(app.bar.made, 2);
+}
+
 fn key(key: egui::Key, pressed: bool) -> egui::Event {
     egui::Event::Key {
         key,
