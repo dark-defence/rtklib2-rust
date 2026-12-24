@@ -21,6 +21,9 @@ const NAMESPACES_MAX: usize = 1_000;
 /// each pair of attributes, so a long address makes a small text run for minutes (start
 /// value, `untested`).
 const NAMESPACE_BYTES_MAX: usize = 200;
+/// The most namespace declarations times bytes `<` and `=`. The XML reader searches the
+/// declarations in scope for each element (start value, `untested`).
+const NAMESPACE_SEARCH_MAX: usize = 400_000_000;
 /// The most attributes of one element, namespace declarations included (start value,
 /// `untested`).
 const ATTRIBUTES_MAX: usize = 100;
@@ -37,6 +40,8 @@ const DTD_TEXT: &str = "The KML file has a document type (DTD), which the progra
 struct Seen {
     depth: usize,
     namespaces: usize,
+    /// The bytes `<` and `=` of the whole text.
+    marks: usize,
 }
 
 /// Refuses text that the XML reader would answer with too much memory or time. Text that
@@ -56,7 +61,7 @@ pub(crate) fn check(text: &str, progress: &Progress) -> Result<(), Failure> {
             return Err(message(TOO_MANY_TEXT));
         }
     }
-    walk(bytes, progress)
+    walk(bytes, marks, progress)
 }
 
 /// The place behind the first `end` at or behind `from`.
@@ -69,8 +74,11 @@ fn behind(bytes: &[u8], from: usize, end: &[u8]) -> Option<usize> {
 /// Markup that the XML reader does not read as elements: how it starts and ends.
 const SKIPPED: [(&[u8], &[u8]); 3] = [(b"<!--", b"-->"), (b"<![CDATA[", b"]]>"), (b"<?", b"?>")];
 
-fn walk(bytes: &[u8], progress: &Progress) -> Result<(), Failure> {
-    let mut seen = Seen::default();
+fn walk(bytes: &[u8], marks: usize, progress: &Progress) -> Result<(), Failure> {
+    let mut seen = Seen {
+        marks,
+        ..Seen::default()
+    };
     let mut at = 0;
     let mut look = 0;
     loop {
@@ -136,7 +144,11 @@ fn element(bytes: &[u8], from: usize, seen: &mut Seen) -> Result<Option<usize>, 
                 if declares && value_bytes(bytes, at + 1) > NAMESPACE_BYTES_MAX {
                     return Err(message(LONG_ADDRESS_TEXT));
                 }
-                if attributes > ATTRIBUTES_MAX || seen.namespaces > NAMESPACES_MAX {
+                let searched = seen.namespaces.saturating_mul(seen.marks);
+                if attributes > ATTRIBUTES_MAX
+                    || seen.namespaces > NAMESPACES_MAX
+                    || searched > NAMESPACE_SEARCH_MAX
+                {
                     return Err(message(TOO_MANY_TEXT));
                 }
             }
