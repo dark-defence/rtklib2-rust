@@ -474,7 +474,9 @@ below; the methods that give options list them.
 
 The list does not name `out-outstat`, and no method takes it into options. A program that
 wants the status file of an RTK run reads the key with `get` and writes the file with
-`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
+`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)). A
+single point run has no status file: RTKLIB-EX writes one for it, this library cannot, and
+the lists do not name the key.
 
 ## Choose weights and satellites
 

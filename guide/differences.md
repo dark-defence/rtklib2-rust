@@ -47,7 +47,9 @@ version agrees on those targets.
 - The solution status file is written for RTK runs only: it has no lines of single point
   positioning or PPP, and there is no reader of it. It also has no receiver bias lines
   (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
-  GLONASS receiver bias that the engine does not have.
+  GLONASS receiver bias that the engine does not have. So a single point run has no status
+  file, also when an option file asks for one with `out-outstat`, and the lists of
+  unsupported option values do not name the key.
 - No post-processing program like `rnx2rtkp`: the caller reads the files and calls
   `rtklib2::post::process`, which pairs the epochs and runs RTK forward or backward and
   single point forward only (see the [library guide](library.md)).
@@ -2636,13 +2638,15 @@ These behaviors of the C code are kept on purpose.
 - C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323; function `rtkpos`,
   lines 2412-2415; function `relpos`, lines 2000-2007 and 2031-2034; `src/pntpos.c`:
   function `pntpos`, lines 670-676 and 699-711.
-- C does: The position, velocity, ionosphere and troposphere lines print the states of the
-  filter also when the status of the epoch is single point. The fields of the fixed states
-  keep the last fix in the float epochs after it. The ambiguity number of a satellite
-  stays until the next integer search. In an epoch with the status single point, the
-  satellite lines can keep the slip, lock, outage and count fields, the bias and the
-  residuals of the frequencies after the first of an earlier epoch. Without a base epoch
-  the valid mark is old too. No mark stands between two passes over the data.
+- C does: The position, ionosphere and troposphere lines, and with dynamics the velocity
+  line, print the states of the filter also when the status of the epoch is single
+  point. The fields of the fixed states keep the last fix in the float epochs after it.
+  The ambiguity number of a satellite stays until the next integer search. In an epoch
+  with the status single point, the satellite lines can keep the slip, lock, outage and
+  count fields, the bias and the residuals of the frequencies after the first of an
+  earlier epoch. Without a base epoch the valid mark, and the signal strength of the
+  frequencies after the first, are old too. No mark stands between two passes over the
+  data.
 - rtklib2 does: Does the same.
 - Effect: The status file has the values that C writes. A reader must not take them all
   as values of the epoch.
