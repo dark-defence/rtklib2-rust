@@ -630,12 +630,7 @@ impl PlotsView {
                 ui.ctx().request_repaint();
             }
             if marks.outside > 0 {
-                let points = if marks.outside == 1 {
-                    "point"
-                } else {
-                    "points"
-                };
-                ui.label(format!("{} {points} outside", marks.outside));
+                ui.label(scatter::outside_text(marks.outside));
             }
         }
         let dark = ui.visuals().dark_mode;

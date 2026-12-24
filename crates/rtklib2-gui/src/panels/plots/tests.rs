@@ -106,3 +106,9 @@ fn a_step_of_a_square_plot_holds_the_widest_label() {
     assert_eq!(square_step(0.001, 2.0, 8.0), 0.005);
     assert_eq!(square_step(1e5, 2e6, 8.0), 5e5);
 }
+
+#[test]
+fn one_point_outside_a_ground_plot_is_said_in_the_singular() {
+    assert_eq!(scatter::outside_text(1), "1 point outside");
+    assert_eq!(scatter::outside_text(2), "2 points outside");
+}

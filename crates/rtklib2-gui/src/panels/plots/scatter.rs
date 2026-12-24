@@ -148,6 +148,12 @@ fn step_text(step_m: f64) -> String {
     format!("{} {unit}", (value * 1_000.0).round() / 1_000.0)
 }
 
+/// The line below a ground plot that says how many points it does not show.
+pub(super) fn outside_text(count: usize) -> String {
+    let points = if count == 1 { "point" } else { "points" };
+    format!("{count} {points} outside")
+}
+
 /// Half of the width of the plot (m) for the farthest distance that it shall show.
 pub(super) fn half_of(distance: f64) -> f64 {
     (distance * ROOM).max(HALF_MIN_M)

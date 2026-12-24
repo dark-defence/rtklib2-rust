@@ -571,7 +571,7 @@ impl PlotsView {
             ui.ctx().request_repaint();
         }
         if drawn.outside > 0 {
-            ui.label(format!("{} points outside", drawn.outside));
+            ui.label(scatter::outside_text(drawn.outside));
         }
     }
 }
