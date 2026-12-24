@@ -86,6 +86,7 @@ fn parsed(text: &str, field: usize) -> Option<f64> {
 /// One file as the work gets it.
 pub(crate) struct Request {
     pub(crate) number: u64,
+    pub(crate) name: String,
     pub(crate) input: Input,
 }
 
@@ -132,6 +133,9 @@ pub(crate) struct Key {
 
 pub(crate) struct Outcome {
     pub(crate) files: Vec<Entry>,
+    /// The name of the reference file. It stands in the texts of this result also after
+    /// the file is removed, until the next result is there.
+    pub(crate) reference_name: String,
     /// The mean place of the reference file.
     pub(crate) reference_mean: Option<Geodetic>,
     /// Half of the width of the ground plot (m): at the start, and for all points.
@@ -197,6 +201,7 @@ pub(crate) fn compute(
     let most = rank_value(&mut distances, SHOWN_PER_MILLE, 1_000).unwrap_or(0.0);
     Outcome {
         files: entries,
+        reference_name: of_reference.map_or_else(String::new, |file| file.name.clone()),
         reference_mean: of_reference.and_then(|file| mean_place(&file.input)),
         extent: [most, farthest],
     }
@@ -332,6 +337,7 @@ impl Position {
                 };
                 Request {
                     number,
+                    name: plotted.file.name().to_owned(),
                     input: Input {
                         source,
                         base: file.base,
@@ -480,11 +486,10 @@ impl Position {
 
     /// Says what the values on screen are relative to.
     pub(crate) fn origin_text(&self, files: &[PlotFile<'_>]) -> String {
-        let (origin, reference) = match &self.outcome {
-            Some((key, _)) => (key.origin, key.reference),
-            None => (self.origin(), self.reference_of(files)),
+        let (origin, name) = match &self.outcome {
+            Some((key, outcome)) => (key.origin, outcome.reference_name.as_str()),
+            None => (self.origin(), name_of(files, self.reference_of(files))),
         };
-        let name = name_of(files, reference);
         let of = |what: &str| format!("Relative to the {what} of {name}.");
         match origin {
             Origin::EachMean => "Relative to the mean of each file.".to_owned(),
@@ -499,10 +504,10 @@ impl Position {
 
     /// One line for each thing that a shown file lacks.
     pub(crate) fn notes(&self, files: &[PlotFile<'_>]) -> Vec<String> {
-        let Some((key, _)) = &self.outcome else {
+        let Some((_, outcome)) = &self.outcome else {
             return Vec::new();
         };
-        let reference = name_of(files, key.reference);
+        let reference = outcome.reference_name.as_str();
         let unplaced =
             |name| format!("{name}: the file names no base station, so its place is not known.");
         let mut lines: Vec<String> = Vec::new();
