@@ -313,6 +313,7 @@ const TAB_WORD: &str = "\\t";
 
 /// The blanks of the line of a time mark that has no position: between week and time of
 /// week, and before [`NOT_VALID_MARK`].
+///
 /// RTKLIB-EX value.
 const MARK_GAP: &str = "   ";
 

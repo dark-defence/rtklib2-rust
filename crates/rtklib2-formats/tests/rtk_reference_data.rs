@@ -657,7 +657,7 @@ fn stable_solution_files() -> Vec<String> {
 #[test]
 fn every_stable_file_has_a_file_of_the_unchanged_program_and_differs_from_it() {
     let names = stable_file_names();
-    assert_eq!(names.len(), 77, "files of stable/");
+    assert_eq!(names.len(), 78, "files of stable/");
     for name in names {
         let stable = read_bytes(&format!("reference/stable/{name}"));
         assert_ne!(stable, read_bytes(&format!("reference/{name}")), "{name}");
@@ -779,6 +779,7 @@ fn files_of_the_changed_program_have_the_listed_sizes() {
         "\n50. Runs of rnx2rtkp",
         "\n52. Runs of rnx2rtkp",
         "\n53. Run of rnx2rtkp",
+        "\n61. Runs of rnx2rtkp",
     ] {
         let later = commands
             .split_once(section)
