@@ -19,6 +19,8 @@ mod message;
 mod net;
 mod panels;
 mod recorder;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view makes RINEX files"))]
+mod rinex;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "no view draws a plot of a file")
