@@ -6,7 +6,9 @@ use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 use rtklib2_core::coord::geodetic_to_ecef;
 use rtklib2_core::sat::System;
 
+use super::labels::{self, beside};
 use super::projection::{Camera, Projection, WIDTH_MAX_M, WIDTH_MIN_M, on_ground};
+use crate::panels::map::{PLATE_CORNER, PLATE_MARGIN, TEXT_SIZE};
 use crate::panels::{STALE_COLOR, system_color};
 use crate::satellites::GLONASS_RADIUS_M;
 
@@ -68,6 +70,8 @@ const RECEIVER_RADII: [f32; 4] = [8.0, 6.5, 4.0, 2.0];
 
 /// One satellite as the globe draws it.
 pub(crate) struct Object {
+    /// The id that stands beside the mark.
+    pub(crate) label: String,
     pub(crate) system: Option<System>,
     /// Its place in ECEF (m).
     pub(crate) place: [f64; 3],
@@ -195,6 +199,39 @@ pub(crate) fn marks(
         boxes.push(Rect::from_center_size(at, side));
     }
     (shapes, boxes)
+}
+
+/// The ids beside the marks of `objects`, the strongest first. An id that would cover a
+/// box of `taken` on each side of its mark is left out. The boxes of the ids are added
+/// to `taken`.
+pub(crate) fn ids(
+    painter: &egui::Painter,
+    projection: &Projection,
+    objects: &[Object],
+    taken: &mut Vec<Rect>,
+    text: Color32,
+    plate: Color32,
+) -> Vec<Shape> {
+    let mut shapes = Vec::new();
+    for object in objects.iter().rev() {
+        let Some((at, strength)) = mark_at(projection, object) else {
+            continue;
+        };
+        let font = egui::FontId::proportional(TEXT_SIZE);
+        let colour = text.gamma_multiply(strength);
+        let galley = painter.layout_no_wrap(object.label.clone(), font, colour);
+        let size = galley.size() + Vec2::splat(2.0 * PLATE_MARGIN);
+        let keep = MARK_RADIUS + MARK_EDGE + labels::GAP;
+        let Some(place) = beside(projection.rect(), taken, at, keep, size) else {
+            continue;
+        };
+        let fill = plate.gamma_multiply(strength);
+        shapes.push(Shape::rect_filled(place, PLATE_CORNER, fill));
+        let corner = place.min + Vec2::splat(PLATE_MARGIN);
+        shapes.push(Shape::galley(corner, galley, colour));
+        taken.push(place);
+    }
+    shapes
 }
 
 /// The signal lines from the ground point of `receiver` (ECEF, m) to each of `objects`,

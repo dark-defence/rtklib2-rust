@@ -19,7 +19,7 @@ const APART_POINTS: f32 = 40.0;
 const NAME_LINES_MAX: usize = 4;
 
 /// The space that stays free around a name (points).
-const GAP: f32 = 3.0;
+pub(crate) const GAP: f32 = 3.0;
 
 /// How often a name moves down and up before it is left out (start value, `untested`).
 const STEPS: u32 = 12;
@@ -114,6 +114,22 @@ pub(crate) fn place(view: Rect, taken: &[Rect], wishes: &[Wish]) -> Vec<Option<P
         placed
     };
     wishes.iter().map(free).collect()
+}
+
+/// The first box of `size` right, left, above or below of the point `at`, `keep` away
+/// from it, that lies whole in `view` and touches no box of `taken`. A box is never
+/// moved farther off.
+pub(crate) fn beside(view: Rect, taken: &[Rect], at: Pos2, keep: f32, size: Vec2) -> Option<Rect> {
+    let level = at.y - size.y / 2.0;
+    let middle = at.x - size.x / 2.0;
+    let corners = [
+        pos2(at.x + keep, level),
+        pos2(at.x - keep - size.x, level),
+        pos2(middle, at.y - keep - size.y),
+        pos2(middle, at.y + keep),
+    ];
+    let mut boxes = corners.iter().map(|&min| Rect::from_min_size(min, size));
+    boxes.find(|one| view.contains_rect(*one) && !taken.iter().any(|&other| touch(*one, other)))
 }
 
 /// The newest point of a position of the receiver on the screen.
@@ -293,6 +309,27 @@ mod tests {
             apart(&placed, &[]);
             assert_eq!(placed[0], place(view(), &[], &wishes[..1])[0]);
         }
+    }
+
+    #[test]
+    fn l6_an_id_stands_right_left_above_or_below_its_mark() {
+        let at = pos2(270.0, 190.0);
+        let size = vec2(30.0, 12.0);
+        let square = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), size);
+        let found = |taken: &[Rect]| beside(view(), taken, at, 10.0, size);
+        let right = square(295.0, 190.0);
+        let left = square(245.0, 190.0);
+        let above = square(270.0, 174.0);
+        let below = square(270.0, 206.0);
+        assert_eq!(found(&[]), Some(right), "right");
+        assert_eq!(found(&[right]), Some(left), "left");
+        assert_eq!(found(&[right, left]), Some(above), "above");
+        assert_eq!(found(&[right, left, above]), Some(below), "below");
+        assert_eq!(found(&[right, left, above, below]), None, "none");
+        // At the right edge of the view there is no room on the right.
+        let near = pos2(540.0, 190.0);
+        let placed = beside(view(), &[], near, 10.0, size).expect("placed");
+        assert_eq!(placed.right(), 530.0, "edge");
     }
 
     // The scale bar at the bottom left and the sources at the bottom right: a name

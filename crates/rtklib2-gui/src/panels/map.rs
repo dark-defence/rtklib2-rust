@@ -106,15 +106,15 @@ const CITY_DOT_RADIUS: f32 = 2.0;
 const CITY_TEXT_GAP: f32 = 4.0;
 
 /// The size of the texts on the map (points).
-const TEXT_SIZE: f32 = 12.0;
+pub(crate) const TEXT_SIZE: f32 = 12.0;
 
 /// The height of one line of such a text (points).
 const LINE_HEIGHT: f32 = TEXT_SIZE * 1.25;
 
 /// The plate behind a text over pictures: how far it reaches past the text, its corners
 /// (points), and its opacity over a dark and a light map (start values, `untested`).
-const PLATE_MARGIN: f32 = 3.0;
-const PLATE_CORNER: f32 = 3.0;
+pub(crate) const PLATE_MARGIN: f32 = 3.0;
+pub(crate) const PLATE_CORNER: f32 = 3.0;
 const PLATE_DARK_ALPHA: u8 = 150;
 const PLATE_LIGHT_ALPHA: u8 = 180;
 
@@ -667,9 +667,8 @@ impl MapView {
         taken.extend(pointer_place(&painter, &response, &projection, above, ink));
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
-            let (shapes, boxes) = layer.shapes(&projection, tracks.shown);
+            let shapes = layer.shapes(&painter, &projection, tracks.shown, &mut taken);
             painter.set(over_tracks, egui::Shape::Vec(shapes));
-            taken.extend(boxes);
         }
         let used = names(&painter, &projection, tracks.shown, &newest, taken, dark);
         if !over_pictures && layer.is_none() {
@@ -810,6 +809,7 @@ struct Layer {
     receiver: Option<[f64; 3]>,
     lines: bool,
     colours: Colours,
+    dark: bool,
 }
 
 /// The layer of the satellites, when it draws: its box is on, the eye is far enough and
@@ -830,6 +830,7 @@ fn layer_of(sky: &Sky<'_>, projection: &Projection, dark: bool) -> Option<Layer>
         receiver: sky.receiver,
         lines: true,
         colours,
+        dark,
     })
 }
 
@@ -841,15 +842,17 @@ impl Layer {
         }
     }
 
-    /// The shapes over the tracks, with the boxes that they take: a dot for each file, the
-    /// mark of the receiver and the marks of the satellites.
+    /// The shapes over the tracks: a dot for each file, the mark of the receiver, the
+    /// marks of the satellites and their ids. No id covers a box of `taken`, which gets
+    /// the boxes of these shapes.
     fn shapes(
         &self,
+        painter: &egui::Painter,
         projection: &Projection,
         shown: &[Shown<'_>],
-    ) -> (Vec<egui::Shape>, Vec<egui::Rect>) {
+        taken: &mut Vec<egui::Rect>,
+    ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
-        let mut boxes = Vec::new();
         let files = shown
             .iter()
             .filter(|one| one.track.origin().receiver().is_none());
@@ -869,12 +872,23 @@ impl Layer {
         if let Some(at) = receiver {
             shapes.extend(orbits::receiver_mark(at, self.colours));
             let side = egui::Vec2::splat(2.0 * RECEIVER_HALF);
-            boxes.push(egui::Rect::from_center_size(at, side));
+            taken.push(egui::Rect::from_center_size(at, side));
         }
-        let (marks, taken) = orbits::marks(projection, &self.objects, self.colours);
+        let (marks, boxes) = orbits::marks(projection, &self.objects, self.colours);
         shapes.extend(marks);
-        boxes.extend(taken);
-        (shapes, boxes)
+        taken.extend(boxes);
+        let ink = Ink::new(self.dark, true);
+        if let Some(plate) = ink.plate {
+            shapes.extend(orbits::ids(
+                painter,
+                projection,
+                &self.objects,
+                taken,
+                ink.colour,
+                plate,
+            ));
+        }
+        shapes
     }
 }
 

@@ -11,7 +11,7 @@ use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::map::orbits::Object;
 use crate::message::{Latest, STALE_LIMIT};
-use crate::panels::{STALE_COLOR, system_of};
+use crate::panels::{STALE_COLOR, satellite_label, system_of};
 use crate::satellites::{Entry, Place, Satellites, entries};
 use crate::track::TrackStore;
 
@@ -80,6 +80,7 @@ pub(crate) fn objects(placed: &[(Entry, Option<Place>)]) -> Vec<Object> {
         .iter()
         .filter_map(|(one, place)| {
             Some(Object {
+                label: satellite_label(one.satellite, one.key.gnss_id, one.key.sv_id),
                 system: system_of(one.satellite, one.key.gnss_id),
                 place: place.as_ref()?.ecef,
                 cno_dbhz: one.cno_dbhz,
