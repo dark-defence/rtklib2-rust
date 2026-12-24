@@ -302,6 +302,39 @@ fn a_late_mark_behind_the_first_epoch_of_a_later_file_goes_to_that_epoch() {
     assert_eq!(place(vec![first, second]), 11);
 }
 
+// The places are counted by hand: the number of joined epochs before the mark.
+#[test]
+fn marks_keep_their_places_without_an_epoch_after_them() {
+    let whole = stored("reference/ubx_20080526_tm2_304.obs");
+    let mut file = whole.clone();
+    file.epochs.truncate(10);
+    let last = whole.epochs.len();
+    let time = |epoch: usize| whole.epochs[epoch].time;
+    let mark = |time: Time, epoch: usize| TimeMark { time, epoch };
+
+    // Before the first epoch of its file, and behind the last one.
+    file.marks = vec![mark(time(0), 0), mark(time(9), 10)];
+    let places = |parts: Vec<RinexObs>| -> Vec<usize> {
+        join_obs(parts).marks.iter().map(|m| m.epoch).collect()
+    };
+    let mut rest = whole.clone();
+    rest.marks.clear();
+    assert_eq!(places(vec![file, rest.clone()]), [0, 10]);
+
+    // A file with no epoch: before all, on an epoch, between two and behind all.
+    let mut empty = retain(whole.clone(), |_| false);
+    let after = |epoch: usize, seconds: f64| time(epoch) + seconds;
+    empty.marks = vec![
+        mark(after(0, -0.5), 0),
+        mark(time(0), 0),
+        mark(time(5), 0),
+        mark(after(5, 0.5), 0),
+        mark(after(last - 1, 0.5), 0),
+    ];
+    assert_eq!(places(vec![rest, empty.clone()]), [0, 0, 5, 6, last]);
+    assert_eq!(places(vec![empty]), [0; 5]);
+}
+
 #[test]
 fn the_station_is_that_of_the_last_file_and_the_counts_add_up() {
     let mut first = stored("rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx");

@@ -20,7 +20,7 @@ use std::sync::Once;
 
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::post::{Direction, PostOptions};
+use rtklib2_core::post::{Direction, PostMethod, PostOptions};
 use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::pos::PosForm;
@@ -483,7 +483,13 @@ fn folder(temp: &Temp) -> Vec<(String, Vec<u8>)> {
         .map(|entry| {
             let entry = entry.expect("entry");
             let name = entry.file_name().to_string_lossy().into_owned();
-            (name, std::fs::read(entry.path()).expect("bytes"))
+            // A sub folder counts with its name only.
+            let bytes = if entry.path().is_dir() {
+                Vec::new()
+            } else {
+                std::fs::read(entry.path()).expect("bytes")
+            };
+            (name, bytes)
         })
         .collect();
     entries.sort();
@@ -619,6 +625,19 @@ fn a_run_without_data_or_with_bad_options_makes_no_file() {
     baseline.pos.form = PosForm::Baseline;
     let error = refused(single.clone(), &baseline, BasePosition::Header);
     assert!(matches!(error, PostError::NoBaseForForm), "{error}");
+    let mut out = Vec::new();
+    let error = run_to_writer(
+        &files(&[rover, rover, navigation]),
+        &all,
+        &BasePosition::Header,
+        &baseline,
+        &mut out,
+        &mut |_, _| Ok(single.clone()),
+        &mut |_| panic!("no epoch is solved"),
+    )
+    .expect_err("no base station");
+    assert!(matches!(error, PostError::NoBaseForForm), "{error}");
+    assert!(out.is_empty());
     let zero = BasePosition::Given(EcefPosition::from_raw([0.0; 3]));
     let error = refused(relative.clone(), &baseline, zero);
     assert!(matches!(error, PostError::NoBaseForForm), "{error}");
@@ -720,14 +739,41 @@ fn an_output_that_names_an_input_or_the_other_output_is_refused() {
     for name in [rover, &dotted, &protected] {
         assert_eq!(refused(name, &output()), name);
     }
-    let out = temp.name("out.pos");
-    std::fs::write(&out, "old").expect("old output");
-    let beside = format!("{out}.stat");
-    std::fs::hard_link(rover, &beside).expect("link");
-    assert_eq!(refused(&out, &status), beside);
-    std::fs::remove_file(&beside).expect("remove");
-    std::fs::hard_link(&out, &beside).expect("link");
-    assert_eq!(refused(&out, &status), beside);
+    // A hard link has another canonical path, which is the identity on Windows.
+    #[cfg(unix)]
+    {
+        let out = temp.name("out.pos");
+        std::fs::write(&out, "old").expect("old output");
+        let beside = format!("{out}.stat");
+        std::fs::hard_link(rover, &beside).expect("link");
+        assert_eq!(refused(&out, &status), beside);
+        std::fs::remove_file(&beside).expect("remove");
+        std::fs::hard_link(&out, &beside).expect("link");
+        assert_eq!(refused(&out, &status), beside);
+    }
+    #[cfg(not(unix))]
+    let _ = &status;
+}
+
+#[test]
+fn an_output_that_cannot_be_opened_leaves_the_old_files_and_no_new_one() {
+    at_root();
+    let mut status = output();
+    status.status = Some(StatusLevel::State);
+    for old in [true, false] {
+        let temp = Temp::new(if old { "old-kept" } else { "new-removed" });
+        let name = temp.name("out.pos");
+        if old {
+            std::fs::write(&name, "old").expect("old output");
+        }
+        // A folder has the name of the status file.
+        let status_name = format!("{name}.stat");
+        std::fs::create_dir(&status_name).expect("folder");
+        match failure(&temp, &gps_lists(), &PostSpan::default(), &status) {
+            PostError::Output { name, .. } => assert_eq!(name, status_name),
+            other => panic!("{other}"),
+        }
+    }
 }
 
 #[test]
@@ -736,12 +782,12 @@ fn a_writer_gets_the_bytes_of_the_file_and_no_file_is_made() {
     let step = span(None, None, 900.0);
     let (_, text) = run("writer", &GPS, "post_base_llh.conf", &step, &output());
     let (options, conf) = options("post_base_llh.conf");
-    let base = BasePosition::Given(base_position(&conf));
+    let base_value = BasePosition::Given(base_position(&conf));
     let write = |output: &PostOutput, out: &mut dyn Write| {
         run_to_writer(
             &files(&GPS),
             &step,
-            &base,
+            &base_value,
             output,
             out,
             &mut |_, _| Ok(options.clone()),
@@ -752,6 +798,25 @@ fn a_writer_gets_the_bytes_of_the_file_and_no_file_is_made() {
     let report = write(&output(), &mut out).expect("run");
     assert_eq!(out, text.as_bytes());
     assert!(report.files.is_empty());
+
+    // With the inputs in a folder of their own, the run adds no file to it.
+    let temp = Temp::new("writer-folder");
+    let copies = ["rover.obs", "base.obs", "brdc.nav"].map(|name| temp.name(name));
+    for (copy, source) in copies.iter().zip(GPS) {
+        std::fs::copy(source, copy).expect("copy");
+    }
+    let before = folder(&temp);
+    run_to_writer(
+        &files(&copies.each_ref().map(String::as_str)),
+        &step,
+        &base_value,
+        &output(),
+        &mut Vec::new(),
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!(folder(&temp), before);
 
     let mut status = output();
     status.status = Some(StatusLevel::State);
@@ -795,4 +860,201 @@ fn a_write_error_names_the_output() {
     .expect_err("a full device");
     let named = matches!(&error, PostError::Write { name: Some(name), .. } if name == "/dev/full");
     assert!(named, "{error}");
+}
+
+#[test]
+fn a_single_point_run_gives_the_lines_of_c() {
+    at_root();
+    let temp = Temp::new("single");
+    let name = temp.name("out.pos");
+    // The option file of the C run: mask 15 degrees and `pos1-navsys` 61.
+    let mut spp = SppOptions::default();
+    spp.systems = navsys_systems(61);
+    let report = run_to_files(
+        &files(&MULTI),
+        &span(None, None, 1800.0),
+        &BasePosition::Header,
+        &output(),
+        &name,
+        &mut |_, _| Ok(PostOptions::single(spp.clone())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!((report.solutions, report.base_position), (2, None));
+    let text = std::fs::read_to_string(&name).expect("output");
+    let c = read_stable_or_original_text("post_form_single.pos");
+    let lines = rtk_harness::pos_solution_text_lines(&text);
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(lines, rtk_harness::pos_solution_text_lines(&c));
+    }
+    assert_lines("single", &text, &c);
+    assert_eq!(lines.len(), 2);
+}
+
+/// Runs `inputs` with the options of `post_base_llh.conf` and a step of 900 s into `name`.
+fn base_llh_into(inputs: &PostFiles, name: &str) -> PostReport {
+    let (options, conf) = options("post_base_llh.conf");
+    run_to_files(
+        inputs,
+        &span(None, None, 900.0),
+        &BasePosition::Given(base_position(&conf)),
+        &output(),
+        name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run")
+}
+
+#[test]
+fn a_missing_output_folder_is_made() {
+    at_root();
+    let temp = Temp::new("folders");
+    let name = temp.name("a/b/out.pos");
+    base_llh_into(&gps_lists(), &name);
+    let text = std::fs::read_to_string(&name).expect("output");
+    let c = read_stable_or_original_text("post_base_llh.pos");
+    assert_file("folders", &text, &c);
+}
+
+#[test]
+fn two_navigation_files_give_the_lines_of_one_in_both_orders() {
+    at_root();
+    let temp = Temp::new("two-nav");
+    let whole = std::fs::read_to_string(GPS[2]).expect("navigation file");
+    let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+    let header_end = lines.iter().position(|line| line.contains("END OF HEADER"));
+    let (header, records) = lines.split_at(header_end.expect("a header") + 1);
+    // A GPS record of this version has 8 lines.
+    assert_eq!(records.len() % 8, 0);
+    let (first, second) = records.split_at(records.len() / 16 * 8);
+    let parts = [("first.05n", first), ("second.05n", second)].map(|(name, part)| {
+        let name = temp.name(name);
+        std::fs::write(&name, format!("{}{}", header.concat(), part.concat())).expect("part");
+        name
+    });
+    let c = read_stable_or_original_text("post_base_llh.pos");
+    for (index, order) in [[0, 1], [1, 0]].into_iter().enumerate() {
+        let mut inputs = gps_lists();
+        inputs.navigation = order.map(|part| parts[part].clone()).to_vec();
+        let name = temp.name(&format!("out{index}.pos"));
+        base_llh_into(&inputs, &name);
+        let text = std::fs::read_to_string(&name).expect("output");
+        if WHOLE_C_TEXT_RULE {
+            assert_eq!(
+                rtk_harness::pos_solution_text_lines(&text),
+                rtk_harness::pos_solution_text_lines(&c)
+            );
+        }
+        assert_lines("two-nav", &text, &c);
+    }
+}
+
+#[test]
+fn a_relative_run_with_no_solution_writes_the_header_only() {
+    at_root();
+    let temp = Temp::new("none-relative");
+    let name = temp.name("out.pos");
+    let (mut options, conf) = options("post_base_llh.conf");
+    if let PostMethod::Relative(rtk) = &mut options.method {
+        rtk.elevation_mask = 89.0_f64.to_radians();
+    }
+    let report = run_to_files(
+        &files(&GPS),
+        &PostSpan::default(),
+        &BasePosition::Given(base_position(&conf)),
+        &output(),
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!(report.solutions, 0);
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert!(text.starts_with("% program"));
+    assert!(text.lines().all(|line| line.starts_with('%')), "{text}");
+}
+
+#[test]
+fn an_empty_cut_or_wrong_file_is_named_and_no_file_is_made() {
+    at_root();
+    let temp = Temp::new("broken");
+    let empty = temp.name("empty.obs");
+    std::fs::write(&empty, "").expect("empty file");
+    let cut = temp.name("cut.obs");
+    let whole = std::fs::read(GPS[0]).expect("rover file");
+    // Ends inside the header.
+    std::fs::write(&cut, &whole[..200]).expect("cut file");
+    let all = (PostSpan::default(), output());
+    for bad in [&empty, &cut] {
+        let mut inputs = gps_lists();
+        inputs.rover = vec![bad.clone()];
+        match failure(&temp, &inputs, &all.0, &all.1) {
+            PostError::Read { name, .. } => assert_eq!(&name, bad),
+            other => panic!("{other}"),
+        }
+    }
+    let sorted = PostFiles::from_arguments(std::slice::from_ref(&empty));
+    assert!(matches!(sorted, Err(PostError::FileKind { name }) if name == empty));
+    let mut inputs = gps_lists();
+    inputs.navigation = inputs.base.clone();
+    let error = failure(&temp, &inputs, &all.0, &all.1);
+    assert!(matches!(error, PostError::FileKind { name } if name == GPS[1]));
+    let reversed = span(Some(time(0.0, 20.0, 0.0)), Some(time(0.0, 10.0, 0.0)), 30.0);
+    let error = failure(&temp, &gps_lists(), &reversed, &all.1);
+    assert!(matches!(error, PostError::NoRoverData), "{error}");
+}
+
+#[test]
+fn a_stop_of_a_run_with_a_status_file_keeps_both_files_up_to_that_epoch() {
+    at_root();
+    let temp = Temp::new("stop-status");
+    let name = temp.name("out.pos");
+    let (options, conf) = options("rtk_gps_ar_gap.conf");
+    let mut output = output();
+    output.status = Some(StatusLevel::Residual);
+    let mut seen = 0;
+    let report = run_to_files(
+        &files(&GPS),
+        &span(None, None, 330.0),
+        &BasePosition::Given(base_position(&conf)),
+        &output,
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| {
+            seen += 1;
+            if seen == 2 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .expect("run");
+    assert!(report.stopped);
+    assert_eq!(report.solutions, 2);
+    // The first two solution lines of C, and its status lines of the first two times.
+    let c = read_stable_or_original_text("rtk_gps_ar_gap.pos");
+    let kept = header_of(&c).len() + 2;
+    let expected: String = c.split_inclusive('\n').take(kept).collect();
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert_file("stop-status", &text, &expected);
+    let c = read_reference_text("rtk_gps_ar_gap.pos.stat");
+    let mut times = Vec::new();
+    let expected: String = c
+        .split_inclusive('\n')
+        .take_while(|line| {
+            let time = line.split(',').nth(2);
+            if !times.contains(&time) {
+                times.push(time);
+            }
+            times.len() <= 2
+        })
+        .collect();
+    let status = std::fs::read_to_string(format!("{name}.stat")).expect("status file");
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(status, expected);
+    } else {
+        assert_eq!(status_keys(&status), status_keys(&expected));
+    }
 }

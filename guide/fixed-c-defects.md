@@ -430,7 +430,8 @@ Programs (8).
 - C does: An output file that is also an input file is emptied and gets the solution. The
   run ends with no message.
 - rtklib2 does: Compares the files by their identity, not by the text of the name, and
-  refuses such an output. No input is changed.
+  refuses such an output. No input is changed. On Windows the identity is the canonical
+  path, so a hard link to an input is not seen there.
 - Effect: An input file is not lost. Seen in a run of the C program.
 
 ## Solution and text formats

@@ -173,6 +173,20 @@ pub(crate) mod tests {
         assert!(!screen_time(at(99.98), start, None, None, 0.005));
     }
 
+    // By hand from the rule of `screen_time`: nothing is at most 0.05 above a multiple of
+    // NaN, and a time of the week is below a step longer than a week.
+    #[test]
+    fn screent_with_a_step_that_is_not_finite_or_very_long() {
+        let kept = |seconds: f64, step: f64| screent(at(seconds), None, None, Some(step));
+        assert!(!kept(0.0, f64::NAN));
+        assert!(!kept(30.0, f64::NAN));
+        for step in [f64::INFINITY, 1.0e9] {
+            assert!(kept(0.02, step));
+            assert!(!kept(30.0, step));
+        }
+        assert!(kept(30.0, f64::NEG_INFINITY));
+    }
+
     #[test]
     fn screent_keeps_the_c_bounds() {
         // The tolerance is 0.025; no value sits on an exact bound

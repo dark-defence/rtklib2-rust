@@ -462,10 +462,29 @@ pub fn create_distinct_outputs(
     inputs: &[&str],
     outputs: &[&str],
 ) -> Result<Vec<Option<File>>, OutputError> {
+    prepare_outputs(inputs, outputs, false)
+}
+
+/// As [`create_distinct_outputs`], for outputs that are made together or not at all:
+/// old files are cut only after every output is open, and an open failure removes all
+/// new files and folders.
+pub(crate) fn create_distinct_outputs_together(
+    inputs: &[&str],
+    outputs: &[&str],
+) -> Result<Vec<Option<File>>, OutputError> {
+    prepare_outputs(inputs, outputs, true)
+}
+
+fn prepare_outputs(
+    inputs: &[&str],
+    outputs: &[&str],
+    together: bool,
+) -> Result<Vec<Option<File>>, OutputError> {
     let mut preparation = Preparation::new(inputs, outputs).map_err(|failure| OutputError {
         failure,
         cleanup: Vec::new(),
     })?;
+    preparation.together = together;
     let result = preparation
         .reserve()
         .and_then(|()| preparation.open_existing());
@@ -473,6 +492,14 @@ pub fn create_distinct_outputs(
         Ok(()) => Ok(preparation.files),
         Err(failure) => Err(preparation.fail(failure, remove_owned)),
     }
+}
+
+/// Cuts a regular file to no bytes; a device or a pipe has no length to cut.
+fn cut(file: &File) -> io::Result<()> {
+    if file.metadata()?.is_file() {
+        file.set_len(0)?;
+    }
+    Ok(())
 }
 
 /// One exclusively created object; an unavailable key permits no cleanup deletion.
@@ -539,6 +566,7 @@ struct Preparation<'a> {
     initial_outputs: Vec<Option<ResolvedPath>>,
     files: Vec<Option<File>>,
     owned: Vec<OwnedPath>,
+    together: bool,
 }
 
 impl<'a> Preparation<'a> {
@@ -555,6 +583,7 @@ impl<'a> Preparation<'a> {
             initial_outputs,
             files: outputs.iter().map(|_| None).collect(),
             owned: Vec::new(),
+            together: false,
         };
         preparation.check()?;
         Ok(preparation)
@@ -731,18 +760,24 @@ impl<'a> Preparation<'a> {
     }
 
     fn open_existing(&mut self) -> Result<(), OutputFailure> {
+        let failed = |output, error| OutputFailure::Open { output, error };
+        let mut old = Vec::new();
         for (index, name) in self.outputs.iter().enumerate() {
             if !name.is_empty() && self.files[index].is_none() {
-                self.files[index] = Some(
-                    OpenOptions::new()
-                        .write(true)
-                        .truncate(true)
-                        .open(name)
-                        .map_err(|error| OutputFailure::Open {
-                            output: index,
-                            error,
-                        })?,
-                );
+                let file = OpenOptions::new()
+                    .write(true)
+                    .truncate(!self.together)
+                    .open(name)
+                    .map_err(|error| failed(index, error))?;
+                self.files[index] = Some(file);
+                old.push(index);
+            }
+        }
+        if self.together {
+            for index in old {
+                if let Some(file) = &self.files[index] {
+                    cut(file).map_err(|error| failed(index, error))?;
+                }
             }
         }
         Ok(())
@@ -755,7 +790,7 @@ impl<'a> Preparation<'a> {
     ) -> OutputError {
         self.files.clear();
         let keep_through = match failure {
-            OutputFailure::Open { output, .. } => Some(output),
+            OutputFailure::Open { output, .. } if !self.together => Some(output),
             _ => None,
         };
         let mut cleanup = Vec::new();
