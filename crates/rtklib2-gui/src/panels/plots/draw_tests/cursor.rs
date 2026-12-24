@@ -223,3 +223,32 @@ fn in_the_difference_the_pointer_snaps_to_the_epochs_of_its_two_files() {
     assert_eq!(moment(&view, &all), 20.0);
     assert!(last.text.contains("00:00:20.0 GPST"), "{}", last.text);
 }
+
+#[test]
+fn long_names_in_a_title_are_cut_before_the_value_of_the_cursor() {
+    let epochs = [(0, 1), (10, 1), (20, 1), (30, 1)];
+    let long = "a_very_long_name_of_a_solution_file_from_the_rover";
+    let names = [format!("{long}_one"), format!("{long}_two")];
+    let files = files_at(&[(&names[0], &epochs), (&names[1], &epochs)]);
+    let all = plotted(&files);
+    let size = egui::vec2(800.0, 500.0);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    differ(&ctx, &mut view, &all, size);
+    let series = all[0].file.series();
+    view.cursor.keep(series.midnight + series.times[1]);
+    let last = differ(&ctx, &mut view, &all, size);
+    let texts = found(&last);
+    let (title, place) = texts
+        .iter()
+        .find(|(text, _)| text.starts_with("East (m), "))
+        .expect("a title");
+    // Both names are cut and both are still told apart by their ends.
+    assert_eq!(title.matches("...").count(), 2, "{title}");
+    assert!(title.contains("_one.pos") && title.ends_with("_two.pos"));
+    let value = texts
+        .iter()
+        .find(|(text, at)| text == "0.000" && (at.top() - place.top()).abs() < 1.0)
+        .expect("the value beside the title");
+    assert!(place.right() < value.1.left(), "{place:?} {value:?}");
+}

@@ -19,6 +19,7 @@ use super::{
 use crate::compare;
 use crate::cursor;
 use crate::job::{Job, Polled};
+use crate::layers::cut_middle;
 use crate::series::difference::{Differences, difference};
 use crate::series::origin::{Input, NoUp};
 use crate::series::{Series, columns};
@@ -283,6 +284,23 @@ impl DifferenceTab {
     }
 }
 
+/// The title of a plot.
+fn title(axis: &str, [first, second]: [&str; 2]) -> String {
+    format!("{axis}, {first} minus {second}")
+}
+
+/// The title of a plot with the names cut in the middle, when it is wider than `room`;
+/// `width` gives the width of a text. A short name leaves its room to the other one.
+fn title_in(axis: &str, names: [&str; 2], room: f32, width: impl Fn(&str) -> f32) -> String {
+    let left = room - width(&title(axis, ["", ""]));
+    let [first, second] = names.map(&width);
+    let cut = |name: &str, other: f32| {
+        let most = left - other.min(left / 2.0);
+        cut_middle(name, |text| width(text) <= most)
+    };
+    title(axis, [&cut(names[0], second), &cut(names[1], first)])
+}
+
 /// The lines of text of a result that has no pairs.
 fn without_pairs(ui: &mut egui::Ui, outcome: &Outcome) {
     let Some(result) = &outcome.result else {
@@ -384,7 +402,6 @@ impl PlotsView {
                 self.lines_of_difference(ui, result, (shift, range), ui.available_width());
                 let mut x = [area.left() + super::Y_AXIS_WIDTH, area.right()];
                 for (index, name) in AXES.iter().enumerate() {
-                    let title = format!("{name}, {} minus {}", names[0], names[1]);
                     let at = pair
                         .map(|i| (shift + result.times[i], result.values[index][i]))
                         .filter(|at| at.1.is_finite());
@@ -392,7 +409,7 @@ impl PlotsView {
                     let frame = self.difference_plot(
                         ui,
                         &strips,
-                        (index, name, &title),
+                        (index, name, names),
                         (axis, range, height),
                         (pointed.as_ref(), at),
                     );
@@ -459,7 +476,7 @@ impl PlotsView {
         &mut self,
         ui: &mut egui::Ui,
         files: &[PlotFile<'_>],
-        (index, name, title): (usize, &str, &str),
+        (index, name, names): (usize, &str, &[String; 2]),
         (axis, range, height): (Axis, [f64; 2], f32),
         (pointed, at): (Option<&Pointed>, Option<(f64, f64)>),
     ) -> Option<egui::Rect> {
@@ -469,6 +486,8 @@ impl PlotsView {
             pieces: one.pieces.clone(),
             ..Default::default()
         };
+        let both = [names[0].as_str(), names[1].as_str()];
+        let title = title(name, both);
         let spec = Spec {
             id: ("difference_plot", index),
             label: name,
@@ -484,11 +503,11 @@ impl PlotsView {
         let shown = time_plot::show(ui, &spec, |plot_ui| {
             for piece in &one.pieces {
                 let points = PlotPoints::Borrowed(piece.as_slice());
-                plot_ui.line(Line::new(title, points).color(color));
+                plot_ui.line(Line::new(title.as_str(), points).color(color));
             }
             if !one.marks.is_empty() {
                 let points = PlotPoints::Borrowed(one.marks.as_slice());
-                let marks = Points::new(title, points).shape(MarkerShape::Circle);
+                let marks = Points::new(title.as_str(), points).shape(MarkerShape::Circle);
                 plot_ui.points(marks.radius(MARK_RADIUS).color(color));
             }
             if let Some((time, value)) = at {
@@ -498,14 +517,13 @@ impl PlotsView {
         let painter = ui.painter_at(shown.frame);
         let font = egui::TextStyle::Body.resolve(ui.style());
         let corner = shown.frame.left_top() + egui::vec2(6.0, 6.0);
-        painter.text(corner, egui::Align2::LEFT_TOP, title, font, color);
-        if let Some((_, value)) = at {
-            pointer::values(
-                ui,
-                shown.frame,
-                &[(Sign::Line(color), number_text(value, 3))],
-            );
-        }
+        let value = at.map(|(_, value)| (Sign::Line(color), number_text(value, 3)));
+        let end = pointer::values(ui, shown.frame, value.as_slice());
+        let painted = title_in(name, both, end - corner.x, |text| {
+            let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+            galley.size().x
+        });
+        painter.text(corner, egui::Align2::LEFT_TOP, painted, font, color);
         self.take(ui.ctx(), &shown, files);
         Some(shown.frame)
     }

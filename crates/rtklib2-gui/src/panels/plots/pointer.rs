@@ -51,8 +51,9 @@ pub(super) fn point(
     }
 }
 
-/// Writes the values of the cursor at the top right of `frame`, the first one leftmost.
-pub(super) fn values(ui: &egui::Ui, frame: egui::Rect, values: &[(Sign, String)]) {
+/// Writes the values of the cursor at the top right of `frame`, the first one leftmost,
+/// and returns the right end of the room that is left of them.
+pub(super) fn values(ui: &egui::Ui, frame: egui::Rect, values: &[(Sign, String)]) -> f32 {
     let painter = ui.painter_at(frame);
     let font = egui::TextStyle::Body.resolve(ui.style());
     let color = ui.visuals().text_color();
@@ -78,6 +79,7 @@ pub(super) fn values(ui: &egui::Ui, frame: egui::Rect, values: &[(Sign, String)]
             }
         }
     }
+    right
 }
 
 fn as_epochs<'a>(layers: &'a [FileEpochs<'_>]) -> Vec<&'a dyn Epochs> {

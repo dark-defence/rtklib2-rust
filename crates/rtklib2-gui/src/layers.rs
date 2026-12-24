@@ -1022,7 +1022,7 @@ fn heading(ui: &mut egui::Ui, files: &Files) -> Option<LayerAction> {
 }
 
 /// `name`, or its ends around [`CUT_MARK`] with as much of it as `fits` allows.
-fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
+pub(crate) fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(name) {
         return name.to_owned();
     }
