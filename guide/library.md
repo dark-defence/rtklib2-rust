@@ -3,7 +3,7 @@
 This guide describes the source on this branch. The guide of each release stays on
 the branch `release/<version>` of the repository.
 
-Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
+Pages: [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 API docs on docs.rs, latest published version: [rtklib2](https://docs.rs/rtklib2),

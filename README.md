@@ -102,7 +102,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
-| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), without velocity columns. Writes the solution status file of RTK runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). |
+| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), without velocity columns. Writes the solution status file of RTK runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
 | Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
 
@@ -120,6 +120,9 @@ ARM64.
   [Guide][guide-str2str].
 - `rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
   [Guide][guide-convbin].
+- `rtklib2 rnx2rtkp` computes receiver positions from RINEX files, single point or
+  relative to a base station. It is on this branch, not in the 0.1.1 archives.
+  [Guide][guide-rnx2rtkp].
 - `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
   signals, the sky, a dashboard, the device and the messages. It records the bytes that
   it reads to a file, and it reads and changes the configuration of the receiver. It is
@@ -157,12 +160,13 @@ Rust 1.89 builds the libraries and `rtklib2`. `rtklib2-gui` needs Rust 1.95 or n
 ```sh
 cargo run --locked -p rtklib2-cli --release -- str2str -h
 cargo run --locked -p rtklib2-cli --release -- convbin --help
+cargo run --locked -p rtklib2-cli --release -- rnx2rtkp --help
 cargo run -p rtklib2-gui --release
 ```
 
 ## Quick start
 
-Both commands replace existing output files without a question. `str2str` runs until you
+The commands replace existing output files without a question. `str2str` runs until you
 stop it with Ctrl-C.
 
 ```sh
@@ -172,6 +176,9 @@ rtklib2 convbin -r ubx -v 3.04 -od -os rover.ubx
 # One UBX file to RTCM 3 and a raw copy
 rtklib2 str2str -in file://input.ubx#ubx -msg 1004,1019 \
   -out file://base.rtcm3#rtcm3 -out file://raw.ubx
+
+# Positions relative to a base station with a known position (ECEF, m)
+rtklib2 rnx2rtkp -p 2 -i -r X Y Z -o out.pos rover.obs base.obs nav.nav
 ```
 
 Single point positions from two RINEX files:
@@ -204,7 +211,7 @@ The [API docs][docs] have more examples, also for RTK.
 | `rtklib2-core` | Time, coordinates, broadcast orbits, single point and RTK. No file or network access. |
 | `rtklib2-formats` | RINEX, UBX, RTCM 3, conversion, protocol text. |
 | `rtklib2-stream` | Serial, files, TCP, UDP, NTRIP, stream server. |
-| `rtklib2-cli` | Program `rtklib2` with `convbin` and `str2str`. |
+| `rtklib2-cli` | Program `rtklib2` with `convbin`, `str2str` and `rnx2rtkp`. |
 | `rtklib2-gui` | Desktop program for u-blox receivers. Not on crates.io. |
 
 ## Status
@@ -408,6 +415,7 @@ User guide:
 - [Use the library][guide-library]
 - [Convert receiver logs to RINEX with `convbin`][guide-convbin]
 - [Relay and convert streams with `str2str`][guide-str2str]
+- [Compute positions from RINEX files with `rnx2rtkp`][guide-rnx2rtkp]
 - [Desktop program `rtklib2-gui`][guide-gui]
 - [Limits and differences from RTKLIB-EX][guide-differences]
 - [Defects of the C code that rtklib2 fixes][guide-fixed-c-defects]
@@ -420,6 +428,7 @@ User guide:
 [guide-convbin]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/convbin.md
 [guide-str2str]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/str2str.md
 [guide-gui]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md
+[guide-rnx2rtkp]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/rnx2rtkp.md
 [guide-differences]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/differences.md
 [guide-fixed-c-defects]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/fixed-c-defects.md
 [releases]: https://github.com/dark-defence/rtklib2-rust/releases
