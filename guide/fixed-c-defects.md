@@ -3,8 +3,9 @@
 This guide describes the source on this branch. The guide of each release stays on
 the branch `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
-[GUI](gui.md), [limits and differences from RTKLIB-EX](differences.md).
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
+[str2str](str2str.md), [GUI](gui.md),
+[limits and differences from RTKLIB-EX](differences.md).
 
 This page lists the defects of the C reference that rtklib2 fixes. The reference is
 RTKLIB-EX 2.5.1 at commit `62d4677ed8425a4e2748c6d390b500d1afb493fc` of
@@ -31,8 +32,9 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
-Solution and text formats (18); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
-Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
+Post-processing (1); Solution and text formats (18); Option files (6); RINEX (11);
+RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
+Programs (8).
 
 ## Time and coordinates
 
@@ -422,6 +424,21 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - Effect: No correction with values at wrong angles. All 382 receiver antennas of the
   IGS file `igs14.atx` start at 0 with a step of 5 degrees.
 
+## Post-processing
+
+### KD-PP9
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `outhead`, line 996.
+- C does: An output file that is also an input file is emptied and gets the solution. The
+  run ends with no message.
+- rtklib2 does: Compares the files by their identity, not by the text of the name, and
+  refuses such an output. No input is changed. On Windows the identity is the canonical
+  path, so a hard link to an input is not seen there.
+- Effect: An input file is not lost. Seen in a run of the C program.
+
 ## Solution and text formats
 
 ### KD-PS1
@@ -798,7 +815,8 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   LLI bits writes 0.0 over the first value (lines 834, 914, 916).
 - rtklib2 does: Follows the RINEX 2.11 and 3.04 documents. An unknown type gives no data
   and counts in `RinexObs::unread_values`. Special records are read as header lines or
-  skipped. An epoch has no satellite limit. Doppler and signal strength are `f64`. Of
+  skipped; the time of an epoch line with flag 5 is a time mark in `RinexObs::marks`.
+  An epoch has no satellite limit. Doppler and signal strength are `f64`. Of
   two types of one code it keeps the first value, also outside the slots 0 to 2 and
   when the second has a blank value with LLI bits. A type list label of the other main
   version is ignored, and a blank type name does not end the list.
@@ -861,7 +879,8 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   2 type count of 0 or below, and a type count so large that the file ends in the
   header. The antenna delta of an observation header is the exception: a number that is
   blank or does not parse reads as 0. C reads the start of such a text as far as it is a
-  number.
+  number. An `APPROX POSITION XYZ` line with such a coordinate gives no position, where C
+  reads 0 for it; no file with such a line was seen in real data.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.
@@ -929,6 +948,44 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - Effect: Only values of 1e9 or more in size change. A reader resets the ambiguity of a
   phase in each marked epoch. Not measured on real data: no stored file of the tests
   holds such a value.
+
+### KD-PP5
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rinex::read_obs_with` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `saveslips`, lines 935-940; function `restslips`,
+  lines 943-950.
+- C does: A step or a time span leaves epochs out. C gives the slip flag of a left out
+  epoch to the first kept record of the satellite, also when that record has no phase,
+  and then forgets it.
+- rtklib2 does: Keeps the flag until the satellite has a phase of that code again.
+- Effect: A cycle slip in a left out epoch is not lost. Station files of real receivers
+  hold records with no phase, so a step can meet the case.
+
+### KD-PP6
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1149-1176.
+- C does: A time mark (epoch flag 5) is lost when the epoch after it is left out by the
+  step or the span, when a second mark follows it, and when no epoch follows it.
+- rtklib2 does: Keeps each mark inside the span, also one behind the last epoch.
+- Effect: No mark is lost. The stored observation file of the tests with marks has one
+  mark behind its last epoch. Its marks are made up, not from a receiver.
+
+### KD-PP7
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1150, 1167-1170.
+- C does: In a file with GLONASS time C converts the epoch times to GPS time, but not the
+  time of a mark.
+- rtklib2 does: Converts both.
+- Effect: A mark has the time system of the epochs. Read from the C source; no real file
+  with such a mark was seen.
 
 ## RTCM 3
 
@@ -1797,3 +1854,34 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - rtklib2 does: An extension of one or two bytes gives no format.
 - Effect: The guessed format never depends on bytes that no name set. This page does
   not claim that real use gives such names. Not measured.
+
+### KD-RX1
+
+- Kind: a value computed from the wrong input.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, lines 127-186.
+- C does: Reads option values with `sscanf`, `atof` and `atoi` and checks nothing. In runs
+  of the C program with made-up command lines: `-ts 2005-04-02 0:10:00` read the year only
+  and solved the whole file; `-sys GR` took GPS only; `-sys S` took the default systems;
+  `-p kinematic` was read as 0, a single point run; `-ti 5m` was read as 5 s; a `-te` date
+  with no day takes day 31, so for a shorter month the end falls in the next one (read
+  from the source). Also read from the source: a day that the month does not have moves
+  into the next month, a step below 0 takes every epoch, and the frequency count of `-f`
+  is not checked. `-te` before `-ts` gives an error text and exit code 0.
+- rtklib2 does: Such a value is an option error before any file is opened, and so are a
+  date or a time of day that the calendar does not have, a frequency count outside 1 to 4,
+  a step below 0 and an end before the start. `-p` also takes the word of a mode. A `-te`
+  date with no day is the last day of its month.
+- Effect: A run never uses a value other than the one typed.
+
+### KD-RX6
+
+- Kind: data loss or damage of a file.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: constant `MAXFILE`, line 24, and function
+  `main`, line 193.
+- C does: Keeps the first 16 input files and drops the rest with no message. In a run of
+  the C program with 17 names and the navigation file last, the run ended with no
+  navigation data.
+- rtklib2 does: Uses all input files.
+- Effect: No input file is dropped silently.

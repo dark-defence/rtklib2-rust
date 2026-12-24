@@ -68,6 +68,7 @@ use rtklib2_stream::server::{NmeaRequest, ServerConfig, ServerStatus, StreamServ
 use rtklib2_stream::stream::StreamState;
 
 use crate::options::{OptionError, number, value};
+use crate::signals::stop_on_signals;
 
 /// Help text of the command, for the options of this program.
 pub(crate) const HELP_TEXT: &str = "
@@ -497,13 +498,10 @@ fn wait_for_stop(stop: &AtomicBool, interval: Duration) -> bool {
 /// Rust runtime ignores `SIGPIPE` already. On Windows, Ctrl-C gives `SIGINT`; `SIGHUP`
 /// does not exist there.
 fn handle_signals(stop: &Arc<AtomicBool>) -> std::io::Result<()> {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    use signal_hook::flag::register;
-    register(SIGINT, Arc::clone(stop))?;
-    register(SIGTERM, Arc::clone(stop))?;
+    stop_on_signals(stop)?;
     // A flag that nothing reads, so `SIGHUP` stops nothing.
     #[cfg(unix)]
-    register(
+    signal_hook::flag::register(
         signal_hook::consts::SIGHUP,
         Arc::new(AtomicBool::new(false)),
     )?;

@@ -523,6 +523,18 @@ fn station_of_an_observation_file() {
 }
 
 #[test]
+fn reading_with_options_and_joining() {
+    use rtklib2::obs::TimeMark;
+    use rtklib2::rinex::{ObsReadOptions, RinexObs, join_obs, read_obs_with};
+
+    let read = read_obs_with(&[][..], &ObsReadOptions::default());
+    let _: Result<RinexObs, rtklib2::FormatsError> = read;
+    let _: fn(&RinexObs) -> &[TimeMark] = |obs| &obs.marks;
+    let joined = join_obs(Vec::new());
+    assert!(joined.epochs.is_empty() && joined.marks.is_empty());
+}
+
+#[test]
 fn post_processing_types_and_function() -> Result<(), rtklib2::CoreError> {
     use rtklib2::ephemeris::Navigation;
     use rtklib2::post::{
@@ -546,4 +558,14 @@ fn status_writer() {
 
     let writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
     assert!(writer.into_inner().is_empty());
+}
+
+#[test]
+fn post_processing_over_files() -> std::io::Result<()> {
+    use rtklib2::stream::post_files::{PostFiles, PostOutput, PostSpan, run_to_writer};
+    let _ = run_to_writer;
+    assert!(PostFiles::default().rover.is_empty());
+    assert!(PostSpan::default().start.is_none() && PostOutput::default().header);
+    assert_eq!(rtklib2::rinex::read_file_type(&b""[..])?, None);
+    Ok(())
 }

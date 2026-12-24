@@ -1,0 +1,791 @@
+//! Runs built `rtklib2 rnx2rtkp` against the files of the C program `rnx2rtkp`
+//! built from the reference commit. Commands of the stored files:
+//! `testdata/reference/commands.txt`, sections 6, 9, 37, 42 and 50. Files of runs
+//! that a stable covariance update changes are those of section 45.
+//!
+//! In a release build on macOS ARM64 a whole file must equal the C file but for
+//! the program line. In every other build the header must be equal, and each
+//! solution line must have the time, Q and ns of C and positions and deviations
+//! within the bounds of the library tests.
+//!
+//! Two single point runs are not compared as whole text: known difference K10 of
+//! `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in single precision)
+//! changes the last digit of a few deviations of those runs. In a release build on
+//! macOS ARM64 their header and every column of their solution lines but the six
+//! deviations must equal the text of the C file, so one step in the last digit of
+//! a position fails. The deviations are held within their bound.
+//!
+//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6
+//! of `../src/rnx2rtkp/mod.rs`.
+
+#[path = "../../rtklib2-formats/tests/common/mod.rs"]
+mod common;
+mod shared;
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use common::{
+    BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, POSITION_BOUND, RTK_RATIO_BOUND,
+    STORED_OUTPUT_HOST, read_stable_or_original_text,
+};
+use rtklib2_core::consts::RE_WGS84;
+use shared::{TempDir, program};
+
+/// The files of the GPS pair and its navigation file.
+const GPS: [&str; 3] = [
+    "testdata/rinex/07590920.05o",
+    "testdata/rinex/30400920.05o",
+    "testdata/rinex/07590920.05n",
+];
+
+/// The rover, base and navigation files of the public multi-system set.
+const MULTI: [&str; 3] = [
+    "testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx",
+    "testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx",
+    "testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx",
+];
+
+/// The base position of `-r` in the runs of the GPS pair.
+const GPS_BASE: [&str; 4] = ["-r", "-3869317", "3436570", "3717371"];
+
+/// A run of the single point solution of the GPS rover.
+const SINGLE: [&str; 4] = ["-p", "0", "-sys", "G"];
+
+/// Width of the label of the program line of a `.pos` file.
+const PROGRAM_LABEL: &str = "% program   : ";
+
+fn workspace() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Runs the command in `folder` and gives the exit code, stdout and stderr.
+fn run_in(folder: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let output = program()
+        .arg("rnx2rtkp")
+        .args(args)
+        .current_dir(folder)
+        .output()
+        .expect("run rnx2rtkp");
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).expect("standard output text"),
+        String::from_utf8(output.stderr).expect("standard error text"),
+    )
+}
+
+fn text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn utf8(path: &Path) -> String {
+    path.to_str().expect("UTF-8 path").to_owned()
+}
+
+/// The port's text with its program line, which is checked, replaced by that of C.
+fn as_c_program(port: &str, c: &str) -> String {
+    let own = format!("{PROGRAM_LABEL}rtklib2 {}", env!("CARGO_PKG_VERSION"));
+    let Some(theirs) = c.lines().find(|line| line.starts_with(PROGRAM_LABEL)) else {
+        return port.to_owned();
+    };
+    assert!(port.starts_with(&format!("{own}\n")), "program line");
+    port.replacen(&own, theirs.trim_end_matches('\r'), 1)
+}
+
+fn lines_of(text: &str, header: bool) -> Vec<&str> {
+    text.split_inclusive('\n')
+        .filter(|line| line.starts_with('%') == header)
+        .collect()
+}
+
+/// The words of a solution line; `;` is the separator of one run.
+fn words(line: &str) -> Vec<&str> {
+    line.split([' ', ';', '\r', '\n'])
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn number(word: &str) -> f64 {
+    word.parse()
+        .unwrap_or_else(|_| panic!("not a number: {word}"))
+}
+
+/// The stored files that known difference K10 reaches.
+const K10_FILES: [&str; 2] = ["spp_gps_0759.pos", "spp_qzss_str1.pos"];
+
+/// The words of a solution line that are the six standard deviations.
+const DEVIATION_WORDS: Range<usize> = 7..13;
+
+/// The rule of a whole file, see the module documentation.
+fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
+    if whole && STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+        assert_eq!(port, c, "{context}");
+        return;
+    }
+    assert_eq!(lines_of(port, true), lines_of(c, true), "{context}: header");
+    assert_c_lines(context, port, c);
+}
+
+/// The solution lines of `port` against those of `c`, within the bounds. In a
+/// release build on the host of the stored files every word but a deviation must
+/// also equal that of `c`.
+fn assert_c_lines(context: &str, port: &str, c: &str) {
+    let degrees = c.contains("latitude(deg)");
+    let (port, c) = (lines_of(port, false), lines_of(c, false));
+    assert_eq!(port.len(), c.len(), "{context}: solution lines");
+    for (index, (port, c)) in port.iter().zip(&c).enumerate() {
+        let (port, c) = (words(port), words(c));
+        let at = format!("{context}: line {index}");
+        // Two words of time, three of the position, Q, ns, six deviations, age,
+        // ratio.
+        assert_eq!(port.len(), c.len(), "{at}: words");
+        if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+            for column in (0..c.len()).filter(|column| !DEVIATION_WORDS.contains(column)) {
+                assert_eq!(port[column], c[column], "{at}: word {column}");
+            }
+        }
+        assert_eq!(port[..2], c[..2], "{at}: time");
+        assert_eq!(port[5..7], c[5..7], "{at}: Q and ns");
+        let latitude = number(c[2]).to_radians();
+        for (column, scale) in [(2, 1.0), (3, latitude.cos()), (4, 1.0)] {
+            let mut difference = number(port[column]) - number(c[column]);
+            if degrees && column < 4 {
+                difference = difference.to_radians() * RE_WGS84 * scale;
+            }
+            assert!(
+                difference.abs() <= POSITION_BOUND,
+                "{at}: position {column}"
+            );
+        }
+        let bound = if c[5] == "1" {
+            BASE_LINE_DEVIATION_BOUND
+        } else {
+            DEVIATION_BOUND
+        };
+        for column in DEVIATION_WORDS {
+            let difference = (number(port[column]) - number(c[column])).abs();
+            assert!(difference <= bound, "{at}: deviation {column}");
+        }
+        assert_eq!(port[13], c[13], "{at}: age");
+        let ratio = (number(port[14]) - number(c[14])).abs();
+        assert!(ratio <= RTK_RATIO_BOUND, "{at}: ratio");
+    }
+}
+
+/// Runs `args` from the workspace root with an output file and compares it with
+/// the C file `c_name`. Gives the last line of stderr.
+fn check(test: &str, args: &[&str], c_name: &str) -> String {
+    let folder = TempDir::new(test);
+    let output = utf8(&folder.file("out.pos"));
+    let mut all = vec!["-o", output.as_str()];
+    all.extend_from_slice(args);
+    let (code, stdout, stderr) = run_in(&workspace(), &all);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{test}: {stderr}");
+    let c = read_stable_or_original_text(c_name);
+    let port = as_c_program(&text(&folder.file("out.pos")), &c);
+    assert_c_file(test, &port, &c, !K10_FILES.contains(&c_name));
+    stderr.lines().last().unwrap_or_default().to_owned()
+}
+
+fn join<'a>(parts: &[&[&'a str]]) -> Vec<&'a str> {
+    parts.iter().flat_map(|part| part.iter().copied()).collect()
+}
+
+#[test]
+fn single_point_runs_give_the_files_of_c() {
+    let last = check(
+        "spp-gps",
+        &join(&[&SINGLE, &[GPS[0], GPS[2]]]),
+        "spp_gps_0759.pos",
+    );
+    assert_eq!(last, "solutions: 115 of 120 epochs");
+    let multi = ["-p", "0", "-sys", "G,R,E,J,C", MULTI[0], MULTI[2]];
+    check("spp-multi", &multi, "spp_multi_str1.pos");
+    let snr = join(&[&["-k", "testdata/reference/spp_snr.conf"], &multi]);
+    check("spp-snr", &snr, "spp_snr_str1.pos");
+}
+
+#[test]
+fn runs_with_an_option_file_give_the_files_of_c() {
+    let base = ["-k", "testdata/reference/post_base_llh.conf"];
+    let step = |span: &[&'static str]| join(&[&base, span, &GPS]);
+    let runs: [(&str, Vec<&str>); 4] = [
+        ("base_llh", step(&["-ti", "900"])),
+        (
+            "span",
+            step(&[
+                "-ts", "2005/4/2", "0:10:00", "-te", "2005/4/2", "0:20:00", "-ti", "150",
+            ]),
+        ),
+        ("start", step(&["-ts", "2005/4/2", "0:50:00", "-ti", "150"])),
+        ("end", step(&["-te", "2005/4/2", "0:10:00", "-ti", "150"])),
+    ];
+    for (name, args) in runs {
+        check(name, &args, &format!("post_{name}.pos"));
+    }
+    for (name, extra) in [
+        ("back_float", &[][..]),
+        ("form_dec12", &["-ti", "1800"]),
+        ("form_bare", &["-ti", "1800"]),
+    ] {
+        let conf = format!("testdata/reference/post_{name}.conf");
+        let args = join(&[&["-k", &conf], extra, &GPS]);
+        check(name, &args, &format!("post_{name}.pos"));
+    }
+}
+
+#[test]
+fn runs_with_options_alone_give_the_files_of_c() {
+    let xyz = [
+        "-p",
+        "3",
+        "-m",
+        "20",
+        "-sys",
+        "G,R,E",
+        "-f",
+        "1",
+        "-i",
+        "-r",
+        "-4467075.2351",
+        "2683011.8470",
+        "-3667007.0409",
+        "-e",
+        "-t",
+        "-u",
+        "-d",
+        "1",
+        "-s",
+        ";",
+        "-ti",
+        "900",
+    ];
+    check("flags-xyz", &join(&[&xyz, &MULTI]), "post_flags_xyz.pos");
+    let enu = [
+        "-p",
+        "2",
+        "-m",
+        "12.5",
+        "-sys",
+        "G",
+        "-f",
+        "2",
+        "-i",
+        "-v",
+        "60",
+        "-l",
+        "35.132066140",
+        "139.624302130",
+        "75.8027",
+        "-a",
+        "-g",
+        "-d",
+        "2",
+        "-ts",
+        "2005/4/2",
+        "0:10:00",
+        "-te",
+        "2005/4/2",
+        "0:40:00",
+        "-ti",
+        "300",
+    ];
+    check("flags-enu", &join(&[&enu, &GPS]), "post_flags_enu.pos");
+}
+
+/// `-b` over a forward copy of an option file of a backward run is that run.
+#[test]
+fn an_option_on_the_command_line_stands_over_the_option_file() {
+    let folder = TempDir::new("back-option");
+    let stored = common::read_reference_text("post_back_float.conf");
+    let forward = stored.replace("=backward", "=forward");
+    assert_ne!(forward, stored);
+    std::fs::write(folder.file("forward.conf"), forward).unwrap();
+    let conf = utf8(&folder.file("forward.conf"));
+    check(
+        "back-b",
+        &join(&[&["-b", "-k", &conf], &GPS]),
+        "post_back_float.pos",
+    );
+}
+
+/// The 16 files of RTKLIB-EX are not a limit: the only navigation file with
+/// records is the 17th.
+#[test]
+fn the_seventeenth_input_file_is_used() {
+    let folder = TempDir::new("seventeen");
+    let nav = text(&workspace().join(GPS[2]));
+    let end = nav.find("END OF HEADER").expect("header end");
+    let header = &nav[..end + nav[end..].find('\n').unwrap() + 1];
+    let empty: Vec<String> = (0..15)
+        .map(|index| {
+            let path = folder.file(&format!("empty{index}.nav"));
+            std::fs::write(&path, header).unwrap();
+            utf8(&path)
+        })
+        .collect();
+    let empty: Vec<&str> = empty.iter().map(String::as_str).collect();
+    let args = join(&[&SINGLE, &[GPS[0]], &empty, &[GPS[2]]]);
+    let (code, stdout, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let c = read_stable_or_original_text("spp_gps_0759.pos");
+    assert_c_lines("seventeen", &stdout, &c);
+}
+
+/// Without `-o` the text of the file goes to stdout, no file is made and the
+/// messages go to stderr.
+#[test]
+fn without_an_output_file_the_text_goes_to_standard_output() {
+    let root = workspace();
+    let inputs: Vec<String> = [GPS[0], GPS[2]]
+        .iter()
+        .map(|name| utf8(&root.join(name)))
+        .collect();
+    let args = join(&[&SINGLE, &[&inputs[0], &inputs[1]]]);
+    let folder = TempDir::new("stdout");
+    let (code, stdout, stderr) = run_in(&folder.0, &args);
+    assert_eq!(code, Some(0));
+    assert_eq!(stderr, "solutions: 115 of 120 epochs\n");
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 0);
+    let file = TempDir::new("stdout-file");
+    let output = utf8(&file.file("out.pos"));
+    let (code, _, _) = run_in(&folder.0, &join(&[&["-o", &output], &args]));
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, text(&file.file("out.pos")));
+}
+
+/// Runs a command that is refused: exit code 1, no standard output, and the output
+/// file, made before with `old` in it, keeps its bytes.
+fn refused(test: &str, args: &[&str]) -> String {
+    let folder = TempDir::new(test);
+    std::fs::write(folder.file("out.pos"), "old").unwrap();
+    let output = utf8(&folder.file("out.pos"));
+    let (code, stdout, stderr) = run_in(&workspace(), &join(&[&["-o", &output], args]));
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{test}: {stderr}");
+    assert_eq!(text(&folder.file("out.pos")), "old", "{test}");
+    stderr
+}
+
+#[test]
+fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
+    let fixed: &[&str] = &[
+        "-i",
+        "-r",
+        GPS_BASE[1],
+        GPS_BASE[2],
+        GPS_BASE[3],
+        GPS[0],
+        GPS[1],
+        GPS[2],
+    ];
+    for (name, options, lines) in [
+        (
+            "kine",
+            &["-p", "7"][..],
+            "option not supported: pos1-posmode=ppp-kine\n",
+        ),
+        (
+            "moving",
+            &["-p", "5"],
+            "option not supported: pos1-posmode=movingbase\n",
+        ),
+        (
+            "nmea",
+            &["-n"],
+            "option not supported: out-solformat=nmea\n",
+        ),
+        (
+            "status",
+            &["-y", "1"],
+            "option not supported: out-outstat=state\n",
+        ),
+        (
+            "two",
+            &["-p", "7", "-n"],
+            "option not supported: pos1-posmode=ppp-kine\n\
+             option not supported: out-solformat=nmea\n",
+        ),
+    ] {
+        assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");
+    }
+    let f9p = join(&[&["-k", "testdata/options/f9p_ppk.conf"], &GPS]);
+    let expected = [
+        "pos1-soltype=combined",
+        "pos2-armode=fix-and-hold",
+        "pos2-gloarmode=fix-and-hold",
+        "out-outopt=on",
+        "ant2-postype=rinexhead",
+        "out-outstat=residual",
+    ];
+    let expected: String = expected
+        .map(|key| format!("option not supported: {key}\n"))
+        .concat();
+    assert_eq!(refused("f9p", &f9p), expected);
+}
+
+#[test]
+fn east_north_up_of_a_single_point_run_is_an_error() {
+    let args = join(&[&["-a", "-p", "0"], &GPS]);
+    assert_eq!(
+        refused("enu", &args),
+        "east, north, up needs a base station\n"
+    );
+}
+
+/// Every file of `folder` with its bytes.
+fn contents(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            (utf8(&path), std::fs::read(&path).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// An output that names an input or the option file, also by another text or a
+/// link, is refused and no byte changes.
+#[test]
+fn an_output_that_names_an_input_is_refused() {
+    let folder = TempDir::new("alias");
+    for (name, source) in [("rover.obs", GPS[0]), ("nav.nav", GPS[2])] {
+        std::fs::copy(workspace().join(source), folder.file(name)).unwrap();
+    }
+    std::fs::write(folder.file("o.conf"), "pos1-posmode=single\n").unwrap();
+    let names = ["rover.obs", "o.conf", "./nav.nav"];
+    #[cfg(unix)]
+    let links = {
+        std::os::unix::fs::symlink("rover.obs", folder.file("soft")).unwrap();
+        std::fs::hard_link(folder.file("o.conf"), folder.file("hard")).unwrap();
+        ["soft", "hard"]
+    };
+    // A link needs no special right on Unix only, and a hard link is not seen as
+    // the same file on Windows.
+    #[cfg(not(unix))]
+    let links: [&str; 0] = [];
+    let before = contents(&folder.0);
+    for output in names.into_iter().chain(links) {
+        let args = ["-k", "o.conf", "-o", output, "rover.obs", "nav.nav"];
+        let (code, _, stderr) = run_in(&folder.0, &args);
+        assert_eq!(code, Some(1), "{output}");
+        assert_eq!(stderr, format!("output names an input file: {output}\n"));
+        assert_eq!(contents(&folder.0), before, "{output}");
+    }
+}
+
+/// An input or a folder that cannot be used: exit code 1, a text with its name and
+/// no file. A folder of the output that is not there is made, as RTKLIB-EX does.
+#[test]
+fn a_file_that_cannot_be_used_is_named_and_no_file_is_made() {
+    let folder = TempDir::new("unusable");
+    let root = workspace();
+    for (name, source) in [
+        ("rover.obs", GPS[0]),
+        ("base.obs", GPS[1]),
+        ("third.obs", GPS[1]),
+        ("nav.nav", GPS[2]),
+    ] {
+        std::fs::copy(root.join(source), folder.file(name)).unwrap();
+    }
+    std::fs::create_dir(folder.file("sub")).unwrap();
+    let before = std::fs::read_dir(&folder.0).unwrap().count();
+    let runs: [(&[&str], &str); 6] = [
+        (&["-o", "out", "gone.obs", "nav.nav"], "gone.obs"),
+        (&["-k", "gone.conf", "rover.obs", "nav.nav"], "gone.conf"),
+        (
+            &["-o", "nav.nav/out", "rover.obs", "nav.nav"],
+            "nav.nav/out",
+        ),
+        (&["-o", "sub", "rover.obs", "nav.nav"], "sub"),
+        (
+            &["-o", "out", "rover.obs", "base.obs", "third.obs"],
+            "third.obs",
+        ),
+        (&["-o", "out", "rover.obs"], "navigation"),
+    ];
+    for (args, name) in runs {
+        let args = join(&[&["-p", "0"], args]);
+        let (code, stdout, stderr) = run_in(&folder.0, &args);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{name}: {stderr}");
+        assert!(stderr.contains(name), "{name}: {stderr}");
+        assert_eq!(
+            std::fs::read_dir(&folder.0).unwrap().count(),
+            before,
+            "{name}"
+        );
+    }
+}
+
+/// With a mask above every satellite the file holds the header only; the run is
+/// done.
+#[test]
+fn a_run_with_no_solution_writes_the_header_only() {
+    let folder = TempDir::new("mask");
+    let output = utf8(&folder.file("out.pos"));
+    let args = join(&[&SINGLE, &["-m", "89", "-o", &output, GPS[0], GPS[2]]]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(0), "solutions: 0 of 120 epochs\n")
+    );
+    let text = text(&folder.file("out.pos"));
+    assert!(text.starts_with(PROGRAM_LABEL), "{text}");
+    assert!(lines_of(&text, false).is_empty(), "{text}");
+}
+
+#[test]
+fn a_closed_standard_output_is_an_error() {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let output = program()
+        .arg("rnx2rtkp")
+        .args(join(&[&SINGLE, &[GPS[0], GPS[2]]]))
+        .current_dir(workspace())
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run rnx2rtkp");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("cannot write to standard output: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn help_and_version_of_the_program_end_with_exit_code_zero() {
+    let root = workspace();
+    let (code, stdout, help) = run_in(&root, &["--help"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""));
+    assert!(help.contains("usage: rtklib2 rnx2rtkp"), "{help}");
+    for args in [["-?"], ["-h"]] {
+        assert_eq!(run_in(&root, &args), (Some(0), String::new(), help.clone()));
+    }
+    let version = format!("rtklib2 {}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        run_in(&root, &["--version"]),
+        (Some(0), String::new(), version)
+    );
+    let main = program().arg("-h").output().expect("run");
+    assert!(String::from_utf8(main.stderr).unwrap().contains("rnx2rtkp"));
+}
+
+#[test]
+fn a_wrong_command_line_ends_with_exit_code_two() {
+    for args in [
+        &["-m", "15deg", "a"][..],
+        &["-sys", "GR", "a"],
+        &["-q", "a"],
+        &["-x", "3", "a"],
+        &["a", "-m"],
+        &["-te", "2005/4/2", "0", "-ts", "2005/4/3", "0", "a"],
+    ] {
+        let (code, stdout, stderr) = run_in(&workspace(), args);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{args:?}");
+        let option = args.iter().find(|arg| arg.starts_with('-')).unwrap();
+        assert!(stderr.contains(option), "{args:?}: {stderr}");
+    }
+    let (code, _, stderr) = run_in(&workspace(), &["-p", "0"]);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(1), "error : no input file\n")
+    );
+}
+
+/// Runs `args` in `folder` with the GPS files by their absolute names after them.
+/// The run is refused with exit code 1; gives stderr. `base` adds the base file.
+fn refused_in(folder: &Path, args: &[&str], base: bool) -> String {
+    let files = GPS.map(|name| utf8(&workspace().join(name)));
+    let mut all = args.to_vec();
+    all.push(&files[0]);
+    if base {
+        all.push(&files[1]);
+    }
+    all.push(&files[2]);
+    let (code, stdout, stderr) = run_in(folder, &all);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}: {stderr}");
+    stderr
+}
+
+#[test]
+fn key_words_in_the_output_name_are_refused() {
+    let folder = TempDir::new("key-words");
+    for name in ["out_%Y.pos", "out_%r.pos", "out_%b.pos"] {
+        let stderr = refused_in(&folder.0, &["-p", "0", "-o", name], false);
+        assert_eq!(
+            stderr,
+            format!("key words in names are not supported: {name}\n")
+        );
+        assert!(contents(&folder.0).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn an_output_that_names_a_data_file_of_the_options_is_refused() {
+    let folder = TempDir::new("data-file");
+    std::fs::write(folder.file("ant.atx"), "antenna data").unwrap();
+    let options = "pos1-posmode=single\nfile-rcvantfile=ant.atx\n";
+    std::fs::write(folder.file("o.conf"), options).unwrap();
+    let before = contents(&folder.0);
+    let stderr = refused_in(&folder.0, &["-k", "o.conf", "-o", "ant.atx"], false);
+    assert_eq!(stderr, "output names an input file: ant.atx\n");
+    assert_eq!(contents(&folder.0), before);
+}
+
+/// A note names the file, the line and the key, never the value of an unknown key.
+#[test]
+fn a_note_of_the_option_file_goes_to_standard_error() {
+    let folder = TempDir::new("note");
+    let conf = utf8(&folder.file("o.conf"));
+    std::fs::write(&conf, "pos1-posmode=single\nmy-password=hunter2\n").unwrap();
+    let args = join(&[&["-k", &conf], &[GPS[0], GPS[2]]]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let note = format!("{conf}: line 2: unknown key \"my-password\"\n");
+    assert!(stderr.starts_with(&note), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+}
+
+#[test]
+fn a_relative_run_with_no_base_position_is_refused() {
+    let folder = TempDir::new("no-base");
+    let args = ["-p", "2", "-i", "-r", "0", "0", "0", "-o", "out.pos"];
+    assert_eq!(
+        refused_in(&folder.0, &args, true),
+        "no base position: ant2-pos1, ant2-pos2 and ant2-pos3 give none\n"
+    );
+    assert!(contents(&folder.0).is_empty());
+}
+
+#[test]
+fn the_help_says_that_some_options_are_refused() {
+    let (_, _, help) = run_in(&workspace(), &["--help"]);
+    assert!(
+        help.ends_with(
+            "\n Some options and values are refused by this version; the program names them. The\n \
+             list is in guide/rnx2rtkp.md.\n"
+        ),
+        "{help}"
+    );
+}
+
+/// The options that the library took into the engines are those of a run: the run
+/// with the ionosphere of QZSS gives the file of RTKLIB-EX
+/// (`testdata/reference/commands.txt`, section 51).
+#[test]
+fn a_run_with_the_ionosphere_of_qzss_gives_the_file_of_c() {
+    let conf = ["-k", "testdata/reference/spp_qzss.conf", "-p", "0"];
+    let files = ["-sys", "G,R,E,J,C", MULTI[0], MULTI[2]];
+    let values = ["testdata/rinex/brdc3050_header.12q"];
+    let args = join(&[&conf, &files, &values]);
+    check("qzss", &args, "spp_qzss_str1.pos");
+}
+
+/// A status file that the library can write is no output of this command: the run
+/// is refused and no file is made, also for a single point run.
+#[test]
+fn a_status_file_of_an_option_file_or_of_the_command_line_is_refused() {
+    let folder = TempDir::new("status");
+    for (name, word) in [("state.conf", "state"), ("residual.conf", "residual")] {
+        let conf = utf8(&folder.file(name));
+        std::fs::write(&conf, format!("pos1-posmode=single\nout-outstat={word}\n")).unwrap();
+        let before = contents(&folder.0);
+        for args in [&["-k", &conf, "-o", "out.pos"][..], &["-k", &conf]] {
+            assert_eq!(
+                refused_in(&folder.0, args, false),
+                format!("option not supported: out-outstat={word}\n")
+            );
+            assert_eq!(contents(&folder.0), before, "{args:?}");
+        }
+    }
+    let folder = TempDir::new("status-y");
+    assert_eq!(
+        refused_in(&folder.0, &["-p", "0", "-y", "2", "-o", "out.pos"], false),
+        "option not supported: out-outstat=residual\n"
+    );
+    assert!(contents(&folder.0).is_empty());
+}
+
+/// Each input that cannot be used is refused with its own text, and no file is
+/// made.
+#[test]
+fn inputs_that_cannot_be_used_say_why() {
+    let folder = TempDir::new("texts");
+    let data = |name: &str| utf8(&workspace().join(name));
+    let [rover, base, nav] = GPS.map(data);
+    let station = data("testdata/station/stations.pos");
+    let old = utf8(&folder.file("old.obs"));
+    let version = "     1.00           OBSERVATION DATA                        \
+                   RINEX VERSION / TYPE\n";
+    std::fs::write(&old, version).unwrap();
+    let empty = utf8(&folder.file("empty.obs"));
+    let header = text(Path::new(&base));
+    let end = header.find("END OF HEADER").expect("header end");
+    let header = &header[..end + header[end..].find('\n').unwrap() + 1];
+    std::fs::write(&empty, header).unwrap();
+    let before = contents(&folder.0);
+
+    let runs: [(&[&str], String); 4] = [
+        (
+            &["-o", "out.pos", &old, &nav],
+            format!("cannot read {old}: "),
+        ),
+        (
+            &["-o", "out.pos", &rover, &station],
+            format!("{station}: not a RINEX file of a kind that is used here\n"),
+        ),
+        (
+            &["-o", "out.pos", "-ts", "2006/1/1", "0", &rover, &nav],
+            "no epoch in the rover observation files\n".to_owned(),
+        ),
+        (
+            &[
+                "-o", "out.pos", "-p", "2", "-i", "-r", "1", "2", "3", &rover, &empty, &nav,
+            ],
+            "no epoch in the base observation files\n".to_owned(),
+        ),
+    ];
+    for (args, expected) in runs {
+        let args = join(&[&["-p", "0"], args]);
+        let (code, stdout, stderr) = run_in(&folder.0, &args);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}: {stderr}");
+        assert!(stderr.starts_with(&expected), "{args:?}: {stderr}");
+        assert_eq!(contents(&folder.0), before, "{args:?}");
+    }
+}
+
+/// The source of the base position of an option file is not used by a single point
+/// run: a station file that is not there and the header of the base give the same
+/// text.
+#[test]
+fn a_source_of_the_base_position_changes_no_single_point_run() {
+    let folder = TempDir::new("base-source");
+    let run = |source: &str| {
+        let conf = utf8(&folder.file("o.conf"));
+        let options = format!("pos1-posmode=single\nant2-postype={source}\n");
+        std::fs::write(&conf, options).unwrap();
+        let (code, stdout, stderr) = run_in(&workspace(), &["-k", &conf, GPS[0], GPS[2]]);
+        assert_eq!(code, Some(0), "{source}: {stderr}");
+        stdout
+    };
+    let given = run("llh");
+    assert!(!lines_of(&given, false).is_empty(), "{given}");
+    for source in ["posfile", "rinexhead"] {
+        assert_eq!(run(source), given, "{source}");
+    }
+}
+
+/// An output that the system cannot look up, here a link to itself, is named.
+#[cfg(unix)]
+#[test]
+fn an_output_that_cannot_be_looked_up_is_named() {
+    let folder = TempDir::new("loop");
+    std::os::unix::fs::symlink("loop", folder.file("loop")).unwrap();
+    let stderr = refused_in(&folder.0, &["-p", "0", "-o", "loop"], false);
+    assert!(stderr.starts_with("output loop: "), "{stderr}");
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+}

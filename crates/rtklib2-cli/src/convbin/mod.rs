@@ -90,8 +90,7 @@ mod args;
 mod paths;
 
 #[cfg(test)]
-#[path = "../../tests/shared/temp_dir.rs"]
-mod temp_dir;
+use crate::temp_dir;
 
 use std::fs::File;
 use std::io::{BufReader, Read, Write};

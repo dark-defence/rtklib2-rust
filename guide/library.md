@@ -3,7 +3,7 @@
 This guide describes the source on this branch. The guide of each release stays on
 the branch `release/<version>` of the repository.
 
-Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
+Pages: [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 API docs on docs.rs, latest published version: [rtklib2](https://docs.rs/rtklib2),
@@ -21,7 +21,8 @@ The release has five packages: four library packages and the program package
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
 4. `rtklib2`: one public entry to the three libraries above.
-5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin` and `str2str`.
+5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin`, `str2str` and `rnx2rtkp`
+   (`rnx2rtkp` is not in version 0.1.1).
 
 The desktop program `rtklib2-gui` is not part of these packages and is not on crates.io.
 Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
@@ -105,6 +106,45 @@ stored run with 30 s epochs and surveyed marks, rtklib2 stays within 0.46 m of t
 surveyed position. With 300 s or more between the epochs and dynamics on, the precision
 of `f64` is at its limit and some epochs can give an error (`Error::SingularMatrix`):
 then set `options.dynamics` to `false`.
+
+## From files to a solution file
+
+`rtklib2::stream::post_files` runs a whole run over RINEX files, as the program
+`rnx2rtkp` of RTKLIB does. It reads the observation and navigation files, asks you for the
+options, solves and writes the `.pos` file.
+
+```rust,ignore
+let names = ["rover.obs", "base.obs", "brdc.nav"].map(String::from);
+let files = PostFiles::from_arguments(&names)?;
+let report = run_to_files(
+    &files,
+    &PostSpan::default(),
+    &BasePosition::Given(base_position),
+    &PostOutput::default(),
+    "rover.pos",
+    &mut |_data, _form| Ok(PostOptions::relative(RtkOptions::default())),
+    &mut |_step| ControlFlow::Continue(()),
+)?;
+println!("{} solutions", report.solutions);
+```
+
+- `prepare` (the first closure) gets the data that was read, for example the antenna values
+  of the headers. It gives the options and can change the form of the `.pos` file.
+- The observer sees each rover epoch and can stop the run.
+- `PostOutput::status` asks for the status file `<name>.stat` of an RTK run.
+- `run_to_writer` writes the `.pos` text into a writer and makes no file.
+- `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
+- No file is made or changed before all inputs are read and the options are checked. An
+  output that names an input is refused (on Windows not through a hard link).
+
+Both receivers are in memory for the whole run. One receiver of a station with all systems
+takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from the layout of
+the types, not measured). For long data at a high rate set `PostSpan::interval` or a time
+span.
+
+The base position comes from you (`BasePosition::Given`). Wild cards, keywords in names,
+sessions and a status file of a single point run are not supported. The
+[documentation of the module](../crates/rtklib2-stream/src/post_files.rs) has the rules.
 
 ## Solution status files
 
@@ -578,13 +618,19 @@ at 0 for them.
   module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS). The engines do
   not use them.
 - `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
-  delta of the header). A comparison of two `RinexObs` with `==` compares it too.
+  delta of the header, marker name and approximate position) and the new field `marks`
+  (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.
 - `Navigation` keeps the ionosphere values of QZSS (`qzss_klobuchar`), and a comparison of
   two `Navigation` with `==` compares them too. A value in a `QZSA` or `QZSB` header line
   that does not parse gives `Error::Header`; the reader ignored these lines before.
 - The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
   forward or backward, single point forward), and the new module `rtklib2::status` writes
   the solution status file of an RTK run.
+- `read_obs_with` reads an observation file with a time span, a step or only the signals
+  of the engines, and `join_obs` joins the files of one receiver.
+- The new module `rtklib2::stream::post_files` runs post-processing over files and writes
+  the `.pos` file and the status file. The new function `rinex::read_file_type` gives the
+  kind of a RINEX file.
 
 ## Changes for code written against source before version 0.1.0
 

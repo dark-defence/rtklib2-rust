@@ -102,7 +102,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
-| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), without velocity columns. Writes the solution status file of RTK runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). |
+| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), without velocity columns. Writes the solution status file of RTK runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
 | Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
 
@@ -120,6 +120,10 @@ ARM64.
   [Guide][guide-str2str].
 - `rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
   [Guide][guide-convbin].
+- `rtklib2 rnx2rtkp` computes receiver positions from RINEX files, single point or
+  relative to a base station. It takes unpacked RINEX files: packed files (`.gz`, `.Z`,
+  `.zip`, `.tar`, Hatanaka) are refused. It is on this branch, not in the 0.1.1 archives.
+  [Guide][guide-rnx2rtkp].
 - `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
   signals, the sky, a dashboard, the device and the messages. It records the bytes that
   it reads to a file, and it reads and changes the configuration of the receiver. It is
@@ -157,12 +161,13 @@ Rust 1.89 builds the libraries and `rtklib2`. `rtklib2-gui` needs Rust 1.95 or n
 ```sh
 cargo run --locked -p rtklib2-cli --release -- str2str -h
 cargo run --locked -p rtklib2-cli --release -- convbin --help
+cargo run --locked -p rtklib2-cli --release -- rnx2rtkp --help
 cargo run -p rtklib2-gui --release
 ```
 
 ## Quick start
 
-Both commands replace existing output files without a question. `str2str` runs until you
+The commands replace existing output files without a question. `str2str` runs until you
 stop it with Ctrl-C.
 
 ```sh
@@ -172,6 +177,9 @@ rtklib2 convbin -r ubx -v 3.04 -od -os rover.ubx
 # One UBX file to RTCM 3 and a raw copy
 rtklib2 str2str -in file://input.ubx#ubx -msg 1004,1019 \
   -out file://base.rtcm3#rtcm3 -out file://raw.ubx
+
+# Positions relative to a base station with a known position (ECEF, m)
+rtklib2 rnx2rtkp -p 2 -i -r X Y Z -o out.pos rover.obs base.obs nav.nav
 ```
 
 Single point positions from two RINEX files:
@@ -204,7 +212,7 @@ The [API docs][docs] have more examples, also for RTK.
 | `rtklib2-core` | Time, coordinates, broadcast orbits, single point and RTK. No file or network access. |
 | `rtklib2-formats` | RINEX, UBX, RTCM 3, conversion, protocol text. |
 | `rtklib2-stream` | Serial, files, TCP, UDP, NTRIP, stream server. |
-| `rtklib2-cli` | Program `rtklib2` with `convbin` and `str2str`. |
+| `rtklib2-cli` | Program `rtklib2` with `convbin`, `str2str` and `rnx2rtkp`. |
 | `rtklib2-gui` | Desktop program for u-blox receivers. Not on crates.io. |
 
 ## Status
@@ -214,7 +222,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 296 of 334 funct
 `src/rtklib.h`. Left out 38: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 91 ported, 63 partly, 142 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 92 ported, 62 partly, 142 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -223,7 +231,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 91 | 63 | 142 | 296 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 92 | 62 | 142 | 296 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -246,7 +254,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Receiver: other makers | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 17 | 17 |
 | Receiver: u-blox | 🟨🟨🟨🟨🟨🟨🟨⬜⬜⬜ | 0 | 2 | 1 | 3 |
 | SBAS | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 5 | 2 | 5 | 12 |
-| Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟩🟨🟨⬜ | 11 | 4 | 1 | 16 |
+| Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟩🟨🟨⬜ | 12 | 3 | 1 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
 | Solution output | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 6 | 8 | 14 |
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
@@ -265,16 +273,16 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 352, `Partly`
-227, `Planned` 90, `New` 813, `Out` 247.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 357, `Partly`
+230, `Planned` 90, `New` 799, `Out` 253.
 
-- Ported (91, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (92, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (63, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (62, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
 - Not ported yet (142, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
@@ -408,6 +416,7 @@ User guide:
 - [Use the library][guide-library]
 - [Convert receiver logs to RINEX with `convbin`][guide-convbin]
 - [Relay and convert streams with `str2str`][guide-str2str]
+- [Compute positions from RINEX files with `rnx2rtkp`][guide-rnx2rtkp]
 - [Desktop program `rtklib2-gui`][guide-gui]
 - [Limits and differences from RTKLIB-EX][guide-differences]
 - [Defects of the C code that rtklib2 fixes][guide-fixed-c-defects]
@@ -420,6 +429,7 @@ User guide:
 [guide-convbin]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/convbin.md
 [guide-str2str]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/str2str.md
 [guide-gui]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md
+[guide-rnx2rtkp]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/rnx2rtkp.md
 [guide-differences]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/differences.md
 [guide-fixed-c-defects]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/fixed-c-defects.md
 [releases]: https://github.com/dark-defence/rtklib2-rust/releases

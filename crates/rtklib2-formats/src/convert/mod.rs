@@ -86,7 +86,7 @@ pub mod obstypes;
 pub mod options;
 mod sbas;
 pub mod scan;
-mod screen;
+pub(crate) mod screen;
 mod stations;
 
 pub mod write;
