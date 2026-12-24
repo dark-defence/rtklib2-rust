@@ -126,3 +126,25 @@ fn the_usual_step_is_counted_again_when_a_block_is_full() {
     assert_eq!(made(times(511)).step_s(), Some(1.0));
     assert_eq!(made(times(768)).step_s(), Some(0.25));
 }
+
+// The first block spans the asked time, so it is looked at first, but its points lie far
+// from it: the second block holds the answer.
+#[test]
+fn the_nearest_epoch_can_lie_outside_the_block_that_spans_the_time() {
+    let points = made((0..512).map(|i| {
+        Some(f64::from(match i {
+            0..=254 => i,
+            255 => 1_000,
+            _ => i + 244,
+        }))
+    }));
+    assert_eq!(nearest(&points, 499.0), Some((256, 500.0)));
+}
+
+#[test]
+fn a_later_block_can_hold_the_next_epoch() {
+    let times = (0..=255).map(|i| 10.0 * f64::from(i)).chain([5.0]);
+    let points = made(times.map(Some));
+    let next = points.beside(midnight(), true).expect("an epoch");
+    assert_eq!(next - midnight(), 5.0);
+}

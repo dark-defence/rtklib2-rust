@@ -463,7 +463,8 @@ fn nearer(one: &Near, other: &Near, at: Time) -> bool {
 }
 
 /// The times of a track that grows may lack or go back, so a search looks at every block
-/// whose times allow a better epoch than the best one found.
+/// whose times allow a better epoch than the best one found. With overlapping or equal
+/// times that can be every block, and then all points are read.
 impl Epochs for Points {
     fn nearest(&self, at: Time) -> Option<Near> {
         // The block that is nearest in time first: its best point rules out most others.
