@@ -506,3 +506,13 @@ fn antenna_types_and_readers() -> Result<(), rtklib2::FormatsError> {
     );
     Ok(())
 }
+
+#[test]
+fn station_of_an_observation_file() {
+    use rtklib2::rinex::{ObsStation, RinexObs};
+
+    let _: fn(&RinexObs) -> &ObsStation = |obs| &obs.station;
+    let station = ObsStation::default();
+    assert!(station.antenna_type.is_empty());
+    assert_eq!(station.antenna_delta.into_array(), [0.0; 3]);
+}
