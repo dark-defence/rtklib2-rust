@@ -627,7 +627,7 @@ impl Drop for Recorded {
 fn the_card_of_files_names_recordings() {
     let mut app = App::offline();
     let text = all_text(&mut app);
-    for part in [".ubx", "recording of a u-blox receiver: make RINEX files"] {
+    for part in [".ubx", "Recording of a u-blox receiver: make RINEX files"] {
         assert!(text.contains(part), "{part}: {text}");
     }
 }

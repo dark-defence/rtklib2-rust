@@ -32,7 +32,7 @@ const DROP_HINT: &str = "Drop files here";
 const FILE_KINDS: [(&str, &str); 3] = [
     (".pos", "Solution of rtklib2 or RTKLIB: map and plots"),
     (".kml .kmz", "Places, routes and areas: map"),
-    (".ubx", "recording of a u-blox receiver: make RINEX files"),
+    (".ubx", "Recording of a u-blox receiver: make RINEX files"),
 ];
 const FILES_FOOT: &str = "Several files open side by side. The program changes no file that \
                            you open.";
