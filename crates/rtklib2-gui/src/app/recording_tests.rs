@@ -6,6 +6,8 @@ use eframe::egui;
 use super::draw_tests::{MADE_UP_PORT, SCREEN, click, draw_every_view, place_of};
 use super::file_tests::open_and_read;
 use super::*;
+use crate::config_base::ROVER;
+use crate::config_model::card_tests::{ram, read};
 use crate::receivers::RECEIVERS_MAX;
 use crate::recording::tests::{LogFile, mixed_dated, stretch};
 use crate::recording::{NO_TIME_TEXT, State, Unread};
@@ -157,6 +159,52 @@ fn the_views_of_a_recording_say_their_own_words() {
     }
     app.view = View::Receiver;
     has(&all(&mut app), &["recording, ", "GPST"]);
+}
+
+// A recording has nobody to write to: its view Configuration has no control of the
+// settings, and a press where each of them stands for a connection does nothing.
+#[test]
+fn the_configuration_of_a_recording_has_no_control_that_writes() {
+    let controls = [
+        "Read again",
+        "Restart and reset",
+        "Write",
+        "Until power off",
+        "Undo all",
+        "Rover",
+        "Base",
+        "Undo",
+    ];
+    let file = LogFile::new("config", &stretch(100, 5));
+    let mut app = App::offline();
+    let (session, commands, _events) = SessionHandle::fed();
+    app.entry_mut().set_session(session);
+    app.connected(MADE_UP_PORT, TagIssuer::default(), &[]);
+    app.entry_mut().model.config = read(&ram(2, 2, true)).0;
+    app.entry_mut().model.config.set_mode(ROVER);
+    app.view = View::Configuration;
+    let places = controls.map(|label| (label, place_of(&mut app, label)));
+    let connection = app.entry().id();
+    open_and_read(&mut app, vec![file.path()]);
+    let recording = app.entry().id();
+    app.view = View::Configuration;
+    let shown = texts(&mut app, SCREEN);
+    for label in controls {
+        assert!(shown.iter().all(|(text, _)| text != label), "{label}");
+    }
+    while commands.try_recv().is_ok() {}
+    for (label, place) in places {
+        app.receivers.select(recording);
+        app.view = View::Configuration;
+        click(&mut app, place);
+        assert!(app.entry().model.config.confirm().is_none(), "{label}");
+        assert!(app.entry_mut().model.take_outbox().is_empty(), "{label}");
+        assert!(commands.try_recv().is_err(), "{label}");
+    }
+    app.receivers.select(connection);
+    let config = &app.entry().model.config;
+    assert!(config.confirm().is_none());
+    assert!(config.is_changed(rtklib2_formats::ubx::cfg::keys::TMODE_MODE.id));
 }
 
 // Without raw measurements there is no computed position, and the row says so.
