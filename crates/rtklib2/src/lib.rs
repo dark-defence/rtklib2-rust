@@ -132,8 +132,8 @@
 //! this one function changed, and for the run with GLONASS auto calibration also with
 //! one line, the channel step (KD-RK20). NavIC follows the rules of the C program,
 //! but no stored data set checks it. The module [`rtk`] names the known differences
-//! of the RTK engine from C. The RTK engine has no moving base and applies no
-//! antenna corrections. For GLONASS receivers of different types it
+//! of the RTK engine from C. The RTK engine has no moving base. It applies the
+//! antenna of a receiver when the options have one (module [`antex`]). For GLONASS receivers of different types it
 //! estimates one bias between the channels of each frequency (auto calibration), or
 //! learns a channel bias of each GLONASS and SBAS satellite at a hold of fixed
 //! integers (GLONASS mode fix-and-hold). Fifteen stored runs with the integer search

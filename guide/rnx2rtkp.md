@@ -108,6 +108,14 @@ Values that this version cannot do are listed as `option not supported: key=valu
 the run ends before any data is read. The list is in the
 [library guide](library.md#option-values-that-are-not-supported).
 
+## Antennas
+
+An option file can name the antennas: `ant1-anttype` and `ant2-anttype`, a name or `*`
+for the type and delta of the observation header, `file-rcvantfile` (ANTEX or NGS), the
+deltas `ant1-antdele`, `-antdeln`, `-antdelu` and those of `ant2`, and `pos1-posopt2` for
+the phase center variation. A relative run applies them; a single point run does not. A
+type with no entry in the file is named on standard error, and the delta alone is used.
+
 ## Output
 
 - With `-o`, the program writes that file. It makes missing folders of the path. It
@@ -153,8 +161,8 @@ This version refuses, each with a message:
 - a solution status file (`-y`, `out-outstat`), which the library can write;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not
-  supported](library.md#option-values-that-are-not-supported), for example antenna
-  corrections and precise ephemerides.
+  supported](library.md#option-values-that-are-not-supported), for example precise
+  ephemerides.
 
 A single point run is always forward, so `-b` changes nothing there, as in RTKLIB-EX.
 

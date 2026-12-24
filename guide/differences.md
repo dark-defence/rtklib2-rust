@@ -9,7 +9,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (5); Solution and text
 formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
-Streams and stream server (58); NTRIP (20); Programs (10). The group "Kept as in C"
+Streams and stream server (58); NTRIP (20); Programs (11). The group "Kept as in C"
 follows them.
 
 ## Reference and what "match" means
@@ -33,8 +33,13 @@ version agrees on those targets.
 
 - No moving base.
 - With the ionosphere-free combination RTK stays float.
-- No PPP and no positioning with precise products. The engines apply no antenna
-  corrections.
+- No PPP and no positioning with precise products.
+- Antenna corrections are applied by the RTK engine only, for receiver antennas. One GPS
+  value of a frequency slot serves all systems, there are no values that depend on the
+  azimuth, a slot without calibration (L5 of most antennas, and the fourth frequency) gets
+  the antenna delta only, dates and serial numbers of an entry are not used (the first
+  entry counts), the header line `ANTENNA: DELTA X/Y/Z` is not read and satellite
+  antennas are not corrected.
 - RTK has no earth tide correction. It learns a channel bias of single GLONASS and SBAS
   satellites only at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
@@ -2689,9 +2694,37 @@ Each row below is complete on its own, with the C place at the reference commit.
   `SIGHUP` keeps its action.
 - Effect: A stopped run leaves whole lines. Read from the C source.
 
+### KD-RX7
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/postpos.c`: function `setpcv`, lines 943-984; function `openses`, lines
+  909-913.
+- C does: An antenna type with no entry in the antenna file gives no message (only a trace
+  line). An antenna file that cannot be opened ends the program, also when no type is
+  named.
+- rtklib2 does: Names the type on standard error for the rover or the base and goes on
+  with the antenna delta only. Reads the file only for a relative run that names a type,
+  and names each entry that it leaves out.
+- Effect: A wrong antenna name is seen. The solutions are those of C.
+
 ## Kept as in C
 
 These behaviors of the C code are kept on purpose.
+
+### Antenna corrections
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`) and
+  `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/postpos.c`: function `setpcv`, lines 943-984; `src/rtkpos.c`: function
+  `zdres`; `src/pntpos.c`: function `rescode`.
+- C does: An antenna that is not in the file keeps its antenna delta. The single point
+  position has no antenna term, so it is that of the antenna phase center. With the type
+  `*` the delta of the option file is dropped for that of the header, also when it is zero.
+- rtklib2 does: Does the same.
+- Effect: With a delta, the base position is that of the station mark, and the single point
+  positions, among them the lines of `out-outsingle`, are not.
 
 ### Doubtful lines of an option file
 
