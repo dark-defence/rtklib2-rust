@@ -83,10 +83,10 @@ impl OptionSet {
     /// Sets the keys of the options of the single point solution, and `pos1-posmode` to
     /// `single`: the way back from [`OptionSet::spp_options`].
     ///
-    /// The rules are those of [`OptionSet::set_rtk_options`]. `pos1-ionoopt` becomes the
-    /// word of [`SppOptions::ionosphere`] (`brdc` or `qzs-brdc`) and `pos1-tropopt`
-    /// `saas`, which is what the single point solution does.
-    /// With no SNR mask `pos1-snrmask_r` becomes `off` and the levels stay.
+    /// The rules are those of [`OptionSet::set_rtk_options`]. `pos1-ionoopt` becomes
+    /// the word of [`SppOptions::ionosphere`] (`brdc` or `qzs-brdc`) and `pos1-tropopt`
+    /// `saas`, which is what the single point solution does. With no SNR mask
+    /// `pos1-snrmask_r` becomes `off` and the levels stay.
     pub fn set_spp_options(&mut self, options: &SppOptions) {
         self.reset_keys_without_field();
         self.put("pos1-posmode", "single");
@@ -119,9 +119,10 @@ impl OptionSet {
     ///
     /// Each key that has a field gets the value of the field. A key with no field that
     /// decides what an engine can do gets the value that stands for the engine:
-    /// `pos1-soltype` `forward`, `pos1-sateph` `brdc`, `pos1-tidecorr` 0, and empty or 0
-    /// antenna types and offsets, receiver options and code bias file. All other keys stay: those of the solution file, the
-    /// positions, those of precise point positioning.
+    /// `pos1-soltype` `forward`, `pos1-sateph` `brdc`, `pos1-tidecorr` 0, and empty or
+    /// 0 antenna types and offsets, receiver options and code bias file. All other keys
+    /// stay: those of the solution file, the positions, those of precise point
+    /// positioning.
     ///
     /// [`OptionSet::rtk_options`] then gives equal options, and a list that can hold
     /// keys of the positions only, with these limits:

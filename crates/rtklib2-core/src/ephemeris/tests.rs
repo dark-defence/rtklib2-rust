@@ -1721,9 +1721,9 @@ fn merge_takes_the_klobuchar_parameters_of_the_last_file_that_has_them() {
     assert_eq!(merged(None, None), None);
 }
 
-/// The parameters of QZSS follow the rule of those of GPS, apart from them: the last file
-/// that has them wins, a file without them leaves them, and stores that differ only in them
-/// are not equal.
+/// The parameters of QZSS follow the rule of those of GPS, apart from them: the last
+/// file that has them wins, a file without them leaves them, and stores that differ
+/// only in them are not equal.
 #[test]
 fn merge_takes_the_qzss_parameters_of_the_last_file_that_has_them() {
     let gps = Klobuchar::DEFAULT;

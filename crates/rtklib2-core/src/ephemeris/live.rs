@@ -298,8 +298,8 @@ impl LiveNavigation {
         Ok(())
     }
 
-    /// Replace the Klobuchar values of QZSS
-    /// ([`Navigation::qzss_klobuchar`]). Coefficient units follow [`Klobuchar`].
+    /// Replace the Klobuchar values of QZSS ([`Navigation::qzss_klobuchar`]).
+    /// Coefficient units follow [`Klobuchar`].
     ///
     /// # Errors
     ///

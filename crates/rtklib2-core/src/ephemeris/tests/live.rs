@@ -613,8 +613,8 @@ fn live_rejects_bad_inputs_without_changing_ordinary_navigation() {
     );
 }
 
-/// A value of QZSS that is not finite is refused as one of GPS: the store keeps the old
-/// values and stops.
+/// A value of QZSS that is not finite is refused as one of GPS: the store keeps the
+/// old values and stops.
 #[test]
 fn a_qzss_value_that_is_not_finite_stops_the_store() {
     for bad in [f64::NAN, f64::INFINITY] {

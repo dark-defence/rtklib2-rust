@@ -182,8 +182,8 @@ fn values_that_depend_on_another_key_are_listed() {
     }
 }
 
-/// The Doppler error has a field in the options of both engines, so no value of it is in a
-/// list, also not in a run that writes its single point solutions.
+/// The Doppler error has a field in the options of both engines, so no value of it is
+/// in a list, also not in a run that writes its single point solutions.
 #[test]
 fn a_doppler_error_goes_into_the_options_of_both_engines() {
     for (value, field) in [("10", 10.0), ("0", 0.0), ("-1", -1.0), ("0.001", 0.001)] {

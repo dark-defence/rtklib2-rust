@@ -286,15 +286,15 @@ enum Decoded {
 ///
 /// The Klobuchar parameters of GPS are read from the lines `ION ALPHA` and `ION BETA`
 /// (RINEX 2) and from the lines `IONOSPHERIC CORR` that start with `GPSA` and `GPSB`
-/// (RINEX 3); those of QZSS ([`Navigation::qzss_klobuchar`]) from the lines that start with
-/// `QZSA` and `QZSB`. Both are read for the file types `N`, `J` and `L`. The other
+/// (RINEX 3); those of QZSS ([`Navigation::qzss_klobuchar`]) from the lines that start
+/// with `QZSA` and `QZSB`. Both are read for the file types `N`, `J` and `L`. The other
 /// `IONOSPHERIC CORR` lines (`GAL`, `BDSA`, `IRNA` and the others), `TIME SYSTEM CORR`,
 /// `DELTA-UTC: A0,A1,T,W` and `LEAP SECONDS` are not used. When no line of GPS is in the
-/// header, [`Navigation::klobuchar`] is `None`: in RTKLIB-EX the eight values stay 0.0, and its ionosphere model then uses
-/// its default parameters. The reader never puts the default into the result. The values of
-/// QZSS are `None` in the same way. When only one of the alpha and the beta lines of a
-/// system is present, the result is `Some` and the four values of the missing line are
-/// 0.0.
+/// header, [`Navigation::klobuchar`] is `None`: in RTKLIB-EX the eight values stay 0.0,
+/// and its ionosphere model then uses its default parameters. The reader never puts the
+/// default into the result. The values of QZSS are `None` in the same way. When only one
+/// of the alpha and the beta lines of a system is present, the result is `Some` and the
+/// four values of the missing line are 0.0.
 ///
 /// # Records
 ///

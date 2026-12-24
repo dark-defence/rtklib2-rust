@@ -1153,8 +1153,8 @@ impl RtkOptions {
     ///
     /// Five fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
     /// a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
-    /// is used), `min_lock` (the lock count of a new bias is `-min_lock`) and `doppler_error`
-    /// (0 or below gives each range rate one deviation, see
+    /// is used), `min_lock` (the lock count of a new bias is `-min_lock`) and
+    /// `doppler_error` (0 or below gives each range rate one deviation, see
     /// [`SppOptions::doppler_error`]). A value of 0 passes for the ratios, factors and
     /// standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
