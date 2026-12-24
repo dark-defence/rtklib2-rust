@@ -6,7 +6,7 @@
 //! documentation of `rnx2rtkp/mod.rs`.
 
 use rtklib2_core::time::Time;
-use rtklib2_formats::options::OptionSet;
+use rtklib2_formats::options::{OptionSet, OptionValue};
 
 use crate::options::{OptionError, number, read_time, real, value, values};
 
@@ -66,6 +66,10 @@ const SYSTEM_LETTERS: [(&str, i32); 6] = [
     ("I", 64),
 ];
 
+/// The systems of a set that names none: GPS, GLONASS, Galileo and BeiDou
+/// (RTKLIB-EX value).
+const DEFAULT_SYSTEMS: &str = "45";
+
 /// The frequency counts that `-f` takes.
 const FREQUENCIES: std::ops::RangeInclusive<u8> = 1..=4;
 
@@ -77,7 +81,7 @@ const START_KEYS: [(&str, &str); 4] = [
     ("ant2-postype", "single"),
     ("pos2-gloarmode", "on"),
     ("out-timeform", "tow"),
-    ("pos1-navsys", "45"),
+    ("pos1-navsys", DEFAULT_SYSTEMS),
 ];
 
 /// Help text of the command.
@@ -192,6 +196,53 @@ impl Config {
             OptionError(format!("value of {name} is not usable: {typed} ({reason})"))
         })?;
         self.changes.push((key, text.to_owned()));
+        Ok(())
+    }
+
+    /// The options of the run. Without `-k` they are the start values, else the set
+    /// of the last option file; `read` reads one file, and every file of `-k` is
+    /// read. The other options then change the set in their order, wherever `-k`
+    /// stands. A set that names no system gets GPS, GLONASS, Galileo and BeiDou.
+    ///
+    /// # Errors
+    ///
+    /// The first error of `read`.
+    pub(crate) fn option_set(
+        &self,
+        mut read: impl FnMut(&str) -> Result<OptionSet, OptionError>,
+    ) -> Result<OptionSet, OptionError> {
+        let mut set = start_set()?;
+        for path in &self.option_files {
+            set = read(path)?;
+        }
+        let set_key = |set: &mut OptionSet, key, text| {
+            set.set(key, text)
+                .map_err(|error| OptionError(error.to_string()))
+        };
+        for (key, text) in &self.changes {
+            set_key(&mut set, key, text)?;
+        }
+        if set.get("pos1-navsys") == Some(&OptionValue::Integer(0)) {
+            set_key(&mut set, "pos1-navsys", DEFAULT_SYSTEMS)?;
+        }
+        Ok(set)
+    }
+
+    /// A solution status file has its name from the output file, so a status level
+    /// above 0, from `-y` or from an option file, needs `-o`. `set` is the set of
+    /// the run.
+    ///
+    /// # Errors
+    ///
+    /// The text of the error.
+    pub(crate) fn check_status_output(&self, set: &OptionSet) -> Result<(), &'static str> {
+        let wanted = matches!(
+            set.get("out-outstat"),
+            Some(OptionValue::Choice { number, .. }) if *number > 0
+        );
+        if wanted && self.output.is_none() {
+            return Err("a status file needs an output file (-o)");
+        }
         Ok(())
     }
 }
