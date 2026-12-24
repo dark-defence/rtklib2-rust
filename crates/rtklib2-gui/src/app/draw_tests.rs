@@ -43,10 +43,10 @@ use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 pub(super) mod names;
 mod positions;
 
-/// The size of the made-up screen in points.
 /// A port that no test opens.
 pub(super) const MADE_UP_PORT: &str = "/dev/ttyACM0";
 
+/// The size of the made-up screen in points.
 pub(super) const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
 
 /// How many frames each state is drawn.
