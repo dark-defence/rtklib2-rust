@@ -5,9 +5,34 @@
 //! is opened here. The known differences have their text in the module
 //! documentation of `rnx2rtkp/mod.rs`.
 
+use rtklib2_core::time::Time;
 use rtklib2_formats::options::OptionSet;
 
-use crate::options::{OptionError, number, value};
+use crate::options::{OptionError, number, read_time, real, value, values};
+
+/// The date of `-ts` before any value is read (RTKLIB-EX value). A field that the
+/// texts leave out keeps this value.
+const START_DATE: [f64; 6] = [2000.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+
+/// The date of `-te` before any value is read (RTKLIB-EX value).
+const END_DATE: [f64; 6] = [2000.0, 12.0, 31.0, 23.0, 59.0, 59.0];
+
+/// The fields of a date that name a calendar minute: year, month, day, hour and
+/// minute.
+const MINUTE_FIELDS: usize = 5;
+
+/// The keys of the two options of `-bl`: the length and its deviation.
+const BASELINE_KEYS: [&str; 2] = ["pos2-baselen", "pos2-basesig"];
+
+/// The keys that hold the kind of the position of `-r` and `-l`: rover and base.
+const POSITION_TYPE_KEYS: [&str; 2] = ["ant1-postype", "ant2-postype"];
+
+/// The keys of the three values of a position: rover and base.
+const POSITION_KEYS: [[&str; 2]; 3] = [
+    ["ant1-pos1", "ant2-pos1"],
+    ["ant1-pos2", "ant2-pos2"],
+    ["ant1-pos3", "ant2-pos3"],
+];
 
 /// The options that set a key of the option file to their value.
 const VALUE_OPTIONS: [(&str, &str); 4] = [
@@ -124,6 +149,12 @@ pub(crate) struct Config {
     pub(crate) changes: Vec<(&'static str, String)>,
     /// The field separator of `-s`, as typed.
     pub(crate) separator: Option<String>,
+    /// The start of the time span of `-ts`, GPS time.
+    pub(crate) start: Option<Time>,
+    /// The end of the time span of `-te`, GPS time.
+    pub(crate) end: Option<Time>,
+    /// The time step of `-ti` (s); 0 for each epoch.
+    pub(crate) interval: f64,
     /// The output file of `-o`; `None` for standard output.
     pub(crate) output: Option<String>,
     /// The input files, in order.
@@ -165,6 +196,36 @@ impl Config {
     }
 }
 
+/// The word of `out-outstat` for the level of `-y`: 0 or below is off, 1 the
+/// states, 2 and above the residuals.
+fn status_word(text: &str) -> Result<&'static str, OptionError> {
+    match text.parse::<i64>() {
+        Ok(..=0) => Ok("off"),
+        Ok(1) => Ok("state"),
+        Ok(_) => Ok("residual"),
+        Err(_) => Err(OptionError(format!(
+            "value of -y is not a whole number: {text}"
+        ))),
+    }
+}
+
+/// The time of `-ts` or `-te`. A date or a time of day that the calendar does not
+/// have is an error, such as 31 April or the second 60.
+fn span_time(
+    name: &str,
+    date_text: &str,
+    time_text: &str,
+    date: &mut [f64; 6],
+) -> Result<Time, OptionError> {
+    let time = read_time(name, date_text, time_text, date)?;
+    if time.to_calendar().into_array()[..MINUTE_FIELDS] != date[..MINUTE_FIELDS] {
+        return Err(OptionError(format!(
+            "value of {name} is not a time: {date_text} {time_text}"
+        )));
+    }
+    Ok(time)
+}
+
 /// The value of `pos1-navsys` for the letters of `-sys`, split at commas.
 fn systems(text: &str) -> Result<i32, OptionError> {
     text.split(',').try_fold(0, |sum, letter| {
@@ -183,6 +244,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
         return Ok(Command::Help);
     }
     let mut config = Config::default();
+    let (mut start_date, mut end_date) = (START_DATE, END_DATE);
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
@@ -198,6 +260,44 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
             continue;
         }
         match name {
+            "-ts" | "-te" => {
+                let [date_text, time_text] = values(args, &mut index)?;
+                let (date, time) = if name == "-ts" {
+                    (&mut start_date, &mut config.start)
+                } else {
+                    (&mut end_date, &mut config.end)
+                };
+                *time = Some(span_time(name, date_text, time_text, date)?);
+            }
+            "-ti" => {
+                let text = value(args, &mut index)?;
+                config.interval = real(name, text)?;
+                if config.interval < 0.0 {
+                    return Err(OptionError(format!("value of -ti is below 0: {text}")));
+                }
+            }
+            "-bl" => {
+                let texts: [&str; 2] = values(args, &mut index)?;
+                for (key, text) in BASELINE_KEYS.into_iter().zip(texts) {
+                    config.change(name, key, text, text)?;
+                }
+            }
+            "-r" | "-l" => {
+                let texts: [&str; 3] = values(args, &mut index)?;
+                let kind = if name == "-r" { "xyz" } else { "llh" };
+                for key in POSITION_TYPE_KEYS {
+                    config.change(name, key, kind, kind)?;
+                }
+                for (keys, text) in POSITION_KEYS.into_iter().zip(texts) {
+                    for key in keys {
+                        config.change(name, key, text, text)?;
+                    }
+                }
+            }
+            "-y" => {
+                let text = value(args, &mut index)?;
+                config.change(name, "out-outstat", status_word(text)?, text)?;
+            }
             "-sys" => {
                 let text = value(args, &mut index)?;
                 let sum = systems(text)?.to_string();
@@ -232,6 +332,13 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
             _ => config.inputs.push(name.to_owned()),
         }
         index += 1;
+    }
+    if let (Some(start), Some(end)) = (config.start, config.end)
+        && end < start
+    {
+        return Err(OptionError(
+            "the time of -te is before the time of -ts".to_owned(),
+        ));
     }
     Ok(Command::Run(Box::new(config)))
 }
