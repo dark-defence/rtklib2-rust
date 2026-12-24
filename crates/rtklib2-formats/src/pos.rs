@@ -19,9 +19,11 @@
 //! - `separator`: option `out-fieldsep`, a blank, a tab or any text.
 //! - `base`: options `-r` and `-l`, the line `ref pos` and the origin of the baseline form.
 //! - `option_lines`: option `out-outopt`, lines of the header as given.
+//! - `velocity`: option `out-outvel`, nine velocity columns, not in the baseline form.
+//! - `max_deviation`: option `out-maxsolstd`, a limit of the standard deviation.
 //!
 //! The header can be left out (`out-outhead=off`). NMEA sentences, the height above the
-//! geoid, the velocity columns and the limit of the standard deviation are not written.
+//! geoid and the velocity columns of the baseline form are not written.
 //!
 //! The header comes first, then the legend of two lines, then one line for each
 //! solution. The number formats follow the `printf` rule of C11 (7.21.6.1): the value
@@ -464,7 +466,7 @@ impl<W: Write> PosWriter<W> {
     /// Writes one solution line, or none when the solution is above
     /// [`PosOptions::max_deviation`].
     ///
-    /// The time and the position are written as [`PosOptions`] says. In the week form a
+    /// The time, the position and the velocity are written as [`PosOptions`] says. In the week form a
     /// time of week that is half a print step or less before the week end goes to the next
     /// week, with time of week 0 (known difference KD-PS13).
     ///

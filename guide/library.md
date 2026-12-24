@@ -83,7 +83,7 @@ A usual file run has these steps.
    With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you,
    forward or backward, and pairs the epochs.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
-   RTKLIB, without velocity columns.
+   RTKLIB, with velocity columns on request (not in the form of east, north and up).
 
 Check every solve result. `Rtk::solve` can give these outcomes.
 
@@ -208,7 +208,8 @@ Solution files:
 - Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`: latitude and longitude
   in degrees or degrees-minutes-seconds, XYZ, or east, north and up from a base station;
   GPST, UTC or JST; week or date and time; 0 to 20 decimals; any separator; the header on
-  or off.
+  or off; velocity columns (not with east, north and up); a limit of the standard
+  deviation, above which a solution gives no line.
 - Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
   and height, XYZ, or east, north and up from a base station, with velocity columns, in
   GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
@@ -443,7 +444,7 @@ give options list them.
   `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
 - Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on`, `out-outvel`
-  `on`, `out-maxsolstd` above 0 and `out-height` `geodetic`. `pos_options` and
+  `on` with `out-solformat` `enu`, and `out-height` `geodetic`. `pos_options` and
   `unsupported` list them. `unsupported` also lists `out-outstat` other than `off`.
 
 ## Choose weights and satellites

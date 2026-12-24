@@ -95,9 +95,9 @@ pub struct PosOptions {
     /// Largest standard deviation of a solution line, m (option `out-maxsolstd`). A
     /// solution whose largest deviation of x, y and z is above it gives no line. The
     /// comparison is made before the rounding to the printed decimals and with the `f64`
-    /// covariance (known difference K10), so a deviation that equals the limit within
-    /// single precision can fall on the other side than in RTKLIB-EX. `None`, 0, a
-    /// negative number and NaN are no limit.
+    /// covariance (known difference K10 of the module `rtklib2_formats::pos`), so a
+    /// deviation that equals the limit within single precision can fall on the other side
+    /// than in RTKLIB-EX. `None`, 0, a negative number and NaN are no limit.
     pub max_deviation: Option<f64>,
     /// The base station (ECEF, m; options `-r` and `-l` of `rnx2rtkp`): the header line
     /// `ref pos` and the origin of [`PosForm::Baseline`]. The line is written when a

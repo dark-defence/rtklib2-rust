@@ -102,7 +102,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
-| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), without velocity columns. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). |
+| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), with velocity columns (not with baseline). Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
 | Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
 
@@ -265,8 +265,8 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 352, `Partly`
-220, `Planned` 90, `New` 822, `Out` 245.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 355, `Partly`
+219, `Planned` 90, `New` 820, `Out` 245.
 
 - Ported (91, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
