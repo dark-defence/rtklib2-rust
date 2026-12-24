@@ -419,3 +419,89 @@ fn a_name_gives_way_to_the_newest_mark() {
     let target = egui::Rect::from_center_size(mark, egui::Vec2::splat(18.0));
     gives_way(&mut app, mark - egui::vec2(44.0, 0.0), target, &[]);
 }
+
+// Two files 40 points apart: the name of the first one would stand on the ring of the
+// second one.
+#[test]
+fn a_name_gives_way_to_the_ring_of_another_thing() {
+    let mut app = drawn_map(2_000_000.0);
+    let first = map_projection(&app).rect().center();
+    let second = first + egui::vec2(40.0, 0.0);
+    let places = [first, second].map(|at| place_at(&mut app, at));
+    let files = [
+        ("a.pos", places[0].0, places[0].1),
+        ("b.pos", places[1].0, places[1].1),
+    ];
+    open_places(&mut app, "ring", &files);
+    assert_eq!(rings(&mut app), 2);
+    let ring = egui::Rect::from_center_size(second, egui::Vec2::splat(18.0));
+    let name = box_of(&texts_with(&mut app, &[]), "a.pos");
+    assert!(!name.intersects(ring), "{name:?}");
+}
+
+// Two files 15 points apart share a ring: it stands at the first one, and the mark of
+// the first one is drawn over that of the second.
+#[test]
+fn the_ring_of_a_group_stands_at_its_first_thing() {
+    let mut app = drawn_map(2_000_000.0);
+    let first = map_projection(&app).rect().center();
+    let second = first + egui::vec2(15.0, 0.0);
+    let places = [first, second].map(|at| place_at(&mut app, at));
+    let files = [
+        ("a.pos", places[0].0, places[0].1),
+        ("b.pos", places[1].0, places[1].1),
+    ];
+    open_places(&mut app, "group", &files);
+    let shapes = map_shapes(&mut app);
+    let ring = shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Circle(circle) if circle.radius == 9.0 => Some(circle.center),
+        _ => None,
+    });
+    let ring = ring.expect("a ring");
+    assert!(ring.distance(first) < 1.0, "{ring:?} {first:?}");
+    let last_at = |at: egui::Pos2| {
+        shapes.iter().rposition(|shape| {
+            let area = shape.visual_bounding_rect();
+            !matches!(shape, egui::Shape::Text(_))
+                && area.width() < 16.0
+                && area.center().distance(at) < 1.0
+        })
+    };
+    let (over, under) = (last_at(first), last_at(second));
+    assert!(under.is_some() && over > under, "{over:?} {under:?}");
+}
+
+// The receiver is named before the files and the files in the order of the list, so the
+// count of the rest drops the last files.
+#[test]
+fn a_ring_names_the_receiver_first_and_the_files_in_list_order() {
+    let mut app = map_over(0.0, 0.0, 100.0);
+    push_at(&mut app, 0.0, 0.0, Instant::now());
+    let files = ["a.pos", "b.pos", "c.pos", "d.pos"].map(|name| (name, 0.0, 0.0));
+    open_places(&mut app, "order", &files);
+    assert_eq!(
+        words_with(&mut app, ".pos"),
+        ["Receiver, not connected\na.pos\nb.pos\n+ 2 more"]
+    );
+}
+
+// Without a connection both positions say so. Their marks are far apart, so each has
+// its own name with its state.
+#[test]
+fn each_of_two_names_says_its_state() {
+    let mut app = map_over(0.0, 0.0, 100.0);
+    push_at(&mut app, 0.0, 0.0, Instant::now());
+    let point = TrackPoint::new(None, ecef(0.0, 3e-4, 0.0), SolutionKind::Single);
+    app.model
+        .tracks
+        .push(TrackOrigin::Rtklib2, point, Instant::now());
+    let mut names = words_with(&mut app, "Receiver, ");
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Receiver, processed, not connected",
+            "Receiver, raw, not connected"
+        ]
+    );
+}
