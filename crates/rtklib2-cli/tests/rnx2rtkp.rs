@@ -462,8 +462,8 @@ fn an_output_that_names_an_input_is_refused() {
         std::fs::hard_link(folder.file("o.conf"), folder.file("hard")).unwrap();
         ["soft", "hard"]
     };
-    // A link needs no special right on Unix only, and a hard link is not seen as the
-    // same file on Windows.
+    // A link needs no special right on Unix only, and a hard link is not seen as
+    // the same file on Windows.
     #[cfg(not(unix))]
     let links: [&str; 0] = [];
     let before = contents(&folder.0);
