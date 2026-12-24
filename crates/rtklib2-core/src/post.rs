@@ -1,6 +1,82 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! Post-processing: solve all epochs of a rover, and of a base, that are in memory.
+//!
+//! [`process`] runs the single point engine ([`Spp`]) or the RTK engine ([`Rtk`]) over the
+//! rover epochs, from the first to the last one or back from the last to the first one. It
+//! pairs each rover epoch with a base epoch and calls an observer for each epoch. The module
+//! reads and writes no file.
+//!
+//! # Input
+//!
+//! The rover and the base epochs must be in time order, as the RINEX readers give them. With
+//! another order the pairs are wrong. The run still ends, and no function panics for it.
+//!
+//! # Pairs
+//!
+//! The engine gets one base epoch with each rover epoch. The search starts at the first base
+//! epoch of the run (at the last one in a backward run) and never goes back.
+//!
+//! * Without [`RtkOptions::interpolate_base`]: the base epoch that is closest in time. Of two
+//!   at the same distance it takes the later one, and in a backward run the earlier one.
+//! * With it: the first base epoch whose time is later than the rover time minus 0.025 s (in
+//!   a backward run: the first one, from the end, that is before the rover time plus 0.025 s).
+//!   When none is left, the engine gets a base epoch without records.
+//!
+//! For the first rover epoch of a forward run only, RTKLIB-EX takes the first base epoch when
+//! the rover epoch is not more than 0.025 s after it. This module always searches for the
+//! closest one. The two differ only when base epochs are less than 0.05 s apart.
+//!
+//! # Memory
+//!
+//! [`process`] does not copy the input lists. The result holds one [`Solution`] for each
+//! solved epoch, about 300 bytes each: about 26 MB for a day at 1 Hz, 0.9 MB at 30 s.
+//!
+//! # Stop
+//!
+//! The observer gives [`ControlFlow::Break`] to stop. [`PostSolution::stopped`] is then `true`
+//! and [`PostSolution::solutions`] holds the solutions up to and with the last observed epoch.
+//!
+//! # Example
+//!
+//! Single point solutions of two epochs without records. Such an epoch has no solution, and
+//! the observer sees why:
+//!
+//! ```
+//! use core::ops::ControlFlow;
+//! use rtklib2_core::ephemeris::Navigation;
+//! use rtklib2_core::obs::ObsEpoch;
+//! use rtklib2_core::post::{PostInput, PostMethod, PostOptions, process};
+//! use rtklib2_core::spp::SppOptions;
+//! use rtklib2_core::time::Time;
+//!
+//! let epoch = |seconds| -> Result<ObsEpoch, rtklib2_core::Error> {
+//!     Ok(ObsEpoch {
+//!         time: Time::from_gps_week(2300, seconds)?,
+//!         satellites: Vec::new(),
+//!         code_selection: None,
+//!     })
+//! };
+//! let rover = [epoch(0.0)?, epoch(30.0)?];
+//! let navigation = Navigation::new(Vec::new(), None);
+//! let options = PostOptions::new(PostMethod::Single(SppOptions::default()));
+//! let mut failed = 0;
+//! let result = process(
+//!     &PostInput::single(&rover, &navigation),
+//!     &options,
+//!     &mut |step| {
+//!         if step.solution.is_err() {
+//!             failed += 1;
+//!         }
+//!         ControlFlow::Continue(())
+//!     },
+//! )?;
+//! assert_eq!(failed, 2);
+//! assert!(result.solutions.is_empty() && !result.stopped);
+//! # Ok::<(), rtklib2_core::Error>(())
+//! ```
+//!
+//! [`RtkOptions::interpolate_base`]: crate::rtk::RtkOptions::interpolate_base
 
 mod pairs;
 
