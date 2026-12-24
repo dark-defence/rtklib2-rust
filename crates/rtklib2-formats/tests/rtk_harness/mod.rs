@@ -1592,13 +1592,14 @@ pub const IONOSPHERE_FREE_POSITION_BOUND: f64 = 0.15;
 /// 0.0018 m, in a float line.
 pub const AUTO_CALIBRATION_POSITION_BOUND: f64 = 2e-3;
 
-/// The runs that a known difference reaches. `multi_dop`: known difference KD-RK8 of the module
-/// documentation of
-/// `rtklib2_core::rtk` (the reference satellite) changes digits of the deviations, not the position. `multi_ar_auto`:
-/// known difference KD-RK20 (the channel step of the code rows) moves the position of float
-/// lines.
-/// `gps_iflc`: known differences KD-RK11 (the variance factor of the ionosphere-free combination) and KD-RK16 (the unit of the bias options with it) of the same documentation change the weights and the bias variances, so the position moves from C by up to `IONOSPHERE_FREE_POSITION_BOUND`
-/// and the deviations are information.
+/// The runs that a known difference reaches.
+/// `multi_dop`: known difference KD-RK8 of the module documentation of `rtklib2_core::rtk`
+/// (the reference satellite) changes digits of the deviations, not the position.
+/// `multi_ar_auto`: known difference KD-RK20 (the channel step of the code rows) moves the position of float lines. `gps_iflc`:
+/// known differences KD-RK11 (the variance factor of the ionosphere-free combination) and
+/// KD-RK16 (the unit of the bias options with it) of the same documentation change the
+/// weights and the bias variances, so the position moves from C by up to
+/// `IONOSPHERE_FREE_POSITION_BOUND` and the deviations are information.
 pub const KNOWN_DIFFERENCE_RUNS: [KnownDifferenceRun; 3] = [
     KnownDifferenceRun {
         run: "multi_ar_auto",
