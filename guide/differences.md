@@ -484,8 +484,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   1392), and the C lines do not show when a finite matrix gives an inverse that is not
   finite. This row is the case of finite inputs. A non-finite input value is the row D20
   on the page of fixed defects.
-- rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse.
-  Events have no length limit.
+- rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse. The
+  measurement update of the RTK engine uses no inverse (row KD-RK18 on the page of fixed
+  defects); there a gain that is not finite gives the error. Events have no length limit.
 - Effect: The epoch gives an error and the state stays.
 
 ### D5

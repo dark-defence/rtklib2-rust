@@ -19,7 +19,8 @@ A case is listed here when the C source shows one of these kinds of defect:
 - output that breaks the cited standard or the rule of the format;
 - a printed value that cannot exist (for example second 60 or minute 60);
 - a field read from or written to the wrong place;
-- a value computed from the wrong input.
+- a value computed from the wrong input;
+- a computation that loses its result by rounding.
 
 Every other difference, and every limit, is in [limits and differences](differences.md).
 That page also names the behaviors of C that rtklib2 keeps on purpose.
@@ -29,7 +30,7 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (17);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (18);
 Solution and text formats (12); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (6).
 
@@ -235,6 +236,27 @@ and stream server (9); NTRIP (5); Programs (6).
 - Effect: No epoch is marked as fixed with the combination. In trial runs of RTKLIB-EX on
   stored test data, epochs that it marked as fixed lay 0.3 m to 4.9 m from the position of
   a fixed run without the combination.
+
+### KD-RK18
+
+- Kind: a computation that loses its result by rounding.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkcmn.c`: function `filter_`, lines 1459-1478 (covariance: lines
+  1473-1474).
+- C place: `src/rtkpos.c`: function `relpos`, line 2106; function `holdamb`, line 1647.
+- C does: Computes the covariance after a measurement update as `(I - K H') P`, with the
+  gain from a matrix inverse. When the variances before the update are far above those of the
+  measurements, rounding removes every digit of the result. Variances become zero or
+  negative, the state leaves the filter, and later positions jump.
+- rtklib2 does: Takes the gain from the factors `L D L'` of the innovation covariance and
+  adds two terms that cannot be negative, `(I - K H') P (I - K H')' + K R K'`. A matrix
+  that is not positive definite gives an error.
+- Effect: Runs with dynamics on and 15 s or more between the epochs. In the stored run
+  `multi_ar_dyn` (30 s) RTKLIB-EX writes 26 of 120 lines, with an error of up to 40 km;
+  rtklib2 writes 120 lines, at most 0.46 m from the surveyed position. In `gps_kin` (30 s)
+  RTKLIB-EX is up to 253 m off. In runs of one direction without dynamics the deviations of
+  the stored runs change by at most 0.006 m, and positions do not change by more than the
+  last printed digit.
 
 ### D20
 
