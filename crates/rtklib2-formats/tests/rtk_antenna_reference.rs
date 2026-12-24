@@ -2,7 +2,8 @@
 //!
 //! Source of every expected value: the C program `rnx2rtkp` built from the reference commit
 //! and the runs of `testdata/reference/commands.txt` (section 42; the folder `stable` of
-//! section 45 where it has the file).
+//! section 45 where it has the file), and for the ionosphere-free combination the matrix of
+//! a trace (section 60).
 //!
 //! In a release build on macOS ARM64 every solution line must equal the C text. In every
 //! other build a line must have the time, status, number of satellites and age of C and lie
@@ -12,7 +13,10 @@ mod common;
 mod rtk_harness;
 
 use common::{DEVIATION_BOUND, parse_pos_lines, read_stable_or_original_text};
-use rtk_harness::{check_post_lines, read_post_run, solve_post_run};
+use rtk_harness::{
+    RtkRun, check_post_lines, pair_options, read_post_run, read_rtk_run, solve_post_run,
+};
+use rtklib2_core::rtk::{DoubleDifference, DoubleDifferencePass, ResidualKind, Rtk};
 
 const GPS: [&str; 3] = [
     "rinex/07590920.05o",
@@ -69,4 +73,84 @@ fn names_and_deltas_of_the_options() {
 #[test]
 fn antennas_of_an_ngs_file() {
     check("ant_ngs", GPS, 120, 0);
+}
+
+/// The satellites of epoch 0 of the run `gps_iflc` and the antenna correction (m) that C
+/// gives each receiver: the matrix `y` without antennas minus the one with them
+/// (`commands.txt`, section 60). Each entry is (PRN, base, rover).
+const C_CORRECTIONS: [(u8, f64, f64); 7] = [
+    (7, -0.010, -0.076),
+    (8, -0.016, -0.120),
+    (11, -0.044, -0.320),
+    (19, -0.034, -0.200),
+    (20, -0.043, -0.272),
+    (24, -0.034, -0.204),
+    (28, -0.043, -0.250),
+];
+
+/// Bound of a double difference of these corrections (m): four values of 1 mm steps.
+const CORRECTION_BOUND: f64 = 0.004;
+
+/// The rows of the first pass of the first epoch.
+fn first_pass(run: &RtkRun) -> Vec<DoubleDifference> {
+    let mut rtk = Rtk::new(pair_options(run)).expect("options");
+    rtk.solve(
+        &run.rover[0],
+        &run.engine_base(0),
+        &run.base_position,
+        &run.nav,
+    )
+    .expect("a solution");
+    rtk.double_differences()
+        .iter()
+        .filter(|row| row.pass == DoubleDifferencePass::Iteration(0))
+        .cloned()
+        .collect()
+}
+
+/// The ionosphere-free combination takes the corrections of both slots: each row of the
+/// first pass moves by minus the double difference of the C corrections.
+#[test]
+fn ionosphere_free_rows_move_by_the_combined_corrections() {
+    let without = read_rtk_run("gps_iflc");
+    let mut with = read_rtk_run("gps_iflc");
+    let changes = [
+        ("pos1-posopt2", "on"),
+        ("ant1-anttype", "TRM29659.00     SCIS"),
+        ("ant2-anttype", "TRM29659.00     SCIS"),
+        ("ant1-antdele", "0.01"),
+        ("ant1-antdeln", "-0.02"),
+        ("ant1-antdelu", "0.3"),
+        ("file-rcvantfile", "testdata/antenna/igs14_cut.atx"),
+    ];
+    for (key, value) in changes {
+        with.conf.retain(|(name, _)| name != key);
+        with.conf.push((key.to_string(), value.to_string()));
+    }
+    let (before, after) = (first_pass(&without), first_pass(&with));
+    assert_eq!(before.len(), 2 * (C_CORRECTIONS.len() - 1), "rows");
+    assert_eq!(after.len(), before.len(), "rows with antennas");
+    let of = |prn: u8| {
+        let entry = C_CORRECTIONS.iter().find(|entry| entry.0 == prn);
+        entry
+            .map(|&(_, base, rover)| rover - base)
+            .expect("a satellite")
+    };
+    let mut kinds = [0, 0];
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(
+            (before.reference, before.satellite, before.kind),
+            (after.reference, after.satellite, after.kind)
+        );
+        kinds[usize::from(before.kind == ResidualKind::Code)] += 1;
+        let want = -(of(before.reference.prn()) - of(before.satellite.prn()));
+        let moved = after.residual - before.residual;
+        assert!(
+            (moved - want).abs() <= CORRECTION_BOUND,
+            "{} {:?}: moved {moved}, want {want}",
+            before.satellite,
+            before.kind
+        );
+    }
+    assert_eq!(kinds, [6, 6], "phase and code rows");
 }
