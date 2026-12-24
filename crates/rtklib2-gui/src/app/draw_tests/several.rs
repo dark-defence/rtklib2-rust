@@ -4,6 +4,8 @@
 use std::collections::BTreeSet;
 use std::sync::mpsc;
 
+use eframe::egui::accesskit::Toggled;
+
 use rtklib2_formats::ubx::cfg::{AckOutcome, ValGet, ValGetResult};
 
 use super::names::open_places;
@@ -11,6 +13,7 @@ use super::*;
 use crate::config_model::Group;
 use crate::layers::Source as ListSource;
 use crate::panels::connection::Action;
+use crate::panels::map::starts_text;
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
 use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
 
@@ -830,12 +833,31 @@ fn the_box_of_all_receivers_takes_every_row() {
     let shown_files = map_order(&mut app);
     assert!(shown_files.contains(&"kept.pos".to_owned()));
     map_frame(&mut app, Vec::new());
+    assert_eq!(toggled(&mut app, "raw"), Toggled::Mixed);
     // Mixed: all on. Then on: all off. Then off: all on.
     for on in [true, false, true] {
         press_spoken(&mut app, "raw");
         assert_eq!(ticked(&app, TrackOrigin::Raw), [on; 3]);
         assert_eq!(map_order(&mut app), shown_files, "{on}");
+        let drawn = if on { Toggled::True } else { Toggled::False };
+        assert_eq!(toggled(&mut app, "raw"), drawn);
     }
+}
+
+/// How the box that a screen reader calls `label` stands.
+fn toggled(app: &mut App, label: &str) -> Toggled {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let mut nodes = update.nodes.iter();
+    let node = nodes.find(|(_, node)| node.label() == Some(label));
+    node.and_then(|(_, node)| node.toggled()).expect("a box")
 }
 
 // Of two connected receivers one calculates already, and the third is not connected.
@@ -865,6 +887,8 @@ fn processed_of_all_starts_the_calculation_where_it_is_off() {
         app.layers.all_boxes(&sources).expect("three").starts
     };
     assert_eq!(starts(&mut app), 1);
+    let on = |app: &App, id| app.receivers.get(id).expect("an entry").spp_switch.is_on();
+    assert!(!on(&app, third));
     press_spoken(&mut app, "processed");
     let sent =
         |commands: &mpsc::Receiver<Command>| -> Vec<Command> { commands.try_iter().collect() };
@@ -874,6 +898,8 @@ fn processed_of_all_starts_the_calculation_where_it_is_off() {
         matches!(started[..], [Command::StartSpp(_), Command::Queue(..)]),
         "{started:?}"
     );
+    // The third one is switched on, and starts at its next connection.
+    assert!(on(&app, third));
     assert_eq!(sent(&commands), []);
     assert_eq!(starts(&mut app), 0);
     // The second click hides only.
@@ -882,6 +908,17 @@ fn processed_of_all_starts_the_calculation_where_it_is_off() {
     for (commands, _) in &ends {
         assert_eq!(sent(commands), []);
     }
+}
+
+#[test]
+fn the_hover_text_of_processed_of_all_says_what_starts() {
+    let later = "A receiver that is not connected starts at its next Connect.";
+    let two = "Starts the calculation for 2 receivers.";
+    assert_eq!(starts_text(0, false), None);
+    assert_eq!(starts_text(2, false).as_deref(), Some(two));
+    assert_eq!(starts_text(0, true).as_deref(), Some(later));
+    let one = format!("Starts the calculation for 1 receiver. {later}");
+    assert_eq!(starts_text(1, true), Some(one));
 }
 
 #[test]
@@ -948,8 +985,51 @@ fn the_file_name_follows_the_name_of_the_receiver_until_it_is_edited() {
     app.receivers.rename(second, "Rover");
     map_frame(&mut app, Vec::new());
     assert!(app.connection.record_field().ends_with("_Rover.ubx"));
+    app.receivers.rename(second, "\u{411}\u{430}\u{437}\u{430}");
+    map_frame(&mut app, Vec::new());
+    assert!(app.connection.record_field().ends_with("_2.ubx"));
     app.connection.edit_record_field("mine.ubx");
     app.receivers.rename(second, "Base");
     map_frame(&mut app, Vec::new());
     assert_eq!(app.connection.record_field(), "mine.ubx");
+}
+
+// A line between two groups stands between two texts of one line of the head row,
+// never at its left edge.
+#[test]
+fn no_line_of_the_head_of_the_map_starts_with_a_separator() {
+    let size = egui::vec2(800.0, 500.0);
+    for count in [1, 2, RECEIVERS_MAX] {
+        let mut app = with_receivers(count);
+        app.view = View::Map;
+        let _ends = connect(&mut app, MADE_UP_PORT);
+        let seen = Event::Message(Decoded::NavSat(sat()), test_now());
+        app.entry_mut().model.apply(seen);
+        clipped_of(&mut app, size, Vec::new());
+        let shapes = clipped_of(&mut app, size, Vec::new());
+        let texts = placed_texts(&shapes);
+        let of = |wanted: &str| texts.iter().find(|one| one.0 == wanted).expect("drawn").1;
+        let head = of("Go to receiver").top()..of("paths, 1 hour").bottom();
+        // The left edge of the view: the text of its first button stands inside it.
+        let left = of("Go to receiver").left() - 16.0;
+        let lines: Vec<egui::Pos2> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { points, .. } if points[0].x == points[1].x => {
+                    Some(points[0].lerp(points[1], 0.5))
+                }
+                _ => None,
+            })
+            .filter(|middle| head.contains(&middle.y) && middle.x > left)
+            .collect();
+        assert!(!lines.is_empty(), "{count}");
+        for line in lines {
+            let before = texts.iter().any(|(_, rect, _)| {
+                rect.right() < line.x
+                    && (rect.center().y - line.y).abs() < 8.0
+                    && rect.left() >= of("Go to receiver").left()
+            });
+            assert!(before, "{count}: {line:?}");
+        }
+    }
 }
