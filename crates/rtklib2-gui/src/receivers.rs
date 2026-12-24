@@ -444,6 +444,10 @@ impl Receiver {
                 .is_some_and(|recording| recording.is_waiting() || recording.is_reading());
             return Polled { idle, more: false };
         }
+        // The card of a survey was drawn, or not, since the last call. Before the
+        // events, so that an answer counts for the card of now.
+        let survey = self.model.follow_survey_card();
+        self.queue_all(survey.into_iter().collect());
         let (events, thread_gone) = self.drain();
         let more = events.len() == EVENT_CHANNEL_SIZE;
         self.take(events, thread_gone, options, now);

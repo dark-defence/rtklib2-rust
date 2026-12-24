@@ -2,6 +2,8 @@
 //! connection. It has no thread and no port and reads no clock: times come with the
 //! events or as an argument.
 
+mod survey;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -81,6 +83,8 @@ pub(crate) struct Model {
     pub(crate) config: ConfigModel,
     /// Requests that a report asked for (the read-backs); the program queues them.
     outbox: Vec<(Tag, Request)>,
+    /// The output of the survey progress.
+    survey: survey::SurveyOutput,
 }
 
 impl Model {
@@ -111,6 +115,7 @@ impl Model {
             purposes: HashMap::new(),
             config: ConfigModel::new(),
             outbox: Vec::new(),
+            survey: survey::SurveyOutput::default(),
         }
     }
 
@@ -150,6 +155,9 @@ impl Model {
     /// Takes the report of a request: the status text, and the data of the
     /// configuration screen.
     fn on_report(&mut self, report: &RequestReport) {
+        if self.on_survey_read(report) {
+            return;
+        }
         if let Some(effect) = self.config.on_report(&mut self.tags, report) {
             self.outbox.extend(effect.follow_up);
             self.status = report_status(&effect.what, report);
