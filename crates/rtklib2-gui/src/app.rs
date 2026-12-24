@@ -527,7 +527,10 @@ impl App {
                         sky::show(&mut columns[1], live.sat.as_ref(), now, chosen);
                     });
                 }
-                View::Signals => signals::show(ui, live.sig.as_ref(), now),
+                View::Signals => {
+                    let chosen = &mut self.satellites.chosen;
+                    signals::show(ui, live.sig.as_ref(), now, chosen);
+                }
                 View::Dashboard => {
                     dashboard::show(ui, &model.history, &mut self.reference, view_time, now);
                 }
