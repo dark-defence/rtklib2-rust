@@ -1618,7 +1618,7 @@ fn a_run_without_marks_leaves_an_earlier_events_file() {
     std::fs::write(&events, "old").expect("an earlier events file");
     let report = run();
     assert_eq!(report.earlier_events_file.as_deref(), Some(events.as_str()));
-    assert_eq!(report.files, [name.clone()]);
+    assert_eq!(report.files, std::slice::from_ref(&name));
     assert_eq!(std::fs::read_to_string(&events).expect("events"), "old");
 }
 
