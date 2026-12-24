@@ -316,3 +316,160 @@ fn undo_of_a_field_brings_back_the_stored_number() {
     model.undo(keys::TMODE_LON.id);
     assert!(model.changes().is_empty());
 }
+
+#[test]
+fn every_change_of_the_card_asks_also_for_ram() {
+    let edits: [fn(&mut ConfigModel); 4] = [
+        |model| model.set_mode(SURVEY),
+        |model| model.set_field(keys::TMODE_LAT.id, "-11"),
+        |model| model.set_form(Form::Ecef),
+        |model| model.set_corrections(true),
+    ];
+    for edit in edits {
+        let (mut model, mut tags) = read(&ram(2, 2, true));
+        edit(&mut model);
+        assert!(model.press_write(&mut tags).is_empty());
+        assert!(model.confirm().is_some());
+    }
+}
+
+#[test]
+fn the_dialog_lists_old_and_new_and_the_three_points() {
+    let mut receiver = ram(2, 2, true);
+    receiver.extend(CORRECTIONS.map(|key| value(&key, 1)));
+    let (mut model, mut tags) = read(&receiver);
+    model.set_mode(ROVER);
+    model.press_write(&mut tags);
+    let dialog = model.dialog().unwrap();
+    assert_eq!(dialog.title, "Change from base to rover?");
+    assert_eq!(dialog.ok, "Change to rover");
+    assert_eq!(
+        dialog.rows,
+        [
+            ["Kind of movement", "General use", "was Not moving"],
+            ["Receiver type", "Rover", "was Base at a known point"],
+        ]
+    );
+    assert_eq!(
+        dialog.points,
+        [
+            "The receiver stops sending its base point. Rovers that use this base lose their RTK result.",
+            "The stored base point stays in the receiver. Switch back to Base to use it again.",
+            "The other correction messages on USB stay on. You can switch them off under Corrections for rovers.",
+        ]
+    );
+    // To a base that measures its point: the six messages are one line.
+    let (mut model, mut tags) = read(&ram(0, 0, false));
+    model.set_mode(SURVEY);
+    model.press_write(&mut tags);
+    let dialog = model.dialog().unwrap();
+    assert_eq!(dialog.title, "Change from rover to base?");
+    assert_eq!(dialog.ok, "Change to base");
+    assert_eq!(dialog.rows.len(), 5);
+    assert!(
+        dialog
+            .rows
+            .contains(&["Shortest time", "60 s", "was none"].map(str::to_owned))
+    );
+    assert_eq!(
+        dialog.rows[4],
+        ["Corrections for rovers", "6 messages on", ""]
+    );
+    assert_eq!(
+        dialog.points,
+        ["The survey starts at once. The receiver sends its base point when the survey has ended."]
+    );
+}
+
+#[test]
+fn cancel_writes_nothing_and_keeps_the_edits() {
+    let (mut model, mut tags) = read(&ram(0, 0, true));
+    model.set_mode(KNOWN);
+    let before = model.changes();
+    model.press_write(&mut tags);
+    model.confirm_cancel();
+    assert!(model.confirm_ok(&mut tags).is_empty());
+    assert!(!model.busy());
+    assert_eq!(model.changes(), before);
+}
+
+#[test]
+fn corrections_go_on_with_the_base_when_all_were_off() {
+    let sent = |model: &ConfigModel| {
+        names(&model.changes())
+            .into_iter()
+            .filter(|name| name.starts_with("CFG-MSGOUT-RTCM"))
+            .count()
+    };
+    let (mut model, _) = read(&ram(0, 0, false));
+    model.set_mode(SURVEY);
+    assert_eq!(sent(&model), 6);
+    assert!(model.corrections_are(true));
+    // One is on by hand: the switch leaves all six alone.
+    let mut receiver = ram(0, 0, false);
+    receiver.extend([value(&keys::MSGOUT_RTCM_3X_TYPE1074_USB, 1)]);
+    let (mut model, _) = read(&receiver);
+    model.set_mode(SURVEY);
+    assert_eq!(sent(&model), 0);
+    model.set_corrections(true);
+    assert_eq!(sent(&model), 5);
+    model.undo_corrections();
+    assert_eq!(sent(&model), 0);
+}
+
+#[test]
+fn keep_for_good_on_a_base_takes_its_point() {
+    let receiver = ram(2, 2, true);
+    let factory = ram(0, 0, false);
+    // RAM holds the base, both memories hold the factory values.
+    let load = || {
+        loaded_with(|layer| {
+            let values = match layer {
+                Layer::Ram => &receiver,
+                _ => &factory,
+            };
+            values.iter().map(|(id, raw)| (*id, *raw)).collect()
+        })
+    };
+    let kept = [
+        "CFG-NAVSPG-DYNMODEL",
+        "CFG-TMODE-MODE",
+        "CFG-TMODE-POS_TYPE",
+        "CFG-TMODE-LAT",
+        "CFG-TMODE-LON",
+        "CFG-TMODE-HEIGHT",
+        "CFG-TMODE-LAT_HP",
+        "CFG-TMODE-LON_HP",
+        "CFG-TMODE-HEIGHT_HP",
+        "CFG-TMODE-FIXED_POS_ACC",
+    ];
+    // Also from the details of the receiver type alone, but for the movement.
+    for (one, expected) in [(Some(keys::TMODE_MODE.id), &kept[1..]), (None, &kept[..])] {
+        let (mut model, mut tags) = load();
+        model.ask_keep(one);
+        let requests: Vec<Request> = model
+            .confirm_ok(&mut tags)
+            .into_iter()
+            .map(|(_, request)| request)
+            .collect();
+        assert_eq!(names(&written(&requests)), expected);
+    }
+    let (mut model, _) = load();
+    model.ask_keep(None);
+    let dialog = model.dialog().unwrap();
+    let rows: Vec<&str> = dialog.rows.iter().map(|row| row[0].as_str()).collect();
+    assert_eq!(
+        rows,
+        [
+            "Kind of movement",
+            "Receiver type",
+            "Coordinates as",
+            "Latitude",
+            "Longitude",
+            "Height",
+            "Accuracy of the point",
+        ]
+    );
+    assert_eq!(dialog.rows[3][1], "-10.123456789 deg");
+    assert_eq!(dialog.ok, "Keep 7 settings");
+}
