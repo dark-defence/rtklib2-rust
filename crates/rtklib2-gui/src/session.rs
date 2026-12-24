@@ -1115,6 +1115,21 @@ impl SessionHandle {
         }
     }
 
+    /// A handle whose thread runs `body` with its ends of the channels.
+    #[cfg(test)]
+    pub(crate) fn over_thread(
+        body: impl FnOnce(Receiver<Command>, SyncSender<Event>) + Send + 'static,
+    ) -> SessionHandle {
+        let (commands, command_receiver) = mpsc::channel();
+        let (sender, events) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
+        let thread = std::thread::spawn(move || body(command_receiver, sender));
+        SessionHandle {
+            commands,
+            events,
+            thread: Some(thread),
+        }
+    }
+
     /// Starts the I/O thread. The thread opens the port at `path`, so the caller does
     /// not wait for the port. The `startup` requests go out first, in order.
     /// `repaint` wakes the user interface.

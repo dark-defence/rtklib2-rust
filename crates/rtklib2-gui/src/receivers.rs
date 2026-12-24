@@ -546,6 +546,17 @@ impl Receivers {
     }
 }
 
+impl Drop for Receivers {
+    /// Asks every connection to end before the first one is joined, so that the times
+    /// that they need do not add up. The entries join their threads as they are dropped;
+    /// each thread closes its recording and its port.
+    fn drop(&mut self) {
+        for one in &mut self.list {
+            one.send(Command::Disconnect);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! An assert message that starts with an id names its check; search the id in this
@@ -554,7 +565,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::mpsc;
+    use std::sync::{Mutex, mpsc};
     use std::time::Duration;
 
     use rtklib2_formats::ubx::Frame;
@@ -872,6 +883,40 @@ mod tests {
             assert_eq!(messages(&receivers, b), 1);
             assert_eq!(polled.more, more, "{taken}");
         }
+    }
+
+    // Each of three connections ends only when all three were asked to. A list that
+    // asks and joins one after another leaves the first one waiting until it gives up.
+    #[test]
+    fn every_connection_is_asked_to_end_before_the_first_is_joined() {
+        const GIVE_UP: Duration = Duration::from_secs(10);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let saw = Arc::new(Mutex::new(Vec::new()));
+        let mut receivers = Receivers::new();
+        for number in 0..3 {
+            if number > 0 {
+                receivers.add_selected();
+            }
+            let (asked, saw) = (Arc::clone(&asked), Arc::clone(&saw));
+            let session = SessionHandle::over_thread(move |commands, events| {
+                while let Ok(command) = commands.recv() {
+                    if command == Command::Disconnect {
+                        break;
+                    }
+                }
+                asked.fetch_add(1, Ordering::SeqCst);
+                let since = Instant::now();
+                while asked.load(Ordering::SeqCst) < 3 && since.elapsed() < GIVE_UP {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let seen = asked.load(Ordering::SeqCst);
+                saw.lock().expect("not poisoned").push(seen);
+                drop(events);
+            });
+            receivers.selected_mut().set_session(session);
+        }
+        drop(receivers);
+        assert_eq!(*saw.lock().expect("not poisoned"), [3, 3, 3]);
     }
 
     #[test]
