@@ -186,7 +186,8 @@ pub(crate) fn show(
         }
     }
     let (marks, hidden) = marks(&sat.value.satellites, radius);
-    let mut hovered: Option<&Mark> = None;
+    // The mark that is nearest to the pointer, with its distance.
+    let mut hovered: Option<(&Mark, f32)> = None;
     let pointer = response.hover_pos();
     for mark in &marks {
         let place = centre + egui::vec2(mark.x, mark.y);
@@ -216,11 +217,14 @@ pub(crate) fn show(
             font.clone(),
             if stale { STALE_COLOR } else { text_color },
         );
-        if pointer.is_some_and(|p| p.distance(place) <= HOVER_DISTANCE) {
-            hovered = Some(mark);
+        let apart = pointer.map(|p| p.distance(place));
+        if let Some(apart) = apart.filter(|&apart| apart <= HOVER_DISTANCE)
+            && hovered.is_none_or(|(_, best)| apart <= best)
+        {
+            hovered = Some((mark, apart));
         }
     }
-    if let Some(mark) = hovered {
+    if let Some((mark, _)) = hovered {
         if response.clicked() {
             choice.toggle(mark.key);
             // The ring is drawn already.
