@@ -5,7 +5,7 @@
 mod common;
 
 use common::testdata;
-use rtklib2_formats::antex::{AntennaFile, AntennaMatch, read_antenna_file};
+use rtklib2_formats::antex::{AntennaFile, AntennaMatch, read_antenna_file, read_antex, read_ngs};
 
 fn stored(name: &str) -> AntennaFile {
     read_antenna_file(testdata(name)).unwrap()
@@ -55,5 +55,88 @@ fn a_blank_radome_of_an_ngs_file_is_none() {
     let file = stored("antenna/ngs_abs_cut.pcv");
     for name in ["TRM29659.00", "TRM29659.00 NONE"] {
         assert_eq!(found(&file, name), exact("TRM29659.00"), "{name}");
+    }
+}
+
+fn labelled(data: &str, label: &str) -> String {
+    format!("{data:<60}{label}\n")
+}
+
+/// An ANTEX antenna with one GPS L1 section, `up` in mm.
+fn antex_entry(name: &str, up: &str) -> String {
+    [
+        labelled("", "START OF ANTENNA"),
+        labelled(name, "TYPE / SERIAL NO"),
+        labelled("   G01", "START OF FREQUENCY"),
+        labelled(
+            &format!("      0.00      0.00{up:>10}"),
+            "NORTH / EAST / UP",
+        ),
+        labelled("   G01", "END OF FREQUENCY"),
+        labelled("", "END OF ANTENNA"),
+    ]
+    .concat()
+}
+
+/// An NGS entry with the name line `name` and `up` (mm) for L1.
+fn ngs_entry(name: &[u8], up: &str) -> Vec<u8> {
+    let zeros = |count: usize| "   0.0".repeat(count);
+    let rows = format!("   0.0   0.0  {up}\n{}\n{}\n", zeros(10), zeros(9));
+    let mut entry = name.to_vec();
+    entry.push(b'\n');
+    entry.extend_from_slice(rows.repeat(2).as_bytes());
+    entry
+}
+
+fn up_of(file: &AntennaFile, name: &str) -> Option<(f64, AntennaMatch)> {
+    file.find(name)
+        .map(|(antenna, matched)| (antenna.phase_centers[0].offset.up(), matched))
+}
+
+#[test]
+fn a_longer_type_in_front_does_not_win() {
+    let text = [
+        antex_entry("STXS900A        NONE", "71.04"),
+        antex_entry("STXS900         NONE", "70.06"),
+    ]
+    .concat();
+    let file = read_antex(text.as_bytes()).unwrap();
+    assert_eq!(
+        up_of(&file, "STXS900 NONE"),
+        Some((70.06 * 1e-3, AntennaMatch::Exact))
+    );
+    assert_eq!(up_of(&file, "STXS90 NONE"), None);
+
+    let text = [
+        ngs_entry(b"LEIAT504GG      NONE", "88.6"),
+        ngs_entry(b"LEIAT504", "90.5"),
+    ]
+    .concat();
+    let file = read_ngs(text.as_slice()).unwrap();
+    for (name, matched) in [
+        ("LEIAT504 NONE", AntennaMatch::Exact),
+        ("LEIAT504 SCIS", AntennaMatch::OtherRadome),
+    ] {
+        assert_eq!(up_of(&file, name), Some((90.5 * 1e-3, matched)), "{name}");
+    }
+    assert_eq!(up_of(&file, "LEIAT50 NONE"), None);
+}
+
+// The name of an entry is cut to 20 characters, not bytes: a byte that is not UTF-8
+// becomes one character of 3 bytes.
+#[test]
+fn an_entry_name_is_cut_by_characters() {
+    let line = |columns_before: usize| {
+        let mut name = format!("{:<columns_before$}", "LEIAT504").into_bytes();
+        name.push(0xE9);
+        name
+    };
+    for (columns_before, matched) in [(19, AntennaMatch::OtherRadome), (20, AntennaMatch::Exact)] {
+        let file = read_ngs(ngs_entry(&line(columns_before), "1.0").as_slice()).unwrap();
+        assert_eq!(
+            up_of(&file, "LEIAT504"),
+            Some((1e-3, matched)),
+            "{columns_before}"
+        );
     }
 }
