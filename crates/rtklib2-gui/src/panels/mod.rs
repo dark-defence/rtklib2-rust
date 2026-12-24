@@ -57,9 +57,11 @@ pub(crate) fn keep_together(
     let width = word.rect.width() + ui.spacing().item_spacing.x + boxed.rect.width();
     if known != Some(width) {
         ui.data_mut(|data| data.insert_temp(id, width));
-        // The row is laid out once more with the width, before it is shown.
-        ui.ctx()
-            .request_discard("a new width of a word and its box");
+        ui.ctx().request_repaint();
+        // Two that were drawn apart are laid out once more, before they are shown.
+        if !word.rect.y_range().intersects(boxed.rect.y_range()) {
+            ui.ctx().request_discard("a word apart from its box");
+        }
     }
 }
 
