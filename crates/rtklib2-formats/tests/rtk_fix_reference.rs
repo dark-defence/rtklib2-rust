@@ -3,8 +3,9 @@
 //!
 //! Source of the expected values: the stored files of the runs with integer ambiguities in
 //! `testdata/reference` (option file, `.pos` file, trace extract, status file), described in
-//! `testdata/reference/commands.txt`, section 38, and the input files of section 14. The run
-//! with dynamics and 30 s epochs is also checked against the surveyed marks of
+//! `testdata/reference/commands.txt`, section 38, and the input files of section 14; the folder
+//! `stable` has the files of the C program with one changed function, where they differ. The
+//! run with dynamics and 30 s epochs is also checked against the surveyed marks of
 //! `testdata/station/igs20P2131_cut.snx`.
 
 mod common;
@@ -12,11 +13,11 @@ mod common;
 mod rtk_harness;
 
 use common::{
-    FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
-    RTK_FIXED_DEVIATION_BOUND, RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND,
-    STAT_BIAS_VARIANCE_BOUND, assert_pos_values, conf_entries, conf_value, parse_fix_trace_extract,
-    parse_pos_lines, parse_stat, print_largest, read_original_run_file, read_rtk_run_file,
-    satellite_of_c_number, soundness_counts, vector_errors,
+    DEVIATION_BOUND, FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DYNAMICS_RUN,
+    RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_VARIANCE_BOUND, assert_pos_values, conf_entries,
+    conf_value, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
+    read_original_run_file, read_rtk_run_file, satellite_of_c_number, soundness_counts,
+    vector_errors,
 };
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
@@ -28,9 +29,6 @@ use rtklib2_core::rtk::{
     GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere, RtkMode,
 };
 use rtklib2_core::spp::{Solution, SolutionStatus};
-
-/// The runs whose fixed lines have the bound `RTK_FIXED_DEVIATION_BOUND`.
-const WIDE_DEVIATION_RUNS: [&str; 4] = ["gps_ar_cont", "gps_ar_iono", "gps_ar_start", "gps_ar_gap"];
 
 /// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
 /// position and deviations within their bounds, and the whole text where rule RT holds.
@@ -49,11 +47,6 @@ fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
     for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
         let is_fixed = solution.status == SolutionStatus::Fix;
         fixed += usize::from(is_fixed);
-        let deviation_bound = if is_fixed && WIDE_DEVIATION_RUNS.contains(&name) {
-            RTK_FIXED_DEVIATION_BOUND
-        } else {
-            RTK_KINEMATIC_DEVIATION_BOUND
-        };
         assert_pos_values(
             &format!("{name}: "),
             index,
@@ -61,7 +54,7 @@ fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
             line,
             &mut largest,
             POSITION_BOUND,
-            deviation_bound,
+            DEVIATION_BOUND,
         );
         let age = solution.age.expect("an age");
         assert_eq!(
@@ -91,7 +84,6 @@ fn check_searches(name: &str, wanted: [usize; 6]) {
     let trace = parse_fix_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
     assert_eq!(trace.len(), run.rover.len(), "{name}");
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-    let bounds = trace_bounds(name);
     let (mut counts, mut skips, mut above) = ([0_usize; 6], 0, Above::default());
     for (index, (epoch, c)) in run.rover.iter().zip(&trace).enumerate() {
         let what = format!("{name}: epoch {index}");
@@ -99,7 +91,7 @@ fn check_searches(name: &str, wanted: [usize; 6]) {
         let attempts = rtk.ambiguity_attempts();
         assert_eq!(attempts.len(), c.searches.len(), "{what}: searches");
         for (port, c) in attempts.iter().zip(&c.searches) {
-            assert_search(&what, port, c, bounds, &mut above);
+            assert_search(&what, port, c, &mut above);
         }
         assert_events(&what, rtk.events(), c);
         counts[0] += attempts.len();
@@ -247,11 +239,10 @@ fn harness_refuses_a_mode_that_the_engine_does_not_have() {
 }
 
 /// Bounds of the trace values where the build does not give the stored text
-/// (`WHOLE_C_TEXT_RULE`): the part of a difference above half a print step. RTKLIB-EX itself
-/// gives other last digits with another math library (`testdata/reference/commands.txt`,
-/// section 38, part (i)). Each bound is at least 2.5 times the largest difference of 150 runs
-/// of this engine with the last bits of the input changed, and at least 6 times the largest
-/// difference between two math libraries.
+/// (`WHOLE_C_TEXT_RULE`): the part of a difference above half a print step, as a share of the C
+/// value. A variance within `variance`, a squared norm and the ratio within `norm`. The other
+/// last digits come from the math library (`testdata/reference/commands.txt`, section 38,
+/// part (i)).
 struct TraceBounds {
     /// Of a variance, as a share of the value.
     variance: f64,
@@ -259,30 +250,14 @@ struct TraceBounds {
     norm: f64,
 }
 
-/// The bounds of the runs without a static position.
+/// The bounds of every run.
 const TRACE_BOUNDS: TraceBounds = TraceBounds {
     variance: 1e-6,
     norm: 3e-5,
 };
 
-/// The bounds of a run with a static position: in its first epochs the position comes only
-/// from the small change of the satellite directions, and the covariance update loses digits
-/// there.
-const STATIC_TRACE_BOUNDS: TraceBounds = TraceBounds {
-    variance: 1e-5,
-    norm: 3e-3,
-};
-
 /// The bound of a float value (cycles), as the bounds of [`TraceBounds`].
 const FLOAT_BOUND: f64 = 3e-5;
-
-/// The bounds of the run `name`.
-fn trace_bounds(name: &str) -> &'static TraceBounds {
-    match name {
-        "multi_ar_cont" | "multi_ar_part" | "gps_ar_start" => &STATIC_TRACE_BOUNDS,
-        _ => &TRACE_BOUNDS,
-    }
-}
 
 /// The value of one kind with the largest share of its bound above half a print step.
 #[derive(Default)]
@@ -325,7 +300,6 @@ fn assert_search(
     what: &str,
     port: &AmbiguityAttempt,
     c: &common::FixTraceAttempt,
-    bounds: &TraceBounds,
     above: &mut Above,
 ) {
     let satellites = |numbers: &[u8]| -> Vec<_> {
@@ -359,7 +333,7 @@ fn assert_search(
             pair.variance * 1000.0,
             c.variance[i],
             4,
-            bounds.variance * c.variance[i],
+            TRACE_BOUNDS.variance * c.variance[i],
             &mut above.variance,
         );
         let integer = pair.integer.expect("an integer");
@@ -379,7 +353,7 @@ fn assert_search(
     );
     let norms = port.squared_norms.expect("norms");
     for (port, c) in norms.iter().zip(&verdict.norms) {
-        check_printed(what, *port, *c, 2, bounds.norm * c, &mut above.ratio);
+        check_printed(what, *port, *c, 2, TRACE_BOUNDS.norm * c, &mut above.ratio);
     }
     let ratio = norms[1] / norms[0];
     check_printed(
@@ -387,7 +361,7 @@ fn assert_search(
         ratio,
         verdict.ratio,
         2,
-        bounds.norm * verdict.ratio,
+        TRACE_BOUNDS.norm * verdict.ratio,
         &mut above.ratio,
     );
 }
@@ -492,7 +466,7 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
             &solution,
             c,
             &mut largest,
-            Some(STAT_BIAS_VARIANCE_BOUND),
+            STAT_VARIANCE_BOUND,
         );
         for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
             for status in &view.frequencies {

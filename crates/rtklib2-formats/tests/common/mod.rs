@@ -2163,21 +2163,6 @@ pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
 pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
 
-/// Bound of the six deviations of a fixed line of the runs `gps_ar_cont`, `gps_ar_iono`,
-/// `gps_ar_start` and `gps_ar_gap` (m). The fixed covariance is the difference of nearly
-/// equal numbers: without dynamics the position variance of an epoch starts at 900 m^2.
-/// Twice the largest change that a last bit of the input made (2.8e-3 m, measured on macOS
-/// ARM64, release build), rounded up.
-pub const RTK_FIXED_DEVIATION_BOUND: f64 = 6e-3;
-
-/// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
-/// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last
-/// place 1.71e-4. With the exact C inverse, macOS ARM64, local stable: debug build 1.833e-4
-/// (sdn, epoch 97), release build 4.999e-5. The check passes inside 1e-3 on Linux, macOS and
-/// Windows in CI (the values are not printed there). The filter of a kinematic run is
-/// ill-conditioned, so a last bit of the input moves the print by more than one print step.
-pub const RTK_KINEMATIC_DEVIATION_BOUND: f64 = 1e-3;
-
 /// Bound of the Doppler difference and of its mean in the trace line "slip detected doppler"
 /// (cycles/s): one print step of the `%.3f` format of RTKLIB-EX plus 1e-9.
 pub const TRACE_DOPPLER_BOUND: f64 = 1e-3 + 1e-9;
@@ -2191,20 +2176,6 @@ pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;
 /// library as the C program. On another target the last bits of `sin`, `cos` and the other
 /// functions of the system math library can differ.
 pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
-
-/// Bound of the variance of the phase bias of `$SAT` (m^2). On the host of the stored C
-/// output it is `STAT_VARIANCE_BOUND`, one print step of `%.6f`. On another target it is
-/// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
-/// the trace line "3 sat=", and the test `rtk_double_differences_agree_with_the_c_trace`
-/// holds that print on every target. Reason, a reading: at the first epochs of a static run
-/// the value can move by more than one step of `%.6f` when the last bits of the math library
-/// change. Runs of the C program on other targets that check this reading are in
-/// `testdata/reference/commands.txt`, section 16 and later.
-pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
-    STAT_VARIANCE_BOUND
-} else {
-    TRACE_STATE_BOUND
-};
 
 /// The line `resamb : validation ok` or the message "ambiguity validation failed" of one
 /// search.

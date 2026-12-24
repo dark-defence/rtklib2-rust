@@ -5,10 +5,8 @@
 //! reads its option file, its three input files, the base position and the base epoch that C
 //! gives to its RTK step with each rover epoch ([`pair_base_epochs`]). The tests that compare
 //! the RTK engine with the stored C output use this module. It also has `engine_base` and the
-//! helper `assert_baseline_residuals`; the argument `covariance_rule` of
-//! `assert_status_views` and `assert_double_differences` (false for the runs that are not
-//! sound); and the rules of the loss-of-lock and Doppler slips of the four multi-system runs
-//! in `assert_events`. A test file uses it as `mod common; mod rtk_harness;` and reaches the
+//! helper `assert_baseline_residuals`, and the rules of the loss-of-lock and Doppler slips of
+//! the four multi-system runs in `assert_events`. A test file uses it as `mod common; mod rtk_harness;` and reaches the
 //! shared helpers as `crate::common`.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
@@ -358,9 +356,7 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 /// that C prints as the constant 0.0 (bullets c, g and h), and within the `STAT_*` bounds for
 /// the other printed numbers. Panics on a difference; `largest` gets every difference.
 ///
-/// `variance_bound`: the bound of the field "$SAT variance" (m^2). With `None` the field is
-/// information only (it goes to `largest` and is not asserted), for a run that is not sound,
-/// whose C covariance is not a covariance (`UNSOUND_RUNS`); every other field stays a rule.
+/// `variance_bound`: the bound of the field "$SAT variance" (m^2).
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed the state update of C; the `Single`
@@ -401,7 +397,7 @@ pub fn assert_status_views(
     solution: &Solution,
     c: &StatEpoch,
     largest: &mut FieldLargest,
-    variance_bound: Option<f64>,
+    variance_bound: f64,
 ) {
     let place = (context, index);
     let options = rtk.options();
@@ -711,13 +707,15 @@ pub fn assert_status_views(
             assert_optional(place, field, port, wanted, bound, largest);
         }
         let field = "$SAT variance";
-        if let Some(bound) = variance_bound {
-            let variance = (status.bias_variance, c.bias_variance);
-            assert_optional(place, field, variance.0, variance.1, bound, largest);
-        } else {
-            let difference = optional_difference(status.bias_variance, c.bias_variance);
-            largest.add(field, index, difference);
-        }
+        let variance = (status.bias_variance, c.bias_variance);
+        assert_optional(
+            place,
+            field,
+            variance.0,
+            variance.1,
+            variance_bound,
+            largest,
+        );
     }
 }
 
@@ -731,9 +729,6 @@ pub fn assert_status_views(
 /// rows; the helper panics on such an epoch. An epoch without rows passes when C has no line.
 /// Panics on a difference; `largest` gets every difference.
 ///
-/// `covariance_rule`: with `false` the field "P" (the variance of the bias state) is
-/// information only, for a run that is not sound (`UNSOUND_RUNS`); "R reference", "R
-/// satellite", "v" and "x" stay rules, as they are not a covariance of the filter.
 pub fn assert_double_differences(
     context: &str,
     index: usize,
@@ -741,7 +736,6 @@ pub fn assert_double_differences(
     iterations: u32,
     c: &RtkTraceEpoch,
     largest: &mut FieldLargest,
-    covariance_rule: bool,
 ) {
     let place = (context, index);
     let lines: Vec<_> = c
@@ -820,20 +814,15 @@ pub fn assert_double_differences(
         let other = (row.satellite_variance - line.satellite_variance).abs();
         assert_within(place, "R satellite", other, TRACE_VARIANCE_BOUND, largest);
         assert_optional(place, "x", row.bias, line.bias, TRACE_STATE_BOUND, largest);
-        if covariance_rule {
-            let variance = (row.bias_variance, line.bias_variance);
-            assert_optional(
-                place,
-                "P",
-                variance.0,
-                variance.1,
-                TRACE_STATE_BOUND,
-                largest,
-            );
-        } else {
-            let difference = optional_difference(row.bias_variance, line.bias_variance);
-            largest.add("P", index, difference);
-        }
+        let variance = (row.bias_variance, line.bias_variance);
+        assert_optional(
+            place,
+            "P",
+            variance.0,
+            variance.1,
+            TRACE_STATE_BOUND,
+            largest,
+        );
     }
 }
 
