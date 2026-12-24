@@ -215,6 +215,18 @@ fn press(app: &mut App, size: egui::Vec2, label: &str) {
     drawn(app, size);
 }
 
+// While the satellites are drawn the tracks have no marks, so there is no colour to
+// name.
+#[test]
+fn the_legend_of_the_solution_types_goes_while_satellites_are_drawn() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "by track");
+    press(&mut app, WIDE, "by solution type");
+    assert!(app.map.legend.is_some(), "a track with a legend");
+    press(&mut app, WIDE, "Satellites");
+    assert_eq!(app.map.legend, None);
+}
+
 /// One mark of a satellite as drawn.
 #[derive(Clone, Copy, Debug)]
 struct Mark {
