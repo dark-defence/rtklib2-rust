@@ -31,6 +31,13 @@ mod session;
 mod solution_file;
 mod track;
 
+#[cfg(test)]
+#[path = "../../rtklib2-formats/tests/common/mod.rs"]
+mod common;
+#[cfg(test)]
+#[path = "../../rtklib2-formats/tests/convbin/mod.rs"]
+mod convbin;
+
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";
 

@@ -697,3 +697,6 @@ fn convert(plan: &Plan, recording: &Recording<'_>, parts: &Parts) -> Result<Made
         left: Vec::new(),
     })
 }
+
+#[cfg(test)]
+mod tests;
