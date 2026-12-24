@@ -11456,3 +11456,55 @@ Size and SHA-256:
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs and
 crates/rtklib2-stream/tests/post_files.rs.
+
+50. Runs of rnx2rtkp with options alone
+---------------------------------------
+
+The working folder is the repository root. <out> and the line ends are as in section 4. Date of
+the runs: 2026-12-24. Platform: as section 3. Program: the one of section 42 for
+post_flags_xyz.pos and post_flags_enu.pos, the one of section 45 for stable/post_flags_enu.pos.
+No option file: the options of the command line are the only ones.
+
+  GPS="testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n"
+  r=testdata/rinex
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  rnx2rtkp -o <out>/post_flags_xyz.pos -p 3 -m 20 -sys G,R,E -f 1 -i -r -4467075.2351 2683011.8470 -3667007.0409 -e -t -u -d 1 -s ';' -ti 900 $MULTI
+  rnx2rtkp -o <out>/post_flags_enu.pos -p 2 -m 12.5 -sys G -f 2 -i -v 60 -l 35.132066140 139.624302130 75.8027 -a -g -d 2 -ts 2005/4/2 0:10:00 -te 2005/4/2 0:40:00 -ti 300 $GPS
+
+Each command ends with exit code 0; with the program of section 42 a second run gives equal
+bytes. The program of section 45 gives the bytes of post_flags_xyz.pos for the first command, so
+no file of it is stored. The program also writes a file _events.pos with the header only in each
+run; these are not stored. All solution lines are float (Q 2). In post_flags_enu.pos of the
+unchanged program the covariance collapses: lines with variances of 0 and deviations of
+thousands of metres.
+
+The two runs write 4 and 7 solution lines.
+
+Size and SHA-256:
+
+1cb93abb47ffd46565ac5424a7750ca1dc4d9ba69528a4cce56261b6e46b683d    1225  post_flags_xyz.pos
+4665f54dcd91aa6ab764770eeeac7ce84bb8b386cc02d0b1e131f8a74221a0dd    1544  post_flags_enu.pos
+3f6641307a33e6912862e3f0070ad6d43501f208aacbe56cd2923a4b5ae6539c    1532  stable/post_flags_enu.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and
+crates/rtklib2-cli/tests/rnx2rtkp.rs.
+
+Values of the command line that the program of section 42 reads in another way than it looks
+(each a single run, exit code 0 in each):
+
+  text                              what the program does
+  -ts 2005-04-02 0:10:00            reads the year only: the start is 2005-01-01, the whole
+                                    file is solved, no message
+  -sys GR (no comma)                GPS only: 8 satellites in the last epoch, with G,R 13
+  -sys S                            no letter is known: runs with G,R,E,C (33 satellites)
+  -p kinematic                      reads 0: a single point run, the base is not used
+  -ti 5m                            reads 5 seconds
+  -q (unknown)                      the help text, nothing is solved
+  -o with the name of a folder      "error : open output file isdir"
+  -te before -ts                    "error : no period", no file
+  elevation mask 89                 a file with a header and no solution line
+  -y 1 without -o                   the solution on standard output, the status in a file
+                                    named .stat in the working folder
+  -n                                per epoch $GPRMC, $GPGGA and $GPGST
+  17 input names, the navigation    the last name is dropped: "error : no nav data", no output;
+  file last                         with 16 names 4 lines

@@ -336,8 +336,8 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 }
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
-/// each run of section 42, part (d), and of section 47.
-const RESULTS: [(&str, [usize; 6]); 62] = [
+/// each run of section 42, part (d), and of sections 47 and 50.
+const RESULTS: [(&str, [usize; 6]); 64] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -400,6 +400,8 @@ const RESULTS: [(&str, [usize; 6]); 62] = [
     ("flags_none", [24, 0, 24, 0, 0, 5]),
     ("comb_gap_fore", [87, 0, 87, 0, 0, 0]),
     ("comb_gap_back", [92, 0, 92, 0, 0, 0]),
+    ("flags_xyz", [4, 0, 4, 0, 0, 0]),
+    ("flags_enu", [7, 0, 7, 0, 0, 0]),
 ];
 
 /// The lines of a stored file that are no header lines, without the line ends.
@@ -714,6 +716,11 @@ fn deviations_are_sound() {
         .filter(|name| name.starts_with("post_") && name.ends_with(".pos"))
         .map(|name| format!("stable/{name}"));
     for file in post_files(".pos").into_iter().chain(stable) {
+        // In this file of the unchanged program the covariance collapsed; the file of the
+        // changed program is checked.
+        if file == COLLAPSED_FILE {
+            continue;
+        }
         // These forms have no latitude and longitude in degrees.
         if ["comb_enu", "form_vel_enu", "flags_over"]
             .iter()
@@ -845,7 +852,11 @@ fn files_have_the_listed_sizes() {
         (128, 672_873),
         "commands.txt: files and bytes"
     );
-    for (number, title) in [(47, "Runs of rnx2rtkp"), (49, "Run of rnx2rtkp")] {
+    for (number, title) in [
+        (47, "Runs of rnx2rtkp"),
+        (49, "Run of rnx2rtkp"),
+        (50, "Runs of rnx2rtkp"),
+    ] {
         let later = commands
             .split_once(&format!("\n{number}. {title}"))
             .and_then(|(_, section)| section.split_once("\nSize and SHA-256:\n"))
@@ -869,7 +880,15 @@ fn files_have_the_listed_sizes() {
 }
 
 /// Number of files of the changed program for the post-processing runs.
-const STABLE_POST_FILES: usize = 31;
+const STABLE_POST_FILES: usize = 32;
+
+/// The file in which the covariance of the unchanged program collapses (variances of 0 and
+/// deviations of thousands of metres, with east, north, up positions): its deviations are no
+/// expected values.
+const COLLAPSED_FILE: &str = "post_flags_enu.pos";
+
+/// Largest difference of east, north and up in `COLLAPSED_FILE` (m). Largest measured: 0.0097.
+const COLLAPSED_POSITION_BOUND: f64 = 0.01;
 
 /// The one line whose Q differs: file, time of week (s), old Q and new Q.
 const CHANGED_Q: (&str, &str, &str, &str) = ("post_comb_valid.pos", "173760.000", "1", "2");
@@ -943,6 +962,16 @@ fn check_line(file: &str, old: &str, new: &str) -> bool {
     let changed = new[q] != old[q];
     if changed {
         assert_eq!((file, new[1], old[q], new[q]), CHANGED_Q, "{at}: Q");
+    }
+    if file == COLLAPSED_FILE {
+        for index in 2..5 {
+            let difference = (value(&new, index) - value(&old, index)).abs();
+            assert!(
+                difference <= COLLAPSED_POSITION_BOUND,
+                "{at}: position {index}"
+            );
+        }
+        return changed;
     }
     for index in q + 2..q + 8 {
         let difference = (value(&new, index) - value(&old, index)).abs();
