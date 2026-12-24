@@ -199,11 +199,10 @@ The integer ambiguity search of RTK is off by default. To turn it on, set
   `options.ambiguity.min_fixed_epochs` fixed epochs in a row the integers go back into the
   filter and reach the later epochs. A wrong integer is held in the same way.
 
-With
-`RtkMode::StaticStart` in `options.mode` the rover is static until
-`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after that.
-More than 300 s without rover data lead back to the static phase. `Rtk::mode` gives the
-phase.
+With `RtkMode::StaticStart` in `options.mode` the rover is static until
+`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after
+that. More than 300 s without rover data lead back to the static phase. `Rtk::mode`
+gives the phase.
 
 A `Fix` solution has the position of the fixed integers. `Solution::ratio` is the ratio of
 the second best integer candidate over the best one; it is also there in a float epoch whose
@@ -237,13 +236,13 @@ millimetres. So set the start value (`glonass_bias`) and a start variance that l
 move. With a very large start variance the code measurements pull the bias far off, and no
 epoch is fixed.
 
-With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the search after the first hold, and each hold
-moves a part (`options.ambiguity.hold_gain`, default 0.01) of the fraction of the GLONASS
-and SBAS phase biases into channel biases of the first two GLONASS frequencies and of SBAS.
-`GlonassAmbiguity::Off` leaves GLONASS float.
-BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is off by
-default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a run that
-asks for both stays float.
+With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the
+search after the first hold, and each hold moves a part (`options.ambiguity.hold_gain`,
+default 0.01) of the fraction of the GLONASS and SBAS phase biases into channel biases
+of the first two GLONASS frequencies and of SBAS. `GlonassAmbiguity::Off` leaves GLONASS
+float. BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is
+off by default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a
+run that asks for both stays float.
 
 ## Integer least squares for your own filter
 
