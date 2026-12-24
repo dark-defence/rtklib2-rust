@@ -227,14 +227,15 @@ the GLONASS channels is estimated, so this is right only when both receivers hav
 bias, as two receivers of one type mostly have. Two modes are for receivers of different
 types.
 
-With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the channels
-for each of the first two frequencies, and `Rtk::states` shows it (`glonass_bias`, m for
-each step of the channel number). It runs also without the integer search. With the default
-start variance (`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less
-than 0.001 m in one hour, while real receivers of different types differ by several
-millimetres. So set the start value (`glonass_bias`) and a start variance that lets it
-move. With a very large start variance the code measurements pull the bias far off, and no
-epoch is fixed.
+With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the
+channels for each of the first two frequencies, and `Rtk::states` shows it
+(`glonass_bias`, m for each step of the channel number). It runs also without the
+integer search. With the default start variance
+(`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less than
+0.001 m in one hour, while the bias of two receivers of different types was about 0.006
+m in a trial run. So set the start value (`glonass_bias`) and a start variance that lets
+it move. With a very large start variance (0.01 m^2 in a trial run) the code
+measurements pull the bias far off, and no epoch is fixed.
 
 With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the
 search after the first hold, and each hold moves a part (`options.ambiguity.hold_gain`,
