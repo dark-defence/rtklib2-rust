@@ -206,8 +206,6 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
     for (key, value, writer) in [
         ("out-solformat", "nmea", true),
         ("out-outopt", "on", true),
-        ("out-outvel", "on", true),
-        ("out-maxsolstd", "1", true),
         ("out-height", "geodetic", true),
         ("out-outstat", "state", false),
         ("out-outstat", "residual", false),
@@ -218,7 +216,11 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
         let expected: &[&str] = if writer { &[key] } else { &[] };
         assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), expected);
     }
-    check_values("out-maxsolstd", &["-1"], ["", "", "", ""]);
+    // The velocity is listed with east, north and up only.
+    let values = [("out-outvel", "on"), ("out-solformat", "enu")];
+    check(&[(&values, ["", "", "", "out-outvel"])]);
+    let (options, list) = set_of(&values).pos_options();
+    assert_eq!((options.velocity, keys(&list)), (false, vec!["out-outvel"]));
 }
 
 /// A value of a key of the solution file that the writer can do is not listed.
@@ -234,6 +236,9 @@ fn values_of_the_writer_are_not_listed() {
         ("out-timendec", "-1"),
         ("out-degform", "dms"),
         ("out-fieldsep", ";"),
+        ("out-outvel", "on"),
+        ("out-maxsolstd", "-1"),
+        ("out-maxsolstd", "1"),
     ] {
         check_values(key, &[value], ["", "", "", ""]);
         assert_eq!(set_of(&[(key, value)]).pos_options().1, [], "{key}={value}");
@@ -278,6 +283,15 @@ fn each_writer_field_takes_the_value_of_its_key() {
         ("jst", PosTimeSystem::Jst),
     ] {
         assert_eq!(options(&[("out-timesys", word)]).time_system, system);
+    }
+    for (form, velocity) in [("llh", true), ("xyz", true), ("enu", false)] {
+        let read = options(&[("out-outvel", "on"), ("out-solformat", form)]);
+        assert_eq!(read.velocity, velocity, "{form}");
+    }
+    assert!(!options(&[("out-outvel", "off")]).velocity);
+    for (value, limit) in [("-1", None), ("0", None), ("0.34", Some(0.34))] {
+        let read = options(&[("out-maxsolstd", value)]);
+        assert_eq!(read.max_deviation, limit, "{value}");
     }
     let week = options(&[("out-timeform", "tow")]);
     assert_eq!(week.time_form, PosTimeForm::Week);

@@ -433,18 +433,22 @@ fn ecef(options: &mut PosOptions) {
 
 fn unchanged(_: &mut PosOptions) {}
 
+fn velocity(options: &mut PosOptions) {
+    options.velocity = true;
+}
+
 #[rustfmt::skip]
 const WRITER_CASES: [WriterCase; 26] = [
     ("pos_form_geoid", unchanged, "out-height"),
     ("pos_form_jst", |o| o.time_system = PosTimeSystem::Jst, ""),
-    ("pos_write_dms_south", |o| { dms(o); o.separator = ";".into(); }, "out-outvel"),
+    ("pos_write_dms_south", |o| { dms(o); velocity(o); o.separator = ";".into(); }, ""),
     ("pos_write_enu_dms", |o| {
         baseline(o);
         dms(o);
         (o.time_system, o.time_form) = (PosTimeSystem::Jst, PosTimeForm::Calendar);
     }, "out-outvel"),
     ("pos_write_fixed", unchanged, "out-outopt"),
-    ("pos_write_limit", unchanged, "out-maxsolstd"),
+    ("pos_write_limit", |o| o.max_deviation = Some(0.34), ""),
     ("pos_write_moving", baseline, "out-outopt"),
     ("pos_write_opts", ecef, "out-outopt"),
     ("pos_write_ppp_fixed", unchanged, "out-outopt"),
@@ -452,8 +456,8 @@ const WRITER_CASES: [WriterCase; 26] = [
     ("pos_write_ppp_static", unchanged, "out-outopt"),
     ("pos_write_single_enu", baseline, "out-outopt"),
     ("pos_write_systems", ecef, "out-outopt"),
-    ("pos_write_vel_llh", unchanged, "out-outvel"),
-    ("pos_write_vel_xyz", ecef, "out-outvel"),
+    ("pos_write_vel_llh", velocity, ""),
+    ("pos_write_vel_xyz", |o| { ecef(o); velocity(o); }, ""),
     ("post_form_bare", unchanged, ""),
     ("post_form_dec0", |o| o.time_decimals = 0, ""),
     ("post_form_dec12", |o| {
@@ -461,7 +465,7 @@ const WRITER_CASES: [WriterCase; 26] = [
     }, ""),
     ("post_form_dgps", unchanged, "out-outopt"),
     ("post_form_lc", unchanged, "out-outopt"),
-    ("post_form_maxstd", unchanged, "out-maxsolstd"),
+    ("post_form_maxstd", |o| o.max_deviation = Some(0.6), ""),
     ("post_form_only_opts", unchanged, "out-outopt"),
     ("post_form_rtk", unchanged, "out-outopt"),
     ("post_form_single", unchanged, "out-outopt"),
