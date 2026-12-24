@@ -11,12 +11,16 @@
 //! The single point run of GPS is held within the bounds in every build: known
 //! difference K10 of `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in single
 //! precision) changes the last digit of one value of that run.
+//!
+//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6 of
+//! `../src/rnx2rtkp/mod.rs`.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
 mod shared;
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, POSITION_BOUND, RTK_RATIO_BOUND,
@@ -312,4 +316,262 @@ fn the_seventeenth_input_file_is_used() {
     assert_eq!(code, Some(0), "{stderr}");
     let c = read_stable_or_original_text("spp_gps_0759.pos");
     assert_c_lines("seventeen", &stdout, &c);
+}
+
+/// Without `-o` the text of the file goes to stdout, no file is made and the messages
+/// go to stderr.
+#[test]
+fn without_an_output_file_the_text_goes_to_standard_output() {
+    let root = workspace();
+    let inputs: Vec<String> = [GPS[0], GPS[2]]
+        .iter()
+        .map(|name| utf8(&root.join(name)))
+        .collect();
+    let args = join(&[&SINGLE, &[&inputs[0], &inputs[1]]]);
+    let folder = TempDir::new("stdout");
+    let (code, stdout, stderr) = run_in(&folder.0, &args);
+    assert_eq!(code, Some(0));
+    assert_eq!(stderr, "solutions: 115 of 120 epochs\n");
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 0);
+    let file = TempDir::new("stdout-file");
+    let output = utf8(&file.file("out.pos"));
+    let (code, _, _) = run_in(&folder.0, &join(&[&["-o", &output], &args]));
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, text(&file.file("out.pos")));
+}
+
+/// Runs a command that is refused: exit code 1, no standard output, and the output
+/// file, made before with `old` in it, keeps its bytes.
+fn refused(test: &str, args: &[&str]) -> String {
+    let folder = TempDir::new(test);
+    std::fs::write(folder.file("out.pos"), "old").unwrap();
+    let output = utf8(&folder.file("out.pos"));
+    let (code, stdout, stderr) = run_in(&workspace(), &join(&[&["-o", &output], args]));
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{test}: {stderr}");
+    assert_eq!(text(&folder.file("out.pos")), "old", "{test}");
+    stderr
+}
+
+#[test]
+fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
+    let fixed: &[&str] = &[
+        "-i",
+        "-r",
+        GPS_BASE[1],
+        GPS_BASE[2],
+        GPS_BASE[3],
+        GPS[0],
+        GPS[1],
+        GPS[2],
+    ];
+    for (name, options, lines) in [
+        (
+            "kine",
+            &["-p", "7"][..],
+            "option not supported: pos1-posmode=ppp-kine\n",
+        ),
+        (
+            "moving",
+            &["-p", "5"],
+            "option not supported: pos1-posmode=movingbase\n",
+        ),
+        (
+            "nmea",
+            &["-n"],
+            "option not supported: out-solformat=nmea\n",
+        ),
+        (
+            "status",
+            &["-y", "1"],
+            "option not supported: out-outstat=state\n",
+        ),
+        (
+            "two",
+            &["-p", "7", "-n"],
+            "option not supported: pos1-posmode=ppp-kine\n\
+             option not supported: out-solformat=nmea\n",
+        ),
+    ] {
+        assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");
+    }
+    let f9p = join(&[&["-k", "testdata/options/f9p_ppk.conf"], &GPS]);
+    let expected = [
+        "pos1-soltype=combined",
+        "pos2-armode=fix-and-hold",
+        "pos2-gloarmode=fix-and-hold",
+        "out-outopt=on",
+        "out-outstat=residual",
+        "ant2-postype=rinexhead",
+    ];
+    let expected: String = expected
+        .map(|key| format!("option not supported: {key}\n"))
+        .concat();
+    assert_eq!(refused("f9p", &f9p), expected);
+}
+
+#[test]
+fn east_north_up_of_a_single_point_run_is_an_error() {
+    let args = join(&[&["-a", "-p", "0"], &GPS]);
+    assert_eq!(
+        refused("enu", &args),
+        "east, north, up needs a base station\n"
+    );
+}
+
+/// Every file of `folder` with its bytes.
+fn contents(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            (utf8(&path), std::fs::read(&path).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// An output that names an input or the option file, also by another text or a link,
+/// is refused and no byte changes.
+#[test]
+fn an_output_that_names_an_input_is_refused() {
+    let folder = TempDir::new("alias");
+    for (name, source) in [("rover.obs", GPS[0]), ("nav.nav", GPS[2])] {
+        std::fs::copy(workspace().join(source), folder.file(name)).unwrap();
+    }
+    std::fs::write(folder.file("o.conf"), "pos1-posmode=single\n").unwrap();
+    let mut outputs = vec!["rover.obs", "o.conf", "./nav.nav"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("rover.obs", folder.file("soft")).unwrap();
+        std::fs::hard_link(folder.file("o.conf"), folder.file("hard")).unwrap();
+        outputs.extend(["soft", "hard"]);
+    }
+    let before = contents(&folder.0);
+    for output in outputs {
+        let args = ["-k", "o.conf", "-o", output, "rover.obs", "nav.nav"];
+        let (code, _, stderr) = run_in(&folder.0, &args);
+        assert_eq!(code, Some(1), "{output}");
+        assert_eq!(stderr, format!("output names an input file: {output}\n"));
+        assert_eq!(contents(&folder.0), before, "{output}");
+    }
+}
+
+/// An input or a folder that cannot be used: exit code 1, a text with its name and no
+/// file. A folder of the output that is not there is made, as RTKLIB-EX does.
+#[test]
+fn a_file_that_cannot_be_used_is_named_and_no_file_is_made() {
+    let folder = TempDir::new("unusable");
+    let root = workspace();
+    for (name, source) in [
+        ("rover.obs", GPS[0]),
+        ("base.obs", GPS[1]),
+        ("third.obs", GPS[1]),
+        ("nav.nav", GPS[2]),
+    ] {
+        std::fs::copy(root.join(source), folder.file(name)).unwrap();
+    }
+    std::fs::create_dir(folder.file("sub")).unwrap();
+    let before = std::fs::read_dir(&folder.0).unwrap().count();
+    let runs: [(&[&str], &str); 6] = [
+        (&["-o", "out", "gone.obs", "nav.nav"], "gone.obs"),
+        (&["-k", "gone.conf", "rover.obs", "nav.nav"], "gone.conf"),
+        (
+            &["-o", "nav.nav/out", "rover.obs", "nav.nav"],
+            "nav.nav/out",
+        ),
+        (&["-o", "sub", "rover.obs", "nav.nav"], "sub"),
+        (
+            &["-o", "out", "rover.obs", "base.obs", "third.obs"],
+            "third.obs",
+        ),
+        (&["-o", "out", "rover.obs"], "navigation"),
+    ];
+    for (args, name) in runs {
+        let args = join(&[&["-p", "0"], args]);
+        let (code, stdout, stderr) = run_in(&folder.0, &args);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{name}: {stderr}");
+        assert!(stderr.contains(name), "{name}: {stderr}");
+        assert_eq!(
+            std::fs::read_dir(&folder.0).unwrap().count(),
+            before,
+            "{name}"
+        );
+    }
+}
+
+/// With a mask above every satellite the file holds the header only; the run is done.
+#[test]
+fn a_run_with_no_solution_writes_the_header_only() {
+    let folder = TempDir::new("mask");
+    let output = utf8(&folder.file("out.pos"));
+    let args = join(&[&SINGLE, &["-m", "89", "-o", &output, GPS[0], GPS[2]]]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(0), "solutions: 0 of 120 epochs\n")
+    );
+    let text = text(&folder.file("out.pos"));
+    assert!(text.starts_with(PROGRAM_LABEL), "{text}");
+    assert!(lines_of(&text, false).is_empty(), "{text}");
+}
+
+#[test]
+fn a_closed_standard_output_is_an_error() {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let output = program()
+        .arg("rnx2rtkp")
+        .args(join(&[&SINGLE, &[GPS[0], GPS[2]]]))
+        .current_dir(workspace())
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run rnx2rtkp");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("cannot write to standard output: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn help_and_version_of_the_program_end_with_exit_code_zero() {
+    let root = workspace();
+    let (code, stdout, help) = run_in(&root, &["--help"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""));
+    assert!(help.contains("usage: rtklib2 rnx2rtkp"), "{help}");
+    for args in [["-?"], ["-h"]] {
+        assert_eq!(run_in(&root, &args), (Some(0), String::new(), help.clone()));
+    }
+    let version = format!("rtklib2 {}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        run_in(&root, &["--version"]),
+        (Some(0), String::new(), version)
+    );
+    let main = program().arg("-h").output().expect("run");
+    assert!(String::from_utf8(main.stderr).unwrap().contains("rnx2rtkp"));
+}
+
+#[test]
+fn a_wrong_command_line_ends_with_exit_code_two() {
+    for args in [
+        &["-m", "15deg", "a"][..],
+        &["-sys", "GR", "a"],
+        &["-q", "a"],
+        &["-x", "3", "a"],
+        &["a", "-m"],
+        &["-te", "2005/4/2", "0", "-ts", "2005/4/3", "0", "a"],
+    ] {
+        let (code, stdout, stderr) = run_in(&workspace(), args);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{args:?}");
+        let option = args.iter().find(|arg| arg.starts_with('-')).unwrap();
+        assert!(stderr.contains(option), "{args:?}: {stderr}");
+    }
+    let (code, _, stderr) = run_in(&workspace(), &["-p", "0"]);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(1), "error : no input file\n")
+    );
 }
