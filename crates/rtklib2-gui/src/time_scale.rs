@@ -2,8 +2,6 @@
 //! back. The times that the layers cover are pieces; long empty time between two pieces is
 //! drawn short, so that two layers of different days stay usable. It has no drawing code.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "no view draws a time slider"))]
-
 use rtklib2_core::time::Time;
 
 use crate::compare;

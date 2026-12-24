@@ -35,7 +35,6 @@ impl TimeCursor {
 
     /// Takes the time of the epoch under the pointer, above the kept one; true when the
     /// moment is another one than before.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the plots keep each moment"))]
     pub(crate) fn point(&mut self, epoch: Time) -> bool {
         let before = self.at();
         self.hover = Some(epoch);
@@ -43,9 +42,22 @@ impl TimeCursor {
     }
 
     /// The pointer is gone: the kept moment holds again.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the plots keep each moment"))]
     pub(crate) fn leave(&mut self) {
         self.hover = None;
+    }
+
+    /// Makes the moment fit the shown `layers`: a time at which no layer has an epoch
+    /// becomes the nearest epoch of them, and no layer leaves no moment.
+    pub(crate) fn settle(&mut self, layers: &[&dyn Epochs]) {
+        let settled = |at: Time| {
+            let has = layers.iter().any(|layer| {
+                let near = layer.nearest(at);
+                near.is_some_and(|near| (near.time - at).abs() <= same_time_s())
+            });
+            if has { Some(at) } else { snap(layers, at) }
+        };
+        self.at = self.at.and_then(settled);
+        self.hover = self.hover.and_then(settled);
     }
 
     /// Forgets the kept moment and the one under the pointer.
@@ -189,7 +201,6 @@ pub(crate) fn newest(layers: &[&dyn Epochs]) -> Option<Time> {
 
 /// The time of the next epoch after `at`, or of the last one before it: of the first layer
 /// with an epoch at `at`, and when it has none there, of all layers.
-#[cfg_attr(not(test), expect(dead_code, reason = "no view steps through epochs"))]
 pub(crate) fn step(layers: &[&dyn Epochs], at: Time, forward: bool) -> Option<Time> {
     let slack = same_time_s();
     let owner = layers.iter().find(|layer| {

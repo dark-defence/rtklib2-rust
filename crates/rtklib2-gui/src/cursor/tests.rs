@@ -237,3 +237,24 @@ fn a_step_never_goes_against_its_direction() {
         }
     }
 }
+
+// A kept time that no shown layer has becomes the nearest epoch of them, and without a
+// layer no time stays. A time that a layer has stays.
+#[test]
+fn a_time_that_no_layer_has_moves_to_the_nearest_epoch() {
+    let (first, second) = (file(&[0.0, 1.0, 2.0]), file(&[10.0, 11.0]));
+    let both: [&dyn Epochs; 2] = [&first, &second];
+    let midnight = midnight();
+    let at = |cursor: &TimeCursor| cursor.at().map(|at| at - midnight);
+    let mut cursor = TimeCursor::default();
+    cursor.keep(midnight + 11.0);
+    cursor.settle(&both);
+    assert_eq!(at(&cursor), Some(11.0));
+    cursor.settle(&both[..1]);
+    assert_eq!(at(&cursor), Some(2.0));
+    cursor.point(midnight + 10.0);
+    cursor.settle(&both[..1]);
+    assert_eq!(at(&cursor), Some(2.0));
+    cursor.settle(&[]);
+    assert_eq!(at(&cursor), None);
+}
