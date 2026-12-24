@@ -126,7 +126,7 @@ pub struct DecoderStats {
 }
 
 /// A message that waits for the first time.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Waiting {
     /// An SFRBX message, or a GPS RXM-SFRB message as one.
     Sfrbx(Sfrbx),
@@ -135,7 +135,9 @@ enum Waiting {
 }
 
 /// The decoder of a UBX log or stream. See the module documentation.
-#[derive(Debug)]
+///
+/// A clone is independent: what one of the two takes does not reach the other.
+#[derive(Clone, Debug)]
 pub struct UbxDecoder {
     reader: FrameReader,
     rawx: RawxDecoder,
