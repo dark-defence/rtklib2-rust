@@ -11033,12 +11033,13 @@ P - K H' P, with the gain K from a matrix inverse (src/rtkcmn.c, filter_, lines 
 With variances before the update that are far above those of the measurements, as with
 receiver dynamics and 30 s epochs, rounding removes the digits of the result: variances become
 zero or negative, a state leaves the filter and later positions jump. The files of this section
-are the output of the same program with this one function changed. One line more is changed: with
-the GLONASS mode auto calibration the program divides the code rows of the first frequency by the
-channel step of the second frequency (src/rtkpos.c, ddres, line 1340); the changed program takes
-the step of the frequency of the row. Only the run multi_ar_auto reaches this line. All other
-code is the one of the reference commit. The files of the unchanged program (sections 13, 14, 38 and 42) stay as
-they are, as the base line.
+are the output of the same program with this one function changed. One line more is changed:
+with the GLONASS mode auto calibration the program divides the code rows of the first
+frequency by the channel step of the second frequency (src/rtkpos.c, ddres, line 1340); the
+changed program takes the step of the frequency of the row. Three runs have this mode and
+reach the line: multi_ar_auto, and stat_state and form_ztd of section 42. Of the .pos files only
+that of multi_ar_auto changes by it. All other code is the one of the reference commit. The
+files of the unchanged program (sections 13, 14, 38 and 42) stay as they are, as the base line.
 
 The changed function takes the gain from the factors L D L' of Q = R + H' P H (lower triangle,
 no square root) and computes (I - K H') P (I - K H')' + K R K', one triangle, which is copied to
@@ -11350,7 +11351,9 @@ With the unchanged program the script leaves no file. Two runs of the changed pr
 folders give equal bytes in each file (cmp). The status files of the run gps_ar_gap and of the
 four runs of section 42 (post_stat_single, post_stat_state, post_stat_comb, post_flags) are
 equal for both programs; the latter were compared after the script of section 42, part (c), run
-with each program.
+with each program. The run post_stat_state reaches the line of the channel step, so it was
+compared also with the program that has both changes of section 45: its status file and its .pos
+file are equal to those of the unchanged program.
 
 (b) Files
 
