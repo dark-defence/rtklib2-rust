@@ -132,6 +132,15 @@ type with no entry in the file is named on standard error, and the delta alone i
 - The header of the file is as RTKLIB-EX writes it; the program line is
   `rtklib2 <version>`.
 - Names with `%r`, `%b` or time key words are refused.
+- When the rover data has time marks (epoch flag 5) in the time span, the program writes a
+  second file, the events file, with one line for each mark: the position at the time of
+  the mark, or `Q=0, Time mark is not valid`. Its name is that of `-o` with the last
+  extension cut and `_events.pos` added: `-o out.pos` gives `out_events.pos`. It has the
+  header and the form of the solution file and follows the same rules for inputs. The last
+  line on standard error is then `time marks: <n>`. Without `-o` no events file is made. A
+  run without time marks leaves an events file of an earlier run as it is and says so.
+  After a stop the file has the marks whose next epoch was solved; after a stop of a
+  combined run it has the header only.
 
 ## Exit codes and stop
 
@@ -171,5 +180,4 @@ This version refuses, each with a message:
 
 A single point run is always forward, so `-b` changes nothing there, as in RTKLIB-EX.
 
-It does not have receiver name lists (`--rover`, `--base`), an events file of time marks
-or the trace file (`-x`).
+It does not have receiver name lists (`--rover`, `--base`) or the trace file (`-x`).

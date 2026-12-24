@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (4); Solution and text formats (20); Option files (6); RINEX (12);
+Post-processing (5); Solution and text formats (20); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -513,6 +513,17 @@ Programs (8).
 - rtklib2 does: The base position is that of the input for every solution.
 - Effect: No epoch is lost for the output format. A stored run of C has 118 lines of
   120 epochs.
+
+### KD-PP14
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `namefiletm`, lines 1026-1039.
+- C does: The name of the events file is the output name cut at the last dot of the whole
+  path. The output `folder.1/res` gives `folder_events.pos` in another folder.
+- rtklib2 does: Cuts the extension of the file name only: `folder.1/res_events.pos`.
+- Effect: The events file is beside its solution file. Read from the source.
 
 ### KD-PP15
 
