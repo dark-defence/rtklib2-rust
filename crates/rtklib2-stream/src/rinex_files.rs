@@ -395,13 +395,13 @@ mod tests {
         })
     }
 
-    fn create(names: &[String; 9]) -> RinexFileSet {
+    fn open_set(names: &[String; 9]) -> RinexFileSet {
         RinexFileSet::create(&[], &names.each_ref().map(String::as_str)).expect("files")
     }
 
     fn convert(log: &Log, version: u16, names: &[String; 9]) -> Written {
         let inputs: [&dyn ConvertInput; 1] = [log];
-        let files = create(names);
+        let files = open_set(names);
         let scanned = scan(&inputs, InputFormat::Ubx, &options(version)).expect("scan");
         files.write(&inputs, &scanned).expect("write")
     }
@@ -512,7 +512,7 @@ mod tests {
         let names = names_in(&folder, 304);
         let log = public_log();
         let inputs: [&dyn ConvertInput; 1] = [&log];
-        let files = create(&names);
+        let files = open_set(&names);
         let scanned = scan(&inputs, InputFormat::Ubx, &options(304)).expect("scan");
         log.fail.set(true);
         let result = files.write(&inputs, &scanned);

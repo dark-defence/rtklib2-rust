@@ -116,6 +116,7 @@ crates/rtklib2-stream/src/lib.rs	none	no lines
 crates/rtklib2-stream/src/ntrip.rs	93	measured
 crates/rtklib2-stream/src/path.rs	93	measured
 crates/rtklib2-stream/src/read_result.rs	89	measured
+crates/rtklib2-stream/src/rinex_files.rs	none	new
 crates/rtklib2-stream/src/serial.rs	90	measured
 crates/rtklib2-stream/src/server.rs	94	measured
 crates/rtklib2-stream/src/session.rs	92	measured

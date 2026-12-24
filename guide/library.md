@@ -226,6 +226,10 @@ use `filter_map` to skip such lines.
 method of the command `convbin`. The inputs are repeatable: both passes read them. The
 library opens no receiver. See [convbin](convbin.md) for the program.
 
+To turn a log into RINEX files, use `rtklib2::stream::rinex_files`. It gives the default
+file names, opens the files and writes them as the command does; see
+[the module](../crates/rtklib2-stream/src/rinex_files.rs).
+
 ## Streams and the stream server
 
 `rtklib2::stream` reads and writes byte streams: serial ports, files, standard input and
