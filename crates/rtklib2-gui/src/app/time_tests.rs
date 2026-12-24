@@ -433,22 +433,37 @@ fn the_bar_fits_a_small_window() {
         );
         assert!(slider.width() > 200.0, "{slider:?}");
         assert!(text.contains("00:00:10.0 GPST"), "{text}");
-        fn time_box(shape: &egui::Shape) -> Option<egui::Rect> {
-            match shape {
-                egui::Shape::Text(text) if text.galley.text() == "00:00:10.0 GPST" => {
-                    Some(text.galley.rect.translate(text.pos.to_vec2()))
-                }
-                egui::Shape::Vec(shapes) => shapes.iter().find_map(time_box),
-                _ => None,
-            }
-        }
-        let time = shapes.iter().find_map(time_box).expect("the time");
+        let time = texts_of(&shapes, "00:00:10.0 GPST").expect("the time");
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
         assert!(
             window.contains_rect(time) && time.left() > slider.right(),
             "{time:?}"
         );
     }
+    // The list of the speeds opens whole inside the window.
+    let (_, shapes) = shown(&mut app, LOW);
+    let list = texts_of(&shapes, "10x").expect("the speed").center();
+    frame_sized(&mut app, LOW, vec![egui::Event::PointerMoved(list)]);
+    for pressed in [true, false] {
+        frame_sized(&mut app, LOW, vec![pointer_button(list, pressed)]);
+    }
+    let (_, shapes) = shown(&mut app, LOW);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    for speed in ["1x", "60x", "600x"] {
+        let at = texts_of(&shapes, speed).expect(speed);
+        assert!(window.contains_rect(at), "{speed}: {at:?}");
+    }
+}
+
+/// The box of the first drawn text that equals `wanted`.
+fn texts_of(shapes: &[egui::Shape], wanted: &str) -> Option<egui::Rect> {
+    shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Text(text) if text.galley.text() == wanted => {
+            Some(text.galley.rect.translate(text.pos.to_vec2()))
+        }
+        egui::Shape::Vec(shapes) => texts_of(shapes, wanted),
+        _ => None,
+    })
 }
 
 // B10: a strip of a track that grows is made once a second at most.
