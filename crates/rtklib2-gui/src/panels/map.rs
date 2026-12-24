@@ -14,6 +14,7 @@ use rtklib2_core::coord::{
 };
 
 use self::legend::Colouring;
+
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
@@ -30,7 +31,7 @@ use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
 use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
 use crate::position::PositionState;
-use crate::track::TrackOrigin;
+use crate::track::{SolutionKind, TrackOrigin};
 
 mod legend;
 
@@ -1041,6 +1042,7 @@ impl MapView {
         marks: bool,
     ) -> Vec<Option<egui::Pos2>> {
         let visible = tracks.shown;
+        let colouring = self.colour;
         self.drawn
             .retain(|origin, _| visible.iter().any(|s| s.track.origin() == *origin));
         let edge = if dark {
@@ -1053,15 +1055,28 @@ impl MapView {
         for shown in visible.iter().rev() {
             let slot = self.drawn.entry(shown.track.origin()).or_default();
             let thinned = KeptTrack::update(slot, camera, projection, shown.track, limits);
-            track_lines(painter, thinned, shown.color, edge);
+            let line = colouring.line(shown.color, TRACK_LINE_WIDTH, dark);
+            track_lines(painter, thinned, line, edge);
             if marks {
-                track_marks(painter, thinned, shown, edge, shapes_max);
+                let ink = MarkInk {
+                    colouring,
+                    dark,
+                    edge,
+                };
+                track_marks(painter, thinned, shown, ink, shapes_max);
             }
         }
         let mut newest: Vec<_> = visible
             .iter()
             .rev()
-            .map(|shown| marks.then(|| newest_point(painter, projection, shown, edge))?)
+            .map(|shown| {
+                let ink = MarkInk {
+                    colouring,
+                    dark,
+                    edge,
+                };
+                marks.then(|| newest_point(painter, projection, shown, ink))?
+            })
             .collect();
         newest.reverse();
         newest
@@ -1275,7 +1290,7 @@ fn wheel(
 fn track_lines(
     painter: &egui::Painter,
     thinned: &Thinned,
-    color: egui::Color32,
+    over: egui::Stroke,
     edge: egui::Color32,
 ) {
     let mut runs: Vec<Vec<egui::Pos2>> = Vec::new();
@@ -1285,37 +1300,61 @@ fn track_lines(
             _ => runs.push(vec![a, b]),
         }
     }
-    let under = egui::Stroke::new(TRACK_LINE_WIDTH + 2.0 * TRACK_EDGE, edge);
+    let under = egui::Stroke::new(over.width + 2.0 * TRACK_EDGE, edge);
     for run in &runs {
         painter.add(egui::Shape::line(run.clone(), under));
     }
-    let over = egui::Stroke::new(TRACK_LINE_WIDTH, color);
     for run in runs {
         painter.add(egui::Shape::line(run, over));
     }
 }
 
+/// How the marks of the tracks are painted in one frame.
+#[derive(Clone, Copy)]
+struct MarkInk {
+    colouring: Colouring,
+    /// The map looks dark.
+    dark: bool,
+    edge: egui::Color32,
+}
+
 /// The marks of a track: each in its shape with an edge, or when there are many, the
-/// squares of their cells in one mesh.
+/// squares of their cells in one mesh. With the colours of the types, the marks of one
+/// type are drawn together, the worse types over the better ones, so that no bad mark
+/// lies under its neighbours.
 fn track_marks(
     painter: &egui::Painter,
     thinned: &Thinned,
     shown: &Shown<'_>,
-    edge: egui::Color32,
+    ink: MarkInk,
     shapes_max: usize,
 ) {
-    if thinned.marks.len() <= shapes_max {
-        for &pos in &thinned.marks {
-            edged_mark(painter, pos, TRACK_MARK_RADIUS, shown, shown.color, edge);
+    // All marks at once, or those of each type in turn.
+    let groups: Vec<Option<SolutionKind>> = match ink.colouring {
+        Colouring::Track => vec![None],
+        Colouring::Kind => SolutionKind::ALL.into_iter().map(Some).collect(),
+    };
+    for group in groups {
+        let color = group.map_or(shown.color, |kind| {
+            ink.colouring.mark(shown.color, kind, ink.dark)
+        });
+        let marks = thinned.marks.iter().zip(&thinned.kinds);
+        let marks = marks.filter(|&(_, &kind)| group.is_none_or(|one| one == kind));
+        if thinned.marks.len() <= shapes_max {
+            for (&pos, _) in marks {
+                edged_mark(painter, pos, TRACK_MARK_RADIUS, shown, color, ink.edge);
+            }
+            continue;
         }
-        return;
+        let mut mesh = egui::Mesh::default();
+        let side = egui::Vec2::splat(thinned.cell_pt);
+        for (&pos, _) in marks {
+            mesh.add_colored_rect(egui::Rect::from_center_size(pos, side), color);
+        }
+        if !mesh.is_empty() {
+            painter.add(egui::Shape::mesh(mesh));
+        }
     }
-    let mut mesh = egui::Mesh::default();
-    let side = egui::Vec2::splat(thinned.cell_pt);
-    for &pos in &thinned.marks {
-        mesh.add_colored_rect(egui::Rect::from_center_size(pos, side), shown.color);
-    }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// A mark of a track with its edge under it.
@@ -1338,15 +1377,19 @@ fn newest_point(
     painter: &egui::Painter,
     projection: &Projection,
     shown: &Shown<'_>,
-    edge: egui::Color32,
+    ink: MarkInk,
 ) -> Option<egui::Pos2> {
     // A track of a file has no mark of a newest point.
     shown.track.newest_at()?;
-    let ground = shown.track.points().next_back()?.ground();
-    let pos = seen_inside(projection, ground)?;
+    let point = shown.track.points().next_back()?;
+    let pos = seen_inside(projection, point.ground())?;
     let grey = shown.state.is_some_and(|state| !state.is_current());
-    let color = if grey { STALE_COLOR } else { shown.color };
-    edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, edge);
+    let color = if grey {
+        STALE_COLOR
+    } else {
+        ink.colouring.mark(shown.color, point.kind(), ink.dark)
+    };
+    edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, ink.edge);
     Some(pos)
 }
 
