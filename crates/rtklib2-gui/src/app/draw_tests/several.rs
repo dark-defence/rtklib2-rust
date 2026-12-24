@@ -399,7 +399,9 @@ fn every_count_of_receivers_draws_in_every_view_theme_and_size() {
                     }
                     // The status bar runs over the whole window.
                     let above = texts.iter().filter(|(_, rect)| rect.top() < size.y - 30.0);
-                    for (text, rect) in above.filter(|(_, rect)| rect.left() < 100.0) {
+                    // The field of the recording file cuts a long name itself.
+                    let left = above.filter(|(_, rect)| rect.left() < 100.0);
+                    for (text, rect) in left.filter(|(text, _)| !text.starts_with("ubx_")) {
                         assert!(rect.right() <= PANEL, "{title}: {text} {rect:?}");
                     }
                 }
