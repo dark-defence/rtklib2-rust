@@ -17,7 +17,7 @@ use rtk_harness::{
     RtkRun, check_post_lines, pair_options, read_post_run, read_rtk_run, solve_post_run,
 };
 use rtklib2_core::rtk::{DoubleDifference, DoubleDifferencePass, ResidualKind, Rtk};
-use rtklib2_formats::antex::{AntennaMatch, read_antenna_file};
+use rtklib2_formats::antex::{AntennaFile, AntennaMatch, read_antenna_file};
 use rtklib2_formats::options::read_options_file;
 
 const GPS: [&str; 3] = [
@@ -171,8 +171,11 @@ fn option_files_give_the_options_of_the_runs() {
         let path = testdata(&format!("reference/post_{name}.conf"));
         let (set, _) = read_options_file(path).expect("option file");
         let file = set.get("file-rcvantfile").expect("a key").to_string();
-        let file = testdata(file.strip_prefix("testdata/").expect("testdata"));
-        let file = read_antenna_file(file).expect("antenna file");
+        // The run with the type `*` has no antenna file.
+        let file = match file.strip_prefix("testdata/") {
+            Some(path) => read_antenna_file(testdata(path)).expect("antenna file"),
+            None => AntennaFile::default(),
+        };
         let (run, _) = read_post_run(name, inputs, None);
         let (options, setups, unsupported) =
             set.rtk_options_with_antennas(&run.stations[0], &run.stations[1], &file);
