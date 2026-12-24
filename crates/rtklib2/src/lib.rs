@@ -79,10 +79,10 @@
 //!   or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
 //!   frequencies. The solution is float; the integer ambiguity search (off by
 //!   default; continuous, instantaneous or fix-and-hold) can fix it, with BeiDou
-//!   satellites left float unless switched on. Options: the ionosphere (off, estimated, or the
-//!   ionosphere-free combination), the troposphere (model, estimated, with
-//!   gradients), the slip checks, a known baseline length and the time interpolation
-//!   of the base.
+//!   satellites left float unless switched on. Options: the ionosphere (off,
+//!   estimated, or the ionosphere-free combination), the troposphere (model,
+//!   estimated, with gradients), the slip checks, a known baseline length and the
+//!   time interpolation of the base.
 //! - Run the single point or the relative engine over all epochs of a rover and a base
 //!   that are in memory ([`post::process`]): a relative run forward or backward, a single
 //!   point run always forward.
@@ -136,13 +136,14 @@
 //! run with auto calibration differs by the known difference KD-RK20 of [`rtk`]), and on
 //! every target each search of thirteen runs has the satellite pairs, integers and
 //! verdict of the C trace. Results can differ in the last bits between targets and,
-//! on macOS and iOS, between a debug and a release build. With default
-//! `std` math on macOS ARM64, release tests require every solution line of all stored RTK float runs but two to equal the whole stored C `.pos`
-//! text. This check excludes the headers. Two runs use separate checks. In
-//! `multi_dop`, the changed choice of reference satellite can alter deviation digits. In `gps_iflc`,
-//! the changed ionosphere-free variance and bias units move positions and deviations.
-//! The position check for this run allows 0.15 m per axis from C. Its deviations are
-//! only printed as information. See [`rtk`] for the known differences and
+//! on macOS and iOS, between a debug and a release build. With default `std` math on
+//! macOS ARM64, release tests require every solution line of all stored RTK float
+//! runs but two to equal the whole stored C `.pos` text. This check excludes the
+//! headers. Two runs use separate checks. In `multi_dop`, the changed choice of
+//! reference satellite can alter deviation digits. In `gps_iflc`, the changed
+//! ionosphere-free variance and bias units move positions and deviations. The
+//! position check for this run allows 0.15 m per axis from C. Its deviations are only
+//! printed as information. See [`rtk`] for the known differences and
 //! `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
 //! These tests check how closely the port agrees with C. They do not measure position
 //! accuracy. Matching-line counts in debug and on other targets are printed as
