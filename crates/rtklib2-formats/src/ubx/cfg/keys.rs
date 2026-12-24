@@ -1,4 +1,4 @@
-//! The configuration keys that the GUI uses (6.9 of UBX-22008968 R01).
+//! The configuration keys that this module names (6.9 of UBX-22008968 R01).
 //!
 //! Every key has its name, Key ID, type, scale and unit as in the configuration item
 //! tables of 6.9: RATE (6.9.18), SIGNAL (6.9.23), NAVSPG (6.9.14), NAVHPG (6.9.13),
