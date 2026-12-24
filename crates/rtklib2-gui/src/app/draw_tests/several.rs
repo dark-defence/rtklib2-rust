@@ -3,10 +3,12 @@
 
 use std::sync::mpsc;
 
+use rtklib2_formats::ubx::cfg::{AckOutcome, ValGet, ValGetResult};
+
 use super::*;
 use crate::panels::connection::Action;
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
-use crate::session::SessionHandle;
+use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
 
 /// The ends of a connection with no thread, as the test holds them.
 type Ends = (mpsc::Receiver<Command>, mpsc::SyncSender<Event>);
@@ -212,4 +214,123 @@ fn n5_a_port_is_free_again_after_the_end_of_its_connection() {
     app.receivers.poll(app.options, Instant::now());
     assert_eq!(user(&app), None);
     drop(commands);
+}
+
+/// Sends the answer of the receiver to every read that waits in `commands`.
+fn answer_reads((commands, events): &Ends) -> usize {
+    let mut count = 0;
+    while let Ok(command) = commands.try_recv() {
+        let Command::Queue(tag, Request::Read(read)) = command else {
+            continue;
+        };
+        let answer = ValGet {
+            layer: read.layer,
+            position: 0,
+            items: Vec::new(),
+        };
+        let report = RequestReport {
+            tag,
+            class_id: None,
+            outcome: RequestOutcome::Read(ValGetResult {
+                answer: Some(answer),
+                outcome: AckOutcome::Acked,
+            }),
+            uncertain: false,
+        };
+        events.send(Event::Report(report)).expect("sent");
+        count += 1;
+    }
+    count
+}
+
+#[test]
+fn n8_an_answer_goes_to_the_receiver_that_asked() {
+    let mut app = with_receivers(2);
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    app.receivers.select(second);
+    let ends = connect(&mut app, MADE_UP_PORT);
+    app.view = View::Configuration;
+    map_frame(&mut app, Vec::new());
+    press(&mut app, "Read all layers");
+    app.receivers.select(first);
+    map_frame(&mut app, Vec::new());
+    assert!(answer_reads(&ends) > 0);
+    app.receivers.poll(app.options, Instant::now());
+    let read = |id| {
+        let entry = app.receivers.get(id).expect("an entry");
+        entry.model.config.has_ram_read()
+    };
+    assert!(read(second));
+    assert!(!read(first));
+    drop(ends);
+}
+
+#[test]
+fn n9_the_dialog_names_its_receiver_and_ok_goes_to_it() {
+    let mut app = with_receivers(2);
+    let second = ids(&app)[1];
+    let first_ends = connect(&mut app, "/dev/a");
+    app.receivers.select(second);
+    let second_ends = connect(&mut app, "/dev/b");
+    app.receivers.rename(second, "Rover");
+    app.view = View::Configuration;
+    app.entry_mut().model.config.ask_reset(ResetKind::Restart);
+    map_frame(&mut app, Vec::new());
+    let title = format!("{}: Rover", reset_name(ResetKind::Restart));
+    assert!(says(&mut app, &title));
+    while first_ends.0.try_recv().is_ok() {}
+    while second_ends.0.try_recv().is_ok() {}
+    press(&mut app, "OK");
+    assert!(second_ends.0.try_recv().is_ok());
+    assert!(first_ends.0.try_recv().is_err());
+    drop((first_ends, second_ends));
+}
+
+#[test]
+fn n10_remove_takes_the_receiver_of_its_menu() {
+    let mut app = with_receivers(3);
+    let [first, second, third] = [ids(&app)[0], ids(&app)[1], ids(&app)[2]];
+    app.receivers.select(second);
+    let ends = connect(&mut app, MADE_UP_PORT);
+    map_frame(&mut app, Vec::new());
+    // A connected receiver stays.
+    press_spoken(&mut app, "Menu of Receiver 2");
+    press(&mut app, "Remove");
+    assert_eq!(ids(&app), [first, second, third]);
+    map_frame(
+        &mut app,
+        vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    press_spoken(&mut app, "Menu of Receiver 3");
+    press(&mut app, "Remove");
+    assert_eq!(ids(&app), [first, second]);
+    assert_eq!(app.entry().id(), second);
+    drop(ends);
+}
+
+#[test]
+fn n10_the_neighbour_of_a_removed_receiver_is_selected_and_its_points_go() {
+    let mut app = window_with_two_tracks();
+    let first = ids(&app)[0];
+    app.receivers.add_selected();
+    app.receivers.select(first);
+    app.entry_mut().model.connected = false;
+    let track = &app.entry().model.tracks.tracks()[0];
+    let points = track.weak_points();
+    map_frame(&mut app, Vec::new());
+    press_spoken(&mut app, "Menu of Receiver 1");
+    press(&mut app, "Remove");
+    assert_eq!(names(&app), ["Receiver 2"]);
+    assert_eq!(app.entry().name(), "Receiver 2");
+    assert!(points.upgrade().is_none());
+    // The last one stays.
+    press_spoken(&mut app, "Menu of Receiver 2");
+    press(&mut app, "Remove");
+    assert_eq!(names(&app), ["Receiver 2"]);
 }
