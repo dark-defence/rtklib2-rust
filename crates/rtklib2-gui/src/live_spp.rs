@@ -41,6 +41,10 @@ use crate::history::{GeoPoint, SHORTEST_MEASUREMENT_PERIOD};
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::session::{MessageSet, Request};
 
+/// The longest time without a copy of the broadcast records in an update. The window
+/// drops updates while it does not run, so a record that it missed comes again.
+const RECORDS_PERIOD: Duration = Duration::from_secs(60);
+
 /// The most NAV-PVT fixes that wait for a solution (start value, `untested`).
 pub(crate) const FIX_BUFFER: usize = 16;
 
@@ -179,6 +183,9 @@ pub(crate) struct SppUpdate {
     pub(crate) stats: SessionStats,
     /// When the bytes of this update arrived.
     pub(crate) arrived: Instant,
+    /// A copy of the broadcast records of the session: in the first update, after a new
+    /// record and once in [`RECORDS_PERIOD`].
+    pub(crate) records: Option<Box<Navigation>>,
 }
 
 impl SppUpdate {
@@ -197,6 +204,10 @@ pub(crate) struct SppFeed {
     events: Vec<SessionEvent>,
     /// The counters of the last update that was taken.
     last_stats: SessionStats,
+    /// When the last copy of the records went into an update.
+    copied: Option<Instant>,
+    /// A record came, and its event went before a copy was made.
+    record_dropped: bool,
     #[cfg(test)]
     stopped_by_test: bool,
 }
@@ -209,6 +220,8 @@ impl SppFeed {
             session: UbxSppSession::new(spp_options(run.is_weighted())),
             events: Vec::new(),
             last_stats: SessionStats::default(),
+            copied: None,
+            record_dropped: false,
             #[cfg(test)]
             stopped_by_test: false,
         }
@@ -218,8 +231,16 @@ impl SppFeed {
     /// events that were not taken go.
     pub(crate) fn change(&mut self, run: SppRun) {
         self.run = run;
+        self.record_dropped |= self.has_record_event();
         self.events.clear();
         self.session.set_options(spp_options(run.is_weighted()));
+    }
+
+    /// True when an event that was not taken tells of a new record.
+    fn has_record_event(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::Ephemeris { .. }))
     }
 
     /// True when the calculation of the session has stopped.
@@ -257,12 +278,23 @@ impl SppFeed {
             return None;
         }
         self.last_stats = stats;
+        let records = (self.record_dropped
+            || self.has_record_event()
+            || self
+                .copied
+                .is_none_or(|at| arrived.saturating_duration_since(at) >= RECORDS_PERIOD))
+        .then(|| {
+            self.copied = Some(arrived);
+            self.record_dropped = false;
+            Box::new(self.session.navigation().clone())
+        });
         Some(SppUpdate {
             run: self.run,
             events: std::mem::take(&mut self.events),
             store: StoreSummary::of(self.session.navigation()),
             stats,
             arrived,
+            records,
         })
     }
 }
@@ -820,6 +852,7 @@ pub(crate) mod tests {
             store: StoreSummary::default(),
             stats: SessionStats::default(),
             arrived,
+            records: None,
         }
     }
 
@@ -887,6 +920,37 @@ pub(crate) mod tests {
         let mut model = SppModel::new();
         model.start(SppRun::test(1));
         model
+    }
+
+    // The feed gets made-up events; the content of the copy is that of the session.
+    #[test]
+    fn c1_the_records_come_at_first_after_a_new_one_and_once_in_a_minute() {
+        let mut feed = SppFeed::new(SppRun::test(1));
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let other = || SessionEvent::Klobuchar;
+        let record = || SessionEvent::Ephemeris {
+            satellite: Satellite::new(System::Gps, 1).unwrap(),
+        };
+        let mut copy_at = |event, seconds| {
+            feed.events.push(event);
+            let update = feed.take_update(at(seconds)).expect("C1 update");
+            update.records.is_some()
+        };
+        assert!(copy_at(other(), 0), "C1 first");
+        assert!(!copy_at(other(), 1), "C1 nothing new");
+        assert!(copy_at(record(), 2), "C1 new record");
+        assert!(!copy_at(other(), 61), "C1 after 59 s");
+        assert!(copy_at(other(), 62), "C1 after 60 s");
+        feed.events.push(record());
+        feed.change(SppRun::test(2));
+        assert!(feed.take_update(at(63)).is_none(), "C1 nothing to tell");
+        feed.events.push(other());
+        let update = feed.take_update(at(64)).expect("C1 update");
+        assert!(update.records.is_some(), "C1 record before the change");
+        feed.events.push(other());
+        let update = feed.take_update(at(65)).expect("C1 update");
+        assert!(update.records.is_none(), "C1 only once");
     }
 
     // One case for each state, and a stopped run without a port stays stopped.
