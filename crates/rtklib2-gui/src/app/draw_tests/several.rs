@@ -6,6 +6,8 @@ use std::sync::mpsc;
 use rtklib2_formats::ubx::cfg::{AckOutcome, ValGet, ValGetResult};
 
 use super::*;
+use crate::config_model::Group;
+use crate::layers::Source as ListSource;
 use crate::panels::connection::Action;
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
 use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
@@ -333,4 +335,157 @@ fn n10_the_neighbour_of_a_removed_receiver_is_selected_and_its_points_go() {
     press_spoken(&mut app, "Menu of Receiver 2");
     press(&mut app, "Remove");
     assert_eq!(names(&app), ["Receiver 2"]);
+}
+
+/// The names of the shown tracks of the map, in the order of their drawing.
+fn map_order(app: &mut App) -> Vec<String> {
+    map_frame(app, Vec::new());
+    let sources: Vec<ListSource<'_>> = app
+        .receivers
+        .iter()
+        .map(|one| ListSource {
+            id: one.id(),
+            names: one.names(),
+            tracks: &one.model.tracks,
+            calculating: one.spp_switch.is_on(),
+            selected: false,
+        })
+        .collect();
+    let shown = app.layers.shown_all(&sources, &app.files, true);
+    shown.iter().map(|one| one.name.to_owned()).collect()
+}
+
+#[test]
+fn n11_the_order_of_the_list_is_the_order_on_the_map() {
+    let mut app = window_with_two_tracks();
+    let second = app.receivers.add_selected();
+    app.entry_mut().spp_switch.set(true, false);
+    let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
+    for origin in [TrackOrigin::Raw(second), TrackOrigin::Processed(second)] {
+        let tracks = &mut app.entry_mut().model.tracks;
+        tracks.push(origin, point, Instant::now());
+    }
+    let block = |number| ["raw", "processed"].map(|part| format!("Receiver {number}, {part}"));
+    assert_eq!(map_order(&mut app), [block(1), block(2)].concat());
+    app.receivers.move_by(second, -1);
+    assert_eq!(map_order(&mut app), [block(2), block(1)].concat());
+}
+
+/// The widest left panel, points.
+const PANEL: f32 = 237.0;
+
+#[test]
+fn n12_every_count_of_receivers_draws_in_every_view_theme_and_size() {
+    for count in [1, 2, 4, RECEIVERS_MAX] {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let mut app = with_receivers(count);
+            app.ctx.set_theme(theme);
+            let ends = connect(&mut app, MADE_UP_PORT);
+            for size in [SCREEN, egui::vec2(800.0, 500.0)] {
+                for (view, title) in View::ALL {
+                    app.view = view;
+                    let texts = texts_of(&mut app, size);
+                    for wanted in ["Receivers", "Receiver 1", "waiting"] {
+                        let found = texts.iter().any(|(t, _)| t == wanted);
+                        assert!(found, "{count} {title}: {wanted}");
+                    }
+                    // The status bar runs over the whole window.
+                    let above = texts.iter().filter(|(_, rect)| rect.top() < size.y - 30.0);
+                    for (text, rect) in above.filter(|(_, rect)| rect.left() < 100.0) {
+                        assert!(rect.right() <= PANEL, "{title}: {text} {rect:?}");
+                    }
+                }
+            }
+            app.view = View::Start;
+            let tall = texts_of(&mut app, egui::vec2(1280.0, 2000.0));
+            for name in names(&app) {
+                assert!(tall.iter().any(|(t, _)| *t == name), "{count} {name}");
+            }
+            let off = tall.iter().filter(|(t, _)| t == "not connected").count();
+            assert_eq!(off, count - 1, "{count}");
+            drop(ends);
+        }
+    }
+}
+
+#[test]
+fn n12_views_of_two_receivers_keep_their_own_scroll() {
+    let mut app = with_receivers(2);
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    app.view = View::Configuration;
+    let size = egui::vec2(800.0, 500.0);
+    let group = Group::ALL[0].title();
+    let top = |app: &mut App| {
+        let texts = texts_of(app, size);
+        let found = texts.iter().find(|(t, _)| t == group);
+        found.map(|(_, rect)| rect.top())
+    };
+    let before = top(&mut app);
+    let pointer = egui::Event::PointerMoved(egui::pos2(500.0, 300.0));
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -200.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    };
+    clipped_of(&mut app, size, vec![pointer, wheel]);
+    for _ in 0..60 {
+        clipped_of(&mut app, size, Vec::new());
+    }
+    clipped_of(&mut app, size, vec![egui::Event::PointerGone]);
+    let scrolled = top(&mut app);
+    assert_ne!(scrolled, before);
+    app.receivers.select(second);
+    assert_eq!(top(&mut app), before, "the second view starts at its top");
+    app.receivers.select(first);
+    assert_eq!(top(&mut app), scrolled, "the first view keeps its place");
+}
+
+#[test]
+fn n13_one_receiver_is_not_named_at_the_views_and_the_status() {
+    let mut app = with_receivers(1);
+    let ends = connect(&mut app, MADE_UP_PORT);
+    for view in [View::Receiver, View::Signals, View::Configuration] {
+        app.view = view;
+        assert!(!says(&mut app, "Receiver"), "{view:?}");
+    }
+    assert!(says(&mut app, "Connected"));
+    app.entry_mut().model.config.ask_reset(ResetKind::Restart);
+    map_frame(&mut app, Vec::new());
+    assert!(says(&mut app, reset_name(ResetKind::Restart)));
+    drop(ends);
+}
+
+#[test]
+fn n13_two_receivers_are_named_at_the_views_and_the_status() {
+    let mut app = with_receivers(2);
+    let ends = connect(&mut app, MADE_UP_PORT);
+    app.view = View::Signals;
+    assert!(says(&mut app, "Receiver"));
+    assert!(says(&mut app, "Receiver 1: Connected"));
+    app.view = View::Map;
+    assert!(!says(&mut app, "Receiver"));
+    drop(ends);
+}
+
+#[test]
+fn n14_the_port_and_the_file_of_a_receiver_show_only_in_its_fields() {
+    let mut app = with_receivers(2);
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    app.receivers.select(second);
+    let ends = connect(&mut app, "/dev/secret-port");
+    let file = Event::RecordingStarted(PathBuf::from("secret-file.ubx"));
+    app.entry_mut().model.apply(file);
+    app.receivers.select(first);
+    let other = &app.receivers.get(second).expect("an entry").model;
+    let debug = format!("{:?}{}", other.tracks.tracks(), app.entry().model.status);
+    assert!(!debug.contains("secret"), "{debug}");
+    for (view, title) in View::ALL {
+        app.view = view;
+        for (text, _) in texts_of(&mut app, SCREEN) {
+            assert!(!text.contains("secret"), "{title}: {text}");
+        }
+    }
+    drop(ends);
 }
