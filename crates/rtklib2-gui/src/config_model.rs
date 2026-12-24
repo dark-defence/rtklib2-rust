@@ -185,6 +185,9 @@ impl ItemStatus {
                 "The receiver refused this.".to_owned()
             }
             ItemState::Rejected => "The receiver refused this. Nothing was written.".to_owned(),
+            ItemState::Differs { layer, read } if read.is_none() && *layer != Layer::Ram => {
+                "The receiver stored nothing for after power off.".to_owned()
+            }
             ItemState::Differs { layer, read } => {
                 let read = read.map_or_else(
                     || NOT_SET_TEXT.to_owned(),

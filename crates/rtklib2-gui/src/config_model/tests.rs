@@ -2152,6 +2152,27 @@ fn with_backup_battery_writes_ram_and_bbr() {
     assert_eq!(model.note(), "Writing 1 setting (with backup battery)");
 }
 
+// The words of a read-back that has no value.
+#[test]
+fn a_value_that_is_in_no_stored_layer_says_so() {
+    let status = |layer| ItemStatus {
+        state: ItemState::Differs { layer, read: None },
+        uncertain: false,
+        readback_failed: false,
+        answer_note: None,
+    };
+    assert_eq!(
+        status(Layer::Ram).text(&keys::RATE_MEAS),
+        "The receiver kept nothing stored."
+    );
+    for layer in [Layer::Bbr, Layer::Flash] {
+        assert_eq!(
+            status(layer).text(&keys::RATE_MEAS),
+            "The receiver stored nothing for after power off."
+        );
+    }
+}
+
 // The words of a read-back that differs, for RAM and for a stored layer.
 #[test]
 fn a_value_that_was_kept_says_where() {
