@@ -957,6 +957,28 @@ fn a_refused_write_of_a_base_leaves_the_switch_back_clean() {
     assert_eq!(model.changes(), []);
 }
 
+#[test]
+fn a_rover_memory_of_a_base_with_a_new_point_is_said_in_the_dialog() {
+    const SAID: &str = "After a restart the receiver is a rover: its type is kept until power \
+        off only. To keep the type too, use \"Keep for good...\" in the details of Receiver \
+        type.";
+    let receiver = ram(2, 2, true);
+    let says = |receiver: &Ram, held: fn(Layer) -> Option<Ram>, edit: fn(&mut ConfigModel)| {
+        let (model, _) = asked_for_good(receiver, held, edit);
+        let lines = model.dialog().expect("a dialog").lines;
+        lines.iter().any(|line| line.contains(SAID))
+    };
+    let height: fn(&mut ConfigModel) = |model| model.set_field(keys::TMODE_HEIGHT.id, "21");
+    assert!(says(&receiver, rover_flash, height));
+    // A kept memory is a base: the type stays.
+    assert!(!says(&receiver, |_| Some(ram(2, 2, false)), height));
+    // No change of the point.
+    assert!(!says(&receiver, rover_flash, faster));
+    // The type is in the write.
+    let base: fn(&mut ConfigModel) = |model| model.set_mode(KNOWN);
+    assert!(!says(&ram(0, 0, true), rover_flash, base));
+}
+
 fn holds(requests: &[Request], item: &[u8]) -> bool {
     requests.iter().any(|request| {
         let bytes = request_frame(request).unwrap().to_bytes();
