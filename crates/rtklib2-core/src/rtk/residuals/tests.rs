@@ -2386,7 +2386,7 @@ fn which_pairs_take_channel_biases() {
 
 /// Auto calibration: a phase and a code row of two GLONASS satellites are reduced by `df`
 /// times the bias of their frequency and get the coefficient `df`, the frequency difference
-/// divided by the channel step. The carriers are 4 channels of the first frequency apart
+/// divided by the channel step of its frequency, for code too. The carriers are 4 channels of the first frequency apart
 /// (step 0.5625 MHz), and 4 of the second (0.4375 MHz).
 #[test]
 fn an_auto_calibration_bias_reduces_phase_and_code_rows() {
@@ -2427,9 +2427,9 @@ fn an_auto_calibration_bias_reduces_phase_and_code_rows() {
         residuals(GlonassAmbiguity::On),
         residuals(GlonassAmbiguity::AutoCalibration),
     );
-    // phase L1, phase L2, code L1, code L2
-    let l2_step_of_l1_code = 2_250_000.0 / 437_500.0;
-    let expected = [(0, 4.0), (1, 4.0), (0, l2_step_of_l1_code), (1, 4.0)];
+    // phase L1, phase L2, code L1, code L2: the difference of the channel numbers is 4 in
+    // each (known difference KD-RK20 of `rtklib2_core::rtk`)
+    let expected = [(0, 4.0), (1, 4.0), (0, 4.0), (1, 4.0)];
     assert_eq!(auto.trace.len(), expected.len());
     for (k, (f, df)) in expected.into_iter().enumerate() {
         let bias = [0.25, 0.5][f];

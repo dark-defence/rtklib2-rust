@@ -30,7 +30,7 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (21);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (22);
 Solution and text formats (18); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
@@ -272,6 +272,21 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - rtklib2 does: Moves the part on the first two frequencies only.
 - Effect: Runs with three or more frequencies, the GLONASS mode fix-and-hold and a third
   GLONASS frequency at both receivers. Not seen in data.
+
+### KD-RK20
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `ddres`, lines 1337-1343 (line 1340 picks the step by
+  the row and not by the frequency).
+- C does: With the GLONASS mode auto calibration the frequency difference of a pair is
+  divided by the channel step to give the difference of the channel numbers. For the code
+  rows of the first frequency C takes the step of the second frequency (0.4375 MHz for
+  0.5625 MHz), so these rows see 9/7 of the right bias.
+- rtklib2 does: Takes the step of the frequency of the row, for phase and code alike.
+- Effect: Runs with the GLONASS mode auto calibration. In the stored run with it the
+  positions move by at most 0.002 m, all before the first fix. With a large start variance
+  of the bias the effect is larger: in a trial run of RTKLIB-EX up to 0.009 m.
 
 ### D20
 

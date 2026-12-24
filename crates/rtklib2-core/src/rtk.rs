@@ -319,6 +319,12 @@
 //! carrier for all satellites, and no residual uses its channel bias. RTKLIB-EX moves a part
 //! of the fraction there too and never adds it back, so the phase bias drifts by that part
 //! at each hold. Not seen in data.
+//!
+//! KD-RK20: with [`GlonassAmbiguity::AutoCalibration`] the frequency difference of a pair is
+//! divided by the channel step of its own frequency, for phase and code alike: 0.5625 MHz on
+//! the first and 0.4375 MHz on the second. RTKLIB-EX divides the code rows of the first
+//! frequency by the step of the second, so their bias is 9/7 of the right one. In the stored
+//! run with auto calibration the positions move by at most 0.002 m, all before the first fix.
 
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;

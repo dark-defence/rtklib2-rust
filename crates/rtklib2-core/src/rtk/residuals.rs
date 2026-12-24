@@ -519,15 +519,12 @@ pub(crate) struct DoubleDifferences {
     pub(crate) baseline: Option<BaselineResidual>,
 }
 
-/// The step of the GLONASS frequency (Hz for each channel number) that divides the frequency
-/// difference of a pair in a row of the frequency `frq` (0 or 1): the difference of the
-/// channel numbers.
-fn glonass_channel_step(frq: usize, code: bool) -> f64 {
-    if frq == 0 && !code {
-        DFRQ1_GLO
-    } else {
-        DFRQ2_GLO
-    }
+/// The step of the GLONASS frequency (Hz for each channel number) of the frequency `frq` (0
+/// or 1), phase and code alike: it divides the frequency difference of a pair into the
+/// difference of the channel numbers (known difference KD-RK20 of the module documentation of
+/// `rtklib2_core::rtk`; GLONASS ICD L1, L2).
+fn glonass_channel_step(frq: usize) -> f64 {
+    if frq == 0 { DFRQ1_GLO } else { DFRQ2_GLO }
 }
 
 /// Whether the pair of a reference and another satellite of these systems takes its channel
@@ -898,7 +895,7 @@ fn pair_row(
         && frq < GLONASS_BIAS_FREQUENCIES
     {
         let key = StateKey::GlonassBias(frq);
-        let df = (freq_i - freq_j) / glonass_channel_step(frq, code);
+        let df = (freq_i - freq_j) / glonass_channel_step(frq);
         v -= df * input.states.value(key);
         h.push((key, df));
     }
