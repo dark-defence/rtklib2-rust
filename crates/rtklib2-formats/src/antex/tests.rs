@@ -68,6 +68,49 @@ fn only_the_gps_sections_of_a_receiver_are_read() {
 }
 
 #[test]
+fn a_serial_number_does_not_make_a_receiver_a_satellite() {
+    let body = [
+        section("G01", "      1.00      2.00      3.00", &row(1.0)),
+        section("R01", "     11.00     12.00     13.00", &row(2.0)),
+    ]
+    .concat();
+    for serial in ["012", "123", "5546", "A12"] {
+        let file = read(&antenna("A               NONE", serial, &body));
+        let [antenna] = &file.antennas[..] else {
+            panic!("{serial}: one receiver");
+        };
+        assert_eq!(antenna.serial, serial);
+        let [center] = &antenna.phase_centers[..] else {
+            panic!("{serial}: only the GPS section");
+        };
+        assert_eq!(offset_mm(center), [2.0, 1.0, 3.0], "{serial}");
+    }
+}
+
+#[test]
+fn another_zenith_grid_leaves_the_entry_out() {
+    let body = section("G01", "      1.00      2.00      3.00", &row(1.0));
+    let grid = |numbers: &str| {
+        let line = labelled(numbers, "ZEN1 / ZEN2 / DZEN");
+        antenna("A", "", &[line, body.clone()].concat())
+    };
+    for numbers in ["     0.0  90.0   2.5", "     5.0  90.0   5.0"] {
+        let file = read(&grid(numbers));
+        assert!(file.antennas.is_empty(), "{numbers}");
+        let want = AntennaNote {
+            line: 3,
+            kind: AntennaNoteKind::OtherGrid,
+        };
+        assert_eq!(file.notes, [want], "{numbers}");
+    }
+    let file = read(&grid("     0.0  80.0   5.0"));
+    assert_eq!(file.antennas.len(), 1);
+    assert!(file.notes.is_empty());
+    let file = read(&grid("     0.0  90.0"));
+    assert_eq!(file.notes[0].kind, AntennaNoteKind::NotANumber);
+}
+
+#[test]
 fn a_satellite_antenna_is_skipped_without_a_note() {
     let body = section("G01", "      NORTH     2.00      3.00", &row(1.0));
     let text = [

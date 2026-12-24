@@ -19,6 +19,14 @@
 //! The only error of a reader is [`Error::Io`]. An entry that cannot be read does not
 //! stop the file: it is left out, and [`AntennaFile::notes`] names the line.
 //!
+//! - KD-AN2: an ANTEX entry is a satellite antenna only when its serial field is a
+//!   system letter and two digits. A serial number never makes a receiver a satellite.
+//!   RTKLIB-EX reads a receiver entry with a serial number of 3 digits that is a
+//!   satellite number (for example `012`) as a satellite: north and east change places,
+//!   and the sections of all systems count.
+//! - KD-AN3: a receiver entry whose zenith grid does not start at 0 with a step of 5
+//!   degrees is left out and named in the notes. RTKLIB-EX does not read the grid and
+//!   takes the values as if it had these numbers.
 //! - KD-AN4: an entry with a value that is not a finite number or with missing numbers,
 //!   and a cut entry, are left out and named in the notes. RTKLIB-EX reads 0 for a text
 //!   that is no number and drops a cut entry with no word.
@@ -55,7 +63,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use rtklib2_core::antenna::{PhaseCenter, VARIATION_VALUES};
+use rtklib2_core::antenna::{PhaseCenter, VARIATION_STEP_DEG, VARIATION_VALUES};
 use rtklib2_core::coord::EnuVector;
 use rtklib2_core::sat::Satellite;
 
@@ -85,8 +93,12 @@ const SYSTEM_COLUMN: usize = 3;
 /// The frequency numbers of the slots 0, 1 and 2.
 const SLOT_FREQUENCIES: [u32; 3] = [1, 2, 5];
 
-/// Length of a serial field that RTKLIB-EX tries to read as a satellite.
+/// Length of the serial field of a satellite antenna: a system letter and two digits
+/// (ANTEX 1.4).
 const SATELLITE_ID_LENGTH: usize = 3;
+
+/// Start of the zenith grid that is read (degrees).
+const GRID_START_DEG: f64 = 0.0;
 
 /// One calibrated receiver antenna of a file.
 #[non_exhaustive]
@@ -130,6 +142,8 @@ pub enum AntennaNoteKind {
     NotANumber,
     /// The entry has no end.
     Unfinished,
+    /// The zenith grid does not start at 0 with a step of 5 degrees.
+    OtherGrid,
 }
 
 impl fmt::Display for AntennaNote {
@@ -137,6 +151,7 @@ impl fmt::Display for AntennaNote {
         let reason = match self.kind {
             AntennaNoteKind::NotANumber => "a value is missing or not a number",
             AntennaNoteKind::Unfinished => "the entry has no end",
+            AntennaNoteKind::OtherGrid => "the zenith grid is not 0 to 90 step 5 degrees",
         };
         write!(f, "antenna entry left out at line {}: {reason}", self.line)
     }
@@ -196,9 +211,6 @@ struct Block {
     serial: String,
     /// A satellite antenna, which is not kept.
     satellite: bool,
-    /// A serial number that reads as a satellite number: north and east are swapped
-    /// and all systems count.
-    numbered: bool,
     /// The slot of the frequency section that is open.
     slot: Option<usize>,
     phase_centers: Vec<PhaseCenter>,
@@ -211,14 +223,14 @@ impl Block {
         let label = header_label(line);
         if label_has(label, "TYPE / SERIAL NO") {
             self.name = text(field(line, 0, TEXT_WIDTH));
-            self.serial = text(field(line, TEXT_WIDTH, TEXT_WIDTH));
-            let id = self.serial.len() == SATELLITE_ID_LENGTH
-                && self.serial.parse::<Satellite>().is_ok();
-            let digit = self.serial.starts_with(|c: char| c.is_ascii_digit());
-            self.satellite = id && !digit;
-            self.numbered = id && digit;
+            self.serial = text(field(line, TEXT_WIDTH, TEXT_WIDTH))
+                .trim_start()
+                .to_owned();
+            self.satellite = is_satellite_id(&self.serial);
+        } else if label_has(label, "ZEN1 / ZEN2 / DZEN") {
+            self.read_grid(field(line, 0, LABEL_COLUMN), number);
         } else if label_has(label, "START OF FREQUENCY") {
-            self.slot = frequency_slot(line, self.numbered);
+            self.slot = frequency_slot(line);
         } else if label_has(label, "END OF FREQUENCY") {
             self.slot = None;
         } else if let Some(slot) = self.slot {
@@ -230,17 +242,28 @@ impl Block {
         }
     }
 
+    /// Checks the start and the step of the zenith grid (degrees).
+    fn read_grid(&mut self, data: &[u8], number: usize) {
+        let mut degrees = data
+            .split(u8::is_ascii_whitespace)
+            .filter(|token| !token.is_empty())
+            .map(|token| parse_number(token).ok().flatten());
+        match (degrees.next(), degrees.next(), degrees.next()) {
+            (Some(Some(start)), Some(Some(_)), Some(Some(step))) => {
+                if start != GRID_START_DEG || step != VARIATION_STEP_DEG {
+                    self.fail(number, AntennaNoteKind::OtherGrid);
+                }
+            }
+            _ => self.fail(number, AntennaNoteKind::NotANumber),
+        }
+    }
+
     fn read_offset(&mut self, slot: usize, data: &[u8], number: usize) {
         match numbers::<3>(data) {
             Some([north, east, up]) => {
-                let (first, second) = if self.numbered {
-                    (north, east)
-                } else {
-                    (east, north)
-                };
-                self.center(slot).offset = EnuVector::from_raw([first, second, up]);
+                self.center(slot).offset = EnuVector::from_raw([east, north, up]);
             }
-            None => self.fail(number),
+            None => self.fail(number, AntennaNoteKind::NotANumber),
         }
     }
 
@@ -249,14 +272,14 @@ impl Block {
         let mut count = 0_usize;
         for (value, token) in variation.iter_mut().zip(millimetres(data)) {
             let Some(token) = token else {
-                return self.fail(number);
+                return self.fail(number, AntennaNoteKind::NotANumber);
             };
             *value = token;
             count += 1;
         }
         // A short row repeats its last value up to the horizon.
         let Some(last) = count.checked_sub(1).and_then(|i| variation.get(i).copied()) else {
-            return self.fail(number);
+            return self.fail(number, AntennaNoteKind::NotANumber);
         };
         for value in variation.iter_mut().skip(count) {
             *value = last;
@@ -277,11 +300,8 @@ impl Block {
         &mut self.phase_centers[at]
     }
 
-    fn fail(&mut self, line: usize) {
-        self.problem.get_or_insert(AntennaNote {
-            line,
-            kind: AntennaNoteKind::NotANumber,
-        });
+    fn fail(&mut self, line: usize, kind: AntennaNoteKind) {
+        self.problem.get_or_insert(AntennaNote { line, kind });
     }
 
     /// Keeps a complete entry, or its note.
@@ -321,10 +341,17 @@ fn empty_center(slot: usize) -> PhaseCenter {
     }
 }
 
-/// The slot of a `START OF FREQUENCY` line. `any_system` also takes the sections of
-/// systems other than GPS.
-fn frequency_slot(line: &[u8], any_system: bool) -> Option<usize> {
-    if !any_system && line.get(SYSTEM_COLUMN) != Some(&b'G') {
+/// True for a serial field that names a satellite: a system letter and two digits.
+fn is_satellite_id(serial: &str) -> bool {
+    serial.len() == SATELLITE_ID_LENGTH
+        && serial.starts_with(|c: char| c.is_ascii_alphabetic())
+        && serial.chars().skip(1).all(|c| c.is_ascii_digit())
+        && serial.parse::<Satellite>().is_ok()
+}
+
+/// The slot of a `START OF FREQUENCY` line, for the sections of GPS.
+fn frequency_slot(line: &[u8]) -> Option<usize> {
+    if line.get(SYSTEM_COLUMN) != Some(&b'G') {
         return None;
     }
     let text = field(line, SYSTEM_COLUMN + 1, LABEL_COLUMN - SYSTEM_COLUMN - 1);
