@@ -95,15 +95,17 @@ The block **Receivers** at the top of the left panel lists the receivers. The pr
 starts with one, **Receiver 1**, and at least one stays. **Add** makes the next one, up to
 eight. It is selected, not connected, and takes the boxes **rtklib2 SPP** and **Weight by
 signal strength** of the one that was selected before. Click a receiver to select it;
-double-click it to see it on the map. With two receivers or more, the selected one has a
-filled background.
+double-click it to see its track on the map. With two receivers or more, the selected one
+has a filled background.
 
 The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
-longitude of its newest position, moves it up or down, and removes it. **Rename** turns the
-name into a field: Enter or a click elsewhere takes the new name, Escape keeps the old
-one. A name has at most 24 characters. A name that another receiver has gets a number, such
-as **Rover (2)**. A connected receiver cannot be removed: disconnect it first. The last
-one stays. Removing a receiver drops its tracks and its data; its recorded files stay.
+longitude of its newest position, moves it up or down, and removes it. **Go to** and the
+double click take **Raw** when its box is on, else **Processed**; with both boxes off they
+do nothing. **Rename** turns the name into a field: Enter or a click elsewhere takes the
+new name, Escape keeps the old one. A name has at most 24 characters. A name that another
+receiver has gets a number, such as **Rover (2)**. A connected receiver cannot be removed:
+disconnect it first. The last one stays. Removing a receiver drops its tracks and its
+data; its recorded files stay.
 
 Each receiver keeps its own port, baud rate, record file and data. **Connect** and
 **Record** work on the selected one. One port serves one receiver: the program refuses a
@@ -397,10 +399,11 @@ when it is not **live**: **Receiver 1, no fix**. When the newest points of **Raw
 **Processed** are far apart on the screen, each has its own name, **Receiver 1, raw** and
 **Receiver 1, processed**. From far, where the tracks of a thing are too small to see, a
 ring with the name stands at its place. Things that are near each other share one ring,
-which lists up to four names, or three and **+ n more** for the rest. Names do not cover
-each other, the scale bar or the line of the sources. A name that has no room beside its
-point moves up or down, with a thin line to the point. When there is no room at all, the
-name is left out; the left panel still lists it.
+which lists up to four names, or three and **+ n more** for the rest. The selected
+receiver comes first. Names do not cover each other, the scale bar or the line of the
+sources. A name that has no room beside its point moves up or down, with a thin line to
+the point. When there is no room at all, the name is left out; the left panel still lists
+it.
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track, it goes there. **Show all** goes there again. Points that fall together on the
