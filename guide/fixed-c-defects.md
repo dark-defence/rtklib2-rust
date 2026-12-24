@@ -3,7 +3,7 @@
 This guide describes the source on this branch. The guide of each release stays on
 the branch `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md),
 [GUI](gui.md), [limits and differences from RTKLIB-EX](differences.md).
 
 This page lists the defects of the C reference that rtklib2 fixes. The reference is
@@ -33,7 +33,7 @@ happens in real data. A row says when a stored run of the tests reaches the case
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
 Post-processing (1); Solution and text formats (18); Option files (6); RINEX (11);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
-Programs (6).
+Programs (8).
 
 ## Time and coordinates
 
@@ -1847,3 +1847,30 @@ Programs (6).
 - rtklib2 does: An extension of one or two bytes gives no format.
 - Effect: The guessed format never depends on bytes that no name set. This page does
   not claim that real use gives such names. Not measured.
+
+### KD-RX1
+
+- Kind: a value computed from the wrong input.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, lines 127-181.
+- C does: Reads option values with `sscanf`, `atof` and `atoi` and checks nothing. In runs
+  of the C program with made-up command lines: `-ts 2005-04-02 0:10:00` read the year
+  only and solved the whole file; `-sys GR` took GPS only; `-sys S` took the default
+  systems; `-p kinematic` was read as 0, a single point run; `-ti 5m` was read as 5 s;
+  a `-te` date with no day takes day 31, so for a shorter month the end falls in the next
+  one (read from the source).
+- rtklib2 does: Such a value is an option error before any file is opened. `-p` also takes
+  the word of a mode. A `-te` date with no day is the last day of its month.
+- Effect: A run never uses a value other than the one typed.
+
+### KD-RX6
+
+- Kind: data loss or damage of a file.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: constant `MAXFILE`, line 24, and function
+  `main`, line 193.
+- C does: Keeps the first 16 input files and drops the rest with no message. In a run of
+  the C program with 17 names and the navigation file last, the run ended with no
+  navigation data.
+- rtklib2 does: Uses all input files.
+- Effect: No input file is dropped silently.
