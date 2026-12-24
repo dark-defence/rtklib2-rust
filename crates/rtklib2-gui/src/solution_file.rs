@@ -15,6 +15,7 @@ use rtklib2_formats::Error;
 use rtklib2_formats::pos::{PosPosition, PosReader, PosRecord};
 
 use crate::compare;
+use crate::estimate::Estimate;
 use crate::job::Progress;
 use crate::track::{Points, SolutionKind, TrackPoint};
 
@@ -295,7 +296,14 @@ struct Collected {
 
 impl Collected {
     /// Adds a point; `false` when its form is not that of the first one.
-    fn push(&mut self, place: Place, time: Time, kind: SolutionKind, values: Values) -> bool {
+    fn push(
+        &mut self,
+        place: Place,
+        time: Time,
+        kind: SolutionKind,
+        estimate: Estimate,
+        values: Values,
+    ) -> bool {
         let places = self.places.get_or_insert_with(|| match place {
             Place::Earth(_, heights) => Places::Earth {
                 points: Arc::default(),
@@ -305,7 +313,8 @@ impl Collected {
         });
         match (places, place) {
             (Places::Earth { points, heights }, Place::Earth(ecef, of)) if *heights == of => {
-                Arc::make_mut(points).push(TrackPoint::new(Some(time), ecef, kind));
+                let point = TrackPoint::new(Some(time), ecef, kind).with_estimate(estimate);
+                Arc::make_mut(points).push(point);
             }
             (Places::FromBase(points), Place::FromBase(vector)) => {
                 Arc::make_mut(points).push(LocalPoint { time, vector, kind });
@@ -499,7 +508,13 @@ pub(crate) fn read(
                         .status()
                         .map_or(SolutionKind::Other, SolutionKind::of);
                     let values = Values::of(&record);
-                    if !collected.push(place, record.time, kind, values) {
+                    let estimate = match place {
+                        Place::Earth(ecef, _) => {
+                            Estimate::of_line(&record.position, ecef, record.deviations)
+                        }
+                        Place::FromBase(_) => Estimate::None,
+                    };
+                    if !collected.push(place, record.time, kind, estimate, values) {
                         bad.add(lines.get(), REASON_OTHER_FORM);
                     }
                     if collected.values.len() + limits.open > limits.points {

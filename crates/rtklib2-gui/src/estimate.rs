@@ -2,6 +2,11 @@
 //! give an ellipse, or the radius that a receiver reports. It is no test against a known
 //! place. It has no drawing code.
 
+use rtklib2_core::coord::{
+    EcefPosition, covariance_roots, covariance_to_ecef, covariance_to_enu, ecef_to_geodetic,
+};
+use rtklib2_formats::pos::{PosDeviations, PosPosition};
+
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +51,38 @@ impl Estimate {
             },
             None => Estimate::None,
         }
+    }
+
+    /// The estimate of a line of a solution file, whose position is `ecef` (m), in the
+    /// east and north of that place. A line without deviation columns has none. Columns
+    /// in degrees are east and north already. Earth-fixed columns are turned at the place,
+    /// and those of a vector from a base station are east and north of the station and
+    /// are turned from there.
+    pub(crate) fn of_line(
+        position: &PosPosition,
+        ecef: [f64; 3],
+        deviations: Option<PosDeviations>,
+    ) -> Estimate {
+        let Some(deviations) = deviations else {
+            return Estimate::None;
+        };
+        let here = || ecef_to_geodetic(&EcefPosition::from_raw(ecef));
+        let turned = match position {
+            PosPosition::Geodetic(_) | PosPosition::AboveGeoid { .. } => {
+                let [east, north, _] = deviations.axes;
+                let [cross, ..] = deviations.cross.unwrap_or_default();
+                return Estimate::ellipse(east, north, cross);
+            }
+            PosPosition::Ecef(_) => deviations.covariance(),
+            PosPosition::Baseline {
+                base: Some(base), ..
+            } => covariance_to_ecef(&ecef_to_geodetic(base), &deviations.covariance()),
+            // With no base station there is no place to turn at.
+            PosPosition::Baseline { base: None, .. } => return Estimate::None,
+        };
+        let ([east, north, _], [cross, ..]) =
+            covariance_roots(&covariance_to_enu(&here(), &turned));
+        Estimate::ellipse(east, north, cross)
     }
 
     /// The reported radius `radius_m`; [`Estimate::None`] when it is no length above 0.
