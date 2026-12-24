@@ -112,3 +112,65 @@ impl Message for NavSvin {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Source of every byte below: the field table of 3.15.21.1 of UBX-22008968 R01,
+    // built by hand. The expected values are the table values scaled by hand.
+
+    /// Version 0, iTOW 372000 ms, dur 130 s, meanX 637838916 cm with HP 25, meanY
+    /// -12345 cm with HP -99, meanZ 0 with HP -1, meanAcc 62000, obs 131,
+    /// valid 0, active 1. Every reserved byte is 0xee.
+    const PAYLOAD: [u8; 40] = [
+        0x00, 0xee, 0xee, 0xee, // version, reserved
+        0x20, 0xad, 0x05, 0x00, // iTOW 372000
+        0x82, 0x00, 0x00, 0x00, // dur 130
+        0x44, 0xa6, 0x04, 0x26, // meanX 637838916
+        0xc7, 0xcf, 0xff, 0xff, // meanY -12345
+        0x00, 0x00, 0x00, 0x00, // meanZ 0
+        0x19, 0x9d, 0xff, 0xee, // HP 25, -99, -1, reserved
+        0x30, 0xf2, 0x00, 0x00, // meanAcc 62000
+        0x83, 0x00, 0x00, 0x00, // obs 131
+        0x00, 0x01, 0xee, 0xee, // valid, active, reserved
+    ];
+
+    fn decode(payload: &[u8]) -> Result<NavSvin, Error> {
+        NavSvin::from_payload(payload)
+    }
+
+    #[test]
+    fn every_field_of_the_table_is_read() {
+        let svin = decode(&PAYLOAD).unwrap();
+        assert_eq!(svin.itow_ms, 372_000);
+        assert_eq!(svin.time_of_week_s, 372.0);
+        assert_eq!(svin.duration_s, 130);
+        assert_eq!(svin.mean_ecef_m, [6_378_389.162_5, -123.459_9, -0.000_1]);
+        assert_eq!(svin.mean_accuracy_m, 6.2);
+        assert_eq!(svin.observations, 131);
+        assert!(!svin.valid);
+        assert!(svin.active);
+    }
+
+    /// `valid` and `active` are separate bytes; only the value 1 is true.
+    #[test]
+    fn the_flags_are_true_only_for_one() {
+        for (valid, active) in [(1, 0), (2, 1), (0, 0), (1, 1)] {
+            let mut payload = PAYLOAD;
+            payload[36] = valid;
+            payload[37] = active;
+            let svin = decode(&payload).unwrap();
+            assert_eq!((svin.valid, svin.active), (valid == 1, active == 1));
+        }
+    }
+
+    #[test]
+    fn another_length_or_version_is_an_error() {
+        assert!(decode(&PAYLOAD[..39]).is_err());
+        assert!(decode(&[PAYLOAD.as_slice(), &[0]].concat()).is_err());
+        let mut other = PAYLOAD;
+        other[0] = 1;
+        assert!(decode(&other).is_err());
+    }
+}
