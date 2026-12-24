@@ -7,6 +7,8 @@ mod compare;
 mod config_model;
 mod history;
 mod job;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a KML file"))]
+mod kmz;
 mod layers;
 mod live_spp;
 mod map;
