@@ -83,13 +83,21 @@ pub(crate) struct Plot {
     pub(crate) file: OpenFile,
 }
 
+/// The ends of the names that the plots give to the tracks of a recording: a name that
+/// is cut keeps them whole.
+pub(crate) const TRACK_TAILS: [&str; 2] = [RAW_TAIL, PROCESSED_TAIL];
+const RAW_TAIL: &str = ", raw";
+const PROCESSED_TAIL: &str = ", processed";
+
 /// What the plots call the track of `origin` of the entry `name`.
 fn plot_name(name: &str, origin: TrackOrigin) -> String {
-    let word = match origin {
-        TrackOrigin::Processed(_) => "processed",
-        _ => "raw",
+    let tail = match origin {
+        TrackOrigin::Raw(_) => RAW_TAIL,
+        TrackOrigin::Processed(_) => PROCESSED_TAIL,
+        // A track of a file is already called by the name of its file.
+        TrackOrigin::File(_) | TrackOrigin::Part { .. } => "",
     };
-    format!("{name}, {word}")
+    format!("{name}{tail}")
 }
 
 /// Makes `plots` follow the tracks of the entry `id` with the name `name`: a file is

@@ -767,6 +767,12 @@ fn the_last_recording_of_a_receiver_has_the_button_and_sends_it_nothing() {
             "{at:?}: {shown}"
         );
     }
+    // The thread of the work may start late on a busy computer.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while started.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(std::time::Instant::now() < limit, "the work did not start");
+        std::thread::yield_now();
+    }
     assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(
         commands.try_recv().is_err(),
