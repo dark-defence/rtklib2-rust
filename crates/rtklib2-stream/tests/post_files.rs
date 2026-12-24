@@ -24,7 +24,7 @@ use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{
-    BasePosition, PostFiles, PostOutput, PostReport, PostSpan, run_to_files,
+    BasePosition, PostError, PostFiles, PostOutput, PostReport, PostSpan, run_to_files,
 };
 
 use common::{
@@ -471,4 +471,74 @@ fn a_run_with_no_solution_writes_the_header_only() {
     assert!(text.starts_with("% program"));
     assert!(text.lines().all(|line| line.starts_with('%')), "{text}");
     assert!(!text.contains("% ref pos"));
+}
+
+/// The names and bytes of all files of a folder, in the order of the names.
+fn folder(temp: &Temp) -> Vec<(String, Vec<u8>)> {
+    let mut entries: Vec<(String, Vec<u8>)> = std::fs::read_dir(&temp.0)
+        .expect("temp folder")
+        .map(|entry| {
+            let entry = entry.expect("entry");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            (name, std::fs::read(entry.path()).expect("bytes"))
+        })
+        .collect();
+    entries.sort();
+    entries
+}
+
+/// A run that must fail before its outputs: `inputs` with the options of
+/// `post_base_llh.conf` into `out.pos` of `temp`, which keeps its files.
+fn failure(temp: &Temp, inputs: &PostFiles, span: &PostSpan, output: &PostOutput) -> PostError {
+    let name = temp.name("out.pos");
+    let before = folder(temp);
+    let (options, conf) = options("post_base_llh.conf");
+    let error = run_to_files(
+        inputs,
+        span,
+        &BasePosition::Given(base_position(&conf)),
+        output,
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| panic!("no epoch is solved"),
+    )
+    .expect_err("a run that fails");
+    assert_eq!(folder(temp), before, "{error}");
+    error
+}
+
+/// `GPS` with the lists set by hand.
+fn gps_lists() -> PostFiles {
+    let [rover, base, navigation] = GPS.map(str::to_string);
+    let mut inputs = PostFiles::default();
+    inputs.rover = vec![rover];
+    inputs.base = vec![base];
+    inputs.navigation = vec![navigation];
+    inputs
+}
+
+#[test]
+fn an_input_that_cannot_be_used_is_named_and_no_file_is_made() {
+    at_root();
+    let temp = Temp::new("inputs");
+    std::fs::write(temp.name("out.pos"), "old").expect("old output");
+    let garbage = temp.name("garbage.sp3");
+    std::fs::write(&garbage, "#dP2005  4  2\n* 2005\n").expect("garbage");
+    let none = temp.name("none.obs");
+    let all = (PostSpan::default(), output());
+    for (bad, kind) in [(&none, "open"), (&garbage, "read")] {
+        for list in 0..3 {
+            let mut inputs = gps_lists();
+            [&mut inputs.rover, &mut inputs.base, &mut inputs.navigation][list].push(bad.clone());
+            match failure(&temp, &inputs, &all.0, &all.1) {
+                PostError::Open { name, .. } if kind == "open" => assert_eq!(&name, bad),
+                PostError::Read { name, .. } if kind == "read" => assert_eq!(&name, bad),
+                other => panic!("{kind} in list {list}: {other}"),
+            }
+        }
+    }
+    let mut inputs = gps_lists();
+    inputs.rover = inputs.navigation.clone();
+    let error = failure(&temp, &inputs, &all.0, &all.1);
+    assert!(matches!(error, PostError::FileKind { name } if name == GPS[2]));
 }
