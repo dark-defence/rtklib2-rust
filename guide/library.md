@@ -96,11 +96,12 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 Check both the result and the status that the solution returns.
 
 With dynamics (`options.dynamics`, on by default) the RTK filter also carries the velocity
-and acceleration of the rover. Long epochs work with it: RTKLIB-EX can be wrong by
-kilometres there, and this library is not (KD-RK18 in the
-[list of fixed defects](fixed-c-defects.md)). With 300 s or more between the epochs and
-dynamics on, the precision of `f64` is at its limit and some epochs can give an error
-(`Error::SingularMatrix`): then set `options.dynamics` to `false`.
+and acceleration of the rover. With long epochs RTKLIB-EX can then be wrong by kilometres;
+rtklib2 fixes this (KD-RK18 in the [list of fixed defects](fixed-c-defects.md)). In the
+stored run with 30 s epochs and surveyed marks, rtklib2 stays within 0.46 m of the
+surveyed position. With 300 s or more between the epochs and dynamics on, the precision
+of `f64` is at its limit and some epochs can give an error (`Error::SingularMatrix`):
+then set `options.dynamics` to `false`.
 
 ## Fixed ambiguities
 
@@ -384,7 +385,12 @@ at 0 for them.
 
 - `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
   `snr_max` or `snr_error` uses these values in its single point position too. With the
-  default options the results are the same as before.
+  default values of these options this changes nothing.
+- `Rtk` computes the covariance after a measurement update in another form (KD-RK18 in
+  the [list of fixed defects](fixed-c-defects.md)). With dynamics on (the default) and
+  long epochs, positions and deviations change. In the stored runs of one direction
+  without dynamics, deviations change by at most 0.006 m. A matrix that is not positive
+  definite gives `Error::SingularMatrix`.
 - `SignalObs` has the two new public fields `pseudorange_std` and `phase_std`. A full
   literal or a full pattern of `SignalObs` does not compile. End a literal with
   `..SignalObs::new(code)`, and a pattern with `..`.

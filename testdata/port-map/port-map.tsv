@@ -1220,7 +1220,7 @@ src/rtkcmn.c	2159	xyz2enu	Time and coordinates	Done	crates/rtklib2-core/src/coor
 src/rtkcmn.c	2174	ecef2enu	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::ecef_to_enu	crates/rtklib2-core/src/coord.rs::utest3_ecef_to_enu		yes
 src/rtkcmn.c	2188	enu2ecef	Post-processing (rnx2rtkp)	Done	crates/rtklib2-core/src/coord.rs::enu_to_ecef	crates/rtklib2-core/src/coord.rs::utest3_enu_to_ecef		yes
 src/rtkcmn.c	2202	covenu	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::covariance_to_enu	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program	the six deviation columns of the .pos lines are made with this function	yes
-src/rtkcmn.c	2217	covecef	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::covariance_to_ecef	crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_kin_agrees_with_the_c_program	used in the dynamics noise of the RTK filter; the check compares with C only in the release build on macOS on ARM64 (rule RT of rtk_reference.rs)	yes
+src/rtkcmn.c	2217	covecef	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::covariance_to_ecef	crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_kin_agrees_with_the_c_program	used in the dynamics noise of the RTK filter; the run gps_kin (dynamics on) is compared in every line, on every target	yes
 src/rtkcmn.c	2242	ast_args	Earth models, geoid, datums	New				
 src/rtkcmn.c	2262	nut_iau1980	Earth models, geoid, datums	New				
 src/rtkcmn.c	2397	eci2ecef	Earth models, geoid, datums	New				yes

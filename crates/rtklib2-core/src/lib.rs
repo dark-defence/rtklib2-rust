@@ -24,9 +24,7 @@
 //!   `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
 //!   These tests check how closely the port agrees with C. They do not measure position
 //!   accuracy. Matching-line counts in debug and on other targets are printed as
-//!   information. No whole-line assertion applies there. In a filter that is badly
-//!   conditioned (for example RTK with dynamics and 30 s between epochs) a change in
-//!   the last bit can change the result by a large amount.
+//!   information. No whole-line assertion applies there.
 //! * `libm`: the crate builds without `std`. It needs `alloc` and takes the float
 //!   functions from the crate `libm`. When `std` and `libm` are both on, the `std`
 //!   math is used. The results of the `libm` path can differ in the last bits from
