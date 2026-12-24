@@ -13,13 +13,20 @@ use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::ubx::nav::{CarrierSolution, FixType, NavPvt};
 use rtklib2_stream::session::SessionEvent;
 
+use crate::cursor::{Epochs, Near, same_time_s};
 use crate::estimate::Estimate;
 use crate::history::GeoPoint;
 use crate::live_spp::SppUpdate;
 use crate::receivers::ReceiverId;
+use crate::solution_file::median_step;
+
 
 /// Points of one block. Old points leave a track one whole block at a time.
 pub(crate) const BLOCK_POINTS: usize = 256;
+
+/// The newest time steps that give the usual step of a track that grows (start value,
+/// `untested`).
+const STEPS_COUNTED: usize = 1_000;
 
 /// The most points of a track (start value, `untested`): almost 28 hours at 10 points a
 /// second.
@@ -227,6 +234,12 @@ impl Block {
         self.points.push(point);
     }
 
+    /// The time from `at` to the times that the block spans, in s; 0 inside them.
+    fn off(&self, at: Time) -> Option<f64> {
+        let [first, last] = self.times?;
+        Some((first - at).max(at - last).max(0.0))
+    }
+
     /// The points, oldest first; never empty.
     pub(crate) fn points(&self) -> &[TrackPoint] {
         &self.points
@@ -360,6 +373,10 @@ pub(crate) struct Points {
     len: usize,
     /// Points of each kind, in the order of [`SolutionKind::ALL`].
     kinds: [usize; SolutionKind::ALL.len()],
+    /// The usual time between two points, in s. While points are added it is the median
+    /// of the newest [`STEPS_COUNTED`] steps, counted again each time a block is full,
+    /// and in the first block at 2, 4, 8 and so on points.
+    step_s: Option<f64>,
 }
 
 impl Points {
@@ -371,6 +388,22 @@ impl Points {
         }
         self.len += 1;
         self.kinds[point.kind as usize] += 1;
+        let newest = self.blocks.back().map_or(0, |block| block.points.len());
+        if newest == BLOCK_POINTS || (self.blocks.len() == 1 && newest.is_power_of_two()) {
+            self.count_step();
+        }
+    }
+
+    fn count_step(&mut self) {
+        let newest = self.points().rev().filter_map(TrackPoint::time);
+        let mut times: Vec<Time> = newest.take(STEPS_COUNTED + 1).collect();
+        times.reverse();
+        self.step_s = median_step(times.into_iter());
+    }
+
+    /// Sets the usual step of points to which no more are added.
+    pub(crate) fn set_step(&mut self, step_s: Option<f64>) {
+        self.step_s = step_s;
     }
 
     /// Removes the oldest block and gives the number of its points.
@@ -414,6 +447,94 @@ impl Points {
     /// The number of points of `kind`.
     pub(crate) fn count(&self, kind: SolutionKind) -> usize {
         self.kinds[kind as usize]
+    }
+}
+
+/// Whether the epoch `one` is nearer to `at` than `other`: at one distance the earlier
+/// one, and at one time the lower index.
+fn nearer(one: &Near, other: &Near, at: Time) -> bool {
+    let (off, other_off) = ((one.time - at).abs(), (other.time - at).abs());
+    off.total_cmp(&other_off)
+        .then_with(|| (one.time - other.time).total_cmp(&0.0))
+        .then_with(|| one.index.cmp(&other.index))
+        .is_lt()
+}
+
+/// The times of a track that grows may lack or go back, so a search looks at every block
+/// whose times allow a better epoch than the best one found.
+impl Epochs for Points {
+    fn nearest(&self, at: Time) -> Option<Near> {
+        // The block that is nearest in time first: its best point rules out most others.
+        let offs = self.blocks().enumerate();
+        let offs = offs.filter_map(|(number, block)| Some((number, block.off(at)?)));
+        let (first, _) = offs.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let others = (0..self.blocks.len()).filter(|&number| number != first);
+        let mut best: Option<Near> = None;
+        for number in std::iter::once(first).chain(others) {
+            let block = &self.blocks[number];
+            let too_far = |off| {
+                best.as_ref()
+                    .is_some_and(|best| off > (best.time - at).abs())
+            };
+            if block.off(at).is_none_or(too_far) {
+                continue;
+            }
+            for (place, point) in block.points.iter().enumerate() {
+                let Some(time) = point.time else { continue };
+                let index = number * BLOCK_POINTS + place;
+                let found = Near { index, time };
+                if best.as_ref().is_none_or(|best| nearer(&found, best, at)) {
+                    best = Some(found);
+                }
+            }
+        }
+        best
+    }
+
+    fn span(&self) -> Option<[Time; 2]> {
+        let spans = self.blocks().filter_map(|block| block.times);
+        spans.reduce(|[first, last], [from, to]| {
+            [
+                if from - first < 0.0 { from } else { first },
+                if to - last > 0.0 { to } else { last },
+            ]
+        })
+    }
+
+    fn step_s(&self) -> Option<f64> {
+        self.step_s
+    }
+
+    fn beside(&self, at: Time, forward: bool) -> Option<Time> {
+        let slack = same_time_s();
+        // How far a time lies from `at` in the asked direction, in s.
+        let ahead = |time: Time| if forward { time - at } else { at - time };
+        let mut best: Option<(f64, Time)> = None;
+        let look = |block: &Block| {
+            let Some([first, last]) = block.times else {
+                return;
+            };
+            let (near, far) = if forward {
+                (first, last)
+            } else {
+                (last, first)
+            };
+            if ahead(far) <= slack || best.is_some_and(|(off, _)| ahead(near) >= off) {
+                return;
+            }
+            for time in block.points.iter().filter_map(TrackPoint::time) {
+                let off = ahead(time);
+                if off > slack && best.is_none_or(|(best, _)| off < best) {
+                    best = Some((off, time));
+                }
+            }
+        };
+        if forward {
+            self.blocks().for_each(look);
+        } else {
+            self.blocks().rev().for_each(look);
+        }
+        best.map(|(_, time)| time)
     }
 }
 

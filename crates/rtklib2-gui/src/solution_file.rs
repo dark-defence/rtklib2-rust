@@ -365,7 +365,7 @@ impl Collected {
 }
 
 /// The median of the time steps (s), of an even number the smaller middle one.
-fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
+pub(crate) fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
     let times: Vec<Time> = times.collect();
     let mut steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
     let middle = steps.len().checked_sub(1)? / 2;
@@ -539,7 +539,7 @@ pub(crate) fn read(
         }
     }
     collected.sort();
-    let Some(places) = collected.places else {
+    let Some(mut places) = collected.places else {
         return Err(match bad.first.first() {
             Some(_) if marks.get() == bad.count => message(MARKS_ONLY_TEXT),
             Some(line) => message(format!("Not a solution file. Line {line}: {}", bad.reason)),
@@ -553,9 +553,14 @@ pub(crate) fn read(
         }
         Places::FromBase(_) => None,
     };
+    // The points of a file have the usual step of all their times.
+    let step_s = median_step(places.times());
+    if let Places::Earth { points, .. } = &mut places {
+        Arc::make_mut(points).set_step(step_s);
+    }
     Ok(SolutionFile {
         name,
-        step_s: median_step(places.times()),
+        step_s,
         places,
         values: collected.values,
         base,
