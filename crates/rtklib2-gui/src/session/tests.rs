@@ -842,7 +842,9 @@ fn hand_written_bytes(request: &Request) -> Vec<u8> {
         Request::MessagesOn(set) => match set {
             MessageSet::Gui => GUI_VALSET_BYTES.to_vec(),
             MessageSet::Raw => RAW_VALSET_BYTES.to_vec(),
+            MessageSet::Survey => panic!("the survey progress has a test of its own"),
         },
+        Request::MessagesOff(_) => panic!("the survey progress has a test of its own"),
         Request::Read(read) => match read.layer {
             Layer::Ram => READ_RAM_MSGOUT_BYTES.to_vec(),
             Layer::Bbr => READ_BBR_DYNMODEL_BYTES.to_vec(),
@@ -1052,6 +1054,22 @@ fn s1_only_user_requests_make_frames_that_reach_bbr_or_flash_or_reset() {
                 assert!([(0x0a, 0x04), VALGET].contains(&(class, id)));
             }
         }
+    }
+}
+
+// UBX-CFG-VALSET (3.10.26) of CFG-MSGOUT-UBX_NAV_SVIN_USB (0x2091008b, 6.9.11),
+// version 0, layers RAM only (0x01). The checksums (3.4) were worked out with a
+// separate script.
+#[test]
+fn the_survey_progress_is_turned_on_and_off_in_ram_only() {
+    for (request, value, checksum) in [
+        (Request::MessagesOn(MessageSet::Survey), 1, [0xd7, 0xdc]),
+        (Request::MessagesOff(MessageSet::Survey), 0, [0xd6, 0xdb]),
+    ] {
+        let mut expected = vec![0xb5, 0x62, 0x06, 0x8a, 0x09, 0x00, 0x00, 0x01, 0x00, 0x00];
+        expected.extend([0x8b, 0x00, 0x91, 0x20, value]);
+        expected.extend(checksum);
+        assert_eq!(request_frame(&request).unwrap().to_bytes(), expected);
     }
 }
 

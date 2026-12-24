@@ -31,6 +31,9 @@ const PURPOSE_GUI_MESSAGES: &str = "GUI messages in RAM";
 /// What the status bar calls the write of the raw measurements.
 const PURPOSE_RAW_MEASUREMENTS: &str = "Raw measurements in RAM";
 
+/// What the status bar calls the write of the output of the survey progress.
+const PURPOSE_SURVEY_PROGRESS: &str = "Survey progress in RAM";
+
 /// What the status bar calls the poll of the version. It has no status text of its own.
 const PURPOSE_VERSION_POLL: &str = "Version poll";
 
@@ -124,6 +127,9 @@ impl Model {
             }
             Request::MessagesOn(MessageSet::Raw) => {
                 self.purposes.insert(tag, PURPOSE_RAW_MEASUREMENTS);
+            }
+            Request::MessagesOn(MessageSet::Survey) | Request::MessagesOff(_) => {
+                self.purposes.insert(tag, PURPOSE_SURVEY_PROGRESS);
             }
             // A read is the read at connect only through `begin_connect`: a later read
             // of the program or the screen has its own owner and is never taken for it.
