@@ -13,14 +13,19 @@
 //! the number of the solution status. The lines of one epoch come in the order of this
 //! table.
 //!
-//! | Line | Fields after the time | Meaning and unit |
-//! |---|---|---|
-//! | `$POS` | stat, x, y, z, fx, fy, fz | Position of the float states and of the fixed states (ECEF, m) |
-//! | `$VELACC` | stat, ve, vn, vu, ae, an, au, and the same six of the fixed states | Velocity (m/s) and acceleration (m/s^2) as east, north, up |
-//! | `$CLK` | stat, 1, clock, GLONASS, Galileo, BeiDou, NavIC, QZSS | Receiver clock bias and clock offsets of the systems (ns) |
-//! | `$ION` | stat, satellite, azimuth, elevation, delay, fixed delay | Degrees; vertical ionosphere delay at L1 (m). Only when the ionosphere is estimated |
-//! | `$TROP` | stat, receiver, delay, fixed delay | Receiver 1 (rover) or 2 (base); zenith delay (m). Only when the troposphere is estimated |
-//! | `$SAT` | satellite, frequency, azimuth, elevation, code residual, phase residual, valid, signal strength, ambiguity, slip, lock, outage, slips, rejects, bias, bias variance, channel bias | See below. Only with [`StatusLevel::Residual`] |
+//! - `$POS`: stat, x, y, z of the float states, then of the fixed states (ECEF, m).
+//! - `$VELACC`: stat, velocity east, north, up (m/s), acceleration east, north, up
+//!   (m/s^2), then the same six of the fixed states.
+//! - `$CLK`: stat, the constant 1, the receiver clock bias, then the clock offsets of
+//!   GLONASS, Galileo, BeiDou, NavIC and QZSS (ns).
+//! - `$ION`, only when the ionosphere is estimated: stat, satellite, azimuth and elevation
+//!   (deg), the vertical ionosphere delay at L1 of the float states and of the fixed
+//!   states (m).
+//! - `$TROP`, only when the troposphere is estimated: stat, receiver (1 rover, 2 base),
+//!   zenith delay of the float states and of the fixed states (m).
+//! - `$SAT`, only with [`StatusLevel::Residual`]: satellite, frequency, azimuth,
+//!   elevation, code residual, phase residual, valid, signal strength, ambiguity, slip,
+//!   lock, outage, slips, rejects, bias, bias variance, channel bias. No `stat`.
 //!
 //! `$SAT` lines: one for each frequency of each satellite that the single point step used,
 //! in the order of [`rtklib2_core::sat::Satellite`], the frequency from 1. Azimuth and
