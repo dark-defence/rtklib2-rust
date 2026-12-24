@@ -232,3 +232,6 @@ impl SinexSearch {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
