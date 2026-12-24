@@ -401,8 +401,8 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
         "pos2-armode=fix-and-hold",
         "pos2-gloarmode=fix-and-hold",
         "out-outopt=on",
-        "out-outstat=residual",
         "ant2-postype=rinexhead",
+        "out-outstat=residual",
     ];
     let expected: String = expected
         .map(|key| format!("option not supported: {key}\n"))
@@ -653,4 +653,41 @@ fn the_help_says_that_some_options_are_refused() {
         ),
         "{help}"
     );
+}
+
+/// The options that the library took into the engines are those of a run: the run with
+/// the ionosphere of QZSS gives the file of RTKLIB-EX (`testdata/reference/commands.txt`,
+/// section 51).
+#[test]
+fn a_run_with_the_ionosphere_of_qzss_gives_the_file_of_c() {
+    let conf = ["-k", "testdata/reference/spp_qzss.conf", "-p", "0"];
+    let files = ["-sys", "G,R,E,J,C", MULTI[0], MULTI[2]];
+    let values = ["testdata/rinex/brdc3050_header.12q"];
+    let args = join(&[&conf, &files, &values]);
+    check("qzss", &args, "spp_qzss_str1.pos");
+}
+
+/// A status file that the library can write is no output of this command: the run is
+/// refused and no file is made, also for a single point run.
+#[test]
+fn a_status_file_of_an_option_file_or_of_the_command_line_is_refused() {
+    let folder = TempDir::new("status");
+    for (name, word) in [("state.conf", "state"), ("residual.conf", "residual")] {
+        let conf = utf8(&folder.file(name));
+        std::fs::write(&conf, format!("pos1-posmode=single\nout-outstat={word}\n")).unwrap();
+        let before = contents(&folder.0);
+        for args in [&["-k", &conf, "-o", "out.pos"][..], &["-k", &conf]] {
+            assert_eq!(
+                refused_in(&folder.0, args, false),
+                format!("option not supported: out-outstat={word}\n")
+            );
+            assert_eq!(contents(&folder.0), before, "{args:?}");
+        }
+    }
+    let folder = TempDir::new("status-y");
+    assert_eq!(
+        refused_in(&folder.0, &["-p", "0", "-y", "2", "-o", "out.pos"], false),
+        "option not supported: out-outstat=residual\n"
+    );
+    assert!(contents(&folder.0).is_empty());
 }
