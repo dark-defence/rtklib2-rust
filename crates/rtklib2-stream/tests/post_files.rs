@@ -1000,11 +1000,7 @@ fn an_empty_cut_or_wrong_file_is_named_and_no_file_is_made() {
     inputs.navigation = inputs.base.clone();
     let error = failure(&temp, &inputs, &all.0, &all.1);
     assert!(matches!(error, PostError::FileKind { name } if name == GPS[1]));
-    let reversed = span(
-        Some(time(0.0, 20.0, 0.0)),
-        Some(time(0.0, 10.0, 0.0)),
-        30.0,
-    );
+    let reversed = span(Some(time(0.0, 20.0, 0.0)), Some(time(0.0, 10.0, 0.0)), 30.0);
     let error = failure(&temp, &gps_lists(), &reversed, &all.1);
     assert!(matches!(error, PostError::NoRoverData), "{error}");
 }
