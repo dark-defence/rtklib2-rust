@@ -129,7 +129,8 @@ boxes **raw** and **processed**. They show or hide that position of every receiv
 has its rows. A box with a line stands for some on and some off; a click on it or on an
 empty box turns all on, a click on a ticked box turns all off. Turning **processed** on
 also starts the calculation of rtklib2 of each connected receiver where it is off, as the
-box of its row does. Turning it off only hides. Open files are not touched.
+box of its row does. A receiver that has rows and is not connected starts at its next
+**Connect**. Turning it off only hides. Open files are not touched.
 
 The rows calculate their distances one after another, so with many tracks a number can
 follow a moment later.

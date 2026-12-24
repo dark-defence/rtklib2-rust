@@ -16,7 +16,7 @@ use crate::panels::plots::PlotFile;
 use crate::position::{Names, PositionState, States};
 use crate::receivers::ReceiverId;
 use crate::solution_file::{Heights, Places};
-use crate::track::{SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
+use crate::track::{BLOCK_POINTS, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
 /// The heading of the list.
 const HEADING: &str = "Layers";
@@ -302,11 +302,13 @@ pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
         .collect();
     lines.push(kinds.join(", "));
     if track.dropped() > 0 {
-        lines.push(format!(
-            "{} oldest points removed, limit {} points",
-            track.dropped(),
-            track.limit()
-        ));
+        let mut removed = format!("{} {DROPPED_NOTE}", track.dropped());
+        // Points leave in whole blocks. After its share has grown, a track holds
+        // fewer points than the limit, and the limit is not named.
+        if track.len() + BLOCK_POINTS > track.limit() {
+            removed += &format!(", limit {} points", track.limit());
+        }
+        lines.push(removed);
     }
     RowTexts {
         name,
@@ -408,6 +410,8 @@ pub(crate) struct AllBoxes {
     pub(crate) rows: bool,
     /// The connected receivers whose calculation a click on `processed` would start.
     pub(crate) starts: usize,
+    /// A receiver that is not connected would get the calculation switched on.
+    pub(crate) later: bool,
 }
 
 /// The texts of the row of `origin`: of its `track` when there is one, and of what the
@@ -827,6 +831,9 @@ impl LayerList {
             processed: of(Position::Processed),
             rows: !listed.is_empty(),
             starts: starts.count(),
+            later: listed
+                .iter()
+                .any(|source| !source.connected && !source.calculating),
         })
     }
 
@@ -1503,6 +1510,27 @@ mod tests {
             texts.hover,
             "999745 points\nfloat 999745\n256 oldest points removed, limit 1000000 points"
         );
+    }
+
+    // 3,000 points and then room for 1,000: eight blocks of 256 leave. When the room
+    // grows again, the track holds far fewer points than its limit.
+    #[test]
+    fn the_hover_text_names_the_limit_only_while_it_holds_the_track_back() {
+        let mut store = TrackStore::default();
+        for _ in 0..3_000 {
+            push(&mut store, 0.0, SolutionKind::Float, None);
+        }
+        store.limit_to(1_000);
+        let removed = |store: &TrackStore| {
+            let hover = texts_of(store).hover;
+            hover.lines().last().expect("lines").to_owned()
+        };
+        assert_eq!(
+            removed(&store),
+            "2048 oldest points removed, limit 1000 points"
+        );
+        store.limit_to(1_000_000);
+        assert_eq!(removed(&store), "2048 oldest points removed");
     }
 
     /// A state with a port open and the calculation on.

@@ -25,7 +25,7 @@ use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
-use crate::panels::{STALE_COLOR, distance_text, keep_together, place_text};
+use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
 use crate::position::PositionState;
 use crate::track::TrackOrigin;
 
@@ -414,17 +414,23 @@ const ALL_TEXT: &str = "All receivers:";
 const ALL_RAW_TEXT: &str = "raw";
 const ALL_PROCESSED_TEXT: &str = "processed";
 
-/// What the box `processed` of all receivers would do.
-fn starts_text(count: usize) -> String {
+/// What the box `processed` of all receivers would start: now for `count` connected
+/// receivers, and with `later` for one that is not connected. `None` for nothing.
+pub(crate) fn starts_text(count: usize, later: bool) -> Option<String> {
     let receivers = if count == 1 { "receiver" } else { "receivers" };
-    format!("Starts the calculation for {count} {receivers}.")
+    let now = (count > 0).then(|| format!("Starts the calculation for {count} {receivers}."));
+    let later = later.then(|| LATER_TEXT.to_owned());
+    let lines: Vec<String> = now.into_iter().chain(later).collect();
+    (!lines.is_empty()).then(|| lines.join(" "))
 }
+
+const LATER_TEXT: &str = "A receiver that is not connected starts at its next Connect.";
 
 /// The word and the two boxes of all receivers. A click on a box that is off or mixed
 /// asks for all on, on one that is on for all off.
 fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
     let mut asked = None;
-    keep_together(ui, "all receivers", |ui| {
+    keep_group(ui, "all receivers", |ui| {
         let word = ui.add(egui::Label::new(ALL_TEXT).selectable(false));
         let mut one = |ui: &mut egui::Ui, position, text, state| {
             let mut on = state == AllBox::On;
@@ -437,10 +443,10 @@ fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
         };
         let raw = one(ui, Position::Raw, ALL_RAW_TEXT, all.raw);
         let processed = one(ui, Position::Processed, ALL_PROCESSED_TEXT, all.processed);
-        let processed = if all.processed != AllBox::On && all.starts > 0 {
-            processed.on_hover_text(starts_text(all.starts))
-        } else {
-            processed
+        let starts = starts_text(all.starts, all.later);
+        let processed = match starts.filter(|_| all.processed != AllBox::On) {
+            Some(text) => processed.on_hover_text(text),
+            None => processed,
         };
         [word, raw, processed]
     });
@@ -485,19 +491,15 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
-        let all = offer.all.and_then(|all| {
-            ui.separator();
-            all_boxes(ui, all)
-        });
+        let all = offer.all.and_then(|all| all_boxes(ui, all));
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
-            ui.separator();
             let toggle = |ui: &mut egui::Ui, on, text| {
                 let button = egui::Button::selectable(on, text);
                 let response = ui.add_enabled(layer.near, button);
                 response.on_disabled_hover_text(NEAR_HOVER)
             };
             let mut lines = false;
-            keep_together(ui, "show", |ui| {
+            keep_group(ui, "show", |ui| {
                 let word = ui.add(egui::Label::new("Show").selectable(false));
                 let first = toggle(ui, layer.lines, "signal lines");
                 lines = first.clicked();
