@@ -911,6 +911,27 @@ fn a_part_file_that_cannot_be_synced_leaves_the_old_files() {
     assert_old_files(&folder, &names);
 }
 
+/// The last part file cannot be written through, so the files before it are not put in
+/// place: every part is on the disk before the first rename.
+#[cfg(unix)]
+#[test]
+fn no_file_is_put_in_place_before_the_last_part_is_synced() {
+    let (folder, plan) = with_old_files("sync-last");
+    let names = folder.names();
+    let part = folder.file(&format!("ubx_20080526.sbs.part-{}", std::process::id()));
+    let hook: Hook = Rc::new(move |pass, _| {
+        if pass == 2 && part.exists() {
+            fs::remove_file(&part)?;
+        }
+        Ok(())
+    });
+    assert_eq!(
+        message(run_hooked(&plan, &Progress::default(), hook)),
+        "ubx_20080526.sbs cannot be written: it is not there any more. No file was changed."
+    );
+    assert_old_files(&folder, &names);
+}
+
 /// Runs the plan and calls `act` once, at the first read of the opening `pass`.
 #[cfg(unix)]
 fn run_acting(
