@@ -80,6 +80,8 @@ A usual file run has these steps.
 3. For relative positioning, make one `rtklib2::rtk::Rtk` for the whole run and call
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
+   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you,
+   forward or backward, and pairs the epochs.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, without velocity columns.
 
@@ -108,6 +110,8 @@ then set `options.dynamics` to `false`.
 `rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB for an RTK
 run: the states of the filter in each epoch, and with the level `Residual` one line for
 each satellite and frequency. Call it right after each `Ok` of `Rtk::solve`.
+In a run of `rtklib2::post::process`, call it in the observer with the engine of the step
+(`PostStep::rtk`).
 
 ```rust,ignore
 let file = BufWriter::new(File::create("run.pos.stat")?);
