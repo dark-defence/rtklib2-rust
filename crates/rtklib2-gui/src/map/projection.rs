@@ -325,9 +325,13 @@ impl Projection {
 
     /// The screen place of the ECEF point `p`; see [`Self::plane`].
     pub(crate) fn to_screen(&self, p: [f64; 3]) -> Option<Pos2> {
-        let [x, y] = self.plane(p)?;
+        Some(self.screen(self.plane(p)?))
+    }
+
+    /// The screen place of a point of the plane of the view; see [`Self::plane`].
+    pub(crate) fn screen(&self, [x, y]: [f64; 2]) -> Pos2 {
         let middle = self.rect.center();
-        Some(Pos2::new(middle.x + x as f32, middle.y - y as f32))
+        Pos2::new(middle.x + x as f32, middle.y - y as f32)
     }
 
     /// For a point on the ellipsoid: above 0 when the eye sees it. The value is linear

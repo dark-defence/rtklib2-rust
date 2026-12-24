@@ -26,6 +26,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::path::{border, longitude_step, open_ring, thinned};
 use super::projection::Projection;
 
+/// The most work that the areas of one drawing may cost together, counted as for
+/// [`SWEEP_WORK_MAX`] (start value, `untested`).
+const DRAWING_WORK_MAX: usize = 8_000_000;
+
 /// The most work of one sweep, counted as one for each edge in each band of heights
 /// (start value, `untested`). A simple area needs a small part of it. A border that
 /// crosses itself very often can need more; its area is then not filled.
@@ -35,9 +39,9 @@ const SWEEP_WORK_MAX: usize = 2_000_000;
 /// border (rad).
 const EDGE_STEP_RAD: f64 = std::f64::consts::PI / 180.0;
 
-/// The most points that one fill adds along the edge of the globe (start value,
-/// `untested`). A border that goes to and fro right behind the Earth can ask for more;
-/// its sides are then straight there.
+/// The most points that the fills of one drawing add along the edge of the globe
+/// together (start value, `untested`). A border that goes to and fro right behind the
+/// Earth can ask for more; its area is then not filled.
 const EDGE_STEPS_MAX: usize = 100_000;
 
 /// The points of the ring of the edge of the globe.
@@ -56,6 +60,23 @@ pub(crate) struct Slab {
     pub(crate) y: [f64; 2],
     pub(crate) left: [f64; 2],
     pub(crate) right: [f64; 2],
+}
+
+/// What the areas of one drawing may still cost together, so that a file with many
+/// tangled areas does not stop the window.
+#[derive(Debug)]
+pub(crate) struct Budget {
+    work: usize,
+    edge_steps: usize,
+}
+
+impl Default for Budget {
+    fn default() -> Budget {
+        Budget {
+            work: DRAWING_WORK_MAX,
+            edge_steps: EDGE_STEPS_MAX,
+        }
+    }
 }
 
 /// An area with holes.
@@ -169,8 +190,8 @@ fn sort_by_x(order: &mut [usize], edges: &[Edge], heights: [f64; 2]) {
 
 /// The trapezoids of the inside of `rings` by the even-odd rule, from bottom to top.
 /// Neighbouring bands of heights are joined as long as the same two edges bound them.
-/// Empty when the work goes over [`SWEEP_WORK_MAX`].
-fn sweep(rings: &[Vec<[f64; 2]>]) -> Vec<Slab> {
+/// `None` when the work goes over [`SWEEP_WORK_MAX`] or over what `budget` has left.
+fn sweep(rings: &[Vec<[f64; 2]>], budget: &mut Budget) -> Option<Vec<Slab>> {
     let mut edges: Vec<Edge> = Vec::new();
     for ring in rings {
         for (i, &b) in ring.iter().enumerate() {
@@ -204,9 +225,15 @@ fn sweep(rings: &[Vec<[f64; 2]>]) -> Vec<Slab> {
             next += 1;
         }
         while low < top {
-            work += active.len() + 1;
+            let cost = active.len() + 1;
+            work += cost;
+            let Some(left) = budget.work.checked_sub(cost) else {
+                budget.work = 0;
+                return None;
+            };
+            budget.work = left;
             if work > SWEEP_WORK_MAX {
-                return Vec::new();
+                return None;
             }
             let mut order = active.clone();
             sort_by_x(&mut order, &edges, [low, top]);
@@ -230,25 +257,39 @@ fn sweep(rings: &[Vec<[f64; 2]>]) -> Vec<Slab> {
     }
     let top = heights.last().copied().unwrap_or_default();
     slabs.extend(open.into_iter().map(|(pair, from)| slab(pair, from, top)));
-    slabs
+    Some(slabs)
 }
 
 /// The trapezoids that fill `area` in the view of `projection`, in the points of its
 /// plane. Borders are thinned to points that are `step_pt` apart. Empty when the area
-/// does not show, or when its borders cross too often.
-pub(crate) fn fill(projection: &Projection, area: &Area, step_pt: f64) -> Vec<Slab> {
-    sweep(&screen_rings(projection, area, step_pt))
+/// does not show. `None` when its borders cross too often or go too far behind the
+/// Earth, or when `budget` is used up.
+pub(crate) fn fill(
+    projection: &Projection,
+    area: &Area,
+    step_pt: f64,
+    budget: &mut Budget,
+) -> Option<Vec<Slab>> {
+    if budget.work == 0 {
+        return None;
+    }
+    let rings = screen_rings(projection, area, step_pt, &mut budget.edge_steps)?;
+    sweep(&rings, budget)
 }
 
 /// The rings in the plane of the view whose inside by the even-odd rule is the part of
-/// the area that shows.
-fn screen_rings(projection: &Projection, area: &Area, step_pt: f64) -> Vec<Vec<[f64; 2]>> {
-    let mut steps_left = EDGE_STEPS_MAX;
-    let mut rings: Vec<_> = area
+/// the area that shows. `None` when `steps_left` is too small for them.
+fn screen_rings(
+    projection: &Projection,
+    area: &Area,
+    step_pt: f64,
+    steps_left: &mut usize,
+) -> Option<Vec<Vec<[f64; 2]>>> {
+    let mut rings = area
         .borders
         .iter()
-        .map(|border| on_screen(projection, border, &mut steps_left))
-        .collect();
+        .map(|border| on_screen(projection, border, steps_left))
+        .collect::<Option<Vec<_>>>()?;
     // When the area holds the place behind the Earth, it lies all around the globe: the
     // edge of the globe is one more border of what shows of it.
     let behind = projection.behind();
@@ -263,21 +304,23 @@ fn screen_rings(projection: &Projection, area: &Area, step_pt: f64) -> Vec<Vec<[
     }
     let half = projection.rect().size() / 2.0;
     let half = [half.x, half.y].map(|h| f64::from(h) + VIEW_MARGIN_PT);
-    rings
+    let rings = rings
         .into_iter()
         .map(|ring| cut(thinned(&ring, step_pt), half))
         .filter(|ring| ring.len() >= 3)
-        .collect()
+        .collect();
+    Some(rings)
 }
 
 /// A closed border in the plane of the view. A point that the Earth hides is pulled to
 /// the edge of the globe. Between two such points the ring follows the edge the shorter
-/// way round, in steps of [`EDGE_STEP_RAD`], as long as `steps_left` allows.
+/// way round, in steps of [`EDGE_STEP_RAD`]. `None` when that takes more points than
+/// `steps_left`.
 fn on_screen(
     projection: &Projection,
     border: &[[f64; 3]],
     steps_left: &mut usize,
-) -> Vec<[f64; 2]> {
+) -> Option<Vec<[f64; 2]>> {
     use std::f64::consts::{PI, TAU};
     let mut out = Vec::new();
     let mut hidden: Option<[f64; 2]> = None;
@@ -295,8 +338,8 @@ fn on_screen(
             let turn = (to - from + PI).rem_euclid(TAU) - PI;
             let [r0, r1] = [before, q].map(|[x, y]| x.hypot(y));
             let steps = (turn.abs() / EDGE_STEP_RAD).ceil() as usize;
-            let added = steps.saturating_sub(1).min(*steps_left);
-            *steps_left -= added;
+            let added = steps.saturating_sub(1);
+            *steps_left = steps_left.checked_sub(added)?;
             out.extend((1..=added).map(|i| {
                 let t = i as f64 / steps as f64;
                 let (sin, cos) = (from + turn * t).sin_cos();
@@ -307,7 +350,7 @@ fn on_screen(
         out.push(q);
         hidden = Some(q);
     }
-    out
+    Some(out)
 }
 
 /// The part of a closed ring inside the rectangle of `half` width and height to each
