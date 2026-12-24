@@ -173,6 +173,9 @@ pub(crate) struct PlotsView {
     /// The heights of the plots of the last frame.
     #[cfg(test)]
     heights: [f32; AXES.len()],
+    /// The values that the plots of the last frame showed, after the input.
+    #[cfg(test)]
+    y_seen: [[f64; 2]; AXES.len()],
 }
 
 impl PlotsView {
@@ -287,6 +290,8 @@ impl PlotsView {
         let mut plot = Plot::new(("solution_plot", index))
             .height(height + title)
             .allow_zoom([true, false])
+            .allow_drag([true, false])
+            .allow_axis_zoom_drag([true, false])
             .allow_scroll(false)
             .show_x(false)
             .show_y(false)
@@ -318,6 +323,8 @@ impl PlotsView {
         #[cfg(test)]
         {
             self.heights[index] = response.response.rect.height();
+            let bounds = response.transform.bounds();
+            self.y_seen[index] = [bounds.min()[1], bounds.max()[1]];
         }
         let bounds = response.transform.bounds();
         let seen = [bounds.min()[0], bounds.max()[0]];

@@ -392,6 +392,9 @@ fn no_line_crosses_a_long_step_in_time() {
 /// The middle of the plot of East in a window of [`SCREEN`].
 const ON_A_PLOT: egui::Pos2 = egui::pos2(640.0, 150.0);
 
+/// The numbers of the values left of the plot of East.
+const ON_THE_VALUES: egui::Pos2 = egui::pos2(30.0, 150.0);
+
 fn wheel(delta: f32) -> Vec<egui::Event> {
     vec![
         egui::Event::PointerMoved(ON_A_PLOT),
@@ -538,4 +541,66 @@ fn the_folder_of_a_file_is_in_no_text() {
     assert!(all.contains("good.pos") && all.contains("Not a solution file"));
     assert!(all.contains("Cannot read the file") && all.contains("Not a regular file."));
     assert!(!all.contains(FOLDER), "{all}");
+}
+
+/// Drags from `from` by `by` and gives back the values that the plot of East showed in
+/// the frame of the last move, next to those of the data.
+fn drag(
+    ctx: &egui::Context,
+    view: &mut PlotsView,
+    shown: &[PlotFile<'_>],
+    from: egui::Pos2,
+    by: egui::Vec2,
+) -> ([f64; 2], [f64; 2]) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut step = |view: &mut PlotsView, events| {
+        frame(ctx, view, shown, true, SCREEN, events);
+    };
+    step(view, vec![egui::Event::PointerMoved(from)]);
+    step(view, vec![button(from, true)]);
+    step(view, vec![egui::Event::PointerMoved(from + by / 2.0)]);
+    step(view, vec![egui::Event::PointerMoved(from + by)]);
+    let kept = view.kept.as_ref().expect("lines");
+    let drawings = kept.files.iter().map(|drawings| &drawings[0]);
+    let wanted = y_range(drawings, kept.key.range).expect("points");
+    let seen = view.y_seen[0];
+    step(view, vec![button(from + by, false)]);
+    (seen, wanted)
+}
+
+fn assert_same_values(seen: [f64; 2], wanted: [f64; 2]) {
+    let tolerance = 1e-9 * (wanted[1] - wanted[0]);
+    for (seen, wanted) in seen.into_iter().zip(wanted) {
+        assert!((seen - wanted).abs() <= tolerance, "{seen} {wanted}");
+    }
+}
+
+// A drag on the plot and on the numbers of its values moves time only.
+#[test]
+fn a_drag_moves_time_and_leaves_the_values_to_the_data() {
+    let files = opened(&["rtk_gps_age"]);
+    let shown = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    frame(&ctx, &mut view, &shown, true, SCREEN, Vec::new());
+    let all = view.kept.as_ref().expect("lines").key.range;
+    let (seen, wanted) = drag(&ctx, &mut view, &shown, ON_A_PLOT, egui::vec2(80.0, 40.0));
+    assert_same_values(seen, wanted);
+    let moved = view.range.expect("a range of the user");
+    assert!(moved[0] < all[0], "{moved:?} {all:?}");
+    assert!(((moved[1] - moved[0]) - (all[1] - all[0])).abs() < 1e-6 * (all[1] - all[0]));
+
+    let (seen, wanted) = drag(
+        &ctx,
+        &mut view,
+        &shown,
+        ON_THE_VALUES,
+        egui::vec2(0.0, 40.0),
+    );
+    assert_same_values(seen, wanted);
 }
