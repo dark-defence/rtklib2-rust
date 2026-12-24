@@ -180,7 +180,7 @@ fn map_app() -> App {
     app
 }
 
-// B1: the middle of the slider is the middle epoch, both files have their mark at it,
+// The middle of the slider is the middle epoch, both files have their mark at it,
 // and the plots have their line at the same time.
 #[test]
 fn the_slider_moves_the_marks_and_the_plots_to_one_epoch() {
@@ -223,7 +223,7 @@ fn the_slider_moves_the_marks_and_the_plots_to_one_epoch() {
     assert!(text.contains("2005-04-02 00:00:05.0 GPST"), "{text}");
 }
 
-// B2: a kept moment stays while new epochs come in, and `Live` goes back to the newest.
+// A kept moment stays while new epochs come in, and `Live` goes back to the newest.
 #[test]
 fn a_live_receiver_shows_the_past_until_live() {
     let mut app = map_app();
@@ -286,7 +286,7 @@ fn a_double_click_on_the_mark_of_a_moment_goes_to_it() {
     assert!((after.lat.to_degrees() - 35.0).abs() < 1e-6, "{after:?}");
 }
 
-// B3: a moment of a file that is hidden moves to an epoch of the others, and with no
+// A moment of a file that is hidden moves to an epoch of the others, and with no
 // layer there is no bar and no moment.
 #[test]
 fn a_hidden_file_takes_its_moment_along() {
@@ -318,7 +318,7 @@ fn east_plot(app: &mut App) -> egui::Pos2 {
     areas.expect("plots")[0].center()
 }
 
-// B4: the pointer over a plot moves the moment inside the plots only; a click keeps it.
+// The pointer over a plot moves the moment inside the plots only; a click keeps it.
 #[test]
 fn a_click_in_a_plot_keeps_the_moment_for_the_map() {
     let mut app = App::offline();
@@ -340,7 +340,7 @@ fn a_click_in_a_plot_keeps_the_moment_for_the_map() {
     assert_eq!(moment(&app), Some(pointed));
 }
 
-// B5 and B6: a file of another day stays reachable beside a live track, and a track
+// A file of another day stays reachable beside a live track, and a track
 // without an epoch at the moment has no mark and no name there.
 #[test]
 fn a_file_of_another_day_and_a_live_track_are_both_reachable() {
@@ -381,7 +381,7 @@ fn a_track_without_an_epoch_of_the_moment_has_no_name() {
     assert!(named("a.pos") && !named("b.pos"), "{texts:?}");
 }
 
-// B7: there is no step past the ends.
+// There is no step past the ends.
 #[test]
 fn the_steps_stop_at_the_ends() {
     let mut app = map_app();
@@ -430,7 +430,7 @@ fn the_arrow_keys_of_the_slider_step_through_the_epochs() {
     assert_eq!(app.map.camera, camera);
 }
 
-// B8: the bar stands only in the views Map and Plots, and only with two moments.
+// The bar stands only in the views Map and Plots, and only with two moments.
 #[test]
 fn other_views_and_one_moment_have_no_bar() {
     let mut app = map_app();
@@ -449,7 +449,7 @@ fn other_views_and_one_moment_have_no_bar() {
     }
 }
 
-// B9: in a small window with eight files the bar, the status line and the map fit and
+// In a small window with eight files the bar, the status line and the map fit and
 // the time stands whole in the window.
 #[test]
 fn the_bar_fits_a_small_window() {
@@ -511,7 +511,7 @@ fn texts_of(shapes: &[egui::Shape], wanted: &str) -> Option<egui::Rect> {
     })
 }
 
-// B10: a strip of a track that grows is made once a second at most.
+// A strip of a track that grows is made once a second at most.
 #[test]
 fn a_growing_track_gets_one_strip_a_second() {
     let mut app = map_app();
