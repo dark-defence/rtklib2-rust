@@ -21,6 +21,10 @@ const WIDTH_MAX: f32 = 10.0;
 /// value, `untested`).
 const STEPS_MAX: usize = 8;
 
+/// The longest address that is looked up (bytes; start value, `untested`). A lookup costs
+/// the length of the address, and many places may pass one long link of a map.
+const ADDRESS_BYTES_MAX: usize = 1_000;
+
 /// The digits of a colour.
 const COLOR_DIGITS: usize = 8;
 
@@ -122,11 +126,14 @@ impl<'a> Styles<'a> {
         })
     }
 
-    /// `None` for an address of another file, of no style, and for maps that go on for
-    /// too long.
+    /// `None` for an address of another file, of no style or that is too long, and for
+    /// maps that go on for too long.
     fn follow(&self, mut url: &'a str) -> Option<Given> {
         let mut given = Given::default();
         for _ in 0..STEPS_MAX {
+            if url.len() > ADDRESS_BYTES_MAX {
+                return None;
+            }
             let entry = self.by_id.get(url.strip_prefix('#')?)?;
             if entry.lost {
                 return None;

@@ -699,9 +699,11 @@ impl<'a, 'input> Reader<'a, 'input> {
                 .collect()
         };
         let mut parts = Vec::with_capacity(tracks.len());
+        // Once: a look into the parent for each part would cost the parts squared.
+        let all_raised = is_raised(node);
         for track in tracks {
-            let mode = child(track, "altitudeMode").map_or(node, |_| track);
-            let raised = is_raised(mode);
+            let own = child(track, "altitudeMode");
+            let raised = own.map_or(all_raised, |_| is_raised(track));
             let mut part = TrackPart {
                 node: track,
                 times: Vec::new(),

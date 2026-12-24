@@ -491,6 +491,21 @@ fn a_way_through_maps_ends_after_the_most_steps() {
     assert_eq!(chain(STEPS_MAX_TESTED), None);
 }
 
+#[test]
+fn an_address_longer_than_the_limit_is_not_looked_up() {
+    // The limit counts `#` and the id.
+    for (length, color) in [(999, Some(RED)), (1_000, None)] {
+        let id = "i".repeat(length);
+        let styles = [
+            shared_style(&id, "ff0000ff"),
+            map_to("map", &format!("#{id}")),
+        ]
+        .concat();
+        let file = urls(&styles, &["#map"]);
+        assert_eq!(line_color(&file), color, "{length}");
+    }
+}
+
 /// The styles of one way: maps and the style at their end.
 const STEPS_MAX_TESTED: usize = 8;
 
@@ -610,6 +625,15 @@ fn text_that_is_no_moment_is_refused() {
     }
     assert!(moment("2020-02-29T23:59:59.999Z").is_some());
     assert!(moment(" 2000-02-29T00:00:00Z ").is_some());
+}
+
+#[test]
+fn a_hidden_folder_hides_its_track() {
+    let inside = placemark(&track(&WHENS[..1], &THREE[..1]));
+    let file = tracked(&format!(
+        "<Folder><visibility>0</visibility>{inside}</Folder>"
+    ));
+    assert!(file.tracks[0].hidden);
 }
 
 #[test]
