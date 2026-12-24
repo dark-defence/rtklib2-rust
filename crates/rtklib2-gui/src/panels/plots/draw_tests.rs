@@ -554,7 +554,6 @@ fn the_folder_of_a_file_is_in_no_text() {
                 Row::Failed { name, text, .. } => format!("{name} {text}"),
                 Row::Open(open) => format!("{} {} {:?}", open.name(), open.kinds(), open.file()),
                 Row::Kml(open) => open.name().to_owned(),
-                Row::Recording { name, .. } => name.to_owned(),
             })
             .collect()
     };

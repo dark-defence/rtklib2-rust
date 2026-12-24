@@ -1,6 +1,7 @@
 //! The left panel: the receivers, the connection and the recording of the
 //! selected one, the two switches of the message outputs and the list of the
-//! files. It scrolls, so that a low window reaches all of it. The choice of the
+//! files. A selected recording has its own block in the place of the connection and
+//! the switches. It scrolls, so that a low window reaches all of it. The choice of the
 //! ground map stands below it and stays in view.
 
 use std::time::Instant;
@@ -13,7 +14,7 @@ use crate::map::ground::{self, Base, Ground};
 use crate::map::source::{NAMES, ROADS};
 use crate::open::Files;
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView, FIELD_WIDTH};
-use crate::panels::receivers::{Block, EntryAction, ReceiversPanel, is_listed};
+use crate::panels::receivers::{Block, EntryAction, ReceiversPanel, is_listed, recording_block};
 use crate::panels::satellites::SatelliteView;
 use crate::receivers::Receivers;
 
@@ -101,7 +102,7 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
                 // Long texts wrap, so that they do not make the panel wider than
                 // the fields.
                 ui.set_max_width(FIELD_WIDTH);
-                let entry = receivers_block.show(
+                let mut entry = receivers_block.show(
                     ui,
                     Block {
                         receivers,
@@ -111,26 +112,20 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
                     },
                 );
                 ui.separator();
-                // Ids per receiver: a field keeps its undo history by its id.
-                let own = ui.push_id(receivers.selected().id(), |ui| connection.show(ui, view));
-                let action = own.inner;
-                ui.separator();
-                ui.add_enabled(
-                    !view.connected,
-                    egui::Checkbox::new(
-                        &mut options.gui_messages,
-                        "Turn on the GUI messages in RAM",
-                    ),
-                )
-                .on_hover_text(format!("Used when the port opens. {OUTPUTS_STAY_TEXT}"));
-                ui.checkbox(
-                    &mut options.raw_measurements,
-                    "Turn on raw measurements in RAM",
-                )
-                .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
+                let mut action = None;
+                let selected = receivers.selected();
+                if selected.recording().is_some() {
+                    entry.extend(recording_block(ui, selected, view.busy));
+                } else {
+                    // Ids per receiver: a field keeps its undo history by its id.
+                    let own = ui.push_id(selected.id(), |ui| connection.show(ui, view));
+                    action = own.inner;
+                    ui.separator();
+                    switches(ui, view.connected, options);
+                }
                 ui.separator();
                 let listed = receivers.iter().any(is_listed);
-                let layer = layers.show_files(ui, files, listed, view.busy);
+                let layer = layers.show_files(ui, files, listed);
                 Asked {
                     connection: action,
                     entry,
@@ -140,6 +135,20 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         })
         .inner
         .inner
+}
+
+/// The two switches of the message outputs.
+fn switches(ui: &mut egui::Ui, connected: bool, options: &mut DeviceOptions) {
+    ui.add_enabled(
+        !connected,
+        egui::Checkbox::new(&mut options.gui_messages, "Turn on the GUI messages in RAM"),
+    )
+    .on_hover_text(format!("Used when the port opens. {OUTPUTS_STAY_TEXT}"));
+    ui.checkbox(
+        &mut options.raw_measurements,
+        "Turn on raw measurements in RAM",
+    )
+    .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
 }
 
 /// The side of the mark on the button of the ground map (points).

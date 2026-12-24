@@ -16,12 +16,12 @@ use std::time::Duration;
 use eframe::egui;
 use rtklib2_formats::ubx::FrameReader;
 
+use crate::compare;
 use crate::job::{Job, Polled, Progress};
 use crate::kml;
 use crate::kmz::{self, Unpacked};
 use crate::layers::kind_name;
 use crate::map::shapes::{self, Prepared};
-use crate::compare;
 use crate::series::{self, Others, Series};
 use crate::solution_file::{
     self, BadLines, Counting, Failure, Heights, Limits, POINTS_MAX, Places, SolutionFile, Values,
@@ -204,12 +204,6 @@ pub(crate) enum Row<'a> {
     },
     Open(&'a OpenFile),
     Kml(&'a OpenKml),
-    /// A recording: nothing of it is shown on the map or in the plots.
-    Recording {
-        number: u64,
-        name: &'a str,
-        bytes: u64,
-    },
     Failed {
         number: u64,
         name: &'a str,
@@ -221,7 +215,8 @@ pub(crate) enum Row<'a> {
 pub(crate) enum Content {
     Solution(Box<(SolutionFile, Series, Others)>),
     Kml(Prepared),
-    /// A recording of a u-blox receiver: it is not read further.
+    /// A recording of a u-blox receiver: it is not read further here. It goes to the
+    /// list of receivers.
     Recording,
 }
 
@@ -249,11 +244,8 @@ enum State {
     Reading(Job<Loaded>, PathBuf),
     Open(OpenFile),
     Kml(OpenKml),
-    /// The absolute path of the recording and its size.
-    Recording {
-        path: PathBuf,
-        bytes: u64,
-    },
+    /// A recording: its entry leaves this list in the same poll.
+    Recording,
     Failed(String),
 }
 
@@ -277,6 +269,8 @@ pub(crate) struct Files {
     points_max: usize,
     /// What the names of the files that were added last say.
     added: Added,
+    /// The recordings that the list of receivers has not taken.
+    recordings: Vec<PathBuf>,
 }
 
 impl Default for Files {
@@ -289,6 +283,7 @@ impl Default for Files {
             nothing_chosen: false,
             points_max: POINTS_MAX,
             added: Added::Other,
+            recordings: Vec::new(),
         }
     }
 }
@@ -417,10 +412,12 @@ impl Files {
                     name: entry.name.clone(),
                     prepared,
                 }),
-                Polled::Done(Ok(Content::Recording)) => State::Recording {
-                    path: std::path::absolute(&*path).unwrap_or_else(|_| path.clone()),
-                    bytes: job.progress().total(),
-                },
+                Polled::Done(Ok(Content::Recording)) => {
+                    let absolute = std::path::absolute(&*path);
+                    self.recordings
+                        .push(absolute.unwrap_or_else(|_| path.clone()));
+                    State::Recording
+                }
                 Polled::Done(Err(Failure::Message(text))) => State::Failed(text),
                 // A cancelled job is dropped with its entry, so this comes from a fault.
                 Polled::Done(Err(Failure::Cancelled)) | Polled::Failed => {
@@ -429,6 +426,8 @@ impl Files {
             };
             entry.state = next;
         }
+        self.entries
+            .retain(|entry| !matches!(entry.state, State::Recording));
         self.start_next(ctx);
         if self.entries.iter().any(Entry::is_reading) {
             ctx.request_repaint_after(REPAINT_PERIOD);
@@ -473,19 +472,16 @@ impl Files {
         self.entries.retain(|entry| entry.number != number);
     }
 
+    /// The recordings that were found since the last call, in the order of the list,
+    /// with absolute paths.
+    pub(crate) fn take_recordings(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.recordings)
+    }
+
     /// What the names of the files that were added last say. A name says nothing of
     /// what a file is read as; it says which view is to be shown.
     pub(crate) fn added(&self) -> Added {
         self.added
-    }
-
-    /// The path of the recording with `number`.
-    pub(crate) fn recording_path(&self, number: u64) -> Option<&Path> {
-        let entry = self.entries.iter().find(|entry| entry.number == number)?;
-        match &entry.state {
-            State::Recording { path, .. } => Some(path),
-            _ => None,
-        }
     }
 
     /// The points of all open files, the coordinates of KML files among them.
@@ -540,11 +536,8 @@ impl Files {
                 },
                 State::Open(open) => Row::Open(open),
                 State::Kml(open) => Row::Kml(open),
-                State::Recording { bytes, .. } => Row::Recording {
-                    number,
-                    name,
-                    bytes: *bytes,
-                },
+                // [`Files::poll`] takes it out of the list.
+                State::Recording => Row::Waiting { number, name },
                 State::Failed(text) => Row::Failed { number, name, text },
             }
         })
@@ -557,8 +550,7 @@ impl Row<'_> {
         match self {
             Row::Waiting { number, .. }
             | Row::Reading { number, .. }
-            | Row::Failed { number, .. }
-            | Row::Recording { number, .. } => *number,
+            | Row::Failed { number, .. } => *number,
             Row::Open(open) => open.number,
             Row::Kml(open) => open.number,
         }
