@@ -830,8 +830,8 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - Kind: undefined behaviour, crash or hang.
 - Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`).
 - C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
-- C place: `src/rinex.c`: function `decode_obsh`, lines 409-424 and 452-472; function
-  `readrnxh`, lines 728-732; function `decode_obsepoch`, lines 752, 756; function
+- C place: `src/rinex.c`: function `decode_obsh`, lines 395-402, 409-424 and 452-472;
+  function `readrnxh`, lines 728-732; function `decode_obsepoch`, lines 752, 756; function
   `decode_eph`, lines 1207 and 1226-1236; function `decode_geph`, lines 1317-1319 and
   1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1416-1450,
   1479.
