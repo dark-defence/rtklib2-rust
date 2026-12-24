@@ -187,8 +187,10 @@ fn a_pointed_moment_is_above_the_kept_one() {
     assert!(cursor.at().is_none());
 }
 
-// A file with no point and a track whose points lack their times are layers with no
-// epoch. They stand first here, where the owner of a moment and of a step is looked for.
+// A file with no point and a track whose points lack
+// their times are layers with no epoch. They stand
+// first here, where the owner of a moment and of a
+// step is looked for.
 #[test]
 fn a_layer_without_an_epoch_takes_no_part() {
     let made = Made::new();

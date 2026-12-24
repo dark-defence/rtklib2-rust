@@ -291,8 +291,8 @@ pub(crate) fn receiver_time(pvt: &NavPvt) -> Option<Time> {
 }
 
 /// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
-/// same epoch as `pvt`; the reported accuracy is the one of `pvt`. A base position is not
-/// measured, so it has no estimate.
+/// same epoch as `pvt`; the reported accuracy is the one of `pvt`. A base position is
+/// not measured, so it has no estimate.
 pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
     let point = TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt));
     let base = pvt.fix_type == FixType::TimeOnly;
