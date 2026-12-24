@@ -36,9 +36,9 @@ pub fn check_writers(
     let [residual, state] =
         writers.map(|writer| String::from_utf8(writer.into_inner()).expect("text"));
     let expected = expected_status(run);
-    let lines = check_status_text(run, &residual, &expected, information);
+    let (lines, _) = check_status_text(run, &residual, &expected, information, &[]);
     let expected = without_satellite_lines(&expected);
-    check_status_text(run, &state, &expected, information);
+    check_status_text(run, &state, &expected, information, &[]);
     lines
 }
 
@@ -131,20 +131,28 @@ fn units_apart(port: &str, c: &str) -> Option<u128> {
     (port_decimals == c_decimals).then(|| port.abs_diff(c))
 }
 
-/// Compares the status text `written` with `expected`, line by line, and returns the number
-/// of lines. The fields of `information` are not compared.
+/// Compares the status text `written` with `expected`, line by line. Returns the number of
+/// lines and the number of lines with a difference in a field of `near`. The fields of
+/// `information` are not compared. A field of `near` (kind of line, numbers of fields) may
+/// be one unit of its last decimal apart also under rule W.
 ///
 /// Rule W (`WHOLE_C_TEXT_RULE`, macOS on ARM64 in a release build): every other field is
 /// equal as text, and the line ends are equal. Rule S (every target and build): the same
 /// count of lines and fields; a field without a point is equal as text; a field with a
 /// point has the same count of decimals and differs by at most one unit of its last one.
 /// Each panic message starts with the run name and the line number.
-pub fn check_status_text(run: &str, written: &str, expected: &str, information: &[&str]) -> usize {
+pub fn check_status_text(
+    run: &str,
+    written: &str,
+    expected: &str,
+    information: &[&str],
+    near: &[(&str, std::ops::Range<usize>)],
+) -> (usize, usize) {
     let written: Vec<&str> = written.split_inclusive('\n').collect();
     let expected: Vec<&str> = expected.split_inclusive('\n').collect();
     assert!(!expected.is_empty(), "{run}: no expected status line");
     let skipped: Vec<_> = information.iter().map(|name| fields_of(name)).collect();
-    let (mut equal, mut largest) = (0, (0, 0));
+    let (mut equal, mut near_lines, mut largest) = (0, 0, (0, 0));
     for (index, (port, c)) in written.iter().zip(&expected).enumerate() {
         let number = index + 1;
         equal += usize::from(port == c);
@@ -156,6 +164,7 @@ pub fn check_status_text(run: &str, written: &str, expected: &str, information: 
             c_fields.len(),
             "{run}: line {number}: port {port:?}, C {c:?}"
         );
+        let mut is_near_line = false;
         for (field, (port_text, c_text)) in port_fields.iter().zip(&c_fields).enumerate() {
             let skip = |(kind, fields): &(&str, std::ops::Range<usize>)| {
                 c_fields[0] == *kind && fields.contains(&field)
@@ -164,12 +173,15 @@ pub fn check_status_text(run: &str, written: &str, expected: &str, information: 
                 continue;
             }
             let units = units_apart(port_text, c_text);
+            let is_near = near.iter().any(skip);
+            is_near_line |= is_near;
             assert!(
-                !WHOLE_C_TEXT_RULE && units.is_some_and(|units| units <= 1),
+                (is_near || !WHOLE_C_TEXT_RULE) && units.is_some_and(|units| units <= 1),
                 "{run}: line {number}: field {field}: port {port_text:?}, C {c_text:?}"
             );
             largest = largest.max((units.unwrap_or(0), number));
         }
+        near_lines += usize::from(is_near_line);
     }
     assert_eq!(
         written.len(),
@@ -183,7 +195,7 @@ pub fn check_status_text(run: &str, written: &str, expected: &str, information: 
         largest.0,
         largest.1
     );
-    expected.len()
+    (expected.len(), near_lines)
 }
 
 /// The lines of `status` without the satellite lines: what the level `state` holds.

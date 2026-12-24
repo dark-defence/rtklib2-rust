@@ -7,6 +7,8 @@
 
 mod common;
 
+mod float_doppler;
+
 mod rtk_harness;
 
 mod status_text;
@@ -14,11 +16,13 @@ mod status_text;
 use std::collections::BTreeSet;
 
 use common::{read_original_run_file, read_reference_text, testdata};
+use float_doppler::cast_dopplers;
 use rtk_harness::{pair_options, read_rtk_run};
 use rtklib2_core::rtk::Rtk;
+use rtklib2_formats::status::{StatusLevel, StatusWriter};
 use status_text::{
-    STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_writers, expected_status,
-    lines_file_name, writers,
+    STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_status_text, check_writers,
+    expected_status, information_of, lines_file_name, writers,
 };
 
 /// The fields that name a status line: the kind, the week and the time of week, and for a
@@ -138,4 +142,84 @@ fn the_status_text_of_three_more_runs_is_that_of_c() {
         lines += check_writers(name, writers, &[]);
     }
     assert_eq!(VIEW_RUN_LINES + lines, STATUS_LINES);
+}
+
+/// The fields of the velocity of a `$VELACC` line.
+const VELOCITY_FIELDS: [(&str, std::ops::Range<usize>); 1] = [("$VELACC", 4..7)];
+
+/// The runs whose rover has Doppler, with the count of `$VELACC` lines that may differ from
+/// C on macOS on ARM64 in a release build when the Doppler is that of the reader (known
+/// difference K8, point 7, of `rtklib2_formats::rinex::obs`). The limit 12 is what rtklib2
+/// gives there, not a value of RTKLIB-EX. `multi_static` prints the constant velocity of
+/// its filter.
+const REAL_DOPPLER_RUNS: [(&str, std::ops::RangeInclusive<usize>); 4] = [
+    ("multi_kin", 1..=12),
+    ("multi_dop", 1..=12),
+    ("multi_l3", 1..=12),
+    ("multi_static", 0..=0),
+];
+
+/// Two engines over the same epochs: one with the Doppler of the reader, one with the
+/// Doppler cast to `f32` as C holds it. The text of the first is compared with the C status
+/// file, with the velocity at most one unit apart. Every other result of the two engines is
+/// equal, so the cast reaches the velocity only.
+#[test]
+fn the_doppler_of_the_reader_changes_only_the_velocity() {
+    for (name, velocity_lines) in REAL_DOPPLER_RUNS {
+        let real = read_rtk_run(name);
+        let mut cast = read_rtk_run(name);
+        let changed = cast_dopplers(&mut cast.rover) + cast_dopplers(&mut cast.base);
+        assert!(changed > 0, "{name}: the cast changes no Doppler");
+        let mut engine = Rtk::new(pair_options(&real)).expect("valid options");
+        let mut cast_engine = Rtk::new(pair_options(&cast)).expect("valid options");
+        let mut writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
+        let mut velocity_differs = 0;
+        for (index, rover) in real.rover.iter().enumerate() {
+            let base = real.engine_base(index);
+            let mut result = engine.solve(rover, &base, &real.base_position, &real.nav);
+            let base = cast.engine_base(index);
+            let rover = &cast.rover[index];
+            let mut other = cast_engine.solve(rover, &base, &cast.base_position, &cast.nav);
+            if let Ok(solution) = &result {
+                writer.write_rtk(solution, &engine).expect("written");
+            }
+            if let (Ok(a), Ok(b)) = (&mut result, &mut other) {
+                velocity_differs += usize::from(a.velocity != b.velocity);
+                (a.velocity, b.velocity) = (None, None);
+            }
+            assert_eq!(result, other, "{name}: epoch {index}");
+            let [states, other_states] = [&engine, &cast_engine].map(|engine| {
+                [Some(engine.states()), engine.fixed_states()].map(|states| {
+                    states.map(|mut states| {
+                        states.velocity = None;
+                        states
+                    })
+                })
+            });
+            assert_eq!(states, other_states, "{name}: epoch {index}: states");
+            assert_eq!(
+                engine.satellites(),
+                cast_engine.satellites(),
+                "{name}: epoch {index}: satellites"
+            );
+            assert_eq!(
+                engine.events(),
+                cast_engine.events(),
+                "{name}: epoch {index}: events"
+            );
+        }
+        let written = String::from_utf8(writer.into_inner()).expect("text");
+        let expected = expected_status(name);
+        let information = information_of(name);
+        let (_, differ) =
+            check_status_text(name, &written, &expected, information, &VELOCITY_FIELDS);
+        println!(
+            "{name}: velocity lines that differ: {differ}; epochs with another velocity \
+             after the cast: {velocity_differs}; Doppler values that the cast changes: {changed}"
+        );
+        if rtk_harness::WHOLE_C_TEXT_RULE {
+            assert!(velocity_lines.contains(&differ), "{name}: {differ} lines");
+        }
+        assert!(velocity_differs > 0, "{name}: the velocity is the same");
+    }
 }
