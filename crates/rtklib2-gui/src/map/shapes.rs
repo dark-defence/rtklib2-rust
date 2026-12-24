@@ -492,7 +492,8 @@ struct Dot<'a> {
 }
 
 /// The dots of a view: the first one of each cell and colour. They come from the top
-/// one down, so the one that lies on top stays. While there are over [`DOTS_MAX`], a cell is doubled, up to the largest one.
+/// one down, so the one that lies on top stays. A dot without a name takes the one of
+/// the next lower dot of its cell. While there are over [`DOTS_MAX`], a cell is doubled, up to the largest one.
 /// Then a cell has one dot for all colours, so the number of dots ends at the limit
 /// whatever the file says.
 struct Cells<'a> {
@@ -528,13 +529,20 @@ impl<'a> Cells<'a> {
         }
     }
 
-    /// Keeps the dot when its cell has none.
+    /// Keeps the dot when its cell has none; else gives the dot of the cell its name
+    /// when it has none.
     fn put(&mut self, dot: Dot<'a>) {
         let at = |v: f32| (v / self.size).floor() as i32;
         let colour = self.by_colour.then_some(dot.colour);
-        if let Entry::Vacant(cell) = self.seen.entry((at(dot.at.x), at(dot.at.y), colour)) {
-            cell.insert(self.kept.len());
-            self.kept.push(dot);
+        match self.seen.entry((at(dot.at.x), at(dot.at.y), colour)) {
+            Entry::Vacant(cell) => {
+                cell.insert(self.kept.len());
+                self.kept.push(dot);
+            }
+            Entry::Occupied(cell) => {
+                let kept = &mut self.kept[*cell.get()];
+                kept.name = kept.name.or(dot.name);
+            }
         }
     }
 

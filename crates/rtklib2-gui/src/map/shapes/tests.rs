@@ -907,3 +907,25 @@ fn of_two_dots_on_one_spot_the_upper_one_wins() {
     let red = Color32::from_rgb(0xff, 0, 0);
     assert_eq!(colours, [COLOURS.edge, COLOURS.edge, green, red]);
 }
+
+// The upper place has no name, the lower one on the same spot has one.
+#[test]
+fn a_dot_without_a_name_takes_the_one_under_it() {
+    let folder = |inside: &str| format!("<Folder>{}</Folder>", placemark(inside));
+    let under = folder(&format!("<name>low</name>{}", point([0.0, 0.0])));
+    let prepared = prepared(&format!("{under}{}", folder(&point([0.0, 0.0]))));
+    let drawing = drawn(&near(), &prepared);
+    assert_eq!(circles(&drawing.dots).len(), 2);
+    let names: Vec<_> = drawing.names.iter().map(|n| n.text.as_ref()).collect();
+    assert_eq!(names, ["low"]);
+    let wanted: Vec<_> = prepared
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, group)| Wanted {
+            shapes: &group.places,
+            named: i > 0,
+        })
+        .collect();
+    assert!(draw(&near(), &wanted, COLOURS).names.is_empty());
+}
