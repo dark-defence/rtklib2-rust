@@ -705,14 +705,15 @@ impl App {
     }
 
     /// Puts the newest place of the track of `origin` on the clipboard. It goes there
-    /// alone: not to the status text.
+    /// alone: not to the status text. The status of its receiver says so.
     fn copy_place(&mut self, ctx: &egui::Context, origin: TrackOrigin) {
         let of = origin.receiver().and_then(|id| self.receivers.get(id));
         let tracks = of.map_or(&[][..], |of| of.model.tracks.tracks());
         let track = tracks.iter().find(|track| track.origin() == origin);
-        if let Some(text) = track.and_then(place_to_copy) {
+        let of = of.map(|of| of.id());
+        if let (Some(id), Some(text)) = (of, track.and_then(place_to_copy)) {
             ctx.copy_text(text);
-            self.receivers.selected_mut().model.status = COPIED_TEXT.to_owned();
+            self.receivers.set_status(id, COPIED_TEXT);
         }
     }
 }

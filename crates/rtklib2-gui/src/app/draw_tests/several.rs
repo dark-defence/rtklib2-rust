@@ -568,3 +568,28 @@ fn n2_a_click_on_a_box_of_another_receiver_takes_the_name_and_the_box() {
     assert_eq!(names(&app)[1], "x");
     assert_eq!(shown(&mut app), before - 1);
 }
+
+#[test]
+fn the_copy_of_a_row_speaks_at_the_status_of_its_receiver() {
+    let mut app = window_with_two_tracks();
+    app.receivers.add_selected();
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    app.receivers.select(second);
+    map_frame(&mut app, Vec::new());
+    let status = |app: &App, id| app.receivers.get(id).expect("listed").model.status.clone();
+    let other = status(&app, second);
+    for menu in ["Menu of Raw", "Menu of Receiver 1"] {
+        press_spoken(&mut app, menu);
+        press(&mut app, "Copy latitude, longitude");
+        assert_eq!(
+            status(&app, first),
+            "Latitude and longitude copied.",
+            "{menu}"
+        );
+        assert_eq!(status(&app, second), other, "{menu}");
+        app.receivers.select(first);
+        app.receivers.selected_mut().model.status.clear();
+        app.receivers.select(second);
+        map_frame(&mut app, Vec::new());
+    }
+}
