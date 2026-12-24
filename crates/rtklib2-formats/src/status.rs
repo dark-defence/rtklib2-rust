@@ -3,11 +3,12 @@
 //! The solution status file of RTKLIB (`.stat`).
 //!
 //! [`StatusWriter`] writes the lines of one epoch after each solution of the RTK engine,
-//! [`rtklib2_core::rtk::Rtk::solve`]. The file holds what `rnx2rtkp` of RTKLIB-EX writes
-//! with its option `-y`. Three kinds of lines of that file are not written: the lines of
-//! single point positioning, the lines of PPP, and the receiver bias lines (`$HWBIAS`).
-//! RTKLIB-EX writes those only when it estimates the GLONASS receiver bias (option
-//! `pos2-gloarmode=autocal`), and the engine has no such estimate.
+//! [`rtklib2_core::rtk::Rtk::solve`], or of single point positioning,
+//! [`rtklib2_core::spp::Spp::solve_with_satellites`]. The file holds what `rnx2rtkp` of
+//! RTKLIB-EX writes with its option `-y`. Two kinds of lines of that file are not written:
+//! the lines of PPP and the receiver bias lines (`$HWBIAS`). RTKLIB-EX writes those only
+//! when it estimates the GLONASS receiver bias (option `pos2-gloarmode=autocal`), and the
+//! engine has no such estimate.
 //!
 //! # Lines
 //!
@@ -39,6 +40,11 @@
 //! `lock` counts epochs and can be negative; `outage`, `slips` and `rejects` are counts.
 //! The phase bias and its variance are in cycles and cycles^2 (m and m^2 with the
 //! ionosphere-free combination). The channel bias is 0: the engine does not estimate it.
+//!
+//! An epoch of single point positioning has the lines `$POS`, `$VELACC`, `$CLK` and `$SAT`.
+//! `$POS` holds the position of the solution, and its three fields of the fixed states are
+//! 0. The `$SAT` lines have one frequency and hold the azimuth, the elevation, the code
+//! residual and the signal strength; the other fields are 0.
 //!
 //! Without dynamics the velocity is that of the Doppler measurements and the other nine
 //! fields of `$VELACC` are 0. The RINEX reader keeps the Doppler with more digits than
@@ -122,7 +128,7 @@ use rtklib2_core::rtk::{
     AmbiguityUse, FrequencyStatus, Rtk, RtkIonosphere, RtkStates, RtkTroposphere, SatelliteStatus,
 };
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::Solution;
+use rtklib2_core::spp::{Solution, SppSatellite};
 use rtklib2_core::time::Time;
 
 use crate::Error;
@@ -202,11 +208,11 @@ impl<W: Write> StatusWriter<W> {
             position_of(Some(&states)),
             position_of(fixed.as_ref()),
         );
-        let frame = ecef_to_geodetic(&solution.position);
-        let turned = |block: Option<[f64; 3]>| local(&frame, block);
         // The RTK filter has the velocity only with dynamics. Without it the velocity is
         // that of the single point step, and the other nine fields are zero.
         let motion = if rtk.options().dynamics {
+            let frame = ecef_to_geodetic(&solution.position);
+            let turned = |block: Option<[f64; 3]>| local(&frame, block);
             let fixed_velocity = fixed.as_ref().and_then(|states| states.velocity);
             let fixed_acceleration = fixed.as_ref().and_then(|states| states.acceleration);
             [
@@ -216,18 +222,10 @@ impl<W: Write> StatusWriter<W> {
                 turned(fixed_acceleration),
             ]
         } else {
-            let velocity = solution.velocity.map(|velocity| velocity.ecef);
-            [turned(velocity), [0.0; 3], [0.0; 3], [0.0; 3]]
+            doppler_motion(solution)
         };
         velocity_line(&mut self.text, stamp, motion);
-        let offsets = clock_offsets(|system| {
-            let entry = solution
-                .time_offsets
-                .iter()
-                .find(|entry| entry.system == system);
-            entry.map(|entry| entry.offset)
-        });
-        clock_line(&mut self.text, stamp, solution.clock_bias, offsets);
+        solution_clock_line(&mut self.text, stamp, solution);
         let views = rtk.satellites();
         if rtk.options().ionosphere == RtkIonosphere::Estimate {
             for view in views.iter().filter(|view| view.spp_valid) {
@@ -247,6 +245,38 @@ impl<W: Write> StatusWriter<W> {
                     let row = satellite_row(view, number, status);
                     satellite_line(&mut self.text, stamp.week, stamp.tow, &row);
                 }
+            }
+        }
+        self.output.write_all(self.text.as_bytes())?;
+        Ok(())
+    }
+
+    /// Writes the lines of one epoch of single point positioning. `solution` and
+    /// `satellites` are the `Ok` value of
+    /// [`Spp::solve_with_satellites`](rtklib2_core::spp::Spp::solve_with_satellites). With
+    /// [`StatusLevel::Residual`] each used entry has one line, in the order of
+    /// [`Satellite`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the output does not take the text. The text of the epoch goes to
+    /// the output in one `write_all` call.
+    pub fn write_single(
+        &mut self,
+        solution: &Solution,
+        satellites: &[SppSatellite],
+    ) -> Result<(), Error> {
+        self.text.clear();
+        let stamp = stamp_of(solution.time, solution.status.q());
+        let position = solution.position.into_array();
+        position_line(&mut self.text, stamp, position, [0.0; 3]);
+        velocity_line(&mut self.text, stamp, doppler_motion(solution));
+        solution_clock_line(&mut self.text, stamp, solution);
+        if self.level == StatusLevel::Residual {
+            let mut used: Vec<_> = satellites.iter().filter(|entry| entry.used).collect();
+            used.sort_by_key(|entry| entry.satellite);
+            for entry in used {
+                satellite_line(&mut self.text, stamp.week, stamp.tow, &single_row(entry));
             }
         }
         self.output.write_all(self.text.as_bytes())?;
@@ -368,6 +398,26 @@ fn satellite_row(
     }
 }
 
+/// The row of a used satellite of single point positioning: the values of the RTK engine
+/// are 0.
+fn single_row(entry: &SppSatellite) -> SatelliteRow {
+    SatelliteRow {
+        satellite: entry.satellite,
+        frequency: 1,
+        look: [entry.azimuth, entry.elevation],
+        residuals: [entry.residual, None],
+        valid: false,
+        snr: entry.snr,
+        ambiguity: 0,
+        slip: 0,
+        lock: 0,
+        outage: 0,
+        slips: 0,
+        rejects: 0,
+        bias: [None, None],
+    }
+}
+
 /// The line `$SAT`. The last field is the inter-channel bias of the satellite, which the
 /// engine does not estimate, so it is 0.
 fn satellite_line(text: &mut String, week: i64, tow: f64, row: &SatelliteRow) {
@@ -401,6 +451,26 @@ fn satellite_line(text: &mut String, week: i64, tow: f64, row: &SatelliteRow) {
 fn local(frame: &Geodetic, ecef: Option<[f64; 3]>) -> [f64; 3] {
     let ecef = EcefVector::from_raw(ecef.unwrap_or([0.0; 3]));
     ecef_to_enu(frame, &ecef).into_array()
+}
+
+/// The motion of a line `$VELACC` from the velocity of the solution, which comes from the
+/// Doppler measurements: the other nine fields are zero.
+fn doppler_motion(solution: &Solution) -> [[f64; 3]; 4] {
+    let frame = ecef_to_geodetic(&solution.position);
+    let velocity = solution.velocity.map(|velocity| velocity.ecef);
+    [local(&frame, velocity), [0.0; 3], [0.0; 3], [0.0; 3]]
+}
+
+/// The line `$CLK` of the receiver clock values of `solution`.
+fn solution_clock_line(text: &mut String, stamp: Stamp, solution: &Solution) {
+    let offsets = clock_offsets(|system| {
+        let entry = solution
+            .time_offsets
+            .iter()
+            .find(|entry| entry.system == system);
+        entry.map(|entry| entry.offset)
+    });
+    clock_line(text, stamp, solution.clock_bias, offsets);
 }
 
 /// The line `$POS`: the position of the float states and of the fixed states (ECEF, m).
