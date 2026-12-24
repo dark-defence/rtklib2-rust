@@ -1013,12 +1013,12 @@ const MARKED: [&str; 3] = [
     "testdata/reference/ubx_20080526_304.nav",
 ];
 
-/// The line of the mark behind the last epoch, which RTKLIB-EX does not write (known
-/// difference KD-PP15 of `rtklib2_core::post`).
+/// The line of the mark behind the last epoch, which RTKLIB-EX does not write
+/// (known difference KD-PP15 of `rtklib2_core::post`).
 const NOT_VALID_LAST: &str = "1481   107988.500   Q=0, Time mark is not valid\n";
 
-/// The lines of an events file against the lines of C and the added line, which is first
-/// in a backward run.
+/// The lines of an events file against the lines of C and the added line, which
+/// is first in a backward run.
 fn assert_events(test: &str, port: &str, c_name: &str, backward: bool) {
     let c = read_stable_or_original_text(c_name);
     let mut expected: Vec<&str> = c.split_inclusive('\n').collect();
@@ -1037,8 +1037,8 @@ fn assert_events(test: &str, port: &str, c_name: &str, backward: bool) {
     assert_c_lines(test, &lines.concat(), &c);
 }
 
-/// A run with time marks writes the events file beside its output: the plain run, a
-/// combined run and a backward run.
+/// A run with time marks writes the events file beside its output: the plain run,
+/// a combined run and a backward run.
 #[test]
 fn a_run_with_time_marks_writes_the_events_file_of_c() {
     let comb = ["-k", "testdata/reference/post_mark_comb.conf"];

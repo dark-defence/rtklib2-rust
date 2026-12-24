@@ -34,11 +34,11 @@
 //! Its name is that of the `.pos` file with the last extension of the file name cut and
 //! `_events.pos` added: `folder.1/res` gives `folder.1/res_events.pos`, and a name such as
 //! `.res` is not cut. It has the header and the form of the `.pos` file and one line for
-//! each mark, as [`PosWriter::write_mark`] writes it
-//! ([`rtklib2_core::post`] says how the positions are found). After a stopped run it has
-//! the marks whose next epoch was solved; after a stopped combined run it has the header
-//! only. A run without a mark leaves an events file of an earlier run as it is and names it
-//! in [`PostReport::earlier_events_file`].
+//! each mark, as [`PosWriter::write_mark`] writes it ([`rtklib2_core::post`] says how the
+//! positions are found). After a stopped run it has the marks whose next epoch was
+//! solved; after a stopped combined run it has the header only. A run without a mark
+//! leaves an events file of an earlier run as it is and names it in
+//! [`PostReport::earlier_events_file`].
 //!
 //! # Memory
 //!
@@ -737,9 +737,9 @@ pub fn run_to_writer(
 
 /// A run over files that writes the `.pos` file `name` and, when `output.status` is set,
 /// the status file `<name>.stat`, and, when the rover has time marks in the span, the
-/// events file (see the module documentation). A missing folder of `name` is made. Old files of these
-/// names are replaced only after all inputs are read, the options are checked and every
-/// output is open.
+/// events file (see the module documentation). A missing folder of `name` is made. Old
+/// files of these names are replaced only after all inputs are read, the options are
+/// checked and every output is open.
 ///
 /// `prepare` is called once, after the inputs are read: it gets the data (for example the
 /// antenna values of the headers), may change the form of the `.pos` file and gives the
