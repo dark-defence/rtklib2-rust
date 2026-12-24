@@ -4,6 +4,8 @@
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
+use crate::common::{read_original_run_file, read_reference_text, testdata};
+
 /// The folder of the status lines of the changed C program.
 pub const STATUS_FOLDER: &str = "stable_status";
 
@@ -25,4 +27,26 @@ pub fn changed_lines(text: &str) -> Vec<(usize, &str)> {
             (number.parse().expect("a line number"), line)
         })
         .collect()
+}
+
+/// The status file that the C program writes for the RTK run `run`, with the line ends.
+pub fn expected_status(run: &str) -> String {
+    if run == WHOLE_FILE_RUN {
+        return read_reference_text(&format!("{STATUS_FOLDER}/rtk_{run}.pos.stat"));
+    }
+    let stored = read_original_run_file(run, ".pos.stat");
+    let mut lines: Vec<&str> = stored.split_inclusive('\n').collect();
+    let name = format!("{STATUS_FOLDER}/{}", lines_file_name(run));
+    if !testdata("reference").join(&name).exists() {
+        return stored;
+    }
+    let changed = read_reference_text(&name);
+    let changed: Vec<(usize, String)> = changed_lines(&changed)
+        .into_iter()
+        .map(|(number, line)| (number, format!("{line}\n")))
+        .collect();
+    for (number, line) in &changed {
+        lines[number - 1] = line;
+    }
+    lines.concat()
 }

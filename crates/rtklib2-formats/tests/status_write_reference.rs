@@ -12,7 +12,7 @@ mod status_text;
 use std::collections::BTreeSet;
 
 use common::{read_original_run_file, read_reference_text, testdata};
-use status_text::{STATUS_FOLDER, WHOLE_FILE_RUN, changed_lines, lines_file_name};
+use status_text::{STATUS_FOLDER, WHOLE_FILE_RUN, changed_lines, expected_status, lines_file_name};
 
 /// The fields that name a status line: the kind, the week and the time of week, and for a
 /// satellite line also the fields that name the satellite and the frequency or receiver.
@@ -81,4 +81,26 @@ fn the_stored_status_lines_fit_the_stored_files() {
         .map(|entry| entry.expect("entry").file_name().to_string_lossy().into())
         .collect();
     assert_eq!(found, names, "the files of the folder and of section 46");
+}
+
+#[test]
+fn the_whole_file_of_the_kinematic_run_has_velocities() {
+    let text = expected_status(WHOLE_FILE_RUN);
+    let epochs = text
+        .lines()
+        .filter(|line| line.starts_with("$POS,"))
+        .count();
+    assert_eq!(epochs, 120);
+    // the velocity of the states: the three fields after the status
+    let moving = text
+        .lines()
+        .filter(|line| line.starts_with("$VELACC,"))
+        .filter(|line| {
+            line.split(',')
+                .skip(4)
+                .take(3)
+                .any(|field| field.parse::<f64>().expect("a number") != 0.0)
+        })
+        .count();
+    assert!(moving > 0);
 }
