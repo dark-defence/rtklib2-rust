@@ -248,9 +248,9 @@ fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str) -> bool {
         && (0..ours.len()).all(|i| ours[i] == theirs[i] || deviations.contains(&i))
 }
 
-/// Whether a solution line in degrees prints a variance of 0 beside a covariance that is not 0:
-/// the words 7 to 12 are the deviations north, east and up and the covariances north-east,
-/// east-up and up-north.
+/// Whether a solution line in degrees prints a variance of 0 beside a covariance that
+/// is not 0: the words 7 to 12 are the deviations north, east and up and the
+/// covariances north-east, east-up and up-north.
 fn holds_no_covariance(line: &str) -> bool {
     let words: Vec<&str> = line.split_whitespace().collect();
     let value = |index: usize| words.get(index).and_then(|word| word.parse::<f64>().ok());

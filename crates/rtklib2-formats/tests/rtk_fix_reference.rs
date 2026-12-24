@@ -665,10 +665,10 @@ fn multi_ar_dyn_lies_at_the_surveyed_position_for_moved_base_positions() {
 /// Each tenth epoch of the run with dynamics: 300 s between the epochs.
 const LONG_STEP: usize = 10;
 
-/// With 300 s between the epochs and dynamics on the precision of `f64` is at its limit. Each
-/// epoch gives a position within the bounds of [`check_truth`], or
-/// [`Error::SingularMatrix`]: never a wrong position without an error. How many epochs give the
-/// error depends on the last bits and is only printed.
+/// With 300 s between the epochs and dynamics on the precision of `f64` is at its limit.
+/// Each epoch gives a position within the bounds of [`check_truth`], or
+/// [`Error::SingularMatrix`]: never a wrong position without an error. How many epochs give
+/// the error depends on the last bits and is only printed.
 #[test]
 fn multi_ar_dyn_with_300_s_epochs_gives_a_right_position_or_an_error() {
     let run = read_rtk_run(RTK_DYNAMICS_RUN);
