@@ -18,7 +18,7 @@ enum Kind {
 
 const KINDS: [Kind; 4] = [Kind::ToBase, Kind::ToRover, Kind::Keep, Kind::Factory];
 
-/// A receiver with the dialog of `kind` not yet open: the memory kept for good holds
+/// A receiver with the dialog of `kind` closed: the memory kept for good holds
 /// the settings, and the factory values differ from a base.
 fn model(kind: Kind) -> ConfigModel {
     let now = match kind {
