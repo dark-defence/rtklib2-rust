@@ -447,7 +447,9 @@ left out; the left panel still lists it.
 A KML file lies under the tracks: areas, then lines, then places. The first file of the
 list lies on top, and of places on one spot the upper one is shown. The name of a place
 stands right or left of its dot, and is left out when there is no room. A file that shows
-as a ring has no names of places; so a file with one place shows the name of the file.
+as a ring has no names of places. A file that is one place never shows as a ring: its dot
+carries the name of the place, or the name of the file when the place has none. The same
+holds when the list leaves one place of a file ticked.
 When a view holds more than the program draws, a line at the top says **Zoom in to see
 all lines and areas.**
 

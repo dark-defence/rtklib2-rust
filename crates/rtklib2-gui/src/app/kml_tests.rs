@@ -551,6 +551,61 @@ fn a_file_with_a_ring_has_no_names_of_places() {
 }
 
 #[test]
+fn a_file_of_one_place_has_no_ring_and_its_dot_carries_a_name() {
+    for (case, body, name) in [
+        ("one", named("Spring", 0.0), "Spring"),
+        ("bare", place(0.0, RED), "a.kml"),
+    ] {
+        let mut app = kml_app(case, &[("a.kml", body)]);
+        shapes(&mut app);
+        for width in [500_000.0, 1_000.0] {
+            app.map.camera = map_window(LAT, LON, width).map.camera;
+            assert_eq!(rings(&mut app), 0, "{case} {width}");
+            assert_eq!(dots(&mut app).len(), 1);
+            let drawn = texts(&mut app, name);
+            // The row of the file has its name too.
+            assert_eq!(drawn.len(), 1 + usize::from(name == "a.kml"), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_file_with_one_of_its_places_ticked_counts_as_one_place() {
+    let body = format!(
+        "<Folder><name>A</name>{}</Folder><Folder><name>B</name>{}</Folder>",
+        named("Spring", 0.0),
+        named("Well", 0.2)
+    );
+    let mut app = kml_app("one-ticked", &[("a.kml", body)]);
+    shapes(&mut app);
+    app.map.camera = map_window(LAT, LON, 500_000.0).map.camera;
+    assert_eq!(rings(&mut app), 1);
+    let tick = spoken(&mut app, "Show B of a.kml");
+    click(&mut app, tick);
+    assert_eq!(rings(&mut app), 0);
+    assert_eq!(texts(&mut app, "Spring").len(), 1);
+}
+
+#[test]
+fn of_two_files_of_one_place_each_the_name_of_the_upper_one_is_shown() {
+    let files = [
+        ("a.kml", named("First", 0.0)),
+        ("b.kml", named("Second", 0.0)),
+    ];
+    let mut app = kml_app("two-ones", &files);
+    shapes(&mut app);
+    app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
+    assert_eq!(rings(&mut app), 0);
+    let shown = |app: &mut App| (texts(app, "First").len(), texts(app, "Second").len());
+    assert_eq!(shown(&mut app), (1, 0));
+    let menu = spoken(&mut app, "Menu of b.kml");
+    click(&mut app, menu);
+    let up = place_of(&mut app, "Move up");
+    click(&mut app, up);
+    assert_eq!(shown(&mut app), (0, 1));
+}
+
+#[test]
 fn a_city_name_gives_way_to_the_name_of_a_place() {
     // The built-in map names this city at these degrees.
     let (lat, lon, city) = (47.38, 8.55, "Z\u{fc}rich");

@@ -979,16 +979,24 @@ impl MapView {
             {
                 self.kml_made += 1;
             }
+            let names: Vec<Arc<str>> = files.iter().map(|one| Arc::from(one.name)).collect();
             // The first file of the list lies on top, so it is drawn last.
             let wanted: Vec<Wanted<'_>> = files
                 .iter()
+                .zip(&names)
                 .rev()
-                .flat_map(|file| {
-                    // A file that shows as a ring has no names of places.
+                .flat_map(|(file, name)| {
+                    // A file that shows as a ring has no names of places. A file that is
+                    // one dot never does: its dot carries a name.
+                    let one_dot = shapes::is_one_dot(&file.parts);
                     let ball = ball_of(kml_points(std::slice::from_ref(file)));
-                    let named = small_ball(projection, ball).is_none();
-                    let parts = file.parts.iter();
-                    parts.map(move |&shapes| Wanted { shapes, named })
+                    let named = one_dot || small_ball(projection, ball).is_none();
+                    let unnamed = one_dot.then_some(name);
+                    file.parts.iter().map(move |&shapes| Wanted {
+                        shapes,
+                        named,
+                        unnamed,
+                    })
                 })
                 .collect();
             KeptKml {
@@ -1492,7 +1500,11 @@ fn names(
         let middle = small(projection, std::iter::once(file)).flatten();
         rings.extend(middle.map(|at| (at, file.name.to_owned())));
     }
-    for file in tracks.kml {
+    let ringed = tracks
+        .kml
+        .iter()
+        .filter(|one| !shapes::is_one_dot(&one.parts));
+    for file in ringed {
         let ball = ball_of(kml_points(std::slice::from_ref(file)));
         let middle = small_ball(projection, ball).flatten();
         rings.extend(middle.map(|at| (at, file.name.to_owned())));

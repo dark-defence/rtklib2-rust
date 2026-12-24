@@ -48,6 +48,7 @@ fn everything(prepared: &Prepared) -> Vec<Wanted<'_>> {
         .map(|shapes| Wanted {
             shapes,
             named: true,
+            unnamed: None,
         })
         .collect()
 }
@@ -409,6 +410,7 @@ fn what_a_file_switches_off_is_not_drawn() {
     let wanted = [Wanted {
         shapes: &group.lines,
         named: true,
+        unnamed: None,
     }];
     let drawing = draw(&near(), &wanted, COLOURS);
     assert_eq!((drawing.areas.len(), drawing.lines.len()), (0, 2));
@@ -818,6 +820,7 @@ fn the_top_200_places_have_names() {
     let wanted = [Wanted {
         shapes: &prepared.groups[0].places,
         named: false,
+        unnamed: None,
     }];
     assert!(draw(&projection, &wanted, COLOURS).names.is_empty());
 }
@@ -932,6 +935,7 @@ fn a_dot_without_a_name_takes_the_one_under_it() {
         .map(|(i, group)| Wanted {
             shapes: &group.places,
             named: i > 0,
+            unnamed: None,
         })
         .collect();
     assert!(draw(&near(), &wanted, COLOURS).names.is_empty());
