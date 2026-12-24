@@ -183,6 +183,9 @@ for epoch in &epochs {
 The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
 line with its fields and units.
 
+The file has no receiver bias lines (`$HWBIAS`) and writes 0 as the channel bias of each
+satellite, also with the GLONASS modes auto calibration and fix-and-hold.
+
 ## Fixed ambiguities
 
 The integer ambiguity search of RTK is off by default. To turn it on, set

@@ -8,7 +8,9 @@
 //! RTKLIB-EX writes with its option `-y`. Two kinds of lines of that file are not written:
 //! the lines of PPP and the receiver bias lines (`$HWBIAS`). RTKLIB-EX writes the
 //! `$HWBIAS` lines only when it estimates the GLONASS receiver bias (option
-//! `pos2-gloarmode=autocal`), and the engine has no such estimate.
+//! `pos2-gloarmode=autocal`). The engine estimates that bias with
+//! [`rtklib2_core::rtk::GlonassAmbiguity::AutoCalibration`]
+//! ([`rtklib2_core::rtk::RtkStates::glonass_bias`]), and this writer does not write it.
 //!
 //! # Lines
 //!
@@ -39,7 +41,8 @@
 //! `slip` has bit 0 for a cycle slip and bit 1 for a half cycle that is not resolved.
 //! `lock` counts epochs and can be negative; `outage`, `slips` and `rejects` are counts.
 //! The phase bias and its variance are in cycles and cycles^2 (m and m^2 with the
-//! ionosphere-free combination). The channel bias is 0: the engine does not estimate it.
+//! ionosphere-free combination). The channel bias is written as 0, also when a hold of
+//! fixed integers has moved it in the engine (GLONASS mode fix-and-hold).
 //!
 //! An epoch of single point positioning has the lines `$POS`, `$VELACC`, `$CLK` and `$SAT`.
 //! `$POS` holds the position of the solution, and its three fields of the fixed states are
@@ -418,8 +421,8 @@ fn single_row(entry: &SppSatellite) -> SatelliteRow {
     }
 }
 
-/// The line `$SAT`. The last field is the inter-channel bias of the satellite, which the
-/// engine does not estimate, so it is 0.
+/// The line `$SAT`. The last field is the inter-channel bias of the satellite, which
+/// this writer writes as 0.
 fn satellite_line(text: &mut String, week: i64, tow: f64, row: &SatelliteRow) {
     let SatelliteRow {
         satellite,
