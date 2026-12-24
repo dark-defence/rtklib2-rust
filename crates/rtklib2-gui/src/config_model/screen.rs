@@ -520,7 +520,7 @@ impl ConfigModel {
                 also_flash,
                 items,
                 with_base,
-            } => self.write_dialog(*also_bbr, *also_flash, items, with_base),
+            } => self.write_dialog(*also_bbr, *also_flash, items, &with_base.keys),
             Confirm::Defaults {
                 bbr,
                 flash,

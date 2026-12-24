@@ -380,9 +380,9 @@ pub(crate) enum Confirm {
         also_flash: bool,
         /// The items, in the order they go out.
         items: Vec<(KeyId, RawValue)>,
-        /// The keys among them that are no change: the point or the survey of a
+        /// The items among them that are no change: the point or the survey of a
         /// base, kept with it.
-        with_base: Vec<KeyId>,
+        with_base: WithBase,
     },
     /// Back to defaults: the layers to delete the saved values from.
     Defaults {
@@ -1272,9 +1272,10 @@ impl ConfigModel {
             return Vec::new();
         }
         // A base that is kept beyond power off keeps its point.
-        let with_base = self.keys_kept_with(also_bbr, also_flash, &items);
+        let with_base = self.kept_with(also_bbr, also_flash, &items);
         items.extend(
             with_base
+                .keys
                 .iter()
                 .filter_map(|id| Some((*id, self.current_value(*id)?))),
         );
@@ -1293,7 +1294,7 @@ impl ConfigModel {
             });
             return Vec::new();
         }
-        self.write_requests(tags, also_bbr, also_flash, items)
+        self.write_requests(tags, also_bbr, also_flash, items, &WithBase::default())
     }
 
     /// Makes the VALSET requests of a write, in lists of at most [`MAX_ITEMS`].
@@ -1303,27 +1304,43 @@ impl ConfigModel {
         also_bbr: bool,
         also_flash: bool,
         items: Vec<(KeyId, RawValue)>,
+        with_base: &WithBase,
     ) -> Vec<(Tag, Request)> {
-        let mut layers = vec![Layer::Ram];
-        if also_bbr {
-            layers.push(Layer::Bbr);
-        }
-        if also_flash {
-            layers.push(Layer::Flash);
-        }
         // The write goes out: "Keep" is back to "Until power off", and what the switch
         // set is now an edit like any other.
         self.forget_keep();
         self.card.made.clear();
         let mut requests = Vec::new();
-        let count = fields_of(items.iter().map(|(id, _)| *id));
+        // The count of changes leaves out what is only kept with them.
+        let changes = items
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| !with_base.keys.contains(id));
+        let count = fields_of(changes);
         self.last_write = Some((self.writes.len(), count));
-        for chunk in items.chunks(MAX_ITEMS) {
+        // A memory that is no base gets the changes only, in a request of its own.
+        let apart = !with_base.keys.is_empty()
+            && (with_base.bbr, with_base.flash) != (also_bbr, also_flash);
+        let (kept, items): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|(id, _)| apart && with_base.keys.contains(id));
+        let changed = items.chunks(MAX_ITEMS);
+        let changed = changed.map(|chunk| (chunk, also_bbr, also_flash));
+        let kept = kept.chunks(MAX_ITEMS);
+        let kept = kept.map(|chunk| (chunk, with_base.bbr, with_base.flash));
+        for (chunk, bbr, flash) in changed.chain(kept) {
+            let mut layers = vec![Layer::Ram];
+            if bbr {
+                layers.push(Layer::Bbr);
+            }
+            if flash {
+                layers.push(Layer::Flash);
+            }
             let tag = tags.issue();
             let index = self.writes.len();
             self.writes.push(WriteJob {
                 items: chunk.to_vec(),
-                layers: layers.clone(),
+                layers,
                 answer: WriteEnd::Pending,
                 uncertain: false,
                 readback_uncertain: false,
@@ -1336,8 +1353,8 @@ impl ConfigModel {
             requests.push((
                 tag,
                 Request::User(UserRequest::Write {
-                    also_bbr,
-                    also_flash,
+                    also_bbr: bbr,
+                    also_flash: flash,
                     items: chunk.to_vec(),
                 }),
             ));
@@ -1403,16 +1420,9 @@ impl ConfigModel {
                 also_flash,
                 items,
                 with_base,
-            } => {
-                let requests = self.write_requests(tags, also_bbr, also_flash, items);
-                // The count of changes leaves out what is only kept with them.
-                if let Some((_, count)) = &mut self.last_write {
-                    *count -= fields_of(with_base.into_iter());
-                }
-                requests
-            }
+            } => self.write_requests(tags, also_bbr, also_flash, items, &with_base),
             Confirm::KeepForGood { also_bbr, items } => {
-                self.write_requests(tags, also_bbr, true, items)
+                self.write_requests(tags, also_bbr, true, items, &WithBase::default())
             }
             Confirm::Defaults {
                 bbr,
@@ -1465,6 +1475,7 @@ mod factory;
 mod missing;
 mod screen;
 
+pub(crate) use base::WithBase;
 pub(crate) use factory::FactoryLists;
 pub(crate) use screen::{BBR_UNREADABLE_TEXT, RowState, hit};
 

@@ -24,6 +24,17 @@ fn keys_of_base(mode: u64, form: Form) -> Vec<KeyId> {
         .collect()
 }
 
+/// What a write takes with a base besides its changes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct WithBase {
+    /// The keys of the point or the survey.
+    pub(crate) keys: Vec<KeyId>,
+    /// The backup battery gets them.
+    pub(crate) bbr: bool,
+    /// The memory kept for good gets them.
+    pub(crate) flash: bool,
+}
+
 /// What the card keeps beside the edits of the model.
 #[derive(Debug, Default)]
 pub(super) struct Card {
@@ -470,18 +481,31 @@ impl ConfigModel {
         keys_of_base(mode, form)
     }
 
-    /// The keys of the point or the survey that a write beyond power off takes with a
-    /// base besides its changes `items`: those that a chosen memory is not known to
-    /// hold with the value of after the write. None for a rover.
-    pub(super) fn keys_kept_with(
+    /// The point or the survey that a write beyond power off takes with a base
+    /// besides its changes `items`, and the chosen memories that get it: those that
+    /// are a base after the write. A key goes only when one of them is not known to
+    /// hold it with the value of after the write. A rover has none.
+    pub(super) fn kept_with(
         &self,
         also_bbr: bool,
         also_flash: bool,
         items: &[(KeyId, RawValue)],
-    ) -> Vec<KeyId> {
+    ) -> WithBase {
         let Some(mode) = self.mode() else {
-            return Vec::new();
+            return WithBase::default();
         };
+        // A mode in the write goes into every chosen memory. Else the memory keeps
+        // its own; one that is not known counts as a base.
+        let written = items.iter().any(|item| item.0 == keys::TMODE_MODE.id);
+        let base = |layer| {
+            if written {
+                mode != ROVER
+            } else {
+                self.memory_mode(layer) != Some(ROVER)
+            }
+        };
+        let bbr = also_bbr && base(Layer::Bbr);
+        let flash = also_flash && base(Layer::Flash);
         let held = |layer, id| match self.column(layer) {
             Column::Values {
                 values,
@@ -489,8 +513,8 @@ impl ConfigModel {
             } => values.get(&id).copied(),
             _ => None,
         };
-        let chosen = [(also_bbr, Layer::Bbr), (also_flash, Layer::Flash)];
-        keys_of_base(mode, self.form())
+        let chosen = [(bbr, Layer::Bbr), (flash, Layer::Flash)];
+        let keys = keys_of_base(mode, self.form())
             .into_iter()
             .filter(|id| !items.iter().any(|item| item.0 == *id))
             .filter(|id| {
@@ -500,7 +524,27 @@ impl ConfigModel {
                         .iter()
                         .any(|&(on, layer)| on && held(layer, *id) != now)
             })
-            .collect()
+            .collect();
+        WithBase { keys, bbr, flash }
+    }
+
+    /// The type of receiver that a restart takes from a memory: its own value, else
+    /// the one of the memory below it. `None` when that cannot be read.
+    fn memory_mode(&self, layer: Layer) -> Option<u64> {
+        let layers = [Layer::Bbr, Layer::Flash, Layer::Default];
+        for layer in layers.into_iter().skip_while(|one| *one != layer) {
+            let Column::Values {
+                values,
+                uncertain: false,
+            } = self.column(layer)
+            else {
+                return None;
+            };
+            if let Some(mode) = values.get(&keys::TMODE_MODE.id) {
+                return Some(mode.bits());
+            }
+        }
+        None
     }
 }
 
