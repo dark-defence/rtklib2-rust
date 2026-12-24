@@ -46,19 +46,29 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::fs::File;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, BufWriter, Write};
+use std::ops::ControlFlow;
 
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::{ObsEpoch, TimeMark};
+use rtklib2_core::post::{PostInput, PostMethod, PostOptions, PostStep, process};
+use rtklib2_core::rtk::{Rtk, RtkOptions};
 use rtklib2_core::time::Time;
-use rtklib2_formats::pos::PosOptions;
+use rtklib2_formats::pos::{PosForm, PosHeader, PosOptions, PosWriter};
 use rtklib2_formats::rinex::{
     ObsReadOptions, ObsStation, RinexObs, join_obs, read_file_type, read_nav, read_obs_with,
 };
-use rtklib2_formats::status::StatusLevel;
+use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
 use crate::file::OutputError;
+
+/// What gives the options of a run: it gets the data that was read and may change the form
+/// of the `.pos` file.
+pub type Prepare<'a> = dyn FnMut(&PostData, &mut PosOptions) -> Result<PostOptions, PostError> + 'a;
+
+/// What sees each rover epoch of a run, as the observer of [`process`] does.
+pub type Observer<'a> = dyn FnMut(&PostStep<'_>) -> ControlFlow<()> + 'a;
 
 /// The input files of a run.
 ///
@@ -238,7 +248,10 @@ impl fmt::Display for PostError {
                 write!(f, "{name}: not a RINEX file of a kind that is used here")
             }
             PostError::ThirdReceiver { name } => {
-                write!(f, "{name}: third observation file, a run takes rover and base")
+                write!(
+                    f,
+                    "{name}: third observation file, a run takes rover and base"
+                )
             }
             PostError::NoRoverData => f.write_str("no rover observation data"),
             PostError::NoBaseData => f.write_str("no base observation data"),
@@ -246,9 +259,7 @@ impl fmt::Display for PostError {
             PostError::BasePositionNotSupported => {
                 f.write_str("this source of the base position is not supported")
             }
-            PostError::StatusNotSupported => {
-                f.write_str("no status file for a single point run")
-            }
+            PostError::StatusNotSupported => f.write_str("no status file for a single point run"),
             PostError::StatusWithoutName => f.write_str("a status file needs an output name"),
             PostError::NoOutputName => f.write_str("no output name"),
             PostError::NoBaseForForm => {
@@ -412,4 +423,147 @@ pub fn read_data(files: &PostFiles, span: &PostSpan) -> Result<PostData, PostErr
         base_station: base.station,
         marks: rover.marks,
     })
+}
+
+/// A run whose inputs are read and whose options are checked: no output is touched yet.
+struct Run {
+    data: PostData,
+    options: PostOptions,
+    pos: PosOptions,
+    header: Option<PosHeader>,
+}
+
+/// Reads the inputs, asks for the options and checks them.
+fn prepare_run(
+    files: &PostFiles,
+    span: &PostSpan,
+    base: &BasePosition,
+    output: &PostOutput,
+    prepare: &mut Prepare<'_>,
+) -> Result<Run, PostError> {
+    let data = read_data(files, span)?;
+    let mut pos = output.pos.clone();
+    let options = prepare(&data, &mut pos)?;
+    let single = matches!(options.method, PostMethod::Single(_));
+    pos.base = match base {
+        _ if single => None,
+        _ if data.base.is_empty() => return Err(PostError::NoBaseData),
+        BasePosition::Given(position) => Some(*position),
+        _ => return Err(PostError::BasePositionNotSupported),
+    };
+    if let PostMethod::Relative(rtk) = &options.method {
+        Rtk::new(RtkOptions::clone(rtk)).map_err(PostError::Engine)?;
+    } else if output.status.is_some() {
+        return Err(PostError::StatusNotSupported);
+    }
+    let usable = |base: EcefPosition| {
+        let values = base.into_array();
+        values.iter().all(|value| value.is_finite()) && values != [0.0; 3]
+    };
+    if pos.form == PosForm::Baseline && !pos.base.is_some_and(usable) {
+        return Err(PostError::NoBaseForForm);
+    }
+    // `read_data` gives no run without a rover epoch.
+    let (Some(first), Some(last)) = (data.rover.first(), data.rover.last()) else {
+        return Err(PostError::NoRoverData);
+    };
+    let header = output.header.then(|| PosHeader {
+        program: output.program.clone(),
+        inputs: files.header_inputs(),
+        first_epoch: first.time,
+        last_epoch: last.time,
+    });
+    Ok(Run {
+        data,
+        options,
+        pos,
+        header,
+    })
+}
+
+/// The status file of a run while it is written.
+struct Status<'a> {
+    name: &'a str,
+    writer: StatusWriter<&'a mut BufWriter<File>>,
+}
+
+impl Run {
+    /// Writes the header into `out`, solves and writes the solutions. `name` is that of
+    /// the output in errors.
+    fn solve(
+        &self,
+        out: &mut dyn Write,
+        name: Option<&str>,
+        mut status: Option<Status<'_>>,
+        observer: &mut Observer<'_>,
+    ) -> Result<PostReport, PostError> {
+        let failed = |error: rtklib2_formats::Error| PostError::Write {
+            name: name.map(str::to_owned),
+            error,
+        };
+        let mut writer =
+            PosWriter::with_options(out, self.header.as_ref(), &self.pos).map_err(failed)?;
+        let single = matches!(self.options.method, PostMethod::Single(_));
+        let data = &self.data;
+        let base = self.pos.base.filter(|_| !single);
+        let input = match base {
+            Some(base) => PostInput::relative(&data.rover, &data.base, base, &data.navigation),
+            None => PostInput::single(&data.rover, &data.navigation),
+        };
+        let mut status_error = None;
+        let result = process(&input, &self.options, &mut |step| {
+            if let (Some(status), Ok(solution), Some(rtk)) =
+                (status.as_mut(), step.solution, step.rtk)
+                && let Err(error) = status.writer.write_rtk(solution, rtk)
+            {
+                status_error = Some(PostError::Write {
+                    name: Some(status.name.to_owned()),
+                    error,
+                });
+                return ControlFlow::Break(());
+            }
+            observer(step)
+        })
+        .map_err(PostError::Engine)?;
+        if let Some(error) = status_error {
+            return Err(error);
+        }
+        for solution in &result.solutions {
+            writer.write(solution).map_err(failed)?;
+        }
+        writer
+            .into_inner()
+            .flush()
+            .map_err(|error| failed(error.into()))?;
+        Ok(PostReport {
+            files: Vec::new(),
+            rover_epochs: data.rover.len(),
+            solutions: result.solutions.len(),
+            stopped: result.stopped,
+            base_position: base,
+        })
+    }
+}
+
+/// A run over files that writes the `.pos` text into `out`. No file is made or changed.
+///
+/// It is [`run_to_files`] with a writer in place of the name; see it for `prepare` and
+/// `observer`. Nothing is written when the run fails before its start.
+///
+/// # Errors
+///
+/// As [`run_to_files`]; [`PostError::StatusWithoutName`] when a status file is asked for.
+pub fn run_to_writer(
+    files: &PostFiles,
+    span: &PostSpan,
+    base: &BasePosition,
+    output: &PostOutput,
+    out: &mut dyn Write,
+    prepare: &mut Prepare<'_>,
+    observer: &mut Observer<'_>,
+) -> Result<PostReport, PostError> {
+    if output.status.is_some() {
+        return Err(PostError::StatusWithoutName);
+    }
+    prepare_run(files, span, base, output, prepare)?.solve(out, None, None, observer)
 }
