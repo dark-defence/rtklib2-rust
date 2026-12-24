@@ -4,7 +4,7 @@
 //!
 //! Column positions are the ones of the RINEX 2.11 and 3.04 documents.
 
-use super::obs_select::ObsReadOptions;
+use super::obs_select::{ObsReadOptions, SlipHold};
 use super::obs_type::{ObservationKind, ObservationType};
 use super::{
     EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, LABEL_COLUMN, Line, Lines, field, field_text,
@@ -451,6 +451,18 @@ pub fn read_obs<R: BufRead>(reader: R) -> Result<RinexObs, Error> {
 ///
 /// Epochs that are left out are not held in memory.
 ///
+/// # Slip flags
+///
+/// A cycle slip flag (bit 0 of the loss of lock indicator) of an epoch that is left out
+/// goes to the next kept record of the same satellite and code that has a phase. The half
+/// cycle bit is not carried.
+///
+/// # Known differences from C
+///
+/// - KD-PP5: RTKLIB-EX gives the flag of a slip in a left out epoch to the first kept record
+///   of the satellite, also when it has no phase, and then loses it. This reader keeps it
+///   until the satellite has a phase again.
+///
 /// ```
 /// use rtklib2_formats::rinex::{ObsReadOptions, read_obs_with};
 ///
@@ -868,6 +880,8 @@ struct Decoder<R> {
     station: ObsStation,
     /// What to keep.
     options: ObsReadOptions,
+    /// The slip flags of the epochs that are left out.
+    slips: SlipHold,
 }
 
 impl<R: BufRead> Decoder<R> {
@@ -886,6 +900,7 @@ impl<R: BufRead> Decoder<R> {
             epochs: Vec::new(),
             station: ObsStation::default(),
             options,
+            slips: SlipHold::default(),
         }
     }
 
@@ -1228,15 +1243,18 @@ impl<R: BufRead> Decoder<R> {
         }
     }
 
-    /// Adds an epoch, unless the options leave it out.
-    fn add_epoch(&mut self, time: Time, satellites: Vec<SatObs>) {
-        if self.options.keeps(time) {
-            self.epochs.push(ObsEpoch {
-                time,
-                satellites,
-                code_selection: self.selection,
-            });
+    /// Adds an epoch, or keeps only its slip flags when the options leave it out.
+    fn add_epoch(&mut self, time: Time, mut satellites: Vec<SatObs>) {
+        if !self.options.keeps(time) {
+            self.slips.hold(&satellites);
+            return;
         }
+        self.slips.restore(&mut satellites);
+        self.epochs.push(ObsEpoch {
+            time,
+            satellites,
+            code_selection: self.selection,
+        });
     }
 
     /// The satellite records of a RINEX 2 epoch: the ids on the epoch line (and the

@@ -1,4 +1,5 @@
-//! The observation reader with options: time span and step, The hand made cases take their expected values
+//! The observation reader with options: time span and step, slip flags of the epochs that
+//! are left out. The hand made cases take their expected values
 //! from the rules of `rtklib2_formats::rinex::read_obs_with` and the RINEX 2.11 and 3.04
 //! columns.
 
@@ -55,6 +56,49 @@ fn at(second: f64) -> Time {
 /// The second of each epoch.
 fn seconds(epochs: &[ObsEpoch]) -> Vec<f64> {
     epochs.iter().map(|e| e.time - at(0.0)).collect()
+}
+
+/// The loss of lock bits of the one signal of each epoch.
+fn flags(obs: &RinexObs) -> Vec<u8> {
+    obs.epochs
+        .iter()
+        .map(|e| e.satellites[0].signals[0].lli)
+        .collect()
+}
+
+#[test]
+fn a_flag_of_a_left_out_epoch_waits_for_a_phase() {
+    let text = file(&[
+        (0.0, Some(0)),
+        (1.0, Some(1)),
+        (2.0, None),
+        (4.0, Some(0)),
+        (6.0, Some(0)),
+    ]);
+    let obs = read(&text, &options(Some(2.0)));
+    assert_eq!(seconds(&obs.epochs), [0.0, 2.0, 4.0, 6.0]);
+    assert_eq!(flags(&obs), [0, 0, 1, 0]);
+}
+
+#[test]
+fn the_half_cycle_bit_is_not_carried() {
+    let text = file(&[
+        (0.0, Some(0)),
+        (1.0, Some(3)),
+        (2.0, Some(0)),
+        (3.0, Some(2)),
+    ]);
+    let obs = read(&text, &options(Some(2.0)));
+    assert_eq!(flags(&obs), [0, 1]);
+}
+
+#[test]
+fn a_flag_before_the_start_goes_to_the_first_kept_epoch() {
+    let text = file(&[(0.0, Some(1)), (1.0, Some(0)), (2.0, Some(0))]);
+    let mut options = options(None);
+    options.start = Some(at(1.0));
+    let obs = read(&text, &options);
+    assert_eq!(flags(&obs), [1, 0]);
 }
 
 #[test]
