@@ -9,11 +9,11 @@ app/consapp/convbin/convbin.c	425	cmdopts	RINEX writing, convbin	Partly	crates/r
 app/consapp/convbin/convbin.c	675	main	RINEX writing, convbin	Partly	crates/rtklib2-cli/src/convbin/mod.rs::run	crates/rtklib2-cli/tests/convbin.rs::errors_equal_c	missing: trace file (option -trace)	
 app/consapp/pos2kml/pos2kml.c	49	printhelp	Solution reading and export	New				
 app/consapp/pos2kml/pos2kml.c	56	main	Solution reading and export	New				
-app/consapp/rnx2rtkp/rnx2rtkp.c	81	showmsg	Post-processing (rnx2rtkp)	New				
-app/consapp/rnx2rtkp/rnx2rtkp.c	88	settspan	Post-processing (rnx2rtkp)	New				
-app/consapp/rnx2rtkp/rnx2rtkp.c	89	settime	Post-processing (rnx2rtkp)	New				
-app/consapp/rnx2rtkp/rnx2rtkp.c	92	printhelp	Post-processing (rnx2rtkp)	New				
-app/consapp/rnx2rtkp/rnx2rtkp.c	99	main	Post-processing (rnx2rtkp)	New				
+app/consapp/rnx2rtkp/rnx2rtkp.c	81	showmsg	Post-processing (rnx2rtkp)	Out			replaced by Rust means: messages go to standard error as lines	
+app/consapp/rnx2rtkp/rnx2rtkp.c	88	settspan	Post-processing (rnx2rtkp)	Out			stub in C: empty function	
+app/consapp/rnx2rtkp/rnx2rtkp.c	89	settime	Post-processing (rnx2rtkp)	Out			stub in C: empty function	
+app/consapp/rnx2rtkp/rnx2rtkp.c	92	printhelp	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-cli/src/rnx2rtkp/args.rs::HELP_TEXT		help text of the options of this program; no test checks it against C: help text	
+app/consapp/rnx2rtkp/rnx2rtkp.c	99	main	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-cli/src/rnx2rtkp/mod.rs::run crates/rtklib2-cli/src/rnx2rtkp/args.rs::parse	crates/rtklib2-cli/tests/rnx2rtkp.rs::single_point_runs_give_the_files_of_c crates/rtklib2-cli/tests/rnx2rtkp.rs::runs_with_an_option_file_give_the_files_of_c crates/rtklib2-cli/tests/rnx2rtkp.rs::runs_with_options_alone_give_the_files_of_c crates/rtklib2-cli/tests/rnx2rtkp.rs::an_option_on_the_command_line_stands_over_the_option_file	missing: the values that the library refuses (modes, combined solutions, fix and hold, base position from data, status file, NMEA output (option -n)), receiver names (options --rover, --base), wildcards, events file, trace file (option -x)	
 app/consapp/rtkrcv/rtkrcv.c	249	printusage	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/rtkrcv.c	258	sigshut	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/rtkrcv.c	265	chop	Real-time server, rtkrcv	New				
