@@ -578,8 +578,8 @@ fn a_wrong_command_line_ends_with_exit_code_two() {
     );
 }
 
-/// Runs `args` in `folder` with the GPS files by their absolute names after them. The
-/// run is refused with exit code 1; gives stderr. `base` adds the base file.
+/// Runs `args` in `folder` with the GPS files by their absolute names after them.
+/// The run is refused with exit code 1; gives stderr. `base` adds the base file.
 fn refused_in(folder: &Path, args: &[&str], base: bool) -> String {
     let files = GPS.map(|name| utf8(&workspace().join(name)));
     let mut all = args.to_vec();
