@@ -37,7 +37,9 @@ pub struct ObsReadOptions {
     pub start: Option<Time>,
     /// Last time to keep (GPST). `None`: to the end of the file.
     pub end: Option<Time>,
-    /// Step of the epochs (s). `None`, or 0 or less: every epoch.
+    /// Step of the epochs (s). `None`, or 0 or less: every epoch. NaN: no epoch. A step
+    /// longer than a week, also infinity, keeps only the epochs in the first 0.025 s of a
+    /// GPS week.
     pub interval: Option<f64>,
     /// Keep only the signals that the positioning engines can use: those whose code is in
     /// the [`ObsEpoch::code_selection`] of the epoch. An epoch with no selection (RINEX
@@ -120,7 +122,8 @@ const LATE_MARK_FILE_PLACE: usize = 1;
 /// - Epochs of different files that are at most 0.025 s apart become one epoch, with the
 ///   time of the first of these files. Two epochs of one file are never joined.
 /// - A satellite that two files give in one epoch: the first file wins (known difference
-///   K19 of [`read_obs`](super::read_obs)).
+///   K19 of [`read_obs`](super::read_obs)). This holds also when the files have other codes
+///   for the satellite, so do not join two versions of one recording.
 /// - Every satellite that a file gives in an epoch is in the joined epoch, with the values
 ///   of its own file. The code selection goes system by system: the first file that gives a
 ///   satellite of a system gives the selection of that system.
@@ -134,6 +137,8 @@ const LATE_MARK_FILE_PLACE: usize = 1;
 /// - [`RinexObs::marks`] follow their epochs, in the order of the files. A mark with no
 ///   epoch after it in its file goes to the next joined epoch after the last epoch of that
 ///   file.
+/// - The marks of a file with no epoch go by their time: behind the joined epochs that are
+///   earlier than the mark.
 /// - In a file behind another one with epochs, a mark that stands behind the first epoch
 ///   of its file and has a time before that epoch goes to that epoch, as in RTKLIB-EX.
 ///
@@ -177,6 +182,8 @@ pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
     let joined = |old: usize| places.get(old).and_then(|&new| groups.get(new)).copied();
     let mut marks = Vec::new();
     for (range, start, part_marks) in marked {
+        // The place behind the last epoch of this file, found once for all its marks.
+        let behind = range.clone().filter_map(joined).max().map(|last| last + 1);
         for mark in part_marks {
             let inside = range.start.saturating_add(mark.epoch);
             // A late mark behind the first epoch of a later file: that file kept one epoch
@@ -189,10 +196,11 @@ pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
             } else if range.contains(&inside) {
                 joined(inside)
             } else if range.is_empty() {
-                // A file with no epoch: the place comes from the time.
-                Some(epochs.iter().filter(|e| e.time - mark.time < 0.0).count())
+                // A file with no epoch: the place comes from the time. The joined epochs
+                // are in time order.
+                Some(epochs.partition_point(|e| e.time - mark.time < 0.0))
             } else {
-                range.clone().filter_map(joined).max().map(|last| last + 1)
+                behind
             };
             let epoch = epoch.unwrap_or(epochs.len());
             marks.push(TimeMark { epoch, ..mark });
