@@ -2,6 +2,7 @@
 //! orders follow the rules of the module documentation of `post`. The values are chosen by
 //! hand, so that a wrong tie, a wrong direction or a wrong tolerance gives another epoch.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::ControlFlow;
 
@@ -132,7 +133,7 @@ fn observe(
 }
 
 fn relative() -> PostMethod {
-    PostMethod::Relative(RtkOptions::default())
+    PostMethod::Relative(Box::default())
 }
 
 const ROVER: [f64; 4] = [0.0, 30.0, 60.0, 90.0];
@@ -159,7 +160,7 @@ fn a_break_stops_the_run() {
 /// A single point run takes the epochs forward also when the options say backward.
 #[test]
 fn a_single_run_is_always_forward() {
-    let method = PostMethod::Single(SppOptions::default());
+    let method = PostMethod::Single(Box::default());
     let (calls, _) = observe(&ROVER, method, Direction::Backward, None);
     assert_eq!(calls, [0, 1, 2, 3].map(|i| (PostPass::Forward, i, false)));
 }
@@ -183,12 +184,14 @@ fn epochs_out_of_order_end_without_a_panic() {
 
 #[test]
 fn options_that_the_engine_refuses_stop_the_run() {
-    let mut options = RtkOptions::default();
-    options.frequencies = 0;
+    let options = RtkOptions {
+        frequencies: 0,
+        ..RtkOptions::default()
+    };
     let navigation = Navigation::new(Vec::new(), None);
     let result = process(
         &PostInput::single(&[], &navigation),
-        &PostOptions::new(PostMethod::Relative(options)),
+        &PostOptions::relative(options),
         &mut |_| ControlFlow::Continue(()),
     );
     assert_eq!(result, Err(Error::InvalidOptions));

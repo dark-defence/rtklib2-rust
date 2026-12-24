@@ -46,7 +46,7 @@
 //! use core::ops::ControlFlow;
 //! use rtklib2_core::ephemeris::Navigation;
 //! use rtklib2_core::obs::ObsEpoch;
-//! use rtklib2_core::post::{PostInput, PostMethod, PostOptions, process};
+//! use rtklib2_core::post::{PostInput, PostOptions, process};
 //! use rtklib2_core::spp::SppOptions;
 //! use rtklib2_core::time::Time;
 //!
@@ -59,7 +59,7 @@
 //! };
 //! let rover = [epoch(0.0)?, epoch(30.0)?];
 //! let navigation = Navigation::new(Vec::new(), None);
-//! let options = PostOptions::new(PostMethod::Single(SppOptions::default()));
+//! let options = PostOptions::single(SppOptions::default());
 //! let mut failed = 0;
 //! let result = process(
 //!     &PostInput::single(&rover, &navigation),
@@ -80,6 +80,7 @@
 
 mod pairs;
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::ControlFlow;
 
@@ -108,9 +109,9 @@ pub enum Direction {
 pub enum PostMethod {
     /// Single point positions of the rover ([`Spp`]). The base is not used and the run is
     /// always forward, as in RTKLIB-EX.
-    Single(SppOptions),
+    Single(Box<SppOptions>),
     /// Positions of the rover relative to the base ([`Rtk`]).
-    Relative(RtkOptions),
+    Relative(Box<RtkOptions>),
 }
 
 /// The options of [`process`].
@@ -124,6 +125,16 @@ pub struct PostOptions {
 }
 
 impl PostOptions {
+    /// Options for a single point run.
+    pub fn single(options: SppOptions) -> PostOptions {
+        PostOptions::new(PostMethod::Single(Box::new(options)))
+    }
+
+    /// Options for a forward relative (RTK) run.
+    pub fn relative(options: RtkOptions) -> PostOptions {
+        PostOptions::new(PostMethod::Relative(Box::new(options)))
+    }
+
     /// Options for a forward run with `method`.
     pub fn new(method: PostMethod) -> PostOptions {
         PostOptions {
@@ -203,9 +214,9 @@ pub struct PostSolution {
 
 /// The engine of one pass.
 enum Engine<'a> {
-    Single(Spp),
+    Single(Box<Spp>),
     Relative {
-        rtk: Rtk,
+        rtk: Box<Rtk>,
         pairing: Pairing<'a>,
         position: EcefPosition,
     },
@@ -259,12 +270,15 @@ pub fn process(
     observer: &mut dyn FnMut(&PostStep<'_>) -> ControlFlow<()>,
 ) -> Result<PostSolution, Error> {
     let (mut engine, direction) = match &options.method {
-        PostMethod::Single(spp) => (Engine::Single(Spp::new(spp.clone())), Direction::Forward),
+        PostMethod::Single(spp) => {
+            let engine = Engine::Single(Box::new(Spp::new(SppOptions::clone(spp))));
+            (engine, Direction::Forward)
+        }
         PostMethod::Relative(rtk) => {
             let backward = options.direction == Direction::Backward;
             let engine = Engine::Relative {
                 pairing: Pairing::new(input.base, rtk.interpolate_base, backward),
-                rtk: Rtk::new(rtk.clone())?,
+                rtk: Box::new(Rtk::new(RtkOptions::clone(rtk))?),
                 position: input.base_position,
             };
             (engine, options.direction)

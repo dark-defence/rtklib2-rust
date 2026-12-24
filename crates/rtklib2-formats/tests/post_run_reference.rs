@@ -16,7 +16,7 @@ mod rtk_harness;
 use std::ops::ControlFlow;
 
 use rtklib2_core::coord::EcefPosition;
-use rtklib2_core::post::{Direction, PostInput, PostMethod, PostOptions, PostPass, process};
+use rtklib2_core::post::{Direction, PostInput, PostOptions, PostPass, process};
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
@@ -137,7 +137,7 @@ fn read_post_case(case: &PostCase) -> (RtkRun, Direction) {
 
 /// The solutions of the library for a relative run.
 fn solve_run(run: &RtkRun, direction: Direction) -> Vec<Solution> {
-    let mut options = PostOptions::new(PostMethod::Relative(pair_options(run)));
+    let mut options = PostOptions::relative(pair_options(run));
     options.direction = direction;
     let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
     let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
@@ -293,7 +293,7 @@ fn single_run_is_the_loop_over_the_single_point_solver() {
         .filter_map(|epoch| spp.solve(epoch, &run.nav).ok())
         .collect();
     assert!(!expected.is_empty());
-    let mut options = PostOptions::new(PostMethod::Single(SppOptions::default()));
+    let mut options = PostOptions::single(SppOptions::default());
     for direction in [Direction::Forward, Direction::Backward] {
         options.direction = direction;
         let mut passes = Vec::new();
@@ -320,7 +320,7 @@ fn single_run_is_the_loop_over_the_single_point_solver() {
 fn a_stopped_run_holds_the_solutions_so_far() {
     let (run, direction) = read_post_case(&BACK_FLOAT);
     let all = solve_run(&run, direction);
-    let mut options = PostOptions::new(PostMethod::Relative(pair_options(&run)));
+    let mut options = PostOptions::relative(pair_options(&run));
     options.direction = direction;
     let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
     let mut seen = Vec::new();
