@@ -520,12 +520,18 @@ const RECORDED_TEXT: &str = "Computed when the recording was opened, weight by s
 const NO_RAW_TEXT: &str = "No raw measurements in this recording. Turn on raw \
     measurements in RAM before you record.";
 
+/// Said of a recording with measurements and no whole orbit data.
+const NO_ORBITS_TEXT: &str = "Not enough orbit data (RXM-SFRBX) in this recording for a \
+    solution.";
+
 /// The texts of the view of a recording: as of a run with an open port, but nothing
 /// that waits for more data or asks to start again.
 fn recorded_view(spp: &SppModel, switch: &SppSwitch, now: Instant) -> SppView {
     let mut view = spp_view(spp, switch, true, now);
     if spp.newest().is_none() && spp.stopped().is_none() {
         NO_RAW_TEXT.clone_into(&mut view.state);
+    } else if spp.state(switch.is_on(), true) == SppState::WaitsForOrbits {
+        NO_ORBITS_TEXT.clone_into(&mut view.state);
     } else if let Some(reason) = view.state.strip_suffix(RESTART_TEXT) {
         view.state = reason.trim_end().to_owned();
     }
@@ -783,6 +789,27 @@ mod tests {
             assert!(!view.state.contains(&format!("{error:?}")));
             assert_eq!(spp_view(&model, &boxes(false), true, now).state, OFF_TEXT);
         }
+    }
+
+    // Nothing more comes from a recording: its view waits for no data and asks for no
+    // new start.
+    #[test]
+    fn the_view_of_a_recording_waits_for_nothing() {
+        let now = Instant::now();
+        let mut model = started();
+        let error = Error::TooFewSatellites { used: 0 };
+        model.on_update(update(1, vec![failed(1.0, error)], now));
+        let view = recorded_view(&model, &boxes(true), now);
+        assert_eq!(view.state, NO_ORBITS_TEXT);
+        assert!(!view.state.contains("Waiting"));
+        let mut model = started();
+        let error = LiveNavigationError::InvalidTime;
+        model.on_update(with_store(
+            vec![rtklib2_stream::session::SessionEvent::Stopped { error }],
+            now,
+        ));
+        let view = recorded_view(&model, &boxes(true), now);
+        assert_eq!(view.state, "Calculation stopped: invalid observation time.");
     }
 
     // The options text and the row 1 texts.

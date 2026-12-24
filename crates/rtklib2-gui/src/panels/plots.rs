@@ -1,5 +1,5 @@
-//! The view Plots, tab Position: east, north and up of each shown solution file over
-//! time, one plot below the other with one time axis, a strip of the solution types above
+//! The view Plots, tab Position: east, north and up of each shown solution file and of
+//! each track of a recording over time, one plot below the other with one time axis, a strip of the solution types above
 //! them, and at the right a ground plot and a table of numbers. At the start a file is
 //! drawn about the mean of its own points, so no place is needed; the user can pick
 //! another origin. Positions are only drawn: no status, log or `Debug` of this view holds
@@ -18,6 +18,7 @@ use crate::cursor::TimeCursor;
 use crate::layers::{Mark, OPEN_TEXT, kind_name};
 use crate::open::OpenFile;
 use crate::panels::{kind_color, number_text};
+use crate::recording::same_file;
 use crate::series::{Series, columns, kind_points};
 use crate::track::SolutionKind;
 
@@ -44,7 +45,7 @@ mod tests;
 /// The names of the three plots, in their order.
 const AXES: [&str; 3] = ["East (m)", "North (m)", "Up (m)"];
 
-const EMPTY_TEXT: &str = "Open a solution file to see its plots.";
+const EMPTY_TEXT: &str = "Open a solution file or a recording to see its plots.";
 const HIDDEN_TEXT: &str = "Show a file to see its plots.";
 const ONLY_KML_TEXT: &str = "A KML file has no plots; view Map shows it.";
 
@@ -432,7 +433,7 @@ fn layout(
 /// The state of the view Plots.
 #[derive(Default)]
 pub(crate) struct PlotsView {
-    /// No solution file is open but a KML file is.
+    /// No solution file and no recording is open but a KML file is.
     pub(crate) only_kml: bool,
     /// The times that the user looks at, in s from `origin`; `None` for all.
     range: Option<[f64; 2]>,
@@ -472,6 +473,13 @@ impl fmt::Debug for PlotsView {
             .field("colour", &self.position.shade)
             .finish_non_exhaustive()
     }
+}
+
+/// The number that the file `picked` has now among the shown `files`; `None` when it is
+/// not shown.
+fn number_now(files: &[PlotFile<'_>], picked: u64) -> Option<u64> {
+    let mut numbers = files.iter().map(|plotted| plotted.file.number());
+    numbers.find(|&number| same_file(number, picked))
 }
 
 /// The kinds of solution that the files have, in the order of [`SolutionKind::ALL`].
