@@ -213,6 +213,16 @@ East, north and up are taken at the place of the second file. Two files of posit
 base station are subtracted as they stand: both must then have the same base station, and
 the files do not name it. One file of each kind has no common place.
 
+The list **Relative to** says what is subtracted:
+
+- **none**, the choice at the start: first minus second, as above.
+- **mean of each file**: the first file about the mean of all its points, minus the second
+  one about its own mean. This is the difference of the two lines of the tab **Position**
+  with the same choice. A constant offset between the files does not show. It needs no
+  common place, so every form of file works, with Up.
+
+The choice is one of this tab only; the tab **Position** has its own list.
+
 ### Satellites and ratio
 
 The tab **Satellites, ratio** shows the number of satellites, the age of the differential

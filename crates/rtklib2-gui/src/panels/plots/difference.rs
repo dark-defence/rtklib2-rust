@@ -2,6 +2,8 @@
 //! moments that both have. The difference is taken in a thread; its result keeps the
 //! names of its two files, so that its texts stay right until the next result is there.
 
+use std::sync::Arc;
+
 use eframe::egui;
 use egui_plot::{Line, MarkerShape, PlotPoint, PlotPoints, Points};
 
@@ -16,9 +18,10 @@ use super::{
 use crate::compare;
 use crate::cursor;
 use crate::job::{Job, Polled};
-use crate::series::columns;
 use crate::series::difference::{Differences, difference};
-use crate::series::origin::{Input, NoUp};
+use crate::series::origin::{Input, NoUp, Source};
+use crate::series::{Series, columns};
+use crate::solution_file::LocalPoint;
 use crate::track::SolutionKind;
 
 const ONE_FILE_TEXT: &str = "Show two files to see their difference.";
@@ -27,13 +30,41 @@ const NO_MOMENT_TEXT: &str = "The files have no moment in common.";
 const VECTORS_TEXT: &str = "Both files must have the same base station. The files do not name it.";
 const FAILED_TEXT: &str = "The difference was not computed: an error in the program.";
 const MILLISECONDS: f64 = 1_000.0;
+const MEAN_TEXT: &str =
+    "Relative to the mean of each file: a constant offset between the files does not show.";
 
-/// The numbers of the two files that the difference is of, first and second.
-type Key = [u64; 2];
+/// The choices of the list `Relative to`: nothing, or the mean of each file.
+const RELATIVE_TO: [(bool, &str); 2] = [(false, "none"), (true, "mean of each file")];
+
+#[cfg(test)]
+mod tests;
+
+/// The numbers of the two files that the difference is of, first and second, and whether
+/// each is taken about its own mean.
+type Key = ([u64; 2], bool);
+
+/// The offsets of a file about the mean of all its points, as vectors from one origin:
+/// [`difference`] takes them as they stand, so it gives one line of the tab Position
+/// minus the other. Every form of file has them, with Up.
+fn about_own_mean(series: &Series) -> Input {
+    let offsets = series.east.iter().zip(&series.north).zip(&series.up);
+    let points = series.times.iter().zip(offsets).zip(&series.kinds);
+    let points = points.map(|((&time, ((&east, &north), &up)), &kind)| LocalPoint {
+        time: series.midnight + time,
+        vector: [east, north, up],
+        kind,
+    });
+    Input {
+        source: Source::FromBase(Arc::new(points.collect())),
+        base: None,
+    }
+}
 
 /// The result of the work.
 struct Outcome {
     names: [String; 2],
+    /// Whether each file is taken about its own mean.
+    about_mean: bool,
     /// `None`: the files have no common place.
     result: Option<Differences>,
     /// Half of the width of the ground plot (m): at the start, and for all pairs.
@@ -62,6 +93,8 @@ type GroundKey = (u64, [f64; 2], f32, f64);
 pub(super) struct DifferenceTab {
     /// The files that the user picked.
     picked: [Option<u64>; 2],
+    /// The choice of the list `Relative to`.
+    about_mean: bool,
     job: Option<(Key, Job<Outcome>)>,
     outcome: Option<(Key, Outcome)>,
     failed: Option<Key>,
@@ -89,7 +122,7 @@ impl DifferenceTab {
 
     /// The numbers of the first and second file among the shown `files`: the picked ones
     /// while they are shown, else the first two shown ones; `None` for fewer than two.
-    fn selected(&self, files: &[PlotFile<'_>]) -> Option<Key> {
+    fn selected(&self, files: &[PlotFile<'_>]) -> Option<[u64; 2]> {
         if files.len() < 2 {
             return None;
         }
@@ -125,21 +158,33 @@ impl DifferenceTab {
             self.job = None;
         } else if !has(self.job.as_ref().map(|(of, _)| *of)) {
             let of = |number| files.iter().find(|f| f.file.number() == number);
-            let (Some(first), Some(second)) = (of(key[0]), of(key[1])) else {
+            let ([first, second], about_mean) = key;
+            let (Some(first), Some(second)) = (of(first), of(second)) else {
                 return;
             };
-            let inputs = [first, second].map(|f| Input::of(f.file.file()));
+            let inputs = [first, second].map(|f| {
+                if about_mean {
+                    about_own_mean(f.file.series())
+                } else {
+                    Input::of(f.file.file())
+                }
+            });
             let names = [first, second].map(|f| f.file.name().to_owned());
             let wake = ctx.clone();
             let job = Job::start(
                 "plot-difference",
                 move |progress| {
-                    let result = difference(&inputs[0], &inputs[1], progress);
+                    let mut result = difference(&inputs[0], &inputs[1], progress);
+                    // The files need no common base station about their own means.
+                    if let Some(result) = &mut result {
+                        result.vectors &= !about_mean;
+                    }
                     let extent = result
                         .as_ref()
                         .map_or([0.0; 2], |d| extent_of_offsets(&d.values[0], &d.values[1]));
                     Outcome {
                         names,
+                        about_mean,
                         result,
                         extent,
                     }
@@ -177,6 +222,15 @@ impl DifferenceTab {
             if ui.button("Swap").clicked() {
                 self.picked = [Some(selected[1]), Some(selected[0])];
             }
+            ui.label("Relative to");
+            let chosen = RELATIVE_TO[usize::from(self.about_mean)].1;
+            egui::ComboBox::from_id_salt("plots_difference_relative")
+                .selected_text(chosen)
+                .show_ui(ui, |ui| {
+                    for (choice, text) in RELATIVE_TO {
+                        ui.selectable_value(&mut self.about_mean, choice, text);
+                    }
+                });
             if self.job.is_some() {
                 ui.weak("computing");
             }
@@ -201,13 +255,16 @@ fn without_pairs(ui: &mut egui::Ui, outcome: &Outcome) {
 }
 
 /// The lines of text below the plots.
-fn below(ui: &mut egui::Ui, names: &[String; 2], result: &Differences) {
+fn below(ui: &mut egui::Ui, names: &[String; 2], result: &Differences, about_mean: bool) {
     let largest = result.largest_apart_s * MILLISECONDS;
     ui.label(format!(
         "{} of {} moments are in both files. Largest time distance: {largest:.0} ms.",
         result.times.len(),
         result.fewer
     ));
+    if about_mean {
+        ui.label(MEAN_TEXT);
+    }
     if result.vectors {
         ui.label(VECTORS_TEXT);
     }
@@ -228,10 +285,11 @@ impl PlotsView {
         (axis, range): (Axis, [f64; 2]),
     ) {
         self.difference.head(ui, files, &mut self.tab);
-        let Some(key) = self.difference.selected(files) else {
+        let Some(selected) = self.difference.selected(files) else {
             ui.label(ONE_FILE_TEXT);
             return;
         };
+        let key = (selected, self.difference.about_mean);
         self.difference.update(ui.ctx(), files, key);
         // The result stands aside while the view draws from it.
         let Some((of, outcome)) = self.difference.outcome.take() else {
@@ -239,9 +297,8 @@ impl PlotsView {
         };
         match &outcome.result {
             Some(result) if !result.times.is_empty() => {
-                self.plot_difference(ui, files, (of, &outcome.names, result), (axis, range), {
-                    outcome.extent
-                });
+                let shown = (of.0, &outcome, result);
+                self.plot_difference(ui, files, shown, (axis, range));
             }
             _ => without_pairs(ui, &outcome),
         }
@@ -253,10 +310,10 @@ impl PlotsView {
         &mut self,
         ui: &mut egui::Ui,
         files: &[PlotFile<'_>],
-        (of, names, result): (Key, &[String; 2], &Differences),
+        (of, outcome, result): ([u64; 2], &Outcome, &Differences),
         (axis, range): (Axis, [f64; 2]),
-        extent: [f64; 2],
     ) {
+        let (names, extent) = (&outcome.names, outcome.extent);
         // The files of the result that are still shown, in its order.
         let strips: Vec<PlotFile<'_>> = of
             .iter()
@@ -307,7 +364,7 @@ impl PlotsView {
                 if let Some(pointed) = &pointed {
                     self.pointed_text(ui, files, pointed);
                 }
-                below(ui, names, result);
+                below(ui, names, result, outcome.about_mean);
             }
             Part::Side => {
                 self.ground_of_difference(ui, files, result, (shift, range, extent), pair);
