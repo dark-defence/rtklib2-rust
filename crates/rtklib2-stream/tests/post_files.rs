@@ -23,6 +23,7 @@ use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::post::{Direction, PostMethod, PostOptions, mean_position};
 use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::options::read_options_file;
 use rtklib2_formats::pos::PosForm;
 use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{
@@ -656,10 +657,6 @@ fn a_run_without_data_or_with_bad_options_makes_no_file() {
     let missing = BasePosition::StationFile(temp.name("none.pos"));
     let error = refused(relative, &plain, missing);
     assert!(matches!(error, PostError::Open { .. }), "{error}");
-    let mut status = output();
-    status.status = Some(StatusLevel::State);
-    let error = refused(single, &status, BasePosition::Header);
-    assert!(matches!(error, PostError::StatusNotSupported), "{error}");
     assert_eq!(folder(&temp).len(), 1);
     assert_eq!(std::fs::read(&name).expect("old output"), b"old");
 }
@@ -899,6 +896,64 @@ fn a_single_point_run_gives_the_lines_of_c() {
     }
     assert_lines("single", &text, &c);
     assert_eq!(lines.len(), 2);
+}
+
+/// Velocity lines of a status file that are equal up to one unit of the last digit (known
+/// difference K8, point 7, of `rtklib2_formats::rinex::obs`: the Doppler of the reader).
+fn assert_single_status(port: &str, c: &str) {
+    assert_eq!(port.lines().count(), c.lines().count());
+    for (port, c) in port.lines().zip(c.lines()) {
+        if port == c {
+            continue;
+        }
+        assert!(c.starts_with("$VELACC"), "{port}\n{c}");
+        let numbers = |line: &str| -> Vec<f64> {
+            let fields = line.split(',').skip(1);
+            fields
+                .map(|field| field.parse().expect("a number"))
+                .collect()
+        };
+        for (ours, theirs) in numbers(port).iter().zip(numbers(c)) {
+            assert!((ours - theirs).abs() < 1.5e-4, "{port}\n{c}");
+        }
+    }
+}
+
+/// A single point run writes the status file of RTKLIB-EX.
+#[test]
+fn a_single_point_run_with_a_status_file_gives_both_files_of_c() {
+    at_root();
+    let temp = Temp::new("single-status");
+    let name = temp.name("out.pos");
+    let path = testdata("reference").join("post_stat_single.conf");
+    let (set, _) = read_options_file(path).expect("option file");
+    let (spp, unsupported) = set.spp_options();
+    assert_eq!(unsupported, []);
+    let mut output = output();
+    output.status = Some(StatusLevel::Residual);
+    let report = run_to_files(
+        &files(&MULTI),
+        &span(None, None, 600.0),
+        &BasePosition::Header,
+        &output,
+        &name,
+        &mut |_, _| Ok(PostOptions::single(spp.clone())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    let status_name = format!("{name}.stat");
+    assert_eq!(report.files, [name.clone(), status_name.clone()]);
+    let text = std::fs::read_to_string(&name).expect("output");
+    let c = read_stable_or_original_text("post_stat_single.pos");
+    assert_lines("single status", &text, &c);
+    let status = std::fs::read_to_string(&status_name).expect("status file");
+    let c = read_reference_text("post_stat_single.pos.stat");
+    if WHOLE_C_TEXT_RULE {
+        assert_single_status(&status, &c);
+    } else {
+        assert_eq!(status_keys(&status), status_keys(&c));
+    }
+    assert_eq!(status.lines().count(), 230);
 }
 
 /// Runs `inputs` with the options of `post_base_llh.conf` and a step of 900 s into `name`.

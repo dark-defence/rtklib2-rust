@@ -111,7 +111,7 @@ use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
 use crate::rtk::{Rtk, RtkMode, RtkOptions};
-use crate::spp::{Solution, Spp, SppOptions};
+use crate::spp::{Solution, Spp, SppOptions, SppSatellite};
 pub use combine::{CombineOptions, combine};
 use pairs::Pairing;
 
@@ -264,6 +264,10 @@ pub struct PostStep<'a> {
     pub solution: Result<&'a Solution, &'a Error>,
     /// The engine after this epoch, for its events and states; `None` for a single point run.
     pub rtk: Option<&'a Rtk>,
+    /// The satellites of the solution of a single point run, as
+    /// [`Spp::solve_with_satellites`] gives them. Empty for a relative run and for an epoch
+    /// without a solution.
+    pub satellites: &'a [SppSatellite],
 }
 
 /// The result of [`process`].
@@ -298,10 +302,14 @@ enum Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    /// Solves one rover epoch.
-    fn solve(&mut self, rover: &ObsEpoch, navigation: &Navigation) -> Result<Solution, Error> {
+    /// Solves one rover epoch. The satellites are those of a single point solution.
+    fn solve(
+        &mut self,
+        rover: &ObsEpoch,
+        navigation: &Navigation,
+    ) -> Result<(Solution, Vec<SppSatellite>), Error> {
         match self {
-            Engine::Single(spp) => spp.solve(rover, navigation),
+            Engine::Single(spp) => spp.solve_with_satellites(rover, navigation),
             Engine::Relative {
                 rtk,
                 pairing,
@@ -320,7 +328,8 @@ impl<'a> Engine<'a> {
                         &none
                     }
                 };
-                rtk.solve(rover, base, position, navigation)
+                let solution = rtk.solve(rover, base, position, navigation)?;
+                Ok((solution, Vec::new()))
             }
         }
     }
@@ -354,12 +363,16 @@ impl<'a> Engine<'a> {
                 PostPass::Forward => step,
                 PostPass::Backward => input.rover.len() - 1 - step,
             };
-            let result = self.solve(&input.rover[index], input.navigation);
+            let (result, satellites) = match self.solve(&input.rover[index], input.navigation) {
+                Ok((solution, satellites)) => (Ok(solution), satellites),
+                Err(error) => (Err(error), Vec::new()),
+            };
             let flow = observer(&PostStep {
                 pass,
                 index,
                 solution: result.as_ref(),
                 rtk: self.rtk(),
+                satellites: &satellites,
             });
             if let Ok(solution) = result {
                 solutions.push(solution);

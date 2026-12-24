@@ -47,8 +47,7 @@ version agrees on those targets.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it. It also has no receiver bias lines (`$HWBIAS`): RTKLIB
   writes them only with `pos2-gloarmode=autocal`, an estimate of the GLONASS receiver bias
-  that the engine does not have. A single point run of `rtklib2::post::process` does not
-  give the satellites that the file needs; solve with `Spp::solve_with_satellites`.
+  that the engine does not have.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
   refuses the values named in this list that the engines cannot do, a solution status
   file, NMEA output, receiver names (`--rover`, `--base`),

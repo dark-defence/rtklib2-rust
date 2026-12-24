@@ -130,7 +130,7 @@ println!("{} solutions", report.solutions);
 - `prepare` (the first closure) gets the data that was read, for example the antenna values
   of the headers. It gives the options and can change the form of the `.pos` file.
 - The observer sees each rover epoch and can stop the run.
-- `PostOutput::status` asks for the status file `<name>.stat` of an RTK run.
+- `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
 - No file is made or changed before all inputs are read, the options are checked and the
@@ -145,8 +145,7 @@ span.
 `BasePosition` says where the base position of a relative run comes from: your own
 (`Given`), the header of the base file (`Header`), a station position file
 (`StationFile`) or the mean of the single point solutions of the base
-(`MeanOfSinglePoints`). Wild cards, keywords in names, sessions and a status file of a
-single point run are not supported. The
+(`MeanOfSinglePoints`). Wild cards, keywords in names and sessions are not supported. The
 [documentation of the module](../crates/rtklib2-stream/src/post_files.rs) has the rules.
 
 ## Solution status files
@@ -169,8 +168,8 @@ writer.into_inner().flush()?;
 ```
 
 For single point positioning, solve each epoch with `Spp::solve_with_satellites` and give
-both results to `write_single`. A single point run of `rtklib2::post::process` does not
-give the satellites, so it cannot write a status file.
+both results to `write_single`. In a run of `rtklib2::post::process`, call it in the
+observer with the satellites of the step (`PostStep::satellites`).
 
 ```rust,ignore
 for epoch in &epochs {

@@ -17,8 +17,7 @@
 //! 4. A relative run needs base epochs. A single point run does not use the base files;
 //!    they are still read.
 //! 5. The options are checked: those of the engine.
-//! 6. The base position is found. Then the status file and the form east, north, up are
-//!    checked.
+//! 6. The base position is found. Then the form east, north, up is checked.
 //! 7. The outputs are made. An output that names an input, a protected file or the other
 //!    output is refused, by the identity of the files. On Windows the identity is the
 //!    canonical path, so a hard link to such a file is not seen there. Old files are cut
@@ -36,7 +35,6 @@
 //!
 //! # Limits
 //!
-//! - A single point run writes no status file.
 //! - Wild cards, keywords in names and sessions are not supported.
 //!
 //! # Base position
@@ -247,8 +245,6 @@ pub enum PostError {
     },
     /// No base epoch has a single point solution, so there is no mean position.
     NoSinglePoint,
-    /// A status file was asked for a single point run.
-    StatusNotSupported,
     /// A status file was asked with a writer in place of a name.
     StatusWithoutName,
     /// The output has an empty name.
@@ -301,7 +297,6 @@ impl fmt::Display for PostError {
             PostError::NoSinglePoint => {
                 f.write_str("no base position: no single point solution of the base")
             }
-            PostError::StatusNotSupported => f.write_str("no status file for a single point run"),
             PostError::StatusWithoutName => f.write_str("a status file needs an output name"),
             PostError::NoOutputName => f.write_str("no output name"),
             PostError::NoBaseForForm => {
@@ -553,7 +548,6 @@ fn prepare_run(
             }
             Some(locate_base(base, files, &data, rtk)?)
         }
-        _ if output.status.is_some() => return Err(PostError::StatusNotSupported),
         _ => None,
     };
     let usable = |base: EcefPosition| {
@@ -613,15 +607,18 @@ impl Run {
         };
         let mut status_error = None;
         let result = process(&input, &self.options, &mut |step| {
-            if let (Some(status), Ok(solution), Some(rtk)) =
-                (status.as_mut(), step.solution, step.rtk)
-                && let Err(error) = status.writer.write_rtk(solution, rtk)
-            {
-                status_error = Some(PostError::Write {
-                    name: Some(status.name.to_owned()),
-                    error,
-                });
-                return ControlFlow::Break(());
+            if let (Some(status), Ok(solution)) = (status.as_mut(), step.solution) {
+                let written = match step.rtk {
+                    Some(rtk) => status.writer.write_rtk(solution, rtk),
+                    None => status.writer.write_single(solution, step.satellites),
+                };
+                if let Err(error) = written {
+                    status_error = Some(PostError::Write {
+                        name: Some(status.name.to_owned()),
+                        error,
+                    });
+                    return ControlFlow::Break(());
+                }
             }
             observer(step)
         })
