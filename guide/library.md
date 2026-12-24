@@ -80,8 +80,9 @@ A usual file run has these steps.
 3. For relative positioning, make one `rtklib2::rtk::Rtk` for the whole run and call
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
-   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you,
-   forward or backward, and pairs the epochs.
+   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you and
+   pairs the epochs. An RTK run goes forward or backward; a single point run is always
+   forward.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, without velocity columns.
 
@@ -432,9 +433,9 @@ at 0 for them.
   module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS).
 - `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
   delta of the header). A comparison of two `RinexObs` with `==` compares it too.
-- The new module `rtklib2::post` runs an engine over all epochs that are in memory, forward
-  or backward, and the new module `rtklib2::status` writes the solution status file of an
-  RTK run.
+- The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
+  forward or backward, single point forward), and the new module `rtklib2::status` writes
+  the solution status file of an RTK run.
 
 ## Changes for code written against source before version 0.1.0
 

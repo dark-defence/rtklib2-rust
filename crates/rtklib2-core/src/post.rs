@@ -3,9 +3,9 @@
 //! Post-processing: solve all epochs of a rover, and of a base, that are in memory.
 //!
 //! [`process`] runs the single point engine ([`Spp`]) or the RTK engine ([`Rtk`]) over the
-//! rover epochs, from the first to the last one or back from the last to the first one. It
-//! pairs each rover epoch with a base epoch and calls an observer for each epoch. The module
-//! reads and writes no file.
+//! rover epochs. An RTK run goes from the first to the last one or back from the last to the
+//! first one; a single point run is always forward. It pairs each rover epoch with a base
+//! epoch and calls an observer for each epoch. The module reads and writes no file.
 //!
 //! # Input
 //!

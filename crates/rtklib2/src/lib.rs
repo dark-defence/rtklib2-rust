@@ -80,7 +80,8 @@
 //!   combination), the troposphere (model, estimated, with gradients), the slip checks,
 //!   a known baseline length and the time interpolation of the base.
 //! - Run the single point or the relative engine over all epochs of a rover and a base
-//!   that are in memory, forward or backward ([`post::process`]).
+//!   that are in memory ([`post::process`]): a relative run forward or backward, a single
+//!   point run always forward.
 //! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
 //!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).

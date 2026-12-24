@@ -48,8 +48,8 @@ version agrees on those targets.
   (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
   GLONASS receiver bias that the engine does not have.
 - No post-processing program like `rnx2rtkp`: the caller reads the files and calls
-  `rtklib2::post::process`, which pairs the epochs and runs the engines forward or
-  backward (see the [library guide](library.md)).
+  `rtklib2::post::process`, which pairs the epochs and runs RTK forward or backward and
+  single point forward only (see the [library guide](library.md)).
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
