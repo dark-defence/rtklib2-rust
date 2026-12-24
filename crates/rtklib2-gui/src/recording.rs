@@ -24,7 +24,8 @@ use crate::session::{Event, StreamStats};
 use crate::solution_file::{self, Failure};
 use crate::track::{TrackOrigin, TrackStore};
 
-
+#[cfg(test)]
+pub(crate) mod tests;
 
 /// The bytes that are read at a time.
 const BLOCK_BYTES: usize = 64 * 1024;
