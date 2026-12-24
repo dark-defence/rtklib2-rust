@@ -426,21 +426,30 @@ fn difference_plot(history: &History, view_time: Instant) -> DifferencePlot {
     }
 }
 
+/// Where the data of the view comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum Feed {
+    /// The port of a receiver, which may be open.
+    Port { connected: bool },
+    /// A recording; `has_epochs`: rtklib2 had an epoch somewhere in it.
+    Recording { has_epochs: bool },
+}
+
 /// Draws the view. Returns the check box that the user changed. The program does the
-/// steps; nothing here makes a request. `connected` is `None` for a recording.
+/// steps; nothing here makes a request.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     spp: &SppModel,
     history: &History,
     switch: &SppSwitch,
-    connected: Option<bool>,
+    feed: Feed,
     view_time: Instant,
     now: Instant,
 ) -> Option<SwitchChange> {
-    let recording = connected.is_none();
-    let view = match connected {
-        Some(connected) => spp_view(spp, switch, connected, now),
-        None => recorded_view(spp, switch, now),
+    let recording = matches!(feed, Feed::Recording { .. });
+    let view = match feed {
+        Feed::Port { connected } => spp_view(spp, switch, connected, now),
+        Feed::Recording { has_epochs } => recorded_view(spp, switch, has_epochs, now),
     };
     let mut change = None;
     // A low window scrolls the view: the plot lies below the rows.
@@ -521,21 +530,39 @@ const NO_RAW_TEXT: &str = "No raw measurements in this recording. Turn on raw \
     measurements in RAM before you record.";
 
 /// Said of a recording with measurements and no whole orbit data.
-const NO_ORBITS_TEXT: &str = "Not enough orbit data (RXM-SFRBX) in this recording for a \
-    solution.";
+const NO_ORBITS_TEXT: &str = "Not enough orbit data (RXM-SFRBX) in this recording up to \
+    this time for a solution.";
+
+/// Said of a moment before the first epoch of rtklib2.
+const NO_EPOCH_YET_TEXT: &str = "No raw measurements in this recording up to this time.";
 
 /// The texts of the view of a recording: as of a run with an open port, but nothing
-/// that waits for more data or asks to start again.
-fn recorded_view(spp: &SppModel, switch: &SppSwitch, now: Instant) -> SppView {
+/// that waits for more data or asks to start again. `has_epochs`: the recording has an
+/// epoch at another time, if not at this one.
+fn recorded_view(spp: &SppModel, switch: &SppSwitch, has_epochs: bool, now: Instant) -> SppView {
     let mut view = spp_view(spp, switch, true, now);
     if spp.newest().is_none() && spp.stopped().is_none() {
-        NO_RAW_TEXT.clone_into(&mut view.state);
+        let text = if has_epochs {
+            NO_EPOCH_YET_TEXT
+        } else {
+            NO_RAW_TEXT
+        };
+        text.clone_into(&mut view.state);
     } else if spp.state(switch.is_on(), true) == SppState::WaitsForOrbits {
         NO_ORBITS_TEXT.clone_into(&mut view.state);
     } else if let Some(reason) = view.state.strip_suffix(RESTART_TEXT) {
         view.state = reason.trim_end().to_owned();
     }
     view
+}
+
+/// The texts of the view of a recording, for the tests of its moments.
+#[cfg(test)]
+pub(crate) fn recorded_text(spp: &SppModel, now: Instant) -> String {
+    let mut switch = SppSwitch::new();
+    let _ = switch.set(true, false);
+    let view = recorded_view(spp, &switch, true, now);
+    format!("{} {:?} {}", view.state, view.rows, view.grey)
 }
 
 #[cfg(test)]
@@ -799,7 +826,7 @@ mod tests {
         let mut model = started();
         let error = Error::TooFewSatellites { used: 0 };
         model.on_update(update(1, vec![failed(1.0, error)], now));
-        let view = recorded_view(&model, &boxes(true), now);
+        let view = recorded_view(&model, &boxes(true), true, now);
         assert_eq!(view.state, NO_ORBITS_TEXT);
         assert!(!view.state.contains("Waiting"));
         let mut model = started();
@@ -808,8 +835,13 @@ mod tests {
             vec![rtklib2_stream::session::SessionEvent::Stopped { error }],
             now,
         ));
-        let view = recorded_view(&model, &boxes(true), now);
+        let view = recorded_view(&model, &boxes(true), true, now);
         assert_eq!(view.state, "Calculation stopped: invalid observation time.");
+        // A moment before the first epoch gives no advice on how to record.
+        let none = started();
+        let state = |later| recorded_view(&none, &boxes(true), later, now).state;
+        assert_eq!(state(false), NO_RAW_TEXT);
+        assert_eq!(state(true), NO_EPOCH_YET_TEXT);
     }
 
     // The options text and the row 1 texts.

@@ -39,7 +39,7 @@ const PDOP_DECIMALS: usize = 2;
 /// The label of the time axis.
 const TIME_AXIS_LABEL: &str = "s before now";
 /// The same for a recording, which is seen at its end.
-const RECORDED_AXIS_LABEL: &str = "s before the end";
+const RECORDED_AXIS_LABEL: &str = "s before the shown time";
 /// The start reference of the scatter (start value, `untested`).
 pub(crate) const START_REFERENCE: Reference = Reference::FirstFix;
 /// The x value of a sample on the time axis: the seconds before the view time, so it

@@ -278,7 +278,7 @@ pub(crate) fn health_text(health: Health) -> String {
 /// more comes from it.
 pub(crate) fn none_text(what: &str, recording: bool) -> String {
     if recording {
-        format!("No {what} in this recording")
+        format!("No {what} in this recording up to this time")
     } else {
         format!("No {what} yet")
     }
@@ -376,7 +376,10 @@ mod tests {
     #[test]
     fn the_words_for_a_missing_thing() {
         assert_eq!(none_text("NAV-SAT", false), "No NAV-SAT yet");
-        assert_eq!(none_text("NAV-SAT", true), "No NAV-SAT in this recording");
+        assert_eq!(
+            none_text("NAV-SAT", true),
+            "No NAV-SAT in this recording up to this time"
+        );
     }
 
     #[test]
