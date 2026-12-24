@@ -8,7 +8,7 @@
 //! follows table 2 of clause 6.3.3: it is straight in the plane of longitude and
 //! latitude.
 //!
-//! All coordinates must be finite, a longitude in -180 to 180 and a latitude in -90 to
+//! All coordinates must be finite, a longitude in -360 to 360 and a latitude in -90 to
 //! 90.
 
 use eframe::egui::Vec2;
@@ -105,15 +105,22 @@ fn norm(v: [f64; 3]) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
-/// The degrees of longitude from `from` to `to` in a border: a step over 180 and under
-/// 360 degrees goes the other way round, so 170 to -170 is 20 degrees over the date
-/// line. A step of 360 degrees stays: it goes around the whole Earth.
+/// The degrees of longitude from `from` to `to` in a border. A step of up to 180 degrees
+/// stays. From a longer one whole turns are taken away and the short way round is used,
+/// so 170 to -170 is 20 degrees over the date line. A step of whole turns only, such as
+/// -180 to 180, is one turn: it goes around the whole Earth.
 pub(super) fn longitude_step(from: f64, to: f64) -> f64 {
     let step = to - from;
-    if step.abs() > 180.0 && step.abs() < 360.0 {
-        step - 360f64.copysign(step)
+    if step.abs() <= 180.0 {
+        return step;
+    }
+    let rest = step % 360.0;
+    if rest == 0.0 {
+        360f64.copysign(step)
+    } else if rest.abs() > 180.0 {
+        rest - 360f64.copysign(rest)
     } else {
-        step
+        rest
     }
 }
 

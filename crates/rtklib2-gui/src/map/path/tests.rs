@@ -121,6 +121,30 @@ fn a_border_takes_the_short_step_and_keeps_a_full_turn() {
     }
 }
 
+// By hand: whole turns of 360 are taken away from a step over 180, and what is left
+// goes the short way round: 700 - 2 * 360 = -20, 540 - 360 = 180, 400 - 360 = 40, and
+// 720 is whole turns only.
+#[test]
+fn a_step_over_half_a_turn_loses_its_whole_turns() {
+    for (step, expected) in [
+        (20.0, 20.0),
+        (180.0, 180.0),
+        (-180.0, -180.0),
+        (340.0, -20.0),
+        (-340.0, 20.0),
+        (360.0, 360.0),
+        (-360.0, -360.0),
+        (400.0, 40.0),
+        (540.0, 180.0),
+        (-540.0, -180.0),
+        (700.0, -20.0),
+        (-700.0, 20.0),
+        (720.0, 360.0),
+    ] {
+        assert_eq!(longitude_step(0.0, step), expected, "{step}");
+    }
+}
+
 // A ring that repeats its first place gives no point twice, and a ring of no places
 // gives none. With long pieces each degree of longitude still has one.
 #[test]
