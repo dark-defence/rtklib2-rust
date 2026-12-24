@@ -24,10 +24,10 @@ promise of byte identity with RTKLIB-EX. The README section [Checks against the 
 program](../README.md#checks-against-the-c-program) describes the comparison and its
 limits. Two RTK runs have their own checks, because of the changes named below, and in
 the runs that KD-RK18 changes the expected text is that of RTKLIB-EX with one function
-changed, and for the run with GLONASS auto calibration also one line (KD-RK20). Debug builds and other targets have no whole-line assertion: the math library
-and the optimizer can change last bits. The
-platform runs in the README that predate the RTK changes do not prove that the current
-version agrees on those targets.
+changed, and for the run with GLONASS auto calibration also one line (KD-RK20). Debug
+builds and other targets have no whole-line assertion: the math library and the
+optimizer can change last bits. The platform runs in the README that predate the RTK
+changes do not prove that the current version agrees on those targets.
 
 ## What this version does not have
 
@@ -711,6 +711,19 @@ Each row below is complete on its own, with the C place at the reference commit.
   line, and leaves out a line of more than 1,024 bytes.
 - Effect: A wrong line of a station file gives an error where C gives a base position far
   away and no solution. Seen with changed copies of the test files only.
+
+### KD-PP19
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::join_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs_select.rs`).
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1156-1162.
+- C does: Several observation files of one receiver are read as one list. A time mark of a
+  later file that is earlier than the first epoch of that file, and stands behind its
+  second epoch, goes back by one epoch only.
+- rtklib2 does: The mark goes to the first epoch of its file.
+- Effect: C can draw the position of the mark back from the first two epochs of the later
+  file. In a made-up file the height differs by 0.6 m.
 
 ### KD-AN4
 

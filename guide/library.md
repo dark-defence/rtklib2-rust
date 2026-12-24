@@ -134,6 +134,10 @@ println!("{} solutions", report.solutions);
 - `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
+- `run_to_files` writes no file of time marks. To get the position at each mark (epoch flag
+  5 of the rover file), give `RinexObs::marks` to `PostInput::marks`, run
+  `rtklib2::post::process` and write `PostSolution::marks` with `PosWriter::write_mark`
+  into a second writer.
 - No file is made or changed before all inputs are read, the options are checked and the
   base position is found. An output that names an input is refused (on Windows not through
   a hard link).
@@ -200,11 +204,10 @@ The integer ambiguity search of RTK is off by default. To turn it on, set
   `options.ambiguity.min_fixed_epochs` fixed epochs in a row the integers go back into the
   filter and reach the later epochs. A wrong integer is held in the same way.
 
-With
-`RtkMode::StaticStart` in `options.mode` the rover is static until
-`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after that.
-More than 300 s without rover data lead back to the static phase. `Rtk::mode` gives the
-phase.
+With `RtkMode::StaticStart` in `options.mode` the rover is static until
+`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after
+that. More than 300 s without rover data lead back to the static phase. `Rtk::mode`
+gives the phase.
 
 A `Fix` solution has the position of the fixed integers. `Solution::ratio` is the ratio of
 the second best integer candidate over the best one; it is also there in a float epoch whose
@@ -229,22 +232,23 @@ the GLONASS channels is estimated, so this is right only when both receivers hav
 bias, as two receivers of one type mostly have. Two modes are for receivers of different
 types.
 
-With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the channels
-for each of the first two frequencies, and `Rtk::states` shows it (`glonass_bias`, m for
-each step of the channel number). It runs also without the integer search. With the default
-start variance (`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less
-than 0.001 m in one hour, while real receivers of different types differ by several
-millimetres. So set the start value (`glonass_bias`) and a start variance that lets it
-move. With a very large start variance the code measurements pull the bias far off, and no
-epoch is fixed.
+With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the
+channels for each of the first two frequencies, and `Rtk::states` shows it
+(`glonass_bias`, m for each step of the channel number). It runs also without the
+integer search. With the default start variance
+(`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less than
+0.001 m in one hour, while the bias of two receivers of different types was about 0.006
+m in a trial run. So set the start value (`glonass_bias`) and a start variance that lets
+it move. With a very large start variance (0.01 m^2 in a trial run) the code
+measurements pull the bias far off, and no epoch is fixed.
 
-With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the search after the first hold, and each hold
-moves a part (`options.ambiguity.hold_gain`, default 0.01) of the fraction of the GLONASS
-and SBAS phase biases into channel biases of the first two GLONASS frequencies and of SBAS.
-`GlonassAmbiguity::Off` leaves GLONASS float.
-BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is off by
-default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a run that
-asks for both stays float.
+With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the
+search after the first hold, and each hold moves a part (`options.ambiguity.hold_gain`,
+default 0.01) of the fraction of the GLONASS and SBAS phase biases into channel biases
+of the first two GLONASS frequencies and of SBAS. `GlonassAmbiguity::Off` leaves GLONASS
+float. BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is
+off by default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a
+run that asks for both stays float.
 
 ## Integer least squares for your own filter
 
@@ -718,6 +722,9 @@ at 0 for them.
   `rtklib2::status` writes the solution status file of an RTK run or a single point run.
   The new method `Spp::solve_with_satellites` gives the satellites of an epoch with its
   solution.
+- `PostInput` has the new field `marks` and `PostSolution` the new field `marks`
+  (`MarkSolution`: the position at a time mark), and `PosWriter::write_mark` writes its
+  line.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes

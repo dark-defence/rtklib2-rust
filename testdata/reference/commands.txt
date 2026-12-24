@@ -10543,6 +10543,7 @@ with a time before the epoch that stands before it goes to that epoch instead (s
 lines 1156 to 1162). Where the step in time from the epoch before the place to the epoch after
 it differs from the step before, C drops the epoch after the place and gives the mark to the
 next one (lines 1152 and 1153); so also for a mark before the first or the second epoch.
+A run is in section 61.
 mark_bad and mark_comb_bad: a mark whose epoch has no solution gives the line "Q=0, Time mark is
 not valid", which ends with LF. mark_comb_bad has 4 of the 5 marks: a combined run writes at most
 one such line for each epoch (src/postpos.c line 652), and 05:59:22.600 is lost;
@@ -11033,12 +11034,13 @@ P - K H' P, with the gain K from a matrix inverse (src/rtkcmn.c, filter_, lines 
 With variances before the update that are far above those of the measurements, as with
 receiver dynamics and 30 s epochs, rounding removes the digits of the result: variances become
 zero or negative, a state leaves the filter and later positions jump. The files of this section
-are the output of the same program with this one function changed. One line more is changed: with
-the GLONASS mode auto calibration the program divides the code rows of the first frequency by the
-channel step of the second frequency (src/rtkpos.c, ddres, line 1340); the changed program takes
-the step of the frequency of the row. Only the run multi_ar_auto reaches this line. All other
-code is the one of the reference commit. The files of the unchanged program (sections 13, 14, 38 and 42) stay as
-they are, as the base line.
+are the output of the same program with this one function changed. One line more is changed:
+with the GLONASS mode auto calibration the program divides the code rows of the first
+frequency by the channel step of the second frequency (src/rtkpos.c, ddres, line 1340); the
+changed program takes the step of the frequency of the row. Three runs have this mode and
+reach the line: multi_ar_auto, and stat_state and form_ztd of section 42. Of the .pos files only
+that of multi_ar_auto changes by it. All other code is the one of the reference commit. The
+files of the unchanged program (sections 13, 14, 38 and 42) stay as they are, as the base line.
 
 The changed function takes the gain from the factors L D L' of Q = R + H' P H (lower triangle,
 no square root) and computes (I - K H') P (I - K H')' + K R K', one triangle, which is copied to
@@ -11218,11 +11220,12 @@ longitude in degrees.
 
 (g) Another system
 
-The unchanged program and the program with the first patch alone were built and run on Linux ARM64 (gcc 13.3.0, glibc 2.39) with 38 option files of
-rtk_*.conf, 4333 solution lines. The text of the unchanged program differs from its macOS text
-in 1538 lines (29 files), the text of the changed program in 13 lines (9 files). The files of
-the post-processing runs of the changed program were not made on Linux. One run; its output is
-not stored and it was not repeated with the files of this section.
+The unchanged program and the program with the first patch alone were built and run on Linux
+ARM64 (gcc 13.3.0, glibc 2.39) with 38 option files of rtk_*.conf, 4333 solution lines. The
+text of the unchanged program differs from its macOS text in 1538 lines (29 files), the text of
+the changed program in 13 lines (9 files). The files of the post-processing runs of the changed
+program were not made on Linux. One run; its output is not stored and it was not repeated with
+the files of this section.
 
 (h) Size and SHA-256
 306d1df12a34931c0c356de1a9e7d785fb7f8983598143542fb65e6b87170c70    2438 stable/filter_update.patch
@@ -11349,7 +11352,9 @@ With the unchanged program the script leaves no file. Two runs of the changed pr
 folders give equal bytes in each file (cmp). The status files of the run gps_ar_gap and of the
 four runs of section 42 (post_stat_single, post_stat_state, post_stat_comb, post_flags) are
 equal for both programs; the latter were compared after the script of section 42, part (c), run
-with each program.
+with each program. The run post_stat_state reaches the line of the channel step, so it was
+compared also with the program that has both changes of section 45: its status file and its .pos
+file are equal to those of the unchanged program.
 
 (b) Files
 
@@ -11638,6 +11643,21 @@ c2d3136ff9a5dad322abb1c7a89b305fea16f26dcebdb5d3576b84edf3a4c171    1112  stable
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs,
 crates/rtklib2-stream/tests/post_files.rs and crates/rtklib2-cli/tests/rnx2rtkp.rs.
+An observation file that is cut in its last record. Line 251 of $r/07590920.05o is the record
+of the last satellite of the epoch 00:12:30. The files are made in <out> and are not stored.
+
+  f=$r/07590920.05o
+  { head -n 250 $f; sed -n 251p $f | head -c <column>; } > <out>/cut.05o
+  rnx2rtkp -k $u/post_base_llh.conf -ti 150 -o <out>/cut.pos <out>/cut.05o $r/30400920.05o $r/07590920.05n
+
+The line of the column "text -" is 12 blanks and "-". Solution lines of cut.pos:
+
+  column 9, 13, text -    6 lines, the sixth with height 68.3915, 6 satellites
+  column 24, 25           5 lines
+  column 27               6 lines, the sixth with height 68.3847, 7 satellites
+  column 40               6 lines, the sixth with height 68.3850, 7 satellites
+  whole, no line end      6 lines, the sixth with height 68.3892, 7 satellites (also with CR)
+
 
 53. Run of rnx2rtkp with slips of GLONASS satellites that have a channel bias
 
@@ -11666,13 +11686,13 @@ them the slip flags have the bit of a cycle slip (all of GLONASS). It is equal f
 programs. The .pos files differ in the deviations of 3 lines, so stable/ has the one of the
 changed program.
 
-Solution lines: 120, 118 with Q 1 and 2 with Q 2, in both files. Soundness counts of section 14:
-0 and 0. Trace of both programs: 204 searches, 99 calls of the hold, none with too few pairs,
-86 searches that are repeated without the new satellites, 86 failed ratio tests, 450 lines of
-a delayed satellite ("remove sat"). In a trace a
-line "3 holdamb :" comes at each call of the hold, also when the call ends with too few pairs:
-the holds that change the filter are the calls minus the lines "not enough sats to hold
-ambiguity". The counts of section 38 count the calls.
+Solution lines: 120, 118 with Q 1 and 2 with Q 2, in both files. Soundness counts of section
+14: 0 and 0. Trace of both programs: 204 searches, 99 calls of the hold, none with too few
+pairs, 86 searches that are repeated without the new satellites, 86 failed ratio tests, 450
+lines of a delayed satellite ("remove sat"). In a trace a line "3 holdamb :" comes at each call
+of the hold, also when the call ends with too few pairs: the holds that change the filter are
+the calls minus the lines "not enough sats to hold ambiguity". The counts of section 38 count
+the calls.
 
 Size and SHA-256:
 4bb579192d3484313747cf827d6d3ea9baa2e061c27f36de4bd9dbe825b73250    2325 rtk_multi_ar_slip.conf
@@ -11782,6 +11802,83 @@ them (m), the phase row; the code row differs by 0.001 at most:
   rover     -0.076  -0.120  -0.320  -0.200  -0.272  -0.204  -0.250
 
 Test: crates/rtklib2-formats/tests/rtk_antenna_reference.rs.
+
+
+61. Runs of rnx2rtkp with time marks in other places
+----------------------------------------------------
+
+The working folder is the repository root. <out> and the line ends are as in section 4. Date of
+the runs: 2026-12-24. Platform: as section 3. Program: the one of section 42, and for
+stable/ the one of section 45. All runs end with exit code 0. The marks of all files here are
+made up (no receiver sent them), set into a converted public receiver log.
+
+  u=testdata/reference; bin=reference/bin/rnx2rtkp
+  UBXPAIR="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.obs $u/ubx_20080526_304.nav"
+  NAV=$u/ubx_20080526_304.nav
+
+(a) Option files: one value differs from a stored file.
+
+  sed 's/^\(pos1-soltype *=\).*/\1forward/' $u/post_mark_comb_bad.conf > $u/post_mark_fore_bad.conf
+  sed 's/^\(out-solformat *=\).*/\1xyz/' $u/post_form_vel_enu.conf > $u/post_vel_xyz.conf
+
+(b) Stored runs. The program of section 45 writes into stable/; a file with no stable/ version
+has equal bytes from both programs.
+
+  for n in mark_fore_bad vel_xyz; do $bin -k $u/post_$n.conf -o <out>/post_$n.pos $UBXPAIR; done
+
+(c) Copies with other made-up marks, not stored; the script marks.py is below. The folders one,
+late and later must exist in <out>.
+
+  python3 -I marks.py $u/ubx_20080526_tm2_304.obs <out>
+  $bin -k $u/post_mark_single.conf -o <out>/gap.pos <out>/gap.obs $NAV
+  for f in one late later; do $bin -k $u/post_mark_single.conf -o <out>/$f.pos "<out>/$f/*.obs" $NAV; done
+
+(d) A limit of the deviation, not stored.
+
+  { cat $u/post_mark_single.conf; echo 'out-maxsolstd=6.821'; } > <out>/max.conf
+  $bin -k <out>/max.conf -o <out>/max.pos $u/ubx_20080526_tm2_304.obs $NAV
+
+(e) A step, not stored.
+
+  $bin -k $u/post_mark_single.conf -ti 5 -o <out>/step.pos $u/ubx_20080526_tm2_304.obs $NAV
+
+marks.py:
+
+  import sys
+  L=open(sys.argv[1],'rb').read().split(b'\n')[:-1]
+  h=next(i for i,l in enumerate(L) if l[60:73]==b'END OF HEADER')+1
+  E=[]
+  for l in L[h:]:
+      if l[:1]==b'>': E.append([l])
+      else: E[-1].append(l)
+  E=[e for e in E if e[0][31:32]!=b'5']                 # the 24 epochs without the marks
+  mark=lambda second: [b'> 2008 05 26 05 59 %10.7f  5  0'%second]
+  def write(name,parts): open(f'{sys.argv[2]}/{name}','wb').write(b'\n'.join(L[:h]+[l for e in parts for l in e])+b'\n')
+  write('gap.obs',[mark(24.5)]+E[:13]+[mark(38.5)]+E[15:])            # two epochs left out
+  write('one/all.obs',E[:10]+[mark(34.5)]+E[10:])                     # one file, mark in its place
+  for folder,place in ('late',1),('later',2):                         # two files, mark behind epoch 1 or 2
+      write(f'{folder}/part_1.obs',E[:10])
+      write(f'{folder}/part_2.obs',E[10:10+place]+[mark(34.5)]+E[10+place:])
+
+Solution lines and lines of the events file (unchanged program):
+
+  gap     20 of 22 (107965.000 and 107980.000 are missing); 1: 107978.500, height 992.7681
+  one     24; 1: height 992.5670
+  late    23 of 24; 1: height 992.5670
+  later   24; 1: 107974.500, 35.872924539, 138.389813055, height 991.9678
+  max     12; 4
+  step    5; 1: 107987.500, height 988.7684
+
+Size and SHA-256:
+ed675f2dd3a5e6e00caabfcdcebd72915aef2d225a3451dc2994de9372cfcc2d    1971  post_mark_fore_bad.conf
+510ff5c202ee2456b6954c5f4a0706cc82a4784eefcda8184a91f23d2f4c5387    1758  post_mark_fore_bad.pos
+c6ae91e3c4349bdf11ad7924b29b986a5be58609703aba023b4939bda7cbfb50    1758  stable/post_mark_fore_bad.pos
+1b2c74b5a5c78403ae1ad3a9e85fd2d4b79a2e19fc5f13e5982d37050a1a00f2     980  post_mark_fore_bad_events.pos
+ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168    1968  post_vel_xyz.conf
+b101a3d80e5a896a0cb811fea7f338fe31e93420a34391bfd16a58603e77e7a3    6121  post_vel_xyz.pos
+c3db6bf810b65289b97a20be6b1477c751394a2884d4fe35cf83cb09e16f0640    1827  post_vel_xyz_events.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_marks_reference.rs.
 
 62. Combined runs of rnx2rtkp and one line for a static run
 

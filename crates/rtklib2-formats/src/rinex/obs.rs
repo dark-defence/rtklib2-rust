@@ -369,6 +369,10 @@ pub struct RinexObs {
 ///   each mark.
 /// - KD-PP7: RTKLIB-EX does not convert the time of a mark in a file with GLONASS time to
 ///   GPS time. This reader does.
+/// - KD-PP17: RTKLIB-EX keeps the last epoch of a file that ends inside the record of its
+///   last satellite, and takes the start of a cut number as the number. This reader drops
+///   that epoch: the last line has no line end and stops inside the satellite id or inside
+///   a value.
 /// - K3: records that are less than 0.025 s apart are not merged into one epoch. Each
 ///   epoch record of the file is one epoch, also when two records have the same time
 ///   (RTKLIB-EX merges them when it groups the sorted records). Merging would need a time
@@ -556,6 +560,20 @@ fn record_error(line: usize, reason: &'static str) -> Fail {
 /// Reads the next line of the file, or stops with `Fail::Eof`.
 fn take_line<R: BufRead>(lines: &mut Lines<R>) -> Result<Line, Fail> {
     lines.next_line()?.ok_or(Fail::Eof)
+}
+
+/// True for a last line without a line end that stops inside the satellite id or inside a
+/// value: the file was cut there. The fields of a record start at `first_column`. A line
+/// that stops at the end of a value, or behind it, is taken as whole.
+fn is_cut(line: &Line, first_column: usize) -> bool {
+    if line.ended {
+        return false;
+    }
+    let bytes = line.bytes.strip_suffix(b"\r").unwrap_or(&line.bytes);
+    bytes
+        .len()
+        .checked_sub(first_column)
+        .is_none_or(|length| (1..VALUE_WIDTH).contains(&(length % FIELD_WIDTH)))
 }
 
 /// Reads a one-column digit field. A blank is 0.
@@ -805,6 +823,9 @@ fn read_record<R: BufRead>(
     for line_index in 0..line_count {
         if line_index > 0 {
             current = take_line(lines)?;
+        }
+        if is_cut(&current, 0) {
+            return Err(Fail::Eof);
         }
         if !decode {
             continue;
@@ -1370,6 +1391,9 @@ impl<R: BufRead> Decoder<R> {
         let mut records = Vec::new();
         for _ in 0..count {
             let line = self.next_line()?;
+            if is_cut(&line, RECORD_3_FIRST_FIELD_COLUMN) {
+                return Err(Fail::Eof);
+            }
             if !keep {
                 continue;
             }

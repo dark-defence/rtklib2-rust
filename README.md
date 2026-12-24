@@ -40,7 +40,8 @@ effort.
   RTKLIB-EX. In release builds on macOS ARM64, every solution line of all stored RTK
   float runs but two, and of fifteen stored runs with integer ambiguity search, must equal
   the stored text. Where fix KD-RK18 changes a run, that text comes from RTKLIB-EX with
-  one function changed, for auto calibration also with one line changed. See [the checks](#checks-against-the-c-program).
+  one function changed, for auto calibration also with one line changed. See [the
+  checks](#checks-against-the-c-program).
 - **C defects fixed.** [A list][guide-fixed-c-defects] names each defect of the C code
   that rtklib2 fixes, and its effect.
 - **One library entry.** Add `rtklib2` and get RINEX, UBX, RTCM 3, positioning and
@@ -273,8 +274,8 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 373, `Partly`
-226, `Planned` 90, `New` 786, `Out` 254.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 375, `Partly`
+226, `Planned` 90, `New` 784, `Out` 254.
 
 - Ported (95, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -324,10 +325,10 @@ The expected text of the RTK tests is the output of RTKLIB-EX at the named commi
 the runs where the covariance form of the filter changes that output (known difference
 KD-RK18), it is the output of RTKLIB-EX with this one function changed. For the run with
 GLONASS auto calibration one line more is changed, the channel step of fix KD-RK20. The
-patches are in `testdata/reference/stable/`, and the output of the unchanged program stays beside it.
-In one trial run on Linux ARM64 (GCC), with 38 of the option files, the C text of the
-changed function differed from the macOS text in 13 of 4333 solution lines; with the
-unchanged one, in 1538. The output of that run is not stored. See
+patches are in `testdata/reference/stable/`, and the output of the unchanged program
+stays beside it. In one trial run on Linux ARM64 (GCC), with 38 of the option files, the
+C text of the changed function differed from the macOS text in 13 of 4333 solution
+lines; with the unchanged one, in 1538. The output of that run is not stored. See
 `testdata/reference/commands.txt`.
 
 Historical runs on 2026-12-07 support the reading that the last bits of the system math
@@ -356,16 +357,16 @@ and 1717 lines of 15 runs the text of the changed one. Two runs have separate ch
   are only printed as information.
 
 Fifteen stored runs with integer ambiguity search (continuous, instantaneous,
-fix-and-hold, also for GLONASS, GLONASS auto calibration, static start, and one with dynamics and 30 s between the
-epochs) are compared too. In release builds on macOS ARM64 all their 1666 solution lines
-must equal the C text; 115 of them are text of the unchanged program. On every target the
-tests require the time, status and satellite count of C, ratio, position and deviations
-within stated bounds, and for each search of thirteen runs the satellite pairs, integers
-and verdict of the C trace. These
-checks compare with C only; no test measures the rate of wrong fixes. The run with
-dynamics is also checked against surveyed marks, as a guard against jumps, not as a
-claim of accuracy. See the
-[tests of fixed solutions](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_fix_reference.rs).
+fix-and-hold, also for GLONASS, GLONASS auto calibration, static start, and one with
+dynamics and 30 s between the epochs) are compared too. In release builds on macOS ARM64
+all their 1666 solution lines must equal the C text; 115 of them are text of the
+unchanged program. On every target the tests require the time, status and satellite
+count of C, ratio, position and deviations within stated bounds, and for each search of
+thirteen runs the satellite pairs, integers and verdict of the C trace. These checks
+compare with C only; no test measures the rate of wrong fixes. The run with dynamics is
+also checked against surveyed marks, as a guard against jumps, not as a claim of
+accuracy. See the [tests of fixed
+solutions](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_fix_reference.rs).
 
 See the [RTK reference tests](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_reference.rs) for current
 checks and bounds. The module doc of [`rtklib2_core::rtk`](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-core/src/rtk.rs)

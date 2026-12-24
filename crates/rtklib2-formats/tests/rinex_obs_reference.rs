@@ -942,6 +942,40 @@ fn a_file_that_ends_inside_an_epoch_gives_the_epochs_before_it() {
     assert_eq!(obs.epochs.len(), 1);
 }
 
+/// Epoch count and satellites of the last epoch of a file that is read from bytes.
+fn epochs_of(bytes: &[u8]) -> (usize, usize) {
+    let obs = read_obs(bytes).unwrap();
+    let last = obs.epochs.last().map_or(0, |epoch| epoch.satellites.len());
+    (obs.epochs.len(), last)
+}
+
+// Source: the lines of the stored file. Line 251 is the record of the last satellite of
+// the epoch 00:12:30, the 26th epoch; a value ends in column 14 of its field of 16 columns.
+#[test]
+fn a_file_cut_inside_a_value_of_the_last_record_drops_the_epoch() {
+    let file = stored_file();
+    let lines: Vec<&[u8]> = file.split_inclusive(|byte| *byte == b'\n').collect();
+    let before = lines[..250].concat();
+    let record = lines[250].strip_suffix(b"\n").unwrap();
+    let cut = |last: &[u8]| epochs_of(&[before.as_slice(), last].concat());
+    for column in [3, 9, 13, 24, 25, 27, 40] {
+        assert_eq!(cut(&record[..column]).0, 25, "column {column}");
+    }
+    assert_eq!(cut(format!("{:>13}", "-").as_bytes()).0, 25);
+    let whole = epochs_of(&lines[..251].concat());
+    assert_eq!(whole.0, 26);
+    assert_eq!(cut(record), whole);
+    assert_eq!(cut(&[record, b"\r".as_slice()].concat()), whole);
+}
+
+// Source: the lines of the stored C file `testglo_211.obs`: each record has two lines.
+#[test]
+fn a_file_without_the_second_line_of_the_last_record_drops_the_epoch() {
+    let text = std::fs::read_to_string(testdata("reference").join("testglo_211.obs")).unwrap();
+    let cut = text.trim_end_matches('\n').rsplit_once('\n').unwrap().0;
+    assert_eq!(epochs_of(format!("{cut}\n").as_bytes()).0, 185);
+}
+
 // Source: the rule of no panic on input data and the count fields of RTKLIB-EX (3
 // columns). A count that is huge, negative or has a fraction must end in an error, a
 // skip or the end of the file, never in a panic or a long loop.
