@@ -2813,3 +2813,94 @@ fn an_excluded_satellite_leaves_the_epoch() {
     let requested: Vec<Satellite> = spp.state_satellites(&epoch).collect();
     assert_eq!(requested, [gps(5)]);
 }
+
+// ---- the Doppler error ----
+
+/// Relative bound of a covariance element that is scaled by a ratio of weights.
+const COVARIANCE_SCALE_BOUND: f64 = 1e-9;
+
+/// A Doppler error of the option `stats-errdoppler` that is not the default (Hz).
+const LARGE_DOPPLER_ERROR: f64 = 10.0;
+
+/// The solution of an epoch of GPS records with a Doppler error. With `raim` the engine
+/// starts where the first solve of the records of T6 fails.
+fn solve_with_doppler_error(doppler_error: f64, sats: Vec<SatData>, raim: bool) -> Solution {
+    let mut spp = Spp::new(SppOptions {
+        doppler_error,
+        raim,
+        ..SppOptions::default()
+    });
+    if raim {
+        spp.position = antipode();
+    }
+    spp.solve_records(epoch_time(), sats, None).unwrap()
+}
+
+/// The velocity, its covariance and the clock drift of a solution as bits.
+fn velocity_bits(solution: &Solution) -> Vec<u64> {
+    let velocity = solution.velocity.expect("a velocity");
+    let covariance = velocity.covariance.into_iter().flatten();
+    let drift = velocity.clock_drift.expect("a clock drift");
+    let values = velocity.ecef.into_iter().chain(covariance).chain([drift]);
+    values.map(f64::to_bits).collect()
+}
+
+/// Each element of the velocity covariance is `ratio` times the element of `base`.
+fn assert_covariance_scaled(solution: &Solution, base: &Solution, ratio: f64) {
+    let got = solution.velocity.expect("a velocity").covariance;
+    let base = base.velocity.expect("a velocity").covariance;
+    for (got, base) in got.iter().flatten().zip(base.iter().flatten()) {
+        let want = ratio * base;
+        let error = (got - want).abs();
+        assert!(error <= COVARIANCE_SCALE_BOUND * want.abs(), "{got} {want}");
+    }
+}
+
+/// Above 0 the deviation of a range rate is the Doppler error times the wavelength, so the
+/// covariance goes with its square. At 0 it is 1 m/s, so against 1 Hz on GPS the covariance
+/// goes with the square of the inverse wavelength.
+#[test]
+fn the_doppler_error_scales_the_velocity_covariance() {
+    let solve = |error| solve_with_doppler_error(error, velocity_sats(&GPS_PLAN_6), false);
+    let one = solve(1.0);
+    let ten = solve(LARGE_DOPPLER_ERROR);
+    assert_covariance_scaled(&ten, &one, LARGE_DOPPLER_ERROR * LARGE_DOPPLER_ERROR);
+    let zero = solve(0.0);
+    assert_covariance_scaled(&zero, &one, sqr(FREQL1 / CLIGHT));
+}
+
+/// Every value of 0 or below gives the same result.
+#[test]
+fn a_doppler_error_of_zero_or_below_gives_one_result() {
+    let solve = |error| solve_with_doppler_error(error, velocity_sats(&GPS_PLAN_6), false);
+    let zero = velocity_bits(&solve(0.0));
+    for error in [-1.0, f64::NEG_INFINITY] {
+        assert_eq!(velocity_bits(&solve(error)), zero, "{error}");
+    }
+}
+
+/// A Doppler error that is not a number, or plus infinity, gives no velocity and does not
+/// change the position.
+#[test]
+fn a_doppler_error_that_is_not_finite_gives_no_velocity() {
+    let solve = |error| solve_with_doppler_error(error, velocity_sats(&GPS_PLAN_6), false);
+    let position = |solution: &Solution| solution.position.into_array().map(f64::to_bits);
+    let default = solve(SppOptions::default().doppler_error);
+    assert!(default.velocity.is_some());
+    for error in [f64::NAN, f64::INFINITY] {
+        let solution = solve(error);
+        assert_eq!(solution.velocity, None, "{error}");
+        assert_eq!(position(&solution), position(&default), "{error}");
+    }
+}
+
+/// The velocity after RAIM takes the Doppler error too.
+#[test]
+fn a_kept_raim_trial_takes_the_doppler_error() {
+    let solve = |error| solve_with_doppler_error(error, t6_sats(), true);
+    let one = solve(1.0);
+    assert!(one.raim_excluded.is_some());
+    let ten = solve(LARGE_DOPPLER_ERROR);
+    assert_eq!(ten.raim_excluded, one.raim_excluded);
+    assert_covariance_scaled(&ten, &one, LARGE_DOPPLER_ERROR * LARGE_DOPPLER_ERROR);
+}
