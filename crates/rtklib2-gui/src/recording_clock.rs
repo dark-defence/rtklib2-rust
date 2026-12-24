@@ -128,3 +128,6 @@ fn push_later(times: &mut Vec<Time>, time: Time) {
         times.push(time);
     }
 }
+
+#[cfg(test)]
+mod tests;
