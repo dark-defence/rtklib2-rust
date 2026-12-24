@@ -18,6 +18,7 @@ pub(crate) mod plots;
 pub(crate) mod rtklib2;
 pub(crate) mod signals;
 pub(crate) mod sky;
+pub(crate) mod start;
 
 /// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. The
 /// plots of live values start from it.

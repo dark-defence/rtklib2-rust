@@ -28,7 +28,7 @@ use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::plots::PlotsView;
 use crate::panels::rtklib2::SwitchChange;
-use crate::panels::{device, fix, messages, rtklib2, signals, sky};
+use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     RequestOutcome, RequestReport, SessionHandle, StreamStats, Tag, TagIssuer, UNCERTAIN_CLAUSE,
@@ -472,6 +472,8 @@ fn drop_veil(ui: &egui::Ui, area: egui::Rect) {
 /// The views of the central panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
+    /// The two cards at program start; it has no tab.
+    Start,
     /// The globe.
     Map,
     /// The plots of the open solution files.
@@ -541,7 +543,7 @@ impl App {
             ctx,
             connection: ConnectionPanel::new(),
             options: DeviceOptions::default(),
-            view: View::Receiver,
+            view: View::Start,
             reference: START_REFERENCE,
             layers: LayerList::default(),
             files: Files::default(),
@@ -588,7 +590,7 @@ impl App {
             Box::new(move || ctx.request_repaint()),
         ) {
             Ok(handle) => {
-                self.model.begin_connect(&path, issuer, &startup);
+                self.connected(&path, issuer, &startup);
                 self.session = Some(handle);
                 let steps = self.spp_switch.on_connect();
                 self.do_spp_steps(steps);
@@ -596,6 +598,15 @@ impl App {
             Err(error) => {
                 self.model.status = format!("Cannot start the connection thread: {error}");
             }
+        }
+    }
+
+    /// A connection starts: its data starts new. The view at program start gives way to
+    /// the fix and the sky; any other view stays. The files stay.
+    fn connected(&mut self, path: &str, tags: TagIssuer, startup: &[(Tag, Request)]) {
+        self.model.begin_connect(path, tags, startup);
+        if self.view == View::Start {
+            self.view = View::Receiver;
         }
     }
 
@@ -745,6 +756,7 @@ impl App {
         let mut asked = Asked::default();
         let mut config_button = None;
         let mut spp_change = None;
+        let mut start_action = None;
         let (dropped, hovered) = ui.input(|input| {
             let dropped: Vec<PathBuf> = input
                 .raw
@@ -841,6 +853,12 @@ impl App {
             }
             let live = &self.model.live;
             match self.view {
+                View::Start => {
+                    let asking = self.files.asking();
+                    let chosen = start::show(ui, &mut self.connection, asking);
+                    self.dialog_wish |= chosen.open;
+                    start_action = chosen.connection;
+                }
                 View::Map => {
                     let dark = self.ground.dark(ui.visuals().dark_mode);
                     let calculating = self.spp_switch.is_on();
@@ -918,7 +936,7 @@ impl App {
                 drop_veil(ui, middle);
             }
         });
-        if let Some(action) = asked.connection {
+        if let Some(action) = asked.connection.or(start_action) {
             self.do_action(action);
         }
         if let Some(button) = config_button {

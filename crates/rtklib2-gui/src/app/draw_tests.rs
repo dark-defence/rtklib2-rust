@@ -2931,13 +2931,22 @@ fn the_menu_of_the_ground_map_chooses_the_map() {
 // scrolls.
 #[test]
 fn the_ground_map_block_stays_in_view_in_a_low_window() {
+    for view in [View::Start, View::Plots, View::Receiver] {
+        ground_map_block_is_whole_at(view);
+    }
+}
+
+fn ground_map_block_is_whole_at(view: View) {
     let size = egui::vec2(800.0, 500.0);
     let mut app = window_with_two_tracks();
+    app.view = view;
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         ..egui::RawInput::default()
     };
+    let mut first = ctx.run_ui(input.clone(), |ui| app.draw(ui));
+    first.textures_delta.clear();
     let mut output = ctx.run_ui(input, |ui| app.draw(ui));
     output.textures_delta.clear();
     let block: Vec<egui::Rect> = output
@@ -2958,7 +2967,7 @@ fn the_ground_map_block_stays_in_view_in_a_low_window() {
             _ => None,
         })
         .collect();
-    assert_eq!(block.len(), 2);
+    assert_eq!(block.len(), 2, "{view:?}");
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
     assert!(
         block.iter().all(|&at| screen.contains_rect(at)),
