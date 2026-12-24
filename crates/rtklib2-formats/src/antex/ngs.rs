@@ -6,11 +6,10 @@ use std::io::BufRead;
 use rtklib2_core::coord::EnuVector;
 
 use super::{
-    AntennaFile, AntennaNote, AntennaNoteKind, CalibratedAntenna, LINE_LIMIT, empty_center,
-    numbers, text,
+    AntennaFile, AntennaNote, AntennaNoteKind, CalibratedAntenna, LINE_LIMIT, empty_center, numbers,
 };
 use crate::Error;
-use crate::rinex::Lines;
+use crate::rinex::{Lines, field_text};
 
 /// Column of the mark of a head line, from 0 (NGS antenna file form).
 const HEAD_MARK_COLUMN: usize = 61;
@@ -69,7 +68,7 @@ impl Entry {
     fn new(line: &[u8]) -> Self {
         Self {
             antenna: CalibratedAntenna {
-                name: text(line.get(..NAME_WIDTH).unwrap_or(line)),
+                name: field_text(line.get(..NAME_WIDTH).unwrap_or(line)),
                 serial: String::new(),
                 phase_centers: vec![empty_center(0), empty_center(1)],
             },

@@ -68,7 +68,7 @@ use rtklib2_core::coord::EnuVector;
 use rtklib2_core::sat::Satellite;
 
 use crate::Error;
-use crate::rinex::{LABEL_COLUMN, Lines, field, header_label, label_has, parse_number};
+use crate::rinex::{LABEL_COLUMN, Lines, field, field_text, header_label, label_has, parse_number};
 
 mod ngs;
 
@@ -222,8 +222,8 @@ impl Block {
     fn read_line(&mut self, line: &[u8], number: usize) {
         let label = header_label(line);
         if label_has(label, "TYPE / SERIAL NO") {
-            self.name = text(field(line, 0, TEXT_WIDTH));
-            self.serial = text(field(line, TEXT_WIDTH, TEXT_WIDTH))
+            self.name = field_text(field(line, 0, TEXT_WIDTH));
+            self.serial = field_text(field(line, TEXT_WIDTH, TEXT_WIDTH))
                 .trim_start()
                 .to_owned();
             self.satellite = is_satellite_id(&self.serial);
@@ -360,15 +360,6 @@ fn frequency_slot(line: &[u8]) -> Option<usize> {
         .find(|t| !t.is_empty())?;
     let frequency: u32 = std::str::from_utf8(token).ok()?.parse().ok()?;
     SLOT_FREQUENCIES.iter().position(|&f| f == frequency)
-}
-
-/// Text of a field, trailing blanks cut.
-fn text(bytes: &[u8]) -> String {
-    let end = bytes
-        .iter()
-        .rposition(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        .map_or(0, |last| last + 1);
-    String::from_utf8_lossy(bytes.get(..end).unwrap_or_default()).into_owned()
 }
 
 /// The tokens of a row in metres. A token that is no finite number is `None`.
