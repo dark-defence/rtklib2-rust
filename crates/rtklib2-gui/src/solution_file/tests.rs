@@ -6,6 +6,7 @@ use std::io::{self, BufRead, Read};
 use std::path::PathBuf;
 
 use super::*;
+use crate::cursor::Epochs;
 use rtklib2_core::coord::ecef_to_geodetic;
 
 /// The folder of the stored solution files.
@@ -628,6 +629,20 @@ fn a_file_without_deviations_has_no_estimate() {
         let estimates: Vec<Estimate> = points.points().map(TrackPoint::estimate).collect();
         assert_eq!(estimates, [Estimate::None]);
     }
+}
+
+// The points of a file have the step of all their times, also when the newest steps are
+// others: 2,000 steps of 1 s and then 1,100 of 2 s.
+#[test]
+fn the_points_of_a_file_have_the_step_of_the_file() {
+    let header = "%  GPST latitude(deg) longitude(deg) height(m) Q\n";
+    let times = (0..=2_000).chain((1..=1_100).map(|i| 2_000 + 2 * i));
+    let lines: String = times.map(|t| format!("100 {t} 35 139 70 1\n")).collect();
+    let file = read_bytes(format!("{header}{lines}").as_bytes()).expect("a solution file");
+    let Places::Earth { points, .. } = &file.places else {
+        panic!("not on Earth");
+    };
+    assert_eq!((file.step_s, points.step_s()), (Some(1.0), Some(1.0)));
 }
 
 // A size test with made-up lines: the position of one stored line with new times.
