@@ -21,6 +21,8 @@ mod series;
 mod session;
 mod solution_file;
 mod track;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a KML file"))]
+mod xml_limits;
 
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";
