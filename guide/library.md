@@ -287,8 +287,7 @@ stays, and the next epoch starts from no position. A stopped session stays stopp
 ## Read an option file
 
 `rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
-all 128 keys under their RTKLIB names, also the keys that this library does not use. The
-set does not go into the engines by itself: read the values that you need with `get`.
+all 128 keys under their RTKLIB names, also the keys that this library does not use.
 A value keeps the unit of the file: `pos1-elmask` is in degrees, while `elevation_mask`
 of the engine options is in radians.
 
@@ -310,6 +309,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+The set also gives the options of the positioning engines. `post_options` gives the
+engine of `pos1-posmode` with its options and the direction of `pos1-soltype`, for
+`rtklib2::post::process`. `rtk_options` and `spp_options` give the options of one engine.
+With the options comes the list of the values that the library cannot do. Look at it: a
+run with the options alone does not do what such a value asks.
+
+```rust
+use rtklib2::options::read_options_file;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (set, _notes) = read_options_file("survey.conf")?;
+    let (options, unsupported) = set.post_options();
+    for option in &unsupported {
+        eprintln!("survey.conf: not supported: {option}");
+    }
+    if !unsupported.is_empty() {
+        return Err("the run would not do what the file asks".into());
+    }
+    // A relative run needs the position of the base.
+    let base = set.base_position();
+    println!("{:?}, base {base:?}", options.direction);
+    Ok(())
+}
+```
+
+- A key that the file does not have counts with its RTKLIB default. So a file without
+  `pos2-armode` asks for `fix-and-hold`, which this library does not do.
+- `unsupported` adds the keys of the solution file to that list: use it to check a whole
+  file.
 - Notes: the reader takes a value as RTKLIB-EX takes it. Where it guesses or ignores
   something, it gives a note with the line number. Only a file that cannot be read is an
   error. A note never holds the value of an unknown key: an option file can hold
