@@ -7,9 +7,9 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 `rtklib2-gui` is a desktop program for u-blox receivers, for solution files and for KML
-files. It is a program, not part of the library, and it is not published on crates.io. It runs on Linux,
-macOS and Windows. It needs desktop graphics, and access to a serial port when a receiver
-is used. On macOS it needs macOS 11 or newer.
+files. It is a program, not part of the library, and it is not published on crates.io. It
+runs on Linux, macOS and Windows. It needs desktop graphics, and access to a serial port
+when a receiver is used. On macOS it needs macOS 11 or newer.
 
 ## Start the program
 
@@ -110,11 +110,11 @@ has a filled background.
 The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
 longitude of its newest position, moves it up or down, and removes it. **Go to** and the
 double click take **Raw** when its box is on, else **Processed**; with both boxes off the
-view does not change. **Rename** turns the name into a field: Enter or a click elsewhere takes the
-new name, Escape keeps the old one. A name has at most 24 characters. A name that another
-receiver has gets a number, such as **Rover (2)**. A connected receiver cannot be removed:
-disconnect it first. The last one stays. Removing a receiver drops its tracks and its
-data; its recorded files stay.
+view does not change. **Rename** turns the name into a field: Enter or a click elsewhere
+takes the new name, Escape keeps the old one. A name has at most 24 characters. A name
+that another receiver has gets a number, such as **Rover (2)**. A connected receiver
+cannot be removed: disconnect it first. The last one stays. Removing a receiver drops its
+tracks and its data; its recorded files stay.
 
 Each receiver keeps its own port, baud rate, record file and data. **Connect** and
 **Record** work on the selected one. One port serves one receiver: the program refuses a
@@ -467,9 +467,8 @@ list lies on top, and of places on one spot the upper one is shown. The name of 
 stands right or left of its dot, and is left out when there is no room. A file that shows
 as a ring has no names of places. A file that is one place never shows as a ring: its dot
 carries the name of the place, or the name of the file when the place has none. The same
-holds when the list leaves one place of a file ticked.
-When a view holds more than the program draws, a line at the top says **Zoom in to see
-all lines and areas.**
+holds when the list leaves one place of a file ticked. When a view holds more than the
+program draws, a line at the top says **Zoom in to see all lines and areas.**
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track or a KML file, it goes there. **Show all** goes there again. Points that fall
