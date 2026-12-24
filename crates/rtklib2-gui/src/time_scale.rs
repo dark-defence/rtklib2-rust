@@ -8,6 +8,9 @@ use rtklib2_core::time::Time;
 
 use crate::compare;
 
+#[cfg(test)]
+mod tests;
+
 /// The least drawn length of a piece, as a share of the sum of the lengths of all pieces.
 /// The value is not tested with users.
 const PIECE_SHARE_MIN: f64 = 0.01;
