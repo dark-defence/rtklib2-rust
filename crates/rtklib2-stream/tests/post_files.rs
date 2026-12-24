@@ -18,9 +18,9 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Once;
 
-use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::post::{Direction, PostMethod, PostOptions};
+use rtklib2_core::post::{Direction, PostMethod, PostOptions, mean_position};
 use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::pos::PosForm;
@@ -138,6 +138,18 @@ fn base_position(conf: &[(String, String)]) -> EcefPosition {
     }
 }
 
+/// Where the option file `conf` takes the base position from.
+fn source(conf: &[(String, String)]) -> BasePosition {
+    match conf_value(conf, "ant2-postype").trim() {
+        "single" => BasePosition::MeanOfSinglePoints,
+        "posfile" => {
+            BasePosition::StationFile(conf_value(conf, "file-staposfile").trim().to_string())
+        }
+        "rinexhead" => BasePosition::Header,
+        _ => BasePosition::Given(base_position(conf)),
+    }
+}
+
 fn output() -> PostOutput {
     let mut output = PostOutput::default();
     output.program = PROGRAM.to_string();
@@ -174,7 +186,7 @@ fn run(
     let report = run_to_files(
         &files(inputs),
         span,
-        &BasePosition::Given(base_position(&conf)),
+        &source(&conf),
         output,
         &name,
         &mut |_, _| Ok(options.clone()),
@@ -1055,4 +1067,83 @@ fn a_stop_of_a_run_with_a_status_file_keeps_both_files_up_to_that_epoch() {
     } else {
         assert_eq!(status_keys(&status), status_keys(&expected));
     }
+}
+
+/// The line `ref pos` of the position of a report.
+fn ref_line(position: EcefPosition) -> String {
+    let [latitude, longitude, height] = ecef_to_geodetic(&position).into_array();
+    format!(
+        "% ref pos   :{:14.9} {:14.9} {height:10.4}",
+        latitude.to_degrees(),
+        longitude.to_degrees()
+    )
+}
+
+/// The runs that take the base position from the data give the whole C files.
+#[test]
+fn the_base_position_comes_from_the_header_a_station_file_or_the_mean() {
+    let swapped = [MULTI[1], MULTI[0], MULTI[2]];
+    let runs = [
+        ("base_file", GPS),
+        ("base_prefix", MULTI),
+        ("base_sinex", MULTI),
+        ("base_single", GPS),
+        ("base_header", swapped),
+    ];
+    for (name, inputs) in runs {
+        let conf = format!("post_{name}.conf");
+        let step = span(None, None, 900.0);
+        let (report, text) = run(name, &inputs, &conf, &step, &output());
+        let c = read_stable_or_original_text(&format!("post_{name}.pos"));
+        assert_file(name, &text, &c);
+        // The position of the report is the one of the line of the C file.
+        let position = report.base_position.expect("a base position");
+        let line = c.lines().find(|line| line.starts_with("% ref pos"));
+        assert_eq!(Some(ref_line(position).as_str()), line, "{name}");
+    }
+}
+
+/// The base file without marker name gives the position of the station of its file name.
+#[test]
+fn a_base_file_without_a_marker_name_is_named_by_its_file() {
+    at_root();
+    let temp = Temp::new("marker");
+    let base = temp.name("30400920.05o");
+    let text = std::fs::read_to_string(GPS[1]).expect("base file");
+    let blank = format!("{:60}MARKER NAME", "");
+    let changed = text.replacen(&format!("{:60}MARKER NAME", "3040"), &blank, 1);
+    assert_ne!(changed, text);
+    std::fs::write(&base, changed).expect("copy");
+    let inputs = [GPS[0], base.as_str(), GPS[2]];
+    let step = span(None, None, 900.0);
+    let (_, text) = run("unmarked", &inputs, "post_base_file.conf", &step, &output());
+    let c = read_stable_or_original_text("post_base_file.pos");
+    let ref_pos = |text: &str| {
+        let line = text.lines().find(|line| line.starts_with("% ref pos"));
+        line.map(str::to_string)
+    };
+    assert_eq!(ref_pos(&text), ref_pos(&c));
+    assert_lines("unmarked", &text, &c);
+}
+
+/// Only the epochs at whole seconds count for the mean.
+#[test]
+fn the_mean_position_leaves_out_epochs_between_whole_seconds() {
+    at_root();
+    let data = read_data(&files(&GPS), &PostSpan::default()).expect("data");
+    let (options, _) = options("post_base_single.conf");
+    let PostMethod::Relative(rtk) = &options.method else {
+        panic!("a relative run")
+    };
+    let spp = rtk.single_point_options();
+    let mean = mean_position(&data.base, &data.navigation, &spp).expect("a mean");
+    let mut doubled = Vec::new();
+    for epoch in &data.base {
+        let mut later = epoch.clone();
+        later.time = later.time + 0.5;
+        doubled.extend([epoch.clone(), later]);
+    }
+    let again = mean_position(&doubled, &data.navigation, &spp).expect("a mean");
+    let bits = |position: EcefPosition| position.into_array().map(f64::to_bits);
+    assert_eq!(bits(mean), bits(again));
 }
