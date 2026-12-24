@@ -22,7 +22,9 @@ use std::fmt::Write as _;
 use std::io::Write;
 
 use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, ecef_to_geodetic};
-use rtklib2_core::rtk::{Rtk, RtkIonosphere, RtkStates, RtkTroposphere, SatelliteStatus};
+use rtklib2_core::rtk::{
+    AmbiguityUse, FrequencyStatus, Rtk, RtkIonosphere, RtkStates, RtkTroposphere, SatelliteStatus,
+};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
@@ -45,9 +47,24 @@ const CLOCK_SYSTEMS: [System; 5] = [
     System::Qzss,
 ];
 
+/// How much a status file holds.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusLevel {
+    /// The states: position, velocity, clocks and atmosphere (RTKLIB-EX level `state`).
+    State,
+    /// The states, and one line for each satellite and frequency (RTKLIB-EX level
+    /// `residual`).
+    Residual,
+}
+
+/// The number of a held ambiguity in a satellite line (RTKLIB-EX value).
+const HELD_AMBIGUITY: u8 = 3;
+
 /// Writes the lines of a solution status file.
 pub struct StatusWriter<W: Write> {
     output: W,
+    level: StatusLevel,
     /// The text of one epoch; its memory is used again.
     text: String,
 }
@@ -62,10 +79,11 @@ struct Stamp {
 }
 
 impl<W: Write> StatusWriter<W> {
-    /// A writer into `output`.
-    pub fn new(output: W) -> StatusWriter<W> {
+    /// A writer of the given level into `output`.
+    pub fn new(output: W, level: StatusLevel) -> StatusWriter<W> {
         StatusWriter {
             output,
+            level,
             text: String::new(),
         }
     }
@@ -125,6 +143,14 @@ impl<W: Write> StatusWriter<W> {
                 let delay = zenith_delay(Some(&states), index);
                 let fixed_delay = zenith_delay(fixed.as_ref(), index);
                 troposphere_line(&mut self.text, stamp, number, delay, fixed_delay);
+            }
+        }
+        if self.level == StatusLevel::Residual {
+            for view in views.iter().filter(|view| view.spp_valid) {
+                for (number, status) in (1..).zip(&view.frequencies) {
+                    let row = satellite_row(view, number, status);
+                    satellite_line(&mut self.text, stamp.week, stamp.tow, &row);
+                }
             }
         }
         self.output.write_all(self.text.as_bytes())?;
@@ -191,6 +217,87 @@ fn troposphere_line(text: &mut String, stamp: Stamp, number: u8, delay: f64, fix
     let _ = writeln!(
         text,
         "$TROP,{week},{tow:.3},{status},{number},{delay:.4},{fixed:.4}"
+    );
+}
+
+/// The values of one `$SAT` line; `None` is a value that the engine does not hold.
+struct SatelliteRow {
+    satellite: Satellite,
+    /// The frequency, from 1.
+    frequency: usize,
+    /// Azimuth and elevation (rad).
+    look: [Option<f64>; 2],
+    /// Code and phase residual (m).
+    residuals: [Option<f64>; 2],
+    valid: bool,
+    /// Signal strength of the rover (dB-Hz).
+    snr: Option<f64>,
+    /// The number of the last integer search: 0 not used, 1 left out, 2 used, 3 held.
+    ambiguity: u8,
+    slip: u8,
+    lock: i32,
+    outage: u32,
+    slips: u32,
+    rejects: u32,
+    /// Phase bias (cycles; m with the ionosphere-free combination) and its variance.
+    bias: [Option<f64>; 2],
+}
+
+/// The row of frequency `frequency` (from 1) of a satellite.
+fn satellite_row(
+    view: &SatelliteStatus,
+    frequency: usize,
+    status: &FrequencyStatus,
+) -> SatelliteRow {
+    let ambiguity = match status.ambiguity {
+        AmbiguityUse::NotUsed => 0,
+        AmbiguityUse::LeftOut => 1,
+        AmbiguityUse::Used => 2,
+        _ => HELD_AMBIGUITY,
+    };
+    SatelliteRow {
+        satellite: view.satellite,
+        frequency,
+        look: [view.azimuth, view.elevation],
+        residuals: [status.code_residual, status.phase_residual],
+        valid: status.valid,
+        snr: status.snr_rover,
+        ambiguity,
+        slip: status.slip,
+        lock: status.lock,
+        outage: status.outage,
+        slips: status.slip_count,
+        rejects: status.reject_count,
+        bias: [status.bias, status.bias_variance],
+    }
+}
+
+/// The line `$SAT`. The last field is the inter-channel bias of the satellite, which the
+/// engine does not estimate, so it is 0.
+fn satellite_line(text: &mut String, week: i64, tow: f64, row: &SatelliteRow) {
+    let SatelliteRow {
+        satellite,
+        frequency,
+        valid,
+        ambiguity,
+        slip,
+        lock,
+        outage,
+        slips,
+        rejects,
+        ..
+    } = *row;
+    let [azimuth, elevation] = row.look.map(|angle| angle.unwrap_or(0.0).to_degrees());
+    let [code, phase] = row.residuals.map(|residual| residual.unwrap_or(0.0));
+    let snr = row.snr.unwrap_or(0.0);
+    let [bias, variance] = row.bias.map(|value| value.unwrap_or(0.0));
+    let valid = u8::from(valid);
+    let channel_bias = 0.0;
+    let _ = writeln!(
+        text,
+        "$SAT,{week},{tow:.3},{satellite},{frequency},{azimuth:.1},{elevation:.1},\
+         {code:.4},{phase:.4},{valid},{snr:.0},{ambiguity},{slip},{lock},{outage},{slips},\
+         {rejects},{bias:.2},{variance:.6},{channel_bias:.5}"
     );
 }
 
