@@ -995,8 +995,8 @@ impl Layer {
     }
 
     /// The shapes over the tracks: a dot for each file and each other receiver, the mark
-    /// of the selected receiver, the marks of the satellites and their ids. No id covers a box of `taken`, which gets
-    /// the boxes of these shapes.
+    /// of the selected receiver, the marks of the satellites and their ids. No id
+    /// covers a box of `taken`, which gets the boxes of these shapes.
     fn shapes(
         &self,
         painter: &egui::Painter,

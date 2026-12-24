@@ -263,7 +263,7 @@ fn table(ui: &mut egui::Ui, signals: &[SignalInfo], stale: bool, choice: &mut Ch
                         ];
                         let texts = cells.map(|cell| value_label(ui, cell, stale).rect);
                         ui.end_row();
-                        // The whole row takes the click, the room between its texts too.
+                        // The whole row takes the click, also between its texts.
                         if let Some(mut row) = texts.into_iter().reduce(egui::Rect::union) {
                             row.max.x = ui.clip_rect().right();
                             let id = ui.scope_id().with(("signal_row", place));

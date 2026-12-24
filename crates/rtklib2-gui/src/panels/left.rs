@@ -87,7 +87,7 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
                 },
             );
             ui.separator();
-            // Each receiver has ids of its own: a field keeps its undo history by its id.
+            // Ids per receiver: a field keeps its undo history by its id.
             let own = ui.push_id(receivers.selected().id(), |ui| connection.show(ui, view));
             let action = own.inner;
             ui.separator();
