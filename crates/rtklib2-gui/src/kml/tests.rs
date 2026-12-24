@@ -306,6 +306,8 @@ fn folders_below_the_first_fork_are_the_groups() {
     let beside = format!("<Document>{three}{}<Folder/></Document>", place("4,4"));
     let file = file(&beside);
     assert_eq!(group_names(&file), [None, Some("a"), Some("b"), Some("c")]);
+    let marks: Vec<_> = file.groups.iter().map(|g| g.beside).collect();
+    assert_eq!(marks, [true, false, false, false]);
     assert!(file.groups[0].shapes[0].geometry == Geometry::Place([4.0, 4.0]));
 }
 

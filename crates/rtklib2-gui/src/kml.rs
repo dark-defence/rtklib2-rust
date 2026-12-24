@@ -21,8 +21,8 @@ use crate::xml_limits;
 
 mod style;
 
-pub(crate) use style::Look;
 use style::Styles;
+pub(crate) use style::Look;
 
 #[cfg(test)]
 mod tests;
@@ -117,6 +117,8 @@ pub(crate) struct KmlFile {
 pub(crate) struct Group {
     /// The name of the folder; `None` without one and for the shapes beside folders.
     pub(crate) name: Option<Arc<str>>,
+    /// The group holds the shapes beside the folders, not the ones of a folder.
+    pub(crate) beside: bool,
     /// The file hides every shape of the group.
     pub(crate) hidden: bool,
     /// The shapes, in the order of the file.
@@ -266,7 +268,7 @@ fn groups(top: Folder) -> (Vec<Group>, usize) {
     };
     let mut groups = Vec::new();
     let mut hidden_shapes = 0;
-    for folder in std::iter::once(beside).chain(at.folders) {
+    for (at, folder) in std::iter::once(beside).chain(at.folders).enumerate() {
         let name = folder.name.clone();
         let mut shapes = Vec::new();
         folder.collect(&mut shapes);
@@ -281,6 +283,7 @@ fn groups(top: Folder) -> (Vec<Group>, usize) {
         let shapes = shapes.into_iter().map(|(shape, _)| shape).collect();
         groups.push(Group {
             name,
+            beside: at == 0,
             hidden,
             shapes,
         });
