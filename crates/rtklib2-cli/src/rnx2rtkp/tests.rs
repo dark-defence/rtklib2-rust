@@ -84,6 +84,44 @@ fn a_stop_keeps_the_solved_epochs_and_ends_with_exit_code_one() {
     }
 }
 
+/// A combined run solves each epoch in two passes: the stop counts both, in the
+/// first pass and in the second one. Such a run that is stopped has no solution.
+#[test]
+fn a_stop_of_a_combined_run_counts_both_passes_and_writes_no_solution() {
+    let folder = TempDir::new("stop-combined");
+    let output = folder.file("out.pos").to_str().unwrap().to_owned();
+    let mut args = vec!["-c".to_owned(), "-o".to_owned(), output.clone()];
+    args.extend(["-r", "-3869317", "3436570", "3717371"].map(str::to_owned));
+    args.extend(
+        ["07590920.05o", "30400920.05o", "07590920.05n"].map(|f| data(&format!("rinex/{f}"))),
+    );
+    let config = front(&args, &mut Vec::new()).expect("a run");
+    // The rover file has 120 epochs; 130 calls end in the second pass.
+    for calls in [EPOCHS_BEFORE_STOP, 130] {
+        let flag = Arc::new(AtomicBool::new(false));
+        let raised = Arc::clone(&flag);
+        let stop = Stop {
+            flag,
+            listen: &mut |_| Ok(()),
+            epoch: &mut |seen| {
+                if seen == calls {
+                    raised.store(true, Ordering::SeqCst);
+                }
+            },
+        };
+        let mut messages = Vec::new();
+        let code = execute(&config, &mut Vec::new(), &mut messages, stop);
+        assert_eq!(code, EXIT_FAILURE);
+        assert_eq!(
+            String::from_utf8(messages).unwrap(),
+            format!("stopped: {calls} of 240 epochs\n")
+        );
+        let port = std::fs::read_to_string(&output).unwrap();
+        assert!(port.starts_with("% program"), "{port}");
+        assert_eq!(solution_lines(&port), Vec::<&str>::new());
+    }
+}
+
 /// A writer that takes no byte.
 struct Full;
 

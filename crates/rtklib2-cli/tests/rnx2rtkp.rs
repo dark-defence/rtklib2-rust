@@ -305,6 +305,60 @@ fn runs_with_options_alone_give_the_files_of_c() {
 }
 
 /// `-b` over a forward copy of an option file of a backward run is that run.
+/// `-c` and the two combined words of an option file give the files of RTKLIB-EX.
+#[test]
+fn combined_runs_give_the_files_of_c() {
+    let option = ["-k", "testdata/reference/rtk_gps_nodyn.conf", "-c"];
+    let last = check(
+        "comb-option",
+        &join(&[&option, &GPS]),
+        "post_comb_float.pos",
+    );
+    assert_eq!(last, "solutions: 115 of 120 epochs");
+    let keep = ["-k", "testdata/reference/post_keep_float.conf"];
+    check("keep", &join(&[&keep, &GPS]), "post_keep_float.pos");
+    let words = [
+        "-p",
+        "3",
+        "-m",
+        "20",
+        "-sys",
+        "G,R,E",
+        "-f",
+        "1",
+        "-c",
+        "-i",
+        "-r",
+        "-4467075.2351",
+        "2683011.8470",
+        "-3667007.0409",
+        "-t",
+        "-u",
+        "-d",
+        "1",
+        "-s",
+        ";",
+        "-ti",
+        "900",
+    ];
+    let last = check("comb-words", &join(&[&words, &MULTI]), "post_flags.pos");
+    assert_eq!(last, "solutions: 4 of 4 epochs");
+}
+
+/// A single point run is forward, so `-c` changes nothing.
+#[test]
+fn a_single_point_run_does_not_change_with_the_option_of_a_combined_run() {
+    let folder = TempDir::new("single-combined");
+    let [plain, combined] = [("plain.pos", &[][..]), ("c.pos", &["-c"])].map(|(name, extra)| {
+        let output = utf8(&folder.file(name));
+        let args = join(&[&["-o", &output], extra, &SINGLE, &[GPS[0], GPS[2]]]);
+        let (code, _, stderr) = run_in(&workspace(), &args);
+        assert_eq!(code, Some(0), "{stderr}");
+        text(&folder.file(name))
+    });
+    assert_eq!(combined, plain);
+}
+
 #[test]
 fn an_option_on_the_command_line_stands_over_the_option_file() {
     let folder = TempDir::new("back-option");
@@ -420,11 +474,7 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
         assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");
     }
     let f9p = join(&[&["-k", "testdata/options/f9p_ppk.conf"], &GPS]);
-    let expected = [
-        "pos1-soltype=combined",
-        "out-outopt=on",
-        "out-outstat=residual",
-    ];
+    let expected = ["out-outopt=on", "out-outstat=residual"];
     let expected: String = expected
         .map(|key| format!("option not supported: {key}\n"))
         .concat();
