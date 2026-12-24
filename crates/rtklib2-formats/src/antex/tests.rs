@@ -74,7 +74,9 @@ fn a_serial_number_does_not_make_a_receiver_a_satellite() {
         section("R01", "     11.00     12.00     13.00", &row(2.0)),
     ]
     .concat();
-    for serial in ["012", "123", "5546", "A12"] {
+    for serial in [
+        "012", "123", "12A", "G1A", "A12", "5546", "L05", "G1", "G123",
+    ] {
         let file = read(&antenna("A               NONE", serial, &body));
         let [antenna] = &file.antennas[..] else {
             panic!("{serial}: one receiver");
@@ -112,14 +114,33 @@ fn another_zenith_grid_leaves_the_entry_out() {
 
 #[test]
 fn a_satellite_antenna_is_skipped_without_a_note() {
-    let body = section("G01", "      NORTH     2.00      3.00", &row(1.0));
-    let text = [
-        antenna("BLOCK IIA", "G01", &body),
-        labelled("", "START OF ANTENNA"),
-        labelled("BLOCK IIA           R02", "TYPE / SERIAL NO"),
-    ]
-    .concat();
-    assert_eq!(read(&text), AntennaFile::default());
+    let grid = labelled("     0.0  13.0   1.0", "ZEN1 / ZEN2 / DZEN");
+    let bad = section("G01", "      NORTH     2.00      3.00", &row(1.0));
+    let good = section("G01", "      1.00      2.00      3.00", &row(1.0));
+    // E51 to C61 are above the satellite numbers of this library; S20 is the letter
+    // of SBAS.
+    for serial in [
+        "G01", "R27", "J07", "I07", "E51", "E52", "C56", "C57", "C58", "C59", "C60", "C61", "S20",
+    ] {
+        // Columns 41 to 60 of a real file hold further numbers of the satellite.
+        let numbers = match serial {
+            "E51" => "E001      2005-051A",
+            "C60" => "C229      2020-017A",
+            _ => "",
+        };
+        let field = format!("{serial:<20}{numbers}");
+        let text = [
+            antenna("BLOCK IIA", &field, &[grid.as_str(), &bad].concat()),
+            antenna("A               NONE", "", &good),
+            labelled("", "START OF ANTENNA"),
+            labelled(&format!("{:<20}{field}", "BLOCK IIA"), "TYPE / SERIAL NO"),
+        ]
+        .concat();
+        let file = read(&text);
+        let names: Vec<&str> = file.antennas.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["A               NONE"], "{serial}");
+        assert!(file.notes.is_empty(), "{serial}");
+    }
 }
 
 #[test]

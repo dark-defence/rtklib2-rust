@@ -140,6 +140,43 @@ fn report(tag: Tag, outcome: RequestOutcome, uncertain: bool) -> RequestReport {
     }
 }
 
+/// The Key IDs of the library that the screen has no row for, typed by hand: the
+/// base point and survey keys of CFG-TMODE (6.9.28) and the six RTCM 3 message
+/// outputs on USB (6.9.11).
+const NOT_ON_SCREEN: [u32; 22] = [
+    0x2003_0002,
+    0x4003_0003,
+    0x4003_0004,
+    0x4003_0005,
+    0x2003_0006,
+    0x2003_0007,
+    0x2003_0008,
+    0x4003_0009,
+    0x4003_000a,
+    0x4003_000b,
+    0x2003_000c,
+    0x2003_000d,
+    0x2003_000e,
+    0x4003_000f,
+    0x4003_0010,
+    0x4003_0011,
+    0x2091_02c0,
+    0x2091_0361,
+    0x2091_0366,
+    0x2091_036b,
+    0x2091_0370,
+    0x2091_0306,
+];
+
+/// The keys that the screen reads and deletes: all others, in the order of the list.
+fn screen_ids() -> Vec<KeyId> {
+    keys::ALL
+        .iter()
+        .map(|info| info.id)
+        .filter(|id| !NOT_ON_SCREEN.contains(&id.value()))
+        .collect()
+}
+
 /// A model that has read all four layers: RAM holds the fixture, the others hold
 /// nothing (an empty answer).
 pub(crate) fn loaded() -> (ConfigModel, TagIssuer) {
@@ -175,26 +212,77 @@ pub(crate) fn loaded_with(
 // ---- groups ----------------------------------------------------------------------
 
 #[test]
-fn every_key_is_in_exactly_one_row_and_the_screen_has_41_keys() {
+fn every_key_of_the_screen_is_in_exactly_one_row() {
     let mut seen = Vec::new();
     for group in Group::ALL {
         for row in group_rows(group) {
             seen.push(row.info.id);
         }
     }
-    assert_eq!(seen.len(), keys::ALL.len());
     assert_eq!(seen.len(), 41);
-    for info in keys::ALL {
-        assert_eq!(
-            seen.iter().filter(|id| **id == info.id).count(),
-            1,
-            "{}",
-            info.name
-        );
+    for id in screen_ids() {
+        assert_eq!(seen.iter().filter(|seen| **seen == id).count(), 1, "{id:?}");
     }
     // Group sizes (a screen choice): 2, 18, 4, 1, 1, 1, 6, 8.
     let sizes: Vec<usize> = Group::ALL.iter().map(|g| group_rows(*g).len()).collect();
     assert_eq!(sizes, [2, 18, 4, 1, 1, 1, 6, 8]);
+}
+
+// A stored base point must stay in the receiver: no row shows it, no poll asks for it
+// and "Back to defaults" does not delete it.
+#[test]
+fn the_screen_leaves_out_keys_of_the_base_point_and_the_corrections() {
+    let rows: Vec<u32> = Group::ALL
+        .iter()
+        .flat_map(|group| group_rows(*group))
+        .map(|row| row.info.id.value())
+        .collect();
+    assert_eq!(rows.len(), 41);
+    let (mut model, mut tags) = loaded();
+    model.ask_defaults();
+    model.set_defaults_layers(true, true);
+    let deleted: Vec<Vec<KeyId>> = model
+        .confirm_ok(&mut tags)
+        .into_iter()
+        .map(|(_, request)| match request {
+            Request::User(UserRequest::Delete { keys, .. }) => keys,
+            other => panic!("not a delete: {other:?}"),
+        })
+        .collect();
+    assert_eq!(deleted.len(), 2);
+    let polled: Vec<Vec<KeyId>> = ConfigModel::new()
+        .press_read(&mut tags)
+        .into_iter()
+        .map(|(_, request)| match request {
+            Request::Read(read) => read.keys,
+            other => panic!("not a poll: {other:?}"),
+        })
+        .collect();
+    assert_eq!(polled.len(), 4);
+    for list in deleted.iter().chain(&polled) {
+        assert_eq!(list.len(), 41);
+        for id in list {
+            assert!(!NOT_ON_SCREEN.contains(&id.value()), "{id:?}");
+        }
+    }
+    for value in rows {
+        assert!(!NOT_ON_SCREEN.contains(&value), "0x{value:08x}");
+    }
+    // No edit of one of them is taken after the receiver has answered the polls, which
+    // ask for the keys of the screen only.
+    let (mut model, _) = loaded_with(|layer| {
+        let polled = ram_fixture().into_iter();
+        let polled = polled.filter(|(id, _)| !NOT_ON_SCREEN.contains(&id.value()));
+        polled.filter(|_| layer == Layer::Ram).collect()
+    });
+    assert!(model.has_ram_read());
+    for info in keys::ALL {
+        if NOT_ON_SCREEN.contains(&info.id.value()) {
+            assert!(model.set_number(info.id, 1.0).is_err(), "{:?}", info.id);
+            assert!(model.set_named(info.id, 1).is_err(), "{:?}", info.id);
+        }
+    }
+    assert!(model.changes().is_empty());
 }
 
 #[test]
@@ -212,12 +300,12 @@ fn signals_stand_under_their_constellation() {
 // ---- read ------------------------------------------------------------------------
 
 #[test]
-fn read_gives_four_polls_with_all_keys_in_the_order_of_the_layers() {
+fn read_gives_four_polls_with_all_keys_of_the_screen_in_the_order_of_the_layers() {
     let mut model = ConfigModel::new();
     let mut tags = TagIssuer::default();
     let requests = model.press_read(&mut tags);
     assert_eq!(requests.len(), 4);
-    let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let all = screen_ids();
     let layers: Vec<u8> = requests
         .iter()
         .map(|(_, request)| match request {
@@ -657,7 +745,7 @@ fn two_items_of_different_sizes_go_out_in_one_frame_in_the_order_of_the_keys() {
 #[test]
 fn back_to_defaults_with_flash_builds_exactly_the_flash_delete_and_its_read() {
     let (mut model, mut tags) = loaded();
-    let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let all = screen_ids();
     model.ask_defaults();
     model.set_defaults_layers(false, true);
     let requests = model.confirm_ok(&mut tags);
@@ -1142,9 +1230,9 @@ fn back_to_defaults_with_no_layer_builds_nothing() {
 }
 
 #[test]
-fn back_to_defaults_builds_one_delete_per_layer_with_all_keys_and_then_reads_it() {
+fn back_to_defaults_builds_one_delete_per_layer_with_the_keys_of_the_screen_and_then_reads_it() {
     let (mut model, mut tags) = loaded();
-    let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let all = screen_ids();
     assert_eq!(all.len(), 41);
     model.ask_defaults();
     model.set_defaults_layers(true, false);
@@ -1227,7 +1315,7 @@ fn a_rejected_delete_starts_no_read_and_says_so() {
 // that was not sent, or a certain rejection, is not.
 #[test]
 fn the_delete_notes_and_follow_ups_after_every_end() {
-    let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let all = screen_ids();
     let ack = |outcome| RequestOutcome::Ack(outcome);
     let cases: Vec<(RequestOutcome, bool, String, bool)> = vec![
         (

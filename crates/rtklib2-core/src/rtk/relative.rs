@@ -1,6 +1,6 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! One epoch of the RTK engine: float solution and integer search, forward run.
+//! One epoch of the RTK engine: float solution and integer search.
 //!
 //! The functions here work on the private parts of [`Rtk`]. The order of the steps is the
 //! order of RTKLIB-EX. The solution that RTKLIB-EX keeps between the epochs is a private

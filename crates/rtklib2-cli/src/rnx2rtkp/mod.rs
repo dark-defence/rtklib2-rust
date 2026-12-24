@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use args::{Command, Config, HELP_TEXT};
 use rtklib2_core::post::{PostMethod, PostStep};
 use rtklib2_formats::keywords::has_time_keyword;
-use rtklib2_formats::options::{OptionSet, read_options_file};
+use rtklib2_formats::options::{OptionSet, OptionValue, read_options_file};
 use rtklib2_formats::pos::PosForm;
 use rtklib2_stream::file::OutputFailure;
 use rtklib2_stream::post_files::{
@@ -65,6 +65,9 @@ const EXIT_FAILURE: u8 = 1;
 
 /// The names of the receivers in a file name, which this command does not replace.
 const RECEIVER_KEYWORDS: [&str; 2] = ["%r", "%b"];
+
+/// The key of the status file, which this command does not write.
+const STATUS_KEY: &str = "out-outstat";
 
 /// Reads the arguments after the command name. Gives the arguments of a run, or
 /// the exit code of a program that is done: the help, the version or an error,
@@ -144,9 +147,16 @@ fn attempt(
     stop: Stop<'_>,
 ) -> Result<(usize, PostReport), String> {
     let set = option_set(config, messages).map_err(|error| error.to_string())?;
-    let unsupported = set.unsupported();
-    if !unsupported.is_empty() {
-        let lines: Vec<String> = unsupported
+    let mut refused: Vec<String> = set.unsupported().iter().map(ToString::to_string).collect();
+    // The lists of unsupported values do not name the key; this command writes no
+    // status file.
+    if let Some(OptionValue::Choice { name, number }) = set.get(STATUS_KEY)
+        && *number > 0
+    {
+        refused.push(format!("{STATUS_KEY}={name}"));
+    }
+    if !refused.is_empty() {
+        let lines: Vec<String> = refused
             .iter()
             .map(|value| format!("option not supported: {value}"))
             .collect();

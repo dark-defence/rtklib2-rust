@@ -3,13 +3,13 @@
 //! Relative positioning (RTK) with a rover and a base station: the options, the public
 //! types, and the building blocks of the engine.
 //!
-//! This module is the forward path of RTK: the rover and base observations give
-//! zero-difference residuals, double differences, a time update of the states (with the
-//! cycle slip detection) and a Kalman filter measurement update. One epoch is: the single
-//! point position of the rover (not when the variance of the first position state is
-//! negative or NaN), the time update, the iterations of residuals, double differences and
-//! filter, then the post-fit double differences and the position validation. A solution is
-//! a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
+//! This module is the RTK engine: the rover and base observations give zero-difference
+//! residuals, double differences, a time update of the states (with the cycle slip
+//! detection) and a Kalman filter measurement update. One epoch is: the single point
+//! position of the rover (not when the variance of the first position state is negative or
+//! NaN), the time update, the iterations of residuals, double differences and filter, then
+//! the post-fit double differences and the position validation. A solution is a float
+//! solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
 //! [`RtkOptions::output_single`] it can be a single point solution when the relative step
 //! ends early or its iteration fails.
 //!
@@ -319,7 +319,7 @@ use crate::error::Error;
 use crate::obs::ObsEpoch;
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
-use crate::spp::{SnrMask, Solution, Spp, SppOptions};
+use crate::spp::{SnrMask, Solution, Spp, SppIonosphere, SppOptions};
 use alloc::vec::Vec;
 use core::array;
 use residuals::nonzero;
@@ -369,14 +369,15 @@ const DEFAULT_ACCELERATION_NOISE_HORIZONTAL: f64 = 1e-1;
 const DEFAULT_ACCELERATION_NOISE_VERTICAL: f64 = 1e-2;
 const DEFAULT_POSITION_VARIANCE_LIMIT: f64 = 0.25;
 
-/// The RTK engine: one rover and one base station, forward in time. The solution is float,
+/// The RTK engine: one rover and one base station. The solution is float,
 /// or fixed when [`RtkOptions::ambiguity`] is on and the integer search passes.
 ///
 /// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time
-/// order. The engine keeps the filter states, the satellite tracks, the last solution and,
-/// with [`RtkOptions::interpolate_base`], the two latest base epochs (RTKLIB-EX keeps one
-/// epoch, known difference KD-RK1) between the calls. The crate `rtklib2-formats` reads the
-/// observation and navigation files; this crate does no input or output.
+/// order or from the last epoch to the first. The engine keeps the filter states, the
+/// satellite tracks, the last solution and, with [`RtkOptions::interpolate_base`], the two
+/// latest base epochs (RTKLIB-EX keeps one epoch, known difference KD-RK1) between the
+/// calls. The crate `rtklib2-formats` reads the observation and navigation files; this
+/// crate does no input or output.
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
@@ -1017,6 +1018,14 @@ pub struct RtkOptions {
     /// [`SignalObs::pseudorange_std`]: crate::obs::SignalObs::pseudorange_std
     /// [`SignalObs::phase_std`]: crate::obs::SignalObs::phase_std
     pub receiver_error: f64,
+    /// Standard deviation of one Doppler measurement (Hz), RTKLIB-EX option
+    /// `stats-errdoppler`, default 1. It goes to the single point position of the rover
+    /// ([`SppOptions::doppler_error`], which says how it weights the velocity); the relative
+    /// step does not read it. With dynamics the velocity of that position starts the filter,
+    /// and its deviations are not used there. Without dynamics
+    /// [`Solution::velocity`](crate::spp::Solution::velocity) is the velocity of the single
+    /// point position. A value that is not finite is refused.
+    pub doppler_error: f64,
     /// Stability of the satellite clock (s/s).
     /// RTKLIB-EX option `stats-clkstab`, default 5e-12.
     pub clock_stability: f64,
@@ -1066,8 +1075,8 @@ pub struct RtkOptions {
 
 impl Default for RtkOptions {
     /// The RTKLIB-EX defaults. The systems, the elevation mask, `raim`, the error ratio,
-    /// the phase error terms, the SNR values, the satellite lists and the receiver error
-    /// factor come from [`SppOptions::default`].
+    /// the phase error terms, the SNR values, the satellite lists, the receiver error
+    /// factor and the Doppler error come from [`SppOptions::default`].
     fn default() -> RtkOptions {
         let spp = SppOptions::default();
         RtkOptions {
@@ -1102,6 +1111,7 @@ impl Default for RtkOptions {
             excluded_satellites: spp.excluded_satellites,
             included_satellites: spp.included_satellites,
             receiver_error: spp.receiver_error,
+            doppler_error: spp.doppler_error,
             clock_stability: DEFAULT_CLOCK_STABILITY,
             bias_std: DEFAULT_BIAS_STD,
             ionosphere_std: DEFAULT_IONOSPHERE_STD,
@@ -1139,6 +1149,10 @@ impl RtkOptions {
             excluded_satellites: self.excluded_satellites.clone(),
             included_satellites: self.included_satellites.clone(),
             receiver_error: self.receiver_error,
+            doppler_error: self.doppler_error,
+            // the single point positions of a relative run take the values of GPS, as in
+            // RTKLIB-EX
+            ionosphere: SppIonosphere::Broadcast,
         }
     }
 
@@ -1149,10 +1163,12 @@ impl RtkOptions {
     /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
     /// threshold is below 0.
     ///
-    /// Four fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
+    /// Five fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
     /// a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
-    /// is used) and `min_lock` (the lock count of a new bias is `-min_lock`). A value of 0
-    /// passes for the ratios, factors and standard deviations.
+    /// is used), `min_lock` (the lock count of a new bias is `-min_lock`) and
+    /// `doppler_error` (0 or below gives each range rate one deviation, see
+    /// [`SppOptions::doppler_error`]). A value of 0 passes for the ratios, factors and
+    /// standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1174,6 +1190,7 @@ impl RtkOptions {
         }
         let finite_ok = self.elevation_mask.is_finite()
             && self.snr_max.is_finite()
+            && self.doppler_error.is_finite()
             && self.ambiguity.elevation_mask.is_finite();
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {

@@ -360,7 +360,14 @@ impl Pictures {
     /// A store that keeps wishes and asks nobody.
     #[cfg(test)]
     pub(crate) fn offline() -> Pictures {
-        Pictures::new(egui::Context::default(), None)
+        Pictures::offline_in(&egui::Context::default())
+    }
+
+    /// As [`Pictures::offline`], with textures in `ctx`, so that a frame of `ctx` can
+    /// draw them.
+    #[cfg(test)]
+    pub(crate) fn offline_in(ctx: &egui::Context) -> Pictures {
+        Pictures::new(ctx.clone(), None)
     }
 
     fn new(ctx: egui::Context, client: Option<ureq::Agent>) -> Pictures {
@@ -435,6 +442,17 @@ impl Pictures {
             }
         }
         None
+    }
+
+    /// Whether the service is known to have no picture one level finer than `picture`
+    /// over `tile`.
+    pub(crate) fn no_finer(&self, source: &'static Source, tile: TileId, picture: TileId) -> bool {
+        let finer = std::iter::successors(Some(tile), |tile| tile.parent())
+            .find(|tile| tile.z == picture.z + 1);
+        finer.is_some_and(|tile| {
+            let entry = self.memory.entries.get(&Job { source, tile });
+            matches!(entry, Some(Entry::Missing))
+        })
     }
 
     /// Takes what the view shows: the tiles of the base layer first, then those of each
@@ -537,8 +555,8 @@ impl Pictures {
         for number in 1..=THREADS {
             let (shared, client, ctx) = (self.shared.clone(), client.clone(), self.ctx.clone());
             let thread = thread::Builder::new().name(format!("map {number}"));
-            // Without a thread the built-in map stays.
             let ask = move |source: &Source, tile| net::fetch(&client, &source.address_of(tile));
+            // Without a thread the built-in map stays.
             drop(thread.spawn(move || work(&shared, &ctx, ask)));
         }
     }

@@ -1,6 +1,7 @@
 use super::super::table::TABLE;
 use super::*;
 use crate::pos::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+use rtklib2_core::spp::SppIonosphere;
 
 /// A set with these values over the defaults.
 fn set_of(values: &[(&str, &str)]) -> OptionSet {
@@ -95,14 +96,7 @@ fn values_of_the_engines_are_listed() {
     check_values("pos1-tidecorr", &["1", "4"], relative("pos1-tidecorr"));
     check_values(
         "pos1-ionoopt",
-        &[
-            "off",
-            "sbas",
-            "dual-freq",
-            "est-stec",
-            "ionex-tec",
-            "qzs-brdc",
-        ],
+        &["off", "sbas", "dual-freq", "est-stec", "ionex-tec"],
         ["", "pos1-ionoopt", "", ""],
     );
     check_values(
@@ -152,30 +146,9 @@ fn values_of_the_engines_are_listed() {
 #[test]
 fn values_that_depend_on_another_key_are_listed() {
     let single = ("pos1-posmode", "single");
-    let doppler = ("stats-errdoppler", "2");
     let one = ("out-solstatic", "single");
     let listed = "out-solstatic";
     check(&[
-        (&[doppler], ["", "stats-errdoppler", "", ""]),
-        // In runs of RTKLIB-EX on a relative run 0 and -1 changed the solution lines,
-        // 2 and 0.001 did not.
-        (&[("stats-errdoppler", "0")], ["stats-errdoppler"; 4]),
-        (&[("stats-errdoppler", "-1")], ["stats-errdoppler"; 4]),
-        (
-            &[("stats-errdoppler", "0.001")],
-            ["", "stats-errdoppler", "", ""],
-        ),
-        (&[("stats-errdoppler", "1")], ["", "", "", ""]),
-        (&[doppler, ("out-outsingle", "on")], ["stats-errdoppler"; 4]),
-        (
-            &[doppler, single],
-            [
-                "pos1-posmode",
-                "stats-errdoppler",
-                "stats-errdoppler",
-                "stats-errdoppler",
-            ],
-        ),
         (&[one], ["", "", "", ""]),
         (&[one, ("pos1-posmode", "static")], ["", "", listed, listed]),
         (
@@ -210,6 +183,43 @@ fn values_that_depend_on_another_key_are_listed() {
     }
 }
 
+/// The Doppler error has a field in the options of both engines, so no value of it is
+/// in a list, also not in a run that writes its single point solutions.
+#[test]
+fn a_doppler_error_goes_into_the_options_of_both_engines() {
+    for (value, field) in [("10", 10.0), ("0", 0.0), ("-1", -1.0), ("0.001", 0.001)] {
+        let doppler = ("stats-errdoppler", value);
+        for values in [&[doppler][..], &[doppler, ("out-outsingle", "on")]] {
+            check(&[(values, ["", "", "", ""])]);
+            let set = set_of(values);
+            assert_eq!(set.spp_options().0.doppler_error, field, "{values:?}");
+            assert_eq!(set.rtk_options().0.doppler_error, field, "{values:?}");
+        }
+    }
+}
+
+/// `qzs-brdc` has a field in the options of the single point solution. A word that is in
+/// its list leaves the field at the default; a relative run lists none of them.
+#[test]
+fn the_ionosphere_of_qzss_goes_into_the_single_point_options() {
+    let single = ("pos1-posmode", "single");
+    let qzss = ("pos1-ionoopt", "qzs-brdc");
+    check(&[
+        (&[qzss], ["", "", "", ""]),
+        (&[qzss, single], ["pos1-posmode", "", "", ""]),
+    ]);
+    let field = |value| {
+        set_of(&[("pos1-ionoopt", value)])
+            .spp_options()
+            .0
+            .ionosphere
+    };
+    assert_eq!(field("qzs-brdc"), SppIonosphere::BroadcastQzss);
+    for value in ["brdc", "off", "sbas", "dual-freq", "est-stec", "ionex-tec"] {
+        assert_eq!(field(value), SppIonosphere::Broadcast, "{value}");
+    }
+}
+
 #[test]
 fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
     // With whether the list of the writer holds the key too.
@@ -219,8 +229,6 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
         ("out-outvel", "on", true),
         ("out-maxsolstd", "1", true),
         ("out-height", "geodetic", true),
-        ("out-outstat", "state", false),
-        ("out-outstat", "residual", false),
     ] {
         check(&[(&[(key, value)], ["", "", "", key])]);
         let single = ("pos1-posmode", "single");
@@ -229,6 +237,8 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
         assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), expected);
     }
     check_values("out-maxsolstd", &["-1"], ["", "", "", ""]);
+    // the library writes the status file, so no level of it is listed
+    check_values("out-outstat", &["state", "residual"], ["", "", "", ""]);
 }
 
 /// A value of a key of the solution file that the writer can do is not listed.
@@ -316,7 +326,7 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 32);
+    assert_eq!(values, 33);
 }
 
 /// The defaults of the file ask for `fix-and-hold`; the fields then hold the defaults

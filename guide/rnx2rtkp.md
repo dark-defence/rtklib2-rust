@@ -142,11 +142,14 @@ This version refuses, each with a message:
 
 - the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
 - combined runs (`-c`) and `fix-and-hold` (`-h`, and an option file that asks for it);
-- a solution status file (`-y`, `out-outstat`);
+- a solution status file (`-y`, `out-outstat`), which the library can write
+  for an RTK run;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example antenna
   corrections and precise ephemerides.
+
+A single point run is always forward, so `-b` changes nothing there, as in RTKLIB-EX.
 
 It does not have receiver name lists (`--rover`, `--base`), an events file of time marks
 or the trace file (`-x`).

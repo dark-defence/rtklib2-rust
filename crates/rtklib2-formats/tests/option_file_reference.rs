@@ -355,7 +355,7 @@ const FILE_LISTS: [FileLists; 15] = [
     ("options/f9p_ppk.conf",
         "pos1-soltype pos2-armode pos2-gloarmode ant2-postype",
         "pos1-soltype pos2-armode pos2-gloarmode",
-        "pos1-soltype pos2-armode pos2-gloarmode out-outopt out-outstat"),
+        "pos1-soltype pos2-armode pos2-gloarmode out-outopt"),
     ("reference/post_ant_name.conf",
         "ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
          ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu",

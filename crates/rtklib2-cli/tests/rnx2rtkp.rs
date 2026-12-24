@@ -8,9 +8,9 @@
 //! solution line must have the time, Q and ns of C and positions and deviations
 //! within the bounds of the library tests.
 //!
-//! The single point run of GPS is held within the bounds in every build: known
+//! Two single point runs are held within the bounds in every build: known
 //! difference K10 of `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in
-//! single precision) changes the last digit of one value of that run.
+//! single precision) changes the last digit of a few deviations of those runs.
 //!
 //! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6
 //! of `../src/rnx2rtkp/mod.rs`.
@@ -107,8 +107,8 @@ fn number(word: &str) -> f64 {
         .unwrap_or_else(|_| panic!("not a number: {word}"))
 }
 
-/// The stored file that known difference K10 reaches.
-const K10_FILE: &str = "spp_gps_0759.pos";
+/// The stored files that known difference K10 reaches.
+const K10_FILES: [&str; 2] = ["spp_gps_0759.pos", "spp_qzss_str1.pos"];
 
 /// The rule of a whole file, see the module documentation.
 fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
@@ -170,7 +170,7 @@ fn check(test: &str, args: &[&str], c_name: &str) -> String {
     assert_eq!((code, stdout.as_str()), (Some(0), ""), "{test}: {stderr}");
     let c = read_stable_or_original_text(c_name);
     let port = as_c_program(&text(&folder.file("out.pos")), &c);
-    assert_c_file(test, &port, &c, c_name != K10_FILE);
+    assert_c_file(test, &port, &c, !K10_FILES.contains(&c_name));
     stderr.lines().last().unwrap_or_default().to_owned()
 }
 
@@ -722,4 +722,59 @@ fn a_base_position_that_the_command_cannot_take_is_refused() {
         let args = join(&[&["-k", &conf], &inputs]);
         assert_eq!(refused("base-refused", &args), expected);
     }
+    // With a status file too: the values that are not supported come in one list,
+    // the status file last, and before the check of the station file.
+    for (lines, expected) in [
+        (
+            "ant2-postype=rtcm",
+            "option not supported: ant2-postype=rtcm\n\
+             option not supported: out-outstat=state\n",
+        ),
+        (
+            "ant2-postype=posfile",
+            "option not supported: out-outstat=state\n",
+        ),
+    ] {
+        let text = format!("pos2-armode=off\n{lines}\nout-outstat=state\n");
+        std::fs::write(&conf, text).unwrap();
+        let args = join(&[&["-k", &conf], &GPS]);
+        assert_eq!(refused("base-and-status", &args), expected);
+    }
+}
+
+/// The options that the library took into the engines are those of a run: the run
+/// with the ionosphere of QZSS gives the file of RTKLIB-EX
+/// (`testdata/reference/commands.txt`, section 51).
+#[test]
+fn a_run_with_the_ionosphere_of_qzss_gives_the_file_of_c() {
+    let conf = ["-k", "testdata/reference/spp_qzss.conf", "-p", "0"];
+    let files = ["-sys", "G,R,E,J,C", MULTI[0], MULTI[2]];
+    let values = ["testdata/rinex/brdc3050_header.12q"];
+    let args = join(&[&conf, &files, &values]);
+    check("qzss", &args, "spp_qzss_str1.pos");
+}
+
+/// A status file that the library can write is no output of this command: the run
+/// is refused and no file is made, also for a single point run.
+#[test]
+fn a_status_file_of_an_option_file_or_of_the_command_line_is_refused() {
+    let folder = TempDir::new("status");
+    for (name, word) in [("state.conf", "state"), ("residual.conf", "residual")] {
+        let conf = utf8(&folder.file(name));
+        std::fs::write(&conf, format!("pos1-posmode=single\nout-outstat={word}\n")).unwrap();
+        let before = contents(&folder.0);
+        for args in [&["-k", &conf, "-o", "out.pos"][..], &["-k", &conf]] {
+            assert_eq!(
+                refused_in(&folder.0, args, false),
+                format!("option not supported: out-outstat={word}\n")
+            );
+            assert_eq!(contents(&folder.0), before, "{args:?}");
+        }
+    }
+    let folder = TempDir::new("status-y");
+    assert_eq!(
+        refused_in(&folder.0, &["-p", "0", "-y", "2", "-o", "out.pos"], false),
+        "option not supported: out-outstat=residual\n"
+    );
+    assert!(contents(&folder.0).is_empty());
 }

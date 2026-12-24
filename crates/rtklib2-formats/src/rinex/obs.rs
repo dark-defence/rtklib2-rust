@@ -212,8 +212,8 @@ pub struct ObsStation {
     /// not given. A byte that is not UTF-8 is U+FFFD.
     pub antenna_type: String,
     /// Vector from the station mark to the antenna reference point (m), from
-    /// `ANTENNA: DELTA H/E/N`. Zeros: not given. A number that is blank or does not
-    /// parse reads as 0.
+    /// `ANTENNA: DELTA H/E/N`. Zeros: no such line, or a line of zeros. A number that is
+    /// blank or does not parse reads as 0. `ANTENNA: DELTA X/Y/Z` is not read.
     pub antenna_delta: EnuVector,
     /// Marker name (`MARKER NAME`, 60 columns), trailing blanks cut. Empty: not given. A
     /// byte that is not UTF-8 is U+FFFD.

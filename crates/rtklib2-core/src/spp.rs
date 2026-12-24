@@ -2,12 +2,14 @@
 
 //! Single point positioning (SPP) with the pseudoranges of all satellite systems.
 //!
-//! The engine follows the single point positioning of RTKLIB-EX. It always uses what
-//! the default options of `rnx2rtkp` select: the first frequency pseudorange, the broadcast
-//! ionosphere model, the Saastamoinen troposphere model and the broadcast ephemeris. Which
-//! systems are used is the option [`SppOptions::systems`]. The weight of a pseudorange
-//! follows the error terms of the options ([`SppOptions::phase_error`]), also the signal
-//! strength term ([`SppOptions::snr_error`]) and the receiver error term
+//! The engine follows the single point positioning of RTKLIB-EX. It always uses what the
+//! default options of `rnx2rtkp` select: the first frequency pseudorange, the broadcast
+//! ionosphere model, the Saastamoinen troposphere model and the broadcast ephemeris. The
+//! values of the ionosphere model are those of GPS or those of QZSS
+//! ([`SppOptions::ionosphere`]). Which systems are used is the option
+//! [`SppOptions::systems`]. The weight of a pseudorange follows the error terms of the
+//! options ([`SppOptions::phase_error`]), also the signal strength term
+//! ([`SppOptions::snr_error`]) and the receiver error term
 //! ([`SppOptions::receiver_error`]), both off by default. An SNR mask
 //! ([`SppOptions::snr_mask`]) and lists of excluded and included satellites
 //! ([`SppOptions::excluded_satellites`], [`SppOptions::included_satellites`]) select the
@@ -88,7 +90,7 @@ use crate::sat::{Satellite, System};
 use crate::signal::Code;
 use crate::time::Time;
 use alloc::vec::Vec;
-pub use options::SppOptions;
+pub use options::{SppIonosphere, SppOptions};
 pub(crate) use pseudorange::{error_factor, is_excluded};
 pub use snr::SnrMask;
 pub(crate) use snr::power_term as snr_power_term;
@@ -304,10 +306,10 @@ impl Spp {
     /// The velocity ([`Solution::velocity`]) is estimated after a valid position, also
     /// after a kept RAIM trial, from the Doppler of the used records of that solution: four
     /// states, the velocity and the clock drift, by least squares with the standard
-    /// deviation of 1 Hz for each Doppler. The Doppler of a record is [`SatObs::doppler`]
-    /// of the first frequency index, and its frequency is the one of the code of the
-    /// pseudorange. After a kept trial the records and look angles are those of the trial,
-    /// mapped back to the list of the records.
+    /// deviation [`SppOptions::doppler_error`] for each Doppler. The Doppler of a record is
+    /// [`SatObs::doppler`] of the first frequency index, and its frequency is the one of
+    /// the code of the pseudorange. After a kept trial the records and look angles are
+    /// those of the trial, mapped back to the list of the records.
     ///
     /// Each iteration estimates the position, the clock of GPS and SBAS when a satellite of
     /// one of them is used, and the clock value of each other group that has a used
@@ -325,9 +327,9 @@ impl Spp {
     ///
     /// The group delay of a satellite is the one of `SatState::group_delay` (the first
     /// record); see the module text for the rules of each system. The ionosphere model is
-    /// the one of GPS for every system, scaled by the frequency of the code (the GLONASS
-    /// channel is the one of the first record). NavIC is not checked against the output of
-    /// the C program.
+    /// the one of GPS for every system, with the values that [`SppOptions::ionosphere`]
+    /// selects, scaled by the frequency of the code (the GLONASS channel is the one of the
+    /// first record). NavIC is not checked against the output of the C program.
     ///
     /// Differences from C, besides K10 and K11 (K13 is the last bullet; K14 is the one before):
     ///
@@ -382,7 +384,19 @@ impl Spp {
         if sats.is_empty() {
             return Err(Error::NoObservations);
         }
-        self.solve_records(epoch.time, sats, nav.klobuchar())
+        let klobuchar = self.ionosphere_values(nav);
+        self.solve_records(epoch.time, sats, klobuchar)
+    }
+
+    /// The Klobuchar values of the store that [`SppOptions::ionosphere`] selects.
+    fn ionosphere_values<'a>(&self, nav: &'a Navigation) -> Option<&'a Klobuchar> {
+        match self.options.ionosphere {
+            SppIonosphere::Broadcast => nav.klobuchar(),
+            // eight values of 0 are no values, as for a missing message
+            SppIonosphere::BroadcastQzss => {
+                nav.qzss_klobuchar().filter(|values| values.has_values())
+            }
+        }
     }
 
     /// Satellites whose states this epoch requests, in observation order.
@@ -458,7 +472,8 @@ impl Spp {
                 Kept::default(),
             );
         }
-        self.solve_detail(epoch.time, sats, nav.klobuchar())
+        let klobuchar = self.ionosphere_values(nav);
+        self.solve_detail(epoch.time, sats, klobuchar)
     }
 
     /// [`Spp::solve_kept`] with the data that RTKLIB-EX keeps, for [`Spp::solve_for_rtk`] (see

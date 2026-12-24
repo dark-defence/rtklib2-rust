@@ -442,6 +442,7 @@ fn live_state_requests_follow_enabled_selected_ranges() {
     };
     let mut options = SppOptions::default();
     options.systems = vec![System::Gps];
+    assert_eq!(options.ionosphere, rtklib2::spp::SppIonosphere::Broadcast);
     let mut spp = Spp::new(options);
     assert_eq!(
         spp.state_satellites(&epoch).collect::<Vec<_>>(),

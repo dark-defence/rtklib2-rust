@@ -1,3 +1,5 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! Readers of antenna calibration files: ANTEX (`.atx`) and NGS antenna files.
 //!
 //! The readers give the calibrated receiver antennas of a file, with the offset and the
@@ -12,7 +14,8 @@
 //! The ANTEX reader follows the format description ANTEX 1.4. It reads the sections
 //! `G01`, `G02` and `G05` of a receiver antenna into the slots 0, 1 and 2, and only the
 //! values that do not depend on the azimuth (`NOAZI`). Other systems and frequencies,
-//! rms values and validity dates are not read.
+//! rms values, validity dates and the kind of the values (`PCV TYPE / REFANT`, absolute
+//! or relative) are not read.
 //!
 //! # Bad entries
 //!
@@ -20,16 +23,22 @@
 //! stop the file: it is left out, and [`AntennaFile::notes`] names the line.
 //!
 //! - KD-AN2: an ANTEX entry is a satellite antenna only when its serial field is a
-//!   system letter and two digits. A serial number never makes a receiver a satellite.
-//!   RTKLIB-EX reads a receiver entry with a serial number of 3 digits that is a
-//!   satellite number (for example `012`) as a satellite: north and east change places,
-//!   and the sections of all systems count.
+//!   system letter and two digits, as ANTEX writes a satellite. The number can be above
+//!   the satellite numbers of this library (`E51`, `C60`). RTKLIB-EX takes any text of
+//!   3 characters that reads as one of its satellite numbers (for example `012`) as a
+//!   satellite: north and east change places, and the sections of all systems count. It
+//!   keeps a satellite above its numbers as a receiver antenna with no values. A
+//!   receiver with a serial number such as `G12` cannot be told from a satellite and is
+//!   left out without a note. ANTEX also allows a satellite entry with a blank serial
+//!   field (a whole satellite type); it is read as a receiver antenna, as in RTKLIB-EX.
 //! - KD-AN3: a receiver entry whose zenith grid does not start at 0 with a step of 5
 //!   degrees is left out and named in the notes. RTKLIB-EX does not read the grid and
 //!   takes the values as if it had these numbers.
-//! - KD-AN4: an entry with a value that is not a finite number or with missing numbers,
-//!   and a cut entry, are left out and named in the notes. RTKLIB-EX reads 0 for a text
-//!   that is no number and drops a cut entry with no word.
+//! - KD-AN4: an entry with a value that is not a finite number, with missing numbers or
+//!   with no end is left out and named in the notes. RTKLIB-EX reads 0 for a text that
+//!   is no number and drops an entry with no end with no word. An ANTEX variation row
+//!   that ends before 90 degrees is kept, also when the zenith grid goes further: its
+//!   last value holds up to 90 degrees, as in RTKLIB-EX.
 //!
 //! # Memory and time
 //!
@@ -65,7 +74,7 @@ use std::path::Path;
 
 use rtklib2_core::antenna::{PhaseCenter, VARIATION_STEP_DEG, VARIATION_VALUES};
 use rtklib2_core::coord::EnuVector;
-use rtklib2_core::sat::Satellite;
+use rtklib2_core::sat::System;
 
 use crate::Error;
 use crate::rinex::{LABEL_COLUMN, Lines, field, field_text, header_label, label_has, parse_number};
@@ -151,7 +160,9 @@ impl fmt::Display for AntennaNote {
         let reason = match self.kind {
             AntennaNoteKind::NotANumber => "a value is missing or not a number",
             AntennaNoteKind::Unfinished => "the entry has no end",
-            AntennaNoteKind::OtherGrid => "the zenith grid is not 0 to 90 step 5 degrees",
+            AntennaNoteKind::OtherGrid => {
+                "the zenith grid does not start at 0 with a step of 5 degrees"
+            }
         };
         write!(f, "antenna entry left out at line {}: {reason}", self.line)
     }
@@ -341,12 +352,13 @@ fn empty_center(slot: usize) -> PhaseCenter {
     }
 }
 
-/// True for a serial field that names a satellite: a system letter and two digits.
+/// True for a serial field that names a satellite: a system letter and two digits. The
+/// number can be above the satellite numbers of this library.
 fn is_satellite_id(serial: &str) -> bool {
+    let mut chars = serial.chars();
     serial.len() == SATELLITE_ID_LENGTH
-        && serial.starts_with(|c: char| c.is_ascii_alphabetic())
-        && serial.chars().skip(1).all(|c| c.is_ascii_digit())
-        && serial.parse::<Satellite>().is_ok()
+        && chars.next().and_then(System::from_letter).is_some()
+        && chars.all(|c| c.is_ascii_digit())
 }
 
 /// The slot of a `START OF FREQUENCY` line, for the sections of GPS.

@@ -396,14 +396,18 @@ Programs (8).
 - Kind: a field read from or written to the wrong place.
 - Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
 - C place: `src/rtkcmn.c`: function `readantex`, lines 2566-2571 and 2579-2595; function
-  `satid2no`, lines 475-501.
+  `satid2no`, lines 475-501; function `searchpcv`, lines 2667-2687.
 - C does: Reads a serial number of 3 characters as a satellite number. For a receiver
   antenna with the serial number `012` or `123` the north and east offsets change places,
-  and the sections of all systems are read, so the last one counts.
-- rtklib2 does: A serial number never makes a receiver a satellite. A satellite antenna
-  has a system letter and two digits in this field.
+  and the sections of all systems are read, so the last one counts. A satellite above the
+  numbers of RTKLIB-EX stays in the list as a receiver antenna with no offset.
+- rtklib2 does: An entry is a satellite antenna only when this field is a system letter
+  and two digits, with any number. A receiver with such a serial number (for example
+  `G12`) is left out without a note.
 - Effect: An individual calibration with a numeric serial number keeps its GPS offsets.
-  The IGS file `igs14.atx` has 382 receiver antennas and none with a serial number.
+  The IGS file `igs14.atx` has 382 receiver antennas, none with a serial number, and 326
+  satellite antennas; 8 of these (`E51`, `E52`, `C56` to `C61`) are above the numbers of
+  RTKLIB-EX.
 
 ### KD-AN3
 
@@ -672,8 +676,9 @@ Programs (8).
 - C does: The text of one epoch of the status file goes into a buffer of 32769 bytes with
   no check. A longer text writes past the end of the buffer.
 - rtklib2 does: Has no length limit.
-- Effect: About 70 satellites with four frequencies at level `residual`. Read from the C
-  source, not measured. Not seen in real data.
+- Effect: About 80 satellites with four frequencies at level `residual` (fewer with an
+  estimated ionosphere) pass the buffer. Read from the C source, not measured. Not seen in
+  real data.
 
 ### KD-ST4
 
