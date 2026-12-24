@@ -14,7 +14,7 @@ use crate::series::Series;
 use crate::series::origin::{
     About, Input, Missing, NoUp, Origin, Source, TypedPlace, about, mean_place,
 };
-use crate::solution_file::{LocalPoint, Places};
+use crate::solution_file::{Heights, LocalPoint, Places};
 use crate::track::SolutionKind;
 
 #[cfg(test)]
@@ -70,7 +70,7 @@ const SHADES: [(Shade, &str); 2] = [
 const FIELDS: [(&str, f64, f64); 3] = [
     ("Latitude (deg)", -90.0, 90.0),
     ("Longitude (deg)", -180.0, 180.0),
-    ("Height (m)", -10_000.0, 100_000.0),
+    ("Height, ellipsoid (m)", -10_000.0, 100_000.0),
 ];
 
 /// Decimals of the fields that the program fills: about a millimetre on the ground.
@@ -137,7 +137,7 @@ pub(crate) struct Outcome {
     /// the file is removed, until the next result is there.
     pub(crate) reference_name: String,
     /// The mean place of the reference file.
-    pub(crate) reference_mean: Option<Geodetic>,
+    pub(crate) reference_mean: Option<(Geodetic, Heights)>,
     /// Half of the width of the ground plot (m): at the start, and for all points.
     pub(crate) extent: [f64; 2],
 }
@@ -288,28 +288,38 @@ impl Position {
     }
 
     /// Fills the fields with the mean of the reference file, so that nobody types from
-    /// nothing, and takes the place of the fields when it is good.
+    /// nothing, and takes the place of the fields when it is good. The field of the height
+    /// is above the ellipsoid: it stays empty for a file with heights above the geoid.
     fn read_fields(&mut self, reference: u64) {
         let mean = self
             .outcome
             .as_ref()
             .filter(|(key, _)| key.reference == reference)
-            .and_then(|(_, outcome)| outcome.reference_mean);
-        if let Some(mean) = mean.filter(|_| !self.edited) {
+            .and_then(|(_, outcome)| outcome.reference_mean)
+            .filter(|_| !self.edited);
+        if let Some((mean, heights)) = mean {
             let values = [
-                mean.latitude_rad().to_degrees(),
-                mean.longitude_rad().to_degrees(),
-                mean.height_m(),
+                Some(mean.latitude_rad().to_degrees()),
+                Some(mean.longitude_rad().to_degrees()),
+                (heights == Heights::Ellipsoid).then_some(mean.height_m()),
             ];
-            self.text = std::array::from_fn(|i| format!("{:.*}", PLACE_DECIMALS[i], values[i]));
+            self.text = std::array::from_fn(|i| {
+                values[i].map_or_else(String::new, |v| format!("{:.*}", PLACE_DECIMALS[i], v))
+            });
         }
         let read: [Option<f64>; 3] = std::array::from_fn(|i| parsed(&self.text[i], i));
-        if let [Some(latitude_deg), Some(longitude_deg), Some(height_m)] = read {
-            self.point = Some(TypedPlace {
+        let place = match read {
+            [Some(latitude_deg), Some(longitude_deg), Some(height_m)] => Some(TypedPlace {
                 latitude_deg,
                 longitude_deg,
                 height_m,
-            });
+            }),
+            _ => None,
+        };
+        // A field that the user writes into keeps the last good place; fields that the
+        // program fills have no other place than their own.
+        if place.is_some() || mean.is_some() {
+            self.point = place;
         }
     }
 
@@ -357,6 +367,7 @@ impl Position {
                     self.outcome = Some((key.clone(), outcome));
                     self.version += 1;
                     self.job = None;
+                    self.failed = None;
                 }
                 Polled::Failed => {
                     self.failed = Some(key.clone());

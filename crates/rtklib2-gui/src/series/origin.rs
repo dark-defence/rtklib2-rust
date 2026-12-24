@@ -204,12 +204,12 @@ fn mean_of(source: &Source) -> Option<[f64; 3]> {
     compare::statistics(&all).map(|statistics| statistics.mean)
 }
 
-/// The mean place of a file on Earth, as latitude, longitude and height.
-pub(crate) fn mean_place(input: &Input) -> Option<Geodetic> {
+/// The mean place of a file on Earth: latitude, longitude and height, and what the
+/// height is above.
+pub(crate) fn mean_place(input: &Input) -> Option<(Geodetic, Heights)> {
     match input.source {
-        Source::Earth { .. } => {
-            mean_of(&input.source).map(|mean| ecef_to_geodetic(&EcefPosition::from_raw(mean)))
-        }
+        Source::Earth { heights, .. } => mean_of(&input.source)
+            .map(|mean| (ecef_to_geodetic(&EcefPosition::from_raw(mean)), heights)),
         Source::FromBase(_) => None,
     }
 }

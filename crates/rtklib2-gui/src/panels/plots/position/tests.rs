@@ -189,3 +189,56 @@ fn a_hidden_reference_file_gives_way_to_the_first_shown_one() {
     assert_eq!(position.reference_of(&shown), second);
     assert_eq!(position.reference_of(&shown[..1]), shown[0].file.number());
 }
+
+// `pos_form_geoid` has heights above the geoid (mean 33.9993 m), `pos_form_llh` above
+// the ellipsoid (mean 70.4768 m): the one must not become the height of a point for the
+// other.
+#[test]
+fn a_typed_point_takes_no_height_from_heights_above_the_geoid() {
+    let files = opened(&["pos_form_llh", "pos_form_geoid"]);
+    let numbers: Vec<u64> = files.open_files().map(|file| file.number()).collect();
+    let mut position = Position {
+        relative: Relative::Typed,
+        reference: Some(numbers[0]),
+        ..Position::default()
+    };
+    settled(&mut position, &files);
+    settled(&mut position, &files);
+    assert!(
+        position.text[2].starts_with("70.4"),
+        "{:?}",
+        position.text[2]
+    );
+    assert!(
+        position
+            .entry(numbers[0])
+            .expect("an entry")
+            .numbers
+            .summary
+            .is_some()
+    );
+    // The other file becomes the reference: the height goes, and the point with it.
+    position.reference = Some(numbers[1]);
+    settled(&mut position, &files);
+    settled(&mut position, &files);
+    assert!(!position.text[0].is_empty() && !position.text[1].is_empty());
+    assert_eq!(position.text[2], "");
+    for number in numbers {
+        let entry = position.entry(number).expect("an entry");
+        assert!(entry.numbers.summary.is_none());
+    }
+    let notes = position.notes(&plotted(&files));
+    assert_eq!(notes, ["Type a latitude, a longitude and a height."]);
+}
+
+#[test]
+fn a_result_takes_the_text_of_a_failed_run_away() {
+    let files = opened(&["pos_form_llh"]);
+    let mut position = Position::default();
+    settled(&mut position, &files);
+    let key = position.outcome().expect("a result").0.clone();
+    position.failed = Some(key);
+    position.relative = Relative::FirstPoint;
+    settled(&mut position, &files);
+    assert!(position.failed.is_none());
+}

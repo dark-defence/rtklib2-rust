@@ -840,14 +840,58 @@ fn plotted_all(files: &Files) -> Vec<PlotFile<'_>> {
 }
 
 #[test]
+fn a_typed_place_from_heights_above_the_geoid_asks_for_the_height() {
+    let files = opened(&["pos_form_geoid", "pos_form_llh"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    view.position.relative = Relative::Typed;
+    settled(&ctx, &mut view, &all, true, SCREEN);
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert_eq!(view.position.text[2], "");
+    let asks = "Height, ellipsoid (m): a number from -10000 to 100000.";
+    for text in [asks, "Type a latitude, a longitude and a height."] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
+}
+
+// In a narrow window each field of the typed point stands beside its name.
+#[test]
+fn the_fields_of_the_typed_point_stand_beside_their_names() {
+    let size = egui::vec2(800.0, 500.0);
+    let files = opened(&["pos_form_llh"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    view.position.relative = Relative::Typed;
+    settled(&ctx, &mut view, &all, true, size);
+    let last = settled(&ctx, &mut view, &all, true, size);
+    let mut found = Vec::new();
+    last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+    let at = |wanted: &str| {
+        let text = found.iter().find(|(text, _)| text == wanted);
+        text.unwrap_or_else(|| panic!("no {wanted}: {}", last.text))
+            .1
+    };
+    let names = ["Latitude (deg)", "Longitude (deg)", "Height, ellipsoid (m)"];
+    for (name, value) in names.iter().zip(&view.position.text) {
+        let (name, value) = (at(name), at(value));
+        let apart = name.center().y - value.center().y;
+        assert!(apart.abs() < 4.0, "{name} {value}");
+        assert!(value.left() > name.right() && value.right() <= size.x);
+    }
+}
+
+#[test]
 fn a_double_click_on_the_ground_plot_shows_all_points() {
-    // 235 points: the farthest one is past the 99.5 % of the distances.
+    // 235 points: the rank of 99.5 % is 234 of them (233.8 rounded up), so one point
+    // is past the edge of the plot.
     let files = opened(&["rtk_gps_kin", "rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
     let mut view = PlotsView::default();
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert!(last.text.contains("points outside"), "{}", last.text);
+    assert!(last.text.contains("1 point outside\n"), "{}", last.text);
     let mut found = Vec::new();
     last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
     let title = found.iter().find(|(text, _)| text.starts_with("Ground"));
@@ -868,12 +912,12 @@ fn a_double_click_on_the_ground_plot_shows_all_points() {
     frame(&ctx, &mut view, &all, true, SCREEN, events);
     assert!(view.all_points.is_some());
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert!(!last.text.contains("points outside"), "{}", last.text);
+    assert!(!last.text.contains("outside"), "{}", last.text);
     // Another origin starts near the points again.
     view.position.relative = Relative::FirstPoint;
     settled(&ctx, &mut view, &all, true, SCREEN);
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert!(last.text.contains("points outside"), "{}", last.text);
+    assert!(last.text.contains("outside"), "{}", last.text);
 }
 
 #[test]
