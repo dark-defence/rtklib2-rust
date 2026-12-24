@@ -9,6 +9,9 @@ mod options;
 mod rnx2rtkp;
 mod signals;
 mod str2str;
+#[cfg(test)]
+#[path = "../tests/shared/temp_dir.rs"]
+mod temp_dir;
 
 use std::io::Write;
 use std::process::ExitCode;

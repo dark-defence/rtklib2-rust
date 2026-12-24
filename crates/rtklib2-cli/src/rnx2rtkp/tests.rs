@@ -1,14 +1,11 @@
 //! Tests of the run itself: the stop, a writer that fails and signal handlers that
-//! cannot be set. Expected lines: `testdata/reference/spp_gps_0759.pos`, the file of
-//! the C program; the runs of the built program are in `tests/rnx2rtkp.rs`.
+//! cannot be set. Expected lines: `testdata/reference/spp_gps_0759.pos`, the file
+//! of the C program; the runs of the built program are in `tests/rnx2rtkp.rs`.
 
 use super::*;
 use std::path::PathBuf;
 
-#[path = "../../tests/shared/temp_dir.rs"]
-mod temp_dir;
-
-use temp_dir::TempDir;
+use crate::temp_dir::TempDir;
 
 /// The count of epochs after which the stop flag is set.
 const EPOCHS_BEFORE_STOP: usize = 5;
@@ -43,8 +40,8 @@ fn time_and_quality(line: &str) -> [&str; 3] {
     [words[0], words[1], words[5]]
 }
 
-/// A stop after some epochs writes the lines of those epochs, the first ones of the
-/// file of the whole run, and gives exit code 1.
+/// A stop after some epochs writes the lines of those epochs, the first ones of
+/// the file of the whole run, and gives exit code 1.
 #[test]
 fn a_stop_keeps_the_solved_epochs_and_ends_with_exit_code_one() {
     let folder = TempDir::new("stop");
@@ -117,7 +114,8 @@ fn a_full_standard_output_is_an_error() {
     );
 }
 
-/// The handlers are set before an output is made: when that fails, no file is made.
+/// The handlers are set before an output is made: when that fails, no file is
+/// made.
 #[test]
 fn signal_handlers_that_cannot_be_set_end_the_run_with_no_file() {
     let folder = TempDir::new("no-handler");
