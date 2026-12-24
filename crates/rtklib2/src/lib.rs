@@ -90,7 +90,8 @@
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
 //!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
-//! - Write the solution status file (`.stat`) of an RTK run ([`status::StatusWriter`]).
+//! - Write the solution status file (`.stat`) of an RTK or single point run
+//!   ([`status::StatusWriter`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],

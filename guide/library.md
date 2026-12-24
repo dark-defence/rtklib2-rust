@@ -108,10 +108,10 @@ then set `options.dynamics` to `false`.
 
 ## Solution status files
 
-`rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB for an RTK
-run: the states of the filter in each epoch, and with the level `Residual` one line for
-each satellite and frequency. Call it right after each `Ok` of `Rtk::solve`.
-In a run of `rtklib2::post::process`, call it in the observer with the engine of the step
+`rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB: the states of
+each epoch, and with the level `Residual` one line for each satellite and frequency. For an
+RTK run, call `write_rtk` right after each `Ok` of `Rtk::solve`. In a run of
+`rtklib2::post::process`, call it in the observer with the engine of the step
 (`PostStep::rtk`).
 
 ```rust,ignore
@@ -123,6 +123,18 @@ for (rover, base) in &pairs {
     }
 }
 writer.into_inner().flush()?;
+```
+
+For single point positioning, solve each epoch with `Spp::solve_with_satellites` and give
+both results to `write_single`. A single point run of `rtklib2::post::process` does not
+give the satellites, so it cannot write a status file.
+
+```rust,ignore
+for epoch in &epochs {
+    if let Ok((solution, satellites)) = spp.solve_with_satellites(epoch, &nav) {
+        writer.write_single(&solution, &satellites)?;
+    }
+}
 ```
 
 The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
@@ -473,10 +485,8 @@ below; the methods that give options list them.
   `unsupported` list them.
 
 The list does not name `out-outstat`, and no method takes it into options. A program that
-wants the status file of an RTK run reads the key with `get` and writes the file with
-`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)). A
-single point run has no status file: RTKLIB-EX writes one for it, this library cannot, and
-the lists do not name the key.
+wants a status file reads the key with `get` and writes the file with
+`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
 
 ## Choose weights and satellites
 
@@ -579,7 +589,8 @@ at 0 for them.
   delta of the header). A comparison of two `RinexObs` with `==` compares it too.
 - The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
   forward or backward, single point forward), and the new module `rtklib2::status` writes
-  the solution status file of an RTK run.
+  the solution status file of an RTK run or a single point run. The new method
+  `Spp::solve_with_satellites` gives the satellites of an epoch with its solution.
 
 ## Changes for code written against source before version 0.1.0
 
