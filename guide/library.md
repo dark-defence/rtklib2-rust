@@ -438,7 +438,8 @@ give options list them.
 - Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
   (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
   files (`file-dcbfile`).
-- `stats-errdoppler` other than 1, when a single point solution is made.
+- `stats-errdoppler` other than 1, when a single point solution is made; 0 or below in
+  each run.
 - For the single point solution: an ionosphere other than `brdc`, and the troposphere
   `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.

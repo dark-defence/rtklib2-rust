@@ -196,8 +196,14 @@ fn glonass_ambiguity(set: &OptionSet, run: Run) -> bool {
     run != Run::Single && asked && set.systems().contains(&System::Glonass)
 }
 
+/// A positive value other than 1 scales the weights of all range rates alike, which
+/// shows only in the deviations of a single point solution. With 0 or a negative value
+/// RTKLIB-EX gives all range rates one weight, whatever their wavelength, so the
+/// velocity that starts the filter of a relative run changes too.
 fn doppler_error(set: &OptionSet, run: Run) -> bool {
-    set.real("stats-errdoppler") != 1.0 && (run == Run::Single || set.on("out-outsingle"))
+    let error = set.real("stats-errdoppler");
+    let shown = error != 1.0 && (run == Run::Single || set.on("out-outsingle"));
+    error <= 0.0 || shown
 }
 
 /// One solution for a static run.

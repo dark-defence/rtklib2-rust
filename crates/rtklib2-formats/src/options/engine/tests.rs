@@ -156,6 +156,15 @@ fn values_that_depend_on_another_key_are_listed() {
     let listed = "out-solstatic";
     check(&[
         (&[doppler], ["", "stats-errdoppler", "", ""]),
+        // In runs of RTKLIB-EX on a relative run 0 and -1 changed the solution lines,
+        // 2 and 0.001 did not.
+        (&[("stats-errdoppler", "0")], ["stats-errdoppler"; 4]),
+        (&[("stats-errdoppler", "-1")], ["stats-errdoppler"; 4]),
+        (
+            &[("stats-errdoppler", "0.001")],
+            ["", "stats-errdoppler", "", ""],
+        ),
+        (&[("stats-errdoppler", "1")], ["", "", "", ""]),
         (&[doppler, ("out-outsingle", "on")], ["stats-errdoppler"; 4]),
         (
             &[doppler, single],
