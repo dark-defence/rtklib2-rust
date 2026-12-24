@@ -4,7 +4,6 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Rect, TextureId};
-use rtklib2_core::consts::RE_WGS84;
 
 use super::pictures::{Pictures, SourceState};
 use super::projection::{Camera, Projection};
@@ -21,9 +20,6 @@ const MOVING_PERIOD: Duration = Duration::from_millis(500);
 
 /// So long are pictures missing before the view says that it loads them.
 const LOADING_AFTER: Duration = Duration::from_secs(1);
-
-/// The width and height of the picture of a tile (pixels).
-const TILE_PIXELS: f64 = 256.0;
 
 /// The map that lies under the tracks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,11 +143,7 @@ pub(crate) fn picture_alpha(points: f64, limits: (f64, f64)) -> f32 {
 
 /// The points of the view that one pixel of a picture of level `level` takes.
 fn points_per_pixel(level: u8, camera: Camera, projection: &Projection) -> f64 {
-    // Pictures end near 85 degrees.
-    let lat = camera.lat.abs().min(85f64.to_radians());
-    let pixels = TILE_PIXELS * f64::from(1_u32 << level);
-    let pixel_m = std::f64::consts::TAU * RE_WGS84 * lat.cos() / pixels;
-    pixel_m / projection.metres_per_point()
+    tiles::pixel_metres(camera.lat) / f64::from(1_u32 << level) / projection.metres_per_point()
 }
 
 /// The tiles of a layer that have a picture: the tile, the tile whose picture it shows,
