@@ -651,8 +651,9 @@ at 0 for them.
   that does not parse gives `Error::Header`; the reader ignored these lines before.
 - The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
   forward, backward or combined, single point forward), and the new module
-  `rtklib2::status` writes the solution status file of an RTK run or a single point run. The new method
-  `Spp::solve_with_satellites` gives the satellites of an epoch with its solution.
+  `rtklib2::status` writes the solution status file of an RTK run or a single point run.
+  The new method `Spp::solve_with_satellites` gives the satellites of an epoch with its
+  solution.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes

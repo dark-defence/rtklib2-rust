@@ -406,10 +406,10 @@ Programs (8).
   It never takes another type, and it searches receiver antennas only. With no entry
   there is no correction, and the caller sees it.
 - Effect: With the IGS file `igs14.atx`, 1 of 382 names (`STXS900 NONE`) got the entry of
-  `STXS900A`, with offsets up to 4 mm off. With the NGS file `ngs_abs.pcv` the types
-  `LEIAT504`, `ASH700936E` and `NOV702` are affected: `LEIAT504` and `ASH700936E` names
-  get their own entry (offsets differ by up to 4 mm), and `NOV702 NONE`, which is not in
-  the file, gets no correction.
+  `STXS900A`, with offsets up to 4 mm off. With the NGS file `ngs_abs.pcv`, `LEIAT504` and
+  `ASH700936E` names get their own entry (offsets differ by up to 4 mm), `LEIAT504GG` and
+  `TPSG3_A1` without a radome get the entry with no radome (up to 4 mm), and `NOV702 NONE`,
+  which is not in the file, gets no correction.
 
 ### KD-AN2
 
