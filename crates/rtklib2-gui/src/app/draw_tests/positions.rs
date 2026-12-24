@@ -72,6 +72,19 @@ fn follow_goes_on_with_processed_and_waits_without_a_position() {
 }
 
 #[test]
+fn backspace_does_nothing_while_the_button_back_is_off() {
+    let mut app = map_from_far();
+    // The view is where Follow would go, so Follow makes no jump and there is no view to
+    // go back to.
+    let place = newest(&app, TrackOrigin::RAW);
+    app.map.camera = Some(crate::map::moves::focus(camera_of(&app), place));
+    press(&mut app, "Follow");
+    assert!(app.map.follows());
+    key(&mut app, egui::Key::Backspace, egui::Modifiers::NONE);
+    assert!(app.map.follows());
+}
+
+#[test]
 fn a_new_connection_keeps_the_follow_and_the_views_to_go_back_to() {
     let mut app = map_from_far();
     let start = camera_of(&app);
