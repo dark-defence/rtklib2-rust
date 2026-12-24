@@ -235,7 +235,7 @@ src/lambda.c	180	lambda	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/s
 src/lambda.c	214	lambda_reduction	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::decorrelation	crates/rtklib2-core/src/lambda/tests.rs::the_reduction_alone_agrees_with_the_upstream_test	known difference KD-LA1 (module documentation of rtklib2_core::lambda); no C check for: the error returns	yes
 src/lambda.c	247	lambda_search	RTK fix, ambiguity resolution	Done	crates/rtklib2-core/src/lambda.rs::integer_search	crates/rtklib2-core/src/lambda/tests.rs::the_search_alone_agrees_with_the_upstream_test	known difference KD-LA1 (module documentation of rtklib2_core::lambda); no C check for: the error returns, a number of candidates other than 2	yes
 src/options.c	206	chop	Option files	Partly	crates/rtklib2-formats/src/options/read.rs::cut_end		no test checks it against C: engine result	
-src/options.c	213	enum2str	Option files	Partly	crates/rtklib2-formats/src/options/write.rs::write		no test checks it against C: engine result	
+src/options.c	213	enum2str	Option files	Partly	crates/rtklib2-formats/src/options.rs::fmt		no test checks it against C: engine result	
 src/options.c	232	str2enum	Option files	Partly	crates/rtklib2-formats/src/options/value.rs::choice		no test checks it against C: engine result	
 src/options.c	264	searchopt	Option files	Partly	crates/rtklib2-formats/src/options/read.rs::apply		no test checks it against C: engine result	yes
 src/options.c	281	str2opt	Option files	Partly	crates/rtklib2-formats/src/options/value.rs::read_value		no test checks it against C: engine result	yes
@@ -244,7 +244,7 @@ src/options.c	318	opt2buf	Option files	Partly	crates/rtklib2-formats/src/options
 src/options.c	340	loadopts	Option files	Partly	crates/rtklib2-formats/src/options/read.rs::read_options		no test checks it against C: engine result	yes
 src/options.c	385	saveopts	Option files	Partly	crates/rtklib2-formats/src/options/write.rs::write		no test checks it against C: engine result; the caller opens the file	yes
 src/options.c	408	buff2sysopts	Option files	Partly	crates/rtklib2-formats/src/options/value.rs::normal_text		no test checks it against C: engine result; masks and satellite lists only; missing: conversion to and from the options of the engines	
-src/options.c	466	sysopts2buff	Option files	Partly	crates/rtklib2-formats/src/options/write.rs::write		no test checks it against C: engine result; masks and satellite lists only; missing: conversion to and from the options of the engines	
+src/options.c	466	sysopts2buff	Option files	Partly	crates/rtklib2-formats/src/options/value.rs::normal_text		no test checks it against C: engine result; masks and satellite lists only; missing: conversion to and from the options of the engines	
 src/options.c	519	resetsysopts	Option files	Partly	crates/rtklib2-formats/src/options.rs::default		no test checks it against C: engine result	yes
 src/options.c	551	getsysopts	Option files	Partly	crates/rtklib2-formats/src/options.rs::get		no test checks it against C: engine result; values by key only; missing: conversion to and from the options of the engines	yes
 src/options.c	568	setsysopts	Option files	Partly	crates/rtklib2-formats/src/options.rs::set		no test checks it against C: engine result; values by key only; missing: conversion to and from the options of the engines	yes
@@ -1444,12 +1444,12 @@ src/solution.c	1381	outnmea_gst	Solution output	New
 src/solution.c	1446	outnmea_gsa	Solution output	New				yes
 src/solution.c	1494	outnmea_gsv	Solution output	New				yes
 src/solution.c	1539	outprcopts	Solution output	New				yes
-src/solution.c	1633	outsolheads	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::legend_text	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file crates/rtklib2-formats/tests/pos_write_reference.rs::every_stored_file_is_written_again_with_the_same_bytes	missing: NMEA sentences, height above geoid, velocity columns, limit of deviation	yes
+src/solution.c	1633	outsolheads	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::legend_text	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file crates/rtklib2-formats/tests/pos_write_reference.rs::every_stored_file_is_written_again_with_the_same_bytes	missing: height above geoid, velocity columns	yes
 src/solution.c	1710	sol_std	Solution output	New				
 src/solution.c	1725	outsols	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::solution_text crates/rtklib2-formats/src/pos.rs::PosWriter	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file crates/rtklib2-formats/tests/pos_write_reference.rs::every_stored_file_is_written_again_with_the_same_bytes crates/rtklib2-formats/tests/rtk_reference.rs::pos_writer_writes_every_c_line_of_the_rtk_runs	missing: NMEA sentences, height above geoid, velocity columns, limit of deviation	yes
 src/solution.c	1783	outsolexs	Solution output	New				yes
 src/solution.c	1809	outprcopt	Solution output	New				yes
-src/solution.c	1826	outsolhead	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::PosWriter crates/rtklib2-formats/src/pos.rs::legend_text	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file crates/rtklib2-formats/tests/pos_write_reference.rs::every_stored_file_is_written_again_with_the_same_bytes	missing: NMEA sentences, height above geoid, velocity columns, limit of deviation	yes
+src/solution.c	1826	outsolhead	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::PosWriter crates/rtklib2-formats/src/pos.rs::legend_text	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file crates/rtklib2-formats/tests/pos_write_reference.rs::every_stored_file_is_written_again_with_the_same_bytes	missing: height above geoid, velocity columns	yes
 src/solution.c	1845	outsol	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::PosWriter	crates/rtklib2-formats/tests/pos_write_reference.rs::every_stored_file_is_written_again_with_the_same_bytes	missing: NMEA sentences, height above geoid, velocity columns, limit of deviation	yes
 src/solution.c	1866	outsolex	Solution output	New				yes
 src/stream.c	283	readseribuff	Streams, NTRIP, downloads	Out			platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly	

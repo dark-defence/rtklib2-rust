@@ -89,7 +89,9 @@ pub struct PosOptions {
     pub separator: String,
     /// The base station (ECEF, m; options `-r` and `-l` of `rnx2rtkp`): the header line
     /// `ref pos` and the origin of [`PosForm::Baseline`]. The line is written when a
-    /// base is set, also without a header. Its height is above the ellipsoid.
+    /// base is set, also without a header. RTKLIB writes it for DGPS, kinematic, static
+    /// and fixed runs only, so leave `base` empty for a single point or PPP file. Its
+    /// height is above the ellipsoid.
     pub base: Option<EcefPosition>,
     /// Lines after the input files, each written after `% ` (option `out-outopt`: the
     /// lines that RTKLIB writes there; this writer takes them as given).

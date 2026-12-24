@@ -11027,6 +11027,9 @@ This script makes the 13 files pos_write_*.conf:
   8410d46c05ad41490e69b4ebd6d5a95cd0eb6aed7a72a9acc61f96a5c76cf24d   1968 pos_write_vel_llh.conf
   ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168   1968 pos_write_vel_xyz.conf
 
+Tests: crates/rtklib2-formats/tests/pos_write_reference.rs (the writer; without moving,
+vel_xyz and vel_llh) and crates/rtklib2-formats/tests/pos_read_reference.rs (the reader).
+
 
 45. Runs of rnx2rtkp with a stable covariance update
 

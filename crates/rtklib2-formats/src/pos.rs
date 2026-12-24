@@ -132,9 +132,9 @@
 //! - The week rollover (see below) at the largest `i32` week (known difference K12)
 //!   prints the week as a number one above it; C overflows a 32-bit integer there, which
 //!   is undefined.
-//! - The date and time text of the lines `obs start` and `obs end`: where C prints
-//!   second `60.0`, the writer prints second `00.0` of the next minute. Known
-//!   difference KD-TX1 of [`Time::to_calendar_for_text`].
+//! - The date and time text of the lines `obs start` and `obs end` and of the solution
+//!   lines in the date and time form: where C prints second `60`, the writer prints second
+//!   `00` of the next minute. Known difference KD-TX1 of [`Time::to_calendar_for_text`].
 //! - Known difference KD-PS1: the time of week of the lines `obs start` and `obs end`
 //!   never prints as `604800.0`. A time of week that would print so prints as `0.0` of
 //!   the next week, the rule of the solution lines (here with 1 decimal). C prints
@@ -463,13 +463,16 @@ impl<W: Write> PosWriter<W> {
 
     /// Writes one solution line.
     ///
-    /// The time is written as [`PosOptions`] says. In the week form a time of week that
-    /// is half a print step or less before the week end goes to the next week, with time
-    /// of week 0 (known difference KD-PS13). The position is
-    /// [`ecef_to_geodetic`](rtklib2_core::coord::ecef_to_geodetic), the six standard
-    /// deviations are [`Solution::enu_deviations`] in the order `sdn`, `sde`, `sdu`,
-    /// `sdne`, `sdeu`, `sdun`. A missing age or ratio is printed as 0 (the value of a
-    /// single point solution).
+    /// The time and the position are written as [`PosOptions`] says. In the week form a
+    /// time of week that is half a print step or less before the week end goes to the next
+    /// week, with time of week 0 (known difference KD-PS13).
+    ///
+    /// Latitude and longitude come from
+    /// [`ecef_to_geodetic`](rtklib2_core::coord::ecef_to_geodetic), with the deviations of
+    /// [`Solution::enu_deviations`] in the order `sdn`, `sde`, `sdu`, `sdne`, `sdeu`,
+    /// `sdun`. XYZ has the deviations x, y, z, xy, yz, zx. A baseline has east, north, up,
+    /// east-north, north-up, up-east, in the local frame of the base station. A missing age
+    /// or ratio is printed as 0 (the value of a single point solution).
     ///
     /// # Errors
     ///

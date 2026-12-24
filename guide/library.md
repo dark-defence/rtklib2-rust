@@ -286,6 +286,8 @@ stays, and the next epoch starts from no position. A stopped session stays stopp
 `rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
 all 128 keys under their RTKLIB names, also the keys that this library does not use. The
 set does not go into the engines by itself: read the values that you need with `get`.
+A value keeps the unit of the file: `pos1-elmask` is in degrees, while `elevation_mask`
+of the engine options is in radians.
 
 ```rust
 use rtklib2::options::read_options_file;
@@ -394,6 +396,8 @@ at 0 for them.
   after a pseudorange gives 40.96 m. The column holds real deviations in files that
   RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
 - The new module `rtklib2::options` reads and writes option files of RTKLIB.
+- `PosWriter::with_options` writes the further forms of a solution file from
+  `PosOptions`. `PosWriter::new` writes the same text as before.
 
 ## Changes for code written against source before version 0.1.0
 
