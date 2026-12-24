@@ -350,3 +350,61 @@ impl OptionSet {
             .collect()
     }
 }
+
+/// Levels of a signal strength mask: one for each 10 degrees of elevation.
+const MASK_LEVELS: usize = 9;
+
+/// The keys of the mask levels, by frequency index.
+const MASK_KEYS: [&str; 4] = [
+    "pos1-snrmask_L1",
+    "pos1-snrmask_L2",
+    "pos1-snrmask_L5",
+    "pos1-snrmask_L6",
+];
+
+impl OptionSet {
+    fn snr_mask(&self) -> SnrMask {
+        let mut levels = [[0.0; MASK_LEVELS]; MASK_KEYS.len()];
+        for (row, key) in levels.iter_mut().zip(MASK_KEYS) {
+            // The set holds a mask as nine finite numbers with commas.
+            for (level, field) in row.iter_mut().zip(self.text(key).split(',')) {
+                *level = field.parse().unwrap_or_default();
+            }
+        }
+        SnrMask::try_new(levels).unwrap_or_default()
+    }
+
+    /// The excluded and the included satellites of `pos1-exclsats`.
+    fn satellite_lists(&self) -> (Vec<Satellite>, Vec<Satellite>) {
+        let (mut excluded, mut included) = (Vec::new(), Vec::new());
+        for word in self.text("pos1-exclsats").split_whitespace() {
+            let (list, id) = match word.strip_prefix('+') {
+                Some(id) => (&mut included, id),
+                None => (&mut excluded, word),
+            };
+            list.extend(id.parse::<Satellite>().ok());
+        }
+        (excluded, included)
+    }
+
+    /// Options of the single point solution, and the values that it cannot do.
+    ///
+    /// The values are read as if `pos1-posmode` were `single`; that key is not looked
+    /// at. An angle of the file is in degrees, the options hold radians. A key in the
+    /// list leaves its field, if it has one, at the default of the engine.
+    pub fn spp_options(&self) -> (SppOptions, Vec<UnsupportedOption>) {
+        let mut options = SppOptions::default();
+        options.elevation_mask = self.real("pos1-elmask").to_radians();
+        options.systems = self.systems();
+        options.raim = self.on("pos1-posopt5");
+        options.phase_error = self.real("stats-errphase");
+        options.phase_error_elevation = self.real("stats-errphaseel");
+        options.error_ratio = self.real("stats-eratio1");
+        options.snr_max = self.real("stats-snrmax");
+        options.snr_error = self.real("stats-errsnr");
+        options.receiver_error = self.real("stats-errrcv");
+        options.snr_mask = self.on("pos1-snrmask_r").then(|| self.snr_mask());
+        (options.excluded_satellites, options.included_satellites) = self.satellite_lists();
+        (options, self.listed(Run::Single, false))
+    }
+}
