@@ -70,6 +70,7 @@ a whole is an error.
 | `-f freq` | Frequencies of the relative modes: 1 L1, 2 L1+L2, 3 L1+L2+L5, 4 with L6 [2] |
 | `-v thres` | Threshold of the integer ambiguity check, 0 off [3.0] |
 | `-b` | Backward run |
+| `-c` | Combined run: forward and backward, one result |
 | `-i` | Instantaneous integer ambiguity search |
 | `-h` | Fix and hold integer ambiguity search [on] |
 | `-bl len std` | Baseline length and its deviation (m) |
@@ -108,6 +109,10 @@ Values that this version cannot do are listed as `option not supported: key=valu
 the run ends before any data is read. The list is in the
 [library guide](library.md#option-values-that-are-not-supported).
 
+`pos1-soltype` takes `forward`, `backward`, `combined` and `combined-nophasereset`. With
+`combined-nophasereset` the filter of the forward pass goes on in the backward pass; no
+command line option gives it.
+
 ## Antennas
 
 An option file can name the antennas: `ant1-anttype` and `ant2-anttype`, a name or `*`
@@ -141,7 +146,8 @@ All messages go to standard error. At the end of a run one line says
 
 `SIGINT` (Ctrl-C) and `SIGTERM` stop a run once its inputs are read: the solutions of the
 epochs before the stop are written, the last line is `stopped: <n> of <m> epochs` and the
-exit code is 1. Before the inputs are read, the signal ends the program and nothing is
+exit code is 1. A combined run that is stopped has no solution line, only the header; it
+solves each epoch twice, so `<m>` is twice the count of rover epochs. Before the inputs are read, the signal ends the program and nothing is
 written.
 
 ## Examples
@@ -157,7 +163,6 @@ rtklib2 rnx2rtkp -p 3 -i -a -l 35.13 139.62 75.8 -o out.pos rover.obs base.obs n
 This version refuses, each with a message:
 
 - the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
-- combined runs (`-c`);
 - a solution status file (`-y`, `out-outstat`), which the library can write;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not

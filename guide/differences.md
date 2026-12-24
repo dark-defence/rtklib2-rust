@@ -2690,8 +2690,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: The program sets no signal handler. A signal ends it at once, and its file can
   end inside a line.
 - rtklib2 does: After the inputs are read, `SIGINT` and `SIGTERM` stop the run cleanly:
-  the solutions of the epochs before the stop are written and the exit code is 1.
-  `SIGHUP` keeps its action.
+  the solutions of the epochs before the stop are written and the exit code is 1. A
+  combined run that is stopped has no solution line, and its count of epochs is twice that
+  of the rover, one for each pass. `SIGHUP` keeps its action.
 - Effect: A stopped run leaves whole lines. Read from the C source.
 
 ### KD-RX7

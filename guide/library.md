@@ -561,7 +561,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - A key with no field that decides what an engine can do is set to what the engine
   does: for example `pos1-soltype` `forward` and empty antenna types (a file cannot hold
   phase centers; the antenna deltas are written). Change
-  `pos1-soltype` with `set` for a backward run.
+  `pos1-soltype` with `set` for a backward or combined run.
 - `set_spp_options` sets `pos1-posmode` to `single`.
 - The way back keeps what the engines do, not each detail of the values; the
   documentation of `OptionSet::set_rtk_options` names the limits.
@@ -573,9 +573,9 @@ below; the methods that give options list them.
 
 - `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
   also `single`).
-- `pos1-soltype`: the combined solutions. An option file cannot ask for them; set
-  `PostOptions::direction` for a combined run. `rtk_options` also lists `backward`,
-  because the engine alone runs forward; `post_options` runs backward.
+- `pos1-soltype`, for `rtk_options` only: `backward`, `combined` and
+  `combined-nophasereset`, because the engine alone runs forward. `post_options` takes each
+  of them.
 - `out-solstatic` `single` in a static run.
 - Antenna types (`ant1-anttype`, `ant2-anttype`) for `rtk_options` and `post_options`: a
   type needs an antenna file. `rtk_options_with_antennas` takes it; the antenna deltas and
