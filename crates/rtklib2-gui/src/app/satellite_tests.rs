@@ -17,7 +17,6 @@ use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 
 use super::draw_tests::collect_text;
-use super::draw_tests::names::open_places;
 use super::*;
 use crate::live_spp::RecordsCopy;
 use crate::live_spp::tests::{pvt, update};
@@ -223,6 +222,8 @@ struct Mark {
     filled: bool,
     /// 0 for a circle.
     corners: usize,
+    /// A corner stands straight above the middle.
+    upright: bool,
     grey: bool,
 }
 
@@ -250,6 +251,7 @@ fn marks(app: &App, shapes: &[Shape]) -> Vec<Mark> {
     flat(shapes, &mut all);
     let mut found = Vec::new();
     for shape in all {
+        let mut upright = false;
         let (at, corners, fill, stroke, width) = match shape {
             Shape::Circle(c) if c.radius == 5.0 => {
                 (c.center, 0, c.fill, c.stroke.color, c.stroke.width)
@@ -259,6 +261,8 @@ fn marks(app: &App, shapes: &[Shape]) -> Vec<Mark> {
                     continue;
                 };
                 let at = middle(&p.points);
+                let above = |q: &Pos2| (q.x - at.x).abs() < 0.1 && q.y < at.y;
+                upright = p.points.iter().any(above);
                 (at, p.points.len(), p.fill, stroke, p.stroke.width)
             }
             _ => continue,
@@ -280,14 +284,16 @@ fn marks(app: &App, shapes: &[Shape]) -> Vec<Mark> {
             at,
             filled,
             corners,
+            upright,
             grey: system.is_none(),
         });
     }
     found
 }
 
-/// The signal lines: the start, the end, the width and whether it is dashed.
-fn lines(shapes: &[Shape]) -> Vec<(Pos2, Pos2, f32, bool)> {
+/// The signal lines in the order of the drawing: the start, the end, the width, whether
+/// it is dashed and the colour.
+fn lines(shapes: &[Shape]) -> Vec<(Pos2, Pos2, f32, bool, Color32)> {
     let mut found = Vec::new();
     for shape in shapes {
         let Shape::Vec(inner) = shape else {
@@ -297,14 +303,17 @@ fn lines(shapes: &[Shape]) -> Vec<(Pos2, Pos2, f32, bool)> {
             match line {
                 Shape::Path(p) if !p.closed && WIDTHS.contains(&p.stroke.width) => {
                     let (first, last) = (p.points[0], p.points[p.points.len() - 1]);
-                    found.push((first, last, p.stroke.width, false));
+                    let egui::epaint::ColorMode::Solid(colour) = p.stroke.color else {
+                        continue;
+                    };
+                    found.push((first, last, p.stroke.width, false, colour));
                 }
                 Shape::Vec(dashes) => {
-                    let ends: Vec<(Pos2, Pos2, f32)> = dashes
+                    let ends: Vec<(Pos2, Pos2, f32, Color32)> = dashes
                         .iter()
                         .filter_map(|dash| match dash {
                             Shape::LineSegment { points, stroke } => {
-                                Some((points[0], points[1], stroke.width))
+                                Some((points[0], points[1], stroke.width, stroke.color))
                             }
                             _ => None,
                         })
@@ -312,7 +321,7 @@ fn lines(shapes: &[Shape]) -> Vec<(Pos2, Pos2, f32, bool)> {
                     if let (Some(first), Some(last)) = (ends.first(), ends.last())
                         && WIDTHS.contains(&first.2)
                     {
-                        found.push((first.0, last.1, first.2, true));
+                        found.push((first.0, last.1, first.2, true, first.3));
                     }
                 }
                 _ => {}
@@ -380,6 +389,11 @@ fn w1_the_button_shows_each_satellite_at_its_stored_place() {
             _ => 4,
         };
         assert_eq!(mark.corners, corners, "w1 {key:?}");
+        // The diamond of GLONASS stands on a corner, the square of BeiDou on a side.
+        if corners == 4 {
+            let diamond = system == System::Glonass;
+            assert_eq!(mark.upright, diamond, "w1 {key:?}");
+        }
     }
     let shapes_of = |system| marks.iter().filter(|m| m.system == system).count();
     let counts = [
@@ -399,6 +413,32 @@ fn w1_the_button_shows_each_satellite_at_its_stored_place() {
     assert!(text.contains("20 of 33"), "w1 row {text}");
     assert!(text.contains(" km at the Earth"), "w1 scale {text}");
     assert!(app.satellites.lines && text.contains("signal lines"), "w1");
+    // The used ones are the first 20 by name: all of BeiDou (12) and Galileo (4) and 4
+    // of the 8 of GPS; none of QZSS (3) and GLONASS (6).
+    let key = [
+        ("GPS", "4 of 8"),
+        ("GLONASS", "0 of 6"),
+        ("Galileo", "4 of 4"),
+        ("BeiDou", "12 of 12"),
+        ("QZSS", "0 of 3"),
+    ];
+    let shapes = drawn(&mut app, TALL);
+    let all = texts(&shapes);
+    let mut above = 0.0;
+    for (system, count) in key {
+        let found = all.iter().find(|(t, r)| t == system && r.right() < 300.0);
+        let (_, row) = found.unwrap_or_else(|| panic!("w1 key {system}"));
+        assert!(row.top() > above, "w1 order {system}");
+        above = row.top();
+        let beside = all
+            .iter()
+            .find(|(t, r)| t == count && (r.center().y - row.center().y).abs() < 4.0);
+        assert!(beside.is_some(), "w1 key {system} {count}");
+    }
+    let systems = "systems: [(Some(Gps), 4, 8), (Some(Glonass), 0, 6), \
+                   (Some(Galileo), 4, 4), (Some(BeiDou), 12, 12), (Some(Qzss), 0, 3)]";
+    let counts = format!("{:?}", app.satellites.counts);
+    assert!(counts.contains(systems), "w1 {counts}");
 }
 
 #[test]
@@ -429,11 +469,29 @@ fn w2_a_signal_line_goes_to_each_satellite() {
     let of_width = WIDTHS.map(|w| found.iter().filter(|l| l.2 == w).count());
     let expected = WIDTHS.map(|w| (0..33).filter(|&place| WIDTHS[step(place)] == w).count());
     assert_eq!(of_width, expected, "w2 widths");
+    assert!(found.is_sorted_by(|a, b| a.2 <= b.2), "w2 weak first");
+    assert_opacities(&found, ink_of(&app), "w2");
     // The box of the lines: off, no line; the marks stay.
     press(&mut app, WIDE, "signal lines");
     let shapes = drawn(&mut app, WIDE);
     assert_eq!(lines(&shapes).len(), 0, "w2 off");
     assert_eq!(marks(&app, &shapes).len(), 33, "w2 marks stay");
+}
+
+/// The opacities of the signal lines from the weakest to the strongest.
+const OPACITIES: [f32; 4] = [0.27, 0.40, 0.54, 0.70];
+
+fn ink_of(app: &App) -> Color32 {
+    app.ctx.global_style().visuals.text_color()
+}
+
+/// Each line has `colour` at the opacity of its width.
+fn assert_opacities(lines: &[(Pos2, Pos2, f32, bool, Color32)], colour: Color32, id: &str) {
+    for line in lines {
+        let step = WIDTHS.iter().position(|&w| w == line.2).expect("a width");
+        let expected = colour.gamma_multiply(OPACITIES[step]);
+        assert_eq!(line.4, expected, "{id} opacity of width {}", line.2);
+    }
 }
 
 /// The camera over `lat`, `lon` (deg) whose eye is `eye_m` from the middle of the Earth
@@ -488,13 +546,15 @@ fn w3_the_earth_hides_the_satellites_behind_it() {
     assert!(text.contains("4 behind the Earth"), "w3 {text}");
 }
 
+const FARTHER: &str = "Satellites are farther than the eye. Zoom out to see them.";
+
 #[test]
 fn w4_the_whole_earth_says_that_satellites_are_farther() {
     for size in [WIDE, LOW] {
         let mut app = bench(true);
         press(&mut app, size, "Whole Earth");
         let shapes = drawn(&mut app, size);
-        assert!(words(&shapes).contains(orbits::FARTHER_TEXT), "w4 {size:?}");
+        assert!(words(&shapes).contains(FARTHER), "w4 {size:?}");
         assert!(marks(&app, &shapes).is_empty(), "w4 {size:?}");
         let text = words(&shapes);
         for part in ["used in position", "satellites seen", "at the Earth"] {
@@ -671,6 +731,9 @@ fn w10_after_a_loss_of_data_the_satellites_are_grey_and_stand_still() {
         let marks = marks(&app, &shapes);
         assert_eq!(marks.len(), 33, "w10 {age_ms}");
         assert!(marks.iter().all(|m| m.grey), "w10 grey {age_ms}");
+        let grey = lines(&shapes);
+        assert_eq!(grey.len(), 33, "w10 lines {age_ms}");
+        assert_opacities(&grey, STALE_COLOR, "w10");
         let text = all_words(&mut app);
         assert!(!text.contains("without orbit data"), "w10 {age_ms}");
         found.push(marks);
@@ -859,6 +922,43 @@ fn fills(shapes: &[Shape]) -> Vec<Color32> {
     fills.collect()
 }
 
+/// The widths and colours of the lines of the frame.
+fn strokes(shapes: &[Shape]) -> Vec<(f32, Color32)> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let strokes = all.into_iter().filter_map(|shape| match shape {
+        Shape::Path(p) => match p.stroke.color {
+            egui::epaint::ColorMode::Solid(colour) => Some((p.stroke.width, colour)),
+            egui::epaint::ColorMode::UV(_) => None,
+        },
+        Shape::LineSegment { stroke, .. } => Some((stroke.width, stroke.color)),
+        _ => None,
+    });
+    strokes.collect()
+}
+
+/// Opens a made-up solution file of two points, 5 degrees apart, for each name, so that
+/// its track has a line on a view of the whole Earth.
+fn open_lines(app: &mut App, places: &[(&str, f64, f64)]) {
+    let folder = std::env::temp_dir().join(format!("rtklib2-lines-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let paths = places.iter().map(|&(name, lat, lon)| {
+        let path = folder.join(name);
+        let to = lat + 5.0;
+        let text = format!(
+            "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n\
+             2026/01/01 12:00:00.000 {lat:.9} {lon:.9} 10.0000 5 8\n\
+             2026/01/01 12:00:01.000 {to:.9} {lon:.9} 10.0000 5 8\n"
+        );
+        std::fs::write(&path, text).expect("write the file");
+        path
+    });
+    app.open(paths.collect());
+    app.view = View::Map;
+    crate::open::tests::settle(&mut app.files, &app.ctx);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
 /// The window of [`HIGH`] after **Go to receiver** and **Whole Earth**.
 fn high_and_whole(app: &mut App) -> Vec<Shape> {
     press(app, HIGH, "Go to receiver");
@@ -876,7 +976,7 @@ fn w16_a_high_window_says_that_the_satellites_are_beside_the_view() {
     assert!(marks(&app, &shapes).is_empty(), "w16 marks");
     let text = words(&shapes);
     for part in [
-        orbits::OUTSIDE_TEXT,
+        "Satellites are outside the view. Zoom out to see them.",
         "used in position",
         "33 satellites seen, 20 used",
     ] {
@@ -931,11 +1031,13 @@ fn w18_without_a_drawn_layer_the_map_is_as_before() {
         app.view = View::Map;
         app.ground.base = Base::World;
         app.satellites.shown = layer;
-        open_places(&mut app, "satellites", &places);
+        open_lines(&mut app, &places);
         press(&mut app, HIGH, "Whole Earth");
         let shapes = drawn(&mut app, HIGH);
         assert!(!city_names(&app, &shapes).is_empty(), "w18 cities");
-        shown.push((words(&shapes), fills(&shapes)));
+        let drawn = strokes(&shapes);
+        assert!(drawn.iter().any(|&(width, _)| width == 1.5), "w18 lines");
+        shown.push((words(&shapes), fills(&shapes), drawn));
     }
     assert_eq!(shown[0], shown[1], "w18 no receiver");
     // A receiver with the box off: the same as above, but its own row.
