@@ -552,7 +552,7 @@ fn the_arguments_are_sorted_by_the_kind_of_each_file() {
     let [rover, base, navigation] = GPS.map(str::to_string);
     let arguments = [navigation.clone(), rover.clone(), base.clone()];
     let sorted = PostFiles::from_arguments(&arguments).expect("inputs");
-    assert_eq!(sorted.rover, [rover.clone()]);
+    assert_eq!(sorted.rover, std::slice::from_ref(&rover));
     assert_eq!(sorted.base, [base]);
     assert_eq!(sorted.navigation, [navigation]);
     let third = PostFiles::from_arguments(&[rover.clone(), rover.clone(), rover.clone()]);

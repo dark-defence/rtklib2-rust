@@ -18,8 +18,8 @@
 //! [`clock`] has the clock of the streams: the time in UTC with an offset, and a
 //! tick in milliseconds.
 //!
-//! [`post_files`] runs a post-processing run over files: from the names of RINEX files to a
-//! `.pos` file and a status file.
+//! [`post_files`] runs a post-processing run over files: from the names of RINEX files
+//! to a `.pos` file and a status file.
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of
