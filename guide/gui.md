@@ -299,18 +299,11 @@ when the pointer leaves, also when you change the tab.
 ## Layers
 
 The left panel lists the two positions of each receiver under it, in the block
-**Receivers**, and the open files under **Layers**. A file row has a box that shows or
-hides the file on the map and in the view **Plots**, its mark and colour, the kinds of its
-solutions and a menu to change its look, to move it, to go to its track or to remove it. A
-double click on the row goes to its track. A solution file is added with the first mark
-and colour that no other row has, and after six rows grey.
-
-A KML file has a box for the whole file and a menu to go to it, to move it or to remove it.
-Below stand rows with a box each: one for each folder, or for places, routes and areas when
-the file has one group, and one for each track. A row starts off when the file hides it.
-A double click on a row goes to its shapes while they are shown. A file shows at most 30
-rows of folders and 20 rows of tracks; one more row stands for the rest, with one box. The
-shapes have the colours of the file, and the colour of the program where it names none.
+**Receivers**, and the open files under **Layers**. The row of a solution file has a box
+that shows or hides the file on the map and in the view **Plots**, its mark and colour,
+the kinds of its solutions and a menu to change its look, to move it, to go to its track
+or to remove it. A double click on the row goes to its track. A solution file is added
+with the first mark and colour that no other row has, and after six rows grey.
 
 - **Raw** is the position that the receiver reports (it needs both NAV-PVT and
   NAV-HPPOSLLH). These are not the raw measurements.
@@ -377,6 +370,13 @@ receivers together keep at most 4,000,000 points: with more than four tracks eac
 an equal part, for example 250,000 with 16 tracks. When a track comes, the others lose
 their oldest points at once, also those of a receiver that is not connected any more.
 
+A KML file has a box for the whole file and a menu to go to it, to move it or to remove it.
+Below stand rows with a box each: one for each folder, or for places, routes and areas when
+the file has one group, and one for each track. A row starts off when the file hides it.
+A double click on a row goes to its shapes while they are shown. A file shows at most 30
+rows of folders and 20 rows of tracks; one more row stands for the rest, with one box. The
+shapes have the colours of the file, and the colour of the program where it names none.
+
 ## Views
 
 The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
@@ -401,7 +401,7 @@ the whole Earth to a width of half a metre.
 | --- | --- | --- |
 | **Go to receiver** | F | shows the newest position of the selected receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
-| **Show all** | A | shows all tracks, also those of files |
+| **Show all** | A | shows all tracks and all files |
 | **Satellites** | | shows the Earth and all satellites of the receiver |
 | **Whole Earth** | | zooms out until the whole globe is visible |
 | **Back** | Backspace | returns to the view before a jump, up to 10 jumps back |
@@ -448,16 +448,16 @@ place, as it does for the built-in map below a width of about 100 km. The scale 
 true in the middle of the view.
 
 Each receiver and each file is a thing on the map with a name: the name of the receiver,
-or of the file. The newest position of a receiver carries the name, and its state in words
-when it is not **live**: **Receiver 1, no fix**. When the newest points of **Raw** and
-**Processed** are far apart on the screen, each has its own name, **Receiver 1, raw** and
-**Receiver 1, processed**. From far, where the tracks of a thing are too small to see, a
-ring with the name stands at its place. Things that are near each other share one ring,
-which lists up to four names, or three and **+ n more** for the rest. The selected
-receiver comes first. Names do not cover each other, the scale bar or the line of the
-sources. A name that has no room beside its point moves up or down, with a thin line to
-the point. When there is no room at all, the name is left out; the left panel still lists
-it.
+or of the file; a KML file of one place differs, see below. The newest position of a
+receiver carries the name, and its state in words when it is not **live**: **Receiver 1,
+no fix**. When the newest points of **Raw** and **Processed** are far apart on the screen,
+each has its own name, **Receiver 1, raw** and **Receiver 1, processed**. From far, where
+the tracks of a thing are too small to see, a ring with the name stands at its place.
+Things that are near each other share one ring, which lists up to four names, or three and
+**+ n more** for the rest. The selected receiver comes first. Names do not cover each
+other, the scale bar or the line of the sources. A name that has no room beside its point
+moves up or down, with a thin line to the point. When there is no room at all, the name is
+left out; the left panel still lists it.
 
 A KML file lies under the tracks: areas, then lines, then places. The first file of the
 list lies on top, and of places on one spot the upper one is shown. The name of a place
@@ -469,14 +469,14 @@ When a view holds more than the program draws, a line at the top says **Zoom in 
 all lines and areas.**
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
-track or a KML file, it goes there. **Show all** goes there again. Points that fall together on the
-screen share one mark, and a single far point always keeps its own. A line joins the points
-of a way. A track that stays in one place, or has very many points in view, gets no line.
-Very many marks are drawn as small squares. On a track of the receiver the newest point is
-larger. It keeps its colour while the position is **live** or a **base point**, and it is
-grey in every other state. All points are drawn on the ellipsoid, without their height.
-Distances in the left panel use the full position. Move the pointer over the globe to read
-its latitude and longitude.
+track or a KML file, it goes there. **Show all** goes there again. Points that fall
+together on the screen share one mark, and a single far point always keeps its own. A line
+joins the points of a way. A track that stays in one place, or has very many points in
+view, gets no line. Very many marks are drawn as small squares. On a track of the receiver
+the newest point is larger. It keeps its colour while the position is **live** or a **base
+point**, and it is grey in every other state. All points are drawn on the ellipsoid,
+without their height. Distances in the left panel use the full position. Move the pointer
+over the globe to read its latitude and longitude.
 
 ## Satellites
 
