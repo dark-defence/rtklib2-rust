@@ -631,3 +631,22 @@ fn what_the_switch_set_is_not_taken_back_after_a_write() {
         ]
     );
 }
+
+#[test]
+fn a_point_that_an_unticked_memory_holds_is_not_said_to_be_deleted() {
+    let receiver = ram(2, 2, true);
+    let (mut model, _) = loaded_with(|_| receiver.iter().map(|(id, raw)| (*id, *raw)).collect());
+    model.ask_defaults();
+    model.set_factory_point(true);
+    let last = |model: &ConfigModel| model.dialog().unwrap().rows.pop().unwrap();
+    assert_eq!(last(&model), ["Stored base point", "deleted", ""]);
+    model.set_defaults_layers(false, true);
+    assert_eq!(
+        last(&model),
+        [
+            "Stored base point",
+            "stays: the backup battery holds it",
+            ""
+        ]
+    );
+}
