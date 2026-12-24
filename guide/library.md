@@ -407,7 +407,10 @@ at 0 for them.
 - The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
   module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS).
 - `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
-  delta of the header). A comparison of two `RinexObs` with `==` compares it too.
+  delta of the header, marker name and approximate position) and the new field `marks`
+  (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.
+- `read_obs_with` reads an observation file with a time span, a step or only the signals
+  of the engines, and `join_obs` joins the files of one receiver.
 
 ## Changes for code written against source before version 0.1.0
 

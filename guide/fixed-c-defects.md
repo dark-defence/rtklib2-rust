@@ -31,7 +31,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
-Solution and text formats (14); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
+Solution and text formats (14); Option files (6); RINEX (11); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -741,7 +741,8 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   LLI bits writes 0.0 over the first value (lines 834, 914, 916).
 - rtklib2 does: Follows the RINEX 2.11 and 3.04 documents. An unknown type gives no data
   and counts in `RinexObs::unread_values`. Special records are read as header lines or
-  skipped. An epoch has no satellite limit. Doppler and signal strength are `f64`. Of
+  skipped; the time of an epoch line with flag 5 is a time mark in `RinexObs::marks`.
+  An epoch has no satellite limit. Doppler and signal strength are `f64`. Of
   two types of one code it keeps the first value, also outside the slots 0 to 2 and
   when the second has a blank value with LLI bits. A type list label of the other main
   version is ignored, and a blank type name does not end the list.
@@ -802,7 +803,8 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   2 type count of 0 or below, and a type count so large that the file ends in the
   header. The antenna delta of an observation header is the exception: a number that is
   blank or does not parse reads as 0. C reads the start of such a text as far as it is a
-  number.
+  number. An `APPROX POSITION XYZ` line with such a coordinate gives no position, where C
+  reads 0 for it; no file with such a line was seen in real data.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.
@@ -870,6 +872,44 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - Effect: Only values of 1e9 or more in size change. A reader resets the ambiguity of a
   phase in each marked epoch. Not measured on real data: no stored file of the tests
   holds such a value.
+
+### KD-PP5
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rinex::read_obs_with` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `saveslips`, lines 935-940; function `restslips`,
+  lines 943-950.
+- C does: A step or a time span leaves epochs out. C gives the slip flag of a left out
+  epoch to the first kept record of the satellite, also when that record has no phase,
+  and then forgets it.
+- rtklib2 does: Keeps the flag until the satellite has a phase of that code again.
+- Effect: A cycle slip in a left out epoch is not lost. Station files of real receivers
+  hold records with no phase, so a step can meet the case.
+
+### KD-PP6
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1149-1176.
+- C does: A time mark (epoch flag 5) is lost when the epoch after it is left out by the
+  step or the span, when a second mark follows it, and when no epoch follows it.
+- rtklib2 does: Keeps each mark inside the span, also one behind the last epoch.
+- Effect: No mark is lost. The stored observation file of the tests with marks has one
+  mark behind its last epoch. Its marks are made up, not from a receiver.
+
+### KD-PP7
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1150, 1167-1170.
+- C does: In a file with GLONASS time C converts the epoch times to GPS time, but not the
+  time of a mark.
+- rtklib2 does: Converts both.
+- Effect: A mark has the time system of the epochs. Read from the C source; no real file
+  with such a mark was seen.
 
 ## RTCM 3
 
