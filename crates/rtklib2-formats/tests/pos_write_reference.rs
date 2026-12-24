@@ -37,10 +37,10 @@ const EXCLUDED: [(&str, &str); 4] = [
     ("pos_write_long_sep.pos", "the separator is cut: own test"),
 ];
 
-/// A file of the unchanged program, named from the reference folder (the file of the same name
-/// in `stable` is compared). Its filter lost the digits of the covariance (known difference
-/// KD-RK18 of `rtklib2_core::rtk`): it prints variances of 0 beside covariances that are not 0,
-/// which no solution can hold.
+/// A file of the unchanged program, named from the reference folder (the file of the same
+/// name in `stable` is compared). Its filter lost the digits of the covariance (known
+/// difference KD-RK18 of `rtklib2_core::rtk`): it prints variances of 0 beside covariances
+/// that are not 0, which no solution can hold.
 const NO_COVARIANCE_RUN: &str = "rtk_multi_ar_dyn.pos";
 
 /// The file of a baseline run with no base station: it has a header and no line.
