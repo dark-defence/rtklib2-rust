@@ -160,8 +160,9 @@
 //!
 //! # Known differences from C
 //!
-//! K11: a gain of the measurement update with a value that is not finite gives an error;
-//! RTKLIB-EX goes on with such values.
+//! K11: a matrix inverse with a value that is not finite (least squares of the single point
+//! position, integer search) is refused, and so is a gain of the measurement update with
+//! such a value; RTKLIB-EX goes on with such values.
 //!
 //! K15: options that are not valid are refused. [`Rtk::new`] gives [`Error::InvalidOptions`]
 //! when the number of frequencies is not 1 to 4, the number of iterations is 0, a number is not

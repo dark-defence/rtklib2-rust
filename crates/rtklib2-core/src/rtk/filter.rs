@@ -3,12 +3,13 @@
 //! The Kalman filter measurement update of the RTK engine.
 //!
 //! The update is the gain `K = P H (H' P H + R)^-1`, `x' = x + K v` and
-//! `P' = (I - K H') P (I - K H')' + K R K'`, a sum of two terms that cannot be negative on
-//! the diagonal. The gain comes from the factors `L D L'` of `H' P H + R`, with no square
-//! root and no inverse. `P'` is computed on one side of the diagonal and written to both
-//! sides, so it is exactly symmetric. Known difference KD-RK18 of the module documentation
-//! of `rtklib2_core::rtk`. The states are compressed to those with a value that is not 0.0
-//! and a variance above 0.0; here these are [`States::filter_keys`], in the same order.
+//! `P' = (I - K H') P (I - K H')' + K R K'`, a sum of two terms that, apart from rounding,
+//! cannot be negative on the diagonal. The gain comes from the factors `L D L'` of
+//! `H' P H + R`, with no square root and no inverse. `P'` is computed on one side of the
+//! diagonal and written to both sides, so it is exactly symmetric. Known difference KD-RK18
+//! of the module documentation of `rtklib2_core::rtk`. The states are compressed to those
+//! with a value that is not 0.0 and a variance above 0.0; here these are
+//! [`States::filter_keys`], in the same order.
 //!
 //! Every sum of a matrix product has the loop order of RTKLIB-EX: the sum starts at 0.0, the
 //! inner index runs up, and the result is then stored, added to or subtracted from the

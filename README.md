@@ -38,8 +38,9 @@ effort.
 
 - **Checked against C.** Tests compare results epoch by epoch with stored output of
   RTKLIB-EX. In release builds on macOS ARM64, every solution line of all stored RTK
-  float runs but two, and of eight stored runs with integer ambiguity search, must equal
-  the C text. See [the checks](#checks-against-the-c-program).
+  float runs but two, and of nine stored runs with integer ambiguity search, must equal
+  the stored text. Where fix KD-RK18 changes a run, that text comes from RTKLIB-EX with
+  one function changed. See [the checks](#checks-against-the-c-program).
 - **C defects fixed.** [A list][guide-fixed-c-defects] names each defect of the C code
   that rtklib2 fixes, and its effect.
 - **One library entry.** Add `rtklib2` and get RINEX, UBX, RTCM 3, positioning and
