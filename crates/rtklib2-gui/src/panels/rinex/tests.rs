@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
+use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
 use rtklib2_stream::rinex_files::{RINEX_FILES, default_names};
@@ -147,9 +148,10 @@ fn held() -> Held {
     let count = Arc::clone(&started);
     let mut window = RinexWindow::default();
     window.work = Arc::new(move |_, progress| {
-        count.fetch_add(1, Ordering::SeqCst);
         progress.set_total(100);
         progress.add_done(58);
+        // Counted last: a test that sees the count sees the progress too.
+        count.fetch_add(1, Ordering::SeqCst);
         ended
             .lock()
             .expect("lock")
@@ -160,6 +162,15 @@ fn held() -> Held {
         window,
         started,
         end,
+    }
+}
+
+/// Waits until the made-up work has set its progress `jobs` times.
+fn wait_for_jobs(started: &AtomicUsize, jobs: usize) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while started.load(Ordering::SeqCst) < jobs {
+        assert!(Instant::now() < end, "the work did not start");
+        std::thread::yield_now();
     }
 }
 
@@ -254,6 +265,7 @@ fn one_job_and_the_ways_out() {
     click(&ctx, size, &mut held.window, replace);
     assert_eq!(held.window.busy(), Some("RINEX files are being made."));
     held.window.open(Path::new("other.ubx"));
+    wait_for_jobs(&held.started, 1);
     let shown = all_text(&draw(&ctx, size, &mut held.window).0);
     assert!(shown.contains("log.ubx") && !shown.contains("other.ubx"));
     assert!(shown.contains("58%"), "{shown}");

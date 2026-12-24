@@ -745,9 +745,10 @@ fn the_texts_tell_reading_from_writing() {
     let full = io::Error::from(ErrorKind::StorageFull);
     let text = text::unwritable(&super::words(&full));
     assert!(text.contains("the disk is full") && !text.contains("read"));
+    // A number with no kind on any system, so the text gives the number.
     assert_eq!(
-        super::words(&io::Error::from_raw_os_error(5)),
-        "system error 5"
+        super::words(&io::Error::from_raw_os_error(9999)),
+        "system error 9999"
     );
 }
 

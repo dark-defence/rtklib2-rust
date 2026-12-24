@@ -896,6 +896,19 @@ fn the_factory_dialog_shows_its_boxes_and_counts() {
 }
 
 #[test]
+fn the_restart_hint_shows_after_the_settings_are_deleted() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, mut tags) = lost_model();
+    let hint = "To make the change act, use Restart and reset.";
+    assert!(!screen.settle(&mut model).has(hint));
+    model.ask_defaults();
+    let requests = model.confirm_ok(&mut tags);
+    let acked = RequestOutcome::Ack(AckOutcome::Acked);
+    report(&mut model, &mut tags, requests[0].0, acked);
+    assert!(screen.settle(&mut model).has(hint));
+}
+
+#[test]
 fn a_group_that_the_receiver_lacks_is_one_closed_line() {
     let screen = Screen::new(TALL);
     let (mut model, _) = crate::config_model::tests::loaded_with(|layer| {
