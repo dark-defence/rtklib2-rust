@@ -1408,8 +1408,7 @@ variance VAR_ACC (src/rtkpos.c line 69) goes through the state transition into t
 position variance, and the covariance after the update is not positive (17 of the 20
 runs were not sound). Without dynamics rtkpos sets the position state again in every
 epoch (src/rtkpos.c lines 507 to 511). The run gps_kin stays as it was (with dynamics:
-the one kinematic run with dynamics; only its epoch 0 is a rule of the engine
-comparison; the rest is information); the runs gps_static and multi_static are static
+the one kinematic run with dynamics); the runs gps_static and multi_static are static
 (udpos returns at src/rtkpos.c line 505 before the state transition) and stay as they
 were.
 Result: the 17 runs (the 16 of list L and gps_nodyn) end with exit code 0, write a .pos
@@ -1482,8 +1481,9 @@ number of $SAT lines with a reject count (the 17th field) of 2 or more. The size
 in bytes.
 
 Tests. crates/rtklib2-formats/tests/rtk_reference.rs runs the port on each run and
-compares it with the stored files (the test rtk_<run>_agrees_with_the_c_program; for
-gps_kin the test rtk_gps_kin_agrees_at_the_first_epoch), and
+compares it with the stored files, those of section 45 where that section has one (the
+test rtk_<run>_agrees_with_the_c_program; for gps_iflc the test
+rtk_gps_iflc_has_the_c_epochs_and_a_bounded_difference), and
 crates/rtklib2-formats/tests/rtk_reference_data.rs checks the counts below on the stored
 files.
 
@@ -1965,7 +1965,7 @@ repository root; the field numbers are those of the .pos file of section 15 (p))
 
 Result on the stored files (run, solution lines, count (a), count (b)):
 
-  rtk_gps_kin          120    69    94   with dynamics; only epoch 0 is a rule
+  rtk_gps_kin          120    69    94   with dynamics
   rtk_gps_static       120     0     0
   rtk_gps_nodyn        115     0     0
   rtk_gps_l1           115     0     0
@@ -2002,28 +2002,20 @@ mm level; the result is a difference of numbers of size 900, so the rounding com
 near a variance of 1e-6 m2; this is a reading, not measured here). The break is small
 and is only where sdn is at the mm level. Measured on the stored files: lines with sdn
 below 0.0025 m (grep -v '^%' file | awk '$8<0.0025' | wc -l): multi_kin 10 of 120,
-multi_l3 18 of 120. The tests use, on every line of these two runs, the time, Q, ns,
-age, ratio and the position (the position within POSITION_BOUND) as rules, and use their
-six deviations only as information. gps_kin (with dynamics): only its epoch 0 is a rule
-of the engine comparison; the rest is information. The runs gps_static, multi_static,
-gps_nodyn and the 14 other runs of list L are sound by (a) and (b). The tests in
-crates/rtklib2-formats/tests/rtk_reference.rs hold the six deviations within a bound in
-15 runs; in gps_baselen, gps_iflc, multi_kin and multi_l3, and in gps_kin after epoch 0,
-they are information. The doc of each test names its bound. For some runs (for example
-gps_iono, gps_baselen and multi_dop) the doc also gives how far the deviations moved
-when each diagonal value of the measurement variance R changed by one unit in the last
-place (a measure of the port, not of the C output). For gps_baselen the largest
-difference of a deviation from C is above the bound in the debug build, the release
-build gives the whole C text in all 115 lines, and its six deviations are information.
-On macOS on ARM64 a release build of the tests holds more: rule RT of the test file
-crates/rtklib2-formats/tests/rtk_reference.rs asks that every solution line of the 18
-runs that no known difference reaches is the whole C text (2072 lines), so there the
-values that this paragraph calls information are held too. The run multi_dop is not held
-to the whole text: the port picks the highest satellite without a slip flag as the
-reference satellite, C can keep a satellite with a slip flag, so some deviation digits
-differ (the largest difference of a deviation is 4.4e-4 m in a release build and 5.3e-4 m
-in a debug build, macOS on ARM64); position, status, number of satellites, age and ratio
-are equal to C in every line. The run gps_iflc is not held to it either: the port
+multi_l3 18 of 120. This is the
+output of the unchanged program. The runs gps_static, multi_static, gps_nodyn and the 14
+other runs of list L are sound by (a) and (b). The tests in
+crates/rtklib2-formats/tests/rtk_reference.rs take the file of section 45 where that
+section has one, and else the file of this section. They hold every line of the 20 runs:
+time, Q, ns, age, ratio, position and, but for gps_iflc, the six deviations, each within
+the bound that the test names. For gps_kin the status views and the double differences
+of epoch 0 are compared with the files of this section. On macOS on ARM64 a release build
+holds more: rule RT of the test file asks that every solution line of 18 runs, all but
+multi_dop and gps_iflc, is the whole text of the file (2072 lines). The run multi_dop is
+not held to the whole text: the port picks the highest satellite without a slip flag as
+the reference satellite, C can keep a satellite with a slip flag, so some deviation
+digits differ, within the bound; position, status, number of satellites, age and ratio
+are held as in the other runs. The run gps_iflc is not held to it either: the port
 multiplies the variance of a row by the sum of the squared coefficients of the
 ionosphere-free combination (8.87 for GPS L1 and L2), C by 9 (known difference KD-RK11
 of the module documentation of rtklib2_core::rtk), and it takes the options for the start
@@ -11026,6 +11018,9 @@ This script makes the 13 files pos_write_*.conf:
   e15be62027cbc015a3c1b465cd694c369d053ecae3f11933b3dafcbe0866f1df    323 pos_write_systems.conf
   8410d46c05ad41490e69b4ebd6d5a95cd0eb6aed7a72a9acc61f96a5c76cf24d   1968 pos_write_vel_llh.conf
   ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168   1968 pos_write_vel_xyz.conf
+
+Tests: crates/rtklib2-formats/tests/pos_write_reference.rs (the writer; without moving,
+vel_xyz and vel_llh) and crates/rtklib2-formats/tests/pos_read_reference.rs (the reader).
 
 
 45. Runs of rnx2rtkp with a stable covariance update

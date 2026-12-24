@@ -1,8 +1,11 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! The value of a key from the bytes of an option file, and the text of a number.
 
 use super::read::{before_comment, cut_end};
 use super::table::{Kind, Row};
 use super::{MAX_LINE_BYTES, OptionValue};
+use crate::rinex::is_space;
 use rtklib2_core::sat::Satellite;
 use std::collections::BTreeMap;
 
@@ -140,11 +143,6 @@ fn choice(list: &'static str, text: &[u8]) -> Reading {
     Reading::new(OptionValue::Choice { number, name }, plain)
 }
 
-/// White space of the "C" locale.
-fn is_space(byte: u8) -> bool {
-    byte == b' ' || (b'\t'..=b'\r').contains(&byte)
-}
-
 fn skip_spaces(text: &[u8]) -> &[u8] {
     let count = text.iter().take_while(|byte| is_space(**byte)).count();
     &text[count..]
@@ -240,8 +238,6 @@ fn normal_text(name: &str, text: &[u8]) -> Option<(String, bool)> {
         Some(satellites(text))
     } else if name.starts_with("pos1-snrmask_") {
         mask(text)
-    } else if name == "out-fieldsep" && text == b" " {
-        Some((String::new(), true))
     } else {
         Some((String::from_utf8_lossy(text).into_owned(), true))
     }

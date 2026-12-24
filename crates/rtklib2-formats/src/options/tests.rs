@@ -433,7 +433,7 @@ fn kd_of7_a_value_that_is_no_finite_number_or_word_is_not_used() {
 
 /// KD-OF1: RTKLIB-EX writes over other data.
 #[test]
-fn kd_of1_a_text_has_any_length() {
+fn kd_of1_a_long_text_is_taken_whole() {
     for (key, length) in [("out-fieldsep", 100), ("ant1-anttype", 3000)] {
         let text = "x".repeat(length);
         let file = format!("{key} ={text}\n");

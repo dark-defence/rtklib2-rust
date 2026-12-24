@@ -283,8 +283,9 @@ fn printed(options: &PosOptions, solution: &Solution) -> ([f64; 3], [f64; 6], [f
     }
 }
 
-/// The writer and the reader of this crate agree in every form. This does not show
-/// that their values are those of RTKLIB-EX.
+/// The writer and the reader of this crate agree in every form: the time within
+/// half a step, or 1 ns when that is more. This does not show that their values
+/// are those of RTKLIB-EX.
 #[test]
 fn every_form_is_read_back_within_half_a_step() {
     let strategy = (
@@ -338,8 +339,10 @@ fn every_form_is_read_back_within_half_a_step() {
                 for axis in 0..3 {
                     let difference = (read[axis] - position[axis]).abs();
                     // A baseline reads its base station back from its line.
+                    let angle = axis < 2 && options.form == PosForm::Geodetic;
+                    let slack = if angle { ANGLE_SLACK_DEG } else { SLACK };
                     prop_assert!(
-                        difference <= half[axis] + SLACK,
+                        difference <= half[axis] + slack,
                         "{difference} on axis {axis}"
                     );
                 }
@@ -356,7 +359,14 @@ fn every_form_is_read_back_within_half_a_step() {
 
 /// Any number: also NaN, infinity and huge values.
 fn any_value() -> impl Strategy<Value = f64> {
-    prop_oneof![any::<f64>(), -1e9_f64..1e9, Just(f64::NAN), Just(-0.0)]
+    prop_oneof![
+        any::<f64>(),
+        -1e9_f64..1e9,
+        Just(f64::NAN),
+        Just(-0.0),
+        Just(f64::INFINITY),
+        Just(f64::NEG_INFINITY),
+    ]
 }
 
 /// No solution and no options make the writer panic.

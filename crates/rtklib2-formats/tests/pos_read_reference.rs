@@ -5,6 +5,9 @@
 //! column line of the same file. The test finds a column by its name, the reader takes
 //! it by its position.
 
+mod common;
+
+use common::{NO_POSITION_MARK, stored_pos_files, testdata};
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::{Solution, Velocity};
 use rtklib2_core::time::Time;
@@ -13,9 +16,6 @@ use rtklib2_formats::pos::{PosPosition, PosReader, PosRecord};
 use std::f64::consts::PI;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Folder of the stored files, from the folder of this crate.
-const REFERENCE_DIR: &str = "../../testdata/reference";
 
 /// Stored files whose records the field test only counts: other separators,
 /// degrees-minutes-seconds, calendar time, UTC, JST and the height above the geoid. Other
@@ -49,31 +49,12 @@ const OTHER_FORMS: [&str; 19] = [
 /// the separator of the column line.
 const CUT_SEPARATOR: &str = "pos_write_long_sep.pos";
 
-/// End of the line of a time mark that has no position. RTKLIB-EX value.
-const NO_POSITION_MARK: &str = "Q=0, Time mark is not valid";
-
 /// Number of stored files that the walk must find at least, so an empty walk fails.
 const FILES_AT_LEAST: usize = 48;
 
-/// The `.pos` files below `folder`, sorted.
-fn stored_files(folder: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            stored_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "pos") {
-            out.push(path);
-        }
-    }
-    out.sort();
-}
-
 fn files() -> Vec<PathBuf> {
     let mut files = Vec::new();
-    stored_files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR),
-        &mut files,
-    );
+    stored_pos_files(&testdata("reference"), &mut files);
     assert!(files.len() >= FILES_AT_LEAST, "{} files", files.len());
     files
 }
@@ -280,7 +261,7 @@ fn base_position_is_the_ref_pos_line() {
         }
     }
     let base = |name: &str| {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR);
+        let folder = testdata("reference");
         let reader = PosReader::open(folder.join(name)).unwrap();
         reader.base_position().unwrap().into_array()
     };
@@ -294,7 +275,7 @@ fn base_position_is_the_ref_pos_line() {
 
 /// The records of a stored file and its base station position.
 fn read_file(name: &str) -> (Vec<PosRecord>, Option<EcefPosition>) {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR);
+    let folder = testdata("reference");
     let reader = PosReader::open(folder.join(name)).unwrap();
     let base = reader.base_position();
     let records = reader.map(|record| record.unwrap_or_else(|e| panic!("{name}: {e}")));
@@ -403,7 +384,7 @@ fn heights_above_the_geoid_are_read_as_such() {
     let (geoid, geoid_base) = read_file("pos_form_geoid.pos");
     assert_eq!(geoid_base, base);
     assert_eq!(geoid.len(), degrees.len());
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR);
+    let folder = testdata("reference");
     let text = fs::read_to_string(folder.join("pos_form_geoid.pos")).unwrap();
     let lines = text.lines().filter(|l| !l.starts_with('%'));
     for ((record, plain), line) in geoid.iter().zip(&degrees).zip(lines) {

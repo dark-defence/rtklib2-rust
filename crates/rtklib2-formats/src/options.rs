@@ -1,3 +1,5 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! Option files (`.conf`) of RTKLIB.
 //!
 //! An option file holds lines of the form `key =value`. Text from the first `#` of a
@@ -5,7 +7,9 @@
 //! an [`OptionSet`], which holds the value of each of the 128 keys under its RTKLIB
 //! name, also of a key that this library does not use. [`OptionSet::get`] gives a
 //! value, [`OptionSet::set`] changes it, [`OptionSet::write`] writes all keys as a
-//! file again.
+//! file again. The set does not go into the engines by itself: a program reads the
+//! values that it needs. A value keeps the unit of the file: an angle is in degrees,
+//! while the elevation masks of the engine options are in radians.
 //!
 //! The reader takes a value as RTKLIB-EX takes it. Where RTKLIB-EX guesses or ignores
 //! something with no word, it returns an [`OptionNote`] with the line number. The
@@ -36,6 +40,7 @@
 //!   word is that word.
 //! - Text with no digit for a whole number or for a number is 0 (no note for `off`
 //!   as `pos1-tidecorr`, which many files hold).
+//! - Text after a number is ignored: `17,5` is 17.
 //! - An empty field of a signal strength mask (`pos1-snrmask_L1`) falls out, and the
 //!   later levels move one step down in elevation.
 //! - In `pos1-exclsats` only a blank separates: the text after a satellite number,
@@ -46,8 +51,8 @@
 //! - KD-OF1: a text value has up to 65,516 bytes. RTKLIB-EX copies it into a buffer of
 //!   fixed size with no check, so a long value writes over other data or ends the
 //!   program.
-//! - KD-OF2: each read starts from the defaults. RTKLIB-EX keeps the mask levels of the
-//!   file that it read before.
+//! - KD-OF2: each read starts from the defaults. RTKLIB-EX keeps the mask levels and
+//!   four `file-` texts of the file that it read before.
 //! - KD-OF3: a line with an empty key is ignored. RTKLIB-EX sets the first key,
 //!   `pos1-posmode`.
 //! - KD-OF4: a long line is read whole: a line has up to 65,536 bytes, and a longer
@@ -55,7 +60,8 @@
 //!   RTKLIB-EX reads a line above 2047 bytes as two lines.
 //! - KD-OF5: a mask level is written with all its digits. RTKLIB-EX writes it as a
 //!   whole number (38.5 as 38).
-//! - KD-OF6: a byte above 127 at the end of a value stays. RTKLIB-EX cuts it.
+//! - KD-OF6: a byte above 127 at the end of a key or a value stays, so a key or a word
+//!   with a no-break space after it is not used. RTKLIB-EX cuts such a byte.
 //! - KD-OF7: `nan`, an infinite or hexadecimal number (also in one of the nine levels of
 //!   a mask; the whole mask is not used then), a whole number out of range and a word
 //!   that runs over the list of words are not used: the earlier value stays. RTKLIB-EX

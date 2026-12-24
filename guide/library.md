@@ -96,11 +96,12 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 Check both the result and the status that the solution returns.
 
 With dynamics (`options.dynamics`, on by default) the RTK filter also carries the velocity
-and acceleration of the rover. Long epochs work with it: RTKLIB-EX can be wrong by
-kilometres there, and this library is not (KD-RK18 in the
-[list of fixed defects](fixed-c-defects.md)). With 300 s or more between the epochs and
-dynamics on, the precision of `f64` is at its limit and some epochs can give an error
-(`Error::SingularMatrix`): then set `options.dynamics` to `false`.
+and acceleration of the rover. With long epochs RTKLIB-EX can then be wrong by kilometres;
+rtklib2 fixes this (KD-RK18 in the [list of fixed defects](fixed-c-defects.md)). In the
+stored run with 30 s epochs and surveyed marks, rtklib2 stays within 0.46 m of the
+surveyed position. With 300 s or more between the epochs and dynamics on, the precision
+of `f64` is at its limit and some epochs can give an error (`Error::SingularMatrix`):
+then set `options.dynamics` to `false`.
 
 ## Fixed ambiguities
 
@@ -260,6 +261,10 @@ use `filter_map` to skip such lines.
 method of the command `convbin`. The inputs are repeatable: both passes read them. The
 library opens no receiver. See [convbin](convbin.md) for the program.
 
+To turn a log into RINEX files, use `rtklib2::stream::rinex_files`. It gives the default
+file names, opens the files and writes them as the command does; see
+[the module](../crates/rtklib2-stream/src/rinex_files.rs).
+
 ## Streams and the stream server
 
 `rtklib2::stream` reads and writes byte streams: serial ports, files, standard input and
@@ -286,6 +291,8 @@ stays, and the next epoch starts from no position. A stopped session stays stopp
 `rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
 all 128 keys under their RTKLIB names, also the keys that this library does not use. The
 set does not go into the engines by itself: read the values that you need with `get`.
+A value keeps the unit of the file: `pos1-elmask` is in degrees, while `elevation_mask`
+of the engine options is in radians.
 
 ```rust
 use rtklib2::options::read_options_file;
@@ -382,7 +389,12 @@ at 0 for them.
 
 - `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
   `snr_max` or `snr_error` uses these values in its single point position too. With the
-  default options the results are the same as before.
+  default values of these options this changes nothing.
+- `Rtk` computes the covariance after a measurement update in another form (KD-RK18 in
+  the [list of fixed defects](fixed-c-defects.md)). With dynamics on (the default) and
+  long epochs, positions and deviations change. In the stored runs of one direction
+  without dynamics, deviations change by at most 0.006 m. A matrix that is not positive
+  definite gives `Error::SingularMatrix`.
 - `SignalObs` has the two new public fields `pseudorange_std` and `phase_std`. A full
   literal or a full pattern of `SignalObs` does not compile. End a literal with
   `..SignalObs::new(code)`, and a pattern with `..`.
@@ -394,6 +406,8 @@ at 0 for them.
   after a pseudorange gives 40.96 m. The column holds real deviations in files that
   RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
 - The new module `rtklib2::options` reads and writes option files of RTKLIB.
+- `PosWriter::with_options` writes the further forms of a solution file from
+  `PosOptions`. `PosWriter::new` writes the same text as before.
 
 ## Changes for code written against source before version 0.1.0
 
