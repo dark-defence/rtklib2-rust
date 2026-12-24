@@ -1,12 +1,12 @@
 //! The status bar. In a narrow window the version of the receiver goes first, then the
-//! name of the receiver is cut with dots and shows whole under the pointer; the counts of
-//! the satellites stay.
+//! name of the receiver is cut with dots, then the end of a long message; a cut text
+//! shows whole under the pointer. The counts of the satellites stay.
 
 use eframe::egui;
 
 /// The width that egui gives a separator, in points.
 const SEPARATOR_WIDTH: f32 = 6.0;
-/// The mark at the end of a cut name.
+/// The mark at the end of a cut text.
 const DOTS: char = '\u{2026}';
 
 /// What the status bar says, from left to right.
@@ -30,14 +30,14 @@ fn width_of(ui: &egui::Ui, text: &str) -> f32 {
     galley.size().x
 }
 
-/// `name` with `rest` after it in at most `width` points: the name loses its end first,
-/// down to its first character.
-fn with_name(ui: &egui::Ui, name: &str, rest: &str, width: f32) -> String {
-    let mut kept = name.to_owned();
-    let mut text = format!("{name}{rest}");
+/// `head` and then `tail` in at most `width` points: `head` loses its end first, with
+/// dots in its place, down to its first character.
+fn shortened(ui: &egui::Ui, head: &str, tail: &str, width: f32) -> String {
+    let mut kept = head.to_owned();
+    let mut text = format!("{head}{tail}");
     while width_of(ui, &text) > width && kept.chars().count() > 1 {
         kept.pop();
-        text = format!("{kept}{DOTS}{rest}");
+        text = format!("{kept}{DOTS}{tail}");
     }
     text
 }
@@ -59,14 +59,17 @@ pub(crate) fn show(ui: &mut egui::Ui, status: Status<'_>) {
         let version = status
             .version
             .filter(|version| said_width + gap + width_of(ui, version) <= free);
-        match name {
-            Some(name) if said_width > free => {
-                let cut = with_name(ui, name, &format!(": {}", status.status), free);
-                ui.label(cut).on_hover_text(name);
+        if said_width <= free {
+            ui.label(said);
+        } else {
+            let mut shown = match name {
+                Some(name) => shortened(ui, name, &format!(": {}", status.status), free),
+                None => said.clone(),
+            };
+            if width_of(ui, &shown) > free {
+                shown = shortened(ui, &shown, "", free);
             }
-            _ => {
-                ui.label(said);
-            }
+            ui.label(shown).on_hover_text(said);
         }
         for text in status
             .files

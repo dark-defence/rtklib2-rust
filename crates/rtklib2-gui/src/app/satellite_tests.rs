@@ -2001,3 +2001,42 @@ fn a_narrow_status_bar_cuts_the_name_and_keeps_the_counts() {
         }
     }
 }
+
+#[test]
+fn a_long_message_is_cut_and_keeps_the_counts_of_satellites() {
+    let small = egui::vec2(800.0, 500.0);
+    let long = "a message of many words ".repeat(8);
+    for (receivers, notice) in [(1, true), (1, false), (2, true), (2, false)] {
+        let mut app = bench(true);
+        if receivers == 2 {
+            app.receivers.add_selected();
+            let first = app.receivers.iter().next().expect("a receiver").id();
+            app.receivers.select(first);
+            app.receivers.rename(first, &"W".repeat(24));
+        }
+        app.files = crate::open::tests::opened(&["spp_multi_str1"]);
+        look_from(&mut app, small, 35.0, -31.0, 102_377_000.0);
+        if notice {
+            app.notice = Some((long.clone(), test_now() + Duration::from_secs(5)));
+        } else {
+            app.entry_mut().model.status = long.clone();
+        }
+        let case = format!("{receivers} receivers, notice {notice}");
+        let bar = bar_texts(&drawn(&mut app, small), small);
+        let part = |wanted: &str| bar.iter().find(|(text, _)| text.contains(wanted));
+        for wanted in ["satellites seen", "behind the Earth", "1 file"] {
+            let (_, rect) = part(wanted).unwrap_or_else(|| panic!("{case}: {bar:?}"));
+            assert!(rect.right() <= small.x, "{case} {wanted}: {bar:?}");
+        }
+        let (text, rect) = part("\u{2026}").unwrap_or_else(|| panic!("{case}: {bar:?}"));
+        assert!(!text.contains(&long), "{case}: {text}");
+        app.ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        let at = pos2(rect.left() + 10.0, rect.center().y);
+        one(&mut app, small, vec![egui::Event::PointerMoved(at)]);
+        let shown = words(&one(&mut app, small, Vec::new()));
+        assert!(shown.contains(&long), "{case}: {shown}");
+    }
+}
