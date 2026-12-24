@@ -767,6 +767,23 @@ fn the_pointer_over_a_plot_does_not_stop_play() {
     assert_eq!(moment(&app), Some(kept + 2.0));
 }
 
+// The file that Play is in is hidden: Play goes on in the one that is left.
+#[test]
+fn play_goes_on_when_the_file_that_it_is_in_is_hidden() {
+    let later: Vec<f64> = TEN.iter().map(|second| second + 1_000.0).collect();
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN), ("b", &later)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    app.cursor.keep(midnight() + 5.0);
+    hit(&mut app, egui::Key::Space);
+    assert_eq!(moment(&app), Some(5.0));
+    let number = app.files.rows().next().expect("a row").number();
+    app.layers.hide(TrackOrigin::File(number));
+    pass(&mut app, 1);
+    assert_eq!(moment(&app), Some(1_001.0));
+}
+
 // The text at the top keeps its width while Play goes through the times.
 #[test]
 fn the_text_of_a_moment_keeps_its_width_while_play_runs() {

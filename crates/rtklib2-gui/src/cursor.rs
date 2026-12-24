@@ -1,5 +1,5 @@
-//! The moment that the user points at in a time plot, and the epoch of each layer that is
-//! of that moment. A layer is a list of epochs: a solution file or a track. The moment is
+//! The moment that the user looks at, one for the map and the plots, with Play, and the
+//! epoch of each layer that is of that moment. A layer is a list of epochs: a solution file or a track. The moment is
 //! always the time of an epoch. It has no drawing code.
 
 use std::cmp::Ordering;
@@ -85,7 +85,15 @@ impl TimeCursor {
             });
             if has { Some(at) } else { snap(layers, at) }
         };
+        let before = self.at;
         self.at = self.at.and_then(settled);
+        // Play goes on from where the moment went: it does not walk through a time at
+        // which its layer was.
+        if self.at != before
+            && let (Some(run), Some(at)) = (&mut self.run, self.at)
+        {
+            run.time = at;
+        }
         self.hover = self.hover.and_then(settled);
     }
 
@@ -129,14 +137,14 @@ impl TimeCursor {
         self.run.is_some()
     }
 
-    /// Starts Play at the kept moment, or at the beginning of `scale` when there is none
+    /// Starts Play at the moment of [`TimeCursor::at`], or at the beginning of `scale` when there is none
     /// or it is the end. `now` is the time of this frame.
     pub(crate) fn play(&mut self, layers: &[&dyn Epochs], scale: &TimeScale, now: Instant) {
         let pieces = scale.pieces();
         let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
             return;
         };
-        let at = self.at.filter(|&at| last.span[1] - at > same_time_s());
+        let at = self.at().filter(|&at| last.span[1] - at > same_time_s());
         let time = at.unwrap_or(first.span[0]);
         self.hover = None;
         self.at = snap(layers, time);
