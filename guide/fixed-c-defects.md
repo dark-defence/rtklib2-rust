@@ -770,7 +770,9 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   version is ignored, and a blank type name does not end the list.
 - Effect: A file with such records gives data that follows the documents. The two values
   of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
-  read, as the positioning of C uses it.
+  read, as the positioning of C uses it. The last printed digit of a velocity from the
+  Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
+  differ by 0.0001 m/s (measured on macOS on ARM64).
 
 ### D4
 
