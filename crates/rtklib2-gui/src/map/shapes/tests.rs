@@ -5,8 +5,10 @@
 use eframe::egui::{Rect, Vec2};
 
 use super::*;
-use crate::kml::{COORDINATES_MAX, read};
+use crate::kml::read;
+use crate::kmz::Unpacked;
 use crate::map::projection::Camera;
+use crate::solution_file::Limits;
 
 /// The size of the made-up view in points.
 const SIZE: Vec2 = Vec2::new(1000.0, 620.0);
@@ -112,7 +114,11 @@ fn kml_file(body: &str) -> KmlFile {
         "<kml xmlns=\"http://www.opengis.net/kml/2.2\" \
          xmlns:gx=\"http://www.google.com/kml/ext/2.2\">{body}</kml>"
     );
-    match read(text.into_bytes(), COORDINATES_MAX, &Progress::default()) {
+    let unpacked = Unpacked {
+        text: text.into_bytes(),
+        more: 0,
+    };
+    match read(unpacked, Limits::of_program(0), &Progress::default()) {
         Ok(file) => file,
         Err(failure) => panic!("not read: {failure:?}"),
     }

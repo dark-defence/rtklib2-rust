@@ -16,7 +16,8 @@ use roxmltree::{Document, Node};
 use rtklib2_core::time::{CalendarFields, Time};
 
 use crate::job::Progress;
-use crate::solution_file::{Failure, grouped, message};
+use crate::kmz::Unpacked;
+use crate::solution_file::{Failure, Limits, grouped, message};
 use crate::xml_limits;
 
 mod style;
@@ -161,8 +162,19 @@ pub(crate) struct KmlTrack {
     pub(crate) points: Vec<(Time, LonLat)>,
 }
 
-/// Reads the KML `text`. `most`: coordinates that may come.
-pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<KmlFile, Failure> {
+/// Reads the KML text of `unpacked`. A file may hold [`COORDINATES_MAX`] coordinates,
+/// and no more than the open points of `limits` leave free.
+pub(crate) fn read(
+    unpacked: Unpacked,
+    limits: Limits,
+    progress: &Progress,
+) -> Result<KmlFile, Failure> {
+    let Unpacked { text, more } = unpacked;
+    let more_files = counted_note(
+        more,
+        "more KML file in the archive is not opened.",
+        "more KML files in the archive are not opened.",
+    );
     if text.starts_with(&[0xff, 0xfe]) || text.starts_with(&[0xfe, 0xff]) {
         return Err(message(UTF16_TEXT));
     }
@@ -180,7 +192,7 @@ pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<Km
     let mut reader = Reader {
         document: &document,
         progress,
-        most,
+        limits,
         coordinates: 0,
         elements: 0,
         styles: Styles::default(),
@@ -200,19 +212,19 @@ pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<Km
     let not_shown = tally.not_shown(missing_styles);
     let no_track = reader.tracks.is_empty();
     if groups.is_empty() && no_track {
-        let text = match not_shown {
-            Some(line) => format!("{NOTHING_TEXT} {line}"),
-            None => NOTHING_TEXT.to_owned(),
-        };
-        return Err(message(text));
+        let parts = [Some(NOTHING_TEXT.to_owned()), not_shown, more_files];
+        return Err(message(
+            parts.into_iter().flatten().collect::<Vec<_>>().join(" "),
+        ));
     }
     let mut notes = Vec::from_iter(not_shown);
     notes.extend(tally.heights.then(|| HEIGHTS_TEXT.to_owned()));
     notes.extend(replaced.then(|| LETTERS_TEXT.to_owned()));
+    notes.extend(more_files);
     notes.extend(counted_note(
         hidden_shapes,
-        "shape is hidden by the file.",
-        "shapes are hidden by the file.",
+        "shape that the file hides is shown.",
+        "shapes that the file hides are shown.",
     ));
     notes.extend(counted_note(
         tally.untimed,
@@ -406,7 +418,7 @@ impl Tuple {
 struct Reader<'a, 'input> {
     document: &'a Document<'input>,
     progress: &'a Progress,
-    most: usize,
+    limits: Limits,
     coordinates: usize,
     elements: usize,
     styles: Styles<'a>,
@@ -526,8 +538,11 @@ impl<'a, 'input> Reader<'a, 'input> {
 
     /// Takes one more coordinate, or refuses the file.
     fn take(&mut self, height: bool, raised: bool) -> Result<(), Failure> {
-        if self.coordinates >= self.most {
+        if self.coordinates >= COORDINATES_MAX {
             return Err(message(TOO_MANY_COORDINATES_TEXT));
+        }
+        if self.coordinates >= self.limits.points.saturating_sub(self.limits.open) {
+            return Err(self.limits.too_many());
         }
         self.coordinates += 1;
         self.tally.heights |= height && raised;
