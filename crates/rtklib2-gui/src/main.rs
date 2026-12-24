@@ -14,6 +14,7 @@ mod message;
 mod net;
 mod open;
 mod panels;
+mod position;
 mod recorder;
 mod series;
 mod session;
