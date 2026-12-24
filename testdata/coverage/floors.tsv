@@ -4,6 +4,8 @@ crates/rtklib2-cli/src/convbin/mod.rs	95	measured
 crates/rtklib2-cli/src/convbin/paths.rs	99	measured
 crates/rtklib2-cli/src/main.rs	91	measured
 crates/rtklib2-cli/src/options.rs	99	measured
+crates/rtklib2-cli/src/rnx2rtkp/args.rs	none	new
+crates/rtklib2-cli/src/rnx2rtkp/mod.rs	none	new
 crates/rtklib2-cli/src/str2str.rs	97	measured
 crates/rtklib2-core/src/atmos.rs	99	measured
 crates/rtklib2-core/src/consts.rs	none	no lines
