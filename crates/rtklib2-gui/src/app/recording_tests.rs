@@ -207,6 +207,43 @@ fn the_configuration_of_a_recording_has_no_control_that_writes() {
     assert!(config.is_changed(rtklib2_formats::ubx::cfg::keys::TMODE_MODE.id));
 }
 
+// What a recording lacks, no more can bring: its views say neither "yet" nor "now".
+// The same views of a connection with no data say "yet".
+#[test]
+fn the_empty_views_of_a_recording_name_the_recording() {
+    let (mut recording, _file) = opened("words", &stretch(100, 5));
+    let mut connection = App::offline();
+    let (session, _commands, _events) = SessionHandle::fed();
+    connection.entry_mut().set_session(session);
+    connection.connected(MADE_UP_PORT, TagIssuer::default(), &[]);
+    let views: [(View, &[&str]); 6] = [
+        (View::Receiver, &["NAV-SAT"]),
+        (View::Signals, &["NAV-SIG"]),
+        (View::Dashboard, &["used signal"]),
+        (View::Device, &["MON-VER", "MON-RF"]),
+        (View::Messages, &[]),
+        (View::Rtklib2, &[]),
+    ];
+    for (view, missing) in views {
+        recording.view = view;
+        connection.view = view;
+        let (read, live) = (all(&mut recording), all(&mut connection));
+        for what in missing {
+            has(&read, &[&format!("No {what} in this recording")]);
+            has(&live, &[&format!("No {what} yet")]);
+        }
+        assert!(!read.contains(" yet"), "{view:?}: {read}");
+        assert!(!read.contains("before now"), "{view:?}: {read}");
+    }
+    // A recording has its counts of messages at once.
+    connection.view = View::Messages;
+    has(&all(&mut connection), &["No data yet"]);
+    recording.view = View::Dashboard;
+    connection.view = View::Dashboard;
+    has(&all(&mut recording), &["s before the end"]);
+    has(&all(&mut connection), &["s before now"]);
+}
+
 // Without raw measurements there is no computed position, and the row says so.
 #[test]
 fn a_recording_without_raw_measurements_says_so() {

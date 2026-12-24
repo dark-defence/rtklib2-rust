@@ -507,3 +507,37 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool, recording: bool) {
         ui.weak(format!("{} without a place{yet}.", counts.unplaced));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The texts of the key of `counts`, one on each line.
+    fn key_texts(counts: &Counts, recording: bool) -> String {
+        let ctx = egui::Context::default();
+        let draw = |ui: &mut egui::Ui| key(ui, counts, true, recording);
+        let mut output = ctx.run_ui(egui::RawInput::default(), draw);
+        output.textures_delta.clear();
+        let texts = output.shapes.iter().filter_map(|one| match &one.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned() + "\n"),
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    // More can come from a receiver, and nothing more from a recording.
+    #[test]
+    fn the_key_of_a_recording_waits_for_nothing() {
+        let counts = Counts {
+            by_angles: 2,
+            unplaced: 1,
+            ..Counts::default()
+        };
+        let live = key_texts(&counts, false);
+        assert!(live.contains("2 without orbit data yet: "), "{live}");
+        assert!(live.contains("1 without a place yet."), "{live}");
+        let recorded = key_texts(&counts, true);
+        assert!(recorded.contains("2 without orbit data: "), "{recorded}");
+        assert!(recorded.contains("1 without a place."), "{recorded}");
+    }
+}
