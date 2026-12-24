@@ -591,6 +591,9 @@ mod file_tests;
 #[cfg(all(test, debug_assertions))]
 mod guide_images;
 
+#[cfg(all(test, debug_assertions))]
+mod satellite_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
