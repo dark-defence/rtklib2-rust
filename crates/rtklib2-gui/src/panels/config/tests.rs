@@ -7,6 +7,7 @@ use rtklib2_formats::ubx::cfg::{AckOutcome, KeyInfo, Layer, RawValue, ValGet, Va
 use super::*;
 use crate::config_model::Keep;
 use crate::config_model::tests::loaded;
+use crate::message::LiveData;
 use crate::session::{Request, RequestOutcome, RequestReport, ResetKind, Tag, TagIssuer};
 
 /// The made-up screen in points.
@@ -105,7 +106,9 @@ pub(super) struct Screen {
     pub(super) ctx: egui::Context,
     size: egui::Vec2,
     scale: f32,
-    connected: bool,
+    pub(super) connected: bool,
+    /// The live data of the receiver and the time of the frame.
+    pub(super) live: Option<(LiveData, std::time::Instant)>,
 }
 
 impl Screen {
@@ -117,7 +120,13 @@ impl Screen {
             size,
             scale: 1.0,
             connected: true,
+            live: None,
         }
+    }
+
+    /// Another size and scale of the screen.
+    pub(super) fn resize(&mut self, size: egui::Vec2, scale: f32) {
+        (self.size, self.scale) = (size, scale);
     }
 
     fn frame(&self, model: &mut ConfigModel, events: Vec<egui::Event>) -> Drawn {
@@ -133,7 +142,13 @@ impl Screen {
             .native_pixels_per_point = Some(self.scale);
         let mut button = None;
         let mut output = self.ctx.run_ui(input, |ui| {
-            button = show(ui, model, self.connected);
+            button = match &self.live {
+                Some((live, now)) => {
+                    let seen = Seen { live, now: *now };
+                    show_for(ui, model, self.connected, None, &seen)
+                }
+                None => show(ui, model, self.connected),
+            };
         });
         output.textures_delta.clear();
         let mut drawn = Drawn {

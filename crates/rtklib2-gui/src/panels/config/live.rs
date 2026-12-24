@@ -201,3 +201,6 @@ pub(super) fn survey_progress(ui: &mut egui::Ui, model: &ConfigModel, seen: &See
         }
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod tests;
