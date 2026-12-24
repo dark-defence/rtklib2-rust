@@ -1,9 +1,10 @@
-//! The status file of RTK runs against the C program.
+//! The status file of RTK runs and of a single point run against the C program.
 //!
 //! Source of the expected values: the stored status files of the C program
 //! (`testdata/reference/rtk_*.pos.stat`) with the lines of the C program with one changed
 //! function (`testdata/reference/stable_status/`), described in
-//! `testdata/reference/commands.txt`, sections 14, 45 and 46.
+//! `testdata/reference/commands.txt`, sections 14, 45 and 46. The single point run is
+//! `post_stat_single.pos.stat` with the options of `post_stat_single.conf` (section 42).
 
 mod common;
 
@@ -15,14 +16,18 @@ mod status_text;
 
 use std::collections::BTreeSet;
 
-use common::{read_original_run_file, read_reference_text, testdata};
+use common::{read_original_run_file, read_reference_text, str1_epochs, str1_nav, testdata};
 use float_doppler::cast_dopplers;
 use rtk_harness::{pair_options, read_rtk_run};
+use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::Rtk;
+use rtklib2_core::sat::Satellite;
+use rtklib2_core::spp::{Spp, SppOptions};
+use rtklib2_formats::options::read_options_file;
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 use status_text::{
     STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_status_text, check_writers,
-    expected_status, information_of, lines_file_name, writers,
+    expected_status, information_of, lines_file_name, without_satellite_lines, writers,
 };
 
 /// The fields that name a status line: the kind, the week and the time of week, and for a
@@ -222,4 +227,83 @@ fn the_doppler_of_the_reader_changes_only_the_velocity() {
         }
         assert!(velocity_differs > 0, "{name}: the velocity is the same");
     }
+}
+
+/// The run of single point positioning with a stored status file.
+const SINGLE_RUN: &str = "post_stat_single";
+
+/// The interval (s) of the epochs of [`SINGLE_RUN`]: its option `-ti`.
+const SINGLE_INTERVAL: f64 = 600.0;
+
+/// The options of [`SINGLE_RUN`], from its option file.
+fn single_options() -> SppOptions {
+    let path = testdata("reference").join(format!("{SINGLE_RUN}.conf"));
+    let (set, notes) = read_options_file(path).expect("option file");
+    assert!(notes.is_empty(), "{notes:?}");
+    let (options, unsupported) = set.spp_options();
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    options
+}
+
+/// The epochs of [`SINGLE_RUN`].
+fn single_epochs() -> Vec<ObsEpoch> {
+    let mut epochs = str1_epochs();
+    epochs.retain(|epoch| epoch.time.to_gps_week().1 % SINGLE_INTERVAL == 0.0);
+    epochs
+}
+
+/// The status text of the single point solution of `epochs`, at both levels.
+fn single_status(epochs: &[ObsEpoch]) -> [String; 2] {
+    let nav = str1_nav();
+    let mut spp = Spp::new(single_options());
+    let mut writers = writers();
+    for epoch in epochs {
+        let (solution, satellites) = spp.solve_with_satellites(epoch, &nav).expect("a solution");
+        for writer in &mut writers {
+            writer
+                .write_single(&solution, &satellites)
+                .expect("written");
+        }
+    }
+    writers.map(|writer| String::from_utf8(writer.into_inner()).expect("text"))
+}
+
+/// The status file of a single point run is that of C with the Doppler as C holds it, and
+/// with the Doppler of the reader the velocity is at most one unit apart (known difference
+/// K8, point 7, of `rtklib2_formats::rinex::obs`).
+#[test]
+fn the_status_text_of_a_single_point_run_is_that_of_c() {
+    let expected = read_reference_text(&format!("{SINGLE_RUN}.pos.stat"));
+    assert_eq!(expected.lines().count(), 230);
+    let mut epochs = single_epochs();
+    assert_eq!(epochs.len(), 6);
+    let [real, _] = single_status(&epochs);
+    let (_, differ) = check_status_text(SINGLE_RUN, &real, &expected, &[], &VELOCITY_FIELDS);
+    println!("{SINGLE_RUN}: velocity lines that differ with the Doppler of the reader: {differ}");
+
+    assert!(
+        cast_dopplers(&mut epochs) > 0,
+        "the cast changes no Doppler"
+    );
+    let [residual, state] = single_status(&epochs);
+    check_status_text(SINGLE_RUN, &residual, &expected, &[], &[]);
+    let expected = without_satellite_lines(&expected);
+    check_status_text(SINGLE_RUN, &state, &expected, &[], &[]);
+}
+
+/// The satellite lines come in the order of `Satellite`, also for an epoch whose records
+/// come in another order.
+#[test]
+fn the_satellite_lines_of_single_point_are_sorted() {
+    let mut epochs = single_epochs();
+    epochs.truncate(1);
+    epochs[0].satellites.reverse();
+    let [residual, _] = single_status(&epochs);
+    let written: Vec<Satellite> = residual
+        .lines()
+        .filter(|line| line.starts_with("$SAT,"))
+        .map(|line| line.split(',').nth(3).expect("field").parse().expect("id"))
+        .collect();
+    assert!(written.len() > 1);
+    assert!(written.is_sorted(), "{written:?}");
 }
