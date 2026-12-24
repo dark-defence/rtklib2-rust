@@ -389,6 +389,10 @@ impl App {
                     ui.separator();
                     ui.label(version_text(ver));
                 }
+                for text in self.satellites.status() {
+                    ui.separator();
+                    ui.label(text);
+                }
                 if let Some(error) = &self.connection.list_error {
                     ui.separator();
                     ui.label(error);
@@ -468,6 +472,7 @@ impl App {
             ui.separator();
             if self.view != View::Map {
                 self.map.leave(&mut self.pictures);
+                self.satellites.counts = None;
             }
             let live = &model.live;
             match self.view {

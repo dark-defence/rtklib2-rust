@@ -370,7 +370,6 @@ impl Projection {
     }
 
     /// Whether the disc of the Earth fits into the shorter side of the view.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws satellites"))]
     pub(crate) fn sees_whole_earth(&self) -> bool {
         let distance = dot(&self.eye, &self.eye).sqrt();
         // The eye sees a sphere of this radius at this angle from its middle.

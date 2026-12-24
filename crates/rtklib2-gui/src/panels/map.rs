@@ -24,7 +24,7 @@ use crate::map::source::Source;
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
-use crate::panels::satellites::{self, Sky};
+use crate::panels::satellites::{self, Counts, Sky};
 use crate::panels::{STALE_COLOR, distance_text, place_text};
 use crate::position::{PositionState, RECEIVER_NAME};
 use crate::track::TrackOrigin;
@@ -334,6 +334,9 @@ struct Buttons {
     back: bool,
     closer: bool,
     farther: bool,
+    satellites: bool,
+    /// The button of the signal lines was clicked.
+    lines: bool,
     /// The turn of an arrow key, in parts of the view, as a drag of the globe.
     turn: egui::Vec2,
 }
@@ -382,6 +385,10 @@ struct Offer {
     any: bool,
     /// There is a view to go back to.
     back: bool,
+    /// A satellite has a place.
+    satellites: bool,
+    /// Whether the signal lines are on, while the satellites are drawn.
+    lines: Option<bool>,
 }
 
 /// The row of buttons over the map. It wraps in a narrow window.
@@ -411,9 +418,23 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             .clicked();
         ui.separator();
         let show_all = plain(ui, offer.any, "Show all", "Show all (A)");
+        let response = ui
+            .add_enabled(offer.satellites, egui::Button::new("Satellites"))
+            .on_disabled_hover_text("No satellite with a place yet.");
+        let satellites = response
+            .on_hover_text("Shows the Earth and all satellites of the receiver.")
+            .clicked();
         let whole_earth = ui.button("Whole Earth").clicked();
         let back = plain(ui, offer.back, "Back", "Back (Backspace)");
         ui.separator();
+        let closer = plain(ui, true, "+", "Zoom in (+)");
+        let farther = plain(ui, true, "-", "Zoom out (-)");
+        let lines = offer.lines.is_some_and(|on| {
+            ui.separator();
+            ui.add(egui::Label::new("Show").selectable(false));
+            let button = egui::Button::selectable(on, "signal lines");
+            ui.add(button).clicked()
+        });
         Buttons {
             turn: egui::Vec2::ZERO,
             go_to_receiver,
@@ -421,8 +442,10 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             show_all,
             whole_earth,
             back,
-            closer: plain(ui, true, "+", "Zoom in (+)"),
-            farther: plain(ui, true, "-", "Zoom out (-)"),
+            closer,
+            farther,
+            satellites,
+            lines,
         }
     })
     .inner
@@ -544,9 +567,22 @@ impl MapView {
         ui: &mut egui::Ui,
         tracks: Tracks<'_>,
         map: GroundMap<'_>,
-        sky: Option<Sky<'_>>,
+        mut sky: Option<Sky<'_>>,
     ) {
+        let any = sky
+            .as_ref()
+            .is_some_and(|sky| sky.placed().any(|(_, place)| place.is_some()));
+        // Whether the layer drew in the frame before, which knew the size of the view.
+        let drew = self
+            .camera
+            .zip(self.kept.as_ref())
+            .is_some_and(|(camera, kept)| orbits::in_range(&Projection::new(camera, kept.rect)));
         let offer = Offer {
+            satellites: any,
+            lines: sky
+                .as_ref()
+                .filter(|sky| sky.view.shown && any && drew)
+                .map(|sky| sky.view.lines),
             receiver: receiver_place(tracks.shown).is_some(),
             follow: self.moves.follow,
             known: tracks.known,
@@ -559,6 +595,10 @@ impl MapView {
             self.moves.follow = !self.moves.follow;
             buttons.go_to_receiver |= self.moves.follow;
         }
+        if let Some(sky) = sky.as_mut() {
+            sky.view.shown |= buttons.satellites;
+            sky.view.lines ^= buttons.lines;
+        }
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
             return;
@@ -570,6 +610,20 @@ impl MapView {
             Camera::whole_earth(lat.to_radians(), lon.to_radians(), rect.size())
         });
         camera = self.moves_of_program(camera, &buttons, tracks.shown, rect.size());
+        let placed: Vec<_> = sky
+            .as_ref()
+            .filter(|sky| sky.view.shown)
+            .map(|sky| sky.placed().collect())
+            .unwrap_or_default();
+        let objects = satellites::objects(&placed);
+        if buttons.satellites {
+            let receiver = sky.as_ref().and_then(|sky| sky.receiver);
+            let places: Vec<_> = objects.iter().map(|one| one.place).collect();
+            self.moves.follow = false;
+            if let Some(to) = orbits::camera(receiver, &places, camera, rect.size()) {
+                camera = self.jump(camera, to);
+            }
+        }
         let before = camera;
         self.drag(ui, &response, &mut camera);
         // While the view follows the receiver, a zoom goes around it.
@@ -633,9 +687,10 @@ impl MapView {
         painter.extend(globe.shapes);
         let over_pictures = !globe.drawn.is_empty();
         let ink = Ink::new(dark, over_pictures);
+        let notice = orbits::notice(&projection, &objects);
         let layer = sky
             .as_ref()
-            .and_then(|sky| layer_of(sky, &projection, dark));
+            .and_then(|sky| layer_of(sky, objects, &projection, dark));
         if let Some(layer) = &layer {
             layer.draw_lines(&painter, &projection);
         }
@@ -653,6 +708,7 @@ impl MapView {
             &painter,
             &projection,
             state,
+            notice,
             Ink::new(dark, true),
             ink,
         ));
@@ -673,6 +729,15 @@ impl MapView {
         let used = names(&painter, &projection, tracks.shown, &newest, taken, dark);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
+        }
+        if let Some(sky) = sky {
+            let counted = sky.view.shown && orbits::in_range(&projection) && !placed.is_empty();
+            let counts = counted.then(|| Counts::of(&placed, &projection));
+            if counts != sky.view.counts {
+                sky.view.counts = counts;
+                // The left panel and the status bar are drawn before this view.
+                ui.ctx().request_repaint();
+            }
         }
     }
 
@@ -814,12 +879,15 @@ struct Layer {
 
 /// The layer of the satellites, when it draws: its box is on, the eye is far enough and
 /// at least one satellite has a place.
-fn layer_of(sky: &Sky<'_>, projection: &Projection, dark: bool) -> Option<Layer> {
-    if !sky.view.shown || !orbits::in_range(projection) {
+fn layer_of(
+    sky: &Sky<'_>,
+    objects: Vec<Object>,
+    projection: &Projection,
+    dark: bool,
+) -> Option<Layer> {
+    if !orbits::in_range(projection) {
         return None;
     }
-    let placed: Vec<_> = sky.placed().collect();
-    let objects = satellites::objects(&placed);
     let colours = Colours {
         ink: Ink::new(dark, false).colour,
         sky: Palette::of(dark).space,
@@ -828,7 +896,7 @@ fn layer_of(sky: &Sky<'_>, projection: &Projection, dark: bool) -> Option<Layer>
     (!objects.is_empty()).then_some(Layer {
         objects,
         receiver: sky.receiver,
-        lines: true,
+        lines: sky.view.lines,
         colours,
         dark,
     })
@@ -1743,6 +1811,17 @@ fn grid_note(projection: &Projection, cover: Option<(f32, Closer)>) -> Option<St
     Some(format!("Grid {step}.{why}"))
 }
 
+/// The text over the scale bar. From so far that satellites are drawn, the bar is true at
+/// the Earth and not at them.
+fn scale_text(projection: &Projection, length_m: f64) -> String {
+    let length = round_text(length_m);
+    if orbits::in_range(projection) {
+        format!("{length} at the Earth")
+    } else {
+        length
+    }
+}
+
 /// The right ends of the texts of the scale bar: of the length above the bar, and of all.
 #[derive(Clone, Copy)]
 struct ScaleEnds {
@@ -1775,7 +1854,7 @@ fn scale_bar(
         painter,
         above,
         egui::Align2::LEFT_BOTTOM,
-        round_text(length),
+        scale_text(projection, length),
         ink,
     );
     let mut area = egui::Rect::from_two_pos(above, end).union(length);
@@ -1798,6 +1877,7 @@ fn top_texts(
     painter: &egui::Painter,
     projection: &Projection,
     state: Option<String>,
+    notice: Option<&str>,
     state_ink: Ink,
     ink: Ink,
 ) -> Vec<egui::Rect> {
@@ -1805,6 +1885,11 @@ fn top_texts(
     let mut top = projection.rect().center_top() + egui::vec2(0.0, MARGIN);
     if let Some(state) = state {
         let around = label(painter, top, egui::Align2::CENTER_TOP, state, state_ink);
+        boxes.push(around);
+        top.y += LINE_HEIGHT + 2.0 * PLATE_MARGIN + TEXT_GAP;
+    }
+    if let Some(notice) = notice {
+        let around = label(painter, top, egui::Align2::CENTER_TOP, notice, state_ink);
         boxes.push(around);
         top.y += LINE_HEIGHT + 2.0 * PLATE_MARGIN + TEXT_GAP;
     }
