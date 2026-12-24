@@ -4,11 +4,16 @@
 
 mod pairs;
 
+use alloc::vec::Vec;
+use core::ops::ControlFlow;
+
+use crate::Error;
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
-use crate::rtk::RtkOptions;
-use crate::spp::SppOptions;
+use crate::rtk::{Rtk, RtkOptions};
+use crate::spp::{Solution, Spp, SppOptions};
+use pairs::Pairing;
 
 /// The order in which [`process`] takes the rover epochs.
 #[non_exhaustive]
@@ -86,4 +91,138 @@ impl<'a> PostInput<'a> {
             navigation,
         }
     }
+}
+
+/// The direction of a pass over the rover epochs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostPass {
+    /// From the first epoch to the last one.
+    Forward,
+    /// From the last epoch to the first one.
+    Backward,
+}
+
+/// What the observer of [`process`] sees after each rover epoch, solved or not.
+#[non_exhaustive]
+pub struct PostStep<'a> {
+    /// The direction of the pass.
+    pub pass: PostPass,
+    /// The index of the epoch in [`PostInput::rover`].
+    pub index: usize,
+    /// The solution, or why the epoch has none.
+    pub solution: Result<&'a Solution, &'a Error>,
+    /// The engine after this epoch, for its events and states; `None` for a single point run.
+    pub rtk: Option<&'a Rtk>,
+}
+
+/// The result of [`process`].
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct PostSolution {
+    /// The solutions in the order of the pass. An epoch without a solution has no entry.
+    pub solutions: Vec<Solution>,
+    /// Whether the observer stopped the run.
+    pub stopped: bool,
+}
+
+/// The engine of one pass.
+enum Engine<'a> {
+    Single(Spp),
+    Relative {
+        rtk: Rtk,
+        pairing: Pairing<'a>,
+        position: EcefPosition,
+    },
+}
+
+impl Engine<'_> {
+    /// Solves one rover epoch.
+    fn solve(&mut self, rover: &ObsEpoch, navigation: &Navigation) -> Result<Solution, Error> {
+        match self {
+            Engine::Single(spp) => spp.solve(rover, navigation),
+            Engine::Relative {
+                rtk,
+                pairing,
+                position,
+            } => {
+                // With no base epoch left, the engine gets an epoch without records.
+                let none;
+                let base = match pairing.next_base(rover.time) {
+                    Some(base) => base,
+                    None => {
+                        none = ObsEpoch {
+                            time: rover.time,
+                            satellites: Vec::new(),
+                            code_selection: None,
+                        };
+                        &none
+                    }
+                };
+                rtk.solve(rover, base, position, navigation)
+            }
+        }
+    }
+
+    fn rtk(&self) -> Option<&Rtk> {
+        match self {
+            Engine::Single(_) => None,
+            Engine::Relative { rtk, .. } => Some(rtk),
+        }
+    }
+}
+
+/// Solves all rover epochs of `input` and gives the solutions.
+///
+/// The observer is called once for each rover epoch, in the order of the pass, also for an
+/// epoch without a solution. An epoch without a solution is no error of the run.
+///
+/// Gives the error of [`Rtk::new`] when the options of a relative run are not valid.
+pub fn process(
+    input: &PostInput<'_>,
+    options: &PostOptions,
+    observer: &mut dyn FnMut(&PostStep<'_>) -> ControlFlow<()>,
+) -> Result<PostSolution, Error> {
+    let (mut engine, direction) = match &options.method {
+        PostMethod::Single(spp) => (Engine::Single(Spp::new(spp.clone())), Direction::Forward),
+        PostMethod::Relative(rtk) => {
+            let backward = options.direction == Direction::Backward;
+            let engine = Engine::Relative {
+                pairing: Pairing::new(input.base, rtk.interpolate_base, backward),
+                rtk: Rtk::new(rtk.clone())?,
+                position: input.base_position,
+            };
+            (engine, options.direction)
+        }
+    };
+    let pass = match direction {
+        Direction::Forward => PostPass::Forward,
+        Direction::Backward => PostPass::Backward,
+    };
+    let mut solutions = Vec::new();
+    for step in 0..input.rover.len() {
+        let index = match pass {
+            PostPass::Forward => step,
+            PostPass::Backward => input.rover.len() - 1 - step,
+        };
+        let result = engine.solve(&input.rover[index], input.navigation);
+        let flow = observer(&PostStep {
+            pass,
+            index,
+            solution: result.as_ref(),
+            rtk: engine.rtk(),
+        });
+        if let Ok(solution) = result {
+            solutions.push(solution);
+        }
+        if flow.is_break() {
+            return Ok(PostSolution {
+                solutions,
+                stopped: true,
+            });
+        }
+    }
+    Ok(PostSolution {
+        solutions,
+        stopped: false,
+    })
 }
