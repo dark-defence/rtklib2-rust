@@ -17,12 +17,13 @@
 //!
 //! # SINEX
 //!
-//! A line that starts with `%=SNX` makes the text a SINEX file (it is the first line in
-//! practice). Only the block `+SOLUTION/ESTIMATE` is read: the kinds `STAX`, `STAY` and
+//! A line that starts with `%=SN` makes the text a SINEX file (it is the first line of
+//! such a file, `%=SNX`; only these four characters are compared, as in RTKLIB-EX). Only the block `+SOLUTION/ESTIMATE` is read: the kinds `STAX`, `STAY` and
 //! `STAZ` of the site whose code is the first 4 characters of the name, without case. The
 //! position is there when all three kinds are seen; a later line of the same kind before
 //! that replaces the value. Lines that start with `*` are comments. Velocity, epoch and
-//! solution number are not read: the position is the estimate at the epoch of the file.
+//! solution number are not read: the position is the estimate at the epoch of the file. A
+//! value can have `D` for the `E` of its exponent, as a Fortran number.
 //!
 //! # Differences from RTKLIB-EX
 //!
@@ -64,8 +65,9 @@ const SHORTEST_START: usize = 4;
 /// The largest latitude of a position (degrees).
 const MAX_LATITUDE_DEG: f64 = 90.0;
 
-/// The start of the first line of a SINEX file (SINEX format, header line).
-const SINEX_MARK: &[u8] = b"%=SNX";
+/// The start of the first line of a SINEX file that is compared: the first 4 of the
+/// characters `%=SNX` (SINEX format, header line), RTKLIB-EX value.
+const SINEX_MARK: &[u8] = b"%=SN";
 
 /// The first line of the block of the estimates (SINEX format, block SOLUTION/ESTIMATE).
 const ESTIMATE_START: &[u8] = b"+SOLUTION/ESTIMATE";

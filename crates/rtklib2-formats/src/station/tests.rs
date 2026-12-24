@@ -128,3 +128,16 @@ fn estimates_of_one_site_with_numbers() {
     let shortened = EcefPosition::from_raw([1.0, 2.5, -30.0]);
     assert_eq!(find(&sinex(&[cut, y, z]), "BASE"), Some(shortened));
 }
+
+#[test]
+fn sinex_mark_and_exponent() {
+    // Four characters of the first line are compared.
+    let file = sinex(&xyz("BASE", "1.5")).replacen("%=SNX", "%=SNY", 1);
+    assert_eq!(find(&file, "BASE"), Some(EcefPosition::from_raw(VALUES)));
+    // `D` and `d` stand for `E`.
+    let exponents = sinex(&xyz("BASE", "1.5d+00"));
+    assert_eq!(
+        find(&exponents, "BASE"),
+        Some(EcefPosition::from_raw(VALUES))
+    );
+}
