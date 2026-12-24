@@ -864,6 +864,9 @@ mod file_tests;
 mod kml_tests;
 
 #[cfg(all(test, debug_assertions))]
+mod recording_tests;
+
+#[cfg(all(test, debug_assertions))]
 mod guide_images;
 
 #[cfg(all(test, debug_assertions))]
