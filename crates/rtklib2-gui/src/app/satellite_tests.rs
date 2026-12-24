@@ -30,7 +30,7 @@ use crate::panels::{STALE_COLOR, satellite_label, system_color, system_of};
 use crate::satellites::tests::{
     at_clock, c_angles, day_records, distance, receiver, satellite_of, traced,
 };
-use crate::satellites::{Entry, SatelliteKey, Satellites, entries, mean_radius};
+use crate::satellites::{Entry, PlaceFrom, SatelliteKey, Satellites, entries, mean_radius};
 use crate::session::{SessionHandle, TagIssuer};
 use crate::track::{SolutionKind, TrackPoint};
 
@@ -1203,4 +1203,83 @@ fn x14_the_row_of_buttons_does_not_change_with_the_range() {
         assert_eq!(text, other, "x14 range");
         assert!(near.min.distance(far.min) < 1.0, "x14 range {text}");
     }
+}
+
+/// An object of the satellite of this name at `place`.
+fn object_at(name: &str, place: [f64; 3]) -> orbits::Object {
+    let key = key_of(name);
+    orbits::Object {
+        label: name.to_owned(),
+        system: system_of(None, key.gnss_id),
+        place,
+        from: PlaceFrom::Orbit,
+        entry: entries(&nav_sat(&[key])).remove(0),
+        path: None,
+        chosen: false,
+    }
+}
+
+#[test]
+fn x7_the_nearest_satellite_within_twelve_points_is_hit() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let projection = projection(&app);
+    let first = traced("00:07:30")[&key_of("G05")].rs;
+    let seen = |p: [f64; 3]| projection.to_screen(p).expect("x7 seen");
+    let shift = 1_000_000.0;
+    let along = |metres: f64| [first[0], first[1], first[2] + metres];
+    let step = seen(along(shift)) - seen(first);
+    // The second satellite stands 14 points from the first one.
+    let second = along(shift * f64::from(14.0 / step.length()));
+    let objects = [object_at("G05", first), object_at("G25", second)];
+    let toward = (seen(second) - seen(first)).normalized();
+    let hit = |away: f32| {
+        let pos = seen(first) + away * toward;
+        orbits::hit(&projection, &objects, pos).map(|one| one.label.as_str())
+    };
+    assert_eq!(hit(5.0), Some("G05"), "x7 first");
+    assert_eq!(hit(9.0), Some("G25"), "x7 second");
+    assert_eq!(hit(-13.0), None, "x7 none");
+    assert_eq!(hit(-11.0), Some("G05"), "x7 reach");
+}
+
+/// Where the mark of the satellite of this name is drawn.
+fn mark_of(app: &App, name: &str) -> Pos2 {
+    stored_places(app)[&key_of(name)]
+}
+
+/// Frames with the pointer at `at`, long enough for a tooltip.
+fn rest_at(app: &mut App, at: Pos2) -> Vec<Shape> {
+    // No tooltip follows a click that is nearer than a tenth of a second to the move.
+    for _ in 0..30 {
+        one(app, WIDE, Vec::new());
+    }
+    one(app, WIDE, vec![egui::Event::PointerMoved(at)]);
+    let mut shapes = Vec::new();
+    for _ in 0..90 {
+        shapes = one(app, WIDE, Vec::new());
+    }
+    shapes
+}
+
+#[test]
+fn x7_the_pointer_tells_signal_and_direction() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let place = stored_keys().iter().position(|&k| k == key_of("G05"));
+    let cno = signal(place.expect("x7"));
+    let (azimuth, elevation) = c_angles()[&key_of("G05")];
+    let at = mark_of(&app, "G05");
+    let shapes = rest_at(&mut app, at);
+    let text = words(&shapes);
+    let first = format!("G05, {cno} dB-Hz\n");
+    let second = format!(
+        "elevation {} deg, azimuth {} deg",
+        elevation.round(),
+        azimuth.round()
+    );
+    assert!(text.contains(&(first + &second)), "x7 {text}");
+    // The place under the pointer is not told over a satellite.
+    let beside = rest_at(&mut app, at + vec2(0.0, 40.0));
+    assert!(!words(&beside).contains("G05, "), "x7 beside");
 }
