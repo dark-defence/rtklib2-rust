@@ -646,6 +646,38 @@ fn a_hold_moves_a_part_of_the_fraction_into_the_channel_bias() {
     }
 }
 
+/// Known difference KD-RK19: at a third frequency the fraction of a GLONASS bias stays
+/// where it is, that of an SBAS bias moves as at the other frequencies.
+#[test]
+fn a_third_glonass_frequency_keeps_its_fraction() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let satellites = [gps(1), sbas, glonass(1), glonass(2)];
+    let biases = [10.0, 12.3, 4.0, 6.3];
+    let mut parts = held_parts(&[(gps(1), 10.0)]);
+    parts.options.frequencies = 3;
+    parts.options.ambiguity.glonass = GlonassAmbiguity::FixAndHold;
+    for (satellite, bias) in satellites.into_iter().zip(biases) {
+        let track = parts.track(satellite);
+        (track.valid, track.fix) = ([true; MAX_FREQUENCIES], [USED; MAX_FREQUENCIES]);
+        for f in 0..3 {
+            parts.states.init(StateKey::Bias(f, satellite), bias, 0.25);
+        }
+    }
+    parts.hold(&[]);
+    for f in 0..3 {
+        let moved = |satellite| parts.tracks.get(satellite).unwrap().channel_bias[f];
+        let glonass_moved = if f < 2 { 0.003 } else { 0.0 };
+        assert!(
+            (moved(glonass(2)) - glonass_moved).abs() < 1e-12,
+            "L{}",
+            f + 1
+        );
+        assert!((moved(sbas) - 0.003).abs() < 1e-12, "L{}", f + 1);
+        let left = parts.states.value(StateKey::Bias(f, glonass(2)));
+        assert!((left - (6.3 - glonass_moved)).abs() < 1e-12, "L{}", f + 1);
+    }
+}
+
 /// A fraction of a difference above 2^31 cycles has a defined value: at 1e10 + 0.25 the
 /// nearest integer is 1e10, so the gain 0.01 moves 0.0025 cycles.
 #[test]

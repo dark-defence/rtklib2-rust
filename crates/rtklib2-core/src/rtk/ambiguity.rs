@@ -13,7 +13,7 @@
 //! measurements of the double differences (hold), and so reach the later epochs.
 
 use super::filter::{self, Measurement};
-use super::residuals::system_group;
+use super::residuals::{GLONASS_BIAS_FREQUENCIES, system_group};
 use super::slip::{LLI_HALFC, state_frequencies};
 use super::state::{MAX_FREQUENCIES, SatTrack, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkOptions};
@@ -573,14 +573,21 @@ pub(super) fn hold(
     }
 }
 
-/// For each frequency the channel biases of GLONASS against the first usable GLONASS
-/// satellite, then those of SBAS against the first usable satellite of GPS and SBAS; the
+/// For each of the first two frequencies the channel biases of GLONASS against the first
+/// usable GLONASS satellite (known difference KD-RK19 of the module documentation of
+/// `rtklib2_core::rtk`), then for each frequency those of SBAS against the first usable satellite of GPS and SBAS; the
 /// satellites are in the order of their numbers. Usable: valid in the last pass of the
 /// double differences and a lock count of 0 or more.
 fn move_fractions(options: &RtkOptions, states: &mut States, tracks: &mut Tracks) {
     let gain = options.ambiguity.hold_gain;
     for group in [GLONASS_GROUP, GPS_GROUP] {
-        for f in 0..state_frequencies(options) {
+        // KD-RK19: a third frequency of GLONASS has no channel bias
+        let limit = if group == GLONASS_GROUP {
+            GLONASS_BIAS_FREQUENCIES
+        } else {
+            MAX_FREQUENCIES
+        };
+        for f in 0..state_frequencies(options).min(limit) {
             let mut reference = None;
             for (&satellite, track) in tracks.iter_mut() {
                 if system_group(satellite.system()) != group || !track.valid[f] || track.lock[f] < 0

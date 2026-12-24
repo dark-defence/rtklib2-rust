@@ -30,7 +30,7 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (21);
 Solution and text formats (18); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
@@ -258,6 +258,20 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   one line of RTKLIB-EX is 253 m from the line of rtklib2, the others are within 0.7 m. In
   runs of one direction without dynamics the deviations of the stored runs change by at
   most 0.006 m, and positions do not change by more than the last printed digit.
+
+### KD-RK19
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`).
+- C place: `src/rtkpos.c`: function `holdamb`, lines 1656-1673; function `ddres`, line
+  1344.
+- C does: With the GLONASS mode fix-and-hold each hold moves a part of the fraction of each
+  GLONASS phase bias into the inter-channel bias, on every frequency. The residuals use the
+  inter-channel bias on the first two frequencies only, so on a third one the phase bias
+  drifts by the moved part at each hold.
+- rtklib2 does: Moves the part on the first two frequencies only.
+- Effect: Runs with three or more frequencies, the GLONASS mode fix-and-hold and a third
+  GLONASS frequency at both receivers. Not seen in data.
 
 ### D20
 
