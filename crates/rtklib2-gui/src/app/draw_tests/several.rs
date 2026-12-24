@@ -907,22 +907,43 @@ fn the_box_of_rtklib2_of_another_receiver_starts_its_calculation() {
 fn a_typed_value_of_one_receiver_never_goes_to_another() {
     let mut app = with_receivers(2);
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
-    for id in [first, second] {
+    let mut ends = Vec::new();
+    for (id, path) in [(first, "/dev/a"), (second, "/dev/b")] {
         app.receivers.select(id);
+        ends.push(connect(&mut app, path));
         app.entry_mut().model.config = loaded().0;
     }
     app.view = View::Configuration;
     app.receivers.select(first);
-    let rate = keys::RATE_NAV.id;
-    let typed = app.entry_mut().model.config.set_number_text(rate, "95x");
-    assert!(typed.is_err());
+    // The lowest satellite angle stands in a group that is open; the fixture holds 10.
+    let field = texts_of(&mut app, SCREEN).into_iter();
+    let field = field.filter(|(text, _)| text == "10").map(|(_, rect)| rect);
+    let field = field
+        .collect::<Vec<_>>()
+        .pop()
+        .expect("the field of the angle")
+        .center();
+    click(&mut app, field);
+    let all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    map_frame(&mut app, vec![all, egui::Event::Text("95x".to_owned())]);
     map_frame(&mut app, Vec::new());
+    let angle = keys::NAVSPG_INFIL_MINELEV.id;
+    assert!(app.entry().model.config.refused(angle).is_some());
+    assert!(says(&mut app, "95x"));
     app.receivers.select(second);
     for _ in 0..3 {
         map_frame(&mut app, Vec::new());
     }
+    assert!(!says(&mut app, "95x"));
     let config = &app.entry().model.config;
     assert!(config.changes().is_empty());
-    assert_eq!(config.refused(rate), None);
-    assert_eq!(config.edit_text(&keys::RATE_NAV), "1");
+    assert_eq!(config.refused(angle), None);
+    assert_eq!(config.edit_text(&keys::NAVSPG_INFIL_MINELEV), "10");
+    drop(ends);
 }
