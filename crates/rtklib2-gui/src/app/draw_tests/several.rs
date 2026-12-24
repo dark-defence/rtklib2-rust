@@ -498,3 +498,73 @@ fn n14_the_port_and_the_file_of_a_receiver_show_only_in_its_fields() {
     }
     drop(ends);
 }
+
+fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+/// Opens **Rename** of the receiver `name` and types `x` in place of the name.
+fn start_rename(app: &mut App, name: &str) {
+    press_spoken(app, &format!("Menu of {name}"));
+    press(app, "Rename");
+    map_frame(app, Vec::new());
+    map_frame(app, vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+    map_frame(app, vec![egui::Event::Text("x".to_owned())]);
+}
+
+fn selected_place(app: &App) -> usize {
+    let id = app.entry().id();
+    ids(app).iter().position(|one| *one == id).expect("listed")
+}
+
+#[test]
+fn n2_a_click_on_the_entry_below_takes_the_name_and_selects() {
+    let mut app = with_receivers(2);
+    start_rename(&mut app, "Receiver 1");
+    press(&mut app, "Receiver 2");
+    assert_eq!(names(&app), ["x", "Receiver 2"]);
+    assert_eq!(selected_place(&app), 1);
+}
+
+#[test]
+fn n2_a_click_on_the_entry_above_takes_the_name_and_selects() {
+    let mut app = with_receivers(2);
+    let second = ids(&app)[1];
+    app.receivers.select(second);
+    start_rename(&mut app, "Receiver 2");
+    press(&mut app, "Receiver 1");
+    assert_eq!(names(&app), ["Receiver 1", "x"]);
+    assert_eq!(selected_place(&app), 0);
+}
+
+#[test]
+fn n2_a_click_on_add_takes_the_name_and_adds() {
+    let mut app = with_receivers(2);
+    start_rename(&mut app, "Receiver 1");
+    press(&mut app, "Add");
+    assert_eq!(names(&app), ["x", "Receiver 2", "Receiver 3"]);
+}
+
+#[test]
+fn n2_a_click_on_a_box_of_another_receiver_takes_the_name_and_the_box() {
+    let mut app = window_with_two_tracks();
+    app.receivers.add_selected();
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    app.receivers.select(second);
+    map_frame(&mut app, Vec::new());
+    let shown = |app: &mut App| {
+        let tracks = &app.receivers.get(first).expect("listed").model.tracks;
+        app.layers.shown(tracks, &app.files, true, true).len()
+    };
+    let before = shown(&mut app);
+    start_rename(&mut app, "Receiver 2");
+    press_spoken(&mut app, "Show Raw");
+    assert_eq!(names(&app)[1], "x");
+    assert_eq!(shown(&mut app), before - 1);
+}

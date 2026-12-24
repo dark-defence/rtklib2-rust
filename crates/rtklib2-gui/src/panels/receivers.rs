@@ -77,15 +77,17 @@ pub(crate) struct Block<'a> {
 }
 
 impl ReceiversPanel {
-    /// Draws the block and returns what the user asks for.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, block: Block<'_>) -> Option<EntryAction> {
+    /// Draws the block and returns all that the user asks for in this frame, in the
+    /// order to do it. A click elsewhere ends a rename and asks for its own thing in
+    /// the same frame: the new name comes first.
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, block: Block<'_>) -> Vec<EntryAction> {
         let Block {
             receivers,
             layers,
             satellites,
             now,
         } = block;
-        let mut asked = None;
+        let mut asked = Vec::new();
         ui.horizontal(|ui| {
             ui.heading(HEADING);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -94,7 +96,7 @@ impl ReceiversPanel {
                     .add_enabled(room, egui::Button::new(ADD_TEXT))
                     .on_disabled_hover_text(FULL_HOVER);
                 if add.clicked() {
-                    asked = Some(EntryAction::Add);
+                    asked.push(EntryAction::Add);
                 }
             });
         });
@@ -109,8 +111,9 @@ impl ReceiversPanel {
                 removable: receivers.can_remove(id),
                 marked: several && id == selected,
             };
-            let chosen = ui.push_id(("receiver", id), |ui| self.head(ui, one, &edges, now));
-            asked = chosen.inner.or(asked);
+            ui.push_id(("receiver", id), |ui| {
+                self.head(ui, one, &edges, now, &mut asked);
+            });
             let tracks = &one.model.tracks;
             let listed = is_listed(one);
             let calculating = one.spp_switch.is_on();
@@ -123,7 +126,7 @@ impl ReceiversPanel {
                     spp: &one.model.spp,
                 };
                 if let Some(action) = layers.receiver_rows(ui, id, tracks, state, now) {
-                    asked = Some(EntryAction::Row(id, action));
+                    asked.push(EntryAction::Row(id, action));
                 }
                 if id == selected {
                     let sat = one.model.live.sat.as_ref();
@@ -134,6 +137,7 @@ impl ReceiversPanel {
         if any_rows {
             LayerList::notes(ui);
         }
+        asked.sort_by_key(|action| !matches!(action, EntryAction::Rename(..)));
         asked
     }
 
@@ -145,14 +149,14 @@ impl ReceiversPanel {
         one: &Receiver,
         edges: &Edges,
         now: Instant,
-    ) -> Option<EntryAction> {
+        asked: &mut Vec<EntryAction>,
+    ) {
         let id = one.id();
         let fill = if edges.marked {
             ui.visuals().widgets.inactive.weak_bg_fill
         } else {
             egui::Color32::TRANSPARENT
         };
-        let mut asked = None;
         let area = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
             egui::Frame::NONE
                 .fill(fill)
@@ -160,7 +164,7 @@ impl ReceiversPanel {
                 .corner_radius(4)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    asked = self.name_line(ui, one, edges, now);
+                    self.name_line(ui, one, edges, now, asked);
                     if let Some(text) = second_line(one) {
                         let text = egui::RichText::new(text).weak();
                         ui.add(egui::Label::new(text).selectable(false));
@@ -173,11 +177,10 @@ impl ReceiversPanel {
                 });
         });
         if area.response.double_clicked() {
-            asked = asked.or(Some(EntryAction::GoTo(id)));
+            asked.push(EntryAction::GoTo(id));
         } else if area.response.clicked() {
-            asked = asked.or(Some(EntryAction::Select(id)));
+            asked.push(EntryAction::Select(id));
         }
-        asked
     }
 
     /// The name, or the field that renames it, with the state and the menu at the right.
@@ -187,9 +190,9 @@ impl ReceiversPanel {
         one: &Receiver,
         edges: &Edges,
         now: Instant,
-    ) -> Option<EntryAction> {
+        asked: &mut Vec<EntryAction>,
+    ) {
         let id = one.id();
-        let mut asked = None;
         ui.horizontal(|ui| {
             if let Some(renaming) = self.renaming.as_mut().filter(|r| r.id == id) {
                 let field = egui::TextEdit::singleline(&mut renaming.text).desired_width(150.0);
@@ -200,22 +203,20 @@ impl ReceiversPanel {
                     // Escape leaves the old name; Enter and a click elsewhere take.
                     let left = ui.input(|i| i.key_pressed(egui::Key::Escape));
                     let text = std::mem::take(&mut renaming.text);
-                    asked = (!left).then_some(EntryAction::Rename(id, text));
+                    asked.extend((!left).then_some(EntryAction::Rename(id, text)));
                     self.renaming = None;
                 }
             } else {
                 ui.add(egui::Label::new(one.name()).selectable(false).truncate());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let chosen = self.menu(ui, one, edges);
-                asked = chosen.or(asked.take());
+                asked.extend(self.menu(ui, one, edges));
                 ui.add(
                     egui::Label::new(egui::RichText::new(state_text(one, now)).weak())
                         .selectable(false),
                 );
             });
         });
-        asked
     }
 
     fn menu(&mut self, ui: &mut egui::Ui, one: &Receiver, edges: &Edges) -> Option<EntryAction> {

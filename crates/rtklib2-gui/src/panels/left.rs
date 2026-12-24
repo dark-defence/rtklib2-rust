@@ -47,7 +47,7 @@ pub(crate) struct Asked {
     /// By the connection part.
     pub(crate) connection: Option<Action>,
     /// In the block of the receivers.
-    pub(crate) entry: Option<EntryAction>,
+    pub(crate) entry: Vec<EntryAction>,
     /// By the list of the files.
     pub(crate) layer: Option<LayerAction>,
 }

@@ -483,8 +483,10 @@ impl App {
             self.do_action(action);
         }
         // Before the views, so that the map goes where a row asks in this frame.
-        if let Some(action) = asked.entry {
-            self.do_entry(ui.ctx(), action);
+        if !asked.entry.is_empty() {
+            for action in asked.entry {
+                self.do_entry(ui.ctx(), action);
+            }
             self.follow_receivers(now);
         }
         let selected = self.receivers.selected().id();
