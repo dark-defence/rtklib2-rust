@@ -956,3 +956,17 @@ fn a_setting_that_the_receiver_lacks_is_quiet_in_both_themes() {
         assert!(inks.contains(&found) && inks.contains(&faint), "{inks:?}");
     }
 }
+
+#[test]
+fn escape_closes_an_open_menu_first_and_clears_the_search_after_it() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, _) = read_model();
+    model.set_search("rate".to_owned());
+    let drawn = screen.click(&mut model, RESTART_MENU);
+    assert!(drawn.has("Back to factory settings..."));
+    let drawn = screen.key(&mut model, egui::Key::Escape);
+    assert!(!drawn.has("Back to factory settings..."));
+    assert_eq!(model.search(), "rate");
+    screen.key(&mut model, egui::Key::Escape);
+    assert_eq!(model.search(), "");
+}
