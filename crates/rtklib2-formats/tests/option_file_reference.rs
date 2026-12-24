@@ -650,9 +650,9 @@ fn rtk_run_of_the_unusual_file_is_that_of_c() {
 }
 
 /// The solutions of the run of `unusual.conf` written with the options of its set: the
-/// header lines are those of RTKLIB-EX, and in a release build on macOS ARM64 the whole
-/// text is. The program, file and time lines of the header and the option lines are
-/// taken from the stored file.
+/// header lines are those of RTKLIB-EX, and in a release build on macOS ARM64 the
+/// whole text is. The program, file and time lines of the header and the option lines
+/// are taken from the stored file.
 fn assert_written_by_the_writer(set: &OptionSet, solutions: &[Solution], text: &str) {
     let (mut options, unsupported) = set.pos_options();
     assert_eq!(keys(&unsupported), "out-outopt", "unusual.conf");
