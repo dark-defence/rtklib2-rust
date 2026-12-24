@@ -4,6 +4,7 @@ use super::table::TABLE;
 use super::value::{Reading, read_value};
 use super::{MAX_LINE_BYTES, OptionSet, is_text, slot};
 use crate::Error;
+use crate::ntrip::find;
 use std::fmt;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
@@ -196,7 +197,7 @@ impl State {
         if name.is_empty() {
             return self.note(OptionNoteKind::EmptyKey);
         }
-        let holds = |key: &str| key.as_bytes().windows(name.len()).any(|part| part == name);
+        let holds = |key: &str| find(key.as_bytes(), name).is_some();
         let Some(row) = TABLE.iter().position(|entry| holds(entry.name)) else {
             return self.note(OptionNoteKind::UnknownKey { name: lossy(name) });
         };
