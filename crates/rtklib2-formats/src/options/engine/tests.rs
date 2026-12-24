@@ -309,6 +309,157 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
 /// Each key with a field has a value of its own here, so a field that takes the value of
 /// another key differs.
 #[test]
+fn each_field_takes_the_value_of_its_key() {
+    let set = set_of(&[
+        ("pos1-posmode", "static"),
+        ("pos1-frequency", "l1+l2+l5+l6"),
+        ("pos1-elmask", "11"),
+        ("pos1-snrmask_r", "on"),
+        ("pos1-snrmask_L1", "1,2,3,4,5,6,7,8,9"),
+        ("pos1-snrmask_L2", "11,12,13,14,15,16,17,18,19"),
+        ("pos1-snrmask_L5", "21,22,23,24,25,26,27,28,29"),
+        ("pos1-snrmask_L6", "31,32,33,34,35,36,37,38,39"),
+        ("pos1-dynamics", "off"),
+        ("pos1-ionoopt", "dual-freq"),
+        ("pos1-tropopt", "est-ztdgrad"),
+        ("pos1-posopt5", "on"),
+        ("pos1-exclsats", "G05 +E14"),
+        ("pos1-navsys", "127"),
+        ("pos2-armode", "continuous"),
+        ("pos2-gloarmode", "off"),
+        ("pos2-bdsarmode", "on"),
+        ("pos2-arfilter", "off"),
+        ("pos2-arthres", "4"),
+        ("pos2-arthresmin", "5"),
+        ("pos2-arthresmax", "6"),
+        ("pos2-arthres1", "0.5"),
+        ("pos2-arlockcnt", "7"),
+        ("pos2-minfixsats", "8"),
+        ("pos2-mindropsats", "9"),
+        ("pos2-arelmask", "12"),
+        ("pos2-arminfix", "13"),
+        ("pos2-aroutcnt", "14"),
+        ("pos2-maxage", "15"),
+        ("pos2-slipthres", "0.25"),
+        ("pos2-dopthres", "16"),
+        ("pos2-rejphase", "17"),
+        ("pos2-rejcode", "18"),
+        ("pos2-niter", "3"),
+        ("pos2-baselen", "19"),
+        ("pos2-basesig", "20"),
+        ("out-outsingle", "on"),
+        ("misc-timeinterp", "on"),
+        ("stats-eratio1", "101"),
+        ("stats-eratio2", "102"),
+        ("stats-eratio5", "103"),
+        ("stats-eratio6", "104"),
+        ("stats-errphase", "0.004"),
+        ("stats-errphaseel", "0.005"),
+        ("stats-errphasebl", "0.006"),
+        ("stats-snrmax", "50"),
+        ("stats-errsnr", "0.007"),
+        ("stats-errrcv", "0.008"),
+        ("stats-stdbias", "31"),
+        ("stats-stdiono", "0.04"),
+        ("stats-stdtrop", "0.4"),
+        ("stats-prnaccelh", "0.2"),
+        ("stats-prnaccelv", "0.02"),
+        ("stats-prnbias", "0.0002"),
+        ("stats-prniono", "0.002"),
+        ("stats-prntrop", "0.0003"),
+        ("stats-clkstab", "1e-11"),
+    ]);
+    let systems = [
+        System::Gps,
+        System::Glonass,
+        System::Galileo,
+        System::Qzss,
+        System::BeiDou,
+        System::Navic,
+        System::Sbas,
+    ];
+    let mask = SnrMask::try_new(
+        [1, 11, 21, 31].map(|first| std::array::from_fn(|level| f64::from(first + level as i32))),
+    )
+    .unwrap();
+    let excluded = vec!["G05".parse::<Satellite>().unwrap()];
+    let included = vec!["E14".parse::<Satellite>().unwrap()];
+
+    let mut spp = SppOptions::default();
+    spp.elevation_mask = 11.0_f64.to_radians();
+    spp.systems = systems.to_vec();
+    spp.raim = true;
+    spp.phase_error = 0.004;
+    spp.phase_error_elevation = 0.005;
+    spp.error_ratio = 101.0;
+    spp.snr_max = 50.0;
+    spp.snr_error = 0.007;
+    spp.receiver_error = 0.008;
+    spp.snr_mask = Some(mask.clone());
+    spp.excluded_satellites = excluded.clone();
+    spp.included_satellites = included.clone();
+    assert_eq!(set.spp_options().0, spp);
+
+    let mut rtk = RtkOptions::default();
+    rtk.mode = RtkMode::Static;
+    rtk.frequencies = 4;
+    rtk.systems = systems.to_vec();
+    rtk.elevation_mask = 11.0_f64.to_radians();
+    rtk.dynamics = false;
+    rtk.ionosphere = RtkIonosphere::IonoFree;
+    rtk.troposphere = RtkTroposphere::EstimateGradient;
+    rtk.raim = true;
+    rtk.max_outage = 14;
+    rtk.min_lock = 7;
+    rtk.max_age = 15.0;
+    rtk.slip_threshold_gf = Some(0.25);
+    rtk.slip_threshold_doppler = Some(16.0);
+    rtk.max_innovation_phase = 17.0;
+    rtk.max_innovation_code = 18.0;
+    rtk.iterations = 3;
+    rtk.output_single = true;
+    rtk.interpolate_base = true;
+    rtk.baseline = Some(BaselineConstraint::new(19.0, 20.0));
+    rtk.error_ratio = [101.0, 102.0, 103.0, 104.0];
+    rtk.phase_error = 0.004;
+    rtk.phase_error_elevation = 0.005;
+    rtk.phase_error_baseline = 0.006;
+    rtk.snr_max = 50.0;
+    rtk.snr_error = 0.007;
+    rtk.snr_mask = mask;
+    rtk.snr_mask_rover = true;
+    rtk.snr_mask_base = false;
+    rtk.excluded_satellites = excluded;
+    rtk.included_satellites = included;
+    rtk.receiver_error = 0.008;
+    rtk.clock_stability = 1e-11;
+    rtk.bias_std = 31.0;
+    rtk.ionosphere_std = 0.04;
+    rtk.troposphere_std = 0.4;
+    rtk.bias_noise = 0.0002;
+    rtk.ionosphere_noise = 0.002;
+    rtk.troposphere_noise = 0.0003;
+    rtk.acceleration_noise_horizontal = 0.2;
+    rtk.acceleration_noise_vertical = 0.02;
+    rtk.position_variance_limit = 0.5;
+    rtk.ambiguity.mode = AmbiguityMode::Continuous;
+    rtk.ambiguity.glonass = GlonassAmbiguity::Off;
+    rtk.ambiguity.beidou = true;
+    rtk.ambiguity.filter_new_satellites = false;
+    rtk.ambiguity.ratio_threshold = 4.0;
+    rtk.ambiguity.ratio_threshold_min = 5.0;
+    rtk.ambiguity.ratio_threshold_max = 6.0;
+    rtk.ambiguity.elevation_mask = 12.0_f64.to_radians();
+    rtk.ambiguity.min_fixed_satellites = 8;
+    rtk.ambiguity.min_drop_pairs = 9;
+    rtk.ambiguity.min_fixed_epochs = 13;
+    assert_eq!(set.rtk_options().0, rtk);
+
+    let base = set_of(&[("pos1-snrmask_b", "on")]).rtk_options().0;
+    assert_eq!((base.snr_mask_rover, base.snr_mask_base), (false, true));
+}
+
+#[test]
 fn values_without_a_field_keep_the_default_of_the_engine() {
     let set = set_of(&[
         ("pos1-posmode", "dgps"),
