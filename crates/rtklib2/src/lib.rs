@@ -112,18 +112,17 @@
 //! five systems. The RTK tests use the same GPS data with a base receiver and STR1
 //! with the base station STR2. Each test names the values that it holds within a
 //! tolerance and the values that it only prints. The stored C output was made on macOS
-//! on ARM64. On another target one value of the RTK status views, the variance of a
-//! phase bias, is held only to the print step of the C trace (0.001 m^2). The README
-//! gives historical platform comparisons that support the reading that the last bits
-//! of the math library cause this. NavIC follows the rules of the C program, but no
+//! on ARM64. Where the covariance form of the RTK filter changes the output (known
+//! difference KD-RK18 of [`rtk`]), the expected text is that of RTKLIB-EX with this one
+//! function changed. NavIC follows the rules of the C program, but no
 //! stored data set checks it. The module [`rtk`] names the known differences of the
 //! RTK engine from C. The RTK engine does not hold fixed integers and has no backward or
-//! combined run, no moving base and no antenna models. Eight stored runs with the integer
-//! search are compared too: on macOS ARM64 in release all their 831 solution lines must
-//! equal the C text, and on every target each search has the satellite pairs, integers and
-//! verdict of the C trace. Results can differ in the last bits between targets and, on
-//! macOS and iOS, between a debug and a release build. In the RTK filter such
-//! differences can grow. With default `std` math on macOS ARM64, release tests
+//! combined run, no moving base and no antenna models. Nine stored runs with the integer
+//! search are compared too: on macOS ARM64 in release all their 951 solution lines must
+//! equal the C text, and on every target each search of eight runs has the satellite
+//! pairs, integers and verdict of the C trace. Results can differ in the last bits between
+//! targets and, on macOS and iOS, between a debug and a release build. With default `std`
+//! math on macOS ARM64, release tests
 //! require every solution line of all stored RTK float runs but two to equal the
 //! whole stored C `.pos` text. This check excludes the headers. Two runs use separate
 //! checks. In `multi_dop`, the changed choice of reference satellite can alter

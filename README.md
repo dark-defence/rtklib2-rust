@@ -309,42 +309,50 @@ stations STR1 and STR2 of Geoscience Australia); each test names the values that
 holds within a tolerance and the values that it only prints. The single point `.pos`
 file written for the GPS data is compared with the stored C file line by line (a
 standard deviation can differ in the last digit, because C stores it as `float`). The
-stored C output was made on macOS on ARM64. Where tests check RTK phase bias variance,
-other targets use the C trace print step (0.001 m^2). The C status file print step
-is 0.000001 m^2. Earlier CI measurements found differences from the stored output up
-to 0.0000094 m^2. One reading is that the last bits of the system math library cause
-this.
+stored C output was made on macOS on ARM64.
 
-Historical runs on 2026-12-07 support this reading for Linux ARM64 (GCC, Ubuntu 24.04
+The expected text of the RTK tests is the output of RTKLIB-EX at the named commit. In
+the runs where the covariance form of the filter changes that output (known difference
+KD-RK18), it is the output of RTKLIB-EX with this one function changed; the patch is in
+`testdata/reference/stable/`, and the output of the unchanged program stays beside it.
+With the changed function, the C text of Linux ARM64 differs from the macOS text in 13
+of 4333 solution lines; with the unchanged one, in 1538. See
+`testdata/reference/commands.txt`.
+
+Historical runs on 2026-12-07 support the reading that the last bits of the system math
+library cause differences between targets: for Linux ARM64 (GCC, Ubuntu 24.04
 container) and Windows 11 ARM64 (MSVC, virtual machine). On each target the C output
 differed from the stored macOS output, including the phase bias variance. The port of
 that date agreed with the same-target C output within the bounds used by tests then.
 In `rtk_gps_kin` (kinematic, with dynamics), C also had another solution status than
-the stored output in 1 of 120 epochs on each target. This filter is ill-conditioned,
-so a last bit can change later epochs. That port gave the whole C solution text in
-every line of all 20 RTK runs, in debug and release. See `testdata/reference/commands.txt`,
+the stored output in 1 of 120 epochs on each target. In this run the covariance form of
+RTKLIB-EX depends on the last bits. That port gave the whole C solution text in every
+line of all 20 RTK runs, in debug and release. See `testdata/reference/commands.txt`,
 sections 16 and 17. These measurements predate the RTK changes. They do not show that
 the current port repeats those results. On Windows x86-64, macOS Intel and Linux
 x86-64, this reading has no check from a run of C.
 
 NavIC follows the C rules, but no stored data set checks it. Last bits can differ
-between targets and, on macOS and iOS, between debug and release. In the RTK filter
-such differences can grow. With default `std` math on macOS ARM64, release tests
-require every solution line of all stored RTK float runs but two to equal the whole
-stored C `.pos` text. This covers 2672 lines and excludes the headers. Two runs have
-separate checks.
+between targets and, on macOS and iOS, between debug and release. With default `std`
+math on macOS ARM64, release tests require every solution line of all stored RTK float
+runs but two to equal the whole stored C `.pos` text. This covers 2672 lines of 23 runs
+and excludes the headers: 955 lines of 8 runs equal the text of the unchanged program,
+and 1717 lines of 15 runs the text of the changed one. Two runs have separate checks.
 
 - In `multi_dop`, the changed choice of reference satellite can alter deviation digits.
 - In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
   and deviations. The position check allows 0.15 m per axis from C. The deviations
   are only printed as information.
 
-Eight stored runs with integer ambiguity search (continuous, instantaneous and static
-start) are compared too. In release builds on macOS ARM64 all their 831 solution lines
-must equal the C text. On every target the tests require the time, status and satellite
-count of C, ratio, position and deviations within stated bounds, and for each search the
-satellite pairs, integers and verdict of the C trace. These checks compare with C only; no
-test measures the rate of wrong fixes. See the
+Nine stored runs with integer ambiguity search (continuous, instantaneous, static
+start, and one with dynamics and 30 s between the epochs) are compared too. In release
+builds on macOS ARM64 all their 951 solution lines must equal the C text; 115 of them are
+text of the unchanged program. On every target the tests require the time, status and
+satellite count of C, ratio, position and deviations within stated bounds, and for each
+search of eight runs the satellite pairs, integers and verdict of the C trace. These
+checks compare with C only; no test measures the rate of wrong fixes. The run with
+dynamics is also checked against surveyed marks, as a guard against jumps, not as a
+claim of accuracy. See the
 [tests of fixed solutions](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_fix_reference.rs).
 
 See the [RTK reference tests](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_reference.rs) for current
