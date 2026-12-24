@@ -58,7 +58,7 @@ mod large {
     /// waves, on the equator.
     pub(crate) fn made(count: usize, points: usize) -> Files {
         let mut files = Files {
-            reader: Arc::new(move |path, _, _| Ok(made_file(path, points))),
+            reader: Arc::new(move |path, _, _| solution(made_file(path, points))),
             ..Files::default()
         };
         files.add(
@@ -108,6 +108,11 @@ fn rows(files: &Files) -> Vec<(&'static str, String, String)> {
                 open.file().places.len().to_string(),
             ),
             Row::Failed { name, text, .. } => ("failed", name.to_owned(), text.to_owned()),
+            Row::Kml(open) => {
+                let prepared = open.prepared();
+                let coordinates = prepared.coordinates.to_string();
+                ("kml", open.name().to_owned(), coordinates)
+            }
         })
         .collect()
 }
@@ -184,7 +189,7 @@ pub(crate) fn waiting_reader() -> (Files, Receiver<()>, Sender<()>, Receiver<boo
                 saw.send(progress.is_cancelled()).expect("the test waits");
                 return Err(Failure::Cancelled);
             }
-            solution_file::open(path, limits, progress)
+            read_file(path, limits, progress)
         }),
         ..Files::default()
     };
@@ -372,7 +377,7 @@ fn the_rows_keep_the_order_of_the_added_files_while_they_end() {
         let mut files = Files {
             reader: Arc::new(move |path, limits, progress| {
                 wait.lock().expect("one reader").recv().expect("a word");
-                solution_file::open(path, limits, progress)
+                read_file(path, limits, progress)
             }),
             ..Files::default()
         };

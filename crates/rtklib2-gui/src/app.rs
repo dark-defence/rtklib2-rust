@@ -430,7 +430,7 @@ impl App {
             ui.ctx().request_repaint_after(*until - now);
         }
         egui::Panel::bottom("status_bar").show(ui, |ui| {
-            let files = self.files.open_files().count();
+            let files = self.files.open_count();
             let status = status_bar::Status {
                 notice: self.notice.as_ref().map(|(notice, _)| notice.as_str()),
                 name: name.as_deref(),

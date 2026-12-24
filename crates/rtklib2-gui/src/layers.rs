@@ -1250,6 +1250,8 @@ fn file_row(
             })
             .inner
         }
+        // Its rows are not drawn yet.
+        Row::Kml(_) => None,
         Row::Failed { name, text, .. } => {
             name_line(ui, name, false);
             ui.add(egui::Label::new(egui::RichText::new(text).small()).selectable(false));
