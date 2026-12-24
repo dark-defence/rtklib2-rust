@@ -515,21 +515,14 @@ pub(crate) struct LayerList {
 
 impl Default for LayerList {
     fn default() -> LayerList {
-        let first = ReceiverId::FIRST;
-        LayerList {
+        let mut list = LayerList {
             spreads: [None; 2],
-            rows: [
-                (TrackOrigin::Raw(first), 0),
-                (TrackOrigin::Processed(first), 1),
-            ]
-            .map(|(origin, slot)| {
-                let look = Some(Look::Slot(slot));
-                (origin, RowState { shown: true, look })
-            })
-            .into(),
+            rows: Vec::new(),
             receiver_listed: false,
             states: States::default(),
-        }
+        };
+        list.add_receiver(ReceiverId::FIRST);
+        list
     }
 }
 
@@ -551,6 +544,26 @@ impl LayerList {
             self.rows.iter().any(|&(of, state)| {
                 of != origin && self.listed(of) && state.look == Some(Look::Slot(slot))
             })
+        };
+        (0..SLOTS.len())
+            .find(|&slot| !taken(slot))
+            .map_or(Look::Grey, Look::Slot)
+    }
+
+    /// Adds the two rows of the receiver `id`, each with the first look that no row
+    /// has.
+    fn add_receiver(&mut self, id: ReceiverId) {
+        for origin in [TrackOrigin::Raw(id), TrackOrigin::Processed(id)] {
+            let look = Some(self.free_look_of_all());
+            self.rows.push((origin, RowState { shown: true, look }));
+        }
+    }
+
+    /// The first look that no row has, on the screen or not.
+    fn free_look_of_all(&self) -> Look {
+        let taken = |slot| {
+            let look = Some(Look::Slot(slot));
+            self.rows.iter().any(|&(_, state)| state.look == look)
         };
         (0..SLOTS.len())
             .find(|&slot| !taken(slot))
