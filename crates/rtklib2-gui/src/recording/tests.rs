@@ -196,6 +196,19 @@ fn a_recording_holds_what_a_connection_of_the_same_bytes_holds() {
             .count()
             > 200
     );
+    // The plots over time lie as far apart as the messages were sent.
+    let view = recorded.model.view_time(Instant::now());
+    let instants: Vec<Instant> = recorded
+        .model
+        .history
+        .positions(view)
+        .map(|s| s.0)
+        .collect();
+    let (first, last) = (instants[0], instants[instants.len() - 1]);
+    let seconds = recorded.facts.end - recorded.facts.start;
+    let apart = (last - first).as_secs_f64();
+    assert!((apart - seconds).abs() < 2.0, "{apart} and {seconds}");
+    assert_eq!(last, view);
     let start = recorded.facts.start;
     let of_live = places(&live, start);
     assert!(of_live.contains("Some"), "no satellite has a place");

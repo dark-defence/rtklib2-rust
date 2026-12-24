@@ -512,8 +512,8 @@ impl Receivers {
 
     /// Adds an entry for the recording at `path`, selects it and gives its id;
     /// `base` stands for the first time of its messages. It is read in
-    /// [`Receivers::poll`], one recording at a time. `None` when the list is full. An entry of a receiver is
-    /// never used, also not an empty one.
+    /// [`Receivers::poll`], one recording at a time. `None` when the list is
+    /// full. An entry of a receiver is never used, also not an empty one.
     pub(crate) fn open_recording(&mut self, path: PathBuf, base: Instant) -> Option<ReceiverId> {
         if self.list.len() >= RECEIVERS_MAX {
             return None;
