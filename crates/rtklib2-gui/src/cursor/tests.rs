@@ -161,3 +161,26 @@ fn a_step_goes_by_the_epochs_of_the_owner_and_then_of_all() {
     assert_eq!(next(&[A, C], 5.2, false), Some(5.0));
     assert_eq!(next(&[A, C], 5.2, true), Some(5.4));
 }
+
+#[test]
+fn a_pointed_moment_is_above_the_kept_one() {
+    let [five, seven] = [5.0, 7.0].map(|t| midnight() + t);
+    let mut cursor = TimeCursor::default();
+    assert!(cursor.at().is_none());
+    assert!(cursor.keep(five));
+    assert!(!cursor.keep(five));
+    assert!(cursor.at() == Some(five));
+    assert!(cursor.point(seven));
+    assert!(!cursor.point(seven));
+    assert!(cursor.at() == Some(seven));
+    cursor.leave();
+    assert!(cursor.at() == Some(five));
+    // Keeping forgets the pointed one.
+    cursor.point(seven);
+    assert!(!cursor.keep(seven));
+    cursor.leave();
+    assert!(cursor.at() == Some(seven));
+    cursor.point(five);
+    cursor.live();
+    assert!(cursor.at().is_none());
+}

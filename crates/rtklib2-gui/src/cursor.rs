@@ -12,26 +12,45 @@ use crate::series::difference::LONGEST_APART_S;
 #[cfg(test)]
 mod tests;
 
-/// The moment that the user points at.
+/// The moment that the user looks at: the one that is kept, and above it the one that is
+/// under the pointer. No moment is the newest one.
 #[derive(Default)]
 pub(crate) struct TimeCursor {
     at: Option<Time>,
+    hover: Option<Time>,
 }
 
 impl TimeCursor {
     pub(crate) fn at(&self) -> Option<Time> {
-        self.at
+        self.hover.or(self.at)
     }
 
-    /// Takes the time of an epoch; true when it is another one than before.
-    pub(crate) fn set(&mut self, epoch: Time) -> bool {
-        let changed = self.at != Some(epoch);
-        self.at = Some(epoch);
-        changed
+    /// Keeps the time of an epoch and forgets the one under the pointer; true when the
+    /// moment is another one than before.
+    pub(crate) fn keep(&mut self, epoch: Time) -> bool {
+        let before = self.at();
+        (self.at, self.hover) = (Some(epoch), None);
+        before != self.at()
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.at = None;
+    /// Takes the time of the epoch under the pointer, above the kept one; true when the
+    /// moment is another one than before.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the plots keep each moment"))]
+    pub(crate) fn point(&mut self, epoch: Time) -> bool {
+        let before = self.at();
+        self.hover = Some(epoch);
+        before != self.at()
+    }
+
+    /// The pointer is gone: the kept moment holds again.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the plots keep each moment"))]
+    pub(crate) fn leave(&mut self) {
+        self.hover = None;
+    }
+
+    /// Forgets the kept moment and the one under the pointer.
+    pub(crate) fn live(&mut self) {
+        *self = Self::default();
     }
 }
 

@@ -133,7 +133,7 @@ impl PlotsView {
         };
         let layers = self.layers(files);
         if let Some(epoch) = cursor::snap(&as_epochs(&layers), origin + at)
-            && self.cursor.set(epoch)
+            && self.cursor.keep(epoch)
         {
             ctx.request_repaint();
         }

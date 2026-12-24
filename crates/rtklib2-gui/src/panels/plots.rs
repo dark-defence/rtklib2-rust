@@ -383,7 +383,7 @@ impl PlotsView {
             self.values.clear();
             self.steps.clear();
             if !any_open {
-                self.cursor.clear();
+                self.cursor.live();
             }
             if any_open {
                 ui.label(HIDDEN_TEXT);
