@@ -1,5 +1,6 @@
 use super::super::table::TABLE;
 use super::*;
+use crate::pos::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
 
 /// A set with these values over the defaults.
 fn set_of(values: &[(&str, &str)]) -> OptionSet {
@@ -236,6 +237,56 @@ fn values_of_the_writer_are_not_listed() {
     ] {
         check_values(key, &[value], ["", "", "", ""]);
         assert_eq!(set_of(&[(key, value)]).pos_options().1, [], "{key}={value}");
+    }
+}
+
+/// The defaults of a file are the defaults of the writer but for the time form `hms`.
+#[test]
+fn writer_options_of_the_default_set() {
+    let set = OptionSet::default();
+    let mut expected = PosOptions::default();
+    expected.time_form = PosTimeForm::Calendar;
+    assert_eq!(set.pos_options(), (expected, Vec::new()));
+    assert!(set.writes_header());
+    assert!(!set_of(&[("out-outhead", "off")]).writes_header());
+}
+
+/// Each word of the writer keys gives its field. A negative number of decimals is 0, an
+/// empty separator stays empty, and a key that is listed leaves the default.
+#[test]
+fn each_writer_field_takes_the_value_of_its_key() {
+    let options = |values: &[(&str, &str)]| set_of(values).pos_options().0;
+    for (word, form) in [
+        ("llh", PosForm::Geodetic),
+        ("xyz", PosForm::Ecef),
+        ("enu", PosForm::Baseline),
+        ("nmea", PosForm::Geodetic),
+    ] {
+        assert_eq!(options(&[("out-solformat", word)]).form, form, "{word}");
+    }
+    for (word, angle_form) in [
+        ("deg", PosAngleForm::Degrees),
+        ("dms", PosAngleForm::DegreesMinutesSeconds),
+    ] {
+        assert_eq!(options(&[("out-degform", word)]).angle_form, angle_form);
+    }
+    for (word, system) in [
+        ("gpst", PosTimeSystem::Gps),
+        ("utc", PosTimeSystem::Utc),
+        ("jst", PosTimeSystem::Jst),
+    ] {
+        assert_eq!(options(&[("out-timesys", word)]).time_system, system);
+    }
+    let week = options(&[("out-timeform", "tow")]);
+    assert_eq!(week.time_form, PosTimeForm::Week);
+    for (value, decimals) in [("-1", 0), ("0", 0), ("12", 12), ("25", 25)] {
+        let read = options(&[("out-timendec", value)]);
+        assert_eq!(read.time_decimals, decimals, "{value}");
+    }
+    for (value, separator) in [(" ", ""), (";", ";"), ("\\t", "\\t")] {
+        let read = options(&[("out-fieldsep", value)]);
+        assert_eq!((read.separator.as_str(), read.base), (separator, None));
+        assert_eq!(read.option_lines, Vec::<String>::new());
     }
 }
 
