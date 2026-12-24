@@ -764,6 +764,20 @@ Programs (8).
 - Effect: On a full disk C leaves a cut file with no message. Read from the C source, not
   measured.
 
+### KD-ST5
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 296-301, with the macros `NL` and
+  `IL`, lines 85 and 92, and `NFREQGLO`, `src/rtklib.h` line 161.
+- C does: With GLONASS auto calibration the status file has one receiver bias line
+  (`$HWBIAS`) for each frequency, but there are receiver bias states for the first two
+  only. With three or more frequencies the third line prints the phase bias of satellite
+  G01, and the fourth that of G02.
+- rtklib2 does: Writes the lines of the two receiver bias states only.
+- Effect: Only runs with `pos2-gloarmode=autocal` and three or more frequencies. Read from
+  the C source, not measured. No stored status file has it.
+
 ### KD-PS16
 
 - Kind: output that breaks the cited standard or the format rule.

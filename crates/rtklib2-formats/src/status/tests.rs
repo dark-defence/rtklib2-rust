@@ -86,6 +86,22 @@ fn the_atmosphere_lines_print_the_receiver_and_the_satellite() {
     );
 }
 
+#[test]
+fn the_receiver_bias_lines_are_those_of_the_two_biases() {
+    let lines = |frequencies| {
+        let mut text = String::new();
+        let float = [Some(0.006_66), Some(-0.000_04)];
+        receiver_bias_lines(&mut text, STAMP, frequencies, float, [Some(0.25), None]);
+        text
+    };
+    let first = "$HWBIAS,2442,172800.000,5,1,0.0067,0.2500\n";
+    let second = "$HWBIAS,2442,172800.000,5,2,-0.0000,0.0000\n";
+    assert_eq!(lines(1), first);
+    for frequencies in [2, 3, 4] {
+        assert_eq!(lines(frequencies), format!("{first}{second}"));
+    }
+}
+
 /// A row of satellite `name` with values that round to another digit when the rule is
 /// other than that of C.
 fn row(name: &str, frequency: usize) -> SatelliteRow {
