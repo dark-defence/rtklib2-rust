@@ -345,8 +345,9 @@ pub struct RinexObs {
 ///   with no observation type list, a RINEX 2 type count of 0 or less, or a type count so
 ///   large that the file ends inside the header gives [`Error::Header`]. RTKLIB-EX reads
 ///   on with no observation types in the first two cases; in the third it reads the later
-///   lines as types and gives no data. The numbers of [`RinexObs::station`] are the
-///   exception: one that is blank or does not parse reads as 0, as in RTKLIB-EX.
+///   lines as types and gives no data. The antenna delta of [`RinexObs::station`] is
+///   the exception: a number that is blank or does not parse reads as 0. RTKLIB-EX reads
+///   the start of such a text as far as it is a number.
 /// - K19: two records of one satellite in one epoch record: the first in the file stays,
 ///   and the later one is dropped. The RINEX reader of RTKLIB-EX keeps both; its
 ///   programs sort all records by time, receiver and satellite after reading and keep one
