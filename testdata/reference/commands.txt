@@ -11422,3 +11422,37 @@ trace has one pair of values of the base and then, two or three times, one pair 
 
 Test: crates/rtklib2-formats/tests/antenna_reference.rs, function
 range_corrections_agree_with_the_c_program.
+
+49. Run of rnx2rtkp with observation files of two RINEX versions
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the
+run: 2026-12-24. Platform: as section 3. The files are made for this run: the systems of one
+station file are split over two versions on purpose. No claim is made that receivers or
+archives give such a pair.
+
+  testdata/reference/post_mix_a_211.obs: the GPS records of STR1_OBS of section 14, one epoch
+      in 900 s, RINEX 2.11, written by convbin of the reference commit.
+  testdata/reference/post_mix_b_304.obs: the records of the other systems of the same file,
+      one epoch in 900 s, RINEX 3.04, written by the same program.
+
+The source is data of Geoscience Australia, CC BY 4.0; the attribution of section 13, part
+(b), applies. A header of these files holds the time of the run, so another run gives other
+bytes: the files are stored as they were made.
+
+Commands (sh):
+
+  r=testdata/rinex; R=$r/STR100AUS_R_20263000000_01H_30S_MO.rnx
+  convbin -r rinex -v 2.11 -ti 900 -y R -y E -y J -y S -y C -y I -o <out>/mix_a_211.obs $R
+  convbin -r rinex -v 3.04 -ti 900 -y G -o <out>/mix_b_304.obs $R
+  <bin> -k testdata/reference/post_base_prefix.conf -ti 900 -o <out>/f_small.pos "<out>/mix_*.obs" $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
+
+The solution lines of f_small.pos equal those of post_base_prefix.pos, with the program of
+section 14 and with the one of section 45; f_small.pos is not stored.
+
+Size and SHA-256:
+
+66360c621b56129628a34848adc8fe43ed914616e6eadda1024c121bef35cc5d    7361  post_mix_a_211.obs
+58ad89180ef2122bc5cb910ef7865c8fd6d9e0c2e77e50be688c798a6e06344d   33118  post_mix_b_304.obs
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and
+crates/rtklib2-stream/tests/post_files.rs.

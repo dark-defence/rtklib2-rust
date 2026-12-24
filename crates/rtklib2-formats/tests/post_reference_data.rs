@@ -845,21 +845,23 @@ fn files_have_the_listed_sizes() {
         (128, 672_873),
         "commands.txt: files and bytes"
     );
-    let later = commands
-        .split_once("\n47. Runs of rnx2rtkp")
-        .and_then(|(_, section)| section.split_once("\nSize and SHA-256:\n"))
-        .and_then(|(_, rest)| rest.split_once("\nTests: "))
-        .expect("commands.txt: list of section 47")
-        .0;
-    for line in later.lines().filter(|line| !line.is_empty()) {
-        let [_hash, size, name] = words(line)[..] else {
-            panic!("commands.txt: {line}")
-        };
-        let stored = std::fs::metadata(testdata("reference").join(name))
-            .unwrap_or_else(|error| panic!("{name}: {error}"))
-            .len();
-        assert_eq!(stored, size.parse().expect("size"), "{name}: size");
-        listed.insert(name.to_string());
+    for (number, title) in [(47, "Runs of rnx2rtkp"), (49, "Run of rnx2rtkp")] {
+        let later = commands
+            .split_once(&format!("\n{number}. {title}"))
+            .and_then(|(_, section)| section.split_once("\nSize and SHA-256:\n"))
+            .and_then(|(_, rest)| rest.split_once("\nTests: "))
+            .unwrap_or_else(|| panic!("commands.txt: list of section {number}"))
+            .0;
+        for line in later.lines().filter(|line| !line.is_empty()) {
+            let [_hash, size, name] = words(line)[..] else {
+                panic!("commands.txt: {line}")
+            };
+            let stored = std::fs::metadata(testdata("reference").join(name))
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+                .len();
+            assert_eq!(stored, size.parse().expect("size"), "{name}: size");
+            listed.insert(name.to_string());
+        }
     }
     for name in post_files("") {
         assert!(listed.contains(&name), "{name}: no line in commands.txt");
@@ -991,4 +993,29 @@ fn stable_files_are_near_the_files_of_the_unchanged_program() {
         }
     }
     assert_eq!(changed_q, 1, "lines with another Q");
+}
+
+// Section 49: one station file split by system over two RINEX versions.
+#[test]
+fn the_files_of_two_versions_split_the_systems() {
+    let read = |name: &str| {
+        rtklib2_formats::rinex::read_obs_file(testdata(&format!("reference/{name}")))
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+    };
+    for (name, version, gps) in [
+        ("post_mix_a_211.obs", 2.11, true),
+        ("post_mix_b_304.obs", 3.04, false),
+    ] {
+        let file = read(name);
+        assert_eq!(file.version, version, "{name}: version");
+        assert_eq!(file.epochs.len(), 4, "{name}: epochs");
+        for epoch in &file.epochs {
+            assert!(!epoch.satellites.is_empty(), "{name}: satellites");
+            let only = epoch
+                .satellites
+                .iter()
+                .all(|sat| (sat.satellite.system() == rtklib2_core::sat::System::Gps) == gps);
+            assert!(only, "{name}: systems");
+        }
+    }
 }
