@@ -59,6 +59,10 @@ const ION_VALUES: usize = 4;
 const GPS_ALPHA_ID: &[u8] = b"GPSA";
 const GPS_BETA_ID: &[u8] = b"GPSB";
 
+/// Start of the `IONOSPHERIC CORR` lines that hold the alpha and the beta values of QZSS.
+const QZSS_ALPHA_ID: &[u8] = b"QZSA";
+const QZSS_BETA_ID: &[u8] = b"QZSB";
+
 /// Column and width of the PRN of a RINEX 2 record.
 const PRN_COLUMN: usize = 0;
 const PRN_WIDTH: usize = 2;
@@ -280,15 +284,17 @@ enum Decoded {
 /// record and keep none; this reader does the same. A missing `RINEX VERSION / TYPE` or
 /// `END OF HEADER` gives [`Error::Header`].
 ///
-/// The Klobuchar parameters are read from the lines `ION ALPHA` and `ION BETA` (RINEX 2)
-/// and from the lines `IONOSPHERIC CORR` that start with `GPSA` and `GPSB` (RINEX 3), for
-/// the file types `N`, `J` and `L`. The other `IONOSPHERIC CORR` lines (`GAL`,
-/// `QZSA`, `BDSA`, `IRNA` and the others), `TIME SYSTEM CORR`, `DELTA-UTC: A0,A1,T,W` and
-/// `LEAP SECONDS` are not used. When no such line is in the header, [`Navigation::klobuchar`]
-/// is `None`: in RTKLIB-EX the eight values stay 0.0, and its ionosphere model then uses
-/// its default parameters. The reader never puts the default into the result. When only
-/// one of the alpha and the beta lines is present, the result is `Some` and the four
-/// values of the missing line are 0.0.
+/// The Klobuchar parameters of GPS are read from the lines `ION ALPHA` and `ION BETA`
+/// (RINEX 2) and from the lines `IONOSPHERIC CORR` that start with `GPSA` and `GPSB`
+/// (RINEX 3); those of QZSS ([`Navigation::qzss_klobuchar`]) from the lines that start with
+/// `QZSA` and `QZSB`. Both are read for the file types `N`, `J` and `L`. The other
+/// `IONOSPHERIC CORR` lines (`GAL`, `BDSA`, `IRNA` and the others), `TIME SYSTEM CORR`,
+/// `DELTA-UTC: A0,A1,T,W` and `LEAP SECONDS` are not used. When no line of GPS is in the
+/// header, [`Navigation::klobuchar`] is `None`: in RTKLIB-EX the eight values stay 0.0, and its ionosphere model then uses
+/// its default parameters. The reader never puts the default into the result. The values of
+/// QZSS are `None` in the same way. When only one of the alpha and the beta lines of a
+/// system is present, the result is `Some` and the four values of the missing line are
+/// 0.0.
 ///
 /// # Records
 ///
@@ -463,7 +469,7 @@ enum Decoded {
 /// ```
 pub fn read_nav<R: BufRead>(reader: R) -> Result<Navigation, Error> {
     let mut lines = Lines::new(reader);
-    let (layout, klobuchar) = read_header(&mut lines)?;
+    let (layout, gps, qzss) = read_header(&mut lines)?;
     let mut kepler = Vec::new();
     let mut glonass = Vec::new();
     let mut sbas = Vec::new();
@@ -479,7 +485,8 @@ pub fn read_nav<R: BufRead>(reader: R) -> Result<Navigation, Error> {
             None => {}
         }
     }
-    let mut nav = Navigation::new(kepler, klobuchar);
+    let mut nav = Navigation::new(kepler, gps.values());
+    nav.set_qzss_klobuchar(qzss.values());
     for geph in glonass {
         nav.insert_glonass(geph);
     }
@@ -504,11 +511,24 @@ pub fn read_nav_file<P: AsRef<Path>>(path: P) -> Result<Navigation, Error> {
     read_nav(std::io::BufReader::new(file))
 }
 
-/// The Klobuchar lines of the header.
+/// The Klobuchar lines of one system in the header.
 #[derive(Default)]
 struct IonLines {
     alpha: Option<[f64; ION_VALUES]>,
     beta: Option<[f64; ION_VALUES]>,
+}
+
+impl IonLines {
+    /// `None` without a line; a missing line gives four values of 0.0.
+    fn values(self) -> Option<Klobuchar> {
+        match (self.alpha, self.beta) {
+            (None, None) => None,
+            (alpha, beta) => Some(Klobuchar {
+                alpha: alpha.unwrap_or_default(),
+                beta: beta.unwrap_or_default(),
+            }),
+        }
+    }
 }
 
 /// Reads the four values of an ionosphere line from `column`. A blank value is 0.0.
@@ -565,9 +585,10 @@ fn read_version_line(line: &Line) -> Result<Layout, Error> {
 }
 
 /// Reads the header up to `END OF HEADER`. Gives the layout of the file and the Klobuchar
-/// parameters.
-fn read_header<R: BufRead>(lines: &mut Lines<R>) -> Result<(Layout, Option<Klobuchar>), Error> {
+/// lines of GPS and of QZSS.
+fn read_header<R: BufRead>(lines: &mut Lines<R>) -> Result<(Layout, IonLines, IonLines), Error> {
     let mut ion = IonLines::default();
+    let mut qzss = IonLines::default();
     let mut layout: Option<Layout> = None;
     loop {
         let Some(line) = lines.next_line()? else {
@@ -583,14 +604,7 @@ fn read_header<R: BufRead>(lines: &mut Lines<R>) -> Result<(Layout, Option<Klobu
             // No data of these lines is used.
         } else if let Some(layout) = layout {
             if label_has(label, "END OF HEADER") {
-                let klobuchar = match (ion.alpha, ion.beta) {
-                    (None, None) => None,
-                    (alpha, beta) => Some(Klobuchar {
-                        alpha: alpha.unwrap_or_default(),
-                        beta: beta.unwrap_or_default(),
-                    }),
-                };
-                return Ok((layout, klobuchar));
+                return Ok((layout, ion, qzss));
             }
             if !layout.reads_ionosphere() {
                 continue;
@@ -604,6 +618,10 @@ fn read_header<R: BufRead>(lines: &mut Lines<R>) -> Result<(Layout, Option<Klobu
                     ion.alpha = Some(read_ion_values(&line, ION_3_COLUMN)?);
                 } else if line.bytes.starts_with(GPS_BETA_ID) {
                     ion.beta = Some(read_ion_values(&line, ION_3_COLUMN)?);
+                } else if line.bytes.starts_with(QZSS_ALPHA_ID) {
+                    qzss.alpha = Some(read_ion_values(&line, ION_3_COLUMN)?);
+                } else if line.bytes.starts_with(QZSS_BETA_ID) {
+                    qzss.beta = Some(read_ion_values(&line, ION_3_COLUMN)?);
                 }
             }
         } else if label_has(label, "END OF HEADER") {
