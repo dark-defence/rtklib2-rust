@@ -38,6 +38,12 @@ const RATIO_CAP: f64 = 999.9;
 /// A threshold below this turns the search off: the second best candidate is never better
 /// than the best one.
 const SMALLEST_RATIO_THRESHOLD: f64 = 1.0;
+/// RTKLIB-EX default of the variance of one held integer (cycles^2).
+const DEFAULT_HOLD_VARIANCE: f64 = 0.1;
+/// RTKLIB-EX default of the least number of pairs of a hold.
+const DEFAULT_MIN_HOLD_PAIRS: u32 = 5;
+/// RTKLIB-EX default of the elevation below which a satellite is not held (rad).
+const DEFAULT_HOLD_ELEVATION_MASK: f64 = 0.0;
 /// The number of pairs above which the ratio threshold stays the same. RTKLIB-EX value.
 const THRESHOLD_PAIRS_LIMIT: usize = 50;
 /// The three rows of the ratio threshold that depends on the number of pairs: each row is a
@@ -236,10 +242,23 @@ pub struct AmbiguityOptions {
     /// `pos2-mindropsats`, default 10.
     pub min_drop_pairs: u32,
     /// The number of fixed epochs in a row after which
-    /// [`RtkMode::StaticStart`](super::RtkMode::StaticStart) changes to kinematic; with 0 or
-    /// 1 the first fixed epoch does it. Nothing else reads it. RTKLIB-EX option
-    /// `pos2-arminfix`, default 20.
+    /// [`RtkMode::StaticStart`](super::RtkMode::StaticStart) changes to kinematic and the
+    /// hold of [`AmbiguityMode::FixAndHold`] starts; with 0 or 1 the first fixed epoch does
+    /// it. A float epoch starts the count again. RTKLIB-EX option `pos2-arminfix`,
+    /// default 20.
     pub min_fixed_epochs: u32,
+    /// The variance of one held integer (cycles^2): the smaller it is, the closer the float
+    /// ambiguities come to the integers. Not below 0. RTKLIB-EX option `pos2-varholdamb`,
+    /// default 0.1.
+    pub hold_variance: f64,
+    /// Least number of pairs of a hold. It counts pairs of one reference and one other
+    /// satellite on one frequency, not satellites. With fewer pairs the filter does not
+    /// change and [`RtkEvent::TooFewToHold`](super::RtkEvent::TooFewToHold) is given.
+    /// RTKLIB-EX option `pos2-minholdsats`, default 5.
+    pub min_hold_pairs: u32,
+    /// Elevation below which a satellite is not held (rad; the RTKLIB-EX option is in
+    /// degrees). May be negative. RTKLIB-EX option `pos2-elmaskhold`, default 0.
+    pub hold_elevation_mask: f64,
 }
 
 impl Default for AmbiguityOptions {
@@ -256,6 +275,9 @@ impl Default for AmbiguityOptions {
             min_fixed_satellites: DEFAULT_MIN_FIXED_SATELLITES,
             min_drop_pairs: DEFAULT_MIN_DROP_PAIRS,
             min_fixed_epochs: DEFAULT_MIN_FIXED_EPOCHS,
+            hold_variance: DEFAULT_HOLD_VARIANCE,
+            min_hold_pairs: DEFAULT_MIN_HOLD_PAIRS,
+            hold_elevation_mask: DEFAULT_HOLD_ELEVATION_MASK,
         }
     }
 }

@@ -1153,8 +1153,8 @@ impl RtkOptions {
     /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
     /// threshold is below 0.
     ///
-    /// Five fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
-    /// a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
+    /// Six fields may be negative: `elevation_mask` and the two masks of [`AmbiguityOptions`]
+    /// (rad, a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
     /// is used), `min_lock` (the lock count of a new bias is `-min_lock`) and
     /// `doppler_error` (0 or below gives each range rate one deviation, see
     /// [`SppOptions::doppler_error`]). A value of 0 passes for the ratios, factors and
@@ -1171,6 +1171,7 @@ impl RtkOptions {
             self.acceleration_noise_vertical, self.position_variance_limit,
             self.receiver_error, self.ambiguity.ratio_threshold,
             self.ambiguity.ratio_threshold_min, self.ambiguity.ratio_threshold_max,
+            self.ambiguity.hold_variance,
         ];
         non_negative.extend(self.error_ratio);
         non_negative.extend(self.slip_threshold_gf);
@@ -1181,7 +1182,8 @@ impl RtkOptions {
         let finite_ok = self.elevation_mask.is_finite()
             && self.snr_max.is_finite()
             && self.doppler_error.is_finite()
-            && self.ambiguity.elevation_mask.is_finite();
+            && self.ambiguity.elevation_mask.is_finite()
+            && self.ambiguity.hold_elevation_mask.is_finite();
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {
             Ok(())

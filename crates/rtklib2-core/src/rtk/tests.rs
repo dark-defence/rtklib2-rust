@@ -79,6 +79,31 @@ fn rejects(change: impl FnOnce(&mut RtkOptions)) {
     assert_eq!(o.validate(), Err(Error::InvalidOptions));
 }
 
+/// The values of a hold that are not negative refuse a negative value, and each refuses a
+/// value that is not finite; the mask of the hold may be negative.
+#[test]
+fn validate_checks_the_values_of_a_hold() {
+    for value in [f64::NAN, f64::INFINITY, -0.1] {
+        rejects(|o| o.ambiguity.hold_variance = value);
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        rejects(|o| o.ambiguity.hold_elevation_mask = value);
+    }
+    let mut options = RtkOptions::default();
+    options.ambiguity.hold_variance = 0.0;
+    options.ambiguity.hold_elevation_mask = -0.1;
+    assert_eq!(options.validate(), Ok(()));
+}
+
+/// The defaults of a hold. Source: RTKLIB-EX source, read.
+#[test]
+fn default_hold_values_equal_the_c_defaults() {
+    let ambiguity = RtkOptions::default().ambiguity;
+    assert_eq!(ambiguity.hold_variance, 0.1);
+    assert_eq!(ambiguity.min_hold_pairs, 5);
+    assert_eq!(ambiguity.hold_elevation_mask, 0.0);
+}
+
 /// Zero frequencies.
 #[test]
 fn validate_rejects_zero_frequencies() {
