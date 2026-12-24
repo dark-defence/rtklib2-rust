@@ -301,8 +301,8 @@ fn printed(options: &PosOptions, solution: &Solution) -> ([f64; 3], [f64; 6], [f
 /// Half of the last printed digit of a velocity (m/s).
 const HALF_VELOCITY: f64 = 0.5e-5;
 
-/// The velocity read back is the written one within half a step: in the order of the
-/// columns of the form, all zero for a solution without a velocity.
+/// The velocity read back is the written one within half a step: in the order of
+/// the columns of the form, all zero for a solution without a velocity.
 fn assert_velocity(
     options: &PosOptions,
     solution: &Solution,

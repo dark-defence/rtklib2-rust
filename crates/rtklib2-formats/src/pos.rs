@@ -466,9 +466,9 @@ impl<W: Write> PosWriter<W> {
     /// Writes one solution line, or none when the solution is above
     /// [`PosOptions::max_deviation`].
     ///
-    /// The time, the position and the velocity are written as [`PosOptions`] says. In the week form a
-    /// time of week that is half a print step or less before the week end goes to the next
-    /// week, with time of week 0 (known difference KD-PS13).
+    /// The time, the position and the velocity are written as [`PosOptions`] says. In the
+    /// week form a time of week that is half a print step or less before the week end goes
+    /// to the next week, with time of week 0 (known difference KD-PS13).
     ///
     /// Latitude and longitude come from
     /// [`ecef_to_geodetic`](rtklib2_core::coord::ecef_to_geodetic), with the deviations of
