@@ -179,7 +179,7 @@ fn each_shown_file_has_a_line_in_each_of_the_three_plots() {
             assert!(frame.text.contains(label), "{label}: {}", frame.text);
         }
         assert!(frame.text.contains("GPST"));
-        assert!(!frame.text.contains(BUTTON_TEXT));
+        assert!(!frame.text.contains(OPEN_TEXT));
     }
 }
 
@@ -192,7 +192,7 @@ fn a_hidden_file_has_no_line() {
     // Both hidden.
     let (view, frame) = drawn(&[], true, SCREEN);
     assert!(frame.text.contains("Show a file to see its plots."));
-    assert!(!frame.text.contains(BUTTON_TEXT));
+    assert!(!frame.text.contains(OPEN_TEXT));
     assert!(view.kept.is_none());
 }
 
@@ -215,7 +215,7 @@ fn with_no_open_file_the_view_has_a_button() {
     let first = frame(&ctx, &mut view, &[], false, SCREEN, Vec::new());
     let mut all = Vec::new();
     first.shapes.iter().for_each(|c| texts(&c.shape, &mut all));
-    let button = all.iter().find(|(text, _)| text == BUTTON_TEXT);
+    let button = all.iter().find(|(text, _)| text == OPEN_TEXT);
     let pos = button.expect("the button").1.center();
     let click = |pressed| egui::Event::PointerButton {
         pos,
@@ -416,6 +416,9 @@ fn no_line_crosses_a_long_step_in_time() {
 
 /// The middle of the plot of East in a window of [`SCREEN`].
 const ON_A_PLOT: egui::Pos2 = egui::pos2(640.0, 150.0);
+
+/// The numbers of the values left of the plot of East.
+const ON_THE_VALUES: egui::Pos2 = egui::pos2(30.0, 150.0);
 
 fn wheel(delta: f32) -> Vec<egui::Event> {
     vec![
@@ -916,6 +919,92 @@ fn d3_a_typed_place_is_in_no_debug_text() {
     for number in ["12.3456", "98.7654", "4321"] {
         assert!(!debug.contains(number), "{debug}");
     }
+}
+
+/// Drags from `from` by `by` and gives back the values that the plot of East showed in
+/// the frame of the last move, next to those of the data.
+fn drag(
+    ctx: &egui::Context,
+    view: &mut PlotsView,
+    shown: &[PlotFile<'_>],
+    from: egui::Pos2,
+    by: egui::Vec2,
+) -> ([f64; 2], [f64; 2]) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let step = |view: &mut PlotsView, events| {
+        frame(ctx, view, shown, true, SCREEN, events);
+    };
+    step(view, vec![egui::Event::PointerMoved(from)]);
+    step(view, vec![button(from, true)]);
+    step(view, vec![egui::Event::PointerMoved(from + by / 2.0)]);
+    step(view, vec![egui::Event::PointerMoved(from + by)]);
+    let kept = view.kept.as_ref().expect("lines");
+    let drawings = kept.files.iter().map(|drawings| &drawings[0]);
+    let wanted = y_range(drawings, kept.key.range).expect("points");
+    let seen = view.y_seen[0];
+    step(view, vec![button(from + by, false)]);
+    (seen, wanted)
+}
+
+fn assert_same_values(seen: [f64; 2], wanted: [f64; 2]) {
+    let tolerance = 1e-9 * (wanted[1] - wanted[0]);
+    for (seen, wanted) in seen.into_iter().zip(wanted) {
+        assert!((seen - wanted).abs() <= tolerance, "{seen} {wanted}");
+    }
+}
+
+// A drag on the plot and on the numbers of its values moves time only.
+#[test]
+fn a_drag_moves_time_and_leaves_the_values_to_the_data() {
+    let files = opened(&["rtk_gps_age"]);
+    let shown = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    frame(&ctx, &mut view, &shown, true, SCREEN, Vec::new());
+    let all = view.kept.as_ref().expect("lines").key.range;
+    let (seen, wanted) = drag(&ctx, &mut view, &shown, ON_A_PLOT, egui::vec2(80.0, 40.0));
+    assert_same_values(seen, wanted);
+    let moved = view.range.expect("a range of the user");
+    assert!(moved[0] < all[0], "{moved:?} {all:?}");
+    assert!(((moved[1] - moved[0]) - (all[1] - all[0])).abs() < 1e-6 * (all[1] - all[0]));
+
+    let (seen, wanted) = drag(
+        &ctx,
+        &mut view,
+        &shown,
+        ON_THE_VALUES,
+        egui::vec2(0.0, 40.0),
+    );
+    assert_same_values(seen, wanted);
+}
+
+// The first file of the list lies on top, as on the map: it is drawn last.
+#[test]
+fn the_first_file_is_drawn_over_the_others() {
+    fn colours(shape: &Shape, out: &mut Vec<Color32>) {
+        match shape {
+            Shape::Path(path) => {
+                if let ColorMode::Solid(color) = path.stroke.color {
+                    out.push(color);
+                }
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| colours(shape, out)),
+            _ => (),
+        }
+    }
+    let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
+    let (_, drawn) = drawn(&plotted(&files), true, SCREEN);
+    let mut order = Vec::new();
+    for clipped in &drawn.shapes {
+        colours(&clipped.shape, &mut order);
+    }
+    let last = |color| order.iter().rposition(|&c| c == color).expect("a line");
+    assert!(last(COLORS[0]) > last(COLORS[1]));
 }
 
 mod view;

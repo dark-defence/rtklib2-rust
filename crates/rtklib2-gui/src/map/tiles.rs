@@ -103,6 +103,12 @@ fn globe_part(projection: &Projection) -> Rect {
     globe.scale_from_center(MIDDLE_PART)
 }
 
+/// The size on the ground of one pixel of level 0 at the latitude `lat` (rad), in
+/// metres. Beyond the last row of tiles it is that of the last row.
+pub(crate) fn pixel_metres(lat: f64) -> f64 {
+    TAU * RE_WGS84 * lat.abs().min(latitude(0, 1)).cos() / TILE_PIXELS
+}
+
 /// The level that the view asks for, as a number with a fraction: the middle value over
 /// places of the globe in the view of the level whose pixels are as large as the pixels
 /// that are wanted there.
@@ -114,9 +120,7 @@ pub(crate) fn need(projection: &Projection, detail: Detail, pixels_per_point: f3
     let mut needs: Vec<f64> = ground_in(projection, globe_part(projection))
         .map(|ground| {
             let metres = projection.metres_per_point_at(geodetic_to_ecef(&ground).into_array());
-            let lat = ground.latitude_rad().abs().min(latitude(0, 1));
-            // The size on the ground of one pixel of level 0.
-            let pixel = TAU * RE_WGS84 * lat.cos() / TILE_PIXELS;
+            let pixel = pixel_metres(ground.latitude_rad());
             (pixel / (metres * points_per_pixel)).log2()
         })
         .collect();

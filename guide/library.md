@@ -17,7 +17,7 @@ The release has five packages: four library packages and the program package
 `rtklib2-cli`. They are listed in dependency order.
 
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
-   point positioning (SPP) and float RTK.
+   point positioning (SPP) and RTK.
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
 4. `rtklib2`: one public entry to the three libraries above.
@@ -86,6 +86,7 @@ A usual file run has these steps.
 Check every solve result. `Rtk::solve` can give these outcomes.
 
 - `Float`: a float solution.
+- `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on.
 - `Dgps`: used when fewer than four satellites have a valid phase.
 - `Single`: only when the option `output_single` is on, and the relative step ends early
   or its iteration fails. If the single point step was skipped, an earlier status and
@@ -94,6 +95,54 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 
 Check both the result and the status that the solution returns.
 
+With dynamics (`options.dynamics`, on by default) the RTK filter also carries the velocity
+and acceleration of the rover. Long epochs work with it: RTKLIB-EX can be wrong by
+kilometres there, and this library is not (KD-RK18 in the
+[list of fixed defects](fixed-c-defects.md)). With 300 s or more between the epochs and
+dynamics on, the precision of `f64` is at its limit and some epochs can give an error
+(`Error::SingularMatrix`): then set `options.dynamics` to `false`.
+
+## Fixed ambiguities
+
+The integer ambiguity search of RTK is off by default. To turn it on, set
+`options.ambiguity.mode`; the [RTK example](../crates/rtklib2/src/lib.rs) does so.
+
+- `AmbiguityMode::Continuous`: the filter carries the float ambiguities from epoch to
+  epoch, and each epoch searches their integers.
+- `AmbiguityMode::Instantaneous`: the ambiguities start new in each epoch, from the data
+  of that epoch alone.
+
+With either mode the engine does not hold a fixed solution for later epochs. With
+`RtkMode::StaticStart` in `options.mode` the rover is static until
+`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after that.
+More than 300 s without rover data lead back to the static phase. `Rtk::mode` gives the
+phase.
+
+A `Fix` solution has the position of the fixed integers. `Solution::ratio` is the ratio of
+the second best integer candidate over the best one; it is also there in a float epoch whose
+ratio was below the threshold. `Rtk::ambiguity_attempts` gives each search of the last
+call: its satellite pairs, ratio, threshold and outcome. `Rtk::events` says why a search
+did not run or did not pass; with the ionosphere-free combination there is no such
+event.
+
+An epoch stays float, for example:
+
+- when the mean position variance is above `options.position_variance_limit` (default
+  0.25 m^2). In kinematic mode without dynamics with the instantaneous search, the
+  variance of one epoch alone can be above it, so no search runs;
+- when there are fewer satellite pairs than `options.ambiguity.min_fixed_satellites`
+  minus 1;
+- when the ratio is below the threshold (default 3).
+
+A fixed solution can be wrong: the ratio test is no proof that the integers are right.
+
+GLONASS satellites are searched by default. No bias between the GLONASS channels is
+estimated, so this is right only when both receivers have the same bias, as two receivers
+of one type mostly have; else set `options.ambiguity.glonass` to `GlonassAmbiguity::Off`.
+BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is off by
+default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a run that
+asks for both stays float.
+
 ## Integer least squares for your own filter
 
 `rtklib2::lambda` gives the integer least squares step of carrier phase ambiguities alone
@@ -101,8 +150,8 @@ Check both the result and the status that the solution returns.
 ambiguities and their covariance to `integer_least_squares`; it gives the best integer
 vectors with their squared norms. The values carry small rounding errors: round them before
 you convert them to an integer type. The ratio test on the two best norms is the work of the
-caller. The RTK engine of this version does not use this module. Its full documentation
-is the rustdoc of `rtklib2::lambda`.
+caller. The RTK engine uses this module for its own search. Its full documentation is the
+rustdoc of `rtklib2::lambda`.
 
 ## What the libraries read and write
 
@@ -120,10 +169,11 @@ Positioning:
   The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
-- Forward relative positioning with a fixed base, static or kinematic, on one to three
-  frequencies. Options include base interpolation, cycle slip checks, a baseline length
-  constraint, an estimated ionosphere or the ionosphere-free combination, and a
-  troposphere model or estimation with gradients.
+- Forward relative positioning with a fixed base, static, kinematic or static start, on
+  one to three frequencies. An integer ambiguity search in each epoch, continuous or
+  instantaneous, can fix the solution. Options include base interpolation, cycle slip
+  checks, a baseline length constraint, an estimated ionosphere or the ionosphere-free
+  combination, and a troposphere model or estimation with gradients.
 
 Receiver data:
 
@@ -152,12 +202,39 @@ command files (`rtklib2::stream::command`).
 
 Solution files:
 
-- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`.
+- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`: latitude and longitude
+  in degrees or degrees-minutes-seconds, XYZ, or east, north and up from a base station;
+  GPST, UTC or JST; week or date and time; 0 to 20 decimals; any separator; the header on
+  or off.
 - Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
   and height, XYZ, or east, north and up from a base station, with velocity columns, in
   GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
   hours is taken as GPS time, as RTKLIB-EX does, and only made-up lines check this form.
   NMEA sentences and solution status lines give an error.
+
+`PosWriter::new` gives the default form of `rnx2rtkp`. `PosWriter::with_options` takes
+`PosOptions` for the others. A baseline needs the base station; an error tells when it is
+missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line
+end can give a file that no reader can read back.
+
+This program writes an XYZ file and a file of east, north and up from a base station.
+
+```rust
+use rtklib2::coord::EcefPosition;
+use rtklib2::pos::{PosForm, PosOptions, PosWriter};
+
+fn main() -> Result<(), rtklib2::FormatsError> {
+    let base = EcefPosition::from_raw([-3_978_242.4, 3_382_841.2, 3_649_902.8]);
+    for form in [PosForm::Ecef, PosForm::Baseline] {
+        let mut options = PosOptions::default();
+        options.form = form;
+        options.base = Some(base);
+        let writer = PosWriter::with_options(Vec::new(), None, &options)?;
+        print!("{}", String::from_utf8_lossy(&writer.into_inner()));
+    }
+    Ok(())
+}
+```
 
 This program prints the status and the position of each record.
 
@@ -203,6 +280,41 @@ positioning errors are separate from this stop.
 
 `UbxSppSession::set_options` changes the options of a running session. The navigation data
 stays, and the next epoch starts from no position. A stopped session stays stopped.
+
+## Read an option file
+
+`rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
+all 128 keys under their RTKLIB names, also the keys that this library does not use. The
+set does not go into the engines by itself: read the values that you need with `get`.
+
+```rust
+use rtklib2::options::read_options_file;
+use std::fs::File;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut set, notes) = read_options_file("survey.conf")?;
+    for note in &notes {
+        eprintln!("survey.conf: {note}");
+    }
+    if let Some(mask) = set.get("pos1-elmask") {
+        println!("elevation mask: {mask} deg");
+    }
+    set.set("pos1-elmask", "10")?;
+    set.write(File::create("again.conf")?, "my program")?;
+    Ok(())
+}
+```
+
+- Notes: the reader takes a value as RTKLIB-EX takes it. Where it guesses or ignores
+  something, it gives a note with the line number. Only a file that cannot be read is an
+  error. A note never holds the value of an unknown key: an option file can hold
+  passwords.
+- `set` is stricter than the reader: it takes the whole key and an exact value only.
+- Writing: all 128 keys are written, in the order of RTKLIB-EX. This library reads the
+  file back into the same set. RTKLIB-EX reads at most 2047 bytes of a line and shorter
+  texts; the documentation of `OptionSet::write` names the limits.
+- Differences: see [option files](differences.md#option-files) and the
+  [fixed C defects](fixed-c-defects.md#option-files).
 
 ## Choose weights and satellites
 
@@ -281,6 +393,7 @@ at 0 for them.
   indicator there. RTKLIB-EX reads it as a deviation, and so does rtklib2: a digit 7
   after a pseudorange gives 40.96 m. The column holds real deviations in files that
   RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
+- The new module `rtklib2::options` reads and writes option files of RTKLIB.
 
 ## Changes for code written against source before version 0.1.0
 

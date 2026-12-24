@@ -3286,6 +3286,15 @@ fn source_names(wishes: &[(&'static Source, TileId)]) -> Vec<&'static str> {
 // Nothing is asked for before the view Map is opened.
 #[test]
 fn no_view_but_the_map_asks_for_pictures() {
+    // The view at program start has no tab, so the loop below does not reach it.
+    let mut app = App::offline();
+    let ctx = app.ctx.clone();
+    for _ in 0..FRAMES {
+        frame(&ctx, Vec::new(), |ui| app.draw(ui));
+    }
+    assert!(app.view == View::Start);
+    assert!(app.pictures.wishes().is_empty(), "at program start");
+
     let mut app = window_with_data();
     let ctx = app.ctx.clone();
     for (view, title) in View::ALL {

@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{conf_entries, parse_pos_lines, parse_stat, read_rtk_run_file};
+use common::{conf_entries, parse_pos_lines, parse_stat, read_original_run_file, soundness_counts};
 
 /// The 14 keys that each option file has after `pos2-bdsarmode`, with the default values of
 /// the C program (section 38, part (a)).
@@ -283,9 +283,6 @@ const RATIO_BOUND: f64 = 0.055 + 1e-9;
 /// The upper limit of the ratio in the `.pos` file.
 const RATIO_LIMIT: f64 = 999.9;
 
-/// The print step of the deviations of a solution line (m), as section 14 uses it.
-const DEVIATION_STEP: f64 = 1e-4;
-
 /// The epochs of an extract: each starts at a line `3 rtkpos`.
 fn epochs(text: &str) -> Vec<Vec<&str>> {
     let mut epochs: Vec<Vec<&str>> = Vec::new();
@@ -309,7 +306,7 @@ fn ends_attempt(line: &str) -> bool {
 #[test]
 fn option_files_differ_from_the_start_file_as_section_38_says() {
     for run in &RUNS {
-        let mut expected = conf_entries(&read_rtk_run_file(run.start, ".conf"));
+        let mut expected = conf_entries(&read_original_run_file(run.start, ".conf"));
         let after = expected
             .iter()
             .position(|(key, _)| key == "pos2-bdsarmode")
@@ -322,7 +319,7 @@ fn option_files_differ_from_the_start_file_as_section_38_says() {
             let entry = expected.iter_mut().find(|(k, _)| k == key);
             entry.unwrap_or_else(|| panic!("no key {key}")).1 = value.to_string();
         }
-        let entries = conf_entries(&read_rtk_run_file(run.name, ".conf"));
+        let entries = conf_entries(&read_original_run_file(run.name, ".conf"));
         assert_eq!(entries, expected, "{}", run.name);
     }
 }
@@ -330,7 +327,7 @@ fn option_files_differ_from_the_start_file_as_section_38_says() {
 #[test]
 fn solution_files_have_the_q_counts_of_section_38() {
     for run in &RUNS {
-        let lines = parse_pos_lines(&read_rtk_run_file(run.name, ".pos"));
+        let lines = parse_pos_lines(&read_original_run_file(run.name, ".pos"));
         let count = |q| lines.iter().filter(|line| line.q == q).count();
         assert_eq!([count(1), count(2)], run.q, "{} Q", run.name);
         assert_eq!(lines.len(), count(1) + count(2), "{} other Q", run.name);
@@ -340,7 +337,7 @@ fn solution_files_have_the_q_counts_of_section_38() {
 #[test]
 fn trace_extracts_have_the_line_kinds_of_section_38() {
     for run in &RUNS {
-        let text = read_rtk_run_file(run.name, "_trace.txt");
+        let text = read_original_run_file(run.name, "_trace.txt");
         let mut counts = [0_usize; 24];
         for line in text.lines() {
             let kind = KINDS.iter().position(|start| line.starts_with(start));
@@ -353,8 +350,8 @@ fn trace_extracts_have_the_line_kinds_of_section_38() {
 #[test]
 fn last_attempt_of_each_epoch_gives_q_and_ratio_of_the_solution_line() {
     for run in &RUNS {
-        let text = read_rtk_run_file(run.name, "_trace.txt");
-        let lines = parse_pos_lines(&read_rtk_run_file(run.name, ".pos"));
+        let text = read_original_run_file(run.name, "_trace.txt");
+        let lines = parse_pos_lines(&read_original_run_file(run.name, ".pos"));
         // An epoch without a single point solution writes no solution line.
         let solved: Vec<Vec<&str>> = epochs(&text)
             .into_iter()
@@ -379,26 +376,20 @@ fn last_attempt_of_each_epoch_gives_q_and_ratio_of_the_solution_line() {
 #[test]
 fn solution_files_have_the_soundness_counts_of_section_38() {
     for run in &RUNS {
-        let lines = parse_pos_lines(&read_rtk_run_file(run.name, ".pos"));
-        let zero = lines
-            .iter()
-            .filter(|l| l.sdn == 0.0 || l.sde == 0.0 || l.sdu == 0.0)
-            .count();
-        let over = lines
-            .iter()
-            .filter(|l| {
-                let [a, b, c] = [l.sdn, l.sde, l.sdu].map(|sd| sd + DEVIATION_STEP);
-                l.sdne * l.sdne > a * b || l.sdeu * l.sdeu > b * c || l.sdun * l.sdun > c * a
-            })
-            .count();
-        assert_eq!([zero, over], run.unsound, "{} soundness", run.name);
+        let lines = parse_pos_lines(&read_original_run_file(run.name, ".pos"));
+        assert_eq!(
+            soundness_counts(&lines),
+            run.unsound,
+            "{} soundness",
+            run.name
+        );
     }
 }
 
 #[test]
 fn status_files_have_the_fix_flags_of_section_38() {
     for (name, flags, negative_locks, biases) in STATUS_FILES {
-        let text = read_rtk_run_file(name, ".pos.stat");
+        let text = read_original_run_file(name, ".pos.stat");
         let (bias_lines, rest): (Vec<&str>, Vec<&str>) =
             text.lines().partition(|line| line.starts_with("$HWBIAS,"));
         assert_eq!(bias_lines.len(), biases, "{name} $HWBIAS");

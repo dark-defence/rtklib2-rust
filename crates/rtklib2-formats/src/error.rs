@@ -71,6 +71,13 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A key or a value that [`crate::options::OptionSet::set`] does not take.
+    OptionFile {
+        /// The key as given.
+        key: String,
+        /// What is wrong. It never holds the value.
+        reason: &'static str,
+    },
     /// The text sink of a writer returned an error.
     TextWrite,
     /// A text for an NTRIP request holds a CR, an LF or a 0 byte (KD-N5 of
@@ -95,6 +102,11 @@ pub enum Error {
     /// Navigation record whose system does not fit the file kind (KD-NW2 of
     /// `rtklib2_formats::rinex::write_nav`).
     NavFileKind {
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// The options of the writer of solution files do not fit together.
+    PosOptions {
         /// What is wrong.
         reason: &'static str,
     },
@@ -139,6 +151,7 @@ impl fmt::Display for Error {
             Error::PathKeyword { reason } => write!(f, "path keyword: {reason}"),
             Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
             Error::ObsTypes { reason } => write!(f, "observation types: {reason}"),
+            Error::OptionFile { key, reason } => write!(f, "option {key}: {reason}"),
             Error::TextWrite => write!(f, "the text sink of a writer failed"),
             Error::NtripRequest { field } => {
                 write!(
@@ -148,6 +161,7 @@ impl fmt::Display for Error {
             }
             Error::SignalMask { token } => write!(f, "signal mask token '{token}' is not valid"),
             Error::Rtcm3 { number, reason } => write!(f, "RTCM 3 message {number}: {reason}"),
+            Error::PosOptions { reason } => write!(f, "solution file options: {reason}"),
             Error::NavFileKind { reason } => write!(f, "navigation file kind: {reason}"),
             Error::ObservationType { text } => {
                 write!(f, "observation type '{text}' is not valid")

@@ -13,7 +13,7 @@ use egui_plot::{GridInput, GridMark, Line, MarkerShape, Plot, PlotBounds, PlotPo
 use egui_plot::{PlotUi, Points};
 use rtklib2_core::time::Time;
 
-use crate::layers::{Mark, kind_name};
+use crate::layers::{Mark, OPEN_TEXT, kind_name};
 use crate::open::OpenFile;
 use crate::panels::kind_color;
 use crate::series::{Series, columns, kind_points};
@@ -38,7 +38,6 @@ const AXES: [&str; 3] = ["East (m)", "North (m)", "Up (m)"];
 
 const EMPTY_TEXT: &str = "Open a solution file to see its plots.";
 const HIDDEN_TEXT: &str = "Show a file to see its plots.";
-const BUTTON_TEXT: &str = "Open files...";
 
 /// The least height of the area of one plot, in points; a lower view scrolls.
 const PLOT_HEIGHT_MIN: f32 = 90.0;
@@ -221,6 +220,9 @@ pub(crate) struct PlotsView {
     /// The heights of the plots of the last frame.
     #[cfg(test)]
     heights: [f32; AXES.len()],
+    /// The values that the plots of the last frame showed, after the input.
+    #[cfg(test)]
+    y_seen: [[f64; 2]; AXES.len()],
 }
 
 /// It says what the user chose, and no number of a file and no typed place.
@@ -273,7 +275,7 @@ impl PlotsView {
                 return false;
             }
             ui.label(EMPTY_TEXT);
-            return ui.button(BUTTON_TEXT).clicked();
+            return ui.button(OPEN_TEXT).clicked();
         };
         // The range stays on the same moments when another file starts the axis.
         if let (Some(before), Some(range)) = (self.origin, &mut self.range) {
@@ -485,6 +487,8 @@ impl PlotsView {
         let mut plot = Plot::new(("solution_plot", index))
             .height(height + title)
             .allow_zoom([true, false])
+            .allow_drag([true, false])
+            .allow_axis_zoom_drag([true, false])
             .allow_scroll(false)
             .show_x(false)
             .show_y(false)
@@ -509,13 +513,16 @@ impl PlotsView {
                 None => plot_ui.set_plot_bounds_x(range[0]..=range[1]),
             }
             zoom_with_wheel(plot_ui);
-            for (plotted, drawings) in files.iter().zip(&kept.files) {
+            // The first file of the list lies on top, as on the map.
+            for (plotted, drawings) in files.iter().zip(&kept.files).rev() {
                 draw(plot_ui, plotted, &drawings[index], kept.key.by_type);
             }
         });
         #[cfg(test)]
         {
             self.heights[index] = response.response.rect.height();
+            let bounds = response.transform.bounds();
+            self.y_seen[index] = [bounds.min()[1], bounds.max()[1]];
         }
         let bounds = response.transform.bounds();
         let seen = [bounds.min()[0], bounds.max()[0]];

@@ -1,15 +1,13 @@
 //! The one reader of a stored RTK run.
 //!
-//! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section 14)
-//! or of `RTK_OPTION_RUNS` (section 37). [`read_rtk_run`] reads its option file, its three
-//! input files, the base position and the base epoch that C gives to its RTK step with each
-//! rover epoch ([`pair_base_epochs`]). The tests that compare the RTK engine with the stored
-//! C output use this module. It also has `engine_base` and the helper
-//! `assert_baseline_residuals`; the argument `covariance_rule` of `assert_status_views` and
-//! `assert_double_differences` (false for the runs that are not sound); and the rules of the
-//! loss-of-lock and Doppler slips of the four multi-system runs in `assert_events`. A test
-//! file uses it as `mod common; mod rtk_harness;` and reaches the shared helpers as
-//! `crate::common`.
+//! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
+//! 14), of `RTK_OPTION_RUNS` (section 37) or of `RTK_FIX_RUNS` (section 38). [`read_rtk_run`]
+//! reads its option file, its three input files, the base position and the base epoch that C
+//! gives to its RTK step with each rover epoch ([`pair_base_epochs`]). The tests that compare
+//! the RTK engine with the stored C output use this module. It also has `engine_base` and the
+//! helper `assert_baseline_residuals`, and the rules of the loss-of-lock and Doppler slips of
+//! the four multi-system runs in `assert_events`. A test file uses it as `mod common; mod
+//! rtk_harness;` and reaches the shared helpers as `crate::common`.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
@@ -17,21 +15,22 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
-    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_OPTION_RUNS, RTK_RUNS, RtkMessage,
-    RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND,
-    STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_BIAS_VARIANCE_BOUND, STAT_CLOCK_BOUND,
-    STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch,
-    TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND,
-    TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file, satellite_lists,
-    satellite_of_c_number, snr_mask_row, testdata,
+    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
+    RTK_OPTION_RUNS, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS,
+    STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
+    STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND,
+    STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND,
+    TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file,
+    satellite_lists, satellite_of_c_number, snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
-    BaselineConstraint, BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver,
-    ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
+    AmbiguityMode, AmbiguityOptions, AmbiguityUse, BaselineConstraint, BaselineResidual,
+    DoubleDifference, DoubleDifferencePass, GlonassAmbiguity, Receiver, ResidualKind, Rtk,
+    RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
@@ -61,10 +60,14 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// `common::testdata`), in the order rover, base, navigation. Source: `commands.txt`,
 /// section 14.
 ///
-/// Panics when `run` is not a name of `RTK_RUNS` or `RTK_OPTION_RUNS`.
+/// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`, and is
+/// not `RTK_DYNAMICS_RUN`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     assert!(
-        RTK_RUNS.contains(&run) || RTK_OPTION_RUNS.contains(&run),
+        RTK_RUNS.contains(&run)
+            || RTK_OPTION_RUNS.contains(&run)
+            || RTK_FIX_RUNS.contains(&run)
+            || run == RTK_DYNAMICS_RUN,
         "not a stored RTK run: {run:?}"
     );
     if run == "gps_intp" {
@@ -86,6 +89,18 @@ pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
             "rinex/STR100AUS_R_20263000000_01D_MN.rnx",
         ]
     }
+}
+
+/// The time step of the run `run` (s), the option `-ti` of its command: `gps_ar_gap` takes
+/// one epoch in 330 s. Source: `commands.txt`, section 38 (b).
+pub fn run_time_step(run: &str) -> Option<f64> {
+    (run == "gps_ar_gap").then_some(330.0)
+}
+
+/// The epochs that C takes with the option `-ti step`: those whose time of the GPS week is
+/// within 0.025 s of a multiple of `step`.
+pub fn take_time_step(epochs: &mut Vec<ObsEpoch>, step: f64) {
+    epochs.retain(|epoch| (epoch.time.to_gps_week().1 + DTTOL) % step <= 2.0 * DTTOL);
 }
 
 /// The systems of the bit mask `pos1-navsys`, in the order of the bits (see `NAVSYS_BITS`).
@@ -188,10 +203,11 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS` or `RTK_OPTION_RUNS`: the option file, the files of
-/// [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
-/// `ant2-postype=xyz`. The pairs use the time interpolation rule when `misc-timeinterp` is
-/// `on`.
+/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS` or `RTK_DYNAMICS_RUN`: the
+/// option file, the files of [`rtk_run_inputs`], the base position, the systems and the
+/// pairs. It asserts `ant2-postype=xyz`. The pairs use the time interpolation rule when
+/// `misc-timeinterp` is `on`. A run with a time step ([`run_time_step`]) keeps only the
+/// epochs of that step, of both receivers.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(
@@ -215,12 +231,16 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         .parse()
         .unwrap_or_else(|_| panic!("pos1-navsys of {run} is not a number"));
     let [rover_path, base_path, nav_path] = rtk_run_inputs(run);
-    let rover = read_obs_file(testdata(rover_path))
+    let mut rover = read_obs_file(testdata(rover_path))
         .unwrap_or_else(|error| panic!("rover file of {run}: {error}"))
         .epochs;
-    let base = read_obs_file(testdata(base_path))
+    let mut base = read_obs_file(testdata(base_path))
         .unwrap_or_else(|error| panic!("base file of {run}: {error}"))
         .epochs;
+    if let Some(step) = run_time_step(run) {
+        take_time_step(&mut rover, step);
+        take_time_step(&mut base, step);
+    }
     let nav = read_nav_file(testdata(nav_path))
         .unwrap_or_else(|error| panic!("navigation file of {run}: {error}"));
     let interpolate = conf_value(&conf, "misc-timeinterp").trim() == "on";
@@ -336,11 +356,7 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 /// that C prints as the constant 0.0 (bullets c, g and h), and within the `STAT_*` bounds for
 /// the other printed numbers. Panics on a difference; `largest` gets every difference.
 ///
-/// `covariance_rule`: with `false` the field "$SAT variance" is information only (it goes to
-/// `largest` and is not asserted), for a run that is not sound, whose C covariance is not a
-/// covariance (`UNSOUND_RUNS`); every other field stays a rule. With `true` the field is
-/// within `STAT_BIAS_VARIANCE_BOUND`: one print step of `%.6f` on the host of the stored C
-/// output (macOS on ARM64), one print step of `%.3f` on another target.
+/// `variance_bound`: the bound of the field "$SAT variance" (m^2).
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed the state update of C; the `Single`
@@ -351,10 +367,11 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 ///
 /// * a. Every view has `options.frequencies` entries, or 1 entry with the ionosphere-free
 ///   combination.
-/// * b. `states.position` equals `solution.position` for every solution except
-///   `SolutionStatus::Single`: after the age error C returns before the state update, and
-///   with no base record C keeps the single point solution. `$POS` is compared with
-///   `states.position` in every case (C prints the state).
+/// * b. `states.position` equals `solution.position` for a `Float` or `Dgps` solution: a
+///   `Fix` solution has the position of the fixed states, and after the age error C returns
+///   before the state update, and with no base record C keeps the single point solution.
+///   `$POS` is compared with `states.position` in every case (C prints the state), and its
+///   three last columns with the position of `fixed_states()`, 0 before the first fix.
 /// * c. `$VELACC` without dynamics: the velocity of the solution in east, north and up, at
 ///   the position of the solution, against the C velocity (`None` pairs with 0.0 exactly);
 ///   the three C accelerations are 0.0 exactly.
@@ -366,7 +383,7 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 ///   `states.troposphere` is `[None, None]`. Otherwise the receivers of the `$TROP` lines are
 ///   1 and 2 in this order, the zenith delay of each is compared with
 ///   `states.troposphere[r][0]` within `STAT_ATMOSPHERE_BOUND` (`%.4f`), and the fixed column
-///   is exactly 0.0 (the ambiguity resolution is not ported).
+///   is exactly 0.0 (no run that estimates the troposphere has a search).
 /// * h. `$ION` (printed only when the ionosphere is estimated, before `$TROP`). Without
 ///   `options.ionosphere == Estimate` the status epoch has no `$ION` line and every view has
 ///   `ionosphere` `None`. Otherwise the satellites of the `$ION` lines are those of the views
@@ -380,13 +397,16 @@ pub fn assert_status_views(
     solution: &Solution,
     c: &StatEpoch,
     largest: &mut FieldLargest,
-    covariance_rule: bool,
+    variance_bound: f64,
 ) {
     let place = (context, index);
     let options = rtk.options();
     let states = rtk.states();
     // a: the identities of the float solution
-    if solution.status != SolutionStatus::Single {
+    if matches!(
+        solution.status,
+        SolutionStatus::Float | SolutionStatus::Dgps
+    ) {
         assert_eq!(
             states.position,
             Some(solution.position),
@@ -415,6 +435,20 @@ pub fn assert_status_views(
     for (value, wanted) in position.as_array().iter().zip(&c.position) {
         let difference = (value - wanted).abs();
         assert_within(place, "$POS", difference, STAT_POSITION_BOUND, largest);
+    }
+    let fixed = rtk
+        .fixed_states()
+        .and_then(|states| states.position)
+        .map_or([0.0; 3], |position| position.into_array());
+    for (value, wanted) in fixed.iter().zip(&c.fixed_position) {
+        let difference = (value - wanted).abs();
+        assert_within(
+            place,
+            "$POS fixed",
+            difference,
+            STAT_POSITION_BOUND,
+            largest,
+        );
     }
     // c: `$VELACC`
     if options.dynamics {
@@ -463,6 +497,31 @@ pub fn assert_status_views(
             c.acceleration, [0.0; 3],
             "{context}epoch {index}: acceleration"
         ); // C prints the constant 0.0
+    }
+    // the columns of `$VELACC` with the fixed values: those of `fixed_states()`, 0 before the
+    // first fix and without dynamics
+    let geodetic = ecef_to_geodetic(&solution.position);
+    let fixed_states = rtk.fixed_states();
+    let blocks = [
+        (
+            "$VELACC fixed velocity",
+            fixed_states.as_ref().and_then(|states| states.velocity),
+            c.fixed_velocity,
+            STAT_VELOCITY_BOUND,
+        ),
+        (
+            "$VELACC fixed acceleration",
+            fixed_states.as_ref().and_then(|states| states.acceleration),
+            c.fixed_acceleration,
+            STAT_ACCELERATION_BOUND,
+        ),
+    ];
+    for (field, ecef, wanted, bound) in blocks {
+        let ecef = EcefVector::from_raw(ecef.unwrap_or([0.0; 3]));
+        let enu = ecef_to_enu(&geodetic, &ecef).into_array();
+        for (value, wanted) in enu.iter().zip(&wanted) {
+            assert_within(place, field, (value - wanted).abs(), bound, largest);
+        }
     }
     // `$CLK`
     let [clock, offsets @ ..] = &c.clock;
@@ -520,7 +579,7 @@ pub fn assert_status_views(
             assert_eq!(
                 i.fixed_delay, 0.0,
                 "{context}epoch {index}: $ION fixed delay"
-            ); // the fixed column is 0.0 (no ambiguity resolution)
+            ); // the fixed column is 0.0 (the run has no search)
         }
     }
     // g: `$TROP`
@@ -549,7 +608,7 @@ pub fn assert_status_views(
             assert_eq!(
                 t.fixed_delay, 0.0,
                 "{context}epoch {index}: $TROP fixed delay"
-            ); // the fixed column is 0.0 (no ambiguity resolution)
+            ); // the fixed column is 0.0 (the run has no search)
         }
     }
     // d: the list of `$SAT`
@@ -606,7 +665,13 @@ pub fn assert_status_views(
             "{}",
             what("snr")
         );
-        assert_eq!((c.fix, c.icbias), (0, 0.0), "{}", what("fix and icbias"));
+        let fix = match status.ambiguity {
+            AmbiguityUse::NotUsed => 0,
+            AmbiguityUse::LeftOut => 1,
+            AmbiguityUse::Used => 2,
+            other => panic!("{}: {other:?}", what("fix")),
+        };
+        assert_eq!((fix, c.icbias), (c.fix, 0.0), "{}", what("fix and icbias"));
         // f: the numbers
         let angle = |value: Option<f64>| value.expect("an angle").to_degrees();
         assert_within(
@@ -642,20 +707,15 @@ pub fn assert_status_views(
             assert_optional(place, field, port, wanted, bound, largest);
         }
         let field = "$SAT variance";
-        if covariance_rule {
-            let variance = (status.bias_variance, c.bias_variance);
-            assert_optional(
-                place,
-                field,
-                variance.0,
-                variance.1,
-                STAT_BIAS_VARIANCE_BOUND,
-                largest,
-            );
-        } else {
-            let difference = optional_difference(status.bias_variance, c.bias_variance);
-            largest.add(field, index, difference);
-        }
+        let variance = (status.bias_variance, c.bias_variance);
+        assert_optional(
+            place,
+            field,
+            variance.0,
+            variance.1,
+            variance_bound,
+            largest,
+        );
     }
 }
 
@@ -669,9 +729,6 @@ pub fn assert_status_views(
 /// rows; the helper panics on such an epoch. An epoch without rows passes when C has no line.
 /// Panics on a difference; `largest` gets every difference.
 ///
-/// `covariance_rule`: with `false` the field "P" (the variance of the bias state) is
-/// information only, for a run that is not sound (`UNSOUND_RUNS`); "R reference", "R
-/// satellite", "v" and "x" stay rules, as they are not a covariance of the filter.
 pub fn assert_double_differences(
     context: &str,
     index: usize,
@@ -679,7 +736,6 @@ pub fn assert_double_differences(
     iterations: u32,
     c: &RtkTraceEpoch,
     largest: &mut FieldLargest,
-    covariance_rule: bool,
 ) {
     let place = (context, index);
     let lines: Vec<_> = c
@@ -758,20 +814,15 @@ pub fn assert_double_differences(
         let other = (row.satellite_variance - line.satellite_variance).abs();
         assert_within(place, "R satellite", other, TRACE_VARIANCE_BOUND, largest);
         assert_optional(place, "x", row.bias, line.bias, TRACE_STATE_BOUND, largest);
-        if covariance_rule {
-            let variance = (row.bias_variance, line.bias_variance);
-            assert_optional(
-                place,
-                "P",
-                variance.0,
-                variance.1,
-                TRACE_STATE_BOUND,
-                largest,
-            );
-        } else {
-            let difference = optional_difference(row.bias_variance, line.bias_variance);
-            largest.add("P", index, difference);
-        }
+        let variance = (row.bias_variance, line.bias_variance);
+        assert_optional(
+            place,
+            "P",
+            variance.0,
+            variance.1,
+            TRACE_STATE_BOUND,
+            largest,
+        );
     }
 }
 
@@ -1204,25 +1255,27 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// the stored option file that a field stands for. The value of each key is the one that the C
 /// program ran with; the field is named in the comment. These keys are read and give a field:
 /// `pos1-posmode` (`mode`), `pos1-dynamics` (`dynamics`), `pos1-frequency` (`frequencies`),
-/// `pos1-elmask` (`elevation_mask`), `pos2-aroutcnt` (`max_outage`), `pos2-maxage` (`max_age`),
-/// `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase` (`max_innovation_phase`),
-/// `pos2-rejcode` (`max_innovation_code`), `pos2-niter` (`iterations`), `stats-snrmax`
-/// (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv` (`receiver_error`),
-/// `pos1-snrmask_r` and `_b` (`snr_mask_rover`, `snr_mask_base`), `pos1-snrmask_L1` to `_L6`
-/// (`snr_mask`; a key that a file does not have stands for levels of 0), `pos1-exclsats`
-/// (`excluded_satellites`, `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is
-/// `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt`
-/// (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and
-/// `out-outsingle` (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`)
-/// and `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any
+/// `pos1-elmask` (`elevation_mask`), `pos2-aroutcnt` (`max_outage`), `pos2-maxage`
+/// (`max_age`), `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase`
+/// (`max_innovation_phase`), `pos2-rejcode` (`max_innovation_code`), `pos2-niter`
+/// (`iterations`), `stats-snrmax` (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv`
+/// (`receiver_error`), `pos2-arthres1` (`position_variance_limit`), `pos2-arlockcnt`
+/// (`min_lock`), the keys of [`ambiguity_options`], `pos1-snrmask_r` and `_b`
+/// (`snr_mask_rover`, `snr_mask_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a
+/// file does not have stands for levels of 0), `pos1-exclsats` (`excluded_satellites`,
+/// `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is `Model`, `est-ztd` is
+/// `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt` (`ionosphere`: `brdc` is
+/// `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and `out-outsingle`
+/// (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`) and
+/// `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any
 /// other text is `Some` of the length and the sigma as numbers; C reads both, and makes a row
 /// only for a length above 0). Any other text of the keys with a fixed set of words panics.
 /// The keys asserted below have the value that the default of `RtkOptions` stands for, except
-/// `pos1-soltype` (forward) and `pos2-armode` (off), which have no field (the engine runs
-/// forward and has no ambiguity resolution). `systems` is `RtkRun::systems` (`pos1-navsys`,
-/// read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3, and `pos2-dopthres` is
-/// `slip_threshold_doppler`: `None` for a value of 0 or below, because C skips the Doppler
-/// test then, else `Some` of the value. The other keys of the file are not checked here.
+/// `pos1-soltype` (forward), which has no field (the engine runs forward). `systems` is
+/// `RtkRun::systems` (`pos1-navsys`, read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is
+/// 3, and `pos2-dopthres` is `slip_threshold_doppler`: `None` for a value of 0 or below,
+/// because C skips the Doppler test then, else `Some` of the value. The other keys of the
+/// file are not checked here.
 pub fn pair_options(run: &RtkRun) -> RtkOptions {
     let conf = |key: &str| conf_value(&run.conf, key).trim();
     let number = |key: &str| -> f64 {
@@ -1238,6 +1291,7 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     let mode = match conf("pos1-posmode") {
         "kinematic" => RtkMode::Kinematic,
         "static" => RtkMode::Static,
+        "static-start" => RtkMode::StaticStart,
         other => panic!("pos1-posmode {other:?}"),
     };
     let troposphere = match conf("pos1-tropopt") {
@@ -1268,9 +1322,6 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     };
     assert_eq!(conf("pos1-soltype"), "forward"); // the engine runs forward
     assert_eq!(conf("pos1-posopt5"), "off"); // raim
-    assert_eq!(conf("pos2-armode"), "off"); // no ambiguity resolution
-    assert_eq!(conf("pos2-arthres1"), "0.25"); // acceleration_variance_limit
-    assert_eq!(conf("pos2-arlockcnt"), "0"); // min_lock
     for key in [
         "stats-eratio1",
         "stats-eratio2",
@@ -1299,6 +1350,11 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     options.troposphere = troposphere;
     options.ionosphere = ionosphere;
     options.elevation_mask = elevation_mask;
+    options.position_variance_limit = number("pos2-arthres1");
+    options.min_lock = conf("pos2-arlockcnt")
+        .parse()
+        .unwrap_or_else(|_| panic!("pos2-arlockcnt {:?}", conf("pos2-arlockcnt")));
+    options.ambiguity = ambiguity_options(&run.conf);
     options.max_outage = count("pos2-aroutcnt");
     options.max_age = number("pos2-maxage");
     options.slip_threshold_gf = Some(number("pos2-slipthres"));
@@ -1325,6 +1381,62 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     options.interpolate_base = flag("misc-timeinterp");
     options.baseline = (conf("pos2-baselen") != "0")
         .then(|| BaselineConstraint::new(number("pos2-baselen"), number("pos2-basesig")));
+    options
+}
+
+/// The options of the integer search of a stored option file. A key that the file does not
+/// have keeps the default. `pos2-armode` is `off`, `continuous` or `instantaneous`,
+/// `pos2-gloarmode` `off` or `on`; any other text panics with it. The other keys are
+/// `pos2-bdsarmode`, `-arfilter`, `-arthres`, `-arthresmin`, `-arthresmax`, `-arelmask`
+/// (degrees), `-minfixsats`, `-mindropsats`, `-arminfix`.
+pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
+    let text = |key: &str| {
+        conf.iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.trim())
+    };
+    let parsed = |key: &str, value: &str| -> f64 {
+        value
+            .parse()
+            .unwrap_or_else(|_| panic!("{key} {value:?} is not a number"))
+    };
+    let number = |key: &str, default: f64| text(key).map_or(default, |v| parsed(key, v));
+    let count = |key: &str, default: u32| {
+        text(key).map_or(default, |v| {
+            v.parse()
+                .unwrap_or_else(|_| panic!("{key} {v:?} is not a count"))
+        })
+    };
+    let flag = |key: &str, default: bool| {
+        text(key).map_or(default, |v| match v {
+            "on" => true,
+            "off" => false,
+            other => panic!("{key} {other:?}"),
+        })
+    };
+    let mut options = AmbiguityOptions::default();
+    options.mode = match text("pos2-armode") {
+        None | Some("off") => AmbiguityMode::Off,
+        Some("continuous") => AmbiguityMode::Continuous,
+        Some("instantaneous") => AmbiguityMode::Instantaneous,
+        Some(other) => panic!("pos2-armode {other:?}"),
+    };
+    options.glonass = match text("pos2-gloarmode") {
+        None | Some("on") => GlonassAmbiguity::On,
+        Some("off") => GlonassAmbiguity::Off,
+        Some(other) => panic!("pos2-gloarmode {other:?}"),
+    };
+    options.beidou = flag("pos2-bdsarmode", options.beidou);
+    options.filter_new_satellites = flag("pos2-arfilter", options.filter_new_satellites);
+    options.ratio_threshold = number("pos2-arthres", options.ratio_threshold);
+    options.ratio_threshold_min = number("pos2-arthresmin", options.ratio_threshold_min);
+    options.ratio_threshold_max = number("pos2-arthresmax", options.ratio_threshold_max);
+    if let Some(degrees) = text("pos2-arelmask") {
+        options.elevation_mask = parsed("pos2-arelmask", degrees).to_radians();
+    }
+    options.min_fixed_satellites = count("pos2-minfixsats", options.min_fixed_satellites);
+    options.min_drop_pairs = count("pos2-mindropsats", options.min_drop_pairs);
+    options.min_fixed_epochs = count("pos2-arminfix", options.min_fixed_epochs);
     options
 }
 

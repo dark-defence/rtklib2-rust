@@ -1,0 +1,27 @@
+% program   : RTKLIB ver.EX 2.5.1
+% inp file  : testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx
+% inp file  : testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx
+% inp file  : testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+% obs start : 2026/10/27 00:00:00.0 GPST (week2442 172800.0s)
+% obs end   : 2026/10/27 00:30:00.0 GPST (week2442 174600.0s)
+% pos mode  : Static-Start
+% freqs     : L1+L2/E5b+L5+L6
+% solution  : Combined-No Phase Reset
+% elev mask : 15.0 deg
+% dynamics  : on
+% tidecorr  :
+% ionos opt : Estimate TEC
+% tropo opt : Estimate ZTD+Grad
+% ephemeris : Broadcast
+% navi sys  : GPS GLONASS Galileo QZSS BDS
+% amb res   : Instantaneous
+% amb glo   : AutoCal
+% amb bds   : off
+% antenna1  :                       ( 0.0000  0.0000  0.0000)
+% antenna2  :                       ( 0.0000  0.0000  0.0000)
+% ref pos   : -35.316153519  149.010157631   802.4500
+%
+% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)
+%  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns   sdn(m)   sde(m)   sdu(m)  sdne(m)  sdeu(m)  sdun(m) age(s)  ratio
+2442 172800.000  -35.315526556  149.010058480   799.8252   2  34   0.4343   0.4126   1.2297   0.1217   0.2176   0.2711   0.00    0.0
+2442 174600.000  -35.315527535  149.010055877   799.7065   2  36   0.3200   0.2997   1.1113   0.0528   0.0967   0.1182   0.00    0.0

@@ -56,6 +56,9 @@ fn follow_goes_on_with_processed_and_waits_without_a_position() {
     assert!(looks_east(&app, 0.009), "Processed is followed");
 
     press_spoken(&mut app, "Show Processed");
+    // With no track shown the button Show all is off, and so is its key.
+    key(&mut app, egui::Key::A, egui::Modifiers::NONE);
+    assert!(app.map.follows());
     let waiting = camera_of(&app);
     push_receiver(&mut app, 0.0, 0.02);
     push_processed(&mut app, 0.03);
