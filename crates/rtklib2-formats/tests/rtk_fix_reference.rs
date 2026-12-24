@@ -3,22 +3,26 @@
 //!
 //! Source of the expected values: the stored files of the runs with integer ambiguities in
 //! `testdata/reference` (option file, `.pos` file, trace extract, status file), described in
-//! `testdata/reference/commands.txt`, section 38, and the input files of section 14.
+//! `testdata/reference/commands.txt`, section 38, and the input files of section 14. The run
+//! with dynamics and 30 s epochs is also checked against the surveyed marks of
+//! `testdata/station/igs20P2131_cut.snx`.
 
 mod common;
 
 mod rtk_harness;
 
 use common::{
-    FixTraceEpoch, Largest, POSITION_BOUND, RTK_FIX_RUNS, RTK_FIXED_DEVIATION_BOUND,
-    RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND, STAT_BIAS_VARIANCE_BOUND, assert_pos_values,
-    conf_entries, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
-    read_rtk_run_file, satellite_of_c_number,
+    FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
+    RTK_FIXED_DEVIATION_BOUND, RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND,
+    STAT_BIAS_VARIANCE_BOUND, assert_pos_values, conf_entries, conf_value, parse_fix_trace_extract,
+    parse_pos_lines, parse_stat, print_largest, read_original_run_file, read_rtk_run_file,
+    satellite_of_c_number, soundness_counts, vector_errors,
 };
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
-    pair_options, read_rtk_run, run_engine,
+    pair_options, pos_solution_lines, read_rtk_run, run_engine,
 };
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
     GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere, RtkMode,
@@ -575,4 +579,109 @@ fn the_ionosphere_free_combination_stays_float() {
         solved += usize::from(result.is_ok());
     }
     assert_eq!(solved, 115);
+}
+
+/// The lines and the fixed lines of the run with dynamics.
+const DYNAMICS_LINES: usize = 120;
+const DYNAMICS_FIXED: usize = 118;
+
+/// The largest distance (m) of a line and of a fixed line of the run with dynamics from the
+/// position of the surveyed marks: a guard against jumps (the form that RTKLIB-EX uses is off by
+/// metres to kilometres), not a claim of accuracy. The distance of the fixed lines is about the
+/// offset of the two antennas, which the engine does not model.
+const DYNAMICS_LINE_ERROR: f64 = 1.0;
+const DYNAMICS_FIXED_ERROR: f64 = 0.15;
+
+/// The largest distance (m) of the unmoved run from the surveyed position (the first line, code
+/// only), as the guide page of the fixed defects states it.
+const DYNAMICS_LARGEST_ERROR: f64 = 0.46;
+
+/// The base position (m, ECEF) of the option file of the run with dynamics.
+fn dynamics_base() -> [f64; 3] {
+    let conf = conf_entries(&read_rtk_run_file(RTK_DYNAMICS_RUN, ".conf"));
+    [1, 2, 3].map(|axis| {
+        let value = conf_value(&conf, &format!("ant2-pos{axis}"));
+        value.parse::<f64>().expect("base position")
+    })
+}
+
+/// Whether `lines` of the run with dynamics, with the base position `base`, have the counts of
+/// the run and lie within the distances above from the surveyed position; the reason when not.
+fn check_truth(lines: &[PosLine], base: [f64; 3]) -> Result<(), String> {
+    let fixed = lines.iter().filter(|line| line.q == 1).count();
+    if (lines.len(), fixed) != (DYNAMICS_LINES, DYNAMICS_FIXED) {
+        return Err(format!("{} lines, {fixed} fixed", lines.len()));
+    }
+    for (index, (line, error)) in lines.iter().zip(vector_errors(lines, base)).enumerate() {
+        let bound = if line.q == 1 {
+            DYNAMICS_FIXED_ERROR
+        } else {
+            DYNAMICS_LINE_ERROR
+        };
+        // negated so that a value that is not a number fails
+        let within = error <= bound;
+        if !within {
+            return Err(format!("line {index}: {error} m, bound {bound} m"));
+        }
+    }
+    Ok(())
+}
+
+/// The solution lines of the engine for the run with dynamics, with the base position `base`.
+fn dynamics_lines(base: [f64; 3]) -> Vec<PosLine> {
+    let mut run = read_rtk_run(RTK_DYNAMICS_RUN);
+    run.base_position = EcefPosition::try_from(base).expect("base position");
+    let outcome = run_engine(&run, pair_options(&run));
+    let solutions: Vec<&Solution> = outcome.results.iter().flatten().collect();
+    parse_pos_lines(&pos_solution_lines(&solutions).join("\n"))
+}
+
+/// The run with dynamics and 30 s epochs (known difference KD-RK18 of the module documentation
+/// of `rtklib2_core::rtk`): 120 lines, 118 fixed, each against the line of the changed C program,
+/// with the whole text where rule RT holds, and no deviation printed as 0. The run has no trace,
+/// so it is not checked by searches and events.
+#[test]
+fn multi_ar_dyn_agrees_with_the_changed_c_program() {
+    check_run(RTK_DYNAMICS_RUN, DYNAMICS_LINES, DYNAMICS_FIXED);
+    let lines = dynamics_lines(dynamics_base());
+    assert_eq!(soundness_counts(&lines), [0, 0], "zero and over");
+}
+
+/// The same run against the surveyed marks: see [`check_truth`]; the largest distance of any
+/// line is 0.457 m.
+#[test]
+fn multi_ar_dyn_lies_at_the_surveyed_position() {
+    let base = dynamics_base();
+    let lines = dynamics_lines(base);
+    check_truth(&lines, base).unwrap();
+    let largest = vector_errors(&lines, base).into_iter().fold(0.0, f64::max);
+    println!("multi_ar_dyn: largest distance from the surveyed position {largest:.4} m");
+    assert!(largest <= DYNAMICS_LARGEST_ERROR, "{largest} m");
+}
+
+/// The check of the surveyed position can fail: the stored file of the unchanged C program,
+/// which writes 26 lines that are up to 40 km off, does not pass it.
+#[test]
+fn the_unchanged_program_fails_the_check_of_the_surveyed_position() {
+    let base = dynamics_base();
+    let lines = parse_pos_lines(&read_original_run_file(RTK_DYNAMICS_RUN, ".pos"));
+    assert_eq!(lines.len(), 26);
+    assert!(check_truth(&lines, base).is_err());
+    let largest = vector_errors(&lines, base).into_iter().fold(0.0, f64::max);
+    assert!((40_000.0..41_000.0).contains(&largest), "{largest} m");
+}
+
+/// The result does not hang on the last digits of the input: the base position is moved by 0 to
+/// 7 um along X, and each move gives the counts and the distances of [`check_truth`]. Only in a
+/// release build, as the eight runs take minutes in a debug build.
+#[cfg(not(debug_assertions))]
+#[test]
+fn multi_ar_dyn_lies_at_the_surveyed_position_for_moved_base_positions() {
+    let stored = dynamics_base();
+    for microns in 0..8 {
+        let mut base = stored;
+        base[0] += f64::from(microns) * 1e-6;
+        check_truth(&dynamics_lines(base), base)
+            .unwrap_or_else(|error| panic!("{microns} um: {error}"));
+    }
 }

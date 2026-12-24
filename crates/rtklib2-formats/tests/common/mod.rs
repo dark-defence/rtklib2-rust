@@ -2156,6 +2156,10 @@ pub const RTK_FIX_RUNS: [&str; 8] = [
     "gps_ar_gap",
 ];
 
+/// The stored run of `commands.txt`, the section on the stable covariance update, with
+/// dynamics on and 30 s between the epochs. It has no trace and no status file.
+pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
+
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
 pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
 
