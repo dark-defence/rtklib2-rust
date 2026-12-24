@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use eframe::egui::epaint::{ColorMode, Shape};
 use eframe::egui::{Color32, Pos2};
 
-use super::draw_tests::{SCREEN, click, map_window, place_of, spoken};
+use super::draw_tests::{SCREEN, click, frame, map_window, place_of, spoken};
 use super::*;
 use crate::map::ground::Base;
 use crate::open::tests::settle;
@@ -335,4 +335,124 @@ fn click_tall(app: &mut App, at: Pos2) {
     tall_frame(app, vec![egui::Event::PointerMoved(at)]);
     tall_frame(app, vec![button(true)]);
     tall_frame(app, vec![button(false)]);
+}
+
+/// The text of one frame of the window.
+pub(super) fn window_text(app: &mut App) -> String {
+    let ctx = app.ctx.clone();
+    frame(&ctx, Vec::new(), |ui| app.draw(ui)).text
+}
+
+/// The latitude and longitude of the middle of the view (degrees).
+fn middle(app: &App) -> (f64, f64) {
+    let camera = app.map.camera.expect("a camera");
+    (camera.lat.to_degrees(), camera.lon.to_degrees())
+}
+
+fn near((lat, lon): (f64, f64), (other_lat, other_lon): (f64, f64)) -> bool {
+    (lat - other_lat).abs() < 0.001 && (lon - other_lon).abs() < 0.001
+}
+
+fn move_away(app: &mut App) {
+    app.map.camera = map_window(10.0, 20.0, 50_000.0).map.camera;
+}
+
+#[test]
+fn a_row_goes_to_its_shapes_and_not_when_it_is_off() {
+    let body = [place(0.0, RED), line(20.0, GREEN)].concat();
+    let mut app = kml_app("go", &[("a.kml", body)]);
+    for (row, at) in [("place", LAT), ("route", LAT + 0.02)] {
+        move_away(&mut app);
+        double_click(&mut app, row);
+        assert!(near(middle(&app), (at, LON)), "{row}: {:?}", middle(&app));
+    }
+    let tick = spoken(&mut app, "Show route of a.kml");
+    click(&mut app, tick);
+    move_away(&mut app);
+    double_click(&mut app, "route");
+    assert!(near(middle(&app), (10.0, 20.0)));
+    // The menu of the file goes to what is on, from another view as well.
+    let menu = spoken(&mut app, "Menu of a.kml");
+    click(&mut app, menu);
+    let go_to = place_of(&mut app, "Go to");
+    click(&mut app, go_to);
+    assert!(near(middle(&app), (LAT, LON)));
+    app.view = View::Plots;
+    move_away(&mut app);
+    double_click(&mut app, "a.kml");
+    assert!(app.view == View::Map && near(middle(&app), (LAT, LON)));
+    let tick = spoken(&mut app, "Show a.kml");
+    click(&mut app, tick);
+    move_away(&mut app);
+    double_click(&mut app, "a.kml");
+    assert!(near(middle(&app), (10.0, 20.0)));
+}
+
+fn double_click(app: &mut App, text: &str) {
+    // A click soon after another one would count with it.
+    for _ in 0..30 {
+        shapes(app);
+    }
+    let at = place_of(app, text);
+    click(app, at);
+    click(app, at);
+    shapes(app);
+}
+
+#[test]
+fn the_first_view_show_all_and_back_count_kml_files() {
+    let mut app = kml_app("m4", &[("a.kml", place(0.0, RED))]);
+    app.map.camera = None;
+    shapes(&mut app);
+    assert!(near(middle(&app), (LAT, LON)));
+    move_away(&mut app);
+    let show_all = spoken(&mut app, "Show all");
+    click(&mut app, show_all);
+    assert!(near(middle(&app), (LAT, LON)));
+    let back = spoken(&mut app, "Back");
+    click(&mut app, back);
+    assert!(near(middle(&app), (10.0, 20.0)));
+}
+
+/// The rings of the map: a circle of radius 9 with no filling.
+fn rings(app: &mut App) -> usize {
+    let ringed = |shape: &&Shape| matches!(shape, Shape::Circle(c) if c.radius == 9.0 && c.fill == Color32::TRANSPARENT);
+    shapes(app).iter().filter(ringed).count()
+}
+
+#[test]
+fn a_file_that_is_small_on_the_screen_has_a_ring_with_its_name() {
+    let files = [("plan.kml", place(0.0, RED) + &line(0.2, GREEN))];
+    let mut app = kml_app("m3", &files);
+    assert_eq!(rings(&mut app), 0);
+    let near_names = window_text(&mut app).matches("plan.kml").count();
+    app.map.camera = map_window(LAT, LON, 500_000.0).map.camera;
+    assert_eq!(rings(&mut app), 1);
+    let far_names = window_text(&mut app).matches("plan.kml").count();
+    assert_eq!(far_names, near_names + 1);
+}
+
+#[test]
+fn a_view_with_too_many_lines_says_that_some_are_missing() {
+    let lines: String = (0..12_000)
+        .map(|i| {
+            let east = LON - 0.004 + f64::from(i % 120) * 0.000_07;
+            let north = LAT - 0.002 + f64::from(i / 120) * 0.000_04;
+            let end = east + 0.000_05;
+            format!(
+                "<Placemark><LineString><coordinates>{east},{north} {end},{north}\
+                 </coordinates></LineString></Placemark>"
+            )
+        })
+        .collect();
+    let said = "Zoom in to see all lines and areas.";
+    let mut app = kml_app("d13", &[("a.kml", lines)]);
+    // The first frame moves to the file; the view is then set again.
+    shapes(&mut app);
+    app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
+    assert!(window_text(&mut app).contains(said));
+    // With one box off nothing is left out.
+    let tick = spoken(&mut app, "Show routes of a.kml");
+    click(&mut app, tick);
+    assert!(!window_text(&mut app).contains(said));
 }
