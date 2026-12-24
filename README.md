@@ -360,10 +360,7 @@ checks and bounds. The module doc of [`rtklib2_core::rtk`](https://github.com/da
 describes the known differences. These tests check how closely the port agrees with C.
 They do not measure position accuracy.
 
-On 2026-12-20, measured on macOS ARM64 with default `std` math, release matched 2143 of
-2307 whole C solution lines. Debug matched 1305 of 2307, with every line equal in 3
-runs. The release counts include 71 of 120 lines in `multi_dop` and 0 of 115 in
-`gps_iflc`. Matching-line counts in debug and on other targets are printed as
+Matching-line counts in debug and on other targets are printed as
 information. No whole-line assertion applies there.
 
 </details>
