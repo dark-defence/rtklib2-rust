@@ -8,8 +8,8 @@ use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
 use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
 use crate::model::Model;
 use crate::panels::config::ConfigButton;
-use crate::position::RECEIVER_NAME;
-use crate::session::{Command, Event, Request, SessionHandle, Tag};
+use crate::position::{Names, RECEIVER_NAME};
+use crate::session::{Command, DISCONNECTED_TEXT, Event, Request, SessionHandle, Tag};
 
 /// The number of an entry of the list. A counter gives it, so that it is never used
 /// twice.
@@ -22,16 +22,98 @@ impl ReceiverId {
     /// The id of the second entry of a list.
     #[cfg(test)]
     pub(crate) const SECOND: ReceiverId = ReceiverId(1);
+
+    /// The number of the entry, from 0.
+    pub(crate) fn number(self) -> usize {
+        usize::try_from(self.0).unwrap_or(usize::MAX)
+    }
+}
+
+/// At most this many receivers are in the list (start value, `untested`).
+pub(crate) const RECEIVERS_MAX: usize = 8;
+
+/// The most characters of a name that the user types.
+const NAME_CHARS_MAX: usize = 24;
+
+/// The name that `typed` gives: without control characters, line breaks and spaces at
+/// its ends, and at most [`NAME_CHARS_MAX`] characters. `None` for an empty one.
+fn cleaned_name(typed: &str) -> Option<String> {
+    let kept: String = typed
+        .chars()
+        .filter(|&c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+        .collect();
+    let cut: String = kept.trim().chars().take(NAME_CHARS_MAX).collect();
+    let name = cut.trim_end().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// `name`, or `name` with the first number from 2 on that no name of `others` has.
+fn unused_name(name: String, others: &[&str]) -> String {
+    if !others.contains(&name.as_str()) {
+        return name;
+    }
+    let mut numbered = (2u32..).map(|number| format!("{name} ({number})"));
+    let free = numbered.find(|one| !others.contains(&one.as_str()));
+    free.unwrap_or(name)
+}
+
+/// How the paths of one port can differ on a system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PortSystem {
+    /// A link names the same device.
+    Linux,
+    /// `/dev/tty.` and `/dev/cu.` name the same device.
+    MacOs,
+    /// Upper and lower case and the prefix `\\.\` name the same port.
+    Windows,
+    /// Only an equal path is the same port.
+    Other,
+}
+
+impl PortSystem {
+    /// The system that the program runs on.
+    pub(crate) const HERE: PortSystem = if cfg!(target_os = "macos") {
+        PortSystem::MacOs
+    } else if cfg!(target_os = "linux") {
+        PortSystem::Linux
+    } else if cfg!(windows) {
+        PortSystem::Windows
+    } else {
+        PortSystem::Other
+    };
+
+    /// The one form of the paths of the port at `path`.
+    fn port_of(self, path: &str) -> String {
+        match self {
+            PortSystem::Linux => std::fs::canonicalize(path).map_or_else(
+                |_| path.to_owned(),
+                |real| real.to_string_lossy().into_owned(),
+            ),
+            PortSystem::MacOs => path
+                .strip_prefix("/dev/tty.")
+                .map_or_else(|| path.to_owned(), |device| format!("/dev/cu.{device}")),
+            PortSystem::Windows => {
+                let name = path.strip_prefix(r"\\.\").unwrap_or(path);
+                name.to_ascii_lowercase()
+            }
+            PortSystem::Other => path.to_owned(),
+        }
+    }
+
+    /// True when `a` and `b` name one port.
+    pub(crate) fn same_port(self, a: &str, b: &str) -> bool {
+        a == b || self.port_of(a) == self.port_of(b)
+    }
 }
 
 /// One receiver: what the program knows of it and the connection to it.
 pub(crate) struct Receiver {
     id: ReceiverId,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only the tests read a name: no view shows it")
-    )]
-    name: String,
+    names: Names,
+    /// The text of the failure that ended the last connection, until the next one.
+    error: Option<String>,
+    /// The port of the connection; `None` without one.
+    port: Option<String>,
     /// The data of the connection.
     pub(crate) model: Model,
     /// The connection; `None` while no port is open. Only [`Receiver::send`] writes
@@ -42,14 +124,32 @@ pub(crate) struct Receiver {
 }
 
 impl Receiver {
-    fn new(id: ReceiverId) -> Receiver {
+    fn new(id: ReceiverId, name: String) -> Receiver {
         Receiver {
             id,
-            name: RECEIVER_NAME.to_owned(),
+            names: Names::new(name),
+            error: None,
+            port: None,
             model: Model::of(id),
             session: None,
             spp_switch: SppSwitch::new(),
         }
+    }
+
+    pub(crate) fn id(&self) -> ReceiverId {
+        self.id
+    }
+
+    pub(crate) fn names(&self) -> &Names {
+        &self.names
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.names.head
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     /// True while a connection thread is kept.
@@ -59,10 +159,18 @@ impl Receiver {
 
     /// Takes the connection whose thread has started, and starts the calculation when
     /// its switch is on.
-    pub(crate) fn attach(&mut self, session: SessionHandle) {
+    pub(crate) fn attach(&mut self, session: SessionHandle, path: &str) {
         self.session = Some(session);
+        self.port = Some(path.to_owned());
+        self.error = None;
         let steps = self.spp_switch.on_connect();
         self.do_spp_steps(steps);
+    }
+
+    /// The thread of a connection did not start.
+    pub(crate) fn fail(&mut self, text: String) {
+        self.error = Some(text.clone());
+        self.model.status = text;
     }
 
     /// Takes `session` as the connection, with no step of its own.
@@ -155,6 +263,12 @@ impl Receiver {
         let mut ended = false;
         for event in events {
             let automatic = request_after_event(&event, options);
+            // The user's own Disconnect is no failure.
+            if let Event::Disconnected(reason) = &event
+                && reason != DISCONNECTED_TEXT
+            {
+                self.error = Some(reason.clone());
+            }
             ended |= self.model.apply(event);
             if let Some(request) = automatic {
                 self.queue_automatic(request);
@@ -165,12 +279,14 @@ impl Receiver {
         if thread_gone {
             if self.model.connected {
                 self.model.thread_ended();
+                self.error = Some(self.model.status.clone());
             }
             ended = true;
         }
         if ended {
             self.model.mark_ended(Instant::now());
             self.session = None;
+            self.port = None;
         }
     }
 
@@ -181,19 +297,6 @@ impl Receiver {
         self.take(events, thread_gone, options);
         wants_idle_repaint(self.session.is_some(), &self.model.live, now)
             || self.model.spp.any_fresh(now)
-    }
-}
-
-#[cfg(all(test, debug_assertions))]
-impl Receivers {
-    /// Adds an entry, selects it and gives its id.
-    pub(crate) fn add_selected(&mut self) -> ReceiverId {
-        self.selected = self.add();
-        self.selected
-    }
-
-    pub(crate) fn select(&mut self, id: ReceiverId) {
-        self.selected = id;
     }
 }
 
@@ -216,20 +319,114 @@ impl Receivers {
         receivers
     }
 
-    /// Adds an entry at the end and gives its id. The selection stays.
+    /// Adds an entry at the end and gives its id. The selection stays. The name has
+    /// the next number; a number is not used again.
     fn add(&mut self) -> ReceiverId {
         let id = ReceiverId(self.next);
         self.next += 1;
-        self.list.push(Receiver::new(id));
+        let name = format!("{RECEIVER_NAME} {}", self.next);
+        let name = unused_name(name, &self.names_but(id));
+        self.list.push(Receiver::new(id, name));
         id
     }
 
-    /// Takes the entry with `id` out; the last one stays.
-    #[cfg(test)]
-    fn remove(&mut self, id: ReceiverId) {
-        if self.list.len() > 1 {
-            self.list.retain(|one| one.id != id);
+    /// Adds an entry, selects it and gives its id. It takes the boxes of rtklib2 of
+    /// the entry that was selected. A full list stays as it is.
+    pub(crate) fn add_selected(&mut self) -> ReceiverId {
+        if self.list.len() >= RECEIVERS_MAX {
+            return self.selected;
         }
+        let old = &self.selected().spp_switch;
+        let (on, weighted) = (old.is_on(), old.is_weighted());
+        self.selected = self.add();
+        // Without a connection a box makes no step.
+        let switch = &mut self.selected_mut().spp_switch;
+        let _ = switch.set(on, false);
+        let _ = switch.set_weight(weighted, false);
+        self.selected
+    }
+
+    pub(crate) fn select(&mut self, id: ReceiverId) {
+        if self.get(id).is_some() {
+            self.selected = id;
+        }
+    }
+
+    /// The names of the entries besides `id`.
+    fn names_but(&self, id: ReceiverId) -> Vec<&str> {
+        let others = self.list.iter().filter(|one| one.id != id);
+        others.map(Receiver::name).collect()
+    }
+
+    /// Gives the entry `id` the name that `typed` gives. An empty one changes
+    /// nothing; a name in use gets a number.
+    pub(crate) fn rename(&mut self, id: ReceiverId, typed: &str) {
+        let Some(name) = cleaned_name(typed) else {
+            return;
+        };
+        let name = unused_name(name, &self.names_but(id));
+        if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
+            one.names = Names::new(name);
+        }
+    }
+
+    /// True when the entry `id` can go: it has no connection and is not the last one.
+    pub(crate) fn can_remove(&self, id: ReceiverId) -> bool {
+        self.list.len() > 1 && self.get(id).is_some_and(|one| !one.has_session())
+    }
+
+    /// Takes the entry `id` out with its data, when [`Receivers::can_remove`] says so.
+    /// When it was selected, the one below is selected, else the one above.
+    pub(crate) fn remove(&mut self, id: ReceiverId) {
+        if !self.can_remove(id) {
+            return;
+        }
+        let Some(place) = self.list.iter().position(|one| one.id == id) else {
+            return;
+        };
+        self.list.remove(place);
+        if self.selected == id {
+            self.selected = self.list[place.min(self.list.len() - 1)].id;
+        }
+    }
+
+    /// Moves the entry `id` by `step` places; at an end it stays.
+    pub(crate) fn move_by(&mut self, id: ReceiverId, step: isize) {
+        let Some(from) = self.list.iter().position(|one| one.id == id) else {
+            return;
+        };
+        if let Some(to) = from.checked_add_signed(step)
+            && to < self.list.len()
+        {
+            self.list.swap(from, to);
+        }
+    }
+
+    /// The name of the entry whose connection has the port at `path`.
+    pub(crate) fn port_user(&self, path: &str, system: PortSystem) -> Option<&str> {
+        let user = self.list.iter().find(|one| {
+            let port = one.port.as_deref();
+            port.is_some_and(|port| system.same_port(port, path))
+        });
+        user.map(Receiver::name)
+    }
+
+    /// The ports that have a connection, each with the name of its receiver.
+    pub(crate) fn ports_in_use(&self) -> Vec<(String, String)> {
+        let used = self.list.iter().filter_map(|one| {
+            let port = one.port.clone()?;
+            Some((port, one.name().to_owned()))
+        });
+        used.collect()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// The entries in the order of the list.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Receiver> {
+        self.list.iter()
     }
 
     /// The place of the selected entry.
@@ -252,6 +449,14 @@ impl Receivers {
     pub(crate) fn selected_mut(&mut self) -> &mut Receiver {
         let place = self.selected_place();
         &mut self.list[place]
+    }
+
+    /// Starts the calculation of rtklib2 of the entry `id`, as its box does.
+    pub(crate) fn start_calculation(&mut self, id: ReceiverId) {
+        if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
+            let steps = one.spp_switch.set(true, one.has_session());
+            one.do_spp_steps(steps);
+        }
     }
 
     /// Takes what each connection has to give. True when the window must be painted
@@ -576,7 +781,7 @@ mod tests {
     #[test]
     fn r6_an_id_is_never_used_again() {
         let (mut receivers, a, b) = two();
-        assert_eq!(entry(&mut receivers, b).name, "Receiver");
+        assert_eq!(entry(&mut receivers, b).name(), "Receiver 2");
         let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
         let model = &mut entry(&mut receivers, b).model;
         model

@@ -37,12 +37,23 @@ const RESETS: [ResetKind; 4] = [
     ResetKind::Restart,
 ];
 
-/// Draws the screen and the open dialog. Returns the button that the user pressed, if
-/// it needs tags.
+/// [`show_for`] with a dialog that names no receiver.
+#[cfg(test)]
 pub(crate) fn show(
     ui: &mut egui::Ui,
     model: &mut ConfigModel,
     connected: bool,
+) -> Option<ConfigButton> {
+    show_for(ui, model, connected, None)
+}
+
+/// Draws the screen and the open dialog, whose title names the receiver `name`. Returns
+/// the button that the user pressed, if it needs tags.
+pub(crate) fn show_for(
+    ui: &mut egui::Ui,
+    model: &mut ConfigModel,
+    connected: bool,
+    name: Option<&str>,
 ) -> Option<ConfigButton> {
     let mut pressed = None;
     ui.horizontal_wrapped(|ui| {
@@ -119,7 +130,7 @@ pub(crate) fn show(
             show_group(ui, model, group);
         }
     });
-    if let Some(button) = show_dialog(ui, model, connected) {
+    if let Some(button) = show_dialog(ui, model, connected, name) {
         pressed = Some(button);
     }
     pressed
@@ -258,11 +269,13 @@ fn show_dialog(
     ui: &mut egui::Ui,
     model: &mut ConfigModel,
     connected: bool,
+    name: Option<&str>,
 ) -> Option<ConfigButton> {
     let confirm = model.confirm().cloned()?;
     let mut pressed = None;
     let response = egui::Modal::new(egui::Id::unique("config_confirm")).show(ui.ctx(), |ui| {
-        ui.heading(dialog_title(&confirm));
+        let title = dialog_title(&confirm);
+        ui.heading(name.map_or_else(|| title.clone(), |name| format!("{title}: {name}")));
         if let Confirm::Defaults { bbr, flash } = confirm {
             let (mut bbr, mut flash) = (bbr, flash);
             ui.checkbox(&mut bbr, layer_name(Layer::Bbr));

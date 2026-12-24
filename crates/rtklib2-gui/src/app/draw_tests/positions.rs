@@ -170,28 +170,16 @@ fn the_texts_of_a_row_and_the_status_hold_no_place() {
     }
 }
 
-// The block Ground map covers the row Processed in a low window: the list scrolls to it.
+// The rows stand at the top of the left panel: a low window shows the row Processed
+// without a scroll.
 #[test]
-fn a_low_window_scrolls_to_the_texts_of_a_waiting_row() {
+fn a_low_window_shows_the_texts_of_a_waiting_row() {
     let size = egui::vec2(800.0, 500.0);
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let mut app = base_window();
         app.ctx.set_theme(theme);
         clipped_of(&mut app, size, Vec::new());
-        let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
-        let wheel = egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -2000.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-            modifiers: egui::Modifiers::NONE,
-        };
-        clipped_of(&mut app, size, vec![pointer, wheel]);
-        // The scroll is smoothed over several frames.
-        for _ in 0..60 {
-            clipped_of(&mut app, size, Vec::new());
-        }
-        let shapes = clipped_of(&mut app, size, vec![egui::Event::PointerGone]);
+        let shapes = clipped_of(&mut app, size, Vec::new());
         let texts = placed_texts(&shapes);
         for row in [
             "Processed",
@@ -217,7 +205,8 @@ fn drawn_texts(app: &mut App) -> Vec<String> {
 fn a_row_without_a_point_says_not_connected_after_the_connection_ended() {
     let said = |texts: &[String], wanted: &str| texts.iter().filter(|t| *t == wanted).count();
     let mut app = App::offline();
-    assert_eq!(said(&drawn_texts(&mut app), "not connected"), 0, "before");
+    // The head of the receiver alone: it has no rows yet.
+    assert_eq!(said(&drawn_texts(&mut app), "not connected"), 1, "before");
     app.entry_mut()
         .model
         .begin_connect("/dev/x", TagIssuer::default(), &[]);

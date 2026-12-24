@@ -581,11 +581,14 @@ fn every_view_lists_the_two_tracks_in_both_themes_and_after_the_end() {
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         let mut app = window_with_two_tracks();
         app.ctx.set_theme(theme);
-        assert_two_tracks(&draw_every_view(&mut app), "\nReceiver\nlive\n");
+        assert_two_tracks(&draw_every_view(&mut app), "\nReceiver 1\n...\nlive\n");
         app.entry_mut()
             .model
             .apply(Event::Disconnected("Disconnected: gone".to_owned()));
-        assert_two_tracks(&draw_every_view(&mut app), "\nReceiver\nnot connected\n");
+        assert_two_tracks(
+            &draw_every_view(&mut app),
+            "\nReceiver 1\n...\nnot connected\n",
+        );
     }
 }
 
@@ -663,11 +666,11 @@ fn the_pointer_on_a_row_shows_the_points_of_its_track() {
     assert!(drawn.has("GPST\nsingle 2"), "{}", drawn.text);
 }
 
-// A low window scrolls its left panel down to the list. At 600 points the whole panel
-// fits; at 300 points the list is below the edge until the wheel moves.
+// A low window scrolls its left panel down to the list of the files. At 900 points the
+// whole panel fits; at 300 points the list is below the edge until the wheel moves.
 #[test]
-fn a_low_window_scrolls_to_the_list_of_tracks() {
-    for (height, hidden_before) in [(600.0, false), (300.0, true)] {
+fn a_low_window_scrolls_to_the_list_of_files() {
+    for (height, hidden_before) in [(900.0, false), (300.0, true)] {
         let size = egui::vec2(800.0, height);
         let mut app = window_with_two_tracks();
         let ctx = app.ctx.clone();
@@ -680,14 +683,18 @@ fn a_low_window_scrolls_to_the_list_of_tracks() {
             modifiers: egui::Modifiers::NONE,
         };
         let first = frame_of(&ctx, size, vec![pointer.clone()], |ui| app.draw(ui));
-        assert_eq!(first.has("horizontal distance"), !hidden_before, "{height}");
+        assert_eq!(first.has("\nLayers\n"), !hidden_before, "{height}");
         let mut last = frame_of(&ctx, size, vec![pointer, wheel], |ui| app.draw(ui));
         // The scroll is smoothed over several frames.
         for _ in 0..60 {
             last = frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
         }
         assert!(last.has("\nLayers\n"), "{}", last.text);
-        assert!(last.has("horizontal distance"), "{}", last.text);
+        assert!(
+            last.has("Open a solution file to see it here."),
+            "{}",
+            last.text
+        );
     }
 }
 
@@ -1818,7 +1825,7 @@ fn map_with_two_tracks(width_m: f64) -> App {
 }
 
 /// The text of the ring around the receiver while no port is open.
-const RING_NAMES: &str = "Receiver, not connected";
+const RING_NAMES: &str = "Receiver 1, not connected";
 
 /// The shapes of one frame of `app`.
 fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
@@ -2365,7 +2372,7 @@ fn processed_is_not_drawn_while_its_calculation_is_off() {
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
     assert!(drawn.has("\noff\n"), "{}", drawn.text);
-    assert!(!drawn.has("Receiver, processed"), "{}", drawn.text);
+    assert!(!drawn.has("Receiver 1, processed"), "{}", drawn.text);
     app.entry_mut().spp_switch.set(true, false);
     assert!(!diamonds(&mut app).is_empty());
 }
@@ -2381,29 +2388,16 @@ fn a_double_click_on_a_row_opens_the_map_on_it() {
     assert!(camera_of(&app).width_m < 100.0);
 }
 
-// A low window: the wheel over the left panel reaches the line under the rows, the block
-// of the ground map stays, and a box of a row can be clicked.
+// A low window: the line under the rows is in view, the block of the ground map stays,
+// and a box of a row can be clicked.
 #[test]
-fn a_low_window_scrolls_to_the_words_of_the_rows() {
+fn a_low_window_shows_the_words_of_the_rows() {
     let size = egui::vec2(800.0, 500.0);
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let mut app = window_with_two_tracks();
         app.ctx.set_theme(theme);
         clipped_of(&mut app, size, Vec::new());
-        let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
-        let wheel = egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -2000.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-            modifiers: egui::Modifiers::NONE,
-        };
-        clipped_of(&mut app, size, vec![pointer, wheel]);
-        // The scroll is smoothed over several frames.
-        for _ in 0..60 {
-            clipped_of(&mut app, size, Vec::new());
-        }
-        let shapes = clipped_of(&mut app, size, vec![egui::Event::PointerGone]);
+        let shapes = clipped_of(&mut app, size, Vec::new());
         let texts = placed_texts(&shapes);
         let words = |text: &str| text.starts_with("Raw: position");
         assert_in_view(&texts, size, words, "words");
@@ -2468,10 +2462,10 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
             for width in [1_000_000.0, 20.0] {
                 let texts = map_texts_at(&mut app, size, width);
                 assert!(
-                    texts.iter().any(|t| t.0 == "Receiver, base point"),
+                    texts.iter().any(|t| t.0 == "Receiver 1, base point"),
                     "{width}"
                 );
-                assert!(!texts.iter().any(|t| t.0.contains("Receiver, processed")));
+                assert!(!texts.iter().any(|t| t.0.contains("Receiver 1, processed")));
                 // In the low window the row Processed lies below the block Ground map
                 // until the panel is scrolled.
                 let below: &[&str] = if size == SCREEN {
@@ -2495,12 +2489,12 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
             };
             // Far: one ring for both, which says what the receiver does.
             let far = map_texts_at(&mut app, size, 1_000_000.0);
-            assert_eq!(says(&far, "Receiver, base point"), 1);
-            assert_eq!(says(&far, "Receiver, processed"), 0);
+            assert_eq!(says(&far, "Receiver 1, base point"), 1);
+            assert_eq!(says(&far, "Receiver 1, processed"), 0);
             // Near: a name at each of the two marks.
             let near = map_texts_at(&mut app, size, 20.0);
-            assert_eq!(says(&near, "Receiver, base point"), 1);
-            assert_eq!(says(&near, "Receiver, processed"), 1);
+            assert_eq!(says(&near, "Receiver 1, base point"), 1);
+            assert_eq!(says(&near, "Receiver 1, processed"), 1);
             assert!(!diamonds(&mut app).is_empty());
         }
     }
@@ -2682,7 +2676,7 @@ fn the_box_and_the_menu_of_a_row_work() {
         .iter()
         .map(|s| s.name)
         .collect();
-    assert_eq!(names, ["Receiver, raw"]);
+    assert_eq!(names, ["Receiver 1, raw"]);
 
     let at = spoken(&mut app, "Menu of Raw");
     click(&mut app, at);

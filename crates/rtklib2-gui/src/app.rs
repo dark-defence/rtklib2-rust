@@ -12,7 +12,7 @@ use rtklib2_formats::ubx::cfg::{KeyId, Layer};
 use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
-use crate::layers::{LayerAction, LayerList, place_to_copy};
+use crate::layers::{LayerAction, LayerList, Source, place_to_copy};
 #[cfg(all(test, debug_assertions))]
 use crate::live_spp::spp_outputs_request;
 use crate::map::ground::Ground;
@@ -23,23 +23,23 @@ pub(crate) use crate::model::Model;
 #[cfg(all(test, debug_assertions))]
 use crate::model::STATUS_NOT_CONNECTED;
 use crate::open::Files;
-use crate::panels::config;
+use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::plots::PlotsView;
+use crate::panels::receivers::{self, EntryAction, ReceiversPanel, is_listed};
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::satellites::{SatelliteView, Sky, receiver_position};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
 #[cfg(test)]
 use crate::receivers::Receiver;
-use crate::receivers::Receivers;
+use crate::receivers::{PortSystem, ReceiverId, Receivers};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     SessionHandle, Tag, TagIssuer,
 };
-#[cfg(all(test, debug_assertions))]
 use crate::track::TrackOrigin;
 
 /// The status after **Copy latitude, longitude**. It holds no value: a position never
@@ -223,6 +223,8 @@ pub(crate) struct App {
     pictures: Pictures,
     /// Every receiver: its data, its connection and its calculation.
     receivers: Receivers,
+    /// The block of the receivers in the left panel.
+    block: ReceiversPanel,
 }
 
 impl App {
@@ -249,6 +251,7 @@ impl App {
             satellites: SatelliteView::default(),
             pictures,
             receivers: Receivers::new(),
+            block: ReceiversPanel::default(),
         }
     }
 
@@ -275,6 +278,12 @@ impl App {
     }
 
     fn connect(&mut self, path: String, baud_rate: u32) {
+        // Two connections of one port would each get a part of its bytes.
+        if let Some(name) = self.receivers.port_user(&path, PortSystem::HERE) {
+            let text = format!("This port is in use by {name}.");
+            self.receivers.selected_mut().model.status = text;
+            return;
+        }
         let ctx = self.ctx.clone();
         let (issuer, startup) = tag_requests(startup_requests(self.options));
         match SessionHandle::spawn(
@@ -285,11 +294,11 @@ impl App {
         ) {
             Ok(handle) => {
                 self.connected(&path, issuer, &startup);
-                self.receivers.selected_mut().attach(handle);
+                self.receivers.selected_mut().attach(handle, &path);
             }
             Err(error) => {
-                self.receivers.selected_mut().model.status =
-                    format!("Cannot start the connection thread: {error}");
+                let text = format!("Cannot start the connection thread: {error}");
+                self.receivers.selected_mut().fail(text);
             }
         }
     }
@@ -362,6 +371,7 @@ impl App {
     /// it without an `eframe::Frame`.
     fn draw(&mut self, ui: &mut egui::Ui) {
         let mut asked = Asked::default();
+        let mut chosen = None;
         let mut config_button = None;
         let mut spp_change = None;
         let mut start_action = None;
@@ -375,11 +385,18 @@ impl App {
             (dropped, !input.raw.hovered_files.is_empty())
         });
         self.open(dropped);
+        let now = Instant::now();
+        self.follow_receivers(now);
         let receiver = self.receivers.selected();
+        // From two receivers on, texts say which one they are about.
+        let name = (self.receivers.len() > 1).then(|| receiver.name().to_owned());
         let model = &receiver.model;
         egui::Panel::bottom("status_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(&model.status);
+                match &name {
+                    Some(name) => ui.label(format!("{name}: {}", model.status)),
+                    None => ui.label(&model.status),
+                };
                 let files = self.files.open_files().count();
                 if files > 0 {
                     ui.separator();
@@ -403,27 +420,22 @@ impl App {
             connected: model.connected,
             recording: model.recording.clone(),
             recorded_bytes: model.recorded_bytes,
+            name: receiver.name().to_owned(),
         };
-        let now = Instant::now();
-        let states = model.position_states(receiver.spp_switch.is_on(), now);
-        self.layers.note_states(states);
         egui::Panel::left("connection")
             .resizable(false)
             .show(ui, |ui| {
                 asked = left::show(
                     ui,
                     LeftPanel {
+                        receivers: &self.receivers,
+                        block: &mut self.block,
                         connection: &mut self.connection,
                         view: &view,
                         options: &mut self.options,
-                        tracks: &model.tracks,
                         layers: &mut self.layers,
                         files: &self.files,
-                        listed: receiver.has_session() || model.has_ended(),
-                        calculating: receiver.spp_switch.is_on(),
-                        spp: &model.spp,
                         satellites: &mut self.satellites,
-                        sat: model.live.sat.as_ref(),
                         ground: &mut self.ground,
                         now,
                     },
@@ -434,29 +446,22 @@ impl App {
                 self.view = View::Map;
                 self.map.go_to(origin);
             }
-            Some(LayerAction::StartCalculation) => {
-                let receiver = self.receivers.selected_mut();
-                let steps = receiver.spp_switch.set(true, receiver.has_session());
-                receiver.do_spp_steps(steps);
-            }
-            // The place goes to the clipboard alone: not to the status text.
-            Some(LayerAction::Copy(origin)) => {
-                let of = origin.receiver().and_then(|id| self.receivers.get(id));
-                let tracks = of.map_or(&[][..], |of| of.model.tracks.tracks());
-                let track = tracks.iter().find(|track| track.origin() == origin);
-                if let Some(text) = track.and_then(place_to_copy) {
-                    ui.ctx().copy_text(text);
-                    self.receivers.selected_mut().model.status = COPIED_TEXT.to_owned();
-                }
-            }
             Some(LayerAction::Remove(number)) => self.files.stop(number),
             Some(LayerAction::OpenFiles) => self.dialog_wish = true,
-            None => {}
+            // A row of a file starts no calculation and copies no place.
+            Some(LayerAction::StartCalculation | LayerAction::Copy(_)) | None => {}
         }
-        let receiver = self.receivers.selected_mut();
-        let model = &mut receiver.model;
-        let view_time = model.view_time(now);
-        let ended = model.has_ended();
+        // The connection part asks for the receiver that it showed.
+        if let Some(action) = asked.connection {
+            self.do_action(action);
+        }
+        // Before the views, so that the map goes where a row asks in this frame.
+        if let Some(action) = asked.entry {
+            self.do_entry(ui.ctx(), action);
+            self.follow_receivers(now);
+        }
+        let selected = self.receivers.selected().id();
+        let several = self.receivers.len() > 1;
         egui::CentralPanel::default().show(ui, |ui| {
             let middle = ui.max_rect();
             // Wraps, so that every tab is reached in a narrow window.
@@ -474,7 +479,6 @@ impl App {
                 self.map.leave(&mut self.pictures);
                 self.satellites.counts = None;
             }
-            let live = &model.live;
             match self.view {
                 View::Start => {
                     let asking = self.files.asking();
@@ -482,31 +486,7 @@ impl App {
                     self.dialog_wish |= chosen.open;
                     start_action = chosen.connection;
                 }
-                View::Map => {
-                    let dark = self.ground.dark(ui.visuals().dark_mode);
-                    let calculating = receiver.spp_switch.is_on();
-                    let shown = self
-                        .layers
-                        .shown(&model.tracks, &self.files, dark, calculating);
-                    let tracks = Tracks {
-                        shown: &shown,
-                        known: !model.tracks.tracks().is_empty(),
-                        now,
-                    };
-                    let map = GroundMap {
-                        ground: self.ground,
-                        pictures: &mut self.pictures,
-                        dark,
-                    };
-                    let sky = Sky {
-                        view: &mut self.satellites,
-                        satellites: &model.satellites,
-                        sat: live.sat.as_ref(),
-                        receiver: receiver_position(&model.tracks),
-                        now,
-                    };
-                    self.map.show(ui, tracks, map, Some(sky));
-                }
+                View::Map => self.map_view(ui, now),
                 View::Plots => {
                     let dark = ui.visuals().dark_mode;
                     let plotted = self.layers.plot_files(&self.files, dark);
@@ -520,42 +500,21 @@ impl App {
                         .inner;
                     self.dialog_wish |= wish;
                 }
-                View::Receiver => {
-                    ui.columns(2, |columns| {
-                        fix::show(&mut columns[0], live, now);
-                        sky::show(&mut columns[1], live.sat.as_ref(), now);
-                    });
-                }
-                View::Signals => signals::show(ui, live.sig.as_ref(), now),
-                View::Dashboard => {
-                    dashboard::show(ui, &model.history, &mut self.reference, view_time, now);
-                }
-                View::Device => {
-                    device::show(ui, model.mon_ver.as_ref(), live.rf.as_ref(), ended, now)
-                }
-                View::Configuration => {
-                    config_button = config::show(ui, &mut model.config, model.connected);
-                }
-                View::Messages => {
-                    messages::show(ui, &model.counts, model.stats.as_ref(), view_time, ended);
-                }
-                View::Rtklib2 => {
-                    spp_change = rtklib2::show(
-                        ui,
-                        &model.spp,
-                        &model.history,
-                        &receiver.spp_switch,
-                        model.connected,
-                        view_time,
-                        now,
-                    );
+                view => {
+                    if several {
+                        chosen = receivers::view_line(ui, &self.receivers, now);
+                    }
+                    // Scroll places and open parts of two receivers do not mix.
+                    let inner = ui.push_id(selected, |ui| self.receiver_view(ui, view, now));
+                    (config_button, spp_change) = inner.inner;
                 }
             }
             if hovered {
                 drop_veil(ui, middle);
             }
         });
-        if let Some(action) = asked.connection.or(start_action) {
+        // What the views ask for goes to the receiver that they showed.
+        if let Some(action) = start_action {
             self.do_action(action);
         }
         if let Some(button) = config_button {
@@ -570,7 +529,185 @@ impl App {
             };
             receiver.do_spp_steps(steps);
         }
+        if let Some(id) = chosen {
+            self.receivers.select(id);
+        }
     }
+
+    /// Makes the rows of the left panel, their states and the fields of the connection
+    /// follow the receivers.
+    fn follow_receivers(&mut self, now: Instant) {
+        let listed: Vec<(ReceiverId, bool)> = self
+            .receivers
+            .iter()
+            .map(|one| (one.id(), is_listed(one)))
+            .collect();
+        self.layers.follow(&self.files, &listed);
+        for one in self.receivers.iter() {
+            let states = one.model.position_states(one.spp_switch.is_on(), now);
+            self.layers.note_states(one.id(), states);
+        }
+        let ids: Vec<ReceiverId> = listed.iter().map(|&(id, _)| id).collect();
+        self.connection.set_in_use(self.receivers.ports_in_use());
+        self.connection
+            .look_at(self.receivers.selected().id(), &ids);
+    }
+
+    /// Draws the view Map: every receiver and every file.
+    fn map_view(&mut self, ui: &mut egui::Ui, now: Instant) {
+        let dark = self.ground.dark(ui.visuals().dark_mode);
+        let selected = self.receivers.selected();
+        let sources: Vec<Source<'_>> = self
+            .receivers
+            .iter()
+            .map(|one| Source {
+                id: one.id(),
+                names: one.names(),
+                tracks: &one.model.tracks,
+                calculating: one.spp_switch.is_on(),
+                selected: one.id() == selected.id(),
+            })
+            .collect();
+        let shown = self.layers.shown_all(&sources, &self.files, dark);
+        let tracks = Tracks {
+            shown: &shown,
+            known: sources.iter().any(|one| !one.tracks.tracks().is_empty()),
+            now,
+        };
+        let map = GroundMap {
+            ground: self.ground,
+            pictures: &mut self.pictures,
+            dark,
+        };
+        let model = &selected.model;
+        let sky = Sky {
+            view: &mut self.satellites,
+            satellites: &model.satellites,
+            sat: model.live.sat.as_ref(),
+            receiver: receiver_position(&model.tracks),
+            now,
+        };
+        self.map.show(ui, tracks, map, Some(sky));
+    }
+
+    /// Draws `view`, one of the views of the selected receiver. Returns the button of
+    /// the configuration and the change of rtklib2 that the user asked for.
+    fn receiver_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: View,
+        now: Instant,
+    ) -> (Option<ConfigButton>, Option<SwitchChange>) {
+        let name = (self.receivers.len() > 1).then(|| self.receivers.selected().name().to_owned());
+        let receiver = self.receivers.selected_mut();
+        let switch = &receiver.spp_switch;
+        let model = &mut receiver.model;
+        let view_time = model.view_time(now);
+        let ended = model.has_ended();
+        let live = &model.live;
+        match view {
+            View::Receiver => {
+                ui.columns(2, |columns| {
+                    fix::show(&mut columns[0], live, now);
+                    sky::show(&mut columns[1], live.sat.as_ref(), now);
+                });
+            }
+            View::Signals => signals::show(ui, live.sig.as_ref(), now),
+            View::Dashboard => {
+                dashboard::show(ui, &model.history, &mut self.reference, view_time, now);
+            }
+            View::Device => device::show(ui, model.mon_ver.as_ref(), live.rf.as_ref(), ended, now),
+            View::Configuration => {
+                let connected = model.connected;
+                let button = config::show_for(ui, &mut model.config, connected, name.as_deref());
+                return (button, None);
+            }
+            View::Messages => {
+                messages::show(ui, &model.counts, model.stats.as_ref(), view_time, ended);
+            }
+            View::Rtklib2 => {
+                let change = rtklib2::show(
+                    ui,
+                    &model.spp,
+                    &model.history,
+                    switch,
+                    model.connected,
+                    view_time,
+                    now,
+                );
+                return (None, change);
+            }
+            View::Start | View::Map | View::Plots => {}
+        }
+        (None, None)
+    }
+
+    /// Does what the user asked for in the block of the receivers.
+    fn do_entry(&mut self, ctx: &egui::Context, action: EntryAction) {
+        match action {
+            EntryAction::Add => {
+                self.receivers.add_selected();
+            }
+            EntryAction::Select(id) => self.receivers.select(id),
+            EntryAction::Rename(id, name) => self.receivers.rename(id, &name),
+            EntryAction::GoTo(id) => {
+                let receiver = self.receivers.get(id);
+                if let Some(origin) = receiver.and_then(shown_origin) {
+                    self.view = View::Map;
+                    self.map.go_to(origin);
+                }
+            }
+            EntryAction::Copy(id) => {
+                let receiver = self.receivers.get(id);
+                if let Some(origin) = receiver.and_then(shown_origin) {
+                    self.copy_place(ctx, origin);
+                }
+            }
+            EntryAction::Move(id, step) => self.receivers.move_by(id, step),
+            EntryAction::Remove(id) => self.receivers.remove(id),
+            EntryAction::Row(id, action) => self.do_row(ctx, id, action),
+        }
+    }
+
+    /// Does what a row of a position of the receiver `id` asks for.
+    fn do_row(&mut self, ctx: &egui::Context, id: ReceiverId, action: LayerAction) {
+        match action {
+            LayerAction::GoTo(origin) => {
+                self.view = View::Map;
+                self.map.go_to(origin);
+            }
+            LayerAction::StartCalculation => self.receivers.start_calculation(id),
+            LayerAction::Copy(origin) => self.copy_place(ctx, origin),
+            LayerAction::Remove(_) | LayerAction::OpenFiles => {}
+        }
+    }
+
+    /// Puts the newest place of the track of `origin` on the clipboard. It goes there
+    /// alone: not to the status text.
+    fn copy_place(&mut self, ctx: &egui::Context, origin: TrackOrigin) {
+        let of = origin.receiver().and_then(|id| self.receivers.get(id));
+        let tracks = of.map_or(&[][..], |of| of.model.tracks.tracks());
+        let track = tracks.iter().find(|track| track.origin() == origin);
+        if let Some(text) = track.and_then(place_to_copy) {
+            ctx.copy_text(text);
+            self.receivers.selected_mut().model.status = COPIED_TEXT.to_owned();
+        }
+    }
+}
+
+/// The position of `receiver` that **Go to** and **Copy** of its lines take: the one that
+/// it reports, else the one of rtklib2 while its calculation is on.
+fn shown_origin(receiver: &crate::receivers::Receiver) -> Option<TrackOrigin> {
+    let processed = receiver.spp_switch.is_on();
+    let origins = receiver
+        .model
+        .tracks
+        .tracks()
+        .iter()
+        .map(|track| track.origin());
+    origins
+        .filter(|origin| processed || !matches!(origin, TrackOrigin::Processed(_)))
+        .min()
 }
 
 // The draw tests rely on two checks that are on only in a build with debug assertions:
