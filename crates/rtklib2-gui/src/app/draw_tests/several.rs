@@ -147,7 +147,7 @@ fn n3_another_port_keeps_the_entry_and_starts_new_tracks() {
     let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
     for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
         let tracks = &mut app.entry_mut().model.tracks;
-        tracks.push(origin, point, Instant::now());
+        tracks.push(origin, point, test_now());
     }
     map_frame(&mut app, Vec::new());
     assert_eq!(look(&mut app), before);
@@ -213,7 +213,7 @@ fn n5_a_port_is_free_again_after_the_end_of_its_connection() {
     let end = Event::Disconnected("Disconnected".to_owned());
     events.send(end).expect("sent");
     drop(events);
-    app.receivers.poll(app.options, Instant::now());
+    app.receivers.poll(app.options, test_now());
     assert_eq!(user(&app), None);
     drop(commands);
 }
@@ -257,7 +257,7 @@ fn n8_an_answer_goes_to_the_receiver_that_asked() {
     app.receivers.select(first);
     map_frame(&mut app, Vec::new());
     assert!(answer_reads(&ends) > 0);
-    app.receivers.poll(app.options, Instant::now());
+    app.receivers.poll(app.options, test_now());
     let read = |id| {
         let entry = app.receivers.get(id).expect("an entry");
         entry.model.config.has_ram_read()
@@ -363,7 +363,7 @@ fn n11_the_order_of_the_list_is_the_order_on_the_map() {
     let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
     for origin in [TrackOrigin::Raw(second), TrackOrigin::Processed(second)] {
         let tracks = &mut app.entry_mut().model.tracks;
-        tracks.push(origin, point, Instant::now());
+        tracks.push(origin, point, test_now());
     }
     let block = |number| ["raw", "processed"].map(|part| format!("Receiver {number}, {part}"));
     assert_eq!(map_order(&mut app), [block(1), block(2)].concat());

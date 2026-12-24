@@ -20,7 +20,7 @@ fn push_processed(app: &mut App, lon: f64) {
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::PROCESSED, point, Instant::now());
+        .push(TrackOrigin::PROCESSED, point, test_now());
 }
 
 /// Clicks the widget that a screen reader calls `label` and draws one more frame.
@@ -215,7 +215,7 @@ fn a_row_without_a_point_says_not_connected_after_the_connection_ended() {
     let open = drawn_texts(&mut app);
     assert_eq!(said(&open, "not connected"), 0, "open: {open:?}");
     app.entry_mut().model.connected = false;
-    app.entry_mut().model.mark_ended(Instant::now());
+    app.entry_mut().model.mark_ended(test_now());
     let ended = drawn_texts(&mut app);
     // The head over the rows and Raw: Processed waits for the next Connect.
     assert_eq!(said(&ended, "not connected"), 2, "{ended:?}");

@@ -404,7 +404,7 @@ fn window_for(view: View) -> App {
     app.entry_mut().model.config = configuration();
     app.entry_mut().model.apply(Event::Opened);
     app.entry_mut().model.spp.start(picture_run());
-    let start = Instant::now()
+    let start = test_now()
         .checked_sub(Duration::from_secs(u64::from(EPOCHS - 1)))
         .expect("the clock is older than the history window");
     let mut frames = 0;
@@ -1090,7 +1090,7 @@ const NAME_PICTURES: [(&str, f64, f64, f64); 7] = [
 /// The window of one of the [`NAME_PICTURES`].
 fn window_of_names(name: &str) -> App {
     let mut app = window_for(View::Map);
-    let now = Instant::now();
+    let now = test_now();
     match name {
         "no-fix" => {
             let mut lost = pvt(EPOCHS - 1, LAST_ITOW_MS + 1000);
@@ -1195,9 +1195,7 @@ fn window_of_receivers(count: usize) -> App {
             ]);
             let place = geodetic_to_ecef(&place).into_array();
             let point = TrackPoint::new(None, place, SolutionKind::Single);
-            model
-                .tracks
-                .push(TrackOrigin::Raw(id), point, Instant::now());
+            model.tracks.push(TrackOrigin::Raw(id), point, test_now());
         }
     }
     app.receivers.select(first);
@@ -1254,7 +1252,7 @@ fn picture_difference_marks() {
     for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
             let mut app = window_for(View::Rtklib2);
-            let now = Instant::now();
+            let now = test_now();
             for (age_s, on) in MARK_PICTURE_CHANGES {
                 let click = now
                     .checked_sub(Duration::from_secs(age_s))
@@ -1355,13 +1353,13 @@ fn sky_orbits(sat: &NavSat, receiver: [f64; 3], now: Time) -> Navigation {
 fn sky_window(base: Base, age_s: u64) -> App {
     let mut app = window_for(View::Map);
     app.ground.base = base;
-    let at = Instant::now()
+    let at = test_now()
         .checked_sub(Duration::from_secs(age_s))
         .expect("a clock");
     let sky = made_up_sky();
     let model = &app.entry().model;
     let receiver = receiver_position(&model.tracks).expect("a position");
-    let time = model.satellites.time(Instant::now()).expect("a time");
+    let time = model.satellites.time(test_now()).expect("a time");
     let records = sky_orbits(&sky, receiver, time);
     let message = Decoded::NavSat(sky);
     app.entry_mut().model.apply(Event::Message(message, at));
@@ -1409,7 +1407,7 @@ fn hover_shot(state: &RenderState, app: &mut App, theme: egui::Theme, size: egui
             return Vec::new();
         }
         let model = &app.entry().model;
-        let time = model.satellites.time(Instant::now());
+        let time = model.satellites.time(test_now());
         let sat = model.live.sat.as_ref().expect("a NAV-SAT");
         let projection = Projection::new(camera, rect);
         let pointed = entries(&sat.value)

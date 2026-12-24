@@ -87,8 +87,8 @@ fn g5_a_thing_behind_the_earth_or_out_of_view_has_no_ring() {
 fn g6_the_ring_gives_way_to_the_name_in_the_same_frame() {
     let mut app = map_over(0.0, 0.0, 2_000.0);
     app.view = View::Map;
-    push_at(&mut app, 0.0, 0.0, Instant::now());
-    push_at(&mut app, 0.0, 0.00009, Instant::now());
+    push_at(&mut app, 0.0, 0.0, test_now());
+    push_at(&mut app, 0.0, 0.00009, test_now());
     let mut seen = Vec::new();
     for width_m in [2_000.0, 1_000.0, 800.0, 700.0, 600.0, 400.0, 100.0] {
         app.map.camera = map_window(0.0, 0.0, width_m).map.camera;
@@ -111,7 +111,7 @@ fn s2_no_fix_wins_over_the_age_of_the_last_point() {
         .model
         .begin_connect("/dev/x", TagIssuer::default(), &[]);
     app.entry_mut().model.apply(Event::Opened);
-    let now = Instant::now();
+    let now = test_now();
     let old = now.checked_sub(Duration::from_secs(60)).expect("a clock");
     push_at(&mut app, 0.0, 0.0, old);
     let state = |app: &App| app.entry().model.position_states(false, now).raw;
@@ -138,8 +138,8 @@ fn m2_a_city_under_a_name_is_not_drawn() {
     let london = box_of(&texts_with(&mut app, &[]), "London");
     let near = egui::pos2(london.left() - 30.0, london.center().y);
     let (lat, lon) = place_at(&mut app, near);
-    push_at(&mut app, 50.0, -0.6, Instant::now());
-    push_at(&mut app, lat, lon, Instant::now());
+    push_at(&mut app, 50.0, -0.6, test_now());
+    push_at(&mut app, lat, lon, test_now());
     assert_eq!(rings(&mut app), 0);
     assert_eq!(cities(&mut app), [false, true]);
 }
@@ -150,7 +150,7 @@ fn m3_a_name_on_satellite_pictures_is_light_on_a_dark_plate() {
     app.view = View::Map;
     app.ctx.set_theme(egui::Theme::Light);
     app.ground.base = Base::Satellite;
-    push_at(&mut app, 0.0, 0.0, Instant::now());
+    push_at(&mut app, 0.0, 0.0, test_now());
     let shapes = map_shapes(&mut app);
     let name = shapes.iter().find_map(|shape| match shape {
         egui::Shape::Text(text) if text.galley.text().starts_with("Receiver 1, ") => Some(text),
@@ -182,7 +182,7 @@ fn m4_the_name_and_the_state_show_at_every_width() {
             (false, 0, ", no fix"),
             (true, 600, ", no data for 10 min"),
         ] {
-            let now = Instant::now();
+            let now = test_now();
             let at = now
                 .checked_sub(Duration::from_secs(age_s))
                 .expect("a clock");
@@ -256,7 +256,7 @@ fn the_list_says_the_states_of_the_two_positions() {
     app.view = View::Map;
     assert_eq!(said(&mut app, "live"), 1);
     assert_eq!(said(&mut app, "1.11 m"), 1);
-    let old = Instant::now().checked_sub(Duration::from_secs(60));
+    let old = test_now().checked_sub(Duration::from_secs(60));
     app.entry_mut().model.tracks.clear(TrackOrigin::PROCESSED);
     let place = ecef(0.0, 0.0, 10.0);
     let point = TrackPoint::new(None, place, SolutionKind::Single);
@@ -428,7 +428,7 @@ fn a_name_gives_way_to_the_newest_mark() {
     let mark = map_projection(&app).rect().center();
     for at in [mark - egui::vec2(0.0, 120.0), mark] {
         let (lat, lon) = place_at(&mut app, at);
-        push_at(&mut app, lat, lon, Instant::now());
+        push_at(&mut app, lat, lon, test_now());
     }
     let target = egui::Rect::from_center_size(mark, egui::Vec2::splat(18.0));
     gives_way(&mut app, mark - egui::vec2(44.0, 0.0), target, &[]);
@@ -490,7 +490,7 @@ fn the_ring_of_a_group_stands_at_its_first_thing() {
 #[test]
 fn a_ring_names_the_receiver_first_and_the_files_in_list_order() {
     let mut app = map_over(0.0, 0.0, 100.0);
-    push_at(&mut app, 0.0, 0.0, Instant::now());
+    push_at(&mut app, 0.0, 0.0, test_now());
     let files = ["a.pos", "b.pos", "c.pos", "d.pos"].map(|name| (name, 0.0, 0.0));
     open_places(&mut app, "order", &files);
     assert_eq!(
@@ -504,12 +504,12 @@ fn a_ring_names_the_receiver_first_and_the_files_in_list_order() {
 #[test]
 fn each_of_two_names_says_its_state() {
     let mut app = map_over(0.0, 0.0, 100.0);
-    push_at(&mut app, 0.0, 0.0, Instant::now());
+    push_at(&mut app, 0.0, 0.0, test_now());
     let point = TrackPoint::new(None, ecef(0.0, 3e-4, 0.0), SolutionKind::Single);
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::PROCESSED, point, Instant::now());
+        .push(TrackOrigin::PROCESSED, point, test_now());
     let mut names = words_with(&mut app, "Receiver 1, ");
     names.sort();
     assert_eq!(
@@ -528,7 +528,7 @@ fn connected_with_point(age_s: u64) -> App {
         .model
         .begin_connect("/dev/x", TagIssuer::default(), &[]);
     app.entry_mut().model.apply(Event::Opened);
-    let at = Instant::now().checked_sub(Duration::from_secs(age_s));
+    let at = test_now().checked_sub(Duration::from_secs(age_s));
     push_at(&mut app, 0.0, 0.0, at.expect("a clock"));
     app
 }
@@ -557,7 +557,7 @@ fn head_word(app: &mut App) -> String {
 fn the_head_over_the_rows_says_why_the_receiver_is_not_live() {
     let mut app = connected_with_point(60);
     assert_eq!(head_word(&mut app), "no data for 60 s");
-    app.entry_mut().model.apply(lost_fix(Instant::now()));
+    app.entry_mut().model.apply(lost_fix(test_now()));
     assert_eq!(head_word(&mut app), "no fix");
 
     let mut app = map_over(0.0, 0.0, 100.0);
@@ -571,7 +571,7 @@ fn the_head_over_the_rows_says_why_the_receiver_is_not_live() {
 #[test]
 fn an_old_nav_pvt_without_a_fix_says_nothing() {
     let mut app = connected_with_point(0);
-    let now = Instant::now();
+    let now = test_now();
     let old = now.checked_sub(Duration::from_secs(10)).expect("a clock");
     app.entry_mut().model.apply(lost_fix(old));
     assert_eq!(
@@ -596,7 +596,7 @@ fn the_row_of_rtklib2_says_no_solution_and_stopped() {
             3.0,
             rtklib2_core::Error::TooFewSatellites { used: 3 },
         )],
-        Instant::now(),
+        test_now(),
     );
     lost.store = gps_store();
     app.entry_mut().model.apply(Event::Spp(lost));
@@ -605,7 +605,7 @@ fn the_row_of_rtklib2_says_no_solution_and_stopped() {
     let stopped = vec![rtklib2_stream::session::SessionEvent::Stopped { error }];
     app.entry_mut()
         .model
-        .apply(Event::Spp(update(1, stopped, Instant::now())));
+        .apply(Event::Spp(update(1, stopped, test_now())));
     assert_eq!(said(&mut app, "stopped"), 1);
 }
 
@@ -622,7 +622,7 @@ fn two_cities() -> App {
         let point = TrackPoint::new(None, place, SolutionKind::Single);
         app.receivers.select(id);
         let tracks = &mut app.entry_mut().model.tracks;
-        tracks.push(TrackOrigin::Raw(id), point, Instant::now());
+        tracks.push(TrackOrigin::Raw(id), point, test_now());
     }
     app.receivers.select(first);
     app

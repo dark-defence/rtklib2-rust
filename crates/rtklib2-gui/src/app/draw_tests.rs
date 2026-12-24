@@ -456,7 +456,7 @@ fn window_with_data() -> App {
     // `begin_connect` resets the model: the configuration comes after it.
     app.entry_mut().model.config = ram_model();
     app.entry_mut().model.apply(Event::Opened);
-    let now = Instant::now();
+    let now = test_now();
     let messages = [
         Decoded::NavPvt(Box::new(pvt(1000, 0.0))),
         Decoded::NavHpPosLlh(hp(1000, 0.0)),
@@ -562,7 +562,7 @@ pub(super) fn window_with_two_tracks() -> App {
     ];
     app.entry_mut()
         .model
-        .apply(Event::Spp(update(1, events, Instant::now())));
+        .apply(Event::Spp(update(1, events, test_now())));
     app
 }
 
@@ -731,7 +731,7 @@ fn every_view_draws_after_the_connection_ended() {
             .model
             .apply(Event::Disconnected("x".to_owned()))
     );
-    app.entry_mut().model.mark_ended(Instant::now());
+    app.entry_mut().model.mark_ended(test_now());
     assert!(app.entry().model.has_ended());
     let drawn = draw_every_view(&mut app);
     assert_eq!(app.entry().model.status, "x");
@@ -918,7 +918,7 @@ fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
     app.entry_mut().model.spp.start(SppRun::test(1));
     app.entry_mut()
         .model
-        .apply(spp_solution(Instant::now(), gps_store()));
+        .apply(spp_solution(test_now(), gps_store()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("rtklib2 SPP is on. It starts when a port is open."));
     assert!(!drawn.has("Solution"), "no state text of a live run");
@@ -937,7 +937,7 @@ fn the_rtklib2_view_draws_while_it_waits_for_rawx() {
 #[test]
 fn the_rtklib2_view_draws_while_it_waits_for_ephemerides() {
     let mut app = spp_app(true, true);
-    let at = Instant::now();
+    let at = test_now();
     app.entry_mut().model.apply(Event::Spp(update(
         1,
         vec![failed(1.0, rtklib2_core::Error::NoObservations)],
@@ -957,7 +957,7 @@ fn the_rtklib2_view_draws_the_reason_of_an_error() {
             1.0,
             rtklib2_core::Error::TooFewSatellites { used: 3 },
         )],
-        Instant::now(),
+        test_now(),
     );
     event.store = gps_store();
     app.entry_mut().model.apply(Event::Spp(event));
@@ -969,7 +969,7 @@ fn the_rtklib2_view_draws_the_reason_of_an_error() {
 #[test]
 fn the_rtklib2_view_draws_a_solution_with_a_pair() {
     let mut app = spp_app(true, true);
-    let at = Instant::now();
+    let at = test_now();
     app.entry_mut().model.apply(spp_fix(at));
     app.entry_mut().model.apply(spp_solution(at, gps_store()));
     let drawn = draw_spp(&mut app);
@@ -987,13 +987,13 @@ fn the_rtklib2_view_draws_a_solution_with_a_pair() {
 #[test]
 fn the_rtklib2_view_draws_a_mark_at_a_change_of_the_weight() {
     let mut app = spp_app(true, true);
-    let at = Instant::now();
+    let at = test_now();
     app.entry_mut().model.apply(spp_fix(at));
     app.entry_mut().model.apply(spp_solution(at, gps_store()));
     let steps = app.entry_mut().spp_switch.set_weight(false, true);
-    app.entry_mut().do_spp_steps(steps);
+    app.entry_mut().do_spp_steps_at(steps, test_now());
     let run = app.entry().model.spp.run().expect("a run");
-    let later = Instant::now() + Duration::from_millis(1);
+    let later = test_now() + Duration::from_millis(1);
     app.entry_mut().model.apply(spp_fix(later));
     let mut new = update(1, vec![solved(1.0, ecef(1e-5, 0.0, 10.0))], later);
     new.run = run;
@@ -1009,7 +1009,7 @@ fn the_rtklib2_view_draws_a_mark_at_a_change_of_the_weight() {
 // have a row, the oldest has none.
 #[test]
 fn close_marks_of_the_rtklib2_view_get_three_labels_in_both_themes() {
-    let base = Instant::now()
+    let base = test_now()
         .checked_sub(Duration::from_secs(10))
         .expect("the clock is older than 10 s");
     let difference = crate::compare::Difference {
@@ -1065,7 +1065,7 @@ fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
         ),
     ] {
         let mut app = spp_app(true, true);
-        let at = Instant::now();
+        let at = test_now();
         app.entry_mut().model.apply(spp_fix(at));
         app.entry_mut().model.apply(spp_solution(at, gps_store()));
         assert_eq!(app.entry().model.history.differences(at).count(), 1);
@@ -1082,10 +1082,10 @@ fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
         assert!(!drawn.has("rtklib2 minus receiver"));
         assert!(!drawn.has("Solution"));
         let steps = app.entry_mut().spp_switch.set(false, true);
-        app.entry_mut().do_spp_steps(steps);
+        app.entry_mut().do_spp_steps_at(steps, test_now());
         assert!(draw_spp(&mut app).has("rtklib2 SPP is off."));
         let steps = app.entry_mut().spp_switch.set(true, true);
-        app.entry_mut().do_spp_steps(steps);
+        app.entry_mut().do_spp_steps_at(steps, test_now());
         assert!(draw_spp(&mut app).has("Waiting for RXM-RAWX"));
         assert_eq!(app.entry().model.spp.stopped(), None);
         assert!(app.entry().model.spp.newest().is_none());
@@ -1097,7 +1097,7 @@ fn the_rtklib2_view_draws_a_solution_without_a_pair() {
     let mut app = spp_app(true, true);
     app.entry_mut()
         .model
-        .apply(spp_solution(Instant::now(), gps_store()));
+        .apply(spp_solution(test_now(), gps_store()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("Solution"));
     assert!(drawn.has("No NAV-PVT with gnssFixOK within 12.5 ms of this epoch"));
@@ -1112,7 +1112,7 @@ fn the_rtklib2_view_draws_a_solution_without_a_pair() {
 #[test]
 fn the_rtklib2_view_draws_stale_values() {
     let mut app = spp_app(true, true);
-    let old = Instant::now()
+    let old = test_now()
         .checked_sub(Duration::from_secs(4))
         .expect("the clock is older than 4 s");
     app.entry_mut().model.apply(spp_fix(old));
@@ -1121,13 +1121,13 @@ fn the_rtklib2_view_draws_stale_values() {
         &app.entry().model.spp,
         &app.entry().spp_switch,
         true,
-        Instant::now(),
+        test_now(),
     );
     assert!(
         view.grey,
         "premise: the values are older than the stale limit"
     );
-    assert!(!app.entry().model.spp.any_fresh(Instant::now()));
+    assert!(!app.entry().model.spp.any_fresh(test_now()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("N 1.106 m"));
     assert!(drawn.has("rtklib2 minus receiver"));
@@ -1144,7 +1144,7 @@ fn the_rtklib2_view_draws_the_longest_texts() {
             1.0,
             rtklib2_core::Error::TooFewSatellites { used: 3 },
         )],
-        Instant::now(),
+        test_now(),
     );
     event.store = five_system_store();
     app.entry_mut().model.apply(Event::Spp(event));
@@ -1169,7 +1169,7 @@ fn the_rtklib2_view_draws_the_other_systems_of_a_solution() {
     let mut event = update(
         1,
         vec![solved_with_offsets(1.0, ecef(1e-5, 0.0, 10.0), &order)],
-        Instant::now(),
+        test_now(),
     );
     event.store = five_system_store();
     app.entry_mut().model.apply(Event::Spp(event));
@@ -1185,7 +1185,7 @@ fn the_rtklib2_view_draws_a_solution_with_no_other_system() {
     let mut app = spp_app(true, true);
     app.entry_mut()
         .model
-        .apply(spp_solution(Instant::now(), gps_store()));
+        .apply(spp_solution(test_now(), gps_store()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("\nother systems\n"));
     assert!(drawn.has("\nnone\n"));
@@ -1334,7 +1334,7 @@ fn assert_in_view(
 /// the weight, the newest 100 s old.
 fn long_difference_view() -> App {
     let mut app = spp_app(true, true);
-    let now = Instant::now();
+    let now = test_now();
     let ago = |s| {
         now.checked_sub(Duration::from_secs(s))
             .expect("the clock is older than 600 s")
@@ -1440,7 +1440,7 @@ fn a_wide_window_shows_each_value_of_the_difference_view_on_one_line() {
         &app.entry().model.spp,
         &app.entry().spp_switch,
         true,
-        Instant::now(),
+        test_now(),
     );
     assert!(!view.rows.is_empty());
     for (name, value) in &view.rows {
@@ -1747,7 +1747,7 @@ fn the_map_goes_to_the_tracks_once() {
     app.entry_mut().model.apply(Event::Spp(update(
         2,
         vec![solved(3.0, ecef(1.0, 1.0, 10.0))],
-        Instant::now(),
+        test_now(),
     )));
     map_frame(&mut app, Vec::new());
     assert_eq!(app.map.camera, Some(there));
@@ -1927,7 +1927,7 @@ fn the_newest_point_turns_grey_when_no_new_point_comes() {
         .points()
         .last()
         .expect("a point");
-    let long_ago = Instant::now() - Duration::from_secs(10);
+    let long_ago = test_now() - Duration::from_secs(10);
     app.entry_mut().model.tracks.clear(TrackOrigin::RAW);
     app.entry_mut()
         .model
@@ -2030,7 +2030,7 @@ fn push_receiver(app: &mut App, lat: f64, lon: f64) {
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::RAW, point, Instant::now());
+        .push(TrackOrigin::RAW, point, test_now());
 }
 
 /// Where the newest point of the receiver is seen on the map.
@@ -2118,7 +2118,7 @@ fn a_zoom_goes_around_the_followed_receiver() {
     let now = receiver_on_screen(&app);
     assert!(now.distance(pos) < 0.5, "wheel: {now:?} {pos:?}");
     app.entry_mut().model.connected = false;
-    app.entry_mut().model.mark_ended(Instant::now());
+    app.entry_mut().model.mark_ended(test_now());
     map_frame(&mut app, Vec::new());
     assert!(app.map.follows());
 }
@@ -2421,7 +2421,7 @@ fn base_window() -> App {
         .model
         .begin_connect("/dev/x", TagIssuer::default(), &[]);
     app.entry_mut().model.apply(Event::Opened);
-    let now = Instant::now();
+    let now = test_now();
     for itow in [1000, 2000] {
         let mut base = pvt(itow, 0.0);
         base.fix_type = rtklib2_formats::ubx::nav::FixType::TimeOnly;
@@ -2484,7 +2484,7 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
             let events = vec![solved(2.0, ecef(4.5e-5, 0.0, 0.0))];
             app.entry_mut()
                 .model
-                .apply(Event::Spp(update(1, events, Instant::now())));
+                .apply(Event::Spp(update(1, events, test_now())));
             let says = |texts: &[(String, egui::Rect)], word: &str| {
                 texts.iter().filter(|t| t.0 == word).count()
             };
@@ -2618,7 +2618,7 @@ fn a_move_to_another_position_ends_the_follow() {
         app.entry_mut()
             .model
             .tracks
-            .push(TrackOrigin::PROCESSED, point, Instant::now());
+            .push(TrackOrigin::PROCESSED, point, test_now());
         map_frame(&mut app, Vec::new());
         let at = if other {
             map_projection(&app).to_screen(place).expect("seen")
@@ -2780,7 +2780,7 @@ fn push_many(app: &mut App, count: u32, way: bool) {
     app.entry_mut().spp_switch.set(true, false);
     let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
     let start = geodetic_to_ecef(&place).into_array();
-    let now = Instant::now();
+    let now = test_now();
     for (lane, origin) in [(0.0, TrackOrigin::RAW), (2.0, TrackOrigin::PROCESSED)] {
         app.entry_mut().model.tracks.clear(origin);
         for i in 0..count {
@@ -2865,7 +2865,7 @@ fn the_map_shows_the_new_run_only() {
         let events = vec![solved(1.0, ecef(north, 0.0, 10.0))];
         app.entry_mut()
             .model
-            .apply(Event::Spp(update(number, events, Instant::now())));
+            .apply(Event::Spp(update(number, events, test_now())));
     };
     run(&mut app, 1, 0.0);
     app.view = View::Map;
@@ -2907,10 +2907,7 @@ fn a_city_under_the_ring_of_the_tracks_is_not_drawn() {
     let ecef = geodetic_to_ecef(&place).into_array();
     for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
         let point = TrackPoint::new(None, ecef, SolutionKind::Single);
-        app.entry_mut()
-            .model
-            .tracks
-            .push(origin, point, Instant::now());
+        app.entry_mut().model.tracks.push(origin, point, test_now());
     }
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
@@ -3195,7 +3192,7 @@ impl Bench {
             ctx,
             map,
             ground: Ground::default(),
-            now: Instant::now(),
+            now: test_now(),
             size: SCREEN,
         }
     }
@@ -4157,7 +4154,7 @@ fn the_painted_lines_of_the_difference_plot_end_at_the_mark() {
         (None, [grey; 2], 1),
     ] {
         let mut app = spp_app(true, true);
-        let now = Instant::now();
+        let now = test_now();
         let ago = |s| {
             now.checked_sub(Duration::from_secs(s))
                 .expect("the clock is older than 300 s")
@@ -4213,10 +4210,7 @@ fn tracks_behind_the_earth_have_no_newest_point_and_no_ring() {
         let ecef = geodetic_to_ecef(&place).into_array();
         for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
             let point = TrackPoint::new(None, ecef, SolutionKind::Single);
-            app.entry_mut()
-                .model
-                .tracks
-                .push(origin, point, Instant::now());
+            app.entry_mut().model.tracks.push(origin, point, test_now());
         }
         map_frame(&mut app, Vec::new());
         // The rows of the left panel have the same names, so only one text of both counts.

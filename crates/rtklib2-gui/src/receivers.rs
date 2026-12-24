@@ -214,6 +214,11 @@ impl Receiver {
     /// Does the steps of the SPP switch. `RawOutputsOn` is the one request that the SPP
     /// code makes (the RAM-only VALSET of the two message outputs).
     pub(crate) fn do_spp_steps(&mut self, steps: Vec<SwitchStep>) {
+        self.do_spp_steps_at(steps, Instant::now());
+    }
+
+    /// [`Receiver::do_spp_steps`] at the time `now` of the program.
+    pub(crate) fn do_spp_steps_at(&mut self, steps: Vec<SwitchStep>, now: Instant) {
         for step in steps {
             match step {
                 SwitchStep::Start(run) => {
@@ -226,7 +231,7 @@ impl Receiver {
                 }
                 SwitchStep::RawOutputsOn => self.queue_automatic(spp_outputs_request()),
                 SwitchStep::Change(run) => {
-                    self.model.change_spp(run, Instant::now());
+                    self.model.change_spp(run, now);
                     self.send(Command::ChangeSpp(run));
                 }
             }
@@ -265,7 +270,13 @@ impl Receiver {
 
     /// Takes `events` in order, each with the requests that follow it. `thread_gone`:
     /// the connection thread has ended.
-    fn take(&mut self, events: Vec<Event>, thread_gone: bool, options: DeviceOptions) {
+    fn take(
+        &mut self,
+        events: Vec<Event>,
+        thread_gone: bool,
+        options: DeviceOptions,
+        now: Instant,
+    ) {
         let mut ended = false;
         for event in events {
             let automatic = request_after_event(&event, options);
@@ -290,7 +301,7 @@ impl Receiver {
             ended = true;
         }
         if ended {
-            self.model.mark_ended(Instant::now());
+            self.model.mark_ended(now);
             self.session = None;
             self.port = None;
         }
@@ -300,7 +311,7 @@ impl Receiver {
     /// again without input.
     pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> bool {
         let (events, thread_gone) = self.drain();
-        self.take(events, thread_gone, options);
+        self.take(events, thread_gone, options, now);
         wants_idle_repaint(self.session.is_some(), &self.model.live, now)
             || self.model.spp.any_fresh(now)
     }

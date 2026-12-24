@@ -225,6 +225,9 @@ pub(crate) struct App {
     receivers: Receivers,
     /// The block of the receivers in the left panel.
     block: ReceiversPanel,
+    /// The time that a test set, in place of the clock of the computer.
+    #[cfg(test)]
+    set_now: Option<Instant>,
 }
 
 impl App {
@@ -252,7 +255,18 @@ impl App {
             pictures,
             receivers: Receivers::new(),
             block: ReceiversPanel::default(),
+            #[cfg(test)]
+            set_now: None,
         }
+    }
+
+    /// The time of the program: of the connections, of each frame and of its texts.
+    pub(crate) fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.set_now {
+            return now;
+        }
+        Instant::now()
     }
 
     /// Opens the files at `paths`, and shows them.
@@ -330,6 +344,14 @@ impl App {
     }
 }
 
+/// The one time that the program of a test takes for "now", and that the test gives to
+/// its data.
+#[cfg(test)]
+pub(crate) fn test_now() -> Instant {
+    static NOW: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *NOW.get_or_init(Instant::now)
+}
+
 #[cfg(test)]
 impl App {
     /// The selected receiver, as the tests read it.
@@ -342,17 +364,22 @@ impl App {
         self.receivers.selected_mut()
     }
 
-    /// A program whose map pictures ask nobody, with an empty list of ports.
+    /// A program whose map pictures ask nobody, with an empty list of ports. Its time
+    /// stands still, so that the age of the data of a test does not depend on how fast
+    /// the computer is.
     pub(crate) fn offline() -> App {
         let ctx = egui::Context::default();
         let pictures = Pictures::offline_in(&ctx);
-        App::with_connection(ctx, pictures, ConnectionPanel::offline(&[]))
+        let mut app = App::with_connection(ctx, pictures, ConnectionPanel::offline(&[]));
+        app.set_now = Some(test_now());
+        app
     }
 }
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.receivers.poll(self.options, Instant::now()) {
+        let now = self.now();
+        if self.receivers.poll(self.options, now) {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
         self.poll_files(ctx);
@@ -385,7 +412,7 @@ impl App {
             (dropped, !input.raw.hovered_files.is_empty())
         });
         self.open(dropped);
-        let now = Instant::now();
+        let now = self.now();
         self.follow_receivers(now);
         let receiver = self.receivers.selected();
         // From two receivers on, texts say which one they are about.
@@ -527,7 +554,7 @@ impl App {
                 SwitchChange::Run(on) => receiver.spp_switch.set(on, has_session),
                 SwitchChange::Weight(on) => receiver.spp_switch.set_weight(on, has_session),
             };
-            receiver.do_spp_steps(steps);
+            receiver.do_spp_steps_at(steps, now);
         }
         if let Some(id) = chosen {
             self.receivers.select(id);

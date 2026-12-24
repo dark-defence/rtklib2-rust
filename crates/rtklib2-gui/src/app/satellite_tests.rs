@@ -107,7 +107,7 @@ fn feed(app: &mut App, keys: &[SatelliteKey], at: Instant) {
 }
 
 fn feed_records(app: &mut App, records: Navigation) {
-    let mut computed = update(1, Vec::new(), Instant::now());
+    let mut computed = update(1, Vec::new(), test_now());
     computed.records = Some(RecordsCopy(Box::new(records)));
     app.entry_mut().model.apply(Event::Spp(computed));
 }
@@ -119,14 +119,14 @@ fn feed_position(app: &mut App) {
     let point = TrackPoint::new(None, receiver(), SolutionKind::Single);
     let origin = TrackOrigin::RAW;
     let tracks = &mut app.entry_mut().model.tracks;
-    tracks.push(origin, point, Instant::now());
+    tracks.push(origin, point, test_now());
 }
 
 /// A window on the view Map with the stored satellites; `records`: with their orbits.
 fn bench(records: bool) -> App {
     let mut app = App::offline();
     app.view = View::Map;
-    feed(&mut app, &stored_keys(), Instant::now());
+    feed(&mut app, &stored_keys(), test_now());
     feed_position(&mut app);
     if records {
         feed_records(&mut app, day_records());
@@ -618,7 +618,7 @@ fn w7_without_a_receiver_position_only_orbits_give_places() {
     for records in [true, false] {
         let mut app = App::offline();
         app.view = View::Map;
-        feed(&mut app, &stored_keys(), Instant::now());
+        feed(&mut app, &stored_keys(), test_now());
         if records {
             feed_records(&mut app, day_records());
             press(&mut app, WIDE, "Satellites");
@@ -650,7 +650,7 @@ fn w8_orbits_stay_at_a_new_run_and_go_with_a_new_connection() {
     press(&mut app, WIDE, "Satellites");
     let weighted = !app.entry().spp_switch.is_weighted();
     let steps = app.entry_mut().spp_switch.set_weight(weighted, true);
-    app.entry_mut().do_spp_steps(steps);
+    app.entry_mut().do_spp_steps_at(steps, test_now());
     let check = |app: &mut App, step: &str| {
         let shapes = drawn(app, WIDE);
         let marks = marks(app, &shapes);
@@ -661,13 +661,13 @@ fn w8_orbits_stay_at_a_new_run_and_go_with_a_new_connection() {
     };
     check(&mut app, "weight");
     let steps = app.entry_mut().spp_switch.set(false, true);
-    app.entry_mut().do_spp_steps(steps);
+    app.entry_mut().do_spp_steps_at(steps, test_now());
     check(&mut app, "off");
     let model = &mut app.entry_mut().model;
     model.begin_connect("/dev/x", TagIssuer::default(), &[]);
     let shapes = drawn(&mut app, WIDE);
     assert!(marks(&app, &shapes).is_empty(), "w8 new");
-    feed(&mut app, &stored_keys(), Instant::now());
+    feed(&mut app, &stored_keys(), test_now());
     feed_position(&mut app);
     assert!(
         all_words(&mut app).contains(BY_ANGLES),
@@ -684,11 +684,11 @@ fn w9_the_satellites_are_those_of_the_selected_receiver() {
     let other = app.receivers.add_selected();
     let few: Vec<SatelliteKey> = stored_keys().into_iter().step_by(7).collect();
     assert_eq!(few.len(), 5, "w9");
-    feed(&mut app, &few, Instant::now());
+    feed(&mut app, &few, test_now());
     feed_records(&mut app, day_records());
     let point = TrackPoint::new(None, receiver(), SolutionKind::Single);
     let tracks = &mut app.receivers.selected_mut().model.tracks;
-    tracks.push(TrackOrigin::Raw(other), point, Instant::now());
+    tracks.push(TrackOrigin::Raw(other), point, test_now());
     let check = |app: &mut App, expected: &[SatelliteKey]| {
         let shapes = drawn(app, WIDE);
         let marks = marks(app, &shapes);
@@ -710,7 +710,7 @@ fn w9_the_satellites_are_those_of_the_selected_receiver() {
 
 #[test]
 fn w10_after_a_loss_of_data_the_satellites_are_grey_and_stand_still() {
-    let now = Instant::now();
+    let now = test_now();
     let ago = |ms: u64| now.checked_sub(Duration::from_millis(ms)).expect("a clock");
     let mut found: Vec<Vec<Mark>> = Vec::new();
     let cases = [(3_100, None), (60_000, None), (60_000, Some(60))];
@@ -772,7 +772,7 @@ fn w11_a_satellite_without_a_record_is_placed_by_its_angles() {
         .find(|one: &Entry| one.key == g05)
         .expect("w11");
     let satellites = &app.entry().model.satellites;
-    let time = satellites.time(Instant::now());
+    let time = satellites.time(test_now());
     let place = satellites.place(&one, Some(receiver()), time).expect("w11");
     let away = distance(place.ecef, traced("00:07:30")[&g05].rs);
     assert!((1.0..700_000.0).contains(&away), "w11 {away}");
@@ -1095,7 +1095,7 @@ fn records_of(name: &str) -> Navigation {
 /// The window with the orbit of G05 alone, after the button **Satellites**.
 fn g05_bench(after_s: u32) -> App {
     let mut app = bench(false);
-    let time = Event::Message(time_message(after_s), Instant::now());
+    let time = Event::Message(time_message(after_s), test_now());
     app.entry_mut().model.apply(time);
     feed_records(&mut app, records_of("G05"));
     press(&mut app, WIDE, "Satellites");
@@ -1176,10 +1176,10 @@ fn x2_the_line_behind_passes_the_earlier_place() {
 #[test]
 fn x2_the_paths_of_a_lost_receiver_are_grey_and_fade_with_age() {
     let mut app = g05_bench(6_000);
-    let lost = Instant::now().checked_sub(Duration::from_millis(3_100));
+    let lost = test_now().checked_sub(Duration::from_millis(3_100));
     feed(&mut app, &stored_keys(), lost.expect("a clock"));
     // Only NAV-SAT is lost: the time of the receiver goes on.
-    let time = Event::Message(time_message(6_000), Instant::now());
+    let time = Event::Message(time_message(6_000), test_now());
     app.entry_mut().model.apply(time);
     let shapes = drawn(&mut app, WIDE);
     // From the oldest part, drawn first, to the one at the satellite.
@@ -1284,7 +1284,7 @@ fn x5_a_path_is_made_again_for_new_records_only() {
         drawn(&mut app, WIDE);
     }
     // 20 s later, in the same minute: the satellite has moved, the path is the same.
-    let later = Event::Message(time_message(20), Instant::now());
+    let later = Event::Message(time_message(20), test_now());
     app.entry_mut().model.apply(later);
     let (moved, _, same) = start_of_path(&mut app);
     assert!(moved.distance(first) > 0.3, "x5 moved {first:?} {moved:?}");
@@ -1304,7 +1304,7 @@ fn x6_each_receiver_has_its_own_paths() {
     let first = first.expect("x6");
     let (_, _, own) = start_of_path(&mut app);
     let other = app.receivers.add_selected();
-    feed(&mut app, &stored_keys(), Instant::now());
+    feed(&mut app, &stored_keys(), test_now());
     let records = records_of("G05");
     let moved = records.ephemerides().iter().map(|record| {
         let mut record = record.clone();
@@ -1314,7 +1314,7 @@ fn x6_each_receiver_has_its_own_paths() {
     feed_records(&mut app, Navigation::new(moved.collect(), None));
     let point = TrackPoint::new(None, receiver(), SolutionKind::Single);
     let tracks = &mut app.receivers.selected_mut().model.tracks;
-    tracks.push(TrackOrigin::Raw(other), point, Instant::now());
+    tracks.push(TrackOrigin::Raw(other), point, test_now());
     let (_, _, second) = start_of_path(&mut app);
     assert!(second.distance(own) > 1.0, "x6 {own:?} {second:?}");
     app.receivers.select(first);
@@ -1619,25 +1619,25 @@ fn x10_the_card_follows_what_is_known() {
         .into_iter()
         .filter(|&key| key != key_of("G05"))
         .collect();
-    let lost = Event::Message(Decoded::NavSat(nav_sat(&without)), Instant::now());
+    let lost = Event::Message(Decoded::NavSat(nav_sat(&without)), test_now());
     app.entry_mut().model.apply(lost);
     let shapes = drawn(&mut app, WIDE);
     assert!(!words(&shapes).contains("Position from"), "x10 lost");
     assert!(app.satellites.chosen.holds(key_of("G05")), "x10 kept");
-    feed(&mut app, &stored_keys(), Instant::now());
+    feed(&mut app, &stored_keys(), test_now());
     let shapes = drawn(&mut app, WIDE);
     assert!(words(&shapes).contains("Position from"), "x10 back");
 
     // Without angles, with an orbit; without a receiver position.
     let mut app = App::offline();
     app.view = View::Map;
-    feed(&mut app, &stored_keys(), Instant::now());
+    feed(&mut app, &stored_keys(), test_now());
     feed_records(&mut app, day_records());
     let mut blind = nav_sat(&stored_keys());
     for info in &mut blind.satellites {
         (info.azimuth_deg, info.elevation_deg) = (None, None);
     }
-    let message = Event::Message(Decoded::NavSat(blind), Instant::now());
+    let message = Event::Message(Decoded::NavSat(blind), test_now());
     app.entry_mut().model.apply(message);
     press(&mut app, WIDE, "Satellites");
     choose(&mut app, "G05");
@@ -1790,9 +1790,9 @@ fn x11_one_choice_holds_in_the_three_views() {
     let g05 = key_of("G05");
     let keys = [g05, key_of("E23"), key_of("C19")];
     let mut app = App::offline();
-    feed(&mut app, &keys, Instant::now());
+    feed(&mut app, &keys, test_now());
     feed_position(&mut app);
-    let message = Event::Message(Decoded::NavSig(nav_sig(&keys)), Instant::now());
+    let message = Event::Message(Decoded::NavSig(nav_sig(&keys)), test_now());
     app.entry_mut().model.apply(message);
     // The sky view: a click on the mark of G05.
     app.view = View::Receiver;
@@ -1901,7 +1901,7 @@ fn a_chosen_satellite_shows_no_numbers_of_another_receiver() {
     assert!(all_words(&mut app).contains("Used by receiver"));
     // The second receiver sees every satellite but the chosen one.
     let second = app.receivers.add_selected();
-    feed(&mut app, &keys[1..], Instant::now());
+    feed(&mut app, &keys[1..], test_now());
     feed_records(&mut app, day_records());
     let words = all_words(&mut app);
     assert!(!words.contains("Used by receiver"), "{words}");
