@@ -164,26 +164,27 @@ from that reference.
   all with the same weight. The reference moves with time.
 - **base station of reference file**: the base station that its header names.
 - **typed point**: latitude and longitude in degrees and height above the ellipsoid in
-  metres. The fields start with the mean of the reference file. The program does not keep
-  the point and writes it into no file.
+  metres. The fields start with the mean of the reference file, without a height when its
+  heights are above the geoid. The program does not keep the point and writes it into no
+  file.
 
 The program does not change reference frames. It takes the positions as the files give
 them.
 
-Where a height is above the geoid and the reference height is not, there is no Up; east and
-north can then move by up to 2 cm for each km from the reference. A file that names no base
-station has no known place: it shows only about itself. A line under the plots says which
-file lacks what.
+Where only one of the file and the reference has heights above the geoid, there is no Up;
+east and north can then move by up to 2 cm for each km from the reference. A file of east,
+north and up values that names no base station has no known place: it shows only about
+itself. A line under the plots says which file lacks what.
 
 The list **Colour** colours the points **by file** or **by solution type**, with a grey line
 below them.
 
 The ground plot at the right shows east and north of the times on screen, with a cross at
-the reference. Its grid step stands above it. At the start it shows 99.5 % of the distances
-of the whole files; a double click shows all, and the number of points outside stands below
-it. With colours by solution type, the marks of a file lie on each other in the order other,
-single, corrected, float, fix, the fixed ones on top; a file higher in the list lies over those
-below it.
+the reference. Its grid step stands in its upper left corner. At the start it shows 99.5 %
+of the distances of the whole files; a double click shows all, and the number of points
+outside stands below it. With colours by solution type, the marks of a file lie on each
+other in the order other, single, corrected, float, fix, the fixed ones on top; a file
+higher in the list lies over those below it.
 
 The table counts each whole file, not only the times on screen:
 
@@ -283,8 +284,8 @@ several fit, the first one counts:
 | **stopped** | the calculation has stopped; the view **rtklib2** says why |
 | **not connected** | no port is open |
 | **no fix** | the receiver says that it has no fix |
-| **no solution** | the newest epoch of rtklib2 has no solution |
-| **waiting** | no position since **Connect** |
+| **no solution** | rtklib2 had a solution before, but its newest epoch has none |
+| **waiting** | no position since **Connect**, or since the calculation started again |
 | **no data for 12 s** | the newest position is older than 3 seconds; from two minutes on in whole minutes |
 | **base point** | the receiver is in base mode, see below |
 | **live** | new positions come |

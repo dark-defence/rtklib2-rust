@@ -603,7 +603,7 @@ const FIVE: [&str; 5] = [
 ];
 
 #[test]
-fn d1_each_origin_draws_in_both_themes_and_both_windows() {
+fn each_origin_draws_in_both_themes_and_both_windows() {
     let small = egui::vec2(800.0, 500.0);
     for count in [1, 2, 5] {
         let files = opened(&FIVE[..count]);
@@ -634,7 +634,7 @@ fn d1_each_origin_draws_in_both_themes_and_both_windows() {
 
 // The numbers of `rtk_gps_ar_cont` about its own mean, with 4 decimals.
 #[test]
-fn d1_the_table_and_the_key_stand_beside_the_plots() {
+fn the_table_and_the_key_stand_beside_the_plots() {
     let files = opened(&["rtk_gps_ar_cont"]);
     let (_, last) = drawn(&plotted(&files), true, SCREEN);
     for text in [
@@ -659,7 +659,7 @@ fn d1_the_table_and_the_key_stand_beside_the_plots() {
 }
 
 #[test]
-fn d1_a_wrong_field_of_the_typed_place_says_why() {
+fn a_wrong_field_of_the_typed_place_says_why() {
     let files = opened(&["rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
@@ -714,7 +714,7 @@ fn filled(frame: &Frame) -> HashSet<Color32> {
 }
 
 #[test]
-fn d2_the_plots_and_the_table_take_the_looks_of_the_list() {
+fn the_plots_and_the_table_take_the_looks_of_the_list() {
     let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
     let mut list = LayerList::default();
     list.sync(&files, false);
@@ -791,7 +791,7 @@ fn the_strips_and_the_points_by_type_have_the_colours_of_the_types() {
 }
 
 #[test]
-fn t3_colours_by_type_keep_the_limit_of_points() {
+fn colours_by_type_keep_the_limit_of_points() {
     let count = 864_000;
     let series = Series {
         midnight: Time::from_gps_week(100, 0.0).expect("a time"),
@@ -840,14 +840,58 @@ fn plotted_all(files: &Files) -> Vec<PlotFile<'_>> {
 }
 
 #[test]
+fn a_typed_place_from_heights_above_the_geoid_asks_for_the_height() {
+    let files = opened(&["pos_form_geoid", "pos_form_llh"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    view.position.relative = Relative::Typed;
+    settled(&ctx, &mut view, &all, true, SCREEN);
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert_eq!(view.position.text[2], "");
+    let asks = "Height, ellipsoid (m): a number from -10000 to 100000.";
+    for text in [asks, "Type a latitude, a longitude and a height."] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
+}
+
+// In a narrow window each field of the typed point stands beside its name.
+#[test]
+fn the_fields_of_the_typed_point_stand_beside_their_names() {
+    let size = egui::vec2(800.0, 500.0);
+    let files = opened(&["pos_form_llh"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    view.position.relative = Relative::Typed;
+    settled(&ctx, &mut view, &all, true, size);
+    let last = settled(&ctx, &mut view, &all, true, size);
+    let mut found = Vec::new();
+    last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+    let at = |wanted: &str| {
+        let text = found.iter().find(|(text, _)| text == wanted);
+        text.unwrap_or_else(|| panic!("no {wanted}: {}", last.text))
+            .1
+    };
+    let names = ["Latitude (deg)", "Longitude (deg)", "Height, ellipsoid (m)"];
+    for (name, value) in names.iter().zip(&view.position.text) {
+        let (name, value) = (at(name), at(value));
+        let apart = name.center().y - value.center().y;
+        assert!(apart.abs() < 4.0, "{name} {value}");
+        assert!(value.left() > name.right() && value.right() <= size.x);
+    }
+}
+
+#[test]
 fn a_double_click_on_the_ground_plot_shows_all_points() {
-    // 235 points: the farthest one is past the 99.5 % of the distances.
+    // 235 points: the rank of 99.5 % is 234 of them (233.8 rounded up), so one point
+    // is past the edge of the plot.
     let files = opened(&["rtk_gps_kin", "rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
     let mut view = PlotsView::default();
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert!(last.text.contains("points outside"), "{}", last.text);
+    assert!(last.text.contains("1 point outside\n"), "{}", last.text);
     let mut found = Vec::new();
     last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
     let title = found.iter().find(|(text, _)| text.starts_with("Ground"));
@@ -868,12 +912,12 @@ fn a_double_click_on_the_ground_plot_shows_all_points() {
     frame(&ctx, &mut view, &all, true, SCREEN, events);
     assert!(view.all_points.is_some());
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert!(!last.text.contains("points outside"), "{}", last.text);
+    assert!(!last.text.contains("outside"), "{}", last.text);
     // Another origin starts near the points again.
     view.position.relative = Relative::FirstPoint;
     settled(&ctx, &mut view, &all, true, SCREEN);
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert!(last.text.contains("points outside"), "{}", last.text);
+    assert!(last.text.contains("outside"), "{}", last.text);
 }
 
 #[test]
@@ -905,7 +949,7 @@ fn the_list_says_why_the_base_station_is_off() {
 }
 
 #[test]
-fn d3_a_typed_place_is_in_no_debug_text() {
+fn a_typed_place_is_in_no_debug_text() {
     let files = opened(&["rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::open::tests::settle;
+use crate::panels::STALE_COLOR;
 use crate::position::PositionState;
 
 /// A window on the view Map that looks at `lat`, `lon` (deg), `width_m` wide, and stays.
@@ -54,7 +55,7 @@ const LISBON: (&str, f64, f64) = ("lisbon.pos", 38.7, -9.1);
 const CAPE_TOWN: (&str, f64, f64) = ("cape.pos", -33.9, 18.4);
 
 #[test]
-fn g1_files_in_two_cities_have_two_rings_and_two_names() {
+fn files_in_two_cities_have_two_rings_and_two_names() {
     let mut app = map_over(4.0, 2.0, 19_500_000.0);
     open_places(&mut app, "g1", &[LISBON, CAPE_TOWN]);
     assert_eq!(rings(&mut app), 2);
@@ -62,7 +63,7 @@ fn g1_files_in_two_cities_have_two_rings_and_two_names() {
 }
 
 #[test]
-fn g2_six_things_at_one_place_share_a_ring() {
+fn six_things_at_one_place_share_a_ring() {
     let mut app = map_over(38.7, -9.1, 2_000_000.0);
     let names = ["a.pos", "b.pos", "c.pos", "d.pos", "e.pos", "f.pos"];
     open_places(&mut app, "g2", &names.map(|name| (name, 38.7, -9.1)));
@@ -72,7 +73,7 @@ fn g2_six_things_at_one_place_share_a_ring() {
 }
 
 #[test]
-fn g5_a_thing_behind_the_earth_or_out_of_view_has_no_ring() {
+fn a_thing_behind_the_earth_or_out_of_view_has_no_ring() {
     for (lat, lon, width_m) in [(-38.7, 170.9, 19_500_000.0), (0.0, 0.0, 20_000.0)] {
         let mut app = map_over(lat, lon, width_m);
         open_places(&mut app, "g5", &[LISBON]);
@@ -84,7 +85,7 @@ fn g5_a_thing_behind_the_earth_or_out_of_view_has_no_ring() {
 // Two points 10 m apart: under 12 points of the screen they are in a ring, above that the
 // newest point has its name. In each view there is one name, never two and never none.
 #[test]
-fn g6_the_ring_gives_way_to_the_name_in_the_same_frame() {
+fn the_ring_gives_way_to_the_name_in_the_same_frame() {
     let mut app = map_over(0.0, 0.0, 2_000.0);
     app.view = View::Map;
     push_at(&mut app, 0.0, 0.0, test_now());
@@ -104,7 +105,7 @@ fn g6_the_ring_gives_way_to_the_name_in_the_same_frame() {
 
 // NAV-PVT comes and says that there is no fix, while the last point is a minute old.
 #[test]
-fn s2_no_fix_wins_over_the_age_of_the_last_point() {
+fn no_fix_wins_over_the_age_of_the_last_point() {
     let mut app = map_over(0.0, 0.0, 100.0);
     app.view = View::Map;
     app.entry_mut()
@@ -129,7 +130,7 @@ fn s2_no_fix_wins_over_the_age_of_the_last_point() {
 // The newest point lies 30 points left of the name of London: its mark does not reach the
 // name of the city, its own name does. London gives way, Paris stays.
 #[test]
-fn m2_a_city_under_a_name_is_not_drawn() {
+fn a_city_under_a_name_is_not_drawn() {
     let cities = |app: &mut App| {
         ["London", "Paris"].map(|city| words_with(app, city).iter().any(|word| word == city))
     };
@@ -145,7 +146,7 @@ fn m2_a_city_under_a_name_is_not_drawn() {
 }
 
 #[test]
-fn m3_a_name_on_satellite_pictures_is_light_on_a_dark_plate() {
+fn a_name_on_satellite_pictures_is_light_on_a_dark_plate() {
     let mut app = map_over(0.0, 0.0, 100.0);
     app.view = View::Map;
     app.ctx.set_theme(egui::Theme::Light);
@@ -170,7 +171,7 @@ fn m3_a_name_on_satellite_pictures_is_light_on_a_dark_plate() {
 // Two points 100 m apart, the newest one in the middle: a ring from far, a name at the
 // newest point near.
 #[test]
-fn m4_the_name_and_the_state_show_at_every_width() {
+fn the_name_and_the_state_show_at_every_width() {
     for (theme, size) in [
         (egui::Theme::Light, SCREEN),
         (egui::Theme::Dark, egui::vec2(800.0, 500.0)),
@@ -256,7 +257,7 @@ fn the_list_says_the_states_of_the_two_positions() {
     app.view = View::Map;
     assert_eq!(said(&mut app, "live"), 1);
     assert_eq!(said(&mut app, "1.11 m"), 1);
-    let old = test_now().checked_sub(Duration::from_secs(60));
+    let old = test_now().checked_sub(Duration::from_secs(600));
     app.entry_mut().model.tracks.clear(TrackOrigin::PROCESSED);
     let place = ecef(0.0, 0.0, 10.0);
     let point = TrackPoint::new(None, place, SolutionKind::Single);
@@ -265,7 +266,7 @@ fn the_list_says_the_states_of_the_two_positions() {
         .tracks
         .push(TrackOrigin::PROCESSED, point, old.expect("a clock"));
     assert_eq!(said(&mut app, "live"), 1);
-    assert_eq!(said(&mut app, "no data for 60 s"), 1);
+    assert_eq!(said(&mut app, "no data for 10 min"), 1);
 
     let mut app = base_window();
     assert_eq!(said(&mut app, "live"), 1, "the row says base point");
@@ -278,7 +279,7 @@ fn the_list_says_the_states_of_the_two_positions() {
 
 // Nine things apart from each other: nine rings with their names.
 #[test]
-fn m5_names_and_rings_stay_within_their_vertices() {
+fn names_and_rings_stay_within_their_vertices() {
     let mut app = map_over(0.0, 0.0, 6_000_000.0);
     let names = [
         "a.pos", "b.pos", "c.pos", "d.pos", "e.pos", "f.pos", "g.pos", "h.pos", "i.pos",
@@ -519,6 +520,31 @@ fn each_of_two_names_says_its_state() {
             "Receiver 1, raw, not connected"
         ]
     );
+    // Raw is at the middle, Processed 33 m east of it: each name stands at its mark.
+    let texts = map_texts_at(&mut app, SCREEN, 100.0);
+    let left_of = |of: &str| {
+        let name = format!("Receiver 1, {of}, not connected");
+        let found = texts.iter().find(|(text, _)| *text == name);
+        found.expect("a name").1.left()
+    };
+    assert!(left_of("raw") < left_of("processed"));
+
+    // At one place the mark of Raw lies over that of Processed.
+    let mut app = map_over(0.0, 0.0, 100.0);
+    push_at(&mut app, 0.0, 0.0, test_now());
+    let point = TrackPoint::new(None, ecef(0.0, 0.0, 0.0), SolutionKind::Single);
+    app.entry_mut()
+        .model
+        .tracks
+        .push(TrackOrigin::PROCESSED, point, test_now());
+    let shapes = map_shapes(&mut app);
+    let circle = shapes
+        .iter()
+        .rposition(|shape| matches!(shape, egui::Shape::Circle(c) if c.fill == STALE_COLOR));
+    let diamond = shapes.iter().rposition(|shape| {
+        matches!(shape, egui::Shape::Path(p) if p.fill == STALE_COLOR && p.points.len() == 4)
+    });
+    assert!(circle.expect("a circle") > diamond.expect("a diamond"));
 }
 
 /// A window with an open port and one point of the receiver that arrived `age_s` ago.
@@ -555,8 +581,8 @@ fn head_word(app: &mut App) -> String {
 
 #[test]
 fn the_head_over_the_rows_says_why_the_receiver_is_not_live() {
-    let mut app = connected_with_point(60);
-    assert_eq!(head_word(&mut app), "no data for 60 s");
+    let mut app = connected_with_point(600);
+    assert_eq!(head_word(&mut app), "no data for 10 min");
     app.entry_mut().model.apply(lost_fix(test_now()));
     assert_eq!(head_word(&mut app), "no fix");
 

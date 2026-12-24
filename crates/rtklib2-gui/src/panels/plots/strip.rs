@@ -18,9 +18,10 @@ const FILES_MAX: usize = 12;
 const HEIGHT: f32 = 10.0;
 const HEIGHT_MIN: f32 = 4.0;
 const SPACING: f32 = 2.0;
+const FILES_IN_FULL: usize = 6;
+
 /// The room of the mark left of a name, in points.
 const MARK_WIDTH: f32 = 12.0;
-const FILES_IN_FULL: usize = 6;
 
 /// The room of the line that says that files have no strip, in points.
 const REST_HEIGHT: f32 = 16.0;

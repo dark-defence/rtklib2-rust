@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn m1_near_positions_share_the_name_of_the_receiver() {
+    fn near_positions_share_the_name_of_the_receiver() {
         use PositionState::{BasePoint, Live, NoFix, NoSolution};
         let raw = |state| newest(0.0, "Receiver, raw", state);
         let base = newest(0.0, "Receiver, base point", BasePoint);
@@ -206,19 +206,19 @@ mod tests {
     }
 
     #[test]
-    fn g3_middles_join_under_24_points() {
+    fn middles_join_under_24_points() {
         assert_eq!(groups_of(&[0.0, 23.0]), [vec![0, 1]]);
         assert_eq!(groups_of(&[0.0, 25.0]), [vec![0], vec![1]]);
     }
 
     // C is 40 points from the first one of the group, though only 20 from B.
     #[test]
-    fn g4_a_group_keeps_the_place_of_its_first_one() {
+    fn a_group_keeps_the_place_of_its_first_one() {
         assert_eq!(groups_of(&[0.0, 20.0, 40.0]), [vec![0, 1], vec![2]]);
     }
 
     #[test]
-    fn g2_more_than_four_names_are_counted() {
+    fn more_than_four_names_are_counted() {
         assert_eq!(ring_text(&["a", "b", "c", "d"]), "a\nb\nc\nd");
         assert_eq!(ring_text(&["a", "b", "c", "d", "e"]), "a\nb\nc\n+ 2 more");
         let six = ["a", "b", "c", "d", "e", "f"];
@@ -253,14 +253,14 @@ mod tests {
     }
 
     #[test]
-    fn l1_a_name_stands_right_of_its_point() {
+    fn a_name_stands_right_of_its_point() {
         let placed = place(view(), &[], &[wish(270.0, 190.0)])[0].expect("placed");
         assert_eq!(placed.rect.left_center(), pos2(284.0, 190.0));
         assert!(!placed.moved);
     }
 
     #[test]
-    fn l2_near_the_right_edge_it_stands_left() {
+    fn near_the_right_edge_it_stands_left() {
         let placed = place(view(), &[], &[wish(527.0, 190.0)])[0].expect("placed");
         assert_eq!(placed.rect.right_center(), pos2(513.0, 190.0));
         assert!(!placed.moved);
@@ -269,7 +269,7 @@ mod tests {
     // Steps of 18 points: in the middle two names fit at the point and four at each step,
     // at a side one and two, in a corner one at each step.
     #[test]
-    fn l3_eight_names_at_one_point_are_all_placed() {
+    fn eight_names_at_one_point_are_all_placed() {
         for x in [0.0, 20.0, 273.0, 527.0, 547.0] {
             for y in [0.0, 20.0, 190.0, 360.0, 380.0] {
                 // A point at the edge itself still has whole boxes beside it.
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn l4_made_up_names_never_touch() {
+    fn made_up_names_never_touch() {
         let mut numbers = Numbers(7);
         for _ in 0..300 {
             let count = 1 + numbers.below(16);
@@ -337,7 +337,7 @@ mod tests {
     // The scale bar at the bottom left and the sources at the bottom right: a name
     // beside them goes up.
     #[test]
-    fn l5_names_stay_off_the_taken_boxes() {
+    fn names_stay_off_the_taken_boxes() {
         let scale = Rect::from_min_max(pos2(10.0, 345.0), pos2(170.0, 370.0));
         let sources = Rect::from_min_max(pos2(380.0, 355.0), pos2(537.0, 370.0));
         let taken = [scale, sources];

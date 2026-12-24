@@ -245,7 +245,7 @@ fn tenths(count: usize) -> Vec<f64> {
 }
 
 #[test]
-fn t1_one_single_epoch_among_fixed_ones_stays_in_the_strip() {
+fn one_single_epoch_among_fixed_ones_stays_in_the_strip() {
     let times = tenths(864_000);
     let mut kinds = vec![SolutionKind::Fix; times.len()];
     kinds[432_123] = SolutionKind::Single;
@@ -256,7 +256,7 @@ fn t1_one_single_epoch_among_fixed_ones_stays_in_the_strip() {
 }
 
 #[test]
-fn t2_a_gap_of_one_hour_leaves_columns_empty() {
+fn a_gap_of_one_hour_leaves_columns_empty() {
     // One point a second for an hour, an hour with nothing, one more hour.
     let times: Vec<f64> = (0..3_600).chain(7_200..10_800).map(f64::from).collect();
     let kinds = vec![SolutionKind::Fix; times.len()];

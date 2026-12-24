@@ -517,6 +517,9 @@ impl Receivers {
 
 #[cfg(test)]
 mod tests {
+    //! An assert message that starts with an id names its check; search the id in this
+    //! file to find the check.
+
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

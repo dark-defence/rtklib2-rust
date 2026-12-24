@@ -90,9 +90,9 @@ const ZERO: [f64; 3] = [0.0; 3];
 const SPP_STD: [f64; 3] = [0.117850, 0.106603, 0.278673];
 const AR_STD: [f64; 3] = [0.047843, 0.003073, 0.012457];
 
-// The straight line of one file and each row of the table of one file: `spp_multi_str1`.
+// `spp_multi_str1` about each origin.
 #[test]
-fn n1_a_single_point_file_about_each_origin() {
+fn a_single_point_file_about_each_origin() {
     use Origin::{EachMean, FirstPoint, LastPoint, Line, ReferenceMean};
     let [file] = inputs(["spp_multi_str1"]);
     let own = [0.117358, 0.106158, 0.277510];
@@ -143,7 +143,7 @@ fn n1_a_single_point_file_about_each_origin() {
 }
 
 #[test]
-fn n1_an_rtk_file_about_each_origin() {
+fn an_rtk_file_about_each_origin() {
     use Origin::{BaseStation, EachMean, FirstPoint, Line};
     let [file] = inputs(["rtk_multi_ar_cont"]);
     for (origin, expected) in [
@@ -195,7 +195,7 @@ fn n1_an_rtk_file_about_each_origin() {
 }
 
 #[test]
-fn n1_the_other_files_of_the_table() {
+fn other_files_about_their_origins() {
     use Origin::{BaseStation, EachMean};
     for (name, origin, expected) in [
         (
@@ -277,7 +277,7 @@ fn n1_the_other_files_of_the_table() {
 
 // 118 of 120 and 111 of 115 epochs are fixed.
 #[test]
-fn n1_the_share_of_fix() {
+fn the_share_of_fix() {
     let files = opened(&["rtk_multi_ar_cont", "rtk_gps_ar_cont"]);
     for (open, share) in files.open_files().zip(["98.3", "96.5"]) {
         let Places::Earth { points, .. } = &open.file().places else {
@@ -289,7 +289,7 @@ fn n1_the_share_of_fix() {
 }
 
 #[test]
-fn n2_two_files_about_one_origin() {
+fn two_files_about_one_origin() {
     let [age, cont] = inputs(["rtk_gps_age", "rtk_gps_ar_cont"]);
     let std = [0.157901, 0.540696, 1.428456];
     for (origin, expected) in [
@@ -355,7 +355,7 @@ fn n2_two_files_about_one_origin() {
 
 // East and north of the file above the geoid about the mean of the other one.
 #[test]
-fn n4_a_height_above_the_geoid_has_no_up_against_another_height() {
+fn a_height_above_the_geoid_has_no_up_against_another_height() {
     let [geoid, llh] = inputs(["pos_form_geoid", "pos_form_llh"]);
     for (file, reference, lost) in [(&geoid, &llh, NoUp::File), (&llh, &geoid, NoUp::Reference)] {
         let About::Offsets { values, no_up } =
@@ -391,7 +391,7 @@ fn n4_a_height_above_the_geoid_has_no_up_against_another_height() {
 }
 
 #[test]
-fn n5_a_file_with_no_named_base_station() {
+fn a_file_with_no_named_base_station() {
     let [local, llh] = inputs(["pos_form_enu_nobase", "pos_form_llh"]);
     let own = [
         Origin::EachMean,
@@ -434,7 +434,7 @@ fn n5_a_file_with_no_named_base_station() {
 }
 
 #[test]
-fn n6_one_point_and_two_points() {
+fn one_point_and_two_points() {
     let one = summary(&[[1.0, 2.0, 3.0]]).expect("a point");
     assert_eq!(one.std_dev, None);
     // Two points 2 m apart: the divisor n - 1 = 1 gives the square root of 2.
@@ -443,7 +443,7 @@ fn n6_one_point_and_two_points() {
 }
 
 #[test]
-fn n7_the_line_of_points_on_a_line_keeps_them() {
+fn the_line_of_points_on_a_line_keeps_them() {
     let start = Time::from_gps_week(2_000, 100.0).expect("a time");
     let base = [-4_052_000.0, 4_212_000.0, -2_545_000.0];
     let speed = [12.0, -16.0, 0.0];

@@ -56,9 +56,9 @@ pub(crate) enum PositionState {
     NotConnected,
     /// The receiver sends that it has no fix.
     NoFix,
-    /// The newest epoch of rtklib2 has no solution.
+    /// The run had a solution, but the newest epoch of rtklib2 has none.
     NoSolution,
-    /// No point since the connect.
+    /// No point since the connect, or since the calculation started again.
     Waiting,
     /// The newest point is older than [`STALE_LIMIT`]: its age.
     NoData(Duration),
@@ -210,7 +210,7 @@ mod tests {
 
     // The lines of the table of states, the first that fits wins.
     #[test]
-    fn s1_the_state_of_the_position_of_the_receiver() {
+    fn the_state_of_the_position_of_the_receiver() {
         let base = Instant::now();
         let text = |connected, no_fix, point, ms| {
             raw_state(connected, no_fix, point, after(base, ms)).text()
@@ -231,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn s1_the_state_of_the_position_of_rtklib2() {
+    fn the_state_of_the_position_of_rtklib2() {
         use SppState::{NoSolution, NotStarted, Off, Solution, Stopped};
         let base = Instant::now();
         let text = |solution, solved, fresh, connected, point, ms| {

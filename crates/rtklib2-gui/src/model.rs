@@ -391,6 +391,9 @@ pub(crate) fn report_status(what: &str, report: &RequestReport) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    //! An assert message that starts with an id names its check; search the id in this
+    //! file to find the check.
+
     use super::*;
     use crate::app::tag_requests;
     use crate::app::{DeviceOptions, connect_read_keys, request_after_event, startup_requests};
