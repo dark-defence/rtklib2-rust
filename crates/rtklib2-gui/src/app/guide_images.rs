@@ -35,10 +35,13 @@ use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
 use crate::live_spp::{SppRun, StoreSummary, WEIGHT_AT_START};
 use crate::map::ground::Base;
+use crate::map::orbits;
 use crate::map::projection::Camera;
 use crate::map::source::{Source, TileId};
 use crate::message::Decoded;
 use crate::net::Answer;
+use crate::panels::satellites::receiver_position;
+use crate::satellites::entries;
 use crate::session::{StreamStats, TagIssuer};
 use crate::track::TrackStore;
 
@@ -1195,6 +1198,124 @@ fn picture_difference_marks() {
                 &format!("marks-{}x{}-{theme_name}.png", screen.x, screen.y),
                 &shot.image,
             );
+        }
+    }
+}
+
+/// The number of satellites of each system in the pictures of the satellites: `gnssId`
+/// and count.
+const SKY_SYSTEMS: [(u8, u8); 7] = [(0, 8), (6, 5), (2, 6), (3, 6), (1, 2), (5, 2), (7, 1)];
+
+/// A made-up NAV-SAT of 30 satellites of seven systems, spread over the sky.
+fn made_up_sky() -> NavSat {
+    let satellites = SKY_SYSTEMS
+        .into_iter()
+        .flat_map(|(gnss_id, count)| (1..=count).map(move |sv_id| (gnss_id, sv_id)));
+    let satellites: Vec<(u8, u8)> = satellites.collect();
+    let count = u8::try_from(satellites.len()).expect("few");
+    let mut payload = vec![0, 0, 0, 0, 1, count, 0, 0];
+    for (i, (gnss_id, sv_id)) in (0u16..).zip(satellites) {
+        // SBAS satellites are numbered from 120.
+        let sv_id = if gnss_id == 1 { sv_id + 122 } else { sv_id };
+        let cno = u8::try_from(15 + i * 11 % 36).expect("small");
+        let elevation = u8::try_from(8 + i * 13 % 75).expect("small");
+        let azimuth = i16::try_from(i * 47 % 360).expect("small");
+        payload.extend([gnss_id, sv_id, cno, elevation]);
+        payload.extend(azimuth.to_le_bytes());
+        payload.extend([0, 0]);
+        payload.extend((u32::from(cno > 25) << 3).to_le_bytes());
+    }
+    NavSat::from_payload(&payload).expect("made-up message")
+}
+
+/// A window on the view Map with the made-up sky, which arrived `age_s` ago.
+fn sky_window(base: Base, age_s: u64) -> App {
+    let mut app = window_for(View::Map);
+    app.ground.base = base;
+    let at = Instant::now()
+        .checked_sub(Duration::from_secs(age_s))
+        .expect("a clock");
+    let message = Decoded::NavSat(made_up_sky());
+    app.entry_mut().model.apply(Event::Message(message, at));
+    app.map.stay();
+    app
+}
+
+/// The camera of the button **Satellites** for a view of `size` points.
+fn sky_camera(app: &App, size: egui::Vec2) -> Camera {
+    let model = &app.entry().model;
+    let receiver = receiver_position(&model.tracks).expect("a position");
+    let sat = model.live.sat.as_ref().expect("a NAV-SAT");
+    let places: Vec<_> = entries(&sat.value)
+        .iter()
+        .filter_map(|one| model.satellites.place(one, Some(receiver), None))
+        .map(|place| place.ecef)
+        .collect();
+    let before = Camera {
+        lat: 0.0,
+        lon: 0.0,
+        width_m: 1.0,
+    };
+    orbits::camera(Some(receiver), &places, before, size).expect("places")
+}
+
+/// A shot of `app` with the pictures of the map service served.
+fn sky_shot(state: &RenderState, app: &mut App, theme: egui::Theme, size: egui::Vec2) -> Shot {
+    shoot_frames(state, app, theme, size, 1.0, GROUND_FRAMES, |app, _| {
+        while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+        Vec::new()
+    })
+}
+
+/// The states that [`picture_satellites`] draws: a name, the ground map, the age of the
+/// NAV-SAT in s, and how the view differs from that of the button.
+const SKY_PICTURES: [(&str, Base, u64, &str); 5] = [
+    ("view", Base::Satellite, 0, ""),
+    ("built-in", Base::World, 0, ""),
+    ("turned", Base::Satellite, 0, "turned"),
+    ("whole", Base::World, 0, "whole"),
+    ("grey", Base::Satellite, 10, ""),
+];
+
+// Pictures of the satellites on the view Map, for a look; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_satellites() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            for (name, base, age_s, change) in SKY_PICTURES {
+                if screen.x < 1000.0 && name != "view" {
+                    continue;
+                }
+                let mut app = sky_window(base, age_s);
+                // The first shot gives the size of the view.
+                sky_shot(&state, &mut app, theme, screen);
+                let size = app.map.rect().expect("a map").size();
+                let mut camera = sky_camera(&app, size);
+                match change {
+                    "turned" => camera.lon += std::f64::consts::PI,
+                    "whole" => camera = Camera::whole_earth(camera.lat, camera.lon, size),
+                    _ => (),
+                }
+                app.map.camera = Some(camera);
+                let shot = sky_shot(&state, &mut app, theme, screen);
+                assert!(!app.entry().has_session(), "drawing opened a session");
+                let window = format!("{}x{}", screen.x, screen.y);
+                write(
+                    &folder,
+                    &format!("satellites-{name}-{window}-{theme_name}.png"),
+                    &shot.image,
+                );
+            }
         }
     }
 }
