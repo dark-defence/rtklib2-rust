@@ -20,6 +20,8 @@ use crate::live_spp::SppUpdate;
 use crate::receivers::ReceiverId;
 use crate::solution_file::median_step;
 
+#[cfg(test)]
+mod search_tests;
 
 /// Points of one block. Old points leave a track one whole block at a time.
 pub(crate) const BLOCK_POINTS: usize = 256;
