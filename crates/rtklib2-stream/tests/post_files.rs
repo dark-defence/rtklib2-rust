@@ -1659,3 +1659,78 @@ fn a_stopped_run_keeps_the_marks_of_the_solved_epochs() {
     let text = std::fs::read_to_string(&events).expect("events");
     assert!(text.starts_with("% program"));
 }
+
+#[test]
+fn a_writer_gets_the_count_of_marks_and_no_events_file() {
+    at_root();
+    let [rover, _, navigation] = MARKED;
+    let mut out = Vec::new();
+    let report = run_to_writer(
+        &files(&[rover, navigation]),
+        &PostSpan::default(),
+        &BasePosition::Header,
+        &output(),
+        &mut out,
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!((report.marks, report.earlier_events_file), (MARKS, None));
+    assert!(report.files.is_empty());
+    let text = String::from_utf8(out).expect("text");
+    assert!(!text.contains("Time mark"), "{text}");
+}
+
+#[test]
+fn an_events_file_that_would_be_another_file_of_the_run_is_refused() {
+    let temp = Temp::new("events-alias");
+    let [name, events] = ["out.pos", "out_events.pos"].map(|file| temp.name(file));
+    // A folder has the name: no file of the run is made.
+    std::fs::create_dir(&events).expect("folder");
+    let before = folder(&temp);
+    match marked_run(&name, None).expect_err("a folder") {
+        PostError::Output { name, .. } => assert_eq!(name, events),
+        other => panic!("{other}"),
+    }
+    assert_eq!(folder(&temp), before);
+    std::fs::remove_dir(&events).expect("remove");
+    // The events file and the status file are one file.
+    #[cfg(unix)]
+    {
+        at_root();
+        let status_name = format!("{name}.stat");
+        std::fs::write(&events, "old").expect("old");
+        std::fs::hard_link(&events, &status_name).expect("link");
+        let before = folder(&temp);
+        let mut status = output();
+        status.status = Some(StatusLevel::State);
+        let [rover, _, navigation] = MARKED;
+        let error = run_to_files(
+            &files(&[rover, navigation]),
+            &PostSpan::default(),
+            &BasePosition::Header,
+            &status,
+            &name,
+            &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("one file twice");
+        match error {
+            PostError::Output { name, .. } => assert_eq!(name, events),
+            other => panic!("{other}"),
+        }
+        assert_eq!(folder(&temp), before);
+    }
+}
+
+/// The system gives a write error for every write to `/dev/full`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_error_names_the_events_file() {
+    let temp = Temp::new("events-full");
+    let [name, events] = ["out.pos", "out_events.pos"].map(|file| temp.name(file));
+    std::os::unix::fs::symlink("/dev/full", &events).expect("link");
+    let error = marked_run(&name, None).expect_err("a full device");
+    let named = matches!(&error, PostError::Write { name: Some(name), .. } if *name == events);
+    assert!(named, "{error}");
+}
