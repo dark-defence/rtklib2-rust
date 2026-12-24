@@ -32,11 +32,12 @@ version agrees on those targets.
 
 - No combined processing (one result from a forward and a backward run), no moving base.
 - RTK has the integer modes continuous, instantaneous and `fix-and-hold`. It does not
-  have the GLONASS modes `autocal` and `fix-and-hold` of RTKLIB-EX, and with the
-  ionosphere-free combination it stays float.
+  have the GLONASS mode `autocal` of RTKLIB-EX, and with the ionosphere-free
+  combination it stays float.
 - No PPP and no positioning with precise products. The engines apply no antenna
   corrections.
-- RTK has no earth tide correction and no inter-channel bias of GLONASS and SBAS. Its
+- RTK has no earth tide correction. It learns a channel bias of GLONASS and SBAS only
+  at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other

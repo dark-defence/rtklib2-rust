@@ -165,9 +165,13 @@ An epoch stays float, for example:
 
 A fixed solution can be wrong: the ratio test is no proof that the integers are right.
 
-GLONASS satellites are searched by default. No bias between the GLONASS channels is
-estimated, so this is right only when both receivers have the same bias, as two receivers
-of one type mostly have; else set `options.ambiguity.glonass` to `GlonassAmbiguity::Off`.
+GLONASS satellites are searched by default, `GlonassAmbiguity::On`. Then no bias between
+the GLONASS channels is estimated, so this is right only when both receivers have the same
+bias, as two receivers of one type mostly have. With `GlonassAmbiguity::FixAndHold` and
+`AmbiguityMode::FixAndHold`, GLONASS enters the search after the first hold, and each hold
+moves a part (`options.ambiguity.hold_gain`, default 0.01) of the fraction of the GLONASS
+and SBAS phase biases into channel biases of the first two GLONASS frequencies and of SBAS.
+`GlonassAmbiguity::Off` leaves GLONASS float.
 BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is off by
 default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a run that
 asks for both stays float.
@@ -393,7 +397,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - A key that the file does not have counts with its RTKLIB default. So a file without
-  `pos2-gloarmode` asks for `fix-and-hold`, which this library does not do.
+  `pos2-gloarmode` asks for `fix-and-hold`.
 - `unsupported` is the list of a whole file: that of `post_options` and that of
   `pos_options`.
 - `pos_options` leaves the base station and the option lines empty: the program sets
@@ -458,7 +462,7 @@ below; the methods that give options list them.
 - `pos1-soltype`: the combined solutions. `rtk_options` also lists `backward`, because
   the engine alone runs forward; `post_options` runs backward.
 - `out-solstatic` `single` in a static run.
-- With GLONASS `pos2-gloarmode` `autocal` and `fix-and-hold`. To run such a file, set
+- With GLONASS `pos2-gloarmode` `autocal`. To run such a file, set
   `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX.
 - Antenna types and antenna offsets (`ant1-` and `ant2-`).
 - A base position that comes from a single point solution, a position file, the RINEX

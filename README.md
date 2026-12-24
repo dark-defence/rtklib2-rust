@@ -38,7 +38,7 @@ effort.
 
 - **Checked against C.** Tests compare results epoch by epoch with stored output of
   RTKLIB-EX. In release builds on macOS ARM64, every solution line of all stored RTK
-  float runs but two, and of eleven stored runs with integer ambiguity search, must equal
+  float runs but two, and of fourteen stored runs with integer ambiguity search, must equal
   the stored text. Where fix KD-RK18 changes a run, that text comes from RTKLIB-EX with
   one function changed. See [the checks](#checks-against-the-c-program).
 - **C defects fixed.** [A list][guide-fixed-c-defects] names each defect of the C code
@@ -265,8 +265,8 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 352, `Partly`
-228, `Planned` 90, `New` 812, `Out` 247.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 355, `Partly`
+225, `Planned` 90, `New` 812, `Out` 247.
 
 - Ported (91, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -346,12 +346,13 @@ and 1717 lines of 15 runs the text of the changed one. Two runs have separate ch
   and deviations. The position check allows 0.15 m per axis from C. The deviations
   are only printed as information.
 
-Eleven stored runs with integer ambiguity search (continuous, instantaneous,
-fix-and-hold, static start, and one with dynamics and 30 s between the epochs) are
-compared too. In release builds on macOS ARM64 all their 1186 solution lines must equal
-the C text; 115 of them are text of the unchanged program. On every target the tests require the time, status and
-satellite count of C, ratio, position and deviations within stated bounds, and for each
-search of ten runs the satellite pairs, integers and verdict of the C trace. These
+Fourteen stored runs with integer ambiguity search (continuous, instantaneous,
+fix-and-hold, also for GLONASS, static start, and one with dynamics and 30 s between the
+epochs) are compared too. In release builds on macOS ARM64 all their 1546 solution lines
+must equal the C text; 115 of them are text of the unchanged program. On every target the
+tests require the time, status and satellite count of C, ratio, position and deviations
+within stated bounds, and for each search of twelve runs the satellite pairs, integers and
+verdict of the C trace. These
 checks compare with C only; no test measures the rate of wrong fixes. The run with
 dynamics is also checked against surveyed marks, as a guard against jumps, not as a
 claim of accuracy. See the

@@ -224,7 +224,7 @@ pub enum GlonassAmbiguity {
     ///
     /// No bias between the GLONASS channels is estimated, as RTKLIB-EX. This is right only
     /// when the rover and the base receiver have the same bias, as two receivers of one
-    /// type mostly have.
+    /// type mostly have; for receivers of different types see [`GlonassAmbiguity::FixAndHold`].
     #[default]
     On,
     /// GLONASS satellites are searched after a first hold, for a rover and a base receiver
