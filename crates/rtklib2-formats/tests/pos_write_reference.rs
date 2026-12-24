@@ -47,6 +47,9 @@ const VELOCITY_NAMES: [&str; 3] = ["vn(m/s)", "ve(m/s)", "vx(m/s)"];
 /// Number of velocity fields of a line.
 const VELOCITY_FIELDS: usize = 9;
 
+/// One print step of a velocity column (m/s).
+const VELOCITY_STEP: f64 = 1e-5;
+
 /// The separator of the run with a long separator, and the part that RTKLIB-EX kept of
 /// it between the week and the time of week.
 const LONG_SEPARATOR: &str = "ABCDEFGHIJKLMNOPQRST";
@@ -338,6 +341,61 @@ fn a_baseline_with_velocity_writes_the_stored_lines_and_nine_fields() {
             );
             let count = |line: &str| line.split_whitespace().count();
             assert_eq!(count(ours), count(theirs) + VELOCITY_FIELDS, "{name}");
+        }
+    }
+}
+
+/// The nine numbers that RTKLIB-EX does not write. The solutions of the run in XYZ,
+/// written from the base of `post_form_vel_enu`, give its header, and their velocity
+/// is that of the run in degrees of the same data, whose base is 9 mm from the rover,
+/// so north, east, up are the same axes there. The position fields are not compared:
+/// the 4 decimals of the deviations in XYZ do not give those of east, north, up back. The columns of that run are vn, ve, vu,
+/// sdvn, sdve, sdvu, sdvne, sdveu, sdvun. The differences that are left come from the
+/// print rounding of the two files: one step of 0.00001 m/s for a velocity, two for a
+/// deviation, and 1e-5 m2/s2 for a covariance, the value times its size.
+#[test]
+fn the_velocity_of_a_baseline_is_that_of_the_run_in_degrees() {
+    /// Field of the degree line for ve, vn, vu, sdve, sdvn, sdvu, sdven, sdvnu, sdvue.
+    const FROM_DEGREES: [usize; 9] = [1, 0, 2, 4, 3, 5, 6, 8, 7];
+    let file = |name: &str| fs::read_to_string(testdata("reference").join(name)).unwrap();
+    let parsed = |name: &str| read(&testdata("reference").join(name), &file(name));
+    let (solutions, _) = parsed("pos_write_vel_xyz.pos");
+    let text = file("post_form_vel_enu.pos");
+    let mut options = PosOptions::default();
+    (options.form, options.velocity) = (PosForm::Baseline, true);
+    options.base = parsed("post_form_vel_enu.pos").1;
+    let ours = written(header_of(&text).as_ref(), &options, &solutions);
+    let degrees = file("pos_write_vel_llh.pos");
+    let lines = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| !line.starts_with('%'));
+        lines.map(str::to_string).collect()
+    };
+    let header = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| line.starts_with('%'));
+        lines.map(str::to_string).collect()
+    };
+    assert_eq!(header(&ours), header(&text), "post_form_vel_enu.pos");
+    let (ours, degrees) = (lines(&ours), lines(&degrees));
+    assert_eq!([ours.len(), degrees.len()], [24; 2]);
+    let velocity = |line: &str| -> Vec<f64> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let nine = &words[words.len() - VELOCITY_FIELDS..];
+        nine.iter().map(|word| word.parse().unwrap()).collect()
+    };
+    let steps = |value: f64| (value / VELOCITY_STEP).round();
+    for (ours, degrees) in ours.iter().zip(&degrees) {
+        let (got, wanted) = (velocity(ours), velocity(degrees));
+        for (column, &from) in FROM_DEGREES.iter().enumerate() {
+            let (a, b) = (got[column], wanted[from]);
+            let near = match column {
+                0..3 => (steps(a) - steps(b)).abs() <= 1.0,
+                3..6 => (steps(a) - steps(b)).abs() <= 2.0,
+                _ => (a * a.abs() - b * b.abs()).abs() <= 1.0e-5,
+            };
+            assert!(
+                near,
+                "pos_write_vel_llh.pos: column {column}: {a} and {b}\n{ours:?}"
+            );
         }
     }
 }
