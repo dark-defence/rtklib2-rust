@@ -316,7 +316,8 @@ impl PlotsView {
                 None => plot_ui.set_plot_bounds_x(range[0]..=range[1]),
             }
             zoom_with_wheel(plot_ui);
-            for (plotted, drawings) in files.iter().zip(&kept.files) {
+            // The first file of the list lies on top, as on the map.
+            for (plotted, drawings) in files.iter().zip(&kept.files).rev() {
                 draw(plot_ui, plotted, &drawings[index]);
             }
         });

@@ -604,3 +604,27 @@ fn a_drag_moves_time_and_leaves_the_values_to_the_data() {
     );
     assert_same_values(seen, wanted);
 }
+
+// The first file of the list lies on top, as on the map: it is drawn last.
+#[test]
+fn the_first_file_is_drawn_over_the_others() {
+    fn colours(shape: &Shape, out: &mut Vec<Color32>) {
+        match shape {
+            Shape::Path(path) => {
+                if let ColorMode::Solid(color) = path.stroke.color {
+                    out.push(color);
+                }
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| colours(shape, out)),
+            _ => (),
+        }
+    }
+    let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
+    let (_, drawn) = drawn(&plotted(&files), true, SCREEN);
+    let mut order = Vec::new();
+    for clipped in &drawn.shapes {
+        colours(&clipped.shape, &mut order);
+    }
+    let last = |color| order.iter().rposition(|&c| c == color).expect("a line");
+    assert!(last(COLORS[0]) > last(COLORS[1]));
+}
