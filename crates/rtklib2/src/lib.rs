@@ -252,11 +252,11 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    atmos, consts, coord, ephemeris, geometry, lambda, obs, rtk, sat, signal, spp, time,
+    antenna, atmos, consts, coord, ephemeris, geometry, lambda, obs, rtk, sat, signal, spp, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, timetag, ubx,
+    antex, convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, timetag, ubx,
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;

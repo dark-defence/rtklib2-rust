@@ -482,3 +482,27 @@ fn option_files() -> Result<(), rtklib2::FormatsError> {
     assert_eq!(read_options(&file[..])?.0, set);
     Ok(())
 }
+
+#[test]
+fn antenna_types_and_readers() -> Result<(), rtklib2::FormatsError> {
+    use rtklib2::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_STEP_DEG, VARIATION_VALUES};
+    use rtklib2::antex::{
+        AntennaFile, AntennaNote, AntennaNoteKind, CalibratedAntenna, read_antenna_file,
+        read_antex, read_ngs,
+    };
+
+    let _: fn(&ReceiverAntenna, f64, f64, bool) -> [f64; 4] = ReceiverAntenna::range_corrections;
+    let _: fn(&'static str) -> Result<AntennaFile, rtklib2::FormatsError> =
+        read_antenna_file::<&str>;
+    let _: Option<(PhaseCenter, AntennaNote, AntennaNoteKind, CalibratedAntenna)> = None;
+    assert_eq!(VARIATION_VALUES, 19);
+    assert_eq!(VARIATION_STEP_DEG, 5.0);
+    for read in [read_antex::<&[u8]>, read_ngs::<&[u8]>] {
+        assert_eq!(read(b"")?, AntennaFile::default());
+    }
+    assert_eq!(
+        ReceiverAntenna::default().range_corrections(0.0, 1.0, true),
+        [0.0; 4]
+    );
+    Ok(())
+}
