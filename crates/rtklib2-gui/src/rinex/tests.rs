@@ -568,3 +568,116 @@ fn m9_no_measurement_no_file() {
     );
     assert_eq!(folder.names(), [LOG]);
 }
+
+/// M10: an old file whose new run has no record stays, and its row says so.
+#[test]
+fn m10_an_old_file_with_no_new_data_stays() {
+    let folder = Temp::new("m10");
+    let path = folder.put(LOG, log_bytes());
+    folder.put("ubx_20080526.gnav", OLD);
+    let plan = planned(&path, version(Version::V211));
+    let made = made(&plan);
+    assert_eq!(counts(&made)[2], ("ubx_20080526.gnav", Count::OldStays));
+    assert_eq!(folder.text("ubx_20080526.gnav"), OLD);
+}
+
+/// M11: the progress at each read rises and ends at three times the size.
+#[test]
+fn m11_progress_rises_to_three_times_the_size() {
+    let len = log_bytes().len() as u64;
+    let (_folder, plan) = with_log("m11", Choices::default());
+    let progress = Rc::new(Progress::default());
+    let watched = Rc::clone(&progress);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let notes = Rc::clone(&seen);
+    let hook: Hook = Rc::new(move |pass, _| {
+        notes.borrow_mut().push((pass as u64, watched.done()));
+        Ok(())
+    });
+    run_hooked(&plan, &progress, hook).expect("files");
+    let seen = seen.borrow();
+    assert!(seen.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+    assert!(seen.iter().all(|&(_, done)| done < 3 * len));
+    // The note is taken before the read is counted, so the first read of a pass shows
+    // the end of the passes before it, or less.
+    for pass in 1..3 {
+        let last = seen.iter().rev().find(|note| note.0 == pass);
+        assert!(last.expect("a pass").1 >= pass * len, "{pass}");
+    }
+    assert_eq!((progress.done(), progress.total()), (3 * len, 3 * len));
+}
+
+/// M12: no text of a failure and no header line holds a folder.
+#[test]
+fn m12_no_folder_in_a_text() {
+    const SECRET: &str = "secret_folder";
+    let folder = Temp::new("m12");
+    let inside = folder.file(SECRET);
+    fs::create_dir(&inside).expect("folder");
+    let path = inside.join(LOG);
+    let mut texts = Vec::new();
+
+    fs::write(&path, log_bytes()).expect("log");
+    let plan = planned(&path, Choices::default());
+    made(&plan);
+    for name in ["ubx_20080526.obs", "ubx_20080526.nav"] {
+        let written = fs::read_to_string(inside.join(name)).expect("file");
+        assert!(written.contains(&format!("log: {LOG} ")), "{name}");
+        assert!(!written.contains(SECRET), "{name}");
+    }
+    // The files of that run appeared meanwhile for the old plan.
+    texts.push(message(run(&plan, &Progress::default())));
+    let hook: Hook = Rc::new(|_, _| Err(io::Error::other(SECRET)));
+    let again = planned(&path, Choices::default());
+    texts.push(message(run_hooked(&again, &Progress::default(), hook)));
+    fs::remove_file(inside.join("ubx_20080526.nav")).expect("file");
+    fs::create_dir(inside.join("ubx_20080526.nav")).expect("folder");
+    let folder_at_name = planned(&path, Choices::default());
+    texts.push(message(run(&folder_at_name, &Progress::default())));
+    fs::write(&path, without_measurements(&log_bytes())).expect("log");
+    texts.push(message(run(&again, &Progress::default())));
+    fs::remove_file(&path).expect("log");
+    texts.push(message(run(&again, &Progress::default())));
+
+    // The failures that a test cannot cause, made by hand.
+    let secret = || io::Error::other(SECRET);
+    let file = inside.join("x").to_str().expect("text").to_owned();
+    let mut slots = [""; 9];
+    (slots[0], slots[1]) = (&file, &file);
+    let clash = RinexFileSet::create(&[], &slots).expect_err("one file twice");
+    let open = [
+        OutputFailure::Identity {
+            path: inside.clone(),
+            error: secret(),
+        },
+        OutputFailure::Open {
+            output: 0,
+            error: secret(),
+        },
+        clash.failure,
+    ];
+    let names = plan.names.clone();
+    for failed in &open {
+        let Failure::Message(text) = failure(Cause::Open(failed), None, &names) else {
+            panic!("no message");
+        };
+        texts.push(text);
+    }
+    let write = [
+        RinexFilesError::Convert(Error::Io(secret())),
+        RinexFilesError::Flush {
+            file: 0,
+            error: secret(),
+        },
+    ];
+    for failed in &write {
+        let Failure::Message(text) = failure(Cause::Write(failed), None, &names) else {
+            panic!("no message");
+        };
+        texts.push(text);
+    }
+    assert_eq!(texts.len(), 10);
+    for text in texts {
+        assert!(!text.contains(SECRET), "{text}");
+    }
+}
