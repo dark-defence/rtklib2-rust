@@ -276,9 +276,6 @@ pub(crate) fn fill(
     step_pt: f64,
     budget: &mut Budget,
 ) -> Option<Vec<Slab>> {
-    if budget.work == 0 {
-        return None;
-    }
     let rings = screen_rings(projection, area, step_pt, &mut budget.edge_steps)?;
     sweep(&rings, budget)
 }

@@ -476,6 +476,7 @@ fn an_area_under_3_points_is_a_small_dot() {
         assert_eq!(drawing.areas.is_empty(), small, "{diagonal}");
         if small {
             assert_eq!((circles[0].1, circles[0].2), (2.0, COLOURS.own));
+            assert_at(circles[0].0, [500.0, 310.0]);
         }
     }
 }

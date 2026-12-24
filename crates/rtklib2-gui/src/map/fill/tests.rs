@@ -554,3 +554,18 @@ fn made_up_rings_are_filled_as_they_count() {
     }
     assert!(inside > 1_000, "{inside}");
 }
+
+// With nothing left of the budget an area out of the view still gets its empty answer,
+// and one in the view gets none.
+#[test]
+fn a_used_up_budget_still_answers_for_an_area_out_of_view() {
+    let square = area(&rectangle(10.0, 40.0, 20.0, 50.0), &[]);
+    let mut budget = Budget {
+        work: 0,
+        edge_steps: EDGE_STEPS_MAX,
+    };
+    let away = view([-90.0, 0.0], 1_000.0);
+    assert!(fill(&away, &square, 1.5, &mut budget).is_some_and(|s| s.is_empty()));
+    let over = view([15.0, 45.0], 3_000.0);
+    assert!(fill(&over, &square, 1.5, &mut budget).is_none());
+}
