@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
+use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
@@ -16,6 +17,7 @@ use crate::open::OpenFile;
 use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
 use crate::recording::{self, NOTHING_SENT_TEXT, Plot, Recording};
+use crate::replay::{Replay, Timeline, Wake};
 use crate::satellites::Satellites;
 use crate::session::{
     Command, DISCONNECTED_TEXT, EVENT_CHANNEL_SIZE, Event, Request, SessionHandle, Tag,
@@ -241,13 +243,35 @@ impl Receiver {
     }
 
     /// The time of the values that the views show, and the time at which they
-    /// are seen, at `now` of the program. A recording is seen at its end, so
-    /// that nothing of it is old only because it was recorded long ago.
+    /// are seen, at `now` of the program. A recording is seen at its moment, or at its
+    /// end, so that nothing of it is old only because it was recorded long ago.
     pub(crate) fn times(&self, now: Instant) -> (Instant, Instant) {
         let view_time = self.model.view_time(now);
         match self.link {
-            Link::Recording(_) => (view_time, view_time),
+            Link::Recording(_) => {
+                let shown = self.replay().and_then(Replay::shown);
+                let at = shown.map_or(view_time, |(_, at)| at);
+                (at, at)
+            }
             Link::None | Link::Port { .. } => (view_time, now),
+        }
+    }
+
+    /// The moments of a recording that was read.
+    pub(crate) fn replay(&self) -> Option<&Replay> {
+        self.recording()?.replay.as_deref()
+    }
+
+    /// The epochs over which the time bar goes while this entry is selected; `None`
+    /// for a receiver and for a recording that was not read.
+    pub(crate) fn timeline(&self) -> Option<Timeline> {
+        self.replay().map(|replay| replay.timeline().clone())
+    }
+
+    /// Wishes the views of a recording to show it at `to`; `None`: at its end.
+    pub(crate) fn show_moment(&mut self, to: Option<Time>, wake: Wake) {
+        if let Link::Recording(recording) = &mut self.link {
+            recording.wish(to, &mut self.model, wake);
         }
     }
 
@@ -433,12 +457,20 @@ impl Receiver {
     /// Takes what the connection or the reading of the recording has to give.
     pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> Polled {
         if let Link::Recording(recording) = &mut self.link {
-            if let Some((model, plots)) = recording.poll() {
+            let read = recording.poll();
+            let new = read.is_some();
+            if let Some((model, plots)) = read {
                 self.model = *model;
                 self.plots = plots;
+            }
+            if let Some(replay) = &mut recording.replay {
+                replay.poll(&mut self.model);
+            }
+            if new {
                 self.follow_plots();
             }
-            // Only the progress of a reading moves: the data of a recording stays.
+            // Only the progress of a reading moves; the job of a moment wakes the
+            // window by itself.
             let idle = self
                 .recording()
                 .is_some_and(|recording| recording.is_waiting() || recording.is_reading());
