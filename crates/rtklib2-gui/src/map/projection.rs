@@ -290,7 +290,6 @@ impl Projection {
     }
 
     /// The eye in ECEF (m).
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws satellites"))]
     pub(crate) fn eye(&self) -> [f64; 3] {
         self.eye
     }
@@ -365,7 +364,6 @@ impl Projection {
     /// Whether the Earth hides the ECEF point `p`, which may have any height: the
     /// ellipsoid cuts the line from the eye to `p` before [`HIDDEN_BEFORE`] of it, so a
     /// point on the ground does not hide itself.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws satellites"))]
     pub(crate) fn hides(&self, p: [f64; 3]) -> bool {
         let ray = std::array::from_fn(|i| p[i] - self.eye[i]);
         first_ground(&self.eye, &ray).is_some_and(|t| t < HIDDEN_BEFORE)

@@ -30,7 +30,7 @@ use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::plots::PlotsView;
 use crate::panels::rtklib2::SwitchChange;
-use crate::panels::satellites::SatelliteView;
+use crate::panels::satellites::{SatelliteView, Sky, receiver_position};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
 #[cfg(test)]
 use crate::receivers::Receiver;
@@ -493,7 +493,14 @@ impl App {
                         pictures: &mut self.pictures,
                         dark,
                     };
-                    self.map.show(ui, tracks, map);
+                    let sky = Sky {
+                        view: &mut self.satellites,
+                        satellites: &model.satellites,
+                        sat: live.sat.as_ref(),
+                        receiver: receiver_position(&model.tracks),
+                        now,
+                    };
+                    self.map.show(ui, tracks, map, Some(sky));
                 }
                 View::Plots => {
                     let dark = ui.visuals().dark_mode;
