@@ -330,7 +330,7 @@ const STATES: [(&str, State); 128] = [
     ("file-blqfile", NoEffect(PPP)),
     ("file-tempdir", NoEffect(NO_SOLUTION)),
     ("file-geexefile", NoEffect(NO_SOLUTION)),
-    ("file-solstatfile", NoEffect(BEHIND)),
+    ("file-solstatfile", NoEffect(REAL_TIME)),
     ("file-tracefile", NoEffect(NO_SOLUTION)),
 ];
 
