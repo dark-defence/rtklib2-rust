@@ -1,5 +1,6 @@
 //! What the view Map draws of a KML file. [`prepare`] puts the places of the file on
-//! the ground once, in the thread that reads the file.
+//! the ground once, in the thread that reads the file, and [`draw`] makes the egui
+//! shapes of them for each view.
 //!
 //! A line is the shortest way between its places on the ground and a border of an area
 //! is straight in longitude and latitude, as [`path`](super::path) says. They are made
@@ -10,11 +11,12 @@
 
 use std::sync::Arc;
 
+use eframe::egui::{Color32, Mesh, Pos2, Shape, Stroke};
 use rtklib2_core::consts::RE_WGS84;
 
-use super::fill::Area;
-use super::path::{PIECE_M, Rule, line, on_ellipsoid, pieces};
-use super::projection::on_ground;
+use super::fill::{Area, Budget, Slab, fill};
+use super::path::{PIECE_M, Rule, line, on_ellipsoid, pieces, visible};
+use super::projection::{Projection, on_ground};
 use super::world::Ball;
 use crate::job::Progress;
 use crate::kml::{Geometry, KmlFile, KmlTrack, LonLat, Look, WIDTH_DEFAULT};
@@ -47,6 +49,12 @@ const NAME_CHARS_MAX: usize = 40;
 /// A ball whose middle is nearer than this to the middle of the Earth has no side of
 /// the globe (m).
 const MIDDLE_NEAR_M: f64 = 1_000.0;
+
+/// The distance between the points of a line or of a border on screen (points).
+const STEP_PT: f64 = 1.5;
+
+/// How much the edge line under a line is wider than the line (points).
+const EDGE_WIDER_PT: f32 = 2.0;
 
 /// A KML file, ready to draw.
 pub(crate) struct Prepared {
@@ -329,4 +337,136 @@ fn prepared_track(track: Path, piece_m: f64) -> PreparedTrack {
         points: track.places.len(),
         shapes,
     }
+}
+
+/// The colours of the program, for what a file gives no colour.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Colours {
+    /// Of lines, borders and dots.
+    pub(crate) own: Color32,
+    /// Of the inside of areas.
+    pub(crate) own_area: Color32,
+    /// Of the edge around a line or a dot.
+    pub(crate) edge: Color32,
+}
+
+/// A set of shapes that a view draws.
+pub(crate) struct Wanted<'a> {
+    pub(crate) shapes: &'a Shapes,
+}
+
+/// The egui shapes of one view. The areas lie under the lines.
+#[derive(Default)]
+pub(crate) struct Drawing {
+    pub(crate) areas: Vec<Shape>,
+    pub(crate) lines: Vec<Shape>,
+}
+
+/// The colour of a file as egui takes it, or the one of the program.
+fn color(of_file: Option<[u8; 4]>, own: Color32) -> Color32 {
+    of_file.map_or(own, |[r, g, b, a]| {
+        Color32::from_rgba_unmultiplied(r, g, b, a)
+    })
+}
+
+/// The trapezoids as one mesh of one colour.
+fn mesh_of(projection: &Projection, slabs: &[Slab], colour: Color32) -> Shape {
+    let mut mesh = Mesh::default();
+    for slab in slabs {
+        let first = mesh.vertices.len() as u32;
+        let [low, high] = slab.y;
+        for [x, y] in [
+            [slab.left[0], low],
+            [slab.right[0], low],
+            [slab.right[1], high],
+            [slab.left[1], high],
+        ] {
+            mesh.colored_vertex(projection.screen([x, y]), colour);
+        }
+        mesh.add_triangle(first, first + 1, first + 2);
+        mesh.add_triangle(first, first + 2, first + 3);
+    }
+    Shape::mesh(mesh)
+}
+
+/// A part of a line or of a ring as a line on screen.
+fn path_of_screen(projection: &Projection, part: &[[f64; 2]]) -> Vec<Pos2> {
+    part.iter().map(|&p| projection.screen(p)).collect()
+}
+
+/// The parts of the lines of a shape that the view shows.
+fn line_parts(projection: &Projection, parts: &[Vec<[f64; 3]>], step: f64) -> Vec<Vec<Pos2>> {
+    parts
+        .iter()
+        .flat_map(|part| visible(projection, part, false, step))
+        .map(|part| path_of_screen(projection, &part))
+        .collect()
+}
+
+/// The fill of an area and its outline: the inside as a mesh, and the borders as closed
+/// lines. An area whose fill is too much work keeps its outline, also when the file
+/// has none, as else it would be gone.
+fn area_shapes(
+    projection: &Projection,
+    area: &Area,
+    look: Look,
+    colours: Colours,
+    budget: &mut Budget,
+) -> Vec<Shape> {
+    let inside = color(look.area, colours.own_area);
+    let edge = color(look.line, colours.own);
+    let filled = look.fill && inside.a() > 0;
+    let slabs = if filled {
+        fill(projection, area, STEP_PT, budget)
+    } else {
+        Some(Vec::new())
+    };
+    let outlined = (look.outline && edge.a() > 0) || slabs.is_none();
+    let edge = if edge.a() > 0 { edge } else { colours.own };
+    let mut shapes = Vec::new();
+    if let Some(slabs) = slabs.filter(|slabs| !slabs.is_empty()) {
+        shapes.push(mesh_of(projection, &slabs, inside));
+    }
+    if outlined {
+        for ring in area.borders() {
+            for part in visible(projection, ring, true, STEP_PT) {
+                let points = path_of_screen(projection, &part);
+                shapes.push(Shape::line(points, Stroke::new(look.width, edge)));
+            }
+        }
+    }
+    shapes
+}
+
+/// The egui shapes of the sets of `wanted`, the first set lowest. All edge lines lie
+/// under all lines, so lines that cross stay clean.
+pub(crate) fn draw(projection: &Projection, wanted: &[Wanted<'_>], colours: Colours) -> Drawing {
+    let mut drawing = Drawing::default();
+    let mut budget = Budget::default();
+    let mut lines = Vec::new();
+    for item in wanted.iter().flat_map(|wanted| &wanted.shapes.items) {
+        if !projection.shows(item.ball.middle, item.ball.radius_m) {
+            continue;
+        }
+        match &item.form {
+            Form::Dot(_) => {}
+            Form::Line(parts) => {
+                let colour = color(item.look.line, colours.own);
+                if colour.a() == 0 {
+                    continue;
+                }
+                for points in line_parts(projection, parts, STEP_PT) {
+                    let edge = Stroke::new(item.look.width + EDGE_WIDER_PT, colours.edge);
+                    drawing.lines.push(Shape::line(points.clone(), edge));
+                    lines.push(Shape::line(points, Stroke::new(item.look.width, colour)));
+                }
+            }
+            Form::Area(area) => {
+                let shapes = area_shapes(projection, area, item.look, colours, &mut budget);
+                drawing.areas.extend(shapes);
+            }
+        }
+    }
+    drawing.lines.extend(lines);
+    drawing
 }
