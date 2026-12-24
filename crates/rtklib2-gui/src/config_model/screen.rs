@@ -130,8 +130,8 @@ impl ConfigModel {
             .then(|| format!("Needs the same as {}.", config_text::name_of(partner)))
     }
 
-    /// The value that the receiver has after power off: that of the backup battery, else
-    /// of Flash, else the factory one (6.3). A layer that was not read is left out.
+    /// The value that the receiver has after power off: that of the backup battery,
+    /// else of Flash, else the factory one (6.3). A layer that was not read is left out.
     pub(crate) fn after_power_off(&self, id: KeyId) -> Option<RawValue> {
         [Layer::Bbr, Layer::Flash, Layer::Default]
             .into_iter()

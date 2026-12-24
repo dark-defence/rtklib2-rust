@@ -113,7 +113,7 @@ fn write_reason(model: &ConfigModel, connected: bool) -> Option<&'static str> {
 /// The button of the menu. The blanks leave room for its arrow.
 const RESTART_MENU: &str = "Restart and reset     ";
 
-/// The size of the arrow of the menu button and its distance from the right edge, points.
+/// The size of the arrow of the menu button and its distance from the right, points.
 const ARROW_SIZE: egui::Vec2 = egui::vec2(8.0, 5.0);
 const ARROW_MARGIN: f32 = 6.0;
 
