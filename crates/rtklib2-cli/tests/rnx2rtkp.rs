@@ -694,9 +694,9 @@ fn runs_with_a_base_position_from_the_data_give_the_files_of_c() {
     }
 }
 
-/// Without any option a relative run takes the defaults of RTKLIB-EX: kinematic, the
-/// base position as the mean of the base, the integer search with fix-and-hold and
-/// GLONASS on.
+/// Without any option a relative run takes the defaults of RTKLIB-EX: kinematic,
+/// the base position as the mean of the base, the integer search with fix-and-hold
+/// and GLONASS on.
 #[test]
 fn a_plain_run_takes_the_defaults_of_c() {
     let files = [
@@ -734,8 +734,8 @@ fn runs_with_fix_and_hold_give_the_files_of_c() {
     check("over", &join(&[&over, &GPS]), "post_flags_over.pos");
 }
 
-/// A base position of `rtcm` is refused; `posfile` without a station file is refused
-/// before the inputs are read.
+/// A base position of `rtcm` is refused; `posfile` without a station file is
+/// refused before the inputs are read.
 #[test]
 fn a_base_position_that_the_command_cannot_take_is_refused() {
     let folder = TempDir::new("base-conf");
