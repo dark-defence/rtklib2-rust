@@ -498,6 +498,33 @@ The box **Satellites** in the left panel shows or hides them. The numbers beside
 as **24 of 26**, are the satellites that the receiver uses and all from which it has a
 signal.
 
+## Time bar
+
+The bar under the views **Map** and **Plots** picks one moment for all that they show: the
+receivers, the recordings, the solution files and the tracks of KML files that have times.
+It is there when the shown layers have two or more moments. **<** and **>** go to the
+epoch before and after; the slider goes to the epoch that is nearest to the place of the
+pointer, and the left and right arrow keys step while the slider has the keyboard. A long
+empty time between two layers is drawn short, so that layers of different days stay usable.
+The line under the slider shows the worst solution type of each moment of the top shown
+solution file, or of the selected receiver when no file is shown; point at it to read its
+name. The time at the right is in GPS time, with the date when the layers lie on more than
+one day.
+
+With a moment, the map draws a large mark with a name at the epoch of each shown track
+that has one, in place of the newest point. A track without an epoch of that moment, by
+the rule of the tab **Difference**, has no large mark. Receivers go on receiving, and when
+a live track is shown, a line at the top says that the map does not show the newest data.
+**Live** goes back to the newest data. The views of a receiver (**Fix and sky**,
+**Signals** and the others) and the satellites always show the newest data.
+
+| What is shown | What the time bar does |
+| --- | --- |
+| A live receiver, no moment picked | No moment: the newest data, the slider stands at its end |
+| You move the slider, step or click in a plot | That epoch for all, live tracks show the past too |
+| Solution files only, no moment picked | No moment: the slider stands at its end, no large marks |
+| A live receiver and solution files | The slider goes over all of them |
+
 ## Plots
 
 The view **Plots**, tab **Position**, shows the east, north and up of each file against
@@ -600,7 +627,8 @@ epochs a second, a file of one epoch a second has a value at one of ten places. 
 **Difference** the value is the difference, at the moments that both files have, and the
 pointer goes to the epochs of its two files only. The time, and the type of solution of
 each shown file that has an epoch of that moment, stand below the plots. The cursor stays
-when the pointer leaves, also when you change the tab.
+when the pointer leaves, also when you change the tab. A click keeps the moment for the
+view **Map** too; without a click it holds in the plots only, see **Time bar**.
 
 ## Configuration
 
