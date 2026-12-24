@@ -10868,10 +10868,11 @@ program each stored file and the written one, in three runs:
   sh compare_conf.sh <bin> <written folder> <empty work folder> \
     testdata/options/*.conf testdata/reference/*.conf
 
-Result for the 105 stored files: "pairs 315 different 0 solution lines 2358 pairs without a
-line 114". In a pair without a solution line the file and the data do not fit; only header and
-exit code are compared there. With the mask level 41 of the written lists.conf changed to 46,
-two of the three pairs of that file differ.
+Result for the 118 stored files: "pairs 354 different 0 solution lines 2505 pairs without a
+line 140". Of these, the 13 files pos_write_*.conf of section 44 give 39 pairs, 147 solution
+lines and 26 pairs without a line. In a pair without a solution line the file and the data do
+not fit; only header and exit code are compared there. With the mask level 41 of the written
+lists.conf changed to 46, two of the three pairs of that file differ.
 
 The program uses some keys in none of these runs, so this check says nothing on their meaning:
 pos1-posopt1, pos1-posopt3 to pos1-posopt6, pos2-gainholdamb, pos2-armaxiter, pos2-syncsol,
