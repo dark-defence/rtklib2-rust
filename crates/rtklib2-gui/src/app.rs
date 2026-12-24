@@ -14,10 +14,11 @@ use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
 use crate::layers::{LayerAction, LayerList, place_to_copy};
-use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
+use crate::live_spp::{SwitchStep, spp_outputs_request};
 use crate::map::ground::Ground;
 use crate::map::pictures::Pictures;
 use crate::message::{LiveData, version_text};
+#[cfg(test)]
 pub(crate) use crate::model::Model;
 #[cfg(all(test, debug_assertions))]
 use crate::model::STATUS_NOT_CONNECTED;
@@ -30,6 +31,9 @@ use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::plots::PlotsView;
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
+#[cfg(test)]
+use crate::receivers::Receiver;
+use crate::receivers::Receivers;
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     SessionHandle, Tag, TagIssuer,
@@ -214,10 +218,8 @@ pub(crate) struct App {
     map: MapView,
     /// The pictures of the map service. Those used last are kept, in memory only.
     pictures: Pictures,
-    /// The switch "rtklib2 SPP". It stays across connections.
-    spp_switch: SppSwitch,
-    session: Option<SessionHandle>,
-    model: Model,
+    /// Every receiver: its data, its connection and its calculation.
+    receivers: Receivers,
 }
 
 impl App {
@@ -237,9 +239,7 @@ impl App {
             ground: Ground::default(),
             map: MapView::default(),
             pictures,
-            spp_switch: SppSwitch::new(),
-            session: None,
-            model: Model::new(),
+            receivers: Receivers::new(),
         }
     }
 
@@ -276,12 +276,14 @@ impl App {
         ) {
             Ok(handle) => {
                 self.connected(&path, issuer, &startup);
-                self.session = Some(handle);
-                let steps = self.spp_switch.on_connect();
+                let receiver = self.receivers.selected_mut();
+                receiver.session = Some(handle);
+                let steps = receiver.spp_switch.on_connect();
                 self.do_spp_steps(steps);
             }
             Err(error) => {
-                self.model.status = format!("Cannot start the connection thread: {error}");
+                self.receivers.selected_mut().model.status =
+                    format!("Cannot start the connection thread: {error}");
             }
         }
     }
@@ -289,17 +291,19 @@ impl App {
     /// A connection starts: its data starts new. The view at program start gives way to
     /// the fix and the sky; any other view stays. The files stay.
     fn connected(&mut self, path: &str, tags: TagIssuer, startup: &[(Tag, Request)]) {
-        self.model.begin_connect(path, tags, startup);
+        let model = &mut self.receivers.selected_mut().model;
+        model.begin_connect(path, tags, startup);
         if self.view == View::Start {
             self.view = View::Receiver;
         }
     }
 
     fn send(&mut self, command: Command) {
-        if let Some(session) = &self.session
+        let receiver = self.receivers.selected_mut();
+        if let Some(session) = &receiver.session
             && !session.send(command)
         {
-            self.model.status = "The connection thread has ended".to_owned();
+            receiver.model.status = "The connection thread has ended".to_owned();
         }
     }
 
@@ -313,9 +317,10 @@ impl App {
     /// Queues a request of the program itself (not of a user action) and notes what it
     /// is for.
     fn queue_automatic(&mut self, request: Request) {
-        if self.session.is_some() {
-            let tag = self.model.issue_tag();
-            self.model.note_request(tag, &request);
+        let receiver = self.receivers.selected_mut();
+        if receiver.session.is_some() {
+            let tag = receiver.model.issue_tag();
+            receiver.model.note_request(tag, &request);
             self.send(Command::Queue(tag, request));
         }
     }
@@ -326,16 +331,17 @@ impl App {
         for step in steps {
             match step {
                 SwitchStep::Start(run) => {
-                    self.model.start_spp(run);
+                    self.receivers.selected_mut().model.start_spp(run);
                     self.send(Command::StartSpp(run));
                 }
                 SwitchStep::Stop => {
-                    self.model.spp.stop();
+                    self.receivers.selected_mut().model.spp.stop();
                     self.send(Command::StopSpp);
                 }
                 SwitchStep::RawOutputsOn => self.queue_automatic(spp_outputs_request()),
                 SwitchStep::Change(run) => {
-                    self.model.change_spp(run, Instant::now());
+                    let model = &mut self.receivers.selected_mut().model;
+                    model.change_spp(run, Instant::now());
                     self.send(Command::ChangeSpp(run));
                 }
             }
@@ -345,10 +351,11 @@ impl App {
     /// A button of the configuration screen that needs tags. The model builds the
     /// requests; only these three buttons can, with the confirm of a dialog.
     fn do_config_button(&mut self, button: ConfigButton) {
-        if self.session.is_none() {
+        let receiver = self.receivers.selected_mut();
+        if receiver.session.is_none() {
             return;
         }
-        let model = &mut self.model;
+        let model = &mut receiver.model;
         let requests = match button {
             ConfigButton::Read => model.config.press_read(&mut model.tags),
             ConfigButton::Write => model.config.press_write(&mut model.tags),
@@ -366,13 +373,23 @@ impl App {
                 self.send(Command::StopRecording);
                 self.connection.refresh_record_path();
             }
-            Action::Invalid(text) => self.model.status = text,
+            Action::Invalid(text) => self.receivers.selected_mut().model.status = text,
         }
     }
 }
 
 #[cfg(test)]
 impl App {
+    /// The selected receiver, as the tests read it.
+    pub(crate) fn entry(&self) -> &Receiver {
+        self.receivers.selected()
+    }
+
+    /// The selected receiver, as the tests change it.
+    pub(crate) fn entry_mut(&mut self) -> &mut Receiver {
+        self.receivers.selected_mut()
+    }
+
     /// A program whose map pictures ask nobody.
     pub(crate) fn offline() -> App {
         let ctx = egui::Context::default();
@@ -386,7 +403,7 @@ impl eframe::App for App {
         let mut ended = false;
         let mut events = Vec::new();
         let mut thread_gone = false;
-        if let Some(session) = &self.session {
+        if let Some(session) = &self.receivers.selected().session {
             loop {
                 match session.try_recv() {
                     Ok(event) => events.push(event),
@@ -400,26 +417,27 @@ impl eframe::App for App {
         }
         for event in events {
             let automatic = request_after_event(&event, self.options);
-            ended |= self.model.apply(event);
+            ended |= self.receivers.selected_mut().model.apply(event);
             if let Some(request) = automatic {
                 self.queue_automatic(request);
             }
-            let follow_up = self.model.take_outbox();
+            let follow_up = self.receivers.selected_mut().model.take_outbox();
             self.queue_all(follow_up);
         }
+        let receiver = self.receivers.selected_mut();
         if thread_gone {
-            if self.model.connected {
-                self.model.thread_ended();
+            if receiver.model.connected {
+                receiver.model.thread_ended();
             }
             ended = true;
         }
         if ended {
-            self.model.mark_ended(Instant::now());
-            self.session = None;
+            receiver.model.mark_ended(Instant::now());
+            receiver.session = None;
         }
         let now = Instant::now();
-        if wants_idle_repaint(self.session.is_some(), &self.model.live, now)
-            || self.model.spp.any_fresh(now)
+        if wants_idle_repaint(receiver.session.is_some(), &receiver.model.live, now)
+            || receiver.model.spp.any_fresh(now)
         {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
@@ -452,15 +470,17 @@ impl App {
             (dropped, !input.raw.hovered_files.is_empty())
         });
         self.open(dropped);
+        let receiver = self.receivers.selected();
+        let model = &receiver.model;
         egui::Panel::bottom("status_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(&self.model.status);
+                ui.label(&model.status);
                 let files = self.files.open_files().count();
                 if files > 0 {
                     ui.separator();
                     ui.label(files_text(files, self.files.points()));
                 }
-                if let Some(ver) = &self.model.mon_ver {
+                if let Some(ver) = &model.mon_ver {
                     ui.separator();
                     ui.label(version_text(ver));
                 }
@@ -471,12 +491,12 @@ impl App {
             });
         });
         let view = ConnectionView {
-            connected: self.model.connected,
-            recording: self.model.recording.clone(),
-            recorded_bytes: self.model.recorded_bytes,
+            connected: model.connected,
+            recording: model.recording.clone(),
+            recorded_bytes: model.recorded_bytes,
         };
         let now = Instant::now();
-        let states = self.model.position_states(self.spp_switch.is_on(), now);
+        let states = model.position_states(receiver.spp_switch.is_on(), now);
         self.layers.note_states(states);
         egui::Panel::left("connection")
             .resizable(false)
@@ -487,12 +507,12 @@ impl App {
                         connection: &mut self.connection,
                         view: &view,
                         options: &mut self.options,
-                        tracks: &self.model.tracks,
+                        tracks: &model.tracks,
                         layers: &mut self.layers,
                         files: &self.files,
-                        listed: self.session.is_some() || self.model.has_ended(),
-                        calculating: self.spp_switch.is_on(),
-                        spp: &self.model.spp,
+                        listed: receiver.session.is_some() || model.has_ended(),
+                        calculating: receiver.spp_switch.is_on(),
+                        spp: &model.spp,
                         ground: &mut self.ground,
                         now,
                     },
@@ -504,24 +524,29 @@ impl App {
                 self.map.go_to(origin);
             }
             Some(LayerAction::StartCalculation) => {
-                let steps = self.spp_switch.set(true, self.session.is_some());
+                let receiver = self.receivers.selected_mut();
+                let has_session = receiver.session.is_some();
+                let steps = receiver.spp_switch.set(true, has_session);
                 self.do_spp_steps(steps);
             }
             // The place goes to the clipboard alone: not to the status text.
             Some(LayerAction::Copy(origin)) => {
-                let tracks = self.model.tracks.tracks();
+                let model = &mut self.receivers.selected_mut().model;
+                let tracks = model.tracks.tracks();
                 let track = tracks.iter().find(|track| track.origin() == origin);
                 if let Some(text) = track.and_then(place_to_copy) {
                     ui.ctx().copy_text(text);
-                    self.model.status = COPIED_TEXT.to_owned();
+                    model.status = COPIED_TEXT.to_owned();
                 }
             }
             Some(LayerAction::Remove(number)) => self.files.stop(number),
             Some(LayerAction::OpenFiles) => self.dialog_wish = true,
             None => {}
         }
-        let view_time = self.model.view_time(now);
-        let ended = self.model.has_ended();
+        let receiver = self.receivers.selected_mut();
+        let model = &mut receiver.model;
+        let view_time = model.view_time(now);
+        let ended = model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {
             let middle = ui.max_rect();
             // Wraps, so that every tab is reached in a narrow window.
@@ -538,7 +563,7 @@ impl App {
             if self.view != View::Map {
                 self.map.leave(&mut self.pictures);
             }
-            let live = &self.model.live;
+            let live = &model.live;
             match self.view {
                 View::Start => {
                     let asking = self.files.asking();
@@ -548,13 +573,13 @@ impl App {
                 }
                 View::Map => {
                     let dark = self.ground.dark(ui.visuals().dark_mode);
-                    let calculating = self.spp_switch.is_on();
-                    let shown =
-                        self.layers
-                            .shown(&self.model.tracks, &self.files, dark, calculating);
+                    let calculating = receiver.spp_switch.is_on();
+                    let shown = self
+                        .layers
+                        .shown(&model.tracks, &self.files, dark, calculating);
                     let tracks = Tracks {
                         shown: &shown,
-                        known: !self.model.tracks.tracks().is_empty(),
+                        known: !model.tracks.tracks().is_empty(),
                         now,
                     };
                     let map = GroundMap {
@@ -585,34 +610,24 @@ impl App {
                 }
                 View::Signals => signals::show(ui, live.sig.as_ref(), now),
                 View::Dashboard => {
-                    dashboard::show(ui, &self.model.history, &mut self.reference, view_time, now);
+                    dashboard::show(ui, &model.history, &mut self.reference, view_time, now);
                 }
-                View::Device => device::show(
-                    ui,
-                    self.model.mon_ver.as_ref(),
-                    live.rf.as_ref(),
-                    ended,
-                    now,
-                ),
+                View::Device => {
+                    device::show(ui, model.mon_ver.as_ref(), live.rf.as_ref(), ended, now)
+                }
                 View::Configuration => {
-                    config_button = config::show(ui, &mut self.model.config, self.model.connected);
+                    config_button = config::show(ui, &mut model.config, model.connected);
                 }
                 View::Messages => {
-                    messages::show(
-                        ui,
-                        &self.model.counts,
-                        self.model.stats.as_ref(),
-                        view_time,
-                        ended,
-                    );
+                    messages::show(ui, &model.counts, model.stats.as_ref(), view_time, ended);
                 }
                 View::Rtklib2 => {
                     spp_change = rtklib2::show(
                         ui,
-                        &self.model.spp,
-                        &self.model.history,
-                        &self.spp_switch,
-                        self.model.connected,
+                        &model.spp,
+                        &model.history,
+                        &receiver.spp_switch,
+                        model.connected,
                         view_time,
                         now,
                     );
@@ -629,10 +644,11 @@ impl App {
             self.do_config_button(button);
         }
         if let Some(change) = spp_change {
-            let has_session = self.session.is_some();
+            let receiver = self.receivers.selected_mut();
+            let has_session = receiver.session.is_some();
             let steps = match change {
-                SwitchChange::Run(on) => self.spp_switch.set(on, has_session),
-                SwitchChange::Weight(on) => self.spp_switch.set_weight(on, has_session),
+                SwitchChange::Run(on) => receiver.spp_switch.set(on, has_session),
+                SwitchChange::Weight(on) => receiver.spp_switch.set_weight(on, has_session),
             };
             self.do_spp_steps(steps);
         }
@@ -684,49 +700,57 @@ mod tests {
     #[test]
     fn a_new_run_starts_the_values_of_rtklib2_again() {
         let mut app = App::offline();
-        app.model = connected_model(Vec::new());
+        app.entry_mut().model = connected_model(Vec::new());
         let (session, commands) = SessionHandle::without_thread();
-        app.session = Some(session);
-        assert!(app.spp_switch.set(true, false).is_empty());
+        app.entry_mut().session = Some(session);
+        assert!(app.entry_mut().spp_switch.set(true, false).is_empty());
         let filled = |app: &mut App, differences: usize| {
-            let run = app.model.spp.run().expect("a run");
-            receiver_epoch(&mut app.model, 1000, true);
+            let run = app.entry().model.spp.run().expect("a run");
+            receiver_epoch(&mut app.entry_mut().model, 1000, true);
             let mut update =
                 crate::live_spp::tests::update(1, vec![solved_epoch()], Instant::now());
             update.run = run;
-            app.model.apply(Event::Spp(update));
-            let kept = app.model.history.differences(Instant::now()).count();
+            app.entry_mut().model.apply(Event::Spp(update));
+            let kept = app
+                .entry()
+                .model
+                .history
+                .differences(Instant::now())
+                .count();
             assert_eq!(kept, differences);
-            assert_eq!(app.model.spp.counts().paired, 1);
+            assert_eq!(app.entry().model.spp.counts().paired, 1);
         };
-        let steps = app.spp_switch.on_connect();
+        let steps = app.entry_mut().spp_switch.on_connect();
         app.do_spp_steps(steps);
         filled(&mut app, 1);
-        let status = app.model.status.clone();
+        let status = app.entry().model.status.clone();
         // The commands of the start.
         assert!(commands.try_iter().count() > 0);
-        let weighted = !app.spp_switch.is_weighted();
-        let steps = app.spp_switch.set_weight(weighted, true);
+        let weighted = !app.entry().spp_switch.is_weighted();
+        let steps = app.entry_mut().spp_switch.set_weight(weighted, true);
         app.do_spp_steps(steps);
-        let run = app.model.spp.run().expect("a run");
+        let run = app.entry().model.spp.run().expect("a run");
         assert_eq!(run.is_weighted(), weighted);
         let sent: Vec<Command> = commands.try_iter().collect();
         assert_eq!(sent, [Command::ChangeSpp(run)]);
         let empty = |app: &App, differences: usize, states: &[bool]| {
-            let history = &app.model.history;
+            let history = &app.entry().model.history;
             assert_eq!(history.differences(Instant::now()).count(), differences);
             let marks = history.weight_marks(Instant::now());
             assert_eq!(marks.map(|mark| mark.1).collect::<Vec<_>>(), states);
-            assert_eq!(app.model.spp.counts(), Default::default());
-            assert!(app.model.spp.newest().is_none());
+            assert_eq!(app.entry().model.spp.counts(), Default::default());
+            assert!(app.entry().model.spp.newest().is_none());
         };
         empty(&app, 1, &[weighted]);
-        assert_eq!(track_lengths(&app.model), [(TrackOrigin::Receiver, 1)]);
-        assert_eq!(app.model.status, status);
-        assert!(app.model.take_outbox().is_empty());
+        assert_eq!(
+            track_lengths(&app.entry().model),
+            [(TrackOrigin::Receiver, 1)]
+        );
+        assert_eq!(app.entry().model.status, status);
+        assert!(app.entry_mut().model.take_outbox().is_empty());
         filled(&mut app, 2);
         for on in [false, true] {
-            let steps = app.spp_switch.set(on, true);
+            let steps = app.entry_mut().spp_switch.set(on, true);
             app.do_spp_steps(steps);
         }
         empty(&app, 0, &[]);

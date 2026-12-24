@@ -209,7 +209,7 @@ fn the_status_bar_counts_the_open_files_and_their_points() {
     assert!(!all_text(&mut app).contains(" files, "));
     open(&mut app, &["rtk_gps_age", "rtk_gps_ar_cont"]);
     assert!(all_text(&mut app).contains("2 files, 230 points"));
-    assert_eq!(app.model.status, STATUS_NOT_CONNECTED);
+    assert_eq!(app.entry().model.status, STATUS_NOT_CONNECTED);
 }
 
 #[test]
@@ -219,7 +219,9 @@ fn a_connection_keeps_the_files_and_starts_the_tracks_anew() {
     app.connected("/dev/x", TagIssuer::default(), &[]);
     assert_eq!(app.files.open_files().count(), 1);
     all_text(&mut app);
-    let shown = app.layers.shown(&app.model.tracks, &app.files, true, true);
+    let shown = app
+        .layers
+        .shown(&app.entry().model.tracks, &app.files, true, true);
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].name, "rtk_gps_age.pos");
 }

@@ -389,11 +389,13 @@ fn window_for(view: View) -> App {
     // `new` lists the ports of this computer and makes a name from the clock.
     app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
     app.view = view;
-    assert!(app.spp_switch.set(true, false).is_empty());
-    app.model.begin_connect(PORT, TagIssuer::default(), &[]);
-    app.model.config = configuration();
-    app.model.apply(Event::Opened);
-    app.model.spp.start(picture_run());
+    assert!(app.entry_mut().spp_switch.set(true, false).is_empty());
+    app.entry_mut()
+        .model
+        .begin_connect(PORT, TagIssuer::default(), &[]);
+    app.entry_mut().model.config = configuration();
+    app.entry_mut().model.apply(Event::Opened);
+    app.entry_mut().model.spp.start(picture_run());
     let start = Instant::now()
         .checked_sub(Duration::from_secs(u64::from(EPOCHS - 1)))
         .expect("the clock is older than the history window");
@@ -422,22 +424,23 @@ fn window_for(view: View) -> App {
         }
         for message in messages {
             frames += 1;
-            app.model.apply(Event::Message(message, at));
+            app.entry_mut().model.apply(Event::Message(message, at));
         }
-        app.model.apply(spp_event(k, itow, at));
+        app.entry_mut().model.apply(spp_event(k, itow, at));
     }
     let bytes = 412 * frames;
     let mut reader = ReaderStats::default();
     reader.frames = frames;
-    app.model.apply(Event::Stats(StreamStats {
+    app.entry_mut().model.apply(Event::Stats(StreamStats {
         bytes_read: bytes,
         reader,
         dropped_events: 0,
         recorded_bytes: bytes,
     }));
-    app.model
+    app.entry_mut()
+        .model
         .apply(Event::RecordingStarted(PathBuf::from(RECORD_FILE)));
-    app.model.recorded_bytes = bytes;
+    app.entry_mut().model.recorded_bytes = bytes;
     app
 }
 
@@ -694,7 +697,10 @@ fn picture_views_of_the_window() {
         // No view waits for data, and the status bar shows no port or file of this computer.
         assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
         assert!(shot.text.contains(PORT), "{name}");
-        assert!(app.session.is_none(), "{name}: drawing opened a session");
+        assert!(
+            app.entry().session.is_none(),
+            "{name}: drawing opened a session"
+        );
         let image = if whole {
             shot.image
         } else {
@@ -758,7 +764,10 @@ fn picture_map_views() {
             }
             let shot = shoot(&state, &mut app, theme, TOUR_SCREEN, 1.0);
             assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
-            assert!(app.session.is_none(), "{name}: drawing opened a session");
+            assert!(
+                app.entry().session.is_none(),
+                "{name}: drawing opened a session"
+            );
             write(
                 &folder,
                 &format!("map-{name}-{theme_name}.png"),
@@ -1079,21 +1088,22 @@ fn window_of_names(name: &str) -> App {
             let mut lost = pvt(EPOCHS - 1, LAST_ITOW_MS + 1000);
             lost.gnss_fix_ok = false;
             let message = Decoded::NavPvt(Box::new(lost));
-            app.model.apply(Event::Message(message, now));
+            app.entry_mut().model.apply(Event::Message(message, now));
         }
         "no-data" => {
             let old = now.checked_sub(Duration::from_secs(12)).expect("a clock");
-            let tracks = app.model.tracks.tracks().iter();
+            let tracks = app.entry().model.tracks.tracks().iter();
             let points: Vec<_> = tracks
                 .flat_map(|track| track.points().map(|&point| (track.origin(), point)))
                 .collect();
-            app.model.tracks = TrackStore::default();
+            app.entry_mut().model.tracks = TrackStore::default();
             for (origin, point) in points {
-                app.model.tracks.push(origin, point, old);
+                app.entry_mut().model.tracks.push(origin, point, old);
             }
         }
         "not-connected" => {
-            app.model
+            app.entry_mut()
+                .model
                 .apply(Event::Disconnected("Disconnected".to_owned()));
         }
         "far" => {
@@ -1137,7 +1147,7 @@ fn picture_receiver_map() {
                 app.map.stay();
                 let shot = shoot(&state, &mut app, theme, screen, 1.0);
                 assert!(!shot.text.contains(" yet"), "{}", shot.text);
-                assert!(app.session.is_none(), "drawing opened a session");
+                assert!(app.entry().session.is_none(), "drawing opened a session");
                 let size = format!("{}x{}", screen.x, screen.y);
                 write(
                     &folder,
@@ -1175,11 +1185,11 @@ fn picture_difference_marks() {
                 let click = now
                     .checked_sub(Duration::from_secs(age_s))
                     .expect("the clock is older than the history window");
-                app.model.history.mark_weight(click, on);
+                app.entry_mut().model.history.mark_weight(click, on);
             }
             let shot = shoot(&state, &mut app, theme, screen, 1.0);
             assert!(!shot.text.contains(" yet"), "{}", shot.text);
-            assert!(app.session.is_none(), "drawing opened a session");
+            assert!(app.entry().session.is_none(), "drawing opened a session");
             write(
                 &folder,
                 &format!("marks-{}x{}-{theme_name}.png", screen.x, screen.y),

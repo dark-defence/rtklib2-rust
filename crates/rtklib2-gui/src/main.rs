@@ -16,6 +16,7 @@ mod net;
 mod open;
 mod panels;
 mod position;
+mod receivers;
 mod recorder;
 mod series;
 mod session;

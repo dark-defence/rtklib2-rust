@@ -37,7 +37,10 @@ fn push_at(app: &mut App, lat: f64, lon: f64, at: Instant) {
     let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
     let place = geodetic_to_ecef(&place).into_array();
     let point = TrackPoint::new(None, place, SolutionKind::Single);
-    app.model.tracks.push(TrackOrigin::Receiver, point, at);
+    app.entry_mut()
+        .model
+        .tracks
+        .push(TrackOrigin::Receiver, point, at);
 }
 
 /// The texts on the map that hold `part`.
@@ -104,17 +107,20 @@ fn g6_the_ring_gives_way_to_the_name_in_the_same_frame() {
 fn s2_no_fix_wins_over_the_age_of_the_last_point() {
     let mut app = map_over(0.0, 0.0, 100.0);
     app.view = View::Map;
-    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
-    app.model.apply(Event::Opened);
+    app.entry_mut()
+        .model
+        .begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.entry_mut().model.apply(Event::Opened);
     let now = Instant::now();
     let old = now.checked_sub(Duration::from_secs(60)).expect("a clock");
     push_at(&mut app, 0.0, 0.0, old);
-    let state = |app: &App| app.model.position_states(false, now).raw;
+    let state = |app: &App| app.entry().model.position_states(false, now).raw;
     let aged = PositionState::NoData(Duration::from_secs(60));
     assert_eq!(state(&app), aged);
     let mut lost = pvt(3000, 0.0);
     lost.gnss_fix_ok = false;
-    app.model
+    app.entry_mut()
+        .model
         .apply(Event::Message(Decoded::NavPvt(Box::new(lost)), now));
     assert_eq!(state(&app), PositionState::NoFix);
     assert_eq!(words_with(&mut app, "Receiver"), ["Receiver, no fix"]);
@@ -181,13 +187,16 @@ fn m4_the_name_and_the_state_show_at_every_width() {
             let mut app = map_over(0.0, 0.0, 100.0);
             app.view = View::Map;
             app.ctx.set_theme(theme);
-            app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
-            app.model.apply(Event::Opened);
+            app.entry_mut()
+                .model
+                .begin_connect("/dev/x", TagIssuer::default(), &[]);
+            app.entry_mut().model.apply(Event::Opened);
             push_at(&mut app, 0.0, 0.0009, at);
             push_at(&mut app, 0.0, 0.0, at);
             let mut seen = pvt(3000, 0.0);
             seen.gnss_fix_ok = fix;
-            app.model
+            app.entry_mut()
+                .model
                 .apply(Event::Message(Decoded::NavPvt(Box::new(seen)), now));
             for width_m in [17_000_000.0, 20_000.0, 100.0, 5.0] {
                 let texts = map_texts_at(&mut app, size, width_m);
@@ -242,10 +251,11 @@ fn the_list_says_the_states_of_the_two_positions() {
     assert_eq!(said(&mut app, "live"), 1);
     assert_eq!(said(&mut app, "1.11 m"), 1);
     let old = Instant::now().checked_sub(Duration::from_secs(60));
-    app.model.tracks.clear(TrackOrigin::Rtklib2);
+    app.entry_mut().model.tracks.clear(TrackOrigin::Rtklib2);
     let place = ecef(0.0, 0.0, 10.0);
     let point = TrackPoint::new(None, place, SolutionKind::Single);
-    app.model
+    app.entry_mut()
+        .model
         .tracks
         .push(TrackOrigin::Rtklib2, point, old.expect("a clock"));
     assert_eq!(said(&mut app, "live"), 1);
@@ -253,7 +263,8 @@ fn the_list_says_the_states_of_the_two_positions() {
 
     let mut app = base_window();
     assert_eq!(said(&mut app, "live"), 1, "the row says base point");
-    app.model
+    app.entry_mut()
+        .model
         .apply(Event::Disconnected("Disconnected: gone".to_owned()));
     // The head alone: Processed waits for the next Connect.
     assert_eq!(said(&mut app, "not connected"), 1);

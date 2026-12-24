@@ -6,7 +6,7 @@ use crate::layers::{LayerAction, row_texts};
 
 /// The newest position of `origin`, a point of the ellipsoid (ECEF).
 fn newest(app: &App, origin: TrackOrigin) -> [f64; 3] {
-    let tracks = app.model.tracks.tracks();
+    let tracks = app.entry().model.tracks.tracks();
     let track = tracks.iter().find(|track| track.origin() == origin);
     let point = track.and_then(|track| track.points().next_back());
     point.expect("a point").ground()
@@ -17,7 +17,8 @@ fn push_processed(app: &mut App, lon: f64) {
     let place = Geodetic::from_raw([0.0, lon.to_radians(), 0.0]);
     let place = geodetic_to_ecef(&place).into_array();
     let point = TrackPoint::new(None, place, SolutionKind::Single);
-    app.model
+    app.entry_mut()
+        .model
         .tracks
         .push(TrackOrigin::Rtklib2, point, Instant::now());
 }
@@ -74,8 +75,10 @@ fn a_new_connection_keeps_the_follow_and_the_views_to_go_back_to() {
     press(&mut app, "Follow");
     let near = camera_of(&app);
     // What Connect does to what the window shows: new tracks and a new model.
-    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
-    app.model.apply(Event::Opened);
+    app.entry_mut()
+        .model
+        .begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.entry_mut().model.apply(Event::Opened);
     map_frame(&mut app, Vec::new());
     assert!(app.map.follows());
     assert_eq!(camera_of(&app), near, "no position yet");
@@ -134,14 +137,14 @@ fn menu_items_off(app: &mut App, row: &str) -> [bool; 2] {
 fn go_to_and_copy_of_a_row_are_off_without_a_point_and_without_a_calculation() {
     for row in ["Raw", "Processed"] {
         let (mut app, _commands) = open_session();
-        app.spp_switch.set(true, false);
+        app.entry_mut().spp_switch.set(true, false);
         assert_eq!(menu_items_off(&mut app, row), [true; 2], "{row}: no point");
 
         let mut app = window_with_two_tracks();
         assert_eq!(menu_items_off(&mut app, row), [false; 2], "{row}: points");
     }
     let mut app = window_with_two_tracks();
-    app.spp_switch.set(false, false);
+    app.entry_mut().spp_switch.set(false, false);
     assert_eq!(menu_items_off(&mut app, "Processed"), [true; 2], "off");
 }
 
@@ -151,14 +154,16 @@ fn go_to_and_copy_of_a_row_are_off_without_a_point_and_without_a_calculation() {
 #[test]
 fn the_texts_of_a_row_and_the_status_hold_no_place() {
     let mut app = App::offline();
-    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
-    app.model.apply(Event::Opened);
+    app.entry_mut()
+        .model
+        .begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.entry_mut().model.apply(Event::Opened);
     push_receiver(&mut app, -10.0, -20.0);
     press_spoken(&mut app, "Menu of Raw");
     press(&mut app, "Copy latitude, longitude");
-    let texts = row_texts(&app.model.tracks.tracks()[0], Some(1.0));
+    let texts = row_texts(&app.entry().model.tracks.tracks()[0], Some(1.0));
     let action = LayerAction::Copy(TrackOrigin::Receiver);
-    let printed = format!("{texts:?} {action:?} {:?}", app.model.status);
+    let printed = format!("{texts:?} {action:?} {:?}", app.entry().model.status);
     assert!(printed.contains("copied"), "{printed}");
     for place in ["10.0000", "20.0000"] {
         assert!(!printed.contains(place), "{printed}");
@@ -213,13 +218,15 @@ fn a_row_without_a_point_says_not_connected_after_the_connection_ended() {
     let said = |texts: &[String], wanted: &str| texts.iter().filter(|t| *t == wanted).count();
     let mut app = App::offline();
     assert_eq!(said(&drawn_texts(&mut app), "not connected"), 0, "before");
-    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
-    app.model.apply(Event::Opened);
-    app.spp_switch.set(true, false);
+    app.entry_mut()
+        .model
+        .begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.entry_mut().model.apply(Event::Opened);
+    app.entry_mut().spp_switch.set(true, false);
     let open = drawn_texts(&mut app);
     assert_eq!(said(&open, "not connected"), 0, "open: {open:?}");
-    app.model.connected = false;
-    app.model.mark_ended(Instant::now());
+    app.entry_mut().model.connected = false;
+    app.entry_mut().model.mark_ended(Instant::now());
     let ended = drawn_texts(&mut app);
     // The head over the rows and Raw: Processed waits for the next Connect.
     assert_eq!(said(&ended, "not connected"), 2, "{ended:?}");
