@@ -470,11 +470,15 @@ impl Receivers {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
+    use std::time::Duration;
 
     use rtklib2_formats::ubx::Frame;
     use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
     use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
+    use rtklib2_stream::Error;
 
     use super::*;
     use crate::live_spp::tests::{ecef, pvt, solved, update};
@@ -483,7 +487,7 @@ mod tests {
     use crate::model::tests::{hp, track_lengths, ver_decoded};
     use crate::satellites::tests::{at_clock, day_records};
     use crate::satellites::{Entry, SatelliteKey};
-    use crate::session::{RequestOutcome, RequestReport, TagIssuer};
+    use crate::session::{ByteLink, RequestOutcome, RequestReport, TagIssuer};
     use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
     /// A list with the two entries A and B, and their ids; B is selected.
@@ -811,5 +815,172 @@ mod tests {
         assert!(!one.has_session() && !one.model.config.busy(), "r7");
         assert_eq!(one.model.status, status, "r7");
         assert_eq!(one.model.issue_tag(), Tag::test(0), "r7 no tag was used");
+    }
+
+    /// The stored public log of a receiver.
+    const LOG: &[u8] = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
+
+    /// Pieces of the log that the test lets a link give between two polls, so that the
+    /// channel of the events never fills.
+    const GRANT: usize = 8;
+
+    /// The longest time that a test waits for a link.
+    const WAIT: Duration = Duration::from_secs(120);
+
+    /// What a test and its link share.
+    #[derive(Default)]
+    struct Shared {
+        /// Pieces that the link may still give.
+        allowed: AtomicUsize,
+        /// The link was asked for bytes after the last one.
+        done: AtomicBool,
+        /// The bytes that the program wrote.
+        written: AtomicUsize,
+    }
+
+    /// A port that gives the log in pieces of 1 to 512 bytes.
+    struct MadeUp {
+        shared: Arc<Shared>,
+        /// The bytes that are given.
+        place: usize,
+        piece: usize,
+        /// The read after this many bytes fails.
+        fails_after: usize,
+        /// Each read takes this long.
+        slow: Duration,
+    }
+
+    impl ByteLink for MadeUp {
+        fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+            std::thread::sleep(self.slow);
+            if self.place >= self.fails_after {
+                return Err(Error::Io(std::io::Error::other("made-up failure")));
+            }
+            if self.place == LOG.len() {
+                self.shared.done.store(true, Ordering::SeqCst);
+            }
+            let allowed = self.shared.allowed.load(Ordering::SeqCst);
+            if self.place == LOG.len() || allowed == 0 {
+                std::thread::sleep(IDLE);
+                return Ok(0);
+            }
+            self.shared.allowed.fetch_sub(1, Ordering::SeqCst);
+            self.piece += 1;
+            let size = 1 + self.piece * 197 % 512;
+            let count = size.min(buffer.len()).min(LOG.len() - self.place);
+            buffer[..count].copy_from_slice(&LOG[self.place..self.place + count]);
+            self.place += count;
+            Ok(count)
+        }
+
+        fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+            self.shared.written.fetch_add(bytes.len(), Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// The wait of a link that has nothing to give, and its read timeout: longer than
+    /// the timeout, so that the reads do not count as fast empty ones.
+    const IDLE: Duration = Duration::from_millis(5);
+    const TIMEOUT: Duration = Duration::from_millis(2);
+
+    /// Gives the entry `id` a thread over a made-up port.
+    fn link(
+        receivers: &mut Receivers,
+        id: ReceiverId,
+        path: &str,
+        fails_after: usize,
+        slow: Duration,
+    ) -> Arc<Shared> {
+        let shared = Arc::new(Shared::default());
+        let made = MadeUp {
+            shared: Arc::clone(&shared),
+            place: 0,
+            piece: 0,
+            fails_after,
+            slow,
+        };
+        let receiver = entry(receivers, id);
+        receiver.attach(SessionHandle::over_link(made, TIMEOUT), path);
+        receiver
+            .model
+            .begin_connect(path, TagIssuer::default(), &[]);
+        shared
+    }
+
+    /// Polls, and lets each link go on, until `ready` says so.
+    fn run_until(
+        receivers: &mut Receivers,
+        links: &[&Arc<Shared>],
+        ready: impl Fn(&Receivers) -> bool,
+    ) {
+        let started = Instant::now();
+        while !ready(receivers) {
+            assert!(started.elapsed() < WAIT, "the links do not end");
+            for shared in links {
+                if shared.allowed.load(Ordering::SeqCst) == 0 {
+                    shared.allowed.store(GRANT, Ordering::SeqCst);
+                }
+            }
+            receivers.poll(DeviceOptions::default(), Instant::now());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        receivers.poll(DeviceOptions::default(), Instant::now());
+    }
+
+    fn done(shared: &Shared) -> bool {
+        shared.done.load(Ordering::SeqCst)
+    }
+
+    fn messages(receivers: &Receivers, id: ReceiverId) -> u64 {
+        receivers.get(id).expect("an entry").model.counts.total()
+    }
+
+    /// The messages that one connection alone counts in the whole log.
+    fn messages_alone() -> u64 {
+        let mut receivers = Receivers::new();
+        let id = receivers.selected().id;
+        let shared = link(&mut receivers, id, "/dev/a", usize::MAX, Duration::ZERO);
+        run_until(&mut receivers, &[&shared], |_| done(&shared));
+        messages(&receivers, id)
+    }
+
+    #[test]
+    fn n6_the_failure_of_one_connection_leaves_the_other() {
+        let alone = messages_alone();
+        assert!(alone > 0);
+        let (mut receivers, a, b) = two();
+        let first = link(&mut receivers, a, "/dev/a", usize::MAX, Duration::ZERO);
+        let second = link(&mut receivers, b, "/dev/b", LOG.len() / 2, Duration::ZERO);
+        let links = [&first, &second];
+        run_until(&mut receivers, &links, |receivers| {
+            done(&first) && !receivers.get(b).expect("B").has_session()
+        });
+        assert_eq!(messages(&receivers, a), alone);
+        let other = receivers.get(b).expect("B");
+        assert!(messages(&receivers, b) < alone);
+        assert_eq!(
+            other.error(),
+            Some("Disconnected: input or output error: made-up failure")
+        );
+        assert_eq!(receivers.get(a).expect("A").error(), None);
+        let before = first.written.load(Ordering::SeqCst);
+        let kept = entry(&mut receivers, a);
+        assert!(kept.has_session());
+        kept.queue_automatic(spp_outputs_request());
+        run_until(&mut receivers, &[&first], |_| {
+            first.written.load(Ordering::SeqCst) > before
+        });
+    }
+
+    #[test]
+    fn n7_a_slow_connection_holds_no_other_back() {
+        let alone = messages_alone();
+        let (mut receivers, a, b) = two();
+        let first = link(&mut receivers, a, "/dev/a", usize::MAX, Duration::ZERO);
+        let slow = Duration::from_millis(200);
+        let second = link(&mut receivers, b, "/dev/b", usize::MAX, slow);
+        run_until(&mut receivers, &[&first, &second], |_| done(&first));
+        assert_eq!(messages(&receivers, a), alone);
     }
 }
