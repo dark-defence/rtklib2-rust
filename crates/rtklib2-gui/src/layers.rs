@@ -1,7 +1,7 @@
 //! The rows of the left panel: the two positions of each receiver, each with its mark,
-//! its name and how much its points spread, and under "Layers" the open files: a solution
-//! file with its name, its mark and the shares of its solution types, a KML file with a
-//! row for each of its boxes.
+//! its name and how much its points spread, and under "Layers" the open files: a
+//! solution file with its name, its mark and the shares of its solution types, a KML
+//! file with a row for each of its boxes.
 
 mod kml_rows;
 
