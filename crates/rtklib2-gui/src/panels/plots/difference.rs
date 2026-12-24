@@ -13,6 +13,7 @@ use super::{
     AXES, Axis, MARK_RADIUS, Part, PlotFile, PlotsView, SCATTER_SIDE, Tab, column_count, layout,
     marks, table, tabs, y_range,
 };
+use crate::compare;
 use crate::cursor;
 use crate::job::{Job, Polled};
 use crate::series::columns;
@@ -268,11 +269,14 @@ impl PlotsView {
             .collect();
         let shift = result.midnight - axis.origin;
         let pointed = self.pointed(files);
-        // The pair at the moment of the cursor.
+        // The pair of the epoch that the first file has at the moment of the cursor.
         let pair = pointed.as_ref().and_then(|pointed| {
-            let at = pointed.time - result.midnight;
+            let place = files.iter().position(|f| f.file.number() == of[0])?;
+            let series = files[place].file.series();
+            let at = series.midnight - result.midnight + series.times[pointed.epochs[place]?];
             let i = cursor::nearest(&result.times, at)?;
-            ((result.times[i] - at).abs() <= 0.5).then_some(i)
+            let same = compare::longest_apart(None, None, 0.0);
+            ((result.times[i] - at).abs() <= same).then_some(i)
         });
         layout(ui, (true, true, strips.len()), &mut |ui, part| match part {
             Part::Plots(height) => {
