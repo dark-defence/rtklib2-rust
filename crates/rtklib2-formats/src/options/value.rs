@@ -10,7 +10,7 @@ use rtklib2_core::sat::Satellite;
 use std::collections::BTreeMap;
 
 /// Levels of a signal strength mask: one for each 10 degrees of elevation.
-const MASK_LEVELS: usize = 9;
+pub(super) const MASK_LEVELS: usize = 9;
 
 /// Separator of the fields of a mask.
 const MASK_SEPARATOR: u8 = b',';

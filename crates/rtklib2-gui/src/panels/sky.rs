@@ -10,8 +10,10 @@ use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav_sat::{NavSat, SatInfo};
 
+use super::satellites::{Choice, chosen_colour};
 use super::{STALE_COLOR, quality_text, satellite_label, system_color, system_name, system_of};
 use crate::message::Latest;
+use crate::satellites::SatelliteKey;
 
 /// Elevation of the zenith in degrees.
 const ZENITH_DEG: f32 = 90.0;
@@ -27,6 +29,9 @@ const MARGIN: f32 = 22.0;
 const GRID_LINE_WIDTH: f32 = 1.0;
 /// The width of the ring of a satellite that is not used, in points.
 const UNUSED_RING_WIDTH: f32 = 1.5;
+/// The radius and the width of the ring around the chosen satellite, in points.
+const CHOSEN_RADIUS: f32 = 10.0;
+const CHOSEN_WIDTH: f32 = 2.0;
 /// The size of the font of the letters and labels, in points.
 const FONT_SIZE: f32 = 13.0;
 /// The space between a mark and its label, in points.
@@ -56,6 +61,8 @@ pub(crate) fn sky_point(azimuth_deg: f32, elevation_deg: f32, radius: f32) -> Op
 /// One satellite on the disc.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Mark {
+    /// The ids of the satellite in the message.
+    pub(crate) key: SatelliteKey,
     /// The satellite id, for example `G05`.
     pub(crate) label: String,
     /// East of the centre, in points.
@@ -98,6 +105,10 @@ pub(crate) fn marks(satellites: &[SatInfo], radius: f32) -> (Vec<Mark>, usize) {
         };
         let label = satellite_label(sat.satellite, sat.gnss_id, sat.sv_id);
         marks.push(Mark {
+            key: SatelliteKey {
+                gnss_id: sat.gnss_id,
+                sv_id: sat.sv_id,
+            },
             hover: hover_text(&label, sat, elevation, azimuth),
             label,
             x,
@@ -120,8 +131,13 @@ fn systems_of(marks: &[Mark]) -> Vec<Option<System>> {
     systems
 }
 
-/// Draws the sky view.
-pub(crate) fn show(ui: &mut egui::Ui, sat: Option<&Latest<NavSat>>, now: Instant) {
+/// Draws the sky view. A click on a mark chooses its satellite, or ends that.
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    sat: Option<&Latest<NavSat>>,
+    now: Instant,
+    choice: &mut Choice,
+) {
     ui.heading("Sky view");
     let Some(sat) = sat else {
         ui.label(format!("No {} yet", NavSat::NAME));
@@ -132,7 +148,7 @@ pub(crate) fn show(ui: &mut egui::Ui, sat: Option<&Latest<NavSat>>, now: Instant
         .available_width()
         .min(ui.available_height() - ui.spacing().interact_size.y * ROWS_BELOW)
         .max(MIN_SIDE);
-    let (response, painter) = ui.allocate_painter(egui::vec2(side, side), egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(egui::vec2(side, side), egui::Sense::click());
     let centre = response.rect.center();
     let radius = side / 2.0 - MARGIN;
     let line = egui::Stroke::new(GRID_LINE_WIDTH, ui.visuals().weak_text_color());
@@ -170,7 +186,8 @@ pub(crate) fn show(ui: &mut egui::Ui, sat: Option<&Latest<NavSat>>, now: Instant
         }
     }
     let (marks, hidden) = marks(&sat.value.satellites, radius);
-    let mut hovered: Option<&Mark> = None;
+    // The mark that is nearest to the pointer, with its distance.
+    let mut hovered: Option<(&Mark, f32)> = None;
     let pointer = response.hover_pos();
     for mark in &marks {
         let place = centre + egui::vec2(mark.x, mark.y);
@@ -188,6 +205,11 @@ pub(crate) fn show(ui: &mut egui::Ui, sat: Option<&Latest<NavSat>>, now: Instant
                 egui::Stroke::new(UNUSED_RING_WIDTH, color),
             );
         }
+        if choice.holds(mark.key) {
+            let colour = chosen_colour(ui.visuals().dark_mode);
+            let stroke = egui::Stroke::new(CHOSEN_WIDTH, colour);
+            painter.circle_stroke(place, CHOSEN_RADIUS, stroke);
+        }
         painter.text(
             place + egui::vec2(MARK_RADIUS + LABEL_GAP, -MARK_RADIUS),
             egui::Align2::LEFT_BOTTOM,
@@ -195,11 +217,19 @@ pub(crate) fn show(ui: &mut egui::Ui, sat: Option<&Latest<NavSat>>, now: Instant
             font.clone(),
             if stale { STALE_COLOR } else { text_color },
         );
-        if pointer.is_some_and(|p| p.distance(place) <= HOVER_DISTANCE) {
-            hovered = Some(mark);
+        let apart = pointer.map(|p| p.distance(place));
+        if let Some(apart) = apart.filter(|&apart| apart <= HOVER_DISTANCE)
+            && hovered.is_none_or(|(_, best)| apart <= best)
+        {
+            hovered = Some((mark, apart));
         }
     }
-    if let Some(mark) = hovered {
+    if let Some((mark, _)) = hovered {
+        if response.clicked() {
+            choice.toggle(mark.key);
+            // The ring is drawn already.
+            ui.ctx().request_repaint();
+        }
         response.on_hover_ui_at_pointer(|ui| {
             ui.label(&mark.hover);
         });

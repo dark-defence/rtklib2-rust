@@ -1965,9 +1965,15 @@ fn the_spp_feed_takes_the_options_of_the_run() {
     for weighted in [false, true] {
         let mut core = SessionCore::new();
         core.start_spp(SppRun::test_with(1, weighted));
-        assert_eq!(debug(core.spp.as_ref().unwrap().session()), new(weighted));
+        assert_eq!(
+            debug(core.intake.spp.as_ref().unwrap().session()),
+            new(weighted)
+        );
         core.change_spp(SppRun::test_with(2, !weighted));
-        assert_eq!(debug(core.spp.as_ref().unwrap().session()), new(!weighted));
+        assert_eq!(
+            debug(core.intake.spp.as_ref().unwrap().session()),
+            new(!weighted)
+        );
     }
 }
 
@@ -2004,7 +2010,7 @@ fn a_change_keeps_the_store_and_starts_a_run() {
     // The frame goes to the feed itself: the log ends inside a frame, so the reader
     // would wait for its rest. The week is after the week of the log.
     let epoch = rawx_frame(2 * SPP_TEST_WEEK, SPP_TEST_TOW);
-    core.spp.as_mut().unwrap().push_frame(&epoch);
+    core.intake.spp.as_mut().unwrap().push_frame(&epoch);
     let after = core.take_spp_update(arrived).expect("an update");
     assert_eq!(after.run, run);
     assert_eq!(after.store, before.store);
@@ -2021,9 +2027,12 @@ fn a_change_starts_a_session_when_none_runs() {
     core.push_bytes(&epoch, Duration::ZERO);
     let update = core.take_spp_update(arrived).expect("an update");
     assert_eq!(update.run, SppRun::test(1));
-    core.spp.as_mut().unwrap().stop_for_test();
+    core.intake.spp.as_mut().unwrap().stop_for_test();
     core.change_spp(SppRun::test(2));
-    assert!(!core.spp.as_ref().unwrap().is_stopped(), "a new session");
+    assert!(
+        !core.intake.spp.as_ref().unwrap().is_stopped(),
+        "a new session"
+    );
     core.push_bytes(&epoch, Duration::ZERO);
     let update = core.take_spp_update(arrived).expect("an update");
     assert_eq!(update.run, SppRun::test(2));

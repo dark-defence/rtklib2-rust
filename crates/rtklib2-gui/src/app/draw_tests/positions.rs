@@ -20,7 +20,7 @@ fn push_processed(app: &mut App, lon: f64) {
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::PROCESSED, point, Instant::now());
+        .push(TrackOrigin::PROCESSED, point, test_now());
 }
 
 /// Clicks the widget that a screen reader calls `label` and draws one more frame.
@@ -164,9 +164,10 @@ fn go_to_and_copy_of_a_row_are_off_without_a_point_and_without_a_calculation() {
     assert_eq!(menu_items_off(&mut app, "Processed"), [true; 2], "off");
 }
 
-// The types of the list that can be printed, and the status, hold no place. The types of
-// the map and of the list that are not named here have no `Debug`; `Camera` and the types
-// of the tracks have one, and they hold places as numbers.
+// The types of the list that can be printed, the status and the notice of the program
+// hold no place. The types of the map and of the list that are not named here have no
+// `Debug`; `Camera` and the types of the tracks have one, and they hold places as
+// numbers.
 #[test]
 fn the_texts_of_a_row_and_the_status_hold_no_place() {
     let mut app = App::offline();
@@ -179,35 +180,24 @@ fn the_texts_of_a_row_and_the_status_hold_no_place() {
     press(&mut app, "Copy latitude, longitude");
     let texts = row_texts(&app.entry().model.tracks.tracks()[0], Some(1.0));
     let action = LayerAction::Copy(TrackOrigin::RAW);
-    let printed = format!("{texts:?} {action:?} {:?}", app.entry().model.status);
+    let status = &app.entry().model.status;
+    let printed = format!("{texts:?} {action:?} {status:?} {:?}", app.notice);
     assert!(printed.contains("copied"), "{printed}");
     for place in ["10.0000", "20.0000"] {
         assert!(!printed.contains(place), "{printed}");
     }
 }
 
-// The block Ground map covers the row Processed in a low window: the list scrolls to it.
+// The rows stand at the top of the left panel: a low window shows the row Processed
+// without a scroll.
 #[test]
-fn a_low_window_scrolls_to_the_texts_of_a_waiting_row() {
+fn a_low_window_shows_the_texts_of_a_waiting_row() {
     let size = egui::vec2(800.0, 500.0);
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let mut app = base_window();
         app.ctx.set_theme(theme);
         clipped_of(&mut app, size, Vec::new());
-        let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
-        let wheel = egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -2000.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-            modifiers: egui::Modifiers::NONE,
-        };
-        clipped_of(&mut app, size, vec![pointer, wheel]);
-        // The scroll is smoothed over several frames.
-        for _ in 0..60 {
-            clipped_of(&mut app, size, Vec::new());
-        }
-        let shapes = clipped_of(&mut app, size, vec![egui::Event::PointerGone]);
+        let shapes = clipped_of(&mut app, size, Vec::new());
         let texts = placed_texts(&shapes);
         for row in [
             "Processed",
@@ -233,7 +223,8 @@ fn drawn_texts(app: &mut App) -> Vec<String> {
 fn a_row_without_a_point_says_not_connected_after_the_connection_ended() {
     let said = |texts: &[String], wanted: &str| texts.iter().filter(|t| *t == wanted).count();
     let mut app = App::offline();
-    assert_eq!(said(&drawn_texts(&mut app), "not connected"), 0, "before");
+    // The head of the receiver alone: it has no rows yet.
+    assert_eq!(said(&drawn_texts(&mut app), "not connected"), 1, "before");
     app.entry_mut()
         .model
         .begin_connect("/dev/x", TagIssuer::default(), &[]);
@@ -242,7 +233,7 @@ fn a_row_without_a_point_says_not_connected_after_the_connection_ended() {
     let open = drawn_texts(&mut app);
     assert_eq!(said(&open, "not connected"), 0, "open: {open:?}");
     app.entry_mut().model.connected = false;
-    app.entry_mut().model.mark_ended(Instant::now());
+    app.entry_mut().model.mark_ended(test_now());
     let ended = drawn_texts(&mut app);
     // The head over the rows and Raw: Processed waits for the next Connect.
     assert_eq!(said(&ended, "not connected"), 2, "{ended:?}");

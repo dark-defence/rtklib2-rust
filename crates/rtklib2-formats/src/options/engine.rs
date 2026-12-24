@@ -3,6 +3,7 @@
 //! The values of an option set as options of the positioning engines, and the values
 //! that this library cannot do.
 
+use super::value::MASK_LEVELS;
 use super::{OptionSet, OptionValue};
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use rtklib2_core::post::{Direction, PostOptions};
@@ -263,8 +264,8 @@ const STATES: [(&str, State); 128] = [
     ("out-height", Output(|s| s.word("out-height") == "geodetic")),
     ("out-geoid", NoEffect(BEHIND)),
     ("out-solstatic", Judged(single_static)),
-    ("out-nmeaintv1", NoEffect(REAL_TIME)),
-    ("out-nmeaintv2", NoEffect(REAL_TIME)),
+    ("out-nmeaintv1", NoEffect(BEHIND)),
+    ("out-nmeaintv2", NoEffect(BEHIND)),
     ("out-outstat", NoEffect(NO_SOLUTION)),
     ("stats-eratio1", Field),
     ("stats-eratio2", Field),
@@ -310,7 +311,7 @@ const STATES: [(&str, State); 128] = [
     ("misc-rnxopt1", NoField(|s, _| !s.text("misc-rnxopt1").is_empty())),
     ("misc-rnxopt2", NoField(|s, _| !s.text("misc-rnxopt2").is_empty())),
     ("misc-pppopt", NoEffect(PPP)),
-    ("file-satantfile", NoEffect(PPP)),
+    ("file-satantfile", NoEffect(BEHIND)),
     ("file-rcvantfile", NoEffect(ANTENNA)),
     ("file-staposfile", NoEffect(BEHIND)),
     ("file-geoidfile", NoEffect(BEHIND)),
@@ -347,9 +348,6 @@ impl OptionSet {
             .collect()
     }
 }
-
-/// Levels of a signal strength mask: one for each 10 degrees of elevation.
-const MASK_LEVELS: usize = 9;
 
 /// The keys of the mask levels, by frequency index.
 const MASK_KEYS: [&str; 4] = [
@@ -388,7 +386,8 @@ impl OptionSet {
     ///
     /// The values are read as if `pos1-posmode` were `single`; that key is not looked
     /// at. An angle of the file is in degrees, the options hold radians. A key in the
-    /// list leaves its field, if it has one, at the default of the engine.
+    /// list leaves its field, if it has one, at the default of the engine. `pos1-navsys`
+    /// 0 gives an empty list of systems, and a run then has no solution.
     pub fn spp_options(&self) -> (SppOptions, Vec<UnsupportedOption>) {
         let mut options = SppOptions::default();
         options.elevation_mask = self.real("pos1-elmask").to_radians();
@@ -424,6 +423,7 @@ impl OptionSet {
     /// forward, so each other `pos1-soltype` is in the list; see
     /// [`OptionSet::post_options`] for a run over whole files. A value that the engine
     /// refuses, as `pos2-niter` 0, is passed on: [`Rtk::new`] gives the error.
+    /// `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution.
     ///
     /// [`Rtk::new`]: rtklib2_core::rtk::Rtk::new
     pub fn rtk_options(&self) -> (RtkOptions, Vec<UnsupportedOption>) {
@@ -605,6 +605,11 @@ impl OptionSet {
     /// All values that a run in the mode of the set cannot do: the lists of
     /// [`OptionSet::post_options`] and [`OptionSet::pos_options`], in the order of an
     /// option file.
+    ///
+    /// The list does not name `out-outstat`: no method takes it into options. A program
+    /// that wants the status file of an RTK run reads the key with [`OptionSet::get`] and
+    /// writes the file with [`StatusWriter`](crate::status::StatusWriter). A single point
+    /// run has no status file here, RTKLIB-EX writes one.
     pub fn unsupported(&self) -> Vec<UnsupportedOption> {
         let run = match self.word("pos1-posmode") {
             "single" => Run::Single,

@@ -38,27 +38,29 @@ The program can change the message outputs of the receiver without a further que
 Read this section before you choose **Connect**.
 
 - The box **Turn on the GUI messages in RAM** in the left panel starts checked. When the
-  connection opens, the program requests six message outputs on USB, in the receiver
-  RAM: NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG and MON-RF. Clear this box
-  before you choose **Connect** if you do not want this change. The box cannot be
-  changed while the program is connected.
+  connection opens, the program requests six message outputs on USB, in the receiver RAM:
+  NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG and MON-RF. Clear this box before you
+  choose **Connect** if you do not want this change. The box cannot be changed while the
+  selected receiver is connected. The two boxes hold for all receivers: a change counts
+  from the next **Connect** or **Record**.
 - The box **Turn on raw measurements in RAM** in the left panel starts checked. When a
   recording starts successfully, the program requests two message outputs on USB, in
   RAM: RXM-RAWX and RXM-SFRBX. Clear this box before you choose **Record** if you do not
   want this change.
 - The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, also
-  with the box **Processed** under **Layers**, the program requests the same two raw
-  outputs in RAM, independently of the two boxes above. If you leave it on, the next
+  with the box **Processed** in the block **Receivers**, the program requests the same two
+  raw outputs in RAM, independently of the two boxes above. If you leave it on, the next
   connection requests them again. Keep it off if you do not want this change, also when
   both boxes in the left panel are clear. The box **Weight by signal strength** of that
   view sends nothing to the receiver.
 
-These requests can fail. The status bar shows the outcome of the latest request:
-acknowledged by the receiver, rejected by the receiver, no answer within the time limit,
-or not sent with a reason. A newer status text replaces it. The poll for MON-VER has no
-status text of its own. The program does not undo message settings by itself. The
-receiver keeps them until it restarts or loses power. These automatic message requests
-write only to the RAM layer. They do not write to the BBR layer or to Flash.
+These requests can fail. The status bar shows the outcome of the latest request to the
+selected receiver: acknowledged by the receiver, rejected by the receiver, no answer
+within the time limit, or not sent with a reason. A newer status text replaces it. The
+poll for MON-VER has no status text of its own. The program does not undo message settings
+by itself. The receiver keeps them until it restarts or loses power. These automatic
+message requests write only to the RAM layer. They do not write to the BBR layer or to
+Flash.
 
 Even when both boxes are clear and the switch is off, a connection sends a poll for the
 version message MON-VER to the receiver. The program does not promise a passive
@@ -78,13 +80,51 @@ the right headers.
 
 ## Connect and record
 
-1. Under **Connection**, choose the receiver port and the baud rate (the baud rate
-   matters for UART adapters only), then choose **Connect**.
+1. Under **Connection of** and the name of the receiver (at the start **Connection of
+   Receiver 1**), choose its port and the baud rate (the baud rate matters for UART
+   adapters only), then choose **Connect**.
 2. After the connection is open, the field **File** and the button **Record** under
    **Recording** can be used. Choose a new file name. The program refuses an existing
    file and leaves it unchanged.
 3. Choose **Record** to save the bytes that the program receives. Choose **Stop
    recording** to close the file.
+
+## Several receivers
+
+The block **Receivers** at the top of the left panel lists the receivers. The program
+starts with one, **Receiver 1**, and at least one stays. **Add** makes the next one, up to
+eight. It is selected, not connected, and takes the boxes **rtklib2 SPP** and **Weight by
+signal strength** of the one that was selected before. Click a receiver to select it;
+double-click it to see its track on the map. With two receivers or more, the selected one
+has a filled background.
+
+The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
+longitude of its newest position, moves it up or down, and removes it. **Go to** and the
+double click take **Raw** when its box is on, else **Processed**; with both boxes off they
+do nothing. **Rename** turns the name into a field: Enter or a click elsewhere takes the
+new name, Escape keeps the old one. A name has at most 24 characters. A name that another
+receiver has gets a number, such as **Rover (2)**. A connected receiver cannot be removed:
+disconnect it first. The last one stays. Removing a receiver drops its tracks and its
+data; its recorded files stay.
+
+Each receiver keeps its own port, baud rate, record file and data. **Connect** and
+**Record** work on the selected one. One port serves one receiver: the program refuses a
+port that another receiver uses, and the list of ports shows who has it. A receiver that
+lost its connection says why under its name until its next **Connect**.
+
+With two receivers or more, the views **Fix and sky**, **Signals**, **Dashboard**,
+**Device**, **Configuration**, **Messages** and **rtklib2** start with the line
+**Receiver** that names the one shown and lets you choose another. The status bar and the
+dialogs of **Configuration** name the receiver too. The view **Map** shows all receivers,
+the view **Plots** shows files only. The map shows each receiver with its own name and at
+most two tracks: **Raw**, the position that the receiver reports, and **Processed**, the
+position that rtklib2 computes from its measurements. **Go to receiver** and **Follow**
+take the selected receiver. The order of the list is the order on the map: the first lies
+on top.
+
+The names live until the program ends.
+
+Several receivers at the same time were tested with made-up connections only.
 
 ## Open solution files
 
@@ -167,14 +207,60 @@ The table counts each whole file, not only the times on screen:
 In a narrow window the ground plot and the table stand below the plots, and the view
 scrolls. The wheel over a plot zooms time, so scroll with the bar at the right.
 
+### Difference
+
+The tab **Difference** shows the first file minus the second one. Pick the two files in
+the lists **First** and **Second**; **Swap** changes their order. Three plots show east,
+north and up, the ground plot and a table stand beside them. The table counts the pairs of
+epochs; its other rows, from **Mean E** on, are those of the tab **Position**, for the
+difference.
+
+The files are compared at the same moment only: two epochs belong together when they are
+at most 0.5 s apart, and at most half of the usual time step of either file. No value is
+made between two epochs. A line below the plots says how many moments both files have and
+the largest time distance among them.
+
+East, north and up are taken at the place of the second file. Two files of positions from a
+base station are subtracted as they stand: both must then have the same base station, and
+the files do not name it. One file of each kind has no common place.
+
+The list **Relative to** says what is subtracted:
+
+- **none**, the choice at the start: first minus second, as above.
+- **mean of each file**: the first file about the mean of all its points, minus the second
+  one about its own mean. This is the difference of the two lines of the tab **Position**
+  with the same choice. A constant offset between the files does not show. It needs no
+  common place, so every form of file works, with Up.
+
+The choice is one of this tab only; the tab **Position** has its own list.
+
+### Satellites and ratio
+
+The tab **Satellites, ratio** shows the number of satellites, the age of the differential
+data and the ratio of the fix of each shown file. A value that a file does not have gives
+no line.
+
+### Cursor
+
+Point at a time plot to set the cursor. It stands at the epoch that is nearest to the
+pointer, so in a gap of all files it stands at the edge of the gap. All plots of a tab
+show the line. A file that has an epoch of that moment, by the rule of **Difference**, has
+its value at the top right of each plot and a mark on its line and in the ground plot,
+where the tab has one. A file without such an epoch has neither: beside a file of 10
+epochs a second, a file of one epoch a second has a value at one of ten places. In the tab
+**Difference** the value is the difference, at the moments that both files have, and the
+pointer goes to the epochs of its two files only. The time, and the type of solution of
+each shown file that has an epoch of that moment, stand below the plots. The cursor stays
+when the pointer leaves, also when you change the tab.
+
 ## Layers
 
-The left panel lists the open files and the two positions of the receiver under
-**Layers**. A file row has a box that shows or hides the file on the map and in the view
-**Plots**, its mark and colour, the kinds of its solutions and a menu to change its look,
-to move it, to go to its track or to remove it. A double click on the row goes to its
-track. A file is added with the first mark and colour that no other row has, and after six
-rows grey.
+The left panel lists the two positions of each receiver under it, in the block
+**Receivers**, and the open files under **Layers**. A file row has a box that shows or
+hides the file on the map and in the view **Plots**, its mark and colour, the kinds of its
+solutions and a menu to change its look, to move it, to go to its track or to remove it. A
+double click on the row goes to its track. A file is added with the first mark and colour
+that no other row has, and after six rows grey.
 
 - **Raw** is the position that the receiver reports (it needs both NAV-PVT and
   NAV-HPPOSLLH). These are not the raw measurements.
@@ -198,11 +284,13 @@ next connection.
 The rows are there from **Connect**, before the first position. A double click on a row
 goes to its track. The menu of such a row goes to the track while it is shown, copies the
 latitude and longitude of its newest point to the clipboard, changes its colour and mark,
-and moves it up or down. The first track lies on top.
+and moves it up or down within its receiver. The first track lies on top. After a copy the
+status bar says for 5 seconds whose position was copied, then the status of the selected
+receiver again.
 
-The line over the two rows says **Receiver** and, at the right, where the position that the
-receiver reports stands. A position is in one of these states; when several fit, the first
-one counts:
+The line over the two rows has the name of the receiver and, at the right, where the
+position that the receiver reports stands. A position is in one of these states; when
+several fit, the first one counts:
 
 | State | Means |
 | --- | --- |
@@ -210,11 +298,14 @@ one counts:
 | **stopped** | the calculation has stopped; the view **rtklib2** says why |
 | **not connected** | no port is open |
 | **no fix** | the receiver says that it has no fix |
-| **no solution** | rtklib2 had a solution before, but its newest epoch has none |
 | **waiting** | no position since **Connect**, or since the calculation started again |
+| **no solution** | rtklib2 had a solution before, but its newest epoch, not older than 3 seconds, has none |
 | **no data for 12 s** | the newest position is older than 3 seconds; from two minutes on in whole minutes |
 | **base point** | the receiver is in base mode, see below |
 | **live** | new positions come |
+
+For a base point the line over the rows says **live**: the row **Raw** and the name on the
+map say **base point**.
 
 The row **Processed** says its own state in place of its distance when it is not **live**
 and differs from the line over the rows.
@@ -254,9 +345,10 @@ the whole Earth to a width of half a metre.
 
 | Button | Key | Does |
 | --- | --- | --- |
-| **Go to receiver** | F | shows the newest position of the receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
+| **Go to receiver** | F | shows the newest position of the selected receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
 | **Show all** | A | shows all tracks, also those of files |
+| **Satellites** | | shows the Earth and all satellites of the receiver |
 | **Whole Earth** | | zooms out until the whole globe is visible |
 | **Back** | Backspace | returns to the view before a jump, up to 10 jumps back |
 | **+**, **-** | + (or =), - | zooms in or out by 2 |
@@ -301,16 +393,17 @@ Close to the ground there may be no closer picture. A grid in metres then takes 
 place, as it does for the built-in map below a width of about 100 km. The scale bar is
 true in the middle of the view.
 
-The receiver and each file is a thing on the map with a name: **Receiver**, or the name of
-the file. The newest position of the receiver carries the name, and its state in words when
-it is not **live**: **Receiver, no fix**. When the newest points of **Raw** and
-**Processed** are far apart on the screen, each has its own name, **Receiver, raw** and
-**Receiver, processed**. From far, where the tracks of a thing are too small to see, a ring
-with the name stands at its place. Things that are near each other share one ring, which
-lists up to four names, or three and **+ n more** for the rest. Names do not cover each
-other, the scale bar or the line of the sources. A name that has no room beside its point
-moves up or down, with a thin line to the point. When there is no room at all, the name is
-left out; the left panel still lists it.
+Each receiver and each file is a thing on the map with a name: the name of the receiver,
+or of the file. The newest position of a receiver carries the name, and its state in words
+when it is not **live**: **Receiver 1, no fix**. When the newest points of **Raw** and
+**Processed** are far apart on the screen, each has its own name, **Receiver 1, raw** and
+**Receiver 1, processed**. From far, where the tracks of a thing are too small to see, a
+ring with the name stands at its place. Things that are near each other share one ring,
+which lists up to four names, or three and **+ n more** for the rest. The selected
+receiver comes first. Names do not cover each other, the scale bar or the line of the
+sources. A name that has no room beside its point moves up or down, with a thin line to
+the point. When there is no room at all, the name is left out; the left panel still lists
+it.
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track, it goes there. **Show all** goes there again. Points that fall together on the
@@ -321,6 +414,36 @@ larger. It keeps its colour while the position is **live** or a **base point**, 
 grey in every other state. All points are drawn on the ellipsoid, without their height.
 Distances in the left panel use the full position. Move the pointer over the globe to read
 its latitude and longitude.
+
+## Satellites
+
+**Satellites** above the map shows the Earth from far away, with every satellite from
+which the selected receiver has a signal. With orbit data the satellites stand at their
+real distance; the scale is the same for the Earth and for them. They move with the time
+of the receiver, some kilometres in each second, so on the map the motion is slow.
+
+The line from the receiver to a satellite is its signal. It is thin for a weak signal and
+thick for a strong one, and dashed when the receiver does not use the satellite. A satellite
+behind the Earth is not drawn; the status bar counts it.
+
+When **rtklib2** calculates, the program takes the place of a satellite from the orbit
+data in its signal. Without orbit data, and while it waits for them, it uses the direction
+that the receiver reports and a mean distance. The direction is then right to about one
+degree, and the distance can be wrong by some hundred kilometres, for some satellites by
+some thousand.
+
+**paths, 1 hour** shows where each satellite was during the past hour as a line, and where
+it will be during the next hour as dots. A path is there only for the time for which the
+program has valid orbit data, so some are short or missing. While the view is too near to
+the Earth to show satellites, the buttons **signal lines** and **paths, 1 hour** are off.
+
+Point at a satellite to read its signal and direction. Click it for more, and to mark it
+in the views **Fix and sky** and **Signals** too. Click it again, or beside the
+satellites, to end that.
+
+The box **Satellites** in the left panel shows or hides them. The numbers beside it, such
+as **24 of 26**, are the satellites that the receiver uses and all from which it has a
+signal.
 
 ## The live single point solution
 

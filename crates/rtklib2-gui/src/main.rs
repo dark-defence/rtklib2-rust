@@ -5,8 +5,14 @@
 mod app;
 mod compare;
 mod config_model;
+mod cursor;
 mod history;
+mod intake;
 mod job;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a KML file"))]
+mod kml;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a KML file"))]
+mod kmz;
 mod layers;
 mod live_spp;
 mod map;
@@ -18,12 +24,16 @@ mod panels;
 mod position;
 mod receivers;
 mod recorder;
-#[cfg_attr(not(test), expect(dead_code, reason = "no view draws these places"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a recording"))]
+mod recording_clock;
 mod satellites;
 mod series;
 mod session;
 mod solution_file;
+mod time_scale;
 mod track;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view opens a KML file"))]
+mod xml_limits;
 
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";
