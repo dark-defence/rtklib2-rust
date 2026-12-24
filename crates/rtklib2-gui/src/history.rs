@@ -70,8 +70,9 @@ impl<T> Series<T> {
     }
 
     /// Adds a sample that arrived at `at`. For live data first every sample that is
-    /// older than the window at `at` leaves (a sample that is exactly the window old
-    /// stays, as in `is_stale`). Then the oldest ones leave while the series is too long.
+    /// older than the window at `at` leaves (a sample that is exactly the window
+    /// old stays, as in `is_stale`). Then the oldest ones leave while the series is
+    /// too long.
     fn push(&mut self, at: Instant, value: T) {
         self.samples.push_back((at, value));
         let limit = match self.keep {
