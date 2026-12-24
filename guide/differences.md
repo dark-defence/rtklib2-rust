@@ -656,10 +656,12 @@ Each row below is complete on its own, with the C place at the reference commit.
   `crates/rtklib2-core/src/post/combine.rs`).
 - C place: `src/postpos.c`: function `combres`, lines 608, 612 and 633.
 - C does: A combined run writes no line for an epoch whose two solutions have the same
-  status, when a covariance of one of them has no inverse.
-- rtklib2 does: Takes the whole forward solution of that epoch.
-- Effect: The epoch stays in the result. Read from the source; no stored data has such a
-  covariance.
+  status, when a covariance of one of them has no inverse. With dynamics, a solution
+  without a velocity counts as velocity 0 with the velocity covariance of an earlier epoch.
+- rtklib2 does: Takes the whole forward solution of that epoch, also when one of the two
+  solutions has no velocity in a run with dynamics.
+- Effect: The epoch stays in the result. For a missing velocity C can give the mean
+  position instead. Read from the source; no stored data has such an epoch.
 
 ### KD-PP8
 

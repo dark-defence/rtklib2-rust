@@ -47,7 +47,8 @@ pub struct CombineOptions {
 ///   those of the forward solution, but see [`CombineOptions`].
 /// * Same status and a covariance that has no inverse (also a velocity that one side does
 ///   not have, when [`CombineOptions::velocity`] is on): the whole forward solution.
-///   KD-PP3: RTKLIB-EX writes no line for such an epoch.
+///   KD-PP3: RTKLIB-EX writes no line for an epoch with such a covariance. For a missing
+///   velocity it takes velocity 0 with the velocity covariance of an earlier epoch.
 ///
 /// Lists out of time order give wrong pairs, but the function ends and does not panic.
 ///
