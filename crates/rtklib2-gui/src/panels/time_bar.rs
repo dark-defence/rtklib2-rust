@@ -1,6 +1,7 @@
-//! The time bar under the views Map and Plots: the steps, the slider with its strip of
-//! solution types, the button **Live** and the time of the moment. It moves the
-//! [`TimeCursor`] of the program over the times of the layers that the caller gives.
+//! The time bar under the views Map and Plots: Play with its speed, the steps, the slider
+//! with its strip of solution types, the button **Live** and the time of the moment. It
+//! moves the [`TimeCursor`] of the program over the times of the layers that the caller
+//! gives.
 
 use std::time::{Duration, Instant};
 
@@ -34,6 +35,27 @@ const STRIP_REACH: f32 = 3.0;
 /// The widest time of the bar, which holds its width while the time changes.
 const WIDEST_TIME: &str = "0000-00-00 00:00:00.0 GPST";
 const WIDEST_TIME_OF_DAY: &str = "00:00:00.0 GPST";
+
+/// The speeds of Play, as times of the clock, and the one at the start of the program.
+const SPEEDS: [u32; 4] = [1, 10, 60, 600];
+const START_SPEED: u32 = 10;
+
+/// The width of the list of the speeds, in points.
+const SPEED_WIDTH: f32 = 44.0;
+
+/// The words of the button that starts and stops Play; the wider one holds the width.
+const PLAY_TEXT: &str = "Play";
+const PAUSE_TEXT: &str = "Pause";
+
+/// How fast Play runs.
+#[derive(Clone, Copy)]
+struct Speed(u32);
+
+impl Default for Speed {
+    fn default() -> Speed {
+        Speed(START_SPEED)
+    }
+}
 
 /// The longest time for which a strip of a track that grows stays, though the track or
 /// the scale changed. The value is not tested with users.
@@ -113,6 +135,8 @@ pub(crate) struct Bar<'a, 'l> {
     pub(crate) strip: Option<StripSource<'a>>,
     /// A connected receiver has a shown track: the button **Live** is there.
     pub(crate) live: bool,
+    /// The keys of the bar hold, when no widget has the keyboard and no menu is open.
+    pub(crate) keys: bool,
     pub(crate) now: Instant,
 }
 
@@ -120,6 +144,7 @@ pub(crate) struct Bar<'a, 'l> {
 #[derive(Default)]
 pub(crate) struct TimeBar {
     strip: Option<Strip>,
+    speed: Speed,
     /// How often a strip was made.
     #[cfg(test)]
     pub(crate) made: usize,
@@ -129,8 +154,16 @@ pub(crate) struct TimeBar {
 }
 
 impl TimeBar {
-    /// Draws the bar in its own panel at the bottom and moves `cursor`.
+    /// Takes the keys, moves a running Play on, draws the bar in its own panel at the
+    /// bottom and moves `cursor`.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>) {
+        if bar.keys {
+            keys(ui, cursor, bar);
+        }
+        let speed = f64::from(self.speed.0);
+        if let Some(wait) = cursor.advance(bar.layers, &bar.scale, speed, bar.now, bar.live) {
+            ui.ctx().request_repaint_after(wait);
+        }
         egui::Panel::bottom("time_bar")
             .exact_size(BAR_HEIGHT)
             .show(ui, |ui| {
@@ -143,11 +176,13 @@ impl TimeBar {
         let Some(end) = end.max_by(|a, b| (*a - *b).total_cmp(&0.0)) else {
             return;
         };
-        let at = cursor.at();
-        let current = at.unwrap_or(end);
-        let before = cursor::step(bar.layers, current, false);
-        let after = at.and_then(|at| cursor::step(bar.layers, at, true));
-        for (text, to, hover) in [("<", before, "Previous epoch"), (">", after, "Next epoch")] {
+        self.play_button(ui, cursor, bar);
+        self.speed_list(ui);
+        let (before, after) = steps(cursor, bar.layers, end);
+        for (text, to, hover) in [
+            ("<", before, "Previous epoch (,)"),
+            (">", after, "Next epoch (.)"),
+        ] {
             let button = ui.add_enabled(to.is_some(), egui::Button::new(text));
             if button.on_hover_text(hover).clicked()
                 && let Some(to) = to
@@ -188,6 +223,40 @@ impl TimeBar {
             }
             self.slider(ui, cursor, bar, end);
         });
+    }
+
+    fn play_button(&self, ui: &mut egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>) {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let color = ui.visuals().text_color();
+        let text = ui
+            .painter()
+            .layout_no_wrap(PAUSE_TEXT.to_owned(), font, color);
+        let padding = ui.spacing().button_padding.x;
+        let width = text.size().x + 2.0 * padding;
+        let (word, hover) = if cursor.playing() {
+            (PAUSE_TEXT, "Pause (Space)")
+        } else {
+            (PLAY_TEXT, "Play (Space)")
+        };
+        let button = egui::Button::new(word).min_size(egui::vec2(width, 0.0));
+        if ui.add(button).on_hover_text(hover).clicked() {
+            toggle(cursor, bar);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn speed_list(&mut self, ui: &mut egui::Ui) {
+        let text = |speed: u32| format!("{speed}x");
+        egui::ComboBox::from_id_salt("time_speed")
+            .width(SPEED_WIDTH)
+            .selected_text(text(self.speed.0))
+            .show_ui(ui, |ui| {
+                for speed in SPEEDS {
+                    ui.selectable_value(&mut self.speed.0, speed, text(speed));
+                }
+            })
+            .response
+            .on_hover_text("The speed of Play");
     }
 
     fn slider(&mut self, ui: &mut egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>, end: Time) {
@@ -310,6 +379,64 @@ impl TimeBar {
         let reach = area.expand2(egui::vec2(0.0, STRIP_REACH));
         ui.interact(reach, id, egui::Sense::hover())
             .on_hover_text(name);
+    }
+}
+
+/// The epoch before the moment, or before the `end` without one, and the one after it.
+fn steps(cursor: &TimeCursor, layers: &[&dyn Epochs], end: Time) -> (Option<Time>, Option<Time>) {
+    let at = cursor.at();
+    let before = cursor::step(layers, at.unwrap_or(end), false);
+    let after = at.and_then(|at| cursor::step(layers, at, true));
+    (before, after)
+}
+
+fn toggle(cursor: &mut TimeCursor, bar: &Bar<'_, '_>) {
+    if cursor.playing() {
+        cursor.pause();
+    } else {
+        cursor.play(bar.layers, &bar.scale, bar.now);
+    }
+}
+
+/// Space starts and stops Play, `,` and `.` step. They hold while no widget has the
+/// keyboard, no menu is open and no Ctrl, Cmd or Alt is held.
+fn keys(ui: &egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>) {
+    let ctx = ui.ctx();
+    if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    let (space, back, on) = ui.input(|input| {
+        let held = input.modifiers;
+        if held.ctrl || held.command || held.alt {
+            return (false, false, false);
+        }
+        // A held space bar does not start and stop again and again.
+        let space = input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Space,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                }
+            )
+        });
+        let pressed = |key| input.key_pressed(key);
+        (space, pressed(egui::Key::Comma), pressed(egui::Key::Period))
+    });
+    if space {
+        toggle(cursor, bar);
+    }
+    let end = bar.layers.iter().filter_map(|layer| Some(layer.span()?[1]));
+    let Some(end) = end.max_by(|a, b| (*a - *b).total_cmp(&0.0)) else {
+        return;
+    };
+    for (pressed, forward) in [(back, false), (on, true)] {
+        let (before, after) = steps(cursor, bar.layers, end);
+        if let Some(to) = if forward { after } else { before }.filter(|_| pressed) {
+            cursor.keep(to);
+        }
     }
 }
 

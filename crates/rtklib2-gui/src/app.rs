@@ -278,6 +278,8 @@ pub(crate) struct App {
     cursor: TimeCursor,
     /// The bar under the views Map and Plots.
     bar: TimeBar,
+    /// The window that makes RINEX files was drawn in the last frame.
+    rinex_shown: bool,
     /// The user asked for the dialog of the system; `ui` opens it, which has the window.
     dialog_wish: bool,
     /// The ground map that the user chose. It stays until the program ends.
@@ -322,6 +324,7 @@ impl App {
             plots: PlotsView::default(),
             cursor: TimeCursor::default(),
             bar: TimeBar::default(),
+            rinex_shown: false,
             dialog_wish: false,
             ground: Ground::default(),
             map: MapView::default(),
@@ -705,7 +708,7 @@ impl App {
         if let Some(id) = chosen {
             self.receivers.select(id);
         }
-        self.rinex.show(ui.ctx());
+        self.rinex_shown = self.rinex.show(ui.ctx()).is_some();
     }
 
     /// Makes the rows of the left panel, their states and the fields of the connection
@@ -766,10 +769,17 @@ impl App {
         let based = without_track(&plotted);
         let layers = time_layers(&shown, &based);
         self.cursor.settle(&layers);
+        let scale = time_bar::range(&layers);
+        // One moment leaves nothing to choose, and there is no bar to go back with.
+        if scale.is_none() {
+            self.cursor.forget();
+        }
+        // Nothing runs that is not seen.
         if !matches!(self.view, View::Map | View::Plots) {
+            self.cursor.pause();
             return false;
         }
-        let Some(scale) = time_bar::range(&layers) else {
+        let Some(scale) = scale else {
             return false;
         };
         let bar = Bar {
@@ -777,6 +787,7 @@ impl App {
             scale,
             strip: strip_of(&plotted, &shown, &sources),
             live: has_live(&shown, &sources),
+            keys: !self.rinex_shown,
             now,
         };
         self.bar.show(ui, &mut self.cursor, &bar);
