@@ -106,6 +106,124 @@ fn failed(name: String, failure: Failure) -> State {
     State::Failed { name, message }
 }
 
+impl RinexWindow {
+    /// `Some` while files are being made: then no other recording can be taken, and
+    /// this is the hover of the grey buttons that open this window.
+    pub(crate) fn busy(&self) -> Option<&'static str> {
+        matches!(self.state, Some(State::Run { .. })).then_some(text::BUSY)
+    }
+
+    /// Takes the window to the recording at `path`. It does nothing while files are
+    /// being made.
+    pub(crate) fn open(&mut self, path: &Path) {
+        if self.busy().is_none() {
+            path.clone_into(&mut self.path);
+            self.state = Some(choose(path, self.choices));
+        }
+    }
+
+    /// For the end of the program: stops the work and waits for it, so that no part
+    /// file stays.
+    pub(crate) fn stop(&mut self) {
+        if let Some(State::Run { job, .. }) = &mut self.state {
+            job.stop(STOP_LIMIT);
+        }
+    }
+
+    /// Takes the result of the thread when it is there.
+    fn poll(&mut self) {
+        let Some(State::Run { plan, job }) = &mut self.state else {
+            return;
+        };
+        let name = plan.name().to_owned();
+        self.state = Some(match job.poll() {
+            Polled::Running => return,
+            Polled::Done(Ok(made)) => State::Done { name, made },
+            Polled::Done(Err(Failure::Cancelled)) => State::Choose {
+                plan: plan.clone(),
+                cancelled: true,
+            },
+            Polled::Done(Err(failure)) => failed(name, failure),
+            Polled::Failed => State::Failed {
+                name,
+                message: format!("{} {}", text::STOPPED, text::UNCHANGED),
+            },
+        });
+    }
+
+    /// Draws the window when it is open, and gives its rectangle.
+    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<egui::Rect> {
+        self.poll();
+        let state = self.state.as_ref()?;
+        let mut open = true;
+        let mut click = None;
+        let mut window = egui::Window::new(text::TITLE)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center());
+        // No cross while files are made: there is the button that cancels.
+        if !matches!(state, State::Run { .. }) {
+            window = window.open(&mut open);
+        }
+        let response = window.show(ctx, |ui| {
+            ui.set_width(WIDTH);
+            click = match state {
+                State::Choose { plan, cancelled } => draw_choose(ui, plan, *cancelled),
+                State::Run { plan, job } => draw_run(ui, plan.name(), job.progress()),
+                State::Done { name, made } => draw_done(ui, name, made),
+                State::Failed { name, message } => draw_failed(ui, name, message),
+            };
+        });
+        if matches!(state, State::Run { .. }) {
+            ctx.request_repaint_after(REPAINT_PERIOD);
+        }
+        if !open {
+            click = Some(Click::Close);
+        }
+        if let Some(click) = click {
+            self.act(ctx, click);
+        }
+        response.map(|response| response.response.rect)
+    }
+
+    fn act(&mut self, ctx: &egui::Context, click: Click) {
+        match click {
+            Click::Choose(choices) => {
+                let version = self.choices.version != choices.version;
+                self.choices = choices;
+                // The names, and which of them are there, follow the version only.
+                if version {
+                    self.state = Some(choose(&self.path, choices));
+                } else if let Some(State::Choose { plan, .. }) = &mut self.state {
+                    plan.set_choices(choices);
+                }
+            }
+            Click::Make => {
+                if let Some(State::Choose { plan, .. }) = &self.state {
+                    let plan = plan.clone();
+                    let work = Arc::clone(&self.work);
+                    let owned = plan.clone();
+                    let wake = ctx.clone();
+                    let job = Job::start(
+                        "make-rinex",
+                        move |progress| work(&owned, progress),
+                        move || wake.request_repaint(),
+                    );
+                    self.state = Some(State::Run { plan, job });
+                }
+            }
+            Click::Cancel => {
+                if let Some(State::Run { job, .. }) = &self.state {
+                    job.progress().cancel();
+                }
+            }
+            Click::Again => self.state = Some(choose(&self.path, self.choices)),
+            Click::Close => self.state = None,
+        }
+    }
+}
+
 fn draw_from(ui: &mut egui::Ui, name: &str) {
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(text::FROM).weak());
