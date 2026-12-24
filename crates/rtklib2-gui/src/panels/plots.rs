@@ -440,8 +440,6 @@ pub(crate) struct PlotsView {
     difference: difference::DifferenceTab,
     values: values::ValuesTab,
     cursor: TimeCursor,
-    /// The usual step of each file that the cursor has asked for.
-    steps: Vec<(u64, Option<f64>)>,
     strips: Strips,
     scatter: Option<(ScatterKey, Marks)>,
     /// What the ground plot shows all points of; else it starts near most of them.
@@ -520,7 +518,6 @@ impl PlotsView {
                 self.difference.clear();
             }
             self.values.clear();
-            self.steps.clear();
             if !any_open {
                 self.cursor.live();
             }

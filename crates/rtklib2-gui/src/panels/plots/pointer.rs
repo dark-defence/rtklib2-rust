@@ -7,7 +7,6 @@ use rtklib2_core::time::Time;
 
 use super::time_plot::Shown;
 use super::{MARK_RADIUS, PlotFile, PlotsView};
-use crate::compare;
 use crate::cursor::{self, Epochs, FileEpochs};
 use crate::layers::{Mark, kind_name, paint_mark};
 
@@ -86,28 +85,16 @@ fn as_epochs<'a>(layers: &'a [FileEpochs<'_>]) -> Vec<&'a dyn Epochs> {
 }
 
 impl PlotsView {
-    /// The usual step of the file, counted once.
-    fn step_of(&mut self, plotted: &PlotFile<'_>) -> Option<f64> {
-        let number = plotted.file.number();
-        if let Some(&(_, step)) = self.steps.iter().find(|(of, _)| *of == number) {
-            return step;
-        }
-        let step = compare::usual_step(&plotted.file.series().times);
-        self.steps.push((number, step));
-        step
-    }
-
     /// The shown files as layers of epochs.
-    fn layers<'a>(&mut self, files: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
+    fn layers<'a>(files: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
         files
             .iter()
             .map(|plotted| {
-                let step_s = self.step_of(plotted);
                 let series = plotted.file.series();
                 FileEpochs {
                     midnight: series.midnight,
                     times: &series.times,
-                    step_s,
+                    step_s: plotted.file.file().step_s,
                 }
             })
             .collect()
@@ -115,9 +102,9 @@ impl PlotsView {
 
     /// The moment of the cursor and the epochs of it; `None` when there is no cursor or
     /// its moment is outside the times of all shown files.
-    pub(super) fn pointed(&mut self, files: &[PlotFile<'_>]) -> Option<Pointed> {
+    pub(super) fn pointed(&self, files: &[PlotFile<'_>]) -> Option<Pointed> {
         let at = self.cursor.at()?;
-        let layers = self.layers(files);
+        let layers = Self::layers(files);
         cursor::moment(&as_epochs(&layers), at)
     }
 
@@ -131,7 +118,7 @@ impl PlotsView {
         let (Some(at), Some(origin)) = (shown.pointer, self.origin) else {
             return;
         };
-        let layers = self.layers(files);
+        let layers = Self::layers(files);
         if let Some(epoch) = cursor::snap(&as_epochs(&layers), origin + at)
             && self.cursor.keep(epoch)
         {
