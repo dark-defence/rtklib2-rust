@@ -97,6 +97,33 @@ fn validate_checks_the_values_of_a_hold() {
     assert_eq!(options.validate(), Ok(()));
 }
 
+/// The variance and the noise of the GLONASS bias refuse a negative value, and each value of
+/// it refuses one that is not finite; the start value may be negative.
+#[test]
+fn validate_checks_the_values_of_the_glonass_bias() {
+    for value in [f64::NAN, f64::INFINITY, -0.1] {
+        rejects(|o| o.ambiguity.glonass_bias_variance = value);
+        rejects(|o| o.ambiguity.glonass_bias_noise = value);
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        rejects(|o| o.ambiguity.glonass_bias = value);
+    }
+    let mut options = RtkOptions::default();
+    options.ambiguity.glonass_bias = -0.1;
+    options.ambiguity.glonass_bias_variance = 0.0;
+    options.ambiguity.glonass_bias_noise = 0.0;
+    assert_eq!(options.validate(), Ok(()));
+}
+
+/// The defaults of the GLONASS bias. Source: RTKLIB-EX source, read.
+#[test]
+fn default_glonass_bias_values_equal_the_c_defaults() {
+    let ambiguity = RtkOptions::default().ambiguity;
+    assert_eq!(ambiguity.glonass_bias, 0.0);
+    assert_eq!(ambiguity.glonass_bias_variance, 1e-9);
+    assert_eq!(ambiguity.glonass_bias_noise, 1e-5);
+}
+
 /// The defaults of a hold. Source: RTKLIB-EX source, read.
 #[test]
 fn default_hold_values_equal_the_c_defaults() {
