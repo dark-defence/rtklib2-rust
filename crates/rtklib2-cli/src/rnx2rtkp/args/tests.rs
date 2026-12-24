@@ -159,6 +159,7 @@ fn times_and_positions_that_c_would_take_are_errors() {
         ("2005/4/2", "0:60"),
         ("2005/4/2", "0:0:60"),
         ("2005/4/2", "-1"),
+        ("2005/4/2", "noon"),
     ] {
         let expected = format!("value of -ts is not a time: {date} {time}");
         assert_eq!(error_text(&["-ts", date, time]), expected);

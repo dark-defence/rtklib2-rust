@@ -709,3 +709,81 @@ fn a_status_file_of_an_option_file_or_of_the_command_line_is_refused() {
     );
     assert!(contents(&folder.0).is_empty());
 }
+
+/// Each input that cannot be used is refused with its own text, and no file is made.
+#[test]
+fn inputs_that_cannot_be_used_say_why() {
+    let folder = TempDir::new("texts");
+    let data = |name: &str| utf8(&workspace().join(name));
+    let [rover, base, nav] = GPS.map(data);
+    let station = data("testdata/station/stations.pos");
+    let old = utf8(&folder.file("old.obs"));
+    let version = "     1.00           OBSERVATION DATA                        \
+                   RINEX VERSION / TYPE\n";
+    std::fs::write(&old, version).unwrap();
+    let empty = utf8(&folder.file("empty.obs"));
+    let header = text(Path::new(&base));
+    let end = header.find("END OF HEADER").expect("header end");
+    let header = &header[..end + header[end..].find('\n').unwrap() + 1];
+    std::fs::write(&empty, header).unwrap();
+    let before = contents(&folder.0);
+
+    let runs: [(&[&str], String); 4] = [
+        (
+            &["-o", "out.pos", &old, &nav],
+            format!("cannot read {old}: "),
+        ),
+        (
+            &["-o", "out.pos", &rover, &station],
+            format!("{station}: not a RINEX file of a kind that is used here\n"),
+        ),
+        (
+            &["-o", "out.pos", "-ts", "2006/1/1", "0", &rover, &nav],
+            "no epoch in the rover observation files\n".to_owned(),
+        ),
+        (
+            &[
+                "-o", "out.pos", "-p", "2", "-i", "-r", "1", "2", "3", &rover, &empty, &nav,
+            ],
+            "no epoch in the base observation files\n".to_owned(),
+        ),
+    ];
+    for (args, expected) in runs {
+        let args = join(&[&["-p", "0"], args]);
+        let (code, stdout, stderr) = run_in(&folder.0, &args);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}: {stderr}");
+        assert!(stderr.starts_with(&expected), "{args:?}: {stderr}");
+        assert_eq!(contents(&folder.0), before, "{args:?}");
+    }
+}
+
+/// The source of the base position of an option file is not used by a single point run:
+/// a station file that is not there and the header of the base give the same text.
+#[test]
+fn a_source_of_the_base_position_changes_no_single_point_run() {
+    let folder = TempDir::new("base-source");
+    let run = |source: &str| {
+        let conf = utf8(&folder.file("o.conf"));
+        let options = format!("pos1-posmode=single\nant2-postype={source}\n");
+        std::fs::write(&conf, options).unwrap();
+        let (code, stdout, stderr) = run_in(&workspace(), &["-k", &conf, GPS[0], GPS[2]]);
+        assert_eq!(code, Some(0), "{source}: {stderr}");
+        stdout
+    };
+    let given = run("llh");
+    assert!(!lines_of(&given, false).is_empty(), "{given}");
+    for source in ["posfile", "rinexhead"] {
+        assert_eq!(run(source), given, "{source}");
+    }
+}
+
+/// An output that the system cannot look up, here a link to itself, is named.
+#[cfg(unix)]
+#[test]
+fn an_output_that_cannot_be_looked_up_is_named() {
+    let folder = TempDir::new("loop");
+    std::os::unix::fs::symlink("loop", folder.file("loop")).unwrap();
+    let stderr = refused_in(&folder.0, &["-p", "0", "-o", "loop"], false);
+    assert!(stderr.starts_with("output loop: "), "{stderr}");
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+}
