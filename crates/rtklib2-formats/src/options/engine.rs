@@ -196,16 +196,6 @@ fn glonass_ambiguity(set: &OptionSet, run: Run) -> bool {
     run != Run::Single && asked && set.systems().contains(&System::Glonass)
 }
 
-/// A positive value other than 1 scales the weights of all range rates alike, which
-/// shows only in the deviations of a single point solution. With 0 or a negative value
-/// RTKLIB-EX gives all range rates one weight, whatever their wavelength, so the
-/// velocity that starts the filter of a relative run changes too.
-fn doppler_error(set: &OptionSet, run: Run) -> bool {
-    let error = set.real("stats-errdoppler");
-    let shown = error != 1.0 && (run == Run::Single || set.on("out-outsingle"));
-    error <= 0.0 || shown
-}
-
 /// One solution for a static run.
 fn single_static(set: &OptionSet, run: Run) -> bool {
     let fixed = ["static", "static-start"].contains(&set.word("pos1-posmode"));
@@ -296,7 +286,7 @@ const STATES: [(&str, State); 128] = [
     ("stats-errphase", Field),
     ("stats-errphaseel", Field),
     ("stats-errphasebl", Field),
-    ("stats-errdoppler", NoField(doppler_error)),
+    ("stats-errdoppler", Field),
     ("stats-snrmax", Field),
     ("stats-errsnr", Field),
     ("stats-errrcv", Field),
@@ -423,6 +413,7 @@ impl OptionSet {
         options.snr_max = self.real("stats-snrmax");
         options.snr_error = self.real("stats-errsnr");
         options.receiver_error = self.real("stats-errrcv");
+        options.doppler_error = self.real("stats-errdoppler");
         options.snr_mask = self.on("pos1-snrmask_r").then(|| self.snr_mask());
         (options.excluded_satellites, options.included_satellites) = self.satellite_lists();
         (options, self.listed(Run::Single, false))
@@ -501,6 +492,7 @@ impl OptionSet {
         options.snr_mask_base = self.on("pos1-snrmask_b");
         (options.excluded_satellites, options.included_satellites) = self.satellite_lists();
         options.receiver_error = self.real("stats-errrcv");
+        options.doppler_error = self.real("stats-errdoppler");
         options.clock_stability = self.real("stats-clkstab");
         options.bias_std = self.real("stats-stdbias");
         options.ionosphere_std = self.real("stats-stdiono");

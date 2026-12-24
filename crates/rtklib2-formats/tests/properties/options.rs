@@ -255,6 +255,7 @@ fn rtk_options(draw: &mut Draw) -> RtkOptions {
     options.snr_mask_base = draw.flag();
     (options.excluded_satellites, options.included_satellites) = draw.satellites();
     options.receiver_error = draw.number();
+    options.doppler_error = draw.number();
     options.clock_stability = draw.number();
     options.bias_std = draw.number();
     options.ionosphere_std = draw.number();
@@ -295,6 +296,7 @@ fn spp_options(draw: &mut Draw) -> SppOptions {
     options.snr_max = draw.number();
     options.snr_error = draw.number();
     options.receiver_error = draw.number();
+    options.doppler_error = draw.number();
     let mask = draw.mask();
     options.snr_mask = draw.flag().then_some(mask);
     (options.excluded_satellites, options.included_satellites) = draw.satellites();

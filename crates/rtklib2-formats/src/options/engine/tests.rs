@@ -151,30 +151,9 @@ fn values_of_the_engines_are_listed() {
 #[test]
 fn values_that_depend_on_another_key_are_listed() {
     let single = ("pos1-posmode", "single");
-    let doppler = ("stats-errdoppler", "2");
     let one = ("out-solstatic", "single");
     let listed = "out-solstatic";
     check(&[
-        (&[doppler], ["", "stats-errdoppler", "", ""]),
-        // In runs of RTKLIB-EX on a relative run 0 and -1 changed the solution lines,
-        // 2 and 0.001 did not.
-        (&[("stats-errdoppler", "0")], ["stats-errdoppler"; 4]),
-        (&[("stats-errdoppler", "-1")], ["stats-errdoppler"; 4]),
-        (
-            &[("stats-errdoppler", "0.001")],
-            ["", "stats-errdoppler", "", ""],
-        ),
-        (&[("stats-errdoppler", "1")], ["", "", "", ""]),
-        (&[doppler, ("out-outsingle", "on")], ["stats-errdoppler"; 4]),
-        (
-            &[doppler, single],
-            [
-                "pos1-posmode",
-                "stats-errdoppler",
-                "stats-errdoppler",
-                "stats-errdoppler",
-            ],
-        ),
         (&[one], ["", "", "", ""]),
         (&[one, ("pos1-posmode", "static")], ["", "", listed, listed]),
         (
@@ -206,6 +185,21 @@ fn values_that_depend_on_another_key_are_listed() {
         let antenna = &key[..4];
         let form = format!("{antenna}-postype");
         check(&[(&[(key, value), (&form, "xyz")], ["", "", "", ""])]);
+    }
+}
+
+/// The Doppler error has a field in the options of both engines, so no value of it is in a
+/// list, also not in a run that writes its single point solutions.
+#[test]
+fn a_doppler_error_goes_into_the_options_of_both_engines() {
+    for (value, field) in [("10", 10.0), ("0", 0.0), ("-1", -1.0), ("0.001", 0.001)] {
+        let doppler = ("stats-errdoppler", value);
+        for values in [&[doppler][..], &[doppler, ("out-outsingle", "on")]] {
+            check(&[(values, ["", "", "", ""])]);
+            let set = set_of(values);
+            assert_eq!(set.spp_options().0.doppler_error, field, "{values:?}");
+            assert_eq!(set.rtk_options().0.doppler_error, field, "{values:?}");
+        }
     }
 }
 

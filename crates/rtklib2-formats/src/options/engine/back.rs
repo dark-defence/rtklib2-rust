@@ -100,6 +100,7 @@ impl OptionSet {
         self.put("stats-snrmax", options.snr_max);
         self.put("stats-errsnr", options.snr_error);
         self.put("stats-errrcv", options.receiver_error);
+        self.put("stats-errdoppler", options.doppler_error);
         self.switch("pos1-snrmask_r", options.snr_mask.is_some());
         if let Some(mask) = &options.snr_mask {
             self.put_mask(mask);
@@ -112,9 +113,8 @@ impl OptionSet {
     ///
     /// Each key that has a field gets the value of the field. A key with no field that
     /// decides what an engine can do gets the value that stands for the engine:
-    /// `pos1-soltype` `forward`, `pos1-sateph` `brdc`, `pos1-tidecorr` 0,
-    /// `stats-errdoppler` 1, and empty or 0 antenna types and offsets, receiver options
-    /// and code bias file. All other keys stay: those of the solution file, the
+    /// `pos1-soltype` `forward`, `pos1-sateph` `brdc`, `pos1-tidecorr` 0, and empty or 0
+    /// antenna types and offsets, receiver options and code bias file. All other keys stay: those of the solution file, the
     /// positions, those of precise point positioning.
     ///
     /// [`OptionSet::rtk_options`] then gives equal options, and a list that can hold
@@ -203,6 +203,7 @@ impl OptionSet {
         self.switch("pos1-snrmask_b", options.snr_mask_base);
         self.put_satellites(&options.excluded_satellites, &options.included_satellites);
         self.put("stats-errrcv", options.receiver_error);
+        self.put("stats-errdoppler", options.doppler_error);
         self.put("stats-clkstab", options.clock_stability);
         self.put("stats-stdbias", options.bias_std);
         self.put("stats-stdiono", options.ionosphere_std);

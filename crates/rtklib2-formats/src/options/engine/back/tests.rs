@@ -43,11 +43,10 @@ fn default_options_change_the_keys_of_the_integer_search_only() {
 
 /// Keys with no field that decide what an engine can do, each with a value that no
 /// engine does.
-const WITHOUT_FIELD: [(&str, &str); 15] = [
+const WITHOUT_FIELD: [(&str, &str); 14] = [
     ("pos1-soltype", "combined"),
     ("pos1-sateph", "precise"),
     ("pos1-tidecorr", "1"),
-    ("stats-errdoppler", "2"),
     ("ant1-anttype", "A"),
     ("ant1-antdele", "1"),
     ("ant1-antdeln", "1"),
@@ -125,12 +124,14 @@ fn values_that_a_file_cannot_hold_leave_their_keys() {
     options.frequencies = 5;
     options.max_outage = u32::MAX;
     options.baseline = Some(BaselineConstraint::new(f64::MAX, f64::NEG_INFINITY));
+    options.doppler_error = f64::NAN;
     let mut set = set_of(&[
         ("pos2-maxage", "7"),
         ("pos1-elmask", "8"),
         ("pos1-frequency", "l1"),
         ("pos2-aroutcnt", "9"),
         ("pos2-basesig", "3"),
+        ("stats-errdoppler", "3"),
     ]);
     set.set_rtk_options(&options);
     let kept = [
@@ -139,9 +140,26 @@ fn values_that_a_file_cannot_hold_leave_their_keys() {
         ("pos1-frequency", "l1"),
         ("pos2-aroutcnt", "9"),
         ("pos2-basesig", "3"),
+        ("stats-errdoppler", "3"),
     ];
     for (key, value) in kept {
         assert_eq!(text(&set, key), value, "{key}");
+    }
+}
+
+#[test]
+fn a_doppler_error_comes_back_from_both_engines() {
+    for value in [10.0, 0.0, -1.0] {
+        let mut spp = SppOptions::default();
+        spp.doppler_error = value;
+        let mut set = OptionSet::default();
+        set.set_spp_options(&spp);
+        assert_eq!(set.spp_options().0.doppler_error, value);
+        let mut rtk = RtkOptions::default();
+        rtk.doppler_error = value;
+        set = OptionSet::default();
+        set.set_rtk_options(&rtk);
+        assert_eq!(set.rtk_options().0.doppler_error, value);
     }
 }
 
