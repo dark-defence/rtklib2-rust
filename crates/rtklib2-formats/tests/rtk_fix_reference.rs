@@ -588,6 +588,12 @@ fn check_truth(lines: &[PosLine], base: [f64; 3]) -> Result<(), String> {
     if (lines.len(), fixed) != (DYNAMICS_LINES, DYNAMICS_FIXED) {
         return Err(format!("{} lines, {fixed} fixed", lines.len()));
     }
+    check_distances(lines, base)
+}
+
+/// Whether each line of `lines` lies within its distance above from the surveyed position of
+/// the base position `base`; the first one that does not when not.
+fn check_distances(lines: &[PosLine], base: [f64; 3]) -> Result<(), String> {
     for (index, (line, error)) in lines.iter().zip(vector_errors(lines, base)).enumerate() {
         let bound = if line.q == 1 {
             DYNAMICS_FIXED_ERROR
@@ -642,7 +648,9 @@ fn the_unchanged_program_fails_the_check_of_the_surveyed_position() {
     let base = dynamics_base();
     let lines = parse_pos_lines(&read_original_run_file(RTK_DYNAMICS_RUN, ".pos"));
     assert_eq!(lines.len(), 26);
+    // the count of the lines and their distances fail, each on its own
     assert!(check_truth(&lines, base).is_err());
+    assert!(check_distances(&lines, base).is_err());
     let largest = vector_errors(&lines, base).into_iter().fold(0.0, f64::max);
     assert!((40_000.0..41_000.0).contains(&largest), "{largest} m");
 }
@@ -687,12 +695,5 @@ fn multi_ar_dyn_with_300_s_epochs_gives_a_right_position_or_an_error() {
     let lines = parse_pos_lines(&pos_solution_lines(&lines).join("\n"));
     println!("{} positions, {errors} errors", lines.len());
     assert!(!lines.is_empty(), "{errors} errors");
-    for (line, error) in lines.iter().zip(vector_errors(&lines, base)) {
-        let bound = if line.q == 1 {
-            DYNAMICS_FIXED_ERROR
-        } else {
-            DYNAMICS_LINE_ERROR
-        };
-        assert!(error <= bound, "time {}: {error} m, Q {}", line.tow, line.q);
-    }
+    check_distances(&lines, base).unwrap();
 }
