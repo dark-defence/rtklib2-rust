@@ -501,6 +501,21 @@ impl PlotsView {
         self.edges
     }
 
+    /// [`PlotsView::show`] with `cursor`, the cursor of the program, which the view
+    /// moves.
+    pub(crate) fn show_with(
+        &mut self,
+        cursor: &mut TimeCursor,
+        ui: &mut egui::Ui,
+        files: &[PlotFile<'_>],
+        any_open: bool,
+    ) -> bool {
+        std::mem::swap(&mut self.cursor, cursor);
+        let pressed = self.show(ui, files, any_open);
+        std::mem::swap(&mut self.cursor, cursor);
+        pressed
+    }
+
     /// Draws the view for the shown `files`; `any_open` says whether a file is open, also
     /// a hidden one. True: the user pressed "Open files...".
     pub(crate) fn show(
@@ -525,7 +540,7 @@ impl PlotsView {
             }
             self.values.clear();
             if !any_open {
-                self.cursor.live();
+                self.cursor.leave();
             }
             if any_open {
                 ui.label(HIDDEN_TEXT);
