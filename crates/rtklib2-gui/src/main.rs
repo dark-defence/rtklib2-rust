@@ -5,6 +5,7 @@
 mod app;
 mod compare;
 mod config_model;
+mod config_text;
 mod cursor;
 mod history;
 mod intake;
