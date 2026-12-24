@@ -1202,7 +1202,11 @@ impl LayerList {
             return (None, None);
         };
         look.kml = true;
-        look.has_point = boxes.contains(&true);
+        // A box of a kind that the file does not hold has no shape to go to.
+        look.has_point = (0..boxes.len())
+            .filter(|&at| boxes[at])
+            .flat_map(|at| kml_rows::shapes_of(open.prepared(), at))
+            .any(|shapes| shapes.corners().is_some());
         match kml_rows::show(ui, open, boxes, look) {
             Some(Chosen::File(change)) => (Some(change), None),
             Some(Chosen::Boxes(which, on)) => {

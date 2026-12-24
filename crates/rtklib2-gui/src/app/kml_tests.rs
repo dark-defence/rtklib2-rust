@@ -410,6 +410,18 @@ fn a_row_goes_to_its_shapes_and_not_when_it_is_off() {
     assert!(near(middle(&app), (10.0, 20.0)));
 }
 
+// A box of a kind that the file does not hold stays on; it gives nothing to go to.
+#[test]
+fn a_file_with_no_shape_left_on_has_nothing_to_go_to() {
+    let body = [place(0.0, RED), place(0.3, BLUE)].concat();
+    let mut app = kml_app("places-off", &[("a.kml", body)]);
+    let tick = spoken(&mut app, "Show places of a.kml");
+    click(&mut app, tick);
+    app.view = View::Plots;
+    double_click(&mut app, "a.kml");
+    assert!(app.view == View::Plots);
+}
+
 fn double_click(app: &mut App, text: &str) {
     // A click soon after another one would count with it.
     for _ in 0..30 {
