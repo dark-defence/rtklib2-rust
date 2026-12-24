@@ -31,6 +31,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
+Post-processing (2);
 Solution and text formats (18); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
@@ -421,6 +422,33 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   step of 5 degrees, and names its line.
 - Effect: No correction with values at wrong angles. All 382 receiver antennas of the
   IGS file `igs14.atx` start at 0 with a step of 5 degrees.
+
+## Post-processing
+
+### KD-PP1
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `combres`, line 565.
+- C does: The combination of a forward and a backward run stops when one of the two
+  runs has no solution left. The later epochs of the other run are lost.
+- rtklib2 does: Each epoch with a solution in at least one direction is in the result.
+- Effect: A combined run can have more lines than that of C. A stored run has 98 lines
+  where C has 92.
+
+### KD-PP2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `combres`, lines 584-640.
+- C place: `src/solution.c`: function `outsols`, line 1745.
+- C does: A combined solution of two solutions of the same status gets no base
+  position. With east, north, up output C writes no line without a base position, so
+  such epochs before the first epoch that only one direction solved are lost, or all of
+  them when there is no such epoch.
+- rtklib2 does: The base position is that of the input for every solution.
+- Effect: No epoch is lost for the output format. A stored run of C has 118 lines of
+  120 epochs.
 
 ## Solution and text formats
 

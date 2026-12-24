@@ -30,7 +30,7 @@ version agrees on those targets.
 
 ## What this version does not have
 
-- No combined processing (one result from a forward and a backward run), no moving base.
+- No moving base.
 - RTK searches the integer ambiguities anew in each epoch (modes continuous and
   instantaneous). It does not hold them for later epochs (RTKLIB-EX mode `fix-and-hold`,
   its default), and with the ionosphere-free combination it stays float.
@@ -51,8 +51,8 @@ version agrees on those targets.
   file, also when an option file asks for one with `out-outstat`, and the lists of
   unsupported option values do not name the key.
 - No post-processing program like `rnx2rtkp`: the caller reads the files and calls
-  `rtklib2::post::process`, which pairs the epochs and runs RTK forward or backward and
-  single point forward only (see the [library guide](library.md)).
+  `rtklib2::post::process`, which pairs the epochs and runs RTK forward, backward or
+  combined, and single point forward only (see the [library guide](library.md)).
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).
@@ -100,6 +100,11 @@ changed branch has a stored comparison on real data.
 
 ## Differences in files and messages
 
+- **Combined run, covariance without inverse.** A combined run takes the forward
+  solution of an epoch when a covariance of one of its two solutions has no inverse.
+  RTKLIB-EX writes no line for that epoch (`src/postpos.c`, function `combres`, lines
+  608, 612 and 633). The defining item is `rtklib2_core::post::combine`. Read from the
+  source; no stored data has such a covariance.
 - **GGA input.** The caller supplies the UTC calendar fields and the geoid separation.
   Without a separation, the GGA altitude is the ellipsoidal height and the separation is
   zero. GGA keeps its own rules for second rounding and the final digit.
