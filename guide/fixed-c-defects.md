@@ -534,7 +534,8 @@ Programs (8).
 - C does: C writes no line for a time mark when no epoch follows it, when the epoch behind
   it is the first one that the run solves, when the position of the mark is above the limit
   of the deviation, for output as east, north and up, and in a combined run for many epochs
-  without a solution. In a relative run in one direction with a fixed base and without
+  without a solution. In a static run with one line (`out-solstatic` `single`) it writes no
+  position line for a mark. In a relative run in one direction with a fixed base and without
   `out-outsingle`, an epoch with a single point position but no relative solution takes away
   two more lines: that of a mark right before it, and that of a mark right before the next
   solved epoch.

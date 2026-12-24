@@ -83,7 +83,9 @@ A usual file run has these steps.
    each rover epoch, and you give the base position as an ECEF position in metres.
    With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you and
    pairs the epochs. An RTK run goes forward, backward or both ways with one combined
-   result; a single point run is always forward.
+   result; a single point run is always forward. With `PostOptions::one_solution` a static
+   run gives one solution in place of one for each epoch; the time of that solution is
+   that of the first epoch that the relative step took up.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, with velocity columns on request.
 
@@ -589,7 +591,6 @@ below; the methods that give options list them.
 - `pos1-soltype`, for `rtk_options` only: `backward`, `combined` and
   `combined-nophasereset`, because the engine alone runs forward. `post_options` takes each
   of them.
-- `out-solstatic` `single` in a static run.
 - Antenna types (`ant1-anttype`, `ant2-anttype`) for `rtk_options` and `post_options`: a
   type needs an antenna file. `rtk_options_with_antennas` takes it; the antenna deltas and
   `pos1-posopt2` are in the options of each method.
@@ -739,6 +740,9 @@ at 0 for them.
 - `PostInput` has the new field `marks` and `PostSolution` the new field `marks`
   (`MarkSolution`: the position at a time mark), and `PosWriter::write_mark` writes its
   line.
+- `PostOptions` has the new field `one_solution`, which `post_options` takes from
+  `out-solstatic`: one solution for a static run. `PostStep` has the new field `base` (the
+  base epoch of the pair), and `Rtk` the new method `processed_time`.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes
