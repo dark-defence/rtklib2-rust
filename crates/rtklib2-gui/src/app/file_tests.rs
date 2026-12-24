@@ -596,3 +596,60 @@ fn the_buttons_of_the_start_card_and_of_the_plots_are_off_while_the_dialog_is_op
         }
     }
 }
+
+/// A recording in a folder of its own, with a made-up message of a receiver.
+struct Recorded(PathBuf);
+
+impl Recorded {
+    fn new(test: &str) -> Recorded {
+        let folder = format!("rtklib2-gui-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let message = rtklib2_formats::ubx::Frame::poll(0x0a, 0x04);
+        let bytes = message.to_bytes().repeat(100_000);
+        std::fs::write(folder.join("log.ubx"), bytes).expect("a recording");
+        Recorded(folder)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.0.join("log.ubx")
+    }
+}
+
+impl Drop for Recorded {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+// A recording alone leaves the view as it is. Its row has its size and the button of
+// the window, and it is not counted as an open file.
+#[test]
+fn a_recording_has_a_row_with_the_button_of_the_rinex_window() {
+    let recording = Recorded::new("row");
+    for view in [View::Start, View::Dashboard] {
+        let mut app = App::offline();
+        app.view = view;
+        app.open(vec![recording.path()]);
+        settle(&mut app.files, &app.ctx);
+        assert_eq!(app.view, view);
+        assert_eq!(app.files.open_count(), 0);
+    }
+    let mut app = App::offline();
+    app.view = View::Dashboard;
+    app.open(vec![recording.path()]);
+    settle(&mut app.files, &app.ctx);
+    let text = all_text(&mut app);
+    for part in ["log.ubx", "Recording, 0.8 MB", "Make RINEX...", "Remove"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains(" file, "), "{text}");
+    let at = place_of(&mut app, "Make RINEX...");
+    click(&mut app, at);
+    let text = all_text(&mut app);
+    assert!(text.contains("Make RINEX files"), "{text}");
+    assert!(!app.entry().has_session());
+    let at = place_of(&mut app, "Remove");
+    click(&mut app, at);
+    assert_eq!(app.files.rows().count(), 0);
+}
