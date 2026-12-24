@@ -84,17 +84,7 @@ fn as_epochs<'a>(layers: &'a [FileEpochs<'_>]) -> Vec<&'a dyn Epochs> {
 impl PlotsView {
     /// The shown files as layers of epochs.
     fn layers<'a>(files: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
-        files
-            .iter()
-            .map(|plotted| {
-                let series = plotted.file.series();
-                FileEpochs {
-                    midnight: series.midnight,
-                    times: &series.times,
-                    step_s: plotted.file.file().step_s,
-                }
-            })
-            .collect()
+        files.iter().map(|plotted| plotted.file.epochs()).collect()
     }
 
     /// The moment of the cursor and the epochs of it; `None` when there is no cursor or

@@ -140,6 +140,13 @@ pub(crate) struct Bar<'a, 'l> {
     pub(crate) now: Instant,
 }
 
+impl Bar<'_, '_> {
+    /// The latest time of the bar.
+    fn end(&self) -> Option<Time> {
+        self.scale.pieces().last().map(|piece| piece.span[1])
+    }
+}
+
 /// The state of the bar.
 #[derive(Default)]
 pub(crate) struct TimeBar {
@@ -172,8 +179,7 @@ impl TimeBar {
     }
 
     fn row(&mut self, ui: &mut egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>) {
-        let end = bar.layers.iter().filter_map(|layer| Some(layer.span()?[1]));
-        let Some(end) = end.max_by(|a, b| (*a - *b).total_cmp(&0.0)) else {
+        let Some(end) = bar.end() else {
             return;
         };
         self.play_button(ui, cursor, bar);
@@ -429,8 +435,7 @@ fn keys(ui: &egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>) {
     if space {
         toggle(cursor, bar);
     }
-    let end = bar.layers.iter().filter_map(|layer| Some(layer.span()?[1]));
-    let Some(end) = end.max_by(|a, b| (*a - *b).total_cmp(&0.0)) else {
+    let Some(end) = bar.end() else {
         return;
     };
     for (pressed, forward) in [(back, false), (on, true)] {

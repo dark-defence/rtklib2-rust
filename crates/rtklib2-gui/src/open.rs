@@ -17,6 +17,7 @@ use eframe::egui;
 use rtklib2_formats::ubx::FrameReader;
 
 use crate::compare;
+use crate::cursor::FileEpochs;
 use crate::job::{Job, Polled, Progress};
 use crate::kml;
 use crate::kmz::{self, Unpacked};
@@ -90,6 +91,15 @@ impl OpenFile {
     /// East, north and up of the points about their mean.
     pub(crate) fn series(&self) -> &Series {
         &self.series
+    }
+
+    /// The file as a layer of epochs.
+    pub(crate) fn epochs(&self) -> FileEpochs<'_> {
+        FileEpochs {
+            midnight: self.series.midnight,
+            times: &self.series.times,
+            step_s: self.file.step_s,
+        }
     }
 
     /// [`OpenFile::series`], for a thread that works on it.

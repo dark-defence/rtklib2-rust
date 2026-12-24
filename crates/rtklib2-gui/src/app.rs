@@ -172,11 +172,7 @@ fn without_track<'a>(plotted: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
     let files = plotted.iter().map(|plotted| plotted.file);
     files
         .filter(|file| file.track().is_none())
-        .map(|file| FileEpochs {
-            midnight: file.series().midnight,
-            times: &file.series().times,
-            step_s: file.file().step_s,
-        })
+        .map(crate::open::OpenFile::epochs)
         .collect()
 }
 
