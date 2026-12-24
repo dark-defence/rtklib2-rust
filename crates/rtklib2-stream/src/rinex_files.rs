@@ -153,8 +153,14 @@ impl RinexFileSet {
     /// which no output may name; they are not opened here.
     ///
     /// The files are opened by [`create_distinct_outputs`], with its rules for existing
-    /// files and missing folders. The call can come before or after
-    /// [`scan`](rtklib2_formats::convert::scan::scan) of the inputs.
+    /// files and missing folders. When this call succeeds, an existing file with a given
+    /// name has lost its old content; a set that is dropped without
+    /// [`RinexFileSet::write`] leaves its files empty. The call can come before or after
+    /// [`scan`](rtklib2_formats::convert::scan::scan) of the inputs; with the call after
+    /// the scan, a failed scan changes no file.
+    ///
+    /// `write` removes a file by the name given here: with a relative name the working
+    /// folder must stay the same until then.
     ///
     /// # Errors
     ///
@@ -185,16 +191,18 @@ impl RinexFileSet {
         })
     }
 
-    /// Writes the records of the inputs into the files
-    /// ([`write_rinex`]), flushes them in the order of [`RINEX_FILES`], closes them and
-    /// removes each one that got no record. `inputs` and `scanned` are those of
-    /// [`scan`](rtklib2_formats::convert::scan::scan).
+    /// Writes the records of the inputs into the files ([`write_rinex`]), flushes them in
+    /// the order of [`RINEX_FILES`], closes them and removes each one that got no record.
+    /// A failed removal is no error, see [`Written::not_removed`]. `inputs` and `scanned`
+    /// are those of [`scan`](rtklib2_formats::convert::scan::scan).
     ///
     /// # Errors
     ///
-    /// [`RinexFilesError::Convert`] when the conversion fails and
-    /// [`RinexFilesError::Flush`] when a file cannot be flushed. The files are closed and
-    /// stay as they are: removing them is the work of the caller.
+    /// [`RinexFilesError::Convert`] when the conversion fails, for example because an
+    /// input cannot be read or a file cannot be written (a full disk); such an error does
+    /// not name the file. [`RinexFilesError::Flush`] when a file cannot be flushed after
+    /// that. The files are closed and stay as they are: removing them is the work of the
+    /// caller.
     ///
     /// The example of the [module documentation](self) calls this.
     pub fn write(
@@ -249,7 +257,7 @@ impl RinexFileSet {
 pub struct Written {
     /// The records of each file, in the order of [`RINEX_FILES`]: epochs for the
     /// observation file, lines for the SBAS message log. A file that was not opened has
-    /// 0; an opened file with 0 was removed.
+    /// 0. An opened file with 0 was removed, unless `not_removed` names it.
     pub records: [usize; 9],
     /// The time marks of the observation file.
     pub time_marks: usize,
@@ -264,9 +272,12 @@ pub struct Written {
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum RinexFilesError {
-    /// The conversion failed, for example at a read or a write error.
+    /// The conversion failed, for example because an input could not be read or a file
+    /// could not be written. The text of `rtklib2_formats::Error::Io` is `read error: ...`
+    /// for both.
     Convert(rtklib2_formats::Error),
-    /// The last text of a file could not be written.
+    /// A file could not be flushed after the conversion. The converter flushes each file
+    /// itself, so a failed write is a [`RinexFilesError::Convert`].
     Flush {
         /// Position of the file in [`RINEX_FILES`].
         file: usize,
@@ -507,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_error_of_the_second_pass_closes_the_files() {
+    fn a_read_error_of_the_second_pass_leaves_the_files() {
         let folder = Temp::new("error");
         let names = names_in(&folder, 304);
         let log = public_log();
@@ -515,12 +526,13 @@ mod tests {
         let files = open_set(&names);
         let scanned = scan(&inputs, InputFormat::Ubx, &options(304)).expect("scan");
         log.fail.set(true);
-        let result = files.write(&inputs, &scanned);
-        assert!(
-            matches!(result, Err(RinexFilesError::Convert(_))),
-            "{result:?}"
-        );
-        // The files stay; they are closed, so each system can remove them.
+        let Err(error) = files.write(&inputs, &scanned) else {
+            panic!("no error");
+        };
+        assert!(matches!(error, RinexFilesError::Convert(_)), "{error:?}");
+        // The text is that of the converter, with nothing added.
+        assert_eq!(error.to_string(), "read error: made-up read error");
+        // The files stay: removing them is the work of the caller.
         for name in names.iter().filter(|name| !name.is_empty()) {
             std::fs::remove_file(name).expect("remove");
         }
