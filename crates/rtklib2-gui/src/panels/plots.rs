@@ -264,10 +264,12 @@ fn time_marks(bounds: (f64, f64), step: f64) -> Vec<GridMark> {
         .collect()
 }
 
-/// Whether a time label of `length` characters, centred `points` right of the left edge
-/// of its plot, would be written over the lowest label of the value axis.
-fn over_the_corner(length: usize, points: f64) -> bool {
-    points < length as f64 * HALF_CHAR_POINTS - VALUE_LABEL_MARGIN_POINTS
+/// Whether a time label of `length` characters, centred `left` points right of the left
+/// edge of its plot and `right` points left of the right edge, is left out: it would be
+/// written over the lowest label of the value axis, or past the right edge.
+fn over_an_edge(length: usize, left: f64, right: f64) -> bool {
+    let half = length as f64 * HALF_CHAR_POINTS;
+    left < half - VALUE_LABEL_MARGIN_POINTS || right < half
 }
 
 /// The label of `seconds` after midnight of the first day on an axis with marks `step`

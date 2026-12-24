@@ -57,6 +57,11 @@ fn each_position_plot_has_values_that_can_be_read() {
 
 /// A file with one position each second at the latitudes `latitudes` (degrees).
 fn file_of_latitudes(latitudes: &[f64]) -> Files {
+    files_of_latitudes(latitudes, 1)
+}
+
+/// `count` equal files of positions on one day with these latitudes (degrees).
+fn files_of_latitudes(latitudes: &[f64], count: usize) -> Files {
     let mut text = String::from(
         "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,5:single,ns=# of satellites)\n\
          %  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns\n",
@@ -66,14 +71,21 @@ fn file_of_latitudes(latitudes: &[f64]) -> Files {
         writeln!(text, "1316 {second}.000 {latitude:.9} 139.0 60.0 1 9").expect("a line");
     }
     static MADE: AtomicU64 = AtomicU64::new(0);
-    let count = MADE.fetch_add(1, Ordering::Relaxed);
-    let name = format!("values-axis-{}-{count}.pos", std::process::id());
-    let path = std::env::temp_dir().join(name);
-    std::fs::write(&path, text).expect("a file");
+    let paths: Vec<_> = (0..count)
+        .map(|_| {
+            let number = MADE.fetch_add(1, Ordering::Relaxed);
+            let name = format!("values-axis-{}-{number}.pos", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            std::fs::write(&path, &text).expect("a file");
+            path
+        })
+        .collect();
     let mut files = Files::default();
-    files.add(vec![path.clone()]);
+    files.add(paths.clone());
     settle(&mut files, &egui::Context::default());
-    std::fs::remove_file(path).expect("removed");
+    for path in paths {
+        std::fs::remove_file(path).expect("removed");
+    }
     files
 }
 
@@ -109,6 +121,56 @@ fn no_time_label_is_written_over_a_value_label() {
         for (value, rect) in labels(&last, area) {
             for (time, other) in &times {
                 assert!(!rect.intersects(*other), "plot {index}: {value} {time}");
+            }
+        }
+    }
+}
+
+// Five epochs from 00:00:00 to 00:00:04: without a rule, the label of the last one
+// lies over the right edge of its plot and over the column beside it.
+#[test]
+fn no_time_label_crosses_the_right_edge_of_its_plot() {
+    let files = files_of_latitudes(&[35.0; 5], 2);
+    let files = plotted(&files);
+    for size in [egui::vec2(800.0, 500.0), SCREEN] {
+        for tab in [Tab::Position, Tab::Difference, Tab::Values] {
+            let ctx = egui::Context::default();
+            let mut view = PlotsView {
+                tab,
+                ..PlotsView::default()
+            };
+            if tab == Tab::Difference {
+                super::difference::differ(&ctx, &mut view, &files, size);
+            } else {
+                settled(&ctx, &mut view, &files, true, size);
+            }
+            let id = egui::Id::unique(time_plot::PLOT_AREAS);
+            ctx.data_mut(|data| data.remove::<Vec<egui::Rect>>(id));
+            let last = frame(&ctx, &mut view, &files, true, size, Vec::new());
+            let areas: Vec<egui::Rect> = ctx.data(|data| data.get_temp(id)).expect("plots");
+            let mut all = Vec::new();
+            for clipped in &last.shapes {
+                texts(&clipped.shape, &mut all);
+            }
+            let (times, others): (Vec<_>, Vec<_>) =
+                all.into_iter().partition(|(text, _)| text.contains(':'));
+            for area in areas {
+                let under = |rect: &egui::Rect| {
+                    let apart = rect.top() - area.bottom();
+                    (0.0..12.0).contains(&apart)
+                };
+                let of_plot: Vec<_> = times.iter().filter(|(_, rect)| under(rect)).collect();
+                // Only what lies on screen: a small window scrolls the lowest plot.
+                if area.bottom() + 12.0 < size.y {
+                    assert!(of_plot.len() >= 2, "{size} {tab:?}: {of_plot:?}");
+                }
+                for (time, rect) in of_plot {
+                    assert!(rect.right() <= area.right(), "{size} {tab:?}: {time}");
+                    let touched = others
+                        .iter()
+                        .find(|(_, other)| other.left() >= area.right() && other.intersects(*rect));
+                    assert!(touched.is_none(), "{size} {tab:?}: {time} {touched:?}");
+                }
             }
         }
     }

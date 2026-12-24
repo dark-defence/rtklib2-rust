@@ -10,8 +10,12 @@ use egui_plot::{AxisHints, GridInput, GridMark, Plot, PlotBounds, PlotUi, VLine}
 
 use super::{
     Axis, GRID_SPACING_POINTS, LABEL_WIDTH_POINTS, SAME_RANGE, TITLE_HEIGHT, Y_AXIS_WIDTH,
-    over_the_corner, step_for, time_label, time_marks, time_title, value_axis, zoom_with_wheel,
+    over_an_edge, step_for, time_label, time_marks, time_title, value_axis, zoom_with_wheel,
 };
+
+/// The key of the areas of the plots that were drawn, for the tests.
+#[cfg(test)]
+pub(super) const PLOT_AREAS: &str = "time_plot_areas";
 
 /// What a plot shows.
 pub(super) struct Spec<'a> {
@@ -83,7 +87,9 @@ pub(super) fn show<'a>(
         .x_axis_formatter(move |mark: GridMark, shown: &RangeInclusive<f64>| {
             let label = time_label(mark.value, mark.step_size, axis.days);
             let point = spacing.get() / GRID_SPACING_POINTS;
-            if over_the_corner(label.len(), (mark.value - shown.start()) / point) {
+            let left = (mark.value - shown.start()) / point;
+            let right = (shown.end() - mark.value) / point;
+            if over_an_edge(label.len(), left, right) {
                 String::new()
             } else {
                 label
@@ -133,6 +139,13 @@ pub(super) fn show<'a>(
     } else {
         changed.then_some(Some(seen))
     };
+    // The tests read where the plots of the last frames are.
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        let id = egui::Id::unique(PLOT_AREAS);
+        let areas = data.get_temp_mut_or_default::<Vec<egui::Rect>>(id);
+        areas.push(*response.transform.frame());
+    });
     Shown {
         frame: *response.transform.frame(),
         #[cfg(test)]
