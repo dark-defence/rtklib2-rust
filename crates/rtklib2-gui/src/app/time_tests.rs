@@ -468,3 +468,230 @@ fn a_growing_track_gets_one_strip_a_second() {
     frame_sized(&mut app, HIGH, Vec::new());
     assert_eq!(app.bar.made, 2);
 }
+
+fn key(key: egui::Key, pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Presses and releases `pressed`, and draws some frames.
+fn hit(app: &mut App, pressed: egui::Key) {
+    frame_sized(app, HIGH, vec![key(pressed, true)]);
+    frame_sized(app, HIGH, vec![key(pressed, false)]);
+    shown(app, HIGH);
+}
+
+/// Lets `seconds` of the clock of the program pass, in frames of 0.1 s.
+fn pass(app: &mut App, tenths: u32) {
+    for _ in 0..tenths {
+        app.set_now = Some(app.now() + Duration::from_millis(100));
+        frame_sized(app, HIGH, Vec::new());
+    }
+}
+
+fn hundred() -> Vec<f64> {
+    (0..=100).map(f64::from).collect()
+}
+
+/// Connects the selected receiver with `count` points one second and 1 km apart.
+fn live_far_apart(app: &mut App, count: usize) {
+    app.entry_mut().model.connected = true;
+    let now = app.now();
+    let origin = TrackOrigin::Raw(app.receivers.selected().id());
+    for i in 0..count {
+        let lat = (35.0 + 0.009 * i as f64).to_radians();
+        let place = Geodetic::from_raw([lat, 139.0_f64.to_radians(), 0.0]);
+        let ecef = geodetic_to_ecef(&place).into_array();
+        let time = Some(midnight() + i as f64);
+        let point = TrackPoint::new(time, ecef, SolutionKind::Single);
+        app.entry_mut().model.tracks.push(origin, point, now);
+    }
+}
+
+/// The latitude of the target of the map (deg).
+fn target_lat(app: &App) -> f64 {
+    app.map.camera.expect("a camera").lat.to_degrees()
+}
+
+// The button starts Play and becomes Pause; the running time is that of the frames.
+#[test]
+fn play_and_pause_move_the_moment_at_the_chosen_speed() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &hundred())]);
+    app.view = View::Map;
+    let (text, _) = shown(&mut app, HIGH);
+    assert!(text.contains("Play") && text.contains("10x"), "{text}");
+    let play = place_of(&mut app, "Play");
+    click_at(&mut app, play);
+    assert_eq!(moment(&app), Some(0.0));
+    pass(&mut app, 10);
+    assert_eq!(moment(&app), Some(10.0));
+    let (text, _) = shown(&mut app, HIGH);
+    assert!(text.contains("Pause"), "{text}");
+    let pause = place_of(&mut app, "Pause");
+    click_at(&mut app, pause);
+    pass(&mut app, 10);
+    assert_eq!(moment(&app), Some(10.0));
+    let list = place_of(&mut app, "10x");
+    click_at(&mut app, list);
+    let fast = place_of(&mut app, "60x");
+    click_at(&mut app, fast);
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 5);
+    assert_eq!(moment(&app), Some(40.0));
+    pass(&mut app, 20);
+    assert_eq!(moment(&app), Some(100.0), "the end");
+    let (text, _) = shown(&mut app, HIGH);
+    assert!(text.contains("Play") && !text.contains("Pause"), "{text}");
+}
+
+#[test]
+fn play_to_the_end_of_a_live_track_shows_the_newest_data_again() {
+    let mut app = map_app();
+    live(&mut app, 0.0, 5);
+    shown(&mut app, HIGH);
+    hit(&mut app, egui::Key::Space);
+    assert_eq!(moment(&app), Some(0.0));
+    pass(&mut app, 10);
+    let (text, _) = shown(&mut app, HIGH);
+    assert_eq!(moment(&app), None);
+    assert!(
+        !app.cursor.playing() && !text.contains("not live"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_keys_play_and_step_in_the_map_and_the_plots_only() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &hundred())]);
+    for view in [View::Map, View::Plots] {
+        app.view = view;
+        app.cursor.live();
+        shown(&mut app, HIGH);
+        hit(&mut app, egui::Key::Period);
+        assert_eq!(moment(&app), None, "{view:?}: no epoch after the newest");
+        hit(&mut app, egui::Key::Comma);
+        assert_eq!(moment(&app), Some(99.0), "{view:?}");
+        hit(&mut app, egui::Key::Period);
+        assert_eq!(moment(&app), Some(100.0), "{view:?}");
+        hit(&mut app, egui::Key::Space);
+        assert!(app.cursor.playing(), "{view:?}");
+        hit(&mut app, egui::Key::Space);
+        assert!(!app.cursor.playing(), "{view:?}");
+    }
+    app.view = View::Receiver;
+    shown(&mut app, HIGH);
+    app.cursor.keep(midnight() + 5.0);
+    for pressed in [egui::Key::Space, egui::Key::Comma, egui::Key::Period] {
+        hit(&mut app, pressed);
+    }
+    assert!(!app.cursor.playing());
+    assert_eq!(moment(&app), Some(5.0));
+}
+
+// Nothing runs that is not seen.
+#[test]
+fn play_pauses_when_the_views_of_the_bar_are_left() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &hundred())]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    hit(&mut app, egui::Key::Space);
+    app.view = View::Plots;
+    shown(&mut app, HIGH);
+    assert!(app.cursor.playing(), "the plots have the bar too");
+    app.view = View::Receiver;
+    shown(&mut app, HIGH);
+    assert!(!app.cursor.playing());
+}
+
+// A space that is typed into a field, or a key while the window of the RINEX files is
+// open, starts nothing.
+#[test]
+fn a_key_that_a_field_or_a_window_takes_does_not_play() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let baud = rtklib2_stream::serial::SerialSettings::default().baud_rate;
+    let field = place_of(&mut app, &baud.to_string());
+    click_at(&mut app, field);
+    assert!(app.ctx.text_edit_focused());
+    hit(&mut app, egui::Key::Space);
+    assert!(!app.cursor.playing());
+    app.ctx.memory_mut(egui::Memory::stop_text_input);
+    app.rinex.open(std::path::Path::new("made-up.ubx"));
+    shown(&mut app, HIGH);
+    hit(&mut app, egui::Key::Space);
+    assert!(!app.cursor.playing());
+}
+
+// With one moment there is no bar, so a kept moment would have no way back: it goes, and
+// the keys do nothing.
+#[test]
+fn a_kept_moment_goes_when_one_moment_is_left() {
+    let mut app = map_app();
+    live(&mut app, 100.0, 1);
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    slide(&mut app, 0.0);
+    let (text, _) = shown(&mut app, HIGH);
+    assert!(text.contains("not live"), "{text}");
+    let number = app.files.rows().next().expect("a row").number();
+    app.layers.hide(TrackOrigin::File(number));
+    let (text, _) = shown(&mut app, HIGH);
+    assert!(app.bar.slider.is_none());
+    assert_eq!(moment(&app), None);
+    assert!(!text.contains("not live"), "{text}");
+    for pressed in [egui::Key::Space, egui::Key::Comma, egui::Key::Period] {
+        hit(&mut app, pressed);
+    }
+    assert!(!app.cursor.playing());
+    assert_eq!(moment(&app), None);
+}
+
+// Under the pointer of a plot the moment stays that of Play; a click there counts.
+#[test]
+fn the_pointer_over_a_plot_does_not_stop_play() {
+    let mut app = App::offline();
+    open_files(&mut app, &[("a", &hundred())]);
+    app.view = View::Plots;
+    shown(&mut app, HIGH);
+    let plot = east_plot(&mut app);
+    hit(&mut app, egui::Key::Space);
+    frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(plot)]);
+    pass(&mut app, 10);
+    assert_eq!(moment(&app), Some(10.0));
+    click_at(&mut app, plot);
+    let kept = moment(&app).expect("a moment");
+    assert!((40.0..60.0).contains(&kept), "{kept}");
+    pass(&mut app, 2);
+    assert_eq!(moment(&app), Some(kept + 2.0));
+}
+
+// The text at the top keeps its width while Play goes through the times.
+#[test]
+fn the_text_of_a_moment_keeps_its_width_while_play_runs() {
+    let mut app = map_app();
+    live(&mut app, 0.0, 601);
+    shown(&mut app, HIGH);
+    hit(&mut app, egui::Key::Space);
+    let mut widths = Vec::new();
+    for _ in 0..25 {
+        app.set_now = Some(app.now() + Duration::from_millis(700));
+        let (_, shapes) = frame_sized(&mut app, HIGH, Vec::new());
+        let texts = texts_on_map(&shapes);
+        let found = texts.iter().find(|(text, _)| text.starts_with("Shows "));
+        let (_, rect) = found.expect("the text in every frame");
+        widths.push(rect.width());
+    }
+    assert!(app.cursor.playing());
+    widths.dedup();
+    assert_eq!(widths.len(), 1, "{widths:?}");
+}
