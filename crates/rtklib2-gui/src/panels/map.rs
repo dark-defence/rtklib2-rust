@@ -863,13 +863,14 @@ impl MapView {
             on_satellite = choose_at(&seen, &objects, &mut sky.view.chosen, pos, again);
         }
         self.click = None;
-        if let Some(pos) = clicked.flatten().filter(|_| !sky_drawn) {
+        if let Some(pos) = clicked.flatten() {
             if response.double_clicked() {
-                self.click = Some(MarkClick::Double);
+                self.click = (!sky_drawn).then_some(MarkClick::Double);
             } else {
-                let mark = self.mark_at(&seen, tracks, pos);
-                self.click = Some(MarkClick::One(mark.and_then(|(_, point)| point.time())));
-                self.first_click = Some(large_near(&seen, tracks, pos));
+                let mark = (!sky_drawn).then(|| self.mark_at(&seen, tracks, pos));
+                self.click =
+                    mark.map(|mark| MarkClick::One(mark.and_then(|(_, point)| point.time())));
+                self.first_click = (!sky_drawn).then(|| large_near(&seen, tracks, pos));
             }
         }
         if response.double_clicked()
