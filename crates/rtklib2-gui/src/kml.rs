@@ -22,7 +22,7 @@ use crate::xml_limits;
 mod style;
 
 use style::Styles;
-pub(crate) use style::Look;
+pub(crate) use style::{Look, WIDTH_DEFAULT};
 
 #[cfg(test)]
 mod tests;

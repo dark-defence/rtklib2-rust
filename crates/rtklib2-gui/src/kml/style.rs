@@ -11,7 +11,7 @@ use roxmltree::Node;
 use super::{child, text_of};
 
 /// The width of a line when the file gives none (points): the one of the program.
-const WIDTH_DEFAULT: f32 = 1.5;
+pub(crate) const WIDTH_DEFAULT: f32 = 1.5;
 /// The narrowest line that is drawn (points).
 const WIDTH_MIN: f32 = 1.0;
 /// The widest line that is drawn (points).

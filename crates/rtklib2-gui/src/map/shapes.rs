@@ -1,5 +1,9 @@
-//! What the view Map draws of a KML file. The places of the file are put on the
-//! ground once, in the thread that reads the file.
+//! What the view Map draws of a KML file. [`prepare`] puts the places of the file on
+//! the ground once, in the thread that reads the file.
+//!
+//! A line is the shortest way between its places on the ground and a border of an area
+//! is straight in longitude and latitude, as [`path`](super::path) says. They are made
+//! of straight pieces of 1 km.
 //!
 //! No type here has `Debug`: names are content of the file.
 
@@ -8,13 +12,55 @@ use std::sync::Arc;
 use rtklib2_core::consts::RE_WGS84;
 
 use super::fill::Area;
+use super::path::{PIECE_M, line, on_ellipsoid};
 use super::projection::on_ground;
 use super::world::Ball;
-use crate::kml::Look;
+use crate::job::Progress;
+use crate::kml::{Geometry, KmlFile, KmlTrack, LonLat, Look, WIDTH_DEFAULT};
+use crate::solution_file::Failure;
+
+/// The most characters of a name on the map; a longer one ends in `...`.
+const NAME_CHARS_MAX: usize = 40;
 
 /// A ball whose middle is nearer than this to the middle of the Earth has no side of
 /// the globe (m).
 const MIDDLE_NEAR_M: f64 = 1_000.0;
+
+/// A KML file, ready to draw.
+pub(crate) struct Prepared {
+    /// The groups of the file, in its order.
+    pub(crate) groups: Vec<PreparedGroup>,
+    /// The tracks of the file, in its order.
+    pub(crate) tracks: Vec<PreparedTrack>,
+    /// The coordinates that were read.
+    pub(crate) coordinates: usize,
+    /// What a user is told: the notes of the reader.
+    pub(crate) notes: Vec<String>,
+}
+
+/// The shapes of one group, each kind for itself.
+pub(crate) struct PreparedGroup {
+    /// The name of the folder.
+    pub(crate) name: Option<Arc<str>>,
+    /// The group holds the shapes beside the folders.
+    pub(crate) beside: bool,
+    /// The file hides the group.
+    pub(crate) hidden: bool,
+    pub(crate) places: Shapes,
+    pub(crate) lines: Shapes,
+    pub(crate) areas: Shapes,
+}
+
+/// One track.
+pub(crate) struct PreparedTrack {
+    pub(crate) name: Option<Arc<str>>,
+    /// The file hides it.
+    pub(crate) hidden: bool,
+    /// The number of its places.
+    pub(crate) points: usize,
+    /// Its line, or its dot when it has one place.
+    pub(crate) shapes: Shapes,
+}
 
 /// What one box of the list switches.
 #[derive(Default)]
@@ -95,5 +141,124 @@ fn widen_around_the_earth(ball: &mut Ball, area: &Area) {
     };
     if length < MIDDLE_NEAR_M || holds_the_far_side() {
         ball.radius_m = length + RE_WGS84;
+    }
+}
+
+/// The places of one track.
+struct Path {
+    name: Option<Arc<str>>,
+    hidden: bool,
+    line: Option<[u8; 4]>,
+    places: Vec<LonLat>,
+}
+
+/// [`Failure::Cancelled`] when the work shall stop.
+fn look(progress: &Progress) -> Result<(), Failure> {
+    if progress.is_cancelled() {
+        return Err(Failure::Cancelled);
+    }
+    Ok(())
+}
+
+/// Cuts names to [`NAME_CHARS_MAX`]. The pieces of one `MultiGeometry` share one name,
+/// which is cut once.
+#[derive(Default)]
+struct Names {
+    last: Option<(Arc<str>, Arc<str>)>,
+}
+
+impl Names {
+    fn cut(&mut self, name: Arc<str>) -> Arc<str> {
+        let Some((at, _)) = name.char_indices().nth(NAME_CHARS_MAX) else {
+            return name;
+        };
+        if let Some((long, short)) = &self.last
+            && Arc::ptr_eq(long, &name)
+        {
+            return short.clone();
+        }
+        let short: Arc<str> = format!("{}...", &name[..at]).into();
+        self.last = Some((name, short.clone()));
+        short
+    }
+}
+
+/// Puts the shapes and tracks of a file on the ground.
+pub(crate) fn prepare(mut file: KmlFile, progress: &Progress) -> Result<Prepared, Failure> {
+    let tracks: Vec<Path> = std::mem::take(&mut file.tracks)
+        .into_iter()
+        .map(path_of)
+        .collect();
+    let piece_m = PIECE_M;
+    let mut names = Names::default();
+    let mut groups = Vec::with_capacity(file.groups.len());
+    for group in file.groups {
+        let mut made = PreparedGroup {
+            name: group.name,
+            beside: group.beside,
+            hidden: group.hidden,
+            places: Shapes::default(),
+            lines: Shapes::default(),
+            areas: Shapes::default(),
+        };
+        for shape in group.shapes {
+            look(progress)?;
+            let (kind, form) = match shape.geometry {
+                Geometry::Place(at) => (&mut made.places, Form::Dot(on_ellipsoid(at))),
+                Geometry::Line(at) => (&mut made.lines, Form::Line(line(&at, piece_m))),
+                Geometry::Area { outer, holes } => (
+                    &mut made.areas,
+                    Form::Area(Area::new(&outer, &holes, piece_m)),
+                ),
+            };
+            kind.push(form, shape.look, shape.name.map(|name| names.cut(name)));
+        }
+        groups.push(made);
+    }
+    let tracks = tracks
+        .into_iter()
+        .map(|track| {
+            look(progress)?;
+            Ok(prepared_track(track, piece_m))
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok(Prepared {
+        groups,
+        tracks,
+        coordinates: file.coordinates,
+        notes: file.notes,
+    })
+}
+
+/// A track without its times, which no view shows.
+fn path_of(track: KmlTrack) -> Path {
+    Path {
+        name: track.name,
+        hidden: track.hidden,
+        line: track.line,
+        places: track.points.into_iter().map(|(_, at)| at).collect(),
+    }
+}
+
+fn prepared_track(track: Path, piece_m: f64) -> PreparedTrack {
+    let mut shapes = Shapes::default();
+    let form = match track.places.as_slice() {
+        &[at] => Form::Dot(on_ellipsoid(at)),
+        places => Form::Line(line(places, piece_m)),
+    };
+    let look = Look {
+        icon: track.line,
+        line: track.line,
+        area: None,
+        width: WIDTH_DEFAULT,
+        fill: true,
+        outline: true,
+    };
+    shapes.push(form, look, None);
+    PreparedTrack {
+        name: track.name,
+        hidden: track.hidden,
+        points: track.places.len(),
+        shapes,
     }
 }
