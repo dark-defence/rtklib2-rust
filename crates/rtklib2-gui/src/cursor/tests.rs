@@ -464,3 +464,68 @@ fn a_click_and_its_taking_back_move_a_running_play() {
     play.frame(100, 10.0, false);
     assert_eq!(play.at(), Some(2.0));
 }
+
+// The layer that Play is in goes away, and the one that
+// is left lies later: Play goes on from its first epoch
+// at once.
+#[test]
+fn play_goes_on_from_the_moment_when_its_layer_goes() {
+    let one: Vec<f64> = (0..=10).map(f64::from).collect();
+    let other: Vec<f64> = (1_000..=1_010).map(f64::from).collect();
+    let (one, other) = (file(&one), file(&other));
+    let mut play = Playing::new(vec![&one, &other]);
+    play.cursor.keep(midnight() + 5.0);
+    play.start();
+    play.scale = Playing::new(vec![&other]).scale;
+    play.layers = vec![&other];
+    play.cursor.settle(&play.layers);
+    play.frame(100, 10.0, false);
+    assert_eq!(play.at(), Some(1_001.0));
+}
+
+// Play starts where the bar stands, also when that is
+// under the pointer of a plot.
+#[test]
+fn play_starts_at_the_moment_under_the_pointer() {
+    let times = hundred();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.cursor.keep(midnight() + 20.0);
+    play.cursor.point(midnight() + 50.0);
+    play.start();
+    assert_eq!(play.at(), Some(50.0));
+}
+
+// Play runs over layers that begin after the moment,
+// which is of a layer that it does not run over: it
+// goes to their beginning at once.
+#[test]
+fn play_started_before_its_layers_goes_to_their_beginning() {
+    let times: Vec<f64> = (1_000..=1_010).map(f64::from).collect();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.cursor.keep(midnight() + 5.0);
+    play.start();
+    assert_eq!(play.at(), Some(1_000.0));
+    play.frame(100, 10.0, false);
+    assert_eq!(play.at(), Some(1_001.0));
+}
+
+// The same for a moment before them that is kept while
+// Play runs; one past them stops Play at their end.
+#[test]
+fn a_moment_outside_its_layers_does_not_hold_play_up() {
+    let times: Vec<f64> = (1_000..=1_010).map(f64::from).collect();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.start();
+    play.cursor.keep(midnight() + 5.0);
+    play.frame(100, 10.0, false);
+    assert_eq!(play.at(), Some(1_000.0));
+    play.frame(100, 10.0, false);
+    assert_eq!(play.at(), Some(1_001.0));
+    play.cursor.keep(midnight() + 2_000.0);
+    assert_eq!(play.frame(100, 10.0, false), None);
+    assert!(!play.cursor.playing());
+    assert_eq!(play.at(), Some(1_010.0));
+}

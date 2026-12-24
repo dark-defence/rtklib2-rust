@@ -9,6 +9,7 @@ use rtklib2_core::time::Time;
 
 use super::draw_tests::{collect_text, place_of};
 use super::*;
+use crate::map::projection::Projection;
 use crate::open::tests::settle;
 use crate::panels::time_bar::TimeBar;
 use crate::track::{SolutionKind, TrackPoint};
@@ -25,6 +26,11 @@ fn midnight() -> Time {
 /// Writes solution files, each with its name and the seconds of its epochs after
 /// [`midnight`], and opens them. Each file lies 0.0005 deg north of the one before.
 pub(super) fn open_files(app: &mut App, made: &[(&str, &[f64])]) {
+    open_files_apart(app, made, 0.0005);
+}
+
+/// [`open_files`] with each file `north` degrees north of the one before.
+fn open_files_apart(app: &mut App, made: &[(&str, &[f64])], north: f64) {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     let count = MADE.fetch_add(1, Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("time-{}-{count}", std::process::id()));
@@ -40,7 +46,7 @@ pub(super) fn open_files(app: &mut App, made: &[(&str, &[f64])]) {
             );
             for (i, &second) in epochs.iter().enumerate() {
                 let tow = 518_400.0 + second;
-                let latitude = 35.0 + 0.0005 * file as f64 + i as f64 * 2e-5;
+                let latitude = 35.0 + north * file as f64 + i as f64 * 2e-5;
                 writeln!(text, "1316 {tow:.3} {latitude:.9} 139.0 60.0 1 9").expect("a line");
             }
             let path = folder.join(format!("{name}.pos"));
@@ -174,7 +180,7 @@ fn map_app() -> App {
     app
 }
 
-// B1: the middle of the slider is the middle epoch, both files have their mark at it,
+// The middle of the slider is the middle epoch, both files have their mark at it,
 // and the plots have their line at the same time.
 #[test]
 fn the_slider_moves_the_marks_and_the_plots_to_one_epoch() {
@@ -193,6 +199,17 @@ fn the_slider_moves_the_marks_and_the_plots_to_one_epoch() {
     assert_eq!(app.map.large.len(), 2);
     let marks: Vec<egui::Pos2> = app.map.large.iter().copied().flatten().collect();
     assert_eq!(marks.len(), 2, "{:?}", app.map.large);
+    // Each mark stands where the epoch of 5 s of its file lies.
+    let camera = app.map.camera.expect("a camera");
+    let projection = Projection::new(camera, app.map.rect().expect("a map"));
+    for (file, mark) in marks.iter().enumerate() {
+        let latitude = 35.0 + 0.0005 * file as f64 + 5.0 * 2e-5;
+        let place = Geodetic::from_raw([latitude.to_radians(), 139.0_f64.to_radians(), 60.0]);
+        let ecef = geodetic_to_ecef(&place).into_array();
+        let ground = TrackPoint::new(None, ecef, SolutionKind::Fix).ground();
+        let wanted = projection.to_screen(ground).expect("seen");
+        assert!(mark.distance(wanted) < 0.5, "{mark:?} {wanted:?}");
+    }
     // Each mark has the name of its file beside it.
     let (_, shapes) = shown(&mut app, HIGH);
     for (name, mark) in ["a.pos", "b.pos"].into_iter().zip(marks) {
@@ -206,7 +223,7 @@ fn the_slider_moves_the_marks_and_the_plots_to_one_epoch() {
     assert!(text.contains("2005-04-02 00:00:05.0 GPST"), "{text}");
 }
 
-// B2: a kept moment stays while new epochs come in, and `Live` goes back to the newest.
+// A kept moment stays while new epochs come in, and `Live` goes back to the newest.
 #[test]
 fn a_live_receiver_shows_the_past_until_live() {
     let mut app = map_app();
@@ -269,7 +286,7 @@ fn a_double_click_on_the_mark_of_a_moment_goes_to_it() {
     assert!((after.lat.to_degrees() - 35.0).abs() < 1e-6, "{after:?}");
 }
 
-// B3: a moment of a file that is hidden moves to an epoch of the others, and with no
+// A moment of a file that is hidden moves to an epoch of the others, and with no
 // layer there is no bar and no moment.
 #[test]
 fn a_hidden_file_takes_its_moment_along() {
@@ -280,8 +297,11 @@ fn a_hidden_file_takes_its_moment_along() {
     assert_eq!(moment(&app), Some(101.0));
     let numbers: Vec<u64> = app.files.rows().map(|row| row.number()).collect();
     app.layers.hide(TrackOrigin::File(numbers[1]));
-    shown(&mut app, HIGH);
+    let (_, shapes) = shown(&mut app, HIGH);
     assert_eq!(moment(&app), Some(2.0));
+    let texts = texts_on_map(&shapes);
+    let named = |wanted: &str| texts.iter().any(|(text, _)| text == wanted);
+    assert!(named("a.pos") && !named("b.pos"), "{texts:?}");
     app.layers.hide(TrackOrigin::File(numbers[0]));
     shown(&mut app, HIGH);
     assert_eq!(moment(&app), None);
@@ -298,7 +318,7 @@ pub(super) fn east_plot(app: &mut App) -> egui::Pos2 {
     areas.expect("plots")[0].center()
 }
 
-// B4: the pointer over a plot moves the moment inside the plots only; a click keeps it.
+// The pointer over a plot moves the moment inside the plots only; a click keeps it.
 #[test]
 fn a_click_in_a_plot_keeps_the_moment_for_the_map() {
     let mut app = App::offline();
@@ -320,7 +340,7 @@ fn a_click_in_a_plot_keeps_the_moment_for_the_map() {
     assert_eq!(moment(&app), Some(pointed));
 }
 
-// B5 and B6: a file of another day stays reachable beside a live track, and a track
+// A file of another day stays reachable beside a live track, and a track
 // without an epoch at the moment has no mark and no name there.
 #[test]
 fn a_file_of_another_day_and_a_live_track_are_both_reachable() {
@@ -345,7 +365,23 @@ fn a_file_of_another_day_and_a_live_track_are_both_reachable() {
     assert!(app.map.large[0].is_some() && app.map.large[1].is_none());
 }
 
-// B7: there is no step past the ends.
+// A track without an epoch of the moment has no name on the map either.
+#[test]
+fn a_track_without_an_epoch_of_the_moment_has_no_name() {
+    let later: Vec<f64> = TEN.iter().map(|second| second + 100.0).collect();
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN), ("b", &later)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    app.cursor.keep(midnight() + 5.0);
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(app.map.large[0].is_some() && app.map.large[1].is_none());
+    let texts = texts_on_map(&shapes);
+    let named = |wanted: &str| texts.iter().any(|(text, _)| text == wanted);
+    assert!(named("a.pos") && !named("b.pos"), "{texts:?}");
+}
+
+// There is no step past the ends.
 #[test]
 fn the_steps_stop_at_the_ends() {
     let mut app = map_app();
@@ -394,7 +430,7 @@ fn the_arrow_keys_of_the_slider_step_through_the_epochs() {
     assert_eq!(app.map.camera, camera);
 }
 
-// B8: the bar stands only in the views Map and Plots, and only with two moments.
+// The bar stands only in the views Map and Plots, and only with two moments.
 #[test]
 fn other_views_and_one_moment_have_no_bar() {
     let mut app = map_app();
@@ -413,7 +449,7 @@ fn other_views_and_one_moment_have_no_bar() {
     }
 }
 
-// B9: in a small window with eight files the bar, the status line and the map fit and
+// In a small window with eight files the bar, the status line and the map fit and
 // the time stands whole in the window.
 #[test]
 fn the_bar_fits_a_small_window() {
@@ -434,6 +470,15 @@ fn the_bar_fits_a_small_window() {
         assert!(slider.width() > 200.0, "{slider:?}");
         assert!(text.contains("00:00:10.0 GPST"), "{text}");
         let time = texts_of(&shapes, "00:00:10.0 GPST").expect("the time");
+        // The status line stands below the bar, inside the window.
+        for text in ["Not connected", "8 files, 88 points"] {
+            let status = texts_of(&shapes, text).expect("the status line");
+            let inside = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+            assert!(
+                inside.contains_rect(status) && status.top() >= slider.bottom(),
+                "{status:?} {slider:?}"
+            );
+        }
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
         assert!(
             window.contains_rect(time) && time.left() > slider.right(),
@@ -466,7 +511,7 @@ pub(super) fn texts_of(shapes: &[egui::Shape], wanted: &str) -> Option<egui::Rec
     })
 }
 
-// B10: a strip of a track that grows is made once a second at most.
+// A strip of a track that grows is made once a second at most.
 #[test]
 fn a_growing_track_gets_one_strip_a_second() {
     let mut app = map_app();
@@ -476,6 +521,26 @@ fn a_growing_track_gets_one_strip_a_second() {
     app.bar = TimeBar::default();
     for i in 0..10 {
         add_points(&mut app, 1_000_000.0 + f64::from(i), 1);
+        frame_sized(&mut app, HIGH, Vec::new());
+    }
+    assert_eq!(app.bar.made, 1);
+    app.set_now = Some(test_now() + Duration::from_secs(2));
+    frame_sized(&mut app, HIGH, Vec::new());
+    assert_eq!(app.bar.made, 2);
+}
+
+// A file beside a live receiver: new epochs move the end of the slider, and the strip of
+// the file is still made once a second only.
+#[test]
+fn the_strip_of_a_file_beside_a_live_track_is_made_once_a_second() {
+    let mut app = map_app();
+    live(&mut app, 100.0, 11);
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    app.bar = TimeBar::default();
+    for i in 0..10 {
+        add_points(&mut app, 111.0 + f64::from(i), 1);
         frame_sized(&mut app, HIGH, Vec::new());
     }
     assert_eq!(app.bar.made, 1);
@@ -638,11 +703,43 @@ fn a_key_that_a_field_or_a_window_takes_does_not_play() {
     let field = place_of(&mut app, &baud.to_string());
     click_at(&mut app, field);
     assert!(app.ctx.text_edit_focused());
-    hit(&mut app, egui::Key::Space);
+    let typed = egui::Event::Text(" ".to_owned());
+    frame_sized(&mut app, HIGH, vec![key(egui::Key::Space, true), typed]);
+    frame_sized(&mut app, HIGH, vec![key(egui::Key::Space, false)]);
+    let (text, _) = shown(&mut app, HIGH);
     assert!(!app.cursor.playing());
+    let with_space = |line: &str| line.contains(' ') && line.replace(' ', "") == baud.to_string();
+    assert!(text.lines().any(with_space), "{text}");
     app.ctx.memory_mut(egui::Memory::stop_text_input);
     app.rinex.open(std::path::Path::new("made-up.ubx"));
     shown(&mut app, HIGH);
+    hit(&mut app, egui::Key::Space);
+    assert!(!app.cursor.playing());
+}
+
+// The space bar on the focused button clicks it: Play starts once and does not stop in
+// the same press.
+#[test]
+fn a_space_on_the_focused_play_button_plays_once() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &hundred())]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let play = place_of(&mut app, "Play");
+    let focused_on_play = |app: &App| {
+        let focused = app.ctx.memory(|memory| memory.focused());
+        let response = focused.and_then(|id| app.ctx.read_response(id));
+        response.is_some_and(|response| response.rect.contains(play))
+    };
+    for _ in 0..200 {
+        if focused_on_play(&app) {
+            break;
+        }
+        hit(&mut app, egui::Key::Tab);
+    }
+    assert!(focused_on_play(&app));
+    hit(&mut app, egui::Key::Space);
+    assert!(app.cursor.playing());
     hit(&mut app, egui::Key::Space);
     assert!(!app.cursor.playing());
 }
@@ -688,6 +785,77 @@ fn the_pointer_over_a_plot_does_not_stop_play() {
     assert!((40.0..60.0).contains(&kept), "{kept}");
     pass(&mut app, 2);
     assert_eq!(moment(&app), Some(kept + 2.0));
+}
+
+// The file that Play is in is hidden: Play goes on in the one that is left.
+#[test]
+fn play_goes_on_when_the_file_that_it_is_in_is_hidden() {
+    let later: Vec<f64> = TEN.iter().map(|second| second + 1_000.0).collect();
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN), ("b", &later)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    app.cursor.keep(midnight() + 5.0);
+    hit(&mut app, egui::Key::Space);
+    assert_eq!(moment(&app), Some(5.0));
+    let number = app.files.rows().next().expect("a row").number();
+    app.layers.hide(TrackOrigin::File(number));
+    pass(&mut app, 1);
+    assert_eq!(moment(&app), Some(1_001.0));
+}
+
+/// Leaves the pointer on the East plot of the files of [`hundred`], clicks there and gives
+/// the moment that the click kept.
+fn rest_on_a_plot(app: &mut App) -> (egui::Pos2, f64) {
+    app.view = View::Plots;
+    shown(app, HIGH);
+    let plot = east_plot(app);
+    click_at(app, plot);
+    (plot, moment(app).expect("a moment"))
+}
+
+// A pointer that rests on a plot does not take back what the keys do.
+#[test]
+fn the_keys_hold_while_the_pointer_rests_on_a_plot() {
+    let mut app = App::offline();
+    open_files(&mut app, &[("a", &hundred())]);
+    let (_, kept) = rest_on_a_plot(&mut app);
+    hit(&mut app, egui::Key::Period);
+    hit(&mut app, egui::Key::Period);
+    assert_eq!(moment(&app), Some(kept + 2.0));
+    hit(&mut app, egui::Key::Comma);
+    assert_eq!(moment(&app), Some(kept + 1.0));
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 10);
+    hit(&mut app, egui::Key::Space);
+    assert_eq!(moment(&app), Some(kept + 11.0));
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 100);
+    assert!(!app.cursor.playing());
+    assert_eq!(moment(&app), Some(100.0), "the end");
+}
+
+// A double click in a plot shows all times again and keeps no moment, as on the map.
+#[test]
+fn a_double_click_in_a_plot_keeps_the_moment_of_before() {
+    let mut app = App::offline();
+    open_files(&mut app, &[("a", &hundred())]);
+    app.view = View::Plots;
+    for before in [None, Some(8.0)] {
+        app.cursor.live();
+        if let Some(second) = before {
+            app.cursor.keep(midnight() + second);
+        }
+        shown(&mut app, HIGH);
+        rest(&mut app);
+        let plot = east_plot(&mut app);
+        frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(plot)]);
+        for pressed in [true, false, true, false] {
+            frame_sized(&mut app, HIGH, vec![pointer_button(plot, pressed)]);
+        }
+        shown(&mut app, HIGH);
+        assert_eq!(moment(&app), before);
+    }
 }
 
 // The text at the top keeps its width while Play goes through the times.
@@ -796,6 +964,37 @@ fn a_click_near_a_mark_keeps_its_time() {
     rest(&mut app);
     let other = mark_of(&app, 1, 6);
     click_at(&mut app, other + egui::vec2(30.0, 0.0));
+    assert_eq!(moment(&app), Some(3.0));
+}
+
+// Of two files with other times, the click takes the time of the file of the mark.
+#[test]
+fn a_click_takes_the_time_of_the_track_of_the_mark() {
+    let later: Vec<f64> = TEN.iter().map(|second| second + 100.0).collect();
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN), ("b", &later)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    for (row, wanted) in [(1, 103.0), (0, 3.0)] {
+        app.cursor.live();
+        rest(&mut app);
+        let mark = mark_of(&app, row, 3);
+        click_at(&mut app, mark);
+        assert_eq!(moment(&app), Some(wanted), "row {row}");
+    }
+}
+
+// Two files at the same places: the mark of the top row of the list wins.
+#[test]
+fn of_two_marks_as_near_the_top_row_wins() {
+    let later: Vec<f64> = TEN.iter().map(|second| second + 100.0).collect();
+    let mut app = map_app();
+    open_files_apart(&mut app, &[("a", &TEN), ("b", &later)], 0.0);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let mark = mark_of(&app, 1, 3);
+    assert_eq!(mark, mark_of(&app, 0, 3), "one place");
+    click_at(&mut app, mark);
     assert_eq!(moment(&app), Some(3.0));
 }
 

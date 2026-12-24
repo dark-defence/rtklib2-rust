@@ -444,6 +444,8 @@ pub(crate) struct PlotsView {
     difference: difference::DifferenceTab,
     values: values::ValuesTab,
     cursor: TimeCursor,
+    /// Where the pointer was when a time plot last looked at it.
+    pointed_from: Option<egui::Pos2>,
     strips: Strips,
     scatter: Option<(ScatterKey, Marks)>,
     /// What the ground plot shows all points of; else it starts near most of them.

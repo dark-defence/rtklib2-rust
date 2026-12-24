@@ -84,17 +84,7 @@ fn as_epochs<'a>(layers: &'a [FileEpochs<'_>]) -> Vec<&'a dyn Epochs> {
 impl PlotsView {
     /// The shown files as layers of epochs.
     fn layers<'a>(files: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
-        files
-            .iter()
-            .map(|plotted| {
-                let series = plotted.file.series();
-                FileEpochs {
-                    midnight: series.midnight,
-                    times: &series.times,
-                    step_s: plotted.file.file().step_s,
-                }
-            })
-            .collect()
+        files.iter().map(|plotted| plotted.file.epochs()).collect()
     }
 
     /// The moment of the cursor and the epochs of it; `None` when there is no cursor or
@@ -106,7 +96,8 @@ impl PlotsView {
     }
 
     /// Takes what the user did with a time plot: the range of time, and the moment under
-    /// the pointer, which becomes the nearest epoch of `files`. A click keeps it.
+    /// a pointer that moved, which becomes the nearest epoch of `files`. A click keeps
+    /// it.
     pub(super) fn take(&mut self, ctx: &egui::Context, shown: &Shown, files: &[PlotFile<'_>]) {
         if let Some(range) = shown.range {
             self.range = range;
@@ -119,10 +110,16 @@ impl PlotsView {
         let Some(epoch) = cursor::snap(&as_epochs(&layers), origin + at) else {
             return;
         };
-        let changed = if shown.clicked {
-            self.cursor.keep(epoch)
+        // A pointer that rests leaves the moment to the keys and to Play.
+        let place = ctx.input(|input| input.pointer.latest_pos());
+        let moved = std::mem::replace(&mut self.pointed_from, place) != place;
+        // A double click shows all times again: it takes back what its first click kept.
+        let changed = if matches!(shown.range, Some(None)) {
+            self.cursor.take_back()
+        } else if shown.clicked {
+            self.cursor.click(Some(epoch))
         } else {
-            self.cursor.point(epoch)
+            moved && self.cursor.point(epoch)
         };
         if changed {
             ctx.request_repaint();
