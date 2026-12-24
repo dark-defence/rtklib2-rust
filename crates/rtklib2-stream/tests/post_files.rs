@@ -890,3 +890,62 @@ fn a_single_point_run_gives_the_lines_of_c() {
     assert_lines("single", &text, &c);
     assert_eq!(lines.len(), 2);
 }
+
+/// Runs `inputs` with the options of `post_base_llh.conf` and a step of 900 s into `name`.
+fn base_llh_into(inputs: &PostFiles, name: &str) -> PostReport {
+    let (options, conf) = options("post_base_llh.conf");
+    run_to_files(
+        inputs,
+        &span(None, None, 900.0),
+        &BasePosition::Given(base_position(&conf)),
+        &output(),
+        name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run")
+}
+
+#[test]
+fn a_missing_output_folder_is_made() {
+    at_root();
+    let temp = Temp::new("folders");
+    let name = temp.name("a/b/out.pos");
+    base_llh_into(&gps_lists(), &name);
+    let text = std::fs::read_to_string(&name).expect("output");
+    let c = read_stable_or_original_text("post_base_llh.pos");
+    assert_file("folders", &text, &c);
+}
+
+#[test]
+fn two_navigation_files_give_the_lines_of_one_in_both_orders() {
+    at_root();
+    let temp = Temp::new("two-nav");
+    let whole = std::fs::read_to_string(GPS[2]).expect("navigation file");
+    let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+    let header_end = lines.iter().position(|line| line.contains("END OF HEADER"));
+    let (header, records) = lines.split_at(header_end.expect("a header") + 1);
+    // A GPS record of this version has 8 lines.
+    assert_eq!(records.len() % 8, 0);
+    let (first, second) = records.split_at(records.len() / 16 * 8);
+    let parts = [("first.05n", first), ("second.05n", second)].map(|(name, part)| {
+        let name = temp.name(name);
+        std::fs::write(&name, format!("{}{}", header.concat(), part.concat())).expect("part");
+        name
+    });
+    let c = read_stable_or_original_text("post_base_llh.pos");
+    for (index, order) in [[0, 1], [1, 0]].into_iter().enumerate() {
+        let mut inputs = gps_lists();
+        inputs.navigation = order.map(|part| parts[part].clone()).to_vec();
+        let name = temp.name(&format!("out{index}.pos"));
+        base_llh_into(&inputs, &name);
+        let text = std::fs::read_to_string(&name).expect("output");
+        if WHOLE_C_TEXT_RULE {
+            assert_eq!(
+                rtk_harness::pos_solution_text_lines(&text),
+                rtk_harness::pos_solution_text_lines(&c)
+            );
+        }
+        assert_lines("two-nav", &text, &c);
+    }
+}
