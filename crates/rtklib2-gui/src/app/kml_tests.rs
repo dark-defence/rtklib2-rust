@@ -456,3 +456,126 @@ fn a_view_with_too_many_lines_says_that_some_are_missing() {
     click(&mut app, tick);
     assert!(!window_text(&mut app).contains(said));
 }
+
+/// A place with a name, `east` thousandths of a degree from the middle.
+fn named(name: &str, east: f64) -> String {
+    let lon = LON + east / 1000.0;
+    format!(
+        "<Placemark><name>{name}</name><Point><coordinates>{lon},{LAT}</coordinates>\
+         </Point></Placemark>"
+    )
+}
+
+/// The box of each drawn text that is `wanted`.
+fn texts(app: &mut App, wanted: &str) -> Vec<egui::Rect> {
+    let found = shapes(app).into_iter().filter_map(|shape| match shape {
+        Shape::Text(text) if text.galley.text() == wanted => Some(text.visual_bounding_rect()),
+        _ => None,
+    });
+    found.collect()
+}
+
+/// A second place far enough from the first, so that the file has no ring.
+fn other() -> String {
+    named("", 3.0)
+}
+
+#[test]
+fn a_name_stands_right_of_its_dot_or_left_of_it_or_not_at_all() {
+    let mut app = kml_app("m5", &[("a.kml", named("Spring", 0.0) + &other())]);
+    // The first frame moves to the file; the view is then set again.
+    shapes(&mut app);
+    app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
+    let at = dots(&mut app)[0].1;
+    let right = texts(&mut app, "Spring")[0];
+    assert!(right.left() > at.x && (right.center().y - at.y).abs() < 2.0);
+    // At the right edge of the view it stands left of the dot.
+    app.map.camera = map_window(LAT, LON - 0.0065, 1_000.0).map.camera;
+    let at = dots(&mut app)[0].1;
+    let left = texts(&mut app, "Spring")[0];
+    assert!(
+        left.right() < at.x && (left.center().y - at.y).abs() < 2.0,
+        "{at} {left}"
+    );
+}
+
+#[test]
+fn a_name_with_no_room_beside_its_dot_is_left_out() {
+    // Dots left and right of the first one, nearer than its name is wide.
+    let body = [
+        named("A very long name of a place", 0.0),
+        named("West", -0.3),
+        named("East", 0.3),
+    ]
+    .concat();
+    let mut app = kml_app("m5b", &[("a.kml", body)]);
+    shapes(&mut app);
+    app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
+    assert_eq!(dots(&mut app).len(), 3);
+    assert!(texts(&mut app, "A very long name of a place").is_empty());
+}
+
+#[test]
+fn of_two_names_on_one_spot_that_of_the_upper_file_is_shown() {
+    let files = [
+        ("a.kml", named("First", 0.0) + &other()),
+        ("b.kml", named("Second", 0.0) + &other()),
+    ];
+    let mut app = kml_app("names", &files);
+    shapes(&mut app);
+    app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
+    let shown = |app: &mut App| (texts(app, "First").len(), texts(app, "Second").len());
+    assert_eq!(shown(&mut app), (1, 0));
+    let menu = spoken(&mut app, "Menu of b.kml");
+    click(&mut app, menu);
+    let up = place_of(&mut app, "Move up");
+    click(&mut app, up);
+    assert_eq!(shown(&mut app), (0, 1));
+}
+
+#[test]
+fn a_file_with_a_ring_has_no_names_of_places() {
+    let body = named("Spring", 0.0) + &named("Well", 0.2);
+    let mut app = kml_app("m10", &[("a.kml", body)]);
+    shapes(&mut app);
+    app.map.camera = map_window(LAT, LON, 500_000.0).map.camera;
+    assert_eq!(rings(&mut app), 1);
+    assert!(texts(&mut app, "Spring").is_empty() && texts(&mut app, "Well").is_empty());
+    app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
+    assert_eq!(rings(&mut app), 0);
+    assert_eq!(texts(&mut app, "Spring").len(), 1);
+}
+
+#[test]
+fn a_city_name_gives_way_to_the_name_of_a_place() {
+    // The built-in map names this city at these degrees.
+    let (lat, lon, city) = (47.38, 8.55, "Z\u{fc}rich");
+    let place = format!(
+        "<Placemark><name>A long name over the city</name><Point>\
+         <coordinates>{lon},{lat}</coordinates></Point></Placemark>"
+    );
+    let other = "<Placemark><name>Far</name><Point><coordinates>9.4,47.4</coordinates>\
+                 </Point></Placemark>";
+    let mut app = kml_app("m6", &[("a.kml", format!("{place}{other}"))]);
+    shapes(&mut app);
+    app.map.camera = map_window(lat, lon, 200_000.0).map.camera;
+    assert!(texts(&mut app, city).is_empty());
+    let tick = spoken(&mut app, "Show a.kml");
+    click(&mut app, tick);
+    assert_eq!(texts(&mut app, city).len(), 1);
+}
+
+#[test]
+fn a_place_keeps_the_colour_of_a_dark_map_over_satellite_pictures() {
+    let body = "<Placemark><Point><coordinates>8.5,47.4</coordinates></Point></Placemark>";
+    let mut app = kml_app("m7", &[("a.kml", body.to_owned())]);
+    app.ground.base = Base::Satellite;
+    app.ctx.set_theme(egui::Theme::Light);
+    let dark = crate::map::shapes::Colours::of(true).own;
+    assert_eq!(dots(&mut app)[0].0, dark);
+    app.ground.base = Base::World;
+    assert_eq!(
+        dots(&mut app)[0].0,
+        crate::map::shapes::Colours::of(false).own
+    );
+}
