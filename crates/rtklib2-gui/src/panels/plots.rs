@@ -8,7 +8,7 @@
 use std::fmt;
 
 use eframe::egui;
-use egui_plot::{GridMark, Line, MarkerShape, PlotPoint, PlotPoints};
+use egui_plot::{AxisHints, GridInput, GridMark, Line, MarkerShape, Plot, PlotPoint, PlotPoints};
 use egui_plot::{PlotUi, Points};
 use rtklib2_core::time::Time;
 
@@ -75,7 +75,7 @@ const COLUMNS_PER_MARK: usize = 2;
 const MARK_RADIUS: f32 = 1.5;
 
 /// Width left of each plot for its axis, so that the three time axes are in line.
-const Y_AXIS_WIDTH: f32 = 60.0;
+const Y_AXIS_WIDTH: f32 = 84.0;
 
 /// Radius of a mark in the ground plot, in points.
 fn marker_radius() -> f32 {
@@ -87,6 +87,10 @@ const Y_MARGIN: f64 = 0.05;
 
 /// The room above and below a line of one value only, in m.
 const Y_FLAT_M: f64 = 1.0;
+
+/// The least range of values that the value axis shows, in m: values that differ by less
+/// stand in the middle of it, and the labels keep a few decimals.
+const Y_SPAN_MIN_M: f64 = 0.001;
 
 /// The room before and after the only time of the files, in s.
 const X_FLAT_S: f64 = 1.0;
@@ -110,6 +114,17 @@ const STEPS_S: [f64; 20] = [
     10_800.0, 21_600.0, 43_200.0, 86_400.0, 172_800.0, 432_000.0,
 ];
 
+/// The least distance on screen between two labels of a value axis, in points: more than
+/// the height of a label.
+const VALUE_LABEL_GAP_POINTS: f64 = 18.0;
+
+/// The steps of a value axis within one power of ten; the last one is the first step of
+/// the next power.
+const VALUE_STEPS: [f64; 4] = [1.0, 2.0, 5.0, 10.0];
+
+/// The share of a power of ten that the logarithm of a step may miss by rounding.
+const LOG_SLACK: f64 = 1e-9;
+
 const MINUTE_S: f64 = 60.0;
 const HOUR_S: f64 = 3_600.0;
 const DAY_S: f64 = 86_400.0;
@@ -126,7 +141,43 @@ fn step_for(least: f64) -> f64 {
     step
 }
 
-/// The marks of the time axis at the multiples of `step` in `bounds`, in s.
+/// The shortest of the steps 1, 2 or 5 times a power of ten that is at least `least`.
+fn value_step(least: f64) -> f64 {
+    if !(least.is_finite() && least > 0.0) {
+        return 1.0;
+    }
+    let power = 10_f64.powf(least.log10().floor());
+    let mut steps = VALUE_STEPS.into_iter().map(|factor| factor * power);
+    let found = steps.find(|&step| step >= least * (1.0 - LOG_SLACK));
+    found.unwrap_or(VALUE_STEPS[VALUE_STEPS.len() - 1] * power)
+}
+
+/// The label of `value` on an axis with marks `step` apart: with the decimals of the
+/// step, and zero without a sign.
+fn value_label(value: f64, step: f64) -> String {
+    let decimals = (-(step.log10() + LOG_SLACK).floor()).max(0.0) as usize;
+    let value = if value.abs() < step / 2.0 { 0.0 } else { value };
+    format!("{value:.decimals$}")
+}
+
+/// Gives the plot a value axis that can be read: a grid line and a label at each step of
+/// [`value_step`], as close as the labels may stand. `axis` holds the text and the width
+/// of the axis; `whole` allows whole numbers only.
+pub(crate) fn value_axis<'a>(plot: Plot<'a>, axis: AxisHints<'a>, whole: bool) -> Plot<'a> {
+    let least_step = if whole { 1.0 } else { 0.0 };
+    let gap = VALUE_LABEL_GAP_POINTS as f32;
+    // A label is drawn in full from this distance on.
+    let axis = axis
+        .label_spacing(egui::Rangef::new(gap - 1.0, gap))
+        .formatter(|mark: GridMark, _| value_label(mark.value, mark.step_size));
+    plot.custom_y_axes(vec![axis])
+        .y_grid_spacer(move |input: GridInput| {
+            let least = input.base_step_size * VALUE_LABEL_GAP_POINTS / GRID_SPACING_POINTS;
+            time_marks(input.bounds, value_step(least).max(least_step))
+        })
+}
+
+/// The marks of an axis at the multiples of `step` in `bounds`.
 fn time_marks(bounds: (f64, f64), step: f64) -> Vec<GridMark> {
     let first = (bounds.0 / step).ceil() as i64;
     let last = (bounds.1 / step).floor() as i64;
@@ -324,6 +375,9 @@ pub(crate) struct PlotsView {
     /// The values that the plots of the last frame showed, after the input.
     #[cfg(test)]
     y_seen: [[f64; 2]; AXES.len()],
+    /// The areas of the values of the three plots of the last frame.
+    #[cfg(test)]
+    frames: [Option<egui::Rect>; AXES.len()],
 }
 
 /// It says what the user chose, and no number of a file and no typed place.
@@ -657,6 +711,7 @@ impl PlotsView {
                 self.edges = [shown.frame.left(), shown.frame.right()];
             }
             self.y_seen[index] = shown.y_seen;
+            self.frames[index] = Some(shown.frame);
         }
         self.take(ui.ctx(), &shown, files);
         Some(shown.frame)
@@ -732,8 +787,11 @@ fn y_range<'a>(
     };
     let inside = |p: &&PlotPoint| p.x >= range[0] && p.x <= range[1];
     let [low, high] = span(&mut points.clone().filter(inside)).or_else(|| span(&mut { points }))?;
-    let room = if high > low {
-        (high - low) * Y_MARGIN
+    let span = high - low;
+    let room = if span >= Y_SPAN_MIN_M {
+        span * Y_MARGIN
+    } else if span > 0.0 {
+        (Y_SPAN_MIN_M - span) / 2.0
     } else {
         Y_FLAT_M
     };

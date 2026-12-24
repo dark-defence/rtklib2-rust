@@ -90,7 +90,7 @@ pub(super) fn strip_pieces(frame: &Frame) -> Vec<(egui::Rect, Color32)> {
     let mut all = Vec::new();
     frame.shapes.iter().for_each(|c| rects(&c.shape, &mut all));
     all.retain(|(rect, _)| {
-        (rect.height() - 10.0).abs() < 0.1 && rect.width() > 20.0 && rect.right() < side_left()
+        (rect.height() - 10.0).abs() < 0.1 && rect.width() > 20.0 && rect.right() <= side_left()
     });
     all
 }

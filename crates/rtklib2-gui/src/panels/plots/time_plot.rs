@@ -4,15 +4,12 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui;
-use egui_plot::{GridInput, GridMark, Plot, PlotBounds, PlotUi, VLine};
+use egui_plot::{AxisHints, GridInput, GridMark, Plot, PlotBounds, PlotUi, VLine};
 
 use super::{
     Axis, GRID_SPACING_POINTS, LABEL_WIDTH_POINTS, SAME_RANGE, TITLE_HEIGHT, Y_AXIS_WIDTH,
-    step_for, time_label, time_marks, time_title, zoom_with_wheel,
+    step_for, time_label, time_marks, time_title, value_axis, zoom_with_wheel,
 };
-
-/// The steps of an axis of whole numbers.
-const WHOLE_STEPS: [f64; 7] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
 
 /// What a plot shows.
 pub(super) struct Spec<'a> {
@@ -72,8 +69,6 @@ pub(super) fn show<'a>(
         .show_x(false)
         .show_y(false)
         .label_formatter(|_| None)
-        .y_axis_label(spec.label)
-        .y_axis_min_width(Y_AXIS_WIDTH)
         .x_grid_spacer(move |input: GridInput| {
             let least = input.base_step_size * LABEL_WIDTH_POINTS / GRID_SPACING_POINTS;
             time_marks(input.bounds, step_for(least))
@@ -81,12 +76,10 @@ pub(super) fn show<'a>(
         .x_axis_formatter(move |mark: GridMark, _: &RangeInclusive<f64>| {
             time_label(mark.value, mark.step_size, axis.days)
         });
-    if spec.whole {
-        plot = plot.y_grid_spacer(|input: GridInput| {
-            let found = WHOLE_STEPS.into_iter().find(|&s| s >= input.base_step_size);
-            time_marks(input.bounds, found.unwrap_or(WHOLE_STEPS[6]))
-        });
-    }
+    let values = AxisHints::new_y()
+        .label(spec.label)
+        .min_thickness(Y_AXIS_WIDTH);
+    plot = value_axis(plot, values, spec.whole);
     if lowest {
         plot = plot.x_axis_label(time_title(axis));
     }
