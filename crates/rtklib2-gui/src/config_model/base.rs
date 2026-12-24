@@ -404,3 +404,6 @@ impl ConfigModel {
             .collect()
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

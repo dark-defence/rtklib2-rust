@@ -1439,6 +1439,8 @@ fn asks_first(id: KeyId) -> bool {
 }
 
 mod base;
+#[cfg(test)]
+pub(crate) use base::tests as card_tests;
 mod factory;
 mod missing;
 mod screen;
