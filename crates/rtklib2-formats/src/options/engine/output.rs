@@ -12,10 +12,8 @@ impl OptionSet {
     /// [`PosOptions::base`] stays `None` and [`PosOptions::option_lines`] stays empty:
     /// the caller sets them. A baseline form needs the base station. Whether the file
     /// has a header is [`OptionSet::writes_header`]. An `out-timendec` below 0 counts as
-    /// 0, and an `out-maxsolstd` of 0 or below is no limit. `out-outvel` with
-    /// `out-solformat` `enu` is in the list: the writer has no velocity columns in that
-    /// form. A key in the list leaves its field, if it has one, at the default of the
-    /// writer.
+    /// 0, and an `out-maxsolstd` of 0 or below is no limit. A key in the list leaves its
+    /// field, if it has one, at the default of the writer.
     ///
     /// The list is not the whole list of the file: `out-outsingle` and `out-solstatic`
     /// belong to the run (see [`OptionSet::post_options`]), and the solution status file
@@ -41,7 +39,7 @@ impl OptionSet {
         let limit = self.real("out-maxsolstd");
         let options = PosOptions {
             form,
-            velocity: self.on("out-outvel") && form != PosForm::Baseline,
+            velocity: self.on("out-outvel"),
             max_deviation: (limit > 0.0).then_some(limit),
             angle_form: match self.word("out-degform") {
                 "dms" => PosAngleForm::DegreesMinutesSeconds,

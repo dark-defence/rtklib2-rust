@@ -54,8 +54,8 @@ const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
 /// Number of files and of lines that the test compares. A change of the stored files
 /// changes them.
-const FILES_COMPARED: usize = 214;
-const LINES_COMPARED: usize = 16644;
+const FILES_COMPARED: usize = 215;
+const LINES_COMPARED: usize = 16654;
 
 /// The options of the runs that differ from the default. A file not named here is in
 /// degrees, GPS week and time of week with 3 decimals, with blanks.
@@ -71,7 +71,9 @@ fn options_of(name: &str) -> PosOptions {
         "pos_form_dms.pos" | "pos_form_vel_dms.pos" => o.angle_form = Dms,
         "pos_write_dms_south.pos" => (o.angle_form, o.separator) = (Dms, ";".into()),
         "pos_form_dms_comma.pos" => (o.angle_form, o.separator) = (Dms, ",".into()),
-        "pos_form_enu.pos" | "post_comb_enu.pos" => o.form = Baseline,
+        "pos_form_enu.pos" | "post_comb_enu.pos" | "post_form_vel_enu_events.pos" => {
+            o.form = Baseline;
+        }
         "pos_form_enu_dms.pos" => (o.form, o.angle_form) = (Baseline, Dms),
         "pos_form_hms.pos"
         | "post_opt_ppk.pos"
@@ -114,7 +116,8 @@ fn options_of(name: &str) -> PosOptions {
 }
 
 /// The names that [`options_of`] gives other options than the default.
-const NAMED: [&str; 33] = [
+const NAMED: [&str; 34] = [
+    "post_form_vel_enu_events.pos",
     "pos_form_vel_dms.pos",
     "pos_write_dms_south.pos",
     "pos_form_vel_xyz.pos",
@@ -215,6 +218,16 @@ fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str, velocity: b
         })
 }
 
+/// Whether the line `ours` starts with the line `theirs`, but for the sign of fields
+/// that print as zero.
+fn starts_but_for_zero_signs(ours: &str, theirs: &str) -> bool {
+    ours.get(..theirs.len()).is_some_and(|start| {
+        let fields = start.split_whitespace().zip(theirs.split_whitespace());
+        start.split_whitespace().count() == theirs.split_whitespace().count()
+            && fields.into_iter().all(|(a, b)| a == b || same_zero(a, b))
+    })
+}
+
 /// Whether a solution line in degrees prints a variance of 0 beside a covariance that
 /// is not 0: the words 7 to 12 are the deviations north, east and up and the
 /// covariances north-east, east-up and up-north.
@@ -252,8 +265,9 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
         let no_covariance = *path == testdata("reference").join(NO_COVARIANCE_RUN);
         let baseline = options_of(name).form == PosForm::Baseline
             || column.is_some_and(|l| l.contains("e-baseline"));
-        // A baseline line has no velocity fields, although its names are stored.
-        if velocity && baseline
+        // A baseline line of RTKLIB-EX has no velocity fields, although its names are
+        // stored: own test. A file with names and no line is compared here.
+        if velocity && baseline && text.lines().any(|l| !l.starts_with('%'))
             || no_covariance
             || name == NO_BASE_RUN
             || EXCLUDED.iter().any(|(n, _)| *n == name)
@@ -289,11 +303,12 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
     assert_eq!((compared, lines), (FILES_COMPARED, LINES_COMPARED));
 }
 
-/// Baseline files with velocity names: each line starts with the line of the writer,
-/// which has no such columns or names in this form. The sign of a printed zero of a
-/// position field is lost in the text too.
+/// Baseline files with velocity names: RTKLIB-EX writes the names and no numbers, the
+/// writer writes both (known difference KD-PS16). So each header line is equal, and each
+/// line starts with the stored one and has nine fields more. The sign of a printed zero
+/// of a position field is lost in the text.
 #[test]
-fn the_fields_before_the_velocity_of_a_baseline_are_those_of_the_stored_files() {
+fn a_baseline_with_velocity_writes_the_stored_lines_and_nine_fields() {
     let mut dms = PosOptions::default();
     (dms.form, dms.angle_form) = (PosForm::Baseline, PosAngleForm::DegreesMinutesSeconds);
     (dms.time_system, dms.time_form) = (PosTimeSystem::Jst, PosTimeForm::Calendar);
@@ -301,7 +316,8 @@ fn the_fields_before_the_velocity_of_a_baseline_are_those_of_the_stored_files() 
     degrees.form = PosForm::Baseline;
     for (name, mut options) in [
         ("pos_write_enu_dms.pos", dms),
-        ("post_form_vel_enu.pos", degrees),
+        ("post_form_vel_enu.pos", degrees.clone()),
+        ("stable/post_form_vel_enu.pos", degrees),
     ] {
         let path = testdata("reference").join(name);
         let text = fs::read_to_string(&path).unwrap();
@@ -312,17 +328,16 @@ fn the_fields_before_the_velocity_of_a_baseline_are_those_of_the_stored_files() 
         let ours = written(header_of(&text).as_ref(), &options, &solutions);
         assert_eq!(ours.lines().count(), text.lines().count(), "{name}");
         for (ours, theirs) in ours.lines().zip(text.lines()) {
-            let start = theirs.get(..ours.len()).unwrap_or(theirs);
-            let words = |line: &str| -> Vec<String> {
-                line.split_whitespace().map(str::to_string).collect()
-            };
-            let (a, b) = (words(ours), words(start));
-            let same =
-                a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| a == b || same_zero(a, b));
+            if theirs.starts_with('%') {
+                assert_eq!(ours, theirs, "{name}");
+                continue;
+            }
             assert!(
-                ours == start || !theirs.starts_with('%') && ours.len() == start.len() && same,
+                starts_but_for_zero_signs(ours, theirs),
                 "{name}:\nours   {ours:?}\ntheirs {theirs:?}"
             );
+            let count = |line: &str| line.split_whitespace().count();
+            assert_eq!(count(ours), count(theirs) + VELOCITY_FIELDS, "{name}");
         }
     }
 }

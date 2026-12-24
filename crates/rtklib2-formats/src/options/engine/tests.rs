@@ -216,11 +216,6 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
         let expected: &[&str] = if writer { &[key] } else { &[] };
         assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), expected);
     }
-    // The velocity is listed with east, north and up only.
-    let values = [("out-outvel", "on"), ("out-solformat", "enu")];
-    check(&[(&values, ["", "", "", "out-outvel"])]);
-    let (options, list) = set_of(&values).pos_options();
-    assert_eq!((options.velocity, keys(&list)), (false, vec!["out-outvel"]));
 }
 
 /// A value of a key of the solution file that the writer can do is not listed.
@@ -284,7 +279,7 @@ fn each_writer_field_takes_the_value_of_its_key() {
     ] {
         assert_eq!(options(&[("out-timesys", word)]).time_system, system);
     }
-    for (form, velocity) in [("llh", true), ("xyz", true), ("enu", false)] {
+    for (form, velocity) in [("llh", true), ("xyz", true), ("enu", true)] {
         let read = options(&[("out-outvel", "on"), ("out-solformat", form)]);
         assert_eq!(read.velocity, velocity, "{form}");
     }

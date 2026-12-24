@@ -445,8 +445,9 @@ const WRITER_CASES: [WriterCase; 26] = [
     ("pos_write_enu_dms", |o| {
         baseline(o);
         dms(o);
+        velocity(o);
         (o.time_system, o.time_form) = (PosTimeSystem::Jst, PosTimeForm::Calendar);
-    }, "out-outvel"),
+    }, ""),
     ("pos_write_fixed", unchanged, "out-outopt"),
     ("pos_write_limit", |o| o.max_deviation = Some(0.34), ""),
     ("pos_write_moving", baseline, "out-outopt"),
@@ -469,7 +470,7 @@ const WRITER_CASES: [WriterCase; 26] = [
     ("post_form_only_opts", unchanged, "out-outopt"),
     ("post_form_rtk", unchanged, "out-outopt"),
     ("post_form_single", unchanged, "out-outopt"),
-    ("post_form_vel_enu", baseline, "out-outvel"),
+    ("post_form_vel_enu", |o| { baseline(o); velocity(o); }, ""),
     ("post_form_ztd", unchanged, "out-outopt"),
 ];
 

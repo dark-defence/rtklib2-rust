@@ -314,6 +314,14 @@ fn assert_velocity(
             let ([a, b, c], [d, e, f]) = covariance_roots(&velocity.covariance);
             (velocity.ecef, [a, b, c, d, e, f])
         }
+        // East, north, up of the base station, which is not the place of the solution.
+        Some(velocity) if options.form == PosForm::Baseline => {
+            let place = ecef_to_geodetic(&options.base.unwrap());
+            let enu = ecef_to_enu(&place, &EcefVector::from_raw(velocity.ecef));
+            let q = covariance_to_enu(&place, &velocity.covariance);
+            let ([a, b, c], [d, e, f]) = covariance_roots(&q);
+            (enu.into_array(), [a, b, c, d, e, f])
+        }
         Some(_) => {
             let [east, north, up] = solution.velocity_enu().unwrap();
             let d = solution.velocity_enu_deviations().unwrap();
@@ -403,10 +411,7 @@ fn every_form_is_read_back_within_half_a_step() {
                         "{difference} on axis {axis}"
                     );
                 }
-                prop_assert_eq!(
-                    record.velocity.is_some(),
-                    options.velocity && options.form != PosForm::Baseline
-                );
+                prop_assert_eq!(record.velocity.is_some(), options.velocity);
                 if let Some(velocity) = record.velocity {
                     assert_velocity(&options, solution, &velocity)?;
                 }

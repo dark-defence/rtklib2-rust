@@ -636,7 +636,7 @@ mod tests {
     use super::*;
     use rtklib2_core::consts::RE_WGS84;
     use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
-    use rtklib2_core::spp::SolutionStatus;
+    use rtklib2_core::spp::{SolutionStatus, Velocity};
 
     fn header() -> PosHeader {
         PosHeader {
@@ -663,6 +663,32 @@ mod tests {
         ] {
             assert_eq!(!above_limit(&solution, limit), written, "{limit:?}");
         }
+    }
+
+    /// East, north, up with the velocity: nine values in the local frame of the base
+    /// station, in the order ve, vn, vu and their deviations e, n, u, en, nu, ue. The
+    /// base is on the equator at longitude 0, so there east is the ECEF y axis, north z
+    /// and up x. The solution is at longitude 90, where these axes are others, so a turn
+    /// at its place fails. Source: the printf rule, by hand. Velocity x 1, y 2, z 3:
+    /// east 2, north 3, up 1. Covariance as `DISTINCT`: east 2, north 3, up 4,
+    /// east-north 0.5, north-up 2.5, up-east -1.5.
+    #[test]
+    fn the_velocity_of_a_baseline_is_in_the_frame_of_the_base() {
+        let mut solution = equator_solution(DISTINCT);
+        solution.position = EcefPosition::from_raw([0.0, RE_WGS84 + 100.0, 0.0]);
+        solution.velocity = Some(Velocity {
+            ecef: [1.0, 2.0, 3.0],
+            covariance: DISTINCT,
+            clock_drift: None,
+        });
+        let mut options = PosOptions::default();
+        (options.form, options.velocity) = (PosForm::Baseline, true);
+        options.base = Some(EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]));
+        let mut writer = PosWriter::with_options(Vec::new(), None, &options).unwrap();
+        writer.write(&solution).unwrap();
+        let text = String::from_utf8(writer.into_inner()).unwrap();
+        let values = "    2.00000    3.00000    1.00000   2.00000  3.00000  4.00000  0.50000  2.50000 -1.50000\r\n";
+        assert!(last_line(&text).ends_with(values), "{:?}", last_line(&text));
     }
 
     /// A point on the equator at longitude 0, 100 m above the ellipsoid. There the local

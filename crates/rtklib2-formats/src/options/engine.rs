@@ -269,7 +269,7 @@ const STATES: [(&str, State); 128] = [
     ("out-solformat", Output(|s| s.word("out-solformat") == "nmea")),
     ("out-outhead", Field),
     ("out-outopt", Output(|s| s.word("out-outopt") != "off")),
-    ("out-outvel", Output(|s| s.on("out-outvel") && s.word("out-solformat") == "enu")),
+    ("out-outvel", Field),
     ("out-timesys", Field),
     ("out-timeform", Field),
     ("out-timendec", Field),
