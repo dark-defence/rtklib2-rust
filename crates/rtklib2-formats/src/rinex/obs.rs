@@ -1417,7 +1417,13 @@ impl<R: BufRead> Decoder<R> {
     /// satellite in one epoch.
     fn finish(self) -> RinexObs {
         let mut marks = self.marks;
-        let mut epochs = sort_epochs(self.epochs, &mut marks);
+        let (mut epochs, places) = sort_epochs(self.epochs);
+        for mark in &mut marks {
+            // A mark behind the last epoch stays there.
+            if let Some(&place) = places.get(mark.epoch) {
+                mark.epoch = place;
+            }
+        }
         for epoch in &mut epochs {
             // The sort is stable, so the first record of a satellite stays.
             epoch.satellites.sort_by_key(|sat| sat.satellite);
@@ -1434,8 +1440,8 @@ impl<R: BufRead> Decoder<R> {
     }
 }
 
-/// Sorts the epochs by time (stable) and moves the marks along with their epochs.
-fn sort_epochs(epochs: Vec<ObsEpoch>, marks: &mut [TimeMark]) -> Vec<ObsEpoch> {
+/// Sorts the epochs by time (stable). Also gives the new place of each old place.
+pub(super) fn sort_epochs(epochs: Vec<ObsEpoch>) -> (Vec<ObsEpoch>, Vec<usize>) {
     let mut numbered: Vec<(usize, ObsEpoch)> = epochs.into_iter().enumerate().collect();
     numbered.sort_by(|a, b| time_order(a.1.time, b.1.time));
     let mut places = vec![0; numbered.len()];
@@ -1444,10 +1450,8 @@ fn sort_epochs(epochs: Vec<ObsEpoch>, marks: &mut [TimeMark]) -> Vec<ObsEpoch> {
             *place = new;
         }
     }
-    for mark in marks {
-        if let Some(&new) = places.get(mark.epoch) {
-            mark.epoch = new;
-        }
-    }
-    numbered.into_iter().map(|(_, epoch)| epoch).collect()
+    (
+        numbered.into_iter().map(|(_, epoch)| epoch).collect(),
+        places,
+    )
 }

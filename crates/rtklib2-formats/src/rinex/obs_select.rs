@@ -1,10 +1,12 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! What the observation reader keeps: the time span and step, the slip flags of the epochs
-//! that are left out, and the signals for the positioning engines.
+//! What the observation reader keeps, and the joining of files: the time span and step, the
+//! slip flags of the epochs that are left out, and the signals for the positioning engines.
 
+use super::obs::{RinexObs, sort_epochs};
+use crate::DTTOL;
 use crate::convert::screen::screent;
-use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs};
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, TimeMark};
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
@@ -108,4 +110,131 @@ pub(super) fn keep_engine_signals(epoch: &mut ObsEpoch) {
         sat.signals.shrink_to_fit();
     }
     epoch.satellites.shrink_to_fit();
+}
+
+/// Joins the files of one receiver into one list of epochs in time order.
+///
+/// - Epochs of different files that are at most 0.025 s apart become one epoch, with the
+///   time of the first of these files. Two epochs of one file are never joined.
+/// - A satellite that two files give in one epoch: the first file wins (known difference
+///   K19 of [`read_obs`](super::read_obs)).
+/// - [`RinexObs::station`] is the one of the last file, whole. [`RinexObs::version`] is
+///   the one of the first file (0.0 for no file). The counts are added up.
+/// - [`RinexObs::marks`] follow their epochs, in the order of the files. A mark with no
+///   epoch after it in its file goes to the next joined epoch after the last epoch of that
+///   file.
+///
+/// One file is given back with its epochs sorted by time (stable).
+///
+/// ```
+/// use rtklib2_formats::rinex::join_obs;
+///
+/// assert!(join_obs(Vec::new()).epochs.is_empty());
+/// ```
+pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
+    let version = parts.first().map_or(0.0, |part| part.version);
+    let station = parts
+        .last()
+        .map_or_else(Default::default, |part| part.station.clone());
+    let (mut skipped_records, mut unread_values) = (0_usize, 0_usize);
+    let mut all = Vec::new();
+    // Of each epoch of `all`: the number of its file.
+    let mut file_of = Vec::new();
+    // Of each file: the range of its epochs in `all`, and its marks.
+    let mut marked = Vec::new();
+    for (file, part) in parts.into_iter().enumerate() {
+        skipped_records = skipped_records.saturating_add(part.skipped_records);
+        unread_values = unread_values.saturating_add(part.unread_values);
+        let first = all.len();
+        all.extend(part.epochs);
+        file_of.resize(all.len(), file);
+        marked.push((first..all.len(), part.marks));
+    }
+    let (sorted, places) = sort_epochs(all);
+    let mut sorted_file = vec![0; sorted.len()];
+    for (old, &new) in places.iter().enumerate() {
+        if let (Some(target), Some(&file)) = (sorted_file.get_mut(new), file_of.get(old)) {
+            *target = file;
+        }
+    }
+    let (epochs, groups) = merge_epochs(sorted.into_iter().zip(sorted_file));
+    // The joined epoch of the epoch `old` of `all`.
+    let joined = |old: usize| places.get(old).and_then(|&new| groups.get(new)).copied();
+    let mut marks = Vec::new();
+    for (range, part_marks) in marked {
+        for mark in part_marks {
+            let inside = range.start.saturating_add(mark.epoch);
+            let epoch = if range.contains(&inside) {
+                joined(inside)
+            } else if range.is_empty() {
+                // A file with no epoch: the place comes from the time.
+                Some(epochs.iter().filter(|e| e.time - mark.time < 0.0).count())
+            } else {
+                range.clone().filter_map(joined).max().map(|last| last + 1)
+            };
+            let epoch = epoch.unwrap_or(epochs.len());
+            marks.push(TimeMark { epoch, ..mark });
+        }
+    }
+    RinexObs {
+        version,
+        epochs,
+        skipped_records,
+        unread_values,
+        station,
+        marks,
+    }
+}
+
+/// Joins the epochs of different files that are close in time. The input is in time order,
+/// each epoch with the number of its file. Gives the joined epochs and, for each input
+/// epoch, its place in them.
+fn merge_epochs(sorted: impl Iterator<Item = (ObsEpoch, usize)>) -> (Vec<ObsEpoch>, Vec<usize>) {
+    let mut groups: Vec<Vec<(usize, ObsEpoch)>> = Vec::new();
+    for (epoch, file) in sorted {
+        match groups.last_mut() {
+            Some(group)
+                if group
+                    .first()
+                    .is_some_and(|(_, first)| epoch.time - first.time <= DTTOL)
+                    && group.iter().all(|&(other, _)| other != file) =>
+            {
+                group.push((file, epoch));
+            }
+            _ => groups.push(vec![(file, epoch)]),
+        }
+    }
+    let mut epochs = Vec::new();
+    let mut places = Vec::new();
+    for mut group in groups {
+        // The members of a group stand side by side in the input.
+        places.resize(places.len() + group.len(), epochs.len());
+        group.sort_by_key(|&(file, _)| file);
+        let mut group = group.into_iter().map(|(_, epoch)| epoch);
+        if let Some(mut first) = group.next() {
+            for other in group {
+                add_file_epoch(&mut first, other);
+            }
+            epochs.push(first);
+        }
+    }
+    (epochs, places)
+}
+
+/// Adds the satellites of the epoch of a later file that the epoch does not have.
+fn add_file_epoch(epoch: &mut ObsEpoch, other: ObsEpoch) {
+    let before = epoch.satellites.len();
+    for sat in other.satellites {
+        if !epoch
+            .satellites
+            .iter()
+            .any(|s| s.satellite == sat.satellite)
+        {
+            epoch.satellites.push(sat);
+        }
+    }
+    if epoch.satellites.len() > before {
+        epoch.satellites.sort_by_key(|sat| sat.satellite);
+        epoch.satellites.shrink_to_fit();
+    }
 }
