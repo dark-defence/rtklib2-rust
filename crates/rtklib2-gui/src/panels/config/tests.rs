@@ -1028,3 +1028,16 @@ fn the_bottom_bar_with_its_longest_words_fits_800_by_500() {
         }
     }
 }
+
+#[test]
+fn read_again_is_off_while_a_request_is_open() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, mut tags) = read_model();
+    assert_eq!(
+        screen.press(&mut model, "Read again"),
+        Some(ConfigButton::Read)
+    );
+    model.press_read(&mut tags);
+    assert!(model.busy());
+    assert_eq!(screen.press(&mut model, "Read again"), None);
+}

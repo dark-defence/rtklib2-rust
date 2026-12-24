@@ -241,7 +241,7 @@ fn top_line(
             menu_arrow(ui, &button);
         });
         if ui
-            .add_enabled(connected, egui::Button::new("Read again"))
+            .add_enabled(connected && !model.busy(), egui::Button::new("Read again"))
             .clicked()
         {
             *pressed = Some(ConfigButton::Read);
