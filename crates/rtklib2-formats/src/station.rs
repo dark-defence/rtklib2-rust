@@ -2,7 +2,7 @@
 
 //! Station position files: the position of one station from its name.
 //!
-//! [`find_station`] reads a list of stations.
+//! [`find_station`] takes two forms of text.
 //!
 //! # Station list
 //!
@@ -15,11 +15,21 @@
 //! the search. Else the line with the longest common start of more than 3 characters counts,
 //! where one of the two names ends with that start; of two lines of equal length the first.
 //!
+//! # SINEX
+//!
+//! A line that starts with `%=SNX` makes the text a SINEX file (it is the first line in
+//! practice). Only the block `+SOLUTION/ESTIMATE` is read: the kinds `STAX`, `STAY` and
+//! `STAZ` of the site whose code is the first 4 characters of the name, without case. The
+//! position is there when all three kinds are seen; a later line of the same kind before
+//! that replaces the value. Lines that start with `*` are comments. Velocity, epoch and
+//! solution number are not read: the position is the estimate at the epoch of the file.
+//!
 //! # Differences from RTKLIB-EX
 //!
-//! - KD-PP18: a line of a list with a latitude beyond 90 degrees gives no position.
-//!   RTKLIB-EX computes a position from such a latitude. A line of more than 1,024 bytes
-//!   is left out; RTKLIB-EX reads a long line in pieces of 255 bytes.
+//! - KD-PP18: a line of a list with a latitude beyond 90 degrees gives no position, and a
+//!   SINEX line whose value is not a number is left out. RTKLIB-EX computes a position from
+//!   such a latitude and reads such a value as 0. A line of more than 1,024 bytes is left
+//!   out; RTKLIB-EX reads a long line in pieces of 255 bytes.
 //!
 //! # Memory
 //!
@@ -54,7 +64,33 @@ const SHORTEST_START: usize = 4;
 /// The largest latitude of a position (degrees).
 const MAX_LATITUDE_DEG: f64 = 90.0;
 
-/// Finds the position of the station `name` (ECEF, m) in a station list.
+/// The start of the first line of a SINEX file (SINEX format, header line).
+const SINEX_MARK: &[u8] = b"%=SNX";
+
+/// The first line of the block of the estimates (SINEX format, block SOLUTION/ESTIMATE).
+const ESTIMATE_START: &[u8] = b"+SOLUTION/ESTIMATE";
+
+/// The last line of the block of the estimates.
+const ESTIMATE_END: &[u8] = b"-SOLUTION/ESTIMATE";
+
+/// The shortest line of an estimate that is read (bytes without the line end),
+/// RTKLIB-EX value.
+const ESTIMATE_LINE_MIN: usize = 67;
+
+/// The columns of the parameter type of an estimate that are compared: the first 4 of
+/// the columns 8 to 13 (SINEX format).
+const TYPE_COLUMNS: std::ops::Range<usize> = 7..11;
+
+/// The columns of the site code of an estimate (SINEX format, columns 15 to 18).
+const CODE_COLUMNS: std::ops::Range<usize> = 14..18;
+
+/// The columns of the value of an estimate (SINEX format, columns 48 to 68).
+const VALUE_COLUMNS: std::ops::Range<usize> = 47..68;
+
+/// The parameter types of the position, x, y and z (SINEX format).
+const AXES: [&[u8]; 3] = [b"STAX", b"STAY", b"STAZ"];
+
+/// Finds the position of the station `name` (ECEF, m) in a station list or a SINEX file.
 /// See the [module documentation](self) for the forms and the match of the names. An empty
 /// name finds nothing.
 ///
@@ -69,15 +105,23 @@ pub fn find_station<R: BufRead>(reader: R, name: &str) -> Result<Option<EcefPosi
     let mut lines = Lines::new(reader);
     let mut buffer = Vec::new();
     let mut list = ListSearch::default();
+    let mut sinex: Option<SinexSearch> = None;
     while let Some(end) = lines.read_bounded(&mut buffer, LINE_LIMIT)? {
         if end == LineEnd::TooLong {
             continue;
         }
-        if let Some(whole) = list.line(&buffer, name) {
+        if let Some(search) = sinex.as_mut() {
+            if let Some(position) = search.line(&buffer, name) {
+                return Ok(Some(position));
+            }
+        } else if buffer.starts_with(SINEX_MARK) {
+            sinex = Some(SinexSearch::default());
+        } else if let Some(whole) = list.line(&buffer, name) {
             return Ok(whole);
         }
     }
-    Ok(list.best.map(|(_, position)| position))
+    // The starts of a list do not count once the text proved to be a SINEX file.
+    Ok(sinex.map_or(list.best.map(|(_, position)| position), |_| None))
 }
 
 /// The search in a station list: the best line so far, by the length of its common start.
@@ -128,4 +172,63 @@ impl ListSearch {
 fn number(word: &[u8]) -> Option<f64> {
     let value: f64 = std::str::from_utf8(word).ok()?.parse().ok()?;
     value.is_finite().then_some(value)
+}
+
+/// The search in a SINEX file: whether it is in the block of the estimates, and the values
+/// seen so far.
+#[derive(Default)]
+struct SinexSearch {
+    estimates: bool,
+    values: [Option<f64>; 3],
+}
+
+impl SinexSearch {
+    /// Takes one line. `Some` when the three values of the station are there.
+    fn line(&mut self, line: &[u8], name: &[u8]) -> Option<EcefPosition> {
+        if line.starts_with(b"*") {
+            return None;
+        }
+        if line.starts_with(ESTIMATE_START) {
+            self.estimates = true;
+        } else if line.starts_with(ESTIMATE_END) {
+            self.estimates = false;
+        } else if self.estimates && line.len() >= ESTIMATE_LINE_MIN {
+            self.estimate(line, name);
+        }
+        let [Some(x), Some(y), Some(z)] = self.values else {
+            return None;
+        };
+        Some(EcefPosition::from_raw([x, y, z]))
+    }
+
+    /// Takes one estimate, when it is of the station and its value is a number.
+    fn estimate(&mut self, line: &[u8], name: &[u8]) {
+        let code = line.get(CODE_COLUMNS).unwrap_or_default().trim_ascii_end();
+        let wanted = name.get(..CODE_COLUMNS.len()).unwrap_or(name);
+        if !code.eq_ignore_ascii_case(wanted) {
+            return;
+        }
+        let kind = line.get(TYPE_COLUMNS);
+        let Some(axis) = AXES.iter().position(|&axis| kind == Some(axis)) else {
+            return;
+        };
+        // A line can end before the last value column. A Fortran number has `D` for `E`.
+        let end = line.len().min(VALUE_COLUMNS.end);
+        let text: Vec<u8> = line
+            .get(VALUE_COLUMNS.start..end)
+            .unwrap_or_default()
+            .trim_ascii()
+            .iter()
+            .map(|&byte| {
+                if byte.eq_ignore_ascii_case(&b'd') {
+                    b'E'
+                } else {
+                    byte
+                }
+            })
+            .collect();
+        if let (Some(value), Some(slot)) = (number(&text), self.values.get_mut(axis)) {
+            *slot = Some(value);
+        }
+    }
 }
