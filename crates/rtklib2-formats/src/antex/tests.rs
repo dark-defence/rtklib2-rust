@@ -142,3 +142,86 @@ fn line_ends_and_long_lines_do_not_matter() {
     let with_noise = text.replacen("\n", &format!("\n{noise}"), 1);
     assert_eq!(read(&with_noise), read(&text));
 }
+
+/// The six rows of an NGS entry: offsets 1, 2, 3 and 4, 5, 6, variations in order.
+fn ngs_rows() -> [String; 6] {
+    let row = |from: u32, count: u32| {
+        let values: String = (from..from + count).map(|v| format!(" {v}.0")).collect();
+        format!("{values}\n")
+    };
+    [
+        row(1, 3),
+        row(1, 10),
+        row(11, 9),
+        row(4, 3),
+        row(21, 10),
+        row(31, 9),
+    ]
+}
+
+fn read_ngs_text(text: &str) -> AntennaFile {
+    read_ngs(text.as_bytes()).unwrap()
+}
+
+#[test]
+fn an_ngs_entry_has_two_slots() {
+    let head = format!("{:61}|\n", "  [north]");
+    let text = ["A    NONE\n", &head, &ngs_rows().concat()].concat();
+    let file = read_ngs_text(&text);
+    assert!(file.notes.is_empty());
+    let antenna = &file.antennas[0];
+    assert_eq!(antenna.name, "A    NONE");
+    let [first, second] = &antenna.phase_centers[..] else {
+        panic!("two slots");
+    };
+    assert_eq!((first.slot, second.slot), (0, 1));
+    assert_eq!(offset_mm(first), [2.0, 1.0, 3.0]);
+    assert_eq!(offset_mm(second), [5.0, 4.0, 6.0]);
+    for (index, mm) in [(0, 1.0), (10, 11.0), (18, 19.0)] {
+        assert!((first.variation[index] - mm * 1e-3).abs() < 1e-12);
+        assert!((second.variation[index] - (mm + 20.0) * 1e-3).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn a_bad_ngs_entry_is_named_and_the_next_one_is_read() {
+    let good = ["GOOD\n", &ngs_rows().concat()].concat();
+    let mut short = ngs_rows();
+    short[2] = "    1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0\n".to_owned();
+    let mut word = ngs_rows();
+    word[0] = " 1.0 NORTH 3.0\n".to_owned();
+    for (rows, line) in [(short, 4), (word, 2)] {
+        let text = ["BAD\n", &rows.concat(), &good].concat();
+        let file = read_ngs_text(&text);
+        assert_eq!(file.antennas.len(), 1);
+        let want = AntennaNote {
+            line,
+            kind: AntennaNoteKind::NotANumber,
+        };
+        assert_eq!(file.notes, [want]);
+    }
+    // Cut after two rows: at the next name, and at the end of the file.
+    let cut = ["CUT\n", &ngs_rows()[..2].concat()].concat();
+    let file = read_ngs_text(&[cut.clone(), good, cut].concat());
+    assert_eq!(file.antennas.len(), 1);
+    let want: Vec<AntennaNote> = [4, 13]
+        .map(|line| AntennaNote {
+            line,
+            kind: AntennaNoteKind::Unfinished,
+        })
+        .to_vec();
+    assert_eq!(file.notes, want);
+}
+
+#[test]
+fn a_name_with_no_rows_gives_no_entry_and_no_note() {
+    let text = [
+        "HEAD\n   \n",
+        "NONE\n",
+        "ALSO\n",
+        " \n 1.0 2.0 3.0\n",
+        "LAST\n",
+    ]
+    .concat();
+    assert_eq!(read_ngs_text(&text), AntennaFile::default());
+}
