@@ -646,7 +646,7 @@ fn stable_solution_files() -> Vec<String> {
 #[test]
 fn every_stable_file_has_a_file_of_the_unchanged_program_and_differs_from_it() {
     let names = stable_file_names();
-    assert_eq!(names.len(), 72, "files of stable/");
+    assert_eq!(names.len(), 74, "files of stable/");
     for name in names {
         let stable = read_bytes(&format!("reference/stable/{name}"));
         assert_ne!(stable, read_bytes(&format!("reference/{name}")), "{name}");
@@ -753,6 +753,20 @@ fn files_of_the_changed_program_have_the_listed_sizes() {
         listed.insert(name.to_string());
     }
     assert_eq!((listed.len(), total), STABLE_LIST, "files and bytes");
+    // Later runs list their files of the changed program in their own section. The sizes
+    // of these files are checked with the other files of those runs.
+    let later = commands
+        .split_once("\n47. Runs of rnx2rtkp")
+        .and_then(|(_, section)| section.split_once("\nSize and SHA-256:\n"))
+        .and_then(|(_, rest)| rest.split_once("\nTests: "))
+        .expect("commands.txt: list of section 47")
+        .0;
+    listed.extend(
+        later
+            .lines()
+            .filter_map(|line| line.split_whitespace().last())
+            .map(str::to_string),
+    );
     for entry in std::fs::read_dir(testdata("reference").join("stable")).expect("stable folder") {
         let name = entry.expect("entry").file_name();
         let name = format!("stable/{}", name.to_string_lossy());

@@ -335,6 +335,7 @@ pub use ambiguity::{
 mod atmosphere;
 
 mod state;
+pub(crate) use state::MAX_FREQUENCIES;
 
 mod filter;
 

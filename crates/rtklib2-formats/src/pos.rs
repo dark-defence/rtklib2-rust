@@ -517,7 +517,7 @@ fn in_system(time: Time, system: PosTimeSystem) -> (Time, &'static str) {
 /// Week and time of week of a time as text with `decimals` decimals. A time of week that
 /// is half a print step or less before the week end becomes week + 1 and 0.0 (known
 /// difference KD-PS13). The week is `i64` so that the rollover cannot overflow.
-fn week_for_text(time: Time, decimals: usize) -> (i64, f64) {
+pub(crate) fn week_for_text(time: Time, decimals: usize) -> (i64, f64) {
     let (week, tow) = time.to_gps_week();
     let half_step = 0.5 / 10_f64.powi(decimals as i32);
     if SECS_PER_WEEK - tow <= half_step {

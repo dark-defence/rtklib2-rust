@@ -11294,3 +11294,165 @@ dec3ce38be0447561b8f12d6d73481e258499524830dc813e3e985f9a57eb426   16730 stable/
 b599cf06c67790933f7c1e4abc4c6f6f39180c554ff8c03150fd4eeac1ad0cfa    4192 rtk_multi_ar_dyn.pos
 
 Tests: crates/rtklib2-formats/tests/rtk_reference_data.rs and post_reference_data.rs.
+
+46. Status files of the runs of rnx2rtkp with a stable covariance update
+
+The working folder is the repository root. Program and platform: as section 45, part (a).
+Date of the runs: 2026-12-24.
+
+The status files (-y 2) of section 45 are not stored there. The lines of them that differ from
+the files of the unchanged program (testdata/reference/rtk_*.pos.stat) are stored in
+testdata/reference/stable_status/. Each line of a file rtk_<run>_stat_lines.txt is the line
+number in the stored status file, a space and the line of the changed program. The expected
+status file of a run is the stored file with these lines laid over it. The file
+rtk_gps_kin.pos.stat is the whole status file of the changed program: nearly every line of this
+run differs, and it has 1860 lines, 4 fewer than the file of the unchanged program: its $SAT
+lines of G19, both frequencies, at the times of week 521820 and 521850. Read from the C source
+and the stored files: there the variance P[0] of the unchanged program is not above 0, so it
+skips the single point positioning (src/rtkpos.c line 2373), keeps the satellite flags of
+521790, when G19 is at 15.0 degrees, and lists G19 again. The changed program runs that step
+and G19 is below the elevation mask of 15 degrees.
+
+(a) Script
+
+  # make_stable_stat.sh <folder of the changed rnx2rtkp> <output folder>; working folder: repository root
+  set -eu
+  bin=$1; out=$2; mkdir -p "$out"; r=testdata/rinex
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  GPS60="$r/07590920.05o $r/30400920_60s.05o $r/07590920.05n"
+  STR="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  for g in testdata/reference/rtk_*.pos.stat; do
+    run=$(basename "$g" .pos.stat); run=${run#rtk_}; o=$out/rtk_$run.pos; step=
+    case $run in gps_intp) f=$GPS60;; gps_*) f=$GPS;; *) f=$STR;; esac
+    case $run in gps_ar_gap) step='-ti 330';; esac
+    "$bin/rnx2rtkp" -k "testdata/reference/rtk_$run.conf" -y 2 $step -o "$o" $f 2> /dev/null
+    rm -f "$o" "$out/rtk_${run}_events.pos"
+    # a file that is equal to the stored one of the unchanged program is not kept
+    if cmp -s "$o.stat" "$g"; then rm "$o.stat"; continue; fi
+    # nearly every line of gps_kin differs, so its whole file is kept
+    if [ "$run" = gps_kin ]; then continue; fi
+    if [ "$(wc -l < "$o.stat")" -ne "$(wc -l < "$g")" ]; then echo "other count of lines: $run" >&2; exit 1; fi
+    LC_ALL=C awk 'NR==FNR{a[FNR]=$0;next} a[FNR]!=$0{print FNR " " $0}' "$g" "$o.stat" > "$out/rtk_${run}_stat_lines.txt"
+    rm "$o.stat"
+  done
+
+With the unchanged program the script leaves no file. Two runs of the changed program into two
+folders give equal bytes in each file (cmp). The status files of the run gps_ar_gap and of the
+four runs of section 42 (post_stat_single, post_stat_state, post_stat_comb, post_flags) are
+equal for both programs; the latter were compared after the script of section 42, part (c), run
+with each program.
+
+(b) Files
+
+Lines of the status file of the run, lines in the stored file, bytes and SHA-256 of the stored
+file. A run that is not listed has the same status file with both programs.
+
+  run              of run  stored   bytes  SHA-256
+  gps_ar_hold        1795       1     107  587f31067c5c48d00e5c56e6a3eb7d089600ed74b0ff1013548913f9085e1f3f
+  gps_gf             1795       1      88  d9ca8c8a16b0a88516b6e1a7c3851757986a4ebe2f55d3e2690c54bd5fcad758
+  gps_iflc           1070       2     206  22001c5decf4e832196fd8a3c91b888e519d5b1878a8921e734509aaecb7519f
+  gps_kin            1860    1860  181581  a6fccee5d96f07851b888a5120019d27647bc04cf3830896a084fb45f3b23bb7
+  gps_l1             1070       4     399  56977a1e3037bb1f593377a7af9acc723a90025bdde6f9d0244c6c025d0e36c5
+  gps_mask           1098       2     207  fa5fce646edb2de150a1d69de676e7f0acc87d314c412aac2751d94b5a3e846e
+  gps_niter          1795      23    2309  75b56d50332bf40655a94082830b694d3f53cc247ab002682145eb87a9f148d5
+  gps_static         1860       9     924  66302f4f7bc77d09d7e03cb41ce0bfa87b4e713b2bc36983d5e91cc29ae72d0f
+  gps_ztdgrad        2025       1      87  c651c993103afd5718162d02b44834b144045d436fa8f765c8cc9a5ea337007e
+  multi_ar_auto      9064     129   12772  b3bbf209fed932e09a93fe639023a2b12e95aade203962fc44fe7a6d7f0189b5
+  multi_dop          8824      16    1573  a4047e52e5b05dc5f6b286d10d88fb3e5fd6a8dc391d80cc1df2927d3e5d1f37
+  multi_kin          8824       1      98  192cf4b3ac4eb1930ff84094f4806603e4620a124da68e9681b8cd06d4b9f608
+  multi_static       8824      61    6027  7e55bf3f982aa601cfdc73121c0ad15d5b69e49bce7b94f4b65a93d622af58f1
+
+47. Runs of rnx2rtkp with one direction of a run with a high elevation mask
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
+Date of the runs: 2026-12-24. Platform: as section 3. The two programs are the one of
+section 14 (SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6) and the
+one with the changed function of section 45. The two runs are the directions of the run
+comb_gap of section 42, part (b): each has fewer solutions than the whole span.
+
+Each option file post_<run>.conf is a copy of rtk_multi_kin.conf. A key that the file has
+keeps its line and gets the new value:
+
+  comb_gap_fore    pos1-soltype=forward, pos1-elmask=43, pos1-navsys=1
+  comb_gap_back    pos1-soltype=backward, pos1-elmask=43, pos1-navsys=1
+
+Commands (sh), for each program:
+
+  r=testdata/rinex
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  for n in comb_gap_fore comb_gap_back; do <bin> -k testdata/reference/post_$n.conf -o <out>/post_$n.pos $MULTI; done
+
+Results: each command ends with exit code 0. The .pos files have 87 and 92 solution lines, all
+with Q 2. The files _events.pos have no line after the header and are not stored. The files of
+the unchanged program are stored in testdata/reference, the files of the changed program in
+testdata/reference/stable.
+
+Size and SHA-256:
+
+4bde61565b572b581526bb8e91ab05a364bb6d6a5c3fe3b805320619a27358fe    1986 post_comb_gap_fore.conf
+12d372d5d3b06bb7e7379270f619353709728e50d6de8d617f6aad4e30ffa6b6    1987 post_comb_gap_back.conf
+ef1149ac9580d3a44c330d5a7a643827a79bce6c0350dd0c0b7281f921a592f5   12308 post_comb_gap_fore.pos
+327aababfd4db66e8f341fff743a86be711059b98605f86abd8e4205853513be   12978 post_comb_gap_back.pos
+e4bde2b39a024c62db4d021b49280f8cbb9ac67a0cbc544006290ab81291085a   12308 stable/post_comb_gap_fore.pos
+f0f31b2cebf7923c2273509511957aebc78ce03a0e5268ab9a1b828ad0f02b14   12978 stable/post_comb_gap_back.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_reference.rs.
+
+48. Antenna corrections in the trace of the run post_ant_pcv
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the run:
+2026-12-24. Platform: as section 3. The program is the one of section 14 (SHA-256
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The run is post_ant_pcv of
+section 42 with the trace on (-x 4). Its .pos file is equal to testdata/reference/post_ant_pcv.pos.
+
+Command (sh):
+
+  r=testdata/rinex
+  <bin> -k testdata/reference/post_ant_pcv.conf -x 4 -o <out>/post_ant_pcv.pos $r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
+  grep -A1 -E '^4 antmodel: azel= (138\.6 15\.2|214\.1 31\.5|136\.9 44\.8|240\.7 65\.8| 52\.2 86\.7) ' <out>/post_ant_pcv.pos.trace
+
+The trace file (50126410 bytes) is not stored. The program also writes the file
+rnx2rtkp.trace in the working folder; it is not stored either.
+
+Values: the line "4 antmodel: dant=" after each line "4 antmodel: azel=" of these five
+directions holds the corrections of the slots 0 and 1 (m, 3 decimals). The antenna types and
+deltas come from the observation headers: the rover (STR100) has ASH701945C_M NONE and the up
+delta 0.0040 m, the base (STR200) has LEIAR25.R3 NONE and no delta. For each direction the
+trace has one pair of values of the base and then, two or three times, one pair of the rover.
+
+Test: crates/rtklib2-formats/tests/antenna_reference.rs, function
+range_corrections_agree_with_the_c_program.
+
+49. Run of rnx2rtkp with observation files of two RINEX versions
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the
+run: 2026-12-24. Platform: as section 3. The files are made for this run: the systems of one
+station file are split over two versions on purpose. No claim is made that receivers or
+archives give such a pair.
+
+  testdata/reference/post_mix_a_211.obs: the GPS records of STR1_OBS of section 14, one epoch
+      in 900 s, RINEX 2.11, written by convbin of the reference commit.
+  testdata/reference/post_mix_b_304.obs: the records of the other systems of the same file,
+      one epoch in 900 s, RINEX 3.04, written by the same program.
+
+The source is data of Geoscience Australia, CC BY 4.0; the attribution of section 13, part
+(b), applies. A header of these files holds the time of the run, so another run gives other
+bytes: the files are stored as they were made.
+
+Commands (sh):
+
+  r=testdata/rinex; R=$r/STR100AUS_R_20263000000_01H_30S_MO.rnx
+  convbin -r rinex -v 2.11 -ti 900 -y R -y E -y J -y S -y C -y I -o <out>/mix_a_211.obs $R
+  convbin -r rinex -v 3.04 -ti 900 -y G -o <out>/mix_b_304.obs $R
+  <bin> -k testdata/reference/post_base_prefix.conf -ti 900 -o <out>/f_small.pos "<out>/mix_*.obs" $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
+
+The solution lines of f_small.pos equal those of post_base_prefix.pos, with the program of
+section 14 and with the one of section 45; f_small.pos is not stored.
+
+Size and SHA-256:
+
+66360c621b56129628a34848adc8fe43ed914616e6eadda1024c121bef35cc5d    7361  post_mix_a_211.obs
+58ad89180ef2122bc5cb910ef7865c8fd6d9e0c2e77e50be688c798a6e06344d   33118  post_mix_b_304.obs
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and
+crates/rtklib2-stream/tests/post_files.rs.

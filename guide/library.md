@@ -80,6 +80,8 @@ A usual file run has these steps.
 3. For relative positioning, make one `rtklib2::rtk::Rtk` for the whole run and call
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
+   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you,
+   forward or backward, and pairs the epochs.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, without velocity columns.
 
@@ -102,6 +104,62 @@ stored run with 30 s epochs and surveyed marks, rtklib2 stays within 0.46 m of t
 surveyed position. With 300 s or more between the epochs and dynamics on, the precision
 of `f64` is at its limit and some epochs can give an error (`Error::SingularMatrix`):
 then set `options.dynamics` to `false`.
+
+## From files to a solution file
+
+`rtklib2::stream::post_files` runs a whole run over RINEX files, as the program
+`rnx2rtkp` of RTKLIB does. It reads the observation and navigation files, asks you for the
+options, solves and writes the `.pos` file.
+
+```rust,ignore
+let names = ["rover.obs", "base.obs", "brdc.nav"].map(String::from);
+let files = PostFiles::from_arguments(&names)?;
+let report = run_to_files(
+    &files,
+    &PostSpan::default(),
+    &BasePosition::Given(base_position),
+    &PostOutput::default(),
+    "rover.pos",
+    &mut |_data, _form| Ok(PostOptions::relative(RtkOptions::default())),
+    &mut |_step| ControlFlow::Continue(()),
+)?;
+println!("{} solutions", report.solutions);
+```
+
+- `prepare` (the first closure) gets the data that was read, for example the antenna values
+  of the headers. It gives the options and can change the form of the `.pos` file.
+- The observer sees each rover epoch and can stop the run.
+- `PostOutput::status` asks for the status file `<name>.stat` of an RTK run.
+- `run_to_writer` writes the `.pos` text into a writer and makes no file.
+- `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
+- No file is made or changed before all inputs are read and the options are checked. An
+  output that names an input is refused.
+
+The base position comes from you (`BasePosition::Given`). Wild cards, keywords in names,
+sessions and a status file of a single point run are not supported. The
+[documentation of the module](../crates/rtklib2-stream/src/post_files.rs) has the rules.
+
+## Solution status files
+
+`rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB for an RTK
+run: the states of the filter in each epoch, and with the level `Residual` one line for
+each satellite and frequency. Call it right after each `Ok` of `Rtk::solve`.
+In a run of `rtklib2::post::process`, call it in the observer with the engine of the step
+(`PostStep::rtk`).
+
+```rust,ignore
+let file = BufWriter::new(File::create("run.pos.stat")?);
+let mut writer = StatusWriter::new(file, StatusLevel::Residual);
+for (rover, base) in &pairs {
+    if let Ok(solution) = rtk.solve(rover, base, &base_position, &nav) {
+        writer.write_rtk(&solution, &rtk)?;
+    }
+}
+writer.into_inner().flush()?;
+```
+
+The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
+line with its fields and units.
 
 ## Fixed ambiguities
 
@@ -408,6 +466,19 @@ at 0 for them.
 - The new module `rtklib2::options` reads and writes option files of RTKLIB.
 - `PosWriter::with_options` writes the further forms of a solution file from
   `PosOptions`. `PosWriter::new` writes the same text as before.
+- The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
+  module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS).
+- `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
+  delta of the header, marker name and approximate position) and the new field `marks`
+  (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.
+- The new module `rtklib2::post` runs an engine over all epochs that are in memory, forward
+  or backward, and the new module `rtklib2::status` writes the solution status file of an
+  RTK run.
+- `read_obs_with` reads an observation file with a time span, a step or only the signals
+  of the engines, and `join_obs` joins the files of one receiver.
+- The new module `rtklib2::stream::post_files` runs post-processing over files and writes
+  the `.pos` file and the status file. The new function `rinex::read_file_type` gives the
+  kind of a RINEX file.
 
 ## Changes for code written against source before version 0.1.0
 

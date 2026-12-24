@@ -7,9 +7,10 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Solution and text formats (12); Option
-files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server
-(58); NTRIP (20); Programs (6). The group "Kept as in C" follows them.
+Navigation data (18); Positioning (3); RTK (10); Post-processing (2); Solution and text
+formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
+Streams and stream server (58); NTRIP (20); Programs (6). The group "Kept as in C"
+follows them.
 
 ## Reference and what "match" means
 
@@ -30,11 +31,12 @@ version agrees on those targets.
 
 ## What this version does not have
 
-- No backward or combined processing, no moving base.
+- No combined processing (one result from a forward and a backward run), no moving base.
 - RTK searches the integer ambiguities anew in each epoch (modes continuous and
   instantaneous). It does not hold them for later epochs (RTKLIB-EX mode `fix-and-hold`,
   its default), and with the ionosphere-free combination it stays float.
-- No PPP and no positioning with precise products. No antenna models.
+- No PPP and no positioning with precise products. The engines apply no antenna
+  corrections.
 - RTK has no earth tide correction and no inter-channel bias of GLONASS and SBAS. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
 - The single point solution uses the broadcast ionosphere and ephemeris and the
@@ -42,9 +44,13 @@ version agrees on those targets.
   Doppler error option is fixed at its default value.
 - The position writer has no velocity columns, no limit of the standard deviation, no
   NMEA sentences and no heights above the geoid.
-- No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
-  rover epoch with a base epoch and calls the engines (see the
-  [library guide](library.md)).
+- The solution status file is written for RTK runs only: it has no lines of single point
+  positioning or PPP, and there is no reader of it. It also has no receiver bias lines
+  (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
+  GLONASS receiver bias that the engine does not have.
+- No post-processing program like `rnx2rtkp`: the caller reads the files and calls
+  `rtklib2::post::process`, which pairs the epochs and runs the engines forward or
+  backward (see the [library guide](library.md)).
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
@@ -634,6 +640,51 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The reduction stops after 100000 exchanges with `Error::NotConverged`.
 - Effect: None is known. The largest number seen with real data is 792 (1169 calls, up to 51
   ambiguities).
+
+## Post-processing
+
+### KD-PP8
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/rinex.c`: function `readrnxfile`, lines 1690-1697.
+- C place: `src/postpos.c`: function `readobsnav`, lines 733-770.
+- C does: A post-processing run goes on without an input file that is not there or cannot
+  be read, and without a third receiver, with no message.
+- rtklib2 does: Ends the run with an error that names the file, before any output is made.
+  The same holds for a file that is not a RINEX file of the kind of its list.
+- Effect: A run over a wrong file name gives an error where C gives a solution from fewer
+  files.
+
+### KD-PP10
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `inputobs`, lines 286-298; function `execses`, line
+  1155.
+- C place: `src/rtkcmn.c`: function `cmpobs`, lines 3101-3102.
+- C does: In a forward run without time interpolation, the search for the base epoch of
+  the first rover epoch starts at the first record of the sorted observations. When the
+  rover epoch is not more than 0.025 s after the first base epoch, that record is a rover
+  record. The first distance is then 0, and C takes the first base epoch.
+- rtklib2 does: Takes the base epoch that is closest to the first rover epoch too.
+- Effect: The first epoch can get another base epoch, so its age and solution can differ.
+  This needs two first base epochs not more than 0.05 s apart. Read from the source; no
+  stored data has base epochs that close.
+
+### KD-AN4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `decodef`, lines 2462-2472; function `readngspcv`,
+  lines 2490-2535; function `readantex`, lines 2560-2564.
+- C does: A value of an antenna file that is no number is 0, and the numbers that a row
+  of an NGS file does not have are 0. An entry that has no end is dropped with no word.
+- rtklib2 does: Leaves out an entry with a value that is not a finite number, with a
+  missing number or with no end, and names its line.
+- Effect: A damaged antenna file gives no values of zero. No stored file has such an
+  entry.
 
 ## Solution and text formats
 
@@ -2587,3 +2638,17 @@ These behaviors of the C code are kept on purpose.
 - rtklib2 does: Does the same.
 - Effect: The receiver velocity can differ from C by more than the last bits. The
   reference test compares it within one print step of the `.pos` file.
+
+### Old values in the solution status file
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_formats::status` (file
+  `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323.
+- C does: The position and velocity lines print the states of the filter also when the
+  status of the epoch is single point. The fields of the fixed states keep the last fix in
+  the float epochs after it. The ambiguity number of a satellite stays until the next
+  integer search. No mark stands between two passes over the data.
+- rtklib2 does: Does the same.
+- Effect: The status file has the values that C writes. A reader must not take them all
+  as values of the epoch.

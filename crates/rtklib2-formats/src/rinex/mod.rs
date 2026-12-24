@@ -8,6 +8,7 @@
 
 mod nav;
 mod obs;
+mod obs_select;
 mod obs_type;
 
 pub(crate) mod header_text;
@@ -17,7 +18,8 @@ pub mod write_nav;
 
 pub use header_text::run_date_text;
 pub use nav::{read_nav, read_nav_file};
-pub use obs::{RinexObs, read_obs, read_obs_file};
+pub use obs::{ObsStation, RinexObs, read_obs, read_obs_file, read_obs_with};
+pub use obs_select::{ObsReadOptions, join_obs};
 pub use obs_type::{ObservationKind, ObservationType, ObservationTypeV2};
 pub use write_nav::{
     NavFileKind, NavHeader, NavIonosphere, write_ephemeris, write_glonass_ephemeris,
@@ -66,7 +68,7 @@ const FILE_TYPE_COLUMN: usize = 20;
 const SYSTEM_COLUMN: usize = 40;
 
 /// Column of the header label.
-const LABEL_COLUMN: usize = 60;
+pub(crate) const LABEL_COLUMN: usize = 60;
 
 /// Width of the text of the six calendar numbers of an epoch line (the epoch time).
 pub(crate) const EPOCH_TIME_WIDTH: usize = 26;
@@ -184,6 +186,41 @@ pub(crate) fn label_has(label: &[u8], text: &str) -> bool {
         return true;
     }
     label.windows(text.len()).any(|window| window == text)
+}
+
+/// Text of a field, trailing blanks cut. A byte that is not UTF-8 becomes U+FFFD.
+pub(crate) fn field_text(field: &[u8]) -> String {
+    let end = field
+        .iter()
+        .rposition(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .map_or(0, |last| last + 1);
+    String::from_utf8_lossy(field.get(..end).unwrap_or_default()).into_owned()
+}
+
+/// The most bytes that [`read_file_type`] keeps of the first line.
+const FIRST_LINE_LIMIT: usize = 1024;
+
+/// The file type letter (`O`, `N`, `G`, ...) of a RINEX file, from its first line
+/// `RINEX VERSION / TYPE`. `None` when the first line is not that line, or there is none.
+/// It reads the first line only and keeps at most 1024 bytes of it.
+///
+/// # Errors
+///
+/// The error of the reader.
+///
+/// ```
+/// use rtklib2_formats::rinex::read_file_type;
+///
+/// let line = format!("{:<60}RINEX VERSION / TYPE\n", "     3.04           OBSERVATION DATA");
+/// assert_eq!(read_file_type(line.as_bytes())?, Some('O'));
+/// assert_eq!(read_file_type("text\n".as_bytes())?, None);
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn read_file_type<R: std::io::BufRead>(reader: R) -> std::io::Result<Option<char>> {
+    let mut line = Vec::new();
+    let read = Lines::new(reader).read_bounded(&mut line, FIRST_LINE_LIMIT)?;
+    let version = read.is_some() && label_has(header_label(&line), "RINEX VERSION / TYPE");
+    Ok(version.then(|| char::from(file_type_letter(&line))))
 }
 
 /// The file type letter of the line `RINEX VERSION / TYPE` (column 20): a blank for a
