@@ -156,3 +156,117 @@ fn range_corrections_agree_with_the_c_program() {
         assert_near(&got, &want_base, 0.0007, &format!("base {azimuth}"));
     }
 }
+
+/// Offset (east, north, up) and the variation at 0, 45, 50, 80, 85 and 90 degrees of a
+/// slot, all in mm, against the numbers of the file.
+fn assert_center(antenna: &CalibratedAntenna, slot: usize, offset: [f64; 3], variation: [f64; 6]) {
+    let center = antenna.phase_centers.iter().find(|c| c.slot == slot);
+    let center = center.unwrap_or_else(|| panic!("{}: no slot {slot}", antenna.name));
+    let what = format!("{} slot {slot}", antenna.name);
+    let got = center.offset.into_array();
+    assert_near(&got, &offset.map(|mm| mm * 1e-3), 1e-12, &what);
+    let got = [0, 9, 10, 16, 17, 18].map(|index| center.variation[index]);
+    assert_near(&got, &variation.map(|mm| mm * 1e-3), 1e-12, &what);
+}
+
+#[test]
+fn the_antex_cut_has_its_receivers_in_order() {
+    let file = antex();
+    let names: Vec<&str> = file.antennas.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "ASH701945C_M    NONE",
+            "ASH701945C_M    SCIT",
+            "CNTAT340        NONE",
+            "LEIAR25.R3      NONE",
+            "TRM29659.00     SCIS",
+            "TRM29659.00     NONE",
+        ]
+    );
+    assert!(file.notes.is_empty());
+    for antenna in &file.antennas {
+        let slots: Vec<usize> = antenna.phase_centers.iter().map(|c| c.slot).collect();
+        let want: &[usize] = if antenna.name.starts_with("CNTAT340") {
+            &[0, 1, 2]
+        } else {
+            &[0, 1]
+        };
+        assert_eq!(slots, want, "{}", antenna.name);
+        assert!(antenna.serial.is_empty());
+    }
+    let ash = entry(&file, "ASH701945C_M    NONE");
+    assert_center(
+        ash,
+        0,
+        [-0.69, 0.07, 89.92],
+        [0.0, -8.73, -8.57, 4.84, 9.68, 14.89],
+    );
+    assert_center(
+        ash,
+        1,
+        [0.39, 0.34, 119.15],
+        [0.0, -5.36, -5.33, 2.49, 5.58, 9.80],
+    );
+    // The row of this antenna ends at 80 degrees: its last value holds up to 90.
+    assert_center(
+        entry(&file, "ASH701945C_M    SCIT"),
+        0,
+        [-0.43, 0.76, 89.24],
+        [0.0, -9.34, -9.18, 3.03, 3.03, 3.03],
+    );
+    assert_center(
+        entry(&file, "CNTAT340        NONE"),
+        2,
+        [0.63, 0.59, 48.99],
+        [0.45, -1.04, 0.04, 0.67, -1.85, -4.67],
+    );
+    assert_center(
+        entry(&file, "LEIAR25.R3      NONE"),
+        1,
+        [-0.46, 0.34, 159.00],
+        [0.0, -4.73, -5.00, 2.32, 5.07, 8.78],
+    );
+}
+
+#[test]
+fn the_ngs_cut_has_its_antennas() {
+    let file = ngs();
+    assert!(file.notes.is_empty());
+    assert_eq!(file.antennas.len(), 8);
+    assert_eq!(
+        file.antennas[4].name,
+        "TRM29659.00          D/M element, chokerings, -radome"
+    );
+    assert_center(
+        &file.antennas[4],
+        0,
+        [0.0, 1.8, 91.0],
+        [0.0, -7.9, -7.7, 5.2, 0.0, 0.0],
+    );
+    assert_center(
+        entry(&file, "TRM29659.00     UNAV"),
+        1,
+        [-0.7, -0.8, 119.4],
+        [0.0, -5.8, -5.8, 3.0, 0.0, 0.0],
+    );
+}
+
+#[test]
+fn the_file_name_chooses_the_reader() {
+    let folder = std::env::temp_dir().join(format!("rtklib2-antenna-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let copy = |name: &str, from: &str| {
+        let path = folder.join(name);
+        std::fs::copy(testdata(from), &path).unwrap();
+        read_antenna_file(path).unwrap()
+    };
+    for name in ["x.atx", "x.ATX"] {
+        assert_eq!(copy(name, "antenna/igs14_cut.atx"), antex(), "{name}");
+    }
+    assert_eq!(copy("x.pcv", "antenna/ngs_abs_cut.pcv"), ngs());
+    // An ANTEX file under another name is read as an NGS file: no antenna.
+    assert_ne!(copy("x.txt", "antenna/igs14_cut.atx"), antex());
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(read_antenna_file(folder.join("x.atx")).is_err());
+}
