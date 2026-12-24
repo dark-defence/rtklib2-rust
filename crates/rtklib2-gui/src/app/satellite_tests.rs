@@ -27,8 +27,10 @@ use crate::map::projection::{Camera, Projection, on_ground};
 use crate::map::world;
 use crate::message::Decoded;
 use crate::panels::{STALE_COLOR, satellite_label, system_color, system_of};
-use crate::satellites::tests::{c_angles, day_records, distance, receiver, satellite_of, traced};
-use crate::satellites::{Entry, SatelliteKey, entries, mean_radius};
+use crate::satellites::tests::{
+    at_clock, c_angles, day_records, distance, receiver, satellite_of, traced,
+};
+use crate::satellites::{Entry, SatelliteKey, Satellites, entries, mean_radius};
 use crate::session::{SessionHandle, TagIssuer};
 use crate::track::{SolutionKind, TrackPoint};
 
@@ -87,10 +89,10 @@ fn time_message(after_s: u32) -> Decoded {
         day: 27,
     });
     // GPS time is 18 s ahead of UTC.
-    let second = 12 + after_s;
+    let second = 7 * 60 + 12 + after_s;
     fix.utc_time = Some(UtcTime {
-        hour: 0,
-        minute: u8::try_from(7 + second / 60).expect("minute"),
+        hour: u8::try_from(second / 3600).expect("hour"),
+        minute: u8::try_from(second / 60 % 60).expect("minute"),
         second: u8::try_from(second % 60).expect("second"),
         fraction_s: 0.0,
     });
@@ -435,11 +437,11 @@ fn w2_a_signal_line_goes_to_each_satellite() {
 
 /// The camera over `lat`, `lon` (deg) whose eye is `eye_m` from the middle of the Earth
 /// in the map of `app`.
-fn look_from(app: &mut App, lat: f64, lon: f64, eye_m: f64) {
+fn look_from(app: &mut App, size: egui::Vec2, lat: f64, lon: f64, eye_m: f64) {
     app.map.stay();
     let (mut narrow, mut wide): (f64, f64) = (1_000.0, 250_000_000.0);
     for _ in 0..3 {
-        drawn(app, WIDE);
+        drawn(app, size);
         let rect = app.map.rect().expect("a map");
         for _ in 0..60 {
             let width_m = (narrow * wide).sqrt();
@@ -467,7 +469,7 @@ fn look_from(app: &mut App, lat: f64, lon: f64, eye_m: f64) {
 #[test]
 fn w3_the_earth_hides_the_satellites_behind_it() {
     let mut app = bench(true);
-    look_from(&mut app, 35.0, -31.0, 102_377_000.0);
+    look_from(&mut app, WIDE, 35.0, -31.0, 102_377_000.0);
     let eye = distance(projection(&app).eye(), [0.0; 3]);
     assert!((eye - 102_377_000.0).abs() < 1_000.0, "w3 eye {eye}");
     let shapes = drawn(&mut app, WIDE);
@@ -946,4 +948,161 @@ fn w18_without_a_drawn_layer_the_map_is_as_before() {
     for part in ["Satellites are", "satellites seen", "used in position"] {
         assert!(!text.contains(part), "w18 {part}");
     }
+}
+
+/// The key of the satellite of this name among [`stored_keys`].
+fn key_of(name: &str) -> SatelliteKey {
+    let mut keys = stored_keys().into_iter();
+    let found = keys.find(|&key| satellite_of(key).to_string() == name);
+    found.unwrap_or_else(|| panic!("no {name}"))
+}
+
+/// The broadcast records of the satellite of this name alone, so that every path on the
+/// map is its path.
+fn records_of(name: &str) -> Navigation {
+    let satellite = satellite_of(key_of(name));
+    let all = day_records();
+    let own = all.ephemerides().iter();
+    let own = own.filter(|r| r.satellite == satellite);
+    Navigation::new(own.cloned().collect(), None)
+}
+
+/// The window with the orbit of G05 alone, after the button **Satellites**.
+fn g05_bench(after_s: u32) -> App {
+    let mut app = bench(false);
+    let time = Event::Message(time_message(after_s), Instant::now());
+    app.entry_mut().model.apply(time);
+    feed_records(&mut app, records_of("G05"));
+    press(&mut app, WIDE, "Satellites");
+    app
+}
+
+/// The width of the line of the past hour and the radius of a dot of the next one
+/// (points).
+const PAST_WIDTH: f32 = 2.0;
+const DOT: f32 = 0.75;
+
+/// The points of the parts of the lines of the past hour, in the order of the drawing:
+/// the newest part is the last one.
+fn past_lines(shapes: &[Shape]) -> Vec<Vec<Pos2>> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let lines = all.into_iter().filter_map(|shape| match shape {
+        Shape::Path(p) if !p.closed && p.stroke.width == PAST_WIDTH => Some(p.points.clone()),
+        _ => None,
+    });
+    lines.collect()
+}
+
+/// The dots of the next hour, in the order of the drawing.
+fn dots(shapes: &[Shape]) -> Vec<Pos2> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let dots = all.into_iter().filter_map(|shape| match shape {
+        Shape::Circle(c) if c.radius == DOT => Some(c.center),
+        _ => None,
+    });
+    dots.collect()
+}
+
+/// The distance of `p` from the line from `a` to `b`, between its ends.
+fn off_line(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let along = b - a;
+    let share = ((p - a).dot(along) / along.length_sq()).clamp(0.0, 1.0);
+    p.distance(a + share * along)
+}
+
+/// Where the stored output of RTKLIB-EX has the satellite at 00:57:30.
+fn later_place(app: &App, name: &str) -> Pos2 {
+    let rs = traced("00:57:30")[&key_of(name)].rs;
+    let projection = projection(app);
+    assert!(!projection.hides(rs), "behind the Earth");
+    projection.to_screen(rs).expect("beside the eye")
+}
+
+#[test]
+fn x1_the_dots_pass_the_later_place() {
+    let mut app = g05_bench(0);
+    let shapes = drawn(&mut app, WIDE);
+    let expected = later_place(&app, "G05");
+    let dots = dots(&shapes);
+    let near = dots
+        .windows(2)
+        .filter(|pair| pair[0].distance(pair[1]) < 7.0);
+    let off = near.map(|pair| off_line(expected, pair[0], pair[1]));
+    let off = off.fold(f32::INFINITY, f32::min);
+    assert!(off < 1.0, "x1 {off} {}", dots.len());
+}
+
+#[test]
+fn x2_the_line_behind_passes_the_earlier_place() {
+    // 50 minutes after 00:57:30.
+    let mut app = g05_bench(6_000);
+    let shapes = drawn(&mut app, WIDE);
+    let expected = later_place(&app, "G05");
+    let lines = past_lines(&shapes);
+    assert_eq!(lines.len(), 6, "x2 parts");
+    let segments = lines.iter().flat_map(|line| line.windows(2));
+    let off = segments.map(|pair| off_line(expected, pair[0], pair[1]));
+    let off = off.fold(f32::INFINITY, f32::min);
+    assert!(off < 1.0, "x2 {off}");
+}
+
+// The record of R15 with the time of ephemeris 00:15 UTC holds 1,800 s on both sides.
+// From 00:20:00 it holds 34 minutes back (17 steps of 2 minutes) and 24 minutes ahead.
+#[test]
+fn x3_a_path_ends_where_the_record_ends() {
+    let toe = at_clock(0, 15, 18.0);
+    let r15 = SatelliteKey {
+        gnss_id: 6,
+        sv_id: 15,
+    };
+    let all = day_records();
+    let mut records = Navigation::new(Vec::new(), None);
+    let found = all
+        .glonass_ephemerides()
+        .iter()
+        .find(|r| r.satellite == satellite_of(r15) && r.toe == toe);
+    records.insert_glonass(found.expect("x3 record").clone());
+    let mut satellites = Satellites::new();
+    satellites.on_records(records);
+    let entry = entries(&nav_sat(&[r15])).remove(0);
+    let time = at_clock(0, 20, 0.0);
+    let place = satellites.place(&entry, None, Some(time)).expect("x3");
+    let path = satellites.path(&entry, time).clone();
+    let object = orbits::Object {
+        label: String::new(),
+        system: Some(System::Glonass),
+        place: place.ecef,
+        from: place.from,
+        entry,
+        path: Some(path),
+    };
+    let lines = orbits::path_lines(&object).expect("x3");
+    let parts: Vec<usize> = lines.past.iter().map(Vec::len).collect();
+    // The place and 18 points; each part starts at the end of the one before it.
+    assert_eq!(parts, [7, 6, 6, 3], "x3 behind");
+    assert_eq!(lines.ahead.len(), 13, "x3 ahead");
+}
+
+#[test]
+fn x4_a_satellite_placed_by_its_angles_has_no_path() {
+    let mut app = bench(false);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(past_lines(&shapes).is_empty(), "x4 past");
+    assert!(dots(&shapes).is_empty(), "x4 ahead");
+    let text = all_words(&mut app);
+    assert!(text.contains(BY_ANGLES), "x4 {text}");
+    feed_records(&mut app, day_records());
+    let shapes = drawn(&mut app, WIDE);
+    assert!(!dots(&shapes).is_empty(), "x4 with records");
+    // The button of the paths.
+    press(&mut app, WIDE, "paths, 1 hour");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(!app.satellites.paths, "x4 off");
+    assert!(
+        past_lines(&shapes).is_empty() && dots(&shapes).is_empty(),
+        "x4 off"
+    );
 }
