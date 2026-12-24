@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (3); Solution and text formats (19); Option files (6); RINEX (12);
+Post-processing (4); Solution and text formats (19); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -513,6 +513,22 @@ Programs (8).
 - rtklib2 does: The base position is that of the input for every solution.
 - Effect: No epoch is lost for the output format. A stored run of C has 118 lines of
   120 epochs.
+
+### KD-PP15
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `procpos`, lines 468-477, 490-497; function
+  `combres`, lines 652-663.
+- C place: `src/solution.c`: function `outsols`, lines 1737-1746.
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1149-1157.
+- C does: C writes no line for a time mark when no epoch follows it, when the position of
+  the mark is above the limit of the deviation, for output as east, north and up, and in a
+  combined run for many epochs without a solution.
+- rtklib2 does: Each mark inside the span has one line: a position, or the words
+  `Q=0, Time mark is not valid`.
+- Effect: No time of an event is lost. The marks of the tests are made up, not from a
+  receiver.
 
 ## Solution and text formats
 

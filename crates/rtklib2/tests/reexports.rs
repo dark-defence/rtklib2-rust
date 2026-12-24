@@ -544,10 +544,12 @@ fn reading_with_options_and_joining() {
 fn post_processing_types_and_function() -> Result<(), rtklib2::CoreError> {
     use rtklib2::ephemeris::Navigation;
     use rtklib2::post::{
-        Direction, PostInput, PostMethod, PostOptions, PostPass, PostSolution, PostStep, process,
+        Direction, MarkSolution, PostInput, PostMethod, PostOptions, PostPass, PostSolution,
+        PostStep, process,
     };
 
     let _: Option<(Direction, PostMethod, PostPass, PostStep<'static>)> = None;
+    let _: fn(&PostSolution) -> &[MarkSolution] = |solution| &solution.marks;
     let navigation = Navigation::new(Vec::new(), None);
     let options = PostOptions::single(rtklib2::spp::SppOptions::default());
     let result: PostSolution =

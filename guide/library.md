@@ -134,6 +134,10 @@ println!("{} solutions", report.solutions);
 - `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
+- `run_to_files` writes no file of time marks. To get the position at each mark (epoch flag
+  5 of the rover file), give `RinexObs::marks` to `PostInput::marks`, run
+  `rtklib2::post::process` and write `PostSolution::marks` with `PosWriter::write_mark`
+  into a second writer.
 - No file is made or changed before all inputs are read, the options are checked and the
   base position is found. An output that names an input is refused (on Windows not through
   a hard link).
@@ -671,6 +675,9 @@ at 0 for them.
   `rtklib2::status` writes the solution status file of an RTK run or a single point run.
   The new method `Spp::solve_with_satellites` gives the satellites of an epoch with its
   solution.
+- `PostInput` has the new field `marks` and `PostSolution` the new field `marks`
+  (`MarkSolution`: the position at a time mark), and `PosWriter::write_mark` writes its
+  line.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes
