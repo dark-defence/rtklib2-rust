@@ -5,7 +5,12 @@
 mod common;
 
 use common::testdata;
-use rtklib2_formats::antex::{AntennaFile, AntennaMatch, read_antenna_file, read_antex, read_ngs};
+use rtklib2_core::coord::EnuVector;
+use rtklib2_formats::antex::{
+    AntennaFile, AntennaMatch, AntennaSetup, read_antenna_file, read_antex, read_ngs,
+    set_up_antenna,
+};
+use rtklib2_formats::rinex::{ObsStation, read_obs_file};
 
 fn stored(name: &str) -> AntennaFile {
     read_antenna_file(testdata(name)).unwrap()
@@ -138,5 +143,81 @@ fn an_entry_name_is_cut_by_characters() {
             Some((1e-3, matched)),
             "{columns_before}"
         );
+    }
+}
+
+// The names and deltas of the two option files and the header of the first rover file.
+#[test]
+fn the_setup_takes_name_and_delta_from_the_option_or_the_header() {
+    let file = stored("antenna/igs14_cut.atx");
+    let header = read_obs_file(testdata("rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx"))
+        .unwrap()
+        .station;
+    let given = EnuVector::from_raw([1.0, 2.0, 3.0]);
+    let summary = |setup: &AntennaSetup| {
+        (
+            setup.asked.clone(),
+            setup.name.clone(),
+            setup.matched,
+            setup.antenna.delta.into_array(),
+            setup.antenna.phase_centers.len(),
+        )
+    };
+    let text = str::to_owned;
+    let ash = "ASH701945C_M    NONE";
+    let exact = Some(AntennaMatch::Exact);
+    assert_eq!(
+        summary(&set_up_antenna("*", given, &header, &file)),
+        (text(ash), text(ash), exact, [0.0, 0.0, 0.004], 2)
+    );
+    let olga = "ASH701945C_M    OLGA";
+    assert_eq!(
+        summary(&set_up_antenna(olga, given, &header, &file)),
+        (
+            text(olga),
+            text(ash),
+            Some(AntennaMatch::OtherRadome),
+            [1.0, 2.0, 3.0],
+            2
+        )
+    );
+    assert_eq!(
+        summary(&set_up_antenna(
+            "*",
+            given,
+            &header,
+            &AntennaFile::default()
+        )),
+        (text(ash), text(""), None, [0.0, 0.0, 0.004], 0)
+    );
+    let no_header = ObsStation::default();
+    assert_eq!(
+        summary(&set_up_antenna("*", given, &no_header, &file)),
+        (text(""), text(""), None, [0.0; 3], 0)
+    );
+}
+
+// The header of the stored run `post_ant_name` of the C program RTKLIB-EX names the
+// antenna that C used for each receiver, and the delta of the option file. The names
+// and deltas below are those of its option file.
+#[test]
+fn names_and_deltas_agree_with_the_header_of_the_c_program() {
+    let file = stored("antenna/igs14_cut.atx");
+    let c = std::fs::read_to_string(testdata("reference/post_ant_name.pos")).unwrap();
+    for (label, name, delta) in [
+        ("% antenna1  : ", "CNTAT340        NONE", [0.01, -0.02, 1.5]),
+        ("% antenna2  : ", "ASH701945C_M    OLGA", [0.03, 0.04, 0.1]),
+    ] {
+        let line = c.lines().find_map(|line| line.strip_prefix(label)).unwrap();
+        let (c_name, c_delta) = line.split_once('(').unwrap();
+        let c_delta: Vec<f64> = c_delta
+            .trim_end_matches(')')
+            .split_whitespace()
+            .map(|number| number.parse().unwrap())
+            .collect();
+        let delta = EnuVector::from_raw(delta);
+        let setup = set_up_antenna(name, delta, &ObsStation::default(), &file);
+        assert_eq!(setup.name, c_name.trim_end(), "{label}");
+        assert_eq!(setup.antenna.delta.into_array(), *c_delta, "{label}");
     }
 }
