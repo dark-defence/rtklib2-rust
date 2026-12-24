@@ -1,6 +1,6 @@
 //! Tests of the work that makes RINEX files. No window, no network and no receiver.
-//! The expected files are the stored ones of `rtklib2 convbin` runs on the public log
-//! (`testdata/reference/commands.txt`, "Public UBX log and convbin runs").
+//! The expected files are the stored output of the C program `convbin` for the public
+//! log (`testdata/reference/commands.txt`, "Public UBX log and convbin runs").
 
 use std::cell::Cell;
 use std::fs;

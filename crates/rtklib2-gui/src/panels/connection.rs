@@ -8,8 +8,7 @@ use eframe::egui;
 use rtklib2_stream::serial::{SerialSettings, available_ports};
 
 use crate::panels::rinex::make_rinex_button;
-use crate::receivers::Recorded;
-use crate::receivers::{PortSystem, ReceiverId};
+use crate::receivers::{PortSystem, ReceiverId, Recorded};
 use crate::recorder::{default_file_name_now, named_for};
 use crate::rinex;
 use crate::solution_file;
