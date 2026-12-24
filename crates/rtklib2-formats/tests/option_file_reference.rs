@@ -284,10 +284,6 @@ fn keys(list: &[UnsupportedOption]) -> String {
     keys.join(" ")
 }
 
-/// The runs whose option files ask for a GLONASS mode that the engine does not have, with
-/// the keys that the list of each then holds.
-const HOLD_RUNS: [(&str, &str); 1] = [("multi_ar_auto", "pos2-gloarmode")];
-
 #[test]
 fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
     let runs: Vec<&str> = RTK_RUNS
@@ -309,15 +305,11 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         let expected = run.base_position.into_array().map(f64::to_bits);
         assert_eq!(base, Some(expected), "{name}");
     }
-    for (name, expected) in HOLD_RUNS {
-        let set = read_set(&reference_conf(&format!("rtk_{name}.conf")));
-        assert_eq!(keys(&set.rtk_options().1), expected, "{name}");
-    }
     let stored = stored_files()
         .iter()
         .filter(|name| name.starts_with("reference/rtk_"))
         .count();
-    assert_eq!(stored, runs.len() + HOLD_RUNS.len(), "stored rtk_*.conf");
+    assert_eq!(stored, runs.len(), "stored rtk_*.conf");
 }
 
 /// The way back: the options of each stored RTK run that the library can do, set in

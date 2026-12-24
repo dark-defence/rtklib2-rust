@@ -1519,7 +1519,18 @@ pub struct StatEpoch {
     pub clock: [f64; 6],
     pub ionosphere: Vec<StatIonosphere>,
     pub troposphere: Vec<StatTroposphere>,
+    /// `$HWBIAS`: the receiver bias between the GLONASS channels, one line for each frequency.
+    pub hardware_bias: Vec<StatHardwareBias>,
     pub satellites: Vec<StatSatellite>,
+}
+
+/// `$HWBIAS`: the frequency (from 1), the bias and the bias with the fixed integers (m for
+/// each step of the channel number).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatHardwareBias {
+    pub frequency: usize,
+    pub bias: f64,
+    pub fixed_bias: f64,
 }
 
 fn csv_numbers<T: std::str::FromStr, const N: usize>(fields: &[&str], first: usize) -> [T; N] {
@@ -1530,7 +1541,7 @@ fn csv_numbers<T: std::str::FromStr, const N: usize>(fields: &[&str], first: usi
 }
 
 /// Parses a status file. A line `$POS` starts an epoch, and `$VELACC` and `$CLK` follow it; the
-/// lines `$ION`, `$TROP` and `$SAT` follow. Every line of an epoch has the week, the time of
+/// lines `$ION`, `$TROP`, `$HWBIAS` and `$SAT` follow. Every line of an epoch has the week, the time of
 /// week and the status of its `$POS`. Panics on any other line, a missing line or a wrong
 /// number of fields.
 pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
@@ -1555,7 +1566,8 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
         // status output: `$POS` (tag, week, tow, stat, 3 position values, 3 fixed position
         // values), `$VELACC` (tag, week, tow, stat, 12 values), `$CLK` (tag, week, tow,
         // stat, the constant 1, 6 clock values), `$ION` (tag, week, tow, stat, id, az, el,
-        // x, xa), `$TROP` (tag, week, tow, stat, receiver, x, xa), `$SAT` (tag, week, tow,
+        // x, xa), `$TROP` (tag, week, tow, stat, receiver, x, xa), `$HWBIAS` (tag, week,
+        // tow, stat, frequency, x, xa), `$SAT` (tag, week, tow,
         // id and 16 more fields: no stat). The offsets of `csv_numbers` below follow the
         // same formats.
         let expected = match tag {
@@ -1564,6 +1576,7 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
             "$CLK" => 11,
             "$ION" => 9,
             "$TROP" => 7,
+            "$HWBIAS" => 7,
             "$SAT" => 20,
             _ => panic!("unknown line in the status file: {line:?}"),
         };
@@ -1588,6 +1601,7 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
                     clock: [0.0; 6],
                     ionosphere: Vec::new(),
                     troposphere: Vec::new(),
+                    hardware_bias: Vec::new(),
                     satellites: Vec::new(),
                 },
                 velocity_seen: false,
@@ -1625,6 +1639,11 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
                 receiver: number(fields[4]),
                 delay: number(fields[5]),
                 fixed_delay: number(fields[6]),
+            }),
+            "$HWBIAS" => epoch.hardware_bias.push(StatHardwareBias {
+                frequency: number(fields[4]),
+                bias: number(fields[5]),
+                fixed_bias: number(fields[6]),
             }),
             // `$SAT` has no status field: the 4th field is the satellite id.
             _ => epoch.satellites.push(StatSatellite {
@@ -2201,7 +2220,7 @@ pub const RTK_OPTION_RUNS: [&str; 5] = [
 
 /// The names of the runs with integer ambiguities that the engine can run, of
 /// `testdata/reference/commands.txt`, section 38.
-pub const RTK_FIX_RUNS: [&str; 13] = [
+pub const RTK_FIX_RUNS: [&str; 14] = [
     "gps_ar_cont",
     "gps_ar_iono",
     "multi_ar_cont",
@@ -2215,6 +2234,7 @@ pub const RTK_FIX_RUNS: [&str; 13] = [
     "multi_ar_hold",
     "multi_ar_glo",
     "multi_ar_slip",
+    "multi_ar_auto",
 ];
 
 /// The stored run of `commands.txt`, the section on the stable covariance update, with
@@ -2224,6 +2244,10 @@ pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
 /// Bound of the channel bias of a status file (cycles): one print step of the `%.5f` of the
 /// C program.
 pub const STAT_CHANNEL_BIAS_BOUND: f64 = 1e-5;
+
+/// Bound of the receiver bias of GLONASS of a status file (m for each step of the channel
+/// number): one print step of the `%.4f` of the C program.
+pub const STAT_HARDWARE_BIAS_BOUND: f64 = 1e-4;
 
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
 pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;

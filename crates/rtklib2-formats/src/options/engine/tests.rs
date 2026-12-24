@@ -324,11 +324,11 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 30);
+    assert_eq!(values, 27);
 }
 
 /// The defaults of the file ask for `fix-and-hold` for both keys, and the engine has both.
-/// `autocal` is listed, and its field holds the default of the engine.
+/// `autocal` and `fix-and-hold` fill their field, also without GLONASS in the systems.
 #[test]
 fn defaults_of_the_file_ask_for_an_integer_search() {
     use AmbiguityMode::{Continuous, FixAndHold, Instantaneous, Off};
@@ -340,6 +340,7 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
     );
     let on = GlonassAmbiguity::On;
     let held = GlonassAmbiguity::FixAndHold;
+    let auto = GlonassAmbiguity::AutoCalibration;
     let cases: [SearchCase; 8] = [
         (&[], "", FixAndHold, held),
         (&[("pos1-navsys", "1")], "", FixAndHold, held),
@@ -348,9 +349,9 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
         (&[("pos2-gloarmode", "on")], "", FixAndHold, on),
         (
             &[("pos2-armode", "off"), ("pos2-gloarmode", "autocal")],
-            "pos2-gloarmode",
+            "",
             Off,
-            on,
+            auto,
         ),
         (
             &[
@@ -360,7 +361,7 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
             ],
             "",
             Instantaneous,
-            on,
+            auto,
         ),
         (
             &[("pos2-gloarmode", "off")],
@@ -418,6 +419,9 @@ fn each_field_takes_the_value_of_its_key() {
         ("pos2-gainholdamb", "0.125"),
         ("pos2-minholdsats", "6"),
         ("pos2-elmaskhold", "21"),
+        ("pos2-arthres2", "-0.25"),
+        ("pos2-arthres3", "0.0625"),
+        ("pos2-arthres4", "0.5"),
         ("pos2-aroutcnt", "14"),
         ("pos2-maxage", "15"),
         ("pos2-slipthres", "0.25"),
@@ -537,6 +541,9 @@ fn each_field_takes_the_value_of_its_key() {
     rtk.ambiguity.hold_gain = 0.125;
     rtk.ambiguity.min_hold_pairs = 6;
     rtk.ambiguity.hold_elevation_mask = 21.0_f64.to_radians();
+    rtk.ambiguity.glonass_bias = -0.25;
+    rtk.ambiguity.glonass_bias_variance = 0.0625;
+    rtk.ambiguity.glonass_bias_noise = 0.5;
     assert_eq!(set.rtk_options().0, rtk);
 
     let base = set_of(&[("pos1-snrmask_b", "on")]).rtk_options().0;

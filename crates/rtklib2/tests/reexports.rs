@@ -478,11 +478,11 @@ fn option_files() -> Result<(), rtklib2::FormatsError> {
     assert_eq!(set.get("pos1-elmask"), Some(&OptionValue::Number(10.0)));
     set.set("pos1-elmask", "15")?;
     assert_eq!(set, OptionSet::default());
-    set.set("pos2-gloarmode", "autocal")?;
+    set.set("pos1-posmode", "dgps")?;
     let (options, unsupported): (rtklib2::post::PostOptions, Vec<UnsupportedOption>) =
         set.post_options();
     assert_eq!(options.direction, rtklib2::post::Direction::Forward);
-    assert_eq!(unsupported[0].to_string(), "pos2-gloarmode=autocal");
+    assert_eq!(unsupported[0].to_string(), "pos1-posmode=dgps");
     let mut file = Vec::new();
     set.write(&mut file, "")?;
     assert_eq!(read_options(&file[..])?.0, set);

@@ -236,6 +236,7 @@ impl OptionSet {
         match ambiguity.glonass {
             GlonassAmbiguity::Off => self.put("pos2-gloarmode", "off"),
             GlonassAmbiguity::On => self.put("pos2-gloarmode", "on"),
+            GlonassAmbiguity::AutoCalibration => self.put("pos2-gloarmode", "autocal"),
             GlonassAmbiguity::FixAndHold => self.put("pos2-gloarmode", "fix-and-hold"),
             _ => {}
         }
@@ -252,6 +253,9 @@ impl OptionSet {
         self.put("pos2-gainholdamb", ambiguity.hold_gain);
         self.put("pos2-minholdsats", ambiguity.min_hold_pairs);
         self.put("pos2-elmaskhold", degrees(ambiguity.hold_elevation_mask));
+        self.put("pos2-arthres2", ambiguity.glonass_bias);
+        self.put("pos2-arthres3", ambiguity.glonass_bias_variance);
+        self.put("pos2-arthres4", ambiguity.glonass_bias_noise);
     }
 
     /// Sets the position of the base antenna: `ant2-postype` `xyz` and the three

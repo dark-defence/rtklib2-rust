@@ -138,7 +138,6 @@ const NOT_READ: &str = "RTKLIB-EX does not read it";
 const REAL_TIME: &str = "for real time programs only";
 const PPP: &str = "precise point positioning and tides only: the mode or pos1-tidecorr is listed";
 const ANTENNA: &str = "acts with an antenna type only, which is listed";
-const HOLD: &str = "acts with GLONASS autocal only, which is listed";
 const BEHIND: &str = "acts only with a value of another key that is listed";
 const NO_SOLUTION: &str = "no effect on a solution";
 
@@ -178,12 +177,6 @@ fn solution_type(set: &OptionSet, run: Run) -> bool {
     }
 }
 
-/// GLONASS ambiguities: `autocal` also changes a float solution.
-fn glonass_ambiguity(set: &OptionSet, run: Run) -> bool {
-    let asked = set.word("pos2-gloarmode") == "autocal";
-    run != Run::Single && asked && set.systems().contains(&System::Glonass)
-}
-
 /// One solution for a static run.
 fn single_static(set: &OptionSet, run: Run) -> bool {
     let fixed = ["static", "static-start"].contains(&set.word("pos1-posmode"));
@@ -219,16 +212,16 @@ const STATES: [(&str, State); 128] = [
     ("pos1-exclsats", Field),
     ("pos1-navsys", Field),
     ("pos2-armode", Field),
-    ("pos2-gloarmode", Judged(glonass_ambiguity)),
+    ("pos2-gloarmode", Field),
     ("pos2-bdsarmode", Field),
     ("pos2-arfilter", Field),
     ("pos2-arthres", Field),
     ("pos2-arthresmin", Field),
     ("pos2-arthresmax", Field),
     ("pos2-arthres1", Field),
-    ("pos2-arthres2", NoEffect(HOLD)),
-    ("pos2-arthres3", NoEffect(HOLD)),
-    ("pos2-arthres4", NoEffect(HOLD)),
+    ("pos2-arthres2", Field),
+    ("pos2-arthres3", Field),
+    ("pos2-arthres4", Field),
     ("pos2-varholdamb", Field),
     ("pos2-gainholdamb", Field),
     ("pos2-arlockcnt", Field),
@@ -508,6 +501,7 @@ impl OptionSet {
         };
         ambiguity.glonass = match self.word("pos2-gloarmode") {
             "off" => GlonassAmbiguity::Off,
+            "autocal" => GlonassAmbiguity::AutoCalibration,
             "fix-and-hold" => GlonassAmbiguity::FixAndHold,
             _ => GlonassAmbiguity::On,
         };
@@ -528,6 +522,9 @@ impl OptionSet {
         let pairs = self.whole("pos2-minholdsats");
         ambiguity.min_hold_pairs = count(pairs, ambiguity.min_hold_pairs);
         ambiguity.hold_elevation_mask = self.real("pos2-elmaskhold").to_radians();
+        ambiguity.glonass_bias = self.real("pos2-arthres2");
+        ambiguity.glonass_bias_variance = self.real("pos2-arthres3");
+        ambiguity.glonass_bias_noise = self.real("pos2-arthres4");
     }
 }
 

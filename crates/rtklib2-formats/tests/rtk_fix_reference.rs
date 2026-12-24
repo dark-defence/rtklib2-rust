@@ -19,6 +19,9 @@ use common::{
     read_original_run_file, read_rtk_run_file, satellite_of_c_number, soundness_counts,
     vector_errors,
 };
+mod status_text;
+use status_text::expected_status;
+
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
     pair_options, pos_solution_lines, read_rtk_run, run_engine,
@@ -361,9 +364,9 @@ fn harness_gives_mode_off_for_a_float_run() {
 
 /// A mode that the engine does not have stops the harness with its name.
 #[test]
-#[should_panic(expected = "pos2-gloarmode \"autocal\"")]
+#[should_panic(expected = "pos2-gloarmode \"auto\"")]
 fn harness_refuses_a_mode_that_the_engine_does_not_have() {
-    file_options("multi_ar_auto");
+    ambiguity_options(&[("pos2-gloarmode".to_string(), "auto".to_string())]);
 }
 
 /// Bounds of the trace values where the build does not give the stored text
@@ -589,7 +592,7 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
 /// used, left out, used, held).
 fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
     let run = read_rtk_run(name);
-    let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
+    let stat = parse_stat(&expected_status(name));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let mut largest = FieldLargest::default();
     let mut epochs = stat.iter();
@@ -627,6 +630,17 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
     assert_eq!(count, epochs_wanted, "{name}");
     assert_eq!(flags, wanted, "{name}");
     largest.print(name);
+}
+
+#[test]
+fn multi_ar_auto_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_auto", 120, 118, [143, 0, 44, 0, 0, 25]);
+    check_holds("multi_ar_auto", (109, 0));
+}
+
+#[test]
+fn multi_ar_auto_agrees_with_the_c_status_file() {
+    check_status_file("multi_ar_auto", 120, [1731, 145, 490, 6098]);
 }
 
 #[test]
