@@ -42,7 +42,7 @@ const NO_COVARIANCE_RUN: &str = "rtk_multi_ar_dyn.pos";
 /// The file of a baseline run with no base station: it has a header and no line.
 const NO_BASE_RUN: &str = "pos_write_single_enu.pos";
 
-/// Names of the velocity columns. Files with them are not written here.
+/// Names of the velocity columns. The test of all files leaves out files with them.
 const VELOCITY_NAMES: [&str; 3] = ["vn(m/s)", "ve(m/s)", "vx(m/s)"];
 
 /// The separator of the run with a long separator, and the part that RTKLIB-EX kept of
