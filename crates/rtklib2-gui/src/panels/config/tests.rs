@@ -970,3 +970,61 @@ fn escape_closes_an_open_menu_first_and_clears_the_search_after_it() {
     screen.key(&mut model, egui::Key::Escape);
     assert_eq!(model.search(), "");
 }
+
+/// The parts of the bottom bar stand inside the small window and apart from each other.
+fn assert_bar_fits(drawn: &Drawn, parts: &[&str], case: &str) {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALL);
+    let rects: Vec<(&str, egui::Rect)> = parts
+        .iter()
+        .map(|part| {
+            // The lowest one: a row of the list can have the same words.
+            let found = drawn.texts.iter().filter(|(text, ..)| text == part);
+            let lowest = found
+                .map(|(_, rect, _)| *rect)
+                .max_by(|one, other| one.top().total_cmp(&other.top()));
+            (*part, lowest.unwrap_or_else(|| panic!("{case}: no {part}")))
+        })
+        .collect();
+    for (at, (part, rect)) in rects.iter().enumerate() {
+        assert!(window.contains_rect(*rect), "{case}: {part} {rect:?}");
+        for (other, second) in &rects[at + 1..] {
+            assert!(!rect.intersects(*second), "{case}: {part} on {other}");
+        }
+    }
+}
+
+#[test]
+fn the_bottom_bar_with_its_longest_words_fits_800_by_500() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for scale in [1.0, 2.0] {
+            let mut screen = Screen::new(SMALL);
+            screen.scale = scale;
+            screen.ctx.set_theme(theme);
+            let case = format!("{theme:?} at {scale}");
+            // Changes with a wrong one: the longest words of the line, and the list
+            // with its longest choice.
+            let (mut model, _) = read_model();
+            model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+            let angle = keys::NAVSPG_INFIL_MINELEV.id;
+            assert!(model.set_number_text(angle, "95").is_err());
+            model.set_keep(Keep::Battery);
+            let parts = [
+                "2 changes, 1 wrong",
+                "Show",
+                "Undo all",
+                "With backup battery",
+                "Keep",
+                "Write",
+            ];
+            assert_bar_fits(&screen.settle(&mut model), &parts, &case);
+            let (mut model, _) = lost_model();
+            let parts = [
+                "2 settings are lost at power off",
+                "Show",
+                KEEP_BUTTON,
+                "Write",
+            ];
+            assert_bar_fits(&screen.settle(&mut model), &parts, &case);
+        }
+    }
+}
