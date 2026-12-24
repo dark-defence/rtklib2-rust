@@ -453,6 +453,7 @@ fn controls_have_the_name_of_their_setting() {
         "GPS",
         "Watch for interference",
         "More about Measurement rate",
+        "Restart and reset",
     ] {
         assert!(drawn.node(name).is_some(), "{name}");
     }
@@ -677,4 +678,35 @@ fn the_arrow_of_the_menu_button_has_a_glyph() {
     let font = egui::TextStyle::Button.resolve(&screen.ctx.global_style());
     let arrow = RESTART_MENU.chars().next_back().expect("an arrow");
     assert!(screen.ctx.fonts_mut(|fonts| fonts.has_glyph(&font, arrow)));
+}
+
+/// Frames with a pointer that rests, long enough for a hover text to show.
+const HOVER_FRAMES: usize = 90;
+
+#[test]
+fn the_write_that_is_off_shows_its_reason_under_the_pointer() {
+    let mut screen = Screen::new(SCREEN);
+    let (mut model, _) = read_model();
+    assert!(
+        model
+            .set_number_text(keys::NAVSPG_INFIL_MINELEV.id, "95")
+            .is_err()
+    );
+    let cases = [
+        (true, "Correct the wrong value first."),
+        (false, "Not connected."),
+    ];
+    for (connected, reason) in cases {
+        screen.connected = connected;
+        let drawn = screen.settle(&mut model);
+        assert!(!drawn.has(reason), "{reason} shows without a pointer");
+        let place = drawn.rect_of("Write").expect("the button").center();
+        screen.frame(&mut model, vec![egui::Event::PointerMoved(place)]);
+        let mut shown = false;
+        for _ in 0..HOVER_FRAMES {
+            shown |= screen.frame(&mut model, Vec::new()).has(reason);
+        }
+        assert!(shown, "{reason}");
+        screen.frame(&mut model, vec![egui::Event::PointerGone]);
+    }
 }

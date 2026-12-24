@@ -4,7 +4,7 @@
 //! model calls. Only the buttons of [`ConfigButton`] need tags; the model builds their
 //! requests.
 
-use eframe::egui;
+use eframe::egui::{self, AtomExt as _};
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
 use crate::config_model::{ConfigModel, Confirm, Keep, LAYERS, Preset, RowState, group_rows};
@@ -110,12 +110,11 @@ fn write_reason(model: &ConfigModel, connected: bool) -> Option<&'static str> {
     }
 }
 
-/// The button of the menu. The blanks leave room for its arrow.
-const RESTART_MENU: &str = "Restart and reset     ";
+/// The button of the menu.
+const RESTART_MENU: &str = "Restart and reset";
 
-/// The size of the arrow of the menu button and its distance from the right, points.
+/// The size of the arrow of the menu button, points.
 const ARROW_SIZE: egui::Vec2 = egui::vec2(8.0, 5.0);
-const ARROW_MARGIN: f32 = 6.0;
 
 /// Said when no receiver is connected.
 const CONNECT_TEXT: &str = "Connect a receiver to see and change its settings.";
@@ -181,7 +180,10 @@ fn top_line(
 ) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
         ui.add_enabled_ui(connected, |ui| {
-            let button = egui::containers::menu::MenuButton::new(RESTART_MENU);
+            // An empty part at the end of the button holds the room of the arrow.
+            let room = egui::Atom::default().atom_size(ARROW_SIZE);
+            let button = egui::Button::new((RESTART_MENU, room));
+            let button = egui::containers::menu::MenuButton::from_button(button);
             let (button, _) = button.ui(ui, |ui| menu(ui, model));
             menu_arrow(ui, &button);
         });
@@ -196,7 +198,7 @@ fn top_line(
 
 /// The arrow of a menu, painted: the fonts of the program have no such sign.
 fn menu_arrow(ui: &egui::Ui, button: &egui::Response) {
-    let right = button.rect.right() - ARROW_MARGIN;
+    let right = button.rect.right() - ui.spacing().button_padding.x;
     let center = egui::pos2(right - ARROW_SIZE.x / 2.0, button.rect.center().y);
     let arrow = egui::Rect::from_center_size(center, ARROW_SIZE);
     let color = ui.style().interact(button).fg_stroke.color;
