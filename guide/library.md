@@ -17,7 +17,7 @@ The release has five packages: four library packages and the program package
 `rtklib2-cli`. They are listed in dependency order.
 
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
-   point positioning (SPP) and float RTK.
+   point positioning (SPP) and RTK.
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
 4. `rtklib2`: one public entry to the three libraries above.
@@ -86,6 +86,7 @@ A usual file run has these steps.
 Check every solve result. `Rtk::solve` can give these outcomes.
 
 - `Float`: a float solution.
+- `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on.
 - `Dgps`: used when fewer than four satellites have a valid phase.
 - `Single`: only when the option `output_single` is on, and the relative step ends early
   or its iteration fails. If the single point step was skipped, an earlier status and
@@ -94,6 +95,47 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 
 Check both the result and the status that the solution returns.
 
+## Fixed ambiguities
+
+The integer ambiguity search of RTK is off by default. To turn it on, set
+`options.ambiguity.mode`; the [RTK example](../crates/rtklib2/src/lib.rs) does so.
+
+- `AmbiguityMode::Continuous`: the filter carries the float ambiguities from epoch to
+  epoch, and each epoch searches their integers.
+- `AmbiguityMode::Instantaneous`: the ambiguities start new in each epoch, from the data
+  of that epoch alone.
+
+With either mode the engine does not hold a fixed solution for later epochs. With
+`RtkMode::StaticStart` in `options.mode` the rover is static until
+`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after that.
+More than 300 s without rover data lead back to the static phase. `Rtk::mode` gives the
+phase.
+
+A `Fix` solution has the position of the fixed integers. `Solution::ratio` is the ratio of
+the second best integer candidate over the best one; it is also there in a float epoch whose
+ratio was below the threshold. `Rtk::ambiguity_attempts` gives each search of the last
+call: its satellite pairs, ratio, threshold and outcome. `Rtk::events` says why a search
+did not run or did not pass; with the ionosphere-free combination there is no such
+event.
+
+An epoch stays float, for example:
+
+- when the mean position variance is above `options.position_variance_limit` (default
+  0.25 m^2). In kinematic mode without dynamics with the instantaneous search, the
+  variance of one epoch alone can be above it, so no search runs;
+- when there are fewer satellite pairs than `options.ambiguity.min_fixed_satellites`
+  minus 1;
+- when the ratio is below the threshold (default 3).
+
+A fixed solution can be wrong: the ratio test is no proof that the integers are right.
+
+GLONASS satellites are searched by default. No bias between the GLONASS channels is
+estimated, so this is right only when both receivers have the same bias, as two receivers
+of one type mostly have; else set `options.ambiguity.glonass` to `GlonassAmbiguity::Off`.
+BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is off by
+default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a run that
+asks for both stays float.
+
 ## Integer least squares for your own filter
 
 `rtklib2::lambda` gives the integer least squares step of carrier phase ambiguities alone
@@ -101,8 +143,8 @@ Check both the result and the status that the solution returns.
 ambiguities and their covariance to `integer_least_squares`; it gives the best integer
 vectors with their squared norms. The values carry small rounding errors: round them before
 you convert them to an integer type. The ratio test on the two best norms is the work of the
-caller. The RTK engine of this version does not use this module. Its full documentation
-is the rustdoc of `rtklib2::lambda`.
+caller. The RTK engine uses this module for its own search. Its full documentation is the
+rustdoc of `rtklib2::lambda`.
 
 ## What the libraries read and write
 
@@ -120,10 +162,11 @@ Positioning:
   The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
-- Forward relative positioning with a fixed base, static or kinematic, on one to three
-  frequencies. Options include base interpolation, cycle slip checks, a baseline length
-  constraint, an estimated ionosphere or the ionosphere-free combination, and a
-  troposphere model or estimation with gradients.
+- Forward relative positioning with a fixed base, static, kinematic or static start, on
+  one to three frequencies. An integer ambiguity search in each epoch, continuous or
+  instantaneous, can fix the solution. Options include base interpolation, cycle slip
+  checks, a baseline length constraint, an estimated ionosphere or the ionosphere-free
+  combination, and a troposphere model or estimation with gradients.
 
 Receiver data:
 

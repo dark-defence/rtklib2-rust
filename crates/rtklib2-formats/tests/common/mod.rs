@@ -1180,7 +1180,7 @@ pub fn rounding_steps(solution: &Solution, line: &VelocityLine) -> Option<[usize
     Some(steps)
 }
 
-// Helpers and bounds of the checks of the RTK float engine. The files, the runs and the
+// Helpers and bounds of the checks of the RTK engine. The files, the runs and the
 // formats of the lines are in `testdata/reference/commands.txt`, sections 13 to 15. The
 // bounds below are start values.
 
@@ -2040,6 +2040,29 @@ pub const RTK_OPTION_RUNS: [&str; 5] = [
     "multi_std",
 ];
 
+/// The names of the runs with integer ambiguities that the engine can run, of
+/// `testdata/reference/commands.txt`, section 38.
+pub const RTK_FIX_RUNS: [&str; 8] = [
+    "gps_ar_cont",
+    "gps_ar_iono",
+    "multi_ar_cont",
+    "multi_ar_part",
+    "gps_ar_inst",
+    "multi_ar_inst",
+    "gps_ar_start",
+    "gps_ar_gap",
+];
+
+/// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
+pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
+
+/// Bound of the six deviations of a fixed line of the runs `gps_ar_cont`, `gps_ar_iono`,
+/// `gps_ar_start` and `gps_ar_gap` (m). The fixed covariance is the difference of nearly
+/// equal numbers: without dynamics the position variance of an epoch starts at 900 m^2.
+/// Twice the largest change that a last bit of the input made (2.8e-3 m, measured on macOS
+/// ARM64, release build), rounded up.
+pub const RTK_FIXED_DEVIATION_BOUND: f64 = 6e-3;
+
 /// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
 /// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last
 /// place 1.71e-4. With the exact C inverse, macOS ARM64, local stable: debug build 1.833e-4
@@ -2075,3 +2098,144 @@ pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
 } else {
     TRACE_STATE_BOUND
 };
+
+/// The line `resamb : validation ok` or the message "ambiguity validation failed" of one
+/// search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FixTraceVerdict {
+    pub passed: bool,
+    /// The number of pairs.
+    pub pairs: usize,
+    /// Second squared norm over the first one, `%.2f`.
+    pub ratio: f64,
+    /// The threshold of the ratio, `%.2f`.
+    pub threshold: f64,
+    /// The squared norms of the two candidates, `%.2f`.
+    pub norms: [f64; 2],
+}
+
+/// The lines of one search, from the line `3 ddidx` on. The satellites are C satellite
+/// numbers. A search with too few pairs has only the two satellite lists, and none of them
+/// without a pair.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FixTraceAttempt {
+    pub reference: Vec<u8>,
+    pub satellite: Vec<u8>,
+    /// `N(0)`: the float values (cycles), `%.2f`.
+    pub float: Vec<f64>,
+    /// `Qb*1000`: their variances times 1000, `%.4f`.
+    pub variance: Vec<f64>,
+    /// `N(1)`: the best integers.
+    pub best: Vec<f64>,
+    pub verdict: Option<FixTraceVerdict>,
+}
+
+/// One epoch of a trace extract of a run with integer ambiguities (section 38 of
+/// `testdata/reference/commands.txt`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FixTraceEpoch {
+    /// The line `3 Skip AR`: no search.
+    pub skipped: bool,
+    pub searches: Vec<FixTraceAttempt>,
+    /// The messages of the lines `2 <time>: `, without the time.
+    pub messages: Vec<String>,
+    /// Lines `3 udbias : obs outage counter overflow`.
+    pub outages: usize,
+    /// The satellites of the lines `3 AR: exclude sat`.
+    pub excluded: Vec<u8>,
+    /// The satellites of the lines `3 AR: restore sat`.
+    pub restored: Vec<u8>,
+    /// Satellite and frequency index of the lines `3 remove sat`.
+    pub delayed: Vec<(u8, usize)>,
+    /// The line `3 Fix and hold complete`: the static start ends.
+    pub switched: bool,
+    /// The line `3 No data for > 5 min`: back to the static start.
+    pub returned: bool,
+}
+
+fn parse_verdict(passed: bool, text: &str) -> FixTraceVerdict {
+    let (_, norms) = text.split_once(" s=").expect("s=");
+    let (first, second) = norms
+        .trim_end_matches(')')
+        .split_once('/')
+        .expect("two norms");
+    FixTraceVerdict {
+        passed,
+        pairs: number(token_after(text, "nb=")),
+        ratio: number(token_after(text, "ratio=")),
+        threshold: number(token_after(text, "thresh=")),
+        norms: [number(first), number(second)],
+    }
+}
+
+/// The number of values of a list line of a trace.
+fn numbers<T: std::str::FromStr>(text: &str) -> Vec<T> {
+    text.split_whitespace().map(number).collect()
+}
+
+/// Parses a trace extract of a run with integer ambiguities. Panics on a line of another
+/// kind.
+pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
+    let mut epochs: Vec<FixTraceEpoch> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("3 rtkpos  : time=") {
+            epochs.push(FixTraceEpoch::default());
+            continue;
+        }
+        let epoch = epochs.last_mut().expect("a line 3 rtkpos first");
+        let list = |key: &str| line.strip_prefix(key);
+        let search = epoch.searches.last_mut();
+        if line == "3 Skip AR" {
+            epoch.skipped = true;
+        } else if line.starts_with("3 ddidx: ") {
+            epoch.searches.push(FixTraceAttempt::default());
+        } else if let Some(rest) = list("3 refSats=") {
+            search.expect("a search").reference = numbers(rest);
+        } else if let Some(rest) = list("3 fixSats=") {
+            search.expect("a search").satellite = numbers(rest);
+        } else if let Some(rest) = list("3 N(0)=") {
+            search.expect("a search").float = numbers(rest);
+        } else if let Some(rest) = list("3 Qb*1000=") {
+            search.expect("a search").variance = numbers(rest);
+        } else if let Some(rest) = list("3 N(1)=") {
+            search.expect("a search").best = numbers(rest);
+        } else if let Some(rest) = list("3 AR: exclude sat ") {
+            epoch.excluded.push(number(rest));
+        } else if let Some(rest) = list("3 AR: restore sat ") {
+            epoch.restored.push(number(rest));
+        } else if let Some(rest) = list("3 remove sat ") {
+            // 3 remove sat 18:1 lock=0
+            let (satellite, rest) = rest.split_once(':').expect("a frequency");
+            let (frequency, _) = rest.split_once(' ').expect("a lock");
+            epoch.delayed.push((number(satellite), number(frequency)));
+        } else if let Some(rest) = list("3 resamb : validation ok ") {
+            search.expect("a search").verdict = Some(parse_verdict(true, rest));
+        } else if let Some(rest) = list("2 ") {
+            let (_, message) = rest.split_once(": ").expect("a message");
+            if message.starts_with("ambiguity validation failed") {
+                search.expect("a search").verdict = Some(parse_verdict(false, message));
+            }
+            epoch.messages.push(message.to_string());
+        } else if line.starts_with("3 udbias : obs outage counter overflow") {
+            epoch.outages += 1;
+        } else if line.starts_with("3 Fix and hold complete") {
+            epoch.switched = true;
+        } else if line.starts_with("3 No data for > 5 min") {
+            epoch.returned = true;
+        } else {
+            let known = [
+                "3 posvar=",
+                "3 prevRatios= ",
+                "3 num ambiguities ",
+                "3 N(2)=",
+                "3 low ratio: ",
+                "3 rerun AR ",
+            ];
+            assert!(
+                known.iter().any(|key| line.starts_with(key)),
+                "unknown line in the trace extract: {line:?}"
+            );
+        }
+    }
+    epochs
+}
