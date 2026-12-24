@@ -1,5 +1,5 @@
-//! Tests of the list **Colour** of the view Map: the colours of the marks by solution type
-//! and the legend of the types. The made-up tracks lie near latitude 0, longitude 0.
+//! Tests of the list **Colour** of the view Map: the colours of the marks by solution
+//! type and the legend of the types. The made-up tracks lie near latitude 0, longitude 0.
 
 use eframe::egui::{Color32, Pos2, Rect, Shape};
 

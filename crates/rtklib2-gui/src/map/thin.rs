@@ -598,8 +598,8 @@ mod tests {
         store
     }
 
-    // The points are 1.4 points of the view apart: one cell, but too wide for the short way
-    // of a block.
+    // The points are 1.4 points of the view apart: one cell, but too wide for the short
+    // way of a block.
     #[test]
     fn a_cell_shows_its_worst_kind_at_the_place_of_its_first_point() {
         use SolutionKind::{Corrected, Fix, Float, Other, Single};
