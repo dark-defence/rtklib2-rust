@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! The output side of a file stream: the file name with keywords, the folder, the
 //! removal of an old time tag file, the time tag file and the swap of the file.
 //!

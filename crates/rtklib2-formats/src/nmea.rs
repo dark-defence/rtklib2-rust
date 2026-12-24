@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! NMEA 0183 text: the GGA sentence.
 //!
 //! Writes the GGA sentence as RTKLIB-EX does, with the angles in degrees and arc minutes.

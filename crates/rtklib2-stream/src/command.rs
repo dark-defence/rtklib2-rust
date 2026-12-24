@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! Receiver command files: start, stop and periodic sections.
 //!
 //! The command file and its sections are those of `str2str` of RTKLIB-EX (its

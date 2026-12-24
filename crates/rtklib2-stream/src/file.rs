@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! A file as a byte stream.
 //!
 //! The file stream of RTKLIB-EX. A path of a stream has the keywords of the time
