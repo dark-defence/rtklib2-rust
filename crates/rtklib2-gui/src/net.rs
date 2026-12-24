@@ -329,7 +329,7 @@ pub(crate) mod test_server {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
+    use std::io::{Cursor, Write};
     use std::net::TcpStream;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -484,11 +484,16 @@ mod tests {
         let text = format!("socks5://127.0.0.1:{}", proxy.port());
         run_child(&target.port().to_string(), &[("ALL_PROXY", &text)]);
         assert_eq!(proxy.matched(), 1);
-        // Connections are taken in order: after this one, one is all there was.
-        let _own = TcpStream::connect(("127.0.0.1", target.port())).expect("connect");
+        // The server takes connections in order. So when the head of this one is
+        // there, every connection before it is counted.
+        let mut own = TcpStream::connect(("127.0.0.1", target.port())).expect("connect");
+        own.write_all(b"own\r\n\r\n").expect("write");
         let start = Instant::now();
-        while target.accepted() == 0 && start.elapsed() < Duration::from_secs(5) {
+        let mut heads = Vec::new();
+        while !heads.iter().any(|head| head == "own\r\n\r\n") {
+            assert!(start.elapsed() < Duration::from_secs(5), "{heads:?}");
             std::thread::sleep(Duration::from_millis(10));
+            heads.extend(target.heads());
         }
         assert_eq!(target.accepted(), 1);
     }
