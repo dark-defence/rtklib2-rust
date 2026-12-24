@@ -1,0 +1,77 @@
+use super::*;
+
+/// The place of an ECEF point as `[longitude, latitude]` in degrees.
+fn degrees(p: [f64; 3]) -> [f64; 2] {
+    let place = crate::map::projection::on_ground(p);
+    [
+        place.longitude_rad().to_degrees(),
+        place.latitude_rad().to_degrees(),
+    ]
+}
+
+fn assert_near(a: [f64; 3], b: [f64; 3], tolerance: f64) {
+    for i in 0..3 {
+        assert!((a[i] - b[i]).abs() < tolerance, "{a:?} {b:?}");
+    }
+}
+
+/// The piece length that splits the line from `a` to `b` in two.
+fn halves(a: [f64; 2], b: [f64; 2]) -> f64 {
+    Arc::new(a, b).expect("not opposite").angle * RE_WGS84 / 2.0 * 1.001
+}
+
+// The example of table 1 of KML 2.2: the line along 30 N from 135 W to 80 W. The middle
+// of the straight line lies at 107.5 W, and its latitude put on the ground along the
+// line through the middle of the Earth is atan(tan 30 / cos 27.5). The ECEF numbers
+// are that place on the ellipsoid. The angle between the two ends in the space of the
+// unit sphere is 0.823474 rad, so the line is 5,252.2 km of the equatorial radius and
+// 5,253 pieces of 1 km, which are 5,254 points.
+#[test]
+fn a_line_takes_the_middle_through_the_earth() {
+    let ends = [[-135.0, 30.0], [-80.0, 30.0]];
+    let parts = line(&ends, halves(ends[0], ends[1]));
+    assert_eq!((parts.len(), parts[0].len()), (1, 3));
+    let [lon, lat] = degrees(parts[0][1]);
+    assert!((lon + 107.5).abs() < 1e-9, "{lon}");
+    assert!((lat - 33.059_872_469_697).abs() < 1e-9, "{lat}");
+    assert_near(
+        parts[0][1],
+        [-1_609_033.248, -5_103_201.486, 3_459_525.654],
+        1e-3,
+    );
+    assert_eq!(pieces(&ends, Rule::Line, PIECE_M), 5_254);
+    assert_eq!(line(&ends, PIECE_M)[0].len(), 5_254);
+}
+
+// The short way from 170 E to 170 W goes over 180: its middle is the point of the
+// equator at 180, which has x = -radius.
+#[test]
+fn a_line_goes_the_short_way_over_the_date_line() {
+    let ends = [[170.0, 0.0], [-170.0, 0.0]];
+    let parts = line(&ends, halves(ends[0], ends[1]));
+    assert_near(parts[0][1], [-RE_WGS84, 0.0, 0.0], 1e-6);
+    assert!(line(&ends, PIECE_M)[0].iter().all(|p| p[0] < 0.0));
+}
+
+// Between two opposite places no way is shorter than another.
+#[test]
+fn a_line_between_opposite_places_is_broken() {
+    let ends = [[0.0, 0.0], [180.0, 0.0]];
+    let parts = line(&ends, PIECE_M);
+    assert_eq!(parts.len(), 2);
+    assert!(parts.iter().all(|part| part.len() == 1));
+    assert!(parts.concat().iter().flatten().all(|v| v.is_finite()));
+    assert_eq!(pieces(&ends, Rule::Line, PIECE_M), 2);
+}
+
+// 500 m on the equator is the angle 500 / radius, in degrees.
+#[test]
+fn a_short_line_is_one_piece() {
+    let east = (500.0 / RE_WGS84).to_degrees();
+    for ends in [[[10.0, 50.0], [10.0, 50.0]], [[0.0, 0.0], [east, 0.0]]] {
+        assert_eq!(line(&ends, PIECE_M)[0].len(), 2, "{ends:?}");
+        assert_eq!(pieces(&ends, Rule::Line, PIECE_M), 2, "{ends:?}");
+    }
+    assert!(line(&[], PIECE_M).is_empty());
+    assert_eq!(pieces(&[], Rule::Line, PIECE_M), 0);
+}
