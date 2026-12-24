@@ -319,7 +319,7 @@ use crate::error::Error;
 use crate::obs::ObsEpoch;
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
-use crate::spp::{SnrMask, Solution, Spp, SppOptions};
+use crate::spp::{SnrMask, Solution, Spp, SppIonosphere, SppOptions};
 use alloc::vec::Vec;
 use core::array;
 use residuals::nonzero;
@@ -468,6 +468,9 @@ impl Rtk {
             included_satellites: options.included_satellites.clone(),
             receiver_error: options.receiver_error,
             doppler_error: options.doppler_error,
+            // the single point position of a relative run takes the values of GPS, as in
+            // RTKLIB-EX
+            ionosphere: SppIonosphere::Broadcast,
         });
         let mode = options.mode;
         Ok(Rtk {

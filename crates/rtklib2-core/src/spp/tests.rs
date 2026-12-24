@@ -5,7 +5,7 @@ use super::pseudorange::{
 use super::raim::{RAIM_MIN_SATELLITES, RAIM_START_RMS, is_not_worse};
 use super::solution::signed_sqrt;
 use super::*;
-use crate::atmos::{klobuchar_delay, saastamoinen_delay};
+use crate::atmos::{Klobuchar, klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQL1, OMGE};
 use crate::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use crate::coord::{ecef_to_geodetic, norm};
@@ -14,6 +14,7 @@ use crate::ephemeris::GroupDelay;
 use crate::geometry::{azimuth_elevation, geometric_distance};
 use crate::math;
 use crate::obs::{SatObs, SignalObs};
+use crate::rtk::{Rtk, RtkOptions};
 use alloc::vec;
 use core::f64::consts::PI;
 
@@ -2281,11 +2282,9 @@ fn the_record_of_the_last_kept_trial_keeps_the_angles_of_the_earlier_one() {
     assert!(look(&antipode(), &rs).2 < 0.0);
 }
 
-/// An epoch whose estimate converges: `solve_for_rtk` gives the result of `Spp::solve` on
-/// an engine in the same start state, and the estimate and the records are set. 24 GPS
-/// records with made-up orbits; the receiver is the grid point that sees most of them.
-#[test]
-fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
+/// 24 made-up GPS orbits, an epoch with their exact ranges and the receiver position, where
+/// the most satellites are above 20 degrees.
+fn orbit_scene() -> (Navigation, ObsEpoch, [f64; 3]) {
     let orbit = |k: u8| {
         let angle = f64::from(k);
         Ephemeris {
@@ -2378,6 +2377,15 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
         satellites,
         code_selection: None,
     };
+    (nav, epoch, rr)
+}
+
+/// An epoch whose estimate converges: `solve_for_rtk` gives the result of `Spp::solve` on
+/// an engine in the same start state, and the estimate and the records are set. 24 GPS
+/// records with made-up orbits; the receiver is the grid point that sees most of them.
+#[test]
+fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
+    let (nav, epoch, rr) = orbit_scene();
     let solved = raim_engine(false, rr).solve(&epoch, &nav).unwrap();
     let out = raim_engine(false, [0.0; 3]).solve_for_rtk(rr, &epoch, &nav);
     assert_eq!(out.result.as_ref(), Ok(&solved));
@@ -2903,4 +2911,83 @@ fn a_kept_raim_trial_takes_the_doppler_error() {
     let ten = solve(LARGE_DOPPLER_ERROR);
     assert_eq!(ten.raim_excluded, one.raim_excluded);
     assert_covariance_scaled(&ten, &one, LARGE_DOPPLER_ERROR * LARGE_DOPPLER_ERROR);
+}
+
+// ---- the values of the ionosphere model ----
+
+/// Values of the ionosphere model that are not the default set.
+const SAMPLE_IONOSPHERE: Klobuchar = Klobuchar {
+    alpha: [4.0e-8, -1.0e-7, 6.0e-8, 4.0e-8],
+    beta: [1.9e5, -5.0e5, 6.5e5, -2.0e5],
+};
+
+/// The solution of the orbit scene with a choice of the ionosphere values and with the
+/// values of GPS and of QZSS in the store.
+fn solve_scene(
+    ionosphere: SppIonosphere,
+    gps: Option<Klobuchar>,
+    qzss: Option<Klobuchar>,
+) -> Solution {
+    let (scene, epoch, rr) = orbit_scene();
+    let mut nav = Navigation::new(scene.ephemerides().to_vec(), gps);
+    nav.set_qzss_klobuchar(qzss);
+    let mut spp = Spp::new(SppOptions {
+        ionosphere,
+        ..SppOptions::default()
+    });
+    spp.position = rr;
+    spp.solve(&epoch, &nav).unwrap()
+}
+
+#[test]
+fn the_values_of_qzss_act_as_the_same_values_of_gps() {
+    let values = Some(SAMPLE_IONOSPHERE);
+    let qzss = solve_scene(SppIonosphere::BroadcastQzss, None, values);
+    let gps = solve_scene(SppIonosphere::Broadcast, values, None);
+    assert_eq!(qzss, gps);
+    let other = solve_scene(SppIonosphere::BroadcastQzss, values, None);
+    assert_ne!(qzss, other);
+}
+
+/// Without values of QZSS, with eight zeros and with a NaN the result is one, and it is not
+/// the one with the default set of GPS.
+#[test]
+fn qzss_without_usable_values_takes_no_delay() {
+    let zeros = Klobuchar {
+        alpha: [0.0; 4],
+        beta: [0.0; 4],
+    };
+    let mut bad = SAMPLE_IONOSPHERE;
+    bad.alpha[0] = f64::NAN;
+    let gps = Some(SAMPLE_IONOSPHERE);
+    let none = solve_scene(SppIonosphere::BroadcastQzss, None, None);
+    for (gps, qzss) in [(gps, None), (None, Some(zeros)), (None, Some(bad))] {
+        let solution = solve_scene(SppIonosphere::BroadcastQzss, gps, qzss);
+        assert_eq!(solution, none, "{qzss:?}");
+    }
+    assert_ne!(none, solve_scene(SppIonosphere::Broadcast, None, None));
+}
+
+/// The default choice and the RTK engine do not read the values of QZSS.
+#[test]
+fn the_default_choice_ignores_the_values_of_qzss() {
+    let values = Some(SAMPLE_IONOSPHERE);
+    let without = solve_scene(SppIonosphere::Broadcast, None, None);
+    assert_eq!(solve_scene(SppIonosphere::Broadcast, None, values), without);
+    let rtk_position = |qzss: Option<Klobuchar>| {
+        let (mut nav, epoch, _) = orbit_scene();
+        nav.set_qzss_klobuchar(qzss);
+        let options = RtkOptions {
+            output_single: true,
+            ..RtkOptions::default()
+        };
+        let base = ObsEpoch {
+            satellites: Vec::new(),
+            ..epoch.clone()
+        };
+        let base_position = EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]);
+        let mut rtk = Rtk::new(options).unwrap();
+        rtk.solve(&epoch, &base, &base_position, &nav).unwrap()
+    };
+    assert_eq!(rtk_position(values), rtk_position(None));
 }
