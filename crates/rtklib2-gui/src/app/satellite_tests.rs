@@ -1768,3 +1768,25 @@ fn nav_sat_of(keys: &[SatelliteKey]) -> NavSat {
     }
     NavSat::from_payload(&payload).expect("made-up message")
 }
+
+#[test]
+fn a_chosen_satellite_shows_no_numbers_of_another_receiver() {
+    let mut app = bench(true);
+    let keys = stored_keys();
+    let chosen = keys[0];
+    press(&mut app, WIDE, "Satellites");
+    app.satellites.chosen.set(chosen);
+    let first = app.entry().id();
+    assert!(all_words(&mut app).contains("Used by receiver"));
+    // The second receiver sees every satellite but the chosen one.
+    let second = app.receivers.add_selected();
+    feed(&mut app, &keys[1..], Instant::now());
+    feed_records(&mut app, day_records());
+    let words = all_words(&mut app);
+    assert!(!words.contains("Used by receiver"), "{words}");
+    assert!(app.satellites.chosen.holds(chosen));
+    app.receivers.select(first);
+    assert!(all_words(&mut app).contains("Used by receiver"));
+    app.receivers.select(second);
+    assert!(!all_words(&mut app).contains("Used by receiver"));
+}
