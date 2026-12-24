@@ -23,9 +23,10 @@
 //!   a backward run: the first one, from the end, that is before the rover time plus 0.025 s).
 //!   When none is left, the engine gets a base epoch without records.
 //!
-//! For the first rover epoch of a forward run only, RTKLIB-EX takes the first base epoch when
-//! the rover epoch is not more than 0.025 s after it. This module always searches for the
-//! closest one. The two differ only when base epochs are less than 0.05 s apart.
+//! KD-PP10: for the first rover epoch of a forward run without interpolation, RTKLIB-EX takes
+//! the first base epoch when the rover epoch is not more than 0.025 s after it. This module
+//! searches for the closest one there too. The two differ only when the first two base epochs
+//! are not more than 0.05 s apart.
 //!
 //! # Memory
 //!

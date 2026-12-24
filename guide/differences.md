@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Solution and text formats (12); Option
+Navigation data (18); Positioning (3); RTK (10); Solution and text formats (12); Option
 files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server
 (58); NTRIP (20); Programs (6). The group "Kept as in C" follows them.
 
@@ -634,6 +634,22 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The reduction stops after 100000 exchanges with `Error::NotConverged`.
 - Effect: None is known. The largest number seen with real data is 792 (1169 calls, up to 51
   ambiguities).
+
+### KD-PP10
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `inputobs`, lines 286-298; function `execses`, line
+  1155.
+- C place: `src/rtkcmn.c`: function `cmpobs`, lines 3101-3102.
+- C does: In a forward run without time interpolation, the search for the base epoch of
+  the first rover epoch starts at the first record of the sorted observations. When the
+  rover epoch is not more than 0.025 s after the first base epoch, that record is a rover
+  record. The first distance is then 0, and C takes the first base epoch.
+- rtklib2 does: Takes the base epoch that is closest to the first rover epoch too.
+- Effect: The first epoch can get another base epoch, so its age and solution can differ.
+  This needs two first base epochs not more than 0.05 s apart. Read from the source; no
+  stored data has base epochs that close.
 
 ## Solution and text formats
 
