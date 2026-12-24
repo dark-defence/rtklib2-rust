@@ -204,3 +204,66 @@ fn the_slider_moves_the_marks_and_the_plots_to_one_epoch() {
     let (text, _) = shown(&mut app, HIGH);
     assert!(text.contains("2005-04-02 00:00:05.0 GPST"), "{text}");
 }
+
+// B2: a kept moment stays while new epochs come in, and `Live` goes back to the newest.
+#[test]
+fn a_live_receiver_shows_the_past_until_live() {
+    let mut app = map_app();
+    live(&mut app, 0.0, 21);
+    let (text, _) = shown(&mut app, HIGH);
+    assert!(!text.contains("not live"), "{text}");
+    slide(&mut app, 0.5);
+    let kept = moment(&app).expect("a moment");
+    assert_eq!(kept, 10.0);
+    add_points(&mut app, 21.0, 5);
+    let (text, shapes) = shown(&mut app, HIGH);
+    assert_eq!(moment(&app), Some(kept));
+    assert!(text.contains("Shows 00:00:10.0, not live"), "{text}");
+    let mark = app.map.large[0].expect("a mark");
+    assert_eq!(
+        large_circles(&shapes),
+        [mark],
+        "the newest mark is not drawn"
+    );
+    let live = place_of(&mut app, "Live");
+    click_at(&mut app, live);
+    let (text, shapes) = shown(&mut app, HIGH);
+    assert_eq!(moment(&app), None);
+    assert!(!text.contains("not live"), "{text}");
+    assert_eq!(large_circles(&shapes).len(), 1);
+    assert!(app.map.large[0].is_some());
+}
+
+// A double click near the large mark of a moment brings the view there, also for the
+// track of a file.
+#[test]
+fn a_double_click_on_the_mark_of_a_moment_goes_to_it() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    slide(&mut app, 0.0);
+    let mark = app.map.large[0].expect("a mark");
+    let before = app.map.camera.expect("a camera");
+    let double = |app: &mut App| {
+        let event = |pressed| pointer_button(mark, pressed);
+        // Time passes, so that the click on the slider is no part of this one.
+        for _ in 0..60 {
+            frame_sized(app, HIGH, Vec::new());
+        }
+        frame_sized(app, HIGH, vec![egui::Event::PointerMoved(mark)]);
+        for pressed in [true, false, true, false] {
+            frame_sized(app, HIGH, vec![event(pressed)]);
+        }
+        for _ in 0..60 {
+            frame_sized(app, HIGH, Vec::new());
+        }
+    };
+    double(&mut app);
+    let after = app.map.camera.expect("a camera");
+    assert_ne!(
+        (after.lat, after.lon),
+        (before.lat, before.lon),
+        "the view moved"
+    );
+    assert!((after.lat.to_degrees() - 35.0).abs() < 1e-6, "{after:?}");
+}
