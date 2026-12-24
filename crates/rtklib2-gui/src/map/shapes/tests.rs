@@ -2,8 +2,106 @@
 //! Expected values come from distances on the WGS84 ellipsoid and counts of pieces by
 //! hand.
 
+use eframe::egui::{Rect, Vec2};
+
 use super::*;
 use crate::kml::{COORDINATES_MAX, read};
+use crate::map::projection::Camera;
+
+/// The size of the made-up view in points.
+const SIZE: Vec2 = Vec2::new(1000.0, 620.0);
+
+/// The degrees of longitude of 2,000 m on the equator: 2,000 / 6,378,137 rad. In a view
+/// 20 km wide and 1,000 points wide a point is 20 m, so this is 100 points.
+const EAST_2_KM: f64 = 0.017_966_305_6;
+
+const COLOURS: Colours = Colours {
+    own: Color32::from_rgb(1, 2, 3),
+    own_area: Color32::from_rgb(4, 5, 6),
+    edge: Color32::from_rgb(7, 8, 9),
+};
+
+/// The view over `[longitude, latitude]` of `width_m`.
+fn view([lon, lat]: [f64; 2], width_m: f64) -> Projection {
+    let camera = Camera {
+        lat: lat.to_radians(),
+        lon: lon.to_radians(),
+        width_m,
+    };
+    Projection::new(camera, Rect::from_min_size(Pos2::ZERO, SIZE))
+}
+
+/// The usual view: over (0, 0), 20 km wide, its middle at (500, 310).
+fn near() -> Projection {
+    view([0.0, 0.0], 20_000.0)
+}
+
+/// All sets of a file.
+fn everything(prepared: &Prepared) -> Vec<Wanted<'_>> {
+    let groups = prepared.groups.iter();
+    let tracks = prepared.tracks.iter().map(|t| &t.shapes);
+    groups
+        .flat_map(|g| [&g.areas, &g.lines, &g.places])
+        .chain(tracks)
+        .map(|shapes| Wanted { shapes })
+        .collect()
+}
+
+fn drawn(projection: &Projection, prepared: &Prepared) -> Drawing {
+    draw(projection, &everything(prepared), COLOURS)
+}
+
+/// The points and the stroke of each line.
+fn paths(shapes: &[Shape]) -> Vec<(&[Pos2], f32, Color32)> {
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Path(path) => match path.stroke.color {
+                eframe::egui::epaint::ColorMode::Solid(colour) => {
+                    Some((path.points.as_slice(), path.stroke.width, colour))
+                }
+                eframe::egui::epaint::ColorMode::UV(_) => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+fn meshes(shapes: &[Shape]) -> Vec<&Mesh> {
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Mesh(mesh) => Some(mesh.as_ref()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How many triangles of the meshes hold the place.
+fn covering(meshes: &[&Mesh], at: Pos2) -> usize {
+    let holds = |mesh: &Mesh, triangle: &[u32]| {
+        let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize].pos);
+        let side = |p: Pos2, q: Pos2| (q.x - p.x) * (at.y - p.y) - (q.y - p.y) * (at.x - p.x);
+        let sides = [side(a, b), side(b, c), side(c, a)];
+        sides.iter().all(|s| *s > 0.0) || sides.iter().all(|s| *s < 0.0)
+    };
+    meshes
+        .iter()
+        .map(|mesh| mesh.indices.chunks(3).filter(|t| holds(mesh, t)).count())
+        .sum()
+}
+
+fn assert_at(point: Pos2, [x, y]: [f32; 2]) {
+    assert!(point.distance(Pos2::new(x, y)) < 0.01, "{point:?} {x} {y}");
+}
+
+/// A rectangle around the middle of the view, its sides `width` and `height` points.
+fn rectangle(width: f64, height: f64) -> [[f64; 2]; 4] {
+    // A degree of latitude on the equator is 110,574 m (WGS 84).
+    let x = width / 2.0 * 20.0 / 111_319.49;
+    let y = height / 2.0 * 20.0 / 110_574.0;
+    [[-x, -y], [x, -y], [x, y], [-x, y]]
+}
 
 /// The made-up file with `body` inside its root.
 fn kml_file(body: &str) -> KmlFile {
@@ -191,4 +289,143 @@ fn a_track_is_a_line_and_a_track_of_one_place_a_dot() {
     assert_eq!(tracks[0].name.as_deref(), Some("walk"));
     assert!(matches!(tracks[0].shapes.items[0].form, Form::Line(_)));
     assert!(matches!(tracks[1].shapes.items[0].form, Form::Dot(_)));
+}
+
+#[test]
+fn a_line_has_its_edge_under_it() {
+    let prepared = prepared(&placemark(&line_string(&[[0.0, 0.0], [EAST_2_KM, 0.0]])));
+    let drawing = drawn(&near(), &prepared);
+    let paths = paths(&drawing.lines);
+    let strokes: Vec<_> = paths
+        .iter()
+        .map(|(_, width, colour)| (*width, *colour))
+        .collect();
+    assert_eq!(strokes, [(3.5, COLOURS.edge), (1.5, COLOURS.own)]);
+    for (points, _, _) in paths {
+        assert_at(points[0], [500.0, 310.0]);
+        assert_at(*points.last().expect("an end"), [600.0, 310.0]);
+        assert!(points.iter().all(|p| p.x >= 499.99 && p.x <= 600.01));
+    }
+}
+
+// 1,000 km to each side of the view: one part, cut 10 points outside of it.
+#[test]
+fn a_line_through_the_view_is_cut_at_its_edges() {
+    let far = EAST_2_KM * 500.0;
+    let prepared = prepared(&placemark(&line_string(&[[-far, 0.0], [far, 0.0]])));
+    let drawing = drawn(&near(), &prepared);
+    let paths = paths(&drawing.lines);
+    assert_eq!(paths.len(), 2);
+    for (points, _, _) in paths {
+        assert_at(points[0], [-10.0, 310.0]);
+        assert_at(*points.last().expect("an end"), [1010.0, 310.0]);
+    }
+}
+
+// The view over the date line, 20 km wide: each end of the line is 0.01 degrees, which
+// is 1,113.2 m or 55.66 points, from its middle.
+#[test]
+fn a_line_over_the_date_line_goes_the_short_way() {
+    for east in [-179.99, 180.01] {
+        let prepared = prepared(&placemark(&line_string(&[[179.99, 0.0], [east, 0.0]])));
+        let drawing = drawn(&view([180.0, 0.0], 20_000.0), &prepared);
+        let paths = paths(&drawing.lines);
+        assert_at(paths[0].0[0], [444.34, 310.0]);
+        assert_at(*paths[0].0.last().expect("an end"), [555.66, 310.0]);
+    }
+}
+
+#[test]
+fn a_linear_ring_alone_draws_each_side_once() {
+    let ring = "<LinearRing><coordinates>0,0 0.01,0 0.01,0.01</coordinates></LinearRing>";
+    let drawing = drawn(&near(), &prepared(&placemark(ring)));
+    let paths = paths(&drawing.lines);
+    assert_eq!(paths.len(), 2);
+    let points = paths[1].0;
+    assert_at(points[0], [500.0, 310.0]);
+    assert_at(*points.last().expect("an end"), [500.0, 310.0]);
+    // The sides in points: 55.66 east, 55.29 north and their diagonal.
+    let length: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
+    assert!((length - 189.4).abs() < 0.1, "{length}");
+}
+
+// The area is 100 by 100 points and the hole 40 by 40 about the middle of the view.
+#[test]
+fn an_area_with_a_hole_is_filled_around_it() {
+    let area = polygon(&rectangle(100.0, 100.0), &[&rectangle(40.0, 40.0)]);
+    let drawing = drawn(&near(), &prepared(&placemark(&area)));
+    let meshes = meshes(&drawing.areas);
+    for (at, times) in [
+        ([460.0, 311.0], 1),
+        ([540.0, 290.0], 1),
+        ([501.0, 345.0], 1),
+        ([501.0, 311.0], 0),
+        ([560.0, 311.0], 0),
+    ] {
+        assert_eq!(covering(&meshes, at.into()), times, "{at:?}");
+    }
+    assert_eq!(paths(&drawing.areas).len(), 2);
+}
+
+/// The counts of meshes and of lines of a shape with a style.
+fn counts(style: &str, shape: &str) -> (usize, usize, usize) {
+    let prepared = prepared(&placemark(&format!("<Style>{style}</Style>{shape}")));
+    let drawing = drawn(&near(), &prepared);
+    (
+        meshes(&drawing.areas).len(),
+        paths(&drawing.areas).len(),
+        paths(&drawing.lines).len(),
+    )
+}
+
+#[test]
+fn what_a_file_switches_off_is_not_drawn() {
+    let square = polygon(&rectangle(100.0, 100.0), &[]);
+    let line = line_string(&[[0.0, 0.0], [EAST_2_KM, 0.0]]);
+    let no_fill = "<PolyStyle><fill>0</fill></PolyStyle>";
+    let no_outline = "<PolyStyle><outline>0</outline></PolyStyle>";
+    let neither = "<PolyStyle><fill>0</fill><outline>0</outline></PolyStyle>";
+    let unseen = "<LineStyle><color>00ffffff</color></LineStyle>";
+    assert_eq!(counts(no_fill, &square), (0, 1, 0));
+    assert_eq!(counts(no_outline, &square), (1, 0, 0));
+    assert_eq!(counts(neither, &square), (0, 0, 0));
+    assert_eq!(counts(unseen, &line), (0, 0, 0));
+    assert_eq!(counts(unseen, &square), (1, 0, 0));
+    // A set that is not wanted is not drawn, and the other ones are.
+    let prepared = prepared(&format!("{}{}", placemark(&square), placemark(&line)));
+    let group = &prepared.groups[0];
+    let wanted = [Wanted {
+        shapes: &group.lines,
+    }];
+    let drawing = draw(&near(), &wanted, COLOURS);
+    assert_eq!((drawing.areas.len(), drawing.lines.len()), (0, 2));
+}
+
+// Behind the Earth nothing is seen.
+#[test]
+fn shapes_on_the_other_side_of_the_earth_are_not_drawn() {
+    let line = line_string(&[[180.0, 0.0], [180.0 - EAST_2_KM, 0.0]]);
+    let square = polygon(&[[179.0, -1.0], [180.0, -1.0], [180.0, 1.0]], &[]);
+    let prepared = prepared(&format!("{}{}", placemark(&line), placemark(&square)));
+    let drawing = drawn(&near(), &prepared);
+    assert!(drawing.lines.is_empty() && drawing.areas.is_empty());
+}
+
+// The border of the area from 170 W to 170 E lies behind the Earth, or far beside the
+// view: the whole view is inside.
+#[test]
+fn an_area_around_the_earth_fills_a_near_view() {
+    let ring = [
+        [-170.0, -80.0],
+        [0.0, -80.0],
+        [170.0, -80.0],
+        [170.0, 80.0],
+        [0.0, 80.0],
+        [-170.0, 80.0],
+    ];
+    let drawing = drawn(&near(), &prepared(&placemark(&polygon(&ring, &[]))));
+    let meshes = meshes(&drawing.areas);
+    for at in [[1.0, 1.0], [501.0, 311.0], [999.0, 619.0]] {
+        assert_eq!(covering(&meshes, at.into()), 1, "{at:?}");
+    }
 }
