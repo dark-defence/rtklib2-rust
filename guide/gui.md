@@ -149,7 +149,7 @@ The ground plot at the right shows east and north of the times on screen, with a
 the reference. Its grid step stands above it. At the start it shows 99.5 % of the distances
 of the whole files; a double click shows all, and the number of points outside stands below
 it. With colours by solution type, the marks of a file lie on each other in the order other,
-single, corrected, float, fix, the fixed ones on top; a later file lies over an earlier one.
+single, corrected, float, fix, the fixed ones on top; a file further down the list lies over those above it.
 
 The table counts each whole file, not only the times on screen:
 
