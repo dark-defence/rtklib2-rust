@@ -552,7 +552,7 @@ a live track is shown, a line at the top says that the map does not show the new
 The view **Plots**, tab **Position**, shows the east, north and up of each solution file,
 and of each position of a recording, against time. Times are in GPS time. Drag a plot or
 use the wheel to move along and to zoom the time axis; the three plots move together. A
-double click shows the whole time again.
+double click shows the whole time again and keeps the moment of before.
 
 Above the plots each shown file has a strip: for each moment on screen the worst kind of
 solution (other, single, corrected, float, fix, in this order). So one bad epoch among many
@@ -642,8 +642,8 @@ no line.
 ### Cursor
 
 Point at a time plot to set the cursor. It stands at the epoch that is nearest to the
-pointer, so in a gap of all files it stands at the edge of the gap. All plots of a tab
-show the line. A file that has an epoch of that moment, by the rule of **Difference**, has
+pointer, so in a gap of all files it stands at the edge of the gap. A pointer that rests
+leaves the cursor where a step or **Play** put it. All plots of a tab show the line. A file that has an epoch of that moment, by the rule of **Difference**, has
 its value at the top right of each plot and a mark on its line and in the ground plot,
 where the tab has one. A file without such an epoch has neither: beside a file of 10
 epochs a second, a file of one epoch a second has a value at one of ten places. In the tab
