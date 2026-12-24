@@ -12,6 +12,8 @@
 //!
 //! A file name that is the recording itself, by name or as a file (for example when the
 //! recording is a link), gets `_` at its end. This is checked again before the renames.
+//! Nothing is renamed then when the recording is no longer at its path; another file
+//! that was put at that path during the run is taken for the recording.
 //!
 //! No text of this module holds a folder: only names of files.
 
@@ -64,6 +66,8 @@ pub(crate) mod text {
     pub(crate) const SBAS_MESSAGES: &str = "SBAS messages";
     pub(crate) const NOT_MADE: &str = "no data, not made";
     pub(crate) const OLD_STAYS: &str = "no data, old file stays";
+    pub(crate) const MOVED: &str = "The recording was moved or removed while the files \
+        were made. No file was changed.";
     pub(crate) const CANCELLED: &str = "Cancelled. No file was changed.";
     pub(crate) const UNCHANGED: &str = "No file was changed.";
     pub(crate) const NOT_UTF8: &str = "The name or the folder of this recording is not \
@@ -413,6 +417,8 @@ enum Cause<'a> {
     Open(&'a OutputFailure),
     Scan(&'a Error),
     Write(&'a RinexFilesError),
+    /// The recording is no longer at its path.
+    Moved,
     /// The recording became the file of this name during the run.
     InTheWay(&'a str),
     /// A file of this name was made by somebody else during the run.
@@ -453,6 +459,7 @@ fn failure(cause: Cause<'_>, note: Option<&Note>, names: &[String; 9]) -> Failur
             text::file_unwritable(name(*file), &words(error))
         }
         Cause::Write(_) => format!("{}. {}", text::NOT_CONVERTED, text::UNCHANGED),
+        Cause::Moved => text::MOVED.to_owned(),
         Cause::InTheWay(name) => text::in_the_way(name),
         Cause::Appeared(name) => text::appeared(name),
         Cause::Rename {
@@ -715,6 +722,11 @@ fn convert(plan: &Plan, recording: &Recording<'_>, parts: &Parts) -> Result<Made
             .map_err(|error| fail(Cause::Write(&RinexFilesError::Flush { file: index, error })))?;
     }
     check()?;
+    // A recording that was renamed onto an output name is not found by its old path.
+    // Another file at that path is not told apart from the recording.
+    if !Path::new(&plan.input).is_file() {
+        return Err(fail(Cause::Moved));
+    }
     // A rename replaces what the name leads to, so no rename when one is the recording.
     for (path, name) in plan.finals.iter().zip(names) {
         if !path.is_empty() && names_one_file(&plan.input, path) {
