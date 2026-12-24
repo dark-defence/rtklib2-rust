@@ -1,7 +1,12 @@
-//! Helpers of the options of the commands: the error type, the value of an option
-//! and a whole number.
+//! Helpers of the options of the commands: the error type, the values of an option,
+//! numbers and a date with a time of day.
 
 use std::fmt;
+
+use rtklib2_core::time::{CalendarFields, Time};
+
+/// Index of the hour in a date of six fields.
+const TIME_FIELD: usize = 3;
 
 /// An error of the options. Holds the message.
 #[derive(Debug, PartialEq)]
@@ -42,4 +47,64 @@ pub(crate) fn number<T: std::str::FromStr>(name: &str, text: &str) -> Result<T, 
             "value of {name} is not a whole number: {text}"
         ))),
     }
+}
+
+/// The number that `text` holds, for the option `name`.
+pub(crate) fn real(name: &str, text: &str) -> Result<f64, OptionError> {
+    match text.parse::<f64>() {
+        Ok(number) if number.is_finite() => Ok(number),
+        _ => Err(OptionError(format!(
+            "value of {name} is not a number: {text}"
+        ))),
+    }
+}
+
+/// Reads the numbers of `text`, split at `separator`, into `fields` from its start;
+/// the other fields keep their value.
+fn fill_numbers(
+    name: &str,
+    text: &str,
+    separator: char,
+    fields: &mut [f64],
+) -> Result<(), OptionError> {
+    let mut texts = text.split(separator);
+    for (field, piece) in fields.iter_mut().zip(&mut texts) {
+        *field = real(name, piece)?;
+    }
+    Ok(())
+}
+
+/// The `N` values of the option at `args[*index]` (`N` more arguments are needed);
+/// moves `index` to the last value.
+pub(crate) fn values<'a, const N: usize>(
+    args: &'a [String],
+    index: &mut usize,
+) -> Result<[&'a str; N], OptionError> {
+    let Some(texts) = args.get(*index + 1..*index + 1 + N) else {
+        return Err(OptionError::missing_value(&args[*index]));
+    };
+    *index += N;
+    Ok(std::array::from_fn(|field| texts[field].as_str()))
+}
+
+/// The time of the two values of `-ts` or `-te`: the date `y/m/d` and the time of day
+/// `h:m:s`. A field that the texts leave out keeps its value in `date`.
+pub(crate) fn read_time(
+    name: &str,
+    date_text: &str,
+    time_text: &str,
+    date: &mut [f64; 6],
+) -> Result<Time, OptionError> {
+    let error = || {
+        OptionError(format!(
+            "value of {name} is not a time: {date_text} {time_text}"
+        ))
+    };
+    let (day, hour) = date.split_at_mut(TIME_FIELD);
+    fill_numbers(name, date_text, '/', day).map_err(|_| error())?;
+    fill_numbers(name, time_text, ':', hour).map_err(|_| error())?;
+    if date_text.split('/').count() > day.len() || time_text.split(':').count() > hour.len() {
+        return Err(error());
+    }
+    Time::from_calendar(CalendarFields::from_raw(*date)).map_err(|_| error())
 }
