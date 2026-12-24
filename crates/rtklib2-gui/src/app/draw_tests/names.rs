@@ -505,3 +505,86 @@ fn each_of_two_names_says_its_state() {
         ]
     );
 }
+
+/// A window with an open port and one point of the receiver that arrived `age_s` ago.
+fn connected_with_point(age_s: u64) -> App {
+    let mut app = map_over(0.0, 0.0, 100.0);
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    let at = Instant::now().checked_sub(Duration::from_secs(age_s));
+    push_at(&mut app, 0.0, 0.0, at.expect("a clock"));
+    app
+}
+
+/// A NAV-PVT without a fix that arrived at `at`.
+fn lost_fix(at: Instant) -> Event {
+    let mut lost = pvt(3000, 0.0);
+    lost.gnss_fix_ok = false;
+    Event::Message(Decoded::NavPvt(Box::new(lost)), at)
+}
+
+/// The word at the right of the head "Receiver" over the rows of the list.
+fn head_word(app: &mut App) -> String {
+    let texts = map_texts_at(app, SCREEN, 100.0);
+    let head = texts.iter().find(|(text, _)| text == "Receiver");
+    let head = head.expect("the head").1;
+    let beside = |(text, rect): &&(String, egui::Rect)| {
+        let level = (rect.center().y - head.center().y).abs() < 4.0;
+        level && text != "Receiver" && rect.left() > head.right() && rect.left() < 237.0
+    };
+    let word = texts.iter().find(beside);
+    word.expect("a word beside the head").0.clone()
+}
+
+#[test]
+fn the_head_over_the_rows_says_why_the_receiver_is_not_live() {
+    let mut app = connected_with_point(60);
+    assert_eq!(head_word(&mut app), "no data for 60 s");
+    app.model.apply(lost_fix(Instant::now()));
+    assert_eq!(head_word(&mut app), "no fix");
+
+    let mut app = map_over(0.0, 0.0, 100.0);
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    assert_eq!(head_word(&mut app), "waiting");
+}
+
+#[test]
+fn an_old_nav_pvt_without_a_fix_says_nothing() {
+    let mut app = connected_with_point(0);
+    let now = Instant::now();
+    let old = now.checked_sub(Duration::from_secs(10)).expect("a clock");
+    app.model.apply(lost_fix(old));
+    assert_eq!(
+        app.model.position_states(false, now).raw,
+        PositionState::Live
+    );
+    app.model.apply(lost_fix(now));
+    assert_eq!(
+        app.model.position_states(false, now).raw,
+        PositionState::NoFix
+    );
+}
+
+// The receiver stays live while rtklib2 has no solution, then its session stops.
+#[test]
+fn the_row_of_rtklib2_says_no_solution_and_stopped() {
+    let mut app = window_with_two_tracks();
+    app.view = View::Map;
+    let mut lost = update(
+        1,
+        vec![failed(
+            3.0,
+            rtklib2_core::Error::TooFewSatellites { used: 3 },
+        )],
+        Instant::now(),
+    );
+    lost.store = gps_store();
+    app.model.apply(Event::Spp(lost));
+    assert_eq!(said(&mut app, "no solution"), 1);
+    let error = rtklib2_core::ephemeris::LiveNavigationError::InvalidTime;
+    let stopped = vec![rtklib2_stream::session::SessionEvent::Stopped { error }];
+    app.model
+        .apply(Event::Spp(update(1, stopped, Instant::now())));
+    assert_eq!(said(&mut app, "stopped"), 1);
+}
