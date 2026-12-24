@@ -933,3 +933,21 @@ fn the_head_of_the_map_wraps_and_keeps_every_button_whole() {
         }
     }
 }
+
+#[test]
+fn the_file_name_follows_the_name_of_the_receiver_until_it_is_edited() {
+    let mut app = with_receivers(1);
+    assert_eq!(app.connection.record_field(), "ubx_20260101_120000.ubx");
+    app.receivers.add_selected();
+    map_frame(&mut app, Vec::new());
+    assert!(app.connection.record_field().starts_with("ubx_"));
+    assert!(app.connection.record_field().ends_with("_Receiver_2.ubx"));
+    let second = ids(&app)[1];
+    app.receivers.rename(second, "Rover");
+    map_frame(&mut app, Vec::new());
+    assert!(app.connection.record_field().ends_with("_Rover.ubx"));
+    app.connection.edit_record_field("mine.ubx");
+    app.receivers.rename(second, "Base");
+    map_frame(&mut app, Vec::new());
+    assert_eq!(app.connection.record_field(), "mine.ubx");
+}

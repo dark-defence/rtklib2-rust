@@ -54,6 +54,26 @@ pub(crate) fn default_file_name(time: Time) -> String {
     )
 }
 
+/// The file name `plain` with the name of the receiver behind its stem. `receiver` is
+/// its name and its number; `None` leaves the name as it is. Letters and digits of
+/// ASCII, `-` and `_` of the name stay, each other character becomes `_`; when nothing
+/// but `_` is left, the number stands for the name.
+pub(crate) fn named_for(plain: &str, receiver: Option<(&str, usize)>) -> String {
+    let Some((name, number)) = receiver else {
+        return plain.to_owned();
+    };
+    let kept = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let mut part: String = name
+        .chars()
+        .map(|c| if kept(c) { c } else { '_' })
+        .collect();
+    if part.chars().all(|c| c == '_') {
+        part = number.to_string();
+    }
+    let stem = plain.strip_suffix(FILE_NAME_EXTENSION).unwrap_or(plain);
+    format!("{stem}_{part}{FILE_NAME_EXTENSION}")
+}
+
 /// Writes the bytes of the stream to a sink.
 pub(crate) struct Recorder {
     sink: Box<dyn Write + Send>,
@@ -157,6 +177,36 @@ mod tests {
             default_file_name(time_from_unix_seconds(1_000_000_000).unwrap()),
             "ubx_20010909_014640.ubx"
         );
+    }
+
+    // The last name has no letter or digit of ASCII, so the number stands for it.
+    #[test]
+    fn a_name_of_a_receiver_stands_behind_the_date() {
+        let plain = "ubx_20260101_120000.ubx";
+        assert_eq!(named_for(plain, None), plain);
+        for (name, part) in [
+            ("Rover", "Rover"),
+            ("Base 2", "Base_2"),
+            ("a-b_c", "a-b_c"),
+            ("x/..\\y", "x____y"),
+            ("\u{411}\u{430}\u{437}\u{430}", "3"),
+        ] {
+            let expected = format!("ubx_20260101_120000_{part}.ubx");
+            assert_eq!(named_for(plain, Some((name, 3))), expected);
+        }
+    }
+
+    // Two recordings that start in the same second.
+    #[test]
+    fn two_receivers_record_into_two_files_in_one_second() {
+        let plain = format!("rtklib2_gui_two_{}.ubx", std::process::id());
+        let paths = [("Rover", 1), ("Base", 2)]
+            .map(|one| std::env::temp_dir().join(named_for(&plain, Some(one))));
+        let made = paths.each_ref().map(|path| Recorder::create(path).is_ok());
+        for path in &paths {
+            let _ = std::fs::remove_file(path);
+        }
+        assert_eq!(made, [true, true]);
     }
 
     #[test]

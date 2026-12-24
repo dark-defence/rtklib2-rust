@@ -577,8 +577,11 @@ impl App {
         }
         let ids: Vec<ReceiverId> = listed.iter().map(|&(id, _)| id).collect();
         self.connection.set_in_use(self.receivers.ports_in_use());
-        self.connection
-            .look_at(self.receivers.selected().id(), &ids);
+        let selected = self.receivers.selected();
+        let id = selected.id();
+        // One receiver alone keeps the plain file name.
+        let receiver = (ids.len() > 1).then(|| (selected.name(), id.number() + 1));
+        self.connection.look_at(id, &ids, receiver);
     }
 
     /// Calculates the next spread of the rows of the receivers. While a row waits for
