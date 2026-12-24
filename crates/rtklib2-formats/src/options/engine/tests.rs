@@ -244,8 +244,10 @@ fn values_of_the_writer_are_not_listed() {
 #[test]
 fn writer_options_of_the_default_set() {
     let set = OptionSet::default();
-    let mut expected = PosOptions::default();
-    expected.time_form = PosTimeForm::Calendar;
+    let expected = PosOptions {
+        time_form: PosTimeForm::Calendar,
+        ..PosOptions::default()
+    };
     assert_eq!(set.pos_options(), (expected, Vec::new()));
     assert!(set.writes_header());
     assert!(!set_of(&[("out-outhead", "off")]).writes_header());

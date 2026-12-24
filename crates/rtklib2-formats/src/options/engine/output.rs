@@ -31,27 +31,29 @@ impl OptionSet {
     /// # Ok::<(), rtklib2_formats::Error>(())
     /// ```
     pub fn pos_options(&self) -> (PosOptions, Vec<UnsupportedOption>) {
-        let mut options = PosOptions::default();
-        options.form = match self.word("out-solformat") {
-            "xyz" => PosForm::Ecef,
-            "enu" => PosForm::Baseline,
-            _ => PosForm::Geodetic,
+        let options = PosOptions {
+            form: match self.word("out-solformat") {
+                "xyz" => PosForm::Ecef,
+                "enu" => PosForm::Baseline,
+                _ => PosForm::Geodetic,
+            },
+            angle_form: match self.word("out-degform") {
+                "dms" => PosAngleForm::DegreesMinutesSeconds,
+                _ => PosAngleForm::Degrees,
+            },
+            time_system: match self.word("out-timesys") {
+                "utc" => PosTimeSystem::Utc,
+                "jst" => PosTimeSystem::Jst,
+                _ => PosTimeSystem::Gps,
+            },
+            time_form: match self.word("out-timeform") {
+                "hms" => PosTimeForm::Calendar,
+                _ => PosTimeForm::Week,
+            },
+            time_decimals: usize::try_from(self.whole("out-timendec")).unwrap_or(0),
+            separator: self.text("out-fieldsep").to_owned(),
+            ..PosOptions::default()
         };
-        options.angle_form = match self.word("out-degform") {
-            "dms" => PosAngleForm::DegreesMinutesSeconds,
-            _ => PosAngleForm::Degrees,
-        };
-        options.time_system = match self.word("out-timesys") {
-            "utc" => PosTimeSystem::Utc,
-            "jst" => PosTimeSystem::Jst,
-            _ => PosTimeSystem::Gps,
-        };
-        options.time_form = match self.word("out-timeform") {
-            "hms" => PosTimeForm::Calendar,
-            _ => PosTimeForm::Week,
-        };
-        options.time_decimals = usize::try_from(self.whole("out-timendec")).unwrap_or(0);
-        options.separator = self.text("out-fieldsep").to_owned();
         let list = self.values_where(|state| matches!(state, State::Output(rule) if rule(self)));
         (options, list)
     }
