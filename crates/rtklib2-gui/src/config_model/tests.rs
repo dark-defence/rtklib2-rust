@@ -2082,16 +2082,43 @@ fn for_good_without_a_readable_bbr_writes_ram_and_flash_and_says_so() {
 }
 
 #[test]
-fn the_keep_choice_is_back_to_until_power_off_after_each_press() {
+fn the_keep_choice_is_back_to_until_power_off_when_a_write_goes_out() {
     for keep in [Keep::PowerOff, Keep::Battery, Keep::ForGood] {
         let (mut model, mut tags) = loaded();
         model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
         model.set_keep(keep);
-        assert_eq!(model.keep(), keep);
-        model.press_write(&mut tags);
+        let mut sent = model.press_write(&mut tags);
+        if keep == Keep::ForGood {
+            assert!(sent.is_empty());
+            assert_eq!(model.keep(), keep, "the dialog is open");
+            sent = model.confirm_ok(&mut tags);
+        }
+        assert!(!sent.is_empty(), "{keep:?}");
         assert_eq!(model.keep(), Keep::PowerOff, "{keep:?}");
         assert_eq!(model.chosen_layers(), (false, false), "{keep:?}");
     }
+}
+
+#[test]
+fn cancel_keeps_the_keep_choice() {
+    let (mut model, mut tags) = loaded();
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    model.set_keep(Keep::ForGood);
+    assert!(model.press_write(&mut tags).is_empty());
+    model.confirm_cancel();
+    assert_eq!(model.keep(), Keep::ForGood);
+    assert!(model.press_write(&mut tags).is_empty());
+    let requests = model.confirm_ok(&mut tags);
+    let bytes = request_frame(&requests[0].1).unwrap().to_bytes();
+    assert_eq!(bytes, WRITE_RAM_BBR_FLASH_DYNMODEL_BYTES);
+}
+
+#[test]
+fn a_press_that_writes_nothing_keeps_the_keep_choice() {
+    let (mut model, mut tags) = loaded();
+    model.set_keep(Keep::Battery);
+    assert!(model.press_write(&mut tags).is_empty());
+    assert_eq!(model.keep(), Keep::Battery);
 }
 
 #[test]

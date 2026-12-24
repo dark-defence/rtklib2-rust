@@ -1251,17 +1251,16 @@ impl ConfigModel {
 
     /// USER ACTION: the button Write changes. Builds the VALSET requests for RAM and the
     /// chosen BBR when Flash is not chosen. With Flash chosen it builds nothing and opens
-    /// the confirm dialog; [`ConfigModel::confirm_ok`] builds the requests. The choices
-    /// of BBR and Flash are off again after the button.
+    /// the confirm dialog; [`ConfigModel::confirm_ok`] builds the requests. The choice
+    /// of "Keep" stays until a write goes out; layers set one by one are off again after
+    /// the button.
     pub(crate) fn press_write(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
-        let kept = self.keep.take();
-        if let Some(keep) = kept {
-            (self.choose_bbr, self.choose_flash) = self.layers_of(keep);
-        }
-        let (also_bbr, also_flash) = self.chosen_layers();
-        // The choices are off after every press, also when nothing is written.
-        self.choose_bbr = false;
-        self.choose_flash = false;
+        let kept = self.keep;
+        let (also_bbr, also_flash) = match kept {
+            Some(keep) => self.layers_of(keep),
+            None => self.chosen_layers(),
+        };
+        self.drop_single_layers();
         if self.busy() {
             self.note = "Wait: an earlier request has no report yet".to_owned();
             return Vec::new();
@@ -1310,6 +1309,8 @@ impl ConfigModel {
         if also_flash {
             layers.push(Layer::Flash);
         }
+        // The write goes out: "Keep" is back to "Until power off".
+        self.forget_keep();
         let mut requests = Vec::new();
         self.last_write = Some((self.writes.len(), items.len()));
         for chunk in items.chunks(MAX_ITEMS) {
@@ -1369,12 +1370,24 @@ impl ConfigModel {
         self.confirm_fresh = true;
     }
 
-    /// The Cancel of a dialog: nothing is sent.
+    /// The Cancel of a dialog: nothing is sent and the choice of "Keep" stays.
     pub(crate) fn confirm_cancel(&mut self) {
         self.confirm = None;
-        self.choose_bbr = false;
-        self.choose_flash = false;
+        self.drop_single_layers();
+    }
+
+    /// "Keep" is back to "Until power off".
+    pub(crate) fn forget_keep(&mut self) {
         self.keep = None;
+        self.drop_single_layers();
+    }
+
+    /// Layers that were set one by one hold for one press only.
+    fn drop_single_layers(&mut self) {
+        if self.keep.is_none() {
+            self.choose_bbr = false;
+            self.choose_flash = false;
+        }
     }
 
     /// True when the OK of the open dialog can build a request: the dialog Back to

@@ -361,6 +361,7 @@ impl Receivers {
         }
         let old = &self.selected().spp_switch;
         let (on, weighted) = (old.is_on(), old.is_weighted());
+        self.selected_mut().model.config.forget_keep();
         self.selected = self.add();
         // Without a connection a box makes no step.
         let switch = &mut self.selected_mut().spp_switch;
@@ -371,6 +372,9 @@ impl Receivers {
 
     pub(crate) fn select(&mut self, id: ReceiverId) {
         if self.get(id).is_some() {
+            if id != self.selected {
+                self.selected_mut().model.config.forget_keep();
+            }
             self.selected = id;
         }
     }

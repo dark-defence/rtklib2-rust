@@ -7,6 +7,7 @@ use rtklib2_formats::ubx::cfg::{AckOutcome, ValGet, ValGetResult};
 
 use super::names::open_places;
 use super::*;
+use crate::config_model::Keep;
 use crate::config_text::Group;
 use crate::layers::Source as ListSource;
 use crate::panels::connection::{Action, ConnectionPanel};
@@ -946,4 +947,24 @@ fn a_typed_value_of_one_receiver_never_goes_to_another() {
     assert_eq!(config.refused(angle), None);
     assert_eq!(config.edit_text(&keys::NAVSPG_INFIL_MINELEV), "10");
     drop(ends);
+}
+
+#[test]
+fn a_change_of_the_receiver_sets_keep_back() {
+    let mut app = with_receivers(2);
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    let choose = |app: &mut App| {
+        app.entry_mut().model.config = loaded().0;
+        app.entry_mut().model.config.set_keep(Keep::ForGood);
+    };
+    choose(&mut app);
+    app.receivers.select(first);
+    assert_eq!(app.entry().model.config.keep(), Keep::ForGood);
+    app.receivers.select(second);
+    app.receivers.select(first);
+    assert_eq!(app.entry().model.config.keep(), Keep::PowerOff);
+    choose(&mut app);
+    app.receivers.add_selected();
+    app.receivers.select(first);
+    assert_eq!(app.entry().model.config.keep(), Keep::PowerOff);
 }

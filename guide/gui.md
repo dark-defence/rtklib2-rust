@@ -79,7 +79,8 @@ receiver keeps the values:
 - **For good** writes RAM, BBR and Flash. If the receiver does not show its BBR values,
   it writes RAM and Flash, and the dialog says so.
 
-The list is back on **Until power off** after each press. The program asks for a
+The list is back on **Until power off** when a write went to the receiver, and when you
+change to another receiver. **Cancel** keeps your choice. The program asks for a
 confirmation before it writes for good and before it changes the receiver type, also
 until power off. The menu **Restart and reset** restarts the receiver or deletes the
 kept settings; each entry opens a confirmation dialog.
