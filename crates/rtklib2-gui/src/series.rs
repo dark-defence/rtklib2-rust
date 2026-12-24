@@ -10,6 +10,7 @@ use crate::compare;
 use crate::solution_file::Places;
 use crate::track::{Gaps, SolutionKind, TrackPoint};
 
+pub(crate) mod difference;
 pub(crate) mod origin;
 
 /// East, north and up (m) of the points of a file about their mean, in the order of time.

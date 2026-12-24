@@ -186,7 +186,7 @@ impl Frame {
 }
 
 /// The times and positions of a source, in its order.
-fn positions(source: &Source) -> Box<dyn Iterator<Item = (Time, [f64; 3])> + '_> {
+pub(super) fn positions(source: &Source) -> Box<dyn Iterator<Item = (Time, [f64; 3])> + '_> {
     match source {
         // Every point of a file has a time.
         Source::Earth { points, .. } => Box::new(
