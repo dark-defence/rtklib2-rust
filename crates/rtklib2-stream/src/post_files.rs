@@ -6,8 +6,8 @@
 //! the files of one receiver and keeps the epochs of the time span and of the step.
 //! [`run_to_files`] does the whole run: it reads, asks the caller for the options, solves
 //! with [`rtklib2_core::post::process`] and writes the `.pos` file and, when asked for, the
-//! status file `<name>.stat`. [`run_to_writer`] writes the `.pos` text into a writer and
-//! makes no file.
+//! status file `<name>.stat`. When the rover files have time marks, it writes the events
+//! file too. [`run_to_writer`] writes the `.pos` text into a writer and makes no file.
 //!
 //! # Order of a run
 //!
@@ -18,7 +18,7 @@
 //!    they are still read.
 //! 5. The options are checked: those of the engine.
 //! 6. The base position is found. Then the form east, north, up is checked.
-//! 7. The outputs are made. An output that names an input, a protected file or the other
+//! 7. The outputs are made. An output that names an input, a protected file or another
 //!    output is refused, by the identity of the files. On Windows the identity is the
 //!    canonical path, so a hard link to such a file is not seen there. Old files are cut
 //!    only after every output is open; a failure removes the new files.
@@ -26,6 +26,19 @@
 //!
 //! An error in the steps 1 to 7 changes no file, except a system error while an old
 //! output is emptied: another old output can be empty then.
+//!
+//! # Events file
+//!
+//! The events file holds the position at each time mark (epoch flag 5) of the rover files
+//! that lies in the time span. [`run_to_files`] makes it only when there is such a mark.
+//! Its name is that of the `.pos` file with the last extension of the file name cut and
+//! `_events.pos` added: `folder.1/res` gives `folder.1/res_events.pos`, and a name such as
+//! `.res` is not cut. It has the header and the form of the `.pos` file and one line for
+//! each mark, as [`PosWriter::write_mark`] writes it
+//! ([`rtklib2_core::post`] says how the positions are found). After a stopped run it has
+//! the marks whose next epoch was solved; after a stopped combined run it has the header
+//! only. A run without a mark leaves an events file of an earlier run as it is and names it
+//! in [`PostReport::earlier_events_file`].
 //!
 //! # Memory
 //!
@@ -59,6 +72,10 @@
 //!   header only, or with `out-outsingle` on the single point solutions of the rover.
 //! - KD-PP9: an output that names an input is refused (on Windows not through a hard
 //!   link). RTKLIB-EX empties the input and writes the solution over it.
+//! - KD-PP14: RTKLIB-EX names the events file by cutting the output name at the last dot of
+//!   the whole path, so the output `folder.1/res` gives `folder_events.pos` in another
+//!   folder. Here only the file name is cut.
+//! - KD-PP16: RTKLIB-EX makes the events file at every run, also with no mark.
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -188,6 +205,12 @@ impl Default for PostOutput {
 pub struct PostReport {
     /// Names of the files that were written; empty for a writer.
     pub files: Vec<String>,
+    /// Time marks that the run gave a result for, with or without a position: the lines of
+    /// the events file. A writer gets no events file and has the count too.
+    pub marks: usize,
+    /// Name of a file at the place of the events file that the run did not write, as the
+    /// rover files have no time mark in the span: it is not of this run.
+    pub earlier_events_file: Option<String>,
     /// Rover epochs in the span.
     pub rover_epochs: usize,
     /// Solutions of the run.
@@ -328,6 +351,18 @@ impl StdError for PostError {
 
 /// What is added to the name of the `.pos` file to name the status file (as RTKLIB).
 const STATUS_SUFFIX: &str = ".stat";
+
+/// What takes the place of the extension of the `.pos` name in the name of the events file
+/// (as RTKLIB).
+const EVENTS_SUFFIX: &str = "_events.pos";
+
+/// The name of the events file of the output `name`.
+fn events_name(name: &str) -> String {
+    let stem = Path::new(name)
+        .extension()
+        .and_then(|extension| name.strip_suffix(extension.to_str()?)?.strip_suffix('.'));
+    format!("{}{EVENTS_SUFFIX}", stem.unwrap_or(name))
+}
 
 /// Base epochs are read this long before the start and after the end of the span (s).
 /// RTKLIB-EX value.
@@ -577,6 +612,12 @@ fn prepare_run(
     })
 }
 
+/// The events file of a run before its text is written.
+struct Events<'a> {
+    name: &'a str,
+    out: &'a mut BufWriter<File>,
+}
+
 /// The status file of a run while it is written.
 struct Status<'a> {
     name: &'a str,
@@ -584,13 +625,14 @@ struct Status<'a> {
 }
 
 impl Run {
-    /// Writes the header into `out`, solves and writes the solutions. `name` is that of
-    /// the output in errors.
+    /// Writes the headers into `out` and the events file, solves and writes the solutions
+    /// and the marks. `name` is that of the output in errors.
     fn solve(
         &self,
         out: &mut dyn Write,
         name: Option<&str>,
         mut status: Option<Status<'_>>,
+        events: Option<Events<'_>>,
         observer: &mut Observer<'_>,
     ) -> Result<PostReport, PostError> {
         let failed = |error: rtklib2_formats::Error| PostError::Write {
@@ -599,13 +641,26 @@ impl Run {
         };
         let mut writer =
             PosWriter::with_options(out, self.header.as_ref(), &self.pos).map_err(failed)?;
+        let events_failed = |name: &str, error: rtklib2_formats::Error| PostError::Write {
+            name: Some(name.to_owned()),
+            error,
+        };
+        let events = match events {
+            Some(Events { name, out }) => {
+                let writer = PosWriter::with_options(out, self.header.as_ref(), &self.pos)
+                    .map_err(|error| events_failed(name, error))?;
+                Some((name, writer))
+            }
+            None => None,
+        };
         let single = matches!(self.options.method, PostMethod::Single(_));
         let data = &self.data;
         let base = self.pos.base.filter(|_| !single);
-        let input = match base {
+        let mut input = match base {
             Some(base) => PostInput::relative(&data.rover, &data.base, base, &data.navigation),
             None => PostInput::single(&data.rover, &data.navigation),
         };
+        input.marks = &data.marks;
         let mut status_error = None;
         let result = process(&input, &self.options, &mut |step| {
             if let (Some(status), Ok(solution)) = (status.as_mut(), step.solution) {
@@ -634,8 +689,21 @@ impl Run {
             .into_inner()
             .flush()
             .map_err(|error| failed(error.into()))?;
+        if let Some((name, mut writer)) = events {
+            for mark in &result.marks {
+                writer
+                    .write_mark(mark)
+                    .map_err(|error| events_failed(name, error))?;
+            }
+            writer
+                .into_inner()
+                .flush()
+                .map_err(|error| events_failed(name, error.into()))?;
+        }
         Ok(PostReport {
             files: Vec::new(),
+            marks: result.marks.len(),
+            earlier_events_file: None,
             rover_epochs: data.rover.len(),
             solutions: result.solutions.len(),
             stopped: result.stopped,
@@ -664,11 +732,12 @@ pub fn run_to_writer(
     if output.status.is_some() {
         return Err(PostError::StatusWithoutName);
     }
-    prepare_run(files, span, base, output, prepare)?.solve(out, None, None, observer)
+    prepare_run(files, span, base, output, prepare)?.solve(out, None, None, None, observer)
 }
 
 /// A run over files that writes the `.pos` file `name` and, when `output.status` is set,
-/// the status file `<name>.stat`. A missing folder of `name` is made. Old files of these
+/// the status file `<name>.stat`, and, when the rover has time marks in the span, the
+/// events file (see the module documentation). A missing folder of `name` is made. Old files of these
 /// names are replaced only after all inputs are read, the options are checked and every
 /// output is open.
 ///
@@ -732,7 +801,13 @@ pub fn run_to_files(
         .chain(&run.station_file)
         .map(String::as_str)
         .collect();
-    let names = [name, status_name.as_str()];
+    let events = events_name(name);
+    // An empty name is no output.
+    let marked = match run.data.marks.is_empty() {
+        true => "",
+        false => events.as_str(),
+    };
+    let names = [name, status_name.as_str(), marked];
     let mut outputs = create_distinct_outputs_together(&inputs, &names)
         .map_err(|error| output_error(&names, error))?
         .into_iter()
@@ -741,6 +816,7 @@ pub fn run_to_files(
         return Err(PostError::NoOutputName);
     };
     let mut status_file = outputs.next().flatten();
+    let mut events_file = outputs.next().flatten();
     let status = match (output.status, status_file.as_mut()) {
         (Some(level), Some(file)) => Some(Status {
             name: &status_name,
@@ -748,7 +824,10 @@ pub fn run_to_files(
         }),
         _ => None,
     };
-    let mut report = run.solve(&mut pos, Some(name), status, observer)?;
+    let marks_out = events_file
+        .as_mut()
+        .map(|out| Events { name: &events, out });
+    let mut report = run.solve(&mut pos, Some(name), status, marks_out, observer)?;
     report.files.push(name.to_owned());
     if let Some(mut file) = status_file {
         file.flush().map_err(|error| PostError::Write {
@@ -756,6 +835,11 @@ pub fn run_to_files(
             error: error.into(),
         })?;
         report.files.push(status_name);
+    }
+    if events_file.is_some() {
+        report.files.push(events);
+    } else if Path::new(&events).exists() {
+        report.earlier_events_file = Some(events);
     }
     Ok(report)
 }
