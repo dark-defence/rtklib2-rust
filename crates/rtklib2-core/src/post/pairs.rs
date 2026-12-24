@@ -3,12 +3,9 @@
 //! The base epoch of each rover epoch of a pass (the rules are in the documentation of
 //! [`crate::post`]).
 
+use super::DTTOL;
 use crate::obs::ObsEpoch;
 use crate::time::Time;
-
-/// Tolerance of a time difference (s), RTKLIB-EX value. The slip detection of the RTK engine
-/// has the same value.
-pub(super) const DTTOL: f64 = 0.025;
 
 /// The search for the base epoch of each rover epoch. It keeps its place in the base list
 /// from call to call. The place counts from the first base epoch of the pass: in a backward
