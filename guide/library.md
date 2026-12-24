@@ -312,32 +312,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The set also gives the options of the positioning engines. `post_options` gives the
 engine of `pos1-posmode` with its options and the direction of `pos1-soltype`, for
 `rtklib2::post::process`. `rtk_options` and `spp_options` give the options of one engine.
-With the options comes the list of the values that the library cannot do. Look at it: a
-run with the options alone does not do what such a value asks.
+`pos_options` gives the options of `PosWriter` from the `out-` keys, and `writes_header`
+says whether the file has a header. With the options comes the list of the values that the
+library cannot do. Look at it: a run with the options alone does not do what such a value
+asks.
 
 ```rust
 use rtklib2::options::read_options_file;
+use rtklib2::pos::{PosHeader, PosWriter};
+use rtklib2::post::{PostInput, process};
+use rtklib2::rinex::{read_nav_file, read_obs_file};
+use std::fs::File;
+use std::ops::ControlFlow;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (set, _notes) = read_options_file("survey.conf")?;
-    let (options, unsupported) = set.post_options();
+    let unsupported = set.unsupported();
     for option in &unsupported {
         eprintln!("survey.conf: not supported: {option}");
     }
     if !unsupported.is_empty() {
         return Err("the run would not do what the file asks".into());
     }
-    // A relative run needs the position of the base.
-    let base = set.base_position();
-    println!("{:?}, base {base:?}", options.direction);
+
+    // A relative run: rover, base and navigation file, and the position of the base.
+    let rover = read_obs_file("rover.obs")?.epochs;
+    let base = read_obs_file("base.obs")?.epochs;
+    let navigation = read_nav_file("base.nav")?;
+    let base_position = set.base_position().ok_or("no base position")?;
+    let input = PostInput::relative(&rover, &base, base_position, &navigation);
+    let (options, _) = set.post_options();
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(()))?;
+
+    let (mut solution_options, _) = set.pos_options();
+    solution_options.base = Some(base_position);
+    let (first, last) = rover.first().zip(rover.last()).ok_or("no rover epoch")?;
+    let header = set.writes_header().then(|| PosHeader {
+        program: "my program".to_owned(),
+        inputs: vec!["rover.obs".into(), "base.obs".into(), "base.nav".into()],
+        first_epoch: first.time,
+        last_epoch: last.time,
+    });
+    let file = File::create("survey.pos")?;
+    let mut writer = PosWriter::with_options(file, header.as_ref(), &solution_options)?;
+    for solution in &result.solutions {
+        writer.write(solution)?;
+    }
     Ok(())
 }
 ```
 
 - A key that the file does not have counts with its RTKLIB default. So a file without
   `pos2-armode` asks for `fix-and-hold`, which this library does not do.
-- `unsupported` adds the keys of the solution file to that list: use it to check a whole
-  file.
+- `unsupported` is the list of a whole file: that of `post_options`, that of
+  `pos_options` and the solution status file.
+- `pos_options` leaves the base station and the option lines empty: the program sets
+  them. A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
+  line for relative runs with a fixed base only, so leave the base empty for a single
+  point file.
 - What is in the list is under [option values that are not
   supported](#option-values-that-are-not-supported).
 - Notes: the reader takes a value as RTKLIB-EX takes it. Where it guesses or ignores
@@ -377,6 +409,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - Start from a set that you read to keep the other keys of a file. The keys that the
   engine options do not have, such as those of the solution file, stay as they are.
+- There is no method that takes `PosOptions` back into a set. Set those keys with `set`,
+  for example `set("out-solformat", "xyz")`.
 - A key with no field that decides what an engine can do is set to what the engine
   does: for example `pos1-soltype` `forward` and empty antenna types. Change
   `pos1-soltype` with `set` for a backward run.
@@ -408,13 +442,9 @@ give options list them.
 - For the single point solution: an ionosphere other than `brdc`, and the troposphere
   `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
-- In the list of `unsupported` only, keys of the solution file, because the set gives
-  no options of the position writer: `out-solformat` other than `llh`, `out-outhead`
-  `off`, `out-outopt` or `out-outvel` `on`, `out-timesys` other than `gpst`,
-  `out-timeform` `hms`, `out-timendec` other than 3, `out-degform` `dms`, an
-  `out-fieldsep` other than one blank, `out-maxsolstd` above 0, `out-height`
-  `geodetic` and `out-outstat` other than `off`. The RTKLIB default of `out-timeform`
-  is `hms`, so it is listed for a file without that key.
+- Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on`, `out-outvel`
+  `on`, `out-maxsolstd` above 0 and `out-height` `geodetic`. `pos_options` and
+  `unsupported` list them. `unsupported` also lists `out-outstat` other than `off`.
 
 ## Choose weights and satellites
 
@@ -499,7 +529,8 @@ at 0 for them.
   after a pseudorange gives 40.96 m. The column holds real deviations in files that
   RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
 - The new module `rtklib2::options` reads and writes option files of RTKLIB, gives the
-  options of the engines from them and writes engine options back into them.
+  options of the engines and of the position writer from them and writes engine options
+  back into them.
 - `PosWriter::with_options` writes the further forms of a solution file from
   `PosOptions`. `PosWriter::new` writes the same text as before.
 
