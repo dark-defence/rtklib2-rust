@@ -3,6 +3,7 @@
 //! 50-digit arithmetic.
 
 use super::super::Tab;
+use super::super::position::Relative;
 use super::view::{found, row};
 use super::*;
 
@@ -37,6 +38,21 @@ fn difference_of(names: &[&str]) -> (PlotsView, Frame) {
         assert!(!last.text.contains(clash), "{}", last.text);
     }
     (view, last)
+}
+
+/// Picks `mean of each file` in the list of the tab; the frame after it is computed.
+fn pick_mean(
+    ctx: &egui::Context,
+    view: &mut PlotsView,
+    files: &[PlotFile<'_>],
+    size: egui::Vec2,
+) -> Frame {
+    let last = differ(ctx, view, files, size);
+    frame(ctx, view, files, true, size, click_on(&last, "none"));
+    let open = frame(ctx, view, files, true, size, Vec::new());
+    let picked = click_on(&open, "mean of each file");
+    frame(ctx, view, files, true, size, picked);
+    differ(ctx, view, files, size)
 }
 
 /// A click on the first text that is `label`.
@@ -201,6 +217,14 @@ fn d1_each_tab_draws_in_both_themes_and_both_windows() {
                     for clash in ID_CLASH_TEXTS {
                         assert!(!last.text.contains(clash), "{}", last.text);
                     }
+                    if tab == Tab::Difference && count > 1 {
+                        let mean = pick_mean(&ctx, &mut view, &all, size);
+                        for clash in ID_CLASH_TEXTS {
+                            assert!(!mean.text.contains(clash), "{}", mean.text);
+                        }
+                        assert!(mean.text.contains("mean of each file"), "{}", mean.text);
+                        assert!(mean.text.contains("minus rtk_gps_ar_cont.pos"));
+                    }
                     let expected = match (count, tab) {
                         (0, _) => "Open files...",
                         (1, Tab::Difference) => "Show two files",
@@ -225,14 +249,12 @@ fn e8_the_mean_of_each_file_is_a_choice_of_this_tab() {
     let all = plotted(&files);
     let ctx = egui::Context::default();
     let mut view = PlotsView::default();
+    // The tab Position has another choice than its first one.
+    view.position.relative = Relative::FirstPoint;
     let none = differ(&ctx, &mut view, &all, SCREEN);
     assert!(none.text.contains("These two files have no common place."));
     // The value `none` is the start; the other one is picked from the list.
-    frame(&ctx, &mut view, &all, true, SCREEN, click_on(&none, "none"));
-    let open = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
-    let picked = click_on(&open, "mean of each file");
-    frame(&ctx, &mut view, &all, true, SCREEN, picked);
-    let mean = differ(&ctx, &mut view, &all, SCREEN);
+    let mean = pick_mean(&ctx, &mut view, &all, SCREEN);
     for text in [
         "Relative to the mean of each file: a constant offset between the files does not show.",
         "Up (m), pos_form_enu_nobase.pos minus pos_form_llh.pos",
@@ -245,7 +267,13 @@ fn e8_the_mean_of_each_file_is_a_choice_of_this_tab() {
     // The tab Position keeps its own choice.
     view.tab = Tab::Position;
     let position = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert!(position.text.contains("mean of each file"));
+    let own = "first point of reference file";
+    assert!(position.text.contains(own), "{}", position.text);
+    assert!(
+        !position.text.contains("mean of each file"),
+        "{}",
+        position.text
+    );
     frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
     let mean = differ(&ctx, &mut view, &all, SCREEN);
     frame(
