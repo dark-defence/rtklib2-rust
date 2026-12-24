@@ -86,12 +86,6 @@ impl DifferenceTab {
         self.job.is_some()
     }
 
-    /// The result, for the tests.
-    #[cfg(test)]
-    pub(super) fn result(&self) -> Option<&Differences> {
-        self.outcome.as_ref()?.1.result.as_ref()
-    }
-
     /// The numbers of the first and second file among the shown `files`: the picked ones
     /// while they are shown, else the first two shown ones; `None` for fewer than two.
     fn selected(&self, files: &[PlotFile<'_>]) -> Option<Key> {

@@ -319,6 +319,9 @@ pub(crate) struct PlotsView {
     /// The heights of the plots of the last frame.
     #[cfg(test)]
     heights: [f32; AXES.len()],
+    /// The left and right edge of the area of the East plot of the last frame.
+    #[cfg(test)]
+    edges: [f32; 2],
 }
 
 /// It says what the user chose, and no number of a file and no typed place.
@@ -352,6 +355,12 @@ impl PlotsView {
         self.heights
     }
 
+    /// The left and right edge of the area of the East plot of the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn edges(&self) -> [f32; 2] {
+        self.edges
+    }
+
     /// Draws the view for the shown `files`; `any_open` says whether a file is open, also
     /// a hidden one. True: the user pressed "Open files...".
     pub(crate) fn show(
@@ -366,7 +375,11 @@ impl PlotsView {
             self.kept = None;
             self.scatter = None;
             self.position.clear();
-            self.difference.clear();
+            // The difference keeps its result, which carries the names of its files,
+            // until the next one is there.
+            if !any_open {
+                self.difference.clear();
+            }
             self.values.clear();
             self.steps.clear();
             if !any_open {
@@ -637,6 +650,9 @@ impl PlotsView {
         #[cfg(test)]
         {
             self.heights[index] = shown.height;
+            if index == 0 {
+                self.edges = [shown.frame.left(), shown.frame.right()];
+            }
         }
         self.take(ui.ctx(), &shown, files);
         Some(shown.frame)
