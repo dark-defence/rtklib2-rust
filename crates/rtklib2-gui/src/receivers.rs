@@ -256,6 +256,7 @@ mod tests {
 
     use rtklib2_formats::ubx::Frame;
     use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
+    use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
 
     use super::*;
     use crate::live_spp::tests::{ecef, pvt, solved, update};
@@ -300,7 +301,19 @@ mod tests {
     /// NAV-PVT, NAV-HPPOSLLH, a solution of rtklib2 with broadcast records, and MON-VER
     /// of one epoch.
     fn epoch(at: Instant) -> Vec<Event> {
-        let fix = pvt(1000, true, Some(0.0));
+        // With date and time: the time is 1 s of its week, before the stored records.
+        let mut fix = pvt(1000, true, Some(0.0));
+        fix.utc_date = Some(UtcDate {
+            year: 2026,
+            month: 10,
+            day: 27,
+        });
+        fix.utc_time = Some(UtcTime {
+            hour: 0,
+            minute: 0,
+            second: 0,
+            fraction_s: 0.0,
+        });
         let mut computed = update(1, vec![solved(1.0, ecef(1e-5, 0.0, 10.0))], at);
         computed.records = Some(RecordsCopy(Box::new(day_records())));
         vec![
@@ -329,9 +342,9 @@ mod tests {
         one.model.satellites.place(&satellite, None, time).is_some()
     }
 
-    /// Messages, epochs, differences, tracks, whether the version came and whether
-    /// there are records.
-    fn data(one: &Receiver, now: Instant) -> (u64, usize, usize, usize, bool, bool) {
+    /// Messages, epochs, differences, tracks, whether the version came, whether there
+    /// are records and whether there is a time of the receiver.
+    fn data(one: &Receiver, now: Instant) -> (u64, usize, usize, usize, bool, bool, bool) {
         let model = &one.model;
         (
             model.counts.total(),
@@ -340,6 +353,7 @@ mod tests {
             model.tracks.tracks().len(),
             model.mon_ver.is_some(),
             has_records(one),
+            model.satellites.time(now).is_some(),
         )
     }
 
@@ -359,9 +373,9 @@ mod tests {
         receivers.poll(DeviceOptions::default(), now);
         alone.poll(DeviceOptions::default(), now);
         let one = data(alone.selected(), now);
-        assert_eq!(one, (3, 1, 1, 2, true, true), "r1 one receiver");
+        assert_eq!(one, (3, 1, 1, 2, true, true, true), "r1 one receiver");
         assert_eq!(data(entry(&mut receivers, a), now), one, "r1 A");
-        let none = (0, 0, 0, 0, false, false);
+        let none = (0, 0, 0, 0, false, false, false);
         assert_eq!(data(entry(&mut receivers, b), now), none, "r1 B");
         let of_a = [(TrackOrigin::Raw(a), 1), (TrackOrigin::Processed(a), 1)];
         assert_eq!(track_lengths(&entry(&mut receivers, a).model), of_a, "r1");

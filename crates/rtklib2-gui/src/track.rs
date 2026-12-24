@@ -216,7 +216,7 @@ const MS_PER_SECOND: f64 = 1000.0;
 
 /// The GPST of a NAV-PVT: `iTOW` gives the moment, the UTC date and time give only the
 /// week. `None` when one of them is missing or wrong.
-fn receiver_time(pvt: &NavPvt) -> Option<Time> {
+pub(crate) fn receiver_time(pvt: &NavPvt) -> Option<Time> {
     let (date, clock) = (pvt.utc_date?, pvt.utc_time?);
     let utc = Time::from_calendar(CalendarFields::from_raw([
         f64::from(date.year),

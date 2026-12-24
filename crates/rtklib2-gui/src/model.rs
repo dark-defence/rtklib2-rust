@@ -20,7 +20,7 @@ use crate::session::{
     Event, MessageSet, Request, RequestOutcome, RequestReport, StreamStats, Tag, TagIssuer,
     UNCERTAIN_CLAUSE,
 };
-use crate::track::{TrackOrigin, TrackStore, receiver_point, solution_points};
+use crate::track::{TrackOrigin, TrackStore, receiver_point, receiver_time, solution_points};
 
 /// Text of the status bar while no receiver is connected.
 pub(crate) const STATUS_NOT_CONNECTED: &str = "Not connected";
@@ -64,7 +64,8 @@ pub(crate) struct Model {
     pub(crate) tracks: TrackStore,
     /// The live rtklib2 SPP solution and its pairs with NAV-PVT.
     pub(crate) spp: SppModel,
-    /// The broadcast records of the session, for the places of the satellites.
+    /// The time of the receiver and the broadcast records of the session, for the
+    /// places of the satellites.
     pub(crate) satellites: Satellites,
     /// When the connection ended; `None` while it lives or before the first one.
     ended_at: Option<Instant>,
@@ -286,6 +287,12 @@ impl Model {
             Event::Message(decoded, at) => {
                 let (class, id) = decoded.class_id();
                 self.counts.record(class, id, at);
+                // Without a valid date and time the last time of the receiver stays.
+                if let Decoded::NavPvt(pvt) = &decoded
+                    && let Some(time) = receiver_time(pvt)
+                {
+                    self.satellites.on_time(time, at);
+                }
                 let Some(decoded) = self.live.take(decoded, at) else {
                     self.observe(at);
                     let pairs = self.spp.observe_fix(&self.live);
@@ -387,17 +394,21 @@ pub(crate) mod tests {
     use super::*;
     use crate::app::tag_requests;
     use crate::app::{DeviceOptions, connect_read_keys, request_after_event, startup_requests};
+    use crate::live_spp::RecordsCopy;
     use crate::map::projection::{Camera, Projection};
     use crate::map::thin::{Drawing, Kept, Limits};
     use crate::message::version_text;
+    use crate::satellites::tests::{at_clock, day_records};
+    use crate::satellites::{Entry, SatelliteKey};
     use crate::session::ReadRequest;
     use crate::track::{SolutionKind, Track, TrackPoint};
     use eframe::egui;
     use rtklib2_core::consts::RE_WGS84;
     use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
+    use rtklib2_core::ephemeris::{Ephemeris, Navigation};
     use rtklib2_formats::ubx::ack::AckNak;
     use rtklib2_formats::ubx::cfg::{Layer, ValGetResult};
-    use rtklib2_formats::ubx::nav::{HpPosition, NavHpPosLlh};
+    use rtklib2_formats::ubx::nav::{HpPosition, NavHpPosLlh, NavPvt, UtcDate, UtcTime};
     use rtklib2_formats::ubx::{Frame, Message, ReaderStats};
     use std::time::Duration;
 
@@ -444,6 +455,98 @@ pub(crate) mod tests {
             !product.contains("Instant::now"),
             "r8 the model reads a clock"
         );
+    }
+
+    /// A NAV-PVT of 12:00:00 GPST on Tuesday 2026-10-27: 216,000 s of its week, and
+    /// 18 s more than UTC.
+    fn pvt_of_noon() -> NavPvt {
+        let mut pvt = crate::live_spp::tests::pvt(216_000_000, true, None);
+        pvt.utc_date = Some(UtcDate {
+            year: 2026,
+            month: 10,
+            day: 27,
+        });
+        pvt.utc_time = Some(UtcTime {
+            hour: 11,
+            minute: 59,
+            second: 42,
+            fraction_s: 0.0,
+        });
+        pvt
+    }
+
+    /// An update with these broadcast records.
+    fn records_event(records: Vec<Ephemeris>) -> Event {
+        let mut update = crate::live_spp::tests::update(1, Vec::new(), Instant::now());
+        update.records = Some(RecordsCopy(Box::new(Navigation::new(records, None))));
+        Event::Spp(update)
+    }
+
+    // Records that are more than 8 h older than the time of the receiver go when the next
+    // records come; no run of rtklib2 is needed for either.
+    #[test]
+    fn the_time_of_the_receiver_lets_old_records_go() {
+        let now = Instant::now();
+        let noon = at_clock(12, 0, 0.0);
+        let day = day_records();
+        let first = day.ephemerides()[0].clone();
+        let other = day
+            .ephemerides()
+            .iter()
+            .find(|r| r.satellite != first.satellite);
+        let mut young = other.expect("two satellites").clone();
+        let mut old = first;
+        old.toe = noon - (8.0 * 3600.0 + 60.0);
+        young.toe = noon - (8.0 * 3600.0 - 60.0);
+        let holds = |model: &Model, record: &Ephemeris| {
+            let satellite = Entry {
+                key: SatelliteKey {
+                    gnss_id: 0,
+                    sv_id: record.satellite.prn(),
+                },
+                satellite: Some(record.satellite),
+                cno_dbhz: 40,
+                used: true,
+                angles: None,
+            };
+            let place = model.satellites.place(&satellite, None, Some(record.toe));
+            place.is_some()
+        };
+        let mut model = Model::new();
+        model.apply(records_event(vec![old.clone(), young.clone()]));
+        assert!(
+            holds(&model, &old) && holds(&model, &young),
+            "before a time"
+        );
+        let fix = Decoded::NavPvt(Box::new(pvt_of_noon()));
+        model.apply(Event::Message(fix, now));
+        model.apply(records_event(Vec::new()));
+        assert!(!holds(&model, &old), "the old record");
+        assert!(holds(&model, &young), "the younger record");
+        assert_eq!(model.satellites.time(now), Some(noon), "the time");
+    }
+
+    // `validDate` or `validTime` not set: the decoder gives no date or no time.
+    #[test]
+    fn a_nav_pvt_without_a_valid_time_changes_no_time() {
+        let start = Instant::now();
+        let later = start + Duration::from_secs(1);
+        let mut no_date = pvt_of_noon();
+        no_date.utc_date = None;
+        no_date.itow_ms += 5_000;
+        let mut no_time = pvt_of_noon();
+        no_time.utc_time = None;
+        no_time.itow_ms += 5_000;
+        for bad in [no_date, no_time] {
+            let mut model = Model::new();
+            let message = |pvt, at| Event::Message(Decoded::NavPvt(Box::new(pvt)), at);
+            model.apply(message(bad.clone(), start));
+            assert_eq!(model.satellites.time(start), None, "no time before");
+            model.apply(message(pvt_of_noon(), start));
+            model.apply(message(bad, later));
+            let time = model.satellites.time(later);
+            assert_eq!(time, Some(at_clock(12, 0, 1.0)), "the first time runs on");
+        }
     }
 
     #[test]
