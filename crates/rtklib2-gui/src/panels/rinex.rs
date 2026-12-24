@@ -286,7 +286,7 @@ fn draw_choose(ui: &mut egui::Ui, plan: &Plan, cancelled: bool) -> Option<Click>
             });
         }
     });
-    ui.label(egui::RichText::new(text::NOTE).small());
+    ui.label(egui::RichText::new(text::NOTE).weak());
     let mut click = (choices != plan.choices()).then_some(Click::Choose(choices));
     ui.horizontal(|ui| {
         let replaced = plan.replaced();
@@ -359,7 +359,7 @@ fn draw_done(ui: &mut egui::Ui, name: &str, made: &Made) -> Option<Click> {
     if let Some((first, last)) = made.span {
         ui.label(text::span(first, last));
     }
-    ui.label(egui::RichText::new(text::IN_FOLDER).small());
+    ui.label(egui::RichText::new(text::IN_FOLDER).weak());
     draw_left(ui, &made.left);
     ui.button(text::CLOSE).clicked().then_some(Click::Close)
 }
