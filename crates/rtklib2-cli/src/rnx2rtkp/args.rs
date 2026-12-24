@@ -109,3 +109,6 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
     }
     Ok(Command::Run(Box::new(config)))
 }
+
+#[cfg(test)]
+mod tests;
