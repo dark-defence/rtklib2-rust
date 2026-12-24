@@ -158,6 +158,11 @@ pub enum SessionEvent {
     },
     /// New Klobuchar values replaced the old ones.
     Klobuchar,
+    /// New Klobuchar values of QZSS replaced the old ones
+    /// ([`Navigation::qzss_klobuchar`](rtklib2_core::ephemeris::Navigation::qzss_klobuchar)).
+    /// The engine uses them only with `SppIonosphere::BroadcastQzss` of
+    /// [`SppOptions::ionosphere`].
+    QzssKlobuchar,
     /// One epoch (RAWX or RXM-RAW): its time and the result of [`Spp::solve`].
     Epoch {
         /// The time of the epoch (the receiver time of the message).
@@ -305,6 +310,10 @@ impl UbxSppSession {
                 .navigation
                 .set_klobuchar(klobuchar)
                 .map(|()| SessionEvent::Klobuchar),
+            NavEvent::QzssKlobuchar(klobuchar) => self
+                .navigation
+                .set_qzss_klobuchar(klobuchar)
+                .map(|()| SessionEvent::QzssKlobuchar),
             NavEvent::GlonassEphemeris(ephemeris) => {
                 let satellite = ephemeris.satellite;
                 self.navigation
@@ -1211,6 +1220,31 @@ mod tests {
         assert!(expected.iter().any(Result::is_ok), "premise");
         assert_ne!(expected, without_change, "premise: the options matter");
         assert_eq!(epoch_results(&events), expected);
+    }
+
+    /// The values of QZSS go into the store, apart from those of GPS; a stopped session
+    /// takes none.
+    #[test]
+    fn values_of_qzss_go_into_the_store() {
+        let values = rtklib2_core::atmos::Klobuchar::DEFAULT;
+        let mut session = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        session.apply_nav_event(NavEvent::QzssKlobuchar(values), &mut events);
+        assert_eq!(events, [SessionEvent::QzssKlobuchar]);
+        assert_eq!(session.navigation().qzss_klobuchar(), Some(&values));
+        assert_eq!(session.navigation().klobuchar(), None);
+
+        let mut bad = values;
+        bad.alpha[0] = f64::NAN;
+        session.apply_nav_event(NavEvent::QzssKlobuchar(bad), &mut events);
+        let error = LiveNavigationError::InvalidKlobuchar;
+        assert_eq!(session.stopped(), Some(error));
+        events.clear();
+        let mut other = values;
+        other.alpha[0] = 0.0;
+        session.apply_nav_event(NavEvent::QzssKlobuchar(other), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(session.navigation().qzss_klobuchar(), Some(&values));
     }
 
     /// A stopped session stays stopped with new options.
