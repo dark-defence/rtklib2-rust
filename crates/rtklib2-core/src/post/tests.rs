@@ -183,8 +183,8 @@ fn a_break_stops_a_combined_run() {
     }
 }
 
-/// The check of fixed pairs is for the kinematic mode only, and the mean of velocities for a
-/// run with dynamics only.
+/// The check of fixed pairs is for the kinematic mode only, and the mean of velocities
+/// for a run with dynamics only.
 #[test]
 fn the_options_of_a_combination_follow_the_engine_options() {
     for (mode, dynamics, check_fixed) in [
