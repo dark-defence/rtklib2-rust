@@ -656,8 +656,9 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - C does: The text of one epoch of the status file goes into a buffer of 32769 bytes with
   no check. A longer text writes past the end of the buffer.
 - rtklib2 does: Has no length limit.
-- Effect: About 70 satellites with four frequencies at level `residual`. Read from the C
-  source, not measured. Not seen in real data.
+- Effect: About 80 satellites with four frequencies at level `residual` (fewer with an
+  estimated ionosphere) pass the buffer. Read from the C source, not measured. Not seen in
+  real data.
 
 ### KD-ST4
 
