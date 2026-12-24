@@ -25,6 +25,7 @@ pub(crate) mod satellites;
 pub(crate) mod signals;
 pub(crate) mod sky;
 pub(crate) mod start;
+pub(crate) mod status_bar;
 
 /// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. The
 /// plots of live values start from it.

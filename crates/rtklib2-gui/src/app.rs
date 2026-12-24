@@ -32,7 +32,7 @@ use crate::panels::plots::PlotsView;
 use crate::panels::receivers::{self, EntryAction, ReceiversPanel, is_listed};
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::satellites::{SatelliteView, Sky, receiver_position};
-use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
+use crate::panels::{device, fix, messages, rtklib2, signals, sky, start, status_bar};
 #[cfg(test)]
 use crate::receivers::Receiver;
 use crate::receivers::{PortSystem, ReceiverId, Receivers};
@@ -426,30 +426,17 @@ impl App {
             ui.ctx().request_repaint_after(*until - now);
         }
         egui::Panel::bottom("status_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                match (&self.notice, &name) {
-                    (Some((notice, _)), _) => ui.label(notice),
-                    (None, Some(name)) => ui.label(format!("{name}: {}", model.status)),
-                    (None, None) => ui.label(&model.status),
-                };
-                let files = self.files.open_files().count();
-                if files > 0 {
-                    ui.separator();
-                    ui.label(files_text(files, self.files.points()));
-                }
-                if let Some(ver) = &model.mon_ver {
-                    ui.separator();
-                    ui.label(version_text(ver));
-                }
-                for text in self.satellites.status() {
-                    ui.separator();
-                    ui.label(text);
-                }
-                if let Some(error) = &self.connection.list_error {
-                    ui.separator();
-                    ui.label(error);
-                }
-            });
+            let files = self.files.open_files().count();
+            let status = status_bar::Status {
+                notice: self.notice.as_ref().map(|(notice, _)| notice.as_str()),
+                name: name.as_deref(),
+                status: &model.status,
+                files: (files > 0).then(|| files_text(files, self.files.points())),
+                version: model.mon_ver.as_ref().map(version_text),
+                satellites: self.satellites.status(),
+                error: self.connection.list_error.as_deref(),
+            };
+            status_bar::show(ui, status);
         });
         let view = ConnectionView {
             connected: model.connected,

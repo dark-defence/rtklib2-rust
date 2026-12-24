@@ -12,9 +12,9 @@ use eframe::egui::{self, Color32, Pos2, Rect, Shape, pos2, vec2};
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::sat::System;
-use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
+use rtklib2_formats::ubx::{Frame, Message};
 
 use super::draw_tests::collect_text;
 use super::*;
@@ -1933,5 +1933,71 @@ fn a_button_of_the_layer_that_is_off_says_why() {
         let shapes = drawn(&mut app, WIDE);
         let why = "Zoom out or press Satellites to see them.";
         assert!(words(&shapes).contains(why), "{label}: {}", words(&shapes));
+    }
+}
+
+/// NAV-VER of a receiver with three extensions (UBX-22008968 R01, 3.14.15: 30 bytes of
+/// software, 10 of hardware, 30 for each extension).
+fn version_event() -> Event {
+    let mut payload = vec![0u8; 40];
+    payload[..4].copy_from_slice(b"SW 1");
+    for text in ["MOD=ZED-F9P", "FWVER=HPG 1.32", "PROTVER=27.31"] {
+        let mut extension = [0u8; 30];
+        extension[..text.len()].copy_from_slice(text.as_bytes());
+        payload.extend_from_slice(&extension);
+    }
+    let frame = Frame::new(0x0a, 0x04, payload).expect("a frame");
+    Event::Message(Decoded::from_frame(&frame), test_now())
+}
+
+/// The shapes of the texts in the status bar of a window of `size`.
+fn bar_texts(shapes: &[Shape], size: egui::Vec2) -> Vec<(String, Rect)> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    all.into_iter()
+        .filter_map(|shape| match shape {
+            Shape::Text(text) => Some((text.galley.text().to_owned(), text.visual_bounding_rect())),
+            _ => None,
+        })
+        .filter(|(_, rect)| rect.top() > size.y - 30.0)
+        .collect()
+}
+
+#[test]
+fn a_narrow_status_bar_cuts_the_name_and_keeps_the_counts() {
+    let name = "W".repeat(24);
+    let mut app = bench(true);
+    app.receivers.add_selected();
+    let first = app.receivers.iter().next().expect("a receiver").id();
+    app.receivers.select(first);
+    app.receivers.rename(first, &name);
+    app.entry_mut().model.apply(version_event());
+    app.files = crate::open::tests::opened(&["spp_multi_str1"]);
+    let small = egui::vec2(800.0, 500.0);
+    for (size, version) in [(small, false), (egui::vec2(1600.0, 800.0), true)] {
+        look_from(&mut app, size, 35.0, -31.0, 102_377_000.0);
+        let bar = bar_texts(&drawn(&mut app, size), size);
+        let part = |wanted: &str| bar.iter().find(|(text, ..)| text.contains(wanted));
+        assert_eq!(part("ZED-F9P").is_some(), version, "{size}: {bar:?}");
+        for wanted in ["satellites seen", "behind the Earth", "1 file"] {
+            let (_, rect) = part(wanted).unwrap_or_else(|| panic!("{wanted}: {bar:?}"));
+            assert!(rect.right() <= size.x, "{size} {wanted}: {bar:?}");
+        }
+        let (text, rect) = part(": ").expect("the status");
+        assert_eq!(!text.starts_with(&name), !version, "{size}: {bar:?}");
+        if !version {
+            assert!(
+                text.starts_with("WW") && text.contains('\u{2026}'),
+                "{text}"
+            );
+            app.ctx.all_styles_mut(|style| {
+                style.interaction.tooltip_delay = 0.0;
+                style.interaction.show_tooltips_only_when_still = false;
+            });
+            let at = pos2(rect.left() + 10.0, rect.center().y);
+            one(&mut app, size, vec![egui::Event::PointerMoved(at)]);
+            let shown = words(&one(&mut app, size, Vec::new()));
+            assert!(shown.matches(&name).count() > 1, "{shown}");
+        }
     }
 }
