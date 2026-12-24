@@ -7,6 +7,7 @@ use super::super::tests::{SCREEN, SMALL, Screen, TALL};
 use crate::config_base::{KNOWN, ROVER, SURVEY};
 use crate::config_model::ConfigModel;
 use crate::config_model::card_tests::{ram, read};
+use crate::config_model::tests::loaded_with;
 
 fn model(mode: i64, stored: bool) -> ConfigModel {
     read(&ram(mode, 2, stored)).0
@@ -92,9 +93,15 @@ fn the_rover_card_shows_no_coordinates() {
         drawn.push(screen.settle(&mut model));
     }
     model.set_search(String::new());
-    model.ask_defaults();
-    model.set_factory_point(true);
-    drawn.push(screen.settle(&mut model));
+    // The factory dialog with its list: the memory kept for good holds the point.
+    let values = ram(0, 2, true);
+    let (mut kept, _) = loaded_with(|_| values.iter().map(|(id, raw)| (*id, *raw)).collect());
+    kept.ask_defaults();
+    kept.set_factory_point(true);
+    let dialog = screen.settle(&mut kept);
+    assert!(dialog.has("Stored base point"));
+    assert!(dialog.has("Kind of movement"));
+    drawn.push(dialog);
     assert!(drawn[0].has("A base point is stored in the receiver."));
     for drawn in drawn {
         let nodes = drawn
@@ -115,9 +122,7 @@ fn the_rover_card_shows_no_coordinates() {
 fn the_factory_dialog_has_the_box_of_the_base_point() {
     let screen = Screen::new(SCREEN);
     let values = ram(2, 2, true);
-    let (mut model, _) = crate::config_model::tests::loaded_with(|_| {
-        values.iter().map(|(id, raw)| (*id, *raw)).collect()
-    });
+    let (mut model, _) = loaded_with(|_| values.iter().map(|(id, raw)| (*id, *raw)).collect());
     model.ask_defaults();
     let drawn = screen.click(&mut model, "Delete the stored base point too");
     assert_eq!(model.factory_point().map(|(on, _)| on), Some(true));
@@ -149,5 +154,43 @@ fn the_card_fits_800_by_500_in_both_themes() {
                 assert!(inside && rect.right() <= SMALL.x, "{text} leaves the view");
             }
         }
+    }
+}
+
+#[test]
+fn a_base_with_no_stored_point_shows_empty_fields() {
+    let screen = Screen::new(TALL);
+    let mut model = read(&ram(2, 2, false)).0;
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 4).unwrap();
+    model.set_field(keys::TMODE_LON.id, "");
+    let drawn = screen.settle(&mut model);
+    assert_eq!(model.field_text(keys::TMODE_LAT.id), "");
+    assert!(!drawn.has("0.000000000"));
+    assert!(drawn.has("Enter a number."));
+}
+
+#[test]
+fn the_factory_dialog_with_its_list_fits_800_by_500_in_both_themes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let screen = Screen::new(SMALL);
+        screen.ctx.set_theme(theme);
+        let values = ram(2, 2, true);
+        let (mut model, _) = loaded_with(|_| values.iter().map(|(id, raw)| (*id, *raw)).collect());
+        model.ask_defaults();
+        let drawn = screen.settle(&mut model);
+        for part in [
+            "Back to factory settings?",
+            "Delete the stored base point too",
+            "The stored base point stays",
+            "Cancel",
+        ] {
+            let shown = drawn.texts.iter().find(|(text, ..)| text.contains(part));
+            let (_, rect, _) = shown.unwrap_or_else(|| panic!("no {part}"));
+            assert!(
+                rect.top() >= 0.0 && rect.bottom() <= SMALL.y && rect.right() <= SMALL.x,
+                "{part}: {rect:?}"
+            );
+        }
+        assert!(drawn.has("Measurement rate"), "the list has rows");
     }
 }
