@@ -21,7 +21,8 @@ The release has five packages: four library packages and the program package
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
 4. `rtklib2`: one public entry to the three libraries above.
-5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin` and `str2str`.
+5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin`, `str2str` and `rnx2rtkp`
+   (`rnx2rtkp` is not in version 0.1.1).
 
 The desktop program `rtklib2-gui` is not part of these packages and is not on crates.io.
 Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and

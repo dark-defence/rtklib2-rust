@@ -3,8 +3,8 @@
 This guide describes the source on this branch. The guide of each release stays on
 the branch `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md),
-[GUI](gui.md), [fixed C defects](fixed-c-defects.md).
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
+[str2str](str2str.md), [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (3); Solution and text
@@ -54,9 +54,10 @@ version agrees on those targets.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
   refuses the values named in this list that the engines cannot do, a base position from
   the data in a relative run, a solution status file, NMEA output, receiver names
-  (`--rover`, `--base`), key words in names, wildcards (`*`) in input names and the trace
-  file (`-x`). It writes no events file (see the [command guide](rnx2rtkp.md)). A single
-  point run is always forward, as in RTKLIB-EX.
+  (`--rover`, `--base`), key words in names, wildcards (`*`) in input names, packed input
+  files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the trace file (`-x`). It writes no
+  events file (see the [command guide](rnx2rtkp.md)). A single point run is always
+  forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).

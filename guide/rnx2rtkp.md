@@ -38,9 +38,14 @@ ambiguity mode) and a base position by `-r`, `-l` or an option file.
 - The first observation file holds the rover data. A relative run needs a second one with
   the data of the base station. A third observation file is an error.
 - At least one navigation file.
+- Other input files of the program `rnx2rtkp` are refused: SP3 and clock files, code bias
+  files, SBAS message logs, RTCM 3 logs, and packed files (`.gz`, `.Z`, `.zip`, `.tar`,
+  Hatanaka). Unpack a file first.
 - All files are used, in any number. Wildcards are not expanded by the program.
-- A missing or unreadable file, or no rover, base or navigation data in the time span,
-  is an error and no output is made.
+- A missing or unreadable file is an error, and so are no rover epoch in the time span,
+  no base epoch there in a relative run, and navigation files with no record. No output
+  is made then. Navigation files are read whole: records of another time are no error,
+  and the epochs they do not fit have no solution.
 - Both receivers are in memory for the whole run. One receiver of a station with all
   systems takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from
   the layout of the data types, not measured).

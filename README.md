@@ -121,7 +121,8 @@ ARM64.
 - `rtklib2 convbin` converts a UBX or RTCM 3 log to RINEX files and an SBAS message log.
   [Guide][guide-convbin].
 - `rtklib2 rnx2rtkp` computes receiver positions from RINEX files, single point or
-  relative to a base station. It is on this branch, not in the 0.1.1 archives.
+  relative to a base station. It takes unpacked RINEX files: packed files (`.gz`, `.Z`,
+  `.zip`, `.tar`, Hatanaka) are refused. It is on this branch, not in the 0.1.1 archives.
   [Guide][guide-rnx2rtkp].
 - `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
   signals, the sky, a dashboard, the device and the messages. It records the bytes that
