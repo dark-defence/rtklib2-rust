@@ -83,7 +83,7 @@ const PLOT_NUMBER_AGAIN: u64 = 1 << u32::BITS;
 /// file, or one track of a recording, made again or not.
 pub(crate) fn same_file(a: u64, b: u64) -> bool {
     let track = a >= PLOT_NUMBER_FIRST && b >= PLOT_NUMBER_FIRST;
-    a == b || track && (a ^ b) % PLOT_NUMBER_AGAIN == 0
+    a == b || track && (a ^ b).is_multiple_of(PLOT_NUMBER_AGAIN)
 }
 
 /// One track of a recording as the view Plots takes it: as a file.
