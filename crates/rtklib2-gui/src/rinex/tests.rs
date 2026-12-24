@@ -201,10 +201,10 @@ fn span_text(made: &Made) -> String {
     text::span(first, last)
 }
 
-/// M1 and M10: version 3.04. The counts are those of the status lines of the runs u1
+/// Version 3.04. The counts are those of the status lines of the runs u1
 /// (`O=242 N=22`) and u5 (`S=482`).
 #[test]
-fn m1_version_304_equals_the_stored_files() {
+fn version_304_equals_the_stored_files() {
     let (folder, plan) = with_log("m1", Choices::default());
     let made = made(&plan);
     assert_files_304(&folder);
@@ -229,10 +229,10 @@ fn m1_version_304_equals_the_stored_files() {
     );
 }
 
-/// M2 and M10: version 2.11. The counts are those of the status line of the run u6
+/// Version 2.11. The counts are those of the status line of the run u6
 /// (`O=242 N=18 H=4 S=482`).
 #[test]
-fn m2_version_211_equals_the_stored_files() {
+fn version_211_equals_the_stored_files() {
     let (folder, plan) = with_log("m2", version(Version::V211));
     let made = made(&plan);
     assert_obs(&folder, "ubx_20080526_211.obs");
@@ -274,10 +274,10 @@ fn types(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// M3: the options of each of the 8 choices, and no signal strength type in the header
+/// The options of each of the 8 choices, and no signal strength type in the header
 /// when it is off.
 #[test]
-fn m3_options_follow_the_choices() {
+fn options_follow_the_choices() {
     for chosen in [Version::V304, Version::V211] {
         for strength in [true, false] {
             for doppler in [true, false] {
@@ -338,9 +338,9 @@ fn assert_old_files(folder: &Temp, names: &[String]) {
     }
 }
 
-/// M4: a run that ends well replaces the old files.
+/// A run that ends well replaces the old files.
 #[test]
-fn m4_a_done_run_replaces_the_old_files() {
+fn a_done_run_replaces_the_old_files() {
     let (folder, plan) = with_old_files("m4-done");
     assert_eq!(plan.replaced(), 3);
     let names = folder.names();
@@ -350,9 +350,9 @@ fn m4_a_done_run_replaces_the_old_files() {
     assert_eq!(folder.names(), names);
 }
 
-/// M4: a cancel at each place of the run leaves the folder as it was.
+/// A cancel at each place of the run leaves the folder as it was.
 #[test]
-fn m4_a_cancelled_run_changes_nothing() {
+fn a_cancelled_run_changes_nothing() {
     let len = log_bytes().len() as u64;
     let (folder, plan) = with_old_files("m4-cancel");
     let names = folder.names();
@@ -384,9 +384,9 @@ fn m4_a_cancelled_run_changes_nothing() {
     }
 }
 
-/// M4: an error of the reader in each pass, also as a panic.
+/// An error of the reader in each pass, also as a panic.
 #[test]
-fn m4_a_failed_read_changes_nothing() {
+fn a_failed_read_changes_nothing() {
     let (folder, plan) = with_old_files("m4-read");
     let names = folder.names();
     for pass in 0..3 {
@@ -417,10 +417,10 @@ fn m4_a_failed_read_changes_nothing() {
     }
 }
 
-/// M4: a name so long that some part names are over the 255 bytes that file systems
+/// A name so long that some part names are over the 255 bytes that file systems
 /// allow, so the files cannot be made.
 #[test]
-fn m4_a_part_name_that_is_too_long_leaves_no_file() {
+fn a_part_name_that_is_too_long_leaves_no_file() {
     let folder = Temp::new("m4-long");
     // `<stem>.obs.part-<id>` has 255 bytes, `<stem>.gnav.part-<id>` one more.
     let digits = std::process::id().to_string().len();
@@ -432,9 +432,9 @@ fn m4_a_part_name_that_is_too_long_leaves_no_file() {
     assert_eq!(folder.names(), [format!("{stem}.ubx")]);
 }
 
-/// M4: the guard alone removes each part file that is there.
+/// The guard alone removes each part file that is there.
 #[test]
-fn m4_the_guard_removes_its_files() {
+fn the_guard_removes_its_files() {
     let folder = Temp::new("m4-guard");
     let mut paths: [String; 9] = Default::default();
     for (path, name) in paths.iter_mut().zip(["a", "b", "c"]) {
@@ -447,9 +447,9 @@ fn m4_the_guard_removes_its_files() {
     assert_eq!(folder.names(), ["other"]);
 }
 
-/// M5: a file of a final name that is made after the plan stays.
+/// A file of a final name that is made after the plan stays.
 #[test]
-fn m5_a_file_that_appears_meanwhile_stays() {
+fn a_file_that_appears_meanwhile_stays() {
     let (folder, plan) = with_log("m5", Choices::default());
     folder.put("ubx_20080526.sbs", OLD);
     assert_eq!(
@@ -460,9 +460,9 @@ fn m5_a_file_that_appears_meanwhile_stays() {
     assert_eq!(folder.names(), ["ubx_20080526.sbs", LOG]);
 }
 
-/// M6: a folder has the second final name.
+/// A folder has the second final name.
 #[test]
-fn m6_a_failed_rename_names_what_is_new_already() {
+fn a_failed_rename_names_what_is_new_already() {
     let folder = Temp::new("m6");
     let path = folder.put(LOG, log_bytes());
     fs::create_dir(folder.file("ubx_20080526.nav")).expect("folder");
@@ -478,10 +478,10 @@ fn m6_a_failed_rename_names_what_is_new_already() {
     );
 }
 
-/// M7: the recording grows after the run has taken its size. The bytes that come are
+/// The recording grows after the run has taken its size. The bytes that come are
 /// the log again, so a run that read them would give other counts.
 #[test]
-fn m7_a_recording_that_grows_gives_the_files_of_its_size_at_the_start() {
+fn a_recording_that_grows_gives_the_files_of_its_size_at_the_start() {
     let (folder, plan) = with_log("m7", Choices::default());
     let path = folder.file(LOG);
     let grown = Cell::new(false);
@@ -498,9 +498,9 @@ fn m7_a_recording_that_grows_gives_the_files_of_its_size_at_the_start() {
     assert_files_304(&folder);
 }
 
-/// M8: the names beside recordings of several forms; the recording keeps its bytes.
+/// The names beside recordings of several forms; the recording keeps its bytes.
 #[test]
-fn m8_no_file_gets_the_name_of_the_recording() {
+fn no_file_gets_the_name_of_the_recording() {
     for (recording, observation) in [
         ("a.b.ubx", "a.b.obs"),
         ("log", "log.obs"),
@@ -518,11 +518,11 @@ fn m8_no_file_gets_the_name_of_the_recording() {
     }
 }
 
-/// M8: `*` is a character of a file name on these systems only. The names are those of
+/// `*` is a character of a file name on these systems only. The names are those of
 /// the library.
 #[cfg(unix)]
 #[test]
-fn m8_a_star_in_the_name() {
+fn a_star_in_the_name() {
     let folder = Temp::new("m8-star");
     let path = folder.put("a*b.ubx", log_bytes());
     let plan = planned(&path, Choices::default());
@@ -555,9 +555,9 @@ fn without_measurements(log: &[u8]) -> Vec<u8> {
     kept
 }
 
-/// M9: a made-up recording with no measurement makes no file.
+/// A made-up recording with no measurement makes no file.
 #[test]
-fn m9_no_measurement_no_file() {
+fn no_measurement_no_file() {
     let folder = Temp::new("m9");
     let bytes = without_measurements(&log_bytes());
     assert!(!bytes.is_empty());
@@ -569,9 +569,9 @@ fn m9_no_measurement_no_file() {
     assert_eq!(folder.names(), [LOG]);
 }
 
-/// M10: an old file whose new run has no record stays, and its row says so.
+/// An old file whose new run has no record stays, and its row says so.
 #[test]
-fn m10_an_old_file_with_no_new_data_stays() {
+fn an_old_file_with_no_new_data_stays() {
     let folder = Temp::new("m10");
     let path = folder.put(LOG, log_bytes());
     folder.put("ubx_20080526.gnav", OLD);
@@ -581,9 +581,9 @@ fn m10_an_old_file_with_no_new_data_stays() {
     assert_eq!(folder.text("ubx_20080526.gnav"), OLD);
 }
 
-/// M11: the progress at each read rises and ends at three times the size.
+/// The progress at each read rises and ends at three times the size.
 #[test]
-fn m11_progress_rises_to_three_times_the_size() {
+fn progress_rises_to_three_times_the_size() {
     let len = log_bytes().len() as u64;
     let (_folder, plan) = with_log("m11", Choices::default());
     let progress = Rc::new(Progress::default());
@@ -607,9 +607,9 @@ fn m11_progress_rises_to_three_times_the_size() {
     assert_eq!((progress.done(), progress.total()), (3 * len, 3 * len));
 }
 
-/// M12: no text of a failure and no header line holds a folder.
+/// No text of a failure and no header line holds a folder.
 #[test]
-fn m12_no_folder_in_a_text() {
+fn no_folder_in_a_text() {
     const SECRET: &str = "secret_folder";
     let folder = Temp::new("m12");
     let inside = folder.file(SECRET);
@@ -682,10 +682,10 @@ fn m12_no_folder_in_a_text() {
     }
 }
 
-/// M13: the end of the program does not wait for a held reader, and the part files go
+/// The end of the program does not wait for a held reader, and the part files go
 /// when it goes on.
 #[test]
-fn m13_stop_returns_and_the_part_files_go() {
+fn stop_returns_and_the_part_files_go() {
     let (folder, plan) = with_log("m13", Choices::default());
     let (reading, held) = channel::<()>();
     let (go, wait) = channel::<()>();
@@ -712,9 +712,9 @@ fn m13_stop_returns_and_the_part_files_go() {
     assert_eq!(folder.names(), [LOG]);
 }
 
-/// M14: the text for each kind of error, in reading and in writing.
+/// The text for each kind of error, in reading and in writing.
 #[test]
-fn m14_the_texts_tell_reading_from_writing() {
+fn the_texts_tell_reading_from_writing() {
     let names: [String; 9] = Default::default();
     let note = Note::ReadFailed("no permission".to_owned());
     for (kind, words) in [
@@ -751,9 +751,9 @@ fn m14_the_texts_tell_reading_from_writing() {
     );
 }
 
-/// M15: a relative path gives a plan with absolute paths.
+/// A relative path gives a plan with absolute paths.
 #[test]
-fn m15_the_paths_of_a_plan_are_absolute() {
+fn the_paths_of_a_plan_are_absolute() {
     let plan = planned(Path::new("no_such_folder/log.ubx"), Choices::default());
     assert!(Path::new(&plan.input).is_absolute());
     let finals: Vec<_> = plan.finals.iter().filter(|path| !path.is_empty()).collect();
@@ -761,9 +761,9 @@ fn m15_the_paths_of_a_plan_are_absolute() {
     assert!(finals.iter().all(|path| Path::new(path).is_absolute()));
 }
 
-/// M16: a file that has a part name is not ours.
+/// A file that has a part name is not ours.
 #[test]
-fn m16_a_file_with_a_part_name_stays() {
+fn a_file_with_a_part_name_stays() {
     let (folder, plan) = with_log("m16", Choices::default());
     let id = std::process::id();
     let mine = format!("ubx_20080526.obs.part-{id}");

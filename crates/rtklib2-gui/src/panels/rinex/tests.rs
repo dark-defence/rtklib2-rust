@@ -190,10 +190,10 @@ fn assert_buttons(
     }
 }
 
-/// D1: each state in both themes and both sizes, with the nine names of version 2.11
+/// Each state in both themes and both sizes, with the nine names of version 2.11
 /// and a name of 120 letters.
 #[test]
-fn d1_every_button_is_inside_the_window() {
+fn every_button_is_inside_the_window() {
     let message = text::NO_MEASUREMENTS.to_owned();
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         for size in SCREENS {
@@ -239,10 +239,10 @@ fn d1_every_button_is_inside_the_window() {
     }
 }
 
-/// D2: a click on the button that replaces a file starts one job; while it runs no
+/// A click on the button that replaces a file starts one job; while it runs no
 /// other recording is taken. Then the other ways out: cancel, failure, close.
 #[test]
-fn d2_one_job_and_the_ways_out() {
+fn one_job_and_the_ways_out() {
     let folder = std::env::temp_dir().join(format!("rtklib2-gui-window-{}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("folder");
     std::fs::write(folder.join("log.obs"), "old").expect("file");
