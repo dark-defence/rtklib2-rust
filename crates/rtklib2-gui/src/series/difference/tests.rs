@@ -2,32 +2,19 @@
 //! The expected numbers are computed from the text of the stored files with 50-digit
 //! arithmetic.
 
-use std::sync::Arc;
-
 use super::*;
 use crate::open::tests::opened;
-use crate::solution_file::{Places, SolutionFile};
 
 /// Metres. Half of the last printed digit, and the steps of `f64` near 6.4e6 m.
 const TOLERANCE_M: f64 = 1e-6;
 
-fn input(file: &SolutionFile) -> Input {
-    Input {
-        source: match &file.places {
-            Places::Earth { points, heights } => Source::Earth {
-                points: Arc::clone(points),
-                heights: *heights,
-            },
-            Places::FromBase(points) => Source::FromBase(Arc::new(points.clone())),
-        },
-        base: file.base,
-    }
-}
-
 /// The difference of the stored files `first` and `second`.
 fn of(first: &str, second: &str) -> Option<Differences> {
     let files = opened(&[first, second]);
-    let all: Vec<Input> = files.open_files().map(|open| input(open.file())).collect();
+    let all: Vec<Input> = files
+        .open_files()
+        .map(|open| Input::of(open.file()))
+        .collect();
     difference(&all[0], &all[1], &Progress::default())
 }
 

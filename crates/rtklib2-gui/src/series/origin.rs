@@ -9,7 +9,7 @@ use rtklib2_core::time::Time;
 
 use crate::compare;
 use crate::job::Progress;
-use crate::solution_file::{Heights, LocalPoint};
+use crate::solution_file::{Heights, LocalPoint, Places, SolutionFile};
 use crate::track::{Points, TrackPoint};
 
 #[cfg(test)]
@@ -34,6 +34,22 @@ pub(crate) struct Input {
     pub(crate) source: Source,
     /// The base station, when the file names it.
     pub(crate) base: Option<EcefPosition>,
+}
+
+impl Input {
+    /// The input of `file`; vectors from a base station are copied.
+    pub(crate) fn of(file: &SolutionFile) -> Input {
+        Input {
+            source: match &file.places {
+                Places::Earth { points, heights } => Source::Earth {
+                    points: Arc::clone(points),
+                    heights: *heights,
+                },
+                Places::FromBase(points) => Source::FromBase(Arc::new(points.clone())),
+            },
+            base: file.base,
+        }
+    }
 }
 
 /// A place that the user typed: latitude and longitude in degrees and the height above

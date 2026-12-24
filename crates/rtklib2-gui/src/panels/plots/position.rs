@@ -7,7 +7,7 @@ use std::sync::Arc;
 use eframe::egui;
 use rtklib2_core::coord::Geodetic;
 
-use super::PlotFile;
+use super::{PlotFile, Tab};
 use crate::compare::{Summary, rank_value, summary};
 use crate::job::{Job, Polled, Progress};
 use crate::series::Series;
@@ -197,14 +197,27 @@ pub(crate) fn compute(
             }
         })
         .collect();
-    let farthest = distances.iter().copied().fold(0.0, f64::max);
-    let most = rank_value(&mut distances, SHOWN_PER_MILLE, 1_000).unwrap_or(0.0);
+    let extent = extent_of(&mut distances);
     Outcome {
         files: entries,
         reference_name: of_reference.map_or_else(String::new, |file| file.name.clone()),
         reference_mean: of_reference.and_then(|file| mean_place(&file.input)),
-        extent: [most, farthest],
+        extent,
     }
+}
+
+/// The distances (m) from the origin that the ground plot shows: at the start, and for
+/// all points.
+fn extent_of(distances: &mut [f64]) -> [f64; 2] {
+    let farthest = distances.iter().copied().fold(0.0, f64::max);
+    let most = rank_value(distances, SHOWN_PER_MILLE, 1_000).unwrap_or(0.0);
+    [most, farthest]
+}
+
+/// [`extent_of`] the points with the offsets `east` and `north`.
+pub(super) fn extent_of_offsets(east: &[f64], north: &[f64]) -> [f64; 2] {
+    let offsets = east.iter().zip(north);
+    extent_of(&mut offsets.map(|(e, n)| e.hypot(*n)).collect::<Vec<_>>())
 }
 
 /// The choices of the user and the last result of the work.
@@ -397,7 +410,7 @@ impl Position {
     }
 
     /// The tab, the lists and the fields of the typed place.
-    pub(crate) fn head(&mut self, ui: &mut egui::Ui, files: &[PlotFile<'_>]) {
+    pub(super) fn head(&mut self, ui: &mut egui::Ui, files: &[PlotFile<'_>], tab: &mut Tab) {
         let reference = self.reference_of(files);
         let named = files.iter().find(|f| f.file.number() == reference);
         // A file with vectors from a base station is about that station as it is.
@@ -406,7 +419,7 @@ impl Position {
             matches!(file.places, Places::Earth { .. }) && file.base.is_none()
         });
         ui.horizontal_wrapped(|ui| {
-            let _ = ui.selectable_label(true, "Position");
+            super::tabs(ui, tab);
             ui.label("Relative to");
             let chosen = CHOICES.iter().find(|(of, _)| *of == self.relative);
             egui::ComboBox::from_id_salt("plots_relative")

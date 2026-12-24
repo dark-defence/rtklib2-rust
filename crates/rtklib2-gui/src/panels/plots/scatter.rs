@@ -14,6 +14,9 @@ const MARKS_MAX: usize = 20_000;
 /// The finest cell of one mark, in points.
 const CELL: f32 = 2.0;
 
+/// The factor of the radius of the mark of the cursor.
+const POINTED_FACTOR: f32 = 2.0;
+
 /// The room around the farthest point that the plot shows.
 const ROOM: f64 = 1.05;
 
@@ -150,14 +153,15 @@ pub(super) fn half_of(distance: f64) -> f64 {
 }
 
 /// Draws the grid, the letters and the marks into a square of `side` points; true when
-/// the user clicked it twice.
+/// the user clicked it twice. `pointed` holds the file, east and north of each point of
+/// the cursor, which gets a large mark with a rim.
 pub(super) fn paint(
     ui: &mut egui::Ui,
     files: &[PlotFile<'_>],
     drawn: &Marks,
     half: f64,
-    side: f32,
-    by_kind: bool,
+    (side, by_kind): (f32, bool),
+    pointed: &[(usize, [f64; 2])],
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
     let painter = ui.painter_at(rect);
@@ -185,6 +189,17 @@ pub(super) fn paint(
         } else {
             let square = egui::Rect::from_center_size(at, egui::Vec2::splat(CELL));
             painter.rect_filled(square, 0.0, plotted.color);
+        }
+    }
+    for &(file, [east, north]) in pointed {
+        let offset = egui::vec2((east * scale) as f32, (-north * scale) as f32);
+        let at = rect.center() + offset;
+        if at.is_finite() {
+            let plotted = &files[file];
+            let radius = marker_radius() * POINTED_FACTOR;
+            let rim = egui::Stroke::new(1.5, visuals.strong_text_color());
+            painter.circle_stroke(at, radius + 2.0, rim);
+            paint_mark(&painter, at, radius, plotted.mark, plotted.color);
         }
     }
     let font = egui::TextStyle::Body.resolve(ui.style());

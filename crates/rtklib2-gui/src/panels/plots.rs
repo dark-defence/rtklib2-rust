@@ -6,27 +6,33 @@
 //! one.
 
 use std::fmt;
-use std::ops::RangeInclusive;
 
 use eframe::egui;
-use egui_plot::{GridInput, GridMark, Line, MarkerShape, Plot, PlotBounds, PlotPoint, PlotPoints};
+use egui_plot::{GridMark, Line, MarkerShape, PlotPoint, PlotPoints};
 use egui_plot::{PlotUi, Points};
 use rtklib2_core::time::Time;
 
+use crate::cursor::TimeCursor;
 use crate::layers::{Mark, kind_name};
 use crate::open::OpenFile;
 use crate::panels::kind_color;
 use crate::series::{Series, columns, kind_points};
 use crate::track::SolutionKind;
 
+use pointer::{Pointed, Sign};
 use position::{Position, Shade};
 use scatter::{Cloud, Marks};
 use strip::Strips;
+use time_plot::Spec;
 
+mod difference;
+mod pointer;
 mod position;
 mod scatter;
 mod strip;
 mod table;
+mod time_plot;
+mod values;
 
 #[cfg(all(test, debug_assertions))]
 mod draw_tests;
@@ -203,6 +209,92 @@ struct ScatterKey {
     by_type: bool,
 }
 
+/// The tabs of the view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Position,
+    Difference,
+    Values,
+}
+
+const TABS: [(Tab, &str); 3] = [
+    (Tab::Position, "Position"),
+    (Tab::Difference, "Difference"),
+    (Tab::Values, "Satellites, ratio"),
+];
+
+/// The names of the tabs, the shown one marked.
+fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
+    for (choice, text) in TABS {
+        ui.selectable_value(tab, choice, text);
+    }
+}
+
+/// A part of the area of a tab.
+enum Part {
+    /// The plots, each of this height.
+    Plots(f32),
+    /// The lines of text below the plots.
+    Below,
+    /// The column beside the plots.
+    Side,
+}
+
+/// Puts the parts of a tab into the view: the column beside the plots in a wide window,
+/// below them in a narrow one. `strips` is the number of files that have a strip, and
+/// `below` says whether there is text below the plots.
+fn layout(
+    ui: &mut egui::Ui,
+    (side, below, strips): (bool, bool, usize),
+    draw: &mut dyn FnMut(&mut egui::Ui, Part),
+) {
+    if ui.ctx().content_rect().width() < WIDE_MIN {
+        let height = plot_height(ui.available_height(), ui, strips);
+        egui::ScrollArea::vertical()
+            .id_salt("plots_narrow")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                draw(ui, Part::Plots(height));
+                draw(ui, Part::Below);
+                if side {
+                    draw(ui, Part::Side);
+                }
+            });
+        return;
+    }
+    let taken = if side {
+        SIDE_WIDTH + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    let left = ui.available_width() - taken;
+    let size = egui::vec2(left, ui.available_height());
+    ui.horizontal_top(|ui| {
+        let down = egui::Layout::top_down(egui::Align::Min);
+        ui.allocate_ui_with_layout(size, down, |ui| {
+            ui.set_width(left);
+            if below {
+                egui::Panel::bottom("plots_notes")
+                    .frame(egui::Frame::NONE)
+                    .show_separator_line(false)
+                    .show(ui, |ui| draw(ui, Part::Below));
+            }
+            let height = plot_height(ui.available_height(), ui, strips);
+            egui::ScrollArea::vertical()
+                .id_salt("plots_left")
+                .auto_shrink(false)
+                .show(ui, |ui| draw(ui, Part::Plots(height)));
+        });
+        if side {
+            egui::ScrollArea::vertical()
+                .id_salt("plots_side")
+                .auto_shrink(false)
+                .show(ui, |ui| ui.vertical(|ui| draw(ui, Part::Side)));
+        }
+    });
+}
+
 /// The state of the view Plots.
 #[derive(Default)]
 pub(crate) struct PlotsView {
@@ -210,7 +302,13 @@ pub(crate) struct PlotsView {
     range: Option<[f64; 2]>,
     origin: Option<Time>,
     kept: Option<Kept>,
+    tab: Tab,
     position: Position,
+    difference: difference::DifferenceTab,
+    values: values::ValuesTab,
+    cursor: TimeCursor,
+    /// The usual step of each file that the cursor has asked for.
+    steps: Vec<(u64, Option<f64>)>,
     strips: Strips,
     scatter: Option<(ScatterKey, Marks)>,
     /// What the ground plot shows all points of; else it starts near most of them.
@@ -268,6 +366,12 @@ impl PlotsView {
             self.kept = None;
             self.scatter = None;
             self.position.clear();
+            self.difference.clear();
+            self.values.clear();
+            self.steps.clear();
+            if !any_open {
+                self.cursor.clear();
+            }
             if any_open {
                 ui.label(HIDDEN_TEXT);
                 return false;
@@ -287,44 +391,36 @@ impl PlotsView {
             origin,
             days: all[1] >= DAY_S,
         };
-        self.position.head(ui, files);
-        self.position.update(ui.ctx(), files);
-        if ui.ctx().content_rect().width() < WIDE_MIN {
-            let height = plot_height(ui.available_height(), ui, files.len());
-            egui::ScrollArea::vertical()
-                .id_salt("plots_narrow")
-                .auto_shrink(false)
-                .show(ui, |ui| {
-                    self.plots(ui, files, (axis, range, height));
-                    self.notes(ui, files);
-                    self.side(ui, files, range);
-                });
-        } else {
-            let left = ui.available_width() - SIDE_WIDTH - ui.spacing().item_spacing.x;
-            let size = egui::vec2(left, ui.available_height());
-            ui.horizontal_top(|ui| {
-                let down = egui::Layout::top_down(egui::Align::Min);
-                ui.allocate_ui_with_layout(size, down, |ui| {
-                    ui.set_width(left);
-                    if !self.position.notes(files).is_empty() {
-                        egui::Panel::bottom("plots_notes")
-                            .frame(egui::Frame::NONE)
-                            .show_separator_line(false)
-                            .show(ui, |ui| self.notes(ui, files));
-                    }
-                    let height = plot_height(ui.available_height(), ui, files.len());
-                    egui::ScrollArea::vertical()
-                        .id_salt("plots_left")
-                        .auto_shrink(false)
-                        .show(ui, |ui| self.plots(ui, files, (axis, range, height)));
-                });
-                egui::ScrollArea::vertical()
-                    .id_salt("plots_side")
-                    .auto_shrink(false)
-                    .show(ui, |ui| ui.vertical(|ui| self.side(ui, files, range)));
-            });
+        match self.tab {
+            Tab::Position => self.position_tab(ui, files, (axis, range)),
+            Tab::Difference => self.difference_tab(ui, files, (axis, range)),
+            Tab::Values => self.values_tab(ui, files, (axis, range)),
         }
         false
+    }
+
+    fn position_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        files: &[PlotFile<'_>],
+        (axis, range): (Axis, [f64; 2]),
+    ) {
+        self.position.head(ui, files, &mut self.tab);
+        self.position.update(ui.ctx(), files);
+        let pointed = self.pointed(files);
+        let below = pointed.is_some() || !self.position.notes(files).is_empty();
+        layout(ui, (true, below, files.len()), &mut |ui, part| match part {
+            Part::Plots(height) => {
+                self.plots(ui, files, (axis, range, height), pointed.as_ref());
+            }
+            Part::Below => {
+                if let Some(pointed) = &pointed {
+                    self.pointed_text(ui, files, pointed);
+                }
+                self.notes(ui, files);
+            }
+            Part::Side => self.side(ui, files, range, pointed.as_ref()),
+        });
     }
 
     /// The strips of the solution types and the three plots below them.
@@ -333,13 +429,14 @@ impl PlotsView {
         ui: &mut egui::Ui,
         files: &[PlotFile<'_>],
         (axis, range, height): (Axis, [f64; 2], f32),
+        pointed: Option<&Pointed>,
     ) {
         let size = egui::vec2(ui.available_width(), strip::height(files.len()));
         let (strips, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         self.prepare(files, axis.origin, range, ui.available_width());
         let mut x = [strips.left() + Y_AXIS_WIDTH, strips.right()];
         for (index, name) in AXES.iter().enumerate() {
-            let frame = self.plot(ui, files, (index, name), axis, range, height);
+            let frame = self.plot(ui, files, (index, name), (axis, range, height), pointed);
             if let Some(frame) = frame.filter(|_| index == 0) {
                 x = [frame.left(), frame.right()];
             }
@@ -349,7 +446,13 @@ impl PlotsView {
     }
 
     /// The ground plot, the names of the types, the table and what the values are about.
-    fn side(&mut self, ui: &mut egui::Ui, files: &[PlotFile<'_>], range: [f64; 2]) {
+    fn side(
+        &mut self,
+        ui: &mut egui::Ui,
+        files: &[PlotFile<'_>],
+        range: [f64; 2],
+        pointed: Option<&Pointed>,
+    ) {
         let side = ui.available_width().min(SCATTER_SIDE);
         let by_type = self.position.shade == Shade::ByType;
         if let Some((of, outcome)) = self.position.outcome() {
@@ -358,8 +461,19 @@ impl PlotsView {
             let half = scatter::half_of(extent);
             self.prepare_scatter(files, range, side, half);
         }
+        let at: Vec<(usize, [f64; 2])> = pointed.map_or_else(Vec::new, |pointed| {
+            let places = pointed.epochs.iter().zip(files).enumerate();
+            places
+                .filter_map(|(file, (epoch, plotted))| {
+                    let number = plotted.file.number();
+                    let ([east, north, _], _) =
+                        self.position.values(number, plotted.file.series())?;
+                    Some((file, [east[(*epoch)?], north[(*epoch)?]]))
+                })
+                .collect()
+        });
         if let Some((key, marks)) = &self.scatter {
-            if scatter::paint(ui, files, marks, key.half, side, by_type) {
+            if scatter::paint(ui, files, marks, key.half, (side, by_type), &at) {
                 self.all_points = self.position.outcome().map(|(of, _)| of.clone());
                 ui.ctx().request_repaint();
             }
@@ -475,59 +589,57 @@ impl PlotsView {
         ui: &mut egui::Ui,
         files: &[PlotFile<'_>],
         (index, name): (usize, &str),
-        axis: Axis,
-        range: [f64; 2],
-        height: f32,
+        (axis, range, height): (Axis, [f64; 2], f32),
+        pointed: Option<&Pointed>,
     ) -> Option<egui::Rect> {
         let kept = self.kept.as_ref()?;
-        let lowest = index + 1 == AXES.len();
-        let title = if lowest { TITLE_HEIGHT } else { 0.0 };
-        let mut plot = Plot::new(("solution_plot", index))
-            .height(height + title)
-            .allow_zoom([true, false])
-            .allow_scroll(false)
-            .show_x(false)
-            .show_y(false)
-            .label_formatter(|_| None)
-            .y_axis_label(name)
-            .y_axis_min_width(Y_AXIS_WIDTH)
-            .x_grid_spacer(move |input: GridInput| {
-                let least = input.base_step_size * LABEL_WIDTH_POINTS / GRID_SPACING_POINTS;
-                time_marks(input.bounds, step_for(least))
-            })
-            .x_axis_formatter(move |mark: GridMark, _: &RangeInclusive<f64>| {
-                time_label(mark.value, mark.step_size, axis.days)
-            });
-        if lowest {
-            plot = plot.x_axis_label(time_title(axis));
-        }
-        let response = plot.show(ui, |plot_ui| {
-            let y = y_range(kept.files.iter().map(|drawings| &drawings[index]), range);
-            match y {
-                Some(y) => plot_ui
-                    .set_plot_bounds(PlotBounds::from_min_max([range[0], y[0]], [range[1], y[1]])),
-                None => plot_ui.set_plot_bounds_x(range[0]..=range[1]),
-            }
-            zoom_with_wheel(plot_ui);
+        // The file, its time on the axis and its value at the cursor.
+        let at: Vec<(usize, f64, f64)> = pointed.map_or_else(Vec::new, |pointed| {
+            let places = pointed.epochs.iter().zip(files).enumerate();
+            places
+                .filter_map(|(file, (epoch, plotted))| {
+                    let (number, series) = (plotted.file.number(), plotted.file.series());
+                    let (values, _) = self.position.values(number, series)?;
+                    let i = (*epoch)?;
+                    let time = series.midnight - axis.origin + series.times[i];
+                    Some((file, time, values[index][i])).filter(|at| at.2.is_finite())
+                })
+                .collect()
+        });
+        let spec = Spec {
+            id: ("solution_plot", index),
+            label: name,
+            height,
+            lowest: index + 1 == AXES.len(),
+            axis,
+            range,
+            y: y_range(kept.files.iter().map(|drawings| &drawings[index]), range),
+            whole: false,
+            cursor: pointed.map(|pointed| pointed.time - axis.origin),
+        };
+        let shown = time_plot::show(ui, &spec, |plot_ui| {
             for (plotted, drawings) in files.iter().zip(&kept.files) {
                 draw(plot_ui, plotted, &drawings[index], kept.key.by_type);
             }
+            for &(file, time, value) in &at {
+                let plotted = &files[file];
+                pointer::point(plot_ui, marker(plotted.mark), [time, value], plotted.color);
+            }
         });
+        let texts: Vec<(Sign, String)> = at
+            .iter()
+            .map(|&(file, _, value)| {
+                let sign = Sign::File(files[file].mark, files[file].color);
+                (sign, format!("{value:.3}"))
+            })
+            .collect();
+        pointer::values(ui, shown.frame, &texts);
         #[cfg(test)]
         {
-            self.heights[index] = response.response.rect.height();
+            self.heights[index] = shown.height;
         }
-        let bounds = response.transform.bounds();
-        let seen = [bounds.min()[0], bounds.max()[0]];
-        let tolerance = SAME_RANGE * (range[1] - range[0]);
-        if response.response.double_clicked() {
-            self.range = None;
-            ui.ctx().request_repaint();
-        } else if (seen[0] - range[0]).abs() > tolerance || (seen[1] - range[1]).abs() > tolerance {
-            self.range = Some(seen);
-            ui.ctx().request_repaint();
-        }
-        Some(*response.transform.frame())
+        self.take(ui.ctx(), &shown, files);
+        Some(shown.frame)
     }
 }
 

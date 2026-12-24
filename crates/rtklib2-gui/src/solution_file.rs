@@ -191,11 +191,8 @@ impl Places {
 /// The other values of a point. NaN: the file does not have it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Values {
-    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) satellites: f32,
-    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) age_s: f32,
-    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) ratio: f32,
 }
 
@@ -220,7 +217,6 @@ pub(crate) struct SolutionFile {
     pub(crate) name: String,
     pub(crate) places: Places,
     /// One for each point, in the same order.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows them"))]
     pub(crate) values: Vec<Values>,
     /// The base station, when the file names it.
     pub(crate) base: Option<EcefPosition>,

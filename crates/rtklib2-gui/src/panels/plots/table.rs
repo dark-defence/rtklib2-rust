@@ -87,6 +87,28 @@ pub(super) fn column(numbers: &Numbers) -> [String; ROWS.len()] {
     ]
 }
 
+/// The rows of [`ROWS`] that a difference has, after its number of pairs.
+const DIFFERENCE_FROM: usize = 2;
+
+/// Draws the table of a difference: one column.
+pub(super) fn show_difference(ui: &mut egui::Ui, numbers: &Numbers) {
+    let column = column(numbers);
+    egui::Grid::new("plots_difference_numbers").show(ui, |ui| {
+        ui.weak("metres");
+        ui.label("difference");
+        ui.end_row();
+        ui.weak("Pairs")
+            .on_hover_text("Moments that both files have.");
+        ui.label(&column[0]);
+        ui.end_row();
+        for (row, (name, rule)) in ROWS.iter().enumerate().skip(DIFFERENCE_FROM) {
+            ui.weak(*name).on_hover_text(*rule);
+            ui.label(&column[row]);
+            ui.end_row();
+        }
+    });
+}
+
 /// Draws the table; it scrolls sideways when the files do not fit.
 pub(super) fn show(ui: &mut egui::Ui, files: &[PlotFile<'_>], position: &Position) {
     let columns: Vec<Option<[String; ROWS.len()]>> = files
