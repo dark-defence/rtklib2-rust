@@ -15,7 +15,7 @@ use std::sync::Arc;
 use roxmltree::{Document, Node};
 
 use crate::job::Progress;
-use crate::solution_file::{Failure, message};
+use crate::solution_file::{Failure, grouped, message};
 use crate::xml_limits;
 
 #[cfg(test)]
@@ -29,6 +29,38 @@ pub(crate) const TOO_MANY_COORDINATES_TEXT: &str = "The file has more than 1,000
 
 const UTF16_TEXT: &str = "The KML text is in UTF-16; save it as UTF-8.";
 const NOT_KML_TEXT: &str = "The file is not a KML file.";
+const NOTHING_TEXT: &str = "The KML file holds nothing that the map can show.";
+
+/// The note for a file with heights that are meant to lift a shape off the ground.
+pub(crate) const HEIGHTS_TEXT: &str = "Heights are not shown: the map is flat.";
+
+/// The note for text with bytes that are not UTF-8.
+pub(crate) const LETTERS_TEXT: &str = "Some letters cannot be read.";
+
+/// The elements that are not shown: their names, and the words for one and for more.
+const LEFT_OUT: [(&[&str], &str, &str); 6] = [
+    (
+        &["NetworkLink", "NetworkLinkControl"],
+        "network link",
+        "network links",
+    ),
+    (
+        &["GroundOverlay"],
+        "picture over the ground",
+        "pictures over the ground",
+    ),
+    (
+        &["ScreenOverlay"],
+        "picture over the screen",
+        "pictures over the screen",
+    ),
+    (&["PhotoOverlay"], "photo", "photos"),
+    (&["Model"], "3D model", "3D models"),
+    (&["Tour"], "tour", "tours"),
+];
+
+/// The lines of bad shapes that the note names.
+const BAD_LINES_NAMED: usize = 5;
 
 /// The most characters of a name; a longer one ends in `...`.
 const NAME_CHARS_MAX: usize = 200;
@@ -58,6 +90,8 @@ pub(crate) type LonLat = [f64; 2];
 pub(crate) struct KmlFile {
     /// The shapes, in the groups that a list shows. No group is empty.
     pub(crate) groups: Vec<Group>,
+    /// What a user is told about the parts that are not shown as the file has them.
+    pub(crate) notes: Vec<String>,
     /// The coordinates that were read.
     pub(crate) coordinates: usize,
 }
@@ -116,15 +150,39 @@ pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<Km
         most,
         coordinates: 0,
         elements: 0,
+        tally: Tally::default(),
     };
     reader.look()?;
     let mut top = Folder::default();
     reader.container(root, false, &mut top)?;
     let (groups, hidden_shapes) = groups(top);
-    let _ = replaced;
-    let _ = hidden_shapes;
+    let mut tally = reader.tally;
+    let missing_styles = 0;
+    let not_shown = tally.not_shown(missing_styles);
+    let no_track = true;
+    if groups.is_empty() && no_track {
+        let text = match not_shown {
+            Some(line) => format!("{NOTHING_TEXT} {line}"),
+            None => NOTHING_TEXT.to_owned(),
+        };
+        return Err(message(text));
+    }
+    let mut notes = Vec::from_iter(not_shown);
+    notes.extend(tally.heights.then(|| HEIGHTS_TEXT.to_owned()));
+    notes.extend(replaced.then(|| LETTERS_TEXT.to_owned()));
+    notes.extend(counted_note(
+        hidden_shapes,
+        "shape is hidden by the file.",
+        "shapes are hidden by the file.",
+    ));
+    notes.extend(counted_note(
+        tally.untimed,
+        "track has no usable times and is shown as a line.",
+        "tracks have no usable times and are shown as lines.",
+    ));
     Ok(KmlFile {
         groups,
+        notes,
         coordinates: reader.coordinates,
     })
 }
@@ -202,6 +260,56 @@ impl Folder {
     }
 }
 
+/// What is counted for the notes.
+#[derive(Default)]
+struct Tally {
+    /// Elements that are not shown, in the order of [`LEFT_OUT`].
+    left_out: [usize; LEFT_OUT.len()],
+    bad_shapes: usize,
+    /// The lines of the first bad shapes.
+    bad_lines: Vec<u32>,
+    heights: bool,
+    /// Lines that stand for a track without usable times.
+    untimed: usize,
+}
+
+impl Tally {
+    /// The line that counts what is not shown; `None` when there is nothing to count.
+    fn not_shown(&mut self, missing_styles: usize) -> Option<String> {
+        let mut parts: Vec<String> = LEFT_OUT
+            .iter()
+            .zip(self.left_out)
+            .filter_map(|((_, one, more), count)| counted_note(count, one, more))
+            .collect();
+        if let Some(mut part) = counted_note(
+            self.bad_shapes,
+            "shape with bad coordinates",
+            "shapes with bad coordinates",
+        ) {
+            let lines: Vec<String> = self.bad_lines.iter().map(u32::to_string).collect();
+            let lead = if self.bad_shapes == 1 {
+                "line"
+            } else {
+                "first: lines"
+            };
+            part.push_str(&format!(" ({lead} {})", lines.join(", ")));
+            parts.push(part);
+        }
+        parts.extend(counted_note(
+            missing_styles,
+            "style that is not in the file",
+            "styles that are not in the file",
+        ));
+        (!parts.is_empty()).then(|| format!("Not shown: {}", parts.join(", ")))
+    }
+}
+
+/// The count with its words; `None` for a count of 0.
+fn counted_note(count: usize, one: &str, more: &str) -> Option<String> {
+    let words = if count == 1 { one } else { more };
+    (count > 0).then(|| format!("{} {words}", grouped(count)))
+}
+
 /// Why a shape is left out, or why the whole file is.
 enum Fault<'a, 'input> {
     /// Bad coordinates; the node whose line is named.
@@ -259,6 +367,7 @@ struct Reader<'a, 'input> {
     most: usize,
     coordinates: usize,
     elements: usize,
+    tally: Tally,
 }
 
 impl<'a, 'input> Reader<'a, 'input> {
@@ -300,7 +409,12 @@ impl<'a, 'input> Reader<'a, 'input> {
 
     /// Counts an element that is not shown.
     fn leave_out(&mut self, name: &str) {
-        let _ = (name, self.document);
+        let kind = LEFT_OUT
+            .iter()
+            .position(|(names, ..)| names.contains(&name));
+        if let Some(count) = kind.and_then(|kind| self.tally.left_out.get_mut(kind)) {
+            *count += 1;
+        }
     }
 
     fn placemark(
@@ -356,7 +470,12 @@ impl<'a, 'input> Reader<'a, 'input> {
 
     /// Counts a shape that is left out, and keeps the line of the first ones.
     fn bad(&mut self, node: Node<'a, 'input>) {
-        let _ = node;
+        self.tally.bad_shapes += 1;
+        // The line is found by a count from the start of the text: only for these.
+        if self.tally.bad_lines.len() < BAD_LINES_NAMED {
+            let line = self.document.text_pos_at(node.range().start).row;
+            self.tally.bad_lines.push(line);
+        }
     }
 
     /// Takes one more coordinate, or refuses the file.
@@ -365,7 +484,7 @@ impl<'a, 'input> Reader<'a, 'input> {
             return Err(message(TOO_MANY_COORDINATES_TEXT));
         }
         self.coordinates += 1;
-        let _ = (height, raised);
+        self.tally.heights |= height && raised;
         Ok(())
     }
 

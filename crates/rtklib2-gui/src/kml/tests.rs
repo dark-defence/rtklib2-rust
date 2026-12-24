@@ -24,6 +24,14 @@ fn file(body: &str) -> KmlFile {
     }
 }
 
+fn said(result: Result<KmlFile, Failure>) -> String {
+    match result {
+        Err(Failure::Message(text)) => text,
+        Err(Failure::Cancelled) => panic!("cancelled"),
+        Ok(_) => panic!("the text was read"),
+    }
+}
+
 fn shapes(file: &KmlFile) -> Vec<&Shape> {
     file.groups.iter().flat_map(|g| &g.shapes).collect()
 }
@@ -110,6 +118,71 @@ fn blanks_between_tuples_part_them() {
 fn a_comment_inside_a_number_does_not_cut_the_coordinates() {
     let file = file(&place("8.<!-- x -->5,47.4"));
     assert!(geometries(&file) == [&Geometry::Place([8.5, 47.4])]);
+}
+
+#[test]
+fn a_bad_tuple_leaves_out_its_shape_and_names_the_line() {
+    for bad in [
+        "NaN,1",
+        "inf,1",
+        "1,90.001",
+        "1,-90.001",
+        "361,1",
+        "-361,1",
+        "8.5",
+        "1,2,3,4",
+        "a,b",
+        "",
+        "1,2,",
+        ",1,2",
+        "1,,2",
+        "1,2 3",
+    ] {
+        let body = format!(
+            "{}\n<Placemark><Point>\n<coordinates>{bad}</coordinates></Point></Placemark>",
+            place("1,2")
+        );
+        let file = file(&body);
+        assert!(
+            geometries(&file) == [&Geometry::Place([1.0, 2.0])],
+            "{bad:?}"
+        );
+        assert_eq!(
+            file.notes,
+            ["Not shown: 1 shape with bad coordinates (line 3)"],
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn places_at_the_edges_of_the_globe_are_read() {
+    let file = file(&format!("{}{}", place("360,90"), place("-360,-90")));
+    assert_eq!(shapes(&file).len(), 2);
+}
+
+#[test]
+fn a_shape_with_the_wrong_number_of_places_is_bad() {
+    for bad in [
+        point("1,2 3,4"),
+        line_string("1,2"),
+        "<Point/>".to_owned(),
+        "<Polygon/>".to_owned(),
+    ] {
+        let file = file(&format!("{}{}", place("1,2"), placemark(&bad)));
+        assert_eq!(shapes(&file).len(), 1, "{bad}");
+        assert_eq!(file.notes.len(), 1, "{bad}");
+    }
+}
+
+#[test]
+fn the_first_five_lines_of_bad_shapes_are_named() {
+    let bad = format!("\n{}", place("x"));
+    let file = file(&format!("{}{}", place("1,2"), bad.repeat(7)));
+    assert_eq!(
+        file.notes,
+        ["Not shown: 7 shapes with bad coordinates (first: lines 2, 3, 4, 5, 6)"]
+    );
 }
 
 fn ring(coordinates: &str) -> String {
@@ -250,4 +323,132 @@ fn a_name_has_joined_blanks_no_control_characters_and_a_limit() {
     );
     let blank = file(&placemark(&named("  ")));
     assert!(shapes(&blank)[0].name.is_none());
+}
+
+#[test]
+fn a_hidden_group_is_off_and_hidden_shapes_of_others_are_counted() {
+    const OFF: &str = "<visibility>0</visibility>";
+    let off_place = placemark(&format!("{OFF}{}", point("1,2")));
+    let one = file(&off_place);
+    assert!(one.groups[0].hidden && one.notes.is_empty());
+    for body in [
+        folder("f", &format!("{OFF}{}", folder("g", &place("1,2")))),
+        format!("<Document>{OFF}{}</Document>", folder("g", &place("1,2"))),
+    ] {
+        assert!(file(&body).groups[0].hidden, "{body}");
+    }
+    let mixed = file(&format!("{off_place}{}", place("3,4")));
+    assert!(!mixed.groups[0].hidden);
+    assert_eq!(mixed.notes, ["1 shape is hidden by the file."]);
+    let both = file(&format!("{off_place}{off_place}{}", place("3,4")));
+    assert_eq!(both.notes, ["2 shapes are hidden by the file."]);
+    let shown = file(&placemark(&format!(
+        "<visibility>1</visibility>{}",
+        point("1,2")
+    )));
+    assert!(!shown.groups[0].hidden);
+}
+
+#[test]
+fn what_is_not_shown_is_counted_and_named() {
+    for (element, one, more) in [
+        ("NetworkLink", "network link", "network links"),
+        ("NetworkLinkControl", "network link", "network links"),
+        (
+            "GroundOverlay",
+            "picture over the ground",
+            "pictures over the ground",
+        ),
+        (
+            "ScreenOverlay",
+            "picture over the screen",
+            "pictures over the screen",
+        ),
+        ("PhotoOverlay", "photo", "photos"),
+        ("Model", "3D model", "3D models"),
+        ("Tour", "tour", "tours"),
+    ] {
+        let left = format!("<{element}>{}</{element}>", place("9,9"));
+        for (count, words) in [(1, one), (2, more)] {
+            let body = format!("{}{}", place("1,2"), left.repeat(count));
+            let file = file(&body);
+            assert_eq!(shapes(&file).len(), 1, "{element}");
+            assert_eq!(file.notes, [format!("Not shown: {count} {words}")]);
+        }
+    }
+    let inside = folder("f", &format!("<Tour/><NetworkLink/>{}", place("1,2")));
+    let multi = placemark("<MultiGeometry><Model/><Model/></MultiGeometry>");
+    let file = file(&format!("{inside}{multi}"));
+    assert_eq!(
+        file.notes,
+        ["Not shown: 1 network link, 2 3D models, 1 tour"]
+    );
+}
+
+#[test]
+fn the_notes_stand_in_their_order() {
+    let body = format!(
+        "<NetworkLink/>{}{}",
+        placemark(
+            "<visibility>0</visibility><Point><altitudeMode>absolute</altitudeMode>\
+             <coordinates>1,2,3</coordinates></Point>"
+        ),
+        place("3,4")
+    );
+    let mut text = kml(&body).into_bytes();
+    let at = text.len() - "</kml>".len();
+    text.splice(at..at, *b"<name>\xe9</name>");
+    let Ok(file) = read(text, COORDINATES_MAX, &Progress::default()) else {
+        panic!("not read");
+    };
+    assert_eq!(
+        file.notes,
+        [
+            "Not shown: 1 network link",
+            HEIGHTS_TEXT,
+            LETTERS_TEXT,
+            "1 shape is hidden by the file.",
+        ]
+    );
+}
+
+#[test]
+fn heights_are_named_only_for_shapes_that_lift_them() {
+    for (mode, height, noted) in [
+        ("absolute", "3", true),
+        ("relativeToGround", "-3", true),
+        ("absolute", "0", false),
+        ("clampToGround", "3", false),
+        ("clampToSeaFloor", "3", false),
+        ("", "3", false),
+    ] {
+        let mode = match mode {
+            "" => String::new(),
+            mode => format!("<altitudeMode>{mode}</altitudeMode>"),
+        };
+        let shape = format!("<Point>{mode}<coordinates>1,2,{height}</coordinates></Point>");
+        let polygon = format!(
+            "<Polygon>{mode}<outerBoundaryIs>{}</outerBoundaryIs></Polygon>",
+            ring(&format!("0,0 1,0,{height} 1,1"))
+        );
+        let inside = format!("{mode}<coord>1 2 {height}</coord><coord>3 4</coord>");
+        let _ = inside;
+        for shape in [shape, polygon] {
+            let file = file(&placemark(&shape));
+            let found = file.notes.iter().any(|note| note == HEIGHTS_TEXT);
+            assert_eq!(found, noted, "{shape}");
+        }
+    }
+}
+
+#[test]
+fn a_file_with_nothing_to_show_says_why() {
+    assert_eq!(
+        said(outcome(&kml("<NetworkLink/>"))),
+        "The KML file holds nothing that the map can show. Not shown: 1 network link"
+    );
+    assert_eq!(
+        said(outcome(&kml("<Document/>"))),
+        "The KML file holds nothing that the map can show."
+    );
 }
