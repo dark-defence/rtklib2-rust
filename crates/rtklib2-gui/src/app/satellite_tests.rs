@@ -1327,8 +1327,12 @@ fn x6_each_receiver_has_its_own_paths() {
     let mut app = g05_bench(0);
     let first = app.entry().model.tracks.tracks()[0].origin().receiver();
     let first = first.expect("x6");
-    let (_, _, own) = start_of_path(&mut app);
+    // The second receiver is there from the start: its boxes in the row of buttons make
+    // the map lower.
     let other = app.receivers.add_selected();
+    app.receivers.select(first);
+    let (_, _, own) = start_of_path(&mut app);
+    app.receivers.select(other);
     feed(&mut app, &stored_keys(), test_now());
     let records = records_of("G05");
     let moved = records.ephemerides().iter().map(|record| {

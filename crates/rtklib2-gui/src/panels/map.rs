@@ -13,6 +13,7 @@ use rtklib2_core::coord::{
     EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
 };
 
+use self::legend::Colouring;
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
@@ -30,6 +31,8 @@ use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_col
 use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
 use crate::position::PositionState;
 use crate::track::TrackOrigin;
+
+mod legend;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
 /// `untested`).
@@ -263,6 +266,8 @@ pub(crate) struct MapView {
     kept: Option<Kept>,
     /// The place where the metre grid is anchored: latitude and longitude (rad).
     anchor: Option<[f64; 2]>,
+    /// What the colours of the tracks tell. It stays until the program ends.
+    pub(crate) colour: Colouring,
     /// The drawing of each shown track, by its origin.
     drawn: BTreeMap<TrackOrigin, Option<KeptTrack>>,
     /// The view went to the tracks once, or the user moved it: it never moves by itself
@@ -489,7 +494,7 @@ fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
 }
 
 /// The row of buttons over the map. It wraps in a narrow window.
-fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
+fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Buttons {
     let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
         let response = ui.add_enabled(enabled, egui::Button::new(text));
         response.on_hover_text(hover).clicked()
@@ -526,6 +531,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
+        legend::list(ui, colouring);
         let all = offer.all.and_then(|all| all_boxes(ui, all));
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             let toggle = |ui: &mut egui::Ui, on, text| {
@@ -719,7 +725,7 @@ impl MapView {
             back: self.moves.can_go_back(),
             all: tracks.all,
         };
-        let mut buttons = buttons(ui, &offer);
+        let mut buttons = buttons(ui, &offer, &mut self.colour);
         keys(ui, &mut buttons);
         // A key does nothing while its button is off.
         buttons.show_all &= offer.any;
