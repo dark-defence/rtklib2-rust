@@ -42,9 +42,6 @@ const TIME_AXIS_LABEL: &str = "s before now";
 const RECORDED_AXIS_LABEL: &str = "s before the end";
 /// The start reference of the scatter (start value, `untested`).
 pub(crate) const START_REFERENCE: Reference = Reference::FirstFix;
-/// Text of the line that says that no fix epoch has come.
-/// Text of the line that says that no signal is used.
-
 /// The x value of a sample on the time axis: the seconds before the view time, so it
 /// is 0 or less. The view time is the time of the disconnect after a disconnect, so the
 /// plots stop moving then.

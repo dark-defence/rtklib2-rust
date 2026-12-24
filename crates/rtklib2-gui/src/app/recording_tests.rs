@@ -321,7 +321,7 @@ fn nothing_is_sent_from_a_recording() {
         draw_every_view(&mut app);
     }
     let id = app.entry().id();
-    // A box of all receivers never starts a calculation here nor names it for later.
+    // A box of all receivers never starts a calculation here and names no receiver to start.
     let (sources, _) = app.receivers.for_map();
     let source = sources
         .iter()
