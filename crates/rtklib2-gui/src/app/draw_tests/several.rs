@@ -666,6 +666,43 @@ fn a_double_click_on_the_head_of_an_entry_goes_to_its_position() {
     assert!(camera_of(&app).width_m < 100.0);
 }
 
+/// A window on the Dashboard with two tracks; the boxes of the first `hidden` of them
+/// are off.
+fn two_tracks_with_hidden(hidden: usize) -> App {
+    let mut app = window_with_two_tracks();
+    app.view = View::Dashboard;
+    map_frame(&mut app, Vec::new());
+    let tracks = app.entry().model.tracks.tracks().iter();
+    let mut origins: Vec<_> = tracks.map(|track| track.origin()).collect();
+    origins.sort();
+    for origin in origins.into_iter().take(hidden) {
+        app.layers.hide(origin);
+    }
+    app
+}
+
+#[test]
+fn go_to_of_an_entry_takes_a_position_whose_box_is_on() {
+    let mut app = two_tracks_with_hidden(1);
+    let at = place_of(&mut app, "Receiver 1");
+    double_click(&mut app, at);
+    assert!(app.view == View::Map);
+    let camera = camera_of(&app);
+    // The middle of the track of rtklib2; the one of the hidden track is at 0.5e-5 deg.
+    assert!(looks_at(camera, 1e-5), "{camera:?}");
+}
+
+#[test]
+fn go_to_of_an_entry_with_no_shown_position_does_nothing() {
+    let mut app = two_tracks_with_hidden(2);
+    let at = place_of(&mut app, "Receiver 1");
+    double_click(&mut app, at);
+    assert!(app.view == View::Dashboard);
+    press_spoken(&mut app, "Menu of Receiver 1");
+    assert!(is_off(&mut app, "Go to"));
+    assert!(!is_off(&mut app, "Copy latitude, longitude"));
+}
+
 #[test]
 fn the_choice_of_a_receiver_view_selects_the_receiver() {
     let mut app = with_receivers(2);

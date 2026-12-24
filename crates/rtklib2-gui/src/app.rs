@@ -29,7 +29,9 @@ use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::plots::PlotsView;
-use crate::panels::receivers::{self, EntryAction, ReceiversPanel, is_listed};
+use crate::panels::receivers::{
+    self, EntryAction, ReceiversPanel, copy_origin, go_to_origin, is_listed,
+};
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::satellites::{SatelliteView, Sky, receiver_position};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start, status_bar};
@@ -669,14 +671,15 @@ impl App {
             EntryAction::Rename(id, name) => self.receivers.rename(id, &name),
             EntryAction::GoTo(id) => {
                 let receiver = self.receivers.get(id);
-                if let Some(origin) = receiver.and_then(shown_origin) {
+                let origin = receiver.and_then(|one| go_to_origin(one, &self.layers));
+                if let Some(origin) = origin {
                     self.view = View::Map;
                     self.map.go_to(origin);
                 }
             }
             EntryAction::Copy(id) => {
                 let receiver = self.receivers.get(id);
-                if let Some(origin) = receiver.and_then(shown_origin) {
+                if let Some(origin) = receiver.and_then(copy_origin) {
                     self.copy_place(ctx, origin);
                 }
             }
@@ -713,21 +716,6 @@ impl App {
             ctx.request_repaint();
         }
     }
-}
-
-/// The position of `receiver` that **Go to** and **Copy** of its lines take: the one that
-/// it reports, else the one of rtklib2 while its calculation is on.
-fn shown_origin(receiver: &crate::receivers::Receiver) -> Option<TrackOrigin> {
-    let processed = receiver.spp_switch.is_on();
-    let origins = receiver
-        .model
-        .tracks
-        .tracks()
-        .iter()
-        .map(|track| track.origin());
-    origins
-        .filter(|origin| processed || !matches!(origin, TrackOrigin::Processed(_)))
-        .min()
 }
 
 // The draw tests rely on two checks that are on only in a build with debug assertions:

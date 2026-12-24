@@ -814,6 +814,11 @@ impl LayerList {
         shown
     }
 
+    /// Whether the box of the row of `origin` is on. A track with no row yet is shown.
+    pub(crate) fn is_shown(&self, origin: TrackOrigin) -> bool {
+        self.state(origin).is_none_or(|state| state.shown)
+    }
+
     /// Hides the track of `origin`, as the box of its row does.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn hide(&mut self, origin: TrackOrigin) {
