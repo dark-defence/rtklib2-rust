@@ -1,5 +1,5 @@
 //! Option files: the reader on any bytes, `set` with the text of each value, the
-//! writer with sets of both, and the way from engine options into a set and back.
+//! writer with sets of both, and engine options that go into a set and back.
 
 use super::runner::check;
 use proptest::prelude::*;
@@ -310,8 +310,8 @@ fn read_again(set: &OptionSet) -> OptionSet {
     read_options(&file[..]).unwrap().0
 }
 
-/// The angle read from a set differs from the one that went into it in its last bit
-/// at most.
+/// The angle read from a set differs from the one that went into it in its last
+/// bit at most.
 fn near(read: f64, angle: f64) -> bool {
     read.to_bits().abs_diff(angle.to_bits()) <= 1
 }
