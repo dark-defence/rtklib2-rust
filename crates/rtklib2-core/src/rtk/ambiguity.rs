@@ -9,8 +9,11 @@
 //! differences ([`crate::lambda`]) and accepts them when the second best candidate is much
 //! worse than the best one. The fixed values then replace the position, velocity and
 //! atmosphere states of this epoch only: the next epoch starts from the float states.
+//! With [`AmbiguityMode::FixAndHold`] the integers can also go back into the filter, as
+//! measurements of the double differences (hold), and so reach the later epochs.
 
-use super::residuals::system_group;
+use super::filter::{self, Measurement};
+use super::residuals::{GLONASS_BIAS_FREQUENCIES, system_group};
 use super::slip::{LLI_HALFC, state_frequencies};
 use super::state::{MAX_FREQUENCIES, SatTrack, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkOptions};
@@ -18,8 +21,10 @@ use crate::coord::sum_products;
 use crate::error::Error;
 use crate::geometry::invert_finite;
 use crate::lambda::integer_least_squares;
+use crate::math;
 use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
+use core::array;
 
 /// RTKLIB-EX default of the ratio that the second best candidate must reach over the best one,
 /// also of its lowest and highest value (no unit).
@@ -31,13 +36,29 @@ const DEFAULT_MIN_FIXED_SATELLITES: u32 = 4;
 /// RTKLIB-EX default of the least number of pairs of a search after which one satellite is
 /// left out.
 const DEFAULT_MIN_DROP_PAIRS: u32 = 10;
-/// RTKLIB-EX default of the fixed epochs in a row that end a static start.
+/// RTKLIB-EX default of the fixed epochs in a row that end a static start and start the hold.
 const DEFAULT_MIN_FIXED_EPOCHS: u32 = 20;
 /// The largest ratio that a solution shows (no unit). RTKLIB-EX value.
 const RATIO_CAP: f64 = 999.9;
 /// A threshold below this turns the search off: the second best candidate is never better
 /// than the best one.
 const SMALLEST_RATIO_THRESHOLD: f64 = 1.0;
+/// RTKLIB-EX default of the variance of one held integer (cycles^2).
+const DEFAULT_HOLD_VARIANCE: f64 = 0.1;
+/// RTKLIB-EX default of the part of a fraction that a hold moves into a channel bias.
+const DEFAULT_HOLD_GAIN: f64 = 0.01;
+/// RTKLIB-EX default of the least number of pairs of a hold.
+const DEFAULT_MIN_HOLD_PAIRS: u32 = 5;
+/// RTKLIB-EX default of the elevation below which a satellite is not held (rad).
+const DEFAULT_HOLD_ELEVATION_MASK: f64 = 0.0;
+/// The default of [`AmbiguityOptions::glonass_bias`] (m for each step of the channel number),
+/// RTKLIB-EX value.
+const DEFAULT_GLONASS_BIAS: f64 = 0.0;
+/// The default of [`AmbiguityOptions::glonass_bias_variance`] (m^2), RTKLIB-EX value.
+const DEFAULT_GLONASS_BIAS_VARIANCE: f64 = 1e-9;
+/// The default of [`AmbiguityOptions::glonass_bias_noise`] (m for each root second),
+/// RTKLIB-EX value.
+const DEFAULT_GLONASS_BIAS_NOISE: f64 = 1e-5;
 /// The number of pairs above which the ratio threshold stays the same. RTKLIB-EX value.
 const THRESHOLD_PAIRS_LIMIT: usize = 50;
 /// The three rows of the ratio threshold that depends on the number of pairs: each row is a
@@ -62,6 +83,8 @@ const GIVE_BACK_FACTOR: f64 = 1.5;
 const CANDIDATES: usize = 2;
 /// The number of groups of systems, see `system_group`.
 const SYSTEM_GROUPS: usize = 6;
+/// The group of GPS and SBAS.
+const GPS_GROUP: usize = 0;
 /// The group of GLONASS.
 const GLONASS_GROUP: usize = 1;
 /// The group of BeiDou.
@@ -72,6 +95,8 @@ const NOT_USED: u8 = 0;
 const LEFT_OUT: u8 = 1;
 /// Flag: the last search used it.
 pub(super) const USED: u8 = 2;
+/// Flag: the last search used it, and a hold then took it.
+pub(super) const HELD: u8 = 3;
 
 /// What the last search did with a satellite and frequency.
 #[non_exhaustive]
@@ -84,6 +109,10 @@ pub enum AmbiguityUse {
     LeftOut,
     /// It is the reference or the other satellite of a pair.
     Used,
+    /// As [`AmbiguityUse::Used`], and the hold of [`AmbiguityMode::FixAndHold`] then took
+    /// it: it is at or above [`AmbiguityOptions::hold_elevation_mask`]. Also when the hold
+    /// had too few pairs and changed nothing.
+    Held,
 }
 
 impl AmbiguityUse {
@@ -92,7 +121,8 @@ impl AmbiguityUse {
         match flag {
             NOT_USED => AmbiguityUse::NotUsed,
             LEFT_OUT => AmbiguityUse::LeftOut,
-            _ => AmbiguityUse::Used,
+            USED => AmbiguityUse::Used,
+            _ => AmbiguityUse::Held,
         }
     }
 }
@@ -175,6 +205,22 @@ pub enum AmbiguityMode {
     /// (known difference KD-RK17 of the module documentation of `rtklib2_core::rtk`), but
     /// the phase biases still start new in each epoch.
     Instantaneous,
+    /// As [`AmbiguityMode::Continuous`], and hold: from
+    /// [`AmbiguityOptions::min_fixed_epochs`] fixed epochs in a row on, each fixed epoch
+    /// gives its integers back to the filter as measurements of the double differences,
+    /// with [`AmbiguityOptions::hold_variance`]. The float ambiguities of the later epochs
+    /// are then close to the integers. A wrong integer is held in the same way: a fixed
+    /// solution is not proof that the integers are right.
+    ///
+    /// The hold is a step of the filter after the solution of its epoch: that solution does
+    /// not change, [`Rtk::states`](super::Rtk::states) gives the states after the hold. When
+    /// the step fails, the epoch stays `Fix` with the event
+    /// [`RtkEvent::FilterError`](super::RtkEvent::FilterError).
+    ///
+    /// With [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) no search and so no
+    /// hold runs (known difference KD-RK17 of the module documentation of
+    /// `rtklib2_core::rtk`).
+    FixAndHold,
 }
 
 /// Whether GLONASS satellites take part in the search (RTKLIB-EX option `pos2-gloarmode`).
@@ -187,9 +233,42 @@ pub enum GlonassAmbiguity {
     ///
     /// No bias between the GLONASS channels is estimated, as RTKLIB-EX. This is right only
     /// when the rover and the base receiver have the same bias, as two receivers of one
-    /// type mostly have.
+    /// type mostly have; for receivers of different types see
+    /// [`GlonassAmbiguity::AutoCalibration`] and [`GlonassAmbiguity::FixAndHold`].
     #[default]
     On,
+    /// Auto calibration: GLONASS satellites are searched, and the filter estimates one bias
+    /// between the GLONASS channels for each of the first two frequencies (m for each step of
+    /// the channel number), for a rover and a base receiver of different types. The residuals
+    /// of phase and code of a pair of GLONASS satellites use it, and
+    /// [`RtkStates::glonass_bias`](super::RtkStates::glonass_bias) shows it. It is
+    /// estimated in every [`AmbiguityMode`], also off. With
+    /// [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) it changes no result and
+    /// keeps its start value, as in RTKLIB-EX.
+    ///
+    /// The start value is [`AmbiguityOptions::glonass_bias`], the start variance
+    /// [`AmbiguityOptions::glonass_bias_variance`], and from
+    /// [`AmbiguityOptions::min_fixed_epochs`] fixed epochs in a row on, each epoch starts from
+    /// the value of the last fix. The default start variance is small: the bias of the
+    /// default moves by less than 0.001 m in one hour, and that of two receivers of different
+    /// types was about 0.006 m in a trial run. A user who knows the bias sets the start value
+    /// and a start variance that lets it move. A very large one (0.01 m^2 in a trial run) lets
+    /// the code measurements pull the bias far off, and then no epoch is fixed.
+    AutoCalibration,
+    /// GLONASS satellites are searched after a first hold, for a rover and a base receiver
+    /// of different types.
+    ///
+    /// Until the engine has held integers once, the search leaves GLONASS and, with GLONASS
+    /// in [`RtkOptions::systems`](super::RtkOptions::systems), SBAS satellites out. So
+    /// without [`AmbiguityMode::FixAndHold`] GLONASS never takes part. When a search with
+    /// them fails its ratio test, one more search without them follows.
+    ///
+    /// Each hold moves a part ([`AmbiguityOptions::hold_gain`]) of the fraction of the phase
+    /// bias of each GLONASS satellite into its channel bias
+    /// ([`FrequencyStatus::channel_bias`](super::FrequencyStatus::channel_bias)), and the
+    /// residuals of phase and code use it. SBAS satellites are treated in the same way,
+    /// against GPS.
+    FixAndHold,
 }
 
 /// The options of the integer ambiguity resolution. The defaults are those of `rnx2rtkp`,
@@ -236,10 +315,39 @@ pub struct AmbiguityOptions {
     /// `pos2-mindropsats`, default 10.
     pub min_drop_pairs: u32,
     /// The number of fixed epochs in a row after which
-    /// [`RtkMode::StaticStart`](super::RtkMode::StaticStart) changes to kinematic; with 0 or
-    /// 1 the first fixed epoch does it. Nothing else reads it. RTKLIB-EX option
-    /// `pos2-arminfix`, default 20.
+    /// [`RtkMode::StaticStart`](super::RtkMode::StaticStart) changes to kinematic and the
+    /// hold of [`AmbiguityMode::FixAndHold`] starts; with 0 or 1 the first fixed epoch does
+    /// it. A float epoch starts the count again. RTKLIB-EX option `pos2-arminfix`,
+    /// default 20.
     pub min_fixed_epochs: u32,
+    /// The variance of one held integer (cycles^2): the smaller it is, the closer the float
+    /// ambiguities come to the integers. Not below 0. RTKLIB-EX option `pos2-varholdamb`,
+    /// default 0.1.
+    pub hold_variance: f64,
+    /// The part of the fraction of a bias that each hold moves into the channel bias of a
+    /// GLONASS or SBAS satellite, with [`GlonassAmbiguity::FixAndHold`] (no unit). Not below
+    /// 0. RTKLIB-EX option `pos2-gainholdamb`, default 0.01.
+    pub hold_gain: f64,
+    /// Least number of pairs of a hold. It counts pairs of one reference and one other
+    /// satellite on one frequency, not satellites. With fewer pairs the filter does not
+    /// change and [`RtkEvent::TooFewToHold`](super::RtkEvent::TooFewToHold) is given.
+    /// RTKLIB-EX option `pos2-minholdsats`, default 5.
+    pub min_hold_pairs: u32,
+    /// Elevation below which a satellite is not held (rad; the RTKLIB-EX option is in
+    /// degrees). May be negative. RTKLIB-EX option `pos2-elmaskhold`, default 0.
+    pub hold_elevation_mask: f64,
+    /// Start value of the bias between the GLONASS channels, with
+    /// [`GlonassAmbiguity::AutoCalibration`] (m for each step of the channel number). May be
+    /// negative. The engine adds 0.000001 m to it, so that the state is in use.
+    /// RTKLIB-EX option `pos2-arthres2`, default 0.
+    pub glonass_bias: f64,
+    /// Start variance of that bias (m^2). Not below 0. With 0 here and in
+    /// [`AmbiguityOptions::glonass_bias_noise`] the filter does not change the bias.
+    /// RTKLIB-EX option `pos2-arthres3`, default 1e-9.
+    pub glonass_bias_variance: f64,
+    /// Process noise of that bias (m for each root second). Not below 0. RTKLIB-EX option
+    /// `pos2-arthres4`, default 1e-5.
+    pub glonass_bias_noise: f64,
 }
 
 impl Default for AmbiguityOptions {
@@ -256,6 +364,13 @@ impl Default for AmbiguityOptions {
             min_fixed_satellites: DEFAULT_MIN_FIXED_SATELLITES,
             min_drop_pairs: DEFAULT_MIN_DROP_PAIRS,
             min_fixed_epochs: DEFAULT_MIN_FIXED_EPOCHS,
+            hold_variance: DEFAULT_HOLD_VARIANCE,
+            hold_gain: DEFAULT_HOLD_GAIN,
+            min_hold_pairs: DEFAULT_MIN_HOLD_PAIRS,
+            hold_elevation_mask: DEFAULT_HOLD_ELEVATION_MASK,
+            glonass_bias: DEFAULT_GLONASS_BIAS,
+            glonass_bias_variance: DEFAULT_GLONASS_BIAS_VARIANCE,
+            glonass_bias_noise: DEFAULT_GLONASS_BIAS_NOISE,
         }
     }
 }
@@ -265,9 +380,15 @@ impl Default for AmbiguityOptions {
 pub(super) struct AmbiguityState {
     /// The number of epochs in a row with a fixed solution.
     pub(super) fixed_epochs: u32,
+    /// Whether the engine has held integers since it was made. It is set before the filter
+    /// step of the hold and stays set, also when that step fails.
+    pub(super) held: bool,
     /// The position, velocity, acceleration and atmosphere states of the last search that
     /// passed the ratio test (the float values when its covariance could not be inverted).
     pub(super) fixed: Vec<(StateKey, f64)>,
+    /// The variances of the GLONASS bias states of the same search (m^2), for the first two
+    /// frequencies; 0 before the first one.
+    pub(super) fixed_glonass_variance: [f64; GLONASS_BIAS_FREQUENCIES],
     /// The ratio of the first search of the epoch before, or its last ratio when the first
     /// one had none; 0 after an epoch without search.
     first_ratio: f32,
@@ -298,6 +419,7 @@ impl AmbiguityState {
         self.first_ratio.is_finite()
             && self.last_ratio.is_finite()
             && self.fixed.iter().all(|(_, value)| value.is_finite())
+            && self.fixed_glonass_variance.iter().all(|v| v.is_finite())
     }
 
     /// The value of a state of [`AmbiguityState::fixed`].
@@ -389,8 +511,11 @@ pub(super) fn resolve(search: &mut Search) -> Resolution {
         search.state.pair_count = 0;
         return Resolution::default();
     }
-    let glonass =
-        options.systems.contains(&System::Glonass) && ambiguity.glonass != GlonassAmbiguity::Off;
+    // in the mode that learns the channel biases, GLONASS waits for the first hold
+    let learns = ambiguity.glonass == GlonassAmbiguity::FixAndHold;
+    let glonass = options.systems.contains(&System::Glonass)
+        && ambiguity.glonass != GlonassAmbiguity::Off
+        && (!learns || search.state.held);
     let sbas = if options.systems.contains(&System::Glonass) {
         glonass
     } else {
@@ -402,6 +527,14 @@ pub(super) fn resolve(search: &mut Search) -> Resolution {
     let first = resolution.ratio.unwrap_or(0.0);
     if ambiguity.filter_new_satellites && much_worse(search, first) && delay_new(search) {
         resolution = attempt(search, systems);
+    }
+    // a failed search with GLONASS: one more without GLONASS and SBAS
+    if glonass && learns && resolution.ratio.unwrap_or(0.0) < last_threshold(search) {
+        let without = Systems {
+            glonass: false,
+            sbas: false,
+        };
+        resolution = attempt(search, without);
     }
     let last = resolution.ratio.unwrap_or(0.0);
     if let Some((satellite, locks)) = left_out {
@@ -417,6 +550,114 @@ pub(super) fn resolve(search: &mut Search) -> Resolution {
 fn last_threshold(search: &Search) -> f32 {
     let option = search.options.ambiguity.ratio_threshold as f32;
     search.state.threshold.unwrap_or(option)
+}
+
+/// The hold of a fixed epoch: the integers go back into the filter. Each satellite and
+/// frequency that the search used, at or above the elevation mask of the hold, gets the
+/// flag held. In each group of systems and each frequency the first of them by number is the
+/// reference, and each other one gives one measurement: the fixed double difference of
+/// `biases` minus the float one, with [`AmbiguityOptions::hold_variance`]. With fewer
+/// measurements than [`AmbiguityOptions::min_hold_pairs`] only the flags change. With
+/// [`GlonassAmbiguity::FixAndHold`] the hold then moves a part of the fractions of the phase
+/// biases into the channel biases, also when the filter step failed: see [`move_fractions`].
+pub(super) fn hold(
+    options: &RtkOptions,
+    states: &mut States,
+    tracks: &mut Tracks,
+    biases: &[(StateKey, f64)],
+    state: &mut AmbiguityState,
+    events: &mut Vec<RtkEvent>,
+) {
+    let ambiguity = &options.ambiguity;
+    // the fixed value of a bias: the float one when no pair gave it another
+    let fixed = |key: StateKey| {
+        biases
+            .iter()
+            .find(|(held, _)| *held == key)
+            .map_or_else(|| states.value(key), |&(_, value)| value)
+    };
+    let mut rows = Vec::new();
+    for group in 0..SYSTEM_GROUPS {
+        for f in 0..state_frequencies(options) {
+            let mut reference = None;
+            for (&satellite, track) in tracks.iter_mut() {
+                let elevation = track.azel.map_or(0.0, |azel| azel[1]);
+                if system_group(satellite.system()) != group
+                    || track.fix[f] != USED
+                    || elevation < ambiguity.hold_elevation_mask
+                {
+                    continue;
+                }
+                track.fix[f] = HELD;
+                let key = StateKey::Bias(f, satellite);
+                let Some(first) = reference else {
+                    reference = Some(key);
+                    continue;
+                };
+                rows.push(Measurement {
+                    v: (fixed(first) - fixed(key)) - (states.value(first) - states.value(key)),
+                    h: alloc::vec![(first, 1.0), (key, -1.0)],
+                });
+            }
+        }
+    }
+    let count = rows.len();
+    if (count as u64) < u64::from(ambiguity.min_hold_pairs) {
+        events.push(RtkEvent::TooFewToHold { count });
+        return;
+    }
+    state.held = true;
+    let mut r = alloc::vec![0.0; count * count];
+    r.iter_mut()
+        .step_by(count + 1)
+        .for_each(|variance| *variance = ambiguity.hold_variance);
+    events.push(match filter::update(states, &rows, &r) {
+        Ok(()) => RtkEvent::AmbiguitiesHeld { count },
+        Err(_) => RtkEvent::FilterError,
+    });
+    if ambiguity.glonass == GlonassAmbiguity::FixAndHold {
+        move_fractions(options, states, tracks);
+    }
+}
+
+/// For each of the first two frequencies the channel biases of GLONASS against the first
+/// usable GLONASS satellite (known difference KD-RK19 of the module documentation of
+/// `rtklib2_core::rtk`), then for each frequency those of SBAS against the first usable
+/// satellite of GPS and SBAS; the satellites are in the order of their numbers. Usable:
+/// valid in the last pass of the double differences and a lock count of 0 or more.
+fn move_fractions(options: &RtkOptions, states: &mut States, tracks: &mut Tracks) {
+    let gain = options.ambiguity.hold_gain;
+    for group in [GLONASS_GROUP, GPS_GROUP] {
+        // KD-RK19: a third frequency of GLONASS has no channel bias
+        let limit = if group == GLONASS_GROUP {
+            GLONASS_BIAS_FREQUENCIES
+        } else {
+            MAX_FREQUENCIES
+        };
+        for f in 0..state_frequencies(options).min(limit) {
+            let mut reference = None;
+            for (&satellite, track) in tracks.iter_mut() {
+                if system_group(satellite.system()) != group || !track.valid[f] || track.lock[f] < 0
+                {
+                    continue;
+                }
+                let key = StateKey::Bias(f, satellite);
+                let Some(first) = reference else {
+                    reference = Some(key);
+                    continue;
+                };
+                // GPS satellites have no channel bias
+                if group == GPS_GROUP && satellite.system() != System::Sbas {
+                    continue;
+                }
+                let difference = states.value(key) - states.value(first);
+                // the part of the fraction: the nearest integer, halves up, stays
+                let moved = gain * (difference - math::floor(difference + 0.5));
+                states.set_value(key, states.value(key) - moved);
+                track.channel_bias[f] += moved;
+            }
+        }
+    }
 }
 
 /// The track of a satellite of the search.
@@ -687,6 +928,8 @@ fn attempt(search: &mut Search, systems: Systems) -> Resolution {
         .collect();
     // the float values first: they stay when the covariance cannot be inverted
     search.state.fixed = keys.iter().map(|&key| (key, states.value(key))).collect();
+    search.state.fixed_glonass_variance =
+        array::from_fn(|f| states.variance(StateKey::GlonassBias(f)));
     let Some(inverse) = invert_finite(n, &covariance) else {
         search.events.push(RtkEvent::AmbiguitySearchFailed {
             error: Error::SingularMatrix,
@@ -728,6 +971,16 @@ fn attempt(search: &mut Search, systems: Systems) -> Resolution {
             })
         })
         .collect();
+    let fixed = Fixed {
+        biases: Vec::new(),
+        keys,
+        qab,
+        qq,
+        pairs: n,
+    };
+    search.state.fixed_glonass_variance = array::from_fn(|f| {
+        fixed.covariance(states, StateKey::GlonassBias(f), StateKey::GlonassBias(f))
+    });
     let biases = ambiguity_keys
         .iter()
         .zip(&best.ambiguities)
@@ -739,13 +992,7 @@ fn attempt(search: &mut Search, systems: Systems) -> Resolution {
     report.outcome = AmbiguityOutcome::Fixed;
     search.attempts.push(report);
     // one pair alone passes the test, but the epoch stays float
-    resolution((n > 1).then_some(Fixed {
-        biases,
-        keys,
-        qab,
-        qq,
-        pairs: n,
-    }))
+    resolution((n > 1).then_some(Fixed { biases, ..fixed }))
 }
 
 /// The ratio that the solution shows, from the squared norms of the two candidates.

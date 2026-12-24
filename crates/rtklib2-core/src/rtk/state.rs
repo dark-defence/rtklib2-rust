@@ -23,7 +23,7 @@ pub(crate) const MAX_FREQUENCIES: usize = 4;
 
 /// The key of a state. The derived order is the index order of RTKLIB-EX:
 /// position block, ionosphere by satellite, troposphere of the rover then the
-/// base, phase bias by frequency then satellite.
+/// base, receiver bias of GLONASS by frequency, phase bias by frequency then satellite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StateKey {
     /// Position 0 to 2, velocity 3 to 5, acceleration 6 to 8 (ECEF).
@@ -32,6 +32,9 @@ pub(crate) enum StateKey {
     Ionosphere(Satellite),
     /// Troposphere of a receiver: zenith wet delay (0) and the two gradients (1, 2).
     Troposphere(Receiver, usize),
+    /// Receiver bias between the GLONASS channels of a frequency (index 0 or 1), in m for
+    /// each step of the channel number.
+    GlonassBias(usize),
     /// Phase bias of a frequency (index from 0) and a satellite.
     Bias(usize, Satellite),
 }
@@ -257,10 +260,13 @@ pub(crate) struct SatTrack {
     pub(crate) slip: [u8; MAX_FREQUENCIES], // with the saved LLI in bits 7-6 and 5-4
     pub(crate) half: [bool; MAX_FREQUENCIES], // the half-cycle flag is valid
     pub(crate) lock: [i32; MAX_FREQUENCIES], // lock count of the phase
-    pub(crate) outage: [u32; MAX_FREQUENCIES], // wraps
+    /// The channel bias (cycles) that the holds learned, 0.0 without one: of GLONASS and SBAS
+    /// satellites with [`GlonassAmbiguity::FixAndHold`](super::GlonassAmbiguity::FixAndHold).
+    pub(crate) channel_bias: [f64; MAX_FREQUENCIES],
+    pub(crate) outage: [u32; MAX_FREQUENCIES],     // wraps
     pub(crate) slip_count: [u32; MAX_FREQUENCIES], // wraps
     pub(crate) reject_count: [u32; MAX_FREQUENCIES], // wraps
-    pub(crate) gf: [f64; MAX_FREQUENCIES - 1], // geometry-free phase (m)
+    pub(crate) gf: [f64; MAX_FREQUENCIES - 1],     // geometry-free phase (m)
     pub(crate) phase_time: [[Option<Time>; MAX_FREQUENCIES]; 2], // [rover, base]
     pub(crate) phase: [[f64; MAX_FREQUENCIES]; 2], // (cycles): [rover, base]
     pub(crate) code: [[Option<Code>; 2]; MAX_FREQUENCIES], // per slot: [rover, base]
@@ -282,6 +288,7 @@ impl SatTrack {
             .chain(self.code_residual.iter().flatten())
             .chain(self.phase_residual.iter().flatten())
             .chain(&self.gf)
+            .chain(&self.channel_bias)
             .chain(self.phase.iter().flatten())
             .chain(self.cycle_length.iter());
         let mut times = self.phase_time.iter().flatten().flatten();
@@ -309,6 +316,7 @@ impl SatTrack {
             slip: [0; MAX_FREQUENCIES],
             half: [false; MAX_FREQUENCIES],
             lock: [0; MAX_FREQUENCIES],
+            channel_bias: [0.0; MAX_FREQUENCIES],
             outage: [0; MAX_FREQUENCIES],
             slip_count: [0; MAX_FREQUENCIES],
             reject_count: [0; MAX_FREQUENCIES],

@@ -795,6 +795,60 @@ pub const TIME_BOUND: f64 = 0.0005 + 1e-6;
 /// bound is 1e-4 m, a little below twice the largest print rounding. `untested`.
 pub const POSITION_BOUND: f64 = 1e-4;
 
+/// Largest difference of a position column between two printed `.pos` lines, in steps of its
+/// last printed digit. One step of a latitude (1e-9 deg) is 1.11e-4 m, above
+/// [`POSITION_BOUND`], which bounds a value of the engine: two right results of two systems
+/// can round to the two sides of one digit.
+pub const PRINTED_POSITION_STEPS: i64 = 1;
+
+/// The digits of a printed number as a whole number, and the count of its decimals.
+fn printed_digits(word: &str) -> (i64, u32) {
+    let (whole, decimals) = word.split_once('.').unwrap_or((word, ""));
+    let digits = format!("{whole}{decimals}");
+    let number = digits
+        .parse()
+        .unwrap_or_else(|_| panic!("not a number: {word}"));
+    (number, decimals.len() as u32)
+}
+
+/// The position columns of the words of a solution line, each as a whole number of its last
+/// printed digit with the count of its decimals. An angle in degrees, minutes and seconds is
+/// one number of the last digit of the seconds.
+fn printed_position(words: &[&str]) -> Vec<(i64, u32)> {
+    // Two words of time come first. Degrees without decimals start an angle of three words.
+    if words[2].contains('.') {
+        return words[2..5]
+            .iter()
+            .map(|word| printed_digits(word))
+            .collect();
+    }
+    let angle = |at: usize| {
+        let [degrees, minutes] =
+            [words[at], words[at + 1]].map(|word| printed_digits(word).0.abs());
+        let (seconds, decimals) = printed_digits(words[at + 2]);
+        let total = (degrees * 60 + minutes) * 60 * 10_i64.pow(decimals) + seconds;
+        // The sign of the degrees is that of the angle, also of `-0`.
+        let sign = if words[at].starts_with('-') { -1 } else { 1 };
+        (sign * total, decimals)
+    };
+    vec![angle(2), angle(5), printed_digits(words[8])]
+}
+
+/// Compares the position columns of the words of two printed solution lines of one form:
+/// each differs by at most [`PRINTED_POSITION_STEPS`]. Gives the count of words of the
+/// position: 3, or 7 with angles in degrees, minutes and seconds.
+pub fn assert_printed_position(context: &str, port: &[&str], c: &[&str]) -> usize {
+    let (own, theirs) = (printed_position(port), printed_position(c));
+    for (axis, (own, theirs)) in own.iter().zip(&theirs).enumerate() {
+        assert_eq!(own.1, theirs.1, "{context}: position {axis}: decimals");
+        assert!(
+            (own.0 - theirs.0).abs() <= PRINTED_POSITION_STEPS,
+            "{context}: position {axis} differs by more than one printed step"
+        );
+    }
+    if c[2].contains('.') { 3 } else { 7 }
+}
+
 /// Largest difference of a deviation between the files of the unchanged and of the changed C
 /// program (m). Largest measured: 0.0054 (RTK runs), 0.0033 (post-processing runs).
 pub const BASE_LINE_DEVIATION_BOUND: f64 = 6e-3 + 1e-9;
@@ -1519,7 +1573,18 @@ pub struct StatEpoch {
     pub clock: [f64; 6],
     pub ionosphere: Vec<StatIonosphere>,
     pub troposphere: Vec<StatTroposphere>,
+    /// `$HWBIAS`: the receiver bias between the GLONASS channels, one line for each frequency.
+    pub hardware_bias: Vec<StatHardwareBias>,
     pub satellites: Vec<StatSatellite>,
+}
+
+/// `$HWBIAS`: the frequency (from 1), the bias and the bias with the fixed integers (m for
+/// each step of the channel number).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatHardwareBias {
+    pub frequency: usize,
+    pub bias: f64,
+    pub fixed_bias: f64,
 }
 
 fn csv_numbers<T: std::str::FromStr, const N: usize>(fields: &[&str], first: usize) -> [T; N] {
@@ -1529,10 +1594,10 @@ fn csv_numbers<T: std::str::FromStr, const N: usize>(fields: &[&str], first: usi
         .unwrap_or_else(|_| panic!("{N} values expected in {fields:?}"))
 }
 
-/// Parses a status file. A line `$POS` starts an epoch, and `$VELACC` and `$CLK` follow it; the
-/// lines `$ION`, `$TROP` and `$SAT` follow. Every line of an epoch has the week, the time of
-/// week and the status of its `$POS`. Panics on any other line, a missing line or a wrong
-/// number of fields.
+/// Parses a status file. A line `$POS` starts an epoch, and `$VELACC` and `$CLK` follow it;
+/// the lines `$ION`, `$TROP`, `$HWBIAS` and `$SAT` follow. Every line of an epoch has the
+/// week, the time of week and the status of its `$POS`. Panics on any other line, a missing
+/// line or a wrong number of fields.
 pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
     struct Partial {
         epoch: StatEpoch,
@@ -1555,15 +1620,16 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
         // status output: `$POS` (tag, week, tow, stat, 3 position values, 3 fixed position
         // values), `$VELACC` (tag, week, tow, stat, 12 values), `$CLK` (tag, week, tow,
         // stat, the constant 1, 6 clock values), `$ION` (tag, week, tow, stat, id, az, el,
-        // x, xa), `$TROP` (tag, week, tow, stat, receiver, x, xa), `$SAT` (tag, week, tow,
-        // id and 16 more fields: no stat). The offsets of `csv_numbers` below follow the
-        // same formats.
+        // x, xa), `$TROP` (tag, week, tow, stat, receiver, x, xa), `$HWBIAS` (tag, week,
+        // tow, stat, frequency, x, xa), `$SAT` (tag, week, tow, id and 16 more fields: no
+        // stat). The offsets of `csv_numbers` below follow the same formats.
         let expected = match tag {
             "$POS" => 10,
             "$VELACC" => 16,
             "$CLK" => 11,
             "$ION" => 9,
             "$TROP" => 7,
+            "$HWBIAS" => 7,
             "$SAT" => 20,
             _ => panic!("unknown line in the status file: {line:?}"),
         };
@@ -1588,6 +1654,7 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
                     clock: [0.0; 6],
                     ionosphere: Vec::new(),
                     troposphere: Vec::new(),
+                    hardware_bias: Vec::new(),
                     satellites: Vec::new(),
                 },
                 velocity_seen: false,
@@ -1625,6 +1692,11 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
                 receiver: number(fields[4]),
                 delay: number(fields[5]),
                 fixed_delay: number(fields[6]),
+            }),
+            "$HWBIAS" => epoch.hardware_bias.push(StatHardwareBias {
+                frequency: number(fields[4]),
+                bias: number(fields[5]),
+                fixed_bias: number(fields[6]),
             }),
             // `$SAT` has no status field: the 4th field is the satellite id.
             _ => epoch.satellites.push(StatSatellite {
@@ -2201,7 +2273,7 @@ pub const RTK_OPTION_RUNS: [&str; 5] = [
 
 /// The names of the runs with integer ambiguities that the engine can run, of
 /// `testdata/reference/commands.txt`, section 38.
-pub const RTK_FIX_RUNS: [&str; 8] = [
+pub const RTK_FIX_RUNS: [&str; 14] = [
     "gps_ar_cont",
     "gps_ar_iono",
     "multi_ar_cont",
@@ -2210,11 +2282,25 @@ pub const RTK_FIX_RUNS: [&str; 8] = [
     "multi_ar_inst",
     "gps_ar_start",
     "gps_ar_gap",
+    "gps_ar_hold",
+    "multi_ar_kin",
+    "multi_ar_hold",
+    "multi_ar_glo",
+    "multi_ar_slip",
+    "multi_ar_auto",
 ];
 
 /// The stored run of `commands.txt`, the section on the stable covariance update, with
 /// dynamics on and 30 s between the epochs. It has no trace and no status file.
 pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
+
+/// Bound of the channel bias of a status file (cycles): one print step of the `%.5f` of the
+/// C program.
+pub const STAT_CHANNEL_BIAS_BOUND: f64 = 1e-5;
+
+/// Bound of the receiver bias of GLONASS of a status file (m for each step of the channel
+/// number): one print step of the `%.4f` of the C program.
+pub const STAT_HARDWARE_BIAS_BOUND: f64 = 1e-4;
 
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
 pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
@@ -2273,6 +2359,8 @@ pub struct FixTraceEpoch {
     pub searches: Vec<FixTraceAttempt>,
     /// The messages of the lines `2 <time>: `, without the time.
     pub messages: Vec<String>,
+    /// The line `3 holdamb :`: a call of the hold, also one with too few pairs.
+    pub held: bool,
     /// Lines `3 udbias : obs outage counter overflow`.
     pub outages: usize,
     /// The satellites of the lines `3 AR: exclude sat`.
@@ -2349,6 +2437,11 @@ pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
             if message.starts_with("ambiguity validation failed") {
                 search.expect("a search").verdict = Some(parse_verdict(false, message));
             }
+            epoch.messages.push(message.to_string());
+        } else if line == "3 holdamb :" {
+            epoch.held = true;
+        } else if let Some(message) = list("3 holdamb: ") {
+            // too few pairs: the message is a trace line, kept with the other messages
             epoch.messages.push(message.to_string());
         } else if line.starts_with("3 udbias : obs outage counter overflow") {
             epoch.outages += 1;

@@ -574,6 +574,7 @@ impl Setup {
             base: &base,
             nav: &nav,
             options: &self.options,
+            fixed_glonass_bias: None,
         };
         update_biases(&mut self.states, &mut self.tracks, &input, &mut self.events);
     }
@@ -869,6 +870,7 @@ fn update_states_sets_the_position_and_the_biases_only() {
         base: &[1],
         nav: &nav,
         options: &s.options,
+        fixed_glonass_bias: None,
     };
     update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
     let mut expected: Vec<StateKey> = (0..9).map(pos).collect();
@@ -902,6 +904,7 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
             base: &[1],
             nav: &nav,
             options: &s.options,
+            fixed_glonass_bias: None,
         };
         update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
         s.states
@@ -956,6 +959,7 @@ fn update_states_starts_the_ionosphere_only_with_an_estimate() {
             base: &[1],
             nav: &nav,
             options: &s.options,
+            fixed_glonass_bias: None,
         };
         update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
         s.states
@@ -1259,4 +1263,99 @@ fn the_baseline_length_is_the_norm_of_the_baseline_vector() {
         baseline_length(&states, &EcefPosition::from_raw(BASE)).to_bits(),
         expected.to_bits()
     );
+}
+
+/// A reset after a slip sets the channel bias of an SBAS satellite to 0 and keeps that
+/// of a GLONASS satellite; without a slip both stay.
+#[test]
+fn a_slip_clears_the_channel_bias_of_sbas_and_keeps_that_of_glonass() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let glonass = Satellite::new(System::Glonass, 1).unwrap();
+    for (satellite, after_slip) in [(sbas, 0.0), (glonass, 0.25)] {
+        for (lli, wanted) in [(1, after_slip), (0, 0.25)] {
+            let mut s = Setup::new();
+            s.tracks.track_mut(satellite, 2, 20, 0).channel_bias = [0.25; 4];
+            let (mut rover, mut base) = pair(1);
+            (rover.satellite, base.satellite) = (satellite, satellite);
+            rover.lli[0] = lli;
+            rover.pseudorange = [None; 4];
+            s.call(30.0, &[(rover, base)]);
+            let track = s.tracks.track_mut(satellite, 2, 20, 0);
+            assert_eq!(track.channel_bias[0], wanted, "{satellite:?} {lli}");
+        }
+    }
+}
+
+// ---- the receiver bias of GLONASS ----
+
+/// One call of `update_states` of auto calibration with the pair of G01, after `change`.
+fn bias_call(s: &mut Setup, tt: f64, fixed: Option<[(f64, f64); 2]>) {
+    let (r1, b1) = pair(1);
+    let obs = [r1, b1];
+    let nav = nav();
+    let input = TimeUpdate {
+        tt,
+        solution: &START,
+        mode: RtkMode::Kinematic,
+        base_position: &EcefPosition::from_raw(BASE),
+        obs: &obs,
+        rover: &[0],
+        base: &[1],
+        nav: &nav,
+        options: &s.options,
+        fixed_glonass_bias: fixed,
+    };
+    update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
+}
+
+/// The value and variance of the bias states of the two frequencies.
+fn glonass_states(states: &States) -> [(f64, f64); 2] {
+    [0, 1].map(|f| {
+        let key = StateKey::GlonassBias(f);
+        (states.value(key), states.variance(key))
+    })
+}
+
+/// A new bias starts at the value of the options plus 0.000001 with the variance of the
+/// options; later its variance grows by `noise^2 * |tt|`, or the value and variance of the
+/// last fix are taken. Both frequencies have a state, also with one frequency. The mode of
+/// the integer search does not matter.
+#[test]
+fn the_glonass_bias_starts_grows_and_takes_the_fixed_value() {
+    for mode in [AmbiguityMode::Off, AmbiguityMode::Continuous] {
+        let mut s = Setup::new();
+        s.options.frequencies = 1;
+        s.options.systems = vec![System::Gps, System::Glonass];
+        s.options.ambiguity.mode = mode;
+        s.options.ambiguity.glonass = GlonassAmbiguity::AutoCalibration;
+        s.options.ambiguity.glonass_bias = 0.25;
+        s.options.ambiguity.glonass_bias_variance = 0.5;
+        s.options.ambiguity.glonass_bias_noise = 0.125;
+        bias_call(&mut s, 0.0, None);
+        assert_eq!(glonass_states(&s.states), [(0.25 + 1e-6, 0.5); 2]);
+        bias_call(&mut s, -32.0, None);
+        assert_eq!(glonass_states(&s.states), [(0.25 + 1e-6, 1.0); 2]);
+        bias_call(&mut s, 30.0, Some([(0.75, 0.125), (-0.5, 0.0625)]));
+        assert_eq!(glonass_states(&s.states), [(0.75, 0.125), (-0.5, 0.0625)]);
+    }
+}
+
+/// Without the mode auto calibration, and without GLONASS in the systems, there is no
+/// state.
+#[test]
+fn the_glonass_bias_needs_auto_calibration_and_glonass() {
+    use GlonassAmbiguity::{AutoCalibration, FixAndHold, Off, On};
+    let with = vec![System::Gps, System::Glonass];
+    for (glonass, systems) in [
+        (Off, with.clone()),
+        (On, with.clone()),
+        (FixAndHold, with),
+        (AutoCalibration, vec![System::Gps]),
+    ] {
+        let mut s = Setup::new();
+        s.options.ambiguity.glonass = glonass;
+        s.options.systems = systems;
+        bias_call(&mut s, 0.0, None);
+        assert_eq!(glonass_states(&s.states), [(0.0, 0.0); 2], "{glonass:?}");
+    }
 }

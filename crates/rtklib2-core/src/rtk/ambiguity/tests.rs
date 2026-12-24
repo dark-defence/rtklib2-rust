@@ -4,10 +4,13 @@
 
 use super::super::residuals::{DoubleDifferenceInput, Look, ZeroDifference, double_differences};
 use super::super::state::ObsRecord;
-use super::super::{DoubleDifferencePass, Receiver, RtkIonosphere};
+use super::super::{DoubleDifferencePass, Receiver, Rtk, RtkIonosphere, RtkMode};
 use super::*;
 use crate::coord::EcefPosition;
-use crate::ephemeris::Navigation;
+use crate::ephemeris::{Ephemeris, GroupDelay, Navigation};
+use crate::obs::{ObsEpoch, SatObs, SignalObs};
+use crate::signal::Code;
+use crate::spp::{Solution, SolutionStatus};
 use crate::time::Time;
 use alloc::vec;
 
@@ -169,6 +172,62 @@ fn an_sbas_satellite_follows_the_glonass_switch() {
         parts.resolve();
         assert_eq!(parts.others(), others, "{systems:?} {glonass:?}");
     }
+}
+
+fn glonass(prn: u8) -> Satellite {
+    Satellite::new(System::Glonass, prn).unwrap()
+}
+
+/// Two GPS, two GLONASS and one SBAS satellite of all three systems, the GLONASS mode
+/// fix-and-hold; `gps2` is the bias (cycles) of the second GPS satellite, `hold` says
+/// whether the engine has held integers.
+fn learning_parts(gps2: f64, hold: bool) -> Parts {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let systems = [System::Gps, System::Glonass, System::Sbas];
+    let biases = [
+        (gps(1), 10.0),
+        (gps(2), gps2),
+        (sbas, 5.0),
+        (glonass(1), 4.0),
+        (glonass(2), 1.0),
+    ];
+    let mut parts = Parts::new(&systems, &biases);
+    parts.options.ambiguity.glonass = GlonassAmbiguity::FixAndHold;
+    parts.state.held = hold;
+    parts
+}
+
+/// Before the first hold neither GLONASS nor SBAS takes part, so there is one search of the
+/// GPS pair. After it both take part.
+#[test]
+fn glonass_waits_for_the_first_hold() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    for (hold, others) in [
+        (false, vec![gps(2)]),
+        (true, vec![gps(2), sbas, glonass(2)]),
+    ] {
+        // near integers, not on them: a best squared norm of 0 would give the ratio 0
+        let mut parts = learning_parts(6.999, hold);
+        parts.resolve();
+        assert_eq!(parts.attempts.len(), 1, "{hold}");
+        assert_eq!(parts.others(), others, "{hold}");
+    }
+}
+
+/// A search with GLONASS that fails its ratio test is followed by one without GLONASS and
+/// without SBAS. The bias of the second GPS satellite is half a cycle from an integer, so
+/// both searches fail.
+#[test]
+fn a_failed_search_with_glonass_is_repeated_without_it() {
+    let mut parts = learning_parts(7.5, true);
+    parts.resolve();
+    let pairs: Vec<Vec<Satellite>> = parts
+        .attempts
+        .iter()
+        .map(|attempt| attempt.pairs.iter().map(|pair| pair.satellite).collect())
+        .collect();
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    assert_eq!(pairs, [vec![gps(2), sbas, glonass(2)], vec![gps(2)]]);
 }
 
 /// The ratio of a solution is at most 999.9.
@@ -442,4 +501,448 @@ fn a_float_epoch_sets_the_count_of_fixed_epochs_to_zero() {
     assert_eq!(state.fixed_epochs, 2);
     state.count_epoch(false);
     assert_eq!(state.fixed_epochs, 0);
+}
+
+/// Made-up states of one frequency for a hold: each satellite has the flag used, the
+/// elevation 1 rad and a bias (cycles) of variance 0.25, without covariances.
+fn held_parts(biases: &[(Satellite, f64)]) -> Parts {
+    let mut parts = Parts::new(&[System::Gps, System::Galileo], biases);
+    parts.options.ambiguity.min_hold_pairs = 1;
+    parts.options.ambiguity.hold_variance = 0.5;
+    for &(satellite, bias) in biases {
+        parts.states.init(StateKey::Bias(0, satellite), bias, 0.25);
+        parts.track(satellite).fix[0] = USED;
+    }
+    parts
+}
+
+impl Parts {
+    /// A hold with the fixed biases `fixed` (cycles).
+    fn hold(&mut self, fixed: &[(Satellite, f64)]) {
+        let biases: Vec<(StateKey, f64)> = fixed
+            .iter()
+            .map(|&(satellite, value)| (StateKey::Bias(0, satellite), value))
+            .collect();
+        hold(
+            &self.options,
+            &mut self.states,
+            &mut self.tracks,
+            &biases,
+            &mut self.state,
+            &mut self.events,
+        );
+    }
+
+    fn bias(&self, satellite: Satellite) -> f64 {
+        self.states.value(StateKey::Bias(0, satellite))
+    }
+
+    /// The variance of the difference of the biases of two satellites.
+    fn difference_variance(&self, a: Satellite, b: Satellite) -> f64 {
+        let (a, b) = (StateKey::Bias(0, a), StateKey::Bias(0, b));
+        let p = |x, y| self.states.covariance(x, y);
+        p(a, a) - p(a, b) - p(b, a) + p(b, b)
+    }
+
+    fn flags(&mut self, satellites: &[Satellite]) -> Vec<u8> {
+        satellites.iter().map(|&s| self.track(s).fix[0]).collect()
+    }
+}
+
+/// One pair is one direct measurement of the double difference. Its variance is
+/// P = 0.25 + 0.25 and that of the measurement R = 0.5: the difference 2.5 moves by
+/// P / (P + R) = 1/2 of its distance to the integer 3, to 2.75, and its variance is
+/// P R / (P + R) = 0.25. Source: the Kalman gain of one direct measurement.
+#[test]
+fn a_hold_of_one_pair_moves_it_by_the_gain_of_one_measurement() {
+    let mut parts = held_parts(&[(gps(1), 10.0), (gps(2), 7.5)]);
+    parts.hold(&[(gps(1), 10.0), (gps(2), 7.0)]);
+    assert_eq!(parts.events, [RtkEvent::AmbiguitiesHeld { count: 1 }]);
+    assert_eq!(parts.bias(gps(1)) - parts.bias(gps(2)), 2.75);
+    assert_eq!(parts.difference_variance(gps(1), gps(2)), 0.25);
+    assert!(parts.state.held);
+    assert_eq!(parts.flags(&[gps(1), gps(2)]), [HELD, HELD]);
+}
+
+/// Below the mask of the hold a satellite keeps the flag used, and the first satellite
+/// above it is the reference: G01 is below, so the one pair is G02 and G03. Their fixed
+/// difference is 6 - 4 = 2, the float one 2.5, so it moves to 2.25.
+#[test]
+fn a_satellite_below_the_mask_of_the_hold_is_not_held() {
+    let satellites = [gps(1), gps(2), gps(3)];
+    let mut parts = held_parts(&[(gps(1), 10.0), (gps(2), 6.5), (gps(3), 4.0)]);
+    parts.options.ambiguity.hold_elevation_mask = 0.5;
+    parts.track(gps(1)).azel = Some([0.0, 0.25]);
+    parts.hold(&[(gps(2), 6.0), (gps(3), 4.0)]);
+    assert_eq!(parts.events, [RtkEvent::AmbiguitiesHeld { count: 1 }]);
+    assert_eq!(parts.flags(&satellites), [USED, HELD, HELD]);
+    assert_eq!(parts.bias(gps(1)), 10.0);
+    assert_eq!(parts.bias(gps(2)) - parts.bias(gps(3)), 2.25);
+}
+
+/// Each group of systems has its own reference: two GPS and two Galileo satellites give two
+/// pairs, not three. A satellite that the search left out has no part.
+#[test]
+fn each_group_of_systems_has_its_own_reference() {
+    let galileo = |prn| Satellite::new(System::Galileo, prn).unwrap();
+    let satellites = [gps(1), gps(2), gps(3), galileo(1), galileo(2)];
+    let biases = satellites.map(|satellite| (satellite, 5.0));
+    let mut parts = held_parts(&biases);
+    parts.track(gps(3)).fix[0] = LEFT_OUT;
+    parts.hold(&[]);
+    assert_eq!(parts.events, [RtkEvent::AmbiguitiesHeld { count: 2 }]);
+    assert_eq!(parts.flags(&satellites), [HELD, HELD, LEFT_OUT, HELD, HELD]);
+}
+
+/// With fewer pairs than the least number only the flags change.
+#[test]
+fn too_few_pairs_change_the_flags_only() {
+    let mut parts = held_parts(&[(gps(1), 10.0), (gps(2), 7.5)]);
+    parts.options.ambiguity.min_hold_pairs = 2;
+    let before = parts.states.clone();
+    parts.hold(&[(gps(1), 10.0), (gps(2), 7.0)]);
+    assert_eq!(parts.events, [RtkEvent::TooFewToHold { count: 1 }]);
+    assert_eq!(parts.states, before);
+    assert!(!parts.state.held);
+    assert_eq!(parts.flags(&[gps(1), gps(2)]), [HELD, HELD]);
+}
+
+/// A hold in the GLONASS mode fix-and-hold with fixed biases equal to the float ones, so
+/// the filter step moves nothing. Against the reference the other satellite of GLONASS and
+/// the SBAS satellite have the fraction 0.3 of a cycle, of which the gain 0.01 moves 0.003
+/// cycles from the phase bias to the channel bias. The second GPS satellite, the references
+/// and a satellite that is not valid or has a negative lock count do not move. No C check:
+/// no stored run has SBAS satellites.
+#[test]
+fn a_hold_moves_a_part_of_the_fraction_into_the_channel_bias() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let biases = [
+        (gps(1), 10.0),
+        (gps(2), 7.3),
+        (sbas, 12.3),
+        (glonass(1), 4.0),
+        (glonass(2), 6.3),
+        (glonass(3), 8.3),
+        (glonass(4), 9.3),
+    ];
+    for mode in [GlonassAmbiguity::FixAndHold, GlonassAmbiguity::On] {
+        let mut parts = held_parts(&biases);
+        parts.options.ambiguity.glonass = mode;
+        parts.track(glonass(3)).valid[0] = false;
+        parts.track(glonass(4)).lock[0] = -1;
+        parts.hold(&[]);
+        let learns = mode == GlonassAmbiguity::FixAndHold;
+        for (satellite, bias) in biases {
+            let moves = learns && (satellite == sbas || satellite == glonass(2));
+            let moved = if moves { 0.003 } else { 0.0 };
+            let what = format!("{mode:?} {satellite:?}");
+            assert!(
+                (parts.bias(satellite) - (bias - moved)).abs() < 1e-12,
+                "{what}"
+            );
+            let channel = parts.track(satellite).channel_bias[0];
+            assert!((channel - moved).abs() < 1e-12, "{what}: {channel}");
+        }
+    }
+}
+
+/// Known difference KD-RK19: at a third frequency the fraction of a GLONASS bias stays
+/// where it is, that of an SBAS bias moves as at the other frequencies.
+#[test]
+fn a_third_glonass_frequency_keeps_its_fraction() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let satellites = [gps(1), sbas, glonass(1), glonass(2)];
+    let biases = [10.0, 12.3, 4.0, 6.3];
+    let mut parts = held_parts(&[(gps(1), 10.0)]);
+    parts.options.frequencies = 3;
+    parts.options.ambiguity.glonass = GlonassAmbiguity::FixAndHold;
+    for (satellite, bias) in satellites.into_iter().zip(biases) {
+        let track = parts.track(satellite);
+        (track.valid, track.fix) = ([true; MAX_FREQUENCIES], [USED; MAX_FREQUENCIES]);
+        for f in 0..3 {
+            parts.states.init(StateKey::Bias(f, satellite), bias, 0.25);
+        }
+    }
+    parts.hold(&[]);
+    for f in 0..3 {
+        let moved = |satellite| parts.tracks.get(satellite).unwrap().channel_bias[f];
+        let glonass_moved = if f < 2 { 0.003 } else { 0.0 };
+        assert!(
+            (moved(glonass(2)) - glonass_moved).abs() < 1e-12,
+            "L{}",
+            f + 1
+        );
+        assert!((moved(sbas) - 0.003).abs() < 1e-12, "L{}", f + 1);
+        let left = parts.states.value(StateKey::Bias(f, glonass(2)));
+        assert!((left - (6.3 - glonass_moved)).abs() < 1e-12, "L{}", f + 1);
+    }
+}
+
+/// A fraction of a difference above 2^31 cycles has a defined value: at 1e10 + 0.25 the
+/// nearest integer is 1e10, so the gain 0.01 moves 0.0025 cycles.
+#[test]
+fn a_hold_rounds_a_large_difference() {
+    let mut parts = held_parts(&[(glonass(1), 1.0), (glonass(2), 1e10 + 1.25)]);
+    parts.options.ambiguity.glonass = GlonassAmbiguity::FixAndHold;
+    parts.hold(&[]);
+    let channel = parts.track(glonass(2)).channel_bias[0];
+    assert!((channel - 0.0025).abs() < 1e-6, "{channel}");
+}
+
+/// Known difference D20: a channel bias that is not finite makes the tracks not finite, so
+/// the engine refuses the call that wrote it.
+#[test]
+fn a_channel_bias_that_is_not_finite_is_seen() {
+    let mut tracks = Tracks::new();
+    tracks.track_mut(glonass(1), 1, 20, 0).channel_bias[1] = 0.5;
+    assert!(tracks.is_finite());
+    tracks.track_mut(glonass(1), 1, 20, 0).channel_bias[1] = f64::NAN;
+    assert!(!tracks.is_finite());
+}
+
+/// Made-up circular GPS orbits and ranges of one time, GPS L1, those of the example of the
+/// module documentation of `rtklib2_core::rtk`, with integer ambiguities: an engine with
+/// the static mode fixes each epoch.
+struct Scene {
+    rover: ObsEpoch,
+    base: ObsEpoch,
+    nav: Navigation,
+}
+
+impl Scene {
+    fn new() -> Scene {
+        let time = Time::from_gps_week(2300, 0.0).unwrap();
+        // ascending node (rad), mean anomaly (rad), base range (m), rover range (m)
+        let inputs = [
+            (0.0, -1.0, 23729004.071619, 23729013.123425),
+            (0.0, 1.0, 23728865.363996, 23728856.312326),
+            (-0.9, -0.5, 25100746.988286, 25100758.100586),
+            (-0.9, 0.5, 22193453.682535, 22193457.568590),
+            (0.9, -0.5, 22193441.582558, 22193437.696777),
+            (0.9, 0.5, 25100636.637409, 25100625.525183),
+            (0.0, 0.0, 20181986.000304, 20181986.000431),
+            (0.5, 0.0, 21184611.715012, 21184605.704349),
+        ];
+        let empty = ObsEpoch {
+            time,
+            satellites: Vec::new(),
+            code_selection: None,
+        };
+        let (mut rover, mut base) = (empty.clone(), empty);
+        let mut records = Vec::new();
+        let wavelength = 299_792_458.0 / 1_575_420_000.0;
+        for (index, (node, anomaly, base_range, rover_range)) in inputs.into_iter().enumerate() {
+            let satellite = gps((index + 1) as u8);
+            records.push(Ephemeris {
+                satellite,
+                iode: 1,
+                iodc: 1,
+                sva: 0,
+                svh: 0,
+                week: 2300,
+                code: 0,
+                flag: 0,
+                toe: time,
+                toc: time,
+                ttr: time,
+                a: 26_560_000.0,
+                e: 0.0,
+                i0: 1.0,
+                omg0: node,
+                omg: 0.0,
+                m0: anomaly,
+                deln: 0.0,
+                omgd: 0.0,
+                idot: 0.0,
+                crc: 0.0,
+                crs: 0.0,
+                cuc: 0.0,
+                cus: 0.0,
+                cic: 0.0,
+                cis: 0.0,
+                toes: 0.0,
+                fit: 0.0,
+                f0: 0.0,
+                f1: 0.0,
+                f2: 0.0,
+                group_delay: GroupDelay::Tgd(0.0),
+            });
+            for (epoch, range) in [(&mut base, base_range), (&mut rover, rover_range)] {
+                epoch.satellites.push(SatObs {
+                    satellite,
+                    signals: vec![SignalObs {
+                        pseudorange: Some(range),
+                        phase: Some(range / wavelength + 100.0 + index as f64),
+                        snr: Some(45.0),
+                        ..SignalObs::new(Code::L1C)
+                    }],
+                });
+            }
+        }
+        Scene {
+            rover,
+            base,
+            nav: Navigation::new(records, None),
+        }
+    }
+
+    /// An engine with `mode` whose hold starts at the third fixed epoch in a row.
+    fn engine(mode: AmbiguityMode) -> Rtk {
+        let mut options = RtkOptions {
+            frequencies: 1,
+            mode: RtkMode::Static,
+            dynamics: false,
+            // one epoch of one frequency is above the default limit
+            position_variance_limit: 100.0,
+            ..RtkOptions::default()
+        };
+        options.ambiguity.mode = mode;
+        options.ambiguity.min_fixed_epochs = 3;
+        Rtk::new(options).unwrap()
+    }
+
+    fn solve(&self, rtk: &mut Rtk) -> Result<Solution, Error> {
+        let base_position = EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]);
+        rtk.solve(&self.rover, &self.base, &base_position, &self.nav)
+    }
+
+    /// Solves one epoch and gives its status and whether a hold ran in it.
+    fn step(&self, rtk: &mut Rtk) -> (SolutionStatus, bool) {
+        let status = self.solve(rtk).unwrap().status;
+        let held = rtk.events().iter().any(is_held);
+        (status, held)
+    }
+}
+
+fn is_held(event: &RtkEvent) -> bool {
+    matches!(event, RtkEvent::AmbiguitiesHeld { .. })
+}
+
+/// The hold starts at the third fixed epoch in a row, and a float epoch starts the count
+/// again. The float epoch comes from a ratio threshold below 1, which turns the search off.
+#[test]
+fn the_hold_waits_for_the_fixed_epochs_in_a_row() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::FixAndHold);
+    let fix = SolutionStatus::Fix;
+    assert_eq!(scene.step(&mut rtk), (fix, false));
+    assert_eq!(scene.step(&mut rtk), (fix, false));
+    assert!(!rtk.ambiguity.held);
+    assert_eq!(scene.step(&mut rtk), (fix, true));
+    assert!(rtk.ambiguity.held);
+    rtk.options.ambiguity.ratio_threshold = 0.5;
+    assert_eq!(scene.step(&mut rtk), (SolutionStatus::Float, false));
+    rtk.options.ambiguity.ratio_threshold = 3.0;
+    assert_eq!(scene.step(&mut rtk), (fix, false));
+    assert_eq!(scene.step(&mut rtk), (fix, false));
+    assert_eq!(scene.step(&mut rtk), (fix, true));
+}
+
+/// The mode continuous holds nothing.
+#[test]
+fn the_mode_continuous_holds_nothing() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::Continuous);
+    for _ in 0..5 {
+        assert_eq!(scene.step(&mut rtk), (SolutionStatus::Fix, false));
+    }
+    assert!(!rtk.ambiguity.held);
+    let held = rtk.satellites().iter().any(|satellite| {
+        let uses = &satellite.frequencies;
+        uses.iter().any(|f| f.ambiguity == AmbiguityUse::Held)
+    });
+    assert!(!held);
+}
+
+/// A hold does not change the solution of its epoch: it equals that of the same epoch of an
+/// engine in the mode continuous, whose earlier epochs were the same. The states after the
+/// hold differ.
+#[test]
+fn a_hold_leaves_the_solution_of_its_epoch() {
+    let scene = Scene::new();
+    let mut hold = Scene::engine(AmbiguityMode::FixAndHold);
+    let mut continuous = Scene::engine(AmbiguityMode::Continuous);
+    for _ in 0..3 {
+        assert_eq!(scene.solve(&mut hold), scene.solve(&mut continuous));
+    }
+    assert!(hold.events().iter().any(is_held));
+    assert_ne!(hold.states, continuous.states);
+}
+
+/// A filter step of the hold that fails gives the event, and the epoch stays fixed. The
+/// failure comes from a variance below 0, which [`Rtk::new`] refuses.
+#[test]
+fn a_hold_whose_filter_step_fails_keeps_the_fix() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::FixAndHold);
+    rtk.options.ambiguity.hold_variance = -1e9;
+    scene.step(&mut rtk);
+    scene.step(&mut rtk);
+    assert_eq!(scene.step(&mut rtk), (SolutionStatus::Fix, false));
+    assert!(rtk.events().contains(&RtkEvent::FilterError));
+    assert!(rtk.ambiguity.held);
+}
+
+/// Known difference D20: a call that ends with a value that is not finite gives back the
+/// state of before it, the hold flag too. The same call without that value holds.
+#[test]
+fn a_refused_call_takes_the_hold_back() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::FixAndHold);
+    scene.step(&mut rtk);
+    scene.step(&mut rtk);
+    assert!(scene.step(&mut rtk.clone()).1);
+    // a variance that no step of this run reads
+    let unused = StateKey::Ionosphere(gps(32));
+    rtk.states.init(unused, 1.0, f64::INFINITY);
+    rtk.states.set_zero(unused);
+    let before = rtk.clone();
+    assert_eq!(scene.solve(&mut rtk), Err(Error::NotFinite));
+    assert_eq!(rtk.events(), [RtkEvent::NotFinite]);
+    assert!(!rtk.ambiguity.held);
+    assert_eq!(rtk.states, before.states);
+    assert_eq!(rtk.ambiguity, before.ambiguity);
+}
+
+/// From [`AmbiguityOptions::min_fixed_epochs`] fixed epochs in a row on, the GLONASS bias
+/// takes the value and variance of the last fix; before that its variance grows. No
+/// measurement of the GPS scene reads the state.
+#[test]
+fn the_glonass_bias_takes_the_fix_after_enough_fixed_epochs() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::Continuous);
+    rtk.options.ambiguity.glonass = GlonassAmbiguity::AutoCalibration;
+    scene.step(&mut rtk);
+    let minimum = rtk.options.ambiguity.min_fixed_epochs;
+    let key = StateKey::GlonassBias(0);
+    for (fixed_epochs, taken) in [(minimum - 1, false), (minimum, true)] {
+        let mut rtk = rtk.clone();
+        rtk.ambiguity.fixed_epochs = fixed_epochs;
+        rtk.ambiguity.fixed = alloc::vec![(key, 0.5)];
+        rtk.ambiguity.fixed_glonass_variance = [0.25, 0.25];
+        scene.step(&mut rtk);
+        let wanted = if taken { (0.5, 0.25) } else { (1e-6, 1e-9) };
+        assert_eq!(rtk.states.value(key), wanted.0, "{fixed_epochs}");
+        let difference = rtk.states.variance(key) - wanted.1;
+        assert!(difference.abs() < 1e-9, "{fixed_epochs}: {difference}");
+    }
+}
+
+/// Known difference D20: a refused call gives back the GLONASS bias states, their fixed
+/// values and variances.
+#[test]
+fn a_refused_call_takes_the_glonass_bias_back() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::Continuous);
+    rtk.options.ambiguity.glonass = GlonassAmbiguity::AutoCalibration;
+    scene.step(&mut rtk);
+    scene.step(&mut rtk);
+    rtk.ambiguity.fixed_epochs = rtk.options.ambiguity.min_fixed_epochs;
+    let unused = StateKey::Ionosphere(gps(32));
+    rtk.states.init(unused, 1.0, f64::INFINITY);
+    rtk.states.set_zero(unused);
+    let before = rtk.clone();
+    assert_eq!(scene.solve(&mut rtk), Err(Error::NotFinite));
+    assert_eq!(rtk.states, before.states);
+    assert_eq!(rtk.ambiguity, before.ambiguity);
 }

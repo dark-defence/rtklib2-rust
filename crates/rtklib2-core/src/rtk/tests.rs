@@ -79,6 +79,61 @@ fn rejects(change: impl FnOnce(&mut RtkOptions)) {
     assert_eq!(o.validate(), Err(Error::InvalidOptions));
 }
 
+/// The values of a hold that are not negative refuse a negative value, and each refuses a
+/// value that is not finite; the mask of the hold may be negative.
+#[test]
+fn validate_checks_the_values_of_a_hold() {
+    for value in [f64::NAN, f64::INFINITY, -0.1] {
+        rejects(|o| o.ambiguity.hold_variance = value);
+        rejects(|o| o.ambiguity.hold_gain = value);
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        rejects(|o| o.ambiguity.hold_elevation_mask = value);
+    }
+    let mut options = RtkOptions::default();
+    options.ambiguity.hold_variance = 0.0;
+    options.ambiguity.hold_gain = 0.0;
+    options.ambiguity.hold_elevation_mask = -0.1;
+    assert_eq!(options.validate(), Ok(()));
+}
+
+/// The variance and the noise of the GLONASS bias refuse a negative value, and each
+/// value of it refuses one that is not finite; the start value may be negative.
+#[test]
+fn validate_checks_the_values_of_the_glonass_bias() {
+    for value in [f64::NAN, f64::INFINITY, -0.1] {
+        rejects(|o| o.ambiguity.glonass_bias_variance = value);
+        rejects(|o| o.ambiguity.glonass_bias_noise = value);
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        rejects(|o| o.ambiguity.glonass_bias = value);
+    }
+    let mut options = RtkOptions::default();
+    options.ambiguity.glonass_bias = -0.1;
+    options.ambiguity.glonass_bias_variance = 0.0;
+    options.ambiguity.glonass_bias_noise = 0.0;
+    assert_eq!(options.validate(), Ok(()));
+}
+
+/// The defaults of the GLONASS bias. Source: RTKLIB-EX source, read.
+#[test]
+fn default_glonass_bias_values_equal_the_c_defaults() {
+    let ambiguity = RtkOptions::default().ambiguity;
+    assert_eq!(ambiguity.glonass_bias, 0.0);
+    assert_eq!(ambiguity.glonass_bias_variance, 1e-9);
+    assert_eq!(ambiguity.glonass_bias_noise, 1e-5);
+}
+
+/// The defaults of a hold. Source: RTKLIB-EX source, read.
+#[test]
+fn default_hold_values_equal_the_c_defaults() {
+    let ambiguity = RtkOptions::default().ambiguity;
+    assert_eq!(ambiguity.hold_variance, 0.1);
+    assert_eq!(ambiguity.hold_gain, 0.01);
+    assert_eq!(ambiguity.min_hold_pairs, 5);
+    assert_eq!(ambiguity.hold_elevation_mask, 0.0);
+}
+
 /// Zero frequencies.
 #[test]
 fn validate_rejects_zero_frequencies() {
@@ -543,6 +598,7 @@ fn a_new_engine_has_empty_views() {
         velocity: None,
         acceleration: None,
         troposphere: [None, None],
+        glonass_bias: [None, None],
     };
     assert_eq!(rtk.states(), empty);
     for (i, value) in [1.0, 2.0, 3.0].into_iter().enumerate() {

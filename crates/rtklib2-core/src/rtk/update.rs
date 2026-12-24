@@ -42,17 +42,20 @@
 //!   for a finite `P`.
 
 use super::atmosphere::{update_ionosphere, update_troposphere};
+use super::residuals::GLONASS_BIAS_FREQUENCIES;
 use super::slip::{
     IonoFreeCombination, LLI_HALFC, LLI_SLIP, bias_noise_scale, bias_start_variance,
     detect_code_change, detect_doppler, detect_geometry_free, detect_loss_of_lock,
     single_difference, slip_slots, slot_flag, slot_frequency, state_frequencies, track_for,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
-use super::{AmbiguityMode, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
+use super::{
+    AmbiguityMode, GlonassAmbiguity, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
+};
 use crate::consts::{CLIGHT, RE_WGS84};
 use crate::coord::{EcefPosition, covariance_to_ecef, ecef_to_geodetic, norm, sum_products};
 use crate::ephemeris::Navigation;
-use crate::sat::Satellite;
+use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
 
 /// A position with a norm up to this value (m) is not set: half of the earth radius. It is
@@ -101,6 +104,11 @@ pub(super) struct TimeUpdate<'a> {
     pub(super) nav: &'a Navigation,
     /// The options.
     pub(super) options: &'a RtkOptions,
+    /// The value and the variance of the GLONASS bias states of the last fix, for the first
+    /// two frequencies, when the engine holds them: after
+    /// [`AmbiguityOptions::min_fixed_epochs`](super::AmbiguityOptions::min_fixed_epochs)
+    /// fixed epochs in a row.
+    pub(super) fixed_glonass_bias: Option<[(f64, f64); GLONASS_BIAS_FREQUENCIES]>,
 }
 
 impl TimeUpdate<'_> {
@@ -109,6 +117,10 @@ impl TimeUpdate<'_> {
         self.rover.iter().map(|&u| self.obs[u].satellite).collect()
     }
 }
+
+/// Added to the start value of a GLONASS bias (m for each step of the channel number): a
+/// state with the value 0 is not in use, RTKLIB-EX value.
+const GLONASS_BIAS_OFFSET: f64 = 1e-6;
 
 /// The key of the phase bias of a frequency and a satellite.
 fn bias_key(frequency: usize, satellite: Satellite) -> StateKey {
@@ -430,6 +442,10 @@ pub(super) fn update_biases(
             states.set_zero(key);
             track.reject_count[k] = 0;
             track.lock[k] = options.min_lock.saturating_neg();
+            // the channel bias of GLONASS stays, that of SBAS starts again
+            if satellite.system() != System::Glonass {
+                track.channel_bias[k] = 0.0;
+            }
         }
         // estimate the approximate phase bias by the phase difference minus the code
         // difference
@@ -523,7 +539,7 @@ pub(super) fn update_states(
     );
     // the update of the ionosphere with the baseline length of the position states and the
     // base position; then the update of the troposphere, which does not read the baseline.
-    // The update of the receiver bias of GLONASS is not part of the engine.
+    // After them the receiver bias of GLONASS.
     if input.options.ionosphere == RtkIonosphere::Estimate {
         let baseline = baseline_length(states, input.base_position);
         update_ionosphere(
@@ -538,7 +554,34 @@ pub(super) fn update_states(
     if input.options.troposphere != RtkTroposphere::Model {
         update_troposphere(states, input.tt, input.options);
     }
+    if input.options.ambiguity.glonass == GlonassAmbiguity::AutoCalibration
+        && input.options.systems.contains(&System::Glonass)
+    {
+        update_glonass_bias(states, input);
+    }
     update_biases(states, tracks, input, events);
+}
+
+/// The time update of the receiver bias between the GLONASS channels, of both of the first two
+/// frequencies, also with one frequency. A state with the value 0 starts at
+/// [`AmbiguityOptions::glonass_bias`](super::AmbiguityOptions::glonass_bias) plus
+/// [`GLONASS_BIAS_OFFSET`], else it takes the value and the variance of the last fix when
+/// there are any, else its variance grows by the noise.
+fn update_glonass_bias(states: &mut States, input: &TimeUpdate) {
+    let ambiguity = &input.options.ambiguity;
+    for f in 0..GLONASS_BIAS_FREQUENCIES {
+        let key = StateKey::GlonassBias(f);
+        if states.value(key) == 0.0 {
+            let start = ambiguity.glonass_bias + GLONASS_BIAS_OFFSET;
+            states.init(key, start, ambiguity.glonass_bias_variance);
+        } else if let Some(fixed) = input.fixed_glonass_bias {
+            let (value, variance) = fixed[f];
+            states.init(key, value, variance);
+        } else {
+            let noise = ambiguity.glonass_bias_noise;
+            states.add_variance(key, noise * noise * input.tt.abs());
+        }
+    }
 }
 
 #[cfg(test)]

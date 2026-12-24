@@ -14,15 +14,16 @@
 //! differences, and its post-fit test is in [`post_fit_test`].
 //!
 //! The integer search (module `ambiguity`) runs after a float solution; its fixed values
-//! are those of this epoch only.
+//! are those of this epoch only. With the mode fix-and-hold the integers then go back into
+//! the filter after enough fixed epochs in a row.
 //!
 //! A static start is static until enough epochs in a row are fixed, and static again after
 //! a long time without rover data.
 //!
-//! Not part of this engine: holding the integers, the status output, the moving base and the
-//! single and PPP modes.
+//! Not part of this engine: the status output, the moving base and the single and PPP
+//! modes.
 
-use super::ambiguity::{self, Fixed, Search};
+use super::ambiguity::{self, AmbiguityMode, Fixed, Search};
 use super::filter;
 use super::interpolation::{BaseInterpolation, interpolate_base};
 use super::residuals::{
@@ -588,6 +589,16 @@ fn relative_position(
     );
     let rover_index: Vec<usize> = pairs.iter().map(|&(u, _)| u).collect();
     let base_index: Vec<usize> = pairs.iter().map(|&(_, r)| rover_count + r).collect();
+    let fixed_enough = ambiguity_state.fixed_epochs >= options.ambiguity.min_fixed_epochs;
+    let fixed_glonass_bias = fixed_enough.then(|| {
+        array::from_fn(|f| {
+            let value = ambiguity_state.value(StateKey::GlonassBias(f));
+            (
+                value.unwrap_or(0.0),
+                ambiguity_state.fixed_glonass_variance[f],
+            )
+        })
+    });
     update_states(
         states,
         tracks,
@@ -601,6 +612,7 @@ fn relative_position(
             base: &base_index,
             nav,
             options,
+            fixed_glonass_bias,
         },
         events,
     );
@@ -802,18 +814,27 @@ fn relative_position(
         done.map(|()| fixed)
     });
     ambiguity_state.count_epoch(fixed_pass.is_some());
-    // a static start ends with enough fixed epochs in a row
     let fixed_epochs = ambiguity_state.fixed_epochs;
-    if *mode == RtkMode::StaticStart
-        && fixed_pass.is_some()
-        && fixed_epochs >= options.ambiguity.min_fixed_epochs
-    {
-        *mode = RtkMode::Kinematic;
-        events.push(RtkEvent::StaticStartFinished { fixed_epochs });
-    }
+    let enough = fixed_pass.is_some() && fixed_epochs >= options.ambiguity.min_fixed_epochs;
     if let Some(fixed) = fixed_pass {
+        // the fixed solution first: it reads the covariance of before the hold
         write_fixed(solution, states, ambiguity_state, &fixed, options.dynamics);
         stat = Some(SolutionStatus::Fix);
+        if enough && options.ambiguity.mode == AmbiguityMode::FixAndHold {
+            ambiguity::hold(
+                options,
+                states,
+                tracks,
+                &fixed.biases,
+                ambiguity_state,
+                events,
+            );
+        }
+    }
+    // a static start ends with enough fixed epochs in a row
+    if enough && *mode == RtkMode::StaticStart {
+        *mode = RtkMode::Kinematic;
+        events.push(RtkEvent::StaticStartFinished { fixed_epochs });
     }
     // save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
     save_phases(tracks, obs, options);
@@ -833,7 +854,8 @@ fn relative_position(
 
 /// The lock counts of the first `frequencies` frequencies of a satellite after an epoch: a
 /// negative count grows for a valid phase; a count of 0 or more grows only when the epoch is
-/// fixed (`fixed_epochs` above 0) and the search used the satellite and frequency.
+/// fixed (`fixed_epochs` above 0) and the search used the satellite and frequency, held or
+/// not.
 fn count_locks(track: &mut SatTrack, frequencies: usize, fixed_epochs: u32) {
     for f in 0..frequencies {
         let used = fixed_epochs > 0 && track.fix[f] >= ambiguity::USED;
@@ -1686,7 +1708,7 @@ mod tests {
     /// fixed epoch and only for a satellite and frequency that the search used.
     #[test]
     fn a_lock_count_grows_only_for_a_used_pair_of_a_fixed_epoch() {
-        let flags = [0, 1, ambiguity::USED, ambiguity::USED];
+        let flags = [0, 1, ambiguity::USED, ambiguity::HELD];
         for (fixed_epochs, lock, valid, wanted) in [
             (1, 0, true, [0, 0, 1, 1]),
             (0, 0, true, [0, 0, 0, 0]),

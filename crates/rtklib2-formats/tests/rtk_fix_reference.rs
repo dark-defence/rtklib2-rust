@@ -5,8 +5,9 @@
 //! `testdata/reference` (option file, `.pos` file, trace extract, status file), described in
 //! `testdata/reference/commands.txt`, section 38, and the input files of section 14; the
 //! folder `stable` has the files of the C program with one changed function, where they
-//! differ. The run with dynamics and 30 s epochs is also checked against the surveyed marks
-//! of `testdata/station/igs20P2131_cut.snx`.
+//! differ, and for the run `multi_ar_auto` also with one changed line, the channel step of
+//! known difference KD-RK20 of `rtklib2_core::rtk`. The run with dynamics and 30 s epochs is
+//! also checked against the surveyed marks of `testdata/station/igs20P2131_cut.snx`.
 
 mod common;
 
@@ -14,11 +15,14 @@ mod rtk_harness;
 
 use common::{
     DEVIATION_BOUND, FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DYNAMICS_RUN,
-    RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_VARIANCE_BOUND, assert_pos_values, conf_entries,
-    conf_value, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
+    RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_CHANNEL_BIAS_BOUND, STAT_VARIANCE_BOUND, assert_pos_values,
+    conf_entries, conf_value, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
     read_original_run_file, read_rtk_run_file, satellite_of_c_number, soundness_counts,
     vector_errors,
 };
+mod status_text;
+use status_text::expected_status;
+
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
     pair_options, pos_solution_lines, read_rtk_run, run_engine,
@@ -29,6 +33,7 @@ use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
     GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere, RtkMode,
 };
+use rtklib2_core::sat::System;
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
 /// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
@@ -200,6 +205,129 @@ fn gps_ar_gap_agrees_with_the_stored_c_run() {
     check_static_start("gps_ar_gap", 10, 10);
 }
 
+/// The number of holds of the run `name` that change the filter and of those with too few
+/// pairs, against `wanted`: the counts of the trace of the C program.
+fn check_holds(name: &str, wanted: (usize, usize)) {
+    let run = read_rtk_run(name);
+    let outcome = run_engine(&run, pair_options(&run));
+    let (mut held, mut too_few) = (0, 0);
+    for event in outcome.events.iter().flatten() {
+        match event {
+            RtkEvent::AmbiguitiesHeld { .. } => held += 1,
+            RtkEvent::TooFewToHold { .. } => too_few += 1,
+            _ => {}
+        }
+    }
+    assert_eq!((held, too_few), wanted, "{name}");
+}
+
+#[test]
+fn gps_ar_hold_agrees_with_the_stored_c_run() {
+    check_stored_run("gps_ar_hold", 115, 111, [111, 0, 0, 0, 0, 0]);
+    check_holds("gps_ar_hold", (92, 0));
+}
+
+#[test]
+fn multi_ar_hold_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_hold", 120, 118, [136, 0, 34, 0, 0, 18]);
+    check_holds("multi_ar_hold", (78, 21));
+}
+
+#[test]
+fn multi_ar_glo_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_glo", 120, 97, [134, 0, 0, 21, 16, 37]);
+    check_holds("multi_ar_glo", (22, 0));
+}
+
+/// The run `multi_ar_slip` of section 53 stores no trace: its lines, and the counts of its
+/// searches and holds against those of the trace of the C program.
+#[test]
+fn multi_ar_slip_agrees_with_the_stored_c_run() {
+    check_run("multi_ar_slip", 120, 118);
+    check_holds("multi_ar_slip", (99, 0));
+    let run = read_rtk_run("multi_ar_slip");
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let (mut searches, mut failed, mut delayed) = (0, 0, 0);
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+        searches += rtk.ambiguity_attempts().len();
+        for event in rtk.events() {
+            match event {
+                RtkEvent::AmbiguityValidationFailed { .. } => failed += 1,
+                RtkEvent::AmbiguityDelayed { .. } => delayed += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!((searches, failed, delayed), (204, 86, 450));
+}
+
+/// The channel bias of each satellite and frequency of each epoch of the run `multi_ar_slip`
+/// against the extract of the status file of the C program: the same rows that are not 0,
+/// each within `STAT_CHANNEL_BIAS_BOUND`.
+#[test]
+fn multi_ar_slip_has_the_channel_biases_of_the_c_program() {
+    let run = read_rtk_run("multi_ar_slip");
+    let extract = read_original_run_file("multi_ar_slip", "_icbias.txt");
+    let mut wanted = extract.lines().map(|line| {
+        let fields: Vec<&str> = line.split(',').collect();
+        let [time, satellite, frequency, slip, bias] = fields[..] else {
+            panic!("{line:?}")
+        };
+        let number = |text: &str| text.parse::<f64>().expect("a number");
+        (
+            (
+                time.to_string(),
+                satellite.to_string(),
+                frequency.to_string(),
+            ),
+            (slip.parse::<u8>().expect("slip flags"), number(bias)),
+        )
+    });
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let (mut rows, mut slipped, mut largest) = (0, 0, 0.0_f64);
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        let Ok(solution) = rtk.solve(epoch, &base, &run.base_position, &run.nav) else {
+            continue;
+        };
+        let time = format!("{:.3}", solution.time.to_gps_week().1);
+        for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
+            for (f, status) in view.frequencies.iter().enumerate() {
+                // the C program prints 5 decimals: a smaller value is a 0 there
+                let bias = status.channel_bias.unwrap_or(0.0);
+                if bias.abs() < 0.5e-5 {
+                    continue;
+                }
+                let key = (
+                    time.clone(),
+                    view.satellite.to_string(),
+                    (f + 1).to_string(),
+                );
+                let (c_key, (slip, c)) = wanted.next().expect("a row");
+                assert_eq!(key, c_key, "row {rows}");
+                assert_eq!(status.slip, slip, "{key:?}");
+                largest = largest.max((bias - c).abs());
+                assert!(
+                    (bias - c).abs() <= STAT_CHANNEL_BIAS_BOUND,
+                    "{key:?}: {bias}, {c}"
+                );
+                rows += 1;
+                slipped += usize::from(slip & 1 != 0);
+            }
+        }
+    }
+    println!("multi_ar_slip: largest channel bias difference {largest:.1e} cycles");
+    assert_eq!(wanted.next(), None);
+    assert_eq!((rows, slipped), (818, 48));
+}
+
+#[test]
+fn multi_ar_kin_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_kin", 120, 118, [132, 0, 29, 0, 0, 13]);
+    check_holds("multi_ar_kin", (99, 0));
+}
+
 /// The options of the integer search of the stored option file of the run `name`.
 fn file_options(name: &str) -> AmbiguityOptions {
     ambiguity_options(&conf_entries(&read_rtk_run_file(name, ".conf")))
@@ -234,9 +362,9 @@ fn harness_gives_mode_off_for_a_float_run() {
 
 /// A mode that the engine does not have stops the harness with its name.
 #[test]
-#[should_panic(expected = "pos2-armode \"fix-and-hold\"")]
+#[should_panic(expected = "pos2-gloarmode \"auto\"")]
 fn harness_refuses_a_mode_that_the_engine_does_not_have() {
-    file_options("gps_ar_hold");
+    ambiguity_options(&[("pos2-gloarmode".to_string(), "auto".to_string())]);
 }
 
 /// Bounds of the trace values where the build does not give the stored text
@@ -403,6 +531,21 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
             message("large residual"),
         ),
         (
+            "hold",
+            count(|e| {
+                matches!(
+                    e,
+                    RtkEvent::AmbiguitiesHeld { .. } | RtkEvent::TooFewToHold { .. }
+                )
+            }),
+            usize::from(c.held),
+        ),
+        (
+            "too few to hold",
+            count(|e| matches!(e, RtkEvent::TooFewToHold { .. })),
+            message("not enough sats to hold ambiguity"),
+        ),
+        (
             "static start over",
             count(|e| matches!(e, RtkEvent::StaticStartFinished { .. })),
             usize::from(c.switched),
@@ -444,15 +587,15 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
 
 /// The satellites, the states and the fixed values of each epoch of the run `name` against
 /// the status file of the C program. `wanted`: epochs and rows of `$SAT` by the flag (not
-/// used, left out, used).
-fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
+/// used, left out, used, held).
+fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
     let run = read_rtk_run(name);
-    let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
+    let stat = parse_stat(&expected_status(name));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let mut largest = FieldLargest::default();
     let mut epochs = stat.iter();
-    // rows of `$SAT` by the flag: not used, left out, used
-    let mut flags = [0_usize; 3];
+    // rows of `$SAT` by the flag: not used, left out, used, held
+    let mut flags = [0_usize; 4];
     let mut count = 0;
     for (index, epoch) in run.rover.iter().enumerate() {
         let base = run.engine_base(index);
@@ -474,7 +617,8 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
                 let at = match status.ambiguity {
                     AmbiguityUse::NotUsed => 0,
                     AmbiguityUse::LeftOut => 1,
-                    _ => 2,
+                    AmbiguityUse::Used => 2,
+                    _ => 3,
                 };
                 flags[at] += 1;
             }
@@ -486,14 +630,84 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
     largest.print(name);
 }
 
+/// The positions of the first `AUTO_EPOCHS` epochs of `multi_ar_auto` with the integer search
+/// off and the GLONASS mode `glonass`, and the first GLONASS receiver bias after each.
+fn auto_positions(
+    ionosphere: Option<RtkIonosphere>,
+    glonass: GlonassAmbiguity,
+) -> Vec<([f64; 3], Option<f64>)> {
+    let run = read_rtk_run("multi_ar_auto");
+    let mut options = pair_options(&run);
+    options.ionosphere = ionosphere.unwrap_or(options.ionosphere);
+    options.ambiguity.mode = AmbiguityMode::Off;
+    options.ambiguity.glonass = glonass;
+    options.ambiguity.glonass_bias = AUTO_BIAS;
+    options.ambiguity.glonass_bias_variance = AUTO_BIAS_VARIANCE;
+    let mut rtk = Rtk::new(options).expect("valid options");
+    run.rover
+        .iter()
+        .take(AUTO_EPOCHS)
+        .enumerate()
+        .map(|(index, epoch)| {
+            let base = run.engine_base(index);
+            let solution = rtk
+                .solve(epoch, &base, &run.base_position, &run.nav)
+                .expect("a solution");
+            (solution.position.into_array(), rtk.states().glonass_bias[0])
+        })
+        .collect()
+}
+
+/// Epochs of `auto_positions`, and the start value (m) and start variance (m^2) of the bias.
+const AUTO_EPOCHS: usize = 20;
+const AUTO_BIAS: f64 = 0.05;
+const AUTO_BIAS_VARIANCE: f64 = 0.01;
+
+/// With the ionosphere-free combination auto calibration changes no position and the bias
+/// keeps its start value plus 0.000001, as in RTKLIB-EX (`testdata/reference/commands.txt`
+/// states the changed program of the run). Without the combination, with the ionosphere of
+/// the option file, every position differs.
+#[test]
+fn auto_calibration_changes_nothing_with_the_ionosphere_free_combination() {
+    let iono_free = Some(RtkIonosphere::IonoFree);
+    let on = auto_positions(iono_free, GlonassAmbiguity::On);
+    let auto = auto_positions(iono_free, GlonassAmbiguity::AutoCalibration);
+    assert_eq!(auto.len(), AUTO_EPOCHS);
+    for (index, (on, auto)) in on.iter().zip(&auto).enumerate() {
+        assert_eq!(auto.0, on.0, "epoch {index}: position");
+        assert_eq!(auto.1, Some(AUTO_BIAS + 1e-6), "epoch {index}: bias");
+    }
+    let on = auto_positions(None, GlonassAmbiguity::On);
+    let auto = auto_positions(None, GlonassAmbiguity::AutoCalibration);
+    for (index, (on, auto)) in on.iter().zip(&auto).enumerate() {
+        assert_ne!(auto.0, on.0, "epoch {index}: position of the control");
+    }
+}
+
+#[test]
+fn multi_ar_auto_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_auto", 120, 118, [143, 0, 44, 0, 0, 25]);
+    check_holds("multi_ar_auto", (109, 0));
+}
+
+#[test]
+fn multi_ar_auto_agrees_with_the_c_status_file() {
+    check_status_file("multi_ar_auto", 120, [1731, 145, 490, 6098]);
+}
+
 #[test]
 fn gps_ar_cont_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_cont", 115, [56, 0, 1394]);
+    check_status_file("gps_ar_cont", 115, [56, 0, 1394, 0]);
 }
 
 #[test]
 fn gps_ar_gap_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_gap", 11, [14, 0, 126]);
+    check_status_file("gps_ar_gap", 11, [14, 0, 126, 0]);
+}
+
+#[test]
+fn gps_ar_hold_agrees_with_the_c_status_file() {
+    check_status_file("gps_ar_hold", 115, [56, 0, 266, 1128]);
 }
 
 /// With the mode off the engine searches nothing: no ratio, no attempt, no fixed state and
@@ -527,6 +741,45 @@ fn the_mode_off_gives_no_search() {
         assert!(!search, "epoch {index}");
     }
     assert_eq!(solved, 115);
+}
+
+/// The GLONASS mode fix-and-hold in the mode continuous: nothing is ever held, so no search
+/// has a GLONASS pair. With the ionosphere-free combination no search and no hold runs. In
+/// both no channel bias is learned. Source: the rules of RTKLIB-EX (source read).
+#[test]
+fn glonass_fix_and_hold_needs_a_hold() {
+    let run = read_rtk_run("multi_ar_glo");
+    for (mode, ionosphere) in [
+        (AmbiguityMode::Continuous, RtkIonosphere::Off),
+        (AmbiguityMode::FixAndHold, RtkIonosphere::IonoFree),
+    ] {
+        let mut options = pair_options(&run);
+        (options.ambiguity.mode, options.ionosphere) = (mode, ionosphere);
+        let mut rtk = Rtk::new(options).expect("valid options");
+        let mut searches = 0;
+        for (index, epoch) in run.rover.iter().enumerate() {
+            let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+            let pairs = rtk.ambiguity_attempts().iter().flat_map(|a| &a.pairs);
+            for pair in pairs {
+                assert_ne!(pair.satellite.system(), System::Glonass, "epoch {index}");
+            }
+            searches += rtk.ambiguity_attempts().len();
+            let held = rtk.events().iter().any(|event| {
+                matches!(
+                    event,
+                    RtkEvent::AmbiguitiesHeld { .. } | RtkEvent::TooFewToHold { .. }
+                )
+            });
+            assert!(!held, "{mode:?}: epoch {index}");
+            let satellites = rtk.satellites();
+            let mut frequencies = satellites.iter().flat_map(|s| &s.frequencies);
+            assert!(
+                frequencies.all(|f| f.channel_bias.is_none()),
+                "epoch {index}"
+            );
+        }
+        assert_eq!(searches > 0, mode == AmbiguityMode::Continuous, "{mode:?}");
+    }
 }
 
 /// With the ionosphere-free combination and the mode continuous, every value equals that of

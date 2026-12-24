@@ -28,12 +28,12 @@ rtklib2 rnx2rtkp -p 2 -i -r X Y Z -o out.pos rover.obs base.obs nav.nav
 
 # Positions relative to a base station; the base position is the mean of its
 # single point solutions
-rtklib2 rnx2rtkp -i -o out.pos rover.obs base.obs nav.nav
+rtklib2 rnx2rtkp -o out.pos rover.obs base.obs nav.nav
 ```
 
-The defaults are those of RTKLIB-EX. One of them this version cannot do, so a relative
-run without options is refused: the integer ambiguity search `fix-and-hold`. A relative
-run therefore needs `-i`, or an option file with another ambiguity mode.
+The defaults are those of RTKLIB-EX. A relative run without options is kinematic, takes
+the base position as the mean of the single point solutions of the base, and searches the
+integer ambiguities with `fix-and-hold`, GLONASS on.
 
 ## Inputs
 
@@ -71,6 +71,7 @@ a whole is an error.
 | `-v thres` | Threshold of the integer ambiguity check, 0 off [3.0] |
 | `-b` | Backward run |
 | `-i` | Instantaneous integer ambiguity search |
+| `-h` | Fix and hold integer ambiguity search [on] |
 | `-bl len std` | Baseline length and its deviation (m) |
 | `-r x y z` | Base position, ECEF (m) |
 | `-l lat lon hgt` | Base position, latitude and longitude (deg), height (m) |
@@ -148,7 +149,7 @@ rtklib2 rnx2rtkp -p 3 -i -a -l 35.13 139.62 75.8 -o out.pos rover.obs base.obs n
 This version refuses, each with a message:
 
 - the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
-- combined runs (`-c`) and `fix-and-hold` (`-h`, and an option file that asks for it);
+- combined runs (`-c`);
 - a solution status file (`-y`, `out-outstat`), which the library can write;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not

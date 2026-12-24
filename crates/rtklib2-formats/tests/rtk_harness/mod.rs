@@ -18,10 +18,11 @@ use crate::common::{
     NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
     RTK_OPTION_RUNS, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS,
     STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
-    STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND,
-    STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND,
-    TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file,
-    satellite_lists, satellite_of_c_number, snr_mask_row, testdata,
+    STAT_CHANNEL_BIAS_BOUND, STAT_CLOCK_BOUND, STAT_HARDWARE_BIAS_BOUND, STAT_POSITION_BOUND,
+    STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND,
+    TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND,
+    conf_entries, conf_value, read_rtk_run_file, satellite_lists, satellite_of_c_number,
+    snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
@@ -611,6 +612,34 @@ pub fn assert_status_views(
             ); // the fixed column is 0.0 (the run has no search)
         }
     }
+    // i: `$HWBIAS`
+    let fixed_bias = rtk.fixed_states().map_or([None; 2], |s| s.glonass_bias);
+    if options.ambiguity.glonass != GlonassAmbiguity::AutoCalibration
+        || !options.systems.contains(&System::Glonass)
+    {
+        assert!(
+            c.hardware_bias.is_empty(),
+            "{context}epoch {index}: $HWBIAS lines"
+        );
+        assert_eq!(
+            states.glonass_bias, [None; 2],
+            "{context}epoch {index}: bias"
+        );
+    } else {
+        let frequencies: Vec<usize> = c.hardware_bias.iter().map(|b| b.frequency).collect();
+        let wanted: Vec<usize> = (1..=options.frequencies.min(2)).collect();
+        assert_eq!(frequencies, wanted, "{context}epoch {index}: $HWBIAS list");
+        for b in &c.hardware_bias {
+            let f = b.frequency - 1;
+            for (field, port, wanted) in [
+                ("$HWBIAS bias", states.glonass_bias[f], b.bias),
+                ("$HWBIAS fixed bias", fixed_bias[f], b.fixed_bias),
+            ] {
+                let difference = (port.unwrap_or(0.0) - wanted).abs();
+                assert_within(place, field, difference, STAT_HARDWARE_BIAS_BOUND, largest);
+            }
+        }
+    }
     // d: the list of `$SAT`
     let counted = match options.ionosphere {
         RtkIonosphere::IonoFree => 1,
@@ -669,9 +698,17 @@ pub fn assert_status_views(
             AmbiguityUse::NotUsed => 0,
             AmbiguityUse::LeftOut => 1,
             AmbiguityUse::Used => 2,
+            AmbiguityUse::Held => 3,
             other => panic!("{}: {other:?}", what("fix")),
         };
-        assert_eq!((fix, c.icbias), (c.fix, 0.0), "{}", what("fix and icbias"));
+        assert_eq!(fix, c.fix, "{}", what("fix"));
+        let bias = status.channel_bias.unwrap_or(0.0);
+        let difference = (bias - c.icbias).abs();
+        assert!(
+            difference <= STAT_CHANNEL_BIAS_BOUND,
+            "{}: {bias}",
+            what("icbias")
+        );
         // f: the numbers
         let angle = |value: Option<f64>| value.expect("an angle").to_degrees();
         assert_within(
@@ -1384,10 +1421,12 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
 }
 
 /// The options of the integer search of a stored option file. A key that the file does not
-/// have keeps the default. `pos2-armode` is `off`, `continuous` or `instantaneous`,
-/// `pos2-gloarmode` `off` or `on`; any other text panics with it. The other keys are
-/// `pos2-bdsarmode`, `-arfilter`, `-arthres`, `-arthresmin`, `-arthresmax`, `-arelmask`
-/// (degrees), `-minfixsats`, `-mindropsats`, `-arminfix`.
+/// have keeps the default. `pos2-armode` is `off`, `continuous`, `instantaneous` or
+/// `fix-and-hold`, `pos2-gloarmode` `off`, `on`, `autocal` or `fix-and-hold`; any other text
+/// panics with it. The other keys are `pos2-bdsarmode`, `-arfilter`, `-arthres`,
+/// `-arthresmin`, `-arthresmax`, `-arelmask` (degrees), `-minfixsats`, `-mindropsats`,
+/// `-arminfix`, `-varholdamb`, `-gainholdamb`, `-minholdsats`, `-elmaskhold` (degrees),
+/// `-arthres2`, `-arthres3`, `-arthres4`.
 pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     let text = |key: &str| {
         conf.iter()
@@ -1418,11 +1457,14 @@ pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
         None | Some("off") => AmbiguityMode::Off,
         Some("continuous") => AmbiguityMode::Continuous,
         Some("instantaneous") => AmbiguityMode::Instantaneous,
+        Some("fix-and-hold") => AmbiguityMode::FixAndHold,
         Some(other) => panic!("pos2-armode {other:?}"),
     };
     options.glonass = match text("pos2-gloarmode") {
         None | Some("on") => GlonassAmbiguity::On,
         Some("off") => GlonassAmbiguity::Off,
+        Some("autocal") => GlonassAmbiguity::AutoCalibration,
+        Some("fix-and-hold") => GlonassAmbiguity::FixAndHold,
         Some(other) => panic!("pos2-gloarmode {other:?}"),
     };
     options.beidou = flag("pos2-bdsarmode", options.beidou);
@@ -1436,6 +1478,15 @@ pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     options.min_fixed_satellites = count("pos2-minfixsats", options.min_fixed_satellites);
     options.min_drop_pairs = count("pos2-mindropsats", options.min_drop_pairs);
     options.min_fixed_epochs = count("pos2-arminfix", options.min_fixed_epochs);
+    options.hold_variance = number("pos2-varholdamb", options.hold_variance);
+    options.hold_gain = number("pos2-gainholdamb", options.hold_gain);
+    options.min_hold_pairs = count("pos2-minholdsats", options.min_hold_pairs);
+    if let Some(degrees) = text("pos2-elmaskhold") {
+        options.hold_elevation_mask = parsed("pos2-elmaskhold", degrees).to_radians();
+    }
+    options.glonass_bias = number("pos2-arthres2", options.glonass_bias);
+    options.glonass_bias_variance = number("pos2-arthres3", options.glonass_bias_variance);
+    options.glonass_bias_noise = number("pos2-arthres4", options.glonass_bias_noise);
     options
 }
 
@@ -1524,8 +1575,8 @@ pub struct KnownDifferenceRun {
 /// epoch, and at most 0.74 m in the deviations.
 pub const IONOSPHERE_FREE_POSITION_BOUND: f64 = 0.15;
 
-/// The runs that a known difference reaches. `multi_dop`: known difference KD-RK8 of the module
-/// documentation of `rtklib2_core::rtk` (the reference satellite) changes digits of the
+/// The runs that a known difference reaches. `multi_dop`: known difference KD-RK8 of the
+/// module documentation of `rtklib2_core::rtk` (the reference satellite) changes digits of the
 /// deviations, not the position. `gps_iflc`: known differences KD-RK11 (the variance factor of
 /// the ionosphere-free combination) and KD-RK16 (the unit of the bias options with it) of the
 /// same documentation change the weights and the bias variances, so the position moves from C

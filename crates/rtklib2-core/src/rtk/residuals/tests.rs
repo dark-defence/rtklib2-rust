@@ -2336,3 +2336,112 @@ fn an_included_satellite_skips_the_health_test_only() {
     let out = one_record(Receiver::Rover, &record, 1, &masked);
     assert_eq!((out.phase[0], out.code[0]), (None, None));
 }
+
+/// With the GLONASS mode fix-and-hold a phase and a code row of a GPS reference and an SBAS
+/// satellite, and of two GLONASS satellites, are reduced by the channel biases: the carrier
+/// of G01 is `CLIGHT` (1 m for one cycle) and that of the other satellite `CLIGHT/2` (2 m),
+/// so with the biases 0.25 and 0.125 cycles both rows change by `-(0.25*1 - 0.125*2)` = 0,
+/// with 0.25 and 0.5 by `-(0.25 - 1.0)` = 0.75. In the mode on nothing changes.
+#[test]
+fn channel_biases_reduce_phase_and_code_rows() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let glonass = |prn| Satellite::new(System::Glonass, prn).unwrap();
+    for (reference, other) in [(g(1), sbas), (glonass(1), glonass(2))] {
+        let residuals = |mode, biases: [f64; 2]| {
+            let mut case = Case::new(&[(reference, 60.0), (other, 30.0)]);
+            case.options.systems = vec![System::Gps, System::Glonass, System::Sbas];
+            case.options.ambiguity.glonass = mode;
+            case.rover[1].frequency[0] = Some(CLIGHT / 2.0);
+            for (satellite, bias) in [reference, other].into_iter().zip(biases) {
+                case.track(satellite).channel_bias[0] = bias;
+            }
+            let out = case.run(true);
+            assert_eq!(trace(&out), [(reference, other, L), (reference, other, P)]);
+            [out.trace[0].residual, out.trace[1].residual]
+        };
+        let plain = residuals(GlonassAmbiguity::FixAndHold, [0.0; 2]);
+        for (biases, change) in [([0.25, 0.125], 0.0), ([0.25, 0.5], 0.75)] {
+            let with = residuals(GlonassAmbiguity::FixAndHold, biases);
+            assert_eq!(with, plain.map(|v| v + change), "{other:?} {biases:?}");
+            assert_eq!(residuals(GlonassAmbiguity::On, biases), plain);
+        }
+    }
+}
+
+/// The pairs that take their channel biases.
+#[test]
+fn which_pairs_take_channel_biases() {
+    use System::{Galileo, Glonass, Gps, Sbas};
+    let cases = [
+        ((Glonass, Glonass), 1, true),
+        ((Glonass, Glonass), 2, false),
+        ((Gps, Sbas), 3, true),
+        ((Gps, Gps), 0, false),
+        ((Galileo, Galileo), 0, false),
+    ];
+    for (systems, frq, wanted) in cases {
+        assert_eq!(has_channel_bias(systems, frq), wanted, "{systems:?} {frq}");
+    }
+}
+
+/// Auto calibration: a phase and a code row of two GLONASS satellites are reduced by `df`
+/// times the bias of their frequency and get the coefficient `df`, the frequency
+/// difference divided by the channel step of its frequency, for code too. The carriers
+/// are 4 channels of the first frequency apart (step 0.5625 MHz), and 4 of the second
+/// (0.4375 MHz).
+#[test]
+fn an_auto_calibration_bias_reduces_phase_and_code_rows() {
+    let glonass = |prn| Satellite::new(System::Glonass, prn).unwrap();
+    let (reference, other) = (glonass(1), glonass(2));
+    let carriers = [
+        [1_603_687_500.0, 1_601_437_500.0],
+        [1_247_312_500.0, 1_245_562_500.0],
+    ];
+    let residuals = |mode| {
+        let mut case = Case::new(&[(reference, 60.0), (other, 30.0)]);
+        case.options.frequencies = 2;
+        case.options.systems = vec![System::Glonass];
+        case.options.ambiguity.glonass = mode;
+        for (receiver, difference) in case.rover.iter_mut().zip([0, 1]) {
+            receiver.phase[1] = receiver.phase[0];
+            receiver.code[1] = receiver.code[0];
+            receiver.frequency = [
+                Some(carriers[0][difference]),
+                Some(carriers[1][difference]),
+                None,
+                None,
+            ];
+        }
+        for receiver in &mut case.base {
+            receiver.phase[1] = receiver.phase[0];
+            receiver.code[1] = receiver.code[0];
+        }
+        for satellite in [reference, other] {
+            case.states.init(StateKey::Bias(1, satellite), 0.0, 1.0);
+        }
+        for (f, bias) in [0.25, 0.5].into_iter().enumerate() {
+            case.states.init(StateKey::GlonassBias(f), bias, 1.0);
+        }
+        case.run(true)
+    };
+    let (plain, auto) = (
+        residuals(GlonassAmbiguity::On),
+        residuals(GlonassAmbiguity::AutoCalibration),
+    );
+    // phase L1, phase L2, code L1, code L2: the difference of the channel numbers is 4 in
+    // each (known difference KD-RK20 of `rtklib2_core::rtk`)
+    let expected = [(0, 4.0), (1, 4.0), (0, 4.0), (1, 4.0)];
+    assert_eq!(auto.trace.len(), expected.len());
+    for (k, (f, df)) in expected.into_iter().enumerate() {
+        let bias = [0.25, 0.5][f];
+        let change = auto.trace[k].residual - plain.trace[k].residual;
+        assert!((change + df * bias).abs() < 1e-6, "row {k}: {change}");
+        let key = StateKey::GlonassBias(f);
+        assert!(
+            auto.rows[k].h.contains(&(key, df)),
+            "row {k}: {:?}",
+            auto.rows[k].h
+        );
+        assert!(plain.rows[k].h.iter().all(|(held, _)| *held != key));
+    }
+}

@@ -33,8 +33,8 @@ use rtklib2_stream::post_files::{
 
 use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_RATIO_BOUND,
-    assert_pos_values, conf_entries, conf_value, parse_pos_lines, read_reference_text,
-    read_stable_or_original_text, testdata,
+    assert_pos_values, assert_printed_position, conf_entries, conf_value, parse_pos_lines,
+    read_reference_text, read_stable_or_original_text, testdata,
 };
 use rtk_harness::{
     RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_options, solution_from_pos_line,
@@ -214,8 +214,19 @@ fn assert_file(context: &str, port: &str, c: &str) {
     assert_lines(context, port, c);
 }
 
-/// The solution lines of `port` against those of `c`, within the bounds.
+/// The solution lines of `port` against those of `c`, within the bounds. The position
+/// columns of the two printed lines are compared in steps of their last digit.
 fn assert_lines(context: &str, port: &str, c: &str) {
+    let words = |text: &str| -> Vec<Vec<String>> {
+        text.lines()
+            .filter(|line| !line.starts_with('%') && !line.trim().is_empty())
+            .map(|line| line.split_whitespace().map(str::to_owned).collect())
+            .collect()
+    };
+    for (index, (port, c)) in words(port).iter().zip(&words(c)).enumerate() {
+        let [port, c] = [port, c].map(|line| line.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_printed_position(&format!("{context}: line {index}"), &port, &c);
+    }
     let (mut port, c) = (parse_pos_lines(port), parse_pos_lines(c));
     assert_eq!(port.len(), c.len(), "{context}: solution lines");
     let mut largest = Largest::default();
@@ -240,7 +251,8 @@ fn assert_lines(context: &str, port: &str, c: &str) {
             &port,
             c,
             &mut largest,
-            POSITION_BOUND,
+            // Compared above, in printed steps.
+            f64::INFINITY,
             deviation,
         );
     }
@@ -292,6 +304,78 @@ fn a_backward_run_gives_the_file_of_c() {
         &read_stable_or_original_text("post_back_float.pos"),
     );
     assert_eq!(report.solutions, 115);
+}
+
+/// The runs with fix-and-hold and the GLONASS modes, each with the options that
+/// `post_options` takes from its stored option file.
+///
+/// Where the whole file need not equal that of C, the header must, and the solutions of
+/// the engine are compared with the C lines, as the tests of the engine do: two printed
+/// values can differ by one step of the last digit, which is above the bound.
+#[test]
+fn runs_with_hold_and_glonass_modes_of_an_option_file_give_the_files_of_c() {
+    at_root();
+    for (name, inputs) in [
+        ("rtk_gps_ar_hold", GPS),
+        ("rtk_multi_ar_hold", MULTI),
+        ("rtk_multi_ar_glo", MULTI),
+        ("rtk_multi_ar_auto", MULTI),
+        ("rtk_multi_ar_kin", MULTI),
+        ("rtk_multi_ar_slip", MULTI),
+    ] {
+        let path = format!("testdata/reference/{name}.conf");
+        let (set, _) = read_options_file(&path).expect("option file");
+        assert!(set.unsupported().is_empty(), "{name}");
+        let (options, unsupported) = set.post_options();
+        assert!(unsupported.is_empty(), "{name}");
+        let base = set.base_position().expect("a base position");
+        let mut output = output();
+        output.pos = set.pos_options().0;
+        let temp = Temp::new(name);
+        let out = temp.name("out.pos");
+        let mut solved = Vec::new();
+        run_to_files(
+            &files(&inputs),
+            &PostSpan::default(),
+            &BasePosition::Given(base),
+            &output,
+            &out,
+            &mut |_, _| Ok(options.clone()),
+            &mut |step| {
+                solved.extend(step.solution.ok().cloned());
+                ControlFlow::Continue(())
+            },
+        )
+        .expect("run");
+        let text = std::fs::read_to_string(&out).expect("output file");
+        let c = read_stable_or_original_text(&format!("{name}.pos"));
+        if WHOLE_C_TEXT_RULE {
+            assert_eq!(text, c, "{name}");
+            continue;
+        }
+        assert_eq!(header_of(&text), header_of(&c), "{name}: header");
+        let lines = parse_pos_lines(&c);
+        assert_eq!(parse_pos_lines(&text).len(), lines.len(), "{name}");
+        assert_eq!(solved.len(), lines.len(), "{name}");
+        let mut largest = Largest::default();
+        for (index, (solution, line)) in solved.iter().zip(&lines).enumerate() {
+            assert_pos_values(
+                name,
+                index,
+                solution,
+                line,
+                &mut largest,
+                POSITION_BOUND,
+                DEVIATION_BOUND,
+            );
+            let ratio = solution.ratio.unwrap_or(0.0);
+            assert!(
+                (ratio - line.ratio).abs() <= RTK_RATIO_BOUND,
+                "{name}: line {index}: ratio {ratio} against {}",
+                line.ratio
+            );
+        }
+    }
 }
 
 #[test]

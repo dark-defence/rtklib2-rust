@@ -37,6 +37,9 @@
 //! # Limits
 //!
 //! - Wild cards, keywords in names and sessions are not supported.
+//! - The status file has no receiver bias lines (`$HWBIAS`) and writes 0 as the channel
+//!   bias of each satellite, also with the GLONASS modes auto calibration and
+//!   fix-and-hold ([`rtklib2_formats::status`]).
 //!
 //! # Base position
 //!

@@ -628,8 +628,19 @@ fn code_change_message_that_cannot_be_parsed_panics() {
 /// dynamics the unchanged program is far off.
 const NO_BASE_LINE: [&str; 2] = ["rtk_gps_kin.pos", "rtk_multi_ar_dyn.pos"];
 
+/// In this run, with auto calibration, the changed program also takes another channel step, so
+/// its float lines move from those of the unchanged program.
+const CHANNEL_STEP_RUN: &str = "rtk_multi_ar_auto.pos";
+
+/// Largest difference of north, east and height of a float line of `CHANNEL_STEP_RUN` in the
+/// base line test (m). The two programs differ by up to 1.5 mm.
+const CHANNEL_STEP_BOUND: f64 = 2e-3;
+
+/// Length of one degree of latitude (m), to turn the bound above into degrees.
+const METRES_PER_DEGREE: f64 = 111_000.0;
+
 /// Number of solution files of `stable/` that the base line test compares.
-const BASE_LINE_RUNS: usize = 28;
+const BASE_LINE_RUNS: usize = 29;
 
 /// Largest difference of latitude and longitude in the base line test (deg): one print step of
 /// 9 decimals, with a float margin.
@@ -646,7 +657,7 @@ fn stable_solution_files() -> Vec<String> {
 #[test]
 fn every_stable_file_has_a_file_of_the_unchanged_program_and_differs_from_it() {
     let names = stable_file_names();
-    assert_eq!(names.len(), 76, "files of stable/");
+    assert_eq!(names.len(), 77, "files of stable/");
     for name in names {
         let stable = read_bytes(&format!("reference/stable/{name}"));
         assert_ne!(stable, read_bytes(&format!("reference/{name}")), "{name}");
@@ -672,10 +683,18 @@ fn stable_solution_files_are_near_the_files_of_the_unchanged_program() {
                 "{at}: time, Q, ns, age"
             );
             // The file prints 4 decimals of the height, so its step is POSITION_BOUND.
+            let float_of_step_run = name == CHANNEL_STEP_RUN && old.q == 2;
+            let (north, east, up) = if float_of_step_run {
+                let north = CHANNEL_STEP_BOUND / METRES_PER_DEGREE;
+                let east = north / old.latitude.to_radians().cos();
+                (north, east, CHANNEL_STEP_BOUND)
+            } else {
+                (ANGLE_STEP_BOUND, ANGLE_STEP_BOUND, POSITION_BOUND + 1e-9)
+            };
             assert!(
-                (line.latitude - old.latitude).abs() <= ANGLE_STEP_BOUND
-                    && (line.longitude - old.longitude).abs() <= ANGLE_STEP_BOUND
-                    && (line.height - old.height).abs() <= POSITION_BOUND + 1e-9,
+                (line.latitude - old.latitude).abs() <= north
+                    && (line.longitude - old.longitude).abs() <= east
+                    && (line.height - old.height).abs() <= up,
                 "{at}: position"
             );
             for (a, b) in [
@@ -727,8 +746,8 @@ fn unchanged_program_is_far_off_in_the_run_with_dynamics_and_30_s_epochs() {
 const STABLE_SECTION: &str = ". Runs of rnx2rtkp with a stable covariance update\n";
 
 /// Number of files and their bytes in the list of that section: the files of `stable/`, the
-/// patch and the two files of the run `multi_ar_dyn`.
-const STABLE_LIST: (usize, u64) = (75, 3_274_937);
+/// patches and the two files of the run `multi_ar_dyn`.
+const STABLE_LIST: (usize, u64) = (76, 3_275_448);
 
 #[test]
 fn files_of_the_changed_program_have_the_listed_sizes() {
@@ -759,6 +778,7 @@ fn files_of_the_changed_program_have_the_listed_sizes() {
         "\n47. Runs of rnx2rtkp",
         "\n50. Runs of rnx2rtkp",
         "\n52. Runs of rnx2rtkp",
+        "\n53. Run of rnx2rtkp",
     ] {
         let later = commands
             .split_once(section)

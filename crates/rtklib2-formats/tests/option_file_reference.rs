@@ -284,16 +284,6 @@ fn keys(list: &[UnsupportedOption]) -> String {
     keys.join(" ")
 }
 
-/// The runs whose option files ask for `fix-and-hold`, with the keys that the list of
-/// each then holds.
-const HOLD_RUNS: [(&str, &str); 5] = [
-    ("gps_ar_hold", "pos2-armode"),
-    ("multi_ar_auto", "pos2-armode pos2-gloarmode"),
-    ("multi_ar_glo", "pos2-armode pos2-gloarmode"),
-    ("multi_ar_hold", "pos2-armode pos2-gloarmode"),
-    ("multi_ar_kin", "pos2-armode"),
-];
-
 #[test]
 fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
     let runs: Vec<&str> = RTK_RUNS
@@ -315,15 +305,11 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         let expected = run.base_position.into_array().map(f64::to_bits);
         assert_eq!(base, Some(expected), "{name}");
     }
-    for (name, expected) in HOLD_RUNS {
-        let set = read_set(&reference_conf(&format!("rtk_{name}.conf")));
-        assert_eq!(keys(&set.rtk_options().1), expected, "{name}");
-    }
     let stored = stored_files()
         .iter()
         .filter(|name| name.starts_with("reference/rtk_"))
         .count();
-    assert_eq!(stored, runs.len() + HOLD_RUNS.len(), "stored rtk_*.conf");
+    assert_eq!(stored, runs.len(), "stored rtk_*.conf");
 }
 
 /// The way back: the options of each stored RTK run that the library can do, set in
@@ -353,9 +339,9 @@ type FileLists = (&'static str, &'static str, &'static str, &'static str);
 #[rustfmt::skip]
 const FILE_LISTS: [FileLists; 15] = [
     ("options/f9p_ppk.conf",
-        "pos1-soltype pos2-armode pos2-gloarmode ant2-postype",
-        "pos1-soltype pos2-armode pos2-gloarmode",
-        "pos1-soltype pos2-armode pos2-gloarmode out-outopt"),
+        "pos1-soltype ant2-postype",
+        "pos1-soltype",
+        "pos1-soltype out-outopt"),
     ("reference/post_ant_name.conf",
         "ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
          ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu",

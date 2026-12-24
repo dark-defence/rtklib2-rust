@@ -78,11 +78,11 @@
 //!   from the carrier phases and the pseudoranges ([`rtk::Rtk`]): static, kinematic
 //!   or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
 //!   frequencies. The solution is float; the integer ambiguity search (off by
-//!   default, continuous or instantaneous) can fix it, with BeiDou satellites left
-//!   float unless switched on. Options: the ionosphere (off, estimated, or the
-//!   ionosphere-free combination), the troposphere (model, estimated, with
-//!   gradients), the slip checks, a known baseline length and the time interpolation
-//!   of the base.
+//!   default; continuous, instantaneous or fix-and-hold) can fix it, with BeiDou
+//!   satellites left float unless switched on. Options: the ionosphere (off,
+//!   estimated, or the ionosphere-free combination), the troposphere (model,
+//!   estimated, with gradients), the slip checks, a known baseline length and the
+//!   time interpolation of the base.
 //! - Run the single point or the relative engine over all epochs of a rover and a base
 //!   that are in memory ([`post::process`]): a relative run forward, backward or
 //!   combined, a single point run always forward.
@@ -129,13 +129,17 @@
 //! tolerance and the values that it only prints. The stored C output was made on
 //! macOS on ARM64. Where the covariance form of the RTK filter changes the output
 //! (known difference KD-RK18 of [`rtk`]), the expected text is that of RTKLIB-EX with
-//! this one function changed. NavIC follows the rules of the C program, but no stored
-//! data set checks it. The module [`rtk`] names the known differences of the RTK
-//! engine from C. The RTK engine does not hold fixed integers and has
-//! no moving base and applies no antenna corrections. Nine stored runs with the
-//! integer search are compared too: on macOS ARM64 in release all their 951 solution
-//! lines must equal the C text, and on every target each search of eight runs has the
-//! satellite pairs, integers and verdict of the C trace. Results can differ in the
+//! this one function changed, and for the run with GLONASS auto calibration also with
+//! one line, the channel step (KD-RK20). NavIC follows the rules of the C program,
+//! but no stored data set checks it. The module [`rtk`] names the known differences
+//! of the RTK engine from C. The RTK engine has no moving base and applies no
+//! antenna corrections. For GLONASS receivers of different types it estimates one
+//! bias between the channels for each of the first two frequencies (auto
+//! calibration), or learns a channel bias of each GLONASS and SBAS satellite at a
+//! hold of fixed integers (GLONASS mode fix-and-hold). Fifteen stored runs with the
+//! integer search are compared too: on macOS ARM64 in release all their 1666 solution
+//! lines must equal the C text, and on every target each search of thirteen runs has
+//! the satellite pairs, integers and verdict of the C trace. Results can differ in the
 //! last bits between targets and, on macOS and iOS, between a debug and a release
 //! build. With default `std` math on macOS ARM64, release tests require every
 //! solution line of all stored RTK float runs but two to equal the whole stored C

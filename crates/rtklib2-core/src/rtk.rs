@@ -19,9 +19,9 @@
 //! satellite out in turn and can be repeated without new satellites. BeiDou satellites are
 //! searched only when [`AmbiguityOptions::beidou`] is on, as in RTKLIB-EX it is off by
 //! default. With [`AmbiguityMode::Instantaneous`] the phase biases start new in each epoch,
-//! and with [`RtkMode::StaticStart`] the rover is static until enough epochs are fixed. Not
-//! there: holding the integers for later epochs. A fixed solution is not proof that the
-//! integers are right.
+//! and with [`RtkMode::StaticStart`] the rover is static until enough epochs are fixed.
+//! With [`AmbiguityMode::FixAndHold`] the integers of the fixed epochs are held for the later
+//! epochs. A fixed solution is not proof that the integers are right.
 //!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
 //! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
@@ -156,7 +156,8 @@
 //! inside [`crate::lambda`], two `k x p` matrices of the fixed solution (also held while the
 //! rows of the fixed pass are made, and while a second search of the epoch runs), and those
 //! rows. It keeps the `k` fixed states and the pairs of each search of the last call. This
-//! too is counted from the code, not measured.
+//! too is counted from the code, not measured. A hold adds one measurement update with at
+//! most `p` rows.
 //!
 //! # Known differences from C
 //!
@@ -312,6 +313,18 @@
 //! or negative, and later positions can be wrong by kilometres. Without dynamics the
 //! deviations differ by at most 0.006 m in the stored runs. An update whose `H' P H + R` is
 //! not positive definite is refused with an error; RTKLIB-EX goes on.
+//!
+//! KD-RK19: with [`GlonassAmbiguity::FixAndHold`] a hold moves fractions of GLONASS phase
+//! biases into channel biases on the first two frequencies only. A third frequency has one
+//! carrier for all satellites, and no residual uses its channel bias. RTKLIB-EX moves a part
+//! of the fraction there too and never adds it back, so the phase bias drifts by that part
+//! at each hold. Not seen in data.
+//!
+//! KD-RK20: with [`GlonassAmbiguity::AutoCalibration`] the frequency difference of a pair is
+//! divided by the channel step of its own frequency, for phase and code alike: 0.5625 MHz on
+//! the first and 0.4375 MHz on the second. RTKLIB-EX divides the code rows of the first
+//! frequency by the step of the second, so their bias is 9/7 of the right one. In the stored
+//! run with auto calibration the positions move by at most 0.002 m, all before the first fix.
 
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
@@ -616,6 +629,7 @@ impl Rtk {
                             snr_rover: nonzero(f64::from(track.snr_rover[f])),
                             slip: track.slip[f] & (LLI_SLIP | LLI_HALFC),
                             lock: track.lock[f],
+                            channel_bias: nonzero(track.channel_bias[f]),
                             ambiguity: AmbiguityUse::from_flag(track.fix[f]),
                             outage: track.outage[f],
                             slip_count: track.slip_count[f],
@@ -699,6 +713,7 @@ fn rtk_states(held: impl Fn(StateKey) -> Option<f64>) -> RtkStates {
             held(StateKey::Troposphere(receiver, 0))
                 .map(|_| array::from_fn(|k| value(StateKey::Troposphere(receiver, k))))
         }),
+        glonass_bias: array::from_fn(|f| held(StateKey::GlonassBias(f))),
     }
 }
 
@@ -1163,12 +1178,12 @@ impl RtkOptions {
     /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
     /// threshold is below 0.
     ///
-    /// Five fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
-    /// a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
-    /// is used), `min_lock` (the lock count of a new bias is `-min_lock`) and
-    /// `doppler_error` (0 or below gives each range rate one deviation, see
-    /// [`SppOptions::doppler_error`]). A value of 0 passes for the ratios, factors and
-    /// standard deviations.
+    /// Seven fields may be negative: `elevation_mask` and the two masks of [`AmbiguityOptions`]
+    /// (rad, a mask below the horizon is valid), `glonass_bias` of [`AmbiguityOptions`] (a start
+    /// value), `snr_max` (dB-Hz, only its difference to the SNR is used), `min_lock` (the lock
+    /// count of a new bias is `-min_lock`) and `doppler_error` (0 or below gives each range rate
+    /// one deviation, see [`SppOptions::doppler_error`]). A value of 0 passes for the ratios,
+    /// factors and standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1181,6 +1196,10 @@ impl RtkOptions {
             self.acceleration_noise_vertical, self.position_variance_limit,
             self.receiver_error, self.ambiguity.ratio_threshold,
             self.ambiguity.ratio_threshold_min, self.ambiguity.ratio_threshold_max,
+            self.ambiguity.hold_variance,
+            self.ambiguity.hold_gain,
+            self.ambiguity.glonass_bias_variance,
+            self.ambiguity.glonass_bias_noise,
         ];
         non_negative.extend(self.error_ratio);
         non_negative.extend(self.slip_threshold_gf);
@@ -1191,7 +1210,9 @@ impl RtkOptions {
         let finite_ok = self.elevation_mask.is_finite()
             && self.snr_max.is_finite()
             && self.doppler_error.is_finite()
-            && self.ambiguity.elevation_mask.is_finite();
+            && self.ambiguity.elevation_mask.is_finite()
+            && self.ambiguity.hold_elevation_mask.is_finite()
+            && self.ambiguity.glonass_bias.is_finite();
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {
             Ok(())
@@ -1201,10 +1222,11 @@ impl RtkOptions {
     }
 }
 
-/// A message of the RTK engine: one variant for each message of the RTK engine of RTKLIB-EX
-/// (and two of its trace lines), and [`RtkEvent::NotFinite`] (known difference D20), which
-/// RTKLIB-EX does not have. Frequency indexes start at 0; RTKLIB-EX prints them from 1 in
-/// most messages. The events of a call are in the order of the processing.
+/// A message of the RTK engine: the messages of the RTK engine of RTKLIB-EX and some of its
+/// trace lines, and events that RTKLIB-EX does not report, as [`RtkEvent::AmbiguitiesHeld`]
+/// and [`RtkEvent::NotFinite`] (known difference D20). Frequency indexes start at 0;
+/// RTKLIB-EX prints them from 1 in most messages. The events of a call are in the order of
+/// the processing.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RtkEvent {
@@ -1325,7 +1347,9 @@ pub enum RtkEvent {
         /// Number of double differences, without the baseline length row.
         count: usize,
     },
-    /// The filter update failed (message "filter error").
+    /// A filter update failed (message "filter error"). When it is the measurement update, the
+    /// epoch has no RTK solution. When it is the hold of [`AmbiguityMode::FixAndHold`], the
+    /// solution of the epoch stays `Fix`.
     FilterError,
     /// The base has no observations (message "no base station observation data for rtk").
     NoBaseObservations,
@@ -1395,6 +1419,18 @@ pub enum RtkEvent {
         /// The error.
         error: Error,
     },
+    /// The hold of [`AmbiguityMode::FixAndHold`] updated the filter with the integers of
+    /// this epoch.
+    AmbiguitiesHeld {
+        /// Number of pairs.
+        count: usize,
+    },
+    /// The hold had fewer pairs than [`AmbiguityOptions::min_hold_pairs`] and did not change
+    /// the filter (message "not enough sats to hold ambiguity").
+    TooFewToHold {
+        /// Number of pairs.
+        count: usize,
+    },
     /// The static phase of [`RtkMode::StaticStart`] is over: the rover is kinematic from the
     /// next epoch on (message "Fix and hold complete: switch to kinematic mode").
     StaticStartFinished {
@@ -1442,6 +1478,13 @@ pub struct FrequencyStatus {
     pub bias: Option<f64>,
     /// Variance of the phase bias, in cycles^2 (m^2 with `IonoFree`); `None` when it is 0.
     pub bias_variance: Option<f64>,
+    /// The bias of the channel of this satellite (cycles) that the holds of
+    /// [`GlonassAmbiguity::FixAndHold`] learned; the residuals of phase and code use it for a
+    /// pair of GLONASS satellites on the first two frequencies and for an SBAS satellite
+    /// against GPS. `None` when it is 0, so also without that mode. A cycle slip or two
+    /// rejected double differences set that of an SBAS satellite to 0 and keep that of a
+    /// GLONASS satellite.
+    pub channel_bias: Option<f64>,
 }
 
 /// The state of a satellite.
@@ -1490,6 +1533,10 @@ pub struct RtkStates {
     /// (m), then the two gradients (north, east; they have no unit). With `Estimate` the
     /// gradients are not states and the view gives 0.0 for them. `None` without the state.
     pub troposphere: [Option<[f64; 3]>; 2],
+    /// The receiver bias between the GLONASS channels of the first two frequencies (m for each
+    /// step of the channel number), estimated with [`GlonassAmbiguity::AutoCalibration`].
+    /// `None` without the state.
+    pub glonass_bias: [Option<f64>; 2],
 }
 
 #[cfg(test)]

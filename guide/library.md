@@ -183,6 +183,9 @@ for epoch in &epochs {
 The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
 line with its fields and units.
 
+The file has no receiver bias lines (`$HWBIAS`) and writes 0 as the channel bias of each
+satellite, also with the GLONASS modes auto calibration and fix-and-hold.
+
 ## Fixed ambiguities
 
 The integer ambiguity search of RTK is off by default. To turn it on, set
@@ -192,12 +195,14 @@ The integer ambiguity search of RTK is off by default. To turn it on, set
   epoch, and each epoch searches their integers.
 - `AmbiguityMode::Instantaneous`: the ambiguities start new in each epoch, from the data
   of that epoch alone.
+- `AmbiguityMode::FixAndHold`: as continuous, and after
+  `options.ambiguity.min_fixed_epochs` fixed epochs in a row the integers go back into the
+  filter and reach the later epochs. A wrong integer is held in the same way.
 
-With either mode the engine does not hold a fixed solution for later epochs. With
-`RtkMode::StaticStart` in `options.mode` the rover is static until
-`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after that.
-More than 300 s without rover data lead back to the static phase. `Rtk::mode` gives the
-phase.
+With `RtkMode::StaticStart` in `options.mode` the rover is static until
+`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after
+that. More than 300 s without rover data lead back to the static phase. `Rtk::mode`
+gives the phase.
 
 A `Fix` solution has the position of the fixed integers. `Solution::ratio` is the ratio of
 the second best integer candidate over the best one; it is also there in a float epoch whose
@@ -217,12 +222,28 @@ An epoch stays float, for example:
 
 A fixed solution can be wrong: the ratio test is no proof that the integers are right.
 
-GLONASS satellites are searched by default. No bias between the GLONASS channels is
-estimated, so this is right only when both receivers have the same bias, as two receivers
-of one type mostly have; else set `options.ambiguity.glonass` to `GlonassAmbiguity::Off`.
-BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is off by
-default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a run that
-asks for both stays float.
+GLONASS satellites are searched by default, `GlonassAmbiguity::On`. Then no bias between
+the GLONASS channels is estimated, so this is right only when both receivers have the same
+bias, as two receivers of one type mostly have. Two modes are for receivers of different
+types.
+
+With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the
+channels for each of the first two frequencies, and `Rtk::states` shows it
+(`glonass_bias`, m for each step of the channel number). It runs also without the
+integer search. With the default start variance
+(`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less than
+0.001 m in one hour, while the bias of two receivers of different types was about 0.006
+m in a trial run. So set the start value (`glonass_bias`) and a start variance that lets
+it move. With a very large start variance (0.01 m^2 in a trial run) the code
+measurements pull the bias far off, and no epoch is fixed.
+
+With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the
+search after the first hold, and each hold moves a part (`options.ambiguity.hold_gain`,
+default 0.01) of the fraction of the GLONASS and SBAS phase biases into channel biases
+of the first two GLONASS frequencies and of SBAS. `GlonassAmbiguity::Off` leaves GLONASS
+float. BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is
+off by default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a
+run that asks for both stays float.
 
 ## Integer least squares for your own filter
 
@@ -447,7 +468,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - A key that the file does not have counts with its RTKLIB default. So a file without
-  `pos2-armode` asks for `fix-and-hold`, which this library does not do.
+  `pos2-armode` or `pos2-gloarmode` asks for `fix-and-hold`.
 - `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution. The
   program `rnx2rtkp` takes GPS, GLONASS, Galileo and BeiDou in its place.
 - `unsupported` is the list of a whole file: that of `post_options` and that of
@@ -515,10 +536,6 @@ below; the methods that give options list them.
   `PostOptions::direction` for a combined run. `rtk_options` also lists `backward`,
   because the engine alone runs forward; `post_options` runs backward.
 - `out-solstatic` `single` in a static run.
-- `pos2-armode` `fix-and-hold`, and with GLONASS `pos2-gloarmode` `autocal` and
-  `fix-and-hold`. To run such a file, set `pos2-armode` to `continuous` and
-  `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX with
-  `fix-and-hold`.
 - Antenna types and antenna offsets (`ant1-` and `ant2-`).
 - A base position from RTCM (`ant2-postype` `rtcm`). For the engine alone
   (`rtk_options`), each `ant2-postype` but `llh` and `xyz`: it takes no position from

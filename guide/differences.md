@@ -24,20 +24,19 @@ promise of byte identity with RTKLIB-EX. The README section [Checks against the 
 program](../README.md#checks-against-the-c-program) describes the comparison and its
 limits. Two RTK runs have their own checks, because of the changes named below, and in
 the runs that KD-RK18 changes the expected text is that of RTKLIB-EX with one function
-changed. Debug builds and other targets have no whole-line assertion: the math library
-and the optimizer can change last bits. The
-platform runs in the README that predate the RTK changes do not prove that the current
-version agrees on those targets.
+changed, and for the run with GLONASS auto calibration also one line (KD-RK20). Debug
+builds and other targets have no whole-line assertion: the math library and the
+optimizer can change last bits. The platform runs in the README that predate the RTK
+changes do not prove that the current version agrees on those targets.
 
 ## What this version does not have
 
 - No moving base.
-- RTK searches the integer ambiguities anew in each epoch (modes continuous and
-  instantaneous). It does not hold them for later epochs (RTKLIB-EX mode `fix-and-hold`,
-  its default), and with the ionosphere-free combination it stays float.
+- With the ionosphere-free combination RTK stays float.
 - No PPP and no positioning with precise products. The engines apply no antenna
   corrections.
-- RTK has no earth tide correction and no inter-channel bias of GLONASS and SBAS. Its
+- RTK has no earth tide correction. It learns a channel bias of single GLONASS and SBAS
+  satellites only at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
@@ -45,9 +44,10 @@ version agrees on those targets.
 - The position writer has no NMEA sentences and no heights above the geoid. It does not
   make the lines of options of `out-outopt`; a program can give its own lines.
 - The solution status file is written for RTK and single point runs: it has no lines of
-  PPP, and there is no reader of it. It also has no receiver bias lines (`$HWBIAS`): RTKLIB
-  writes them only with `pos2-gloarmode=autocal`, an estimate of the GLONASS receiver bias
-  that the engine does not have.
+  PPP, and there is no reader of it. It also has no receiver bias lines (`$HWBIAS`), which
+  RTKLIB writes with `pos2-gloarmode=autocal`: the engine estimates the GLONASS receiver
+  bias (`RtkStates::glonass_bias`), the writer does not write it. It writes 0 as the channel
+  bias of each satellite.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
   refuses the values named in this list that the engines cannot do, a solution status
   file, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
