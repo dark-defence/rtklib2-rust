@@ -415,7 +415,10 @@ fn state(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
         RowState::Nothing => (),
         RowState::Wrong(reason) => {
             ui.colored_label(error_color(ui.visuals()), reason);
-            undo(ui, model, entry);
+            // A field that nobody has filled has nothing to undo.
+            if model.refused(id).is_some() || model.is_changed(id) {
+                undo(ui, model, entry);
+            }
         }
         RowState::Writing(text) => {
             ui.label(quiet_text(ui, text));

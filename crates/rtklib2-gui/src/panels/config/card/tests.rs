@@ -167,6 +167,8 @@ fn a_base_with_no_stored_point_shows_empty_fields() {
     assert_eq!(model.field_text(keys::TMODE_LAT.id), "");
     assert!(!drawn.has("0.000000000"));
     assert!(drawn.has("Enter a number."));
+    assert!(drawn.node("Undo Latitude").is_none());
+    assert!(drawn.node("Undo Longitude").is_some());
 }
 
 #[test]
