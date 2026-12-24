@@ -10537,7 +10537,8 @@ flags_none take ubx_20080526_tm2_304.obs as rover and ubx_20080526_304.obs as ba
 from the same log (sections 19 and 25): the 264 satellite lines of the 24 epochs have the same
 code and phase in both files. So the baseline is zero, and the position of these runs changes by
 less than 0.01 m. They show lines, marks and options, not an accuracy; only the marks of
-mark_single lie between epochs whose positions differ by more than that.
+mark_single and the one valid mark of mark_bad come from epochs whose positions differ by more
+than that.
 Files: wild reads two files for the base (30 s and 60 s); equal records are dropped, and the
 solution lines are those of base_llh. Without %r in the output name the second rover writes over
 the file of the first one (measured, not stored).
