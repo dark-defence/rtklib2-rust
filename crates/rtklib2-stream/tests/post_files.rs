@@ -13,6 +13,7 @@ mod common;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
 
+use std::io::Write;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Once;
@@ -727,4 +728,71 @@ fn an_output_that_names_an_input_or_the_other_output_is_refused() {
     std::fs::remove_file(&beside).expect("remove");
     std::fs::hard_link(&out, &beside).expect("link");
     assert_eq!(refused(&out, &status), beside);
+}
+
+#[test]
+fn a_writer_gets_the_bytes_of_the_file_and_no_file_is_made() {
+    at_root();
+    let step = span(None, None, 900.0);
+    let (_, text) = run("writer", &GPS, "post_base_llh.conf", &step, &output());
+    let (options, conf) = options("post_base_llh.conf");
+    let base = BasePosition::Given(base_position(&conf));
+    let write = |output: &PostOutput, out: &mut dyn Write| {
+        run_to_writer(
+            &files(&GPS),
+            &step,
+            &base,
+            output,
+            out,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| ControlFlow::Continue(()),
+        )
+    };
+    let mut out = Vec::new();
+    let report = write(&output(), &mut out).expect("run");
+    assert_eq!(out, text.as_bytes());
+    assert!(report.files.is_empty());
+
+    let mut status = output();
+    status.status = Some(StatusLevel::State);
+    let error = write(&status, &mut Vec::new()).expect_err("status");
+    assert!(matches!(error, PostError::StatusWithoutName), "{error}");
+    let error = write(&output(), &mut Full).expect_err("a full writer");
+    assert!(
+        matches!(&error, PostError::Write { name: None, .. }),
+        "{error}"
+    );
+}
+
+/// A writer that takes nothing.
+struct Full;
+
+impl Write for Full {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("full"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The system gives a write error for every write to `/dev/full`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_error_names_the_output() {
+    at_root();
+    let (options, conf) = options("post_base_llh.conf");
+    let error = run_to_files(
+        &files(&GPS),
+        &PostSpan::default(),
+        &BasePosition::Given(base_position(&conf)),
+        &output(),
+        "/dev/full",
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect_err("a full device");
+    let named = matches!(&error, PostError::Write { name: Some(name), .. } if name == "/dev/full");
+    assert!(named, "{error}");
 }
