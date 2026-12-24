@@ -7,7 +7,7 @@
 use eframe::egui::{self, AtomExt as _};
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
-use crate::config_model::{ConfigModel, Confirm, Keep, LAYERS, Preset, RowState, group_rows};
+use crate::config_model::{ConfigModel, Keep, LAYERS, Preset, RowState, group_rows};
 use crate::config_text::{self, Control, Entry, Group, KEEP_CHOICES};
 use crate::panels::keep_together;
 
@@ -778,15 +778,20 @@ fn show_dialog(
     let response = egui::Modal::new(egui::Id::unique("config_confirm")).show(ui.ctx(), |ui| {
         ui.set_width(DIALOG_WIDTH.min(screen.x - DIALOG_MARGIN));
         ui.heading(named(name, &dialog.title));
-        if let Some(Confirm::Defaults { bbr, flash }) = model.confirm().cloned() {
-            let (mut bbr, mut flash) = (bbr, flash);
-            ui.checkbox(&mut flash, "Delete the settings kept for good");
-            ui.checkbox(&mut bbr, "Delete the settings kept by the backup battery");
-            model.set_defaults_layers(bbr, flash);
+        if let Some(mut boxes) = model.factory_boxes() {
+            for part in &mut boxes {
+                let tick = egui::Checkbox::new(&mut part.checked, part.label.as_str());
+                ui.add_enabled(part.enabled, tick);
+            }
+            let chosen = |layer| boxes.iter().any(|part| part.layer == layer && part.checked);
+            model.set_defaults_layers(chosen(Layer::Bbr), chosen(Layer::Flash));
         }
         egui::ScrollArea::vertical()
             .max_height((screen.y - DIALOG_FIXED_HEIGHT).max(DIALOG_MARGIN))
             .show(ui, |ui| {
+                if let Some(intro) = &dialog.intro {
+                    ui.add(egui::Label::new(intro).wrap());
+                }
                 egui::Grid::new("config_dialog_rows").show(ui, |ui| {
                     for [setting, new, was] in &dialog.rows {
                         ui.label(setting);

@@ -423,6 +423,8 @@ pub(crate) enum Confirm {
         bbr: bool,
         /// Delete from Flash.
         flash: bool,
+        /// What each memory would lose.
+        lists: FactoryLists,
     },
     /// A reset.
     Reset(ResetKind),
@@ -1225,6 +1227,7 @@ impl ConfigModel {
     }
 
     /// The dialog that is open.
+    #[cfg(test)]
     pub(crate) fn confirm(&self) -> Option<&Confirm> {
         self.confirm.as_ref()
     }
@@ -1342,23 +1345,6 @@ impl ConfigModel {
         requests
     }
 
-    /// The button Back to defaults: opens the dialog with both layers off.
-    pub(crate) fn ask_defaults(&mut self) {
-        if !self.busy() {
-            self.open_dialog(Confirm::Defaults {
-                bbr: false,
-                flash: false,
-            });
-        }
-    }
-
-    /// The check boxes of the dialog Back to defaults.
-    pub(crate) fn set_defaults_layers(&mut self, bbr: bool, flash: bool) {
-        if let Some(Confirm::Defaults { .. }) = self.confirm {
-            self.confirm = Some(Confirm::Defaults { bbr, flash });
-        }
-    }
-
     /// The buttons Hot, Warm, Cold and Restart: open the confirm dialog. They build
     /// nothing.
     pub(crate) fn ask_reset(&mut self, kind: ResetKind) {
@@ -1394,7 +1380,7 @@ impl ConfigModel {
     /// defaults needs a layer.
     pub(crate) fn confirm_ready(&self) -> bool {
         match &self.confirm {
-            Some(Confirm::Defaults { bbr, flash }) => *bbr || *flash,
+            Some(Confirm::Defaults { bbr, flash, .. }) => *bbr || *flash,
             Some(_) => true,
             None => false,
         }
@@ -1415,9 +1401,12 @@ impl ConfigModel {
                 also_flash,
                 items,
             } => self.write_requests(tags, also_bbr, also_flash, items),
-            Confirm::Defaults { bbr, flash } => {
+            Confirm::Defaults { bbr, flash, lists } => {
                 let mut requests = Vec::new();
-                for (chosen, layer) in [(bbr, Layer::Bbr), (flash, Layer::Flash)] {
+                for (chosen, layer, keys) in [
+                    (bbr, Layer::Bbr, lists.bbr),
+                    (flash, Layer::Flash, lists.flash),
+                ] {
                     if !chosen {
                         continue;
                     }
@@ -1428,7 +1417,7 @@ impl ConfigModel {
                         Request::User(UserRequest::Delete {
                             bbr: layer == Layer::Bbr,
                             flash: layer == Layer::Flash,
-                            keys: screen_keys(),
+                            keys,
                         }),
                     ));
                 }
@@ -1451,9 +1440,11 @@ fn asks_first(id: KeyId) -> bool {
     id == keys::TMODE_MODE.id || !has_row(id)
 }
 
+mod factory;
 mod missing;
 mod screen;
 
+pub(crate) use factory::FactoryLists;
 pub(crate) use screen::{BBR_UNREADABLE_TEXT, RowState};
 
 #[cfg(test)]

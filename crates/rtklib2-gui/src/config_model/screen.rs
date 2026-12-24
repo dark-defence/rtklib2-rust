@@ -41,6 +41,8 @@ pub(crate) struct Bar {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Dialog {
     pub(crate) title: String,
+    /// The line above the rows.
+    pub(crate) intro: Option<String>,
     /// Name, new value and old value.
     pub(crate) rows: Vec<[String; 3]>,
     pub(crate) points: Vec<&'static str>,
@@ -333,7 +335,7 @@ impl ConfigModel {
                 also_flash,
                 items,
             } => self.write_dialog(*also_bbr, *also_flash, items),
-            Confirm::Defaults { bbr, flash } => defaults_dialog(*bbr || *flash),
+            Confirm::Defaults { bbr, flash, lists } => self.factory_dialog(*bbr, *flash, lists),
             Confirm::Reset(kind) => reset_dialog(*kind),
         })
     }
@@ -387,34 +389,12 @@ impl ConfigModel {
         };
         Dialog {
             title: title.to_owned(),
+            intro: None,
             rows,
             points,
             lines,
             ok: ok.to_owned(),
         }
-    }
-}
-
-/// The dialog of "Back to factory settings"; `chosen` when a layer is ticked.
-fn defaults_dialog(chosen: bool) -> Dialog {
-    let lines = if chosen {
-        let names: Vec<String> = screen_keys()
-            .into_iter()
-            .map(config_text::name_of)
-            .collect();
-        vec![
-            "These settings get their factory value at the next restart:".to_owned(),
-            format!("{}.", names.join(", ")),
-            "The base point stays in the receiver. This cannot be undone.".to_owned(),
-        ]
-    } else {
-        vec!["Choose what to delete. Nothing is deleted until you press Delete.".to_owned()]
-    };
-    Dialog {
-        title: "Back to factory settings?".to_owned(),
-        lines,
-        ok: "Delete".to_owned(),
-        ..Dialog::default()
     }
 }
 
